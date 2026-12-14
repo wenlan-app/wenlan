@@ -60,6 +60,7 @@ fn register_okf_source(root: &Path, space: Option<&str>, pages: &Path) -> Source
         space: space.map(str::to_string),
         queued_files: 0,
         waiting_files: 0,
+        is_file: false,
     };
     wenlan_core::config::save_config(&Config {
         sources: vec![source.clone()],

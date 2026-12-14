@@ -89,7 +89,8 @@ pub struct SourcePageRef {
 }
 
 /// `POST /api/check/context`: the person's prompt, to hand the AI the past
-/// decisions it touches before it answers.
+/// decisions it touches and the remembered facts that bear on it before it
+/// answers (UX-CHAT-1/2, UX-MEM-8).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatContextRequest {
     pub prompt: String,
@@ -103,14 +104,32 @@ pub struct ChatContextRequest {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChatContextResponse {
-    /// Most relevant first, at most three. Empty when none applies.
+    /// Most relevant first, at most three. Empty when none applies, and
+    /// always empty while the in-chat check is off.
     pub decisions: Vec<PastDecision>,
-    /// `decisions` as the text block a hook hands the AI, or empty (absent
-    /// on the wire) when there are none.
+    /// Remembered facts of the project's Space that bear on the prompt,
+    /// most relevant first (UX-MEM-8). Not behind the in-chat check's
+    /// switch. Empty (absent on the wire) when none passes the bar.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub facts: Vec<RememberedFact>,
+    /// `decisions` and `facts` as the text block a hook hands the AI, or
+    /// empty (absent on the wire) when there are none.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub context: String,
+    /// Why part of the answer was not looked for: `off` when the in-chat
+    /// check is off (no decisions; facts still come), `timeout` when the
+    /// budget ran out first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skipped: Option<ChatCheckSkipped>,
+}
+
+/// One remembered fact handed to the AI with the prompt (UX-MEM-8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RememberedFact {
+    /// The fact, as remembered.
+    pub fact: String,
+    /// The memory and the openable link, as for a decision.
+    pub source: DecisionSource,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -92,13 +92,21 @@ mod memories;
 pub mod merge;
 mod received_rules;
 pub mod remote;
+mod team_offer;
+mod team_skill_offer;
 #[cfg(any(test, feature = "scratch-config"))]
 pub use received_rules::keep_received_for_test;
 pub(crate) use received_rules::project_layers as received_project_layers;
 pub use received_rules::{
-    everywhere_layers, everywhere_on, received_rules_at, set_everywhere, EverywhereSwitch,
-    EVERYWHERE_OFF,
+    everywhere_layers, everywhere_on, everywhere_skills, locked_everywhere_count,
+    locked_everywhere_layers, project_skills, received_rules_at, set_everywhere, EverywhereSwitch,
+    ReceivedSkill, EVERYWHERE_OFF,
 };
+pub use team_offer::{
+    decide_governed, decides_elsewhere, governed_proposals, lock_elsewhere, lock_place,
+    offer_team_rules, withdraw_team_offer, LockChange, LockPlace, OFFER_ON_THE_HOST,
+};
+pub use team_skill_offer::{offer_team_skill, team_skill_offer_team, withdraw_team_skill_offer};
 
 pub const OUTDATED_HOST_EDIT_MESSAGE: &str =
     "The team's Wenlan couldn't take this edit; it may need updating.";
@@ -296,6 +304,11 @@ pub struct Membership {
     /// They own the team: they manage it from this computer.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub owner: bool,
+    /// The owner made them an admin of the team, as the server last said
+    /// (`TeamMe::admin`). Only for showing: the server checks it again on
+    /// every admin call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admin: bool,
     /// Per-Space grants from the last authenticated response. A refused
     /// grant also fences any earlier pull that hasn't completed yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -314,6 +327,20 @@ pub fn remember_membership(
     key: &str,
     me: &wenlan_types::team::TeamMe,
 ) -> Result<(), WenlanError> {
+    keep_membership(path, url, key, me, false).map(|_| ())
+}
+
+/// As [`remember_membership`]. With `only_current`, nothing is written
+/// unless this computer is still on the team at `url` with `key`, checked
+/// under the settings lock: an answer that arrives after the person left
+/// does not put the team back. Says whether the membership was kept.
+pub(crate) fn keep_membership(
+    path: &Path,
+    url: &str,
+    key: &str,
+    me: &wenlan_types::team::TeamMe,
+    only_current: bool,
+) -> Result<bool, WenlanError> {
     let grants: BTreeMap<_, _> = me
         .spaces
         .iter()
@@ -323,12 +350,21 @@ pub fn remember_membership(
         key: key.to_string(),
         member_id: me.member_id.clone(),
         owner: me.role == wenlan_types::team::TeamRole::Owner,
+        admin: me.admin && me.role != wenlan_types::team::TeamRole::Owner,
         rule_grants: Some(grants.clone()),
         library_spaces: me.library_spaces.clone(),
     };
     change_settings(path, |store| {
+        if only_current
+            && store
+                .memberships
+                .get(url)
+                .is_none_or(|before| before.key != key)
+        {
+            return (false, Ok(false));
+        }
         let mut changed = false;
-        let mut received = Ok(());
+        let mut received = Ok(true);
         if store
             .memberships
             .get(url)
@@ -613,7 +649,14 @@ fn remember_team_rule_pull(
 /// Follows every team this Wenlan is on now, as a pass does: a Space the
 /// team just opened to this person is synced from now on.
 pub async fn follow_teams_now(db: &MemoryDB, settings_path: &Path) {
-    follow::follow_teams(db, settings_path).await;
+    follow::follow_teams(db, settings_path, false).await;
+}
+
+/// Receives each team's Rules again, as [`follow_teams_now`] does, and
+/// stops there: it renames and adds no Space, so a caller that stops
+/// waiting leaves nothing half done.
+pub async fn refresh_team_rules_now(db: &MemoryDB, settings_path: &Path) {
+    follow::follow_teams(db, settings_path, true).await;
 }
 
 /// The team servers this person is on, by url.
@@ -634,6 +677,7 @@ pub fn membership_infos_at(
             url: url.clone(),
             team: store.teams.get(url).cloned(),
             owner: membership.owner,
+            admin: membership.admin,
             library_spaces: membership.library_spaces.clone(),
         })
         .collect())
@@ -2032,7 +2076,7 @@ pub async fn sync_shared_spaces(
     person_name: Option<&str>,
     rules_edit_proposals: &[String],
 ) -> Vec<(String, SharedSyncRun)> {
-    follow::follow_teams(db, settings_path).await;
+    follow::follow_teams(db, settings_path, false).await;
     let shares = match shares_at(settings_path) {
         Ok(shares) => shares,
         Err(error) => {

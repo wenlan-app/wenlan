@@ -411,6 +411,14 @@ fn light_background_block_reason(
 /// route comes from the saved everyday-model setting.
 pub(crate) fn light_background_may_run_now() -> bool {
     let config = wenlan_core::config::load_config();
+    light_background_may_run_now_for(wenlan_core::refinery::EverydaySource::parse(
+        config.everyday_source.as_deref(),
+    ))
+}
+
+pub(crate) fn light_background_may_run_now_for(
+    everyday_pin: Option<wenlan_core::refinery::EverydaySource>,
+) -> bool {
     let mut system = sysinfo::System::new_with_specifics(
         sysinfo::RefreshKind::nothing()
             .with_memory(sysinfo::MemoryRefreshKind::nothing().with_ram()),
@@ -424,7 +432,7 @@ pub(crate) fn light_background_may_run_now() -> bool {
     light_background_block_reason(
         sample_host_activity(),
         sample_low_battery(),
-        wenlan_core::refinery::EverydaySource::parse(config.everyday_source.as_deref()),
+        everyday_pin,
         Some(memory),
     )
     .is_none()

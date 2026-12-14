@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { invalidateTopicLists } from "./invalidateTopics";
 import { InfoToggle } from "./page/InfoToggle";
 import { WorkspaceBackButton } from "./navigation/WorkspaceNavigation";
 import { lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { toast } from "sonner";
 import { WorkspaceDocumentToolsHostContext } from "./navigation/WorkspacePaneHost";
 import { useIsMutating, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -17,6 +19,7 @@ import {
   type EntityDetail as EntityDetailRecord,
 } from "../../lib/tauri";
 import { slotForEntityType } from "../../lib/graph/palette";
+import { firstWithHeld } from "../../lib/heldResults";
 import { EntityConnections } from "./entity-detail/EntityConnections";
 import { EntityContextRail } from "./entity-detail/EntityContextRail";
 import "./entity-detail/EntityDetail.css";
@@ -98,9 +101,10 @@ function EntityDetailContent({
     queryFn: async () => {
       if (!detail?.entity.name) return [];
       const results = await search(detail.entity.name, 10, "memory");
-      return results
-        .filter((result) => result.entity_id === entityId || result.score > 0.7)
-        .slice(0, 8);
+      return firstWithHeld(
+        results.filter((result) => result.entity_id === entityId || result.score > 0.7),
+        8,
+      );
     },
     enabled: Boolean(detail?.entity.name),
     staleTime: 30_000,
@@ -109,16 +113,7 @@ function EntityDetailContent({
     queryClient.invalidateQueries({ queryKey: ["entityDetail", entityId] });
     queryClient.invalidateQueries({ queryKey: ["entities"] });
   };
-  const invalidateEntityIndexes = () => Promise.all([
-    "entities", "space-entities", "constellation-entities", "constellation-relations",
-    "connections-entities", "searchEntities", "knowledge-graph", "constellation-cartography",
-    "pages", "searchPages", "recent-concepts", "spaces-page-counts", "sidebar-space-page-counts",
-  ].map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
-  const invalidateEntityLifecycle = () => Promise.all([
-    // Other topic dossiers can still contain an edge to this topic.
-    queryClient.invalidateQueries({ queryKey: ["entityDetail"] }),
-    invalidateEntityIndexes(),
-  ]);
+  const invalidateEntityLifecycle = () => invalidateTopicLists(queryClient);
   const confirmMutation = useMutation({
     mutationFn: (confirmed: boolean) => confirmEntity(entityId, confirmed),
     onSuccess: invalidateEntityLifecycle,
@@ -131,9 +126,15 @@ function EntityDetailContent({
     mutationFn: (archive: boolean) => (archive ? archiveEntities : restoreEntities)({
       ids: [entityId], dry_run: false,
     }),
-    onSuccess: async () => {
+    onSuccess: async (_, archive) => {
       setConfirmDelete(false);
       await invalidateEntityLifecycle();
+      // Archiving is offered back at once, the same as from the graph panel.
+      if (archive) {
+        toast(t("atlas.topicArchived", { name: detail?.entity.name ?? "" }), {
+          action: { label: t("atlas.undo"), onClick: () => lifecycleMutation.mutate(false) },
+        });
+      }
     },
   });
   const deleteMutation = useMutation({

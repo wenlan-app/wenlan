@@ -39,7 +39,7 @@ A required CI check failed intermittently? Follow [`ci-flake-policy.md`](ci-flak
 
 - **GPU evals (LongMemEval / LoCoMo runner functions, Qwen3.5-9B inference)** — GitHub macOS runners have no Metal acceleration. The tests are `#[ignore]`d so they don't accidentally run.
 - **Anthropic API batch judge** — costs $0.35/run and requires `ANTHROPIC_API_KEY` which we don't expose to PR runs from forks.
-- **Tauri / desktop coverage** — the path-filtered `app-check` job on macos-15 owns Rust format/Clippy/tests, updater/installer and script contracts, and the real fixture-only Review `.app` build/verification. Portable TypeScript, i18n, the full frontend unit suite, mandatory production first-paint checks and Review browser tests run beside it in `app-frontend` on ubuntu-24.04. The four-shard `app-e2e` job stays separate under the same path filter, but it skips ordinary PR pushes: it runs once in the merge queue, on the main push, on manual runs and on the Release PR. All three jobs are required when selected. Line/branch coverage (`.github/workflows/coverage.yml`) stays scoped to `wenlan-core + wenlan-server`.
+- **Tauri / desktop coverage** — the path-filtered `app-check` job on macos-15 owns Rust format/Clippy/tests, updater/installer and script contracts, and the real fixture-only Review `.app` build/verification. Portable TypeScript, i18n, the full frontend unit suite, mandatory production first-paint checks and Review browser tests run beside it in `app-frontend` on ubuntu-24.04. The four-shard `app-e2e` job stays separate under the same path filter, but it skips ordinary PR pushes: it runs once in the merge queue, on the main push, on manual runs and on the Release PR. All three jobs are required when selected. Because `app-check` runs only on the main push, `app-linux-compile` (ubuntu-24.04) compiles and lints the app and its tests (`cargo clippy -p wenlan-app --all-targets`) on every PR and queue run that touches the app or a crate it builds against; macOS- and Windows-only code paths still compile only after merge. Line/branch coverage (`.github/workflows/coverage.yml`) stays scoped to `wenlan-core + wenlan-server`.
 
 ### Why pre-push doesn't run coverage
 
@@ -174,3 +174,29 @@ it). Community consensus puts a local hook's ceiling at 30 s–2 min; past that,
 routine `--no-verify` is a hook defect, not developer misconduct. The heavy
 affected-closure run stays available on demand via `WENLAN_PUSH_FULL=1`.
 
+
+### Build output and disk (helpers and previews)
+
+Rust build output is the biggest thing that fills a disk (about 20 GB for one
+full build of the four binaries, measured on the Linux container).
+
+- `scripts/dev-channel.sh` builds main and every PR preview, one at a time, into
+  one shared folder, `~/.wenlan-dev/cargo-target` (override:
+  `WENLAN_DEV_CARGO_TARGET`). Before each build it drops Wenlan's own crates
+  from that folder, and after it Cargo's incremental data; it keeps the outside
+  crates, which are the part worth sharing. That folder belongs to the dev
+  channel: a helper never points `CARGO_TARGET_DIR` at it, because the trim
+  would break a helper's build running at the same time, and two branches'
+  builds would overwrite each other's.
+- A helper builds into its own worktree's `target/` (the default). Before it
+  ends it deletes `<worktree>/target` together with its test output and preview
+  builds, and then the worktree itself after the only-copy check in
+  `AGENTS.md`. When a worktree is kept, `<worktree>/target` is still deleted: a
+  `target/` is never left behind.
+- Below `WENLAN_DEV_MIN_FREE_GB` (default 40, a guess to be measured on the Mac:
+  one build is about 20 GB, plus room for the built copy and kept builds of
+  main) the dev channel frees space itself, each step once, in this order: main's
+  old build folder moved into the shared one, incremental data, Wenlan's own
+  crates, old builds of main. If that is not enough it skips the build and
+  `dev-channel.sh status` prints "builds paused" with the reason. Nobody is asked
+  to delete anything.

@@ -545,6 +545,12 @@ async fn ux_skill_13_skill_changes_refuse_the_marker_without_the_right_key() {
     for (path, body) in [
         ("/api/skills/registry/install", install.as_str()),
         ("/api/skills/registry/import", r#"{"names":["my-review"]}"#),
+        ("/api/skills/registry/share", r#"{"name":"my-review"}"#),
+        ("/api/skills/registry/share/undo", r#"{"name":"my-review"}"#),
+        (
+            "/api/skills/registry/share/dismiss",
+            r#"{"name":"my-review"}"#,
+        ),
         ("/api/skills/registry/remove", r#"{"name":"meeting-notes"}"#),
     ] {
         for headers in marker_without_the_key() {
@@ -575,6 +581,24 @@ async fn ux_skill_13_skill_changes_refuse_the_marker_without_the_right_key() {
         !refusal(&answer).starts_with("skills_need_the_person"),
         "{answer}"
     );
+}
+
+#[tokio::test]
+async fn ux_skill_56_bring_in_undo_requires_the_person_key() {
+    test_key();
+    for headers in marker_without_the_key() {
+        let headers: Vec<_> = headers
+            .iter()
+            .map(|(name, value)| (*name, value.as_str()))
+            .collect();
+        let (status, _) = send_with(
+            "/api/rules/personal/history/missing/undo-bring-in",
+            &headers,
+            r#"{}"#,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
 }
 
 /// UX-SKILL-14: the app's one-press Remove of a saved rule needs the key;
@@ -868,6 +892,74 @@ async fn team_rules_routes_refuse_an_ai_tool() {
         .unwrap();
     let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert!(refusal(&answer).contains("on no team"), "{answer}");
+    // An offer to the team's Rules is open to an AI tool too (UX-RULE-SHARE-5),
+    // but this computer hosts the team: every caller is told to propose here.
+    for identity in ["person", "agent", "ai-tool"] {
+        let request = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/team/rules/offer")
+            .header("content-type", "application/json");
+        let request = match identity {
+            "person" => request
+                .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+                .header(PERSON_KEY_HEADER, test_key()),
+            "agent" => request.header("x-agent-name", "codex"),
+            _ => request.header(CALLER_HEADER, wenlan_types::requests::MCP_CALLER_VALUE),
+        };
+        let request = request
+            .body(Body::from(r#"{"space":"everyone","markdown":"- A rule"}"#))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{identity}"
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            refusal(&answer),
+            wenlan_core::shared_space::OFFER_ON_THE_HOST,
+            "{identity}: {answer}"
+        );
+    }
+    // So is an offer of a change to a team skill (UX-SKILL-SHARE-4): on the
+    // computer that hosts the team, every caller is told to share here.
+    for identity in ["person", "agent", "ai-tool"] {
+        let request = HttpRequest::builder()
+            .method("POST")
+            .uri("/api/team/skills/offer")
+            .header("content-type", "application/json");
+        let request = match identity {
+            "person" => request
+                .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+                .header(PERSON_KEY_HEADER, test_key()),
+            "agent" => request.header("x-agent-name", "codex"),
+            _ => request.header(CALLER_HEADER, wenlan_types::requests::MCP_CALLER_VALUE),
+        };
+        let request = request
+            .body(Body::from(
+                r#"{"name":"ship","files":[{"path":"SKILL.md","text":"---\nname: ship\ndescription: Ship it.\n---\nGo.\n"}]}"#,
+            ))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(
+            response.status(),
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "{identity}"
+        );
+        let bytes = axum::body::to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap();
+        let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            refusal(&answer),
+            wenlan_types::team::team_choice::SKILL_OFFER_ON_THE_HOST,
+            "{identity}: {answer}"
+        );
+    }
     for (method, path, body) in [
         ("GET", "/api/team/rules/received", ""),
         ("PUT", "/api/team/rules/everywhere", r#"{"on":false}"#),
@@ -882,6 +974,18 @@ async fn team_rules_routes_refuse_an_ai_tool() {
             "/api/team/rules/unshare",
             r#"{"space":"everyone","heading":"Rule"}"#,
         ),
+        ("GET", "/api/team/skills/shared", ""),
+        (
+            "POST",
+            "/api/team/skills/share",
+            r#"{"name":"ship","space":"everyone"}"#,
+        ),
+        ("POST", "/api/team/skills/unshare", r#"{"name":"ship"}"#),
+        (
+            "POST",
+            "/api/team/skills/offers/abc/decision",
+            r#"{"accept":true}"#,
+        ),
         ("POST", "/api/team/rules/proposals", "{}"),
         (
             "POST",
@@ -893,8 +997,18 @@ async fn team_rules_routes_refuse_an_ai_tool() {
             "/api/team/rules/proposals/abc/decision",
             r#"{"accept":true}"#,
         ),
+        (
+            "POST",
+            "/api/team/rules/locks",
+            r#"{"space":"everyone","heading":"Rule","reason":"safety","head":"abc","undo":""}"#,
+        ),
+        (
+            "POST",
+            "/api/team/rules/unlock",
+            r#"{"space":"everyone","heading":"Rule","undo":""}"#,
+        ),
     ] {
-        for identity in ["session", "agent", "unproven"] {
+        for identity in ["session", "agent", "unproven", "ai-tool"] {
             let mut request = HttpRequest::builder()
                 .method(method)
                 .uri(path)
@@ -908,6 +1022,9 @@ async fn team_rules_routes_refuse_an_ai_tool() {
                     .header(CALLER_HEADER, PERSON_CALLER_VALUE)
                     .header(PERSON_KEY_HEADER, test_key())
                     .header(wenlan_types::SESSION_HEADER, "codex:fixture"),
+                "ai-tool" => {
+                    request.header(CALLER_HEADER, wenlan_types::requests::MCP_CALLER_VALUE)
+                }
                 // Says it is the person without the person's key.
                 _ => request.header(CALLER_HEADER, PERSON_CALLER_VALUE),
             };
@@ -927,13 +1044,17 @@ async fn team_rules_routes_refuse_an_ai_tool() {
             );
             let expected = if path.ends_with("/received") {
                 "only the person using the daemon on this computer can see the team Rules it received"
+            } else if path.contains("/skills/") {
+                "only the person using the daemon on this computer can share skills with the team"
             } else if path.ends_with("/everywhere") {
                 "only the person using the daemon on this computer can switch a team's Everywhere rules"
+            } else if path.ends_with("/locks") || path.ends_with("/unlock") {
+                wenlan_types::team::team_lock::ONLY_THE_PERSON
             } else {
                 "only the person using the daemon on this computer can review the team's Rules"
             };
             assert_eq!(refusal(&answer), expected, "{path} {identity}: {answer}");
-            if path.contains("share") {
+            if path.contains("share") || path.contains("lock") {
                 // The share screens key their own wording on the code.
                 assert_eq!(answer["code"], "only_person", "{path}: {answer}");
             }
@@ -1268,4 +1389,166 @@ fn signed_in_browser_cookie_counts_as_the_person() {
     let set = key.set_browser_cookie();
     assert!(set.starts_with(&format!("{name}={value};")));
     assert!(set.contains("HttpOnly") && set.contains("SameSite=Strict"));
+}
+
+/// The owner's member management on this computer (`/api/team/members*`
+/// and `/api/team/invites`) answers only the person (maintainer decision
+/// 2026-12-11): an AI tool, an AI session, or a caller without the person's
+/// key is refused before anything changes. Listing a member's AI tools by
+/// name stays open, like the member list itself.
+#[tokio::test]
+async fn team_member_routes_refuse_an_ai_tool() {
+    let scratch = tempfile::tempdir().unwrap();
+    if !in_isolated_child(
+        "person_key::person_key_test::team_member_routes_refuse_an_ai_tool",
+        &[("WENLAN_TEAM_URL", "http://127.0.0.1:7879")],
+        scratch.path(),
+    ) {
+        return;
+    }
+    let path = wenlan_core::team::team_path();
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    wenlan_core::team::ensure_owner(&path, "Owner").unwrap();
+    let (amy, _) = wenlan_core::team::add_member(&path, "Amy", &[]).unwrap();
+    let (tool, _) = wenlan_core::team::issue_tool_key(&path, &amy.id, "Codex").unwrap();
+    let before = std::fs::read(&path).unwrap();
+    let id = amy.id.clone();
+    let routes = [
+        ("POST", "/api/team/members".to_string(), r#"{"name":"Bo"}"#),
+        (
+            "PUT",
+            format!("/api/team/members/{id}"),
+            r#"{"name":"Amy B"}"#,
+        ),
+        ("POST", format!("/api/team/members/{id}/key"), ""),
+        (
+            "POST",
+            "/api/team/invites".to_string(),
+            r#"{"name":"Cy","spaces":[]}"#,
+        ),
+        ("POST", format!("/api/team/members/{id}/invite"), ""),
+        ("POST", format!("/api/team/members/{id}/approve"), ""),
+        ("POST", format!("/api/team/members/{id}/compromised"), ""),
+        ("DELETE", format!("/api/team/members/{id}/keys/{tool}"), ""),
+        (
+            "PUT",
+            format!("/api/team/members/{id}/admin"),
+            r#"{"admin":true}"#,
+        ),
+        ("DELETE", format!("/api/team/members/{id}"), ""),
+    ];
+    let app = crate::router::build_router(state());
+    let mut ran = Vec::new();
+    for identity in ["agent", "session", "ai-tool", "unproven"] {
+        for (method, uri, body) in &routes {
+            let request = HttpRequest::builder()
+                .method(*method)
+                .uri(uri.as_str())
+                .header("content-type", "application/json");
+            let request = match identity {
+                "agent" => request
+                    .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+                    .header(PERSON_KEY_HEADER, test_key())
+                    .header("x-agent-name", "codex"),
+                "session" => request
+                    .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+                    .header(PERSON_KEY_HEADER, test_key())
+                    .header(wenlan_types::SESSION_HEADER, "codex:fixture"),
+                "ai-tool" => {
+                    request.header(CALLER_HEADER, wenlan_types::requests::MCP_CALLER_VALUE)
+                }
+                // Says it is the person without the person's key.
+                _ => request.header(CALLER_HEADER, PERSON_CALLER_VALUE),
+            };
+            let response = app
+                .clone()
+                .oneshot(request.body(Body::from(*body)).unwrap())
+                .await
+                .unwrap();
+            let status = response.status();
+            let bytes = axum::body::to_bytes(response.into_body(), 65536)
+                .await
+                .unwrap();
+            let answer: serde_json::Value =
+                serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+            let changed = std::fs::read(&path).unwrap() != before;
+            let expected = if uri.ends_with("/admin") {
+                crate::team_routes::ONLY_THE_PERSON_GRANTS_ADMIN
+            } else {
+                crate::team_routes::ONLY_THE_PERSON_MANAGES
+            };
+            if status != StatusCode::UNPROCESSABLE_ENTITY || refusal(&answer) != expected || changed
+            {
+                let said: String = String::from_utf8_lossy(&bytes).chars().take(90).collect();
+                ran.push(format!(
+                    "{identity} {method} {uri} -> {status}{} {said}",
+                    if changed { " (team.json changed)" } else { "" }
+                ));
+            }
+            std::fs::write(&path, &before).unwrap();
+        }
+    }
+    assert!(
+        ran.is_empty(),
+        "member management answered a caller who is not the person:\n{}",
+        ran.join("\n")
+    );
+    // The member list and a member's AI tools by name stay readable.
+    let request = HttpRequest::builder()
+        .uri(format!("/api/team/members/{id}/keys"))
+        .header("x-agent-name", "codex")
+        .body(Body::empty())
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    // The person changes the team as before, and makes Amy an admin.
+    for (method, uri, body) in [
+        (
+            "PUT",
+            format!("/api/team/members/{id}"),
+            r#"{"name":"Amy B"}"#,
+        ),
+        (
+            "PUT",
+            format!("/api/team/members/{id}/admin"),
+            r#"{"admin":true}"#,
+        ),
+    ] {
+        let request = HttpRequest::builder()
+            .method(method)
+            .uri(uri.as_str())
+            .header("content-type", "application/json")
+            .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+            .header(PERSON_KEY_HEADER, test_key())
+            .body(Body::from(body))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{uri}");
+    }
+    let amy = wenlan_core::team::member_by_id(&path, &id)
+        .unwrap()
+        .unwrap();
+    assert_eq!((amy.name.as_str(), amy.admin), ("Amy B", true));
+    // The owner is never made an admin: they may do everything one may.
+    let owner = wenlan_core::team::read_team(&path)
+        .unwrap()
+        .members
+        .into_iter()
+        .find(|member| member.role == wenlan_types::team::TeamRole::Owner)
+        .unwrap();
+    let request = HttpRequest::builder()
+        .method("PUT")
+        .uri(format!("/api/team/members/{}/admin", owner.id))
+        .header("content-type", "application/json")
+        .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+        .header(PERSON_KEY_HEADER, test_key())
+        .body(Body::from(r#"{"admin":true}"#))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    let bytes = axum::body::to_bytes(response.into_body(), 65536)
+        .await
+        .unwrap();
+    let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(refusal(&answer), "Owner owns the team already.");
 }

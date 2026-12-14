@@ -60,6 +60,7 @@ fn ready_response(topic: Option<&str>) -> BriefReadResponse {
                 version: 3,
                 confirmed: true,
                 filled_by_wenlan: false,
+                updated_at: 0,
             }],
             backlog: Vec::new(),
         }),
@@ -129,6 +130,7 @@ async fn no_topic_reads_only_the_complete_brief_and_preserves_versions() {
 
     let result = make_server(&mock)
         .brief_impl(BriefParams {
+            offset: None,
             session: None,
             topic: None,
             item: None,
@@ -165,6 +167,7 @@ async fn topic_appends_separately_labeled_same_space_context() {
 
     let result = make_server(&mock)
         .brief_impl(BriefParams {
+            offset: None,
             session: None,
             topic: Some("release readiness".into()),
             item: None,
@@ -197,6 +200,7 @@ async fn brief_item_parameter_returns_that_items_details() {
 
     let result = make_server(&mock)
         .brief_impl(BriefParams {
+            offset: None,
             session: None,
             topic: None,
             item: Some("item-1".into()),
@@ -231,6 +235,7 @@ async fn brief_says_how_many_notes_rely_on_code_that_changed() {
             .await;
         let result = make_server(&mock)
             .brief_impl(BriefParams {
+                offset: None,
                 session: None,
                 topic: None,
                 item: None,
@@ -275,6 +280,7 @@ async fn brief_says_how_many_notes_rely_on_code_that_changed() {
             .await;
         let result = make_server(&mock)
             .brief_impl(BriefParams {
+                offset: None,
                 topic: None,
                 item: None,
                 space: Some("wenlan".into()),
@@ -308,6 +314,7 @@ async fn brief_says_when_the_model_has_already_looked_at_every_changed_note() {
             .await;
         let result = make_server(&mock)
             .brief_impl(BriefParams {
+                offset: None,
                 session: None,
                 topic: None,
                 item: None,
@@ -336,6 +343,7 @@ async fn brief_says_when_the_model_has_already_looked_at_every_changed_note() {
         .await;
     let result = make_server(&mock)
         .brief_impl(BriefParams {
+            offset: None,
             session: None,
             topic: None,
             item: None,
@@ -369,6 +377,7 @@ async fn missing_brief_explains_that_reads_do_not_create_it() {
 
     let result = make_server(&mock)
         .brief_impl(BriefParams {
+            offset: None,
             session: None,
             topic: None,
             item: None,
@@ -420,6 +429,7 @@ async fn brief_tells_a_new_user_the_next_step_even_without_a_project() {
             .await;
         let result = make_server(&mock)
             .brief_impl(BriefParams {
+                offset: None,
                 session: None,
                 topic: None,
                 item: None,

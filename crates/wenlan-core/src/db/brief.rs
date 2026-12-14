@@ -192,6 +192,80 @@ fn validate_item_text(label: &str, value: &str, max: usize) -> Result<(), Wenlan
     Ok(())
 }
 
+/// One Brief item per piece of work: the same line handed off from two AI
+/// tools differs only in case and spacing, so compare on those terms.
+fn normalize_item_text(text: &str) -> String {
+    text.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+async fn brief_item_exists(
+    tx: &libsql::Transaction,
+    space_id: &str,
+    text: &str,
+) -> Result<bool, WenlanError> {
+    let wanted = normalize_item_text(text);
+    let mut rows = tx
+        .query(
+            "SELECT text FROM brief_items WHERE space_id=?1",
+            libsql::params![space_id],
+        )
+        .await
+        .map_err(|error| WenlanError::VectorDb(format!("brief duplicate lookup: {error}")))?;
+    while let Some(row) = rows
+        .next()
+        .await
+        .map_err(|error| WenlanError::VectorDb(format!("brief duplicate row: {error}")))?
+    {
+        if normalize_item_text(&row.get::<String>(0).unwrap_or_default()) == wanted {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// A hand-off that resends an older summary the Brief already replaced,
+/// from a caller whose version is behind, is stale text coming back. The
+/// summary is not saved (the caller's version no longer matches, so it is
+/// recorded as a conflict) and a warning says why; the rest of the request
+/// (Add, Edit, Complete) still lands. A caller that is current may repeat an
+/// earlier summary honestly ("Nothing in progress." again), so that is saved.
+async fn stale_summary_warning(
+    tx: &libsql::Transaction,
+    space_id: &str,
+    expected_version: i64,
+    current_version: i64,
+    text: &str,
+) -> Result<Option<String>, WenlanError> {
+    if expected_version >= current_version {
+        return Ok(None);
+    }
+    let mut rows = tx
+        .query(
+            "SELECT 1 FROM brief_history h
+              WHERE h.space_id=?1 AND h.summary=?2
+                AND ?2 <> (SELECT last_session_summary FROM briefs WHERE space_id=?1)
+              LIMIT 1",
+            libsql::params![space_id, text],
+        )
+        .await
+        .map_err(|error| WenlanError::VectorDb(format!("brief summary history: {error}")))?;
+    if rows
+        .next()
+        .await
+        .map_err(|error| WenlanError::VectorDb(format!("brief summary history row: {error}")))?
+        .is_some()
+    {
+        return Ok(Some(
+            "This summary matches an older one that a newer summary already replaced, so it was not saved. Read the Brief, then hand off a summary of this session's work only."
+                .to_string(),
+        ));
+    }
+    Ok(None)
+}
+
 fn validate_update_request(request: &wenlan_types::BriefUpdateRequest) -> Result<(), WenlanError> {
     if request.space.trim().is_empty() {
         return Err(WenlanError::Validation(
@@ -345,6 +419,9 @@ async fn read_brief(
     conn: &libsql::Connection,
     space_name: &str,
 ) -> Result<Option<wenlan_types::Brief>, WenlanError> {
+    let Some((_, space_name)) = space_by_collision_key(conn, space_name).await? else {
+        return Ok(None);
+    };
     let header = {
         let mut rows = conn
             .query(
@@ -375,7 +452,7 @@ async fn read_brief(
 
     let mut rows = conn
         .query(
-            "SELECT id, text, details, state, added_at, gate, version, confirmed, filled_by_wenlan
+            "SELECT id, text, details, state, added_at, gate, version, confirmed, filled_by_wenlan, updated_at
                FROM brief_items
               WHERE space_id=?1
               ORDER BY CASE state WHEN 'active' THEN 0 ELSE 1 END,
@@ -407,6 +484,7 @@ async fn read_brief(
             details: row.get::<Option<String>>(2).unwrap_or(None),
             state,
             added_at: row.get::<i64>(4).unwrap_or_default(),
+            updated_at: row.get::<i64>(9).unwrap_or_default(),
             gate: row.get::<Option<String>>(5).unwrap_or(None),
             version: row.get::<i64>(6).unwrap_or(1),
             confirmed: row.get::<i64>(7).unwrap_or(1) != 0,
@@ -430,6 +508,15 @@ async fn read_brief(
 }
 
 impl MemoryDB {
+    /// The stored name of the Space a caller's name means, matched the way
+    /// Brief updates match it (letter case and Unicode form ignored).
+    pub async fn brief_space_name(&self, name: &str) -> Result<Option<String>, WenlanError> {
+        let conn = self.conn.lock().await;
+        Ok(space_by_collision_key(&conn, name.trim())
+            .await?
+            .map(|(_, name)| name))
+    }
+
     pub async fn get_brief_by_space_name(
         &self,
         space_name: &str,
@@ -518,24 +605,10 @@ impl MemoryDB {
         }
 
         let now = chrono::Utc::now().timestamp();
-        let space_id = {
-            let existing = {
-                let mut rows = tx
-                    .query(
-                        "SELECT id FROM spaces WHERE name=?1",
-                        libsql::params![request.space.trim()],
-                    )
-                    .await
-                    .map_err(|error| {
-                        WenlanError::VectorDb(format!("brief space lookup: {error}"))
-                    })?;
-                rows.next()
-                    .await
-                    .map_err(|error| WenlanError::VectorDb(format!("brief space row: {error}")))?
-                    .map(|row| row.get::<String>(0).unwrap_or_default())
-            };
-            if let Some(id) = existing {
-                id
+        let (space_id, space_name) = {
+            let existing = space_by_collision_key(&tx, request.space.trim()).await?;
+            if let Some(space) = existing {
+                space
             } else {
                 // A Brief update creates its Space on first use; apply the same
                 // reserved names `create_space` rejects.
@@ -553,7 +626,7 @@ impl MemoryDB {
                 )
                 .await
                 .map_err(|error| WenlanError::VectorDb(format!("brief create space: {error}")))?;
-                id
+                (id, request.space.trim().to_string())
             }
         };
 
@@ -585,9 +658,23 @@ impl MemoryDB {
 
         let mut applied = Vec::new();
         let mut conflicts = Vec::new();
+        let mut warnings: Vec<String> = Vec::new();
         let mut changed = created_brief;
 
         if let Some(summary) = &request.summary {
+            if !created_brief {
+                if let Some(warning) = stale_summary_warning(
+                    &tx,
+                    &space_id,
+                    summary.expected_version,
+                    starting_brief_version,
+                    summary.text.trim(),
+                )
+                .await?
+                {
+                    warnings.push(warning);
+                }
+            }
             let version_matches = if created_brief {
                 summary.expected_version == 0
             } else {
@@ -641,6 +728,13 @@ impl MemoryDB {
                     added_at,
                     gate,
                 } => {
+                    if brief_item_exists(&tx, &space_id, text).await? {
+                        warnings.push(format!(
+                            "Already on this Brief, so it was not added again: {}",
+                            text.trim()
+                        ));
+                        continue;
+                    }
                     let item_id = format!("brief_item_{}", uuid::Uuid::new_v4().simple());
                     let gate = gate
                         .as_deref()
@@ -889,15 +983,15 @@ impl MemoryDB {
         }
 
         let receipt = wenlan_types::BriefUpdateReceipt {
-            space: request.space.trim().to_string(),
+            space: space_name.clone(),
             brief_version: final_brief_version,
             applied,
             conflicts,
             projection_path: None,
-            warnings: Vec::new(),
+            warnings,
         };
         if !receipt.applied.is_empty() {
-            let snapshot = read_brief(&tx, request.space.trim())
+            let snapshot = read_brief(&tx, &space_name)
                 .await?
                 .ok_or_else(|| WenlanError::VectorDb("brief missing after update".into()))?;
             let session_id = match session {
@@ -906,7 +1000,7 @@ impl MemoryDB {
                         &tx,
                         session,
                         None,
-                        Some(request.space.trim()),
+                        Some(&space_name),
                         now,
                         now,
                     )
@@ -1191,6 +1285,9 @@ impl MemoryDB {
         limit: usize,
     ) -> Result<Vec<wenlan_types::BriefHistoryEntry>, WenlanError> {
         let conn = self.conn.lock().await;
+        let Some((_, space_name)) = space_by_collision_key(&conn, space_name).await? else {
+            return Ok(Vec::new());
+        };
         let mut rows = conn
             .query(
                 "SELECT h.brief_version, h.created_at, h.caller_id, h.operation_id,
@@ -1223,6 +1320,9 @@ impl MemoryDB {
         version: i64,
     ) -> Result<Option<wenlan_types::BriefVersionResponse>, WenlanError> {
         let conn = self.conn.lock().await;
+        let Some((_, space_name)) = space_by_collision_key(&conn, space_name).await? else {
+            return Ok(None);
+        };
         let mut rows = conn
             .query(
                 "SELECT h.brief_version, h.created_at, h.caller_id, h.operation_id,
@@ -1230,7 +1330,7 @@ impl MemoryDB {
                    FROM brief_history h
                    JOIN spaces s ON s.id=h.space_id
                   WHERE s.name=?1 AND h.brief_version=?2",
-                libsql::params![space_name, version],
+                libsql::params![space_name.as_str(), version],
             )
             .await
             .map_err(|error| WenlanError::VectorDb(format!("get brief version: {error}")))?;
@@ -1245,7 +1345,7 @@ impl MemoryDB {
         let mut brief: wenlan_types::Brief =
             serde_json::from_str(&row.get::<String>(7).unwrap_or_default())?;
         // The snapshot predates any later Space rename; show the current name.
-        brief.space = space_name.to_string();
+        brief.space = space_name;
         Ok(Some(wenlan_types::BriefVersionResponse { entry, brief }))
     }
 }
@@ -1312,23 +1412,9 @@ impl MemoryDB {
         }
 
         let space_id = {
-            let existing = {
-                let mut rows = tx
-                    .query(
-                        "SELECT id FROM spaces WHERE name=?1",
-                        libsql::params![space_name],
-                    )
-                    .await
-                    .map_err(|error| {
-                        WenlanError::VectorDb(format!("legacy Brief space lookup: {error}"))
-                    })?;
-                rows.next()
-                    .await
-                    .map_err(|error| {
-                        WenlanError::VectorDb(format!("legacy Brief space row: {error}"))
-                    })?
-                    .map(|row| row.get::<String>(0).unwrap_or_default())
-            };
+            let existing = space_by_collision_key(&tx, space_name)
+                .await?
+                .map(|(id, _)| id);
             if let Some(id) = existing {
                 id
             } else {
@@ -1436,4 +1522,32 @@ impl MemoryDB {
             .map_err(|error| WenlanError::VectorDb(format!("legacy Brief commit: {error}")))?;
         Ok(true)
     }
+}
+
+/// The Space a caller-given name means: the exact name first, otherwise the
+/// oldest Space whose name differs only in letter case or Unicode form, so a
+/// handoff to "Wenlan" lands in "wenlan" instead of making a second Space.
+async fn space_by_collision_key(
+    conn: &libsql::Connection,
+    name: &str,
+) -> Result<Option<(String, String)>, WenlanError> {
+    let mut rows = conn
+        .query(
+            "SELECT id, name FROM spaces ORDER BY name = ?1 DESC, created_at, id",
+            libsql::params![name],
+        )
+        .await
+        .map_err(|error| WenlanError::VectorDb(format!("brief space lookup: {error}")))?;
+    let key = crate::export::knowledge::collision_key(name);
+    while let Some(row) = rows
+        .next()
+        .await
+        .map_err(|error| WenlanError::VectorDb(format!("brief space row: {error}")))?
+    {
+        let existing = row.get::<String>(1).unwrap_or_default();
+        if crate::export::knowledge::collision_key(&existing) == key {
+            return Ok(Some((row.get::<String>(0).unwrap_or_default(), existing)));
+        }
+    }
+    Ok(None)
 }

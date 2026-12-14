@@ -59,6 +59,18 @@ pub enum RulesSetupCode {
     /// changes. Only the person uses the shared rules there again, for that
     /// one tool; a full Bring in skips it.
     RuleFileOwnVersion,
+    /// A key Wenlan shared between tools was removed or changed since.
+    KeyShareChanged,
+    /// A write to the tool's files was interrupted; a sync finishes it.
+    WriteInterrupted,
+    /// A delivery to the tool's files failed; a sync tries again.
+    DeliveryFailed,
+    /// An edit made in the tool waits for an answer.
+    ToolEditWaiting,
+    /// The tool's settings file changed since Wenlan wrote it.
+    SettingsChanged,
+    /// A skill's change for this tool waits for an answer.
+    SkillWaiting,
     PersonalFileEdit,
     CompetingPersonalFiles,
     RestoreReview,
@@ -167,6 +179,13 @@ pub enum RulesSetupCode {
     SkillProposalFailed,
     SkillQueueFull,
     AdoptRequired,
+    /// Bring in moved portable Claude Code rules to the shared layer.
+    BroughtInRulesShared,
+    /// Some Claude Code rules stayed local because they name a tool or are
+    /// otherwise unsafe to move independently.
+    BroughtInRulesStayedLocal,
+    /// A Claude Code rule stayed local because the person chose Keep only.
+    BroughtInRulesKeptLocal,
     /// Bring in succeeded, but the sync that follows it in the same request
     /// failed; the next background check tries again.
     AdoptedSyncPending,
@@ -395,10 +414,6 @@ pub struct AdoptRequest {
     pub token: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<std::path::PathBuf>,
-    /// The person also said yes to sharing the servers that may hold a key.
-    /// The server ignores it on the AI confirm route and for agent sessions.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub include_keys: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -440,13 +455,6 @@ pub struct SharingPlan {
     /// Copies another tool already has with the same content.
     #[serde(default)]
     pub already_there: usize,
-    /// Servers that may hold a key. Only a person can share them, with a
-    /// second yes. Names only; no value is ever part of a plan.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub key_servers: Vec<String>,
-    /// Tools those servers would be copied into.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub key_tools: Vec<String>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -496,6 +504,15 @@ pub struct SharingStay {
     pub reason: String,
 }
 
+impl SharingStay {
+    pub const KEY_GUIDANCE: &'static str =
+        "Put the key in an environment variable and refer to it as ${NAME}; then it's shared to the tools that can read an environment reference.";
+
+    pub fn is_key_refusal(&self) -> bool {
+        self.reason.ends_with(Self::KEY_GUIDANCE)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RulesSyncReport {
     pub written: Vec<String>,
@@ -509,6 +526,9 @@ pub struct RulesSyncReport {
     pub kept_in_place: Vec<KeptInPlace>,
     pub proposals: Vec<PullbackCard>,
     pub message: String,
+    /// One-step Undo for rules moved into shared rules during Bring in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bring_in_undo_id: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -590,6 +610,9 @@ pub enum PullbackKind {
 pub struct RulesSetupStatus {
     pub enabled: bool,
     pub adopted: bool,
+    /// One-step Undo receipt for rules moved by Bring in, if still current.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bring_in_undo_id: Option<String>,
     pub can_adopt: bool,
     pub can_restore: bool,
     pub in_sync: bool,
@@ -607,6 +630,8 @@ pub struct RulesSetupStatus {
     pub last_checked_at: Option<i64>,
     #[serde(default)]
     pub tools: Vec<RulesToolStatus>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_key_notices: Vec<String>,
     /// Plain notices about local rules and settings.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notes: Vec<String>,
@@ -621,6 +646,11 @@ pub struct RulesSetupStatus {
     /// be read. `notes` carries the same in plain terminal words.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notice_codes: Vec<RulesSetupNotice>,
+    /// Rules Wenlan added or took out by itself, shown as one quiet line
+    /// each with Undo (UX-SKILL-51). Not proposals and not counted as
+    /// waiting on the person.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applied: Vec<AppliedChangeLine>,
 }
 
 /// One rule plan waiting for the person to confirm it.
@@ -686,6 +716,162 @@ pub struct RulesReviewList {
     /// itself. They need nothing from the person; each can be undone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sent: Vec<ToolChangeSentLine>,
+    /// Rules Wenlan added to, or took out of, the person's tools by itself
+    /// (UX-SKILL-51, UX-SKILL-52). One quiet line each, never a row and
+    /// never counted with what needs the person; each can be undone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub applied: Vec<AppliedChangeLine>,
+    /// Skills the person removed lately. Each can be undone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<SkillRemovedLine>,
+    /// Rule lines added in one tool that Wenlan shared with every tool by
+    /// itself. They need nothing from the person; each can be undone.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_lines: Vec<RuleLinesSharedLine>,
+}
+
+/// `<name> removed from <tools>`, with Undo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillRemovedLine {
+    /// Names this removal for Undo.
+    pub id: String,
+    pub name: String,
+    /// The tools whose copy was taken away, by display name.
+    pub tools: Vec<String>,
+    /// Exact folders taken away, for explaining every affected copy.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
+    /// Seconds since 1970.
+    pub at: u64,
+    /// The removal stopped before Wenlan could prove every folder is safe to expire.
+    #[serde(default)]
+    pub recovery_pending: bool,
+}
+
+/// What a change Wenlan made by itself did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppliedChangeKind {
+    /// `N rules added from your pages`.
+    Added,
+    /// `Wenlan stopped sending N rules that weren't your own words`.
+    TakenOut,
+    /// `<app> changed your rules`: an AI tool's change, applied and told after.
+    Changed,
+}
+
+/// Where a change Wenlan made by itself came from, which words its result
+/// line uses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppliedChangeFrom {
+    /// The person's pages.
+    #[default]
+    Pages,
+    /// The weekly pass: what the person told their tools more than once,
+    /// added to their shared rules. Said without a number.
+    WeeklyPreferences,
+    /// The weekly pass: what went wrong more than once, added to a rule
+    /// read when needed. Said without a number.
+    WeeklyLessons,
+}
+
+impl AppliedChangeFrom {
+    pub fn is_pages(&self) -> bool {
+        *self == Self::Pages
+    }
+
+    /// The plain result line of a weekly change; `None` for pages, whose
+    /// line says how many.
+    pub fn weekly_line(&self) -> Option<&'static str> {
+        match self {
+            Self::Pages => None,
+            Self::WeeklyPreferences => {
+                Some("Added to your rules: what you told your tools more than once")
+            }
+            Self::WeeklyLessons => {
+                Some("Saved as a rule to read when needed: what went wrong more than once")
+            }
+        }
+    }
+}
+
+/// One change Wenlan made to the person's rules by itself, for the result
+/// line and its Undo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppliedChangeLine {
+    /// Names this change for Undo.
+    pub id: String,
+    pub kind: AppliedChangeKind,
+    /// The AI app or tool that made the change, for `Changed` (its own name).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// What the change came from. A weekly change has no number in its line.
+    #[serde(default, skip_serializing_if = "AppliedChangeFrom::is_pages")]
+    pub from: AppliedChangeFrom,
+    /// How many rules.
+    pub count: usize,
+    /// Seconds since 1970.
+    pub at: u64,
+    /// Held back until a tool's file is reviewed. Not shown as done.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
+    /// The rules, in the person's words, for a tool that reads them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub texts: Vec<String>,
+}
+
+/// `GET /api/rules/personal/applied`: the changes Wenlan made by itself, and
+/// what the person undid, so a later pass does not do it again.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppliedChanges {
+    pub changes: Vec<AppliedChangeLine>,
+    /// The words of each rule the person undid, with case, spacing and
+    /// punctuation taken out.
+    #[serde(default)]
+    pub undone: Vec<String>,
+    /// The memories (`preference:<id>`) behind the rules the person undid.
+    /// A pass does not propose a preference in this set again.
+    #[serde(default)]
+    pub undone_memories: Vec<String>,
+}
+
+/// The answer to an Undo of a change Wenlan made by itself.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppliedChangeUndone {
+    pub id: String,
+    pub kind: AppliedChangeKind,
+    /// How many lines the Undo changed.
+    pub count: usize,
+    /// Lines of an addition left in place because they are the person's now.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub kept: usize,
+    /// The change had not been written yet: Undo only stops it from being sent.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
+}
+
+fn is_zero(count: &usize) -> bool {
+    *count == 0
+}
+
+/// `Claude Code added a rule, now also in Codex and Cursor`, with Undo.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RuleLinesSharedLine {
+    /// Names this line for Undo.
+    pub id: String,
+    /// The tool the line was added in, by display name.
+    pub tool: String,
+    /// The other tools that got it, by display name.
+    pub tools: Vec<String>,
+    /// Tools that did not get it yet: their rules file has an edit waiting
+    /// for review, which Wenlan never writes over.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<String>,
+    /// The rule lines as written, each a list item.
+    pub lines: Vec<String>,
+    /// Seconds since 1970.
+    pub at: u64,
 }
 
 /// `Wenlan sent your <tool> change to <name> to <tools>`, with Undo.
@@ -810,6 +996,10 @@ pub struct SkillUpdateTaken {
     pub name: String,
     pub to: String,
     pub tools: Vec<String>,
+    /// Tools the undo did not reach: their rules file has an edit waiting
+    /// for review, so the rule line is still there.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<String>,
 }
 
 /// The selected action and source as shown to the person before approval.
@@ -864,6 +1054,10 @@ pub struct SharedRulesProposalRequest {
 pub const NOTHING_NEW_TO_ADOPT_NOTE: &str =
     "No additional tools, commands, subagents or settings found.";
 
+/// The `code` of the refusal when a shared rule line is no longer listed
+/// (undone, kept, or past its days). A screen words it in the person's
+/// language; the terminal shows the `error` text.
+pub const RULE_LINE_NO_LONGER_LISTED_CODE: &str = "rule_line_no_longer_listed";
 /// A confirmed shared edit is based on a superseded approved revision.
 pub const SHARED_EDIT_STALE_REVISION_CODE: &str = "shared_edit_stale_revision";
 pub const SHARED_EDIT_STALE_REVISION_MESSAGE: &str = "The team's rules changed since this edit. Run `wenlan rules sync`, then confirm it again with `wenlan rules shared-edits`.";

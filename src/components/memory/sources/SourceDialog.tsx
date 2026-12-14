@@ -15,6 +15,8 @@ export default function SourceDialog({title,lead,onClose,children}:{title:string
       .sort((left,right)=>left.compareDocumentPosition(right)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
     controls()[0]?.focus();
     const key=(e:KeyboardEvent)=>{
+      // A question asked in place inside the dialog (InlineConfirm) takes its own Escape: it cancels the question, not the dialog.
+      if(e.key==='Escape'&&e.target instanceof Element&&e.target.closest('[data-own-escape]'))return;
       if(e.key==='Escape'&&!e.isComposing){e.preventDefault();e.stopPropagation();close.current();}
       if(e.key==='Tab'){
         const items=controls();const first=items[0],last=items[items.length-1];

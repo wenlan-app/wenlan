@@ -118,7 +118,9 @@ struct GrowLine {
     general: bool,
 }
 
-fn normalized(text: &str) -> String {
+/// A line's words without case, spacing or punctuation, to tell whether two
+/// lines say the same.
+pub fn normalized(text: &str) -> String {
     text.chars()
         .filter(|c| c.is_alphanumeric())
         .flat_map(char::to_lowercase)
@@ -132,28 +134,49 @@ pub fn meaning_is_consistent(text: &str, quote: &str) -> bool {
     text == quote
 }
 
-/// Which of a page's sentences a rule's quote was taken from: the one sentence
-/// holding the whole quote, or, for a quote across sentences, every sentence
-/// inside it. Compared without case, spacing, punctuation or citation markers.
-/// Empty when the quote matches no sentence of the page as it is now.
+/// A rule must keep the whole sentence, including any negation or condition.
+pub fn whole_sentence_matches(words: &str, text: &str) -> bool {
+    const ENDINGS: [char; 6] = ['.', '!', '?', '。', '！', '？'];
+
+    fn split_ending(s: &str) -> (&str, bool) {
+        let body = s.trim_end_matches(ENDINGS);
+        (body, s[body.len()..].contains(['?', '？']))
+    }
+
+    if !text.trim().is_empty() && words.trim() == text.trim() {
+        return true;
+    }
+    let (text, question) = split_ending(text.trim());
+    !text.is_empty()
+        && crate::authorship::sentence_units(words).iter().any(|unit| {
+            // The splitter can stop between the marks in a mixed ending like "！?".
+            let end = words.len() - words[unit.end..].trim_start_matches(ENDINGS).len();
+            let (sentence, is_question) = split_ending(&words[unit.start..end]);
+            is_question == question
+                && (sentence == text
+                    || bullet(sentence).is_some_and(|(_, item)| item.trim_start() == text)
+                    || sentence.strip_prefix("I said: ") == Some(text))
+        })
+}
+
+/// Match every quoted sentence, in order, without citation markers.
 pub fn sentences_quoted(quote: &str, sentences: &[&str]) -> Vec<usize> {
-    let quote = normalized(&citation_free(quote));
-    if quote.is_empty() {
+    let units = crate::authorship::sentence_units(&citation_free(quote));
+    if units.is_empty() {
         return Vec::new();
     }
-    let texts: Vec<String> = sentences
-        .iter()
-        .map(|text| normalized(&citation_free(text)))
-        .collect();
-    if let Some(idx) = texts.iter().position(|text| text.contains(&quote)) {
-        return vec![idx];
-    }
-    texts
-        .iter()
-        .enumerate()
-        .filter(|(_, text)| !text.is_empty() && quote.contains(text.as_str()))
-        .map(|(idx, _)| idx)
-        .collect()
+    sentences
+        .windows(units.len())
+        .position(|window| {
+            window.iter().zip(&units).all(|(sentence, unit)| {
+                whole_sentence_matches(
+                    &citation_free(sentence).to_lowercase(),
+                    &unit.text.to_lowercase(),
+                )
+            })
+        })
+        .map(|start| (start..start + units.len()).collect())
+        .unwrap_or_default()
 }
 
 /// The text with numbered citation markers (`[1]`, `[12]`) removed. Pages
@@ -330,15 +353,19 @@ pub fn parse_grow(raw: &str, pages: &[SkillPageInput]) -> Vec<SkillLine> {
         // an instruction (it would also fail `meaning_is_consistent`).
         let quote = one_line(&candidate.quote, 500);
         let text = quote.clone();
+        let source = citation_free(&page.text);
+        let redacted = citation_free(&redact_for_model(&page.text));
         if text.len() < 8
             || quote.len() < 8
             || candidate.quote.contains(['\n', '\r'])
-            || !citation_free(&page.text).contains(&quote)
-            || !citation_free(&redact_for_model(&page.text)).contains(&quote)
+            || !source.contains(&quote)
+            || !redacted.contains(&quote)
+            || !whole_sentence_matches(&source, &quote)
+            || !whole_sentence_matches(&redacted, &quote)
             || !meaning_is_consistent(&text, &quote)
             || is_fragment(&quote)
             || points_outside_itself(&quote)
-            || cut_mid_sentence(&citation_free(&page.text), &quote)
+            || cut_mid_sentence(&source, &quote)
             || crate::ai_memory_import::looks_sensitive(&text)
             || crate::ai_memory_import::looks_sensitive(&quote)
             || redact_for_model(&text) != text
@@ -592,7 +619,7 @@ fn rule_bullets(page: &SkillPageInput) -> Vec<(SkillLine, std::ops::Range<usize>
         if normalized(&text).is_empty()
             || STANDALONE_SECRET.is_match(&text)
             || text.contains(TOOL_RULES_END)
-            || !seen.insert(normalized(&text))
+            || !seen.insert((normalized(&text), kind.as_str()))
         {
             continue;
         }
@@ -1122,12 +1149,14 @@ pub fn reconcile_rules_page(
             match found {
                 Some((kind, text)) => {
                     let mut retained = old.clone();
-                    if retained.kind != kind || retained.text != text {
-                        retained.kind = kind;
-                        retained.text = text;
+                    if retained.text != text {
                         retained.person_edited = true;
                     }
-                    if retained.person_edited && seen.insert(retained.id.clone()) {
+                    let kind_changed = retained.kind != kind;
+                    retained.kind = kind;
+                    retained.text = text;
+                    if (retained.person_edited || kind_changed) && seen.insert(retained.id.clone())
+                    {
                         lines.push(retained);
                     }
                 }
@@ -1232,9 +1261,15 @@ pub fn parse_old_skill_suggestions(
                     && existing.lines().any(|line| line == suggestion.old_line)
             }
             SkillLineKind::Pitfall => {
+                let existing = existing.to_lowercase();
+                let pitfall = candidate.line.text.to_lowercase();
                 suggestion.new_pitfall == Some(true)
                     && suggestion.old_line.is_empty()
-                    && !normalized(existing).contains(&normalized(&candidate.line.text))
+                    && !existing
+                        .lines()
+                        .filter_map(bullet)
+                        .any(|(_, item)| item.trim() == pitfall.trim())
+                    && !whole_sentence_matches(&existing, &pitfall)
             }
             SkillLineKind::Rule => false,
         };
@@ -1300,6 +1335,19 @@ pub const TOOL_RULES_HEADING: &str = "My rules";
 /// Most of those a tool's file carries, apart from the cap on page rules.
 pub const PERSON_PREFERENCES_MAX: usize = 30;
 
+/// The heading of the pointer to remembered facts (UX-MEM-8).
+pub const MEMORY_POINTER_HEADING: &str = "Facts from earlier work";
+/// The one line every tool's rule file gets about remembered facts
+/// (UX-MEM-8): where they are and how to look them up. It holds no fact, and
+/// names no one tool, since every tool reads it.
+pub const MEMORY_POINTER_LINE: &str = "Facts from my earlier work are kept in Wenlan, not in \
+     this file. When the work needs one, look it up with recall through the Wenlan connection.";
+
+/// The pointer as the section of a rule file it is written as.
+pub fn memory_pointer_section() -> String {
+    format!("## {MEMORY_POINTER_HEADING}\n\n{MEMORY_POINTER_LINE}\n")
+}
+
 /// Whether a line is one of the person's preferences kept in no Space.
 pub fn is_person_preference_line(line: &SkillLine) -> bool {
     line.source_page_id.is_empty() && line.id.starts_with("preference:")
@@ -1327,119 +1375,6 @@ pub fn tool_rules(lines: &[SkillLine]) -> Vec<String> {
     rules
 }
 
-/// The heading over the rules of one Space, in a tool's own file (UX-SKILL-38).
-pub const SPACE_RULES_HEADING: &str = "Rules for one project";
-/// Most rules one Space adds to a tool's file, and most all Spaces add.
-const SPACE_RULES_MAX: usize = RULES_MAIN_FILE_MAX;
-const SPACE_RULES_TOTAL_MAX: usize = 2 * RULES_MAIN_FILE_MAX;
-
-/// One Space's own rules.
-pub struct ScopedSpaceRules {
-    /// The Space's name: a Git repository folder with this name points at it
-    /// when no mapped folder holds the working folder.
-    pub space: String,
-    pub rules: Vec<SkillLine>,
-}
-
-/// The part of a tool's own file for the rules of one project: how the
-/// project is picked, the way Wenlan itself picks it for a folder
-/// (`wenlan_types::folder_space`: the longest mapped folder first, then the
-/// Git repository's folder name), then one group per Space. `mappings` are
-/// the person's folder mappings in the order defined: a Space name, or
-/// `None` for a folder whose mapping names no registered Space, where Wenlan
-/// goes on to the repository's name. Rules over the caps are left out and counted, so the tool knows
-/// `read_space_rules` has more. `None` when no Space has a rule to give.
-pub fn space_rules_section(
-    spaces: &[ScopedSpaceRules],
-    mappings: &[(std::path::PathBuf, Option<String>)],
-) -> Option<String> {
-    let mut groups = String::new();
-    let mut left = SPACE_RULES_TOTAL_MAX;
-    for scoped in spaces {
-        let all = tool_rule_texts(&scoped.rules, false, usize::MAX).len();
-        if all == 0 {
-            continue;
-        }
-        let rules = tool_rule_texts(&scoped.rules, false, SPACE_RULES_MAX.min(left));
-        left -= rules.len();
-        groups.push_str(&format!("\nProject {}:\n", tool_file_text(&scoped.space)));
-        for rule in &rules {
-            groups.push_str(&format!("- {rule}\n"));
-        }
-        if all > rules.len() {
-            groups.push_str(&format!(
-                "({} more rules of this project are not written here: read_space_rules has them.)\n",
-                all - rules.len()
-            ));
-        }
-    }
-    if groups.is_empty() {
-        return None;
-    }
-    let pick = if mappings.is_empty() {
-        "The project is the one named like the folder of the Git repository your working \
-         folder is in."
-            .to_string()
-    } else {
-        let listed: Vec<String> = mappings
-            .iter()
-            .map(|(folder, space)| match space {
-                Some(space) => format!(
-                    "{} is project {}",
-                    tool_file_text(&folder.to_string_lossy()),
-                    tool_file_text(space)
-                ),
-                None => format!(
-                    "{} is no project",
-                    tool_file_text(&folder.to_string_lossy())
-                ),
-            })
-            .collect();
-        let otherwise = if mappings.iter().any(|(_, space)| space.is_none()) {
-            "Otherwise, or when that folder is no project,"
-        } else {
-            "Otherwise,"
-        };
-        format!(
-            "If your working folder is inside one of these folders, the project is the one of \
-             the longest such folder: {}. {otherwise} the project is the one named like the \
-             folder of the Git repository your working folder is in.",
-            listed.join("; ")
-        )
-    };
-    Some(format!(
-        "## {SPACE_RULES_HEADING}\n\nKept by Wenlan from my own pages. Wenlan rewrites this \
-         part; change the pages, not these lines. Follow at most one group below: the one of \
-         the project your working folder is in. {pick} With no project, or a project with no \
-         group here, follow none of them.\n{groups}"
-    ))
-}
-
-/// How many rules for one project a tool's file holds as written: the "- "
-/// lines under "## Rules for one project" up to the next heading. The
-/// delivery list counts these, so it says what the file has, not what
-/// Wenlan meant to write.
-pub fn space_rules_written(text: &str) -> usize {
-    let heading = format!("## {SPACE_RULES_HEADING}");
-    let Some(start) = text.lines().position(|line| line.trim_end() == heading) else {
-        return 0;
-    };
-    text.lines()
-        .skip(start + 1)
-        .take_while(|line| !line.starts_with("## ") && !line.starts_with("<!--"))
-        .filter(|line| line.starts_with("- "))
-        .count()
-}
-
-/// Marks the one entry among a tool file's generated lines that holds the
-/// part of rules for one project as a whole, not a line of "My rules".
-const SPACE_PART_MARK: &str = "\u{1}wenlan-space-part\u{1}";
-
-/// `section` as an entry of the generated lines a tool file is built from.
-pub fn space_part_entry(section: &str) -> String {
-    format!("{SPACE_PART_MARK}{section}")
-}
-
 /// Marks the one entry among a tool file's generated lines that holds the
 /// team part: the Everywhere rules of the teams this person is on
 /// ([`crate::rulesync_team_part`]), written last in the file.
@@ -1451,6 +1386,24 @@ pub fn team_part_entry(part: &str) -> String {
     format!("{TEAM_PART_MARK}{part}")
 }
 
+/// Marks the entry among a tool file's generated lines that holds the
+/// pointer to remembered facts ([`memory_pointer_section`], UX-MEM-8).
+const MEMORY_POINTER_MARK: &str = "\u{1}wenlan-memory-pointer\u{1}";
+
+/// The pointer to remembered facts as an entry of the generated lines a tool
+/// file is built from.
+pub fn memory_pointer_entry() -> String {
+    format!("{MEMORY_POINTER_MARK}{}", memory_pointer_section())
+}
+
+/// The pointer to remembered facts among the generated lines, when it is
+/// there.
+pub fn memory_pointer(generated: &[String]) -> Option<&str> {
+    generated
+        .iter()
+        .find_map(|entry| entry.strip_prefix(MEMORY_POINTER_MARK))
+}
+
 /// The team part among the generated lines, when there is one.
 pub fn team_part(generated: &[String]) -> Option<&str> {
     generated
@@ -1458,18 +1411,15 @@ pub fn team_part(generated: &[String]) -> Option<&str> {
         .find_map(|entry| entry.strip_prefix(TEAM_PART_MARK))
 }
 
-/// The generated lines without the part of rules for one project and the
-/// team part, and the part of rules for one project when there is one.
-pub fn split_space_part(generated: &[String]) -> (Vec<String>, Option<&str>) {
-    let part = generated
+/// Generated rule lines without the separately rendered team and memory sections.
+pub fn generated_rule_lines(generated: &[String]) -> Vec<String> {
+    generated
         .iter()
-        .find_map(|entry| entry.strip_prefix(SPACE_PART_MARK));
-    let lines = generated
-        .iter()
-        .filter(|entry| !entry.starts_with(SPACE_PART_MARK) && !entry.starts_with(TEAM_PART_MARK))
+        .filter(|entry| {
+            !entry.starts_with(TEAM_PART_MARK) && !entry.starts_with(MEMORY_POINTER_MARK)
+        })
         .cloned()
-        .collect();
-    (lines, part)
+        .collect()
 }
 
 const TOOL_RULES_INTRO: &str = "Kept by Wenlan from my own pages. What I ask for in a \
@@ -1494,15 +1444,9 @@ fn told_section(told: &[String]) -> String {
 /// The block for a tool's own file: the rules used in every Space, one per
 /// line, then what the person told their tools. `None` when there are none.
 pub fn tool_rules_block(lines: &[SkillLine]) -> Option<String> {
-    tool_rules_block_with_space(lines, None)
-}
-
-/// [`tool_rules_block`] with the part of rules for one project
-/// ([`space_rules_section`]) after the every-Space rules.
-pub fn tool_rules_block_with_space(lines: &[SkillLine], space: Option<&str>) -> Option<String> {
     let rules = tool_rule_texts(lines, false, RULES_MAIN_FILE_MAX);
     let told = tool_rule_texts(lines, true, PERSON_PREFERENCES_MAX);
-    if rules.is_empty() && told.is_empty() && space.is_none() {
+    if rules.is_empty() && told.is_empty() {
         return None;
     }
     let mut block = format!("{TOOL_RULES_START}\n");
@@ -1515,11 +1459,9 @@ pub fn tool_rules_block_with_space(lines: &[SkillLine], space: Option<&str>) -> 
             block.push_str(&format!("- {rule}\n"));
         }
     }
-    if let Some(space) = space {
-        block.push('\n');
-        block.push_str(space);
-    }
     block.push_str(&told_section(&told));
+    block.push('\n');
+    block.push_str(&memory_pointer_section());
     block.push_str(TOOL_RULES_END);
     Some(block)
 }
@@ -1529,18 +1471,9 @@ pub fn tool_rules_block_with_space(lines: &[SkillLine], space: Option<&str>) -> 
 /// file; Wenlan's managed mark is the line right after it. `None` when there
 /// are no rules.
 pub fn tool_rules_owned_file(lines: &[SkillLine], front_matter: Option<&str>) -> Option<String> {
-    tool_rules_owned_file_with_space(lines, front_matter, None)
-}
-
-/// [`tool_rules_owned_file`] with the part of rules for one project.
-pub fn tool_rules_owned_file_with_space(
-    lines: &[SkillLine],
-    front_matter: Option<&str>,
-    space: Option<&str>,
-) -> Option<String> {
     let rules = tool_rule_texts(lines, false, RULES_MAIN_FILE_MAX);
     let told = tool_rule_texts(lines, true, PERSON_PREFERENCES_MAX);
-    if rules.is_empty() && told.is_empty() && space.is_none() {
+    if rules.is_empty() && told.is_empty() {
         return None;
     }
     let mut file = format!(
@@ -1553,11 +1486,9 @@ pub fn tool_rules_owned_file_with_space(
             file.push_str(&format!("- {rule}\n"));
         }
     }
-    if let Some(space) = space {
-        file.push('\n');
-        file.push_str(space);
-    }
     file.push_str(&told_section(&told));
+    file.push('\n');
+    file.push_str(&memory_pointer_section());
     Some(file)
 }
 

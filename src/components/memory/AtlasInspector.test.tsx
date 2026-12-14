@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { archiveEntities, restoreEntities } from "../../lib/tauri";
 import { i18n } from "../../i18n";
 import type { GraphEdge, GraphNode } from "../../lib/graph/model";
 import AtlasInspector from "./AtlasInspector";
+
+const toastMock = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast: toastMock }));
+vi.mock("../../lib/tauri", () => ({ archiveEntities: vi.fn(), restoreEntities: vi.fn() }));
 
 const node = (id: string, kind: GraphNode["kind"], name: string, entityType = "person"): GraphNode => ({
   id, kind, name, entityType, confirmed: true, degree: 1, space: "test", createdAt: 1, updatedAt: 1,
@@ -29,13 +35,49 @@ function renderInspector(overrides: Partial<React.ComponentProps<typeof AtlasIns
     user: userEvent.setup(),
     onSelect,
     onClose,
-    ...render(<AtlasInspector node={selected} neighbors={neighbors} edges={edges} onSelect={onSelect} onClose={onClose} {...overrides} />),
+    ...render(<QueryClientProvider client={new QueryClient()}><AtlasInspector node={selected} neighbors={neighbors} edges={edges} onSelect={onSelect} onClose={onClose} {...overrides} /></QueryClientProvider>),
   };
 }
 
-beforeEach(async () => { await i18n.changeLanguage("en"); });
+beforeEach(async () => { vi.clearAllMocks(); await i18n.changeLanguage("en"); });
 
 describe("AtlasInspector", () => {
+  it("archives a topic from its inspector and offers Undo, which puts it back", async () => {
+    vi.mocked(archiveEntities).mockResolvedValue({ affected: 1 } as never);
+    vi.mocked(restoreEntities).mockResolvedValue({ affected: 1 } as never);
+    const { user, onClose } = renderInspector();
+    await user.click(screen.getByRole("button", { name: "Archive" }));
+    expect(archiveEntities).toHaveBeenCalledWith({ ids: ["entity-selected"], dry_run: false });
+    await vi.waitFor(() => expect(onClose).toHaveBeenCalled());
+    const [message, options] = toastMock.mock.calls[0];
+    expect(message).toBe("Selected archived");
+    options.action.onClick();
+    await vi.waitFor(() => expect(restoreEntities).toHaveBeenCalledWith({ ids: ["entity-selected"], dry_run: false }));
+  });
+
+  it("reads every list a topic shows in again after Archive and after Undo, as the topic page does", async () => {
+    vi.mocked(archiveEntities).mockResolvedValue({ affected: 1 } as never);
+    vi.mocked(restoreEntities).mockResolvedValue({ affected: 1 } as never);
+    const client = new QueryClient();
+    const invalidate = vi.spyOn(client, "invalidateQueries");
+    const user = userEvent.setup();
+    render(<QueryClientProvider client={client}><AtlasInspector node={selected} neighbors={neighbors} edges={edges} onSelect={vi.fn()} onClose={vi.fn()} /></QueryClientProvider>);
+    const keys = () => invalidate.mock.calls.map(([filter]) => (filter?.queryKey as string[])[0]);
+    await user.click(screen.getByRole("button", { name: "Archive" }));
+    await vi.waitFor(() => expect(toastMock).toHaveBeenCalled());
+    for (const key of ["pages", "recent-concepts", "spaces-page-counts", "entityDetail", "knowledge-graph"]) expect(keys()).toContain(key);
+    invalidate.mockClear();
+    toastMock.mock.calls[0][1].action.onClick();
+    await vi.waitFor(() => expect(restoreEntities).toHaveBeenCalled());
+    await vi.waitFor(() => expect(keys()).toContain("pages"));
+    for (const key of ["recent-concepts", "spaces-page-counts", "entityDetail", "knowledge-graph"]) expect(keys()).toContain(key);
+  });
+
+  it("offers no Archive on a page or a memory", () => {
+    renderInspector({ node: node("page:p1", "page", "A page") });
+    expect(screen.queryByRole("button", { name: "Archive" })).not.toBeInTheDocument();
+  });
+
   it("groups connections in page, entity, memory order and shows directional relation context", () => {
     renderInspector();
     const sections = screen.getAllByRole("region");

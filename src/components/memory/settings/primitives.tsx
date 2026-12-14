@@ -2,6 +2,7 @@
 import { cloneElement, useId, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { SettingsHelp } from "./SettingsHelp";
+import { CommandText } from "../../../web/CommandText";
 
 export function Toggle({
   enabled,
@@ -110,7 +111,7 @@ type SettingRowProps = SettingRowBaseProps &
     // Toggle row. `valueUnknown` is for the case where the current value
     // could not be read at all — see `Toggle`.
     | { enabled: boolean; onToggle: () => void; valueUnknown?: boolean; unknownState?: "loading" | "saving" | "unavailable"; control?: never }
-    | { control: React.ReactNode; enabled?: never; onToggle?: never } // custom-control row
+    | { control?: React.ReactNode; enabled?: never; onToggle?: never } // custom-control row; no control = a row that only explains
   );
 
 export function SettingRow(props: SettingRowProps) {
@@ -136,7 +137,7 @@ export function SettingRow(props: SettingRowProps) {
 
   return (
     <div className="settings-row px-5 py-4">
-      <div className={`settings-row-content flex items-start justify-between gap-4 ${hasDetails ? "settings-row-content-has-details" : ""} ${inlineControl ? "settings-row-content-inline" : ""} ${"control" in props && !hasDetails && !inlineControl ? "max-sm:flex-col max-sm:items-stretch" : ""}`}>
+      <div className={`settings-row-content flex items-start justify-between gap-4 ${hasDetails ? "settings-row-content-has-details" : ""} ${inlineControl ? "settings-row-content-inline" : ""} ${props.control !== undefined && !hasDetails && !inlineControl ? "max-sm:flex-col max-sm:items-stretch" : ""}`}>
         <div className="settings-row-copy min-w-0">
           {hasDetails ? (
             <div className="settings-row-title-line">
@@ -158,8 +159,8 @@ export function SettingRow(props: SettingRowProps) {
             </p>
           )}
         </div>
-        <div className={`settings-row-control mt-0.5 ${"control" in props ? `settings-row-control-custom min-w-0 max-w-full ${inlineControl ? "shrink-0" : "max-sm:w-full"}` : "shrink-0"}`}>
-          {"control" in props ? (
+        {(props.enabled !== undefined || props.control !== undefined) && <div className={`settings-row-control mt-0.5 ${props.control !== undefined ? `settings-row-control-custom min-w-0 max-w-full ${inlineControl ? "shrink-0" : "max-sm:w-full"}` : "shrink-0"}`}>
+          {props.enabled === undefined ? (
             props.control
           ) : (
             <Toggle
@@ -172,7 +173,7 @@ export function SettingRow(props: SettingRowProps) {
               aria-describedby={describedBy}
             />
           )}
-        </div>
+        </div>}
       </div>
       {detailsSummary && <p id={detailsSummaryId} className="settings-row-details-summary">{detailsSummary}</p>}
       {statusLine && <div className="mt-2">{statusLine}</div>}
@@ -858,24 +859,17 @@ export function StatusChip({ state, label }: StatusChipProps) {
 }
 
 /**
- * What the owner's web build shows where a control needs the desktop app (a
- * native file picker, the OS, this computer's AI tools). A plain line, never a
- * button that fails or a red error.
+ * What the owner's web build shows where a step only this computer can do (an
+ * OS login item, an AI tool's own settings file, a key in the keychain): the
+ * terminal command that does it, as code. Never a button that fails.
  */
-export function AppOnlyNote({ className }: { className?: string }) {
-  const { t } = useTranslation();
+export function WebCommandNote({ i18nKey, command, className }: { i18nKey: string; command: string; className?: string }) {
   return (
-    <p
-      data-testid="settings-app-only"
-      className={className}
-      style={{
-        fontFamily: "var(--mem-font-body)",
-        fontSize: "var(--mem-text-sm)",
-        color: "var(--mem-text-secondary)",
-        lineHeight: 1.5,
-      }}
-    >
-      {t("settings.appOnly")}
-    </p>
+    <CommandText
+      i18nKey={i18nKey}
+      command={command}
+      className={`settings-web-command ${className ?? ""}`.trim()}
+      data-testid="settings-web-command"
+    />
   );
 }

@@ -12,6 +12,7 @@ import {
 import ContentRenderer from "./ContentRenderer";
 import { ARCHIVED_MEMORY_OPACITY } from "./archivedMemoryOpacity";
 import { resolveAgentDisplayName } from "../../lib/agents";
+import { holdReasonText } from "../../lib/heldResults";
 import "./memoryListReading.css";
 
 interface MemoryListRowProps {
@@ -47,7 +48,9 @@ export default function MemoryListRow({
   const isConversationText = memory.conversation_text === true;
   const facetType = isConversationText ? "fact" : (memory.memory_type ?? "fact");
   const tier = STABILITY_TIERS[facetType] ?? "ephemeral";
-  const isConfirmed = memory.stability === "confirmed" || (!memory.stability && memory.confirmed);
+  // A memory on hold waits for the person's yes, so it offers Confirm even
+  // when it was confirmed before.
+  const isConfirmed = !memory.on_hold && (memory.stability === "confirmed" || (!memory.stability && memory.confirmed));
   const rowTitle = memory.title || memory.content || t("memoryList.untitledMemory");
   const handleOpen = () => onClick?.(memory.source_id);
   const handleKeyDown = (event: React.KeyboardEvent<HTMLElement>) => {
@@ -147,8 +150,11 @@ export default function MemoryListRow({
           </button>
           {/* Archive-superseded: kept visible but muted, so say why. Opacity
               alone is overloaded here, so the row needs words too. */}
-          {(isConversationText || memory.domain || memory.pinned || memory.is_archived) && (
+          {(isConversationText || memory.domain || memory.pinned || memory.is_archived || memory.on_hold) && (
             <div className="memory-list-row-context">
+              {memory.on_hold && (
+                <span className="memory-list-row-archived" title={t("memoryDetail.onHold", { reason: holdReasonText(t, memory.on_hold) })}>{t("memoryList.onHold")}</span>
+              )}
               {isConversationText && (
                 <span data-testid="memory-list-row-conversation-text">{t("memoryList.conversationText")}</span>
               )}

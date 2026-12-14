@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { isZoteroUnreachable } from "../lib/zoteroError";
 import { liveInvoke } from "./live-invoke";
 
 describe("production browser adapter", () => {
@@ -11,6 +12,21 @@ describe("production browser adapter", () => {
     vi.stubGlobal("fetch", fetch);
     await expect(liveInvoke("get_background_ai_enabled")).resolves.toBe(true);
     expect(fetch).toHaveBeenCalledWith("/api/config", expect.objectContaining({ method: "GET" }));
+  });
+
+  it("returns the version array for an encoded memory source ID", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const versions = [{ source_id: "mem/one", title: "Earlier note" }];
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ versions })));
+    vi.stubGlobal("fetch", fetch);
+
+    await expect(
+      liveInvoke("get_version_chain_cmd", { sourceId: "mem/a b" }),
+    ).resolves.toEqual(versions);
+    expect(fetch).toHaveBeenCalledWith(
+      "/api/memory/mem%2Fa%20b/versions",
+      expect.objectContaining({ method: "GET" }),
+    );
   });
 
   it("stores distinct manual captures with the authored body and returns the chunk count", async () => {
@@ -27,6 +43,57 @@ describe("production browser adapter", () => {
     expect(first).toMatchObject({ source: "memory", title: "First line", content: req.content, tags: req.tags, metadata: { capture_source: "manual", tags: "a,b", domain: "work" } });
     expect(first.source_id).toMatch(/^manual_/);
     expect(first.source_id).not.toBe(second.source_id);
+  });
+
+  it("tells Zotero being unreachable from the daemon's other 502 replies", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "request Zotero local API" }), { status: 502 })));
+    expect(isZoteroUnreachable(await liveInvoke("list_zotero_collections").catch((error) => error))).toBe(true);
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "Zotero server identity does not match the selected library" }), { status: 502 })));
+    const other = (await liveInvoke("list_zotero_collections").catch((error) => error)) as Error;
+    expect(isZoteroUnreachable(other)).toBe(false);
+    expect(other.message).toContain("identity does not match");
+  });
+
+  it("reaches the model, the key and Web access through the daemon", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const calls: string[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      calls.push(`${init?.method} ${url} ${init?.body ?? ""}`);
+      const body = url.endsWith("/api/setup/status") ? { anthropic_key_configured: true } : { ok: true };
+      return new Response(JSON.stringify(body), { status: 200 });
+    }));
+    await liveInvoke("download_on_device_model", { modelId: "qwen3-4b" });
+    expect(await liveInvoke("get_api_key")).toBe("••••••••");
+    await liveInvoke("set_api_key", { key: " sk-fake " });
+    await liveInvoke("set_api_key", { key: "" });
+    await liveInvoke("toggle_remote_access", { enabled: false });
+    await expect(liveInvoke("toggle_remote_access", { enabled: true })).rejects.toThrow();
+    expect(calls).toEqual([
+      'POST /api/on-device-model/download {"model_id":"qwen3-4b"}',
+      "GET /api/setup/status ",
+      'PUT /api/setup/anthropic-key {"api_key":"sk-fake"}',
+      "DELETE /api/setup/anthropic-key ",
+      "POST /api/remote-link/stop {}",
+    ]);
+  });
+
+  it("asks for Web access as the person, and shows retrying as starting", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const seen: { url: string; headers: Record<string, string> }[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      seen.push({ url, headers: Object.fromEntries(new Headers(init?.headers).entries()) });
+      return new Response(JSON.stringify(url.endsWith("/status") ? { status: "retrying", attempt: 2, retry_reason: "authorization_rejected" } : { status: "off" }), { status: 200 });
+    }));
+    expect(await liveInvoke("get_remote_access_status")).toEqual({ status: "starting", retry_reason: "authorization_rejected" });
+    const key = "ab".repeat(32);
+    sessionStorage.setItem("wenlan-person-key", key);
+    await liveInvoke("toggle_remote_access", { enabled: false });
+    sessionStorage.removeItem("wenlan-person-key");
+    expect(seen.map((call) => call.url)).toEqual(["/api/remote-link/status", "/api/remote-link/stop"]);
+    for (const call of seen) expect(call.headers["x-wenlan-caller"]).toBe("person");
+    expect(seen[0].headers["x-wenlan-person-key"]).toBeUndefined();
+    expect(seen[1].headers["x-wenlan-person-key"]).toBe(key);
   });
 
   it("rejects unmapped and native-only commands instead of returning fixtures", async () => {
@@ -49,6 +116,14 @@ describe("owner web settings mappings", () => {
       return { url, method: init.method, body: init.body ? JSON.parse(String(init.body)) : undefined };
     };
   }
+
+  it("previews and removes only the folders the person confirmed", async () => {
+    const last = stubDaemon({ folders: ["~/.agents/skills/a", "~/.codex/skills/a"], shared: true });
+    await expect(liveInvoke("skills_remove_preview", { name: "a", tool: "codexcli" })).resolves.toEqual({ folders: ["~/.agents/skills/a", "~/.codex/skills/a"], shared: true });
+    expect(last()).toEqual({ url: "/api/skills/registry/remove/preview", method: "POST", body: { name: "a", tool: "codexcli" } });
+    await liveInvoke("skills_remove", { name: "a", tool: "codexcli", shared: true, expectedFolders: ["~/.agents/skills/a", "~/.codex/skills/a"] });
+    expect(last()).toEqual({ url: "/api/skills/registry/remove", method: "POST", body: { name: "a", tool: "codexcli", shared: true, expectedFolders: ["~/.agents/skills/a", "~/.codex/skills/a"] } });
+  });
 
   it("updates the profile with the Tauri command's fields, not its id", async () => {
     const last = stubDaemon({ id: "p1" });
@@ -189,6 +264,89 @@ describe("person key (UX-SKILL-13)", () => {
     const [gesture, read] = fetch.mock.calls as unknown as [string, RequestInit][];
     expect(gesture[1].headers).toMatchObject({ "x-wenlan-caller": "person", [PERSON_KEY_HEADER]: KEY });
     expect(read[1].headers ?? {}).not.toHaveProperty(PERSON_KEY_HEADER);
+  });
+
+  it("UX-RULE-SHARE-4: the owner's offers list and decision go out as the person", async () => {
+    const { liveInvoke } = await import("./live-invoke");
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async () => new Response("[]"));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("team_rules_proposals");
+    await liveInvoke("team_rules_decide", { id: "a/b", accept: true });
+    await liveInvoke("team_rules_decide", { id: "c", accept: false });
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([url, init]) => [url, init.method, init.body ? JSON.parse(String(init.body)) : undefined])).toEqual([
+      ["/api/team/rules/proposals", "POST", {}],
+      ["/api/team/rules/proposals/a%2Fb/decision", "POST", { accept: true }],
+      ["/api/team/rules/proposals/c/decision", "POST", { accept: false }],
+    ]);
+    for (const [, init] of calls) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
+  });
+
+  it("UX-RULE-SHARE-6: making someone an admin, and taking it back, goes out as the person", async () => {
+    const fetch = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("team_set_admin", { id: "m/1", admin: true });
+    await liveInvoke("team_set_admin", { id: "m2", admin: false });
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([url, init]) => [url, init.method, init.body ? JSON.parse(String(init.body)) : undefined])).toEqual([
+      ["/daemon/api/team/members/m%2F1/admin", "PUT", { admin: true }],
+      ["/daemon/api/team/members/m2/admin", "PUT", { admin: false }],
+    ]);
+    for (const [, init] of calls) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
+  });
+
+  it("UX-RULE-SHARE-8: lock and unlock go out as the person with the lock they saw, naming a team elsewhere only when there is one", async () => {
+    const { liveInvoke } = await import("./live-invoke");
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("team_rules_lock", { space: "everyone", heading: "Never push to main", reason: "safety", head: "h1", team: null, undo: "" });
+    await liveInvoke("team_rules_lock", { space: "Roadmap", heading: "Keys", reason: "permissions", head: "h2", team: "https://team.example.test", undo: "" });
+    await liveInvoke("team_rules_unlock", { space: "everyone", heading: "Never push to main", team: null, undo: "2026-12-11T09:00:00Z", copies: [] });
+    await liveInvoke("team_rules_unlock", { space: "everyone", heading: "Keys", team: null, undo: "2026-12-11T09:00:00Z", copies: ["2026-12-11T09:00:00Z", "2026-12-12T09:00:00Z"] });
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([url, init]) => [url, init.method, init.body ? JSON.parse(String(init.body)) : undefined])).toEqual([
+      ["/api/team/rules/locks", "POST", { space: "everyone", heading: "Never push to main", reason: "safety", head: "h1", undo: "" }],
+      ["/api/team/rules/locks", "POST", { space: "Roadmap", heading: "Keys", reason: "permissions", head: "h2", team: "https://team.example.test", undo: "" }],
+      ["/api/team/rules/unlock", "POST", { space: "everyone", heading: "Never push to main", undo: "2026-12-11T09:00:00Z" }],
+      ["/api/team/rules/unlock", "POST", { space: "everyone", heading: "Keys", undo: "2026-12-11T09:00:00Z", copies: ["2026-12-11T09:00:00Z", "2026-12-12T09:00:00Z"] }],
+    ]);
+    for (const [, init] of calls) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
+  });
+
+  it("UX-SKILL-SHARE-3: the owner's skill share, stop and list go out as the person", async () => {
+    const { liveInvoke } = await import("./live-invoke");
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("team_skills_shared");
+    await liveInvoke("team_skills_share", { name: "ship", space: "everyone" });
+    await liveInvoke("team_skills_share", { name: "ship", space: "everyone", replace: true });
+    await liveInvoke("team_skills_unshare", { name: "ship" });
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([url, init]) => [url, init.method ?? "GET", init.body ? JSON.parse(String(init.body)) : undefined])).toEqual([
+      ["/api/team/skills/shared", "GET", undefined],
+      ["/api/team/skills/share", "POST", { name: "ship", space: "everyone" }],
+      ["/api/team/skills/share", "POST", { name: "ship", space: "everyone", replace: true }],
+      ["/api/team/skills/unshare", "POST", { name: "ship" }],
+    ]);
+    for (const [, init] of calls) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
+  });
+
+  it("UX-SKILL-SHARE-4: the owner's answer to a skill offer goes out as the person", async () => {
+    const { liveInvoke } = await import("./live-invoke");
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("team_skills_decide", { id: "a/b", accept: true });
+    await liveInvoke("team_skills_decide", { id: "c", accept: false });
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([url, init]) => [url, init.method, init.body ? JSON.parse(String(init.body)) : undefined])).toEqual([
+      ["/api/team/skills/offers/a%2Fb/decision", "POST", { accept: true }],
+      ["/api/team/skills/offers/c/decision", "POST", { accept: false }],
+    ]);
+    for (const [, init] of calls) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
   });
 
   it("ux_skill_13 without a key the gesture goes out with the marker only", async () => {

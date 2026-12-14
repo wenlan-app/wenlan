@@ -75,7 +75,10 @@ const pathToken = /"[^"\r\n]*[\\/][^"\r\n]*"|'[^'\r\n]*[\\/][^'\r\n]*'|\S*[\\/]\
 /** The one path a preview shows whole: a rule read when needed, which Wenlan
  *  keeps in its own folder under home and names with lowercase letters, digits and dashes. */
 const readWhenNeededPath = /^~\/\.wenlan\/rules\/[a-z0-9-]{1,64}\.md$/u;
-const isPath = (token: string) => token !== "/" && token !== "\\" && !readWhenNeededPath.test(token);
+/** A slash word such as "/eli5," names a command the person types; it holds one segment, so
+ *  it is text to read, not a place on disk, and is shown as written. */
+const slashWord = /^[("'`[]*\/[A-Za-z][\w-]*[)"'`\].,;:!?]*$/u;
+const isPath = (token: string) => token !== "/" && token !== "\\" && !readWhenNeededPath.test(token) && !slashWord.test(token);
 /** In the Bring in preview, a path to a Markdown file shows its file name
  *  alone, after "…", so a changed pointer line still says which file it reads. Quotes, backticks
  *  and a Markdown link's text and brackets around it stay; none holds a slash. */
@@ -106,13 +109,20 @@ export function toolList(language: string | undefined, names: readonly string[])
     .replace(/([和与])([\p{Script=Latin}\d(])/gu, "$1 $2");
 }
 
+/** A Chinese line puts a space only where a Latin name meets a Chinese word:
+ *  the text keeps one trailing space after a Latin name, none after Chinese
+ *  words, so a template writes "{{names}}共有" and never a stray gap. */
+export function latinGap(language: string | undefined, text: string): string {
+  return language?.startsWith("zh") && /[\p{Script=Latin}\d)]$/u.test(text) ? `${text} ` : text;
+}
+
 /** The tool lists a line can show, longest first: every name, then fewer
  *  names and "and N more", so a narrow row can pick the first that fits
  *  (FitText). */
 export function toolListsToFit(t: TFunction, language: string | undefined, names: readonly string[]): string[] {
   const lists = [toolList(language, names)];
   for (let shown = names.length - 1; shown >= 1; shown -= 1) {
-    lists.push(t("rulesSetup.need.andMore", { tools: names.slice(0, shown).join(language?.startsWith("zh") ? "、" : ", "), count: names.length - shown }));
+    lists.push(t("rulesSetup.need.andMore", { tools: latinGap(language, names.slice(0, shown).join(language?.startsWith("zh") ? "、" : ", ")), count: names.length - shown }));
   }
   return lists;
 }

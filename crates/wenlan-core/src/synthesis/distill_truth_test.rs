@@ -43,7 +43,7 @@ async fn refresh_page_skips_re_distill_for_a_page_the_automatic_reader_may_not_s
         None,
         "original body",
         None,
-        None,
+        Some("test"),
         &["mem_gate_seed"],
         &now,
     )

@@ -79,7 +79,7 @@ export function baseResponse(command: string, args: unknown, context: BaseRespon
       ],
       everyday: { job: "everyday", lane: "none", model: null, mode: "unconfigured", available: false },
       synthesis: { job: "synthesis", lane: "none", model: null, mode: "unconfigured", available: false },
-      refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+      refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
     };
     case "get_resolved_routing": return resolvedRouting();
     // No fixture Space is bound to a repository or has code pages to offer.
@@ -111,6 +111,8 @@ export function baseResponse(command: string, args: unknown, context: BaseRespon
     // off prevents fixture navigation from inventing a suggestion or usage.
     case "get_skills_from_library_enabled": return false;
     case "set_skills_from_library": return null;
+    case "get_weekly_rules_enabled": return true;
+    case "set_weekly_rules": return null;
     case "list_space_rules_suggestions": case "list_skill_suggestions": case "list_skill_borrow_records": return [];
     case "get_rules_delivery": return { tools: [] };
     case "get_space_rules": return { space_id: "", space_name: optionalString(args, "space") ?? "", rules_page_id: null, lines: [] };
@@ -153,6 +155,10 @@ export function baseResponse(command: string, args: unknown, context: BaseRespon
     case "get_ai_memory_import": return { found: [], ready: false, import: null };
     case "start_ai_memory_import": return { at: 0, last_at: 0, counts: { read: 0, sensitive: 0, not_knowledge: 0, already: 0, added: 0, conflicts: 0, undecided: 0, updated: 0, removed: 0, waiting: 0 }, by_tool: [] };
     case "stop_ai_memory_import": return { undone: null };
+    // Nothing came in, so there is nothing to tell.
+    case "tell_ai_memory_import": return { notice: null };
+    // Following is off in the fixture, so there is no tool to undo or follow.
+    case "undo_ai_memory_tool": case "follow_ai_memory_tool": throw new TauriMockArgumentError(command, "tool");
     case "move_session_thing": throw new TauriMockArgumentError(command, "fromThingId");
     case "list_communities": return { schema_version: COMMUNITY_READ_SCHEMA_VERSION, communities: [], next_cursor: null };
     case "list_community_members": return { schema_version: COMMUNITY_READ_SCHEMA_VERSION, members: [], next_cursor: null };

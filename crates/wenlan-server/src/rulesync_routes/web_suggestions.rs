@@ -2,8 +2,10 @@
 //! A web app's suggestions for the person's shared rules and saved skills.
 //!
 //! The owner's whole-library web connection may suggest a replacement for
-//! the shared rules or for one saved skill. Each suggestion becomes a card
-//! that waits for the person in the Wenlan app and never expires. This
+//! the shared rules or for one saved skill. A plain rules suggestion goes on
+//! by itself and the person is told after, with Undo (UX-SKILL-36); anything
+//! else becomes a card that waits for the person and never expires, and a
+//! newer suggestion for the same item replaces an older waiting one. This
 //! module keeps one record per item (`rules:shared`, `skill:<name>`) with
 //! the server's hash of the suggested text and the person's answer, so the
 //! app can tell whether its edit is still waiting, was taken, or was turned
@@ -39,7 +41,6 @@ pub(crate) const APP_HEADER: &str = "x-wenlan-web-app";
 const RECORDS_FILE: &str = "web-suggestions.json";
 const RULES_KEY: &str = "rules:shared";
 const SKILL_KEY_PREFIX: &str = "skill:";
-const MAX_PENDING_PER_APP: usize = 5;
 const MAX_CONTENT_BYTES: usize = 32 * 1024;
 const MAX_APP_NAME_CHARS: usize = 64;
 const HASH_CHARS: usize = 16;
@@ -67,10 +68,6 @@ impl WebRefusal {
     pub(crate) const SCOPE: Self =
         Self("This skill has a different copy for each tool. Change it in the Wenlan app.");
     const DECLINED: Self = Self("The person already declined this exact change.");
-    const WAITING: Self = Self("A suggestion for this is still waiting for the person.");
-    const TOO_MANY: Self = Self(
-        "This app already has 5 suggestions waiting for the person. Wait for answers before sending more.",
-    );
     const MARKERS: Self = Self(
         "The rules block needs exactly one begin marker line first and one end marker line last.",
     );
@@ -263,14 +260,36 @@ pub(crate) fn settle(setup: &Setup, card_id: &str, status: WebSuggestionStatus) 
     }
 }
 
+/// The person undid the change that went on for this suggestion: it reads
+/// as turned down. Called after the setup lock is released, like [`settle`].
+pub(crate) fn settle_undone(setup: &Setup, card_id: &str) {
+    if let Err(error) = settle_from(
+        setup,
+        card_id,
+        WebSuggestionStatus::Accepted,
+        WebSuggestionStatus::Declined,
+    ) {
+        tracing::warn!(%error, "[rules] could not record the undo of a web suggestion");
+    }
+}
+
 fn try_settle(setup: &Setup, card_id: &str, status: WebSuggestionStatus) -> Result<()> {
+    settle_from(setup, card_id, WebSuggestionStatus::Pending, status)
+}
+
+fn settle_from(
+    setup: &Setup,
+    card_id: &str,
+    from: WebSuggestionStatus,
+    status: WebSuggestionStatus,
+) -> Result<()> {
     let _guard = RECORDS_LOCK
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let (mut records, seen) = load(setup)?;
     let mut changed = false;
     for record in records.values_mut() {
-        if record.card_id == card_id && record.status == WebSuggestionStatus::Pending {
+        if record.card_id == card_id && record.status == from {
             record.status = status;
             changed = true;
         }
@@ -798,21 +817,26 @@ pub(super) fn suggest_on(
                     base_changed: existing.base_changed,
                     base_conflict: existing.base_conflict,
                     duplicate: true,
+                    told: None,
                 });
             }
-            WebSuggestionStatus::Pending => return Err(WebRefusal::WAITING.into()),
+            // A text the person turned down stays refused, even while a
+            // newer suggestion waits (its record carries the declined ones).
             _ if existing.declined(&hash) => return Err(WebRefusal::DECLINED.into()),
+            // A newer suggestion for the same item replaces the waiting one.
+            WebSuggestionStatus::Pending => {
+                if key == RULES_KEY {
+                    super::personal_rules::discard_plan(setup, &existing.card_id)?;
+                } else {
+                    crate::rulesync_registry::discard_web_skill(setup, &existing.card_id)?;
+                }
+            }
             _ => (),
         }
     }
-    let waiting = records
-        .values()
-        .filter(|record| record.status == WebSuggestionStatus::Pending && record.app == app)
-        .count();
-    if waiting >= MAX_PENDING_PER_APP {
-        return Err(WebRefusal::TOO_MANY.into());
-    }
 
+    let told: Option<String>;
+    let mut applied = false;
     let (card_id, base_changed, base_conflict, discard): (String, bool, bool, DiscardCard) =
         match checked {
             Checked::Rules {
@@ -833,6 +857,29 @@ pub(super) fn suggest_on(
                     inputs.generated,
                     &inputs.render,
                 )?;
+                // A plain change goes on by itself; otherwise it stays a card.
+                let outcome = setup
+                    .apply_ai_plan_blocking(&plan, Some(app), inputs.generated, &inputs.render)
+                    .inspect_err(|_| {
+                        // Without its record the card would answer nothing.
+                        if let Err(error) = super::personal_rules::discard_plan(setup, &plan.id) {
+                            tracing::warn!(%error, "[rules] could not withdraw an unrecorded web suggestion");
+                        }
+                    })?;
+                if matches!(
+                    outcome,
+                    super::personal_rules::applied::AiPlanOutcome::Declined
+                ) {
+                    // The person turned this text down (the record may no
+                    // longer list it): refuse it, never file it as a card.
+                    super::personal_rules::discard_plan(setup, &plan.id)?;
+                    return Err(WebRefusal::DECLINED.into());
+                }
+                told = Some(outcome.told());
+                applied = matches!(
+                    outcome,
+                    super::personal_rules::applied::AiPlanOutcome::Applied { .. }
+                );
                 (
                     plan.id,
                     base_changed,
@@ -863,6 +910,10 @@ pub(super) fn suggest_on(
                         WebRefusal::INVALID.into()
                     }
                 })?;
+                told = Some(format!(
+                    "This skill change waits for the person: they answer it on the Rules page or with `{}`.",
+                    wenlan_types::rulesync::TO_REVIEW_COMMAND
+                ));
                 (
                     id,
                     outcome.0,
@@ -876,11 +927,16 @@ pub(super) fn suggest_on(
         .get(&key)
         .map(Record::declined_after)
         .unwrap_or_default();
+    let status = if applied {
+        WebSuggestionStatus::Accepted
+    } else {
+        WebSuggestionStatus::Pending
+    };
     records.insert(
         key,
         Record {
             content_hash: hash.clone(),
-            status: WebSuggestionStatus::Pending,
+            status,
             app: app.to_owned(),
             base_version,
             card_id: card_id.clone(),
@@ -891,18 +947,25 @@ pub(super) fn suggest_on(
     );
     if let Err(error) = save(setup, &records, &seen) {
         // Without its record the card would answer nothing: take it back.
-        if let Err(undo) = discard(setup, &card_id) {
+        // A change that already went on stays, and Undo is still told.
+        let withdrawn = if applied {
+            Ok(())
+        } else {
+            discard(setup, &card_id)
+        };
+        if let Err(undo) = withdrawn {
             tracing::warn!(%undo, "[rules] could not withdraw an unrecorded web suggestion");
         }
         return Err(error);
     }
     Ok(WebSuggestResponse {
         content_hash: hash,
-        status: WebSuggestionStatus::Pending,
+        status,
         card_id,
         base_changed,
         base_conflict,
         duplicate: false,
+        told,
     })
 }
 
@@ -935,7 +998,8 @@ pub(super) async fn suggest(
         // A skill suggestion writes no tool rule file.
         WebSuggestRequest::Skill { .. } => crate::skill_grow::ToolFileLines::nothing_generated(),
     };
-    tokio::task::spawn_blocking(move || {
+    let by_rules = matches!(request, WebSuggestRequest::Rules { .. });
+    let (mut response, before, after) = tokio::task::spawn_blocking(move || {
         let setup = match &request {
             WebSuggestRequest::Rules { .. } => super::personal_rules::rendering_setup()?,
             WebSuggestRequest::Skill { .. } => Setup::system()?,
@@ -943,7 +1007,8 @@ pub(super) async fn suggest(
         let session = RenderSession::new(&setup.binary);
         let render = |tool: &str, text: &str| setup.render_member_rule(&session, tool, text);
         let registry_root = skill_registry::default_wenlan_root();
-        suggest_on(
+        let before = super::personal_rules::shared_now(&setup);
+        let response = suggest_on(
             &setup,
             &app,
             request,
@@ -952,12 +1017,33 @@ pub(super) async fn suggest(
                 registry_root: &registry_root,
                 render: &render,
             },
-        )
+        )?;
+        let after = super::personal_rules::shared_now(&setup);
+        Ok((response, before, after))
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
-    .map(Json)
-    .map_err(route_error)
+    .map_err(route_error)?;
+    // A change that went on by itself changes no team copy: say which copies
+    // were left as they were (UX-RULE-SHARE-1).
+    if by_rules && response.status == WebSuggestionStatus::Accepted {
+        let team = super::personal_rules::follow_to_team(
+            &state,
+            wenlan_core::shared_space::settings_path(),
+            before,
+            after,
+            false,
+        )
+        .await;
+        if !team.is_empty() {
+            response.told = Some(format!(
+                "{} {}",
+                response.told.unwrap_or_default(),
+                team.join(" ")
+            ));
+        }
+    }
+    Ok(Json(response))
 }
 
 #[cfg(test)]

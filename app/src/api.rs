@@ -301,6 +301,9 @@ pub struct DistillReviewResponse {
     pub pending: Vec<DistillPendingCluster>,
     pub stale_pages: Vec<DistillStalePage>,
     pub stale_truncated: bool,
+    /// True number of out-of-date pages, which can exceed `stale_pages`.
+    #[serde(default)]
+    pub stale_total: Option<usize>,
     pub orphan_topics: Vec<DistillOrphanTopic>,
     #[serde(default)]
     pub clusters_found: Option<usize>,
@@ -1000,6 +1003,33 @@ impl WenlanClient {
             .map_err(|e| format!("Parse {}: {}", path, e))
     }
 
+    /// [`Self::delete_json`] with the person marker; see
+    /// [`Self::delete_path_as_person`].
+    pub async fn delete_json_as_person<Req: Serialize, Resp: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &Req,
+    ) -> Result<Resp, String> {
+        let resp = person_key_client()
+            .delete(self.url(path))
+            .headers(person_headers())
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| format!("HTTP DELETE {}: {}", path, e))?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(format!(
+                "HTTP DELETE {} returned {}: {}",
+                path, status, text
+            ));
+        }
+        resp.json()
+            .await
+            .map_err(|e| format!("Parse {}: {}", path, e))
+    }
+
     /// [`Self::post_empty`] with the person marker; see
     /// [`Self::delete_path_as_person`].
     pub async fn post_empty_as_person<Resp: DeserializeOwned>(
@@ -1174,12 +1204,92 @@ impl WenlanClient {
         self.get_json_as_person("/api/team/rules/shared").await
     }
 
+    pub async fn team_rules_received(
+        &self,
+    ) -> Result<wenlan_types::team::TeamRulesReceived, String> {
+        self.get_json_as_person("/api/team/rules/received").await
+    }
+
+    pub async fn team_rules_everywhere(
+        &self,
+        request: &wenlan_types::team::TeamRulesEverywhereRequest,
+    ) -> Result<wenlan_types::team::TeamRulesEverywhereAnswer, String> {
+        self.put_json_as_person("/api/team/rules/everywhere", request)
+            .await
+    }
+
+    pub async fn team_rules_proposals(
+        &self,
+    ) -> Result<Vec<wenlan_types::team::TeamRulesHostProposal>, String> {
+        self.post_json_as_person("/api/team/rules/proposals", &())
+            .await
+    }
+
+    pub async fn team_rules_decide(
+        &self,
+        id: &str,
+        accept: bool,
+    ) -> Result<wenlan_types::team::TeamRulesHostDecision, String> {
+        self.post_json_as_person(
+            &format!(
+                "/api/team/rules/proposals/{}/decision",
+                percent_encode_path_segment(id)
+            ),
+            &wenlan_types::team::TeamRulesDecisionRequest { accept },
+        )
+        .await
+    }
+
     pub async fn team_rules_share(
         &self,
         action: &str,
         request: &wenlan_types::team::TeamRulesShareRequest,
     ) -> Result<wenlan_types::team::TeamRulesHostDecision, String> {
         self.post_json_as_person(&format!("/api/team/rules/{action}"), request)
+            .await
+    }
+
+    pub async fn team_rules_lock(
+        &self,
+        request: &wenlan_types::team::TeamRuleLockRequest,
+    ) -> Result<wenlan_types::team::TeamRuleLockAnswer, String> {
+        self.post_json_as_person("/api/team/rules/locks", request)
+            .await
+    }
+
+    pub async fn team_rules_unlock(
+        &self,
+        request: &wenlan_types::team::TeamRuleUnlockRequest,
+    ) -> Result<wenlan_types::team::TeamRuleLockAnswer, String> {
+        self.post_json_as_person("/api/team/rules/unlock", request)
+            .await
+    }
+
+    pub async fn team_skills_shared(&self) -> Result<wenlan_types::team::TeamSkillsShared, String> {
+        self.get_json_as_person("/api/team/skills/shared").await
+    }
+
+    pub async fn team_skills_decide(
+        &self,
+        id: &str,
+        accept: bool,
+    ) -> Result<wenlan_types::team::TeamSkillOfferDecision, String> {
+        self.post_json_as_person(
+            &format!(
+                "/api/team/skills/offers/{}/decision",
+                percent_encode_path_segment(id)
+            ),
+            &wenlan_types::team::TeamRulesDecisionRequest { accept },
+        )
+        .await
+    }
+
+    pub async fn team_skills_share(
+        &self,
+        action: &str,
+        request: &wenlan_types::team::TeamSkillShareRequest,
+    ) -> Result<wenlan_types::team::TeamSkillShareAnswer, String> {
+        self.post_json_as_person(&format!("/api/team/skills/{action}"), request)
             .await
     }
 
@@ -2209,7 +2319,7 @@ impl WenlanClient {
         page_id: &str,
     ) -> Result<Vec<wenlan_types::PageSourceWithMemory>, String> {
         let path = format!(
-            "/api/pages/{}/sources",
+            "/api/pages/{}/sources?links=true",
             percent_encode_path_segment(page_id)
         );
         self.get_json(&path).await
@@ -2395,6 +2505,41 @@ impl WenlanClient {
     ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportUndo, String> {
         self.post_json_as_person("/api/import/ai-memory/undo", &())
             .await
+    }
+
+    /// `POST /api/import/ai-memory/undo-tool`: the person takes back what
+    /// following brought in from one tool, and stops following it.
+    pub async fn undo_ai_memory_tool(
+        &self,
+        tool: &str,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryToolUndo, String> {
+        self.post_json_as_person(
+            "/api/import/ai-memory/undo-tool",
+            &wenlan_types::ai_memory_import::AiMemoryToolRequest { tool: tool.into() },
+        )
+        .await
+    }
+
+    /// `POST /api/import/ai-memory/told`: asks whether this window is the
+    /// surface that tells the person, once, that following brought
+    /// something in; the notice comes back only to the call that marks it.
+    pub async fn tell_ai_memory_import(
+        &self,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryTold, String> {
+        self.post_json("/api/import/ai-memory/told", &()).await
+    }
+
+    /// `POST /api/import/ai-memory/follow-tool`: the person follows a tool
+    /// they stopped following again.
+    pub async fn follow_ai_memory_tool(
+        &self,
+        tool: &str,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportSummary, String> {
+        self.post_json_as_person(
+            "/api/import/ai-memory/follow-tool",
+            &wenlan_types::ai_memory_import::AiMemoryToolRequest { tool: tool.into() },
+        )
+        .await
     }
 
     /// `POST /api/things/nights/undo`: the person takes back the whole night
@@ -2907,10 +3052,19 @@ impl WenlanClient {
     pub async fn list_refinements(
         &self,
         limit: Option<usize>,
+        include_found: bool,
     ) -> Result<wenlan_types::responses::ListRefinementsResponse, String> {
         let mut path = "/api/refinery/queue".to_string();
+        let mut query = Vec::new();
         if let Some(limit) = limit {
-            path.push_str(&format!("?limit={limit}"));
+            query.push(format!("limit={limit}"));
+        }
+        if include_found {
+            query.push("include_found=true".to_string());
+        }
+        if !query.is_empty() {
+            path.push('?');
+            path.push_str(&query.join("&"));
         }
         // The daemon can run ahead of our pinned wenlan-types and emit proposal
         // actions this build doesn't know yet. Parse proposals one-by-one so an
@@ -3025,6 +3179,18 @@ impl WenlanClient {
         let updated = self.update_config(req).await?;
         if updated.skills_from_library != on {
             return Err("The daemon does not support the how-I-work setting yet".into());
+        }
+        Ok(())
+    }
+
+    /// "Learn from the week" (UX-SKILL-54): the weekly pass that turns
+    /// repeats into rules.
+    pub async fn set_weekly_rules(&self, on: bool) -> Result<(), String> {
+        let mut req = empty_update();
+        req.weekly_rules_enabled = Some(on);
+        let updated = self.update_config(req).await?;
+        if updated.weekly_rules_enabled != on {
+            return Err("The daemon does not support the weekly rules setting yet".into());
         }
         Ok(())
     }
@@ -3377,6 +3543,7 @@ fn empty_update() -> wenlan_types::requests::UpdateConfigRequest {
         page_map_auto_suggest: None,
         chat_check_enabled: None,
         skills_from_library: None,
+        weekly_rules_enabled: None,
         space_folders: None,
         only_if_unset: None,
         // Tri-state (Option<Option<_>>): outer None = omit from JSON =

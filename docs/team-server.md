@@ -16,7 +16,12 @@ Cy's AI tool     ──┘   /team/v1, /mcp  └── team-spaces/<Space>/
 - **Team-library members** read published pages live from the team server. They
   see those pages in their app right after joining; they do not wait for a sync
   loop or keep a writable copy locally. The library is read-only for pages.
-  Members cannot propose team rules from the CLI or app yet; the owner adds them.
+  A member who may read a team Rules page can offer a change to it; the owner
+  accepts it or says not now (see *Team rules*, below). A member offers from
+  their terminal (`wenlan team rules offer`) or their AI tool
+  (`offer_team_rule_change`); offering from the app comes in a later step.
+  A change to a skill the team shares is offered the same way
+  (`wenlan team skills offer`, `offer_team_skill_change`).
 - **AI-tool-only members** (no Wenlan installed) open their invite link in a
   browser. It shows the server address and setup for Claude Code, Codex and
   Cursor. What their AI tool changes is recorded as theirs ("Cy's AI tool").
@@ -40,7 +45,16 @@ It serves only:
 | `GET /team/v1/me` | who the key belongs to and their Spaces |
 | `/team/v1/admin…` | the owner only (403 for anyone else): the team's people, name, invites and new Spaces, for an owner who manages a server nobody sits at from their own computer |
 | `GET /team/v1/spaces/{space}/files`, `…/file?path=` | the Space's page versions |
-| `PUT /team/v1/spaces/{space}/versions/{page}/{sha}.wlv` | refused for members once the team library is on; Rules proposals still go through |
+| `GET /team/v1/library/rules` | the team's approved Rules pages the member can read, and where each of their own offers stands |
+| `POST /team/v1/library/rules/offers` | a member offers new text for one of those Rules pages; it waits for the owner or an admin |
+| `POST /team/v1/library/rules/offers/{id}/withdraw` | a member takes back their own offer still waiting |
+| `POST /team/v1/library/skills/offers` | a member offers a new copy of a skill the team shares with them; it waits for the owner |
+| `POST /team/v1/library/skills/offers/{id}/withdraw` | a member takes back their own skill offer still waiting |
+| `GET /team/v1/library/rules/review` | the owner or an admin only (403 for anyone else): the changes waiting on the Rules pages they can read |
+| `POST /team/v1/library/rules/review/{id}/decision` | the owner or an admin accepts a waiting change, or sets it aside (`{"accept": true}`), recorded as theirs |
+| `POST /team/v1/library/rules/locks` | the owner or an admin locks one `##` rule group on a Rules page they can read, for `safety` or `permissions`, recorded as theirs |
+| `POST /team/v1/library/rules/unlock` | the owner or an admin who can read the page takes a lock off, whoever set it |
+| `PUT /team/v1/spaces/{space}/versions/{page}/{sha}.wlv` | refused for members once the team library is on; Rules proposals for a hosted Space still go through (the older way; team-library members offer changes with the route above) |
 | `/mcp`, `/mcp/{space}` | MCP for AI tools, pinned to that Space |
 | `/app`, `/auth/…`, `/team/v1/account/…` | with sign-in on (see *Sign in with Google or GitHub*): the team's pages in a browser, signing in, a member's own AI tools |
 
@@ -48,7 +62,15 @@ Every request except `/health`, `/join` and signing in needs a member key
 (`Authorization: Bearer <key>`) or, in a browser, a signed-in session.
 A member can only see the Spaces given to them and can read the published pages
 the team library opens to them. Page uploads through the legacy versions route
-are refused once the team library is on; Rules proposals still go through.
+are refused once the team library is on; Rules proposals for a hosted Space
+still go through. Team-library members offer Rules changes through
+`/team/v1/library/rules/offers` instead, and skill changes through
+`/team/v1/library/skills/offers`. A member key may change nothing in
+the team library except sending those offers and taking one back, and, for
+the owner or an admin, deciding a rule offer and locking or unlocking a rule;
+every other team-library change needs a person's signed-in browser session, and
+an AI tool's own key reaches no
+team-library route.
 The daemon's own routes (settings, other Spaces, memories, shutdown) are never
 served on the team listener.
 
@@ -201,6 +223,10 @@ To go back anyway: stop the server, put `team.json.v1.bak` in place of
 lost: members added after it, linked Google and GitHub accounts, email
 invites and AI tool keys. Pages are not affected.
 
+An older server also ignores `team-rule-locks.json` beside `team.json`: it
+sends every team rule unlocked, and nothing can be locked or unlocked there.
+The file stays, and the locks are back when the newer Wenlan runs again.
+
 ### If the owner loses access
 
 - **The owner's computer or invite link is lost** (a server nobody sits
@@ -278,6 +304,236 @@ it applies: everywhere, or one project and whether this computer has that
 project's repository. On the computer that hosts the team it says so and
 points to `wenlan team rules shared`, since the host receives nothing from
 its own team.
+
+### Sharing skills with the team
+
+On the computer that hosts the team, the owner can share one of their own
+skills with the team, everywhere or in one team Space, with one yes and no
+review step: `wenlan team skills share ship --everywhere` (or `--space
+Roadmap`). Sharing it again sends the team the owner's current copy, and
+`wenlan team skills unshare ship` stops sharing it; the owner's own copy
+stays as it is either way. A skill is shared in one place at a time. Only
+the person at the host's own terminal can do this (AI tools are refused),
+through `GET /api/team/skills/shared` and `POST /api/team/skills/share` and
+`/api/team/skills/unshare` on the host's own daemon; the team server never
+serves these routes.
+
+Only text skills are shared: `.md` and `.txt` files whose `SKILL.md` sets
+only its name and description. A skill with a file that can run (a script,
+a program, or text starting `#!`), another kind of file, a line that looks
+like a password or key, characters a reader cannot see, extra settings in
+`SKILL.md` (such as `allowed-tools`), more than 32 files, more than 64 KB in
+one file or 512 KB in all is refused with the reason; nothing is taken out
+of it to make it fit. A skill the owner keeps for one AI tool, or for one
+Space, is refused too: use it in all tools first. One place holds at most
+32 shared skills and 512 KB of them.
+
+The team's copy is kept on the host beside the team's Rules
+(`teams/<team id>/skills/<everyone or Space id>/`), each version written and
+locked by the owner as a person; stopping a share writes an archived
+version. An edit the owner saves through Wenlan updates the team's copy by
+itself. A change made in an AI tool's own skills folder does not: `wenlan
+team skills shared` lists that skill as "changed since shared" with the
+command that updates the team's copy.
+
+Teammates' computers receive shared skills with the team's Rules
+(`GET /team/v1/library/rules`, under `skill_scopes`, one entry per place
+apart from the Rules pages): a member with the whole team library gets the
+team-wide skills and those of each Space they can read; a member given only
+some Spaces gets only those Spaces'. A place with skills and no rules sends
+no Rules page, so a computer on an older Wenlan, which ignores
+`skill_scopes`, writes nothing for it. A received skill that fails the same
+checks is left out, and `wenlan team rules received` lists it as not kept
+with the reason, never by name.
+
+A teammate's computer puts the skills it received where the AI tools read
+them, with no review (UX-SKILL-SHARE-2):
+
+- Everywhere skills go into each AI tool's own skills folder (for example
+  `~/.claude/skills/ship` and `~/.agents/skills/ship`) through tool sync,
+  each file recorded as a team-skill delivery, so Restore takes them out
+  too. The same per-team switch as the Everywhere rules covers them:
+  `wenlan team rules everywhere off --team NAME` takes them out, `on` puts
+  them back. Nothing reaches the tools while tool sync is off.
+- One project's skills go into each copy of the repository the team linked
+  that Space to (a checkout Wenlan keeps rules for), in `.claude/skills` and
+  `.agents/skills`, and are listed in the repository's local Git exclude
+  (`.git/info/exclude`, between `# Wenlan team skills` lines).
+- The person's own skill of the same name always wins: the team's is not
+  put beside it, and `wenlan team rules received` says "yours is used here".
+  Two teams (or two Spaces for one repository) sharing one name: neither is
+  put there, and the list says why. A linked or unreadable skills folder
+  holds back only the skills it touches, as a read problem; Bring in never
+  takes a team's skill as the person's own.
+- When the owner stops sharing a skill, the switch goes off or the person
+  leaves the team, Wenlan takes out only what it placed and only when it is
+  unchanged. A copy the person changed stays as theirs; one changed while
+  still shared is left alone with the step to get the team's copy back.
+
+#### A teammate offers a change to a shared skill
+
+A member can offer the owner a new copy of a skill the team shares with
+them (UX-SKILL-SHARE-4): `wenlan team skills offer ship` on their own
+computer sends their own skill of that name, else the team's copy they
+changed in an AI tool's skills folder (several changed copies must be
+alike), and `--from FOLDER` sends the folder they name instead; `--team
+NAME` picks the team when they are on more than one. Their AI tool sends
+the same with the MCP tool `offer_team_skill_change` (the name, and the
+files when it has them); it goes as their AI tool. The offer names the
+team's copy this computer last received
+(`POST /team/v1/library/skills/offers`), and nothing changes until the
+owner accepts it.
+
+The offered copy is checked the way a share is, on the member's computer
+and again on the team server: only text skills, within the same limits,
+with no file that can run, hidden characters, extra settings or a line
+that looks like a password or key. The server refuses, and writes nothing,
+when the team shares no skill of that name the member may read (the same
+"not found" for both), when the team's copy changed since (the answer
+carries the team's copy now, to make the change on), when the copy is the
+team's already, or when the place would hold more than it may. A newer
+offer by the same member on the same skill replaces their earlier one
+still waiting; the same copy again answers the same offer. A member's own
+key may send these offers and take one back
+(`POST /team/v1/library/skills/offers/{id}/withdraw`); an AI tool's own key
+is refused. `wenlan team rules received` lists the member's own skill offers
+and where each stands. The computer that hosts the team changes its skills
+with `wenlan team skills share` instead.
+
+On the host, `wenlan team skills shared` lists each waiting change: who
+offers it, which skill and where, and each file before and after; `wenlan
+team skills decide ID --accept` makes the offered copy the team's copy and
+`--not-now` sets it aside. The web Skills page shows each as a team tile
+with Accept and Not now. A change offered on a copy that changed since can
+only be set aside. Accepting changes the team's copy only, never the
+owner's own skill; after it, an edit the owner saves through Wenlan no
+longer replaces the team's copy by itself, and sharing again sends the
+owner's copy.
+
+A member can offer a change to a team Rules page they can read (read access
+is enough): the team-wide page with access to the whole team library, a
+team Space's page with access to that Space
+(`POST /team/v1/library/rules/offers` with the Space, the page's version
+they read, and the whole new text; no version, or an empty one, for a page
+they received no rules from, which matches a page that has none). Nothing changes until the team's owner
+or an admin accepts it. The server refuses, and writes nothing, when the page is not
+there or the member may not read it (the same "not found" for both), when
+the page's Rules changed since that version (it answers the version now),
+when the text is already the Rules (empty text on a page with no Rules yet
+counts), when a line looks like a password or key, when the change is larger
+than a team Rules page may be (make it shorter), or when part of the page is
+not on the team server yet (try again in a minute). Offering the same text again answers the same offer; a newer offer by
+the same member on the same page replaces their earlier one still waiting.
+A member's own key may send an offer and take one back, and so may their
+signed-in browser session on the team's web page (see *Sign in with Google
+or GitHub*), which always counts as the person. A member key may send
+nothing else to the team library. An offer sent with the member key may say
+the member's AI tool wrote it (`by_ai_tool`); the owner then sees "Amy's AI
+tool offers a change". That label is the member's own word, not a proof, and
+the offer still changes nothing until the owner accepts it. An AI tool's own
+key (one made with `wenlan team keys`) is refused.
+
+On the member's computer, `wenlan team rules offer --space NAME [--team
+NAME] FILE` sends the whole new text of a page (`everyone` for the team-wide
+page; `-` reads it from standard input), on the version that computer last
+received, and `wenlan team rules offer --withdraw ID` takes one back. The
+person's AI tool sends the same with the MCP tool `offer_team_rule_change`;
+it goes as their AI tool. When the page changed since, the computer reads
+the team's Rules once more and the refusal carries the text now, to redraft
+on. `wenlan team rules received` lists the member's own offers and where
+each stands. On the computer that hosts the team, change its Rules with
+`wenlan team rules propose` instead; that computer can still offer changes
+to another team it is a member of.
+The member takes back an offer still waiting with
+`POST /team/v1/library/rules/offers/{id}/withdraw`, and sees where each of
+their offers stands (waiting, accepted, not now, or out of date) in
+`GET /team/v1/library/rules`.
+
+On the host, `wenlan team rules proposals` lists each waiting change: who
+offers it and where ("Amy offers a change to Everywhere"), each group of
+rules it changes, before and after, and when the team's Rules changed after
+it was offered, that it can no longer be accepted ("choose Not now and ask
+Amy to offer again"). `wenlan team rules proposals decide ID --accept` makes
+it the Rules; `--not-now` sets it aside and leaves the Rules as they are.
+
+**Admins.** The owner can make a member an admin (`wenlan team role Amy
+admin`, or *Make admin* in the person's menu on the Team page) and take it
+back (`wenlan team role Amy member`). An admin decides offered changes to the
+team's Rules from their own computer, with the same commands and the same
+offer tiles on the Rules page as the host; so does an owner whose team runs
+on a server elsewhere. Their own Wenlan takes the request only from the
+person, then sends it with their member key to
+`/team/v1/library/rules/review`; the server checks that they are the owner
+or an admin and shows only the pages they can read. An admin's decision is
+recorded as theirs. An admin cannot manage people, invites, Spaces or other
+admins: everything under `/team/v1/admin…` stays the owner's. The older
+per-Space route (`/team/v1/spaces/{space}/rules/proposals/{id}/decision`)
+also takes only the owner or an admin with Write on that Space; Write alone
+no longer decides there. A team server on an older Wenlan ignores the
+`admin` flag (an admin there is an ordinary member) and has no review
+routes, so the admin's computer says the server is too old.
+
+**Locked rules.** The owner or an admin can lock one `##` rule group on a
+team Rules page, for one of two reasons: `safety` or `permissions` (for
+example "Never push to main"). They do it as the person from their own
+Wenlan (`POST /api/team/rules/locks` with the page, the heading, the reason
+and the approved version they read; `POST /api/team/rules/unlock` to take it
+off); an admin's or a remote owner's Wenlan sends it with their member key
+to the team server, which checks again that they are the owner or an admin
+and can read that page. Wenlan takes a lock or an unlock only from the
+person, and there is no MCP tool for it. As with deciding offers, the team
+server cannot tell the person from a program that holds their member key,
+so an AI tool that can read that key on an admin's computer could call the
+team server directly; every lock names who locked it, and the owner can
+unlock it and take admin back. Only a heading on the page's approved version can be locked
+(the text before the first heading cannot), at most one line of 200
+characters and not one that looks like a key; a page that changed since it
+was read is refused. Skills cannot be locked.
+
+From a terminal: `wenlan team rules lock "Never push to main" --space
+everyone --reason safety` (add `--team NAME` on a computer on more than one
+team) shows the rule, says what a lock does and asks for a typed yes;
+`wenlan team rules unlock "Never push to main" --space everyone` takes it
+off the same way. Both refuse without a terminal and refuse an AI tool, and
+each ends with the command that undoes it. `wenlan team rules shared` on the
+host, and `wenlan team rules received` on an admin's computer, list each
+locked rule with why, who and when. Every lock and unlock request names the
+lock the person saw (`undo`: when it was set, or `""` for none) and is
+refused when the lock is no longer like that. A lock whose page no longer
+splits cleanly is listed by the host as inactive (`inactive`), not locked.
+On the web Rules page a team's rules show one tile per heading, and the team
+rule's tab offers Lock… (For safety or For permissions, over the rule's
+text) or Unlock, each with Undo.
+
+The locks are kept in `team-rule-locks.json` beside `team.json`, written
+whole in one step, never in the page, so a lock makes no new version and
+leaves waiting offers as they are. Each page goes to members with its locks:
+the heading, the reason, who locked it and when; a lock or an unlock reaches
+them at their next round. A member who cannot read a page gets neither the
+page nor its locks. A locks file that cannot be read is refused rather than
+read as no locks: nothing can be locked, unlocked or accepted, and members
+get no new Rules until the owner puts it right.
+
+While a rule is locked, its text can still change (an accepted offer, the
+owner sharing it again), and the lock stays on the new text. A change that
+takes the rule off the page, or renames its heading, is refused until it is
+unlocked: "This change takes out the locked rule "Never push to main".
+Unlock it first, then accept." Wenlan never unlocks a rule by itself.
+Teammates on an older Wenlan get a locked rule as an ordinary team rule
+until they update.
+
+On a teammate's computer a locked rule is written last: in each AI tool's
+own rule file, after every team's section, in a section headed "Team rules
+for <team> (locked)" that says these rules win over the person's own and
+over every other rule in the file; in a copy of a team Space's repository,
+after every project section (Claude Code and Codex). It stays written when
+the person switches that team's Everywhere rules off, and no switch, Undo or
+hide in Wenlan takes it out. A hand edit to the section in a tool's file
+stops Wenlan writing that file until it is put back; in a repository's
+local files the next sync puts the approved text back. Restore, tool sync
+off and leaving the team take it out like every other team rule. A lock is
+text an AI tool reads, not a gate: to block a push outright, also protect
+the branch on GitHub.
 
 Where the received Rules go on a teammate's computer:
 

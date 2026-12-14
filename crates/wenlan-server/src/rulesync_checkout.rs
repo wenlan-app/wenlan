@@ -69,6 +69,13 @@ struct Checkout {
     unresolved: Vec<PendingDelivery>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     shared_rule_proposals: BTreeMap<PathBuf, rulesync_layers::ProposalReceipts>,
+    /// The team's one-project skills Wenlan placed in the repository itself
+    /// (UX-SKILL-SHARE-2).
+    #[serde(
+        default,
+        skip_serializing_if = "crate::rulesync_checkout_skills::Placed::is_empty"
+    )]
+    team_skills: crate::rulesync_checkout_skills::Placed,
 }
 
 const CHECKOUT_FORMAT: u32 = 1;
@@ -261,8 +268,17 @@ struct RenderedCheckout {
     skills: BTreeMap<PathBuf, ProjectSkillFile>,
 }
 
-fn ordered_rule_roots(personal: PathBuf, project: Option<PathBuf>) -> Vec<PathBuf> {
-    std::iter::once(personal).chain(project).collect()
+/// The renderer's inputs in the order a tool reads them: the person's own
+/// rules, then the team's project rules, then the rules the team locked.
+fn ordered_rule_roots(
+    personal: PathBuf,
+    project: Option<PathBuf>,
+    locked: Option<PathBuf>,
+) -> Vec<PathBuf> {
+    std::iter::once(personal)
+        .chain(project)
+        .chain(locked)
+        .collect()
 }
 
 struct ProjectSkillFile {
@@ -561,6 +577,41 @@ pub(crate) fn repos_here() -> BTreeSet<String> {
         .collect()
 }
 
+/// The team skills each copy of a repository here held back, and why, by
+/// repository (by [`rulesync_team::repo_identity`] of its origin)
+/// (UX-SKILL-SHARE-2). Only reads.
+pub(crate) fn team_skills_held_here(
+) -> BTreeMap<String, BTreeMap<String, wenlan_types::team::TeamSkillHeld>> {
+    let mut held: BTreeMap<String, BTreeMap<String, _>> = BTreeMap::new();
+    let Ok(setup) = Setup::system_read_only() else {
+        return held;
+    };
+    let Ok(entries) = std::fs::read_dir(setup.data.join("checkouts")) else {
+        return held;
+    };
+    let Ok(root) = setup.data_files() else {
+        return held;
+    };
+    for checkout in entries
+        .filter_map(|entry| receipt_path(&entry.ok()?).ok().flatten())
+        .filter_map(|(_, state_path)| match root.read(&state_path, false) {
+            Ok(Snapshot::File { bytes, .. }) => read_checkout(&bytes).ok(),
+            _ => None,
+        })
+    {
+        let Some(repo) = repo_wiki::origin_url(&checkout.repo)
+            .as_deref()
+            .and_then(rulesync_team::repo_identity)
+        else {
+            continue;
+        };
+        held.entry(repo)
+            .or_default()
+            .extend(checkout.team_skills.held);
+    }
+    held
+}
+
 /// Whether the approved Rules of the team Space `space` (the team-wide page
 /// for [`rulesync_team::SPACE`]) go into a checkout this computer keeps a
 /// receipt for. It reads the receipts the way [`refresh`] does.
@@ -671,11 +722,14 @@ impl Job<'_> {
             .and_then(rulesync_team::repo_identity);
         let project = layers_for_repo(&self.settings, repo_id.as_deref())?;
         let skills = ProjectSkills::from_layers(&project)?;
-        let authorized: BTreeMap<_, _> = project
-            .iter()
-            .map(|layer| Ok((rulesync_layers::key(layer)?, layer)))
-            .collect::<Result<_>>()?;
+        // Each block written, the locked ones too; an edit to a locked
+        // block is never offered to the team: the approved text goes back.
+        let (authorized, _) = rulesync_layers::checkout_keys(&project)?;
+        let locked_keys = rulesync_layers::locked_keys(&project)?;
         let keys: BTreeSet<_> = authorized.keys().cloned().collect();
+        // A block of a layer still received is not revoked, also when the
+        // team locked or unlocked some of its rules since.
+        let accessible = rulesync_layers::accessible_keys(project.iter())?;
         let mut result = report("Checked the rules for this checkout");
         result.extend_blocks(
             Code::CheckoutNeedsReview,
@@ -706,7 +760,7 @@ impl Job<'_> {
                 continue;
             }
             let before = text(delivered)?;
-            let remaining = rulesync_layers::remove_inaccessible(before, &keys)?;
+            let remaining = rulesync_layers::remove_inaccessible(before, &accessible)?;
             if remaining != before {
                 let current = match self.root.read(&self.directory.join(path), false) {
                     Ok(current) => current,
@@ -724,7 +778,7 @@ impl Job<'_> {
                 }
                 let after = text(&current).and_then(|current| {
                     rulesync_layers::edits(before, current)?;
-                    rulesync_layers::remove_inaccessible(current, &keys)
+                    rulesync_layers::remove_inaccessible(current, &accessible)
                 });
                 let Ok(after) = after else {
                     blocked.insert(path.clone(), "Could not remove revoked rules because the section markers changed. Reconcile the checkout rules and sync again.".into());
@@ -807,6 +861,24 @@ impl Job<'_> {
                 );
             }
         }
+        if let Some(skills) = has_repo
+            .then(|| self.team_skills_for(repo_id.as_deref()))
+            .flatten()
+        {
+            let placed = crate::rulesync_checkout_skills::sync(
+                &checkout.repo,
+                &skills,
+                &mut checkout.team_skills,
+                &mut result,
+            );
+            record = self.save(state_path, &record, &checkout)?;
+            if let Err(error) = placed {
+                result.block(
+                    Code::CheckoutNeedsReview,
+                    format!("Checkout team skills: {error:#}"),
+                );
+            }
+        }
         let Some(master) = master else {
             report_blocks(&mut result, blocked);
             return Ok(result);
@@ -814,6 +886,7 @@ impl Job<'_> {
         let mut observed = BTreeMap::new();
         let mut rejected = BTreeSet::new();
         let mut pending_review = BTreeSet::new();
+        let mut put_back_later = BTreeMap::new();
         for (path, delivered) in &checkout.files {
             if blocked.contains_key(path) {
                 continue;
@@ -827,15 +900,67 @@ impl Job<'_> {
                 );
                 continue;
             }
+            let mut current = current;
+            if current != *delivered {
+                // A hand edit to the team's locked rules goes back now, also
+                // while another edit in the file waits (UX-RULE-SHARE-9).
+                let put_back = text(delivered).and_then(|before| {
+                    Ok(crate::rulesync_checkout_local::put_back_locked(
+                        before,
+                        text(&current)?,
+                        &project,
+                    ))
+                });
+                if let Ok(Some((fixed, from))) = put_back {
+                    let desired = with_bytes(&current, fixed.into_bytes());
+                    // Only the locked rules changed: the render below writes
+                    // the approved file back.
+                    let put_back = desired == *delivered
+                        || self.root.apply(
+                            &self.directory.join(path),
+                            &current,
+                            &desired,
+                            false,
+                        )? == ApplyOutcome::Applied;
+                    if desired == *delivered {
+                        // Said once the render below has written it back.
+                        put_back_later.insert(path.clone(), from);
+                    } else if put_back {
+                        current = desired;
+                        crate::rulesync_checkout_local::put_back_note(
+                            &mut result,
+                            &path.display().to_string(),
+                            &from,
+                        );
+                    }
+                }
+            }
             if current != *delivered {
                 let before = text(delivered)?;
                 let after = text(&current)?;
-                match rulesync_layers::edits(before, after) {
+                let edits = rulesync_layers::edits(before, after).map(|mut edits| {
+                    edits.retain(|(key, _)| !locked_keys.contains(*key));
+                    edits
+                });
+                let only_locked = rulesync_layers::only_personal(before)?
+                    == rulesync_layers::only_personal(after)?
+                    && edits.as_ref().is_ok_and(Vec::is_empty);
+                match edits {
+                    // Only a locked block changed: the approved text is
+                    // written back below.
+                    Ok(_) if only_locked => (),
                     Ok(edits)
                         if !edits.is_empty()
                             && rulesync_layers::only_personal(before)?
                                 == rulesync_layers::only_personal(after)? =>
                     {
+                        if let Err(error) =
+                            rulesync_layers::ensure_locks_unchanged(before, &edits, &authorized)
+                        {
+                            blocked.insert(path.clone(), error.to_string());
+                            observed.insert(path.clone(), current);
+                            continue;
+                        }
                         let receipts = checkout
                             .shared_rule_proposals
                             .entry(path.clone())
@@ -915,8 +1040,10 @@ impl Job<'_> {
                     if !waiting.files.contains(&full_path.display().to_string()) {
                         continue;
                     }
-                    let Some((key, layer)) = authorized.iter().find(|(_, layer)| {
-                        layer.id == waiting.layer_id && layer.revision != waiting.revision
+                    let Some((key, layer)) = authorized.iter().find(|(key, layer)| {
+                        !locked_keys.contains(*key)
+                            && layer.id == waiting.layer_id
+                            && layer.revision != waiting.revision
                     }) else {
                         continue;
                     };
@@ -951,23 +1078,38 @@ impl Job<'_> {
                     )
                     .context(wenlan_types::rulesync::SHARED_EDIT_STALE_REVISION_MESSAGE)?;
                     let rebased = rulesync_layers::replace_block_body(new_text, key, &merged)?;
-                    let updated = with_bytes(current, rebased.into_bytes());
+                    let changed_blocks = rulesync_layers::blocks(&rebased)?;
+                    let changed = changed_blocks
+                        .get(key.as_str())
+                        .context("rebased checkout section is missing")?;
+                    // Checked before the file is written: an edit that
+                    // would now change a locked rule stays as it is, with
+                    // its note (UX-RULE-SHARE-9).
+                    let markdown = match rulesync_layers::proposed_markdown(layer, changed) {
+                        Ok(markdown) => markdown,
+                        Err(_) => {
+                            // The file stays as it is: no other waiting
+                            // edit is carried into it either.
+                            blocked.insert(
+                                path.clone(),
+                                rulesync_layers::LOCKED_AFTER_EDIT.to_string(),
+                            );
+                            break;
+                        }
+                    };
+                    let new_id = fingerprint(&(&layer.id, changed.revision, changed.body))?;
+                    let shown = rulesync_layers::shown_in_file(layer, changed.body);
+                    let updated = with_bytes(current, rebased.clone().into_bytes());
                     ensure!(
                         self.root.apply(&full_path, current, &updated, false)?
                             == ApplyOutcome::Applied,
                         "checkout rules changed during rebase"
                     );
-                    let changed_text = text(&updated)?;
-                    let changed_blocks = rulesync_layers::blocks(changed_text)?;
-                    let changed = changed_blocks
-                        .get(key.as_str())
-                        .context("rebased checkout section is missing")?;
-                    let new_id = fingerprint(&(&layer.id, changed.revision, changed.body))?;
-                    let markdown = rulesync_layers::proposed_markdown(layer, changed)?;
                     answers.waiting.remove(&id);
                     let mut next_waiting = waiting;
                     next_waiting.revision = layer.revision.clone();
                     next_waiting.markdown = markdown;
+                    next_waiting.shown = shown;
                     answers.waiting.insert(new_id, next_waiting);
                     crate::rulesync_shared_answers::save(&self.setup.data, &answers)?;
                     checkout
@@ -1011,6 +1153,13 @@ impl Job<'_> {
             {
                 blocked.insert(path, reason);
             } else if changed {
+                if let Some(from) = put_back_later.remove(&path) {
+                    crate::rulesync_checkout_local::put_back_note(
+                        &mut result,
+                        &path.display().to_string(),
+                        &from,
+                    );
+                }
                 if rejected.contains(&path) {
                     rulesync_layers::report_rejection(&mut result);
                 }
@@ -1074,6 +1223,30 @@ impl Job<'_> {
         report_blocks(&mut result, blocked);
         rulesync_layers::refresh_answers(&self.settings, &self.setup.data, &self.setup.home)?;
         Ok(result)
+    }
+
+    /// The skills the team shared in a Space linked to `repo_id`: none when
+    /// the repository is not one. `None` when the list cannot be read, so
+    /// nothing is added or taken out this time.
+    fn team_skills_for(
+        &self,
+        repo_id: Option<&str>,
+    ) -> Option<Vec<wenlan_core::shared_space::ReceivedSkill>> {
+        let Some(repo_id) = repo_id else {
+            return Some(Vec::new());
+        };
+        match shared_space::project_skills(&self.settings) {
+            Ok(skills) => Some(
+                skills
+                    .into_iter()
+                    .filter(|skill| skill.repo_id.as_deref() == Some(repo_id))
+                    .collect(),
+            ),
+            Err(error) => {
+                tracing::warn!(%error, "[rules setup] received team skills could not be read");
+                None
+            }
+        }
     }
 
     fn recover_pending(
@@ -1285,17 +1458,20 @@ impl Job<'_> {
         for target in ["claudecode", "codexcli"] {
             let stage = rulesync_renderer::new_stage(&self.setup.data)?;
             let output = stage.path().join("output");
-            // Broadest first: personal, then project. The team-wide rules
-            // are in the person's own tool files already.
+            // Personal, then project; each project section says the
+            // person's own rules win. The team-wide rules are in the
+            // person's own tool files already.
             let project_root = stage.path().join("project");
-            if !project.is_empty() {
-                rulesync_layers::stage(&project_root, "Project", project)?;
-            }
+            // The rules the team locked: a root of their own, read last,
+            // that says they win (UX-RULE-SHARE-9).
+            let locked_root = stage.path().join("locked");
+            let locked = !project.is_empty()
+                && rulesync_layers::stage(&project_root, &locked_root, "Project", project)?;
             skills.stage(&project_root)?;
             let personal = stage.path().join("personal");
             // A checkout is one repository's own: the part of rules for other
             // projects and the team part stay in the home files.
-            let generated = wenlan_core::skill_grow::split_space_part(generated).0;
+            let generated = wenlan_core::skill_grow::generated_rule_lines(generated);
             let mut source = master.rule_text(target, &generated, &self.setup.home)?;
             if target == "claudecode" {
                 let native = wenlan_core::rulesync_adopt::without_shared(&master.shared, &source);
@@ -1306,7 +1482,15 @@ impl Job<'_> {
                 )?;
             }
             write_root_rule(&personal, &source)?;
-            let roots = ordered_rule_roots(personal, (!project.is_empty()).then_some(project_root));
+            if !project.is_empty() {
+                // Every rule of a page may be locked: the root is still read.
+                std::fs::create_dir_all(project_root.join("rules"))?;
+            }
+            let roots = ordered_rule_roots(
+                personal,
+                (!project.is_empty()).then_some(project_root),
+                locked.then_some(locked_root),
+            );
             std::fs::create_dir(&output)?;
             self.session.render(
                 stage.path(),
@@ -1361,6 +1545,7 @@ mod tests {
             revision: "a".repeat(64),
             synced_at: String::new(),
             approved_at: None,
+            locked: Vec::new(),
             project: None,
             skills: Vec::new(),
             proposal_decisions: BTreeMap::new(),
@@ -1378,6 +1563,7 @@ mod tests {
             revision: "b".repeat(64),
             synced_at: String::new(),
             approved_at: None,
+            locked: Vec::new(),
             project: Some(wenlan_types::team::TeamRulesProject {
                 space: space_id.into(),
                 space_id: space_id.into(),
@@ -1494,9 +1680,15 @@ mod tests {
     }
 
     #[test]
-    fn rulesync_ordered_rule_roots_are_personal_then_project() {
-        let roots = ordered_rule_roots(PathBuf::from("personal"), Some(PathBuf::from("project")));
-        assert_eq!(roots, ["personal", "project"].map(PathBuf::from));
+    fn rulesync_ordered_rule_roots_are_personal_then_project_then_locked() {
+        let roots = ordered_rule_roots(
+            PathBuf::from("personal"),
+            Some(PathBuf::from("project")),
+            Some(PathBuf::from("locked")),
+        );
+        assert_eq!(roots, ["personal", "project", "locked"].map(PathBuf::from));
+        let roots = ordered_rule_roots(PathBuf::from("personal"), None, None);
+        assert_eq!(roots, ["personal"].map(PathBuf::from));
     }
 
     #[test]
@@ -1584,7 +1776,18 @@ mod tests {
             let personal = output.find("Personal instruction.").unwrap();
             let project = output.find("Project rules for").unwrap();
             assert!(personal < project, "{file}: {output}");
-            assert!(output.contains("Rules are listed from broadest to most specific. When two disagree, follow the later one."));
+            // A member's own rule wins over the team's project rules.
+            assert!(
+                output.contains(
+                    "My own rules win when they disagree with these. When two of my \
+                     team's rules disagree, follow the later one."
+                ),
+                "{file}: {output}"
+            );
+            assert!(
+                !output.contains(rulesync_personal::RULE_PRECEDENCE),
+                "{file}: {output}"
+            );
             // The pinned renderer keeps Wenlan's markers, so the next sync
             // can still find and replace the project's block. The team-wide
             // layer no longer goes into checkouts (UX-RULE-SHARE-3): one block.
@@ -1602,6 +1805,53 @@ mod tests {
             .join(directory)
             .join(".agents/skills/checked-procedure/SKILL.md")
             .is_file());
+
+        // UX-RULE-SHARE-9: a rule the team locked is its own block, after
+        // the project's, in both rendered files, and says it wins.
+        let mut project = layers_for_repo(
+            &job.settings,
+            rulesync_team::repo_identity(REMOTE).as_deref(),
+        )
+        .unwrap();
+        project[0].markdown =
+            "Use the approved checklist.\n\n## Never push to main\n- Open a pull request.\n".into();
+        project[0].locked = vec![wenlan_types::team::TeamRuleLock {
+            heading: "Never push to main".into(),
+            reason: wenlan_types::team::TeamLockReason::Safety,
+            by: Some("Amy".into()),
+            at: "2026-12-11T09:00:00Z".into(),
+        }];
+        let rendered = job
+            .render(
+                &project,
+                &ProjectSkills::default(),
+                &master,
+                &crate::skill_grow::tfl(&["Personal instruction.".into()]),
+            )
+            .unwrap();
+        for file in ["CLAUDE.md", "AGENTS.md"] {
+            let output = String::from_utf8(rendered.rules[Path::new(file)].clone()).unwrap();
+            println!("----- rendered locked {file} -----\n{output}----- end {file} -----");
+            let personal = output.find("Personal instruction.").unwrap();
+            let open = output.find("Use the approved checklist.").unwrap();
+            let locked = output.find("(locked)").unwrap();
+            let rule = output.find("- Open a pull request.").unwrap();
+            assert!(
+                personal < open && open < locked && locked < rule,
+                "{file}: {output}"
+            );
+            assert_eq!(
+                output.matches("- Open a pull request.").count(),
+                1,
+                "{file}: {output}"
+            );
+            assert!(
+                output.contains(wenlan_core::rulesync_team_part::TEAM_RULES_LOCKED_WIN_HERE),
+                "{file}: {output}"
+            );
+            let blocks = crate::rulesync_layers::blocks(&output).unwrap();
+            assert_eq!(blocks.len(), 2, "{file}: {output}");
+        }
     }
 
     #[cfg(not(windows))]
@@ -2225,6 +2475,7 @@ mod tests {
             revision: String::new(),
             synced_at: String::new(),
             approved_at: None,
+            locked: Vec::new(),
             project: None,
             skills: vec![TeamProjectSkill {
                 name: "checked-procedure".into(),

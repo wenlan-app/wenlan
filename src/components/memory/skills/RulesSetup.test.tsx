@@ -9,7 +9,7 @@ import { resources } from "../../../i18n/resources";
 import type { PullbackAction, PullbackCard, RulesAdoptionPlan, RulesReviewList, RulesSetupStatus } from "../../../lib/tauri";
 import { plainRulesSetupDiff, RulesSetupDiff, RulesSetupDiffArea } from "./RulesSetupDiff";
 import { RulesSetupReviews } from "./RulesSetupReviews";
-import { rulesSetupDiffParts, skillSummary, toolList } from "./rulesSetupText";
+import { rulesSetupDiffParts, rulesSetupNotice, skillSummary, toolList } from "./rulesSetupText";
 import { RulesSetupSettings } from "./RulesSetupSettings";
 import { useRulesSetupReview } from "./useRulesSetup";
 import { createRulesSetupFixture } from "../../../../preview/rulesSetupFixture";
@@ -19,7 +19,7 @@ vi.mock("../../../web/runtime", () => ({ isWebBuild: () => web.on }));
 
 const file = ".cursor/commands/release.md";
 const other = ".codex/prompts/check.md";
-const ruleFile = ".cursor/AGENTS.md";
+const ruleFile = ".cursor/rules/wenlan.mdc";
 const cursor = { id: "cursor", name: "Cursor" };
 const codex = { id: "codex", name: "Codex" };
 const raw = "Daemon-only text from /home/scratch/settings";
@@ -57,8 +57,8 @@ const plan: RulesAdoptionPlan = {
   skipped_files: [".cursor/skills", ".copilot/agents/release.agent.md"],
   skipped_tools: ["OpenCode has no tool folder at .config/opencode."],
   skipped_tool_codes: [{ code: "tool_missing", tools: ["OpenCode"] }],
-  notes: [raw],
-  note_codes: [{ code: "git_rule", tools: ["Cursor"] }],
+  notes: [raw, "Portable Claude Code rules are shared with every enrolled tool by default.", "Some Claude Code rules stayed in Claude Code because a line names a tool or contains content that must stay together."],
+  note_codes: [{ code: "git_rule", tools: ["Cursor"] }, { code: "brought_in_rules_shared", tools: ["Claude Code"] }, { code: "brought_in_rules_stayed_local", tools: ["Claude Code"] }],
 };
 function queue(setup: Pick<RulesSetupStatus, "proposals" | "review_tools">): RulesReviewList {
   return { review_tools: setup.review_tools, items: setup.proposals.map((card) => ({
@@ -117,11 +117,11 @@ it("shows a proposed personal rule with its proposer and diff in To review", asy
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  const row = await needRow("Example assistant proposes new rules");
+  const row = await needRow("An AI tool suggests new rules");
   expect(await screen.findByText("1 needs you")).toBeInTheDocument();
   expect(screen.queryByRole("article")).toBeNull();
   await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
-  const card = await screen.findByRole("article", { name: "Example assistant proposes new rules" });
+  const card = await screen.findByRole("article", { name: "An AI tool suggests new rules" });
   // The row's title names who proposed it; the details don't repeat it.
   expect(card).not.toHaveTextContent("Proposed by");
   expect(card).toHaveTextContent("After");
@@ -205,17 +205,17 @@ it("an AI-proposed rule change says what Apply does and goes away on No", async 
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  const row = await needRow("Codex proposes new rules");
+  const row = await needRow("An AI tool suggests new rules");
   // Closed, the row names the tools Apply updates.
   expect(row).toHaveTextContent("Updates Claude Code and Codex");
   await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
-  const card = await screen.findByRole("article", { name: "Codex proposes new rules" });
+  const card = await screen.findByRole("article", { name: "An AI tool suggests new rules" });
   expect(card).toHaveTextContent("Reply in my language.");
   expect(card).not.toHaveTextContent("Proposed by Codex");
   await userEvent.click(within(row).getByRole("button", { name: "No" }));
   expect(mock).toHaveBeenCalledWith("rules_setup_decline_page_merge", { planId: "ai-plan" });
   expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
-  await waitFor(() => expect(screen.queryByRole("article", { name: "Codex proposes new rules" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("article", { name: "An AI tool suggests new rules" })).toBeNull());
 });
 
 it.each([
@@ -608,9 +608,10 @@ it.each([
   ["zh-Hans", "3 个工具在用", "2 项等你决定"],
 ])("UX-SKILL-30: the tools line names who uses the rules and its pill counts the rows of the one list in %s", async (locale, line, pill) => {
   await i18n.changeLanguage(locale);
+  const keyNotice = "billing keeps its key in Codex, so it isn't shared. Put the key in an environment variable and refer to it as ${NAME}; then it's shared to the tools that can read an environment reference.";
   const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
   mock.mockImplementation(async (command) => {
-    if (command === "rules_setup_status") return { ...status, in_sync: true, sync_needed: false, review_tools: { ".codex/AGENTS.md": codex }, tools: [
+    if (command === "rules_setup_status") return { ...status, in_sync: true, sync_needed: false, mcp_key_notices: [keyNotice], review_tools: { ".codex/AGENTS.md": codex }, tools: [
       { id: "claude-code", name: "Claude Code", state: "up_to_date", counts },
       { id: "codex", name: "Codex", state: "up_to_date", counts },
       { id: "opencode", name: "OpenCode", state: "not_managed", counts },
@@ -626,6 +627,7 @@ it.each([
   mount(<RulesSetupSettings />);
   expect(await screen.findByText(line)).toBeInTheDocument();
   expect(await screen.findByText(pill)).toBeInTheDocument();
+  expect(screen.getAllByText(keyNotice)).toHaveLength(1);
   // The removed file's card and the linked tool: the pill is the number of rows the
   // person sees, and no second count sits beside it. OpenCode, not managed yet, is
   // no row: Bring in sits in "⋯".
@@ -657,12 +659,12 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  const row = await needRow("Muse proposes new rules");
+  const row = await needRow("An AI tool suggests new rules");
   // The tools Apply updates, by name on the closed row, never "every AI tool".
   expect(row).toHaveTextContent("Updates Claude Code, Codex, and Cursor");
   expect(row).not.toHaveTextContent(/every AI tool/u);
   await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
-  const card = await screen.findByRole("article", { name: "Muse proposes new rules" });
+  const card = await screen.findByRole("article", { name: "An AI tool suggests new rules" });
   expect(card).toHaveTextContent("Wenlan also changed since Muse last read it.");
   // The whole change shows, never a shortened one.
   expect(card).toHaveTextContent("Rule line 1.");
@@ -742,6 +744,40 @@ it("UX-SKILL-50: a held change's buttons and reason are worded in Chinese too", 
     const row = await openNeedRow(/Muse delegate/u);
     expect(within(row).getByRole("button", { name: update })).toBeInTheDocument();
     expect(within(row).getAllByText(new RegExp(reason, "u"))).toHaveLength(1);
+  }
+});
+
+const twinCard = () => ({ id: "twin", kind: "skill_proposal", answers: ["all_tools", "dismiss"], proposal: {
+  id: "twin", name: "eli5", origin: { kind: "tool", tool: "claude_code" }, scope: { kind: "tool", tool: "claude_code" },
+  twin: { newer: "claude_code", older: ["codex"] },
+  files: [{ path: "SKILL.md", text: null, diff: "--- SKILL.md\n+++ SKILL.md\n@@ -2,1 +2,1 @@\n-Older body.\n+Newer body.\n" }],
+} });
+
+it("UX-SKILL-53: tools that keep their own different copy are one card with two plain answers", async () => {
+  mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
+    : command === "rules_setup_review_list" ? { items: [twinCard()], review_tools: {} }
+      : command === "rules_setup_skill_review" ? { status: "review_preview", proposal: {}, delivery: { token: "t", files: [], blocked: [], cleared_overrides: [] } } : undefined);
+  mount(<RulesSetupSettings onSkills />);
+  const row = await needRow("Eli5 differs between Claude Code and Codex");
+  expect(within(row).getAllByText("Claude Code’s copy is newer.")).toHaveLength(1);
+  expect(within(row).getByRole("button", { name: "Use the newer one everywhere" })).toBeEnabled();
+  expect(within(row).getByRole("button", { name: "Keep each tool’s own" })).toBeEnabled();
+  expect(row.textContent).not.toMatch(/Use in all tools|Replaces|can’t write|Off:/u);
+  await userEvent.click(within(row).getByRole("button", { name: "Use the newer one everywhere" }));
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_skill_review", { request: { id: "twin", action: "accept", scope: { kind: "tool", tool: "claude_code" }, token: "t" } }));
+  expect(await screen.findByText("Now using the newer Eli5 in Claude Code and Codex. Restore brings back the older one.")).toBeInTheDocument();
+});
+
+it("UX-SKILL-53: the twin card is worded in Chinese too", async () => {
+  mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
+    : command === "rules_setup_review_list" ? { items: [twinCard()], review_tools: {} } : undefined);
+  for (const [language, use, keep] of [["zh-Hans", "全部都用较新的", "各用各的"], ["zh-Hant", "全部都用較新的", "各用各的"]]) {
+    cleanup();
+    await i18n.changeLanguage(language);
+    mount(<RulesSetupSettings onSkills />);
+    const row = await needRow(/Eli5/u);
+    expect(within(row).getByRole("button", { name: use })).toBeInTheDocument();
+    expect(within(row).getByRole("button", { name: keep })).toBeInTheDocument();
   }
 });
 
@@ -841,6 +877,20 @@ it.each([
   expect(article).toHaveTextContent(locale === "en" ? "Only for Codex and Cursor" : /Codex 和 Cursor/);
 });
 
+it.each([
+  ["en", "This rules file was edited outside Wenlan."],
+  ["zh-Hant", "這個規則檔是在 Wenlan 之外改的。"],
+  ["zh-Hans", "这个规则文件是在 Wenlan 之外改的。"],
+])("UX-SKILL-20: a line added by hand names what happened, not an unverified author, in %s", async (locale, said) => {
+  await i18n.changeLanguage(locale);
+  const card: PullbackCard = { id: "new", kind: "conflict", files: [ruleFile], reason: raw, reason_code: "unverified_rule",
+    diff: diff(ruleFile, "", "- Use pnpm, not npm.") };
+  mount(<RulesSetupReviews review={{ review_tools: { [ruleFile]: cursor }, items: [{ id: "new", kind: "tool_edit", card, answers: ["tool_only", "all_tools", "revert"] }] }} />);
+  const article = await screen.findByRole("article");
+  expect(article).toHaveTextContent(said);
+  expect(article).not.toHaveTextContent(/verified|確認|确认/);
+});
+
 it("UX-SKILL-29: a plan card says its tools once and shows only the rule's text in the diff", async () => {
   const doc = "When: Before merging\nOnly: codexcli, cursor\n\nCheck.\n";
   const change = {
@@ -871,7 +921,7 @@ it("UX-SKILL-24: shows a new scope card while Rules stays open without Sync", as
     return review.data ? <RulesSetupReviews review={review.data} /> : null;
   }
   vi.useFakeTimers();
-  const rule = ".cursor/AGENTS.md";
+  const rule = ".cursor/rules/wenlan.mdc";
   const card = {
     ...scope, files: [rule],
     diff: diff(rule, "Before", "Edited in Cursor"),
@@ -981,6 +1031,15 @@ describe("setup review", () => {
 });
 
 describe("setup settings", () => {
+  it.each([
+    ["en", "Cursor and Codex · Rules that apply across tools are shared with your tools by default."],
+    ["zh-Hans", "Cursor和Codex · 通用规则默认会与所有工具共用。"],
+    ["zh-Hant", "Cursor和Codex · 通用規則預設會與所有工具共用。"],
+  ] as const)("UX-SKILL-42: Bring in names the source tools in %s", async (locale, expected) => {
+    await i18n.changeLanguage(locale);
+    expect(rulesSetupNotice(i18n.t, locale, { code: "brought_in_rules_shared", tools: ["Cursor", "Codex"] })).toBe(expected);
+  });
+
   function answers(setup: RulesSetupStatus, adoption: RulesAdoptionPlan = plan) {
     mock.mockImplementation(async (command) => {
       if (command === "rules_setup_status") return setup;
@@ -1138,6 +1197,80 @@ describe("setup settings", () => {
     dialog = within(await screen.findByRole("alertdialog"));
     await user.click(dialog.getByRole("button", { name: "Bring in" }));
     expect(mock.mock.calls.filter(([command]) => command === "rules_setup_adopt")).toEqual([["rules_setup_adopt", { token: plan.token }]]);
+  });
+
+  it("UX-SKILL-56: offers one-step Undo for rules moved by Bring in", async () => {
+    answers({ ...status, adopted: false, can_restore: false });
+    mock.mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return { ...status, adopted: false, can_restore: false };
+      if (command === "rules_setup_review_list") return queue(status);
+      if (command === "rules_setup_adopt_preview") return plan;
+      if (command === "rules_setup_adopt") return { ...receipt, bring_in_undo_id: "previous-version", notice_codes: [{ code: "brought_in_rules_shared", tools: ["Cursor", "Codex"] }] };
+      return receipt;
+    });
+    const user = userEvent.setup();
+    const view = mount(<RulesSetupSettings />);
+    await user.click(await screen.findByRole("button", { name: "Bring in" }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Bring in" }));
+    expect(await screen.findByText("Cursor and Codex · Rules that apply across tools are shared with your tools by default.")).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Undo shared rules" })).toBeVisible();
+    view.unmount();
+    mock.mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return { ...status, bring_in_undo_id: "previous-version" };
+      if (command === "rules_setup_review_list") return queue(status);
+      return receipt;
+    });
+    mount(<RulesSetupSettings />);
+    expect(await screen.findByText("The rules you brought in are still ready to undo.")).toBeVisible();
+    const undo = await screen.findByRole("button", { name: "Undo shared rules" });
+    await user.click(undo);
+    expect(mock).toHaveBeenCalledWith("rules_setup_undo_bring_in", { previousVersion: "previous-version" });
+    expect(await screen.findByText("The rules you brought in are back where they were.")).toBeVisible();
+  });
+
+  it("UX-SKILL-56: a refused Bring in Undo says what to do next", async () => {
+    mock.mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return { ...status, bring_in_undo_id: "previous-version" };
+      if (command === "rules_setup_review_list") return queue(status);
+      if (command === "rules_setup_undo_bring_in") throw new Error('HTTP 409: {"error":"Rules changed since Bring in. This Undo was not applied."}');
+      return receipt;
+    });
+    mount(<RulesSetupSettings />);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo shared rules" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Rules changed after Bring in, so nothing was undone. Check the current rules, then bring them in again if needed.");
+  });
+
+  it("UX-SKILL-56: a Bring in Undo that fails for another reason says to try again", async () => {
+    mock.mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return { ...status, bring_in_undo_id: "previous-version" };
+      if (command === "rules_setup_review_list") return queue(status);
+      if (command === "rules_setup_undo_bring_in") throw new Error("Failed to fetch");
+      return receipt;
+    });
+    mount(<RulesSetupSettings />);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo shared rules" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("Couldn’t undo the rules you brought in. Make sure Wenlan is running, then press Undo again.");
+    expect(alert).not.toHaveTextContent("Rules changed after Bring in");
+  });
+
+  it.each([
+    ["a plain refusal", "Codex keeps its own rules file, so its lines stay. Nothing was undone.", "Wenlan didn’t undo the rules you brought in"],
+    ["an internal error", "personal_rule_credential: layer=shared line=3. Run `wenlan rules sync` (os error 13)", "Wenlan didn’t undo the rules you brought in"],
+    ["a gone receipt", "The Bring in Undo is no longer available.", "This Undo is no longer available"],
+  ])("UX-SKILL-56: a Bring in Undo the daemon refused with %s shows a fixed sentence", async (_case, said, shown) => {
+    mock.mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return { ...status, bring_in_undo_id: "previous-version" };
+      if (command === "rules_setup_review_list") return queue(status);
+      if (command === "rules_setup_undo_bring_in") throw new Error(`HTTP 400: ${JSON.stringify({ error: said })}`);
+      return receipt;
+    });
+    mount(<RulesSetupSettings />);
+    await userEvent.click(await screen.findByRole("button", { name: "Undo shared rules" }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent(shown);
+    expect(alert).not.toHaveTextContent(said);
+    expect(alert).not.toHaveTextContent("Make sure Wenlan is running");
   });
 
   it.each([
@@ -1517,6 +1650,8 @@ describe("UX-SKILL-23: localized setup messages and labels without paths or file
     expect(within(dialog).getByText(`${i18n.t("rulesSetup.sharedSource")} · handmade`)).toBeVisible();
     expect(within(dialog).getByText(`OpenCode · ${messages.tool_missing}`)).toBeVisible();
     expect(within(dialog).getByText(`Cursor · ${messages.git_rule}`)).toBeVisible();
+    expect(within(dialog).getByText(`Claude Code · ${resources["zh-Hant"].translation.rulesSetup.messages.brought_in_rules_shared}`)).toBeVisible();
+    expect(within(dialog).getByText(`Claude Code · ${resources["zh-Hant"].translation.rulesSetup.messages.brought_in_rules_stayed_local}`)).toBeVisible();
     expect(within(dialog).getByText(new RegExp(messages.skill_byte_copy))).toBeVisible();
     expect(within(dialog).getByText(/example · remote/u)).toBeVisible();
     assertSafe(dialog.textContent ?? "");
@@ -1554,6 +1689,13 @@ describe("a skill's description written as a YAML block", () => {
 });
 
 describe("plain rules setup diff", () => {
+  it("UX-SKILL-50: Plain keeps a slash word such as /eli5 and still hides a real path", () => {
+    const result = plainRulesSetupDiff(
+      "--- a/SKILL.md\n+++ b/SKILL.md\n@@ -0,0 +1,2 @@\n+Use when asked for ELI5, /eli5, or a simple answer.\n+Read ~/notes/plan.md first.\n",
+    );
+    expect(result.rows.map((row) => row.text)).toEqual(["Use when asked for ELI5, /eli5, or a simple answer. Read first."]);
+  });
+
   it("pairs changed lines and keeps standalone additions and removals", () => {
     const result = plainRulesSetupDiff(
       "--- a/rules.md\n+++ b/rules.md\n@@ -1,1 +1,1 @@\n"

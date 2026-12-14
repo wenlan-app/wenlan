@@ -23,6 +23,17 @@ pub use wenlan_types::sources::{
     SyncStatus,
 };
 
+/// The default title for a captured memory when the writer supplies none.
+pub fn truncate_for_title(content: &str) -> String {
+    let first_line = content.lines().next().unwrap_or(content);
+    if first_line.chars().count() > 80 {
+        let truncated: String = first_line.chars().take(77).collect();
+        format!("{}...", truncated)
+    } else {
+        first_line.to_string()
+    }
+}
+
 /// Return the confidence ceiling for a stability tier.
 pub fn base_confidence(tier: &StabilityTier, cfg: &crate::tuning::ConfidenceConfig) -> f32 {
     match tier {
@@ -262,6 +273,7 @@ mod tests {
             space: None,
             queued_files: 0,
             waiting_files: 0,
+            is_file: false,
         };
         let json = serde_json::to_string(&source).unwrap();
         let back: Source = serde_json::from_str(&json).unwrap();

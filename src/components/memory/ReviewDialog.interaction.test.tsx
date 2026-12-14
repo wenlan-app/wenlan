@@ -33,10 +33,12 @@ function ReviewHarness({
   item,
   items = [item],
   onResolve,
+  decidedOnNote,
 }: {
   readonly item: ReviewItem;
   readonly items?: ReviewItem[];
   readonly onResolve: (args: { item: ReviewItem; approve: boolean }) => Promise<unknown>;
+  readonly decidedOnNote?: number;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -49,6 +51,7 @@ function ReviewHarness({
         onOpenChange={setOpenId}
         onResolve={onResolve}
         isResolving={false}
+        decidedOnNote={decidedOnNote}
       />
     </QueryClientProvider>
   );
@@ -75,6 +78,19 @@ describe("ReviewDialog interaction safety", () => {
       summary: "One source.",
       content: "",
     } as never);
+  });
+
+  it("says once that source updates decided on their note are not walked here", async () => {
+    const user = userEvent.setup();
+    const { unmount } = render(<ReviewHarness item={validCleanupItem} onResolve={vi.fn()} decidedOnNote={8} />);
+    await user.click(screen.getByRole("button", { name: "Open review" }));
+    expect(await screen.findByText("1 of 1")).toBeInTheDocument();
+    expect(screen.getByText("8 source updates are decided on their pages.")).toBeInTheDocument();
+    unmount();
+    render(<ReviewHarness item={validCleanupItem} onResolve={vi.fn()} />);
+    await user.click(screen.getByRole("button", { name: "Open review" }));
+    await screen.findByText("1 of 1");
+    expect(screen.queryByText(/decided on/)).not.toBeInTheDocument();
   });
 
   it("omits Skip for a single item and leaves its decision actions available", async () => {

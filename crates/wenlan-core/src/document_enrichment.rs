@@ -3298,6 +3298,7 @@ mod tests {
             space: space.map(str::to_string),
             queued_files: 0,
             waiting_files: 0,
+            is_file: false,
         };
         let sources = [
             source("directory-a", SourceType::Directory, Some("work")),

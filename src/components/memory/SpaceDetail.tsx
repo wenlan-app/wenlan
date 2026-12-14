@@ -192,6 +192,7 @@ export default function SpaceDetail({
         copy={copy}
         mutationError={mutationError}
         space={space}
+        hostedForTeam={share?.hosted === true}
       />
 
       <SpaceRulesAsk space={space} onOpenPage={onSelectPage} />

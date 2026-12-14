@@ -50,11 +50,14 @@ struct Cli {
 enum Commands {
     /// Check whether Wenlan is running, and which Space this folder uses.
     Status,
-    /// Open Wenlan in your browser.
+    /// Start Wenlan if it is off, then open it.
     Open {
         /// Open a specific page, review, search, or capture.
         #[arg(long, value_name = "TARGET")]
         target: Option<wenlan_core::browser_open::OpenTarget>,
+        /// Choose where the menu bar icon opens Wenlan: auto, app or web.
+        #[arg(long, value_name = "WHERE", conflicts_with = "target")]
+        default: Option<commands::web::OpenInTarget>,
     },
     /// Set Wenlan up and connect the AI tools on this computer; optionally a local model or an Anthropic key.
     Setup {
@@ -90,9 +93,13 @@ enum Commands {
     },
     /// Set this repository up: a Space named after it, tied to it, and your AI tools connected.
     Init,
-    /// Start Wenlan now and keep it running in the background after login.
-    Start,
-    /// Stop Wenlan. It stays off until `wenlan start`.
+    /// Keep Wenlan running without opening anything (servers, login).
+    Start {
+        /// Start without the menu bar icon. It stays hidden until a plain `wenlan start`.
+        #[arg(long)]
+        no_menubar: bool,
+    },
+    /// Stop Wenlan and its menu bar icon.
     Stop,
     /// The earlier spelling of `start` (`background on`) and `stop` (`background off`).
     #[command(hide = true)]
@@ -100,7 +107,8 @@ enum Commands {
         #[command(subcommand)]
         command: commands::service::BackgroundCommand,
     },
-    /// Turn the menu bar or system tray icon on or off.
+    /// Remove the Windows login task an older version made for the icon.
+    #[command(hide = true)]
     Icon {
         #[command(subcommand)]
         command: commands::icon::IconCommand,
@@ -145,9 +153,11 @@ enum Commands {
     /// Connect Wenlan to a supported agent or editor.
     Connect(commands::mcp::ConnectArgs),
     /// Find the memories and pages that match a query.
+    #[command(visible_alias = "search")]
     Recall {
         /// Query to recall memories for.
-        query: String,
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
         /// Max memories to return.
         #[arg(short, long, default_value_t = 10)]
         limit: usize,
@@ -171,7 +181,8 @@ enum Commands {
     Pages {
         #[command(subcommand)]
         action: Option<commands::pages::PagesAction>,
-        /// Title/filename substring. Omit to list pages newest-first.
+        /// Title/filename substring. Omit (or say `list`) to list pages newest-first. For a page
+        /// titled "list", add --print or --resolve-id.
         query: Option<String>,
         /// Max pages to list (newest-first). 0 = all. Ignored when a query opens a page.
         #[arg(short, long, default_value_t = 20)]
@@ -183,7 +194,7 @@ enum Commands {
         #[arg(long, requires = "query", conflicts_with = "resolve_id")]
         print: bool,
     },
-    /// Manage folders and files Wenlan should learn from (add, save, read).
+    /// Manage folders and files Wenlan should learn from (add, save, read, remove), and what your AI tools remember (ai-memory).
     Sources {
         #[command(subcommand)]
         command: commands::ingest::SourcesCommand,
@@ -214,6 +225,9 @@ enum Commands {
         /// Only pending captures (not yet confirmed; what the MCP list_pending tool returns).
         #[arg(long)]
         pending: bool,
+        /// Only memories on hold: an AI tool's note disagrees with them, so no AI tool is given them until you decide.
+        #[arg(long)]
+        held: bool,
     },
     /// List changes waiting for review, or dismiss one. Accepting is done in the Wenlan app.
     Curate {
@@ -226,7 +240,7 @@ enum Commands {
         #[command(subcommand)]
         cmd: commands::agents::AgentsCmd,
     },
-    /// Manage Spaces, the separate sets of pages Wenlan keeps (list, add, default, show).
+    /// Manage Spaces, the separate sets of pages Wenlan keeps (list, add, default, show, delete).
     Spaces {
         #[command(subcommand)]
         cmd: commands::space::SpaceCmd,
@@ -257,7 +271,6 @@ enum Commands {
         command: commands::export::ExportCommand,
     },
     /// Put this Space's code pages into its git repository as a pull request.
-    /// `wenlan wiki` is the earlier name and still works.
     #[command(name = "repo", alias = "wiki")]
     Wiki {
         #[command(subcommand)]
@@ -285,16 +298,16 @@ enum Commands {
 /// (`sweep`, `agents`) are deliberately absent. The first `FIRST_PAGE_GROUPS`
 /// groups are the short help; `wenlan help all` writes out every group.
 const HELP_GROUPS: &[(&str, &[&str])] = &[
-    ("Start", &["setup", "init", "open", "status"]),
     (
         "Daily",
-        &["capture", "recall", "brief", "handoff", "rules", "pages"],
+        &[
+            "open", "capture", "recall", "brief", "handoff", "rules", "pages",
+        ],
     ),
+    ("Start", &["setup", "init", "status"]),
     ("Team", &["team", "login"]),
-    (
-        "Running",
-        &["connect", "doctor", "start", "stop", "restart", "icon"],
-    ),
+    ("Running", &["connect", "doctor"]),
+    ("Background", &["start", "stop", "restart"]),
     (
         "More",
         &[
@@ -310,16 +323,16 @@ const FIRST_PAGE_GROUPS: usize = 3;
 /// One short line per command on the short help, so the first page reads at a
 /// glance. `wenlan help all` and `wenlan <command> --help` keep the full text.
 const FIRST_PAGE_LINES: &[(&str, &str)] = &[
-    ("setup", "Set Wenlan up (once per computer)"),
-    ("init", "Set this repository up (once per repo)"),
-    ("open", "Open Wenlan in your browser"),
-    ("status", "Is Wenlan running, and which Space is this"),
+    ("open", "Start Wenlan if it is off, then open it"),
     ("capture", "Save something"),
     ("recall", "Find memories and pages"),
     ("brief", "Read the Space Brief"),
     ("handoff", "Hand off work to the next session"),
     ("rules", "Read the working rules"),
     ("pages", "List, read or write pages"),
+    ("setup", "Set Wenlan up (once per computer)"),
+    ("init", "Set this repository up (once per repo)"),
+    ("status", "Is Wenlan running, and which Space is this"),
     ("team", "Start, invite, or join a team"),
 ];
 
@@ -361,7 +374,13 @@ fn grouped_help_template(cmd: &clap::Command, all: bool) -> String {
                 Some(line) if !all => line,
                 _ => abouts.get(name).map(String::as_str).unwrap_or(""),
             };
-            template.push_str(&format!("  {name:<width$}  {about}\n"));
+            template.push_str(&format!("  {name:<width$}  {about}"));
+            if let Some(sub) = cmd.find_subcommand(name) {
+                for alias in sub.get_visible_aliases() {
+                    template.push_str(&format!(" [alias: {alias}]"));
+                }
+            }
+            template.push('\n');
         }
         template.push('\n');
     }
@@ -373,6 +392,27 @@ fn grouped_help_template(cmd: &clap::Command, all: bool) -> String {
         template.push_str("Everything else: wenlan help all\n{after-help}");
     }
     template
+}
+
+/// The "did you mean" tip never names a command that `--help` does not list.
+fn without_hidden_tips(mut error: clap::Error, hidden: &[String]) -> clap::Error {
+    use clap::error::{ContextKind, ContextValue};
+    if let Some(ContextValue::Strings(names)) = error.get(ContextKind::SuggestedSubcommand) {
+        let shown: Vec<String> = names
+            .iter()
+            .filter(|name| !hidden.contains(name))
+            .cloned()
+            .collect();
+        if shown.is_empty() {
+            error.remove(ContextKind::SuggestedSubcommand);
+        } else {
+            error.insert(
+                ContextKind::SuggestedSubcommand,
+                ContextValue::Strings(shown),
+            );
+        }
+    }
+    error
 }
 
 // Keep Clap parsing off the stack frame used to poll command dispatch.
@@ -388,7 +428,16 @@ fn parse_cli() -> anyhow::Result<Option<Cli>> {
         return Ok(None);
     }
     let template = grouped_help_template(&cmd, false);
-    let matches = cmd.help_template(template).get_matches();
+    let hidden: Vec<String> = cmd
+        .get_subcommands()
+        .filter(|sub| sub.is_hide_set())
+        .flat_map(|sub| std::iter::once(sub.get_name()).chain(sub.get_all_aliases()))
+        .map(str::to_owned)
+        .collect();
+    let matches = cmd
+        .help_template(template)
+        .try_get_matches()
+        .unwrap_or_else(|error| without_hidden_tips(error, &hidden).exit());
     Ok(Some(
         Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit()),
     ))
@@ -539,6 +588,23 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             confirm_found_no_terminal = true;
         }
     }
+    // Forgetting a memory the daemon does not know is said before any question.
+    if let Commands::Memories {
+        action: Some(commands::page_tools::MemoryAction::Forget { id, .. }),
+        ..
+    } = &cli.command
+    {
+        let has_ai_identity = agent_name.is_some();
+        if let Some(client) = client::WenlanClient::for_local_rules_with_identity(None, None)
+            .ok()
+            .filter(|_| !has_ai_identity)
+        {
+            if !commands::page_tools::memory_is_known(&client, id).await {
+                eprintln!("Memory {id} not found. `wenlan memories` lists the ids.");
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+    }
     // Commands that are an MCP tool under a CLI name go through `wenlan-mcp`,
     // not the daemon client below, so they behave as they do in an AI tool.
     let tool_backed = matches!(
@@ -559,7 +625,15 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 command: commands::ingest::SourcesCommand::Read(_)
             }
     );
-    if tool_backed {
+    if tool_backed
+        && !matches!(
+            &cli.command,
+            Commands::Memories {
+                action: Some(commands::page_tools::MemoryAction::Decide),
+                ..
+            }
+        )
+    {
         if cli.all_spaces {
             anyhow::bail!(
                 "--all-spaces is not supported by this command; name one Space with --space"
@@ -626,7 +700,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
     let recovery_enabled = !matches!(
         &cli.command,
         Commands::Status
-            | Commands::Start
+            | Commands::Start { .. }
             | Commands::Stop
             | Commands::Open { .. }
             | Commands::Background { .. }
@@ -663,8 +737,8 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         cmd: commands::team::TeamCmd::Rules { command },
     } = &cli.command
     {
-        // `propose --space` names the Rules page itself; no other team
-        // Rules command reads or writes one Space.
+        // `propose`, `share`, `unshare` and `offer --space` name the Rules
+        // page itself; no other team Rules command reads or writes one Space.
         if cli.all_spaces || (cli.space.is_some() && !command.names_a_space()) {
             anyhow::bail!("--space/--all-spaces are not supported by this command");
         }
@@ -676,7 +750,44 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             );
         }
         command.require_person(agent_name.is_some() || session.is_some())?;
-        client::WenlanClient::for_local_rules()?
+        if command.open_to_ai_tools() {
+            // An AI tool's offer goes as their AI tool, never as the person.
+            client::WenlanClient::for_local_rules_with_identity(
+                agent_name.as_deref(),
+                session.as_ref(),
+            )?
+        } else {
+            client::WenlanClient::for_local_rules()?
+        }
+    } else if let Commands::Team {
+        cmd: commands::team::TeamCmd::Skills { command },
+    } = &cli.command
+    {
+        // Only `share --space NAME` names a team Space.
+        let names_a_space = matches!(
+            command,
+            commands::team::skills::TeamSkillsCmd::Share { space: Some(_), .. }
+        );
+        if cli.all_spaces || (cli.space.is_some() && !names_a_space) {
+            anyhow::bail!("--space/--all-spaces are not supported by this command");
+        }
+        if std::env::var_os("WENLAN_SPACE")
+            .is_some_and(|space| !space.to_string_lossy().trim().is_empty())
+        {
+            anyhow::bail!(
+                "The team's skills are shared outside one Space. Run without WENLAN_SPACE."
+            );
+        }
+        command.require_person(agent_name.is_some() || session.is_some())?;
+        if command.open_to_ai_tools() {
+            // An AI tool's offer goes as their AI tool, never as the person.
+            client::WenlanClient::for_local_rules_with_identity(
+                agent_name.as_deref(),
+                session.as_ref(),
+            )?
+        } else {
+            client::WenlanClient::for_local_rules()?
+        }
     } else {
         client::WenlanClient::from_env_with_context(agent_name.as_deref(), None)?
             .with_session(session.clone())?
@@ -824,10 +935,9 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         )?
         .with_session(session.clone())?
         .with_recovery(recovery_enabled)
-    } else if is_export {
-        // Export is a native read: no flag means every Space, `--space X`
-        // scopes the bundle to X, and a strict `WENLAN_SPACE` pin wins
-        // (the resolver refuses `--all-spaces` under a pin).
+    } else if is_export || matches!(&cli.command, Commands::Pages { action: None, .. }) {
+        // Native file reads default to the whole library. A strict pin wins
+        // over any flag, including on the page and source requests for --print.
         let strict_space = std::env::var("WENLAN_SPACE").ok();
         effective_cli_space = resolve_native_read_space(
             strict_space.as_deref(),
@@ -869,7 +979,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         let team_rules = matches!(
             &cli.command,
             Commands::Team {
-                cmd: commands::team::TeamCmd::Rules { .. }
+                cmd: commands::team::TeamCmd::Rules { .. } | commands::team::TeamCmd::Skills { .. }
             }
         );
         if !team_rules && (cli.space.is_some() || cli.all_spaces) {
@@ -877,11 +987,46 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         }
         base_client
     };
+    if matches!(
+        &cli.command,
+        Commands::Memories {
+            action: Some(commands::page_tools::MemoryAction::Decide),
+            ..
+        }
+    ) {
+        use std::io::IsTerminal;
+        let person = commands::page_tools::confirm_is_the_persons(
+            agent_name.is_some() || session.is_some(),
+            std::io::stdin().is_terminal(),
+            std::io::stdout().is_terminal(),
+        );
+        if person && !client.is_local() {
+            anyhow::bail!("Decide from your own terminal on this computer.");
+        }
+        commands::page_tools::decide_memories(
+            &client,
+            person,
+            &mut std::io::stdin().lock(),
+            &mut std::io::stdout(),
+        )
+        .await?;
+        return Ok(ExitCode::SUCCESS);
+    }
     // Resolve Auto once based on stdout TTY state. Subcommands receive Json or Table only.
     let format = cli.format.resolve();
     match cli.command {
-        Commands::Status => commands::status::run(&client, format, cli.quiet).await?,
-        Commands::Open { target } => commands::web::run(&client, target.as_ref()).await?,
+        Commands::Status => return commands::status::run(&client, format, cli.quiet).await,
+        Commands::Open {
+            target,
+            default: Some(default),
+        } => {
+            debug_assert!(target.is_none(), "clap keeps --default and --target apart");
+            commands::web::run_default(&client, default, format, cli.quiet).await?
+        }
+        Commands::Open {
+            target,
+            default: None,
+        } => commands::web::run(&client, target.as_ref()).await?,
         Commands::Setup {
             basic,
             model,
@@ -922,16 +1067,11 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             )
             .await?
         }
-        Commands::Start => {
-            commands::service::run_background(commands::service::BackgroundCommand::On).await?
-        }
+        Commands::Start { no_menubar } => commands::service::start(no_menubar).await?,
         Commands::Stop => {
             commands::service::run_background(commands::service::BackgroundCommand::Off).await?
         }
         Commands::Background { command } => commands::service::run_background(command).await?,
-        Commands::Icon {
-            command: commands::icon::IconCommand::OpenIn { target },
-        } => commands::icon::run_open_in(&client, target, format, cli.quiet).await?,
         Commands::Icon { command } => commands::icon::run_icon(command)?,
         Commands::Restart => commands::service::restart().await?,
         Commands::Tool { .. }
@@ -984,7 +1124,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             }
         }
         Commands::Recall { query, limit } => {
-            commands::recall::run(&client, format, cli.quiet, query, limit).await?
+            commands::recall::run(&client, format, cli.quiet, query.join(" "), limit).await?
         }
         Commands::Rules { command } => {
             commands::skills::run_rules(&client, format, cli.quiet, command).await?
@@ -1059,7 +1199,19 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             limit,
             memory_type,
             pending,
-        } => commands::list::run(&client, format, cli.quiet, limit, memory_type, pending).await?,
+            held,
+        } => {
+            commands::list::run(
+                &client,
+                format,
+                cli.quiet,
+                limit,
+                memory_type,
+                pending,
+                held,
+            )
+            .await?
+        }
         Commands::Curate { action } => {
             commands::curate::run(&client, format, cli.quiet, action).await?
         }
@@ -1109,15 +1261,42 @@ mod catalog_tests {
         use wenlan_core::browser_open::OpenTarget;
         let cli = Cli::try_parse_from(["wenlan", "open", "--target", "page/abc-1"]).unwrap();
         assert!(
-            matches!(cli.command, Commands::Open { target: Some(OpenTarget::Page(ref id)) } if id == "abc-1")
+            matches!(cli.command, Commands::Open { target: Some(OpenTarget::Page(ref id)), default: None } if id == "abc-1")
         );
         for invalid in ["page/", "page/a/b", "unknown"] {
             assert!(Cli::try_parse_from(["wenlan", "open", "--target", invalid]).is_err());
         }
         assert!(matches!(
             Cli::try_parse_from(["wenlan", "open"]).unwrap().command,
-            Commands::Open { target: None }
+            Commands::Open {
+                target: None,
+                default: None
+            }
         ));
+    }
+
+    /// `wenlan open --default <where>` only saves the setting, so it cannot be
+    /// combined with a page to open.
+    #[test]
+    fn open_default_takes_a_place_and_refuses_a_target() {
+        use crate::commands::web::OpenInTarget;
+        use crate::Commands;
+        use clap::Parser;
+        for (word, want) in [
+            ("web", OpenInTarget::Web),
+            ("app", OpenInTarget::App),
+            ("auto", OpenInTarget::Auto),
+        ] {
+            let cli = Cli::try_parse_from(["wenlan", "open", "--default", word]).unwrap();
+            assert!(
+                matches!(cli.command, Commands::Open { target: None, default: Some(got) } if got == want)
+            );
+        }
+        assert!(Cli::try_parse_from(["wenlan", "open", "--default", "elsewhere"]).is_err());
+        assert!(
+            Cli::try_parse_from(["wenlan", "open", "--default", "web", "--target", "review"])
+                .is_err()
+        );
     }
 
     #[test]
@@ -1246,9 +1425,8 @@ mod catalog_tests {
             assert!(rules.find_subcommand(alias).unwrap().is_hide_set());
         }
         let skills = command.find_subcommand("skills").unwrap();
-        for alias in ["pending", "review"] {
-            assert!(skills.find_subcommand(alias).unwrap().is_hide_set());
-        }
+        assert!(skills.find_subcommand("pending").unwrap().is_hide_set());
+        assert!(!skills.find_subcommand("review").unwrap().is_hide_set());
     }
 
     #[test]
@@ -1373,7 +1551,8 @@ mod catalog_tests {
         let clap_names: BTreeSet<String> = Cli::command()
             .get_subcommands()
             .map(|c| format!("wenlan {}", c.get_name()))
-            .filter(|name| name != "wenlan help")
+            // `icon cleanup` is the Windows uninstaller's hook, not a reader.
+            .filter(|name| name != "wenlan help" && name != "wenlan icon")
             .collect();
         let manifest: BTreeSet<String> = wenlan_core::truth_manifest::CLI_READERS
             .iter()
@@ -1421,7 +1600,15 @@ mod catalog_tests {
         use clap::Parser;
 
         let start = Cli::try_parse_from(["wenlan", "start"]).expect("start");
-        assert!(matches!(start.command, Commands::Start));
+        assert!(matches!(
+            start.command,
+            Commands::Start { no_menubar: false }
+        ));
+        let hidden = Cli::try_parse_from(["wenlan", "start", "--no-menubar"]).expect("start");
+        assert!(matches!(
+            hidden.command,
+            Commands::Start { no_menubar: true }
+        ));
         let stop = Cli::try_parse_from(["wenlan", "stop"]).expect("stop");
         assert!(matches!(stop.command, Commands::Stop));
         let restart = Cli::try_parse_from(["wenlan", "restart"]).expect("restart");
@@ -1441,6 +1628,22 @@ mod catalog_tests {
 
     /// `wenlan pages lock|unlock <id>` parse as the review-lock actions, and
     /// a plain query (or no argument) still browses pages as before.
+    #[test]
+    fn a_typo_tip_never_names_a_hidden_command() {
+        let hidden: Vec<String> = Cli::command()
+            .get_subcommands()
+            .filter(|sub| sub.is_hide_set())
+            .map(|sub| sub.get_name().to_owned())
+            .collect();
+        assert!(hidden.iter().any(|name| name == "agents"));
+        let error = Cli::command()
+            .try_get_matches_from(["wenlan", "agent"])
+            .unwrap_err();
+        let text = super::without_hidden_tips(error, &hidden).to_string();
+        assert!(text.contains("'pages'"), "{text}");
+        assert!(!text.contains("'agents'"), "{text}");
+    }
+
     #[test]
     fn pages_lock_unlock_and_query_parse() {
         use super::commands::pages::PagesAction;

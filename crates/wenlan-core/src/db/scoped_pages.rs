@@ -6,6 +6,16 @@ use crate::read_scope::ReadScope;
 use crate::WenlanError;
 use std::collections::{HashMap, HashSet};
 
+/// Read the owner and its active edges together so a move, recreation or
+/// changed link set can be detected before presenting navigation targets.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PageSourceSet {
+    pub scope: ReadScope,
+    pub sources: Vec<wenlan_types::PageSource>,
+    incarnation: String,
+    version: i64,
+}
+
 const SHARED_PAGE_DELETION_PREFIX: &str = "shared_space.deleted:";
 
 fn numbered_conditions(conditions: &[String], start: usize) -> String {
@@ -962,7 +972,8 @@ impl MemoryDB {
     /// it nameable outside `db`'s private module tree.
     pub fn fold_orphan_labels(rows: Vec<OrphanLinkRow>, min_count: i64) -> Vec<(String, i64)> {
         let mut groups: HashMap<String, (String, HashSet<String>)> = HashMap::new();
-        for row in rows {
+        // Rows stay stored; only labels that are not topics are left out of the fold.
+        for row in rows.into_iter().filter(|row| is_topic_label(&row.label)) {
             let group = groups
                 .entry(row.label_key)
                 .or_insert_with(|| (row.label.clone(), HashSet::new()));
@@ -1561,11 +1572,19 @@ impl MemoryDB {
         page_id: &str,
         scope: &ReadScope,
     ) -> Result<Vec<wenlan_types::PageSource>, WenlanError> {
+        Ok(self.page_source_set(page_id, scope).await?.sources)
+    }
+
+    pub async fn page_source_set(
+        &self,
+        page_id: &str,
+        scope: &ReadScope,
+    ) -> Result<PageSourceSet, WenlanError> {
         let (scope_sql, scope_value) = page_scope_clause(scope, "c.workspace", 2);
         let sql = format!(
             "SELECT c.id, ps.src_id, ps.dst_id, \
                     COALESCE(json_extract(ps.payload,'$.linked_at'), ps.created_at), \
-                    json_extract(ps.payload,'$.link_reason') \
+                    json_extract(ps.payload,'$.link_reason'), c.space, c.incarnation, c.version \
              FROM pages c LEFT JOIN edges ps ON ps.src_id = c.id AND ps.edge_type = 'cites' \
                     AND ps.valid_until IS NULL \
              WHERE c.id = ?1{scope_sql} \
@@ -1580,14 +1599,32 @@ impl MemoryDB {
             .query(&sql, params)
             .await
             .map_err(|error| WenlanError::VectorDb(format!("get_page_sources_scoped: {error}")))?;
-        let mut found = false;
+        let mut owner = None;
         let mut sources = Vec::new();
         while let Some(row) = rows
             .next()
             .await
             .map_err(|error| WenlanError::VectorDb(error.to_string()))?
         {
-            found = true;
+            if owner.is_none() {
+                let space: Option<String> = row
+                    .get(5)
+                    .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+                if !scope.matches(space.as_deref()) {
+                    return Err(page_not_found());
+                }
+                let binding = space
+                    .filter(|s| s != super::UNFILED_SPACE_ID)
+                    .map(ReadScope::Space)
+                    .unwrap_or(ReadScope::Uncategorized);
+                owner = Some((
+                    binding,
+                    row.get::<String>(6)
+                        .map_err(|e| WenlanError::VectorDb(e.to_string()))?,
+                    row.get::<i64>(7)
+                        .map_err(|e| WenlanError::VectorDb(e.to_string()))?,
+                ));
+            }
             let Some(source_page_id) = row.get::<Option<String>>(1).unwrap_or(None) else {
                 continue;
             };
@@ -1598,10 +1635,13 @@ impl MemoryDB {
                 link_reason: row.get::<Option<String>>(4).unwrap_or(None),
             });
         }
-        if !found {
-            return Err(page_not_found());
-        }
-        Ok(sources)
+        let (scope, incarnation, version) = owner.ok_or_else(page_not_found)?;
+        Ok(PageSourceSet {
+            scope,
+            sources,
+            incarnation,
+            version,
+        })
     }
 
     pub async fn get_page_outbound_links_scoped(
@@ -1922,4 +1962,61 @@ impl MemoryDB {
         }
         Ok(pages)
     }
+}
+
+/// True when an unresolved `[[label]]` reads as a topic a person could write a
+/// page on. Citations (`[[1]]`), source chunk ids (`vault::/a.md::0`), file
+/// names, tag codes (`P0`, `Q4`), UUIDs and the copied prompt placeholder
+/// ("Topic Name") are not.
+pub fn is_topic_label(label: &str) -> bool {
+    let label = label.trim();
+    if label.is_empty()
+        || label.chars().all(|c| c.is_ascii_digit())
+        || label.contains("::")
+        || label.eq_ignore_ascii_case("topic name")
+    {
+        return false;
+    }
+    // Tag codes: P0, Q4 (priority/quarter) and version numbers (v2, v1.2.3).
+    // Product names such as S3, EC2, M1 or H1 stay topics.
+    let mut chars = label.chars();
+    let first = chars.next().unwrap_or(' ');
+    let digits = &label[first.len_utf8()..];
+    if matches!(first, 'P' | 'p' | 'Q' | 'q')
+        && (1..=2).contains(&digits.len())
+        && digits.chars().all(|c| c.is_ascii_digit())
+    {
+        return false;
+    }
+    if first == 'v' && !digits.is_empty() {
+        let mut parts = digits.split('.');
+        if parts.all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) {
+            return false;
+        }
+    }
+    let bytes = label.as_bytes();
+    let uuid = bytes.len() == 36
+        && bytes.iter().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => *b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        });
+    if uuid {
+        return false;
+    }
+    // Ends in a known document extension (so Node.js, Next.js, ASP.NET and
+    // Socket.IO stay topics).
+    if let Some((stem, ext)) = label.rsplit_once('.') {
+        const DOCUMENT_EXTENSIONS: [&str; 15] = [
+            "md", "markdown", "pdf", "txt", "doc", "docx", "pptx", "xlsx", "csv", "html", "json",
+            "png", "jpg", "jpeg", "gif",
+        ];
+        if !stem.is_empty()
+            && DOCUMENT_EXTENSIONS
+                .iter()
+                .any(|e| ext.eq_ignore_ascii_case(e))
+        {
+            return false;
+        }
+    }
+    true
 }

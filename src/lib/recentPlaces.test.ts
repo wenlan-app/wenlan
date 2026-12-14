@@ -2,6 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   RECENT_PLACES_STORAGE_KEY,
+  forgetRecentPlace,
   readRecentPlaces,
   recordRecentPlace,
   type RecentPlacesStorage,
@@ -37,6 +38,15 @@ describe("recent skills and rules", () => {
     expect(readRecentPlaces({ storage: memoryStorage("{not json"), now: NOW })).toEqual([]);
     expect(readRecentPlaces({ storage: memoryStorage(JSON.stringify({ version: 1, entries: [{ kind: "page", id: "x", title: "x", visitedAt: NOW }] })), now: NOW })).toEqual([]);
     expect(() => recordRecentPlace({ kind: "skill", id: "a", title: "a" }, { storage: { getItem: () => null, setItem: () => { throw new Error("full"); } }, now: NOW })).not.toThrow();
+  });
+
+  it("forgets one skill or rule and keeps the rest, so Recent never offers what was removed", () => {
+    const storage = memoryStorage();
+    recordRecentPlace({ kind: "skill", id: "release", title: "release" }, { storage, now: NOW - 2 });
+    recordRecentPlace({ kind: "rule", id: "release", title: "release" }, { storage, now: NOW - 1 });
+    recordRecentPlace({ kind: "skill", id: "other", title: "other" }, { storage, now: NOW });
+    forgetRecentPlace({ kind: "skill", id: "release" }, { storage, now: NOW });
+    expect(readRecentPlaces({ storage, now: NOW }).map(({ kind, id }) => `${kind}:${id}`)).toEqual(["skill:other", "rule:release"]);
   });
 
   it("tells the left side when the history changes", () => {

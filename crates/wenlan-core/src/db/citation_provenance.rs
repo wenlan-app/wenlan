@@ -26,6 +26,11 @@ pub async fn count_citation_memory_lookups<F: std::future::Future>(read: F) -> (
         .await
 }
 
+#[cfg(any(test, feature = "test-query-observer"))]
+pub(super) fn record_memory_lookup() {
+    let _ = MEMORY_LOOKUPS.try_with(|count| count.set(count.get() + 1));
+}
+
 fn sql(error: libsql::Error) -> WenlanError {
     WenlanError::VectorDb(format!("citation provenance: {error}"))
 }
@@ -446,7 +451,7 @@ async fn downgrade_on(
             continue;
         }
         #[cfg(any(test, feature = "test-query-observer"))]
-        let _ = MEMORY_LOOKUPS.try_with(|count| count.set(count.get() + 1));
+        record_memory_lookup();
         let mut rows=conn.query("SELECT DISTINCT source,source_id FROM memories WHERE (source_id=?1 OR id=?1) AND NULLIF(space,?3) IS ?2 AND COALESCE(pending_revision,0)=0 LIMIT 2",libsql::params![citation.locator.as_str(),space,UNFILED_SPACE_ID]).await.map_err(sql)?;
         let mut sources = Vec::new();
         while let Some(row) = rows.next().await.map_err(sql)? {
@@ -536,6 +541,37 @@ pub(super) async fn normalize_on(
     )?))
 }
 
+/// Checking a generated sentence against a draft excerpt cannot certify
+/// a citation the destination marks historical. Keep previously stamped
+/// references and historical evidence carried over from unchanged sentences.
+pub(super) fn guard_generated_citations(
+    proposed: Option<&str>,
+    normalized: Option<&str>,
+) -> Result<(), WenlanError> {
+    let Some(proposed) = proposed else {
+        return Ok(());
+    };
+    let saved: Vec<PageCitation> = serde_json::from_str(normalized.ok_or_else(|| {
+        WenlanError::Validation(
+            "source_read_refused: citation map is missing. Nothing was saved.".into(),
+        )
+    })?)?;
+    if saved.iter().any(|cite| cite.historical) {
+        // Normalization preserves occurrence order; it can only downgrade.
+        let draft: Vec<PageCitation> = serde_json::from_str(proposed)?;
+        if draft.len() != saved.len()
+            || draft.iter().zip(&saved).any(|(before, after)| {
+                !before.historical && before.cited_version.is_none() && after.historical
+            })
+        {
+            return Err(WenlanError::Validation(
+                "source_read_refused: the draft cites a source unavailable in the page's Space. Nothing was saved. Cite only sources the page can read.".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The latest machine citation-count line must describe the normalized map.
 /// Earlier history and human text are retained verbatim.
 pub(super) fn normalize_summary(changelog: &str, normalized: Option<&str>) -> Option<String> {
@@ -550,8 +586,7 @@ pub(super) fn normalize_summary(changelog: &str, normalized: Option<&str>) -> Op
     }
     latest.insert(
         "citations_summary".into(),
-        serde_json::Value::String(format!(
-            "{} verified, {} unverified, {} unevaluated; retained source lifecycle requires review",
+        serde_json::Value::String(crate::citations::plain_citation_summary(
             citations.iter().filter(|c| c.status == "verified").count(),
             citations
                 .iter()
@@ -560,7 +595,8 @@ pub(super) fn normalize_summary(changelog: &str, normalized: Option<&str>) -> Op
             citations
                 .iter()
                 .filter(|c| c.status == "unevaluated")
-                .count()
+                .count(),
+            crate::citations::SOURCE_CHANGED_NOTE,
         )),
     );
     serde_json::to_string(&entries).ok()

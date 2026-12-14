@@ -89,6 +89,9 @@
 .skills-list-filters button[aria-pressed="true"] { border-color: var(--mem-accent-indigo); background: var(--mem-hover-strong); color: var(--mem-text); font-weight: 600; }
 .skills-list-filters button:focus-visible, .skills-tile-button:focus-visible { outline: 2px solid var(--mem-focus-ring); outline-offset: 2px; }
 .skills-list-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); grid-auto-flow: row dense; gap: 12px; margin: 0; padding: 0; list-style: none; }
+/* Each skill tile is as tall as its own text: a short tile never stretches to its row's tallest.
+   Rules tiles keep equal heights so their actions line up at the foot. */
+.skills-list-tiles:not(.space-rules-tiles) { align-items: start; }
 .skills-other-updates { margin-top: 12px; }
 .space-rules-tiles .skills-tile-content > .rules-need-actions { margin-top: auto; padding-top: 4px; }
 .space-rules-tiles .skills-tile-content > .skills-tile-tag { margin-top: auto; }
@@ -101,6 +104,7 @@
 .skills-tile-button:hover { background: var(--mem-hover); }
 .skills-tile-title { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .skills-tile-description { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--mem-text-secondary); font-size: 13px; line-height: 1.5; }
+.skills-tile-set-by { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--mem-text-secondary); font-size: 12px; line-height: 1.4; }
 .skills-tile-tag { padding: 3px 8px; border-radius: var(--mem-r-6); background: var(--mem-hover); color: var(--mem-text-secondary); font-size: 12px; line-height: 1.4; }
 .skills-tile-local .skills-list-use { margin: 0; }
 /* The chips sit at the tile's foot, so they line up across a row. */
@@ -116,6 +120,10 @@ button.skills-tile-state { cursor: pointer; }
 .skills-tile-attention { color: var(--mem-status-warning-text); }
 .skills-tile-state:focus-visible { outline: 2px solid var(--mem-focus-ring); outline-offset: 2px; }
 .skills-tile-local > .find-skills-note { padding: 0 16px 16px; }
+/* Every line under a held tile's button (its reason, a share's notice, Kept only, a refusal): the same inset as the tile's text. */
+.skills-list-tile > p { margin: 0; padding: 0 16px 16px; }
+/* Keep only and the like sit under those lines, at the same inset. */
+.skills-list-tile > .find-skills-link-button:not(.skills-list-use) { align-self: flex-start; margin: 0 16px 16px; }
 
 .skills-list-expanded { grid-column: 1 / -1; min-width: 0; border-radius: var(--mem-r-10); background: var(--mem-card-surface); }
 .skills-detail-title { overflow-wrap: anywhere; }
@@ -129,12 +137,7 @@ button.skills-tile-state { cursor: pointer; }
 .skills-list-tiles[data-place="some"] .skills-list-use { opacity: 1; }
 @media (hover: none) { .skills-list-tile .skills-list-use { opacity: 1; } }
 @container (max-width: 520px) { .skills-list-tiles { grid-template-columns: 1fr; } .skills-list-tile .skills-list-use { opacity: 1; } }
-/* On a phone the tool chips are one row that scrolls sideways, so the tiles start near the top. */
-@media (max-width: 640px) {
-  .skills-list-filters { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-  .skills-list-filters::-webkit-scrollbar { display: none; }
-  .skills-list-filters button { flex: none; }
-}
+/* On a phone the chips wrap onto more lines, so none is cut off without a hint (UX-SKILL-55). */
 /* Share a rule with the team: where it goes. */
 .share-rule-choices { display: grid; gap: 10px; }
 .share-rule-fieldset { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
@@ -143,6 +146,12 @@ button.skills-tile-state { cursor: pointer; }
 .share-rule-choice:has(input:disabled) { color: var(--mem-text-secondary); }
 .share-rule-choice .find-skills-muted { margin-left: auto; }
 .share-rule-project { display: grid; gap: 4px; padding-left: 24px; }
+/* The lock question shows the text the lock covers: one heading's own rules (UX-RULE-SHARE-8). */
+.lock-rule-text { max-height: 180px; overflow: auto; padding: 8px 12px; border-radius: var(--mem-r-6); background: var(--mem-hover); }
+.lock-rule-text .rules-store-body { padding: 0; }
+.lock-covered-text { white-space: pre-wrap; overflow-wrap: anywhere; }
+.lock-rule-text .rules-store-body > :first-child { margin-top: 0; }
+.lock-rule-text .rules-store-body > :last-child { margin-bottom: 0; }
 .rules-tile-detail-head { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; justify-content: space-between; }
 .rules-tile-share { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .rules-tile-share .find-skills-link-button { margin-left: 0; }
@@ -172,3 +181,21 @@ button.skills-tile-state { cursor: pointer; }
 /* In a rule's tab the page's notice sits under the share actions, a line of its own. */
 .tile-tab-actions > .rules-share-notice { flex: 1 1 100%; margin: 4px 0 0; }
 .tile-tab-notice .rules-share-notice { margin: 0; }
+/* A teammate's received team rules (UX-RULE-SHARE-3): the plain line when tool sync is off, and the one switch in an Everywhere rule's tab. */
+.rules-received-line { margin: 0 0 12px; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
+.rules-received-switch { display: grid; gap: 4px; flex: 1 1 100%; }
+.rules-received-toggle { display: inline-flex; align-items: center; gap: 8px; color: var(--mem-text); font: 14px/1.5 var(--mem-font-body); cursor: pointer; }
+.rules-received-toggle input { width: 15px; height: 15px; margin: 0; accent-color: var(--mem-accent-indigo); }
+.rules-received-hint { margin: 0 0 0 23px; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
+.rules-received-switch > .rules-share-notice { margin: 8px 0 0; }
+.rules-received-switch > .find-skills-note p, .rules-received-switch > .find-skills-note .web-command { margin: 4px 0 0; }
+/* A change a teammate offers to the team's Rules (UX-RULE-SHARE-4): each changed group, its rules now and after. */
+.rules-offer-change { margin: 0 0 20px; }
+.rules-offer-heading { margin: 0 0 8px; font: 600 16px/1.4 var(--mem-font-body); color: var(--mem-text); }
+.rules-offer-side { margin: 0 0 10px; padding: 8px 12px; border-radius: var(--mem-r-6); background: var(--mem-hover); }
+.rules-offer-side[data-side="before"] { background: transparent; border: 1px solid var(--mem-border); }
+.rules-offer-label { margin: 0 0 4px; color: var(--mem-text-secondary); font: 12px/1.5 var(--mem-font-body); }
+.rules-offer-side .rules-store-body > :first-child { margin-top: 0; }
+.rules-offer-side .rules-store-body > :last-child { margin-bottom: 0; }
+.rules-offer-open { font-size: 13px; text-align: start; }
+.rules-offer-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.55 var(--mem-font-mono); color: var(--mem-text); }

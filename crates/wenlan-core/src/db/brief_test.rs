@@ -306,6 +306,89 @@ fn add(text: &str, state: BriefItemState) -> BriefMutation {
 }
 
 #[tokio::test]
+async fn space_collision_brief_read_resolves_existing_space() {
+    let (db, _temp) = test_db().await;
+    db.apply_brief_update(&update_request(
+        "wenlan",
+        "handoff",
+        vec![add("next", BriefItemState::Active)],
+    ))
+    .await
+    .unwrap();
+    let brief = db.get_brief_by_space_name("Wenlan").await.unwrap().unwrap();
+    assert_eq!(brief.space, "wenlan");
+    assert_eq!(brief.active[0].text, "next");
+    let history = db.list_brief_history("Wenlan", 10).await.unwrap();
+    assert_eq!(history.len(), 1);
+    let version = db
+        .get_brief_version("Wenlan", history[0].version)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(version.brief.space, "wenlan");
+}
+
+#[tokio::test]
+async fn space_collision_rename_rejects_other_space_but_allows_own_case() {
+    let (db, _temp) = test_db().await;
+    db.create_space("wenlan", None, false).await.unwrap();
+    db.create_space("work", None, false).await.unwrap();
+    let error = db.update_space("work", "Wenlan", None).await.unwrap_err();
+    assert!(matches!(error, crate::error::WenlanError::Conflict(message)
+        if message == "A Space named \"wenlan\" already exists."));
+    assert_eq!(
+        db.update_space("wenlan", "Wenlan", None)
+            .await
+            .unwrap()
+            .name,
+        "Wenlan"
+    );
+}
+
+#[tokio::test]
+async fn space_collision_brief_update_reuses_existing_space() {
+    let (db, _temp) = test_db().await;
+    let space = db.create_space("wenlan", None, false).await.unwrap();
+    let receipt = db
+        .apply_brief_update(&update_request(
+            "Wenlan",
+            "handoff",
+            vec![add("next", BriefItemState::Active)],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(receipt.space, "wenlan");
+    assert_eq!(
+        brief_space_id(&db).await.as_deref(),
+        Some(space.id.as_str())
+    );
+    assert!(db.get_space("Wenlan").await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn space_collision_legacy_import_reuses_unicode_space() {
+    let (db, _temp) = test_db().await;
+    let space = db.create_space("caf\u{e9}", None, false).await.unwrap();
+    db.import_legacy_brief("source", "CAFE\u{301}", "handoff", None, &[])
+        .await
+        .unwrap();
+    assert_eq!(
+        brief_space_id(&db).await.as_deref(),
+        Some(space.id.as_str())
+    );
+    assert!(db.get_space("CAFE\u{301}").await.unwrap().is_none());
+}
+
+#[tokio::test]
+async fn space_collision_create_reports_existing_name() {
+    let (db, _temp) = test_db().await;
+    db.create_space("wenlan", None, false).await.unwrap();
+    let error = db.create_space("Wenlan", None, false).await.unwrap_err();
+    assert!(matches!(error, crate::error::WenlanError::Conflict(message)
+        if message == "A Space named \"wenlan\" already exists."));
+}
+
+#[tokio::test]
 async fn brief_read_without_stored_brief_is_write_free() {
     let (db, _temp) = test_db().await;
     db.create_space("empty", None, false).await.unwrap();
@@ -1415,4 +1498,131 @@ async fn brief_history_migration_creates_table_and_stamps_136() {
         rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
         136
     );
+}
+
+fn summary_request(space: &str, op: &str, text: &str, version: i64) -> BriefUpdateRequest {
+    BriefUpdateRequest {
+        space: space.into(),
+        caller_id: "brief-test".into(),
+        operation_id: op.into(),
+        summary: Some(BriefSummaryUpdate {
+            text: text.into(),
+            expected_version: version,
+        }),
+        mutations: Vec::new(),
+    }
+}
+
+#[tokio::test]
+async fn handoff_records_stale_replaced_summary_as_conflict_keeps_item_changes_and_accepts_an_honest_repeat(
+) {
+    let (db, _temp) = test_db().await;
+    db.apply_brief_update(&update_request("revive", "create", Vec::new()))
+        .await
+        .unwrap();
+    db.apply_brief_update(&summary_request("revive", "s1", "old summary", 1))
+        .await
+        .unwrap();
+    db.apply_brief_update(&summary_request("revive", "s2", "new summary", 2))
+        .await
+        .unwrap();
+
+    // A caller still on version 2 resending the replaced text: the summary is
+    // not saved (a version conflict) and a warning says why, but an Add sent
+    // with it still lands.
+    let mut stale = summary_request("revive", "s3", "old summary", 2);
+    stale.mutations = vec![add("Kept from the stale caller", BriefItemState::Active)];
+    let receipt = db.apply_brief_update(&stale).await.unwrap();
+    assert_eq!(receipt.conflicts.len(), 1, "{receipt:?}");
+    assert_eq!(
+        receipt.conflicts[0].reason,
+        BriefConflictReason::BriefVersionMismatch
+    );
+    assert!(receipt.conflicts[0].mutation_index.is_none());
+    assert!(
+        receipt
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("matches an older one")),
+        "{receipt:?}"
+    );
+    assert!(
+        receipt
+            .applied
+            .iter()
+            .all(|entry| entry.kind != wenlan_types::BriefMutationKind::Summary),
+        "{receipt:?}"
+    );
+    assert_eq!(receipt.applied.len(), 1, "{receipt:?}");
+    let brief = db.get_brief_by_space_name("revive").await.unwrap().unwrap();
+    assert_eq!(brief.last_session_summary, "new summary");
+    assert_eq!(brief.active.len(), 1);
+    assert_eq!(brief.active[0].text, "Kept from the stale caller");
+    assert_eq!(brief.version, 4);
+    // The item is done, so the rest of this test starts from a clean list.
+    let (stale_item, stale_version) = (brief.active[0].id.clone(), brief.active[0].version);
+    db.apply_brief_update(&update_request(
+        "revive",
+        "finish-stale",
+        vec![BriefMutation::Complete {
+            item_id: stale_item,
+            expected_version: stale_version,
+        }],
+    ))
+    .await
+    .unwrap();
+
+    // A current caller repeating an earlier summary honestly is saved, and a
+    // Complete in the same request lands.
+    let item = db
+        .apply_brief_update(&update_request(
+            "revive",
+            "add",
+            vec![add("Finish it", BriefItemState::Active)],
+        ))
+        .await
+        .unwrap();
+    let brief = db.get_brief_by_space_name("revive").await.unwrap().unwrap();
+    let item_id = brief.active[0].id.clone();
+    let item_version = brief.active[0].version;
+    let mut request = summary_request("revive", "s4", "old summary", brief.version);
+    request.mutations = vec![BriefMutation::Complete {
+        item_id,
+        expected_version: item_version,
+    }];
+    let _ = item;
+    let receipt = db.apply_brief_update(&request).await.unwrap();
+    assert_eq!(receipt.applied.len(), 2, "{receipt:?}");
+    let brief = db.get_brief_by_space_name("revive").await.unwrap().unwrap();
+    assert_eq!(brief.last_session_summary, "old summary");
+    assert!(brief.active.is_empty());
+}
+
+#[tokio::test]
+async fn handoff_of_the_same_item_from_two_tools_keeps_one() {
+    let (db, _temp) = test_db().await;
+    db.apply_brief_update(&update_request(
+        "twice",
+        "tool-a",
+        vec![add("Ship the invoice fix", BriefItemState::Active)],
+    ))
+    .await
+    .unwrap();
+    let receipt = db
+        .apply_brief_update(&update_request(
+            "twice",
+            "tool-b",
+            vec![
+                add("  ship the   INVOICE fix ", BriefItemState::Backlog),
+                add("Write release notes", BriefItemState::Backlog),
+                add("write release notes", BriefItemState::Backlog),
+            ],
+        ))
+        .await
+        .unwrap();
+    assert_eq!(receipt.applied.len(), 1);
+    assert_eq!(receipt.warnings.len(), 2, "{:?}", receipt.warnings);
+    let brief = db.get_brief_by_space_name("twice").await.unwrap().unwrap();
+    assert_eq!(brief.active.len(), 1);
+    assert_eq!(brief.backlog.len(), 1);
 }

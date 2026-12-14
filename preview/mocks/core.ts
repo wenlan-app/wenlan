@@ -183,9 +183,14 @@ export async function invoke(
   }
   // Fixture pages never inherit a team or import state from whichever daemon
   // happens to be running on the developer's machine.
+  const previewParams = new URLSearchParams(window.location.search);
+  // A fixture state may host a team itself (the team owner's Rules page).
+  if (cmd === "team_status" && previewParams.get("mode") === "rules-setup") {
+    const hosted = rulesSetupInvoke(cmd, args, previewParams.get("state") ?? "synced");
+    if (hosted !== undefined) return hosted;
+  }
   if (cmd === "team_status") return { team: null, members: [], spaces: [], everyone: [], listening: null, url: null, suggested_urls: [], remote: null };
   if (cmd === "get_ai_memory_import") return { found: [], ready: false, import: null };
-  const previewParams = new URLSearchParams(window.location.search);
   const setupState = previewParams.get("mode") === "rules-setup" ? previewParams.get("state") ?? "synced" : null;
   const setupAnswer = rulesSetupInvoke(cmd, args, setupState);
   if (setupAnswer !== undefined) return setupAnswer;
@@ -523,7 +528,7 @@ export async function invoke(
     }
     case "list_refinements":
       if (REVIEW_FAIL.queue) throw new Error("[preview] simulated queue failure");
-      return { proposals: REVIEW_STATE.proposals };
+      return { proposals: REVIEW_STATE.proposals.filter((proposal) => (args as { includeFound?: boolean } | undefined)?.includeFound === true || ["detect_contradiction", "relation_conflict", "page_merge", "page_keep_or_archive", "source_classification", "research_dispute"].includes(proposal.action) || (proposal.action === "lint_repair_review" && (proposal as { bound_repair?: boolean }).bound_repair !== false)) };
     case "repair_recovery":
       // Fixture mode has no pending daemon repair artifact. The product must
       // continue through its normal ready path rather than inventing one.

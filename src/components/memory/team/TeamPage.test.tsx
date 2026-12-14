@@ -22,6 +22,7 @@ import {
   teamNewInviteLink,
   teamNewMemberKey,
   teamRename,
+  teamSetAdmin,
   teamStatus,
   teamMemberships,
   teamForgetMembership,
@@ -50,6 +51,7 @@ vi.mock("../../../lib/tauri", async () => {
     teamUpdateMember: vi.fn(),
     teamSetEveryone: vi.fn(),
     teamRename: vi.fn(),
+    teamSetAdmin: vi.fn(),
     teamMemberships: vi.fn(),
     teamForgetMembership: vi.fn(),
     stopSharingSpace: vi.fn(),
@@ -351,11 +353,37 @@ describe("how each person signs in, in the people box of the owner", () => {
     expect(items.map((item) => item.textContent)).toEqual([
       "New invite link",
       "Account taken over…Ends every sign-in and AI tool key, unlinks Google and GitHub",
+      "Make adminCan accept or set aside the changes teammates offer to the team's rules",
       "Remove from team",
     ]);
     expect(screen.getByRole("menuitem", { name: /Remove from team/ })).toHaveAttribute("data-danger", "true");
     // After the separator, the last item.
     expect(screen.getByRole("separator")).toBeInTheDocument();
+  });
+
+  it("UX-RULE-SHARE-6: Make admin asks nothing, says what it did with Undo, and the row says Admin", async () => {
+    vi.mocked(teamSetAdmin).mockImplementation(async (id, admin) => ({ ...person(id, "Ben", []), admin }));
+    const box = await peopleBox();
+    expect(within(row(box, "Ben")).queryByTestId("team-member-admin")).toBeNull();
+    await userEvent.click(within(row(box, "Ben")).getByRole("button", { name: "More for Ben" }));
+    await userEvent.click(screen.getByRole("menuitem", { name: /Make admin/ }));
+    await waitFor(() => expect(teamSetAdmin).toHaveBeenCalledWith("b", true));
+    expect(confirmAction).not.toHaveBeenCalled();
+    expect(await within(box).findByRole("status")).toHaveTextContent("Ben is an admin of Team.");
+    await userEvent.click(within(box).getByRole("button", { name: "Undo" }));
+    await waitFor(() => expect(teamSetAdmin).toHaveBeenLastCalledWith("b", false));
+    expect(await within(box).findByRole("status")).toHaveTextContent("Ben is no longer an admin of Team.");
+    // The Undo of an Undo is not offered again.
+    expect(within(box).queryByRole("button", { name: "Undo" })).toBeNull();
+  });
+
+  it("UX-RULE-SHARE-6: an admin's row says Admin, and the menu offers Remove admin", async () => {
+    vi.mocked(teamStatus).mockResolvedValue({ ...signedIn, members: signedIn.members?.map((member) => member.id === "b" ? { ...member, admin: true } : member) });
+    const box = await peopleBox();
+    expect(within(row(box, "Ben")).getByTestId("team-member-admin")).toHaveTextContent("Admin");
+    await userEvent.click(within(row(box, "Ben")).getByRole("button", { name: "More for Ben" }));
+    expect(screen.getByRole("menuitem", { name: "Remove admin" })).toBeInTheDocument();
+    expect(screen.queryByRole("menuitem", { name: /Make admin/ })).toBeNull();
   });
 
   it("the menu is placed in the window, so the box's own edge cannot clip it", async () => {

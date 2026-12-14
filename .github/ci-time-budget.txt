@@ -50,6 +50,7 @@ job plugin 5
 job npm 5
 job relay-check 4
 job app-check 30
+job app-linux-compile 15
 job app-frontend 12
 job app-e2e 16
 job app-windows-bundle 120

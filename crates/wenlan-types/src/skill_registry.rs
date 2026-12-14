@@ -178,6 +178,8 @@ pub struct SkillPreview {
 pub struct InstalledSkillRow {
     #[serde(flatten)]
     pub skill: InstalledSkill,
+    /// Empty when the person added nothing; an older daemon may leave it out.
+    #[serde(default)]
     pub additions: String,
 }
 
@@ -220,6 +222,31 @@ pub struct SkillImportResult {
 #[serde(rename_all = "camelCase")]
 pub struct SkillRemoveResponse {
     pub removed: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<String>,
+    /// Exact tool folders moved out of the way. Paths are returned so the
+    /// caller can explain every affected copy and offer Undo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub folders: Vec<String>,
+}
+
+/// Read-only result of checking which tool folders a removal would take.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillRemovePreview {
+    pub folders: Vec<String>,
+    /// At least one candidate lives in the shared `~/.agents/skills` root.
+    pub shared: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SkillRemovePreviewRequest {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
 }
 
 // ── Requests ────────────────────────────────────────────────────────────
@@ -246,11 +273,77 @@ pub struct SkillImportRequest {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SkillRemoveRequest {
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool: Option<String>,
+    /// Explicitly include a shared skills folder (currently Codex's
+    /// `~/.agents/skills`). Omitted by older callers, so defaults to false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub shared: bool,
+    /// The folder list shown before confirmation. When present it must still
+    /// match the live candidates when the removal starts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expected_folders: Option<Vec<String>>,
+}
+
+/// Share a skill held in one personal tool with the other enabled tools.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SkillShareRequest {
+    pub name: String,
+}
+
+/// A share action reports only tools whose folders were read back after the
+/// write completed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillShareResult {
+    pub name: String,
+    pub tools: Vec<String>,
+}
+
+/// Undo a one-skill share and remember the original tool-only choice.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SkillShareUndoRequest {
+    pub name: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct SkillShareUndoResult {
+    pub name: String,
+    pub kept_only_tool_id: String,
+    pub kept_only_tool: String,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn skill_remove_wire_fields_are_backward_compatible() {
+        let request: SkillRemoveRequest = serde_json::from_str(r#"{"name":"a"}"#).unwrap();
+        assert_eq!(request.tool, None);
+        assert!(!request.shared);
+        assert_eq!(request.expected_folders, None);
+        let selected: SkillRemoveRequest =
+            serde_json::from_str(r#"{"name":"a","tool":"claude","shared":true}"#).unwrap();
+        assert_eq!(selected.tool.as_deref(), Some("claude"));
+        assert!(selected.shared);
+        let response: SkillRemoveResponse = serde_json::from_str(r#"{"removed":"a"}"#).unwrap();
+        assert_eq!(response.undo_id, None);
+        assert!(response.kept.is_empty());
+        let value = serde_json::to_value(SkillRemoveResponse {
+            removed: "a".into(),
+            undo_id: Some("remove:1".into()),
+            kept: vec!["Claude".into()],
+            folders: vec!["/home/person/.claude/skills/a".into()],
+        })
+        .unwrap();
+        assert_eq!(value["undoId"], "remove:1");
+        assert_eq!(value["kept"][0], "Claude");
+        assert_eq!(value["folders"][0], "/home/person/.claude/skills/a");
+    }
 
     /// The app's screens read these exact field names.
     #[test]
@@ -312,6 +405,19 @@ mod tests {
             serde_json::from_value::<SkillSearchResponse>(json).unwrap(),
             search
         );
+    }
+
+    #[test]
+    fn an_installed_row_without_additions_reads_as_none_added() {
+        let rows: InstalledSkillsResponse = serde_json::from_value(serde_json::json!({
+            "skills": [{
+                "name": "ship", "source": "local", "skillId": "ship", "repoPath": "",
+                "commit": "", "hash": "h", "verdict": "pass", "scope": {"kind": "all"},
+                "description": null, "installedAt": 1, "updatedAt": 1,
+            }]
+        }))
+        .unwrap();
+        assert_eq!(rows.skills[0].additions, "");
     }
 
     #[test]

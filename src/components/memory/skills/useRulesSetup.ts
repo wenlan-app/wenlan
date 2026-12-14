@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useState } from "react";
-import { useQuery, type QueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { getRulesSetupStatus, getRulesSetupReview, getRulesSkillUpdates, type RulesReviewItem, type RulesReviewList, type RulesSetupStatus } from "../../../lib/tauri";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { useScope } from "../team/scope";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "./FindSkillsView";
 
 const STATUS = ["rules-setup-status"] as const;
-const REVIEW = ["rules-setup-review"] as const;
+export const RULES_REVIEW_QUERY_KEY = ["rules-setup-review"] as const;
+const REVIEW = RULES_REVIEW_QUERY_KEY;
 const SKILL_UPDATES = ["rules-setup-skill-updates"] as const;
 export const RULES_DELIVERY_QUERY_KEY = ["rules-delivery"] as const;
 export const RULES_OVERVIEW_QUERY_KEY = ["rules-setup", "personal-overview"] as const;
@@ -68,7 +69,12 @@ export function waitsOnBusy(query: ReadQuery): boolean {
   return readHealth(query) === "busy";
 }
 
-function useStatusQuery(enabled: boolean) {
+/** quiet: read the status once and share its answer, without the 15 s poll or
+ *  the refetch on focus. For places on every screen (Recent in the sidebar), so the
+ *  status, which takes the rules lock, is polled only while a rules screen is open. */
+type StatusReadOptions = { quiet?: boolean };
+
+function useStatusQuery(enabled: boolean, { quiet = false }: StatusReadOptions = {}) {
   const example = useExampleWikiActive();
   const { team } = useScope();
   const on = enabled && !__WENLAN_REVIEW__ && !example && !team;
@@ -77,15 +83,15 @@ function useStatusQuery(enabled: boolean) {
     queryFn: () => getRulesSetupStatus(),
     enabled: on,
     staleTime: 15_000,
-    refetchInterval: ({ state: { data } }) => data?.enabled && data.adopted ? 15_000 : false,
-    refetchOnWindowFocus: "always",
+    refetchInterval: quiet ? false : ({ state: { data } }) => data?.enabled && data.adopted ? 15_000 : false,
+    refetchOnWindowFocus: quiet ? false : "always",
     ...BUSY_RETRY,
   });
   return { on, status };
 }
 
-export function useRulesSetup(enabled = true): RulesSetupStatus | undefined {
-  const { on, status } = useStatusQuery(enabled);
+export function useRulesSetup(enabled = true, options?: StatusReadOptions): RulesSetupStatus | undefined {
+  const { on, status } = useStatusQuery(enabled, options);
   // A busy refresh keeps the last answer: it never reads as no setup. A refresh
   // that failed for another reason keeps it too, but says so
   // (useRulesSetupRead), and the page does not act on it.
@@ -95,8 +101,8 @@ export function useRulesSetup(enabled = true): RulesSetupStatus | undefined {
 
 /** Where the setup status read stands ({@link ReadHealth}), whether any answer
  *  is on screen, and Try again. */
-export function useRulesSetupRead(enabled = true): { health: ReadHealth; hasData: boolean; loading: boolean; retry: () => void } {
-  const { on, status } = useStatusQuery(enabled);
+export function useRulesSetupRead(enabled = true, options?: StatusReadOptions): { health: ReadHealth; hasData: boolean; loading: boolean; retry: () => void } {
+  const { on, status } = useStatusQuery(enabled, options);
   return {
     health: on ? readHealth(status) : "ok", hasData: status.data !== undefined,
     // The first read is still on its way: nothing is known yet, so nothing reads as empty.
@@ -117,10 +123,23 @@ export async function dropAnswered(client: QueryClient, answered: (item: RulesRe
   client.setQueryData<RulesReviewList>(REVIEW, (list) => list && { ...list, items: list.items.filter((item) => !answered(item, list)) });
 }
 
+// A response may only reconcile notes that existed before its request began.
+async function readReview(client: QueryClient) {
+  const key = ["skills", "removed-note"] as const;
+  const before = client.getQueryData<readonly { undoId?: string; createdAt?: number }[]>(key) ?? [];
+  const started = Date.now();
+  const list = await getRulesSetupReview();
+  const present = new Set((list.removed ?? []).map((line) => line.id));
+  client.setQueryData<typeof before>(key, (notes) => notes?.filter((note) =>
+    !note.undoId || !before.includes(note) || (note.createdAt ?? Infinity) > started || present.has(note.undoId)));
+  return list;
+}
+
 export function useRulesSetupReview(enabled: boolean) {
+  const client = useQueryClient();
   return useQuery({
     queryKey: REVIEW,
-    queryFn: () => getRulesSetupReview(),
+    queryFn: () => readReview(client),
     enabled,
     staleTime: 15_000,
     refetchInterval: enabled ? 15_000 : false,
@@ -164,15 +183,32 @@ export function useRulesSkillUpdates(enabled: boolean): ReadonlySet<string> | un
   return enabled && updates.isSuccess ? updates.data : undefined;
 }
 
-export async function refreshRulesSetup(client: QueryClient, refreshSkills = false) {
+export async function refreshRulesSetup(client: QueryClient, refreshSkills = false, forceReview = false) {
+  const refreshCached = async (queryKey: readonly unknown[]) => {
+    await client.invalidateQueries({ queryKey, refetchType: "none" });
+    const defaultQueryFn = client.getDefaultOptions().queries?.queryFn;
+    await client.refetchQueries({
+      queryKey,
+      type: "all",
+      predicate: (query) => typeof query.options.queryFn === "function" || typeof defaultQueryFn === "function",
+    });
+  };
   await Promise.all([
     client.invalidateQueries({ queryKey: STATUS }),
-    client.invalidateQueries({ queryKey: REVIEW }),
+    forceReview ? (async () => {
+      await client.cancelQueries({ queryKey: REVIEW });
+      await client.invalidateQueries({ queryKey: REVIEW, refetchType: "none" });
+      try {
+        await client.fetchQuery({ queryKey: REVIEW, queryFn: () => readReview(client), staleTime: 0, ...BUSY_RETRY });
+      } catch {
+        // Keep the local lines if the daemon could not confirm the list.
+      }
+    })() : refreshCached(REVIEW),
     client.invalidateQueries({ queryKey: RULES_DELIVERY_QUERY_KEY }),
     client.invalidateQueries({ queryKey: RULES_OVERVIEW_QUERY_KEY }),
     // Adopting, restoring or reviewing a saved skill changes what Wenlan holds.
-    client.invalidateQueries({ queryKey: HELD_SKILLS_KEY }),
-    client.invalidateQueries({ queryKey: LOCAL_SKILLS_KEY }),
+    refreshCached(HELD_SKILLS_KEY),
+    refreshCached(LOCAL_SKILLS_KEY),
     // Another answer can change what a waiting skill's answers would write.
     client.invalidateQueries({ queryKey: SKILL_PREVIEW_KEY }),
     ...(refreshSkills ? [client.invalidateQueries({ queryKey: SKILL_UPDATES })] : []),

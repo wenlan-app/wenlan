@@ -11,7 +11,8 @@
 #   2. Sibling file `scripts/wenlan-mcp.local` next to this script — typically a
 #      symlink to a locally-built wenlan-mcp binary. Filesystem-based so it
 #      survives plugin reloads that don't re-read settings.json env.
-#   3. An installed binary, in this order (mirrors the order the Wenlan app
+#   3. A managed dev-channel pair, when both installed links match the active build.
+#   4. An installed binary, in this order (mirrors the order the Wenlan app
 #      uses when it writes its own MCP entry, app/src/mcp_config.rs):
 #        a. The Wenlan desktop app's bundled copy: first the path the app
 #           records for itself on every launch (~/.wenlan/bin/wenlan-mcp.path),
@@ -26,7 +27,7 @@
 #      failures when ~/.npm/_cacache contains root-owned files left over
 #      from older npm versions (npx exits before responding to initialize,
 #      MCP host then waits 30s and times out).
-#   4. npx -y wenlan-mcp@<exact version> — LAST resort for users with no
+#   5. npx -y wenlan-mcp@<exact version> — LAST resort for users with no
 #      installed binary at all (it downloads on first use and needs network and
 #      a working npm cache). The Claude directory rejects ranges and @latest,
 #      so this is a literal pin that the release train rewrites
@@ -65,6 +66,19 @@ fi
 
 if [ -f "${local_bin}" ] && [ -x "${local_bin}" ]; then
   launch "${local_bin}" "$@"
+fi
+
+# The app may re-record an older bundle after the dev channel installs its
+# links. Prefer the dev MCP only when both links identify the active build.
+installed_mcp="${HOME}/.wenlan/bin/wenlan-mcp"
+installed_server="${HOME}/.wenlan/bin/wenlan-server"
+active_build="${WENLAN_DEV_ROOT:-${HOME}/.wenlan-dev}/builds/current"
+if [ -L "${installed_mcp}" ] && [ -L "${installed_server}" ] &&
+   [ -f "${installed_mcp}" ] && [ -x "${installed_mcp}" ] &&
+   [ -f "${installed_server}" ] && [ -x "${installed_server}" ] &&
+   [ "${installed_mcp}" -ef "${active_build}/wenlan-mcp" ] &&
+   [ "${installed_server}" -ef "${active_build}/wenlan-server" ]; then
+  launch "${installed_mcp}" "$@"
 fi
 
 # Installed binaries. `-f` as well as `-x`: a directory is "executable" too.
@@ -123,4 +137,4 @@ case "${path_bin}" in
 esac
 
 # wenlan-mcp-pin: kept in lockstep by scripts/bump-version.sh
-exec npx -y wenlan-mcp@0.23.1 --agent-name "${agent_name}" "$@"
+exec npx -y wenlan-mcp@0.23.3 --agent-name "${agent_name}" "$@"

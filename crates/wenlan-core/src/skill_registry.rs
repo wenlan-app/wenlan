@@ -410,6 +410,31 @@ pub fn front_matter_field(skill_md: &str, field: &str) -> Option<String> {
     yaml.get(field)?.as_str().map(|s| s.trim().to_string())
 }
 
+/// A list field (`allowed-tools:`) of a SKILL.md's front matter: a YAML
+/// list, or one string of comma-separated entries. `None` when the field is
+/// absent or the front matter cannot be read.
+pub fn front_matter_list(skill_md: &str, field: &str) -> Option<Vec<String>> {
+    let rest = without_leading_bom(skill_md).strip_prefix("---")?;
+    let end = rest.find("\n---")?;
+    let yaml: serde_yaml::Value = serde_yaml::from_str(&rest[..end]).ok()?;
+    match yaml.get(field)? {
+        serde_yaml::Value::Sequence(items) => Some(
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(|s| s.trim().to_string()))
+                .collect(),
+        ),
+        serde_yaml::Value::String(text) => Some(
+            text.split(',')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(str::to_string)
+                .collect(),
+        ),
+        _ => None,
+    }
+}
+
 fn dir_of(skill_md_path: &str) -> &str {
     skill_md_path
         .rsplit_once('/')
@@ -862,14 +887,48 @@ fn compose_ready_files(files: &mut [SkillFile], scope: &Scope, additions: &str) 
 pub fn personal_sources(
     root: &Path,
 ) -> anyhow::Result<BTreeMap<String, BTreeMap<PathBuf, Vec<u8>>>> {
+    let mut sources = BTreeMap::new();
+    for (name, read) in each_personal_source(root)? {
+        if let Some(files) = read? {
+            sources.insert(name, files);
+        }
+    }
+    Ok(sources)
+}
+
+/// What Wenlan holds, by name, for telling a new skill from a copy of a held
+/// one. A stored skill that fails its checks is held by name only (no files),
+/// so it never makes the other skills look new; the rest keep their files.
+pub fn held_personal_sources(
+    root: &Path,
+) -> anyhow::Result<BTreeMap<String, BTreeMap<PathBuf, Vec<u8>>>> {
+    let mut sources = BTreeMap::new();
+    for (name, read) in each_personal_source(root)? {
+        match read {
+            Ok(Some(files)) => {
+                sources.insert(name, files);
+            }
+            Ok(None) => {}
+            Err(_) => {
+                sources.insert(name, BTreeMap::new());
+            }
+        }
+    }
+    Ok(sources)
+}
+
+/// The names of the skills Wenlan holds for every tool, read from their
+/// records only: what a name check needs, without reading each skill's files.
+/// A stored skill that fails its checks is still held by name.
+pub fn held_personal_names(root: &Path) -> anyhow::Result<std::collections::BTreeSet<String>> {
+    let mut names = std::collections::BTreeSet::new();
     let Some(root) = optional_dir(Dir::open_ambient_dir(root, cap_std::ambient_authority()))?
     else {
-        return Ok(BTreeMap::new());
+        return Ok(names);
     };
     let Some(skills) = optional_dir(root.open_dir_nofollow("skills"))? else {
-        return Ok(BTreeMap::new());
+        return Ok(names);
     };
-    let mut sources = BTreeMap::new();
     for entry in skills.entries()? {
         let entry = entry?;
         let name = entry.file_name();
@@ -877,51 +936,106 @@ pub fn personal_sources(
             continue;
         };
         let kind = entry.file_type()?;
-        ensure!(!kind.is_symlink(), "the stored skill {name} is a symlink");
+        if kind.is_symlink() {
+            names.insert(name.to_owned());
+            continue;
+        }
         if !kind.is_dir() {
             continue;
         }
-        let skill = skills.open_dir_nofollow(name)?;
-        let Some(control) = optional_dir(skill.open_dir_nofollow(META_DIR))? else {
+        let record = (|| -> anyhow::Result<Option<InstalledSkill>> {
+            let skill = skills.open_dir_nofollow(name)?;
+            let Some(control) = optional_dir(skill.open_dir_nofollow(META_DIR))? else {
+                return Ok(None);
+            };
+            Ok(Some(serde_json::from_reader(open_regular(
+                &control,
+                RECORD_FILE,
+            )?)?))
+        })();
+        match record {
+            Ok(None) => {}
+            Ok(Some(record)) if record.scope != Scope::All => {}
+            // Held by name, also when its record cannot be read.
+            _ => {
+                names.insert(name.to_owned());
+            }
+        }
+    }
+    Ok(names)
+}
+
+type PersonalSourceRead = anyhow::Result<Option<BTreeMap<PathBuf, Vec<u8>>>>;
+
+/// Each stored skill folder with the result of reading it as a shared skill.
+fn each_personal_source(root: &Path) -> anyhow::Result<Vec<(String, PersonalSourceRead)>> {
+    let Some(root) = optional_dir(Dir::open_ambient_dir(root, cap_std::ambient_authority()))?
+    else {
+        return Ok(Vec::new());
+    };
+    let Some(skills) = optional_dir(root.open_dir_nofollow("skills"))? else {
+        return Ok(Vec::new());
+    };
+    let mut out = Vec::new();
+    for entry in skills.entries()? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str().filter(|name| !name.starts_with('.')) else {
             continue;
         };
-        let record: InstalledSkill = serde_json::from_reader(open_regular(&control, RECORD_FILE)?)
-            .with_context(|| format!("read registry record for {name}"))?;
-        if record.scope != Scope::All {
+        let kind = entry.file_type()?;
+        if !kind.is_symlink() && !kind.is_dir() {
             continue;
         }
-        ensure!(
-            record.name == name && local_name(Path::new(name)).as_deref() == Some(name),
-            "invalid registry name for {name}"
-        );
-        ensure!(
-            record.verdict != Verdict::Fail,
-            "{name} failed its skill checks"
-        );
-        let author = control.open_dir_nofollow(AUTHOR_DIR)?;
-        let mut files = Vec::new();
-        let mut total = 0;
-        read_personal_author(&author, "", &mut files, &mut total)
-            .with_context(|| format!("read stored author files for {name}"))?;
-        ensure!(
-            files.iter().any(|file| file.path == "SKILL.md") && hash_files(&files) == record.hash,
-            "the stored author files for {name} differ from the version Wenlan took in"
-        );
-        if let Some(reason) = hidden_from_the_person(&files) {
-            bail!("{name} contains text the preview cannot show in full. {reason}");
-        }
-        let mut additions = String::new();
-        open_regular(&control, ADDITIONS_FILE)?.read_to_string(&mut additions)?;
-        compose_ready_files(&mut files, &record.scope, &additions);
-        sources.insert(
-            record.name,
-            files
-                .into_iter()
-                .map(|file| (PathBuf::from(file.path), file.bytes))
-                .collect(),
-        );
+        let read = if kind.is_symlink() {
+            Err(anyhow::anyhow!("the stored skill {name} is a symlink"))
+        } else {
+            read_personal_source(&skills, name)
+        };
+        out.push((name.to_owned(), read));
     }
-    Ok(sources)
+    Ok(out)
+}
+
+fn read_personal_source(skills: &Dir, name: &str) -> PersonalSourceRead {
+    let skill = skills.open_dir_nofollow(name)?;
+    let Some(control) = optional_dir(skill.open_dir_nofollow(META_DIR))? else {
+        return Ok(None);
+    };
+    let record: InstalledSkill = serde_json::from_reader(open_regular(&control, RECORD_FILE)?)
+        .with_context(|| format!("read registry record for {name}"))?;
+    if record.scope != Scope::All {
+        return Ok(None);
+    }
+    ensure!(
+        record.name == name && local_name(Path::new(name)).as_deref() == Some(name),
+        "invalid registry name for {name}"
+    );
+    ensure!(
+        record.verdict != Verdict::Fail,
+        "{name} failed its skill checks"
+    );
+    let author = control.open_dir_nofollow(AUTHOR_DIR)?;
+    let mut files = Vec::new();
+    let mut total = 0;
+    read_personal_author(&author, "", &mut files, &mut total)
+        .with_context(|| format!("read stored author files for {name}"))?;
+    ensure!(
+        files.iter().any(|file| file.path == "SKILL.md") && hash_files(&files) == record.hash,
+        "the stored author files for {name} differ from the version Wenlan took in"
+    );
+    if let Some(reason) = hidden_from_the_person(&files) {
+        bail!("{name} contains text the preview cannot show in full. {reason}");
+    }
+    let mut additions = String::new();
+    open_regular(&control, ADDITIONS_FILE)?.read_to_string(&mut additions)?;
+    compose_ready_files(&mut files, &record.scope, &additions);
+    Ok(Some(
+        files
+            .into_iter()
+            .map(|file| (PathBuf::from(file.path), file.bytes))
+            .collect(),
+    ))
 }
 
 /// Registry skills an AI tool may read through `read_skill`.
@@ -933,6 +1047,14 @@ pub struct HeldRegistrySkills {
     /// Names held here that are not returned: not passed, or their stored
     /// files fail a check. A copy of such a skill elsewhere is left out too.
     pub withheld: std::collections::BTreeSet<String>,
+    /// The withheld skills whose only failure is their safety check (not
+    /// "pass", such as "warn"): still the person's installed skills, so the
+    /// lists name them, though no tool is sent them from here.
+    pub unchecked: Vec<(InstalledSkill, crate::rulesync_skill::SkillFiles)>,
+    /// The withheld skills whose record reads but whose stored files do not
+    /// (too large, changed since, or hiding text): still the person's
+    /// installed skills, so the lists name them, with no files.
+    pub unreadable: Vec<InstalledSkill>,
 }
 
 /// Every registry skill, for every Space, that an AI tool may read. One bad
@@ -964,6 +1086,8 @@ pub fn held_ready_skills(root: &Path) -> anyhow::Result<HeldRegistrySkills> {
         }
     }
     held.ready.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+    held.unchecked.sort_by(|a, b| a.0.name.cmp(&b.0.name));
+    held.unreadable.sort_by(|a, b| a.name.cmp(&b.name));
     Ok(held)
 }
 
@@ -994,22 +1118,30 @@ fn held_where(
             continue;
         }
         match held_one(skills, name, &in_place) {
+            Ok(Some((record, files))) if record.verdict != Verdict::Pass => {
+                held.withheld.insert(name.to_string());
+                held.unchecked.push((record, files));
+            }
             Ok(Some(ready)) => held.ready.push(ready),
             Ok(None) => {}
             Err(_) => {
                 held.withheld.insert(name.to_string());
+                if let Ok(Some(record)) = held_record(skills, name, &in_place) {
+                    held.unreadable.push(record);
+                }
             }
         }
     }
     Ok(())
 }
 
+/// The record of a registry skill held here, read without its files;
 /// `Ok(None)` for a folder that is not a registry skill.
-fn held_one(
+fn held_record(
     skills: &Dir,
     name: &str,
     in_place: &impl Fn(&InstalledSkill) -> bool,
-) -> anyhow::Result<Option<(InstalledSkill, crate::rulesync_skill::SkillFiles)>> {
+) -> anyhow::Result<Option<InstalledSkill>> {
     let skill = skills.open_dir_nofollow(name)?;
     let Some(control) = optional_dir(skill.open_dir_nofollow(META_DIR))? else {
         return Ok(None);
@@ -1020,7 +1152,23 @@ fn held_one(
         "invalid registry name"
     );
     ensure!(in_place(&record), "registry record is in the wrong folder");
-    ensure!(record.verdict == Verdict::Pass, "not passed");
+    Ok(Some(record))
+}
+
+/// `Ok(None)` for a folder that is not a registry skill.
+fn held_one(
+    skills: &Dir,
+    name: &str,
+    in_place: &impl Fn(&InstalledSkill) -> bool,
+) -> anyhow::Result<Option<(InstalledSkill, crate::rulesync_skill::SkillFiles)>> {
+    let Some(record) = held_record(skills, name, in_place)? else {
+        return Ok(None);
+    };
+    let control = skills
+        .open_dir_nofollow(name)?
+        .open_dir_nofollow(META_DIR)?;
+    // A skill not passed is returned with its verdict; the caller keeps it
+    // from the tools.
     let author = control.open_dir_nofollow(AUTHOR_DIR)?;
     let mut files = Vec::new();
     let mut total = 0;
@@ -1906,8 +2054,15 @@ pub fn scan_local(root: &Path, tool_dirs: &[PathBuf]) -> Vec<LocalSkill> {
 
 /// The opt-in writer's scan reads only source folders under the selected
 /// AI-tool home. This also keeps a scratch scan from following links into the
-/// person's usual setup.
-pub fn scan_local_in_home(root: &Path, tool_dirs: &[PathBuf], home: &Path) -> Vec<LocalSkill> {
+/// person's usual setup. A folder `leave_out` names (as found, before any
+/// link is resolved) is not the person's and is not listed, nor does it hide
+/// a same-named skill in a later tool.
+pub fn scan_local_in_home(
+    root: &Path,
+    tool_dirs: &[PathBuf],
+    home: &Path,
+    leave_out: impl Fn(&Path) -> bool,
+) -> Vec<LocalSkill> {
     if !std::fs::symlink_metadata(home).is_ok_and(|meta| meta.is_dir()) {
         return Vec::new();
     }
@@ -1922,7 +2077,8 @@ pub fn scan_local_in_home(root: &Path, tool_dirs: &[PathBuf], home: &Path) -> Ve
         .cloned()
         .collect();
     scan_local_where(root, &tool_dirs, |dir| {
-        under_home(dir)
+        !leave_out(dir)
+            && under_home(dir)
             && std::fs::symlink_metadata(dir.join("SKILL.md")).is_ok_and(|m| m.is_file())
     })
 }

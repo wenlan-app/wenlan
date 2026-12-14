@@ -11,6 +11,7 @@ import {
 } from "../../../../lib/tauri";
 import AnyProviderCard from "../../../intelligence/AnyProviderCard";
 import {
+  AnthropicFields,
   OnDeviceModelManager,
   RoutineModelSelect,
   SynthesisModelSelect,
@@ -19,7 +20,7 @@ import {
 import { presetForEndpoint, type PresetGroup } from "../../../intelligence/providerPresets";
 import { chooseSteepMode } from "../../../../lib/steepMode";
 import { useAskAiCommand } from "../../askAi/AskAiHint";
-import { AppOnlyNote, Button, Card, Select, SectionHeader, SegmentedControl } from "../primitives";
+import { Button, Card, Select, SectionHeader, SegmentedControl } from "../primitives";
 import { isWebBuild } from "../../../../web/runtime";
 import { SettingsGroup } from "../SettingsView";
 import { SettingsHelp } from "../SettingsHelp";
@@ -385,12 +386,7 @@ export default function IntelligenceSection({ delay }: { delay: number }) {
             label={t("intelligence.aiServices")}
             help={<SettingsHelp title={t("intelligence.servicesHelpTitle")} details={`${t("intelligence.servicesHelpBody")} ${t("intelligence.modelsSharedNotice")}`} />}
           />
-          {web ? (
-            <Card padding="card">
-              <AppOnlyNote />
-            </Card>
-          ) : (
-            <Card padding="none">
+          <Card padding="none">
               <div className="mx-5 mt-4 mb-3">
                 <SegmentedControl<SourceRowId>
                   aria-label={t("intelligence.aiServices")}
@@ -414,22 +410,24 @@ export default function IntelligenceSection({ delay }: { delay: number }) {
                 {visitedServices.has("local") && (
                   <div hidden={activeService !== "local"} className="flex flex-col gap-6">
                     <OnDeviceModelManager />
-                    <div className="flex flex-col gap-2">
+                    {!web && <div className="flex flex-col gap-2">
                       <p className="settings-other-local-title" style={{ fontFamily: "var(--mem-font-body)", fontSize: "var(--mem-text-sm)", fontWeight: 600, color: "var(--mem-text-secondary)" }}>
                         {t("intelligence.otherLocalApps")}
                       </p>
                       <AnyProviderCard bare settingsPresentation groups={LOCAL_GROUPS} showTaskModels={false} />
-                    </div>
+                    </div>}
                   </div>
                 )}
                 {visitedServices.has("cloud") && (
                   <div hidden={activeService !== "cloud"}>
-                    <AnyProviderCard bare settingsPresentation groups={CLOUD_GROUPS} showTaskModels={false} />
+                    {web
+                      // Other services have no daemon route a browser can use yet.
+                      ? <AnthropicFields settingsPresentation showModelChoice={false} showNoKeyGuidance={false} />
+                      : <AnyProviderCard bare settingsPresentation groups={CLOUD_GROUPS} showTaskModels={false} />}
                   </div>
                 )}
               </div>
             </Card>
-          )}
         </div>
       </div>
     </section>

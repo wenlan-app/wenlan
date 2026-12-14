@@ -31,6 +31,7 @@ vi.mock("../../lib/theme", () => ({
 }));
 
 vi.mock("./skills/HowIWorkSetting", () => ({ HowIWorkSetting: () => null }));
+vi.mock("./skills/WeeklyRulesSetting", () => ({ WeeklyRulesSetting: () => null }));
 vi.mock("../../lib/tauri", () => ({
   deleteAgent: vi.fn(() => Promise.resolve()),
   detectMcpClients: vi.fn(() => Promise.resolve([])),

@@ -1033,6 +1033,11 @@ pub struct Reader {
 }
 
 impl Reader {
+    /// The member id this reader reads as.
+    pub fn actor(&self) -> &str {
+        &self.actor
+    }
+
     /// Whether this member may read the team library as a whole (`None`:
     /// the team-wide Rules page goes with it; Space-only members may not)
     /// or the team Space `space_id`.

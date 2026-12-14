@@ -180,6 +180,8 @@ interface PageDetailProps {
   onOpenReview?: (itemId?: string) => void;
   onDismissAttachedPageNotice?: () => void;
   onPageLoaded?: (page: Pick<Page, "id" | "status" | "title">) => void;
+  /** The page could not be loaded, so its tab can stop waiting for a name. */
+  onPageLoadFailed?: (pageId: string) => void;
   onSavePendingChange?: (pending: boolean) => void;
   onEditDirtyChange?: (dirty: boolean) => void;
   onRegisterFlush?: (flush: (() => Promise<boolean>) | null) => void;
@@ -343,6 +345,7 @@ export default function PageDetail({
   onOpenReview,
   onDismissAttachedPageNotice,
   onPageLoaded,
+  onPageLoadFailed,
   onSavePendingChange,
   onEditDirtyChange,
   onRegisterFlush,
@@ -854,9 +857,12 @@ export default function PageDetail({
   }, [dismissWikiLinkPreview, editing, pageId]);
 
 
-  const { data: pageSources, isPending: pageSourcesLoading } = useQuery({
+  const pageSourcesQuery = {
     queryKey: ["page-sources", pageId],
     queryFn: () => getPageSources(pageId),
+  };
+  const { data: pageSources, isPending: pageSourcesLoading } = useQuery({
+    ...pageSourcesQuery,
     enabled: !!pageId,
   });
 
@@ -868,10 +874,26 @@ export default function PageDetail({
     historicalSourceRequest.current++;
     return () => { historicalSourceRequest.current++; };
   }, [pageId]);
-  const openSourceMemory = (sourceId: string, citation?: PageCitation) => {
+  const openSourceMemory = async (sourceId: string, citation?: PageCitation) => {
     if (canvasSwitchPendingRef.current || titleRenamePendingRef.current) return;
     const requestId = ++historicalSourceRequest.current;
-    if (citation?.historical) {
+    let sources = pageSources;
+    // A click may arrive before the source list. Wait for the same request
+    // before deciding whether this marker needs the historical file resolver.
+    if (citation?.historical && citation.source_kind === "memory" && pageSourcesLoading
+      && !page?.detached_memory_ids?.includes(sourceId)) {
+      sources = await queryClient.ensureQueryData(pageSourcesQuery).catch(() => undefined);
+      if (requestId !== historicalSourceRequest.current || canvasSwitchPendingRef.current || titleRenamePendingRef.current) return;
+    }
+    const source = sources?.find((row) => row.source.memory_source_id === sourceId);
+    const memory = source?.memory;
+    const indexedFile = ["folder", "obsidian", "logseq", "zotero"].includes(memory?.source_agent ?? "");
+    // A retained citation may still resolve to an ordinary memory in the
+    // reader’s library. Only use the historical file resolver for files or
+    // unresolved references. Opening a memory does not recheck the claim.
+    const linkedMemory = citation?.source_kind === "memory" &&
+      (source?.reference || page?.detached_memory_ids?.includes(sourceId));
+    if (citation?.historical && ((!memory && !linkedMemory) || indexedFile)) {
       if (!page?.space) { toast.error(t("sourceLifecycle.referenceUnavailable")); return; }
       void resolveSourceReference(page.space, citation.locator).then(reference => {
         if (requestId !== historicalSourceRequest.current) return;
@@ -885,8 +907,7 @@ export default function PageDetail({
       }).catch(() => { if (requestId === historicalSourceRequest.current) toast.error(t("sourceLifecycle.referenceUnavailable")); });
       return;
     }
-    const memory = pageSources?.find((row) => row.source.memory_source_id === sourceId)?.memory;
-    if (memory && ["folder", "obsidian", "logseq", "zotero"].includes(memory.source_agent ?? "")) {
+    if (memory && indexedFile) {
       if (showCanvas) void requestToggleCanvas();
       changeCanvasWorkspaceExpanded(false);
       const file: IndexedFileInfo = {
@@ -2287,6 +2308,8 @@ export default function PageDetail({
     };
   }, [actionMenuOpen]);
 
+  useEffect(() => { if (pageLoadFailed && !page) onPageLoadFailed?.(pageId); }, [pageLoadFailed, page == null, pageId, onPageLoadFailed]);
+
   if (isLoading && !page) return null;
 
   if (pageLoadFailed && !page) {
@@ -3082,6 +3105,7 @@ export default function PageDetail({
             actions: basisActions,
             onEditToConfirm: startConfirmEdit,
             onUpdateFromSources: () => { void requestStoredPageAction("redistill"); },
+            canUpdateFromSources: canUpdateFromSources && page.status === "active",
             updateFromSourcesDisabled: !canUpdateFromSources || storedActionBlocked || redistillMutation.isPending,
           }}
           codeBasis={{ actions: codeBasisActions, onEditToConfirm: startCodeConfirmEdit }}

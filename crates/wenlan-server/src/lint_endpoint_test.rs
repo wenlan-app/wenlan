@@ -367,6 +367,7 @@ async fn lint_finding_response_stays_complete_and_typed() {
         space: None,
         queued_files: 0,
         waiting_files: 0,
+        is_file: false,
     };
     let fixture = Fixture::new(vec![source], None).await;
 
@@ -516,6 +517,7 @@ async fn lint_endpoint_uses_configured_process_clock_for_age_buckets() {
         space: None,
         queued_files: 0,
         waiting_files: 0,
+        is_file: false,
     };
     let fixture = Fixture::new_at(vec![source], None, Some(1_900_000_000)).await;
     fixture

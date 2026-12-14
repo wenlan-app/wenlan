@@ -116,6 +116,38 @@ printf '%s\n' "$case_dir/Downloads/Wenlan.app/Contents/MacOS/wenlan-mcp" \
 assert_eq 'the path the app recorded wins over the /Applications bundle' \
     "BIN:recorded:${agent_args}tool-arg" "$(run_runner)"
 
+# The installed links and builds/current identify the same dev build.
+# The app can re-record its older bundle at any time.
+new_case
+make_bin "$home/.wenlan-dev/builds/version with spaces/wenlan-mcp" active-dev
+make_bin "$home/.wenlan-dev/builds/version with spaces/wenlan-server" active-server
+ln -s "version with spaces" "$home/.wenlan-dev/builds/current"
+mkdir -p "$home/.wenlan/bin"
+ln -s "$home/.wenlan-dev/builds/version with spaces/wenlan-mcp" "$home/.wenlan/bin/wenlan-mcp"
+ln -s "$home/.wenlan-dev/builds/version with spaces/wenlan-server" "$home/.wenlan/bin/wenlan-server"
+make_bin "$case_dir/old app/wenlan-mcp" old-app
+printf '%s\n' "$home/.wenlan/bin/wenlan-mcp" > "$case_dir/$recorded_file"
+assert_eq 'active dev pair runs through the installed link' \
+    "BIN:active-dev:${agent_args}tool-arg" "$(run_runner)"
+printf '%s\n' "$case_dir/old app/wenlan-mcp" > "$case_dir/$recorded_file"
+assert_eq 'active dev pair still wins after the old app rewrites its path' \
+    "BIN:active-dev:${agent_args}tool-arg" "$(run_runner)"
+make_bin "$case_dir/dev override" override
+assert_eq 'explicit override still wins over the active dev pair' \
+    "BIN:override:${agent_args}tool-arg" "$(run_runner WENLAN_MCP_DEV_BIN="$case_dir/dev override")"
+make_bin "$plugin/run/wenlan-mcp.local" local
+assert_eq 'sibling override still wins over the active dev pair' \
+    "BIN:local:${agent_args}tool-arg" "$(run_runner)"
+rm "$plugin/run/wenlan-mcp.local"
+rm "$home/.wenlan/bin/wenlan-server"
+make_bin "$case_dir/other-server" other-server
+ln -s "$case_dir/other-server" "$home/.wenlan/bin/wenlan-server"
+assert_eq 'a server link to a different build keeps the recorded app first' \
+    "BIN:old-app:${agent_args}tool-arg" "$(run_runner)"
+rm "$home/.wenlan/bin/wenlan-server"
+assert_eq 'a missing server link keeps the recorded app first' \
+    "BIN:old-app:${agent_args}tool-arg" "$(run_runner)"
+
 new_case
 make_bin "$case_dir/Program Files/Wenlan/wenlan-mcp.exe" recorded
 make_bin "$case_dir/$installed" installed

@@ -43,6 +43,8 @@ for (const cfg of [
         if (failDirectory && args.path === "/fixture/Research") throw new Error("Folder temporarily unavailable");
         return directories[args.path] ?? [];
       }
+      // Like the real reader: a folder is not a text file.
+      if (command === "read_text_file" && args.path in directories) throw new Error("Is a directory");
       if (command === "read_text_file") return "# Slow reading\n\nFull local-file text, including the final paragraph beyond indexed passages.\n\n> Read with a question.\n\n- Keep the context\n- Revisit the source\n\n## Next step\n\nThe final paragraph remains readable.";
       if (command === "sync_registered_source") return { files_found: 2, ingested: 0, skipped: 2, errors: 0 };
       if (command === "plugin:dialog|open") return null;
@@ -103,7 +105,7 @@ for (const cfg of [
     await expect(root.locator(".source-library-row")).toContainText("Slow reading.md");
     await root.getByRole("searchbox", { name: t.sourceLibrary.search, exact: true }).fill("");
     await root.getByRole("searchbox", { name: t.sourceLibrary.search, exact: true }).fill("Reading Vault");
-    await root.getByRole("button", { name: /Reading Vault/ }).click();
+    await root.getByRole("button", { name: /^(?!More for)(?!.*的更多操作).*Reading Vault/ }).click();
     const container = page.locator(".source-container-workspace").first();
     await expect(container.locator(".source-library-row")).toHaveCount(2);
     await expect(page.locator(".source-folder-tree")).toHaveCount(0);

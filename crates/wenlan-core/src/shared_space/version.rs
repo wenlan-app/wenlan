@@ -514,7 +514,7 @@ fn drive_copy_of(name: &str) -> Option<&str> {
     (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(base)
 }
 
-pub(super) fn sub_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
+pub(crate) fn sub_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };

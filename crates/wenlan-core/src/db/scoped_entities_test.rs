@@ -117,6 +117,34 @@ async fn graph_memory_fetch_excludes_cross_scope_rows() {
     assert_eq!(results[0].source_id, "work-memory");
 }
 
+#[tokio::test]
+async fn graph_memory_fetch_excludes_held_points() {
+    let (db, _tmp) = test_db().await;
+    let entity_id = db
+        .create_entity("Held topic", "topic", Some("work"))
+        .await
+        .unwrap();
+    db.upsert_documents(vec![memory_doc("held-memory", "work")])
+        .await
+        .unwrap();
+    db.link_memory_entities("held-memory", &[entity_id.as_str()])
+        .await
+        .unwrap();
+    db.hold_memory("held-memory", "contradicted", 100)
+        .await
+        .unwrap();
+    assert!(db
+        .get_memories_for_entities(std::slice::from_ref(&entity_id), 10)
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(db
+        .get_memories_for_entities_scoped(&[entity_id], 10, &ReadScope::Space("work".into()))
+        .await
+        .unwrap()
+        .is_empty());
+}
+
 /// The vector auto-linker, batch linker, reweave and `link-entity` write only
 /// `memories.entity_id` (never a `memory_entities` row); the graph readers
 /// must still surface such a link (read-side union over both stores).

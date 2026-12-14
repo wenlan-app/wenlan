@@ -116,10 +116,10 @@ test("imported documents remain browsable without any registered folder", async 
   await page.route("https://tracker.invalid/**", route => { remoteImages.push(route.request().url()); return route.abort(); });
   const state = await setup(page);
   const library = page.getByRole("list", { name: "來源庫" });
-  await expect(library.getByRole("button")).toHaveCount(3);
+  await expect(library.locator(".source-library-row")).toHaveCount(3);
   await expect(page.getByText("PRIVATE AGENT PREFERENCE")).toHaveCount(0);
   await capture(page, "sources-after-library-light.png");
-  await library.getByRole("button", { name: /閱讀與研究指南/ }).click();
+  await library.locator(".source-library-row", { hasText: /閱讀與研究指南/ }).click();
   const preview = page.locator(".source-document-page");
   await expect(preview.getByRole("heading", { name: "閱讀與研究指南.pdf", exact: true })).toBeVisible();
   await expect(preview.locator(".source-document-body")).toContainText("這是 閱讀與研究指南.pdf 的已保存內容。");
@@ -127,10 +127,10 @@ test("imported documents remain browsable without any registered folder", async 
   expect(remoteImages).toEqual([]);
   await openSourceLibrary(page, HANT_SOURCE_LIBRARY);
   await expect(preview).toHaveCount(0);
-  await expect(library.getByRole("button", { name: /閱讀與研究指南/ })).toBeFocused();
+  await expect(library.locator(".source-library-row", { hasText: /閱讀與研究指南/ })).toBeFocused();
   await page.getByRole("button", { name: "連結", exact: true }).click();
-  await expect(library.getByRole("button")).toHaveCount(1);
-  await library.getByRole("button", { name: /知識如何累積/ }).click();
+  await expect(library.locator(".source-library-row")).toHaveCount(1);
+  await library.locator(".source-library-row", { hasText: /知識如何累積/ }).click();
   const webpage = page.locator(".source-document-page");
   await expect(webpage.getByRole("heading", { name: "知識如何累積", exact: true })).toBeVisible();
   await expect(webpage.locator(".source-document-reader-url")).toContainText("https://example.org/article");
@@ -141,7 +141,7 @@ test("imported documents remain browsable without any registered folder", async 
   await page.getByRole("searchbox", { name: "篩選來源", exact: true }).fill("找不到的項目");
   await expect(page.getByRole("heading", { name: "沒有符合的來源" })).toBeVisible();
   await page.getByRole("button", { name: "清除搜尋與篩選" }).click();
-  await expect(library.getByRole("button")).toHaveCount(3);
+  await expect(library.locator(".source-library-row")).toHaveCount(3);
   expect(state.errors.pageErrors).toEqual([]); expect(state.errors.consoleErrors).toEqual([]);
 });
 
@@ -178,7 +178,7 @@ test("a web excerpt can be saved then reopened at 375px in dark mode", async ({ 
   await capture(page, "sources-after-excerpt-dark-narrow.png");
   await form.getByRole("button", { name: "保存連結", exact: true }).click();
   await expect(form).toHaveCount(0);
-  await page.getByRole("list", { name: "來源庫" }).getByRole("button", { name: /書中的一段話/ }).click();
+  await page.getByRole("list", { name: "來源庫" }).locator(".source-library-row", { hasText: "書中的一段話" }).click();
   const saved = page.locator(".source-document-page");
   await expect(saved.getByRole("heading", { name: "書中的一段話", exact: true })).toBeVisible();
   await expect(saved.locator(".source-document-reader-url")).toContainText("https://example.org/book?chapter=2");
@@ -205,7 +205,7 @@ test("another excerpt from the same URL requires explicit replacement", async ({
   await dialog.getByRole("button", { name: "取代已保存的文字", exact: true }).click();
   await expect(dialog).toHaveCount(0);
   expect(state.writes).toHaveLength(1);
-  await page.getByRole("list", { name: "來源庫" }).getByRole("button", { name: /新的摘錄/ }).click();
+  await page.getByRole("list", { name: "來源庫" }).locator(".source-library-row", { hasText: "新的摘錄" }).click();
   await expect(page.locator(".source-document-page").getByRole("heading", { name: "新的摘錄", exact: true })).toBeVisible();
   expect(state.savedText("https://example.org/article")).toBe("保留新的這一段。");
 });
@@ -356,9 +356,9 @@ test("several PDFs, a Word file and a zip come in from one pick; one that cannot
   await page.keyboard.press("Escape");
 
   const library = page.getByRole("list", { name: "來源庫" });
-  await expect(library.getByRole("button", { name: /b\.pdf/ })).toBeVisible();
+  await expect(library.locator(".source-library-row", { hasText: /b\.pdf/ })).toBeVisible();
   await capture(page, "upload-library.png");
-  await library.getByRole("button", { name: /b\.pdf/ }).click();
+  await library.locator(".source-library-row", { hasText: /b\.pdf/ }).click();
   const remove = page.getByTestId("source-delete-upload");
   await expect(remove).toHaveText("刪除這個檔案");
   await capture(page, "upload-delete-offer.png");

@@ -7,15 +7,22 @@
 //! only picks the AI tool folders on this computer.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
+use tokio::sync::RwLock;
 use wenlan_core::skill_registry::{
     self as registry, actions, Endpoints, InstalledSkill, LocalSkill, ReqwestFetch, Scope,
     UpdateOutcome,
 };
 use wenlan_types::skill_registry::{
     InstalledSkillRow, SkillImportResult, SkillInstallRequest, SkillInstallResult, SkillPreview,
+    SkillRemovePreview, SkillRemovePreviewRequest, SkillRemoveRequest, SkillRemoveResponse,
     SkillSearchResponse,
 };
+
+use crate::state::AppState;
+
+type State = Arc<RwLock<AppState>>;
 
 fn tool_skill_dirs() -> Vec<PathBuf> {
     let (home, config_dir) = crate::identity_paths::ai_tool_dirs();
@@ -134,13 +141,47 @@ pub async fn skills_set_scope(name: String, scope: Scope) -> Result<SkillInstall
     .map_err(|e| e.to_string())?
 }
 
+/// Remove a skill through the daemon, as the person: one Wenlan holds, one it
+/// took in, or one only an AI tool has (`tool` names the one tool to delete
+/// it from, by rules id or display name). The daemon keeps an exact copy of
+/// what it takes away, and the answer carries its Undo (`undoId`, for
+/// `rules_setup_undo_update`) and the tools whose changed copy stayed.
 #[tauri::command]
-pub async fn skills_remove(name: String) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || {
-        registry::remove(&store(), &name, &tool_skill_dirs()).map_err(|e| e.to_string())
-    })
-    .await
-    .map_err(|e| e.to_string())?
+pub async fn skills_remove(
+    state: tauri::State<'_, State>,
+    name: String,
+    tool: Option<String>,
+    shared: bool,
+    expected_folders: Option<Vec<String>>,
+) -> Result<SkillRemoveResponse, String> {
+    let client = state.read().await.client.clone();
+    client
+        .post_json_as_person(
+            "/api/skills/registry/remove",
+            &SkillRemoveRequest {
+                name,
+                tool,
+                shared,
+                expected_folders,
+            },
+        )
+        .await
+}
+
+/// Check the exact skill folders a removal would take, before asking the person.
+#[tauri::command]
+pub async fn skills_remove_preview(
+    state: tauri::State<'_, State>,
+    name: String,
+    tool: Option<String>,
+) -> Result<SkillRemovePreview, String> {
+    let client = state.read().await.client.clone();
+    client
+        .post_json_as_person(
+            "/api/skills/registry/remove/preview",
+            &SkillRemovePreviewRequest { name, tool },
+        )
+        .await
 }
 
 /// Check every installed skill for an author update. Ones that pass every

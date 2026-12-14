@@ -28,6 +28,9 @@ pub fn tool_name_key(name: &str) -> String {
         .collect()
 }
 
+/// The proposer Wenlan records on a rule it moved in from the person's pages.
+pub const PAGES_PROPOSER: &str = "Wenlan pages";
+
 /// A line's origin, when the evidence for that line is still available.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonalRuleOrigin {
@@ -147,6 +150,10 @@ pub struct WebSuggestResponse {
     pub base_conflict: bool,
     /// The same suggestion was already waiting; nothing new was created.
     pub duplicate: bool,
+    /// One plain line on what happened: the change went on (status
+    /// `accepted`) and how to undo it, or why it waits for the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<String>,
 }
 
 /// The rules every tool gets, and each tool's own lines, as they stand now.
@@ -157,6 +164,18 @@ pub struct PersonalRulesOverview {
     pub tools: Vec<PersonalRuleToolText>,
     #[serde(default)]
     pub read_when_needed: Vec<PersonalRuleReadWhenNeeded>,
+    /// Who set each group of the shared rules: the newest known line of the
+    /// group under each `##` heading (`heading` null for the lines before
+    /// the first). A group with no known line is left out.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub shared_origins: Vec<PersonalRuleGroupOrigin>,
+}
+
+/// The newest known origin of one group of the shared rules.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PersonalRuleGroupOrigin {
+    pub heading: Option<String>,
+    pub origin: PersonalRuleOrigin,
 }
 
 /// One read-when-needed rule: `path` is where its full text is delivered.
@@ -171,6 +190,9 @@ pub struct PersonalRuleReadWhenNeeded {
     /// The full text, so the Rules page can show it read-only.
     #[serde(default)]
     pub body: String,
+    /// Who set it: its newest known line. Absent when unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<PersonalRuleOrigin>,
 }
 
 /// One tool's own lines. `tool` is the tool's agent id (for example
@@ -179,6 +201,10 @@ pub struct PersonalRuleReadWhenNeeded {
 pub struct PersonalRuleToolText {
     pub tool: String,
     pub text: String,
+    /// Who set the tool's own lines: the newest known line. Absent when
+    /// unknown.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub origin: Option<PersonalRuleOrigin>,
 }
 
 /// Replacement text for one named layer. A proposal may contain several.
@@ -253,6 +279,14 @@ pub struct PersonalRulePlan {
     /// applying replaces the newer lines.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub base_conflict: bool,
+    /// One plain line on what happened to a change an AI tool proposed:
+    /// that it went on and how to undo it, or why it waits for the person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<String>,
+    /// The change an AI tool proposed already went on (see `told`); nothing
+    /// is left waiting under this plan's id.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub applied: bool,
 }
 
 /// A tool a rule change leaves unchanged until the person reviews it.
@@ -268,6 +302,49 @@ pub struct SkippedTool {
 }
 
 impl PersonalRulePlan {
+    /// How many existing lines the plan's new text drops. An edit sends a
+    /// layer's whole text, so a one-line proposal replaces every other line.
+    /// A line reworded in place counts as one dropped.
+    pub fn removed_line_count(&self) -> usize {
+        self.changes
+            .iter()
+            .map(|change| {
+                let mut kept: std::collections::BTreeMap<&str, usize> = Default::default();
+                for line in change
+                    .after
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                {
+                    *kept.entry(line).or_default() += 1;
+                }
+                change
+                    .before
+                    .lines()
+                    .map(str::trim)
+                    .filter(|line| !line.is_empty())
+                    .filter(|line| match kept.get_mut(line) {
+                        Some(count) if *count > 0 => {
+                            *count -= 1;
+                            false
+                        }
+                        _ => true,
+                    })
+                    .count()
+            })
+            .sum()
+    }
+
+    /// How many lines the plan takes out, layer by layer: lines gone with
+    /// nothing in their place. Adding a line, moving one, or rewording one
+    /// in place (one line out and one in, side by side) takes none out.
+    pub fn lines_taken_out(&self) -> usize {
+        self.changes
+            .iter()
+            .map(|change| line_diff(&change.before, &change.after).removed.len())
+            .sum()
+    }
+
     /// The plan "Apply without these" runs, as today's plan shows it: each
     /// tool its "Also does" steps would have reached is skipped, in its
     /// place among the others, with the reason today's plan gives and out of
@@ -427,7 +504,7 @@ impl PersonalRulePlanChange {
     /// indented with a tab, or a line holds a character a question box may
     /// not show as itself.
     pub fn shown_lines(&self) -> Option<Vec<ShownRuleLine<'_>>> {
-        shown_text_lines(&self.before, &self.after)
+        shown_text_lines_impl(&self.before, &self.after, true)
     }
 }
 
@@ -437,6 +514,14 @@ impl PersonalRulePlanChange {
 pub fn shown_text_lines<'a>(
     before_text: &'a str,
     after_text: &'a str,
+) -> Option<Vec<ShownRuleLine<'a>>> {
+    shown_text_lines_impl(before_text, after_text, false)
+}
+
+fn shown_text_lines_impl<'a>(
+    before_text: &'a str,
+    after_text: &'a str,
+    keep_unchanged_blanks: bool,
 ) -> Option<Vec<ShownRuleLine<'a>>> {
     let all_before: Vec<&str> = before_text.lines().collect();
     let all_after: Vec<&str> = after_text.lines().collect();
@@ -477,6 +562,7 @@ pub fn shown_text_lines<'a>(
     // Each run of changes is shown after the kept line just above it,
     // which must be the only line in the rules that reads so, or first.
     let mut kept_above: Option<&str> = None;
+    let mut kept_blanks = 0usize;
     let mut in_run = false;
     let (mut i, mut j) = (0, 0);
     while i < before.len() || j < after.len() {
@@ -486,10 +572,17 @@ pub fn shown_text_lines<'a>(
             if places_before[i] != places_after[j] {
                 return None;
             }
-            if !before[i].trim().is_empty() {
-                kept_above = Some(before[i]);
+            // A separator between two edits continues the same run. Show it
+            // only if another edit follows, never reuse a consumed anchor.
+            if keep_unchanged_blanks && before[i].is_empty() && (kept_above.is_some() || in_run) {
+                kept_blanks += 1;
+            } else {
+                if !before[i].trim().is_empty() {
+                    kept_above = Some(before[i]);
+                }
+                kept_blanks = 0;
+                in_run = false;
             }
-            in_run = false;
             i += 1;
             j += 1;
             continue;
@@ -520,6 +613,8 @@ pub fn shown_text_lines<'a>(
                 None => ShownRuleLine::AtStart,
             });
         }
+        shown.extend((0..kept_blanks).map(|_| ShownRuleLine::KeptBlank));
+        kept_blanks = 0;
         shown.push(if added {
             ShownRuleLine::Added(line)
         } else {
@@ -574,6 +669,13 @@ fn rebuild<'a>(before: &[&'a str], shown: &[ShownRuleLine<'a>]) -> Option<Vec<&'
                 }
                 rebuilt.extend_from_slice(&before[next..=at]);
                 next = at + 1;
+            }
+            ShownRuleLine::KeptBlank => {
+                if before.get(next) != Some(&"") {
+                    return None;
+                }
+                rebuilt.push("");
+                next += 1;
             }
             ShownRuleLine::Removed(text) => {
                 if before.get(next) != Some(text) {
@@ -800,6 +902,8 @@ pub enum ShownRuleLine<'a> {
     /// The changes that follow come right after this kept line, the only
     /// line in the rules that reads so.
     After(&'a str),
+    /// One unchanged, literally empty line after the kept line.
+    KeptBlank,
     /// The changes that follow come first in the rules.
     AtStart,
     Removed(&'a str),
@@ -812,6 +916,7 @@ impl ShownRuleLine<'_> {
             Self::Under(line) => line,
             Self::AtStart => "",
             Self::After(line) | Self::Removed(line) | Self::Added(line) => line,
+            Self::KeptBlank => "one blank line",
         }
     }
 
@@ -821,6 +926,7 @@ impl ShownRuleLine<'_> {
             Self::Under(place) if place.is_empty() => "  at the top:".to_string(),
             Self::Under(place) => format!("  under {place}:"),
             Self::After(kept) => format!("  after: {kept}"),
+            Self::KeptBlank => "  keep: one blank line".to_string(),
             Self::AtStart => "  at the very top:".to_string(),
             Self::Removed(text) => format!("  remove: {text}"),
             Self::Added(text) => format!("  add: {text}"),
@@ -864,6 +970,21 @@ pub struct AiToolAnswerRequest {
     pub source: AiToolAnswerSource,
 }
 
+/// What the person's yes relayed by their AI tool did.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AiToolAnswerReply {
+    #[serde(flatten)]
+    pub summary: PersonalRuleVersionSummary,
+    /// On a team's host: the change rewrote a rule the team has a copy of,
+    /// and that copy was left as it is. A yes given in an AI tool never
+    /// changes the team's Rules; the person shares the rule again in Wenlan.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub team_copy_left: bool,
+    /// Servers that stay local when the person turns on sync.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub mcp_key_notices: Vec<String>,
+}
+
 /// Where the person said yes inside their AI tool.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -879,6 +1000,11 @@ pub enum AiToolAnswerSource {
 pub struct PersonalRuleVersion {
     pub summary: PersonalRuleVersionSummary,
     pub rules: Vec<PersonalRuleShow>,
+    /// On a team's host, what an applied change did to the team's copies of
+    /// the person's shared rules: one plain sentence per team page touched
+    /// or left as it is.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub team: Vec<String>,
 }
 
 /// Fixed reasons the daemon gives when a personal-rule change has to wait.
@@ -1086,6 +1212,7 @@ mod shown_lines_tests {
             .map(|line| match line {
                 ShownRuleLine::Under(text) => format!("under {text}"),
                 ShownRuleLine::After(text) => format!("after {text}"),
+                ShownRuleLine::KeptBlank => "keep one blank line".to_string(),
                 ShownRuleLine::AtStart => "at start".to_string(),
                 ShownRuleLine::Removed(text) => format!("remove {text}"),
                 ShownRuleLine::Added(text) => format!("add {text}"),
@@ -1248,6 +1375,48 @@ mod shown_lines_tests {
         )
         .is_none());
         assert!(try_shown("- a\n", "- a\n- b  \n").is_none());
+    }
+
+    #[test]
+    fn ux_chat_19_personal_rule_paragraph_edit_keeps_unchanged_blank_after_anchor() {
+        let before = "Intro paragraph.\n\nOld paragraph.\n\nOld ending.\nTail.\n";
+        let after = "Intro paragraph.\n\nNew paragraph.\n\nNew ending.\nTail.\n";
+        let change = PersonalRulePlanChange {
+            layer: PersonalRuleLayer::Shared,
+            before: before.into(),
+            after: after.into(),
+            diff: String::new(),
+            affected_tools: Vec::new(),
+        };
+        let shown = change
+            .shown_lines()
+            .expect("paragraph edit should be shown");
+        assert!(shown
+            .iter()
+            .any(|line| line.asked() == "  keep: one blank line"));
+        let original = before.lines().collect::<Vec<_>>();
+        assert_eq!(
+            format!("{}\n", rebuild(&original, &shown).unwrap().join("\n")),
+            after
+        );
+        assert!(
+            shown_text_lines(before, after).is_none(),
+            "skills keep the existing behavior"
+        );
+    }
+
+    #[test]
+    fn ux_chat_19_personal_rule_kept_blank_does_not_accept_changed_whitespace() {
+        let before = "Intro paragraph.\n\nOld paragraph.\n";
+        let after = "Intro paragraph.\n \nNew paragraph.\n";
+        let change = PersonalRulePlanChange {
+            layer: PersonalRuleLayer::Shared,
+            before: before.into(),
+            after: after.into(),
+            diff: String::new(),
+            affected_tools: Vec::new(),
+        };
+        assert!(change.shown_lines().is_none());
     }
 
     /// UX-CHAT-19: no two different results read as the same question, over
@@ -1455,5 +1624,147 @@ mod shown_lines_tests {
         let parsed: PersonalRuleApplyRequest = serde_json::from_value(request.clone()).unwrap();
         assert!(!parsed.with_also);
         assert_eq!(serde_json::to_value(&parsed).unwrap(), request);
+    }
+}
+
+/// What a text change did to the lines, from a line diff (blank lines are
+/// ignored; lines are kept as written, edges included).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LineDiff {
+    /// Lines put in with nothing taken out beside them.
+    pub added: Vec<String>,
+    /// Lines taken out for good: not reworded, not moved.
+    pub removed: Vec<String>,
+    /// Lines reworded in place: (old, new), where a diff hunk holds exactly
+    /// one removed and one added line.
+    pub replaced: Vec<(String, String)>,
+}
+
+/// The most lines in each changed middle `line_diff` compares line by line.
+const MAX_DIFF_MIDDLE: usize = 2000;
+
+/// Diff two texts by line. A removed line counts as reworded only when it
+/// sits in a hunk with exactly one removed and one added line; a line that
+/// only moved counts as neither added nor removed.
+pub fn line_diff(before: &str, after: &str) -> LineDiff {
+    let lines = |text: &str| -> Vec<String> {
+        text.lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(str::to_owned)
+            .collect()
+    };
+    let (old, new) = (lines(before), lines(after));
+    // Lines both texts share at the start and end cannot be part of a hunk:
+    // compare only the changed middle.
+    let prefix = old.iter().zip(&new).take_while(|(a, b)| a == b).count();
+    let suffix = old[prefix..]
+        .iter()
+        .rev()
+        .zip(new[prefix..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let (old, new) = (
+        &old[prefix..old.len() - suffix],
+        &new[prefix..new.len() - suffix],
+    );
+    // A middle this large is not compared line by line: every changed line
+    // counts as removed (and added), so the change waits for the person.
+    if old.len() > MAX_DIFF_MIDDLE && new.len() > MAX_DIFF_MIDDLE
+        || old.len().saturating_mul(new.len()) > MAX_DIFF_MIDDLE * MAX_DIFF_MIDDLE
+    {
+        return LineDiff {
+            added: new.to_vec(),
+            removed: old.to_vec(),
+            replaced: Vec::new(),
+        };
+    }
+    // Longest common subsequence table, filled from the ends.
+    let mut table = vec![vec![0usize; new.len() + 1]; old.len() + 1];
+    for i in (0..old.len()).rev() {
+        for j in (0..new.len()).rev() {
+            table[i][j] = if old[i] == new[j] {
+                table[i + 1][j + 1] + 1
+            } else {
+                table[i + 1][j].max(table[i][j + 1])
+            };
+        }
+    }
+    let mut diff = LineDiff::default();
+    let (mut gone, mut came): (Vec<String>, Vec<String>) = (Vec::new(), Vec::new());
+    let close = |gone: &mut Vec<String>, came: &mut Vec<String>, diff: &mut LineDiff| {
+        if gone.len() == 1 && came.len() == 1 {
+            diff.replaced.push((gone.remove(0), came.remove(0)));
+        } else {
+            diff.removed.append(gone);
+            diff.added.append(came);
+        }
+    };
+    let (mut i, mut j) = (0, 0);
+    while i < old.len() || j < new.len() {
+        if i < old.len() && j < new.len() && old[i] == new[j] {
+            close(&mut gone, &mut came, &mut diff);
+            i += 1;
+            j += 1;
+        } else if j >= new.len() || (i < old.len() && table[i + 1][j] >= table[i][j + 1]) {
+            gone.push(old[i].clone());
+            i += 1;
+        } else {
+            came.push(new[j].clone());
+            j += 1;
+        }
+    }
+    close(&mut gone, &mut came, &mut diff);
+    // A line that only moved is neither out nor in.
+    let mut kept = std::mem::take(&mut diff.added);
+    diff.removed
+        .retain(|line| match kept.iter().position(|l| l == line) {
+            Some(at) => {
+                kept.remove(at);
+                false
+            }
+            None => true,
+        });
+    // `kept` now holds the added lines whose twin was not matched.
+    diff.added = kept;
+    diff
+}
+
+#[cfg(test)]
+mod line_diff_tests {
+    use super::line_diff;
+
+    #[test]
+    fn one_for_one_is_reworded_and_a_block_swap_is_taken_out() {
+        let d = line_diff("a\nb\nc\n", "a\nB\nc\n");
+        assert_eq!(d.replaced, vec![("b".into(), "B".into())]);
+        assert!(d.removed.is_empty() && d.added.is_empty());
+        let d = line_diff("a\nb\nc\n", "x\ny\nc\n");
+        assert_eq!(d.removed, vec!["a", "b"]);
+        assert_eq!(d.added, vec!["x", "y"]);
+        let d = line_diff("a\nb\nc\n", "c\na\nb\n");
+        assert_eq!(d, Default::default());
+        let d = line_diff("a\n", "a\nnew\n");
+        assert_eq!(d.added, vec!["new"]);
+    }
+
+    #[test]
+    fn a_large_shared_prefix_and_suffix_is_skipped_and_a_huge_middle_waits() {
+        let shared = |n: usize| (0..n).map(|i| format!("line {i}\n")).collect::<String>();
+        let (head, tail) = (shared(20_000), shared(20_000).replace("line", "end"));
+        let d = line_diff(&format!("{head}old\n{tail}"), &format!("{head}new\n{tail}"));
+        assert_eq!(d.replaced, vec![("old".into(), "new".into())]);
+        assert!(d.removed.is_empty() && d.added.is_empty());
+
+        let many = |tag: &str| {
+            (0..2500)
+                .map(|i| format!("{tag} {i}\n"))
+                .collect::<String>()
+        };
+        let d = line_diff(
+            &format!("{head}{}", many("a")),
+            &format!("{head}{}", many("b")),
+        );
+        assert_eq!((d.removed.len(), d.added.len()), (2500, 2500));
+        assert!(d.replaced.is_empty());
     }
 }

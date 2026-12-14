@@ -24,6 +24,7 @@ struct Scripted {
     body: String,
     calls: AtomicUsize,
     labels: Mutex<Vec<String>>,
+    prompts: Mutex<Vec<String>>,
 }
 
 impl Scripted {
@@ -33,6 +34,7 @@ impl Scripted {
             body: body.to_string(),
             calls: AtomicUsize::new(0),
             labels: Mutex::new(Vec::new()),
+            prompts: Mutex::new(Vec::new()),
         })
     }
 
@@ -45,6 +47,10 @@ impl Scripted {
 impl LlmProvider for Scripted {
     async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        self.prompts
+            .lock()
+            .unwrap()
+            .push(request.user_prompt.clone());
         let label = request.label.unwrap_or_default();
         self.labels.lock().unwrap().push(label.clone());
         Ok(if label == "steep_new_group" {
@@ -78,6 +84,30 @@ async fn row(db: &MemoryDB, id: &str, content: &str, agent: &str, at: i64) {
     )
     .await
     .unwrap();
+}
+
+async fn question_row(db: &MemoryDB, id: &str, content: &str, at: i64) {
+    let conn = db.test_primary_session().await;
+    conn.execute(
+        "INSERT INTO memories (id, source_id, title, content, chunk_index, chunk_type, memory_type, space, source_agent, created_at, last_modified, confirmed, stability, source, is_open_question) \
+         VALUES (?1, ?1, ?1, ?2, 0, 'text', 'fact', 'test', 'claude-code', ?3, ?3, 1, 'confirmed', 'memory', 1)",
+        libsql::params![id, content, at],
+    )
+    .await
+    .unwrap();
+}
+
+async fn page_count(db: &MemoryDB) -> i64 {
+    let conn = db.test_primary_session().await;
+    conn.query("SELECT COUNT(*) FROM pages", ())
+        .await
+        .unwrap()
+        .next()
+        .await
+        .unwrap()
+        .unwrap()
+        .get(0)
+        .unwrap()
 }
 
 async fn waiting(db: &MemoryDB, prefix: &str) -> Vec<String> {
@@ -125,6 +155,64 @@ async fn a_folder_import_becomes_a_cited_note_in_one_turn_of_two_calls() {
     assert_eq!(page.title, "Sourdough timing");
     assert_eq!(page.citations.len(), 2);
     assert_eq!(waiting(&db, "fa_").await, vec!["fa_other".to_string()]);
+}
+
+#[tokio::test]
+async fn two_open_questions_do_not_call_the_model_or_create_pages() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    question_row(&db, "oq_1", "What makes a sourdough starter rise?", now).await;
+    question_row(&db, "oq_2", "How long should dough ferment?", now - 60).await;
+    let model = Scripted::new("TOPIC: Sourdough\nITEMS: oq_1, oq_2", BODY);
+
+    assert!(turn(&db, &model).await.is_none());
+    assert_eq!(model.calls(), 0);
+    assert_eq!(page_count(&db).await, 0);
+}
+
+#[tokio::test]
+async fn a_short_fact_and_open_questions_are_not_enough_to_write_a_page() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "sq_fact", "A short fact.", "claude-code", now).await;
+    question_row(&db, "sq_q1", "Why does this happen?", now - 60).await;
+    question_row(&db, "sq_q2", "When does it happen?", now - 120).await;
+    let model = Scripted::new(
+        "TOPIC: A short fact\nITEMS: sq_fact, sq_q1, sq_q2",
+        "A short fact is true [1].",
+    );
+
+    assert!(turn(&db, &model).await.is_some());
+    assert_eq!(model.calls(), 1, "the short fact is grouped, not written");
+    assert_eq!(page_count(&db).await, 0);
+}
+
+#[tokio::test]
+async fn questions_are_not_cited_when_a_long_fact_can_write_a_page() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let fact = "A sourdough starter peaks four to six hours after feeding, when its yeast and bacteria have produced enough gas to expand the mixture. ".repeat(8);
+    row(&db, "lq_fact", &fact, "claude-code", now).await;
+    question_row(&db, "lq_q1", "Why does the starter peak?", now - 60).await;
+    question_row(
+        &db,
+        "lq_q2",
+        "Does room temperature change the timing?",
+        now - 120,
+    )
+    .await;
+    let model = Scripted::new(
+        "TOPIC: Starter timing\nITEMS: lq_fact",
+        "A sourdough starter peaks four to six hours after feeding [1].",
+    );
+
+    let done = turn(&db, &model).await.expect("fact is eligible");
+    let NewPageOutcome::Written { page_id } = done.outcome else {
+        panic!("expected a written note: {done:?}");
+    };
+    let page = db.get_page(&page_id).await.unwrap().unwrap();
+    assert_eq!(page.citations.len(), 1);
+    assert_eq!(page.source_memory_ids, vec!["lq_fact"]);
 }
 
 #[tokio::test]
@@ -320,6 +408,10 @@ async fn the_first_set_aside_record_is_read_and_migrated_without_names() {
     assert!(groups
         .iter()
         .all(|g| g.reason == SteepSetAsideReason::Other));
+    assert!(
+        groups.iter().all(|g| g.from_before),
+        "migrated groups are from before"
+    );
 
     // A turn skips them and takes the one item the old record did not hold.
     let model = Scripted::new("TOPIC: Third\nITEMS: lg_3", BODY);
@@ -327,6 +419,8 @@ async fn the_first_set_aside_record_is_read_and_migrated_without_names() {
     let groups = set_aside_groups(&db, &ReadScope::Global).await.unwrap();
     assert_eq!(groups.len(), 3, "the migrated groups are kept on write");
     assert_eq!(groups[0].name, "Third", "newest first");
+    assert!(!groups[0].from_before);
+    assert_eq!(groups.iter().filter(|g| g.from_before).count(), 2);
     assert!(turn(&db, &model).await.is_none());
 
     // An unreadable record is not fatal.
@@ -337,6 +431,48 @@ async fn the_first_set_aside_record_is_read_and_migrated_without_names() {
         .await
         .unwrap()
         .is_empty());
+}
+
+#[tokio::test]
+async fn a_stored_record_without_the_marker_reads_unnamed_groups_as_from_before_and_names_are_plain(
+) {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "fb_1", BREAD_1, "claude-code", now).await;
+    row(&db, "fb_2", BREAD_2, "claude-code", now).await;
+    // The shape already stored on a real library: no `from_before` key, the
+    // migrated group unnamed, a named group carrying a change number.
+    let stored = serde_json::json!({"groups": [
+        {"name": "", "reason": "other", "set_aside_at": now,
+         "items": [{"item_id": "fb_1", "last_modified": now}]},
+        {"name": "Memories now renew with use: PR #798 and more", "reason": "other", "set_aside_at": now + 5,
+         "items": [{"item_id": "fb_2", "last_modified": now}]},
+    ]});
+    db.set_app_metadata(super::SET_ASIDE_KEY, &stored.to_string())
+        .await
+        .unwrap();
+    let groups = set_aside_groups(&db, &ReadScope::Global).await.unwrap();
+    assert_eq!(groups.len(), 2);
+    assert!(!groups[0].from_before);
+    assert!(!groups[0].name.contains('#'), "{:?}", groups[0].name);
+    assert!(groups[1].from_before);
+}
+
+#[tokio::test]
+async fn an_unnamed_too_short_group_is_not_from_before() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "fb_1", BREAD_1, "claude-code", now).await;
+    let stored = serde_json::json!({"groups": [
+        {"name": "", "reason": "too_short", "set_aside_at": now,
+         "items": [{"item_id": "fb_1", "last_modified": now}]},
+    ]});
+    db.set_app_metadata(super::SET_ASIDE_KEY, &stored.to_string())
+        .await
+        .unwrap();
+    let groups = set_aside_groups(&db, &ReadScope::Global).await.unwrap();
+    assert_eq!(groups.len(), 1);
+    assert!(!groups[0].from_before);
 }
 
 #[test]
@@ -388,4 +524,110 @@ async fn the_paid_page_count_persists_for_the_day_and_starts_again_the_next_day(
     assert_eq!(note_paid_new_pages(&db, "2026-11-11", 1).await.unwrap(), 1);
     assert_eq!(paid_new_pages_on(&db, "2026-11-10").await.unwrap(), 0);
     assert_eq!(PAID_NEW_PAGES_PER_DAY, 8);
+}
+
+#[tokio::test]
+async fn automatic_groups_only_one_space_and_leaves_other_spaces_waiting() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp() + 60;
+    row(&db, "sg_a", BREAD_1, "folder", now).await;
+    row(&db, "sg_b", BREAD_2, "folder", now - 1).await;
+    row(&db, "sg_other", "Other space secret", "folder", now - 2).await;
+    db.update_memory_space("sg_other", "other").await.unwrap();
+    let model = Scripted::new("TOPIC: Sourdough timing\nITEMS: sg_a, sg_b", BODY);
+    let done = turn(&db, &model).await.unwrap();
+    assert!(matches!(done.outcome, NewPageOutcome::Written { .. }));
+    assert!(done.more);
+    assert_eq!(waiting(&db, "sg_").await, vec!["sg_other"]);
+    assert!(model
+        .prompts
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|prompt| !prompt.contains("Other space secret")));
+
+    let next = Scripted::new("TOPIC: Other\nITEMS: sg_other", "");
+    let last = turn(&db, &next).await.expect("the other Space gets a turn");
+    assert!(!last.more);
+    let prompts = next.prompts.lock().unwrap();
+    assert!(prompts[0].contains("Other space secret"));
+    assert!(!prompts[0].contains("Sourdough timing"));
+}
+
+#[tokio::test]
+async fn automatic_keeps_only_unfiled_sections_and_ignores_other_space_titles() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp() + 60;
+    row(&db, "sgu_doc::1", BREAD_1, "folder", now).await;
+    row(&db, "sgu_b", BREAD_2, "folder", now - 1).await;
+    row(&db, "sgu_doc::0", "Foreign folded text", "folder", now - 2).await;
+    db.update_memory_space("sgu_doc::0", "other").await.unwrap();
+    db.update_memory_space_opt("sgu_doc::1", None)
+        .await
+        .unwrap();
+    db.update_memory_space_opt("sgu_b", None).await.unwrap();
+    db.insert_page(
+        "sgu_page",
+        "Sourdough timing",
+        None,
+        "Other page",
+        None,
+        Some("other"),
+        &[],
+        &chrono::Utc::now().to_rfc3339(),
+    )
+    .await
+    .unwrap();
+    let model = Scripted::new("TOPIC: Sourdough timing\nITEMS: sgu_doc, sgu_b", BODY);
+    let done = turn(&db, &model).await.unwrap();
+    assert!(
+        matches!(done.outcome, NewPageOutcome::Written { .. }),
+        "{done:?}"
+    );
+    let prompts = model.prompts.lock().unwrap();
+    assert!(prompts
+        .iter()
+        .all(|prompt| !prompt.contains("Foreign folded text")));
+    assert!(!prompts[0].contains("Sourdough timing"));
+}
+
+#[tokio::test]
+async fn automatic_checks_the_source_again_before_attaching_by_title() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "moved_a", BREAD_1, "folder", now).await;
+    row(&db, "moved_b", BREAD_2, "folder", now).await;
+    db.insert_page(
+        "moved_page",
+        "Starter",
+        None,
+        "Original",
+        None,
+        Some("test"),
+        &[],
+        &chrono::Utc::now().to_rfc3339(),
+    )
+    .await
+    .unwrap();
+    let scope = ReadScope::Space("test".into());
+    let ids = ["moved_a".into(), "moved_b".into()];
+    let claim = super::claim_new_on(&db, &scope, &ids, None, Some("Starter"))
+        .await
+        .unwrap();
+    assert!(claim.existing_page.is_some());
+    // Move out and back so both the text and the Space still match.
+    // Only the transaction's snapshot check can catch the new version.
+    db.update_memory_space("moved_b", "other").await.unwrap();
+    db.update_memory_space("moved_b", "test").await.unwrap();
+    let result = super::attach_new(&db, &claim.token, "steep").await;
+    assert!(
+        matches!(
+            result,
+            Err(crate::steep::SteepError::Db(crate::WenlanError::Conflict(
+                _
+            )))
+        ),
+        "{result:?}"
+    );
+    assert!(db.get_page_evidence("moved_page").await.unwrap().is_empty());
 }

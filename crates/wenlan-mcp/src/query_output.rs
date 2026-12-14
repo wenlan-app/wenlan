@@ -9,6 +9,93 @@ use wenlan_types::{
     SearchResult, SpaceRulesResponse,
 };
 
+/// What one reply may weigh, in estimated tokens. An estimate, not a count:
+/// the client's tokenizer is not available here, so each non-ASCII character
+/// (Chinese, Japanese, Korean and the like, often a token or more each) counts
+/// as one token and ASCII counts about four characters to a token. A character
+/// budget would let a Chinese reply carry several times the tokens of an
+/// English one. An AI tool reads a tool result whole only up to a limit:
+/// Claude Code warns at 10,000 tokens and saves a result over its default
+/// MAX_MCP_OUTPUT_TOKENS of 25,000 to a file the model then has to grep. 8,000
+/// stays under both. Measured problem: a `brief` over 100,000 characters and
+/// `recall` replies of 70,000 to 160,000 on a copy of a real library, because
+/// every work item and whole page bodies were sent.
+pub(crate) const REPLY_BUDGET_TOKENS: usize = 8_000;
+
+/// Estimated tokens of `text` (see [`REPLY_BUDGET_TOKENS`]).
+pub(crate) fn estimate_tokens(text: &str) -> usize {
+    let non_ascii = text.chars().filter(|c| !c.is_ascii()).count();
+    let ascii = text.chars().count() - non_ascii;
+    non_ascii + ascii.div_ceil(4)
+}
+
+/// Longest excerpt of a memory or page one hit shows. Chosen so a default
+/// recall (10 memories plus the pages that come with them) is about half of
+/// [`REPLY_BUDGET_TOKENS`]; `read_page` reads the whole page.
+/// Work items by last change, newest first (stable for equal times). An item
+/// from before `updated_at` existed falls back to when it was added.
+pub(crate) fn newest_first<'a>(
+    items: &'a [wenlan_types::BriefItem],
+    except: Option<&str>,
+) -> Vec<&'a wenlan_types::BriefItem> {
+    let mut sorted: Vec<&wenlan_types::BriefItem> = items
+        .iter()
+        .filter(|item| except != Some(item.id.as_str()))
+        .collect();
+    sorted.sort_by_key(|item| std::cmp::Reverse(item.updated_at.max(item.added_at)));
+    sorted
+}
+
+/// The item the caller asked for by id, from either list.
+pub(crate) fn asked_item<'a>(
+    brief: &'a wenlan_types::brief::Brief,
+    id: Option<&str>,
+) -> Option<&'a wenlan_types::BriefItem> {
+    let id = id?;
+    brief
+        .active
+        .iter()
+        .chain(&brief.backlog)
+        .find(|item| item.id == id)
+}
+
+/// Brief limits, shared with the full profile in tools.rs.
+pub(crate) const BRIEF_SUMMARY_CHARS: usize = 2_000;
+pub(crate) const BRIEF_ITEM_CHARS: usize = 300;
+
+pub(crate) const EXCERPT_CHARS: usize = 600;
+
+/// `text` cut to at most `max` characters on a character boundary, with a
+/// trailing ellipsis when it was cut. The flag says whether it was cut.
+pub(crate) fn clip_chars(text: &str, max: usize) -> (String, bool) {
+    let text = text.trim();
+    match text.char_indices().nth(max) {
+        None => (text.to_string(), false),
+        Some((end, _)) => (format!("{}…", text[..end].trim_end()), true),
+    }
+}
+
+/// The excerpt a hit shows: the section of a page that matched, while its
+/// byte range still fits this version of the content, otherwise the opening.
+pub(crate) fn hit_excerpt(hit: &SearchResult) -> (String, bool) {
+    let section = hit
+        .matched_section
+        .as_ref()
+        .filter(|section| section.page_version == hit.version)
+        .and_then(|section| {
+            hit.content.get(
+                usize::try_from(section.byte_start).ok()?
+                    ..usize::try_from(section.byte_end).ok()?,
+            )
+        })
+        .filter(|text| !text.trim().is_empty());
+    let (text, cut) = clip_chars(section.unwrap_or(&hit.content), EXCERPT_CHARS);
+    (
+        text,
+        cut || section.is_some_and(|s| s.len() < hit.content.len()),
+    )
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QueryHit {
@@ -28,7 +115,15 @@ impl From<&SearchResult> for QueryHit {
         Self {
             source_id: hit.source_id.clone(),
             title: hit.title.clone(),
-            content: hit.content.clone(),
+            // An excerpt, marked when shortened; read_page has the whole page.
+            content: {
+                let (excerpt, cut) = hit_excerpt(hit);
+                if cut {
+                    format!("{excerpt} [shortened; read_page reads the whole page]")
+                } else {
+                    excerpt
+                }
+            },
             is_archived: hit.is_archived,
             pending_revision: hit.pending_revision,
         }
@@ -103,6 +198,17 @@ pub struct QueryBrief {
     pub last_session_summary: String,
     pub active: Vec<QueryBriefItem>,
     pub backlog: Vec<QueryBriefItem>,
+    /// Work items left out so the reply stays readable whole (newest first,
+    /// so these are the oldest). Zero when every item is shown.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub items_not_shown: u32,
+    /// Pass this as `offset` to brief to read the next items.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_offset: Option<usize>,
+}
+
+fn is_zero(value: &u32) -> bool {
+    *value == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -167,7 +273,11 @@ impl From<&wenlan_types::GettingStarted> for QueryGettingStarted {
     }
 }
 
-pub fn project_brief(response: &BriefReadResponse) -> Result<QueryBriefOutput, &'static str> {
+pub fn project_brief(
+    response: &BriefReadResponse,
+    offset: usize,
+    asked: Option<&str>,
+) -> Result<QueryBriefOutput, &'static str> {
     let brief = match response.state {
         BriefReadState::SpaceNotResolved | BriefReadState::BriefNotCreated => None,
         BriefReadState::Ready => {
@@ -175,26 +285,56 @@ pub fn project_brief(response: &BriefReadResponse) -> Result<QueryBriefOutput, &
                 .brief
                 .as_ref()
                 .ok_or("ready Brief response omitted brief")?;
+            let pinned = asked_item(brief, asked);
+            let mut kept = 0usize;
+            let mut used = 0usize;
+            let mut seen = 0usize;
+            let mut full = false;
+            let mut select = |items: &[wenlan_types::BriefItem]| {
+                let mut out = Vec::new();
+                // The asked-for item leads its list, whole, outside the
+                // offset and the budget.
+                if let Some(item) = pinned.filter(|p| items.iter().any(|i| i.id == p.id)) {
+                    out.push(QueryBriefItem {
+                        text: item.text.trim().to_string(),
+                        details: item.details.clone(),
+                        gate: item.gate.clone(),
+                    });
+                }
+                for item in newest_first(items, pinned.map(|p| p.id.as_str())) {
+                    seen += 1;
+                    if seen <= offset || full {
+                        continue;
+                    }
+                    let (text, _) = clip_chars(&item.text, BRIEF_ITEM_CHARS);
+                    let cost = estimate_tokens(&text)
+                        + item.details.as_deref().map_or(0, estimate_tokens)
+                        + item.gate.as_deref().map_or(0, estimate_tokens);
+                    if kept > 0 && used + cost > REPLY_BUDGET_TOKENS / 2 {
+                        full = true;
+                        continue;
+                    }
+                    used += cost;
+                    kept += 1;
+                    out.push(QueryBriefItem {
+                        text,
+                        details: item.details.clone(),
+                        gate: item.gate.clone(),
+                    });
+                }
+                out
+            };
+            let active = select(&brief.active);
+            let backlog = select(&brief.backlog);
+            let total = brief.active.len() + brief.backlog.len() - usize::from(pinned.is_some());
+            let not_shown = total.saturating_sub(offset + kept);
             Some(QueryBrief {
-                last_session_summary: brief.last_session_summary.clone(),
-                active: brief
-                    .active
-                    .iter()
-                    .map(|item| QueryBriefItem {
-                        text: item.text.clone(),
-                        details: item.details.clone(),
-                        gate: item.gate.clone(),
-                    })
-                    .collect(),
-                backlog: brief
-                    .backlog
-                    .iter()
-                    .map(|item| QueryBriefItem {
-                        text: item.text.clone(),
-                        details: item.details.clone(),
-                        gate: item.gate.clone(),
-                    })
-                    .collect(),
+                last_session_summary: clip_chars(&brief.last_session_summary, BRIEF_SUMMARY_CHARS)
+                    .0,
+                active,
+                backlog,
+                items_not_shown: u32::try_from(not_shown).unwrap_or(u32::MAX),
+                next_offset: (not_shown > 0).then_some(offset + kept),
             })
         }
     };
@@ -238,6 +378,8 @@ pub struct QuerySourceMemory {
     pub content: String,
     pub is_archived: bool,
     pub pending_revision: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_hold: Option<String>,
 }
 
 impl From<&wenlan_types::MemoryItem> for QuerySourceMemory {
@@ -247,6 +389,10 @@ impl From<&wenlan_types::MemoryItem> for QuerySourceMemory {
             content: memory.content.clone(),
             is_archived: memory.is_archived,
             pending_revision: memory.pending_revision,
+            on_hold: memory
+                .on_hold
+                .as_ref()
+                .map(|reason| wenlan_types::memory::on_hold_line(reason, Some(&memory.content))),
         }
     }
 }
@@ -315,6 +461,10 @@ pub struct QuerySpaceRulesOutput {
     pub space_name: String,
     pub rules_page_id: Option<String>,
     pub lines: Vec<QuerySpaceRuleLine>,
+    /// The repository's own AGENTS.md for a Space tied to one, as its people
+    /// wrote it. Follow it in this project with the lines above.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub repo_rules: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -368,6 +518,7 @@ pub fn project_space_rules(response: &SpaceRulesResponse) -> QuerySpaceRulesOutp
                 saved_from: line.saved_from.clone(),
             })
             .collect(),
+        repo_rules: response.repo_rules.clone(),
     }
 }
 
@@ -383,6 +534,7 @@ mod space_rules_tests {
             space_name: "Research".into(),
             rules_page_id: Some("rules-1".into()),
             saved_rules_page_ids: Vec::new(),
+            repo_rules: None,
             lines: vec![SkillLine {
                 id: "rule-1".into(),
                 kind: SkillLineKind::Rule,
@@ -434,5 +586,31 @@ mod space_rules_tests {
         let projected = project_space_rules(&response);
         assert_eq!(projected.lines[0].source, "written_by_you");
         assert_eq!(projected.lines[0].source_page_title, "Git");
+    }
+}
+
+#[cfg(test)]
+mod hold_tests {
+    use super::QuerySourceMemory;
+
+    /// UX-MEM-7: an AI tool reads a held memory's line spoken to you, with
+    /// what Wenlan has and what the tool now says, and no internal id.
+    #[test]
+    fn ux_mem_7_a_held_source_names_both_versions_without_an_id() {
+        let memory: wenlan_types::MemoryItem = serde_json::from_value(serde_json::json!({
+            "source_id": "mem_disk", "title": "Disk pressure",
+            "content": "Disk pressure regrows: no shared Cargo target folder.",
+            "summary": null, "memory_type": "fact", "source_agent": null, "confidence": null,
+            "confirmed": false, "pinned": false, "supersedes": null, "last_modified": 0,
+            "chunk_count": 1, "enrichment_status": "done", "supersede_mode": "hide",
+            "access_count": 0,
+            "on_hold": "Codex remembers it differently: Disk pressure no longer regrows."
+        }))
+        .unwrap();
+        let line = QuerySourceMemory::from(&memory).on_hold.unwrap();
+        assert!(line.contains("Wenlan has: Disk pressure regrows: no shared Cargo target folder. Codex now says: Disk pressure no longer regrows."), "{line}");
+        assert!(line.contains("until you decide"), "{line}");
+        assert!(!line.contains("mem_"), "{line}");
+        assert!(!line.contains("the person"), "{line}");
     }
 }

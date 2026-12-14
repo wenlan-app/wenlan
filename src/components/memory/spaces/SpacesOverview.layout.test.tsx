@@ -36,6 +36,13 @@ describe("SpacesOverview layout contract", () => {
     api.listPages.mockResolvedValue([]);
   });
 
+  it("shows no page count while the pages are still loading, never a wrong 0", async () => {
+    api.listPages.mockReturnValue(new Promise(() => {}));
+    renderOverview();
+    await screen.findByTestId("space-row-work");
+    expect(screen.queryByTestId("space-pages")).not.toBeInTheDocument();
+  });
+
   it("keeps a compact self-labelled row with no visible column header", async () => {
     renderOverview();
     const inventory = await screen.findByRole("region", { name: labels.confirmedHeading });

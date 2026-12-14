@@ -19,8 +19,8 @@ use rmcp::service::{ElicitationMode, RoleServer};
 use rmcp::{ErrorData as McpError, Peer};
 use serde::Deserialize;
 use wenlan_types::personal_rules::{
-    AiToolAnswerRequest, AiToolAnswerSource, AiToolPlanKind, AiToolWaitingPlan,
-    PersonalRuleVersionSummary, ShownRuleLine,
+    AiToolAnswerReply, AiToolAnswerRequest, AiToolAnswerSource, AiToolPlanKind, AiToolWaitingPlan,
+    ShownRuleLine,
 };
 use wenlan_types::rulesync_skill::{AiToolSkillAnswerRequest, AiToolWaitingSkill, SaveSkillResult};
 
@@ -34,9 +34,9 @@ use crate::updated::{display_client_name, WaitingPlanQuestion};
 
 /// `with_skipped` asks for the tools a change leaves alone, `with_changes`
 /// for changes an AI tool proposed, `with_also` for changes with steps under
-/// "Also does"; a daemon from before them ignores them.
-const WAITING_PATH: &str =
-    "/api/rules/personal/ai-tool/waiting?with_skipped=true&with_changes=true&with_also=true";
+/// "Also does". We can show unchanged blank lines between paragraphs too.
+/// A daemon from before these options ignores them.
+const WAITING_PATH: &str = "/api/rules/personal/ai-tool/waiting?with_skipped=true&with_changes=true&with_also=true&with_kept_blanks=true";
 const ANSWER_PATH: &str = "/api/rules/personal/ai-tool/answer";
 /// How long the host's prompt may wait for the person.
 const HOST_PROMPT_TIMEOUT: Duration = Duration::from_secs(300);
@@ -83,6 +83,17 @@ const NOT_TURNED_ON: &str =
      Wenlan app, or in a terminal with `wenlan rules review`.";
 const NOT_REACHED: &str = "Wenlan could not be reached, so nothing changed.";
 pub(crate) const CHANGE_APPLIED: &str = "Changed. Your AI tools get the new rules.";
+/// [`CHANGE_APPLIED`] or [`TURNED_ON`] on a team's host when the
+/// change rewrote a rule the team has a copy of: a yes in an AI tool never
+/// changes the team's Rules (UX-RULE-SHARE-1), and the way to change it.
+pub(crate) const CHANGE_APPLIED_TEAM_LEFT: &str =
+    "Changed. Your AI tools get the new rules. The team's copy of that rule was not changed: a \
+     yes in an AI tool never changes the team's Rules. To change it too, share the rule again \
+     in the Wenlan app, or in a terminal with `wenlan team rules share`.";
+pub(crate) const TURNED_ON_TEAM_LEFT: &str =
+    "Turned on. Your rules now go to your tools and stay in sync. The team's copy of that rule \
+     was not changed: a yes in an AI tool never changes the team's Rules. To change it too, \
+     share the rule again in the Wenlan app, or in a terminal with `wenlan team rules share`.";
 pub(crate) const CHANGE_LEFT_WAITING: &str =
     "Left waiting. Nothing changed, and you can answer it on the Rules screen in the Wenlan \
      app, or in a terminal with `wenlan rules review`.";
@@ -188,15 +199,27 @@ fn join_names(names: &[String]) -> String {
 /// "Change your rules?" with every line the change takes out or puts in, in
 /// place under its headings and parent item, for each rules it changes. The person sees all
 /// of it before answering; the daemon lists only changes it can show whole.
-pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> String {
+pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> Option<(String, String)> {
+    if plan.changes.is_empty() {
+        return None;
+    }
     let mut lines = vec!["Change your rules?".to_string()];
+    let (mut removed, mut added) = (0, 0);
     for change in &plan.changes {
         lines.push(String::new());
         lines.push(crate::updated::personal_rule_layer_title(&change.layer));
-        let Some(shown) = change.shown_lines() else {
-            continue;
-        };
-        lines.extend(shown.iter().map(ShownRuleLine::asked));
+        let shown = change.shown_lines()?;
+        if !shown.iter().any(ShownRuleLine::is_change) {
+            return None;
+        }
+        for line in shown {
+            match line {
+                ShownRuleLine::Removed(_) => removed += 1,
+                ShownRuleLine::Added(_) => added += 1,
+                _ => {}
+            }
+            lines.push(line.asked());
+        }
     }
     let mut skipped: Vec<String> = Vec::new();
     for tool in &plan.skipped_tools {
@@ -216,7 +239,18 @@ pub(crate) fn change_question(plan: &AiToolWaitingPlan) -> String {
         )),
     }
     push_also_does(&mut lines, plan);
-    lines.join("\n")
+    // Count only the changes, even when the first visible line is a long
+    // placement anchor. Every host still receives the entire review.
+    let count = |n| format!("{n} line{}", if n == 1 { "" } else { "s" });
+    let summary = match (removed, added) {
+        (0, n) => format!("{} to add", count(n)),
+        (n, 0) => format!("{} to remove", count(n)),
+        (r, a) => format!("{} to remove, {a} to add", count(r)),
+    };
+    Some((
+        lines.join("\n"),
+        format!("{summary}. Review without editing."),
+    ))
 }
 
 /// "Add the skill run-tests to Claude Code and Codex?" with every line of
@@ -246,17 +280,53 @@ fn refusal(message: &str) -> CallToolResult {
 }
 
 /// Ask through the host's own prompt. `None` when no answer came.
-async fn ask_host(peer: &Peer<RoleServer>, question: &str) -> Option<HostAnswer> {
+pub(super) async fn ask_host(peer: &Peer<RoleServer>, question: &str) -> Option<HostAnswer> {
+    ask_form(peer, question, None).await
+}
+
+async fn ask_form(
+    peer: &Peer<RoleServer>,
+    question: &str,
+    codex_review: Option<String>,
+) -> Option<HostAnswer> {
+    use rmcp::model::{PrimitiveSchemaDefinition, StringSchema};
+    let mut schema = ElicitationSchema::new(BTreeMap::new());
+    // Codex puts the message above its scrolling form. Keep the whole diff
+    // inside the form and use the native Accept/Deny as the only decision.
+    let review = if let Some(label) = codex_review {
+        let diff = question.strip_prefix("Change your rules?\n\n")?;
+        schema.properties.insert(
+            "changes".into(),
+            PrimitiveSchemaDefinition::String(StringSchema::new().title(label).with_default(diff)),
+        );
+        schema.required = Some(vec!["changes".into()]);
+        Some(diff)
+    } else {
+        None
+    };
     let params = ElicitRequestParams::FormElicitationParams {
         meta: None,
-        message: format!("{question}\n{ONLY_YOU}"),
-        requested_schema: ElicitationSchema::new(BTreeMap::new()),
+        message: if review.is_some() {
+            format!("Change your rules? {ONLY_YOU}")
+        } else {
+            format!("{question}\n{ONLY_YOU}")
+        },
+        requested_schema: schema,
     };
     match peer
         .create_elicitation_with_timeout(params, Some(HOST_PROMPT_TIMEOUT))
         .await
     {
         Ok(result) => match result.action {
+            // The native field is editable. Never approve a missing or edited
+            // preview, and never use form content as the source of the change.
+            ElicitationAction::Accept
+                if review.is_some_and(|diff| {
+                    result.content.as_ref().and_then(|v| v["changes"].as_str()) != Some(diff)
+                }) =>
+            {
+                Some(HostAnswer::Decline)
+            }
             ElicitationAction::Accept => Some(HostAnswer::Accept),
             ElicitationAction::Decline => Some(HostAnswer::Decline),
             _ => Some(HostAnswer::Cancel),
@@ -292,7 +362,7 @@ impl WenlanMcpServer {
         source: AnswerSource,
         plan_id: String,
         fingerprint: String,
-    ) -> Result<(), &'static str> {
+    ) -> Result<AiToolAnswerReply, &'static str> {
         tracing::debug!(
             ?source,
             "Relaying the person's answer to a waiting rule change"
@@ -307,7 +377,7 @@ impl WenlanMcpServer {
         };
         match self
             .client
-            .post_with_header::<_, PersonalRuleVersionSummary>(
+            .post_with_header::<_, AiToolAnswerReply>(
                 ANSWER_PATH,
                 &request,
                 AI_TOOL_MARKER.0,
@@ -315,7 +385,7 @@ impl WenlanMcpServer {
             )
             .await
         {
-            Ok(_) => Ok(()),
+            Ok(reply) => Ok(reply),
             Err(WenlanError::Api {
                 status: 404 | 422, ..
             }) => Err(GONE),
@@ -342,7 +412,14 @@ impl WenlanMcpServer {
             .ok()?
             .into_iter()
             .find(|plan| plan.id == plan_id && plan.kind == AiToolPlanKind::Change)?;
-        let answer = ask_host(peer, &change_question(&plan)).await;
+        let codex = peer.peer_info().is_some_and(|info| {
+            matches!(
+                info.client_info.name.as_str(),
+                "codex" | "codex-mcp-client" | "codexcli"
+            )
+        });
+        let (question, label) = change_question(&plan)?;
+        let answer = ask_form(peer, &question, codex.then_some(label)).await;
         let Some(answer) = answer else {
             return Some(Ok(NO_ANSWER));
         };
@@ -351,7 +428,13 @@ impl WenlanMcpServer {
                 Ok(source) => self
                     .relay_answer(source, plan.id, plan.fingerprint)
                     .await
-                    .map(|()| CHANGE_APPLIED)
+                    .map(|reply| {
+                        if reply.team_copy_left {
+                            CHANGE_APPLIED_TEAM_LEFT
+                        } else {
+                            CHANGE_APPLIED
+                        }
+                    })
                     .map_err(|refused| {
                         if refused == NOT_TURNED_ON {
                             NOT_CHANGED
@@ -439,7 +522,7 @@ impl WenlanMcpServer {
     /// no request can change. Over the web, the relay forwards no answer to a
     /// prompt anyway, so asking would only wait out the timeout; the card and
     /// "answer in Wenlan" are the answer there.
-    fn host_prompt_reaches_the_person(&self, peer: &Peer<RoleServer>) -> bool {
+    pub(super) fn host_prompt_reaches_the_person(&self, peer: &Peer<RoleServer>) -> bool {
         !crate::serve::is_connector_profile(self.tool_profile)
             && peer
                 .supported_elicitation_modes()
@@ -518,7 +601,19 @@ impl WenlanMcpServer {
         fingerprint: String,
     ) -> CallToolResult {
         match self.relay_answer(source, plan_id, fingerprint).await {
-            Ok(()) => text(TURNED_ON),
+            Ok(reply) => {
+                let mut message = if reply.team_copy_left {
+                    TURNED_ON_TEAM_LEFT
+                } else {
+                    TURNED_ON
+                }
+                .to_owned();
+                for notice in reply.mcp_key_notices {
+                    message.push('\n');
+                    message.push_str(&notice);
+                }
+                text(&message)
+            }
             Err(refused) => refusal(refused),
         }
     }

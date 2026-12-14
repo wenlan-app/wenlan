@@ -199,7 +199,8 @@
     "handoff": {
       "openai": {
         "display_name": "Wenlan Handoff",
-        "short_description": "End a Codex session with a typed Brief update"
+        "short_description": "Hand off to the next session with a typed Brief update, when asked",
+        "implicit": false
       },
       "replace": [
         {
@@ -291,7 +292,7 @@
         {
           "from": [
             "```bash",
-            "npx -y wenlan@0.23.1 setup",
+            "npx -y wenlan@0.23.3 setup",
             "export PATH=\"$HOME/.wenlan/bin:$PATH\"",
             "```",
             "",
@@ -323,7 +324,7 @@
             "prints the status:",
             "",
             "```bash",
-            "npx -y wenlan@0.23.1 setup",
+            "npx -y wenlan@0.23.3 setup",
             "export PATH=\"$HOME/.wenlan/bin:$PATH\"",
             "```",
             "",
@@ -338,7 +339,7 @@
             "If absent, install and configure local memory:",
             "",
             "```bash",
-            "curl -fsSL https://raw.githubusercontent.com/wenlan-app/wenlan/v0.23.1/install.sh | bash",
+            "curl -fsSL https://raw.githubusercontent.com/wenlan-app/wenlan/v0.23.3/install.sh | bash",
             "export PATH=\"$HOME/.wenlan/bin:$PATH\"",
             "wenlan setup --basic",
             "wenlan background on",

@@ -113,12 +113,34 @@ pub struct ListMemoriesRequest {
     pub limit: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmed: Option<bool>,
+    /// Only memories on hold (UX-MEM-7).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ConfirmRequest {
     #[serde(default = "default_confirmed")]
     pub confirmed: bool,
+}
+
+/// A person's choice in their AI tool about the two versions they saw.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldMemoryChoice {
+    Newer,
+    Keep,
+    Neither,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeldMemoryAnswer {
+    pub source: crate::personal_rules::AiToolAnswerSource,
+    pub choice: HeldMemoryChoice,
+    pub shown_content: String,
+    pub shown_reason: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -831,6 +853,9 @@ pub struct UpdateConfigRequest {
     /// present = set. Defaults off in the daemon config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skills_from_library: Option<bool>,
+    /// "Learn from the week" (UX-SKILL-54). Omitted = preserve; present = set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_rules_enabled: Option<bool>,
     /// Keep each Space's pages in a folder of its own. Omitted = preserve.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_folders: Option<bool>,
@@ -1265,6 +1290,7 @@ mod list_memories_confirmed_test {
             space: None,
             limit: 20,
             confirmed: Some(false),
+            held: false,
         };
         let s = serde_json::to_string(&req).unwrap();
         assert!(s.contains("\"confirmed\":false"), "got: {s}");
@@ -1277,6 +1303,7 @@ mod list_memories_confirmed_test {
             space: None,
             limit: 20,
             confirmed: None,
+            held: false,
         };
         let s = serde_json::to_string(&req).unwrap();
         assert!(!s.contains("confirmed"), "got: {s}");

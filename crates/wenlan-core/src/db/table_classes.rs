@@ -94,6 +94,7 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("brief_history", History),
         ("operation_receipts", History),
         ("presence_receipts", History),
+        ("served_points", History),
         ("presence_nonces", History),
         ("rejected_memories", History),
         ("page_truth_state", History),

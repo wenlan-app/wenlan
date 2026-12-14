@@ -25,6 +25,7 @@ export type SpacesOverviewLabels = {
   readonly rename: string;
   readonly delete: string;
   readonly deleteQuestion: (name: string) => string;
+  readonly deleteHostedQuestion: (name: string) => string;
   readonly actionsFor: (name: string) => string;
   readonly dragSpace: (name: string) => string;
   readonly loading: string;

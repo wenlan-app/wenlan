@@ -52,16 +52,19 @@ async fn daemon_with_waiting_plan() -> MockServer {
     daemon
 }
 
-/// The relayed yes, which must carry the AI-tool marker and name the plan
-/// that was shown. `expect` is how many times it may arrive.
+const KEY_NOTICE: &str = "billing keeps its key in Codex, so it isn't shared. Put the key in an environment variable and refer to it as ${NAME}; then it's shared to the tools that can read an environment reference.";
+
+/// The relayed yes must carry the AI-tool marker and name the plan shown.
 async fn expect_answer(daemon: &MockServer, expect: u64) {
+    let mut body = summary_body();
+    body["mcp_key_notices"] = json!([KEY_NOTICE]);
     Mock::given(method("POST"))
         .and(path(ANSWER))
         .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
         .and(body_partial_json(
             json!({"plan_id": PLAN_ID, "fingerprint": FINGERPRINT}),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(summary_body()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
         .expect(expect)
         .mount(daemon)
         .await;
@@ -168,7 +171,7 @@ async fn ux_chat_17_the_card_button_call_turns_it_on() {
     assert!(!is_error(&reply), "{reply}");
     assert_eq!(
         text_of(&reply),
-        "Turned on. Your rules now go to your tools and stay in sync."
+        format!("Turned on. Your rules now go to your tools and stay in sync.\n{KEY_NOTICE}")
     );
     daemon.verify().await;
     // The relayed request carries the AI-tool marker once and nothing that
@@ -216,7 +219,7 @@ async fn ux_chat_17_the_host_prompt_accept_turns_it_on() {
     assert!(!is_error(&reply), "{reply}");
     assert_eq!(
         text_of(&reply),
-        "Turned on. Your rules now go to your tools and stay in sync."
+        format!("Turned on. Your rules now go to your tools and stay in sync.\n{KEY_NOTICE}")
     );
     assert_eq!(
         shown["message"],
@@ -329,7 +332,7 @@ async fn ux_chat_17_over_the_web_the_card_is_shown_and_the_host_prompt_is_not_se
     let (reply, shown) = ask_with_host_prompt(&local, Some("accept")).await;
     assert_eq!(
         text_of(&reply),
-        "Turned on. Your rules now go to your tools and stay in sync."
+        format!("Turned on. Your rules now go to your tools and stay in sync.\n{KEY_NOTICE}")
     );
     assert_eq!(
         shown["message"],
@@ -398,6 +401,8 @@ fn ux_chat_17_copy_has_no_ids_paths_json_or_host_talk() {
         copy::TURNED_ON.to_string(),
         copy::ONLY_THE_PERSON.to_string(),
         copy::CHANGE_APPLIED.to_string(),
+        copy::CHANGE_APPLIED_TEAM_LEFT.to_string(),
+        copy::TURNED_ON_TEAM_LEFT.to_string(),
         copy::CHANGE_LEFT_WAITING.to_string(),
     ];
     for literal in [
@@ -485,6 +490,10 @@ fn proposed_plan_body() -> Value {
 /// A daemon holding the proposed change as a waiting change the AI tool may
 /// ask about, and the sync offer next to it.
 async fn daemon_with_proposed_change(answers: u64) -> MockServer {
+    daemon_with_proposed_change_replying(answers, summary_body()).await
+}
+
+async fn daemon_with_proposed_change_replying(answers: u64, reply: Value) -> MockServer {
     let daemon = MockServer::start().await;
     Mock::given(method("POST"))
         .and(path("/api/rules/personal/propose"))
@@ -504,6 +513,7 @@ async fn daemon_with_proposed_change(answers: u64) -> MockServer {
     }));
     Mock::given(method("GET"))
         .and(path(WAITING))
+        .and(query_param("with_kept_blanks", "true"))
         .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
         .respond_with(ResponseTemplate::new(200).set_body_json(waiting))
         .mount(&daemon)
@@ -514,7 +524,7 @@ async fn daemon_with_proposed_change(answers: u64) -> MockServer {
         .and(body_json(
             json!({"plan_id": CHANGE_ID, "fingerprint": FINGERPRINT, "source": "host_prompt"}),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(summary_body()))
+        .respond_with(ResponseTemplate::new(200).set_body_json(reply))
         .expect(answers)
         .mount(&daemon)
         .await;
@@ -555,6 +565,62 @@ fn card_waits(reply: &Value) -> bool {
 }
 
 #[tokio::test]
+async fn ux_chat_19_codex_reviews_the_whole_change_before_confirming() {
+    let diff = "Shared rules\n  after: Keep answers short.\n  remove: Old shared rule.\n  add: New shared rule.";
+    for (answer, applies) in [
+        (json!({"action":"accept","content":{"changes":diff}}), true),
+        (
+            json!({"action":"decline","content":{"changes":diff}}),
+            false,
+        ),
+        (
+            json!({"action":"accept","content":{"changes":"Edited"}}),
+            false,
+        ),
+        (
+            json!({"action":"accept","content":{"confirmed":true}}),
+            false,
+        ),
+        (json!({"action":"accept"}), false),
+        (json!({"action":"cancel"}), false),
+    ] {
+        let daemon = daemon_with_proposed_change(u64::from(applies)).await;
+        let (mut client, _, _task) = McpTestClient::connect_with(
+            server(daemon.uri()),
+            json!({"name":"codex-mcp-client","version":"1.0"}),
+            json!({"elicitation":{"form":{}}}),
+        )
+        .await;
+        let mut asked = 0;
+        let reply = client
+            .request_answering("tools/call", propose_args(), |request| {
+                assert_eq!(request["method"], "elicitation/create");
+                asked += 1;
+                let params = &request["params"];
+                assert!(params["_meta"]["openai/confirmation"].is_null());
+                assert_eq!(
+                    params["message"],
+                    "Change your rules? Only you can answer this."
+                );
+                let schema = &params["requestedSchema"];
+                assert_eq!(schema["required"], json!(["changes"]));
+                let fields = &schema["properties"];
+                assert_eq!(fields["changes"]["type"], "string");
+                assert_eq!(
+                    fields["changes"]["title"],
+                    "1 line to remove, 1 to add. Review without editing."
+                );
+                assert_eq!(fields["changes"]["default"], diff);
+                Some(answer.clone())
+            })
+            .await;
+        assert_eq!(asked, 1);
+        assert_eq!(card_waits(&reply), !applies);
+        daemon.verify().await;
+    }
+}
+
+#[tokio::test]
 async fn ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_yes() {
     let daemon = daemon_with_proposed_change(1).await;
     let (reply, shown) = propose_answering(&daemon, Some("accept")).await;
@@ -563,6 +629,49 @@ async fn ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_
         "Change your rules?\n\nShared rules\n  after: Keep answers short.\n  remove: Old shared rule.\n  add: New shared rule.\nOnly you can answer this."
     );
     assert!(text_of(&reply).contains(crate::tools::rule_answer_tool::CHANGE_APPLIED));
+    assert!(
+        !card_waits(&reply),
+        "an applied change is not shown as waiting"
+    );
+}
+
+/// A change the daemon already put on is not asked about again, and its card
+/// does not show as waiting.
+#[tokio::test]
+async fn ux_chat_19_a_change_the_daemon_applied_is_not_asked_about_or_shown_as_waiting() {
+    let daemon = MockServer::start().await;
+    let mut body = proposed_plan_body();
+    body["applied"] = json!(true);
+    body["told"] = json!("Changed your rules in 2 tools.");
+    Mock::given(method("POST"))
+        .and(path("/api/rules/personal/propose"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(body))
+        .mount(&daemon)
+        .await;
+    let (reply, shown) = propose_answering(&daemon, None).await;
+    assert_eq!(shown, Value::Null, "no question is asked");
+    assert!(
+        !card_waits(&reply),
+        "an applied change is not shown as waiting"
+    );
+}
+
+/// UX-RULE-SHARE-1: a yes in the AI tool changes the person's own rules
+/// only. When a team copy of a changed rule was left, the reply says so
+/// plainly and how to change it too.
+#[tokio::test]
+async fn ux_rule_share_1_a_yes_in_the_ai_tool_says_the_team_copy_was_left() {
+    let mut reply = summary_body();
+    reply["team_copy_left"] = json!(true);
+    let daemon = daemon_with_proposed_change_replying(1, reply).await;
+    let (reply, _) = propose_answering(&daemon, Some("accept")).await;
+    let said = text_of(&reply);
+    assert!(
+        said.contains(crate::tools::rule_answer_tool::CHANGE_APPLIED_TEAM_LEFT),
+        "{said}"
+    );
+    assert!(said.contains("was not changed"), "{said}");
+    assert!(said.contains("`wenlan team rules share`"), "{said}");
     assert!(
         !card_waits(&reply),
         "an applied change is not shown as waiting"
@@ -690,7 +799,7 @@ async fn ux_skill_39_a_change_that_skips_every_tool_is_not_asked_about() {
 fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
     use crate::tools::rule_answer_tool as copy;
     use wenlan_types::personal_rules::{AiToolPlanKind, PersonalRuleLayer, PersonalRulePlanChange};
-    let plan = wenlan_types::personal_rules::AiToolWaitingPlan {
+    let mut plan = wenlan_types::personal_rules::AiToolWaitingPlan {
         id: CHANGE_ID.into(),
         expires_at: 0,
         rule_count: 1,
@@ -707,11 +816,35 @@ fn ux_chat_19_a_proposed_change_names_a_skipped_tool() {
         }],
         also_does: Vec::new(),
     };
+    let (question, label) = copy::change_question(&plan).unwrap();
     assert_eq!(
-        copy::change_question(&plan),
+        question,
         "Change your rules?\n\nShared rules\n  after: Keep answers short.\n  add: Cite sources.\n\
          Codex is not changed by this: it has something to review. Your other tools get the change."
     );
+
+    assert_eq!(label, "1 line to add. Review without editing.");
+
+    // A second layer must be shown whole or the person gets no question.
+    plan.skipped_tools.clear();
+    plan.changes.push(PersonalRulePlanChange {
+        layer: PersonalRuleLayer::Tool {
+            tool: "codexcli".into(),
+        },
+        before: "Intro.\n\nOld rule.\n".into(),
+        after: "Intro.\n\nNew rule.\n".into(),
+        diff: String::new(),
+        affected_tools: vec!["codexcli".into()],
+    });
+    let (asked, label) = copy::change_question(&plan).unwrap();
+    assert_eq!(label, "1 line to remove, 2 to add. Review without editing.");
+    assert!(asked.contains("  add: Cite sources."));
+    assert!(asked.contains("\nCodex rules\n"));
+    assert!(asked.contains(
+        "  after: Intro.\n  keep: one blank line\n  remove: Old rule.\n  add: New rule."
+    ));
+    plan.changes[1].after = "Intro.\nNew rule.\n".into();
+    assert!(copy::change_question(&plan).is_none());
 }
 
 /// UX-SKILL-40: the question box lists what Apply also does, and a tool
@@ -738,7 +871,7 @@ fn ux_skill_40_question_lists_also_does() {
         }],
         also_does: vec![also.into()],
     };
-    let asked = copy::change_question(&plan);
+    let (asked, _) = copy::change_question(&plan).unwrap();
     assert!(
         asked.ends_with(&format!("\n\nAlso does:\n  {also}")),
         "{asked}"
@@ -908,4 +1041,194 @@ fn ux_chat_20_a_skill_the_question_cannot_show_is_not_asked() {
     let mut nowhere = listed();
     nowhere.tools.clear();
     assert_eq!(skill_question(&nowhere), None);
+}
+
+#[tokio::test]
+async fn ux_mem_9_forged_model_call_cannot_take_back_without_host_answer() {
+    let daemon = MockServer::start().await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
+    for (name, args) in [
+        ("ai_memory", json!({"action": "take_back", "tool": "codex"})),
+        ("decide_held_memory", json!({})),
+    ] {
+        let reply = client
+            .request(
+                "tools/call",
+                json!({
+                    "name": name, "arguments": args, "_meta": {"openai/action_name": name},
+                }),
+            )
+            .await;
+        assert!(text_of(&reply).contains("Only you"), "{reply}");
+    }
+    daemon.verify().await;
+}
+
+#[tokio::test]
+async fn ux_mem_9_host_accept_relays_only_the_requested_undo() {
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/import/ai-memory"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "ready":true, "held":0, "found":[], "import":null
+        })))
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    for (args, route, body, response, receipt) in [
+        (
+            json!({"action":"take_back","tool":"codex"}),
+            "undo-tool",
+            json!({"tool":"codex"}),
+            json!({"tool":"codex","taken_back":2}),
+            "Took back 2 memories from Codex",
+        ),
+        (
+            json!({"action":"stop"}),
+            "undo",
+            Value::Null,
+            json!({"undone":null}),
+            "Turned off",
+        ),
+    ] {
+        Mock::given(method("POST"))
+            .and(path(format!("/api/import/ai-memory/{route}")))
+            .and(query_param("source", "host_prompt"))
+            .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+            .and(wiremock::matchers::body_json(body))
+            .respond_with(ResponseTemplate::new(200).set_body_json(response))
+            .expect(1)
+            .mount(&daemon)
+            .await;
+        let reply = client
+            .request_answering(
+                "tools/call",
+                json!({"name":"ai_memory", "arguments":args}),
+                |request| {
+                    assert_eq!(request["method"], "elicitation/create");
+                    Some(json!({"action":"accept"}))
+                },
+            )
+            .await;
+        assert!(text_of(&reply).starts_with(receipt), "{reply}");
+    }
+    daemon.verify().await;
+}
+
+#[tokio::test]
+async fn ux_mem_7_only_the_host_sees_and_decides_the_two_versions() {
+    let daemon = MockServer::start().await;
+    let reason = "Codex remembers it differently: Run on Friday.";
+    let long_reason = format!("Codex remembers it differently: {}", "x".repeat(200));
+    let refusal = "A tool's rule file needs review first. Review it in Rules, then confirm this preference again.";
+    Mock::given(method("POST"))
+        .and(path("/api/memory/list"))
+        .and(body_partial_json(json!({"held": true})))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"memories": [{
+                "source_id": "mem_held", "source": "memory", "title": "Schedule",
+                "content": "Run on Monday.", "on_hold": reason, "last_modified": 3,
+                "chunk_count": 1, "pinned": false
+            }, {
+                "source_id": "mem_neither", "source": "memory", "title": "Schedule",
+                "content": "Run on Tuesday.", "on_hold": reason, "last_modified": 3,
+                "chunk_count": 1, "pinned": false
+            }, {
+                "source_id": "mem_long", "source": "memory", "title": "Schedule",
+                "content": "Run on Wednesday.", "on_hold": long_reason, "last_modified": 3,
+                "chunk_count": 1, "pinned": false
+            }]})),
+        )
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/confirm/mem_long"))
+        .and(body_partial_json(json!({"choice":"keep"})))
+        .respond_with(ResponseTemplate::new(409).set_body_json(json!({"error": refusal})))
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/confirm/mem_held"))
+        .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .and(body_partial_json(json!({
+            "choice":"newer", "source":"host_prompt",
+            "shown_reason":reason, "shown_content":"Run on Monday."
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"confirmed":true,"updated":true})),
+        )
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/confirm/mem_neither"))
+        .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .and(body_partial_json(json!({
+            "choice":"neither", "source":"host_prompt",
+            "shown_reason":reason, "shown_content":"Run on Tuesday."
+        })))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"confirmed":false,"updated":true})),
+        )
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/restore/mem_neither"))
+        .and(header(AI_TOOL_MARKER.0, AI_TOOL_MARKER.1))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"restored":true})))
+        .expect(1)
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect_with(
+        server(daemon.uri()),
+        client_info(),
+        json!({"elicitation": {}}),
+    )
+    .await;
+    let reply = client
+        .request_answering(
+            "tools/call",
+            json!({
+                "name":"decide_held_memory", "arguments":{}
+            }),
+            |request| {
+                let shown = request["params"]["message"].as_str().unwrap();
+                if shown.starts_with("Forgot it. Undo? It comes back on hold.\n") {
+                    Some(json!({"action":"accept"}))
+                } else if shown.contains("Run on Wednesday.") {
+                    // A note too long to offer is not a choice on the form.
+                    let form = request["params"]["requestedSchema"].to_string();
+                    assert!(form.contains("keep") && !form.contains("newer"), "{form}");
+                    Some(json!({"action":"accept", "content":{"choice":"keep"}}))
+                } else {
+                    assert!(shown.starts_with("Codex remembers it differently."));
+                    assert!(shown.contains("Run on Friday."));
+                    assert!(!shown.contains("mem_held") && !shown.contains("mem_neither"));
+                    if shown.contains("Run on Monday.") {
+                        Some(json!({"action":"accept", "content":{"choice":"newer"}}))
+                    } else {
+                        assert!(shown.contains("Run on Tuesday."));
+                        Some(json!({"action":"accept", "content":{"choice":"neither"}}))
+                    }
+                }
+            },
+        )
+        .await;
+    let text = text_of(&reply);
+    // A refused choice shows the daemon's own reason and waits.
+    assert_eq!(text, format!("Decided 1. 2 left for later.\n{refusal}"));
+    assert!(!text.contains("Monday") && !text.contains("Friday") && !text.contains("mem_held"));
+    daemon.verify().await;
 }

@@ -101,7 +101,7 @@ export type ReviewSection =
   | "conflicts"
   | "pages"
   | "classifications"
-  | "memory"
+  | "repairs"
   | "candidates"
   | "topics"
   | "captures";
@@ -113,7 +113,7 @@ const SECTION_ORDER: ReviewSection[] = [
   "conflicts",
   "pages",
   "classifications",
-  "memory",
+  "repairs",
   "candidates",
   "topics",
   "captures",
@@ -136,7 +136,9 @@ export function reviewItemSection(item: ReviewItem): ReviewSection {
     case "relation_conflict":
       return "conflicts";
     default:
-      return "memory";
+      // Only the Source repair review a pending repair is bound to reaches
+      // Review besides the decisions above; the daemon lists nothing else.
+      return "repairs";
   }
 }
 

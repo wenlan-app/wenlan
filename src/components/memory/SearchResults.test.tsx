@@ -36,7 +36,7 @@ function activity(embed?: ActivityStep): ActivityResponse {
     }],
     everyday: { job: "everyday", lane: "none", model: null, mode: "unconfigured", available: false },
     synthesis: { job: "synthesis", lane: "none", model: null, mode: "unconfigured", available: false },
-    refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+    refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
   };
 }
 
@@ -192,6 +192,7 @@ describe("UX-FIND-1 groups show while conversations are still read", () => {
     renderResults(activity(), [], { conversationsLoading: true }, "gion");
     await waitFor(() => expect(getActivityMock).toHaveBeenCalled());
     expect(screen.queryByText(/0 results/)).toBeNull();
+    expect(screen.getByText("Searching…")).toBeInTheDocument();
   });
 });
 

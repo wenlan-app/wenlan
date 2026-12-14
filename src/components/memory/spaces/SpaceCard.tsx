@@ -13,7 +13,7 @@ type SpaceCardProps = {
   readonly readOnly?: boolean;
   readonly spaces: readonly Space[];
   readonly labels: SpacesOverviewLabels;
-  readonly pageCount: number;
+  readonly pageCount: number | null;
   readonly pending: boolean;
   readonly onSelect: (name: string) => void;
   readonly onStar: (space: Space) => void;
@@ -54,7 +54,7 @@ export function SpaceCard(props: SpaceCardProps) {
       footer={(
         <>
           <span className="space-card-counts">
-            <span data-testid="space-card-pages">{t("spaces.overview.card.pages", { count: props.pageCount })}</span>
+            {props.pageCount === null ? null : <span data-testid="space-card-pages">{t("spaces.overview.card.pages", { count: props.pageCount })}</span>}
             <RepoMark space={props.space.name} named />
           </span>
         </>

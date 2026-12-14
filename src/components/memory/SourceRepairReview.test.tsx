@@ -232,7 +232,7 @@ function activityResponse(): api.ActivityResponse {
     assets: [],
     everyday: { job: "everyday", lane: "on_device", model: "test", mode: "pinned", available: true },
     synthesis: { job: "synthesis", lane: "on_device", model: "test", mode: "pinned", available: true },
-    refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+    refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
   };
 }
 

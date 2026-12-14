@@ -882,6 +882,46 @@ fn deterministic_tag_record_set(
     crate::repair::tag_record_set_baseline(&targets).map(Some)
 }
 
+/// The sentence a person reads on the Review screen for a semantic finding:
+/// what looks wrong, in words. The machine-readable action and reason stay on
+/// the finding itself; confidence is not shown.
+pub(crate) fn plain_review_issue(
+    reason: wenlan_types::lint::LintSemanticReasonCode,
+    judges_disagree: bool,
+) -> String {
+    use wenlan_types::lint::LintSemanticReasonCode as R;
+    let base = match reason {
+        R::ClassificationMismatch => "This memory may be filed under the wrong type.",
+        R::PotentialContradiction => "Two memories may contradict each other.",
+        R::PotentialStaleness => "This memory may be out of date.",
+        R::MentionWithoutLink => "This memory mentions a topic it is not linked to.",
+        R::ExistingLinkMismatch => "This memory is linked to a topic it may not be about.",
+        R::SharedContextWithoutRelation => {
+            "Two topics often appear together but are not related yet."
+        }
+        R::ExistingRelationMismatch => {
+            "Two topics are related in a way the memories may not support."
+        }
+        R::PotentialUnfaithfulClaim => "A claim on this page may not match its sources.",
+        R::PotentialInadequateProvenance => {
+            "A claim on this page may not have enough sources behind it."
+        }
+        R::ClaimOverlapWithoutEvidence => {
+            "A memory says the same as a claim on this page but is not listed as a source."
+        }
+        R::ExistingEvidenceMismatch => "A source listed for this page may not support it.",
+        R::PotentialRetrievalMiss => "A search may have missed a memory it should have found.",
+        R::DanglingOwner => "This item belongs to something that no longer exists.",
+        R::TemporalEvolution => "This memory may have changed over time.",
+        R::RelatedButNotEvidence => "This memory is related to the page but does not back it up.",
+    };
+    if judges_disagree {
+        format!("{base} The checks did not agree.")
+    } else {
+        base.to_string()
+    }
+}
+
 async fn materialize_semantic(
     db: &MemoryDB,
     resolutions: Vec<semantic::SemanticResolution>,
@@ -898,16 +938,9 @@ async fn materialize_semantic(
                     &review.affected_records,
                 )?;
                 let action = review.finding.proposed_action();
-                let issue = format!(
-                    "{:?} proposed for {:?} at {} basis points{}",
-                    action,
+                let issue = plain_review_issue(
                     review.finding.reason_code(),
-                    review.finding.confidence_basis_points(),
-                    if review.finding.unresolved_disagreement() {
-                        "; judges disagree"
-                    } else {
-                        ""
-                    }
+                    review.finding.unresolved_disagreement(),
                 );
                 let choices = semantic::review_choices(action);
                 let suggested_research_queries =

@@ -652,8 +652,8 @@ async fn canonical_insert_and_setters_cannot_store_verified_inactive_union_claim
         "unevaluated"
     );
     let history = db.get_page_changelog("review").await.unwrap();
-    assert!(history.contains("1 verified"));
-    assert!(history.contains("lifecycle"));
+    assert!(history.contains("1 match their source"), "{history}");
+    assert!(history.contains("archived or changed"), "{history}");
     db.set_page_citations("review", None).await.unwrap();
     assert!(
         stored_citations(&db, "review").await.is_none(),
@@ -700,7 +700,7 @@ async fn canonical_content_update_groups_the_incoming_body_and_keeps_manual_pros
         .get_page_changelog("review")
         .await
         .unwrap()
-        .contains("2 verified"));
+        .contains("2 match their source"));
 }
 
 #[tokio::test]

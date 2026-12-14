@@ -209,7 +209,7 @@ wording. Follow it as written; do not keep a second copy here.
 
 ## When NOT to use
 
-- End of session bulk store → use `/handoff` (multi-item batch).
+- Hand-off requests (the person says 交接 or hand off) → `/handoff`; it writes the Brief, never memory.
 - Pulling memories back out → use `/recall`.
 
 If a capture the user expected is missing or the user explicitly asks why it

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! The menu bar icon's open-in preference is stored by the daemon.
+//! `wenlan open --default` saves where Wenlan opens, in the daemon's config.
 
 use assert_cmd::Command;
 use predicates::prelude::*;
@@ -7,6 +7,13 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
 use std::sync::mpsc;
 use std::thread;
+
+/// What the saved default is about: the icon people click, named per platform.
+const ICON: &str = if cfg!(target_os = "macos") {
+    "menu bar icon"
+} else {
+    "tray icon"
+};
 
 fn response(body: &str) -> String {
     format!(
@@ -58,25 +65,28 @@ fn cli(base: &str) -> Command {
 }
 
 #[test]
-fn open_in_without_value_reads_daemon_preference_and_displays_auto_for_null() {
-    let (base, requests) = spawn_stub(vec![response(r#"{"open_in":null}"#)]);
+fn default_web_saves_the_exact_value_and_says_where_wenlan_opens() {
+    let (base, requests) = spawn_stub(vec![response(r#"{"open_in":"web"}"#)]);
 
     cli(&base)
-        .args(["--format", "json", "icon", "open-in"])
+        .args(["--format", "table", "open", "--default", "web"])
         .assert()
         .success()
-        .stdout(predicate::str::contains(r#""open_in": "auto""#));
+        .stdout(format!(
+            "The {ICON} will open Wenlan in your browser from now on.\n"
+        ));
 
     let request = requests.recv().unwrap();
-    assert!(request.starts_with("GET /api/config "), "{request}");
+    assert!(request.starts_with("PUT /api/config "), "{request}");
+    assert!(request.contains(r#""open_in":"web""#), "{request}");
 }
 
 #[test]
-fn open_in_value_updates_daemon_config_with_exact_value() {
+fn default_app_in_json_reports_the_saved_value() {
     let (base, requests) = spawn_stub(vec![response(r#"{"open_in":"app"}"#)]);
 
     cli(&base)
-        .args(["--format", "json", "icon", "open-in", "app"])
+        .args(["--format", "json", "open", "--default", "app"])
         .assert()
         .success()
         .stdout(predicate::str::contains(r#""open_in": "app""#));
@@ -87,18 +97,30 @@ fn open_in_value_updates_daemon_config_with_exact_value() {
 }
 
 #[test]
-fn open_in_accepts_auto_and_rejects_unknown_values() {
+fn default_auto_clears_the_choice_and_rejects_unknown_values() {
     let (base, requests) = spawn_stub(vec![response(r#"{"open_in":null}"#)]);
 
     cli(&base)
-        .args(["icon", "open-in", "auto"])
+        .args(["--format", "table", "open", "--default", "auto"])
         .assert()
-        .success();
+        .success()
+        .stdout(format!(
+            "The {ICON} will open Wenlan in the desktop app when it is installed, otherwise in your browser.\n"
+        ));
     assert!(requests.recv().unwrap().contains(r#""open_in":"auto""#));
 
     cli(&base)
-        .args(["icon", "open-in", "browser"])
+        .args(["open", "--default", "browser"])
         .assert()
         .failure()
         .stderr(predicate::str::contains("invalid value"));
+}
+
+#[test]
+fn default_cannot_be_combined_with_a_page_to_open() {
+    cli("http://127.0.0.1:9")
+        .args(["open", "--default", "web", "--target", "review"])
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("cannot be used with"));
 }

@@ -19,8 +19,10 @@ use crate::db::MemoryDB;
 use crate::error::WenlanError;
 
 /// Follows every team server this Wenlan already syncs a Space through.
-/// A server that cannot be reached is skipped until the next pass.
-pub(super) async fn follow_teams(db: &MemoryDB, settings_path: &Path) {
+/// A server that cannot be reached is skipped until the next pass. With
+/// `rules_only`, each team's Rules are received again and nothing after:
+/// no Space is renamed or added, so a caller may give up waiting.
+pub(super) async fn follow_teams(db: &MemoryDB, settings_path: &Path, rules_only: bool) {
     let shares = match shares_at(settings_path) {
         Ok(shares) => shares,
         Err(_) => return,
@@ -59,17 +61,32 @@ pub(super) async fn follow_teams(db: &MemoryDB, settings_path: &Path) {
                 continue;
             }
         };
-        if let Some(team) = &me.team {
-            if let Err(error) = remember_team(settings_path, &url, team) {
-                log::warn!("[shared_space] team {url}: name not kept: {error}");
+        if rules_only {
+            // The person may have left this team while the server was
+            // asked: then nothing is written back for it.
+            match super::keep_membership(settings_path, &url, &key, &me, true) {
+                Ok(true) => {}
+                Ok(false) => continue,
+                Err(error) => {
+                    log::warn!("[shared_space] team {url}: membership not kept: {error}")
+                }
             }
-        }
-        // Who they are on it, the owner or not, as the server says now.
-        if let Err(error) = super::remember_membership(settings_path, &url, &key, &me) {
-            log::warn!("[shared_space] team {url}: membership not kept: {error}");
+        } else {
+            if let Some(team) = &me.team {
+                if let Err(error) = remember_team(settings_path, &url, team) {
+                    log::warn!("[shared_space] team {url}: name not kept: {error}");
+                }
+            }
+            // Who they are on it, the owner or not, as the server says now.
+            if let Err(error) = super::remember_membership(settings_path, &url, &key, &me) {
+                log::warn!("[shared_space] team {url}: membership not kept: {error}");
+            }
         }
         // The team's Rules this member may read, kept for this computer.
         super::received_rules::refresh(settings_path, &url, &key, &me.member_id).await;
+        if rules_only {
+            continue;
+        }
         if let Err(error) = follow_renames(db, settings_path, &url, &me).await {
             log::warn!("[shared_space] team {url}: a renamed Space not followed: {error}");
         }
@@ -289,6 +306,7 @@ mod tests {
             has_write_grant: None,
             team: None,
             role: Default::default(),
+            admin: false,
             signed_in_with: None,
             accounts: Vec::new(),
         }
@@ -530,6 +548,11 @@ mod tests {
         super::super::forget_membership(&settings, URL).unwrap();
         assert!(super::super::memberships_at(&settings).unwrap().is_empty());
         assert_eq!(super::super::owned_team(&settings).unwrap(), None);
+
+        // The rules-only refresh's answer arriving after the person left
+        // puts nothing back.
+        assert!(!super::super::keep_membership(&settings, URL, "wlt_k", &owner, true).unwrap());
+        assert!(super::super::memberships_at(&settings).unwrap().is_empty());
     }
 
     #[test]
@@ -563,9 +586,23 @@ mod tests {
                 url: URL.to_string(),
                 team: Some(acme),
                 owner: false,
-                library_spaces: vec![roadmap],
+                admin: false,
+                library_spaces: vec![roadmap.clone()],
             }]
         );
+        // The owner made this person an admin: kept as the server said it,
+        // only for showing; the server checks it again on every admin call.
+        let admin = TeamMe {
+            admin: true,
+            ..member.clone()
+        };
+        super::super::remember_membership(&settings, URL, "wlt_secret", &admin).unwrap();
+        let listed = super::super::membership_infos_at(&settings).unwrap();
+        assert!(listed[0].admin && !listed[0].owner);
+        assert_eq!(serde_json::to_value(&listed[0]).unwrap()["admin"], true);
+        // Taken back on the next round.
+        super::super::remember_membership(&settings, URL, "wlt_secret", &member).unwrap();
+        assert!(!super::super::membership_infos_at(&settings).unwrap()[0].admin);
         assert!(!serde_json::to_string(&listed)
             .unwrap()
             .contains("wlt_secret"));

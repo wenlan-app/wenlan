@@ -95,7 +95,7 @@ describe("library sync row", () => {
     renderRow();
     expect(await screen.findByRole("button", { name: "Change" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open" })).not.toBeInTheDocument();
-    expect(screen.queryByTestId("settings-app-only")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("settings-web-command")).not.toBeInTheDocument();
   });
 
   it("is off by default and starts syncing with the chosen folder", async () => {

@@ -6,6 +6,7 @@ use cap_fs_ext::{DirExt as _, FollowSymlinks, MetadataExt as _, OpenOptionsFollo
 use cap_std::fs::{Dir, DirBuilder, Metadata, OpenOptions};
 #[cfg(unix)]
 use cap_std::fs::{DirBuilderExt as _, OpenOptionsExt as _, PermissionsExt as _};
+use hmac::Mac;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use std::io::{self, Read, Write};
@@ -24,7 +25,7 @@ use wenlan_core::rulesync_personal_files::{
     readonly_personal_file, require_ascii_entry_name, require_plain_personal_directory,
     require_plain_personal_file, NON_ASCII_PERSONAL_NAME,
 };
-use wenlan_core::rulesync_settings::personal::is_settings_path;
+use wenlan_core::rulesync_settings::{personal::is_settings_path, settings_mac};
 
 pub(crate) fn is_personal_entry(path: &Path) -> bool {
     is_personal_path(path) || is_settings_path(path)
@@ -125,6 +126,14 @@ pub(crate) enum Snapshot<Content = Vec<u8>> {
         bytes: Content,
         mode: FileMode,
     },
+    /// Comparison only. The restore source is always the original backup.
+    SettingsDigest {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        hmac: Option<[u8; 32]>,
+        #[serde(skip)]
+        state_dir: PathBuf,
+        mode: FileMode,
+    },
     Symlink {
         #[serde(with = "link_target")]
         target: PathBuf,
@@ -143,6 +152,16 @@ impl<Content: PartialEq> PartialEq for Snapshot<Content> {
     fn eq(&self, other: &Self) -> bool {
         match (self, other) {
             (Self::Absent, Self::Absent) => true,
+            // Structural equality only. Recovery checks can_confirm before
+            // comparing receipts, and matches_live never accepts a missing tag.
+            (
+                Self::SettingsDigest { hmac, mode, .. },
+                Self::SettingsDigest {
+                    hmac: other,
+                    mode: other_mode,
+                    ..
+                },
+            ) => hmac == other && mode == other_mode,
             (Self::Directory { mode }, Self::Directory { mode: other }) => mode == other,
             (
                 Self::File { bytes, mode },
@@ -164,6 +183,39 @@ impl<Content: PartialEq> PartialEq for Snapshot<Content> {
 }
 
 impl Snapshot {
+    pub(crate) fn can_confirm(&self) -> bool {
+        match self {
+            Self::SettingsDigest {
+                hmac, state_dir, ..
+            } => hmac.is_some() && settings_mac(state_dir, false).is_some(),
+            _ => true,
+        }
+    }
+
+    pub(crate) fn matches_live(&self, live: &Self) -> bool {
+        match (self, live) {
+            (
+                Self::SettingsDigest {
+                    hmac: Some(tag),
+                    state_dir,
+                    mode,
+                },
+                Self::File {
+                    bytes,
+                    mode: actual,
+                },
+            ) => {
+                mode == actual
+                    && settings_mac(state_dir, false).is_some_and(|mut mac| {
+                        mac.update(bytes);
+                        mac.verify_slice(tag).is_ok()
+                    })
+            }
+            (Self::SettingsDigest { .. }, _) => false,
+            _ => self == live,
+        }
+    }
+
     pub(crate) fn file(bytes: Vec<u8>) -> Self {
         Self::File {
             bytes,
@@ -181,7 +233,7 @@ impl Snapshot {
 
     pub(crate) fn file_mode(&self) -> Option<FileMode> {
         match self {
-            Self::File { mode, .. } => Some(*mode),
+            Self::File { mode, .. } | Self::SettingsDigest { mode, .. } => Some(*mode),
             _ => None,
         }
     }
@@ -259,13 +311,13 @@ pub(crate) struct ApplyOptions<'a> {
 }
 
 pub(crate) struct FileRoot {
+    path: PathBuf,
     dir: Dir,
+    pub(crate) checkout_git_dir: Option<PathBuf>,
     tool_home: bool,
     private_directories: bool,
     #[cfg(test)]
     pub(crate) simulate_cross_volume: bool,
-    #[cfg(test)]
-    fail_key_file_after_rename: bool,
     #[cfg(all(test, not(windows)))]
     pub(crate) refuse_windows_acl_in_test: bool,
 }
@@ -282,16 +334,20 @@ impl FileRoot {
         }
         let ambient_parent = Dir::open_ambient_dir(parent, cap_std::ambient_authority())?;
         Ok(Self {
+            path: root.to_path_buf(),
             dir: ambient_parent.open_dir_nofollow(Path::new(name))?,
+            checkout_git_dir: None,
             tool_home: false,
             private_directories: false,
             #[cfg(test)]
             simulate_cross_volume: false,
-            #[cfg(test)]
-            fail_key_file_after_rename: false,
             #[cfg(all(test, not(windows)))]
             refuse_windows_acl_in_test: false,
         })
+    }
+
+    pub(crate) fn path(&self) -> &Path {
+        &self.path
     }
 
     pub(crate) fn open_home(home: &Path) -> io::Result<Self> {
@@ -595,6 +651,10 @@ impl FileRoot {
     }
 
     pub(crate) fn sync_directory(&self, path: &Path) -> io::Result<()> {
+        #[cfg(test)]
+        if fault_hooks::FAIL_SYNC_DIR.with(|fail| fail.replace(false)) {
+            return Err(io::Error::other("injected directory sync failure"));
+        }
         #[cfg(unix)]
         if let Some(directory) = self.open_parent(path, false)? {
             // On Linux the capability itself can be an O_PATH descriptor.
@@ -649,11 +709,6 @@ impl FileRoot {
         desired: &Snapshot,
     ) -> io::Result<ApplyOutcome> {
         self.apply_key_file_after(path, temp, seen, desired, || Ok(()))
-    }
-
-    #[cfg(test)]
-    pub(crate) fn inject_key_file_error_after_rename(&mut self) {
-        self.fail_key_file_after_rename = true;
     }
 
     fn apply_key_file_after(
@@ -776,10 +831,6 @@ impl FileRoot {
         }
         #[cfg(test)]
         crash_at("key-renamed", name);
-        #[cfg(test)]
-        if self.fail_key_file_after_rename {
-            return Err(io::Error::other("injected post-rename error"));
-        }
         after_replace()?;
         #[cfg(unix)]
         parent.open(".")?.sync_all()?;
@@ -907,8 +958,22 @@ impl FileRoot {
             return Ok(ApplyOutcome::Applied);
         }
         let displaced = recovery_location(&parent, options.displaced)?;
+        // Checkout stages must never be visible to git add, even after a crash.
+        let git = self
+            .checkout_git_dir
+            .as_deref()
+            .map(Self::open)
+            .transpose()?;
+        let stage_parent = git.as_ref().map_or(&parent, |root| &root.dir);
+        if git.is_some() && stage_parent.dir_metadata()?.dev() != parent.dir_metadata()?.dev() {
+            return Err(io::Error::new(
+                io::ErrorKind::CrossesDevices,
+                "Git and the checkout file must be on the same volume",
+            ));
+        }
         let mut staged = Stage::new(
             &parent,
+            stage_parent,
             options.stage_id,
             personal && matches!(desired, Snapshot::File { .. }),
         )?;
@@ -1014,7 +1079,7 @@ impl FileRoot {
         if *desired == Snapshot::Absent && *actual == Snapshot::Absent {
             if let Some((saved_dir, saved)) = recovery_location(&parent, options.displaced)? {
                 let entry = read_leaf(&saved_dir, saved, true)?;
-                if matches!(entry, Snapshot::File { .. }) && *seen != entry {
+                if matches!(entry, Snapshot::File { .. }) && !seen.matches_live(&entry) {
                     check_recovery_file(&saved_dir, saved)?;
                     return keep_changed_deletion(&saved_dir, saved, &parent, leaf, actual);
                 }
@@ -1026,7 +1091,7 @@ impl FileRoot {
         } else {
             read_leaf
         };
-        if *desired == Snapshot::Absent || personal && matches!(seen, Snapshot::File { .. }) {
+        if *desired == Snapshot::Absent || personal && seen.file_mode().is_some() {
             if let Some((saved_dir, saved)) = recovery_location(&parent, options.displaced)? {
                 check_displaced_entry(&saved_dir, saved, &parent, leaf, seen, read)?;
             }
@@ -1042,7 +1107,7 @@ impl FileRoot {
             dir,
             name,
             preserve: true,
-            file_beside_destination: personal && matches!(desired, Snapshot::File { .. }),
+            file_beside_destination: personal && desired.file_mode().is_some(),
         };
         stage.remove_incoming_sibling()?;
         let dir = &stage.dir;
@@ -1070,7 +1135,9 @@ impl FileRoot {
         }
         let entry = read_leaf(dir, staged, true)?;
         #[cfg(windows)]
-        if *desired == Snapshot::Absent && matches!(entry, Snapshot::File { .. }) && *seen != entry
+        if *desired == Snapshot::Absent
+            && matches!(entry, Snapshot::File { .. })
+            && !seen.matches_live(&entry)
         {
             if *actual == Snapshot::Absent {
                 check_recovery_file(dir, staged)?;
@@ -1101,9 +1168,10 @@ impl FileRoot {
                 // before any exchange, so without the link the entry is
                 // never the person's original. Drop it rather than retain
                 // partial bytes where a later recovery could put them back.
-                let file = matches!(desired, Snapshot::File { .. });
+                let file = desired.file_mode().is_some();
                 (
-                    *desired == entry || (file && (personal || seen == actual)),
+                    desired.matches_live(&entry)
+                        || (file && (personal || seen.matches_live(actual))),
                     false,
                 )
             }
@@ -1117,8 +1185,8 @@ impl FileRoot {
             && exchanged
             && matches!(entry, Snapshot::File { .. })
             && *actual == Snapshot::Absent
-            && matches!(seen, Snapshot::File { .. })
-            && matches!(desired, Snapshot::File { .. })
+            && seen.file_mode().is_some()
+            && desired.file_mode().is_some()
             && {
                 check_recovery_file(dir, staged)?;
                 restore_windows_held(dir, staged, &parent, leaf)?
@@ -1133,8 +1201,8 @@ impl FileRoot {
                 #[cfg(windows)]
                 let put_back = exchanged
                     && *actual == Snapshot::Absent
-                    && matches!(seen, Snapshot::File { .. })
-                    && matches!(desired, Snapshot::File { .. });
+                    && seen.file_mode().is_some()
+                    && desired.file_mode().is_some();
                 #[cfg(windows)]
                 if put_back {
                     check_recovery_file(dir, staged)?;
@@ -1418,7 +1486,7 @@ fn matches_leaf_with(
     expected: &Snapshot,
     read: ReadLeaf,
 ) -> io::Result<bool> {
-    if *expected != read(parent, name, true)? {
+    if !expected.matches_live(&read(parent, name, true)?) {
         return Ok(false);
     }
     if expected.is_directory() {
@@ -1577,14 +1645,19 @@ struct Stage<'a> {
 }
 
 impl<'a> Stage<'a> {
-    fn new(parent: &'a Dir, id: Option<&str>, file_beside_destination: bool) -> io::Result<Self> {
+    fn new(
+        parent: &'a Dir,
+        stage_parent: &Dir,
+        id: Option<&str>,
+        file_beside_destination: bool,
+    ) -> io::Result<Self> {
         let name = match id {
             Some(id) => stage_name(id)?,
             None => stage_name(&uuid::Uuid::new_v4().simple().to_string())?,
         };
         let path = Path::new(&name);
-        create_directory(parent, path)?;
-        let dir = parent.open_dir_nofollow(path)?;
+        create_directory(stage_parent, path)?;
+        let dir = stage_parent.open_dir_nofollow(path)?;
         Ok(Self {
             parent,
             dir,
@@ -1596,6 +1669,9 @@ impl<'a> Stage<'a> {
 
     fn write(&self, data: &Snapshot, personal: Option<&Path>) -> io::Result<()> {
         match data {
+            Snapshot::SettingsDigest { .. } => Err(io::Error::other(
+                "a settings receipt cannot be written to a tool file",
+            )),
             Snapshot::Absent => Ok(()),
             Snapshot::Directory { mode } => {
                 create_planned_directory(&self.dir, Path::new(STAGED), *mode)?;
@@ -2157,7 +2233,7 @@ fn recover_windows_entry(
         return stage.clean();
     }
     if matches_original
-        && actual == desired
+        && desired.matches_live(actual)
         && stage
             .dir
             .symlink_metadata(STAGED)
@@ -2321,6 +2397,385 @@ fn remove_unused_recovery_link(
     Ok(())
 }
 
+/// Whole folders, for a skill Wenlan sets aside when the person removes it
+/// (UX-SKILL-42): moved within a volume, copied across one. Links are moved
+/// and copied as links, never followed, and no file is read whole.
+impl FileRoot {
+    /// The folder holding `path`, made if `create` (a destination).
+    fn parent_of<'p>(&self, path: &'p Path, create: bool) -> io::Result<(Dir, &'p Path)> {
+        let (parent, name) = entry_path(path)?;
+        let directory = self.open_parent(parent, create)?.ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                format!("{} is missing", parent.display()),
+            )
+        })?;
+        Ok((directory, name))
+    }
+
+    /// Move the entry at `path` to `to_path` under `to`, never over an entry
+    /// already there. Fails with `CrossesDevices` between volumes.
+    pub(crate) fn move_entry(&self, path: &Path, to: &FileRoot, to_path: &Path) -> io::Result<()> {
+        let (from, name) = self.parent_of(path, false)?;
+        let (into, new_name) = to.parent_of(to_path, true)?;
+        rename_vacant(&from, name, &into, new_name)?;
+        #[cfg(test)]
+        if fault_hooks::FAIL_MOVE_SYNC.with(|fail| {
+            let remaining = fail.get();
+            fail.set(remaining.saturating_sub(1));
+            remaining > 0
+        }) {
+            fault_hooks::FAIL_SYNC_DIR.set(true);
+        }
+        sync_dir(&from)?;
+        sync_dir(&into)
+    }
+
+    /// Copy the entry at `path` to `to_path` under `to`, which must not
+    /// exist: every file's bytes and permissions, every link as a link.
+    pub(crate) fn copy_tree(&self, path: &Path, to: &FileRoot, to_path: &Path) -> io::Result<()> {
+        let (from, name) = self.parent_of(path, false)?;
+        let (into, new_name) = to.parent_of(to_path, true)?;
+        copy_entry(&from, name, &into, new_name, false)?;
+        sync_dir(&into)
+    }
+
+    /// Whether `path` here and `other_path` under `other` hold the same
+    /// entries, bytes, permissions and link targets.
+    pub(crate) fn same_tree(
+        &self,
+        path: &Path,
+        other: &FileRoot,
+        other_path: &Path,
+    ) -> io::Result<bool> {
+        let (left, left_name) = self.parent_of(path, false)?;
+        let (right, right_name) = other.parent_of(other_path, false)?;
+        same_entry(&left, left_name, &right, right_name)
+    }
+
+    /// Whether every entry at `other_path` is present and unchanged under
+    /// `path`. Used before filling a tree after an interrupted deletion.
+    pub(crate) fn contains_unchanged_tree(
+        &self,
+        path: &Path,
+        other: &FileRoot,
+        other_path: &Path,
+    ) -> io::Result<bool> {
+        let (left, left_name) = self.parent_of(path, false)?;
+        let (right, right_name) = other.parent_of(other_path, false)?;
+        let unchanged = contains_unchanged_entry(&left, left_name, &right, right_name)?;
+        #[cfg(test)]
+        fault_hooks::AFTER_CONTAINS_UNCHANGED.with(|hook| {
+            if let Some(hook) = hook.borrow_mut().take() {
+                hook();
+            }
+        });
+        Ok(unchanged)
+    }
+
+    /// Delete the entry at `path` and all under it, links as links. With
+    /// `open_folders` Wenlan first opens a folder it owns whose permissions
+    /// forbid that; without it, such a folder stops the deletion.
+    pub(crate) fn remove_tree(&self, path: &Path, open_folders: bool) -> io::Result<()> {
+        let (parent, name) = entry_path(path)?;
+        let Some(parent) = self.open_parent(parent, false)? else {
+            return Ok(());
+        };
+        remove_entry(&parent, name, open_folders)?;
+        sync_dir(&parent)
+    }
+}
+
+fn sync_dir(directory: &Dir) -> io::Result<()> {
+    #[cfg(test)]
+    if fault_hooks::FAIL_SYNC_DIR.with(|fail| fail.replace(false)) {
+        return Err(io::Error::other("injected directory sync failure"));
+    }
+    #[cfg(unix)]
+    directory.open(".")?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = directory;
+    Ok(())
+}
+
+#[cfg(test)]
+mod fault_hooks {
+    use std::cell::{Cell, RefCell};
+
+    thread_local! {
+        pub(super) static FAIL_SYNC_DIR: Cell<bool> = const { Cell::new(false) };
+        pub(super) static FAIL_MOVE_SYNC: Cell<usize> = const { Cell::new(0) };
+        pub(super) static FAIL_REMOVE_AFTER: Cell<Option<usize>> = const { Cell::new(None) };
+        pub(super) static AFTER_REMOVE: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+        pub(super) static AFTER_CONTAINS_UNCHANGED: RefCell<Option<Box<dyn FnOnce()>>> = const { RefCell::new(None) };
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn inject_next_directory_sync_failure() {
+    fault_hooks::FAIL_MOVE_SYNC.set(1);
+}
+
+#[cfg(test)]
+pub(crate) fn inject_move_directory_sync_failures(count: usize) {
+    fault_hooks::FAIL_MOVE_SYNC.set(count);
+}
+
+#[cfg(test)]
+pub(crate) fn inject_next_directory_sync_failure_at_write() {
+    fault_hooks::FAIL_SYNC_DIR.set(true);
+}
+
+#[cfg(test)]
+pub(crate) fn inject_remove_tree_failure_after(deletions: usize, after: impl FnOnce() + 'static) {
+    fault_hooks::FAIL_REMOVE_AFTER.set(Some(deletions));
+    fault_hooks::AFTER_REMOVE.with(|hook| *hook.borrow_mut() = Some(Box::new(after)));
+}
+
+#[cfg(test)]
+pub(crate) fn inject_after_contains_unchanged(after: impl FnOnce() + 'static) {
+    fault_hooks::AFTER_CONTAINS_UNCHANGED.with(|hook| *hook.borrow_mut() = Some(Box::new(after)));
+}
+
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+fn rename_vacant(from: &Dir, name: &Path, to: &Dir, new_name: &Path) -> io::Result<()> {
+    rustix::fs::renameat_with(from, name, to, new_name, rustix::fs::RenameFlags::NOREPLACE)
+        .map_err(io::Error::from)
+}
+
+#[cfg(windows)]
+fn rename_vacant(from: &Dir, name: &Path, to: &Dir, new_name: &Path) -> io::Result<()> {
+    windows_paths::move_entry(from, name, to, new_name)
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
+fn rename_vacant(from: &Dir, name: &Path, to: &Dir, new_name: &Path) -> io::Result<()> {
+    if to.symlink_metadata(new_name).is_ok() {
+        return Err(io::ErrorKind::AlreadyExists.into());
+    }
+    from.rename(name, to, new_name)
+}
+
+fn entry_names(directory: &Dir) -> io::Result<BTreeSet<std::ffi::OsString>> {
+    directory
+        .entries()?
+        .map(|entry| Ok(entry?.file_name()))
+        .collect()
+}
+
+fn copy_entry(from: &Dir, name: &Path, into: &Dir, new_name: &Path, fill: bool) -> io::Result<()> {
+    let metadata = from.symlink_metadata(name)?;
+    if fill {
+        match into.symlink_metadata(new_name) {
+            Ok(there) if there.is_dir() && metadata.is_dir() => {
+                let source = from.open_dir_nofollow(name)?;
+                let target = into.open_dir_nofollow(new_name)?;
+                for entry in entry_names(&source)? {
+                    let entry = Path::new(&entry);
+                    copy_entry(&source, entry, &target, entry, true)?;
+                }
+                return Ok(());
+            }
+            Ok(_) => return Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+    }
+    if metadata.is_symlink() {
+        let target = from.read_link_contents(name)?;
+        #[cfg(unix)]
+        into.symlink_contents(&target, new_name)?;
+        #[cfg(windows)]
+        {
+            use cap_std::fs::MetadataExt as _;
+            const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+            if metadata.file_attributes() & FILE_ATTRIBUTE_DIRECTORY != 0 {
+                into.symlink_dir(&target, new_name)?;
+            } else {
+                into.symlink_file(&target, new_name)?;
+            }
+        }
+    } else if metadata.is_dir() {
+        create_directory(into, new_name)?;
+        let source = from.open_dir_nofollow(name)?;
+        let target = into.open_dir_nofollow(new_name)?;
+        for entry in entry_names(&source)? {
+            let entry = Path::new(&entry);
+            copy_entry(&source, entry, &target, entry, false)?;
+        }
+        // Permissions last, once the folder's own entries are in.
+        FileMode::of(&metadata).set_directory(&target)?;
+    } else if metadata.is_file() {
+        let mut options = OpenOptions::new();
+        options.read(true).follow(FollowSymlinks::No);
+        #[cfg(unix)]
+        // A FIFO substituted after the metadata check must not block.
+        options.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
+        let mut source = from.open_with(name, &options)?;
+        if !source.metadata()?.is_file() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "file type changed",
+            ));
+        }
+        let mut options = OpenOptions::new();
+        options
+            .write(true)
+            .create_new(true)
+            .follow(FollowSymlinks::No);
+        #[cfg(unix)]
+        options.mode(0o600);
+        let mut target = into.open_with(new_name, &options)?;
+        io::copy(&mut source, &mut target)?;
+        FileMode::of(&metadata).set(&target)?;
+        target.sync_all()?;
+    } else {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{} is not a file, folder or link", name.display()),
+        ));
+    }
+    Ok(())
+}
+
+fn same_entry(left: &Dir, left_name: &Path, right: &Dir, right_name: &Path) -> io::Result<bool> {
+    let (one, other) = (
+        left.symlink_metadata(left_name)?,
+        right.symlink_metadata(right_name)?,
+    );
+    if one.is_symlink() || other.is_symlink() {
+        return Ok(one.is_symlink()
+            && other.is_symlink()
+            && left.read_link_contents(left_name)? == right.read_link_contents(right_name)?);
+    }
+    if one.is_dir() != other.is_dir()
+        || one.is_file() != other.is_file()
+        || FileMode::of(&one) != FileMode::of(&other)
+    {
+        return Ok(false);
+    }
+    if one.is_dir() {
+        let (left, right) = (
+            left.open_dir_nofollow(left_name)?,
+            right.open_dir_nofollow(right_name)?,
+        );
+        let names = entry_names(&left)?;
+        if names != entry_names(&right)? {
+            return Ok(false);
+        }
+        for name in &names {
+            let name = Path::new(name);
+            if !same_entry(&left, name, &right, name)? {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    if !one.is_file() || one.len() != other.len() {
+        return Ok(false);
+    }
+    let mut options = OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    let mut one = left.open_with(left_name, &options)?;
+    let mut other = right.open_with(right_name, &options)?;
+    let (mut a, mut b) = (vec![0u8; 64 * 1024], vec![0u8; 64 * 1024]);
+    loop {
+        let read = fill_buffer(&mut one, &mut a)?;
+        if read != fill_buffer(&mut other, &mut b)? || a[..read] != b[..read] {
+            return Ok(false);
+        }
+        if read == 0 {
+            return Ok(true);
+        }
+    }
+}
+
+fn contains_unchanged_entry(
+    complete: &Dir,
+    complete_name: &Path,
+    partial: &Dir,
+    partial_name: &Path,
+) -> io::Result<bool> {
+    let full = complete.symlink_metadata(complete_name)?;
+    let part = partial.symlink_metadata(partial_name)?;
+    if full.is_dir() && part.is_dir() {
+        if FileMode::of(&full) != FileMode::of(&part) {
+            return Ok(false);
+        }
+        let full = complete.open_dir_nofollow(complete_name)?;
+        let part = partial.open_dir_nofollow(partial_name)?;
+        let complete_names = entry_names(&full)?;
+        for name in entry_names(&part)? {
+            let child = Path::new(&name);
+            if !complete_names.contains(&name)
+                || !contains_unchanged_entry(&full, child, &part, child)?
+            {
+                return Ok(false);
+            }
+        }
+        return Ok(true);
+    }
+    same_entry(complete, complete_name, partial, partial_name)
+}
+
+fn fill_buffer(file: &mut impl Read, buffer: &mut [u8]) -> io::Result<usize> {
+    let mut filled = 0;
+    while filled < buffer.len() {
+        match file.read(&mut buffer[filled..]) {
+            Ok(0) => break,
+            Ok(read) => filled += read,
+            Err(error) if error.kind() == io::ErrorKind::Interrupted => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(filled)
+}
+
+fn remove_entry(parent: &Dir, name: &Path, open_folders: bool) -> io::Result<()> {
+    let metadata = match parent.symlink_metadata(name) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    if metadata.is_dir() {
+        let directory = parent.open_dir_nofollow(name)?;
+        let mode = FileMode::of(&metadata);
+        if open_folders && !mode.permits_child_writes() {
+            mode.with_child_writes().set_directory(&directory)?;
+        }
+        for entry in entry_names(&directory)? {
+            remove_entry(&directory, Path::new(&entry), open_folders)?;
+            #[cfg(test)]
+            if fault_hooks::FAIL_REMOVE_AFTER.with(|after| match after.get() {
+                Some(0) => {
+                    after.set(None);
+                    true
+                }
+                Some(n) => {
+                    after.set(Some(n - 1));
+                    false
+                }
+                None => false,
+            }) {
+                fault_hooks::AFTER_REMOVE.with(|hook| {
+                    if let Some(hook) = hook.borrow_mut().take() {
+                        hook();
+                    }
+                });
+                return Err(io::Error::other("injected partial tree deletion failure"));
+            }
+        }
+        return parent.remove_dir(name);
+    }
+    #[cfg(windows)]
+    if open_folders && !metadata.is_symlink() && metadata.permissions().readonly() {
+        let mut permissions = metadata.permissions();
+        permissions.set_readonly(false);
+        parent.set_permissions(name, permissions)?;
+    }
+    parent.remove_file_or_symlink(name)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2337,7 +2792,7 @@ mod tests {
             root.apply(path, &Snapshot::Absent, &seen, false).unwrap(),
             ApplyOutcome::Applied
         );
-        let mut stage = Stage::new(&root.dir, None, true).unwrap();
+        let mut stage = Stage::new(&root.dir, &root.dir, None, true).unwrap();
         stage.write(&desired, Some(path)).unwrap();
         let previous = (root.dir.try_clone().unwrap(), Path::new("retained.md"));
         let applied = commit_windows(
@@ -2477,7 +2932,7 @@ mod tests {
         fs::write(&incoming, saved).unwrap();
         let recovery = Path::new("rules.previous");
         let desired = Snapshot::file(b"Generated rules\n".to_vec());
-        let mut stage = Stage::new(&root.dir, None, false).unwrap();
+        let mut stage = Stage::new(&root.dir, &root.dir, None, false).unwrap();
         stage.write(&desired, None).unwrap();
         let result = commit_windows(
             &mut stage,

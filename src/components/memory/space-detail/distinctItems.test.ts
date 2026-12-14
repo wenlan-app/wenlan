@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { describe, expect, it } from "vitest";
+import { distinctItems } from "./SpaceBrief";
+
+const lines = (...texts: string[]) => texts.map((line) => ({ line }));
+
+describe("distinctItems", () => {
+  it("drops an item that equals a whole summary sentence", () => {
+    expect(distinctItems(lines("Tests pass.", "Docs next"), "Rules shipped. Tests pass.")).toEqual(lines("Docs next"));
+  });
+
+  it("keeps a short item that is only part of a summary sentence", () => {
+    expect(distinctItems(lines("Tests"), "Rules shipped. Tests pass.")).toEqual(lines("Tests"));
+  });
+
+  it("folds identical items but keeps two that were both cut with an ellipsis", () => {
+    expect(distinctItems(lines("Same", "same."), null)).toEqual(lines("Same"));
+    expect(distinctItems(lines("Reworked the sync flow and…", "Reworked the sync flow and…"), null)).toHaveLength(2);
+  });
+});

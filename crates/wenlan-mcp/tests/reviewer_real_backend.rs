@@ -283,6 +283,7 @@ async fn verify(root: &Path, preseeded: bool) {
 
     let brief = output(
         mcp.brief_impl(BriefParams {
+            offset: None,
             session: None,
             topic: None,
             item: None,
@@ -306,6 +307,7 @@ async fn verify(root: &Path, preseeded: bool) {
 
     let related = output(
         mcp.brief_impl(BriefParams {
+            offset: None,
             session: None,
             topic: Some("Atlas authentication decision".into()),
             item: None,
@@ -383,6 +385,7 @@ async fn verify(root: &Path, preseeded: bool) {
     // A model-supplied Space must not escape the connector's process pin.
     let pinned = output(
         mcp.brief_impl(BriefParams {
+            offset: None,
             session: None,
             topic: None,
             item: None,

@@ -29,6 +29,7 @@ export const labels: SpacesOverviewLabels = {
   rename: "Rename",
   delete: "Delete",
   deleteQuestion: (name) => `Delete “${name}”? The pages in it stay.`,
+  deleteHostedQuestion: (name) => `Delete “${name}”? The pages in it stay. Your teammates lose access to the Space.`,
   actionsFor: (name) => `Actions for ${name}`,
   dragSpace: (name) => `Drag ${name}`,
   loading: "Loading spaces",

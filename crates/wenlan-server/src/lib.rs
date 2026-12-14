@@ -29,6 +29,7 @@ pub mod error;
 pub mod files_mirror;
 pub mod folder_check_routes;
 mod host_activity;
+pub mod icon_supervisor;
 pub mod import_routes;
 pub mod indexed_files_routes;
 pub mod ingest_batcher;
@@ -75,6 +76,7 @@ pub mod routes;
 mod rulesync_apply;
 mod rulesync_checkout;
 mod rulesync_checkout_local;
+mod rulesync_checkout_skills;
 mod rulesync_layers;
 mod rulesync_registry;
 mod rulesync_routes;
@@ -117,6 +119,7 @@ mod web_fetch;
 pub mod web_fetch_routes;
 mod web_static;
 pub mod websocket;
+pub mod weekly_rules;
 
 #[cfg(test)]
 mod large_library_fixture;

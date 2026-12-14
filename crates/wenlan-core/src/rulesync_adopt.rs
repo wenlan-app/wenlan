@@ -16,6 +16,7 @@ use wenlan_types::rulesync::{RulesSetupCode as Code, RulesSetupNotice, SkillUpst
 use crate::rulesync_personal::credentials::{
     contains_credential_bytes, credential_line_numbers, scanned_lines, CREDENTIAL_FILE_REASON,
 };
+use crate::rulesync_personal::cursor_rule_body;
 use crate::rulesync_personal_files::{
     directory_entry_identity, location_of, require_ascii_entry_name,
     require_plain_personal_directory, PersonalFileLocation, LOCATIONS, MAX_FILE_BYTES,
@@ -311,17 +312,22 @@ pub fn discover(home: &Path, targets: &[AdoptionTarget]) -> Result<Adoption> {
     discover_with_platform(home, targets, None, cfg!(windows))
 }
 
+/// `not_the_persons`: skill folders Wenlan placed for someone else (a team's
+/// shared skills); never found as the person's own.
 pub(super) fn discover_with_shared(
     home: &Path,
     targets: &[AdoptionTarget],
     shared: &str,
     imported_rule_paths: &BTreeSet<PathBuf>,
+    not_the_persons: &BTreeSet<PathBuf>,
 ) -> Result<Adoption> {
-    discover_with_platform(
+    discover_using(
         home,
         targets,
         Some((shared, imported_rule_paths)),
         cfg!(windows),
+        without_shared,
+        not_the_persons,
     )
 }
 
@@ -353,6 +359,7 @@ pub(super) fn discover_kept_with_shared(
         Some((shared, imported_rule_paths)),
         cfg!(windows),
         without_shared_kept,
+        &BTreeSet::new(),
     )
 }
 
@@ -362,7 +369,14 @@ fn discover_with_platform(
     saved_rules: Option<(&str, &BTreeSet<PathBuf>)>,
     is_windows: bool,
 ) -> Result<Adoption> {
-    discover_using(home, targets, saved_rules, is_windows, without_shared)
+    discover_using(
+        home,
+        targets,
+        saved_rules,
+        is_windows,
+        without_shared,
+        &BTreeSet::new(),
+    )
 }
 
 fn discover_using(
@@ -371,6 +385,7 @@ fn discover_using(
     saved_rules: Option<(&str, &BTreeSet<PathBuf>)>,
     is_windows: bool,
     own_lines: fn(&str, &str) -> String,
+    not_the_persons: &BTreeSet<PathBuf>,
 ) -> Result<Adoption> {
     for target in targets {
         for path in [&target.rules_path, &target.skills_path]
@@ -415,6 +430,7 @@ fn discover_using(
         is_windows,
         saved_rules.map_or(&imported_rule_paths, |(_, paths)| paths),
     );
+    skills.not_the_persons = not_the_persons;
     let shared_skills = Path::new(AGENT_SKILLS_DIR);
     let shared_tool = targets
         .iter()
@@ -1307,7 +1323,13 @@ fn discover_rules(
             input.skip = Some(credential_rule_skip());
         } else {
             let claude = matches!(input.tool, "claudecode" | "claude-code");
-            let header = generated_header(&file.text);
+            let cursor_body =
+                if input.tool == "cursor" && path == Path::new(".cursor/rules/wenlan.mdc") {
+                    cursor_rule_body(&file.text).unwrap_or(&file.text)
+                } else {
+                    &file.text
+                };
+            let header = generated_header(cursor_body);
             let mut imports = RuleImports {
                 home,
                 sources,
@@ -1324,7 +1346,7 @@ fn discover_rules(
                 Some((saved, imported)) if claude => {
                     without_saved_imports(home, &file.node.path, &file.text, saved, imported)?
                 }
-                _ => file.text.clone(),
+                _ => cursor_body.to_owned(),
             };
             if let Some((_, Some(source))) = header {
                 if saved_shared.is_none() {
@@ -1585,7 +1607,7 @@ fn referenced_rule_skip() -> AdoptionSkip {
 
 /// Read a leading generated-file comment. Generator names are metadata;
 /// only a declared source path is an import.
-fn generated_header(text: &str) -> Option<(&str, Option<&str>)> {
+pub(crate) fn generated_header(text: &str) -> Option<(&str, Option<&str>)> {
     let comment = text.trim_start().strip_prefix("<!--")?;
     let (header, body) = comment.split_once("-->")?;
     let header = header.trim();
@@ -2206,6 +2228,12 @@ fn record_file(
     Ok(())
 }
 
+/// An empty set that lives as long as any discovery.
+fn no_paths() -> &'static BTreeSet<PathBuf> {
+    static EMPTY: std::sync::OnceLock<BTreeSet<PathBuf>> = std::sync::OnceLock::new();
+    EMPTY.get_or_init(BTreeSet::new)
+}
+
 struct SkillDiscovery<'a> {
     home: &'a Home,
     sources: &'a mut BTreeSet<PathBuf>,
@@ -2213,6 +2241,8 @@ struct SkillDiscovery<'a> {
     links: &'a mut BTreeMap<PathBuf, AdoptionLink>,
     is_windows: bool,
     rule_sources: &'a BTreeSet<PathBuf>,
+    /// Skill folders that are not the person's: left out unseen.
+    not_the_persons: &'a BTreeSet<PathBuf>,
     skills: BTreeMap<(String, PathBuf), SkillTree>,
     locations: BTreeMap<PathBuf, Option<SkillUpstream>>,
     skipped: BTreeMap<PathBuf, AdoptionSkip>,
@@ -2235,6 +2265,7 @@ impl<'a> SkillDiscovery<'a> {
             links,
             is_windows,
             rule_sources,
+            not_the_persons: no_paths(),
             skills: BTreeMap::new(),
             locations: BTreeMap::new(),
             skipped: BTreeMap::new(),
@@ -2290,7 +2321,7 @@ impl<'a> SkillDiscovery<'a> {
                 );
                 continue;
             };
-            if name.starts_with('.') {
+            if name.starts_with('.') || self.not_the_persons.contains(&skill_path) {
                 continue;
             }
             if let Err(error) = self.scan_one(&skill_path, name, tool) {
@@ -3169,6 +3200,43 @@ mod tests {
         );
     }
 
+    /// UX-SKILL-SHARE-2: a skill Wenlan placed for a team is the team's,
+    /// never brought in as the person's own; theirs beside it still is.
+    #[test]
+    fn bring_in_leaves_out_a_team_skill_wenlan_placed() {
+        let home = tempfile::tempdir().unwrap();
+        for name in ["ship", "review"] {
+            put(
+                home.path(),
+                &format!(".claude/skills/{name}/SKILL.md"),
+                format!("---\nname: {name}\ndescription: A step\n---\nDo it.\n"),
+            );
+        }
+        let adoption = discover_with_shared(
+            home.path(),
+            &[target(
+                "claudecode",
+                Some(".claude/CLAUDE.md"),
+                Some(".claude/skills"),
+            )],
+            "Shared.\n",
+            &BTreeSet::new(),
+            &BTreeSet::from([PathBuf::from(".claude/skills/ship")]),
+        )
+        .unwrap();
+        let names: Vec<&str> = adoption
+            .skills
+            .iter()
+            .map(|skill| skill.name.as_str())
+            .collect();
+        assert_eq!(names, ["review"]);
+        assert!(!adoption
+            .files
+            .keys()
+            .any(|path| path.starts_with(".claude/skills/ship")));
+        assert!(!adoption.skipped.keys().any(|path| path.ends_with("ship")));
+    }
+
     #[test]
     fn additional_tool_uses_saved_shared_rules_without_reading_an_import() {
         let home = tempfile::tempdir().unwrap();
@@ -3183,6 +3251,7 @@ mod tests {
             home.path(),
             &[target("claudecode", Some(".claude/CLAUDE.md"), None)],
             shared,
+            &BTreeSet::new(),
             &BTreeSet::new(),
         )
         .unwrap();

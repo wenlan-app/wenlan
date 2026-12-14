@@ -5,14 +5,15 @@ import { useTranslation } from "react-i18next";
 import { useQuery } from "@tanstack/react-query";
 import IdentityCard from "./IdentityCard";
 import { PrimaryNavigation, SIDEBAR_RECENT_LISTED, type RecentNavigationPage } from "./navigation/PrimaryNavigation";
-import { sectionCounts, useRecentPlaces, useRecentSectionPages, useSectionPages } from "./pages/useSectionPages";
+import { useRecentPlaces, useRecentSectionPages, useSectionPages } from "./pages/useSectionPages";
 import { howIWorkPageTitle } from "./skills/howIWorkModel";
-import { rulePreview, storeRuleCount, storeRuleTiles, useRulesOverview } from "./skills/RulesStoreList";
+import { rulePreview, rulesStoreReadable, storeRuleTiles, useRulesOverview } from "./skills/RulesStoreList";
+import { useRulesSetup } from "./skills/useRulesSetup";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import { SearchEntry } from "./SearchEntry";
 import ActivityStatus from "./activity/ActivityStatus";
-import { listHeldSkills, listSpaces, scanLocalSkills, type RegisteredSource } from "../../lib/tauri";
-import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "./skills/FindSkillsView";
+import { listHeldSkills, listSpaces, type RegisteredSource } from "../../lib/tauri";
+import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
 import ServiceStatus from "./ServiceStatus";
 import type { GlobalNavigation } from "./navigation/viewState";
@@ -22,7 +23,6 @@ import "./navigation/notes-sidebar.css";
 import { isWebBuild } from "../../web/runtime";
 import { isTeamMemberMode } from "../../web/team";
 import { TeamAccountMenu } from "../../web/TeamAccountMenu";
-import { useShownJoinedPageCount } from "./team/joinedLibrary";
 
 interface SidebarProps {
   readonly activeNavigation?: GlobalNavigation | null;
@@ -124,25 +124,11 @@ export default function Sidebar({
   const storedPins = usePinnedPages();
   const pinnedPages = useMemo(() => storedPins.map((pinned) => ({ ...pinned, title: howIWorkPageTitle(pinned, t) })), [storedPins, t]);
   const sections = useSectionPages();
-  // Rules every tool gets live in the shared store, not in pages; count them
-  // too so the sidebar never reads 0 while every tool has rules.
-  const rulesOverview = useRulesOverview(!teamMember).data;
-  const storeRules = storeRuleCount(rulesOverview);
-  const counts = sectionCounts(sections);
-  if (counts.rules !== undefined) counts.rules += storeRules;
-  // A joined team's pages live on its server; Docs lists them, so count them.
-  const joinedPages = useShownJoinedPageCount();
-  if (counts.docs !== undefined) counts.docs += joinedPages;
-  // Count the skill tiles, including skills only an AI tool has.
+  const rulesQuery = useRulesOverview(!teamMember);
+  const rulesSetup = useRulesSetup(!teamMember, { quiet: true });
+  const rulesOverview = rulesStoreReadable(rulesSetup) ? rulesQuery.data : undefined;
   const exampleWiki = useExampleWikiActive();
   const held = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, enabled: !teamMember && !exampleWiki, retry: false });
-  const heldSkills = held.data ?? [];
-  // A skill only an AI tool has is listed on the Skills page too, so it counts.
-  const localSkills = useQuery({ queryKey: LOCAL_SKILLS_KEY, queryFn: scanLocalSkills, enabled: !teamMember && !exampleWiki, retry: false }).data ?? [];
-  if (counts.skills !== undefined && !exampleWiki && !teamMember && held.isSuccess) {
-    const heldNames = new Set(heldSkills.map((skill) => skill.name));
-    counts.skills = heldSkills.length + localSkills.filter((skill) => !heldNames.has(skill.name)).length;
-  }
   // Recent is what was opened lately anywhere: pages, Spaces, and the skills
   // and rules that live on their lists without a page of their own.
   const skillNames = useMemo(() => held.data ? new Set(held.data.map((skill) => skill.name)) : null, [held.data]);
@@ -246,10 +232,8 @@ export default function Sidebar({
               spaces: t("sidebar.spaces"),
               pinned: t("sidebar.pinnedPages"),
               recent: t("sidebar.recentPages"),
-              counted: (label, count) => t("sidebar.sectionCount", { label, count }),
               unpin: (title) => t("sidebar.unpinNamed", { title }),
             }}
-            counts={counts}
             recentPages={recentPages}
             onOpenRecent={closeAfterNavigation(openRecent, closeOverlay)}
             pinnedPages={pinnedPages}

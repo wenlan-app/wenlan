@@ -92,7 +92,7 @@ struct PlannedWrite {
 
 pub(crate) struct LocalPlan {
     pub(crate) response: SettingsPlan,
-    source_digest: String,
+    source_digest: Option<String>,
     writes: Vec<PlannedWrite>,
 }
 
@@ -118,7 +118,7 @@ fn plan_rendered(
     source: &Path,
     mut rendered: RenderedSettings,
 ) -> Result<LocalPlan> {
-    let remaining = setup.settings_remaining(&rendered.source_digest)?;
+    let remaining = setup.settings_remaining(rendered.source_digest.as_deref())?;
     if let Some(remaining) = &remaining {
         ensure!(
             remaining.iter().all(|path| rendered.files.contains_key(path)),
@@ -229,7 +229,7 @@ mod tests {
 
     fn rendered(source_digest: &str) -> RenderedSettings {
         RenderedSettings {
-            source_digest: source_digest.into(),
+            source_digest: Some(source_digest.into()),
             files: [
                 (
                     ".claude.json".into(),
@@ -311,6 +311,84 @@ mod tests {
     }
 
     #[test]
+    fn rulesync_settings_receipt_omits_keys_and_still_checks_the_delivery() {
+        let temp = tempfile::tempdir().unwrap();
+        let setup = test_setup(temp.path());
+        let path = setup.home.join(".claude.json");
+        let original = br#"{"sessionToken":"fixture-live-value","theme":"dark"}"#;
+        fs::write(&path, original).unwrap();
+        {
+            let _lock = setup.lock().unwrap();
+            let root = setup.home_files().unwrap();
+            let plan = plan_rendered(&setup, &root, temp.path(), rendered("source")).unwrap();
+            let token = plan.response.token.clone();
+            apply_plan(&setup, &root, plan, &token).unwrap();
+        }
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(setup.data.join("personal.json")).unwrap()).unwrap();
+        let receipt = &saved["state"]["delivered"][".claude.json"]["delivered"];
+        assert_eq!(receipt["kind"], "settings_digest");
+        let written = fs::read_to_string(&path).unwrap();
+        assert!(written.contains("fixture-live-value"));
+        use hmac::{Hmac, Mac};
+        let key_path = setup.data.join("settings-hmac.key");
+        let key = fs::read(&key_path).unwrap();
+        assert_eq!(key.len(), 32);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                fs::metadata(&key_path).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+        }
+        let tag: [u8; 32] = serde_json::from_value(receipt["hmac"].clone()).unwrap();
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(&key).unwrap();
+        mac.update(written.as_bytes());
+        assert!(mac.verify_slice(&tag).is_ok());
+        assert!(!saved
+            .to_string()
+            .contains(&serde_json::to_string(&key).unwrap()));
+        fs::write(&path, written.replace("fixture-live-value", "rotated")).unwrap();
+        assert!(!setup.restore().unwrap().blocked.is_empty());
+        fs::write(&path, written).unwrap();
+        assert!(setup.restore().unwrap().blocked.is_empty());
+        assert_eq!(fs::read(path).unwrap(), original);
+    }
+
+    #[test]
+    fn rulesync_settings_previous_keeps_the_exact_original_with_its_key() {
+        let temp = tempfile::tempdir().unwrap();
+        let setup = test_setup(temp.path());
+        let _lock = setup.lock().unwrap();
+        fs::write(setup.data.join("settings-hmac.key"), b"truncated").unwrap();
+        let original = b"{ \"sessionToken\" : \"sk-proj-fixture-only-0123456789\" }\r\n";
+        fs::write(setup.home.join(".claude.json"), original).unwrap();
+        let root = setup.home_files().unwrap();
+        let plan = plan_rendered(&setup, &root, temp.path(), rendered("source")).unwrap();
+        let token = plan.response.token.clone();
+        apply_plan(&setup, &root, plan, &token).unwrap();
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(setup.data.join("personal.json")).unwrap()).unwrap();
+        let receipt = &saved["state"]["delivered"][".claude.json"]["delivered"];
+        assert_eq!(receipt["kind"], "settings_digest");
+        assert!(receipt.get("hmac").is_none());
+        assert!(receipt.get("sha256").is_none());
+        let batch = fs::read_dir(setup.data.join("personal-displaced"))
+            .unwrap()
+            .next()
+            .unwrap()
+            .unwrap()
+            .path();
+        let paths: std::collections::BTreeMap<String, PathBuf> =
+            serde_json::from_slice(&fs::read(batch.join("paths.json")).unwrap()).unwrap();
+        let (name, path) = paths.first_key_value().unwrap();
+        assert_eq!(path, Path::new(".claude.json"));
+        assert!(name.ends_with(".previous"));
+        assert_eq!(fs::read(batch.join(name)).unwrap(), original);
+    }
+
+    #[test]
     fn rulesync_settings_applies_a_fresh_redacted_plan_and_retries_as_noop() {
         let temp = tempfile::tempdir().unwrap();
         let setup = test_setup(temp.path());
@@ -376,6 +454,45 @@ mod tests {
 
     #[cfg(unix)]
     #[test]
+    fn rulesync_settings_journal_omits_keys_on_both_sides_of_a_write() {
+        let temp = tempfile::tempdir().unwrap();
+        let setup = test_setup(temp.path());
+        let path = setup.home.join(".claude.json");
+        let original = br#"{"sessionToken":"fixture-journal-key"}"#;
+        fs::write(&path, original).unwrap();
+        crash_after_claude_write(temp.path());
+        let saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(setup.data.join("personal.json")).unwrap()).unwrap();
+        let pending = saved["state"]["pending"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|op| op["path"] == ".claude.json")
+            .unwrap();
+        for side in ["seen", "desired"] {
+            assert_eq!(pending[side]["kind"], "settings_digest");
+            assert!(pending[side]["hmac"].is_array());
+        }
+        for blob in fs::read_dir(setup.data.join("personal-blobs")).unwrap() {
+            let bytes = fs::read(blob.unwrap().path()).unwrap();
+            if bytes != original {
+                assert!(!String::from_utf8_lossy(&bytes).contains("fixture-journal-key"));
+            }
+        }
+        assert!(setup.settings_remaining(None).is_err());
+        let key_path = setup.data.join("settings-hmac.key");
+        let key = fs::read(&key_path).unwrap();
+        let written = fs::read(&path).unwrap();
+        fs::write(&key_path, b"truncated").unwrap();
+        assert!(!setup.restore().unwrap().blocked.is_empty());
+        assert_eq!(fs::read(&path).unwrap(), written);
+        fs::write(&key_path, key).unwrap();
+        assert!(setup.restore().unwrap().blocked.is_empty());
+        assert_eq!(fs::read(path).unwrap(), original);
+    }
+
+    #[cfg(unix)]
+    #[test]
     fn run9_settings_restore_reverts_the_first_tool_after_a_half_applied_batch() {
         let temp = tempfile::tempdir().unwrap();
         let setup = test_setup(temp.path());
@@ -433,7 +550,10 @@ mod tests {
         assert!(report.blocked.is_empty(), "{report:?}");
         assert!(codex.exists());
         assert_eq!(fs::read(&claude).unwrap(), applied_claude);
-        assert!(setup.settings_remaining("confirmed").unwrap().is_none());
+        assert!(setup
+            .settings_remaining(Some("confirmed"))
+            .unwrap()
+            .is_none());
     }
 
     #[cfg(unix)]

@@ -74,33 +74,24 @@ describe("PrimaryNavigation", () => {
     expect(railLabels()).toEqual(["Home", "Spaces", "Rules", "Skills", "Docs"]);
   });
 
-  it("UX-FIND-4: the rows never change with labels or icons, nothing nests under them, and sections show their counts", () => {
-    const navigation = (compact: boolean, counts: Record<string, number>) => <PrimaryNavigation
+  it("UX-FIND-4: the rows never change with labels or icons and nothing nests under them", () => {
+    const navigation = (compact: boolean) => <PrimaryNavigation
       active={null}
       compact={compact}
-      labels={{ ...labels, counted: (label, count) => `${label}, ${count} pages` }}
+      labels={labels}
       onNavigateHome={vi.fn()}
       {...SECTIONS}
       onNavigateSpaces={vi.fn()}
       onNavigateGraph={vi.fn()}
-      counts={counts}
     />;
-    const { container, rerender } = render(navigation(false, { docs: 24, skills: 6, rules: 0 }));
+    const { container, rerender } = render(navigation(false));
     const rows = ["Home", "Spaces", "Rules", "Skills", "Docs", "Graph"];
     expect(railLabels()).toEqual(rows);
-    // An empty section keeps its row and says 0.
-    expect([...container.querySelectorAll(".notes-primary-link")].map((row) => row.textContent)).toEqual(["Home", "Spaces", "Rules0", "Skills6", "Docs24", "Graph"]);
-    expect(screen.getByRole("button", { name: "Docs" })).toHaveAccessibleDescription("Docs, 24 pages");
     // No page list, folder tree or fold control lives in the navigation.
     expect(container.querySelector(".notes-wiki-section, .wiki-workspace-directory, [aria-expanded]")).toBeNull();
     expect(container.querySelector("nav")?.children).toHaveLength(rows.length);
-    // The counts change; the rows and their order do not.
-    rerender(navigation(false, { docs: 0, skills: 0, rules: 0 }));
+    rerender(navigation(true));
     expect(railLabels()).toEqual(rows);
-    // Folded to icons the same rows stay, without the numbers.
-    rerender(navigation(true, { docs: 24, skills: 6, rules: 2 }));
-    expect(railLabels()).toEqual(rows);
-    expect(container.querySelector(".notes-primary-count")).toBeNull();
   });
 
   it("UX-FIND-6: shows pinned pages under the destinations with a heading, and opens, unpins and reorders them", async () => {

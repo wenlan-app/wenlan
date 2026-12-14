@@ -433,6 +433,9 @@ pub struct FilesMirrorStatus {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SearchResponse {
+    /// At most `limit` results. The person's own memory search adds up to
+    /// `limit` held memories after them, each with `on_hold` set and scored
+    /// below every other result (UX-MEM-7); no other caller gets those.
     pub results: Vec<SearchResult>,
     pub took_ms: f64,
     /// Distilled pages surfaced by the shared visibility gate on `/api/search`.
@@ -877,6 +880,10 @@ pub struct SearchPagesResponse {
 pub struct PageInventoryEntry {
     #[serde(flatten)]
     pub page: Page,
+    /// Verified navigation targets for historical citations outside the
+    /// live source list. Only a full detail read can populate this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub detached_memory_ids: Vec<String>,
     /// Live Markdown path relative to the configured Wiki root, never an absolute
     /// path. `None` means no matching live file was verified. Older daemons omit
     /// this field; neither a page title nor a projection-state entry proves it.
@@ -1087,6 +1094,9 @@ pub struct ConfigResponse {
     /// Whether the opt-in Space working-rules experiment is enabled.
     #[serde(default)]
     pub skills_from_library: bool,
+    /// Whether the weekly pass that turns repeats into rules is on.
+    #[serde(default)]
+    pub weekly_rules_enabled: bool,
     /// Each Space's pages in a folder of its own: `None` = not asked yet.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space_folders: Option<bool>,
@@ -1143,6 +1153,12 @@ pub struct IndexedFilesResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DeleteCountResponse {
     pub deleted: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub kept_on_hold: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 // ===== Entity / Observation =====
@@ -1333,6 +1349,8 @@ pub struct PageDraftResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MemoryDetailResponse {
     pub memory: Option<MemoryItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_from: Vec<String>,
 }
 
 /// Detailed chunk-level view of a stored memory, returned by `/api/chunks/{source_id}`.
@@ -1809,6 +1827,26 @@ pub enum ProposalAction {
     Unknown,
 }
 
+/// Whether a queue action is the person's own decision. Everything else
+/// Wenlan finds (fuzzy duplicate merges, new vocabulary terms, entity and
+/// memory-duplicate suggestions, cross-space links, source repair) is found,
+/// not applied: no decision, no safe Undo today. The one rule behind the
+/// daemon's review queue, Activity's "ready for review" and the AI-tool
+/// listing. (A Source repair review a pending repair is bound to is a decision
+/// too; the daemon adds it, as only it can see the repair store.) The app's
+/// `reviewDisposition.ts` pins its own copy of this list to this one.
+pub fn is_review_decision(action: &str) -> bool {
+    matches!(
+        action,
+        "detect_contradiction"
+            | "relation_conflict"
+            | "page_merge"
+            | "page_keep_or_archive"
+            | "source_classification"
+            | "research_dispute"
+    )
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RefinementCardAction {
@@ -1859,6 +1897,12 @@ pub enum RefinementPayload {
     PageMerge {
         left_page_id: String,
         right_page_id: String,
+        /// Page names, added by the daemon when the queue is listed so a card
+        /// can name its pages without fetching each one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        left_title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        right_title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         similarity: Option<f64>,
         source_overlap: usize,
@@ -1871,6 +1915,9 @@ pub enum RefinementPayload {
     },
     PageKeepOrArchive {
         page_id: String,
+        /// Page name, added by the daemon when the queue is listed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_title: Option<String>,
         source_count: usize,
         allowed_actions: Vec<RefinementCardAction>,
     },
@@ -2036,6 +2083,7 @@ mod refinement_wire_tests {
         match parsed {
             RefinementPayload::PageKeepOrArchive {
                 ref page_id,
+                page_title: _,
                 source_count,
                 ref allowed_actions,
             } => {

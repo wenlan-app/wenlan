@@ -1,6 +1,6 @@
 use super::{
     page_create::{
-        attach_page_sources_impl, create_page_impl, replace_source_page_impl,
+        attach_page_sources_checked, create_page_impl, replace_source_page_impl,
         write_document_source_page_impl, CreatePageInput,
     },
     page_update::update_page_impl,
@@ -169,7 +169,17 @@ pub async fn page_write_with_citation_snapshot(
             source_memory_ids,
             link_reason,
             agent,
-        } => attach_page_sources_impl(db, page_id, source_memory_ids, link_reason, agent).await,
+        } => {
+            attach_page_sources_checked(
+                db,
+                page_id,
+                source_memory_ids,
+                link_reason,
+                agent,
+                snapshots,
+            )
+            .await
+        }
         PageWrite::Create {
             page_id,
             req,
@@ -624,6 +634,7 @@ pub async fn steep_update_page(
         knowledge_path,
         citations,
         Vec::new(),
+        None,
     )
     .await
 }
@@ -645,6 +656,7 @@ pub async fn steep_update_page_with_bases(
     knowledge_path: Option<&Path>,
     citations: Option<(String, String)>,
     marks: Vec<(String, i64)>,
+    steep_sources: Option<crate::steep::SteepSources>,
 ) -> Result<WriteResult, WenlanError> {
     // Steep still sends its rewrite of a page a person wrote or edited to
     // them as a card, so that rewrite uses the explicit rebuild's writer,
@@ -683,6 +695,7 @@ pub async fn steep_update_page_with_bases(
             space_guard,
             follows: !marks.is_empty(),
             marks,
+            steep_sources,
             ..BasisWrite::default()
         },
     )

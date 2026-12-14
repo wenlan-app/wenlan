@@ -77,6 +77,9 @@ pub fn case_alias_in(directory: &Dir, name: &OsStr) -> io::Result<Option<OsStrin
     ))
 }
 
+/// The order of the team and project sections a wiki pull request commits
+/// to a repository, where no one's own rules are. In a member's checkout
+/// their own rules win instead (`rulesync_team_part::TEAM_RULES_LOSE_TO_OWN`).
 pub const RULE_PRECEDENCE: &str =
     "Rules are listed from broadest to most specific. When two disagree, follow the later one.";
 pub const LEGACY_RULE_PRECEDENCE: &str = "When instructions disagree, project rules come first, followed by team rules and personal rules.";
@@ -838,6 +841,14 @@ pub fn system_home() -> Result<PathBuf> {
     dirs::home_dir().context("cannot find the home directory")
 }
 
+pub const CURSOR_RULE_HEADER: &str =
+    "---\ndescription: Your personal rules, kept by Wenlan\nalwaysApply: true\n---\n";
+
+pub fn cursor_rule_body(text: &str) -> Option<&str> {
+    text.strip_prefix(CURSOR_RULE_HEADER)
+        .or_else(|| text.strip_prefix(&CURSOR_RULE_HEADER.replace('\n', "\r\n")))
+}
+
 /// One v43.11.0 global output, with a home-relative delivery path.
 #[derive(Clone, Copy)]
 pub struct GlobalOutput {
@@ -893,6 +904,11 @@ pub struct PersonalTarget {
 
 impl PersonalTarget {
     pub fn folder(&self) -> &Path {
+        // Cursor rules live below `.cursor/rules`, but Cursor is installed as
+        // soon as its top-level configuration folder exists.
+        if self.id == "cursor" {
+            return Path::new(".cursor");
+        }
         Path::new(self.rules.destination)
             .parent()
             .expect("tool folder")
@@ -966,7 +982,7 @@ pub const PERSONAL_TARGETS: &[PersonalTarget] = &[
         id: "cursor",
         agent: "cursor",
         tool: SavedSkillTool::Cursor,
-        rules: GlobalOutput::mapped("codexcli", ".codex/AGENTS.md", ".cursor/AGENTS.md"),
+        rules: GlobalOutput::mapped("codexcli", ".codex/AGENTS.md", ".cursor/rules/wenlan.mdc"),
         skills: GlobalOutput::native("cursor", CURSOR_SKILLS_DIR),
     },
     PersonalTarget {
@@ -1069,11 +1085,14 @@ pub fn discover_additional_adoption(
         known_files,
         &BTreeMap::new(),
         &BTreeSet::new(),
+        &BTreeSet::new(),
     )
 }
 
 /// Discover additional tools while allowing a saved overlay to replace a
 /// differing restored file only when its exact original bytes are recognized.
+/// `team_skill_folders` are the skill folders Wenlan placed for a team: they
+/// are the team's, never brought in as the person's own.
 pub fn discover_additional_adoption_with_reenrollment(
     home: &Path,
     master: &PersonalMaster,
@@ -1081,6 +1100,7 @@ pub fn discover_additional_adoption_with_reenrollment(
     known_files: &BTreeSet<PathBuf>,
     restored_tool_file_fingerprints: &BTreeMap<String, String>,
     imported_rule_paths: &BTreeSet<PathBuf>,
+    team_skill_folders: &BTreeSet<PathBuf>,
 ) -> Result<Adoption> {
     let installed = additional_targets(home, master)?;
     let tools = master
@@ -1092,7 +1112,7 @@ pub fn discover_additional_adoption_with_reenrollment(
     let mut adoption = discover_targets(
         home,
         &installed,
-        Some((shared, imported_rule_paths)),
+        Some((shared, imported_rule_paths, team_skill_folders)),
         Some(files),
     )?;
     // An overlay saved before enrollment remains the person's authority.
@@ -1239,7 +1259,7 @@ fn new_file_unit(path: &Path) -> PathBuf {
 fn discover_targets(
     home: &Path,
     installed: &[&PersonalTarget],
-    saved_rules: Option<(&str, &BTreeSet<PathBuf>)>,
+    saved_rules: Option<(&str, &BTreeSet<PathBuf>, &BTreeSet<PathBuf>)>,
     personal_files: Option<rulesync_adopt::PersonalFileDiscovery>,
 ) -> Result<Adoption> {
     let targets: Vec<_> = installed
@@ -1255,8 +1275,14 @@ fn discover_targets(
                 })
         })
         .collect();
-    let mut adoption = if let Some((shared, imported_rule_paths)) = saved_rules {
-        rulesync_adopt::discover_with_shared(home, &targets, shared, imported_rule_paths)?
+    let mut adoption = if let Some((shared, imported_rule_paths, not_the_persons)) = saved_rules {
+        rulesync_adopt::discover_with_shared(
+            home,
+            &targets,
+            shared,
+            imported_rule_paths,
+            not_the_persons,
+        )?
     } else {
         rulesync_adopt::discover(home, &targets)?
     };
@@ -1805,6 +1831,7 @@ pub fn adoption_plan(adoption: &Adoption) -> Result<AdoptionPlan> {
 #[serde(bound(deserialize = "Content: Deserialize<'de>"))]
 pub struct PersonalMaster<Content = Vec<u8>> {
     pub shared: String,
+    #[serde(deserialize_with = "deserialize_overlays")]
     pub overlays: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub read_when_needed: BTreeMap<String, ReadWhenNeeded>,
@@ -1826,6 +1853,30 @@ pub struct PersonalMaster<Content = Vec<u8>> {
     pub overrides: BTreeMap<String, LocalText>,
 }
 
+fn deserialize_overlays<'de, D>(
+    deserializer: D,
+) -> std::result::Result<BTreeMap<String, String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let mut overlays = BTreeMap::<String, String>::deserialize(deserializer)?;
+    for text in overlays.values_mut() {
+        if let Some((body, _)) = rulesync_adopt::generated_header(text) {
+            *text = body.trim_start_matches(['\r', '\n']).to_owned();
+        }
+    }
+    Ok(overlays)
+}
+
+/// The text without lines that are only an old generator's header comment.
+fn without_generated_header_lines(text: &str) -> String {
+    text.split_inclusive('\n')
+        .filter(|line| {
+            !rulesync_adopt::generated_header(line).is_some_and(|(rest, _)| rest.trim().is_empty())
+        })
+        .collect()
+}
+
 /// A personal rule whose full text is delivered to one file and named from
 /// each tool's always-loaded rule file by a one-line pointer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -1839,7 +1890,7 @@ pub struct ReadWhenNeeded {
 
 const READ_WHEN_NEEDED_NAME_MAX: usize = 64;
 const READ_WHEN_NEEDED_WHEN_MAX: usize = 200;
-pub(crate) const READ_WHEN_NEEDED_BODY_MAX: usize = 64 * 1024;
+pub const READ_WHEN_NEEDED_BODY_MAX: usize = 64 * 1024;
 const READ_WHEN_NEEDED_HEADER: &str = "<!-- managed by Wenlan: edit on the Rules page -->";
 
 /// A name becomes a file name, so it follows the staged-rule slug rule, in
@@ -2079,7 +2130,7 @@ impl PersonalMaster {
 
     /// Authored text, then the generated sections: pointers, then the page
     /// rules under "My rules" (UX-SKILL-31; the older "How I work" heading is
-    /// only ever read, never written).
+    /// only ever read, never written), the pointer to remembered facts (UX-MEM-8) and the team part.
     pub fn base_rule_text(&self, target: &str, generated: &[String], home: &Path) -> String {
         self.with_generated(target, &self.authored_rule_text(target), generated, home)
     }
@@ -2095,7 +2146,7 @@ impl PersonalMaster {
         home: &Path,
     ) -> String {
         let generated_all = generated;
-        let (generated, space_part) = crate::skill_grow::split_space_part(generated);
+        let generated = crate::skill_grow::generated_rule_lines(generated);
         let mut base = with_read_when_needed_pointers(
             authored.to_owned(),
             &self.read_when_needed,
@@ -2111,8 +2162,9 @@ impl PersonalMaster {
             }
             base = join_text(&base, &addition);
         }
-        if let Some(part) = space_part {
-            base = join_text(&base, &format!("\n{part}"));
+        // Where remembered facts are (UX-MEM-8): one line, no fact.
+        if let Some(pointer) = crate::skill_grow::memory_pointer(generated_all) {
+            base = join_text(&base, &format!("\n{pointer}"));
         }
         // The team part goes last: after the person's own text, which it
         // says wins (UX-RULE-SHARE-3).
@@ -2176,7 +2228,12 @@ impl PersonalMaster {
         delivered_base: &str,
         live: &str,
     ) -> Result<String> {
-        let authored_base = self.authored_rule_text(target);
+        let live = rulesync_adopt::generated_header(live).map_or(live, |(body, _)| body);
+        // Files delivered before a stored header was dropped still carry it
+        // as a line inside the text: compare and bring in without it.
+        let live = &without_generated_header_lines(live);
+        let authored_base = without_generated_header_lines(&self.authored_rule_text(target));
+        let delivered_base = without_generated_header_lines(delivered_base);
         let generated = delivered_base.strip_prefix(&authored_base).unwrap_or("");
         let (live, generated) = match crate::rulesync_team_part::part_of_generated(generated) {
             Some(part) => {
@@ -2226,7 +2283,7 @@ impl PersonalMaster {
     /// edited lines into the shared master and leave its other rules local.
     pub fn promote_tool_edit(&mut self, target: &str, before: &str, edited: &str) -> Result<bool> {
         let original = self.overlays.get(target).map(String::as_str).unwrap_or("");
-        let (shared, overlay) = promote_changes(
+        let (shared, overlay, added_to_shared) = promote_changes(
             target,
             self.codex_sync_replaced,
             &self.shared,
@@ -2235,6 +2292,34 @@ impl PersonalMaster {
             edited,
         )?;
         let moved_from_overlay = overlay != original;
+        let mut shared = shared;
+        if added_to_shared {
+            // A tool's own part starting with a heading is set off from the
+            // shared rules above it, when Wenlan added lines to the shared
+            // rules; a blank line the person took out stays out.
+            let starts_with_heading = |text: &str| {
+                text.lines()
+                    .find(|line| !line.trim().is_empty())
+                    .is_some_and(is_heading_line)
+            };
+            let eol = if shared.ends_with("\r\n") {
+                "\r\n"
+            } else {
+                "\n"
+            };
+            if !shared.is_empty()
+                && !shared.ends_with("\n\n")
+                && !shared.ends_with("\n\r\n")
+                && (starts_with_heading(&overlay)
+                    || self
+                        .overlays
+                        .iter()
+                        .filter(|(tool, _)| tool.as_str() != target)
+                        .any(|(_, text)| starts_with_heading(text)))
+            {
+                shared.push_str(eol);
+            }
+        }
         self.shared = shared;
         if moved_from_overlay {
             self.overlays.insert(target.to_owned(), overlay);
@@ -2317,7 +2402,7 @@ pub fn describe_change(path: &str, before: &str, after: &str) -> (usize, usize, 
     let Ok(changes) = line_changes(before, after) else {
         return (0, 0, "Too many changed lines for a safe preview.\n".into());
     };
-    describe_line_changes(path, changes)
+    describe_line_changes(path, changes, before, after)
 }
 
 /// A command or subagent is approved as one file. Show a whole-file
@@ -2343,14 +2428,23 @@ pub fn describe_personal_file_change(path: &str, before: &str, after: &str) -> S
             added: after.split_inclusive('\n').map(str::to_owned).collect(),
         }]
     });
-    describe_line_changes(path, changes).2
+    describe_line_changes(path, changes, before, after).2
 }
 
-fn describe_line_changes(path: &str, changes: Vec<LineChange>) -> (usize, usize, String) {
+fn describe_line_changes(
+    path: &str,
+    changes: Vec<LineChange>,
+    before: &str,
+    after: &str,
+) -> (usize, usize, String) {
     if changes.is_empty() {
         return (0, 0, String::new());
     }
     let mut diff = format!("--- {path}\n+++ {path}\n");
+    // Scan each whole side so a changed line inside a private key stays hidden
+    // even when the block delimiters are outside the hunk.
+    let old_keys = credentials::credential_line_numbers(before);
+    let new_keys = credentials::credential_line_numbers(after);
     let (mut added, mut removed) = (0, 0);
     for change in changes {
         let old_line = change.start + usize::from(!change.removed.is_empty());
@@ -2360,12 +2454,25 @@ fn describe_line_changes(path: &str, changes: Vec<LineChange>) -> (usize, usize,
             change.removed.len(),
             change.added.len()
         ));
+        let new_start = change.start + added - removed;
         removed += change.removed.len();
         added += change.added.len();
-        for (prefix, lines) in [('-', change.removed), ('+', change.added)] {
-            for line in lines {
+        for (prefix, lines, start, keys) in [
+            ('-', change.removed, change.start, &old_keys),
+            ('+', change.added, new_start, &new_keys),
+        ] {
+            for (offset, line) in lines.into_iter().enumerate() {
                 diff.push(prefix);
-                diff.push_str(&line);
+                if keys.binary_search(&(start + offset + 1)).is_ok()
+                    || crate::rulesync_settings::personal::url_has_key(&line)
+                {
+                    diff.push_str("[redacted]");
+                    if line.ends_with('\n') {
+                        diff.push('\n');
+                    }
+                } else {
+                    diff.push_str(&line);
+                }
                 if !line.ends_with('\n') {
                     diff.push_str("\n\\ No newline at end of file\n");
                 }
@@ -2452,7 +2559,7 @@ fn promote_changes(
     overlay: &str,
     before: &str,
     edited: &str,
-) -> Result<(String, String)> {
+) -> Result<(String, String, bool)> {
     let base = rulesync_adopt::personal_rule_body(shared, overlay, target, codex_sync_replaced);
     let header_line_count = rulesync_adopt::personal_rule_body("", "", target, codex_sync_replaced)
         .split_inclusive('\n')
@@ -2520,15 +2627,60 @@ fn promote_changes(
             changes_to_shared.push(change.added);
         }
     }
+    let added = !changes_to_shared.is_empty();
     for addition in changes_to_shared.into_iter().rev() {
-        if let Some(last) = shared.last_mut() {
-            if !last.ends_with('\n') {
-                last.push('\n');
-            }
-        }
-        shared.extend(addition);
+        add_to_shared(&mut shared, addition);
     }
-    Ok((shared.concat(), overlay.concat()))
+    Ok((shared.concat(), overlay.concat(), added))
+}
+
+fn is_heading_line(line: &str) -> bool {
+    let line = line.trim();
+    let rest = line.trim_start_matches('#');
+    rest.len() < line.len() && (rest.is_empty() || rest.starts_with(char::is_whitespace))
+}
+
+/// Put added lines with the shared rules: after the last rule, ahead of any
+/// headings the shared text ends with, and never touching a heading, so the
+/// lines stay a list under their own section.
+fn add_to_shared(shared: &mut Vec<String>, addition: Vec<String>) {
+    let eol = |line: &str| if line.ends_with("\r\n") { "\r\n" } else { "\n" };
+    if let Some(last) = shared.last() {
+        if !last.ends_with('\n') {
+            let ending = if shared.len() > 1 {
+                eol(&shared[shared.len() - 2])
+            } else {
+                "\n"
+            };
+            shared.last_mut().unwrap().push_str(ending);
+        }
+    }
+    let skipped = shared
+        .iter()
+        .rev()
+        .take_while(|line| line.trim().is_empty() || is_heading_line(line))
+        .count();
+    let mut at = shared.len();
+    let trailer = &shared[shared.len() - skipped..];
+    if skipped < shared.len() && !trailer.is_empty() {
+        at = shared.len() - skipped;
+        let mut tail = addition;
+        // The first line the lines were put ahead of is blank or a heading;
+        // a heading is set off. Only blanks: the lines join the list and the
+        // blanks stay after it.
+        if is_heading_line(&shared[at]) {
+            let ending = eol(&shared[at]);
+            tail.push(ending.to_owned());
+        }
+        shared.splice(at..at, tail);
+        return;
+    }
+    if shared.last().is_some_and(|line| is_heading_line(line)) {
+        let ending = eol(&shared[shared.len() - 1]);
+        shared.push(ending.to_owned());
+        at = shared.len();
+    }
+    shared.splice(at..at, addition);
 }
 
 pub fn write_root_rule(input: &Path, text: &str) -> Result<()> {
@@ -2558,6 +2710,53 @@ pub mod sharing;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn rulesync_authored_overlay_ignores_generated_header() {
+        let mut master: PersonalMaster = serde_json::from_str(
+            r#"{"shared":"","overlays":{},"codex_sync_replaced":false,"skills":[],"overrides":{}}"#,
+        )
+        .unwrap();
+        master.shared = "Shared rule.\n".into();
+        let live = "<!-- Generated from ~/.agents/AGENTS.md. Edit the canonical source and reinstall this payload. -->\nShared rule.\n";
+        assert_eq!(
+            master
+                .authored_overlay("cursor", &master.shared, live)
+                .unwrap(),
+            ""
+        );
+    }
+
+    #[test]
+    fn rulesync_authored_overlay_matches_a_base_delivered_with_the_header() {
+        let header = "<!-- Generated from ~/.agents/AGENTS.md. Edit the canonical source and reinstall this payload. -->\n";
+        let mut master: PersonalMaster = serde_json::from_str(
+            r#"{"shared":"","overlays":{},"codex_sync_replaced":false,"skills":[],"overrides":{}}"#,
+        )
+        .unwrap();
+        master.shared = "Shared rule.\n".into();
+        master
+            .overlays
+            .insert("cursor".into(), "Cursor rule.\n".into());
+        let authored = master.authored_rule_text("cursor");
+        let old = authored.replacen("Cursor rule.\n", &format!("{header}Cursor rule.\n"), 1);
+        assert_ne!(old, authored, "{authored}");
+        let delivered = format!("{old}\nGenerated pointer.\n");
+        let live = format!("{delivered}Own new line.\n");
+        let overlay = master
+            .authored_overlay("cursor", &delivered, &live)
+            .unwrap();
+        assert!(overlay.contains("Own new line."), "{overlay}");
+        assert!(!overlay.contains("Generated"), "{overlay}");
+    }
+
+    #[test]
+    fn rulesync_deserialize_overlays_strips_generated_header() {
+        let json = r#"{"shared":"","overlays":{"cursor":"<!-- Generated from ~/.agents/AGENTS.md. Edit the canonical source and reinstall this payload. -->\n\n","other":"Cursor rule.\n"},"codex_sync_replaced":false,"skills":[],"overrides":{}}"#;
+        let master: PersonalMaster = serde_json::from_str(json).unwrap();
+        assert_eq!(master.overlays["cursor"], "");
+        assert_eq!(master.overlays["other"], "Cursor rule.\n");
+    }
 
     /// Refusals name a tool by its agent id from wenlan-types; it must be
     /// the id `wenlan rules use-shared-again` accepts.
@@ -2676,6 +2875,49 @@ mod tests {
     /// own text and the generated sections, and never becomes the person's:
     /// the overlay and a kept file's own lines leave it out. A line written
     /// after it stays the person's; a changed team part is refused.
+    /// UX-MEM-8: every tool's rule file gets one line on where remembered
+    /// facts are, after the person's own text and before the team part; a
+    /// tool's own edit around it stays the person's, and the line holds no
+    /// fact and names no tool.
+    #[test]
+    fn ux_mem_8_rule_file_points_to_remembered_facts() {
+        use crate::rulesync_team_part::team_section;
+        use crate::skill_grow::{memory_pointer_entry, MEMORY_POINTER_LINE};
+        let master = PersonalMaster {
+            shared: "Shared rule.\n".into(),
+            overlays: BTreeMap::from([("codexcli".into(), "Codex rule.\n".into())]),
+            ..serde_json::from_str(
+                r#"{"shared":"","overlays":{},"codex_sync_replaced":false,"skills":[],"overrides":{}}"#,
+            )
+            .unwrap()
+        };
+        let home = Path::new("/home/person");
+        let part = team_section("Fixture team", "2026-12-09", "- Write the test first.\n");
+        let generated = [
+            crate::skill_grow::team_part_entry(&part),
+            memory_pointer_entry(),
+            "Prefer tests.".to_owned(),
+        ];
+        for target in ["claudecode", "codexcli", "cursor"] {
+            let base = master.base_rule_text(target, &generated, home);
+            assert_eq!(base.matches(MEMORY_POINTER_LINE).count(), 1, "{base}");
+            assert!(base.contains("\n## Facts from earlier work\n\n"), "{base}");
+            assert!(base.find("## My rules") < base.find(MEMORY_POINTER_LINE));
+            assert!(base.ends_with(&part), "{base}");
+            assert!(!base.contains("wenlan-memory-pointer"), "{base}");
+        }
+        assert!(!MEMORY_POINTER_LINE.contains("Claude") && !MEMORY_POINTER_LINE.contains("Codex"));
+        assert!(MEMORY_POINTER_LINE.contains("recall"));
+        // A line the tool adds is the person's; the pointer is not.
+        let base = master.base_rule_text("codexcli", &generated, home);
+        let live = base.replacen("Codex rule.\n", "Codex rule.\nAdded by hand.\n", 1);
+        let overlay = master.authored_overlay("codexcli", &base, &live).unwrap();
+        assert_eq!(overlay, "Codex rule.\nAdded by hand.\n");
+        // A checkout's own file leaves it to the home file, as the team part.
+        let lines = crate::skill_grow::generated_rule_lines(&generated);
+        assert_eq!(lines, vec!["Prefer tests.".to_owned()]);
+    }
+
     #[test]
     fn rulesync_team_part_is_last_and_never_the_persons() {
         use crate::rulesync_team_part::{team_section, TEAM_RULES_LAYERING};
@@ -2692,7 +2934,6 @@ mod tests {
         let generated = [
             crate::skill_grow::team_part_entry(&part),
             "Prefer tests.".to_owned(),
-            crate::skill_grow::space_part_entry("## Rules for one project\n\nProject A:\n- A.\n"),
         ];
         let base = master.base_rule_text("codexcli", &generated, home);
         assert!(
@@ -2701,7 +2942,6 @@ mod tests {
         );
         assert!(base.ends_with(&part), "{base}");
         assert!(base.contains(TEAM_RULES_LAYERING), "{base}");
-        assert!(base.find("## My rules") < base.find("## Rules for one project"));
         assert!(!base.contains("wenlan-team-part"), "{base}");
         assert_eq!(base.matches("Write the test first.").count(), 1, "{base}");
 
@@ -3091,7 +3331,7 @@ mod tests {
                 ".copilot/copilot-instructions.md",
                 ".copilot/skills",
             ),
-            ("cursor", ".cursor/AGENTS.md", ".cursor/skills"),
+            ("cursor", ".cursor/rules/wenlan.mdc", ".cursor/skills"),
             (
                 "opencode",
                 ".config/opencode/AGENTS.md",
@@ -3128,6 +3368,21 @@ mod tests {
     }
 
     #[test]
+    fn cursor_mdc_header_is_not_imported_as_rule_text() {
+        let home = tempfile::tempdir().unwrap();
+        let rules = home.path().join(".cursor/rules/wenlan.mdc");
+        std::fs::create_dir_all(rules.parent().unwrap()).unwrap();
+        std::fs::write(rules, format!("{CURSOR_RULE_HEADER}Cursor rule body.\n")).unwrap();
+
+        let adoption = discover_adoption(home.path()).unwrap();
+
+        assert_eq!(
+            adoption.overlays.get("cursor").map(String::as_str),
+            Some("Cursor rule body.\n")
+        );
+    }
+
+    #[test]
     fn line_changes_include_deletions_and_final_newline_changes() {
         let (added, removed, rendered) = describe_change("AGENTS.md", "a\nb\nc", "a\nc\n");
         assert_eq!((added, removed), (1, 2));
@@ -3159,15 +3414,15 @@ mod tests {
     fn promotion_uses_edit_position_to_disambiguate_repeated_rules() {
         assert_eq!(
             promote_changes("cursor", false, "x\nx\n", "", "x\nx\n", "y\nx\n").unwrap(),
-            ("y\nx\n".into(), String::new())
+            ("y\nx\n".into(), String::new(), false)
         );
         assert_eq!(
             promote_changes("cursor", false, "x\ny\n", "", "x\ny\n", "z\ny\n").unwrap(),
-            ("z\ny\n".into(), String::new())
+            ("z\ny\n".into(), String::new(), false)
         );
         assert_eq!(
             promote_changes("cursor", false, "x\n", "y\ny\n", "x\ny\ny\n", "x\nz\ny\n").unwrap(),
-            ("x\nz\n".into(), "y\n".into())
+            ("x\nz\n".into(), "y\n".into(), true)
         );
     }
 
@@ -3279,6 +3534,72 @@ mod tests {
         assert_eq!(master.overlays.get("cursor").unwrap(), "Middle rule.\n");
     }
 
+    fn separator_master(shared: &str, overlay: &str) -> PersonalMaster {
+        PersonalMaster {
+            read_when_needed: Default::default(),
+            shared: shared.into(),
+            overlays: BTreeMap::from([("cursor".into(), overlay.into())]),
+            unenrolled_overlays: BTreeSet::new(),
+            kept_own_rule_files: BTreeSet::new(),
+            claude_imported_rules: None,
+            codex_sync_replaced: false,
+            skills: Vec::new(),
+            overrides: BTreeMap::new(),
+        }
+    }
+
+    /// The blank line before a tool's heading is added only when lines were
+    /// added to the shared rules; a person's deletion of it stays.
+    #[test]
+    fn blank_line_before_a_tool_heading_is_added_only_with_added_lines() {
+        let mut master = separator_master("A\n", "# Cursor\n- Own.\n");
+        let before = master.authored_rule_text("cursor");
+        let edited = before.replacen("A\n", "A\n- New.\n", 1);
+        master
+            .promote_tool_edit("cursor", &before, &edited)
+            .unwrap();
+        assert_eq!(master.shared, "A\n- New.\n\n");
+
+        // The person deletes the blank line; nothing added, nothing re-added.
+        let mut master = separator_master("A\n- New.\n", "# Cursor\n- Own.\n");
+        let before = master.authored_rule_text("cursor");
+        let again = master.clone();
+        master
+            .promote_tool_edit("cursor", &before, &before)
+            .unwrap();
+        assert_eq!(master.shared, again.shared);
+
+        // Editing a shared rule in place adds no blank line.
+        let mut master = separator_master("A\nB\n", "# Cursor\n- Own.\n");
+        let before = master.authored_rule_text("cursor");
+        let edited = before.replacen("A\n", "A2\n", 1);
+        master
+            .promote_tool_edit("cursor", &before, &edited)
+            .unwrap();
+        assert_eq!(master.shared, "A2\nB\n");
+    }
+
+    #[test]
+    fn added_line_joins_the_list_before_trailing_blank_lines() {
+        let mut shared = vec!["A\n".to_owned(), "\n".to_owned()];
+        add_to_shared(&mut shared, vec!["B\n".to_owned()]);
+        assert_eq!(shared.concat(), "A\nB\n\n");
+    }
+
+    #[test]
+    fn crlf_separators_keep_crlf() {
+        let mut master = separator_master("A\r\n", "# Cursor\r\n- Own.\r\n");
+        let before = master.authored_rule_text("cursor");
+        let edited = before.replacen("A\r\n", "A\r\n- New.\r\n", 1);
+        master
+            .promote_tool_edit("cursor", &before, &edited)
+            .unwrap();
+        assert_eq!(master.shared, "A\r\n- New.\r\n\r\n");
+        let mut shared = vec!["# H\r\n".to_owned()];
+        add_to_shared(&mut shared, vec!["B\r\n".to_owned()]);
+        assert_eq!(shared.concat(), "# H\r\n\r\nB\r\n");
+    }
+
     #[test]
     fn promotion_refuses_edits_inside_unmanaged_text_but_keeps_new_additions() {
         assert!(promote_changes(
@@ -3301,7 +3622,7 @@ mod tests {
                 "Shared rule.\n## How I work\n- generated rule\nNew rule\n",
             )
             .unwrap(),
-            ("Shared rule.\nNew rule\n".into(), String::new())
+            ("Shared rule.\nNew rule\n".into(), String::new(), true)
         );
         assert_eq!(
             promote_changes(
@@ -3313,7 +3634,7 @@ mod tests {
                 "## How I work\n- generated rule\nNew rule\n",
             )
             .unwrap(),
-            ("New rule\n".into(), String::new())
+            ("New rule\n".into(), String::new(), true)
         );
     }
 

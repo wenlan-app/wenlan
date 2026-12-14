@@ -17,7 +17,7 @@ use crate::WenlanError;
 
 /// Cap on source text length embedded in the numbered block, matching
 /// `MEM_SNIPPET_CAP` in `synthesis/distill.rs`.
-const SOURCE_TEXT_CAP: usize = 800;
+pub(crate) const SOURCE_TEXT_CAP: usize = 800;
 
 // Module-level `LazyLock` statics so each pattern compiles once, matching the
 // idiom at `temporal_query.rs:38-54`.
@@ -634,6 +634,10 @@ pub struct CitationStats {
 }
 
 impl CitationStats {
+    pub(crate) fn insufficient_support(&self) -> bool {
+        self.verified == 0 || self.unverified > self.verified
+    }
+
     /// Whether the body cited anything at all.
     pub fn cited_any(&self) -> bool {
         self.verified + self.unverified + self.stripped > 0
@@ -667,6 +671,30 @@ fn bidirectional_support(span: &str, source: &str) -> f64 {
         .max(crate::faithfulness::overlap_fraction(source, span))
 }
 
+/// Locator to (logical memory ID, eligible rows). Aliases share a passage budget.
+pub(crate) type MemoryChunks = std::collections::HashMap<String, (String, Vec<String>)>;
+
+/// Only the exact logical memory has siblings. An explicit row locator stays
+/// on that row. These texts never enter the model prompt or the saved record.
+pub(crate) fn take_memory_chunks(
+    sources: &mut [Option<crate::db::CitationSource>],
+) -> MemoryChunks {
+    sources
+        .iter_mut()
+        .flatten()
+        .filter(|s| !s.memory_chunks.is_empty())
+        .map(|s| {
+            (
+                s.snapshot.locator.clone(),
+                (
+                    s.snapshot.source_id.clone(),
+                    std::mem::take(&mut s.memory_chunks),
+                ),
+            )
+        })
+        .collect()
+}
+
 /// Recheck one claim against its cited sources' current text, with the same
 /// two tiers and floor [`process_citation_output`] uses: the sentence first,
 /// then its paragraph. Returns whether the union supports it, the scope that
@@ -675,18 +703,19 @@ pub(crate) fn claim_support(
     sentence: &str,
     paragraph: &str,
     sources: &[NumberedSource],
+    chunks: &MemoryChunks,
 ) -> (bool, &'static str, Vec<f64>, Vec<bool>) {
     let refs = sources.iter().collect::<Vec<_>>();
-    let (verified, scope, claim) = if bounded_support(sentence, &refs) >= 0.5 {
+    let (verified, scope, claim) = if bounded_support(sentence, &refs, chunks) >= 0.5 {
         (true, "sentence", sentence)
     } else {
         (
-            bounded_support(paragraph, &refs) >= 0.5,
+            bounded_support(paragraph, &refs, chunks) >= 0.5,
             "paragraph",
             paragraph,
         )
     };
-    let records = record_support(claim, &refs, verified);
+    let records = record_support(claim, &refs, verified, chunks);
     (
         verified,
         scope,
@@ -705,11 +734,12 @@ fn record_support(
     claim: &str,
     sources: &[&NumberedSource],
     union_verified: bool,
+    chunks: &MemoryChunks,
 ) -> Vec<(f64, bool)> {
     sources
         .iter()
         .map(|source| {
-            let score = bounded_support(claim, &[source]);
+            let score = bounded_support(claim, &[source], chunks);
             if !union_verified {
                 return (score, false);
             }
@@ -721,7 +751,7 @@ fn record_support(
                 .filter(|other| other.locator != source.locator)
                 .copied()
                 .collect::<Vec<_>>();
-            let needed = others.is_empty() || bounded_support(claim, &others) < 0.5;
+            let needed = others.is_empty() || bounded_support(claim, &others, chunks) < 0.5;
             (score, needed)
         })
         .collect()
@@ -729,16 +759,7 @@ fn record_support(
 
 /// Select one contiguous, overlapping evidence window. The final window is
 /// filled backwards to avoid a tiny tail inflating reverse lexical overlap.
-fn evidence_window(claim: &str, source: &NumberedSource) -> String {
-    let chars: Vec<char> = source.text.chars().collect();
-    if !matches!(
-        source.source_kind.as_str(),
-        "external_file" | "external_url"
-    ) || chars.len() <= SOURCE_TEXT_CAP
-    {
-        return source.text.clone();
-    }
-    let last = chars.len() - SOURCE_TEXT_CAP;
+fn evidence_window<'a>(claim: &str, parts: impl IntoIterator<Item = &'a str>) -> String {
     // Same matching as overlap_fraction (whole words, CJK pieces anywhere),
     // compiled once per claim instead of once per token per candidate window.
     let matchers = crate::faithfulness::content_tokens(claim)
@@ -749,53 +770,97 @@ fn evidence_window(claim: &str, source: &NumberedSource) -> String {
             } else {
                 format!(r"\b{}\b", regex::escape(&token))
             };
-            Regex::new(&pattern).expect("escaped token")
+            (token, Regex::new(&pattern).ok())
         })
         .collect::<Vec<_>>();
     let mut best = String::new();
     let mut best_score = -1.0;
-    for start in (0..last)
-        .step_by(SOURCE_TEXT_CAP / 2)
-        .chain(std::iter::once(last))
-    {
-        let window: String = chars[start..start + SOURCE_TEXT_CAP].iter().collect();
-        let lowered = window.to_ascii_lowercase();
-        let score = if matchers.is_empty() {
-            1.0
-        } else {
-            matchers
+    // Adjacent stored chunks can overlap. Never piece together a claim from
+    // separate rows, even when both rows would fit in one small window.
+    for part in parts {
+        let chars: Vec<char> = part.chars().collect();
+        let last = chars.len().saturating_sub(SOURCE_TEXT_CAP);
+        for start in (0..last)
+            .step_by(SOURCE_TEXT_CAP / 2)
+            .chain(std::iter::once(last))
+        {
+            let window: String = chars[start..(start + SOURCE_TEXT_CAP).min(chars.len())]
                 .iter()
-                .filter(|matcher| matcher.is_match(&lowered))
-                .count() as f64
-                / matchers.len() as f64
-        };
-        if score > best_score {
-            best = window;
-            best_score = score;
+                .collect();
+            let lowered = window.to_ascii_lowercase();
+            let score = if matchers.is_empty() {
+                1.0
+            } else {
+                let cjk = crate::faithfulness::is_cjk_piece(&lowered);
+                matchers
+                    .iter()
+                    .filter(|(token, matcher)| match matcher {
+                        Some(re) if !cjk => re.is_match(&lowered),
+                        _ => crate::faithfulness::token_found(token, &lowered),
+                    })
+                    .count() as f64
+                    / matchers.len() as f64
+            };
+            if score > best_score {
+                best = window;
+                best_score = score;
+            }
         }
     }
     best
 }
 
-fn bounded_support(claim: &str, sources: &[&NumberedSource]) -> f64 {
-    let windows = sources
-        .iter()
-        .map(|source| evidence_window(claim, source))
-        .collect::<Vec<_>>();
-    let union = windows.join("\n");
-    if sources.iter().any(|source| {
-        matches!(
+fn bounded_support(claim: &str, sources: &[&NumberedSource], chunks: &MemoryChunks) -> f64 {
+    let mut memories = std::collections::BTreeMap::<&str, Vec<&str>>::new();
+    let mut windows = Vec::new();
+    let mut long_document = false;
+    for source in sources {
+        if let Some((id, rows)) = chunks.get(&source.locator) {
+            // A logical locator and its row aliases still describe one source.
+            memories
+                .entry(id)
+                .or_default()
+                .extend(rows.iter().map(String::as_str));
+        } else if matches!(
             source.source_kind.as_str(),
             "external_file" | "external_url"
-        ) && source.text.chars().count() > SOURCE_TEXT_CAP
-    }) {
-        if !claim.chars().any(char::is_alphanumeric) {
+        ) && source.text.chars().nth(SOURCE_TEXT_CAP).is_some()
+        {
+            long_document = true;
+            windows.push(evidence_window(claim, [source.text.as_str()]));
+        } else {
+            windows.push(source.text.clone());
+        }
+    }
+    if memories.is_empty() && !long_document {
+        return bidirectional_support(claim, &windows.join("\n"));
+    }
+    if !claim.chars().any(char::is_alphanumeric) {
+        return 0.0;
+    }
+    let mut short_support = 0.0_f64;
+    if !memories.is_empty() {
+        if crate::faithfulness::content_tokens(claim).is_empty() {
             return 0.0;
         }
-        crate::faithfulness::overlap_fraction(claim, &union)
-    } else {
-        bidirectional_support(claim, &union)
+        // A long neighbour must not invalidate the independently sufficient
+        // source-to-claim coverage of an ordinary short note.
+        for source in sources {
+            if source.source_kind == "memory"
+                && !chunks.contains_key(&source.locator)
+                && !crate::faithfulness::content_tokens(&source.text).is_empty()
+            {
+                short_support = short_support.max(bidirectional_support(claim, &source.text));
+            }
+        }
+        for rows in memories.into_values() {
+            windows.push(evidence_window(claim, rows));
+        }
     }
+    short_support.max(crate::faithfulness::overlap_fraction(
+        claim,
+        &windows.join("\n"),
+    ))
 }
 
 /// Normalize raw LLM marker output: `[ 1 ]` -> `[1]`, `[1,3]` -> `[1][3]`.
@@ -847,6 +912,14 @@ fn strip_out_of_range(body: &str, num_sources: usize, stripped: &mut usize) -> S
 pub fn process_citation_output(
     body: &str,
     sources: &[NumberedSource],
+) -> (String, Vec<PageCitation>, CitationStats) {
+    process_with_chunks(body, sources, &MemoryChunks::new())
+}
+
+fn process_with_chunks(
+    body: &str,
+    sources: &[NumberedSource],
+    chunks: &MemoryChunks,
 ) -> (String, Vec<PageCitation>, CitationStats) {
     let normalized = normalize_markers(body);
     let mut stripped = 0usize;
@@ -918,7 +991,7 @@ pub fn process_citation_output(
         // Tier 1: the marker's own sentence. Tier 2 (fallback): the
         // enclosing paragraph — see the para_spans comment above.
         let marker_pos = group[0].1;
-        let sentence_verified = bounded_support(sentence, &claim_sources) >= 0.5;
+        let sentence_verified = bounded_support(sentence, &claim_sources, chunks) >= 0.5;
         let (claim_verified, scope, claim_text) = if sentence_verified {
             (true, "sentence", sentence)
         } else {
@@ -929,10 +1002,10 @@ pub fn process_citation_output(
                 .copied()
                 .unwrap_or((0, bare_body.len()));
             let paragraph = bare_body[p_start..p_end].trim();
-            let para_verified = bounded_support(paragraph, &claim_sources) >= 0.5;
+            let para_verified = bounded_support(paragraph, &claim_sources, chunks) >= 0.5;
             (para_verified, "paragraph", paragraph)
         };
-        let records = record_support(claim_text, &claim_sources, claim_verified);
+        let records = record_support(claim_text, &claim_sources, claim_verified, chunks);
         let mut record = records.iter();
 
         for &(n, _) in &group {
@@ -1863,7 +1936,7 @@ pub async fn check_write_citations_keeping(
             snapshots: Vec::new(),
         }));
     }
-    let resolved = db.citation_sources(source_ids, scope).await?;
+    let mut resolved = db.citation_sources(source_ids, scope).await?;
     let mut carried = None;
     if let Some(refusal) = source_read_refusal(&resolved, scope) {
         let Some(current) = current else {
@@ -1896,6 +1969,7 @@ pub async fn check_write_citations_keeping(
                 .collect(),
         }));
     }
+    let chunks = take_memory_chunks(&mut resolved);
     let numbered: Vec<NumberedSource> = source_ids
         .iter()
         .zip(&resolved)
@@ -1917,8 +1991,8 @@ pub async fn check_write_citations_keeping(
         })
         .collect();
     let mut checked = match &carried {
-        None => check_numbered_citations(content, &numbered)?,
-        Some(carry) => check_carried_citations(content, &numbered, carry)?,
+        None => check_numbered_citations(content, &numbered, &chunks)?,
+        Some(carry) => check_carried_citations(content, &numbered, carry, &chunks)?,
     };
     if let Ok(WriteCitations::Checked {
         citations_json,
@@ -1957,15 +2031,32 @@ pub async fn check_write_citations_keeping(
             .await?;
         if *citations_json != original {
             let current: Vec<PageCitation> = serde_json::from_str(citations_json)?;
-            *summary = format!(
-                "{} verified, {} unverified, {} unevaluated; source lifecycle requires review",
+            *summary = plain_citation_summary(
                 current.iter().filter(|c| c.status == "verified").count(),
                 current.iter().filter(|c| c.status == "unverified").count(),
-                current.iter().filter(|c| c.status == "unevaluated").count()
+                current.iter().filter(|c| c.status == "unevaluated").count(),
+                SOURCE_CHANGED_NOTE,
             );
         }
     }
     Ok(checked)
+}
+
+/// Said when a cited source was archived or changed after the page was written.
+pub(crate) const SOURCE_CHANGED_NOTE: &str =
+    "A source this page cites was archived or changed. Open the page and review those lines.";
+
+/// The citation line a person reads on a page's history: how many citations
+/// match their source, do not match, or are not checked yet, then one note.
+pub(crate) fn plain_citation_summary(
+    verified: usize,
+    unverified: usize,
+    unchecked: usize,
+    note: &str,
+) -> String {
+    format!(
+        "{verified} match their source, {unverified} do not, {unchecked} not checked yet. {note}"
+    )
 }
 
 /// The gate for a person-asked write that keeps unchanged cited paragraphs:
@@ -1975,11 +2066,12 @@ fn check_carried_citations(
     content: &str,
     numbered: &[NumberedSource],
     carry: &CarriedCitations,
+    chunks: &MemoryChunks,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
-    let (body, mut cites, _) = process_citation_output(content, numbered);
+    let (body, mut cites, _) = process_with_chunks(content, numbered, chunks);
     if RE_MARKER.is_match(&carry.changed) {
-        let (_, _, stats) = process_citation_output(&carry.changed, numbered);
-        if stats.verified == 0 || stats.unverified > stats.verified {
+        let (_, _, stats) = process_with_chunks(&carry.changed, numbered, chunks);
+        if stats.insufficient_support() {
             return Ok(Err(stats.summary()));
         }
     }
@@ -1989,12 +2081,14 @@ fn check_carried_citations(
         }
     }
     let count = |status: &str| cites.iter().filter(|c| c.status == status).count();
-    let summary = format!(
-        "{} verified, {} unverified, {} unevaluated; {} unchanged citations kept as they were",
+    let summary = plain_citation_summary(
         count("verified"),
         count("unverified"),
         count("unevaluated"),
-        carry.kept.len()
+        &format!(
+            "{} unchanged citations were kept as they were.",
+            carry.kept.len()
+        ),
     );
     Ok(Ok(WriteCitations::Checked {
         body,
@@ -2009,9 +2103,10 @@ fn check_carried_citations(
 fn check_numbered_citations(
     content: &str,
     numbered: &[NumberedSource],
+    chunks: &MemoryChunks,
 ) -> Result<Result<WriteCitations, String>, WenlanError> {
-    let (body, cites, stats) = process_citation_output(content, numbered);
-    if stats.verified == 0 || stats.unverified > stats.verified {
+    let (body, cites, stats) = process_with_chunks(content, numbered, chunks);
+    if stats.insufficient_support() {
         return Ok(Err(stats.summary()));
     }
     Ok(Ok(WriteCitations::Checked {
@@ -2634,6 +2729,25 @@ mod tests {
         assert_eq!(cites[0].status, "verified");
         assert_eq!(cites[0].scope, "sentence");
         assert!(cites[0].score >= 0.5);
+    }
+
+    #[test]
+    fn late_passage_uses_the_same_word_boundaries_and_preserves_short_note_support() {
+        let sources = srcs();
+        let chunks = MemoryChunks::from([(
+            "mem_b".into(),
+            (
+                "mem_b".into(),
+                vec!["OAuth".into(), "OAuth登入Login".into()],
+            ),
+        )]);
+        let (_, _, scores, verified) =
+            claim_support("OAuth Login 登入", "", &sources[1..], &chunks);
+        assert_eq!(scores, [1.0]);
+        assert_eq!(verified, [true]);
+        let claim = "Specifically, the daemon binds to port 7878 by default, which reviewers consider a sensible hardening choice overall.";
+        let (_, _, _, verified) = claim_support(claim, claim, &sources, &chunks);
+        assert_eq!(verified, [true, false]);
     }
 
     #[test]
@@ -4675,9 +4789,12 @@ mod tests {
             "Lunch is served at noon in the cafeteria",
             BACKFILL_MEM_CONTENT,
         ]);
-        let checked =
-            check_numbered_citations("The daemon binds to port 7878 by default [2].", &sources)
-                .unwrap();
+        let checked = check_numbered_citations(
+            "The daemon binds to port 7878 by default [2].",
+            &sources,
+            &MemoryChunks::new(),
+        )
+        .unwrap();
         let Ok(WriteCitations::Checked {
             body,
             citations_json,
@@ -4698,7 +4815,9 @@ mod tests {
         let sources = numbered(&[BACKFILL_MEM_CONTENT, ""]);
         let content = "Quarterly revenue tripled after the marketing launch [1]. \
                        The cafeteria serves lunch at noon every weekday [2].";
-        let Err(counts) = check_numbered_citations(content, &sources).unwrap() else {
+        let Err(counts) =
+            check_numbered_citations(content, &sources, &MemoryChunks::new()).unwrap()
+        else {
             panic!("unsupported citations must be refused");
         };
         assert!(counts.starts_with("0 verified"), "{counts}");

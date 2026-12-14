@@ -8,25 +8,30 @@ use std::path::{Component, Path, PathBuf};
 
 use anyhow::{bail, ensure, Context, Result};
 use clap::{Args, Subcommand, ValueEnum};
+#[cfg(test)]
+use wenlan_types::held_skills::HeldSkillSummary;
+use wenlan_types::held_skills::{HeldSkillScope, HeldSkillStore, HeldSkillsList, SkillSetBy};
+use wenlan_types::rulesync::TO_REVIEW_COMMAND;
 use wenlan_types::rulesync_skill::{
     SaveSkillRequest, SaveSkillResult, SavedSkillFile, SavedSkillScope, SavedSkillTool,
     SkillDeliveryPreview, SkillHold, SkillProposal, SkillProposalChanges, SkillProposalOrigin,
-    SkillProposalsResponse, SkillReviewAction, SkillReviewRequest, MAX_SAVED_SKILL_BYTES,
-    MAX_SAVED_SKILL_FILES, MAX_SAVED_SKILL_FILE_BYTES,
+    SkillProposalsResponse, SkillReviewAction, SkillReviewRequest, VersionMaker,
+    MAX_SAVED_SKILL_BYTES, MAX_SAVED_SKILL_FILES, MAX_SAVED_SKILL_FILE_BYTES,
 };
 use wenlan_types::skill_registry::{
-    InstalledSkillsResponse, LocalSkillsResponse, Scope, SkillImportResult, SkillInstallRequest,
-    SkillInstallResult, SkillPreview, SkillPreviewFile, SkillRemoveResponse, SkillSearchResponse,
-    Verdict,
+    InstalledSkillRow, InstalledSkillsResponse, LocalSkill, LocalSkillsResponse, Scope,
+    SkillImportResult, SkillInstallRequest, SkillInstallResult, SkillPreview, SkillPreviewFile,
+    SkillRemoveResponse, SkillSearchResponse, Verdict,
 };
 use wenlan_types::{
     RemoveRuleRequest, RemoveRuleResponse, SaveRuleRequest, SaveRuleResponse, SkillLineKind,
     SpaceRulesResponse,
 };
 
+use wenlan_core::rulesync_personal::{personal_target, PersonalTarget, PERSONAL_TARGETS};
 use wenlan_core::skill_registry::{printable, without_leading_bom};
 
-use super::rulesync::{file_label, terminal_error, terminal_json};
+use super::rulesync::{file_label, terminal_error, terminal_json, tool_names};
 use crate::client::WenlanClient;
 use crate::output::{print_json, ResolvedFormat};
 
@@ -34,7 +39,21 @@ use crate::output::{print_json, ResolvedFormat};
 #[derive(Subcommand, Debug)]
 pub enum SkillsCmd {
     /// List the skills Wenlan holds (what an AI tool gets from list_skills).
-    List,
+    List {
+        /// Print registry fields and current delivery details as JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Undo a recent share and keep the skill in its original tool only.
+    UndoShare {
+        /// Name shown by `wenlan skills list`.
+        name: String,
+    },
+    /// Share a held skill with every managed AI tool.
+    Share {
+        /// Name shown by `wenlan skills list`.
+        name: String,
+    },
     /// Search skills.sh (what an AI tool gets from search_skills).
     #[command(alias = "find")]
     Search {
@@ -48,7 +67,8 @@ pub enum SkillsCmd {
     /// Show everything in one skill and its safety checks, before installing.
     #[command(alias = "preview")]
     Show {
-        /// The skill as search prints it: owner/repo/skill.
+        /// A name from `wenlan skills list` (the copy Wenlan holds), or
+        /// owner/repo/skill as search prints it (the latest on skills.sh).
         skill: String,
     },
     /// List skills already in your AI tools' folders that Wenlan does not hold.
@@ -66,28 +86,32 @@ pub enum SkillsCmd {
         #[arg(long, value_name = "SPACE")]
         only_in: Option<String>,
     },
-    /// Remove a skill from Wenlan and from the AI tools it was copied to. Asks you first.
+    /// Remove a skill Wenlan holds, took in, or only an AI tool has. Asks you first.
     Remove {
-        /// The skill's name as `wenlan skills list` prints it.
+        /// The skill's name as `wenlan skills list` or `wenlan skills scan` prints it.
         name: String,
+        /// Delete a skill only one AI tool has from this tool only, for example
+        /// `codex` or `muse-code`. Needed when more than one tool has it.
+        #[arg(long, value_name = "TOOL")]
+        tool: Option<String>,
     },
     /// Save your own skill from a Markdown body and optional text files.
     Save(SaveSkillArgs),
     /// List personal skill proposals waiting for your review.
     #[command(hide = true)]
     Pending,
-    /// Show a skill proposal and ask whether to accept or dismiss it.
-    #[command(hide = true)]
+    /// List the skills your AI tools proposed, or accept or dismiss one.
     Review {
-        /// A proposal ID printed by `wenlan rules review`.
-        id: String,
-        #[arg(value_enum)]
-        action: SkillReviewChoice,
+        /// A proposal from the list. Omit to see what is waiting.
+        id: Option<String>,
+        /// What to do with it: accept it into Wenlan, or dismiss it.
+        #[arg(value_enum, requires = "id")]
+        action: Option<SkillReviewChoice>,
         /// Keep an accepted skill for one tool.
-        #[arg(long, value_enum, conflicts_with = "shared")]
+        #[arg(long, value_enum, conflicts_with = "shared", requires = "id")]
         tool: Option<SavedSkillToolArg>,
         /// Share an accepted skill across tools.
-        #[arg(long)]
+        #[arg(long, requires = "id")]
         shared: bool,
     },
 }
@@ -152,10 +176,45 @@ pub async fn run_skills(
     quiet: bool,
     command: Option<SkillsCmd>,
 ) -> Result<()> {
-    match command.unwrap_or(SkillsCmd::List) {
-        SkillsCmd::List => {
-            let held = client.list_skills().await?;
-            show(format, quiet, &held, held_for_a_person)
+    match command.unwrap_or(SkillsCmd::List { json: false }) {
+        SkillsCmd::List { json } => {
+            let held = client.held_skills().await?;
+            if quiet {
+                return Ok(());
+            }
+            let installed = client.list_skills().await?;
+            if json || format == ResolvedFormat::Json {
+                println!("{}", held_skills_json(&held, &installed)?);
+            } else {
+                print!("{}", held_for_a_person(&held, Some(&installed)));
+            }
+            Ok(())
+        }
+        SkillsCmd::UndoShare { name } => {
+            require_undo_share_terminal(
+                std::io::stdin().is_terminal(),
+                std::io::stdout().is_terminal(),
+                &format!("wenlan skills undo-share {}", one_line(&name)),
+            )?;
+            let undone = personal_skill_client(client)?
+                .undo_skill_share(&name)
+                .await
+                .map_err(terminal_error)?;
+            show(format, quiet, &undone, |result| {
+                format!("Keep in {} only: {}\n", result.kept_only_tool, result.name)
+            })
+        }
+        SkillsCmd::Share { name } => {
+            require_undo_share_terminal(
+                std::io::stdin().is_terminal(),
+                std::io::stdout().is_terminal(),
+                &format!("wenlan skills share {}", one_line(name.trim())),
+            )?;
+            let shared = personal_skill_client(client)?
+                .share_skill(name.trim())
+                .await
+                .map_err(terminal_error)?;
+            show(format, quiet, &shared, skill_share_result_for_a_person)
         }
         SkillsCmd::Search { query, warnings } => {
             let query = query.join(" ");
@@ -165,9 +224,37 @@ pub async fn run_skills(
             })
         }
         SkillsCmd::Show { skill } => {
-            let (source, skill_id) = skill_address(&skill)?;
+            let (source, skill_id) = if skill.contains('/') {
+                skill_address(&skill)?
+            } else {
+                let held = client.list_skills().await?;
+                let address = held_skill_address(&held, &skill)?;
+                // What Wenlan holds is what the person's tools get: show that
+                // copy, like `read_skill` does, not a fresh upstream fetch.
+                if let Ok(copy) = client.read_held_skill(skill.trim()).await {
+                    return show(format, quiet, &copy, held_copy_for_a_person);
+                }
+                match address {
+                    Some(address) => address,
+                    None => {
+                        let only = InstalledSkillsResponse {
+                            skills: held
+                                .skills
+                                .into_iter()
+                                .filter(|row| row.skill.name == skill.trim())
+                                .collect(),
+                        };
+                        return show(format, quiet, &only, installed_for_a_person);
+                    }
+                }
+            };
             let preview = client.preview_skill(&source, &skill_id).await?;
-            show(format, quiet, &preview, preview_for_a_person)
+            show(format, quiet, &preview, |preview| {
+                format!(
+                    "Latest on skills.sh, not necessarily the copy Wenlan holds\n\n{}",
+                    preview_for_a_person(preview)
+                )
+            })
         }
         SkillsCmd::Scan => {
             let found = client.scan_local_skills().await?;
@@ -177,7 +264,9 @@ pub async fn run_skills(
         SkillsCmd::Install { skill, only_in } => {
             install(client, format, quiet, &skill, only_in).await
         }
-        SkillsCmd::Remove { name } => remove(client, format, quiet, &name).await,
+        SkillsCmd::Remove { name, tool } => {
+            remove(client, format, quiet, &name, tool.as_deref()).await
+        }
         SkillsCmd::Save(args) => {
             let local = personal_skill_client(client)?;
             let request = skill_save_request(args).map_err(terminal_error)?;
@@ -191,7 +280,12 @@ pub async fn run_skills(
             );
             show(format, quiet, &saved, saved_skill_result_for_a_person)
         }
-        SkillsCmd::Pending => {
+        SkillsCmd::Pending
+        | SkillsCmd::Review {
+            id: None,
+            action: None,
+            ..
+        } => {
             let pending = personal_skill_client(client)?
                 .pending_saved_skills()
                 .await
@@ -204,6 +298,9 @@ pub async fn run_skills(
             tool,
             shared,
         } => {
+            let (Some(id), Some(action)) = (id, action) else {
+                bail!("Say what to do with it: `wenlan skills review <id> accept` or `dismiss`.");
+            };
             let scope = tool
                 .map(Into::into)
                 .or(shared.then_some(SavedSkillScope::Shared));
@@ -223,7 +320,7 @@ pub async fn run_skills(
 fn personal_skill_client(client: &WenlanClient) -> Result<WenlanClient> {
     ensure!(
         !client.names_an_agent() && client.session().is_none(),
-        "Use your own terminal to save or review personal skills. AI tools can propose them with save_skill."
+        "Use your own terminal to share, save or review personal skills. AI tools can propose them with save_skill."
     );
     ensure!(
         std::env::var_os("WENLAN_SPACE")
@@ -231,6 +328,292 @@ fn personal_skill_client(client: &WenlanClient) -> Result<WenlanClient> {
         "WENLAN_SPACE limits this terminal to one Space. Run personal skill commands without WENLAN_SPACE."
     );
     WenlanClient::for_local_rules()
+}
+
+/// Only the person changes a skill's sharing; the refusal names the exact
+/// command to run in their own terminal.
+fn require_undo_share_terminal(
+    stdin_is_terminal: bool,
+    stdout_is_terminal: bool,
+    command: &str,
+) -> Result<()> {
+    ensure!(
+        stdin_is_terminal && stdout_is_terminal,
+        "Only you can change a skill's sharing. Run `{command}` in your own terminal."
+    );
+    Ok(())
+}
+
+fn skill_share_result_for_a_person(
+    result: &wenlan_types::skill_registry::SkillShareResult,
+) -> String {
+    format!(
+        "{} is in {}. Run `wenlan rules status` for delivery details. Undo: wenlan skills undo-share {}\n",
+        one_line(&result.name),
+        tool_names(&result.tools),
+        one_line(&result.name)
+    )
+}
+
+/// "Your skills" for a pipe: the held skills (`held: true`) and the skills a
+/// tool has that Wenlan does not hold yet (`held: false`), each once by name,
+/// the same names an AI tool's `list_skills` and the Skills page show. Each
+/// installed registry entry's fields are on its row. `scope` is always the
+/// registry scope (absent on a row the registry does not hold) and
+/// `heldScope` the held one, so the key means one thing in every row. A
+/// registry entry that is neither held nor in a tool's folder (one that did
+/// not pass its check, for example) is under `registryOnly`, not counted.
+fn held_skills_json(held: &HeldSkillsList, installed: &InstalledSkillsResponse) -> Result<String> {
+    let mut result = serde_json::to_value(held)?;
+    let fields = result.as_object_mut().context("expected the held skills")?;
+    let not_held = fields.remove("notHeld");
+    let rows = fields
+        .get_mut("skills")
+        .and_then(serde_json::Value::as_array_mut)
+        .context("expected skill rows")?;
+    let mut registry: std::collections::BTreeMap<_, _> = installed
+        .skills
+        .iter()
+        .map(|row| (row.skill.name.as_str(), row))
+        .collect();
+    let mut merge = |fields: &mut serde_json::Map<String, serde_json::Value>,
+                     name: Option<&str>|
+     -> Result<()> {
+        let Some(installed) = name.and_then(|name| registry.remove(name)) else {
+            return Ok(());
+        };
+        let legacy = serde_json::to_value(installed)?;
+        for (key, value) in legacy.as_object().context("expected an installed skill")? {
+            if let Some(held_value) = fields.insert(key.clone(), value.clone()) {
+                if held_value != *value && key != "held" {
+                    // Both stores describe the description. Keep the
+                    // registry's original keys for callers of older versions.
+                    let alias = format!("held{}{}", key[..1].to_ascii_uppercase(), &key[1..]);
+                    fields.insert(alias, held_value);
+                }
+            }
+        }
+        Ok(())
+    };
+    for row in rows.iter_mut() {
+        let name = row["name"].as_str().map(str::to_owned);
+        let fields = row.as_object_mut().context("expected a held skill")?;
+        if let Some(scope) = fields.remove("scope") {
+            fields.insert("heldScope".into(), scope);
+        }
+        fields.insert("held".into(), true.into());
+        merge(fields, name.as_deref())?;
+    }
+    for mut row in not_held
+        .and_then(|rows| rows.as_array().cloned())
+        .unwrap_or_default()
+    {
+        let name = row["name"].as_str().map(str::to_owned);
+        let fields = row.as_object_mut().context("expected a skill a tool has")?;
+        fields.insert("held".into(), false.into());
+        merge(fields, name.as_deref())?;
+        rows.push(row);
+    }
+    let left: Vec<_> = installed
+        .skills
+        .iter()
+        .filter(|row| registry.contains_key(row.skill.name.as_str()))
+        .map(|row| {
+            let mut row = serde_json::to_value(row)?;
+            row.as_object_mut()
+                .context("expected an installed skill")?
+                .insert("held".into(), false.into());
+            Ok(row)
+        })
+        .collect::<Result<_>>()?;
+    if !left.is_empty() {
+        fields.insert("registryOnly".into(), left.into());
+    }
+    terminal_json(&result)
+}
+
+#[cfg(test)]
+mod held_skills_json_tests {
+    use super::held_skills_json;
+    use wenlan_types::held_skills::HeldSkillsList;
+    use wenlan_types::skill_registry::InstalledSkillsResponse;
+
+    #[test]
+    fn ux_skill_12_list_json_keeps_registry_fields_with_held_fields() {
+        let held: HeldSkillsList = serde_json::from_value(serde_json::json!({
+            "skills": [{
+                "name": "meeting-notes", "store": "registry",
+                "scope": {"kind": "every"}, "files": [], "shared": true
+            }],
+            "tools": ["codexcli"], "sharedCount": 1
+        }))
+        .unwrap();
+        let installed: InstalledSkillsResponse = serde_json::from_value(serde_json::json!({
+            "skills": [{
+                "name": "meeting-notes", "source": "o/r", "skillId": "meeting-notes",
+                "repoPath": "skills/meeting-notes", "commit": "c", "hash": "h",
+                "verdict": "pass", "scope": {"kind": "all"}, "description": "Notes",
+                "installedAt": 1, "updatedAt": 2, "additions": "Use our template."
+            }]
+        }))
+        .unwrap();
+        let output = held_skills_json(&held, &installed).unwrap();
+        let value: serde_json::Value = serde_json::from_str(&output).unwrap();
+        let skill = &value["skills"][0];
+        assert_eq!(skill["source"], "o/r");
+        assert_eq!(skill["skillId"], "meeting-notes");
+        assert_eq!(skill["repoPath"], "skills/meeting-notes");
+        assert_eq!(skill["additions"], "Use our template.");
+        assert_eq!(skill["scope"]["kind"], "all");
+        assert_eq!(skill["heldScope"]["kind"], "every");
+        assert_eq!(skill["store"], "registry");
+        assert_eq!(skill["shared"], true);
+        assert_eq!(skill["held"], true);
+        assert_eq!(value["sharedCount"], 1);
+    }
+
+    #[test]
+    fn ux_skill_12_list_json_scope_is_the_registry_scope_in_every_row() {
+        let held: HeldSkillsList = serde_json::from_value(serde_json::json!({
+            "skills": [{
+                "name": "own", "store": "personal",
+                "scope": {"kind": "every"}, "files": [], "shared": true
+            }],
+            "tools": ["codexcli"], "sharedCount": 1
+        }))
+        .unwrap();
+        let installed: InstalledSkillsResponse = serde_json::from_value(serde_json::json!({
+            "skills": [{
+                "name": "waiting", "source": "o/r", "skillId": "waiting",
+                "repoPath": "skills/waiting", "commit": "c", "hash": "h",
+                "verdict": "warn", "scope": {"kind": "all"}, "description": "Notes",
+                "installedAt": 1, "updatedAt": 2, "additions": ""
+            }]
+        }))
+        .unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&held_skills_json(&held, &installed).unwrap()).unwrap();
+        let rows = value["skills"].as_array().unwrap();
+        assert_eq!(rows.len(), 1, "{value}");
+        assert_eq!(rows[0]["name"], "own");
+        assert!(rows[0].get("scope").is_none(), "{value}");
+        assert_eq!(rows[0]["heldScope"]["kind"], "every");
+        assert_eq!(rows[0]["held"], true);
+        // Neither held nor in a tool's folder: kept, but not one of the
+        // person's skills.
+        let left = value["registryOnly"].as_array().unwrap();
+        assert_eq!(left[0]["name"], "waiting");
+        assert_eq!(left[0]["scope"]["kind"], "all");
+        assert_eq!(left[0]["verdict"], "warn");
+        assert_eq!(left[0]["held"], false);
+    }
+
+    /// "Your skills" are the held ones and the ones a tool has that Wenlan
+    /// does not hold yet, each once: the same names the daemon lists for an
+    /// AI tool and the Skills page, whatever the registry also knows.
+    #[test]
+    fn ux_skill_12_list_json_names_are_the_held_and_not_held_skills() {
+        let held: HeldSkillsList = serde_json::from_value(serde_json::json!({
+            "skills": [{
+                "name": "own", "store": "personal",
+                "scope": {"kind": "every"}, "files": [], "shared": true
+            }],
+            "notHeld": [
+                {"name": "eli5", "description": "Explain simply.", "tools": ["claudecode", "codexcli"]},
+                {"name": "last30days", "tools": ["claudecode"], "tooLarge": true, "tooLargeIn": ["claudecode"]}
+            ],
+            "tools": ["claudecode", "codexcli"], "sharedCount": 1
+        }))
+        .unwrap();
+        let installed: InstalledSkillsResponse = serde_json::from_value(serde_json::json!({
+            "skills": [{
+                "name": "eli5", "source": "local", "skillId": "eli5",
+                "repoPath": "eli5", "commit": "c", "hash": "h",
+                "verdict": "pass", "scope": {"kind": "all"}, "description": "Explain simply.",
+                "installedAt": 1, "updatedAt": 2, "additions": ""
+            }]
+        }))
+        .unwrap();
+        let value: serde_json::Value =
+            serde_json::from_str(&held_skills_json(&held, &installed).unwrap()).unwrap();
+        let rows = value["skills"].as_array().unwrap();
+        let names: Vec<_> = rows
+            .iter()
+            .map(|row| row["name"].as_str().unwrap())
+            .collect();
+        let mut expected: Vec<_> = held
+            .skills
+            .iter()
+            .map(|skill| skill.name.as_str())
+            .collect();
+        expected.extend(held.not_held.iter().map(|skill| skill.name.as_str()));
+        assert_eq!(names, expected, "{value}");
+        assert_eq!(rows[1]["held"], false);
+        assert_eq!(rows[1]["source"], "local");
+        assert_eq!(rows[2]["tooLarge"], true);
+        assert_eq!(rows[2]["held"], false);
+        assert!(value.get("notHeld").is_none(), "{value}");
+        assert!(value.get("registryOnly").is_none(), "{value}");
+        // The plain list names the same skills.
+        let text = super::held_for_a_person(&held, Some(&installed));
+        for name in expected {
+            assert!(text.contains(&format!("- {name}  ")), "{text}");
+        }
+        // A skill two tools have names both tools, never "Only in" the first.
+        assert!(
+            text.contains("- eli5  In Claude Code and Codex, not held by Wenlan yet"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- last30days  Only in Claude Code, not held by Wenlan yet"),
+            "{text}"
+        );
+        assert!(
+            text.contains("- last30days  Only in Claude Code, not held by Wenlan yet"),
+            "{text}"
+        );
+        assert!(text.contains("too large for Wenlan to take in"), "{text}");
+    }
+
+    /// An installed skill whose safety check did not pass is listed once,
+    /// in no tool, with why and how to remove it from the terminal.
+    #[test]
+    fn ux_skill_12_a_skill_whose_check_did_not_pass_is_listed_once_with_why() {
+        let held: HeldSkillsList = serde_json::from_value(serde_json::json!({
+            "skills": [{
+                "name": "eli5", "store": "registry",
+                "scope": {"kind": "tools", "tools": []}, "files": [], "shared": false,
+                "withheld": true,
+                "reason": "Its safety check did not pass, so Wenlan does not update it in your tools. Remove it, or install it again once its check passes."
+            }],
+            "sharedCount": 0
+        }))
+        .unwrap();
+        let installed: InstalledSkillsResponse = serde_json::from_value(serde_json::json!({
+            "skills": [{
+                "name": "eli5", "source": "example/skills", "skillId": "eli5",
+                "repoPath": "eli5", "commit": "c", "hash": "h",
+                "verdict": "warn", "scope": {"kind": "all"}, "description": null,
+                "installedAt": 1, "updatedAt": 2, "additions": ""
+            }]
+        }))
+        .unwrap();
+        let text = super::held_for_a_person(&held, Some(&installed));
+        assert_eq!(text.matches("- eli5  ").count(), 1, "{text}");
+        assert!(
+            text.contains("- eli5  Not updated by Wenlan, from example/skills"),
+            "{text}"
+        );
+        assert!(text.contains("safety check did not pass"), "{text}");
+        assert!(
+            text.contains("To remove it: wenlan skills remove eli5"),
+            "{text}"
+        );
+        let value: serde_json::Value =
+            serde_json::from_str(&held_skills_json(&held, &installed).unwrap()).unwrap();
+        assert_eq!(value["skills"].as_array().unwrap().len(), 1, "{value}");
+        assert_eq!(value["skills"][0]["withheld"], true);
+    }
 }
 
 fn skill_save_request(args: SaveSkillArgs) -> Result<SaveSkillRequest> {
@@ -370,6 +753,9 @@ pub(super) async fn review_saved_skill(
         skill_review_for_a_person(&proposal, delivery.as_ref())
     );
     let held_change = is_held_change(&proposal);
+    // What "Use the newer one everywhere" did, and how to undo it.
+    let twin_note = (accept && proposal.twin.is_some() && scope == Some(proposal.scope))
+        .then(|| twin_used_line(&proposal));
     let question = if accept {
         ensure!(
             complete_skill_proposal(&proposal),
@@ -381,7 +767,14 @@ pub(super) async fn review_saved_skill(
                 .is_none_or(|delivery| delivery.blocked.is_empty()),
             "Resolve the blocked paths and review this skill again."
         );
-        if is_held_change(&proposal) && scope.unwrap_or(proposal.scope) == SavedSkillScope::Shared {
+        if proposal.twin.is_some() {
+            format!(
+                "Use the newer {} in every tool that has it?",
+                one_line(&proposal.name)
+            )
+        } else if is_held_change(&proposal)
+            && scope.unwrap_or(proposal.scope) == SavedSkillScope::Shared
+        {
             format!("Update {} in all tools?", one_line(&proposal.name))
         } else {
             format!(
@@ -390,6 +783,8 @@ pub(super) async fn review_saved_skill(
                 saved_skill_scope_words(scope.unwrap_or(proposal.scope))
             )
         }
+    } else if proposal.twin.is_some() {
+        format!("Keep each tool's own {}?", one_line(&proposal.name))
     } else if is_held_change(&proposal) {
         format!("Leave out the change to {}?", one_line(&proposal.name))
     } else {
@@ -428,7 +823,32 @@ pub(super) async fn review_saved_skill(
             format!("Left out the change to {}.\n", one_line(name))
         });
     }
+    if let Some(note) = twin_note {
+        return show(format, quiet, &result, |_| note.clone());
+    }
     show(format, quiet, &result, saved_skill_result_for_a_person)
+}
+
+/// "Now using the newer Eli5 in Claude Code and Codex. Restore brings back the older one."
+fn twin_used_line(proposal: &SkillProposal) -> String {
+    let mut tools: Vec<&str> = proposal
+        .twin
+        .iter()
+        .map(|twin| twin.newer)
+        .map(|tool| tool.display_name())
+        .collect();
+    if let Some(twin) = &proposal.twin {
+        tools.extend(twin.older.iter().map(|tool| tool.display_name()));
+    }
+    let list = match tools.as_slice() {
+        [] => String::new(),
+        [only] => (*only).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    };
+    format!(
+        "Now using the newer {} in {list}. Restore brings back the older one.\n",
+        human_name(&one_line(&proposal.name))
+    )
 }
 
 fn complete_skill_preview(files: &[SkillPreviewFile]) -> bool {
@@ -456,9 +876,12 @@ fn skill_review_for_a_person(
     if let Some(changes) = &proposal.changes {
         push_skill_changes(&mut out, changes);
     }
-    // Another AI tool's different version waits beside this one.
+    // Other versions wait beside this one, each said once with who made it.
+    if !proposal.other_versions.is_empty() {
+        out.push_str("\nOther versions\n");
+    }
     for other in &proposal.other_versions {
-        out.push_str("\nAnother AI tool saved a different version\n");
+        out.push_str(&format!("\n{}\n", version_maker_words(other)));
         push_skill_preview_files(&mut out, &other.files);
         if let Some(changes) = &other.changes {
             push_skill_changes(&mut out, changes);
@@ -529,7 +952,16 @@ fn skill_review_for_a_person(
         if !delivery.blocked.is_empty() {
             out.push_str("\nDelivery blocked\n");
             for reason in &delivery.blocked {
-                out.push_str(&format!("- {}\n", one_line(reason)));
+                let own = delivery.blocked_own_copy.contains(reason);
+                out.push_str(&format!(
+                    "- {}{}\n",
+                    one_line(reason),
+                    if own {
+                        " (this tool keeps its own, different copy of the skill, so this skill can only stay in the tool it came from or be left out)"
+                    } else {
+                        ""
+                    }
+                ));
             }
         }
     }
@@ -589,7 +1021,18 @@ pub(super) fn skill_proposal_summary(proposal: &SkillProposal) -> String {
         "{}  {} ({})\nFrom {origin}\n{}",
         one_line(&proposal.id),
         one_line(&proposal.name),
-        saved_skill_scope_words(proposal.scope),
+        match proposal.scope {
+            // The same change in several tools: the answer covers them all.
+            SavedSkillScope::Tool { tool } if !proposal.same_in.is_empty() => {
+                let mut tools: Vec<&str> = std::iter::once(tool)
+                    .chain(proposal.same_in.iter().copied())
+                    .map(|tool| tool.display_name())
+                    .collect();
+                let last = tools.pop().unwrap_or_default();
+                format!("{} and {last} only", tools.join(", "))
+            }
+            scope => saved_skill_scope_words(scope),
+        },
         if proposal.changes.is_some() {
             "Changes since the last managed copy.\n"
         } else {
@@ -640,11 +1083,33 @@ fn human_name(slug: &str) -> String {
         .join(" ")
 }
 
+/// "Eli5 differs between Codex and Claude Code", or "and 2 others".
+pub(super) fn twin_title(name: &str, twin: &wenlan_types::rulesync_skill::SkillTwin) -> String {
+    let second = match twin.older.as_slice() {
+        [only] => only.display_name().to_owned(),
+        others => format!("{} others", others.len()),
+    };
+    format!(
+        "{name} differs between {} and {second}",
+        twin.newer.display_name()
+    )
+}
+
 /// One plain line for a waiting skill, with the start of its ID: what the
 /// lists show. The changes and the text come with the ID, on request.
 pub(super) fn skill_proposal_line(proposal: &SkillProposal) -> String {
     let id: String = proposal.id.chars().take(8).collect();
     let name = human_name(&one_line(&proposal.name));
+    if let Some(twin) = &proposal.twin {
+        return format!(
+            "{}  {}\n  {}'s copy is newer. `wenlan rules review {}` shows the changes: answer `newer` to use it in {}, or `keep` to leave each tool's own.\n",
+            one_line(&id),
+            twin_title(&name, twin),
+            twin.newer.display_name(),
+            one_line(&id),
+            if twin.older.len() == 1 { twin.older[0].display_name().to_owned() } else { "the other tools".to_owned() },
+        );
+    }
     let what = match &proposal.origin {
         SkillProposalOrigin::Agent { .. } => {
             let (change, by) = (
@@ -660,6 +1125,18 @@ pub(super) fn skill_proposal_line(proposal: &SkillProposal) -> String {
             } else {
                 format!("new skill suggested {by}")
             }
+        }
+        SkillProposalOrigin::Tool { tool } if !proposal.same_in.is_empty() => {
+            // The same change in several tools is one item (UX-SKILL-53).
+            let mut tools: Vec<&str> = std::iter::once(*tool)
+                .chain(proposal.same_in.iter().copied())
+                .map(|tool| tool.display_name())
+                .collect();
+            let last = tools.pop().unwrap_or_default();
+            format!(
+                "changed the same way in the {} and {last} skills folders",
+                tools.join(", ")
+            )
         }
         SkillProposalOrigin::Tool { tool } => {
             format!("changed in the {} skills folder", tool.display_name())
@@ -679,10 +1156,22 @@ pub(super) fn skill_proposal_line(proposal: &SkillProposal) -> String {
     }
     if !proposal.other_versions.is_empty() || !proposal.also_saved_by.is_empty() {
         line.push_str(
-            "  Another AI tool saved a different version: you choose. `wenlan rules review <id>` shows it; leaving this one out brings it up.\n",
+            "  Another version of this skill is waiting: you choose. `wenlan rules review <id>` shows it; leaving this one out brings it up.\n",
         );
     }
     line
+}
+
+/// Who made a version that waits beside a card, in plain words.
+fn version_maker_words(version: &SkillProposal) -> String {
+    match version.made_by() {
+        VersionMaker::Tool(tool) if matches!(version.origin, SkillProposalOrigin::Tool { .. }) => {
+            format!("{}'s own copy", tool.display_name())
+        }
+        VersionMaker::Tool(tool) => format!("Saved by {}", tool.display_name()),
+        VersionMaker::AiTool => "Saved by an AI tool on this computer".into(),
+        VersionMaker::WebApp => "Saved from a web AI app".into(),
+    }
 }
 
 fn pending_skills_for_a_person(pending: &SkillProposalsResponse) -> String {
@@ -702,7 +1191,7 @@ fn pending_skills_for_a_person(pending: &SkillProposalsResponse) -> String {
         .any(|proposal| !is_held_change(proposal));
     if changes {
         out.push_str(&format!(
-            "\n{}wenlan rules review <id> <update|leave-out>`.\n",
+            "\n{}wenlan skills review <id> accept` or `wenlan skills review <id> dismiss`.\n",
             if new {
                 "For a change: `"
             } else {
@@ -712,7 +1201,7 @@ fn pending_skills_for_a_person(pending: &SkillProposalsResponse) -> String {
     }
     if new {
         out.push_str(&format!(
-            "{}wenlan rules review <id> <all-tools|tool-only|dismiss>`.\n",
+            "{}wenlan skills review <id> accept --shared`, `wenlan skills review <id> accept --tool <tool>` or `wenlan skills review <id> dismiss`.\n",
             if changes {
                 "For a new skill: `"
             } else {
@@ -775,6 +1264,24 @@ fn skill_address(skill: &str) -> Result<(String, String)> {
     }
 }
 
+/// The skills.sh address of a held skill, `None` for one taken from this
+/// computer (it has nothing to fetch), and an error naming the way to see
+/// the names for a name Wenlan does not hold.
+fn held_skill_address(
+    held: &InstalledSkillsResponse,
+    name: &str,
+) -> Result<Option<(String, String)>> {
+    let name = name.trim();
+    let Some(row) = held.skills.iter().find(|row| row.skill.name == name) else {
+        bail!(
+            "Wenlan holds no skill named {}. `wenlan skills list` prints the names.",
+            one_line(name)
+        );
+    };
+    Ok((row.skill.source != "local")
+        .then(|| (row.skill.source.clone(), row.skill.skill_id.clone())))
+}
+
 /// One line of such text: line breaks become spaces too.
 pub(super) fn one_line(text: &str) -> String {
     printable(text)
@@ -798,13 +1305,7 @@ fn scope_words(scope: &Scope) -> String {
     }
 }
 
-fn held_for_a_person(held: &InstalledSkillsResponse) -> String {
-    if held.skills.is_empty() {
-        return "Wenlan holds no skills yet.\n\
-                Find one: wenlan skills search <what your AI tools should do>\n\
-                Take in the ones your AI tools already have: wenlan skills scan\n"
-            .to_string();
-    }
+fn installed_for_a_person(held: &InstalledSkillsResponse) -> String {
     let mut out = "Your skills\n\n".to_string();
     for row in &held.skills {
         let skill = &row.skill;
@@ -831,6 +1332,173 @@ fn held_for_a_person(held: &InstalledSkillsResponse) -> String {
         }
     }
     out
+}
+
+fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsResponse>) -> String {
+    if held.skills.is_empty() && held.not_held.is_empty() {
+        return format!(
+            "Wenlan holds no skills yet. ({} shared across all tools)\n\
+                Find one: wenlan skills search <what your AI tools should do>\n\
+                Take in the ones your AI tools already have: wenlan skills scan\n",
+            held.shared_count
+        );
+    }
+    let mut out = format!(
+        "Your skills\n\n{} shared across all tools\n\n",
+        held.shared_count
+    );
+    for receipt in &held.auto_shared {
+        if receipt.complete {
+            out.push_str(&format!(
+                "Now in every tool: {}. Undo: wenlan skills undo-share {}\n",
+                one_line(&receipt.name),
+                one_line(&receipt.name)
+            ));
+        } else {
+            out.push_str(&format!(
+                "Only reached some tools: {}. {}Run `wenlan skills list --json` to see which tools have it. Undo: wenlan skills undo-share {}\n",
+                one_line(&receipt.name),
+                receipt.reason.as_deref().map(|reason| format!("{} ", one_line(reason))).unwrap_or_default(),
+                one_line(&receipt.name)
+            ));
+        }
+    }
+    if !held.auto_shared.is_empty() {
+        out.push('\n');
+    }
+    for row in &held.skills {
+        let registry_row = installed.and_then(|installed| {
+            installed
+                .skills
+                .iter()
+                .find(|entry| entry.skill.name == row.name)
+        });
+        let set_by = row.set_by.as_ref().map(|set_by| match set_by {
+            SkillSetBy::PersonInTool { tool } => {
+                format!("added by you in {}", tool_display_name(tool))
+            }
+            SkillSetBy::Saved => "saved by you".to_owned(),
+            SkillSetBy::Installed { source } => format!("installed from {}", one_line(source)),
+            SkillSetBy::Wenlan => "Wenlan's own skill".to_owned(),
+        });
+        let from = set_by.unwrap_or_else(|| match row.store {
+            HeldSkillStore::Personal => "from your tool files".to_owned(),
+            HeldSkillStore::Saved => "saved by you".to_owned(),
+            HeldSkillStore::Registry => registry_row.map_or_else(
+                || "from skills.sh".to_owned(),
+                |entry| format!("from {}", one_line(&entry.skill.source)),
+            ),
+            HeldSkillStore::Builtin => "built into Wenlan".to_owned(),
+        });
+        let scope = match &row.scope {
+            _ if row.withheld => "Not updated by Wenlan".to_owned(),
+            // A copy the person removed from a tool by hand: not in every tool.
+            _ if !row.left_out.is_empty() => "Not in every tool".to_owned(),
+            HeldSkillScope::Every => "All tools".to_owned(),
+            HeldSkillScope::Tools { .. } => row
+                .only_tool
+                .as_deref()
+                .map(|tool| format!("Only in {}", one_line(tool)))
+                .unwrap_or_else(|| "Some tools".into()),
+            HeldSkillScope::Space { name } => format!("Only in {}", one_line(name)),
+        };
+        out.push_str(&format!("- {}  {}, {from}\n", one_line(&row.name), scope));
+        if let Some(description) = row.description.as_deref().filter(|d| !d.trim().is_empty()) {
+            out.push_str(&format!("  {}\n", one_line(description)));
+        }
+        if let Some(reason) = row
+            .reason
+            .as_deref()
+            .filter(|reason| !reason.trim().is_empty())
+        {
+            out.push_str(&format!("  {}\n", one_line(reason)));
+            // The terminal names its own way to remove it.
+            if row.withheld {
+                out.push_str(&format!(
+                    "  To remove it: wenlan skills remove {}\n",
+                    one_line(&row.name)
+                ));
+            }
+            // The daemon's reason fits every surface; the terminal adds its
+            // own way to put back a copy the person removed from a tool, or
+            // to copy a skill that is meant for every tool.
+            if !row.left_out.is_empty() {
+                out.push_str(&format!(
+                    "  To put it back: wenlan skills share {}\n",
+                    one_line(&row.name)
+                ));
+            } else if !row.shared && matches!(row.scope, HeldSkillScope::Every) {
+                out.push_str(&format!(
+                    "  To copy it now: {}\n",
+                    wenlan_types::rulesync::SYNC_COMMAND
+                ));
+            }
+        }
+        if registry_row.is_some_and(|entry| !entry.additions.trim().is_empty()) {
+            out.push_str("  with your additions\n");
+        }
+    }
+    // A tool's own skills that Wenlan does not hold yet are the person's too:
+    // the same list an AI tool and the Skills page show.
+    for row in &held.not_held {
+        let names: Vec<String> = row
+            .tools
+            .iter()
+            .map(|tool| tool_display_name(tool))
+            .collect();
+        let place = match names.as_slice() {
+            [] => "Only in one tool".to_owned(),
+            [one] => format!("Only in {one}"),
+            many => format!("In {}", and_list(many)),
+        };
+        out.push_str(&format!(
+            "- {}  {place}, not held by Wenlan yet\n",
+            one_line(&row.name)
+        ));
+        if let Some(description) = row.description.as_deref().filter(|d| !d.trim().is_empty()) {
+            out.push_str(&format!("  {}\n", one_line(description)));
+        }
+        if row.too_large {
+            let large: Vec<String> = row
+                .too_large_in
+                .iter()
+                .map(|tool| tool_display_name(tool))
+                .collect();
+            if names.len() > 1 && !large.is_empty() {
+                out.push_str(&format!(
+                    "  The copy in {} is too large for Wenlan to take in, so it stays there.\n",
+                    and_list(&large)
+                ));
+            } else {
+                out.push_str(
+                    "  It is too large for Wenlan to take in, so it stays in that tool.\n",
+                );
+            }
+        } else {
+            out.push_str(&format!(
+                "  To take it in: wenlan skills import {}\n",
+                one_line(&row.name)
+            ));
+        }
+    }
+    out
+}
+
+/// A tool's name as a person reads it; an unknown id is shown as it is.
+fn tool_display_name(tool: &str) -> String {
+    wenlan_core::rulesync_personal::personal_target(tool).map_or_else(
+        || one_line(tool),
+        |target| target.tool.display_name().to_owned(),
+    )
+}
+
+/// "A", "A and B", "A, B and C".
+fn and_list(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
 }
 
 fn found_for_a_person(query: &str, found: &SkillSearchResponse, warnings: bool) -> String {
@@ -878,6 +1546,28 @@ fn found_for_a_person(query: &str, found: &SkillSearchResponse, warnings: bool) 
     if !shown.is_empty() {
         out.push_str("\nLook at one before installing: wenlan skills show <owner/repo/skill>\n");
     }
+    out
+}
+
+fn held_copy_for_a_person(copy: &wenlan_types::held_skills::HeldSkillRead) -> String {
+    let mut out = format!("Wenlan's copy of {}\n", one_line(&copy.name));
+    if let Some(description) = copy.description.as_deref().filter(|d| !d.trim().is_empty()) {
+        out.push_str(&format!("{}\n", one_line(description)));
+    }
+    out.push_str(&format!("\n{}\n", printable(&copy.text).trim_end()));
+    let others: Vec<_> = copy
+        .files
+        .iter()
+        .filter(|file| file.path != copy.file)
+        .map(|file| one_line(&file.path))
+        .collect();
+    if !others.is_empty() {
+        out.push_str(&format!(
+            "\nOther files in this skill, kept with it by Wenlan: {}\n",
+            others.join(", ")
+        ));
+    }
+    out.push_str("Wenlan copies this skill into your AI tools' skill folders.\n");
     out
 }
 
@@ -1048,22 +1738,24 @@ fn import_result_for_a_person(result: &SkillImportResult) -> String {
 /// the person may ask (UX-SKILL-13): the command must be typed by them in a
 /// terminal, where they can read what is shown and answer. A pipe, a script
 /// or an AI tool that named itself is refused before anything is asked of
-/// the daemon, and there is no flag that answers for the person.
+/// the daemon, and there is no flag that answers for the person. The refusal
+/// names `command`, the exact command to type, so it needs no app.
 fn require_the_person_at_a_terminal(
     stdin_is_terminal: bool,
     stdout_is_terminal: bool,
     names_an_agent: bool,
+    command: &str,
 ) -> Result<()> {
     if names_an_agent {
         bail!(
             "only the person can install, take in or remove a skill, and this command is running \
-             as an AI tool. Ask them to run it in their own terminal or to use the Wenlan app"
+             as an AI tool. Ask them to run `{command}` in their own terminal"
         );
     }
     if !stdin_is_terminal || !stdout_is_terminal {
         bail!(
-            "only the person can install, take in or remove a skill: run this in a terminal and \
-             answer the question yourself (there is no flag to skip it), or use the Wenlan app"
+            "only the person can install, take in or remove a skill: run `{command}` in your own \
+             terminal and answer the question yourself (there is no flag to skip it)"
         );
     }
     Ok(())
@@ -1137,6 +1829,7 @@ async fn install(
         std::io::stdin().is_terminal(),
         std::io::stdout().is_terminal(),
         client.names_an_agent(),
+        &format!("wenlan skills install {}", one_line(skill.trim())),
     )?;
     let scope = match only_in.map(|name| name.trim().to_string()) {
         Some(name) if !name.is_empty() => Scope::Space { name },
@@ -1181,10 +1874,15 @@ async fn import(
     quiet: bool,
     names: Vec<String>,
 ) -> Result<()> {
+    let command = std::iter::once("wenlan skills import".to_string())
+        .chain(names.iter().map(|name| one_line(name)))
+        .collect::<Vec<_>>()
+        .join(" ");
     require_the_person_at_a_terminal(
         std::io::stdin().is_terminal(),
         std::io::stdout().is_terminal(),
         client.names_an_agent(),
+        &command,
     )?;
     let mut found = client.scan_local_skills().await?;
     if !names.is_empty() {
@@ -1234,10 +1932,168 @@ async fn import(
 }
 
 fn removed_for_a_person(removed: &SkillRemoveResponse) -> String {
-    format!(
-        "Removed {}. Your own folders were left alone.\n",
-        one_line(&removed.removed)
-    )
+    let name = one_line(&removed.removed);
+    let mut out = match removed.undo_id {
+        Some(_) => format!("Removed {name}.\n"),
+        None => format!("Removed {name}. Your own folders were left alone.\n"),
+    };
+    for folder in &removed.folders {
+        out.push_str(&format!("  {}\n", one_line(folder)));
+    }
+    if !removed.kept.is_empty() {
+        out.push_str(&format!(
+            "A copy you changed was kept in {}.\n",
+            tool_names(&removed.kept)
+        ));
+    }
+    if let Some(id) = &removed.undo_id {
+        out.push_str(&format!("To undo: {TO_REVIEW_COMMAND} {}\n", one_line(id)));
+    }
+    out
+}
+
+/// The tool a person named by its rules id (`musecode`), agent id
+/// (`muse-code`) or display name (`Muse Code`), in any case.
+fn named_skill_tool(tool: &str) -> Option<&'static PersonalTarget> {
+    let tool = tool.trim();
+    PERSONAL_TARGETS.iter().find(|target| {
+        target.id.eq_ignore_ascii_case(tool)
+            || target.agent.eq_ignore_ascii_case(tool)
+            || target.tool.display_name().eq_ignore_ascii_case(tool)
+    })
+}
+
+/// What a removal deletes and where, said before the person is asked.
+#[derive(Debug, PartialEq, Eq)]
+struct RemovalPlan {
+    lines: Vec<String>,
+    question: String,
+    /// The one tool to remove from, by rules id, when the person named it.
+    tool: Option<&'static str>,
+    /// Authorizes removal from every matching shared tool folder.
+    shared: bool,
+    expected_folders: Option<Vec<String>>,
+}
+
+/// Where the skill is kept decides what its removal deletes: Wenlan's own
+/// (installed or saved), then one Wenlan took in, then one only a tool has.
+/// `local` is the tool-folder scan's entry for the name.
+fn removal_plan(
+    name: &str,
+    tool: Option<&'static PersonalTarget>,
+    held: Option<&InstalledSkillRow>,
+    managed: bool,
+    local: &[LocalSkill],
+    folders: Option<&[String]>,
+    shared: bool,
+) -> Result<RemovalPlan> {
+    let folder_list = folders.unwrap_or(&[]);
+    let name = one_line(name);
+    let keeps_it = || {
+        anyhow::anyhow!(
+            "Wenlan keeps {name} for every tool. Remove it without --tool, and it leaves them all."
+        )
+    };
+    if let Some(row) = held {
+        if tool.is_some() {
+            return Err(keeps_it());
+        }
+        let from = if row.skill.source == "local" {
+            "from this computer".to_string()
+        } else {
+            format!("from {}", one_line(&row.skill.source))
+        };
+        let mut lines = vec![format!(
+            "{}  {}, {from}",
+            one_line(&row.skill.name),
+            scope_words(&row.skill.scope)
+        )];
+        lines.extend(folder_list.iter().map(|folder| one_line(folder)));
+        if !row.additions.trim().is_empty() {
+            lines.push("It has your additions. They are removed with it.".to_string());
+        }
+        return Ok(RemovalPlan {
+            lines,
+            question: if shared {
+                format!("Remove {name} from Wenlan and its shared tool folders?")
+            } else {
+                format!("Remove {name} from Wenlan and from each AI tool Wenlan copied it to?")
+            },
+            tool: None,
+            shared,
+            expected_folders: folders.map(|folders| folders.to_vec()),
+        });
+    }
+    if managed {
+        if tool.is_some() {
+            return Err(keeps_it());
+        }
+        let mut lines = vec![format!(
+            "Removes {name} from Wenlan and from every tool Wenlan copied it to. \
+                 A copy you changed in a tool is kept."
+        )];
+        lines.extend(folder_list.iter().map(|folder| one_line(folder)));
+        return Ok(RemovalPlan {
+            lines,
+            question: if shared {
+                format!("Remove {name} from Wenlan and its shared tool folders?")
+            } else {
+                format!("Remove {name} from Wenlan and your AI tools?")
+            },
+            tool: None,
+            shared,
+            expected_folders: folders.map(|folders| folders.to_vec()),
+        });
+    }
+    let target = tool;
+    let matching: Vec<_> = local
+        .iter()
+        .filter(|skill| skill.name == name)
+        .filter(|skill| target.is_none_or(|target| skill.tool.as_deref() == Some(target.id)))
+        .collect();
+    if matching.is_empty() && folder_list.is_empty() && target.is_none() {
+        bail!(
+            "Wenlan holds no skill named {name:?} and none of your AI tools has one. See them \
+             with: wenlan skills list, wenlan skills scan"
+        );
+    }
+    let named = target.or_else(|| {
+        (matching.len() == 1)
+            .then(|| matching[0].tool.as_deref().and_then(personal_target))
+            .flatten()
+    });
+    let tool_name = if shared {
+        "the shared skills folder"
+    } else {
+        named.map_or("your AI tool", |target| target.tool.display_name())
+    };
+    let mut lines = vec![format!("Deletes the folder {name} from {tool_name}.")];
+    lines.extend(folder_list.iter().map(|folder| one_line(folder)));
+    Ok(RemovalPlan {
+        lines,
+        question: if shared {
+            format!("Delete {name} from all of these shared tool folders?")
+        } else {
+            format!("Delete {name} from {tool_name}?")
+        },
+        tool: target.map(|target| target.id),
+        shared,
+        expected_folders: folders.map(|folders| folders.to_vec()),
+    })
+}
+
+fn needs_removal_preview(
+    held: Option<&InstalledSkillRow>,
+    saved: bool,
+    taken_in: bool,
+    local: &[LocalSkill],
+    tool_selected: bool,
+) -> bool {
+    tool_selected || (held.is_none() && !saved && (taken_in || !local.is_empty()))
+}
+
+fn is_saved_skill_store(store: HeldSkillStore) -> bool {
+    store == HeldSkillStore::Saved
 }
 
 async fn remove(
@@ -1245,42 +2101,104 @@ async fn remove(
     format: ResolvedFormat,
     quiet: bool,
     name: &str,
+    tool: Option<&str>,
 ) -> Result<()> {
+    let command = match tool {
+        Some(tool) => format!(
+            "wenlan skills remove {} --tool {}",
+            one_line(name),
+            one_line(tool)
+        ),
+        None => format!("wenlan skills remove {}", one_line(name)),
+    };
     require_the_person_at_a_terminal(
         std::io::stdin().is_terminal(),
         std::io::stdout().is_terminal(),
         client.names_an_agent(),
+        &command,
     )?;
+    let tool = tool
+        .map(|tool| {
+            named_skill_tool(tool)
+                .with_context(|| format!("Wenlan does not know a tool called {}.", one_line(tool)))
+        })
+        .transpose()?;
     let held = client.list_skills().await?;
-    let Some(row) = held.skills.iter().find(|row| row.skill.name == name) else {
-        bail!("Wenlan holds no skill named {name:?}. See them with: wenlan skills list");
-    };
-    let from = if row.skill.source == "local" {
-        "from this computer".to_string()
+    let row = tool
+        .is_none()
+        .then(|| held.skills.iter().find(|row| row.skill.name == name))
+        .flatten();
+    let (saved, taken_in, local) = if row.is_some() {
+        (false, false, Vec::new())
+    } else if tool.is_some() {
+        let local = client
+            .scan_local_skills()
+            .await?
+            .skills
+            .into_iter()
+            .filter(|skill| skill.name == name)
+            .collect();
+        (false, false, local)
     } else {
-        format!("from {}", one_line(&row.skill.source))
+        let held_by_person = client.held_skills_as_person().await?;
+        let store = held_by_person
+            .skills
+            .iter()
+            .find(|skill| skill.name == name)
+            .map(|skill| skill.store);
+        let saved = store.is_some_and(is_saved_skill_store);
+        let taken_in = store == Some(HeldSkillStore::Personal);
+        let local = if saved {
+            Vec::new()
+        } else {
+            client
+                .scan_local_skills()
+                .await?
+                .skills
+                .into_iter()
+                .filter(|skill| skill.name == name)
+                .collect()
+        };
+        (saved, taken_in, local)
     };
-    println!(
-        "{}  {}, {from}",
-        one_line(&row.skill.name),
-        scope_words(&row.skill.scope)
-    );
-    if !row.additions.trim().is_empty() {
-        println!("It has your additions. They are removed with it.");
+    let preview = if needs_removal_preview(row, saved, taken_in, &local, tool.is_some()) {
+        Some(
+            client
+                .preview_remove_skill_as_person(name, tool.map(|target| target.id))
+                .await?,
+        )
+    } else {
+        None
+    };
+    let plan = removal_plan(
+        name,
+        tool,
+        row,
+        saved || taken_in,
+        &local,
+        preview.as_ref().map(|preview| preview.folders.as_slice()),
+        preview.as_ref().is_some_and(|preview| preview.shared),
+    )?;
+    for line in &plan.lines {
+        println!("{line}");
     }
     println!();
     if !person_says_yes(
         &mut std::io::stdin().lock(),
         &mut std::io::stdout(),
-        &format!(
-            "Remove {} from Wenlan and from each AI tool Wenlan copied it to?",
-            one_line(&row.skill.name)
-        ),
+        &plan.question,
     )? {
         println!("Nothing was removed.");
         return Ok(());
     }
-    let removed = client.remove_skill_as_person(&row.skill.name).await?;
+    let removed = client
+        .remove_skill_as_person(
+            name,
+            plan.tool,
+            plan.shared,
+            plan.expected_folders.as_deref(),
+        )
+        .await?;
     show(format, quiet, &removed, removed_for_a_person)
 }
 
@@ -1498,7 +2416,7 @@ pub async fn read_space_rules(
     quiet: bool,
 ) -> Result<()> {
     let response = client.read_space_rules().await?;
-    if response.lines.is_empty() {
+    if response.lines.is_empty() && response.repo_rules.is_none() {
         if !quiet {
             println!("{}", no_rules_line(&response.space_name));
         }
@@ -1508,7 +2426,12 @@ pub async fn read_space_rules(
         // Piped output and `--format json` keep every field: an AI tool needs
         // the rule ids to report a rule that changed its plan.
         ResolvedFormat::Json => print_json(&response)?,
-        ResolvedFormat::Table => print!("{}", rules_for_a_person(&response)),
+        // These are only the rules that come from pages; say where the rest are,
+        // so this list is not read as all of the person's rules.
+        ResolvedFormat::Table => print!(
+            "{}\nThese come from your pages. {TOOL_RULES_HINT}\n",
+            rules_for_a_person(&response)
+        ),
     }
     Ok(())
 }
@@ -1572,6 +2495,15 @@ fn rules_for_a_person(response: &SpaceRulesResponse) -> String {
             line.source_page_title
         ));
     }
+    // The repository's own file applies here too; the terminal names it,
+    // and `--format json` carries its text (UX-SKILL-47).
+    if let Some(own) = &response.repo_rules {
+        let lines = own.lines().filter(|line| !line.trim().is_empty()).count();
+        out.push_str(&format!(
+            "\nThis repository's own AGENTS.md applies here too ({lines} {}).\n",
+            if lines == 1 { "line" } else { "lines" }
+        ));
+    }
     out
 }
 
@@ -1611,6 +2543,249 @@ mod tests {
         .is_err());
         assert!(
             SkillsInput::try_parse_from(["skills", "review", "card", "accept", "--yes"]).is_err()
+        );
+    }
+
+    #[test]
+    fn ux_skill_42_share_is_a_named_person_action_and_prints_undo() {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        struct SkillsInput {
+            #[command(subcommand)]
+            command: SkillsCmd,
+        }
+
+        assert!(matches!(
+            SkillsInput::try_parse_from(["skills", "share", "example"])
+                .unwrap()
+                .command,
+            SkillsCmd::Share { name } if name == "example"
+        ));
+        let refused = require_undo_share_terminal(false, true, "wenlan skills share example")
+            .unwrap_err()
+            .to_string();
+        assert_eq!(
+            refused,
+            "Only you can change a skill's sharing. Run `wenlan skills share example` in your own terminal."
+        );
+        assert!(require_undo_share_terminal(true, false, "wenlan skills share example").is_err());
+        assert!(require_undo_share_terminal(true, true, "wenlan skills share example").is_ok());
+        assert_eq!(
+            skill_share_result_for_a_person(&wenlan_types::skill_registry::SkillShareResult {
+                name: "example".into(),
+                tools: vec!["Claude Code".into(), "Codex".into()],
+            }),
+            "example is in Claude Code and Codex. Run `wenlan rules status` for delivery details. Undo: wenlan skills undo-share example\n"
+        );
+    }
+
+    #[test]
+    fn ux_skill_42_cli_undo_share_names_the_skill_and_done_line() {
+        use clap::Parser;
+
+        #[derive(Parser)]
+        struct SkillsInput {
+            #[command(subcommand)]
+            command: SkillsCmd,
+        }
+
+        let parsed = SkillsInput::try_parse_from(["skills", "undo-share", "example"]).unwrap();
+        assert!(matches!(parsed.command, SkillsCmd::UndoShare { name } if name == "example"));
+        let refused = require_undo_share_terminal(false, true, "wenlan skills undo-share example")
+            .unwrap_err()
+            .to_string();
+        assert!(
+            refused.contains("Run `wenlan skills undo-share example`"),
+            "{refused}"
+        );
+        assert!(!refused.contains("app"), "{refused}");
+        assert!(
+            require_undo_share_terminal(true, false, "wenlan skills undo-share example").is_err()
+        );
+        assert!(
+            require_undo_share_terminal(true, true, "wenlan skills undo-share example").is_ok()
+        );
+        let held = HeldSkillsList {
+            skills: vec![HeldSkillSummary {
+                name: "example".into(),
+                description: None,
+                store: HeldSkillStore::Personal,
+                scope: HeldSkillScope::Every,
+                files: vec![],
+                version: "v1".into(),
+                last_suggestion: None,
+                delivered: None,
+                shared: true,
+                reason: None,
+                only_tool_id: None,
+                only_tool: None,
+                withheld: false,
+                left_out: Vec::new(),
+                set_by: None,
+            }],
+            tools: vec!["claudecode".into(), "codexcli".into()],
+            shared_count: 1,
+            auto_shared: vec![wenlan_types::held_skills::HeldSkillsAutoShare {
+                name: "example".into(),
+                tools: vec!["claudecode".into(), "codexcli".into()],
+                only_tool_id: "claudecode".into(),
+                only_tool: "Claude Code".into(),
+                complete: true,
+                reason: None,
+            }],
+            not_held: vec![],
+        };
+        assert!(held_for_a_person(&held, None)
+            .contains("Now in every tool: example. Undo: wenlan skills undo-share example"));
+        let mut partial = held;
+        partial.auto_shared[0].complete = false;
+        partial.auto_shared[0].reason = Some("Codex could not be reached.".into());
+        let text = held_for_a_person(&partial, None);
+        assert!(text.contains("Only reached some tools: example. Codex could not be reached."));
+        assert!(!text.contains("Now in every tool: example"));
+        partial.auto_shared[0].reason = None;
+        assert!(held_for_a_person(&partial, None).contains(
+            "Only reached some tools: example. Run `wenlan skills list --json` to see which tools have it."
+        ));
+
+        // The daemon's plain reason is printed as is; the terminal adds its
+        // own command for a skill meant for every tool that is not in all.
+        partial.auto_shared.clear();
+        partial.skills[0].shared = false;
+        partial.skills[0].reason = Some(
+            "This skill is not in every AI tool's folder yet. Syncing your tools copies it to the rest."
+                .into(),
+        );
+        let text = held_for_a_person(&partial, None);
+        assert!(
+            text.contains(
+                "  This skill is not in every AI tool's folder yet. Syncing your tools copies it to the rest.\n  To copy it now: wenlan rules status --sync\n"
+            ),
+            "{text}"
+        );
+        partial.skills[0].scope = HeldSkillScope::Tools {
+            tools: vec!["claudecode".into()],
+        };
+        partial.skills[0].reason = Some("You chose to keep this skill only in Claude Code.".into());
+        assert!(!held_for_a_person(&partial, None).contains("To copy it now"));
+
+        // A copy the person removed from one tool: the terminal names the
+        // command that puts it back, not a sync (which leaves it out).
+        partial.skills[0].scope = HeldSkillScope::Every;
+        partial.skills[0].reason = Some("Not in Codex because you removed it there.".into());
+        partial.skills[0].left_out = vec!["codexcli".into()];
+        let text = held_for_a_person(&partial, None);
+        assert!(
+            text.contains(
+                "  Not in Codex because you removed it there.\n  To put it back: wenlan skills share example\n"
+            ),
+            "{text}"
+        );
+        assert!(!text.contains("To copy it now"), "{text}");
+    }
+
+    /// Each rule and skill says who set it in one line; unknown says nothing.
+    #[test]
+    fn each_rule_and_skill_line_says_who_set_it() {
+        use wenlan_types::personal_rules::{PersonalRuleLayer, PersonalRuleOrigin};
+        let skill = |name: &str, store, set_by| HeldSkillSummary {
+            name: name.into(),
+            description: None,
+            store,
+            scope: HeldSkillScope::Every,
+            files: vec![],
+            version: "v1".into(),
+            last_suggestion: None,
+            delivered: None,
+            shared: true,
+            reason: None,
+            only_tool_id: None,
+            only_tool: None,
+            withheld: false,
+            left_out: Vec::new(),
+            set_by,
+        };
+        let held = HeldSkillsList {
+            skills: vec![
+                skill(
+                    "ship",
+                    HeldSkillStore::Personal,
+                    Some(SkillSetBy::PersonInTool {
+                        tool: "claudecode".into(),
+                    }),
+                ),
+                skill(
+                    "pdf",
+                    HeldSkillStore::Registry,
+                    Some(SkillSetBy::Installed {
+                        source: "acme/skills".into(),
+                    }),
+                ),
+                skill("recall", HeldSkillStore::Builtin, Some(SkillSetBy::Wenlan)),
+            ],
+            tools: vec![],
+            shared_count: 3,
+            auto_shared: vec![],
+            not_held: vec![],
+        };
+        let text = held_for_a_person(&held, None);
+        for line in [
+            "- ship  All tools, added by you in Claude Code\n",
+            "- pdf  All tools, installed from acme/skills\n",
+            "- recall  All tools, Wenlan's own skill\n",
+        ] {
+            assert!(text.contains(line), "{text}");
+        }
+        // Today, so the day is shown without its year.
+        let time = chrono::Local::now().timestamp();
+        let day = chrono::DateTime::from_timestamp(time, 0)
+            .unwrap()
+            .with_timezone(&chrono::Local)
+            .format("%b %-d")
+            .to_string();
+        let origin = |author: Option<&str>, proposer: Option<&str>, confirmer: Option<&str>| {
+            PersonalRuleOrigin {
+                author: author.map(Into::into),
+                proposer: proposer.map(Into::into),
+                confirmer: confirmer.map(Into::into),
+                layer: PersonalRuleLayer::Shared,
+                time: Some(time),
+                pages: Vec::new(),
+                kept_shared: false,
+            }
+        };
+        let said = super::super::rulesync::rule_set_by;
+        assert_eq!(
+            said(&origin(Some("person"), None, Some("person"))),
+            Some(format!("Set by you · {day}"))
+        );
+        assert_eq!(
+            said(&origin(Some("person"), Some("claude-code"), Some("person"))),
+            Some(format!("Added by Claude Code · you said yes · {day}"))
+        );
+        assert_eq!(
+            said(&origin(None, Some("Claude Code hand edit"), None)),
+            None
+        );
+        let shown = super::super::rulesync::personal_rule_show(
+            &wenlan_types::personal_rules::PersonalRuleShow {
+                layer: PersonalRuleLayer::Shared,
+                text: "- One.\n- Two.\n".into(),
+                origins: vec![
+                    Some(origin(Some("person"), Some("claude-code"), Some("person"))),
+                    None,
+                ],
+                affected_tools: vec![],
+                version: String::new(),
+                last_suggestion: None,
+            },
+        );
+        assert!(
+            shown.contains(&format!(
+                "\nLast change: Added by Claude Code · you said yes · {day}\n"
+            )),
+            "{shown}"
         );
     }
 
@@ -1704,7 +2879,9 @@ mod tests {
             also_saved_by: Vec::new(),
             other_versions: Vec::new(),
             from_web: false,
+            twin: None,
             hold: None,
+            same_in: Vec::new(),
         };
         assert_eq!(
             skill_proposal_line(&proposal),
@@ -1718,10 +2895,12 @@ mod tests {
         assert!(
             line.starts_with("01234567  Muse delegate: new skill suggested from a web AI app\n")
         );
-        assert!(line.contains("Another AI tool saved a different version"));
+        assert!(line.contains("Another version of this skill is waiting"));
         assert!(!line.contains("codex") && !line.contains("wenlan-cli"));
         let detail = skill_review_for_a_person(&proposal, None);
-        assert!(detail.contains("Another AI tool saved a different version\n"));
+        // One heading for the other versions, then who made each.
+        assert_eq!(detail.matches("Other versions\n").count(), 1);
+        assert!(detail.contains("Saved by an AI tool on this computer\n"));
         assert!(!detail.contains("codex"));
     }
 
@@ -1751,7 +2930,9 @@ mod tests {
             also_saved_by: Vec::new(),
             other_versions: Vec::new(),
             from_web: false,
+            twin: None,
             hold: None,
+            same_in: Vec::new(),
         };
         let new = SkillProposal {
             changes: None,
@@ -1761,9 +2942,14 @@ mod tests {
             pending_skills_for_a_person(&SkillProposalsResponse { proposals })
         };
         let only_change = listed(vec![change.clone()]);
-        assert!(only_change.contains("<update|leave-out>") && !only_change.contains("tool-only"));
+        assert!(
+            only_change.contains("wenlan skills review <id> accept")
+                && !only_change.contains("--tool")
+        );
+        assert!(!only_change.contains("rules review") && !only_change.contains("leave-out"));
         let only_new = listed(vec![new.clone()]);
-        assert!(only_new.contains("tool-only") && !only_new.contains("leave-out"));
+        assert!(only_new.contains("accept --tool <tool>") && only_new.contains("dismiss"));
+        assert!(!only_new.contains("rules review") && !only_new.contains("tool-only"));
         let both = listed(vec![change, new]);
         assert!(both.contains("For a change:") && both.contains("For a new skill:"));
     }
@@ -1791,7 +2977,9 @@ mod tests {
             also_saved_by: Vec::new(),
             other_versions: Vec::new(),
             from_web: false,
+            twin: None,
             hold: Some(SkillHold::RunsCommand),
+            same_in: Vec::new(),
         };
         assert_eq!(
             skill_proposal_line(&proposal),
@@ -1819,6 +3007,44 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_53_the_same_change_in_two_tools_is_one_line() {
+        let proposal = SkillProposal {
+            id: "0123456789".into(),
+            name: "eli5".into(),
+            origin: SkillProposalOrigin::Tool {
+                tool: SavedSkillTool::ClaudeCode,
+            },
+            scope: SavedSkillScope::Tool {
+                tool: SavedSkillTool::ClaudeCode,
+            },
+            files: Vec::new(),
+            base_changed: false,
+            base_conflict: false,
+            reaches_tools: Vec::new(),
+            also_saved_by: Vec::new(),
+            other_versions: Vec::new(),
+            from_web: false,
+            twin: None,
+            hold: None,
+            same_in: vec![SavedSkillTool::Codex],
+            changes: Some(SkillProposalChanges {
+                removed: Vec::new(),
+                permissions: Vec::new(),
+                oversized: Vec::new(),
+            }),
+        };
+        assert_eq!(
+            skill_proposal_line(&proposal),
+            "01234567  Eli5: changed the same way in the Claude Code and Codex skills folders\n"
+        );
+        assert!(
+            skill_proposal_summary(&proposal).contains("eli5 (Claude Code and Codex only)"),
+            "{}",
+            skill_proposal_summary(&proposal)
+        );
+    }
+
+    #[test]
     fn ux_skill_16_managed_delta_review_shows_deletions_without_skill_md() {
         let proposal = SkillProposal {
             id: "delta".into(),
@@ -1836,7 +3062,9 @@ mod tests {
             also_saved_by: Vec::new(),
             other_versions: Vec::new(),
             from_web: false,
+            twin: None,
             hold: None,
+            same_in: Vec::new(),
             changes: Some(SkillProposalChanges {
                 removed: vec!["examples/old.md".into()],
                 permissions: Vec::new(),
@@ -1909,6 +3137,7 @@ mod tests {
                 },
             ],
             blocked: Vec::new(),
+            blocked_own_copy: Vec::new(),
             cleared_overrides: vec![SavedSkillTool::ClaudeCode],
         };
         let rendered = skill_review_for_a_person(&proposal, Some(&delivery));
@@ -1918,6 +3147,15 @@ mod tests {
         assert!(rendered.contains("- Remove .codex/skills/meeting-notes/examples (directory)\n"));
         assert!(rendered.contains("Replace the saved Claude Code version with the shared version."));
         assert!(rendered.contains("- Rename .claude/skills/meeting-notes/guide.md to .claude/skills/meeting-notes/Guide.md and update its contents"));
+        // A tool keeping its own, different copy says so and what is left (UX-SKILL-53).
+        let own = ".cursor/skills/meeting-notes".to_string();
+        let blocked = SkillDeliveryPreview {
+            blocked: vec![own.clone()],
+            blocked_own_copy: vec![own],
+            ..delivery
+        };
+        let rendered = skill_review_for_a_person(&proposal, Some(&blocked));
+        assert!(rendered.contains("- .cursor/skills/meeting-notes (this tool keeps its own, different copy of the skill, so this skill can only stay in the tool it came from or be left out)\n"), "{rendered}");
     }
 
     fn line(text: &str, title: &str, general: bool) -> SkillLine {
@@ -1949,6 +3187,7 @@ mod tests {
             space_name: "Wenlan".to_string(),
             rules_page_id: None,
             saved_rules_page_ids: Vec::new(),
+            repo_rules: None,
             lines: vec![
                 SkillLine {
                     hand_written: true,
@@ -1975,6 +3214,7 @@ mod tests {
             space_name: "Wenlan".to_string(),
             rules_page_id: Some("page_fedcba9876543210".to_string()),
             saved_rules_page_ids: Vec::new(),
+            repo_rules: None,
             lines: vec![
                 line("Merge through the merge queue only.", "Release flow", false),
                 line("Answer in plain words.", "How I talk", true),
@@ -1995,6 +3235,7 @@ mod tests {
             space_name: String::new(),
             rules_page_id: None,
             saved_rules_page_ids: Vec::new(),
+            repo_rules: None,
             lines: vec![line("Never skip a failing test.", "How I test", true)],
         };
         assert_eq!(
@@ -2094,34 +3335,85 @@ mod tests {
         }
     }
 
-    /// UX-SKILL-12: the list a person reads names each skill, where it is
-    /// used, where it came from and whether it carries their additions.
+    /// UX-SKILL-12: the list names the held skills and prints the daemon's
+    /// count of skills actually shared across every enabled personal tool.
     #[test]
     fn ux_skill_12_the_held_skills_read_as_plain_lines() {
-        let response = InstalledSkillsResponse {
+        let response = HeldSkillsList {
             skills: vec![
-                held("meeting-notes", "o/r", Scope::All, "Use our template."),
-                held(
-                    "my-review",
-                    "local",
-                    Scope::Space {
+                HeldSkillSummary {
+                    name: "meeting-notes".into(),
+                    description: Some("Turn transcripts into decisions.".into()),
+                    store: HeldSkillStore::Registry,
+                    scope: HeldSkillScope::Every,
+                    files: vec![],
+                    version: "v1".into(),
+                    last_suggestion: None,
+                    delivered: None,
+                    shared: true,
+                    reason: None,
+                    only_tool_id: None,
+                    only_tool: None,
+                    withheld: false,
+                    left_out: Vec::new(),
+                    set_by: None,
+                },
+                HeldSkillSummary {
+                    name: "my-review".into(),
+                    description: None,
+                    store: HeldSkillStore::Personal,
+                    scope: HeldSkillScope::Space {
                         name: "Clinic".into(),
                     },
-                    "",
-                ),
+                    files: vec![],
+                    version: "v2".into(),
+                    last_suggestion: None,
+                    delivered: None,
+                    shared: false,
+                    reason: None,
+                    only_tool_id: None,
+                    only_tool: None,
+                    withheld: false,
+                    left_out: Vec::new(),
+                    set_by: None,
+                },
             ],
+            tools: vec![],
+            shared_count: 1,
+            auto_shared: vec![],
+            not_held: vec![],
         };
         assert_eq!(
-            held_for_a_person(&response),
+            held_for_a_person(&response, None),
             "Your skills\n\n\
-             - meeting-notes  All Spaces, from o/r, safety checks passed\n  \
-             Turn transcripts into decisions.\n  with your additions\n\
-             - my-review  Only in Clinic, from this computer, has warnings\n  \
-             Turn transcripts into decisions.\n"
+             1 shared across all tools\n\n\
+             - meeting-notes  All tools, from skills.sh\n  \
+             Turn transcripts into decisions.\n\
+             - my-review  Only in Clinic, from your tool files\n"
         );
-        let empty = held_for_a_person(&InstalledSkillsResponse { skills: Vec::new() });
+        let empty = held_for_a_person(
+            &HeldSkillsList {
+                skills: Vec::new(),
+                tools: Vec::new(),
+                shared_count: 0,
+                auto_shared: vec![],
+                not_held: vec![],
+            },
+            None,
+        );
         assert!(empty.starts_with("Wenlan holds no skills yet."), "{empty}");
         assert!(empty.contains("wenlan skills search"), "{empty}");
+        let installed = InstalledSkillsResponse {
+            skills: vec![held(
+                "meeting-notes",
+                "owner/repo",
+                Scope::All,
+                "my extra instruction",
+            )],
+        };
+        let text = held_for_a_person(&response, Some(&installed));
+        assert!(text.contains("from owner/repo"), "{text}");
+        assert!(text.contains("with your additions"), "{text}");
     }
 
     /// UX-SKILL-12: search shows the passing skills, counts the ones with
@@ -2356,7 +3648,7 @@ mod tests {
         );
         let client = WenlanClient::for_test(&base).with_person_key_root(empty.path());
         let refusal = client
-            .remove_skill_as_person("meeting-notes")
+            .remove_skill_as_person("meeting-notes", None, false, None)
             .await
             .unwrap_err()
             .to_string();
@@ -2401,7 +3693,7 @@ mod tests {
         let (_keys, key) = person_key_root();
         let client = WenlanClient::for_test(&base).with_person_key_root(_keys.path());
         let removed = client
-            .remove_skill_as_person("meeting-notes")
+            .remove_skill_as_person("meeting-notes", None, false, None)
             .await
             .unwrap();
         assert_eq!(
@@ -2422,11 +3714,254 @@ mod tests {
 
         let as_tool = WenlanClient::from_env_with_context(Some("claude-code"), None).unwrap();
         let refusal = as_tool
-            .remove_skill_as_person("meeting-notes")
+            .remove_skill_as_person("meeting-notes", None, false, None)
             .await
             .unwrap_err()
             .to_string();
         assert!(refusal.contains("running as an AI tool"), "{refusal}");
+    }
+
+    /// UX-SKILL-42: a skill only a tool has is removed from the tool the
+    /// person names, by the id Wenlan's rules use, and the answer carries
+    /// the Undo.
+    #[tokio::test]
+    async fn ux_skill_42_a_tool_only_remove_names_its_tool_and_reads_the_undo() {
+        let (base, served) = one_request(
+            r#"{"removed":"forget","undoId":"removed:skill:1-abc","kept":["Claude Code"]}"#,
+        );
+        let (_keys, _) = person_key_root();
+        let client = WenlanClient::for_test(&base).with_person_key_root(_keys.path());
+        let removed = client
+            .remove_skill_as_person("forget", Some("musecode"), false, None)
+            .await
+            .unwrap();
+        assert_eq!(removed.undo_id.as_deref(), Some("removed:skill:1-abc"));
+        assert_eq!(removed.kept, ["Claude Code"]);
+        let sent = served.join().unwrap();
+        assert!(
+            sent.ends_with(r#"{"name":"forget","tool":"musecode"}"#),
+            "{sent}"
+        );
+    }
+
+    #[tokio::test]
+    async fn ux_skill_42_a_shared_remove_sends_explicit_authorization() {
+        let (base, served) = one_request(r#"{"removed":"forget"}"#);
+        let (_keys, _) = person_key_root();
+        let client = WenlanClient::for_test(&base).with_person_key_root(_keys.path());
+        client
+            .remove_skill_as_person(
+                "forget",
+                Some("codexcli"),
+                true,
+                Some(&[
+                    "/home/me/.agents/skills/forget".into(),
+                    "/home/me/.codex/skills/forget".into(),
+                ]),
+            )
+            .await
+            .unwrap();
+        let sent = served.join().unwrap();
+        assert!(
+            sent.ends_with(r#"{"name":"forget","tool":"codexcli","shared":true,"expectedFolders":["/home/me/.agents/skills/forget","/home/me/.codex/skills/forget"]}"#),
+            "{sent}"
+        );
+    }
+
+    fn local_skill(tool: Option<&str>) -> LocalSkill {
+        LocalSkill {
+            name: "forget".into(),
+            path: "/home/me/.config/muse/skills/forget".into(),
+            description: None,
+            tool: tool.map(Into::into),
+            too_large: false,
+        }
+    }
+
+    #[test]
+    fn managed_skills_skip_preview_but_taken_in_and_tool_only_need_it() {
+        let row = held("forget", "o/r", Scope::All, "");
+        let local = [local_skill(Some("musecode"))];
+        assert!(!needs_removal_preview(Some(&row), false, false, &[], false));
+        assert!(needs_removal_preview(None, false, true, &[], false));
+        assert!(needs_removal_preview(None, false, false, &local, false));
+        assert!(!needs_removal_preview(None, false, false, &[], false));
+        assert!(needs_removal_preview(Some(&row), false, false, &[], true));
+
+        let saved = is_saved_skill_store(HeldSkillStore::Saved);
+        assert!(!needs_removal_preview(None, saved, false, &[], false));
+        assert!(!needs_removal_preview(None, saved, false, &local, false));
+    }
+
+    /// UX-SKILL-42: before the question, the person reads what is deleted
+    /// and where, in the words of the kind of skill it is.
+    #[test]
+    fn ux_skill_42_a_removal_says_what_it_deletes_and_where() {
+        let tool_only = removal_plan(
+            "forget",
+            None,
+            None,
+            false,
+            &[local_skill(Some("musecode"))],
+            Some(&["/home/me/.config/muse/skills/forget".into()]),
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            tool_only.lines,
+            [
+                "Deletes the folder forget from Muse Code.",
+                "/home/me/.config/muse/skills/forget"
+            ]
+        );
+        assert_eq!(tool_only.question, "Delete forget from Muse Code?");
+        assert_eq!(tool_only.tool, None);
+
+        let taken_in = removal_plan("forget", None, None, true, &[], None, false).unwrap();
+        assert_eq!(
+            taken_in.lines,
+            [
+                "Removes forget from Wenlan and from every tool Wenlan copied it to. \
+                 A copy you changed in a tool is kept."
+            ]
+        );
+        assert_eq!(taken_in.tool, None);
+
+        let row = held("forget", "o/r", Scope::All, "");
+        let installed = removal_plan("forget", None, Some(&row), true, &[], None, false).unwrap();
+        assert_eq!(installed.lines, ["forget  All Spaces, from o/r"]);
+        assert_eq!(
+            installed.question,
+            "Remove forget from Wenlan and from each AI tool Wenlan copied it to?"
+        );
+        let added = held("forget", "local", Scope::All, "Mine.");
+        assert_eq!(
+            removal_plan("forget", None, Some(&added), false, &[], None, false)
+                .unwrap()
+                .lines,
+            [
+                "forget  All Spaces, from this computer",
+                "It has your additions. They are removed with it."
+            ]
+        );
+    }
+
+    #[test]
+    fn ux_skill_42_a_shared_removal_lists_every_folder_and_requires_explicit_authorization() {
+        let mut first = local_skill(Some("codexcli"));
+        first.path = "/home/me/.agents/skills/forget".into();
+        let mut second = local_skill(Some("codexcli"));
+        second.path = "/home/me/.codex/skills/forget".into();
+        let folders = [
+            "/home/me/.agents/skills/forget".into(),
+            "/home/me/.codex/skills/forget".into(),
+        ];
+        let plan = removal_plan(
+            "forget",
+            None,
+            None,
+            false,
+            &[first, second],
+            Some(&folders),
+            true,
+        )
+        .unwrap();
+
+        assert_eq!(
+            plan.lines,
+            [
+                "Deletes the folder forget from the shared skills folder.",
+                "/home/me/.agents/skills/forget",
+                "/home/me/.codex/skills/forget"
+            ]
+        );
+        assert_eq!(
+            plan.question,
+            "Delete forget from all of these shared tool folders?"
+        );
+        assert!(plan.shared);
+        assert_eq!(plan.tool, None);
+    }
+
+    /// UX-SKILL-42: `--tool` takes the id, the agent id or the display name
+    /// in any case, and only a skill a tool alone has.
+    #[test]
+    fn ux_skill_42_a_named_tool_reaches_only_a_tool_only_skill() {
+        for typed in ["musecode", "muse-code", "Muse Code", " MUSE CODE "] {
+            assert_eq!(named_skill_tool(typed).unwrap().id, "musecode", "{typed}");
+        }
+        assert!(named_skill_tool("notepad").is_none());
+        let muse = named_skill_tool("muse-code");
+
+        let named = removal_plan(
+            "forget",
+            muse,
+            None,
+            false,
+            &[local_skill(Some("musecode"))],
+            Some(&["/home/me/.config/muse/skills/forget".into()]),
+            false,
+        )
+        .unwrap();
+        assert_eq!(named.tool, Some("musecode"));
+        assert_eq!(named.lines.len(), 2);
+        // The scan names one tool for a name; another tool's folder is not shown.
+        let other = removal_plan(
+            "forget",
+            muse,
+            None,
+            false,
+            &[local_skill(Some("claudecode"))],
+            None,
+            false,
+        )
+        .unwrap();
+        assert_eq!(other.lines, ["Deletes the folder forget from Muse Code."]);
+        assert_eq!(other.tool, Some("musecode"));
+
+        let kept =
+            "Wenlan keeps forget for every tool. Remove it without --tool, and it leaves them all.";
+        let row = held("forget", "o/r", Scope::All, "");
+        for refused in [
+            removal_plan("forget", muse, Some(&row), false, &[], None, false),
+            removal_plan("forget", muse, None, true, &[], None, false),
+        ] {
+            assert_eq!(refused.unwrap_err().to_string(), kept);
+        }
+        assert!(removal_plan("forget", None, None, false, &[], None, false)
+            .unwrap_err()
+            .to_string()
+            .starts_with("Wenlan holds no skill named \"forget\" and none of your AI tools"));
+    }
+
+    /// UX-SKILL-42: the result names a copy that stayed and how to undo.
+    #[test]
+    fn ux_skill_42_a_removal_result_names_kept_copies_and_the_undo() {
+        let removed = SkillRemoveResponse {
+            removed: "forget".into(),
+            undo_id: Some("removed:skill:1-abc".into()),
+            kept: vec!["Claude Code".into(), "Cursor".into()],
+            folders: vec![
+                "/home/me/.agents/skills/forget".into(),
+                "/home/me/.codex/skills/forget".into(),
+            ],
+        };
+        assert_eq!(
+            removed_for_a_person(&removed),
+            "Removed forget.\n\
+             \x20\x20/home/me/.agents/skills/forget\n\
+             \x20\x20/home/me/.codex/skills/forget\n\
+             A copy you changed was kept in Claude Code and Cursor.\n\
+             To undo: wenlan rules review removed:skill:1-abc\n"
+        );
+        let tool_only = SkillRemoveResponse {
+            kept: Vec::new(),
+            ..removed
+        };
+        assert_eq!(
+            removed_for_a_person(&tool_only),
+            "Removed forget.\n  /home/me/.agents/skills/forget\n  /home/me/.codex/skills/forget\nTo undo: wenlan rules review removed:skill:1-abc\n"
+        );
     }
 
     #[test]
@@ -2505,20 +4040,27 @@ mod tests {
     /// not.
     #[test]
     fn ux_skill_13_install_and_import_need_the_person_at_a_terminal() {
-        assert!(require_the_person_at_a_terminal(true, true, false).is_ok());
+        let command = "wenlan skills install o/r/notes";
+        assert!(require_the_person_at_a_terminal(true, true, false, command).is_ok());
         for (stdin, stdout, agent) in [
             (false, true, false),
             (true, false, false),
             (false, false, false),
             (true, true, true),
         ] {
-            let refusal = require_the_person_at_a_terminal(stdin, stdout, agent)
+            let refusal = require_the_person_at_a_terminal(stdin, stdout, agent, command)
                 .unwrap_err()
                 .to_string();
             assert!(
                 refusal.starts_with("only the person can install"),
                 "{refusal}"
             );
+            // The next step is the command itself, never the app.
+            assert!(
+                refusal.contains("`wenlan skills install o/r/notes`"),
+                "{refusal}"
+            );
+            assert!(!refusal.contains("app"), "{refusal}");
         }
     }
 

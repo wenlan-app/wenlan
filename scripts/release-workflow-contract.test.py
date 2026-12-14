@@ -2729,6 +2729,145 @@ def desktop_link_behaviour_violations(release: str) -> list[str]:
     return violations
 
 
+RELEASE_BODY_STEP = "Compose release body"
+RELEASE_BODY_CHANGELOG = """# Changelog
+
+## [9.9.9](https://example.invalid/compare/v9.9.8...v9.9.9) (2026-12-11)
+
+### Bug Fixes
+
+* **app:** something
+
+## [9.9.8](https://example.invalid) (2026-12-01)
+
+* older
+"""
+RELEASE_BODY_GIT_STUB = """
+git() {
+  if [[ "$1" == "tag" ]]; then printf 'v9.9.9\nv9.9.8\n'; return 0; fi
+  echo "git stub: unexpected $*" >&2
+  return 9
+}
+"""
+
+
+class ReleaseBodyCase(NamedTuple):
+    description: str
+    highlights: str | None
+    status: int
+    ordered: tuple[str, ...] = ()
+    forbid: tuple[str, ...] = ()
+    expect_output: str = ""
+
+
+RELEASE_BODY_TRUTH_TABLE: tuple[ReleaseBodyCase, ...] = (
+    ReleaseBodyCase(
+        "puts reviewed highlights above the changelog and the install steps",
+        "## Highlights\r\n\r\n- **Teams.** Rules reach teammates.\r\n",
+        0,
+        ordered=("## Highlights", "**Teams.**", "## What's Changed", "* **app:** something", "## Install"),
+        forbid=("\r",),
+    ),
+    ReleaseBodyCase(
+        "keeps the generated changelog alone when there are no highlights",
+        None,
+        0,
+        ordered=("## What's Changed", "* **app:** something", "## Install"),
+        forbid=("## Highlights", "* older"),
+        expect_output="changelog only",
+    ),
+    ReleaseBodyCase(
+        "refuses highlights that carry their own Install heading",
+        "## Highlights\n\n## Install\n\nnpx something\n",
+        1,
+        expect_output="exactly one of each",
+    ),
+    ReleaseBodyCase(
+        "refuses highlights that carry their own What's Changed heading",
+        "## Highlights\n\n## What's Changed\n\n* more\n",
+        1,
+        expect_output="exactly one of each",
+    ),
+    ReleaseBodyCase(
+        "refuses a CRLF Install heading with trailing spaces too",
+        "## Highlights\r\n\r\n## Install  \r\n",
+        1,
+        expect_output="exactly one of each",
+    ),
+    ReleaseBodyCase(
+        "leaves a blank line after highlights with no final newline",
+        "## Highlights\n\n- last line",
+        0,
+        ordered=("- last line\n\n## What's Changed",),
+    ),
+)
+
+
+def release_body_script(release: str) -> str:
+    job = job_body(release, "prepare-release")
+    if not job:
+        raise AssertionError("release.yml has no prepare-release job")
+    step = named_step_body(job, RELEASE_BODY_STEP)
+    match = re.search(r"^[ ]*run: \|\n(?P<body>.*)\Z", step, re.MULTILINE | re.DOTALL)
+    if not match:
+        raise AssertionError(f"{RELEASE_BODY_STEP!r} has no `run: |` block")
+    body = match.group("body").split("\n")
+    indent = len(body[0]) - len(body[0].lstrip())
+    return "\n".join(line[indent:] if len(line) >= indent else line for line in body)
+
+
+def release_body_behaviour_violations(release: str) -> list[str]:
+    """Run the shipped compose step with and without reviewed highlights."""
+    script = release_body_script(release)
+    violations: list[str] = []
+    for case in RELEASE_BODY_TRUTH_TABLE:
+        with tempfile.TemporaryDirectory() as work:
+            Path(work, "CHANGELOG.md").write_bytes(RELEASE_BODY_CHANGELOG.encode("utf-8"))
+            if case.highlights is not None:
+                os.makedirs(os.path.join(work, "docs", "release-notes"))
+                Path(work, "docs", "release-notes", "9.9.9.md").write_bytes(
+                    case.highlights.encode("utf-8")
+                )
+            result = subprocess.run(
+                [posix_bash(), "-e", "-c", RELEASE_BODY_GIT_STUB + script],
+                cwd=work,
+                env={
+                    "PATH": os.environ.get("PATH", ""),
+                    "TMPDIR": work.replace("\\", "/"),
+                    "RELEASE_TAG": "v9.9.9",
+                },
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+            output = (result.stdout or "") + (result.stderr or "")
+            body_path = Path(work, "release-body.md")
+            written = body_path.read_bytes().decode("utf-8") if body_path.exists() else ""
+        label = f"release body: {case.description}"
+        if result.returncode != case.status:
+            violations.append(
+                f"{label}: expected exit {case.status}, got {result.returncode}; "
+                f"output={output.strip()[:600]!r}"
+            )
+            continue
+        if case.expect_output and case.expect_output not in output:
+            violations.append(f"{label}: never said {case.expect_output!r}; output={output.strip()[:600]!r}")
+        for needle in case.forbid:
+            if needle in written:
+                violations.append(f"{label}: the notes should not contain {needle!r}")
+        cursor = -1
+        for needle in case.ordered:
+            found = written.find(needle, cursor + 1)
+            if found < 0:
+                violations.append(f"{label}: no {needle!r} after the text that must precede it")
+                break
+            cursor = found
+        if case.status == 0 and written.count("## Install") != 1:
+            violations.append(f"{label}: expected exactly one '## Install' heading")
+    return violations
+
+
 def awk_compares_crlf_lines_intact() -> bool:
     """Whether this machine's awk sees the CR at the end of a CRLF line.
 
@@ -5179,6 +5318,67 @@ fi
     return violations
 
 
+PREBUILT_SIDECAR_JOBS = (
+    ("app-bundle", "Build macOS desktop app bundle", "aarch64-apple-darwin"),
+    ("app-bundle-windows", "Build Windows desktop app bundle", "x86_64-pc-windows-msvc"),
+    ("app-bundle-linux", "Build Linux desktop app bundle", "x86_64-unknown-linux-gnu"),
+)
+STAGE_SIDECARS_STEP = "Stage the tested release binaries as sidecars"
+
+
+def prebuilt_sidecar_contract_violations(release: str, tauri_conf: str) -> list[str]:
+    """Each desktop bundle ships the tested release binaries as its sidecars.
+
+    The build step must forbid the hook from compiling them, the staging step
+    must run first and put them where the hook looks (the build's own
+    TARGET_TRIPLE), and the staging scripts must come from this run's control
+    checkout without credentials.
+    """
+
+    violations: list[str] = []
+    for job_name, build_step, triple in PREBUILT_SIDECAR_JOBS:
+        job = job_body(release, job_name)
+        build = named_step_body(job, build_step)
+        stage = named_step_body(job, STAGE_SIDECARS_STEP)
+        if not build or not stage:
+            violations.append(f"{job_name} lacks its sidecar staging or build step")
+            continue
+        if 'WENLAN_SIDECARS_PREBUILT: "1"' not in build:
+            violations.append(f"{job_name} build may compile the sidecars again")
+        if f"TARGET_TRIPLE: {triple}" not in build:
+            violations.append(f"{job_name} build does not set TARGET_TRIPLE {triple}")
+        if job.find(f"- name: {STAGE_SIDECARS_STEP}") > job.find(f"- name: {build_step}"):
+            violations.append(f"{job_name} stages its sidecars after the build")
+        if f"--target {triple}" not in stage or f'--dest "target/{triple}/release"' not in stage:
+            violations.append(f"{job_name} stages sidecars for another target or directory")
+        if ".release-control/scripts/release-promotion.py download-assets" not in stage:
+            violations.append(f"{job_name} stages sidecars without the receipt-checked download")
+        checkout = re.search(
+            r"- name: Check out release control scripts\n(?P<body>.*?)(?=\n      - )",
+            job,
+            re.DOTALL,
+        )
+        if (
+            checkout is None
+            or "ref: ${{ github.sha }}" not in checkout.group("body")
+            or "persist-credentials: false" not in checkout.group("body")
+            or "path: .release-control" not in checkout.group("body")
+        ):
+            violations.append(f"{job_name} control checkout is not this run's SHA without credentials")
+        permissions = job.split("    steps:", 1)[0]
+        if "actions: read" not in permissions:
+            violations.append(f"{job_name} cannot read the validated release archives")
+    stage_script = Path(__file__).with_name("stage-validated-sidecars.py").read_text(encoding="utf-8")
+    sidecars = re.search(r"^SIDECARS = \((?P<names>[^)]*)\)", stage_script, re.MULTILINE)
+    external = json.loads(tauri_conf).get("bundle", {}).get("externalBin", [])
+    staged = sorted(re.findall(r'"([^"]+)"', sidecars.group("names"))) if sidecars else []
+    if staged != sorted(Path(entry).name for entry in external):
+        violations.append(
+            f"staged sidecars {staged} differ from Tauri externalBin {external}"
+        )
+    return violations
+
+
 def main() -> None:
     publish_helper_tests = subprocess.run(
         [sys.executable, str(PUBLISH_CRATE_TEST_PATH)],
@@ -5208,10 +5408,24 @@ def main() -> None:
     )
     violations.extend(windows_recipe_drift_violations(ci, release))
     violations.extend(desktop_link_order_violations(release))
+    violations.extend(release_body_behaviour_violations(release))
     violations.extend(apple_stapler_retry_contract_violations(release))
     violations.extend(candidate_observer_contract_violations(ci, observer, validator, archive))
     violations.extend(trusted_candidate_gate_violations(ci, classifier, validator))
     violations.extend(signpath_status_violations())
+    tauri_conf = (Path(__file__).resolve().parents[1] / "app/tauri.conf.json").read_text(encoding="utf-8")
+    violations.extend(prebuilt_sidecar_contract_violations(release, tauri_conf))
+    for needle, mutant, label in [
+        ('          WENLAN_SIDECARS_PREBUILT: "1"\n', "", "build may compile the sidecars again"),
+        ("--target x86_64-pc-windows-msvc \\\n", "--target x86_64-unknown-linux-gnu \\\n", "another target"),
+        ("      # actions: read downloads the validated release archives.\n      actions: read\n", "", "cannot read the validated"),
+    ]:
+        if needle not in release:
+            violations.append(f"prebuilt sidecar mutation anchor missing: {needle!r}")
+            continue
+        caught = prebuilt_sidecar_contract_violations(release.replace(needle, mutant, 1), tauri_conf)
+        if not any(label in v for v in caught):
+            violations.append(f"prebuilt sidecar contract misses mutation: {label}")
     if violations:
         raise AssertionError("release workflow contract drift:\n" + "\n".join(violations))
 

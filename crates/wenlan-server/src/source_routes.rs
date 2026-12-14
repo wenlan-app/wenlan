@@ -216,9 +216,16 @@ pub async fn handle_list_sources(
                         space: Some(space.name.clone()),
                         queued_files: 0,
                         waiting_files: 0,
+                        is_file: false,
                     });
                 }
             }
+        }
+    }
+    for source in &mut sources {
+        // Sources added before the flag existed: the path says what they are.
+        if source.source_type == SourceType::Directory && !source.is_file {
+            source.is_file = source.path.is_file();
         }
     }
     Ok(Json(sources))
@@ -379,6 +386,7 @@ pub async fn handle_add_source(
         space,
         queued_files: 0,
         waiting_files: 0,
+        is_file: st == SourceType::Directory && path.is_file(),
     };
 
     // Checked again against the file as it is now: another add may have
@@ -1409,6 +1417,7 @@ mod tests {
                 space: None,
                 queued_files: 0,
                 waiting_files: 0,
+                is_file: false,
             });
         }
         assert!(require_unambiguous_source(&config, "directory-notes").is_err());
@@ -1451,6 +1460,7 @@ mod tests {
                 space: None,
                 queued_files: 0,
                 waiting_files: 0,
+                is_file: false,
             };
             let document = seed_document(
                 &db,
@@ -1720,6 +1730,7 @@ mod tests {
                 space: None,
                 queued_files: 0,
                 waiting_files: 0,
+                is_file: false,
             }],
             knowledge_path: Some(knowledge_root.path().to_path_buf()),
             ..Config::default()
@@ -1977,6 +1988,7 @@ mod tests {
             space: None,
             queued_files: 0,
             waiting_files: 0,
+            is_file: false,
         };
         wenlan_core::config::save_config(&Config {
             sources: vec![source],
@@ -2361,6 +2373,7 @@ mod tests {
             space: None,
             queued_files: 0,
             waiting_files: 0,
+            is_file: false,
         };
         wenlan_core::config::save_config(&Config {
             sources: vec![source],
@@ -2564,6 +2577,7 @@ mod tests {
                 space: None,
                 queued_files: 0,
                 waiting_files: 0,
+                is_file: false,
             }],
             knowledge_path: Some(knowledge_root.path().to_path_buf()),
             ..Config::default()

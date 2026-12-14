@@ -133,8 +133,9 @@ pub struct Config {
     #[serde(default)]
     pub page_map_auto_suggest: bool,
     /// "Remind me in chat when an AI reply goes against an earlier
-    /// decision" (the in-chat check, `POST /api/check` and
-    /// `/api/check/context`). A Beta setting: the need is not confirmed yet,
+    /// decision" (the in-chat check, `POST /api/check` and the decisions
+    /// of `/api/check/context`; the remembered facts that route also hands
+    /// out, UX-MEM-8, do not depend on it). A Beta setting: the need is not confirmed yet,
     /// so it is off unless the person turns it on, for existing and new
     /// installs alike, and any screen offering it labels it Beta.
     #[serde(default)]
@@ -150,6 +151,15 @@ pub struct Config {
     /// turned off and nothing asks again.
     #[serde(default)]
     pub skills_answered: bool,
+    /// "Learn from the week" (UX-SKILL-54): once a week, at night, Wenlan
+    /// turns what the person told their tools more than once, and tool
+    /// problems and lessons that came back, into rules, and tells them
+    /// after with Undo. On by default since its walk on a copy of the
+    /// maintainer's real setup (2026-12-10). Stored as `weekly_rules`: the
+    /// earlier off-by-default key from before that walk is not read, so
+    /// nobody keeps an off they never chose.
+    #[serde(rename = "weekly_rules", default = "default_true")]
+    pub weekly_rules_enabled: bool,
     /// Each Space's pages in a folder of its own (`space_folders`). `None`:
     /// not asked yet; `Some(false)`: the person said no.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -235,6 +245,7 @@ impl Config {
                 space: None,
                 queued_files: 0,
                 waiting_files: 0,
+                is_file: false,
             });
         }
         // Clear legacy field so it doesn't re-migrate on next load
@@ -336,11 +347,21 @@ pub(crate) fn config_root() -> PathBuf {
 pub fn data_root() -> PathBuf {
     crate::env_compat::var_compat("WENLAN_DATA_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            dirs::data_local_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("wenlan")
-        })
+        .unwrap_or_else(default_data_root)
+}
+
+#[cfg(any(test, feature = "scratch-config"))]
+fn default_data_root() -> PathBuf {
+    // Integration tests link wenlan-core without cfg(test). The scratch-config
+    // feature must cover rulesync manifests too, not just config.json.
+    default_config_root()
+}
+
+#[cfg(not(any(test, feature = "scratch-config")))]
+fn default_data_root() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("wenlan")
 }
 
 /// Stable instance identity for lifecycle requests, including symlink aliases.
@@ -528,6 +549,7 @@ pub(crate) fn new_install_config() -> Config {
     Config {
         background_ai_enabled: Some(false),
         skills_from_library: true,
+        weekly_rules_enabled: true,
         ..Config::default()
     }
 }
@@ -660,6 +682,12 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ux_skill_56_test_data_root_uses_the_same_scratch_root_as_config() {
+        assert_eq!(default_data_root(), default_config_root());
+        assert!(default_data_root().starts_with(std::env::temp_dir()));
+    }
+
+    #[test]
     fn open_in_reads_known_values_and_ignores_invalid_stored_values() {
         let app: Config = serde_json::from_str(r#"{"open_in":"app"}"#).unwrap();
         let web: Config = serde_json::from_str(r#"{"open_in":"web"}"#).unwrap();
@@ -667,6 +695,23 @@ mod tests {
         assert_eq!(app.open_in(), Some(OpenIn::App));
         assert_eq!(web.open_in(), Some(OpenIn::Web));
         assert_eq!(invalid.open_in(), None);
+    }
+
+    /// UX-SKILL-54: "Learn from the week" is on by default, for a new
+    /// install and for a saved config that never chose; the off written by
+    /// the build before its walk is not read; an off the person chose stays.
+    #[test]
+    fn learn_from_the_week_is_on_unless_the_person_turned_it_off() {
+        assert!(new_install_config().weekly_rules_enabled);
+        let never_chose: Config = serde_json::from_str("{}").unwrap();
+        assert!(never_chose.weekly_rules_enabled);
+        let before_walk: Config =
+            serde_json::from_str(r#"{"weekly_rules_enabled":false}"#).unwrap();
+        assert!(before_walk.weekly_rules_enabled);
+        let chose_off: Config = serde_json::from_str(r#"{"weekly_rules":false}"#).unwrap();
+        assert!(!chose_off.weekly_rules_enabled);
+        let saved = serde_json::to_value(&chose_off).unwrap();
+        assert_eq!(saved["weekly_rules"], false);
     }
 
     #[test]
@@ -738,6 +783,7 @@ mod tests {
                             space: None,
                             queued_files: 0,
                             waiting_files: 0,
+                            is_file: false,
                         };
                         // Widen the window a racing writer would need.
                         std::thread::sleep(std::time::Duration::from_millis(5));

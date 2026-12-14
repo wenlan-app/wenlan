@@ -173,6 +173,11 @@ pub struct ActivityRefinement {
     /// Every other open row: not yet processed, or waiting in an action the
     /// review queue cannot show.
     pub not_ready: u64,
+    /// Housekeeping Wenlan found and did not apply (fuzzy duplicate merges,
+    /// new vocabulary terms, source repair). Not decisions, so the review
+    /// queue leaves them out; Activity lists them.
+    #[serde(default)]
+    pub found_not_applied: u64,
     /// Open rows by action and status, verbatim labels, for Diagnostics.
     pub groups: Vec<ActivityRefinementGroup>,
 }
@@ -291,6 +296,7 @@ mod tests {
             refinement: ActivityRefinement {
                 ready_for_review: 2,
                 not_ready: 5,
+                found_not_applied: 0,
                 groups: vec![
                     ActivityRefinementGroup {
                         action: "community_split".to_string(),

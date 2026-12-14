@@ -94,6 +94,9 @@ pub(crate) type Peer = Option<Extension<ConnectInfo<SocketAddr>>>;
 /// `?with_also=true` is sent by a `wenlan-mcp` that shows a plan's "Also
 /// does" lines. An older one would ask without them, so a plan with steps
 /// is not listed to it.
+///
+/// Older clients silently skip a layer they cannot render. Only send a
+/// paragraph edit across a kept blank to a client that can show it.
 #[derive(Debug, Default, serde::Deserialize)]
 pub(crate) struct WaitingQuery {
     #[serde(default)]
@@ -102,6 +105,8 @@ pub(crate) struct WaitingQuery {
     pub(super) with_changes: bool,
     #[serde(default)]
     pub(super) with_also: bool,
+    #[serde(default)]
+    pub(super) with_kept_blanks: bool,
 }
 
 pub(crate) async fn waiting(
@@ -132,15 +137,26 @@ pub(crate) async fn answer(
     peer: Peer,
     headers: HeaderMap,
     Json(request): Json<AiToolAnswerRequest>,
-) -> Result<Json<PersonalRuleVersionSummary>, ServerError> {
+) -> Result<Json<wenlan_types::personal_rules::AiToolAnswerReply>, ServerError> {
     require_ai_tool(
         &headers,
         peer_address(peer),
         crate::security::bind_scope_from_env(),
     )?;
-    let shown = tokio::task::spawn_blocking(move || {
+    let (shown, mcp_key_notices) = tokio::task::spawn_blocking(move || {
         let setup = pages_setup().map_err(server_error)?;
-        shown_plan(&setup, &request)
+        let shown = shown_plan(&setup, &request)?;
+        let mut notices = Vec::new();
+        if shown.page_merge.is_some() {
+            if let Some(manifest) = setup.load_if_present().map_err(server_error)? {
+                let root = setup.home_files().map_err(server_error)?;
+                let view =
+                    super::super::personal_settings::View::read(&setup.home, &root, &manifest)
+                        .map_err(server_error)?;
+                notices = view.key_notices(&manifest);
+            }
+        }
+        Ok::<_, ServerError>((shown, notices))
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))??;
@@ -150,9 +166,17 @@ pub(crate) async fn answer(
         with_also: true,
         via: Some(AnsweredVia::AiTool),
     };
+    // The team's copies stay as they are (UX-RULE-SHARE-1); the reply says
+    // so, and the AI tool tells the person how to update them.
     apply_waiting(&state, id, Some(shown), answer)
         .await
-        .map(|version| Json(version.summary))
+        .map(|version| {
+            Json(wenlan_types::personal_rules::AiToolAnswerReply {
+                team_copy_left: !version.team.is_empty(),
+                mcp_key_notices,
+                summary: version.summary,
+            })
+        })
 }
 
 pub(crate) fn peer_address(peer: Peer) -> Option<SocketAddr> {
@@ -219,10 +243,7 @@ fn relayable(held: &HeldPlan) -> Option<(AiToolPlanKind, usize)> {
     let mut text = 0;
     for change in &plan.changes {
         let lines = change.shown_lines()?;
-        if !lines
-            .iter()
-            .any(|line| !matches!(line, ShownRuleLine::Under(_)))
-        {
+        if !lines.iter().any(ShownRuleLine::is_change) {
             return None;
         }
         text += SHOWN_LAYER_WORDS
@@ -267,6 +288,13 @@ pub(super) fn for_caller(
         .filter(|plan| !plan.tools.is_empty() || plan.skipped_tools.is_empty())
         .filter(|plan| query.with_changes || plan.kind == AiToolPlanKind::SyncOffer)
         .filter(|plan| query.with_also || plan.also_does.is_empty())
+        .filter(|plan| {
+            query.with_kept_blanks
+                || plan.changes.iter().all(|change| {
+                    wenlan_types::personal_rules::shown_text_lines(&change.before, &change.after)
+                        .is_some()
+                })
+        })
         .map(|mut plan| {
             if !query.with_skipped {
                 plan.skipped_tools.clear();

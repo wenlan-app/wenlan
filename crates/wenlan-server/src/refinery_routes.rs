@@ -42,6 +42,11 @@ pub struct ListRefinementsQuery {
     pub space: Option<String>,
     pub action: Option<String>,
     pub limit: Option<usize>,
+    /// Also list what Wenlan found and did not apply (anything that is not a
+    /// decision, see `queue_lists`). Off by default: the queue is the person's
+    /// decisions. Activity turns it on.
+    #[serde(default)]
+    pub include_found: bool,
 }
 
 pub async fn handle_list_refinements(
@@ -77,13 +82,38 @@ pub async fn handle_list_refinements(
         .get_pending_refinements()
         .await
         .map_err(ServerError::from)?;
+    let bound_repair_reviews = if q.action.is_none() && !q.include_found {
+        bound_repair_review_ids(&state).await
+    } else {
+        std::collections::HashSet::new()
+    };
+
+    let mut page_ids = Vec::new();
+    for p in &pending {
+        if p.status != "awaiting_review" {
+            continue;
+        }
+        if let Some(raw) = p.payload.as_deref() {
+            if let Ok(v) = serde_json::from_str::<serde_json::Value>(raw) {
+                for key in ["left_page_id", "right_page_id", "page_id"] {
+                    if let Some(id) = v.get(key).and_then(|x| x.as_str()) {
+                        page_ids.push(id.to_string());
+                    }
+                }
+            }
+        }
+    }
+    let page_titles = db
+        .page_titles_by_id(&page_ids, &scope)
+        .await
+        .map_err(ServerError::from)?;
 
     let proposals: Vec<RefinementProposalSummary> = pending
         .into_iter()
         .filter(|p| p.status == "awaiting_review")
         .filter(|p| match &q.action {
             Some(a) => &p.action == a,
-            None => true,
+            None => q.include_found || queue_lists(&p.action, &p.id, &bound_repair_reviews),
         })
         .filter_map(|p| {
             let action = match parse_action(&p.action) {
@@ -99,6 +129,7 @@ pub async fn handle_list_refinements(
             };
             let mut payload =
                 parse_payload_for_proposal(&p.id, &p.source_ids, p.payload.as_deref(), &p.action);
+            fill_page_titles(&mut payload, &page_titles);
             if !crate::research_dispute_routes::scope_research_payload(
                 &p.action,
                 &mut payload,
@@ -282,6 +313,48 @@ pub(crate) fn parse_action(s: &str) -> Option<ProposalAction> {
     }
 }
 
+pub(crate) use wenlan_types::responses::is_review_decision;
+
+/// Whether the default queue lists this row: a decision, or the Source repair
+/// review a pending repair manifest is bound to (the only way to finish an
+/// interrupted repair).
+pub(crate) fn queue_lists(
+    action: &str,
+    id: &str,
+    bound_repair_reviews: &std::collections::HashSet<String>,
+) -> bool {
+    is_review_decision(action)
+        || (action == "lint_repair_review" && bound_repair_reviews.contains(id))
+}
+
+/// Review ids that a repair manifest awaiting verification is bound to. A
+/// repair store that cannot be read counts as none: the row is then found,
+/// not applied, rather than a failed listing.
+pub(crate) async fn bound_repair_review_ids(
+    state: &Arc<RwLock<ServerState>>,
+) -> std::collections::HashSet<String> {
+    let root = state.read().await.repair_root.clone();
+    let Some(root) = root else {
+        return Default::default();
+    };
+    let store = wenlan_core::repair::RepairArtifactStore::new(root);
+    let ids = match store.pending_verification_manifest_ids() {
+        Ok(ids) => ids,
+        Err(error) => {
+            tracing::warn!(%error, "refinery: repair store unreadable, no repair review is pending");
+            return Default::default();
+        }
+    };
+    ids.iter()
+        .filter_map(|id| store.load_manifest(id).ok())
+        .filter_map(|m| {
+            m.source()
+                .review_binding()
+                .map(|b| b.review_id().to_string())
+        })
+        .collect()
+}
+
 fn parse_accept_decision(body: &[u8]) -> Result<RefinementDecision, ServerError> {
     if body.is_empty() {
         return Ok(RefinementDecision::Accept { notes: None });
@@ -335,6 +408,31 @@ fn parse_payload(payload: Option<&str>, action: &str) -> Option<RefinementPayloa
     serde_json::from_value(serde_json::Value::Object(tagged)).ok()
 }
 
+/// Names the pages a Review card is about, so the card needs no per-page fetch.
+fn fill_page_titles(
+    payload: &mut Option<RefinementPayload>,
+    titles: &std::collections::HashMap<String, String>,
+) {
+    match payload {
+        Some(RefinementPayload::PageMerge {
+            left_page_id,
+            right_page_id,
+            left_title,
+            right_title,
+            ..
+        }) => {
+            *left_title = titles.get(left_page_id.as_str()).cloned();
+            *right_title = titles.get(right_page_id.as_str()).cloned();
+        }
+        Some(RefinementPayload::PageKeepOrArchive {
+            page_id,
+            page_title,
+            ..
+        }) => *page_title = titles.get(page_id.as_str()).cloned(),
+        _ => {}
+    }
+}
+
 fn parse_payload_for_proposal(
     id: &str,
     source_ids: &[String],
@@ -350,6 +448,36 @@ fn parse_payload_for_proposal(
 #[cfg(test)]
 mod parse_payload_tests {
     use super::*;
+
+    #[test]
+    fn queue_lists_decisions_and_only_a_bound_repair_review() {
+        use std::collections::HashSet;
+        let none = HashSet::new();
+        for decision in [
+            "detect_contradiction",
+            "relation_conflict",
+            "page_merge",
+            "page_keep_or_archive",
+            "source_classification",
+            "research_dispute",
+        ] {
+            assert!(queue_lists(decision, "x", &none), "{decision}");
+        }
+        for found in [
+            "entity_merge",
+            "vocab_promote",
+            "suggest_entity",
+            "dedup_merge",
+            "cross_space_discovery",
+            "lint_repair_review",
+        ] {
+            assert!(!queue_lists(found, "x", &none), "{found}");
+        }
+        let bound: HashSet<String> = ["lint_review_1".to_string()].into();
+        assert!(queue_lists("lint_repair_review", "lint_review_1", &bound));
+        assert!(!queue_lists("lint_repair_review", "lint_review_2", &bound));
+        assert!(!queue_lists("entity_merge", "lint_review_1", &bound));
+    }
 
     #[test]
     fn parses_entity_merge() {
@@ -423,6 +551,28 @@ mod parse_payload_tests {
     }
 
     #[test]
+    fn queue_payloads_carry_page_titles() {
+        let titles: std::collections::HashMap<String, String> =
+            [("pa".to_string(), "Alpha".to_string())].into();
+        let mut merge = parse_payload(
+            Some(
+                r#"{"left_page_id":"pa","right_page_id":"pb","source_overlap":1,"source_overlap_ratio":0.5}"#,
+            ),
+            "page_merge",
+        );
+        fill_page_titles(&mut merge, &titles);
+        let v = serde_json::to_value(&merge).unwrap();
+        assert_eq!(v["left_title"], "Alpha");
+        assert!(v.get("right_title").is_none());
+        let mut keep = parse_payload(
+            Some(r#"{"page_id":"pa","source_count":1,"allowed_actions":["dismiss"]}"#),
+            "page_keep_or_archive",
+        );
+        fill_page_titles(&mut keep, &titles);
+        assert_eq!(serde_json::to_value(&keep).unwrap()["page_title"], "Alpha");
+    }
+
+    #[test]
     fn parses_page_keep_or_archive_payload() {
         let raw =
             r#"{"page_id":"page_stub","source_count":1,"allowed_actions":["dismiss","accept"]}"#;
@@ -430,10 +580,12 @@ mod parse_payload_tests {
         match parsed {
             RefinementPayload::PageKeepOrArchive {
                 page_id,
+                page_title,
                 source_count,
                 allowed_actions,
             } => {
                 assert_eq!(page_id, "page_stub");
+                assert_eq!(page_title, None);
                 assert_eq!(source_count, 1);
                 assert_eq!(
                     allowed_actions,

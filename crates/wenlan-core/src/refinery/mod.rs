@@ -4898,8 +4898,8 @@ mod tests {
             let conn = db.test_primary_session().await;
             conn.execute(
                 "INSERT INTO memories (id, source_id, title, content, chunk_index, chunk_type, memory_type, space, source_agent, created_at, last_modified, confirmed, stability, source) \
-                 VALUES (?1, ?1, ?1, 'refreshed body reference material', 0, 'text', 'fact', 'test', 'claude-code', ?2, ?2, 1, 'confirmed', 'memory')",
-                libsql::params!["mem_seed".to_string(), now_ts],
+                 VALUES (?1, ?1, ?1, 'refreshed body reference material', 0, 'text', 'fact', ?3, 'claude-code', ?2, ?2, 1, 'confirmed', 'memory')",
+                libsql::params!["mem_seed".to_string(), now_ts, crate::db::UNFILED_SPACE_ID],
             )
             .await
             .unwrap();
@@ -5203,8 +5203,8 @@ mod tests {
             let conn = db.test_primary_session().await;
             conn.execute(
                 "INSERT INTO memories (id, source_id, title, content, chunk_index, chunk_type, memory_type, space, source_agent, created_at, last_modified, confirmed, stability, source) \
-                 VALUES (?1, ?1, ?1, 'Tokio is an async runtime for Rust', 0, 'text', 'fact', 'test', 'claude-code', ?2, ?2, 1, 'confirmed', 'memory')",
-                libsql::params!["mem_seed".to_string(), now_ts],
+                 VALUES (?1, ?1, ?1, 'Tokio is an async runtime for Rust', 0, 'text', 'fact', ?3, 'claude-code', ?2, ?2, 1, 'confirmed', 'memory')",
+                libsql::params!["mem_seed".to_string(), now_ts, crate::db::UNFILED_SPACE_ID],
             )
             .await
             .unwrap();
@@ -5245,6 +5245,8 @@ mod tests {
             !page.citations.is_empty(),
             "re-distill must persist the per-claim citation map, not leave it empty"
         );
+        assert_eq!(page.citations[0].status, "verified");
+        assert!(!page.citations[0].historical);
 
         let changelog_raw = db.get_page_changelog("page_stale").await.unwrap();
         let changelog: Vec<serde_json::Value> = serde_json::from_str(&changelog_raw).unwrap();

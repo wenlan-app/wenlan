@@ -42,6 +42,22 @@ describe("A Space's page", () => {
     expect(getSpaceBrief).toHaveBeenCalledWith(a.name);
   });
 
+  it("UX-SPACE-1 shows the lines as the daemon cleaned them, each once", async () => {
+    vi.mocked(getSpaceBrief).mockResolvedValue({
+      summary: "Worked in wenlan. Skills page as tiles with tool filters.",
+      handed_off_at: Math.floor(Date.now() / 1000) - 60,
+      active: [
+        { id: "a", line: "Finish the review in docs.", raw: true, filled_by_wenlan: false },
+        { id: "b", line: "Skills page as tiles with tool filters", raw: false, filled_by_wenlan: false },
+        { id: "c", line: "Finish the review in docs.", raw: true, filled_by_wenlan: false },
+      ],
+    });
+    workspace();
+    const brief = await screen.findByRole("region", { name: "Where this stands" });
+    expect(within(brief).getByText(/^Worked in wenlan/)).toBeInTheDocument();
+    expect(within(brief).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Finish the review in docs."]);
+  });
+
   it("UX-SPACE-1 a Space with no Brief is its pages alone", async () => {
     vi.mocked(listPages).mockResolvedValue([page("Reading list")]);
     workspace();

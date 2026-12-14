@@ -92,3 +92,8 @@ export function recordRecentPlace(place: Pick<RecentPlaceEntry, "kind" | "id" | 
   const rest = readRecentPlaces(runtime).filter((entry) => !sameEntry(entry, place));
   writePlaces([{ kind: place.kind, id: place.id, title: place.title, visitedAt: now }, ...rest], runtime);
 }
+
+/** Forget a skill or a rule that is gone, so Recent never offers it again. */
+export function forgetRecentPlace(place: Pick<RecentPlaceEntry, "kind" | "id">, runtime?: RecentPlacesRuntime): void {
+  writePlaces(readRecentPlaces(runtime).filter((entry) => !sameEntry(entry, place)), runtime);
+}

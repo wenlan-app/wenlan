@@ -23,6 +23,14 @@ describe("resolveAgentDisplayName", () => {
     expect(resolveAgentDisplayName("copilot-cli")).toBe("GitHub Copilot CLI");
   });
 
+  it("UX-MEM-1 names a memory followed from a tool's own notes as that tool", () => {
+    expect(resolveAgentDisplayName("codex-memory")).toBe("Codex");
+    expect(resolveAgentDisplayName("claude-code-memory")).toBe("Claude Code");
+    expect(resolveAgentDisplayName("cursor-memory")).toBe("Cursor");
+    expect(resolveAgentDisplayName("team-memory")).toBe("Team Memory");
+    expect(toolFamilyOf({ name: "codex-memory", agent_type: "" })).toBe("codex");
+  });
+
   it("prefers a user's registered display_name over the registry", () => {
     const connections: AgentConnection[] = [
       { name: "claude-code", display_name: "My Laptop" } as AgentConnection,
@@ -78,6 +86,10 @@ describe("clientTypeFamily", () => {
 });
 
 describe("toolFamilyOf", () => {
+  it("folds a name with a session id glued on into its tool, so the tool is listed once", () => {
+    expect(toolFamilyOf({ name: "codex:01a1b2c3-0000-4000-8000-0123456789ab", agent_type: "" })).toBe("codex");
+  });
+
   it("(a) trusts agent_type when it names a known client", () => {
     expect(toolFamilyOf({ name: "whatever", agent_type: "codex_cli" })).toBe("codex");
     expect(toolFamilyOf({ name: "x", agent_type: "claude_code" })).toBe("claude-code");

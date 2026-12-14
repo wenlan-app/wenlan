@@ -98,4 +98,18 @@ assert body["hookSpecificOutput"]["hookEventName"] == "SessionStart"
 assert "item-1: Ship S2" in body["hookSpecificOutput"]["additionalContext"]'
 down=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOST=http://127.0.0.1:9 WENLAN_SPACE=work bash "$HOOK")
 [ -z "$down" ]
-printf '7 passed, 0 failed\n'
+python3 - "$tmpbase/response" <<'PY'
+import json, sys
+body = json.load(open(sys.argv[1]))
+body["brief"]["backlog"] = [
+    {"id": "old-%03d" % n, "text": "older work " + "x" * 80, "state": "backlog",
+     "added_at": 100 + n, "version": 1} for n in range(200)
+] + [{"id": "recently-changed", "text": "changed last", "state": "backlog",
+      "added_at": 1, "updated_at": 9999, "version": 2}]
+json.dump(body, open(sys.argv[1], "w"))
+PY
+big=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOST="$host" WENLAN_SPACE=work bash "$HOOK")
+printf '%s' "$big" | grep -Fq 'recently-changed: changed last'
+if printf '%s' "$big" | grep -Fq 'old-000'; then echo "oldest line was not the one cut" >&2; exit 1; fi
+[ "$(printf '%s' "$big" | wc -c | tr -d ' ')" -le 8000 ]
+printf '8 passed, 0 failed\n'

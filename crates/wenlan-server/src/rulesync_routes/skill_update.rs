@@ -450,6 +450,7 @@ impl Setup {
             name: plan.name,
             to: plan.to,
             tools: plan.tools,
+            waiting: Vec::new(),
         }))
     }
 }
@@ -458,11 +459,23 @@ impl Setup {
     /// Send every plain edit a tool made to a command, subagent or skill on
     /// to the other tools. Whether anything was sent; a refusal leaves the
     /// edit a question.
-    pub(super) fn send_plain_edits(&self) -> super::PlainEditsSent {
+    pub(super) fn send_plain_edits(
+        &self,
+        generated: &crate::skill_grow::ToolFileLines,
+    ) -> super::PlainEditsSent {
         let mut sent = self.send_tool_changes().unwrap_or_else(|error| {
             tracing::debug!(%error, "Tool edits stay questions");
             super::PlainEditsSent::default()
         });
+        let lines = self
+            .share_added_rule_lines(generated)
+            .unwrap_or_else(|error| {
+                tracing::debug!(%error, "Added rule lines stay questions");
+                super::PlainEditsSent::default()
+            });
+        sent.answered |= lines.answered;
+        sent.notes.extend(lines.notes);
+        sent.merge_written(lines.written);
         let skills = send_skill_edits(self).unwrap_or_else(|error| {
             tracing::debug!(%error, "Skill edits stay questions");
             super::PlainEditsSent::default()
@@ -776,10 +789,21 @@ async fn flow_one(
 }
 
 pub(super) async fn undo(
+    axum::extract::State(state): axum::extract::State<crate::state::SharedState>,
     headers: HeaderMap,
     Json(request): Json<DismissSkillUpdate>,
 ) -> Result<Json<SkillUpdateTaken>, ServerError> {
     require_personal_rules_writer(&headers)?;
+    if super::rule_line_share::is_shared(&request.id) {
+        // The tools get the rules without the line, so the lines are read first.
+        let generated =
+            super::personal_rules::tool_lines_within(&state, super::personal_rules::LIBRARY_WAIT)
+                .await?;
+        let id = request.id;
+        let taken =
+            on_disk(move || Setup::system()?.undo_shared_rule_lines(&id, &generated)).await?;
+        return Ok(Json(taken));
+    }
     let taken = on_disk(move || {
         if rulesync_registry::is_sent_edit(&request.id) {
             let setup = Setup::system()?;
@@ -790,6 +814,9 @@ pub(super) async fn undo(
         }
         if super::tool_change::is_sent(&request.id) {
             return Setup::system()?.undo_sent_change(&request.id);
+        }
+        if super::skill_remove::is_removed(&request.id) {
+            return Setup::system()?.undo_removed_skill(&request.id);
         }
         with_system(|setup, render| setup.undo_skill_update(&request.id, render))
     })
@@ -1174,10 +1201,10 @@ mod tests {
     #[test]
     fn ux_skill_41_a_failed_write_keeps_the_old_version_and_sync_restores_it() {
         use std::os::unix::fs::PermissionsExt;
-        struct ReadOnly(std::path::PathBuf);
+        struct ReadOnly(std::path::PathBuf, fs::Permissions);
         impl Drop for ReadOnly {
             fn drop(&mut self) {
-                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+                let _ = fs::set_permissions(&self.0, self.1.clone());
             }
         }
         let f = installed();
@@ -1185,8 +1212,9 @@ mod tests {
         let shown = plan(&f, &change).unwrap();
         let folder = f.setup.home.join(".agents/skills/notes");
         let docs = folder.join("docs");
+        let original_permissions = fs::metadata(&docs).unwrap().permissions();
         fs::set_permissions(&docs, fs::Permissions::from_mode(0o555)).unwrap();
-        let guard = ReadOnly(docs.clone());
+        let guard = ReadOnly(docs.clone(), original_permissions);
         let probe = docs.join("probe");
         if fs::write(&probe, "").is_ok() {
             let _ = fs::remove_file(probe);

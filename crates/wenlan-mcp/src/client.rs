@@ -722,7 +722,7 @@ pub enum WenlanError {
     NoAnswer,
 }
 
-fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
+pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
     #[derive(serde::Deserialize)]
     struct ApiErrorBody {
         error: Option<String>,
@@ -731,8 +731,19 @@ fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
 
     let body: ApiErrorBody = serde_json::from_slice(bytes).ok()?;
     let reason = body.error.or(body.reason)?;
-    // Fixed personal-rule waits hold no submitted text or paths.
-    if wenlan_types::personal_rules::refusal::is_fixed(&reason) {
+    // Fixed personal-rule waits, and the fixed refusals of choosing a team,
+    // hold no submitted text or paths.
+    if wenlan_types::personal_rules::refusal::is_fixed(&reason)
+        || wenlan_types::team::team_choice::is_fixed(&reason)
+    {
+        return Some(reason);
+    }
+    // The fixed refusals of deciding a held memory hold no submitted text.
+    if matches!(
+        reason.as_str(),
+        "This memory changed. Ask again to see the current versions."
+            | "A tool's rule file needs review first. Review it in Rules, then confirm this preference again."
+    ) {
         return Some(reason);
     }
     // A "needs review first" refusal keeps only its opening: tool names and
@@ -786,6 +797,7 @@ fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
             | "held_skill_unknown"
             | "held_skill_file_unknown"
             | "held_skill_file_unreadable"
+            | "held_skill_withheld"
             | "attachment_not_a_file"
             | "attachment_path_not_absolute"
             | "attachment_name_taken"
@@ -808,6 +820,7 @@ fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
             | "page_space_title_taken"
             | "page_space_not_movable"
             | "page_space_unknown"
+            | "unknown Space"
             | "page_space_needs_global_scope"
             | "look_refused"
             | "rule_save_refused"

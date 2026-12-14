@@ -116,15 +116,15 @@ async fn load_pages_for_scope(
 ) -> Result<Vec<DbPage>, ()> {
     let (sql, params) = match scope {
         ScopeFilter::Global => (
-            "SELECT id, status, version FROM pages ORDER BY id",
+            "SELECT id, status, version FROM pages WHERE COALESCE(kind, 'concept') != 'entity' ORDER BY id",
             libsql::params::Params::None,
         ),
         ScopeFilter::Registered(workspace) => (
-            "SELECT id, status, version FROM pages WHERE workspace = ?1 ORDER BY id",
+            "SELECT id, status, version FROM pages WHERE workspace = ?1 AND COALESCE(kind, 'concept') != 'entity' ORDER BY id",
             libsql::params::Params::Positional(vec![libsql::Value::Text(workspace.clone())]),
         ),
         ScopeFilter::Uncategorized => (
-            "SELECT id, status, version FROM pages WHERE workspace = '00000000-0000-4000-8000-000000000001' ORDER BY id",
+            "SELECT id, status, version FROM pages WHERE workspace = '00000000-0000-4000-8000-000000000001' AND COALESCE(kind, 'concept') != 'entity' ORDER BY id",
             libsql::params::Params::None,
         ),
     };

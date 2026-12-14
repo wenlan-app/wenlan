@@ -15,6 +15,12 @@ GitHub CI, release builds, and current benchmark baselines pin the standard ARM6
 
 `wenlan start` / `wenlan stop` work on macOS, Linux, and Windows,
 using launchd, systemd-user, or Task Scheduler for registration and startup.
+The daemon itself starts the menu bar / tray icon (`wenlan-tray`) as its own child
+process when it runs in a desktop session (macOS Aqua; Linux with `DISPLAY` or
+`WAYLAND_DISPLAY`; Windows assumed), the helper binary sits beside it or in
+`~/.wenlan/bin`, there is no `icon.off` marker, and `WENLAN_NO_AUTOSTART` is unset.
+There is no separate icon login registration any more; `wenlan start` removes one
+left by 0.23.x.
 Stopping uses the daemon's root-checked HTTP shutdown endpoint, verifies that the
 selected instance has stopped, and writes its autostart-off marker while preserving
 the registration. An unknown or mismatched instance is refused; stopping does not

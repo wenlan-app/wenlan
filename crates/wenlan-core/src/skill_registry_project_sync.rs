@@ -214,10 +214,13 @@ fn portable_component(component: &str) -> bool {
             && base.as_bytes()[3].is_ascii_digit())
 }
 
+/// A relative path inside the skill's folder that every computer can hold.
+fn safe_path(path: &str) -> bool {
+    path.len() <= 240 && path.split('/').count() <= 8 && path.split('/').all(portable_component)
+}
+
 fn safe_text_path(path: &str) -> bool {
-    path.len() <= 240
-        && path.split('/').count() <= 8
-        && path.split('/').all(portable_component)
+    safe_path(path)
         && path.rsplit_once('.').is_some_and(|(_, extension)| {
             extension.eq_ignore_ascii_case("md") || extension.eq_ignore_ascii_case("txt")
         })
@@ -290,6 +293,137 @@ fn validate_skill(skill: &TeamProjectSkill) -> anyhow::Result<usize> {
     );
     Ok(total)
 }
+
+/// Why a person's skill cannot be shared with a team, in words the person
+/// reads. Nothing is ever stripped to make a skill fit: it is refused.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum NotShareable {
+    /// The name is not one plain folder name, or looks like a key.
+    BadName,
+    /// No top-level `SKILL.md`.
+    NoSkillMd,
+    /// A file that can run (a script, a program, or text starting `#!`).
+    Runnable(String),
+    /// A file that is not `.md` or `.txt` text.
+    NotText(String),
+    /// A file whose path leaves the skill's folder or that not every
+    /// computer can hold.
+    UnsafePath(String),
+    /// A file with characters a reader cannot see.
+    HiddenText(String),
+    /// `SKILL.md` sets more than its name and description.
+    ExtraSettings(Vec<String>),
+    /// `SKILL.md` has no front matter with its name and a description.
+    FrontMatter,
+    /// A line looks like a password or key.
+    LooksLikeKey,
+    /// More files or text than a shared skill may hold.
+    TooLarge,
+}
+
+/// The person's skill `name` (its files by path, as the person holds them)
+/// as a team may receive it: text files only, `SKILL.md` carrying only its
+/// name and description (rewritten in the one shared form), files by path.
+/// Anything else is refused with the reason.
+pub(crate) fn shareable(
+    name: &str,
+    files: &std::collections::BTreeMap<String, Vec<u8>>,
+) -> Result<TeamProjectSkill, NotShareable> {
+    if !safe_skill_name(name) || reject_secret_lines(name).is_err() {
+        return Err(NotShareable::BadName);
+    }
+    if !files.contains_key("SKILL.md") {
+        return Err(NotShareable::NoSkillMd);
+    }
+    if files.len() > MAX_FILES_PER_SKILL {
+        return Err(NotShareable::TooLarge);
+    }
+    let mut shared = Vec::new();
+    for (path, bytes) in files {
+        if is_runnable(path, bytes) {
+            return Err(NotShareable::Runnable(path.clone()));
+        }
+        let Ok(text) = std::str::from_utf8(bytes) else {
+            return Err(NotShareable::NotText(path.clone()));
+        };
+        if !safe_path(path) {
+            return Err(NotShareable::UnsafePath(path.clone()));
+        }
+        if !safe_text_path(path) {
+            return Err(NotShareable::NotText(path.clone()));
+        }
+        if bytes.len() > MAX_TEXT {
+            return Err(NotShareable::TooLarge);
+        }
+        if shown_text(text).1 != 0 {
+            return Err(NotShareable::HiddenText(path.clone()));
+        }
+        if without_leading_bom(text).starts_with("#!") {
+            return Err(NotShareable::Runnable(path.clone()));
+        }
+        if reject_secret_lines(path).is_err() || reject_secret_lines(text).is_err() {
+            return Err(NotShareable::LooksLikeKey);
+        }
+        let text = if path == "SKILL.md" {
+            let extra = extra_settings(text);
+            if !extra.is_empty() {
+                return Err(NotShareable::ExtraSettings(extra));
+            }
+            canonical_skill_text(text, name).map_err(|_| NotShareable::FrontMatter)?
+        } else {
+            text.to_string()
+        };
+        shared.push(TeamProjectSkillFile {
+            path: path.clone(),
+            text,
+        });
+    }
+    shared.sort_by(|a, b| a.path.cmp(&b.path));
+    let skill = TeamProjectSkill {
+        name: name.to_string(),
+        files: shared,
+    };
+    match validate_skill(&skill) {
+        Ok(size) if size <= MAX_BUNDLE_BYTES => Ok(skill),
+        Ok(_) => Err(NotShareable::TooLarge),
+        Err(error) if reject_secret_lines(&error.to_string()).is_err() => {
+            Err(NotShareable::LooksLikeKey)
+        }
+        Err(_) => Err(NotShareable::NotText("SKILL.md".into())),
+    }
+}
+
+/// The front matter keys of `SKILL.md` beyond its name and description.
+fn extra_settings(text: &str) -> Vec<String> {
+    let text = without_leading_bom(text).replace("\r\n", "\n");
+    let Ok(Some(split)) = split_frontmatter(&text) else {
+        return Vec::new();
+    };
+    let mut extra: Vec<String> = split
+        .frontmatter
+        .keys()
+        .map(|key| match key {
+            serde_yaml::Value::String(key) => key.clone(),
+            other => serde_yaml::to_string(other)
+                .unwrap_or_default()
+                .trim()
+                .to_string(),
+        })
+        .filter(|key| key != "name" && key != "description")
+        .collect();
+    extra.sort();
+    extra
+}
+
+/// Checks one skill as a team server sends it (see [`validate`]); the
+/// limit on every skill of one place together is the caller's.
+pub(crate) fn validate_one(skill: &TeamProjectSkill) -> anyhow::Result<usize> {
+    validate_skill(skill)
+}
+
+/// The most skills, and bytes of them together, one team place shares.
+pub(crate) const MAX_SHARED_SKILLS: usize = MAX_SKILLS;
+pub(crate) const MAX_SHARED_BYTES: usize = MAX_BUNDLE_BYTES;
 
 #[cfg(test)]
 pub(crate) fn store_test_skill(root: &Path, scope: Scope, name: &str, mut files: Vec<SkillFile>) {

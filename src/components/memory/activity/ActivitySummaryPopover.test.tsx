@@ -11,7 +11,7 @@ const response: ActivityResponse = {
  state: "blocked", last_activity_at: null,
  everyday: {job:"everyday",lane:"none",model:null,mode:"unconfigured",available:false},
  synthesis: {job:"synthesis",lane:"none",model:null,mode:"unconfigured",available:false},
- refinement:{ready_for_review:0,not_ready:0,groups:[]},
+ refinement:{ready_for_review:0,not_ready: 0, found_not_applied: 0,groups:[]},
  assets:[
  {kind:"pages",state:"idle",done:2,total:2,blocked:0,steps:[]},
  {kind:"memories",state:"blocked",done:4,total:8,blocked:4,steps:[{name:"store",state:"idle",done:8,total:8,failed:0,job:null}]},
@@ -28,6 +28,17 @@ function setup(data: ActivityResponse | Error = response) {
 }
 beforeEach(()=>getActivityMock.mockReset());
 describe("restored activity summary",()=>{
+ it("says no model once, with the commands as code, and not when on demand",async()=>{
+  setup({...response,state:"up_to_date"});await userEvent.click(screen.getByTestId("activity-status"));
+  const line=await screen.findByTestId("activity-summary-no-model");
+  expect(line.querySelectorAll("code")).toHaveLength(2);
+  expect(line).not.toHaveTextContent("`");
+ });
+ it("has no no-model line on demand",async()=>{
+  setup({...response,state:"off"});await userEvent.click(screen.getByTestId("activity-status"));
+  await screen.findByTestId("activity-summary-on-demand");
+  expect(screen.queryByTestId("activity-summary-no-model")).toBeNull();
+ });
  it("shows Pages only, and no settings action",async()=>{
   setup();await userEvent.click(screen.getByTestId("activity-status"));
   await screen.findByTestId("activity-asset-count-pages");

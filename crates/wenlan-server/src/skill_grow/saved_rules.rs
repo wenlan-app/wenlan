@@ -121,7 +121,19 @@ fn persons_words(quote: &str) -> Result<String, ServerError> {
 /// letters are not compared: a tool that starts the person's sentence with a
 /// capital has not changed their words, and the rule is kept as submitted.
 fn quote_holds(quote: &str, rule: &str) -> bool {
-    quote.to_lowercase().contains(&rule.to_lowercase())
+    let quote = quote.to_lowercase();
+    let rule = rule.to_lowercase();
+    // The CLI quotes the argument when it contains spaces. Compare the
+    // entire argument, even when it contains sentence punctuation.
+    if let Some(args) = quote.strip_prefix("wenlan rules add ") {
+        let argument = args.strip_suffix(" --every-space").unwrap_or(args);
+        return argument == rule || argument == format!("\"{rule}\"");
+    }
+    let words = quote
+        .strip_prefix("save this as a rule: ")
+        .or_else(|| quote.strip_prefix("save rule: "))
+        .unwrap_or(&quote);
+    skill_grow::whole_sentence_matches(words, &rule)
 }
 
 fn local_only_now() -> bool {
@@ -560,7 +572,7 @@ pub(super) async fn save_rule_in(
                 Default::default()
             };
             let pending = outcome.plan_id;
-            let reached = sync_rules_files_naming_tools(
+            let (reached, delivery_reason) = sync_rules_files_naming_tools(
                 &db,
                 page_root,
                 &dirs,
@@ -591,6 +603,10 @@ pub(super) async fn save_rule_in(
             // A tool that needs review is left as it is; say so (UX-SKILL-39).
             let message = match skipped {
                 Some(note) => format!("{message} {note}"),
+                None => message,
+            };
+            let message = match delivery_reason {
+                Some(reason) => format!("{message} {reason}"),
                 None => message,
             };
             Ok(SaveRuleResponse {
@@ -774,7 +790,7 @@ pub(super) async fn remove_rule_in(
                 Default::default()
             };
             let pending = outcome.plan_id;
-            let reached = sync_rules_files_naming_tools(
+            let (reached, delivery_reason) = sync_rules_files_naming_tools(
                 &db,
                 page_root,
                 &dirs,
@@ -797,7 +813,13 @@ pub(super) async fn remove_rule_in(
                 },
                 id: id.to_string(),
                 page_id: written.id,
-                message: removed_message(&written.title, pending.as_deref(), skipped),
+                message: {
+                    let message = removed_message(&written.title, pending.as_deref(), skipped);
+                    match delivery_reason {
+                        Some(reason) => format!("{message} {reason}"),
+                        None => message,
+                    }
+                },
                 page_title: written.title,
                 revision_card_id: None,
                 sent_to,
@@ -938,7 +960,7 @@ mod held_tools_tests {
             "codexcli",
             SkippedTool {
                 tool: "codexcli".into(),
-                reason: "These changes do not have a verified author. Answer it with `wenlan rules review`.".into(),
+                reason: "This rules file was edited outside Wenlan. Answer it with `wenlan rules review`.".into(),
                 reason_code: None,
             },
         )]);
@@ -951,7 +973,7 @@ mod held_tools_tests {
             crate::rulesync_routes::personal_rules::skipped_tools_message(&tools).as_deref(),
             Some(
                 "Codex is not changed by this: it has something to review. Your other tools \
-                 get the change. Codex: These changes do not have a verified author. Answer \
+                 get the change. Codex: This rules file was edited outside Wenlan. Answer \
                  it with `wenlan rules review`."
             )
         );

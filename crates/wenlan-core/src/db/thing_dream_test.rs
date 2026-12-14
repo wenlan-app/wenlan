@@ -1664,7 +1664,7 @@ async fn the_standing_preferences_include_confirmed_ones_the_person_saved() {
     {
         let conn = db.conn.lock().await;
         conn.execute(
-            "UPDATE memories SET confirmed = 1 WHERE source_id = 'saved'",
+            "UPDATE memories SET confirmed = 1, said_line = content WHERE source_id = 'saved'",
             (),
         )
         .await
@@ -1799,4 +1799,225 @@ async fn seen_again_counts_distinct_other_conversations_only() {
         .await
         .unwrap());
     assert_eq!(count(ReadScope::Global).await, 0);
+}
+
+/// UX-SKILL-54: the weekly pass reads kept items that happened again, with
+/// every separate conversation behind each, and nothing forgotten.
+#[tokio::test]
+async fn weekly_retro_reads_repeats_with_their_separate_conversations() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let (site, notes) = two_things(&db, now).await;
+    let due = db.things_to_dream(now, 10).await.unwrap();
+    let conversation = |thing: &str| {
+        due.iter()
+            .find(|d| d.thing_id == thing)
+            .unwrap()
+            .conversations[0]
+            .clone()
+    };
+    let (first, second) = (conversation(&site), conversation(&notes));
+    for (id, kind) in [
+        ("keep_pref", "preference"),
+        ("gone_pref", "preference"),
+        ("keep_lesson", "lesson"),
+        ("once_lesson", "lesson"),
+        ("paraphrase", "preference"),
+    ] {
+        let text = format!("Text of {id}.");
+        let (content, said) = if id == "paraphrase" {
+            ("Keep responses concise.", "Please use short sentences.")
+        } else if id == "keep_pref" {
+            let exact = "Keep responses concise. Use short sentences.";
+            (exact, exact)
+        } else {
+            (text.as_str(), text.as_str())
+        };
+        remember(&db, id, content, kind, None).await;
+        db.attach_dream_working(id, &first.session_id, Some(said))
+            .await
+            .unwrap();
+    }
+    for id in ["keep_pref", "gone_pref", "keep_lesson", "paraphrase"] {
+        assert!(db.record_seen_again(id, &second, now).await.unwrap());
+    }
+    db.forget_memory("gone_pref", "person", "forgot preference")
+        .await
+        .unwrap();
+    let rows = db
+        .weekly_retro_memories(&std::collections::BTreeSet::new())
+        .await
+        .unwrap();
+    let mut ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
+    ids.sort_unstable();
+    assert!(
+        !ids.contains(&"paraphrase"),
+        "repetition cannot supply wording"
+    );
+    // Never seen again: not read at all. Forgotten: gone.
+    assert_eq!(ids, ["keep_lesson", "keep_pref"]);
+    let lines = crate::weekly_retro::retro_lines(&rows);
+    assert_eq!(lines.preferences.len(), 1);
+    assert_eq!(lines.lessons.len(), 1);
+    assert_eq!(
+        lines.preferences[0].session_ids,
+        [
+            format!("{}:{}", first.tool, first.external_id),
+            format!("{}:{}", second.tool, second.external_id)
+        ]
+    );
+}
+
+/// UX-SKILL-54: a preference or lesson the person took back stays out even
+/// when a night's tidy has put it into a new memory that was seen again.
+#[tokio::test]
+async fn weekly_retro_leaves_out_what_a_tidy_made_of_something_undone() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let (site, notes) = two_things(&db, now).await;
+    let due = db.things_to_dream(now, 10).await.unwrap();
+    let conversation = |thing: &str| {
+        due.iter()
+            .find(|d| d.thing_id == thing)
+            .unwrap()
+            .conversations[0]
+            .clone()
+    };
+    let (first, second) = (conversation(&site), conversation(&notes));
+    for (old, new, kind) in [
+        ("pref_old", "pref_new", "preference"),
+        ("lesson_old", "lesson_new", "lesson"),
+    ] {
+        for id in [old, new] {
+            remember(&db, id, &format!("Text of {id}."), kind, None).await;
+            db.attach_dream_working(id, &first.session_id, Some(&format!("Text of {id}.")))
+                .await
+                .unwrap();
+        }
+        assert!(db.record_seen_again(new, &second, now).await.unwrap());
+    }
+    db.record_dream_tidied(
+        &site,
+        &[],
+        &[],
+        &Default::default(),
+        &[],
+        &[],
+        &[
+            replace("pref_old", "pref_new"),
+            replace("lesson_old", "lesson_new"),
+        ],
+    )
+    .await
+    .unwrap();
+    let ids = |rows: Vec<crate::weekly_retro::RetroMemory>| {
+        let mut ids: Vec<_> = rows.into_iter().map(|row| row.id).collect();
+        ids.sort();
+        ids
+    };
+    let none = std::collections::BTreeSet::new();
+    assert_eq!(
+        ids(db.weekly_retro_memories(&none).await.unwrap()),
+        ["lesson_new", "pref_new"]
+    );
+    let undone = |entries: &[&str]| entries.iter().map(|e| (*e).to_owned()).collect();
+    assert_eq!(
+        ids(db
+            .weekly_retro_memories(&undone(&["preference:pref_old"]))
+            .await
+            .unwrap()),
+        ["lesson_new"]
+    );
+    assert_eq!(
+        ids(db
+            .weekly_retro_memories(&undone(&["lesson:lesson_old"]))
+            .await
+            .unwrap()),
+        ["pref_new"]
+    );
+    // Not what no one undid: another preference's tidy is untouched.
+    assert_eq!(
+        ids(db
+            .weekly_retro_memories(&undone(&["preference:other"]))
+            .await
+            .unwrap()),
+        ["lesson_new", "pref_new"]
+    );
+}
+
+/// UX-SKILL-54: an AI's own saved preference is never read, while its lessons
+/// and gotchas can count. Nothing that lives in a Space (a lesson
+/// of a shared Space) is turned into a rule.
+#[tokio::test]
+async fn weekly_retro_reads_only_what_the_night_kept_outside_spaces() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    let (site, notes) = two_things(&db, now).await;
+    let due = db.things_to_dream(now, 10).await.unwrap();
+    let conversation = |thing: &str| {
+        due.iter()
+            .find(|d| d.thing_id == thing)
+            .unwrap()
+            .conversations[0]
+            .clone()
+    };
+    let (first, second) = (conversation(&site), conversation(&notes));
+    for (id, kind) in [
+        ("kept_pref", "preference"),
+        ("mcp_pref", "preference"),
+        ("mcp_lesson", "lesson"),
+        ("mcp_gotcha", "gotcha"),
+        ("kept_lesson", "lesson"),
+        ("space_lesson", "lesson"),
+        ("space_gotcha", "gotcha"),
+    ] {
+        remember(&db, id, &format!("Text of {id}."), kind, None).await;
+    }
+    for id in ["kept_pref", "kept_lesson", "space_lesson", "space_gotcha"] {
+        db.attach_dream_working(id, &first.session_id, Some(&format!("Text of {id}.")))
+            .await
+            .unwrap();
+    }
+    {
+        // An AI saved this one itself, with its own session and name.
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET source_agent = 'claude-code', session_id = ?1, said_line = NULL
+              WHERE source_id IN ('mcp_pref', 'mcp_lesson', 'mcp_gotcha')",
+            libsql::params![first.session_id.as_str()],
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "UPDATE memories SET space = 'shared-space'
+              WHERE source_id IN ('space_lesson', 'space_gotcha')",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    for id in [
+        "kept_pref",
+        "mcp_pref",
+        "mcp_lesson",
+        "mcp_gotcha",
+        "kept_lesson",
+        "space_lesson",
+        "space_gotcha",
+    ] {
+        assert!(
+            db.record_seen_again(id, &second, now).await.unwrap(),
+            "{id}"
+        );
+    }
+    let rows = db
+        .weekly_retro_memories(&std::collections::BTreeSet::new())
+        .await
+        .unwrap();
+    let mut ids: Vec<_> = rows.iter().map(|row| row.id.as_str()).collect();
+    ids.sort_unstable();
+    assert_eq!(
+        ids,
+        ["kept_lesson", "kept_pref", "mcp_gotcha", "mcp_lesson"]
+    );
 }

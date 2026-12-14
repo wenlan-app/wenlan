@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type {
   AdoptedSkillUpdate, PullbackCard, PullbackDecision, RulesAdoptionPlan,
-  RulesReviewItem, RulesSetupStatus, RulesSyncReport, ToolRulesDelivery,
+  RulesReviewItem, RulesSetupStatus, RulesSyncReport, TeamRulesHostProposal, TeamRulesReceived, TeamRulesShared, TeamSkillsShared, ToolRulesDelivery,
 } from "../src/lib/tauri";
-import { createOwnerRulesFixture } from "./rulesOwnerFixture";
+import { createOwnerRulesFixture, HOSTED_SKILLS_TEAM_STATUS, HOSTED_TEAM_STATUS, hostedLockableRules, LOCKS_TEAM_STATUS, hostedTeamRules, hostedTeamSkills, ownerOffers, ownerOwnChange, teammateReceivedRules, teammateReceivedSkills } from "./rulesOwnerFixture";
 
 export const rulesSetupStates = [
   { id: "synced", label: "In sync" },
@@ -11,6 +11,15 @@ export const rulesSetupStates = [
   { id: "ownerclear", label: "Real-shape setup · nothing waiting" },
   { id: "ownerskills", label: "Real-shape setup · Skills page" },
   { id: "ownerwait", label: "Real-shape setup · rules wait on a skill" },
+  { id: "owneroffers", label: "Team owner · teammates offer changes" },
+  { id: "ownerlocks", label: "Team owner · lock and unlock team rules" },
+  { id: "teammate", label: "Teammate · team rules received" },
+  { id: "teammatesyncoff", label: "Teammate · team rules received, tool sync off" },
+  { id: "teammateunreachable", label: "Teammate · a team server not reached" },
+  { id: "teammatelocked", label: "Teammate · locked team rules received" },
+  { id: "ownerteamskills", label: "Team owner · skills shared with the team" },
+  { id: "teammateskills", label: "Teammate · team skills received" },
+  { id: "teammateskillssyncoff", label: "Teammate · team skills received, tool sync off" },
   { id: "scope", label: "Rule-line review" },
   { id: "conflict", label: "Conflict review" },
   { id: "moves", label: "Tool-only line moves" },
@@ -47,8 +56,8 @@ const gemini = { id: "gemini-cli", name: "Gemini CLI" };
 const scope: PullbackCard = {
   id: "scope-preview",
   kind: "scope",
-  files: [".cursor/AGENTS.md"],
-  diff: "--- .cursor/AGENTS.md\n+++ .cursor/AGENTS.md\n@@ -1,1 +1,1 @@\n-Run tests before committing.\n+Run tests before committing and stop if they fail.\n",
+  files: [".cursor/rules/wenlan.mdc"],
+  diff: "--- .cursor/rules/wenlan.mdc\n+++ .cursor/rules/wenlan.mdc\n@@ -1,1 +1,1 @@\n-Run tests before committing.\n+Run tests before committing and stop if they fail.\n",
   reason: "Kept for this tool. Share across tools?",
   reason_code: "scope_edit",
 };
@@ -65,8 +74,8 @@ const conflict: PullbackCard = {
 const moves: PullbackCard = {
   id: "moves-preview",
   kind: "conflict",
-  files: [".cursor/AGENTS.md"],
-  diff: "--- .cursor/AGENTS.md\n+++ .cursor/AGENTS.md\n@@ -1,0 +1,1 @@\n+Answer in short paragraphs.\n",
+  files: [".cursor/rules/wenlan.mdc"],
+  diff: "--- .cursor/rules/wenlan.mdc\n+++ .cursor/rules/wenlan.mdc\n@@ -1,0 +1,1 @@\n+Answer in short paragraphs.\n",
   reason: "Cursor changed its rules after delivery.",
 };
 
@@ -86,7 +95,7 @@ const adoption: RulesAdoptionPlan = {
     { name: "Cursor", rule_files: 1, skills: 0, other_files: 1 },
   ],
   files: [
-    { path: ".cursor/AGENTS.md", added: 1, removed: 1, diff: scope.diff, text_diff: { kind: "file_text" }, tool: cursor },
+    { path: ".cursor/rules/wenlan.mdc", added: 1, removed: 1, diff: scope.diff, text_diff: { kind: "file_text" }, tool: cursor },
     { path: ".codex/skills/release-notes/SKILL.md", added: 1, removed: 1, tool: codex,
       diff: "--- .codex/skills/release-notes/SKILL.md\n+++ .codex/skills/release-notes/SKILL.md\n@@ -1,1 +1,1 @@\n-Write a release summary.\n+Write a short release summary.\n",
       text_diff: { kind: "file_text" } },
@@ -155,9 +164,100 @@ export function createRulesSetupFixture() {
   let adoptionChanged: boolean | undefined;
   const owner = createOwnerRulesFixture();
   const ownerWait = createOwnerRulesFixture({ skillWait: true });
+  let received: TeamRulesReceived | undefined;
+  let offers: TeamRulesHostProposal[] | undefined;
+  let hosted: TeamRulesShared | undefined;
+  let hostedSkills: TeamSkillsShared | undefined;
   return (command: string, args: Record<string, unknown> | undefined, state: string | null): unknown => {
     if (state === "owner" || state === "ownerclear" || state === "ownerskills") return owner(command, args, state === "ownerclear");
     if (state === "ownerwait") return ownerWait(command, args, false);
+    if (state === "owneroffers") {
+      // The team owner's computer: an answer changes only this page's copy.
+      if (command === "team_status") return HOSTED_TEAM_STATUS;
+      if (command === "team_rules_shared") return hosted ??= hostedTeamRules();
+      if (command === "team_rules_proposals") return offers ??= [...ownerOffers(), ownerOwnChange()];
+      if (command === "team_rules_decide") {
+        const current = offers ??= [...ownerOffers(), ownerOwnChange()];
+        const offer = current.find((item) => item.id === args?.id);
+        if (!offer) throw new Error(`HTTP POST /api/team/rules/proposals/x/decision returned 404: ${JSON.stringify({ error: "That change is no longer waiting." })}`);
+        offers = current.filter((item) => item !== offer);
+        if (args?.accept) {
+          const team: TeamRulesShared = hosted ??= hostedTeamRules();
+          hosted = { ...team, scopes: team.scopes.map((scope) => scope.space === offer.space ? { ...scope, markdown: offer.markdown, head: `head-${offer.id}` } : scope) };
+        }
+        return { space: offer.space, accepted: !!args?.accept };
+      }
+      return owner(command, args, true);
+    }
+    if (state === "ownerlocks") {
+      // The team owner's computer (UX-RULE-SHARE-8): a lock or an unlock changes only this page's copy.
+      const team = (): TeamRulesShared => hosted ??= hostedLockableRules();
+      if (command === "team_status") return LOCKS_TEAM_STATUS;
+      if (command === "team_rules_shared") return team();
+      if (command === "team_rules_proposals") return [];
+      if (command === "team_rules_lock" || command === "team_rules_unlock") {
+        const lock = command === "team_rules_lock";
+        const at = new Date().toISOString();
+        const page = team().scopes.find((scope) => scope.space === args?.space);
+        const was = [...page?.locked ?? [], ...page?.inactive ?? []].find((item) => item.heading === args?.heading);
+        // As the team server: the lock the page saw is the lock there now, or nothing changes.
+        if ((was?.at ?? "") !== args?.undo) throw new Error(JSON.stringify({ error: "Someone else locked or unlocked this rule since you last saw it, so nothing changed.", code: "changed_since" }));
+        hosted = { ...team(), scopes: team().scopes.map((scope) => scope !== page ? scope : { ...scope,
+          inactive: (scope.inactive ?? []).filter((item) => item.heading !== args?.heading),
+          locked: [...(scope.locked ?? []).filter((item) => item.heading !== args?.heading),
+            ...lock ? [{ heading: String(args?.heading), reason: args?.reason as "safety" | "permissions", by: "Sam", at }] : []] }) };
+        return { space: args?.space, heading: args?.heading, locked: lock, reason: lock ? args?.reason : undefined, at: lock ? at : undefined, was: was?.reason };
+      }
+      return owner(command, args, true);
+    }
+    if (state === "ownerteamskills") {
+      // The team owner's Skills page (UX-SKILL-SHARE-3): a share or stop changes only this page's copy.
+      const team = () => hostedSkills ??= hostedTeamSkills();
+      if (command === "team_status") return HOSTED_SKILLS_TEAM_STATUS;
+      if (command === "team_skills_shared") return team();
+      if (command === "team_skills_share") {
+        const name = String(args?.name);
+        const space = String(args?.space);
+        const row = team().skills.find((item) => item.name === name);
+        if (name === "verify-agent-handoffs") throw new Error(`HTTP POST /api/team/skills/share returned 422: ${JSON.stringify({ error: "kept for one tool", code: "one_tool_only" })}`);
+        hostedSkills = { ...team(), skills: [...team().skills.filter((item) => item.name !== name), { name, space, revision: "r9" }] };
+        return { name, space, outcome: row ? "updated" : "shared" };
+      }
+      if (command === "team_skills_decide") {
+        const offer = (team().offers ?? []).find((item) => item.id === args?.id);
+        if (!offer) throw new Error(`HTTP POST /api/team/skills/offers/${String(args?.id)}/decision returned 404: ${JSON.stringify({ error: "No change with that ID is waiting." })}`);
+        hostedSkills = { ...team(), offers: (team().offers ?? []).filter((item) => item.id !== offer.id) };
+        return { name: offer.name, space: offer.space, accepted: args?.accept === true };
+      }
+      if (command === "team_skills_unshare") {
+        hostedSkills = { ...team(), skills: team().skills.filter((item) => item.name !== args?.name) };
+        return { name: args?.name, space: "everyone", outcome: "stopped" };
+      }
+      return owner(command, args, true);
+    }
+    if (state === "teammateskills" || state === "teammateskillssyncoff") {
+      const first = () => teammateReceivedSkills({ toolSyncOff: state === "teammateskillssyncoff" });
+      if (command === "team_rules_received") return received ??= first();
+      if (command === "team_rules_everywhere") {
+        const current: TeamRulesReceived = received ??= first();
+        received = { ...current, teams: current.teams.map((team) => team.url === args?.team ? { ...team, everywhere_off: !args?.on } : team) };
+        return { team: received.teams.find((team) => team.url === args?.team)?.team ?? null, url: args?.team, on: !!args?.on };
+      }
+      return owner(command, args, true);
+    }
+    if (state === "teammate" || state === "teammatesyncoff" || state === "teammateunreachable" || state === "teammatelocked") {
+      // A teammate's computer: the switch changes only this page's copy.
+      const locked = state === "teammatelocked";
+      const first = () => teammateReceivedRules({ toolSyncOff: state === "teammatesyncoff", unreachable: state === "teammateunreachable", locked });
+      if (command === "team_rules_received") return received ??= first();
+      if (command === "team_rules_everywhere") {
+        const current: TeamRulesReceived = received ??= first();
+        received = { ...current, teams: current.teams.map((team) => team.url === args?.team ? { ...team, everywhere_off: !args?.on } : team) };
+        return { team: received.teams.find((team) => team.url === args?.team)?.team ?? null, url: args?.team, on: !!args?.on, tool_sync_off: state === "teammatesyncoff" || undefined,
+          locked_stay: locked && args?.team === "https://fixture.example.test" ? 1 : undefined };
+      }
+      return owner(command, args, true);
+    }
     const cards = (state === "merged" ? [scope, conflict] : state === "scope" ? [scope]
       : state === "conflict" ? [conflict] : state === "moves" ? [moves] : []).filter((card) => !resolved.has(card.id));
     const reviewTools = Object.fromEntries(cards.map((card) => [card.files[0], cursor]));

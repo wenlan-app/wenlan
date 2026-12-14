@@ -3,12 +3,12 @@ import { expect, test, type Page, type Locator } from "@playwright/test";
 import { openWikiNote, sectionList, showWikiFolders } from "./helpers/wikiWorkspace";
 import { createReviewDecisionFixture } from "./fixtures/reviewDecisions";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
-async function start(page:Page) {
+async function start(page:Page,keepFirst=true) {
  await page.setViewportSize({width:1280,height:900});
  const errors=collectBrowserErrors(page);
  const runtime=await installTauriMock(page,{locale:"en",rawActions:[],fixture:createReviewDecisionFixture("wiki-folders"),delays:{update_page:250}});
  await page.goto("/");await showWikiFolders(page);
-  await openWikiNote(page,"Fixture architecture");
+  await openWikiNote(page,"Fixture architecture",{preview:!keepFirst});
  await expect(page.getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveAttribute("aria-selected","true");
  return {runtime,errors};
 }
@@ -145,4 +145,68 @@ test("tab Plus waits for a successful save and preserves the selected folder", a
  await page.getByRole("tab",{name:"Fixture architecture",exact:true}).click();
  expect(runtime.calls().find(c=>c.command==="create_page_draft")?.args).toEqual(expect.objectContaining({folderPath:"Work"}));
  expect(errors.pageErrors).toEqual([]);expect(errors.consoleErrors).toEqual([]);
+});
+test("one click previews in a single tab; double-click or an edit keeps it; Back keeps the tree open",async({page})=>{
+ const {errors}=await start(page,false);
+ const tabs=page.getByRole("tablist").getByRole("tab");
+ await openWikiNote(page,"Why fixtures stay deterministic",{preview:true});
+ await expect(tabs).toHaveCount(1);
+ await expect(tabs.first()).toHaveAccessibleName("Why fixtures stay deterministic");
+ await openWikiNote(page,"CJK layout",{preview:true});
+ await expect(tabs).toHaveCount(1);
+ await expect(tabs.first()).toHaveAccessibleName("CJK layout");
+ await tabs.first().dblclick();
+ await openWikiNote(page,"Ada Lovelace",{preview:true});
+ await expect(tabs).toHaveCount(2);
+ await expect(tabs.nth(1)).toHaveAttribute("aria-selected","true");
+ // Only a click in the tree or a list previews: opening from search adds a tab and leaves the preview where it is.
+ await page.evaluate(async()=>{await window.__TAURI_INTERNALS__?.invoke("plugin:event|emit",{event:"toggle-spotlight",payload:null});});
+ const finder=page.getByRole("dialog",{name:"Search",exact:true});
+ await expect(finder).toBeVisible();
+ await finder.getByText("Fixture architecture",{exact:true}).first().click();
+ await expect(tabs).toHaveCount(3);
+ await expect(tabs.filter({hasText:"Ada Lovelace"})).toHaveCount(1);
+ await page.getByRole("button",{name:"Close Fixture architecture",exact:true}).click();
+ await expect(tabs).toHaveCount(2);
+ // An edit keeps the preview tab: the next click opens a third tab instead of replacing it.
+ await append(page,"\nEdited, so kept.");
+ await openWikiNote(page,"Fixture architecture",{preview:true});
+ await expect(tabs).toHaveCount(3);
+ const before=await page.locator(".notes-list-scroll [aria-expanded=\"true\"]").count();
+ await page.getByRole("button",{name:/^Expand /}).first().click();
+ const expanded=await page.locator(".notes-list-scroll [aria-expanded=\"true\"]").count();
+ expect(expanded).toBeGreaterThan(before);
+ await page.getByRole("button",{name:"Back",exact:true}).click();
+ await expect(page.locator(".notes-list-scroll [aria-expanded=\"true\"]")).toHaveCount(expanded);
+ expect(errors.pageErrors).toEqual([]);
+});
+test("UX-HOME-8: a refresh reopens the screen, the page and the tabs this browser tab showed",async({page})=>{
+ test.setTimeout(60_000);
+ const {errors}=await start(page);
+ const tabs=page.getByRole("tablist").getByRole("tab");
+ const refresh=async()=>{await page.reload();await expect(page.locator(".wiki-workspace, .notes-rail-nav").first()).toBeVisible();};
+ const sameTabs=async(selected?:string)=>{
+  await expect(tabs).toHaveCount(2);
+  await expect(tabs.nth(0)).toHaveAccessibleName("Fixture architecture");await expect(tabs.nth(1)).toHaveAccessibleName("Why fixtures stay deterministic");
+  if(selected)await expect(page.getByRole("tab",{name:selected,exact:true})).toHaveAttribute("aria-selected","true");
+ };
+ // Another page, in a second tab, then back to the first tab.
+ await openWikiNote(page,"Why fixtures stay deterministic");
+ await refresh();await sameTabs("Why fixtures stay deterministic");
+ await expect(page.locator(".page-detail")).toContainText("Decision: keep review fixtures deterministic.");
+ await page.getByRole("tab",{name:"Fixture architecture",exact:true}).click();
+ await refresh();await sameTabs("Fixture architecture");
+ // Settings comes back, with the tabs beside it.
+ await page.locator(".identity-menu-trigger").click();await page.getByRole("menuitem",{name:"Settings",exact:true}).click();const settingsHeading=page.locator("main h1").first();await expect(settingsHeading).toBeVisible();const settingsTitle=await settingsHeading.textContent();
+ await refresh();await expect(page.locator("main h1").first()).toHaveText(settingsTitle!);
+ // A new page being written: the same draft, not the page read last (the 2026-12-12 report).
+ await page.getByRole("button",{name:"Back",exact:true}).click();await expect(tabs).toHaveCount(2);
+ await page.locator(".note-tabs").getByRole("button",{name:"New page",exact:true}).click();
+ await page.getByRole("textbox",{name:"Title",exact:true}).fill("Written before a refresh");
+ await page.getByRole("textbox",{name:"Content",exact:true}).fill("Still here after it.");
+ await expect.poll(()=>page.evaluate(()=>sessionStorage.getItem("wenlan:current-view:v1"))).toContain("draftId");
+ await refresh();
+ await expect(page.getByRole("textbox",{name:"Title",exact:true})).toHaveValue("Written before a refresh");
+ await expect(tabs).toHaveCount(3);await expect(tabs.nth(2)).toHaveAttribute("aria-selected","true");
+ expect(errors.pageErrors).toEqual([]);
 });

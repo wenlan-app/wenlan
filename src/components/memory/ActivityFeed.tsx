@@ -11,6 +11,7 @@ import {
 } from "../../lib/tauri";
 import { resolveAgentDisplayName } from "../../lib/agents";
 import { relativeTime } from "../../lib/relativeTime";
+import { displayTitle } from "../../lib/displayTitle";
 import ActivityNow from "./activity/ActivityNow";
 import ActivityDiscoveries from "./activity/ActivityDiscoveries";
 import ActivitySetAside from "./activity/ActivitySetAside";
@@ -59,6 +60,7 @@ function accentColor(action: string): string {
       return "var(--mem-accent-warm)"; // destructive
     case "page_create":
     case "page_grow":
+    case "page_attach":
       return "var(--mem-accent-page)"; // knowledge compilation
     case "steep":
       return "var(--mem-accent-amber)"; // steeping — background consolidation
@@ -186,7 +188,7 @@ function naturalLanguage(item: AgentActivityItem, t: TFunction, language: string
     case "refine":
       if (count > 0) {
         const subject = item.memory_titles[0]
-          ? `"${truncate(item.memory_titles[0], 40)}"`
+          ? `"${truncate(displayTitle(item.memory_titles[0]), 40)}"`
           : t("activity.memory", { count: 1 });
         return t("activity.natural.refineTitle", { title: subject });
       }
@@ -203,6 +205,8 @@ function naturalLanguage(item: AgentActivityItem, t: TFunction, language: string
       return count > 0
         ? t("activity.natural.pageCreateWithMemories", { count })
         : t("activity.natural.pageCreate");
+    case "page_attach":
+      return t("activity.natural.pageAttach");
     case "page_skip_user_edited":
       return t("activity.natural.pageSkipUserEdited");
     case "entity_create":
@@ -298,6 +302,8 @@ function actionLabel(action: string, t: TFunction): string {
       return t("activity.actions.pageCreate");
     case "page_grow":
       return t("activity.actions.pageGrow");
+    case "page_attach":
+      return t("activity.actions.pageAttach");
     case "page_skip_user_edited":
       return t("activity.actions.pageSkipUserEdited");
     case "entity_create":
@@ -325,7 +331,8 @@ function actionLabel(action: string, t: TFunction): string {
     case "skill_reported":
       return t("activity.actions.skillReported");
     default:
-      return action;
+      // An action kind this build does not know is never shown as its key.
+      return t("activity.actions.other");
   }
 }
 
@@ -445,14 +452,29 @@ export default function ActivityFeed({
       if (FALLBACK_AGENT_NAMES.has(c.name)) continue;
       if (!counts.has(c.name)) counts.set(c.name, 0);
     }
-    return [...counts.entries()]
+    // One chip per tool: identities that read the same to a person
+    // ("codex", "codex-mcp-client") share one entry and add their counts.
+    const byTool = new Map<string, { name: string; count: number; best: number }>();
+    for (const [name, count] of counts) {
+      const key = resolveAgentDisplayName(name, connectedAgents).trim().toLowerCase();
+      const seen = byTool.get(key);
+      if (!seen) byTool.set(key, { name, count, best: count });
+      else {
+        seen.count += count;
+        if (count > seen.best) {
+          seen.name = name;
+          seen.best = count;
+        }
+      }
+    }
+    return [...byTool.values()]
       .sort((a, b) => {
         // Agents with real activity sort first (by count desc), then zero-count
         // registered agents alphabetically.
-        if (b[1] !== a[1]) return b[1] - a[1];
-        return a[0].localeCompare(b[0]);
+        if (b.count !== a.count) return b.count - a.count;
+        return a.name.localeCompare(b.name);
       })
-      .map(([name]) => name);
+      .map(({ name }) => name);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activities, connectedAgents]);
 
@@ -479,8 +501,13 @@ export default function ActivityFeed({
     }
   }, [actionFilter, actions]);
 
+  const sameTool = (a: string, b: string) =>
+    a === b ||
+    resolveAgentDisplayName(a, connectedAgents).trim().toLowerCase() ===
+      resolveAgentDisplayName(b, connectedAgents).trim().toLowerCase();
+
   const visibleActivities = activities.filter((a) => {
-    if (agentFilter && a.agent_name !== agentFilter) return false;
+    if (agentFilter && !sameTool(a.agent_name, agentFilter)) return false;
     if (actionFilter && a.action !== actionFilter) return false;
     return true;
   });
@@ -863,7 +890,7 @@ function ActivityEntry({
                   color: "var(--mem-text)",
                 }}
               >
-                {truncate(pageTitle, 48)}
+                {truncate(displayTitle(pageTitle), 48)}
               </span>
             </span>
           </div>
@@ -899,7 +926,7 @@ function ActivityEntry({
                     (e.target as HTMLElement).style.color = "var(--mem-text-secondary)";
                   }}
                 >
-                  {truncate(title, 50)}
+                  {truncate(displayTitle(title), 50)}
                 </button>
               );
             })}

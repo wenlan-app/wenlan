@@ -259,7 +259,7 @@ class WorkflowWiringTests(unittest.TestCase):
 
     # Jobs that save a Rust cache only main may write. They always run on
     # main: skipping them would leave the cache stale and PRs would build cold.
-    MAIN_CACHE_WRITERS = {"lint", "linux-nextest-build"}
+    MAIN_CACHE_WRITERS = {"lint", "linux-nextest-build", "app-linux-compile"}
     # Linux jobs that never repeat queue work: the routing job itself, the
     # release-candidate proof, the queue-only watcher and the aggregate.
     LINUX_KEPT = {"detect-changes", "release-base-proof", "merge-group-fail-fast", "conclusion"} | MAIN_CACHE_WRITERS

@@ -12,7 +12,7 @@ type SpaceRowProps = {
   readonly readOnly?: boolean;
   readonly spaces: readonly Space[];
   readonly labels: SpacesOverviewLabels;
-  readonly pageCount: number;
+  readonly pageCount: number | null;
   readonly pending: boolean;
   readonly canMoveUp: boolean;
   readonly canMoveDown: boolean;
@@ -79,7 +79,7 @@ export function SpaceRow(props: SpaceRowProps) {
         <button
           className="spaces-row-main"
           aria-label={props.space.name}
-          aria-describedby={description ? `space-pages-${rowContentId} space-description-${rowContentId}` : `space-pages-${rowContentId}`}
+          aria-describedby={[props.pageCount === null ? null : `space-pages-${rowContentId}`, description ? `space-description-${rowContentId}` : null].filter(Boolean).join(" ") || undefined}
           onClick={() => props.onSelect(props.space.name)}
         >
           <span className="spaces-row-mark" aria-hidden="true">
@@ -89,9 +89,11 @@ export function SpaceRow(props: SpaceRowProps) {
             <span className="spaces-row-name">
               <span className="spaces-row-label">{props.space.name}</span>
               {props.space.starred ? <span className="spaces-star" aria-hidden="true">★</span> : null}
-              <span id={`space-pages-${rowContentId}`} className="spaces-row-pages" data-testid="space-pages">
-                {t("spaces.overview.card.pages", { count: props.pageCount })}
-              </span>
+              {props.pageCount === null ? null : (
+                <span id={`space-pages-${rowContentId}`} className="spaces-row-pages" data-testid="space-pages">
+                  {t("spaces.overview.card.pages", { count: props.pageCount })}
+                </span>
+              )}
             </span>
             {description ? <span id={`space-description-${rowContentId}`} className="spaces-row-description">{description}</span> : null}
           </span>

@@ -91,7 +91,7 @@ pub enum WikiCommand {
     RulesProposals,
     /// Review a repository rule change and decide whether to keep it in this Space.
     RulesReview {
-        /// The proposal ID from `wenlan wiki rules-proposals`.
+        /// The proposal ID from `wenlan repo rules-proposals`.
         id: String,
         #[arg(value_enum)]
         action: ProjectRulesAction,

@@ -3,7 +3,7 @@ name: wenlan
 description: >
   The one front door to Wenlan. Takes plain words after `$wenlan` and runs the
   right Wenlan workflow; bare `$wenlan` shows status or starts setup. Use for:
-  setting up or fixing Wenlan ("set up wenlan", "is wenlan working", "裝好了嗎"),
+  setting up or fixing Wenlan, investigating missing skills ("set up wenlan", "is wenlan working", "裝好了嗎"),
   turning what was imported or saved into pages and bringing out of date
   pages up to date ("steep", "沉澱", "整理成頁面"), getting to know a code
   repository ("write the docs for this repo", "幫這個 repo 寫文件", "認識這個倉庫"), opening or listing pages
@@ -16,7 +16,7 @@ description: >
   Say what to prepare, update, or rearrange; these all use steep.
   Invoked as `$wenlan [what you want]`.
 argument-hint: "[what you want]"
-allowed-tools: ["Bash", "Read", "mcp__wenlan__brief", "mcp__wenlan__list_pending_revisions", "mcp__wenlan__list_pending_imports"]
+allowed-tools: ["Bash", "Read", "mcp__wenlan__brief", "mcp__wenlan__list_skills", "mcp__wenlan__list_pending_revisions", "mcp__wenlan__list_pending_imports"]
 user-invocable: true
 ---
 
@@ -38,7 +38,7 @@ Match the request to one row. Old command words count as their row.
 | The user wants | Workflow | Example |
 |---|---|---|
 | Just starting, or not sure what to do next | the status in step 1 | `$wenlan 怎麼開始`, `$wenlan what now?` |
-| Set up, repair, upgrade, check it works | setup | `$wenlan setup`, `$wenlan 好像壞了` |
+| Set up, repair, upgrade, check it works or investigate missing skills | setup | `$wenlan setup`, `$wenlan 好像壞了` |
 | Prepare new material, update stale pages, make a page follow another page, arrange existing knowledge around a goal, or explicitly rebuild/merge pages | steep | `$wenlan steep`, `$wenlan 整理我的資料`, `$wenlan 沉澱`, `$wenlan 讓這頁跟著定位頁`, `$wenlan steep rebuild <page-id>` |
 | Get to know this repository; write docs about it and keep them current; make its docs follow a page | wiki | `$wenlan docs`, `$wenlan 幫這個 repo 寫文件`, `$wenlan wiki` (earlier name), `$wenlan 認識這個倉庫`, `$wenlan 幫這個倉庫建 wiki`, `$wenlan 讓 README 跟著這頁` |
 | List, find, open or print a page | pages | `$wenlan pages release`, `$wenlan 打開那個頁面` |
@@ -53,7 +53,7 @@ Match the request to one row. Old command words count as their row.
 | Look something up | recall | `$wenlan 我們上次怎麼決定資料庫` |
 | Catch up on the project | brief | `$wenlan 上次做到哪`, `$wenlan where did I leave off?` |
 | Start a team on this computer, invite someone, join with an invite link, see or leave a team | team: follow [references/team.md](references/team.md) | `$wenlan 邀請 Amy 加入團隊`, `$wenlan join this team: <link>`, `$wenlan team` |
-| End the session | handoff | `$wenlan 收工`, `$wenlan wrap up`, `$wenlan handoff` |
+| Hand off, only when the person asks | handoff | `$wenlan 收工`, `$wenlan wrap up`, `$wenlan handoff` |
 | What Wenlan can do, where data lives, how to read pages without the app | answer from "Reference" below | `$wenlan help`, `$wenlan 資料存在哪` |
 
 Rules:
@@ -107,6 +107,7 @@ For brief, capture, recall and handoff, use that Wenlan skill. Arguments:
 
 - Old command form (`$wenlan lint repair notes`): the words after the
   workflow word, unchanged (`repair notes`).
+- For setup, pass the skill names, reported counts and any limits on changes as written.
 - For steep, pass the complete original request, including goals, constraints,
   named areas, and approval words. For `$wenlan steep ...`, pass everything
   after `steep` unchanged. Never reduce a knowledge task to keywords.

@@ -5,9 +5,9 @@ use anyhow::{bail, Context, Result};
 use clap::{Args, Subcommand};
 use std::path::{Path, PathBuf};
 use wenlan_types::{
-    Brief, BriefHistoryResponse, BriefItem, BriefReadRequest, BriefReadResponse, BriefReadState,
-    BriefUpdateReceipt, BriefUpdateRequest, BriefVersionResponse, OutboxEnvelope, OutboxPayload,
-    OUTBOX_SCHEMA,
+    Brief, BriefHistoryResponse, BriefItem, BriefPlainView, BriefReadRequest, BriefReadResponse,
+    BriefReadState, BriefUpdateReceipt, BriefUpdateRequest, BriefVersionResponse, OutboxEnvelope,
+    OutboxPayload, OUTBOX_SCHEMA,
 };
 
 use crate::client::WenlanClient;
@@ -19,6 +19,10 @@ pub struct BriefArgs {
     /// Optional topic for a separately-labelled same-Space recall.
     #[arg(value_name = "TOPIC")]
     pub topic: Option<String>,
+
+    /// Print every item instead of the newest few.
+    #[arg(long)]
+    pub all: bool,
 
     #[command(subcommand)]
     pub command: Option<BriefCommand>,
@@ -133,7 +137,20 @@ pub async fn run(
             if !quiet {
                 match format {
                     ResolvedFormat::Json => print_json(&response)?,
-                    ResolvedFormat::Table => print!("{}", format_brief(&response)),
+                    ResolvedFormat::Table => {
+                        // The same lines the web shows (the night's plain lines,
+                        // else the short cut). A daemon without the route, or a
+                        // failed read, leaves the cleaned original words.
+                        let plain = client
+                            .brief_plain()
+                            .await
+                            .ok()
+                            // A plain read that answered for another Space (the
+                            // default changed between the two reads) is ignored.
+                            .filter(|plain| plain.space == response.space)
+                            .unwrap_or_default();
+                        print!("{}", format_brief(&response, &plain, args.all))
+                    }
                 }
             }
         }
@@ -172,7 +189,12 @@ pub fn load_update(path: &Path) -> Result<BriefUpdateRequest> {
         .with_context(|| format!("invalid Brief update JSON in {}", path.display()))
 }
 
-fn format_brief(response: &BriefReadResponse) -> String {
+/// The human text reads like the page: ids and paths taken out by the shared
+/// cleaner (`wenlan_core::brief_text`). `--json` and the MCP tool keep the
+/// raw words, because an AI tool can use the ids. Item lines are the ones the
+/// web shows (`plain`, from GET /api/brief/plain); the cleaned original is the
+/// last resort for an item with no plain line.
+fn format_brief(response: &BriefReadResponse, plain: &BriefPlainView, all: bool) -> String {
     match response.state {
         BriefReadState::SpaceNotResolved => {
             "No Space for this folder yet. Inside a git repository, `wenlan init` sets one up. \
@@ -187,7 +209,7 @@ fn format_brief(response: &BriefReadResponse) -> String {
         BriefReadState::Ready => response
             .brief
             .as_ref()
-            .map(|brief| format_ready_brief(brief, response))
+            .map(|brief| format_ready_brief(brief, response, plain, all))
             .unwrap_or_else(|| "Brief response was marked ready without Brief data.\n".into()),
     }
 }
@@ -222,7 +244,11 @@ fn format_version(response: &BriefVersionResponse) -> String {
         local_time(response.entry.created_at),
         response.entry.caller_id
     );
-    output.push_str(&format_ready_brief_body(&response.brief, None));
+    output.push_str(&format_ready_brief_body(
+        &response.brief,
+        None,
+        &BriefPlainView::default(),
+    ));
     output
 }
 
@@ -244,26 +270,67 @@ fn truncate(text: &str, max: usize) -> String {
     format!("{kept}...")
 }
 
-fn format_ready_brief(brief: &Brief, response: &BriefReadResponse) -> String {
-    format_ready_brief_body(brief, response.related_context.as_ref())
+fn format_ready_brief(
+    brief: &Brief,
+    response: &BriefReadResponse,
+    plain: &BriefPlainView,
+    all: bool,
+) -> String {
+    if all {
+        return format_ready_brief_body(brief, response.related_context.as_ref(), plain);
+    }
+    // The newest few, as the web's "Working on" lists them; the rest is one flag away.
+    let mut active: Vec<BriefItem> = brief.active.clone();
+    active.sort_by_key(|item| std::cmp::Reverse(item.updated_at.max(item.added_at)));
+    let hidden = active.len().saturating_sub(SHORT_LISTED) + brief.backlog.len();
+    active.truncate(SHORT_LISTED);
+    let short = Brief {
+        active,
+        backlog: Vec::new(),
+        ..brief.clone()
+    };
+    let output = format_ready_brief_body(&short, response.related_context.as_ref(), plain);
+    if hidden == 0 {
+        return output;
+    }
+    output.replacen(
+        "\nBacklog\n  (none)\n",
+        &format!("\n{hidden} more: `wenlan brief --all` shows them all.\n"),
+        1,
+    )
 }
+
+/// Items the short Brief lists: the number the web's "Working on" lists
+/// (`WORKING_ON_LISTED` in `src/components/memory/pages/WorkingOn.tsx`).
+const SHORT_LISTED: usize = 6;
 
 fn format_ready_brief_body(
     brief: &Brief,
     related_context: Option<&wenlan_types::BriefRelatedContext>,
+    plain: &BriefPlainView,
 ) -> String {
     let mut output = format!("Space: {}\n\nLast session\n", brief.space);
     if brief.last_session_summary.trim().is_empty() {
         output.push_str("  (none)\n");
+    } else if let Some(summary) = plain.summary.as_deref().filter(|s| !s.trim().is_empty()) {
+        for line in summary.lines().map(str::trim).filter(|l| !l.is_empty()) {
+            output.push_str("  ");
+            output.push_str(line);
+            output.push('\n');
+        }
     } else {
         for line in brief.last_session_summary.lines() {
+            let line = clean_or_raw(line.trim());
+            if line.is_empty() {
+                continue;
+            }
             output.push_str("  ");
-            output.push_str(line.trim());
+            output.push_str(&line);
             output.push('\n');
         }
     }
-    format_items(&mut output, "Active", &brief.active);
-    format_items(&mut output, "Backlog", &brief.backlog);
+    format_items(&mut output, "Active", &brief.active, plain);
+    format_items(&mut output, "Backlog", &brief.backlog, plain);
 
     if let Some(related) = related_context {
         output.push_str(&format!("\nRelated Context: {}\n", related.query));
@@ -283,7 +350,17 @@ fn format_ready_brief_body(
     output
 }
 
-fn format_items(output: &mut String, heading: &str, items: &[BriefItem]) {
+/// The cleaned text; the raw text when cleaning leaves nothing.
+fn clean_or_raw(text: &str) -> String {
+    let cleaned = wenlan_core::brief_text::clean(text);
+    if cleaned.is_empty() {
+        text.trim().to_string()
+    } else {
+        cleaned
+    }
+}
+
+fn format_items(output: &mut String, heading: &str, items: &[BriefItem], plain: &BriefPlainView) {
     output.push_str(&format!("\n{heading}\n"));
     if items.is_empty() {
         output.push_str("  (none)\n");
@@ -291,7 +368,14 @@ fn format_items(output: &mut String, heading: &str, items: &[BriefItem]) {
     }
     for item in items {
         output.push_str("  - ");
-        output.push_str(&item.text);
+        match plain
+            .lines
+            .get(&item.id)
+            .or_else(|| plain.fallback.get(&item.id))
+        {
+            Some(line) if !line.trim().is_empty() => output.push_str(line.trim()),
+            _ => output.push_str(&clean_or_raw(&item.text)),
+        }
         if let Some(gate) = item.gate.as_deref() {
             output.push_str(" [gate: ");
             output.push_str(gate);
@@ -360,6 +444,7 @@ mod tests {
                     version: 2,
                     confirmed: true,
                     filled_by_wenlan: false,
+                    updated_at: 0,
                 }],
                 backlog: Vec::new(),
             }),
@@ -372,12 +457,43 @@ mod tests {
             getting_started: None,
         };
 
-        let output = format_brief(&response);
+        let output = format_brief(&response, &BriefPlainView::default(), true);
 
         assert!(output.contains("open PR"));
         assert!(output.contains("Related Context: release"));
         assert!(!output.contains("secret-space-id"));
         assert!(!output.contains("secret-item-id"));
+    }
+
+    #[test]
+    fn human_brief_reads_without_commits_prs_or_branches() {
+        let mut brief = Brief {
+            space_id: "s".into(),
+            space: "work".into(),
+            last_session_summary: "Shipped in PRs #1507-#1511, all merged.".into(),
+            last_handoff_at: Some(1),
+            version: 1,
+            active: Vec::new(),
+            backlog: Vec::new(),
+        };
+        brief.active.push(BriefItem {
+            id: "i".into(),
+            text: "Tiles pushed at 6b7c8d9e on branch claude/tiles-1 (Release PR #1600)".into(),
+            details: None,
+            state: BriefItemState::Active,
+            added_at: 1,
+            gate: None,
+            version: 1,
+            confirmed: true,
+            filled_by_wenlan: false,
+            updated_at: 0,
+        });
+        let output = format_ready_brief_body(&brief, None, &BriefPlainView::default());
+        assert!(output.contains("  Shipped, all merged.\n"), "{output}");
+        assert!(output.contains("  - Tiles pushed\n"), "{output}");
+        for id in ["1507", "6b7c8d9e", "claude/", "1600"] {
+            assert!(!output.contains(id), "{id} in {output}");
+        }
     }
 
     fn entry(version: i64, summary: &str) -> wenlan_types::BriefHistoryEntry {
@@ -439,6 +555,7 @@ mod tests {
                 version: 1,
                 confirmed: true,
                 filled_by_wenlan: false,
+                updated_at: 0,
             }],
             backlog: Vec::new(),
         };
@@ -446,15 +563,19 @@ mod tests {
             entry: entry(1, "old summary"),
             brief: brief.clone(),
         });
-        let current = format_brief(&BriefReadResponse {
-            state: BriefReadState::Ready,
-            space: Some("work".into()),
-            brief: Some(brief),
-            related_context: None,
-            code_basis_pending: None,
-            code_basis_pending_explained: false,
-            getting_started: None,
-        });
+        let current = format_brief(
+            &BriefReadResponse {
+                state: BriefReadState::Ready,
+                space: Some("work".into()),
+                brief: Some(brief),
+                related_context: None,
+                code_basis_pending: None,
+                code_basis_pending_explained: false,
+                getting_started: None,
+            },
+            &BriefPlainView::default(),
+            true,
+        );
 
         assert!(output.starts_with("Version 1 ("));
         assert!(output.ends_with(&current));
@@ -465,15 +586,19 @@ mod tests {
     /// says so in plain words and names the command that makes one.
     #[test]
     fn ux_cli_4_a_brief_with_no_space_names_the_command_that_makes_one() {
-        let output = format_brief(&BriefReadResponse {
-            state: BriefReadState::SpaceNotResolved,
-            space: None,
-            brief: None,
-            related_context: None,
-            code_basis_pending: None,
-            code_basis_pending_explained: false,
-            getting_started: None,
-        });
+        let output = format_brief(
+            &BriefReadResponse {
+                state: BriefReadState::SpaceNotResolved,
+                space: None,
+                brief: None,
+                related_context: None,
+                code_basis_pending: None,
+                code_basis_pending_explained: false,
+                getting_started: None,
+            },
+            &BriefPlainView::default(),
+            true,
+        );
 
         assert!(
             output.starts_with("No Space for this folder yet."),
@@ -495,11 +620,105 @@ mod tests {
             getting_started: None,
         };
 
-        let output = format_brief(&response);
+        let output = format_brief(&response, &BriefPlainView::default(), true);
 
         // The hint names the canonical write verb a CLI user can actually run.
         assert!(!output.contains("The first handoff"));
         assert!(output.contains("ask your AI tool to hand off"), "{output}");
         assert!(!output.contains("--file"), "{output}");
+    }
+
+    #[test]
+    fn items_read_as_the_web_lines_with_the_cleaned_original_as_last_resort() {
+        let item = |id: &str, text: &str| BriefItem {
+            id: id.into(),
+            text: text.into(),
+            details: None,
+            state: BriefItemState::Active,
+            added_at: 1,
+            gate: None,
+            version: 1,
+            confirmed: true,
+            filled_by_wenlan: false,
+            updated_at: 0,
+        };
+        let brief = Brief {
+            space_id: "s".into(),
+            space: "work".into(),
+            last_session_summary: "raw summary".into(),
+            last_handoff_at: Some(1),
+            version: 1,
+            active: vec![
+                item("a", "CI speed-up: (split linux-integration, long original)"),
+                item("b", "Weekly retro step 1 and more words in the original"),
+            ],
+            backlog: vec![item("c", "Later thing (PR #12)")],
+        };
+        let mut plain = BriefPlainView {
+            summary: Some("Plain summary".into()),
+            ..Default::default()
+        };
+        plain.lines.insert("a".into(), "Faster CI".into());
+        plain
+            .fallback
+            .insert("b".into(), "Weekly retro step 1…".into());
+        let output = format_ready_brief_body(&brief, None, &plain);
+        assert!(output.contains("  Plain summary\n"), "{output}");
+        assert!(output.contains("  - Faster CI\n"), "{output}");
+        assert!(output.contains("  - Weekly retro step 1…\n"), "{output}");
+        assert!(output.contains("  - Later thing\n"), "{output}");
+        assert!(!output.contains("split linux"), "{output}");
+    }
+
+    #[test]
+    fn the_brief_lists_the_newest_few_and_says_how_to_see_the_rest() {
+        let item = |n: i64| BriefItem {
+            id: format!("id-{n}"),
+            text: format!("item number {n}"),
+            details: None,
+            state: BriefItemState::Active,
+            added_at: n,
+            gate: None,
+            version: 1,
+            confirmed: true,
+            filled_by_wenlan: false,
+            updated_at: 0,
+        };
+        let response = BriefReadResponse {
+            state: BriefReadState::Ready,
+            space: Some("work".into()),
+            brief: Some(Brief {
+                space_id: "s".into(),
+                space: "work".into(),
+                last_session_summary: "summary".into(),
+                last_handoff_at: Some(1),
+                version: 1,
+                active: (1..=8).map(item).collect(),
+                backlog: vec![item(0)],
+            }),
+            related_context: None,
+            code_basis_pending: None,
+            code_basis_pending_explained: false,
+            getting_started: None,
+        };
+        let short = format_brief(&response, &BriefPlainView::default(), false);
+        assert!(
+            short.contains("item number 8") && short.contains("item number 3"),
+            "{short}"
+        );
+        assert!(
+            !short.contains("item number 2") && !short.contains("Backlog"),
+            "{short}"
+        );
+        assert!(
+            short.ends_with("\n3 more: `wenlan brief --all` shows them all.\n"),
+            "{short}"
+        );
+        let all = format_brief(&response, &BriefPlainView::default(), true);
+        assert!(
+            all.contains("item number 1") && all.contains("item number 0"),
+            "{all}"
+        );
+        assert!(!all.contains("more:"), "{all}");
     }
 }

@@ -22,7 +22,7 @@ function activity(fields: Partial<ActivityResponse> = {}): ActivityResponse {
     assets: [],
     everyday: { job: "everyday", lane: "none", model: null, mode: "unconfigured", available: false },
     synthesis: { job: "synthesis", lane: "none", model: null, mode: "unconfigured", available: false },
-    refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+    refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
     ...fields,
   };
 }

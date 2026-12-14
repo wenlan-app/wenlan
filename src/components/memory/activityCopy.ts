@@ -145,6 +145,8 @@ export const enActivityStatus = {
   nowOff: "Steeping runs on demand.",
   nowRunning: "Steeping is running.",
   nowBlocked: "Steeping is blocked.",
+  nowModelDown: "Writing pages waits until the AI model you chose is available again. Check it in Settings → Intelligence. Your AI tools can still write pages meanwhile.",
+  nowNoModel: "Pages wait for an AI model. Choose one in Settings → Intelligence, or run <cmd>wenlan models install</cmd> or <key>wenlan keys set anthropic</key>.",
   nowWaiting: "Waiting for your computer to be idle.",
   nowPaused: "Steeping is paused.",
   nowUnknown: "Current work status is temporarily unavailable.",
@@ -252,6 +254,8 @@ export const enActivityStatus = {
     ready_other: "{{count}} waiting for your review",
     notReady_one: "{{count}} not yet ready for review",
     notReady_other: "{{count}} not yet ready for review",
+    found_one: "{{count}} found, not applied",
+    found_other: "{{count}} found, not applied",
   },
 
   // ── Import handoff ────────────────────────────────────────────────────
@@ -366,6 +370,8 @@ export const hansActivityStatus = {
   nowOff: "沉淀随叫进行。",
   nowRunning: "沉淀正在进行。",
   nowBlocked: "沉淀受阻。",
+  nowModelDown: "你选的 AI 模型恢复可用后，才会自动撰写页面。请在设置 → 智能里查看。在此之前，你的 AI 工具仍可撰写页面。",
+  nowNoModel: "页面在等 AI 模型。请在设置 → 智能里选一个，或运行 <cmd>wenlan models install</cmd> 或 <key>wenlan keys set anthropic</key>。",
   nowWaiting: "等待电脑空闲时继续。",
   nowPaused: "沉淀已暂停。",
   nowUnknown: "目前工作状态暂时无法读取。",
@@ -465,6 +471,8 @@ export const hansActivityStatus = {
     ready_other: "{{count}} 条等待你审阅",
     notReady_one: "{{count}} 条尚未进入审阅",
     notReady_other: "{{count}} 条尚未进入审阅",
+    found_one: "{{count}} 条已发现，未应用",
+    found_other: "{{count}} 条已发现，未应用",
   },
   importHandoff_one:
     "已存入 {{count}} 条记忆，现在即可搜索。文澜会在后台继续整理。可在「动态」查看后续进度。",
@@ -574,6 +582,8 @@ export const hantActivityStatus = {
   nowOff: "沉澱隨叫進行。",
   nowRunning: "沉澱正在進行。",
   nowBlocked: "沉澱受阻。",
+  nowModelDown: "你選的 AI 模型恢復可用後，才會自動撰寫頁面。請在設定 → 智慧裡查看。在此之前，你的 AI 工具仍可撰寫頁面。",
+  nowNoModel: "頁面在等 AI 模型。請在設定 → 智慧裡選一個，或執行 <cmd>wenlan models install</cmd> 或 <key>wenlan keys set anthropic</key>。",
   nowWaiting: "等待電腦閒置時繼續。",
   nowPaused: "沉澱已暫停。",
   nowUnknown: "目前工作狀態暫時無法讀取。",
@@ -673,6 +683,8 @@ export const hantActivityStatus = {
     ready_other: "{{count}} 則等待你審閱",
     notReady_one: "{{count}} 則尚未進入審閱",
     notReady_other: "{{count}} 則尚未進入審閱",
+    found_one: "{{count}} 則已找到，未套用",
+    found_other: "{{count}} 則已找到，未套用",
   },
   importHandoff_one:
     "已存入 {{count}} 則記憶，現在即可搜尋。文瀾會在背景繼續整理。可在「活動」查看後續進度。",

@@ -87,6 +87,7 @@ fn register_source(root: &Path, source_type: SourceType) -> Source {
         space: None,
         queued_files: 0,
         waiting_files: 0,
+        is_file: false,
     };
     wenlan_core::config::save_config(&Config {
         sources: vec![source.clone()],

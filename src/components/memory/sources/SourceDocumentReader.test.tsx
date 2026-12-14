@@ -6,6 +6,7 @@ import type { ReactNode } from "react";
 import { deleteUploadedFile, getChunks, openSearchResult, uploadsFolder, type IndexedFileInfo } from "../../../lib/tauri";
 import { confirmAction } from "../../../lib/confirmAction";
 import { i18n } from "../../../i18n";
+import { foldNoteSections } from "./sourceFileKind";
 import { SourceDocumentLayout, SourceDocumentPage, SourceDocumentReader } from "./SourceDocumentReader";
 
 vi.mock("../../../lib/tauri", () => ({ getChunks: vi.fn(), openSearchResult: vi.fn(), uploadsFolder: vi.fn().mockResolvedValue("/Users/me/.wenlan/sources"), deleteUploadedFile: vi.fn() }));
@@ -27,6 +28,26 @@ beforeEach(() => {
   vi.mocked(getChunks).mockResolvedValue([]);
   vi.mocked(openSearchResult).mockResolvedValue(undefined);
   vi.stubGlobal("matchMedia", vi.fn((query: string) => ({ matches: query.includes("1100"), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })));
+});
+
+describe("note kept as sections", () => {
+  it("opens a folded four-section vault note with the text of every section in order", async () => {
+    const rows: IndexedFileInfo[] = [3, 1, 0, 2].map((n) => ({
+      source: "obsidian", source_agent: "obsidian", source_id: `vault::/v/note.md::${n}`, title: "note.md", chunk_count: 1, last_modified: 1,
+    }));
+    const [folded] = foldNoteSections(rows);
+    expect(folded.source_id).toBe("vault::/v/note.md");
+    vi.mocked(getChunks).mockImplementation(async (_source, id) => {
+      const n = Number(id.split("::").pop());
+      return id === folded.source_id ? [] : [{ id, content: `Section ${n} text`, chunk_index: 0, chunk_type: null, language: null }];
+    });
+    wrap(<SourceDocumentReader file={folded} />);
+    const body = await screen.findByText(/Section 0 text/);
+    const text = body.closest(".source-document-reader")!.textContent ?? "";
+    expect(text.indexOf("Section 0")).toBeLessThan(text.indexOf("Section 1"));
+    expect(text.indexOf("Section 1")).toBeLessThan(text.indexOf("Section 2"));
+    expect(text.indexOf("Section 2")).toBeLessThan(text.indexOf("Section 3"));
+  });
 });
 
 describe("simple link source", () => {

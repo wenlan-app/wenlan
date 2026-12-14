@@ -8,9 +8,9 @@ import { readRecentSpaceHistory } from "../../../lib/recentSpaces";
 import { useScope } from "../team/scope";
 import { EXPLICIT_BROWSE_QUERY_POLICY, listAllActivePages, listAllActivePagesExplicitBrowse, listAllDraftPages, listAllDraftPagesExplicitBrowse } from "./listAllPages";
 import { collectPageInventory } from "./pageInventory";
-import { PAGE_SECTIONS, pageSection, spaceLayout, type PageSection, type SpaceLayout } from "./pageSections";
+import { pageSection, spaceLayout, type PageSection, type SpaceLayout } from "./pageSections";
 import { SPACE_FOLDERS_QUERY_KEY } from "./SpaceFoldersPrompt";
-import { useSavedRulesPageIds } from "../skills/useSavedRulesPages";
+import { useSavedRulesPages } from "../skills/useSavedRulesPages";
 
 export type SectionPages = {
   /** Every page, whichever side it is on. */
@@ -24,6 +24,9 @@ export type SectionPages = {
   readonly sectionOf: (page: Page) => PageSection;
   /** Whether both lists have answered; counts are not shown before. */
   readonly loaded: boolean;
+  /** Loaded, and the answers that decide which section a page is in have
+   *  come too; a count taken before that would move when they arrive. */
+  readonly settled: boolean;
   readonly pending: boolean;
   readonly failed: boolean;
   readonly retry: () => void;
@@ -31,7 +34,7 @@ export type SectionPages = {
 
 /** The person's pages, split into Docs, Skills and Rules. `browsing` is the
  *  list page, where the person asked to see them; without it the read is the
- *  quiet one the left side's counts use. Both share the tree's query keys. */
+ *  quiet one Recent uses. Both share the tree's query keys. */
 export function useSectionPages(browsing = false): SectionPages {
   const active = useQuery({ queryKey: browsing ? ["pages", "active"] : ["pages", "inventory", "passive", "active"], queryFn: browsing ? listAllActivePagesExplicitBrowse : listAllActivePages, ...(browsing ? EXPLICIT_BROWSE_QUERY_POLICY : { staleTime: 30_000 }) });
   const drafts = useQuery({ queryKey: browsing ? ["pages", "draft"] : ["pages", "inventory", "passive", "draft"], queryFn: browsing ? listAllDraftPagesExplicitBrowse : listAllDraftPages, ...(browsing ? EXPLICIT_BROWSE_QUERY_POLICY : { staleTime: 30_000 }) });
@@ -42,7 +45,7 @@ export function useSectionPages(browsing = false): SectionPages {
   const spaceFolders = useQuery({ queryKey: SPACE_FOLDERS_QUERY_KEY, queryFn: getSpaceFolders, retry: false, staleTime: Infinity });
   const layout = useMemo(() => spaceLayout(allPages, spaceFolders.data === true, scope.teamSpaces), [allPages, spaceFolders.data, scope.teamSpaces]);
   // Which pages keep saved rules is the daemon's to say, by id.
-  const savedRulesPages = useSavedRulesPageIds();
+  const { ids: savedRulesPages, settled: savedRulesSettled } = useSavedRulesPages();
   const sectionOf = useCallback((page: Page) => pageSection(page, layout, savedRulesPages), [layout, savedRulesPages]);
   const bySection = useMemo(() => {
     const split: Record<PageSection, Page[]> = { docs: [], skills: [], rules: [] };
@@ -56,15 +59,11 @@ export function useSectionPages(browsing = false): SectionPages {
     layout,
     sectionOf,
     loaded: active.isSuccess && drafts.isSuccess,
+    settled: active.isSuccess && drafts.isSuccess && !spaceFolders.isPending && savedRulesSettled,
     pending: active.isPending || drafts.isPending,
     failed: active.isError || drafts.isError,
     retry: () => { void active.refetch(); void drafts.refetch(); },
   };
-}
-
-export function sectionCounts(sections: SectionPages): Partial<Record<PageSection, number>> {
-  if (!sections.loaded) return {};
-  return Object.fromEntries(PAGE_SECTIONS.map((section) => [section, sections.bySection[section].length]));
 }
 
 /** The pages opened lately on this computer that still exist, newest first,

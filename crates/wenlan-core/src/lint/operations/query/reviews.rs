@@ -13,7 +13,9 @@ pub(super) async fn load_refinements(
     let mut rows = context
         .snapshot()
         .query(
-            "SELECT id,action,source_ids,payload,status,created_at
+            "SELECT id,action,source_ids,payload,status,created_at,
+                    CASE WHEN status = 'expired' AND typeof(resolved_at) = 'text'
+                         THEN resolved_at ELSE NULL END
                FROM refinement_queue
               ORDER BY id",
             libsql::params::Params::None,
@@ -41,6 +43,9 @@ pub(super) async fn load_refinements(
             "auto_applied" | "resolved" | "dismissed" => {
                 counts.terminal = counts.terminal.saturating_add(1);
             }
+            "expired" if action == "detect_contradiction" => {
+                counts.terminal = counts.terminal.saturating_add(1);
+            }
             _ => {}
         }
         let shape_valid = serde_json::from_str::<Vec<String>>(&source_ids)
@@ -49,8 +54,20 @@ pub(super) async fn load_refinements(
                 valid_refinement_row(&action, &status, &ids)
                     && valid_refinement_payload(&id, &action, &ids, payload.as_deref())
             });
+        let valid_expiration = status != "expired"
+            || timestamp
+                .zip(
+                    row.get::<String>(6)
+                        .ok()
+                        .as_deref()
+                        .and_then(parse_timestamp),
+                )
+                .is_some_and(|(created, resolved)| {
+                    created <= resolved && resolved <= context.clock().epoch_seconds()
+                });
         let valid = shape_valid
-            && timestamp.is_some_and(|value| ages.observe(value, context.clock().epoch_seconds()));
+            && timestamp.is_some_and(|value| ages.observe(value, context.clock().epoch_seconds()))
+            && valid_expiration;
         if !valid {
             counts.invalid = counts.invalid.saturating_add(1);
             push_position(&mut positions, counts.population);

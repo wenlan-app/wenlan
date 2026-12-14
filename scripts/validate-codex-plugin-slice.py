@@ -29,7 +29,7 @@ REQUIRED_SKILL_INTERFACE = {
     },
     "handoff": {
         "display_name": "Wenlan Handoff",
-        "short_description": "End a Codex session with a typed Brief update",
+        "short_description": "Hand off to the next session with a typed Brief update, when asked",
     },
     "recall": {
         "display_name": "Wenlan Recall",

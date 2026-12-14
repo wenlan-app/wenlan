@@ -23,6 +23,7 @@ fn me(member_id: &str) -> TeamMe {
             name: Some("Fixture team".into()),
         }),
         role: TeamRole::Member,
+        admin: false,
         signed_in_with: None,
         accounts: Vec::new(),
     }
@@ -36,14 +37,18 @@ fn scope(space: &str, markdown: &str, repo: Option<&str>) -> TeamMemberRulesScop
         markdown: markdown.into(),
         revision: "a".repeat(64),
         approved_at: Some("2026-12-09T00:00:00Z".into()),
+        locked: Vec::new(),
     }
 }
 
 fn rules(scopes: Vec<TeamMemberRulesScope>) -> RulesAnswer {
     RulesAnswer::Rules(TeamMemberRules {
+        skill_offers: Vec::new(),
         team: "Fixture team".into(),
         etag: "b".repeat(64),
         scopes,
+        offers: Vec::new(),
+        skill_scopes: Vec::new(),
     })
 }
 
@@ -438,6 +443,90 @@ fn everywhere_rules_follow_the_switch_and_project_pages_go_to_checkouts() {
     );
 }
 
+fn lock(heading: &str) -> wenlan_types::team::TeamRuleLock {
+    wenlan_types::team::TeamRuleLock {
+        heading: heading.into(),
+        reason: wenlan_types::team::TeamLockReason::Safety,
+        by: Some("Amy".into()),
+        at: "2026-12-11T09:00:00Z".into(),
+    }
+}
+
+/// UX-RULE-SHARE-9: the groups a team locked come with the page, stay in
+/// the AI tools' files with the team's Everywhere rules off, and are listed
+/// with why and who. A lock whose rule is not on the page once is dropped,
+/// never invented; a project page's locks go with it to the checkout.
+#[test]
+fn ux_rule_share_9_locked_rules_stay_on_with_the_switch_off() {
+    let m = member();
+    let page = "# Rules\n\n## Never push to main\n- Open a pull request.\n\n## Style\n- Short.\n";
+    let mut everywhere = scope(rulesync_team::SPACE, page, None);
+    everywhere.locked = vec![lock("Never push to main"), lock("Gone rule")];
+    let mut project = scope(
+        "Roadmap",
+        "## Keys\n- Ask first.\n\n## Flags\n- Ship behind one.\n",
+        Some(REMOTE),
+    );
+    project.locked = vec![lock("Keys")];
+    m.answer(Ok(rules(vec![everywhere, project])), "2026-12-11T10:00:00Z");
+
+    let layers = everywhere_layers(&m.settings).unwrap();
+    assert_eq!(layers.len(), 1, "{layers:?}");
+    assert_eq!(layers[0].locked, vec![lock("Never push to main")]);
+    let locked = locked_everywhere_layers(&m.settings).unwrap();
+    assert_eq!(locked.len(), 1, "{locked:?}");
+    assert_eq!(
+        locked[0].markdown,
+        "## Never push to main\n- Open a pull request.\n\n"
+    );
+    assert_eq!(locked[0].id, layers[0].id);
+    let (open, held) = rulesync_team::split_locked(page, &layers[0].locked);
+    assert_eq!(open, "# Rules\n\n## Style\n- Short.\n");
+    assert_eq!(held, locked[0].markdown);
+    assert_eq!(locked_everywhere_count(&m.settings, URL).unwrap(), 1);
+
+    let team = m.team();
+    let listed: Vec<_> = team
+        .scopes
+        .iter()
+        .map(|scope| scope.locked.clone())
+        .collect();
+    assert_eq!(
+        listed,
+        vec![vec![lock("Never push to main")], vec![lock("Keys")]]
+    );
+    let projects = project_layers(&m.settings).unwrap();
+    assert_eq!(projects[0].locked, vec![lock("Keys")]);
+
+    // Off: the open rules go, the locked ones stay.
+    set_everywhere(&m.settings, None, false).unwrap();
+    assert!(everywhere_layers(&m.settings).unwrap().is_empty());
+    assert_eq!(locked_everywhere_layers(&m.settings).unwrap(), locked);
+    assert_eq!(locked_everywhere_count(&m.settings, URL).unwrap(), 1);
+
+    // A heading repeated on the page, or a page Markdown cannot split the
+    // same way, holds no lock: its rules stay ordinary team rules.
+    let mut repeated = scope(rulesync_team::SPACE, "## A\n- one\n\n## A\n- two\n", None);
+    repeated.locked = vec![lock("A")];
+    let mut open_fence = scope(rulesync_team::SPACE, "## A\n- one\n```\n", None);
+    open_fence.locked = vec![lock("A")];
+    for page in [repeated, open_fence] {
+        m.answer(Ok(rules(vec![page])), "2026-12-11T11:00:00Z");
+        assert!(locked_everywhere_layers(&m.settings).unwrap().is_empty());
+        assert!(m.team().scopes[0].locked.is_empty());
+        assert!(m.team().scopes[0].inactive.is_empty());
+    }
+    // An admin still sees the lock that does not hold, to take it off.
+    let admin = TeamMe {
+        admin: true,
+        ..me("m1")
+    };
+    super::super::remember_membership(&m.settings, URL, KEY, &admin).unwrap();
+    let scope = m.team().scopes.remove(0);
+    assert!(scope.locked.is_empty(), "{scope:?}");
+    assert_eq!(scope.inactive, vec![lock("A")]);
+}
+
 /// The computer that hosts a team keeps none of that team's received
 /// rules as its own (no duplicates of the owner's rules), and a Space-only
 /// member, whose answer has no team-wide page, gets no Everywhere layer.
@@ -541,4 +630,210 @@ fn a_space_linked_team_without_membership_gets_its_everywhere_layer() {
         .unwrap()
         .teams
         .is_empty());
+}
+
+/// Received skills are kept only when they pass the team's checks again:
+/// one whose SKILL.md sets more than its name and description, or with a
+/// file that starts `#!`, is dropped alone. Skills in a place with no
+/// rules give no Rules page and nothing for a checkout.
+#[test]
+fn received_skills_outside_the_shared_format_are_dropped() {
+    use crate::skill_registry::project_sync;
+    use wenlan_types::team::{TeamMemberSkillScope, TeamProjectSkillFile, TeamSharedSkill};
+
+    let good = |name: &str| {
+        let files = std::collections::BTreeMap::from([(
+            "SKILL.md".to_string(),
+            format!("---\nname: {name}\ndescription: A step\n---\nDo it.\n").into_bytes(),
+        )]);
+        let skill = project_sync::shareable(name, &files).unwrap();
+        TeamSharedSkill {
+            name: skill.name,
+            revision: "c".repeat(64),
+            approved_at: None,
+            files: skill.files,
+        }
+    };
+    let mut extra = good("extra");
+    extra.files[0].text = extra.files[0]
+        .text
+        .replacen("---\n", "---\nallowed-tools: Bash\n", 1);
+    let mut shebang = good("shebang");
+    shebang.files.push(TeamProjectSkillFile {
+        path: "run.md".into(),
+        text: "#!/bin/sh\necho hi\n".into(),
+    });
+    let m = member();
+    m.answer(
+        Ok(RulesAnswer::Rules(TeamMemberRules {
+            skill_offers: Vec::new(),
+            team: "Fixture team".into(),
+            etag: "b".repeat(64),
+            scopes: Vec::new(),
+            offers: Vec::new(),
+            skill_scopes: vec![
+                TeamMemberSkillScope {
+                    space: rulesync_team::SPACE.into(),
+                    space_id: None,
+                    repo_id: None,
+                    skills: vec![good("ship"), extra, shebang],
+                },
+                TeamMemberSkillScope {
+                    space: "Roadmap".into(),
+                    space_id: Some("id-Roadmap".into()),
+                    repo_id: rulesync_team::repo_identity(REMOTE),
+                    skills: vec![good("review")],
+                },
+            ],
+        })),
+        "t1",
+    );
+    let kept = load(&m.settings, URL).unwrap().unwrap();
+    let names: Vec<(&str, Vec<&str>)> = kept
+        .skill_scopes
+        .iter()
+        .map(|place| {
+            (
+                place.space.as_str(),
+                place
+                    .skills
+                    .iter()
+                    .map(|skill| skill.name.as_str())
+                    .collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (rulesync_team::SPACE, vec!["ship"]),
+            ("Roadmap", vec!["review"])
+        ]
+    );
+    assert!(project_layers(&m.settings).unwrap().is_empty());
+    assert!(everywhere_layers(&m.settings).unwrap().is_empty());
+    assert!(m.team().scopes.is_empty());
+}
+
+/// UX-SKILL-SHARE-2: Everywhere skills follow the team's Everywhere switch,
+/// one project's skills go to the repository its Space is linked to, and
+/// the listing says where each applies. A skill with a key-like line is
+/// kept out with the reason and never by name; a place holds no more
+/// skills than one place may share.
+#[test]
+fn received_skills_follow_the_switch_and_key_like_ones_are_kept_out() {
+    use crate::skill_registry::project_sync;
+    use wenlan_types::team::{TeamMemberSkillScope, TeamSharedSkill};
+
+    let good = |name: &str, body: &str| {
+        let files = std::collections::BTreeMap::from([(
+            "SKILL.md".to_string(),
+            format!("---\nname: {name}\ndescription: A step\n---\n{body}").into_bytes(),
+        )]);
+        let skill = project_sync::shareable(name, &files).unwrap();
+        TeamSharedSkill {
+            name: skill.name,
+            revision: "c".repeat(64),
+            approved_at: None,
+            files: skill.files,
+        }
+    };
+    let mut key_like = good("leaky", "Do it.\n");
+    key_like.files[0].text.push_str(KEY_LIKE);
+    let (most, _) = rulesync_team::skills::PLACE_LIMITS;
+    let mut many: Vec<_> = (0..=most)
+        .map(|n| good(&format!("step-{n:02}"), "Do it.\n"))
+        .collect();
+    many.push(key_like);
+    let m = member();
+    m.answer(
+        Ok(RulesAnswer::Rules(TeamMemberRules {
+            skill_offers: Vec::new(),
+            team: "Fixture team".into(),
+            etag: "b".repeat(64),
+            scopes: vec![scope(
+                rulesync_team::SPACE,
+                "- Write the test first.\n",
+                None,
+            )],
+            offers: Vec::new(),
+            skill_scopes: vec![
+                TeamMemberSkillScope {
+                    space: rulesync_team::SPACE.into(),
+                    space_id: None,
+                    repo_id: None,
+                    skills: many,
+                },
+                TeamMemberSkillScope {
+                    space: "Roadmap".into(),
+                    space_id: Some("id-Roadmap".into()),
+                    repo_id: rulesync_team::repo_identity(REMOTE),
+                    skills: vec![good("review", "Read it twice.\n")],
+                },
+                TeamMemberSkillScope {
+                    space: "Unlinked".into(),
+                    space_id: Some("id-Unlinked".into()),
+                    repo_id: None,
+                    skills: vec![good("draft", "Draft it.\n")],
+                },
+            ],
+        })),
+        "t1",
+    );
+    let everywhere = everywhere_skills(&m.settings).unwrap();
+    assert_eq!(everywhere.len(), most, "{everywhere:?}");
+    assert!(everywhere
+        .iter()
+        .all(|skill| skill.team_name == "Fixture team"
+            && skill.repo_id.is_none()
+            && skill.skill.name != "leaky"));
+    let projects = project_skills(&m.settings).unwrap();
+    assert_eq!(
+        projects
+            .iter()
+            .map(|skill| (skill.skill.name.as_str(), skill.repo_id.clone()))
+            .collect::<Vec<_>>(),
+        [("review", rulesync_team::repo_identity(REMOTE))]
+    );
+
+    let team = m.team();
+    assert_eq!(team.skills.len(), most + 2, "{team:?}");
+    assert!(team.skills.iter().any(|skill| skill.name == "review"
+        && matches!(&skill.place, TeamRulesPlace::Project { space, .. } if space == "Roadmap")));
+    // The listing carries what the web tile and tab show (UX-SKILL-SHARE-3).
+    let review = team
+        .skills
+        .iter()
+        .find(|skill| skill.name == "review")
+        .unwrap();
+    assert_eq!(review.description.as_deref(), Some("A step"));
+    assert!(review
+        .text
+        .as_deref()
+        .is_some_and(|text| text.starts_with("---\nname: review\n")));
+    let mut reasons: Vec<_> = team
+        .refused_skills
+        .iter()
+        .map(|refused| (refused.place.clone(), refused.reason))
+        .collect();
+    reasons.sort_by_key(|(_, reason)| format!("{reason:?}"));
+    assert_eq!(
+        reasons,
+        [
+            (TeamRulesPlace::Everywhere, TeamSkillRefusal::KeyLike),
+            (TeamRulesPlace::Everywhere, TeamSkillRefusal::PlaceFull),
+        ]
+    );
+    let file = std::fs::read_to_string(file_for(&m.settings, URL)).unwrap();
+    assert!(
+        !file.contains("leaky") && !file.contains("sk-abc"),
+        "{file}"
+    );
+
+    // Off: still received and listed, out of the Everywhere skills; the
+    // project's skills stay.
+    set_everywhere(&m.settings, None, false).unwrap();
+    assert!(everywhere_skills(&m.settings).unwrap().is_empty());
+    assert_eq!(project_skills(&m.settings).unwrap().len(), 1);
+    assert_eq!(m.team().skills.len(), most + 2);
 }

@@ -21,7 +21,7 @@ Skills must write `${CLAUDE_PLUGIN_ROOT}` with braces and no `:-` default: Claud
 | `/brief [topic]` | load the Brief for the current Space (optional; not a boot step) |
 | `/capture <x>` | save one durable memory in flow, or this conversation as one page on request |
 | `/recall <q>` | search local memory |
-| `/handoff` | end of session: update the Brief |
+| `/handoff` | only when asked (交接, hand off) or at the 80% context reminder: update the Brief |
 | `/how-i-work` | read this Space's approved rules before choosing an approach |
 | `/wenlan setup` | set up or repair Wenlan (installs the local runtime) |
 | `/wenlan lint [deep\|repair] [scope]` | diagnose, or resolve all findings safely |

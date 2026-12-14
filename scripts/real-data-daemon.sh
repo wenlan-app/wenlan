@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Start (or stop) a scratch wenlan-server on a copy made by real-data-copy.sh.
-# Builds nothing: it runs the binaries already in this checkout's target dir.
+# Builds nothing: it runs the binaries already in this checkout's target dir, or in
+# WENLAN_BIN_DIR when set.
 #
 #   scripts/real-data-daemon.sh <copy dir> [--port N]   start, verify, print env
 #   scripts/real-data-daemon.sh <copy dir> --stop        stop the recorded pid
@@ -49,7 +50,9 @@ if ((STOP)); then
 fi
 
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
-TARGET="${CARGO_TARGET_DIR:-$REPO/target}/debug"
+# WENLAN_BIN_DIR: a folder of built binaries (the dev channel's builds), instead of
+# this checkout's target/debug.
+TARGET="${WENLAN_BIN_DIR:-${CARGO_TARGET_DIR:-$REPO/target}/debug}"
 for bin in wenlan-server wenlan-mcp wenlan; do
   [[ -x "$TARGET/$bin" ]] || { echo "missing $TARGET/$bin: build first (cargo build -p wenlan-server -p wenlan-mcp -p wenlan)" >&2; exit 1; }
 done

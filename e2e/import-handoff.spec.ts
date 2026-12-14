@@ -127,7 +127,7 @@ async function installHandoffMock(page: Page): Promise<void> {
               ],
               everyday: { job: "everyday", lane: "on_device", model: "Qwen3 4B", mode: "auto", available: true },
               synthesis: { job: "synthesis", lane: "on_device", model: "Qwen3 4B", mode: "auto", available: true },
-              refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+              refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
             }
           : {
               // The fixture begins up to date; the Activity rail renders its
@@ -141,7 +141,7 @@ async function installHandoffMock(page: Page): Promise<void> {
               ],
               everyday: { job: "everyday", lane: "on_device", model: "Qwen3 4B", mode: "auto", available: true },
               synthesis: { job: "synthesis", lane: "on_device", model: "Qwen3 4B", mode: "auto", available: true },
-              refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+              refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
             };
       }
 
@@ -163,15 +163,14 @@ test("an import hands background work to Activity after returning to the workspa
   await expect(statusLine).toHaveAccessibleName("Activity");
   await expect(statusLine).not.toHaveAttribute("data-state");
 
-  // Account menu → Settings → Sources → Add source → Past AI chats → What AI
-  // remembers → the quick paste for tools whose memory is in their cloud.
+  // Account menu → Settings → Sources → Add source → Past AI chats → the
+  // quick paste for tools whose memory is in their cloud.
   await page.getByRole("button", { name: /account menu/i }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Sources", exact: true }).click();
   await page.getByRole("button", { name: /^Add (your first )?source/ }).first().click();
   await page.getByRole("button", { name: /^Past AI chats/ }).click();
   await page.getByTestId("source-chats-quick").click();
-  await page.getByRole("button", { name: "Paste it in" }).click();
 
   await page
     .getByPlaceholder(/paste your memories/i)

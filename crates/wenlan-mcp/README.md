@@ -62,7 +62,7 @@ wenlan-mcp --origin-url http://127.0.0.1:7879
 
 ## Tools
 
-The local stdio surface is locked at exactly 70 tools. The table below calls
+The local stdio surface is locked at exactly 74 tools. The table below calls
 out the wiki loop, the primary memory loop, and the unique refinement-review
 queue.
 
@@ -82,10 +82,14 @@ queue.
 | `propose_personal_rules` | Propose one plan and diff containing one or more edits to explicitly named shared, tool or read-when-needed layers. Use a read-when-needed rule for long, situational guidance ("before X, read Y") instead of growing the always-loaded rules. Changes nothing; after the person confirms the exact plan, they apply it with `wenlan rules shared apply <plan-id>`. Local stdio only. |
 | `ask_to_sync_rules` | Ask the person, through the host's own prompt or the card, whether to send the rules from their pages to their AI tools and keep them in sync. Only the person's answer counts; the model cannot answer it. |
 | `answer_rule_plan` | Called only by the card's "Turn on" button (listed for the app, not the model). A plain call is refused. |
+| `ai_memory` | Read what your AI tools have brought in, or ask to turn sharing off or take back one tool's memories. Changes require your answer in the host prompt. |
+| `decide_held_memory` | Show held versions privately in the host prompt. You can keep a version, forget the memory, or leave it for later. |
+| `offer_team_rule_change` | On a teammate's computer: offer the team's owner or an admin a change to one of the team's rules pages (`everyone` or a team project), as the page's whole new text. The team's current text is in the tool's own rules file under "Team rules for <team>". It goes as the person's AI tool, with this computer's member key, and changes nothing until the owner or an admin accepts; that holds for a locked rule too. An out-of-date offer comes back with the current text to redraft on. Local stdio only. |
+| `offer_team_skill_change` | On a teammate's computer: offer the team's owner a change to a skill the team shares, either the team's copy as changed in this computer's skills folder (send only the name) or every file of the changed skill. Shared skills are text only: a copy with a file that can run, hidden text, extra settings or a line like a key is refused with nothing sent. It goes as the person's AI tool, with this computer's member key, and changes nothing until the owner accepts; an out-of-date offer comes back with the team's copy now. Local stdio only. |
 | `report_space_rule_use` | Report that one rule changed your plan using the same Space, rule id and fixed `changed_plan` outcome; no free text is accepted. |
 | `add_rule` | Save one of the user's own working rules (a rule saved for a Space also goes into the AI tools' own rule files for that Space's folders, team-shared Spaces excepted, and into AGENTS.md, as a project rule, in each repository connected to that Space, unless the Space shares its rules with a team, when the team's approved rules go there instead; team-approved rules come only from the Space's Rules page or a proposal approved there) when the user explicitly asks ("save this as a rule: ..."), with their own words in `person_asked`. It counts at once, reaches the user's AI tools, and is listed as saved from this tool. One rule per call; for a Space unless `every_space` is set. Local stdio only. |
 | `remove_rule` | Remove a rule saved that way, by the rule id `read_space_rules` gives, when the user explicitly asks, with their own words in `person_asked`. Local stdio only. |
-| `list_skills` | List the skills Wenlan holds and copies into every AI tool's skills folder, with scope, source, safety verdict and the person's additions. Read-only; local stdio only. |
+| `list_skills` | List every skill Wenlan holds, the same list `wenlan skills list` shows, with scope, where it came from and why one is not in every tool. Read-only; local stdio only. |
 | `search_skills` | Search skills.sh for a skill that could help; failing skills are never returned, and ones with warnings only with `include_warnings`. Read-only: installing is the person's to do (`wenlan skills install`, or the Wenlan app). Local stdio only. |
 | `read_skill` | With no name, list every skill the person holds (their own, the ones they saved, and registry installs that passed their checks): name, one-line description, where it applies and its files. With a name, return its SKILL.md and file list; with a file too, that one text file (at most 64 KiB, never a file that runs). Read-only. Also offered to the owner's whole-library web connection (`--tool-profile web-write`), never to a team member or a Space-limited connection. |
 | `save_skill` | Propose a skill with a name, description, Markdown body, optional text files and scope across tools or for one tool. The person reviews the proposal with `wenlan skills pending` and `wenlan skills review`. Local stdio only. |

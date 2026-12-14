@@ -2042,6 +2042,7 @@ fn register_directory_source(id: &str, path: &std::path::Path) {
             space: None,
             queued_files: 0,
             waiting_files: 0,
+            is_file: false,
         }],
         ..wenlan_core::config::Config::default()
     })
@@ -2064,6 +2065,7 @@ fn directory_sync_tick_polls_recoverable_sources_but_not_paused() {
         space: None,
         queued_files: 0,
         waiting_files: 0,
+        is_file: false,
     };
 
     assert!(should_poll_directory_source(&source));
@@ -2244,6 +2246,7 @@ fn directory_source(
         space: None,
         queued_files: 0,
         waiting_files: 0,
+        is_file: false,
     }
 }
 
@@ -4465,6 +4468,7 @@ async fn maintenance_slices_detect_page_merge_cards_and_route_stale_pages() {
         "mem_human",
     ] {
         store_test_memory(&db, id, source).await;
+        db.update_memory_space(id, "work").await.unwrap();
     }
 
     let page_dup_a = insert_test_page(

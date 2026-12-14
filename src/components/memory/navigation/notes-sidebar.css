@@ -418,14 +418,6 @@
    person pinned, then the ones opened lately. Nothing nests or folds
    (UX-FIND-4), so the list scrolls as a whole when the window is short. */
 .notes-rail-nav--labels { overflow-y: auto; }
-.notes-primary-count {
-  flex: none;
-  margin-left: auto;
-  padding-left: 8px;
-  color: var(--mem-text-tertiary);
-  font: 400 13px var(--mem-font-body);
-  font-variant-numeric: tabular-nums;
-}
 .notes-rail-heading {
   margin: 0;
   padding: 4px 12px;

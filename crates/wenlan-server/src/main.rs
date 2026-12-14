@@ -497,7 +497,8 @@ mod bind_addr_tests;
 // All other modules live in the library target (src/lib.rs) so that
 // integration tests in tests/ can reference them as wenlan_server::<mod>.
 use wenlan_server::{
-    brief_files, files_mirror, ingest_batcher, lifecycle, repo_wiki_daily, router, scheduler,
+    brief_files, files_mirror, icon_supervisor, ingest_batcher, lifecycle, repo_wiki_daily, router,
+    scheduler,
     state::{ServerState, SharedState},
     things_intake,
 };
@@ -515,6 +516,9 @@ unsafe extern "C" {
 }
 
 fn exit_daemon(code: i32) -> ! {
+    // The menu bar icon is this daemon's child; `_exit` below can come before
+    // its supervisor task has stopped it.
+    icon_supervisor::stop_child();
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     #[cfg(unix)]
@@ -1017,6 +1021,11 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
         repo_wiki_daily::start(shared.clone(), shutdown.subscribe());
         things_intake::start(shared.clone(), shutdown.subscribe());
         files_mirror::start(shared.clone(), shutdown.subscribe());
+        icon_supervisor::start(
+            &resolve_wenlan_root(),
+            wenlan_server::remote_link_routes::loopback_origin_for_listener(listener.local_addr()?),
+            shutdown.subscribe(),
+        );
     }
 
     runtime::serve_and_drain(

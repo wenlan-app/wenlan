@@ -45,7 +45,7 @@ npx -y wenlan setup
 
 This downloads the prebuilt CLI, daemon, and MCP connector, starts the local runtime, and verifies it. No Rust toolchain or Cargo is required. macOS Intel currently has [no supported complete-runtime install](../crates/wenlan-cli/README.md#macos-intel).
 
-Once the runtime is running, open [http://127.0.0.1:7878/](http://127.0.0.1:7878/) to read and edit your Wenlan pages in a browser. `wenlan open` prints the configured local address and opens it in your default browser.
+Once the runtime is running, open [http://127.0.0.1:7878/](http://127.0.0.1:7878/) to read and edit your Wenlan pages in a browser. `wenlan open` is the everyday command: it starts Wenlan and its menu bar icon if they are off, prints the local address, and opens it in your default browser. `wenlan start` keeps Wenlan running without opening anything (for servers and login); `wenlan start --no-menubar` runs it without the icon.
 
 **What is installed and how to update**
 
@@ -101,7 +101,7 @@ If you upgraded from Origin, also check `~/.origin/` and the sibling `origin` pl
 
 Turn off *Run Wenlan in background at login* in Settings, quit the app, then delete `Wenlan.app` or run the Windows uninstaller. Your knowledge folders remain; delete them only if you no longer want the data and have any backup you need.
 
-`wenlan stop` stops the daemon and disables autostart, but does not remove the service registration. CLI-only uninstall, leftover AI-client settings, credentials, and other stored files are covered in the [removal details](PRIVACY.md#data-deletion).
+`wenlan stop` stops the daemon and its menu bar icon and disables autostart, but does not remove the service registration. CLI-only uninstall, leftover AI-client settings, credentials, and other stored files are covered in the [removal details](PRIVACY.md#data-deletion).
 
 <a id="offline-queue"></a>
 

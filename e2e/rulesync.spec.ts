@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test, type Page } from "@playwright/test";
 import type { RulesSetupState } from "../preview/rulesSetupFixture";
-import { openSection } from "./helpers/wikiWorkspace";
+import { openSection, sectionList } from "./helpers/wikiWorkspace";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 
 test.use({ screenshot: "off", trace: "off" });
@@ -85,7 +85,7 @@ test("UX-SKILL-25, UX-SKILL-42 the shared queue splits: Rules lists the rule row
   await expect(setup.locator('[data-change="added"]').first()).toBeVisible();
   await expect(setup.locator(".rules-setup-hidden-path")).toHaveCount(0);
   // Exact names the tool and the file, never a home path.
-  await expect(setup).toContainText("Cursor · AGENTS.md");
+  await expect(setup).toContainText("Cursor · wenlan.mdc");
   await expect(setup).not.toContainText(/~\/|\/Users\//);
   await diffView.getByRole("button", { name: "Plain" }).click();
 
@@ -116,7 +116,7 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   const rows = list.locator(".rules-need-row");
   await expect(rows).toHaveCount(4);
   await expect(setup.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeVisible();
-  const plan = rows.filter({ hasText: "Claude Code proposes new rules" });
+  const plan = rows.filter({ hasText: "An AI tool suggests new rules" });
   await expect(plan).toContainText("Puts back Codex’s missing rules file");
   await expect(plan).toContainText("Shared rules: 3 updated");
   // The plan and the move both skip Muse Code: said once, on the row that ends it.
@@ -130,16 +130,18 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   await expect(list).not.toContainText(/skill|Ship/);
   // Every tool that can take the rules has them: the stuck ones don't show Sync now.
   await expect(setup.getByRole("button", { name: "Sync now" })).toHaveCount(0);
-  await expect(plan.getByRole("button")).toHaveText(["See changes", "Apply", "No"]);
-  const spaces = rows.filter({ hasText: "New rules from your pages, in 20 Spaces" });
-  await expect(spaces).toContainText("Each set applies only in its own Space, except rules marked Every Space.");
+  await expect(plan.getByRole("button")).toHaveText(["Apply", "See changes", "No"]);
+  // One plain card that names the Spaces (UX-SKILL-55).
+  const spaces = rows.filter({ hasText: "New rules from your pages" });
+  await expect(spaces).toContainText("writing, Wenlan and 18 more have 83 new rules.");
   await expect(spaces.getByRole("button", { name: "Accept all" })).toBeVisible();
   await spaces.getByRole("button", { name: "Go through them" }).click();
   const spaceTiles = spaces.locator(".skills-list-tiles > .skills-list-tile");
   await expect(spaceTiles).toHaveCount(20);
   await expect(spaceTiles.filter({ hasText: "writing" })).toContainText("18 rules from 2 pages");
-  await spaceTiles.filter({ hasText: "writing" }).getByRole("button", { name: "See the rules for writing" }).click();
+  // Each Space shows its rules in view, with Accept and Skip only.
   await expect(spaceTiles.filter({ hasText: "writing" })).toContainText("Read it aloud once.");
+  await expect(spaceTiles.filter({ hasText: "writing" }).getByRole("button")).toHaveText(["Accept", "Skip"]);
   const directory = page.getByTestId("section-list");
   const ruleTiles = directory.locator(".rules-tiles");
   await expect(ruleTiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(15);
@@ -159,8 +161,6 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   await openSetup(page, "ownerskills");
   const setup = await openSkills(page);
   const directory = page.getByTestId("section-list");
-  await expect(page.getByRole("complementary", { name: "Primary navigation" }).getByRole("button", { name: "Skills", exact: true }))
-    .toHaveAttribute("aria-description", "Skills, 39 pages");
   const list = setup.getByRole("region", { name: "To review" });
   const rows = list.locator(".rules-need-row");
   await expect(rows.locator(".rules-need-title")).toHaveText([
@@ -247,4 +247,26 @@ test("UX-SKILL-42 Rules says once that it waits on a skill answer and opens Skil
 test("UX-SKILL-19 setup stays hidden with the feature off", async ({ page }) => {
   const setup = await openSetup(page, "off");
   await expect(setup).toHaveCount(0);
+});
+
+test("UX-HOME-8 a refresh keeps Rules, Skills and an open skill instead of going to Docs", async ({ page }) => {
+  const errors = collectBrowserErrors(page);
+  await installTauriMock(page, { locale: "en", rawActions: [], rulesSetup: "ownerskills" });
+  await page.goto("/");
+  await openSection(page, "rules");
+  await page.reload();
+  await expect(sectionList(page, "rules")).toBeVisible();
+  await expect(sectionList(page, "docs")).toHaveCount(0);
+
+  const skills = await openSection(page, "skills");
+  await page.reload();
+  await expect(sectionList(page, "skills")).toBeVisible();
+
+  const tile = skills.locator(".skills-list-tile[data-skill] .skills-tile-button").first();
+  const name = (await tile.locator(".skills-tile-title").innerText()).trim();
+  await tile.click();
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole("heading", { level: 1, name })).toBeVisible();
+  expect(errors.pageErrors).toEqual([]);
 });

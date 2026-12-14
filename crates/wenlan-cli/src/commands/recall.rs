@@ -22,7 +22,14 @@ pub async fn run(
         ResolvedFormat::Json => print_json(&response)?,
         ResolvedFormat::Table => {
             print!("{}", format_table(&response));
-            if response.results.is_empty() && reads_one_space(client) {
+            if response.results.is_empty()
+                && response
+                    .supplemental_pages
+                    .as_ref()
+                    .is_none_or(Vec::is_empty)
+                && response.linked_pages.as_ref().is_none_or(Vec::is_empty)
+                && reads_one_space(client)
+            {
                 // Best effort: a failed look adds nothing.
                 if let Ok(wider) = client
                     .recall_outside_space(query.clone(), OTHER_SPACES_PROBE)
@@ -59,50 +66,28 @@ fn other_spaces_hint(query: &str, found: usize) -> Option<String> {
 }
 
 fn format_table(response: &SearchMemoryResponse) -> String {
-    if response.results.is_empty() {
-        // A library of pages and no memories yet (every first-run user who
-        // only wrote notes) still has pages worth listing.
-        let mut output = "(no recalled memories)\n".to_string();
-        output.push_str(&super::format_supplemental_pages(
-            response.supplemental_pages.as_deref(),
-        ));
-        output.push_str(&super::format_linked_pages(
-            response.linked_pages.as_deref(),
-        ));
-        return output;
+    let mut output = super::format_search_titles(&response.results);
+    let pages =
+        super::format_search_titles(response.supplemental_pages.as_deref().unwrap_or_default());
+    let linked: String = response
+        .linked_pages
+        .iter()
+        .flatten()
+        .map(|page| format!("{}\n", page.title.lines().next().unwrap_or("(no title)")))
+        .collect();
+    // A label only when there is more than one kind of result to tell apart.
+    for (label, section) in [("Pages:", pages), ("Linked pages:", linked)] {
+        if section.is_empty() {
+            continue;
+        }
+        if !output.is_empty() {
+            output.push_str(&format!("\n{label}\n"));
+        }
+        output.push_str(&section);
     }
-    let mut output = format!(
-        "{} recalled memor{} in {:.0}ms\n",
-        response.results.len(),
-        if response.results.len() == 1 {
-            "y"
-        } else {
-            "ies"
-        },
-        response.took_ms
-    );
-    for result in &response.results {
-        let title = if result.title.is_empty() {
-            result.content.lines().next().unwrap_or("(no title)")
-        } else {
-            &result.title
-        };
-        let title = if title.chars().count() > 70 {
-            format!("{}...", title.chars().take(67).collect::<String>())
-        } else {
-            title.to_string()
-        };
-        output.push_str(&format!(
-            "  [{:.3}] {} ({})\n",
-            result.score, title, result.source_id
-        ));
+    if output.is_empty() {
+        output.push_str("(no recalled memories)\n");
     }
-    output.push_str(&super::format_supplemental_pages(
-        response.supplemental_pages.as_deref(),
-    ));
-    output.push_str(&super::format_linked_pages(
-        response.linked_pages.as_deref(),
-    ));
     output
 }
 
@@ -135,16 +120,13 @@ mod tests {
                 "page-source-1",
             )]),
         };
-        let output = format_table(&response);
-        assert!(output.starts_with("(no recalled memories)\n"), "{output}");
-        assert!(output.contains("Compiled pages:\n"), "{output}");
-        assert!(output.contains("Trip plan (page-source-1)"), "{output}");
+        assert_eq!(format_table(&response), "Trip plan\n");
     }
 
     #[test]
     fn ux_find_5_lists_the_pages_compiled_pages_link_to() {
         let response = SearchMemoryResponse {
-            results: Vec::new(),
+            results: vec![super::super::tests::page("Travel dates", "mem_1")],
             took_ms: 3.0,
             supplemental_pages: Some(vec![super::super::tests::page(
                 "Trip plan",
@@ -159,10 +141,9 @@ mod tests {
                 confirmed: true,
             }]),
         };
-        let output = format_table(&response);
-        assert!(
-            output.contains("Linked pages:\n  - Tickets (page-tickets), linked from Trip plan\n"),
-            "{output}"
+        assert_eq!(
+            format_table(&response),
+            "Travel dates\n\nPages:\nTrip plan\n\nLinked pages:\nTickets\n"
         );
     }
 

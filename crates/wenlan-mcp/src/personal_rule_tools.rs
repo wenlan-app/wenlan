@@ -124,8 +124,9 @@ pub struct PersonalRuleEditParam {
     /// Required. Choose `shared`, `tool` or `read_when_needed`; do not infer a
     /// layer.
     pub layer: PersonalRuleLayerParam,
-    /// Complete replacement text for this layer. It is staged for review and
-    /// is not written by this tool. For `read_when_needed` it is a `When:`
+    /// Complete replacement text for this layer. A plain change goes on at
+    /// once and the person is told after, with Undo; one that needs the
+    /// person waits (see the reply's `told` line). For `read_when_needed` it is a `When:`
     /// line, an optional `Only:` line of tool ids, a blank line, then the text.
     pub text: String,
     /// Delete this `read_when_needed` rule. Leave `text` empty.
@@ -161,52 +162,21 @@ struct ProposedPlan<'a> {
     warning: Option<String>,
 }
 
-/// How many existing lines the plan's new text drops. An edit sends a layer's
-/// whole text, so a one-line proposal replaces every other line.
-fn removed_line_count(plan: &PersonalRulePlan) -> usize {
-    plan.changes
-        .iter()
-        .map(|change| {
-            let mut kept: std::collections::BTreeMap<&str, usize> = Default::default();
-            for line in change
-                .after
-                .lines()
-                .map(str::trim)
-                .filter(|l| !l.is_empty())
-            {
-                *kept.entry(line).or_default() += 1;
-            }
-            change
-                .before
-                .lines()
-                .map(str::trim)
-                .filter(|line| !line.is_empty())
-                .filter(|line| match kept.get_mut(line) {
-                    Some(count) if *count > 0 => {
-                        *count -= 1;
-                        false
-                    }
-                    _ => true,
-                })
-                .count()
-        })
-        .sum()
-}
-
 fn removed_lines_warning(plan: &PersonalRulePlan) -> Option<String> {
-    let removed = removed_line_count(plan);
-    (removed > 0).then(|| {
-        let lines = if removed == 1 {
-            "1 existing line".to_string()
-        } else {
-            format!("{removed} existing lines")
-        };
-        format!(
-            "This text would remove {lines}. If you meant to add a rule, send it again as the \
-             whole text from read_personal_rules with your new line added; the person sees every \
-             removed line before they answer."
-        )
-    })
+    let removed = plan.removed_line_count();
+    if removed == 0 {
+        return None;
+    }
+    let (n, s) = (removed, if removed == 1 { "" } else { "s" });
+    if plan.applied {
+        return Some(format!(
+            "This change replaced {n} of the person's lines; the person can undo it."
+        ));
+    }
+    Some(format!(
+        "This text removes {n} existing line{s} the person had. If you meant to add a rule, send \
+         it again as the whole text from read_personal_rules with your new line added."
+    ))
 }
 
 fn invalid_layer(layer: &PersonalRuleLayer) -> bool {
@@ -262,8 +232,8 @@ pub(crate) const PLAN_DEADLINE: std::time::Duration = std::time::Duration::from_
 
 /// What a plan call says when the daemon gave no answer by [`PLAN_DEADLINE`].
 pub(crate) const PLAN_NO_ANSWER: &str =
-    "Wenlan did not answer in time. No rule changed. A plan may still appear in Wenlan to review; \
-     asking again for the same change returns that plan instead of making a second one.";
+    "Wenlan did not answer in time. The change may still go on by itself, or wait for the person to review it. \
+     read_personal_rules shows the rules as they are now; check there before sending the same change again.";
 
 /// `call`, or [`WenlanError::NoAnswer`] once [`PLAN_DEADLINE`] has passed.
 async fn within_plan_deadline<R>(
@@ -363,7 +333,11 @@ impl WenlanMcpServer {
             .post::<_, PersonalRuleShow>("/api/rules/personal/show", &request)
             .await
         {
-            Ok(value) => query_success(value),
+            Ok(value) => {
+                let mut result = query_success(value)?;
+                self.add_applied_changes(&mut result).await;
+                Ok(result)
+            }
             // Avoid relaying daemon response text, which could contain rule
             // contents or credential-shaped text.
             Err(error) => Ok(CallToolResult::error(vec![
@@ -372,6 +346,22 @@ impl WenlanMcpServer {
                     "Wenlan could not read that personal-rules layer. No rule text was returned.",
                 )),
             ])),
+        }
+    }
+
+    /// "Changes Wenlan made": the rules it added or took out by itself, so the
+    /// AI tool does not treat them as the person's own words (UX-SKILL-51).
+    /// Best effort: a read that cannot list them still returns the rules.
+    async fn add_applied_changes(&self, result: &mut CallToolResult) {
+        let Ok(changes) = self
+            .client
+            .get::<wenlan_types::rulesync::AppliedChanges>("/api/rules/personal/applied")
+            .await
+        else {
+            return;
+        };
+        if let Some(text) = applied_changes_text(&changes) {
+            result.content.push(rmcp::model::ContentBlock::text(text));
         }
     }
 
@@ -588,12 +578,17 @@ mod tests {
         };
         let one_line = plan("a\nb\nc", "d");
         let warning = removed_lines_warning(&one_line).expect("a warning");
-        assert!(warning.contains("remove 3 existing lines"), "{warning}");
+        assert!(warning.contains("removes 3 existing lines"), "{warning}");
         // Adding a line to the whole text removes nothing.
         assert_eq!(removed_lines_warning(&plan("a\nb", "a\nb\nc")), None);
         assert!(removed_lines_warning(&plan("a\nb", "a"))
             .unwrap()
-            .contains("remove 1 existing line."));
+            .contains("removes 1 existing line the person had."));
+        let mut done = plan("a\nb", "a\nc");
+        done.applied = true;
+        assert!(removed_lines_warning(&done)
+            .unwrap()
+            .contains("replaced 1 of the person's lines; the person can undo it"));
     }
 
     #[test]
@@ -1379,6 +1374,131 @@ mod tests {
                 serde_json::json!({"layer": value}),
             );
             assert!(parsed.is_ok(), "{value}");
+        }
+    }
+}
+
+/// The note listing what Wenlan changed by itself, with no Undo (an AI tool
+/// cannot undo it); `None` when there is nothing to say.
+pub(crate) fn applied_changes_text(
+    changes: &wenlan_types::rulesync::AppliedChanges,
+) -> Option<String> {
+    use wenlan_types::rulesync::AppliedChangeKind;
+    let done: Vec<_> = changes
+        .changes
+        .iter()
+        .filter(|line| !line.waiting)
+        .collect();
+    if done.is_empty() {
+        return None;
+    }
+    let mut out = String::from("Changes Wenlan made:");
+    for line in done {
+        let rules = if line.count == 1 { "rule" } else { "rules" };
+        let what = if let Some(words) = line.from.weekly_line() {
+            // The weekly pass is said in plain words, with no number.
+            words.to_owned()
+        } else {
+            match line.kind {
+                AppliedChangeKind::Added => {
+                    format!("{} {rules} added from the person's pages", line.count)
+                }
+                AppliedChangeKind::TakenOut => {
+                    format!(
+                        "Wenlan stopped sending {} {rules} an AI wrote without the person's say-so",
+                        line.count
+                    )
+                }
+                AppliedChangeKind::Changed => format!(
+                    "{} changed the person's rules",
+                    line.by.as_deref().unwrap_or("An AI tool")
+                ),
+            }
+        };
+        out.push_str(&format!("\n- {what}"));
+        for text in &line.texts {
+            out.push_str(&format!("\n  - {}", text.trim()));
+        }
+        // The id sits only in the command, never in the sentence above.
+        out.push_str(&format!(
+            "\n  To undo, the person runs `wenlan rules review {} undo` in their own terminal.",
+            line.id
+        ));
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod applied_tests {
+    use super::*;
+    use wenlan_types::rulesync::{AppliedChangeKind, AppliedChangeLine, AppliedChanges};
+
+    fn line(kind: AppliedChangeKind, texts: &[&str], waiting: bool) -> AppliedChangeLine {
+        AppliedChangeLine {
+            id: "c0ffee".into(),
+            kind,
+            by: None,
+            from: Default::default(),
+            count: texts.len(),
+            at: 1,
+            waiting,
+            texts: texts.iter().map(|t| t.to_string()).collect(),
+        }
+    }
+
+    /// UX-SKILL-51: `read_personal_rules` lists what Wenlan changed, with the
+    /// next step, and says nothing when there is nothing.
+    #[test]
+    fn ux_skill_51_read_personal_rules_lists_changes_wenlan_made() {
+        assert_eq!(applied_changes_text(&AppliedChanges::default()), None);
+        let text = applied_changes_text(&AppliedChanges {
+            changes: vec![
+                line(AppliedChangeKind::Added, &["Check the build."], false),
+                line(AppliedChangeKind::TakenOut, &["Say hi."], false),
+                line(AppliedChangeKind::Added, &["Held back."], true),
+            ],
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(text.starts_with("Changes Wenlan made:"), "{text}");
+        assert!(text.contains("1 rule added from the person's pages\n  - Check the build."));
+        assert!(
+            text.contains("Wenlan stopped sending 1 rule an AI wrote without the person's say-so")
+        );
+        assert!(!text.contains("Held back."), "{text}");
+        assert!(
+            text.contains("1 rule added from the person's pages\n  - Check the build.\n  To undo, the person runs `wenlan rules review c0ffee undo` in their own terminal.")
+        );
+        // The summary sentence carries no id.
+        assert!(!text
+            .lines()
+            .any(|line| line.starts_with("- ") && line.contains("c0ffee")));
+    }
+
+    /// UX-SKILL-54: a change of the weekly pass is said in plain words, with
+    /// no number, and still lists its rules and the way to undo it.
+    #[test]
+    fn ux_skill_54_weekly_changes_are_said_without_a_number() {
+        for from in [
+            wenlan_types::rulesync::AppliedChangeFrom::WeeklyPreferences,
+            wenlan_types::rulesync::AppliedChangeFrom::WeeklyLessons,
+        ] {
+            let mut weekly = line(
+                AppliedChangeKind::Added,
+                &["Keep replies short.", "Use pnpm."],
+                false,
+            );
+            weekly.from = from;
+            let text = applied_changes_text(&AppliedChanges {
+                changes: vec![weekly],
+                ..Default::default()
+            })
+            .unwrap();
+            let first = text.lines().nth(1).unwrap();
+            assert!(!first.chars().any(|c| c.is_ascii_digit()), "{first}");
+            assert!(first.contains("more than once"), "{first}");
+            assert!(text.contains("  - Keep replies short."), "{text}");
+            assert!(text.contains("wenlan rules review c0ffee undo"), "{text}");
         }
     }
 }

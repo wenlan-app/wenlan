@@ -73,8 +73,13 @@ impl Fixture {
             rulesync_team::update_hosted_rules(&settings, OTHER, "Private project wording")
                 .unwrap();
         rulesync_team::decide_local_space_proposal(&settings, OTHER, &other_only, true).unwrap();
-        let writer =
+        let (writer, writer_key) =
             team::add_member(&team, "Writer", &[grant(PROJECT, TeamAccess::Write)]).unwrap();
+        // Members offer; the owner or an admin decides.
+        let writer = (
+            team::set_admin(&team, &writer.id, true).unwrap(),
+            writer_key,
+        );
         let reader =
             team::add_member(&team, "Reader", &[grant(PROJECT, TeamAccess::Read)]).unwrap();
         Self {
@@ -285,6 +290,30 @@ async fn rulesync_team_uses_space_grants_and_retains_only_approved_offline_layer
         fixture.decide(&fixture.writer.0, CredentialKind::LegacyKey, &first, true),
         Err(ReviewError::Forbidden)
     ));
+    // UX-RULE-SHARE-7: Write on the Space alone no longer decides; the
+    // owner or an admin does. Once the admin flag goes, so does the say.
+    let (plain, _) =
+        team::add_member(&fixture.team, "Plain", &[grant(PROJECT, TeamAccess::Write)]).unwrap();
+    for member in [
+        &plain,
+        &team::set_admin(&fixture.team, &fixture.writer.0.id, false).unwrap(),
+    ] {
+        assert!(matches!(
+            fixture.decide(member, CredentialKind::BrowserSession, &first, true),
+            Err(ReviewError::Forbidden)
+        ));
+        assert!(matches!(
+            rulesync_team::pending_proposals(
+                &fixture.team,
+                &fixture.settings,
+                PROJECT,
+                &member.id,
+                CredentialKind::BrowserSession
+            ),
+            Err(ReviewError::Forbidden)
+        ));
+    }
+    team::set_admin(&fixture.team, &fixture.writer.0.id, true).unwrap();
     assert_eq!(
         rulesync_team::pending_proposals(
             &fixture.team,

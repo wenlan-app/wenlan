@@ -170,6 +170,19 @@ struct SetAsideEntry {
     items: Vec<SetAsideKey>,
     #[serde(default)]
     set_aside_at: i64,
+    /// True for a group migrated from the first record. Stores written before
+    /// this marker existed carry none, but their migrated groups kept an empty
+    /// name (the only way a group is stored unnamed), so
+    /// [`SetAsideEntry::is_from_before`] reads that too.
+    #[serde(default)]
+    from_before: bool,
+}
+
+impl SetAsideEntry {
+    fn is_from_before(&self) -> bool {
+        self.from_before
+            || (self.name.trim().is_empty() && self.reason == SteepSetAsideReason::Other)
+    }
 }
 
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
@@ -211,6 +224,7 @@ fn migrate_legacy(raw: &str, now: i64) -> SetAsideRecord {
                     last_modified: at.parse().ok()?,
                 }],
                 set_aside_at: now,
+                from_before: true,
             })
         })
         .filter(|entry| !entry.items[0].item_id.is_empty())
@@ -258,6 +272,7 @@ async fn remember_failed(
         reason,
         items: keys,
         set_aside_at: chrono::Utc::now().timestamp(),
+        from_before: false,
     });
     store_set_aside(db, &record).await
 }
@@ -290,16 +305,20 @@ pub async fn set_aside_groups(
                 })
                 .collect();
             let first = items.first()?;
-            let name = if entry.name.is_empty() {
-                first.title.clone()
-            } else {
-                entry.name.clone()
-            };
+            // A person-facing name carries no change numbers or branch names.
+            let mut name = crate::brief_text::clean(&entry.name);
+            if name.is_empty() {
+                name = crate::brief_text::clean(&first.title);
+            }
+            if name.is_empty() {
+                name = first.title.clone();
+            }
             Some(SteepSetAsideGroup {
                 name,
                 reason: entry.reason,
                 items,
                 set_aside_at: entry.set_aside_at,
+                from_before: entry.is_from_before(),
             })
         })
         .collect();
@@ -364,7 +383,12 @@ pub async fn write_one_new_page(
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<NewPageTurn>, WenlanError> {
     let set_aside = load_set_aside(db).await?;
-    let material = new_material(db, &ReadScope::Global).await?;
+    // Choose the Space and build its prompt from one reading of the queue.
+    // A second selection could go empty while another Space still has work.
+    let rows = db
+        .list_unpaged_memory_rows(super::SNIPPET_CHARS + 40)
+        .await?;
+    let material = super::fold_material(db, &ReadScope::Global, rows, true).await?;
     let open: Vec<&NewMaterial> = material
         .iter()
         .filter(|m| !m.item.held && !set_aside.holds(m))
@@ -372,8 +396,20 @@ pub async fn write_one_new_page(
     if open.is_empty() {
         return Ok(None);
     }
-    let offered = &open[..open.len().min(GROUP_ITEMS)];
-    let page_titles = recent_titles(db).await;
+    let scope = open[0]
+        .item
+        .space
+        .clone()
+        .map(ReadScope::Space)
+        .unwrap_or(ReadScope::Uncategorized);
+    let offered: Vec<_> = open
+        .iter()
+        .copied()
+        .filter(|m| scope.matches(m.item.space.as_deref()))
+        .take(GROUP_ITEMS)
+        .collect();
+    let offered = offered.as_slice();
+    let page_titles = recent_titles(db, &scope).await;
     let (topic, group) = match ask(
         llm,
         Some(GROUP_SYSTEM),
@@ -412,7 +448,7 @@ pub async fn write_one_new_page(
     };
     let more = open.len() > group.len();
     let ids: Vec<String> = group.iter().map(|m| m.item.item_id.clone()).collect();
-    let claim = match claim_new_on(db, &ReadScope::Global, &ids, None, Some(&topic)).await {
+    let claim = match claim_new_on(db, &scope, &ids, None, Some(&topic)).await {
         Ok(claim) => claim,
         Err(SteepError::Db(error)) => return Err(error),
         Err(error) => {
@@ -421,6 +457,7 @@ pub async fn write_one_new_page(
             // two sources, or one long enough to stand alone.
             let reason = match error {
                 SteepError::Invalid(_) => SteepSetAsideReason::TooShort,
+                SteepError::CitationGate(_) => SteepSetAsideReason::SourcesDidNotMatch,
                 _ => SteepSetAsideReason::Other,
             };
             remember_failed(db, &topic, reason, &group).await?;
@@ -523,12 +560,15 @@ async fn ask(
     }
 }
 
-async fn recent_titles(db: &MemoryDB) -> Vec<String> {
+async fn recent_titles(db: &MemoryDB, scope: &ReadScope) -> Vec<String> {
     let mut titles = Vec::new();
-    match db.recent_notes(MAX_PAGE_TITLES).await {
+    match db.recent_notes(MAX_PAGE_TITLES * 4).await {
         Ok(notes) => {
-            for (_, title, _) in notes {
-                if !titles.contains(&title) {
+            for (_, title, space) in notes {
+                if titles.len() < MAX_PAGE_TITLES
+                    && scope.matches(space.as_deref())
+                    && !titles.contains(&title)
+                {
                     titles.push(title);
                 }
             }

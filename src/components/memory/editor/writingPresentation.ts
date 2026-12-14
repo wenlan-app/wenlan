@@ -315,6 +315,15 @@ class HorizontalRuleWidget extends WidgetType {
   }
 }
 
+// Keep the line's syntax and file names in place from a reference press
+// through its click. Revealing a path on focus can move the link a line down.
+const referenceGestures = new WeakSet<EditorView>();
+
+export function setReferenceGesture(view: EditorView, active: boolean): void {
+  if (active) referenceGestures.add(view);
+  else referenceGestures.delete(view);
+}
+
 class WritingPresentationValue {
   decorations: DecorationSet;
   atomic: DecorationSet;
@@ -333,6 +342,7 @@ class WritingPresentationValue {
   }
 
   update(update: ViewUpdate): void {
+    if (!update.docChanged && referenceGestures.has(update.view) && !update.state.field(writingCompositionActive)) return;
     // Language parsing can advance in a transaction that does not change the
     // document or selection, so every view update is a valid rebuild signal.
     // The builder itself is bounded to CodeMirror's visible ranges.

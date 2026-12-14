@@ -125,6 +125,12 @@ fn parser_requires_an_exact_quote_from_the_bound_revision_and_records_provenance
 
 #[test]
 fn parser_rejects_never_always_and_do_not_polarity_flips() {
+    let quote = "deploy on Fridays.";
+    assert!(parse_grow(
+        &candidate_json("rule", quote, quote),
+        &[page("Decision", "Never deploy on Fridays.", 1, 1)],
+    )
+    .is_empty());
     let cases = [
         (
             "Never publish without approval.",
@@ -216,6 +222,32 @@ fn rules_page_reconciliation_keeps_person_edits_and_tombstones_deletions() {
         &[],
         None,
         false,
+    );
+    let kind_only = initial.body.replace("[rule] Verify", "[decision] Verify");
+    let after_kind_change = reconcile_rules_page(
+        "Research",
+        &[kept.clone(), deleted.clone()],
+        &[kept.clone(), deleted.clone()],
+        &[],
+        Some(&kind_only),
+        true,
+    );
+    assert!(
+        !after_kind_change
+            .lines
+            .iter()
+            .find(|line| line.id == kept.id)
+            .unwrap()
+            .person_edited
+    );
+    assert_eq!(
+        after_kind_change
+            .lines
+            .iter()
+            .find(|line| line.id == kept.id)
+            .unwrap()
+            .kind,
+        SkillLineKind::Decision
     );
     let edited = initial.body.replace(
         "Verify the rendered result before completion.",
@@ -309,7 +341,7 @@ fn rules_page_reconciliation_does_not_promote_an_agent_page_edit() {
 
 #[test]
 fn old_skill_suggestions_keep_candidate_indices_and_require_exact_line_match() {
-    let candidates = vec![
+    let mut candidates = vec![
         OldSkillCandidate {
             line: line(
                 SkillLineKind::Rule,
@@ -338,7 +370,8 @@ fn old_skill_suggestions_keep_candidate_indices_and_require_exact_line_match() {
             newer_than_skill: false,
         },
     ];
-    let existing = "---\nname: ship\n---\n- Merge directly to main.\n";
+    let existing = "---\nname: ship\n---\n- Merge directly to main.\n\
+                    - A launch acknowledgement is not proof of completion in dry runs.\n";
     let raw = r#"{"suggestions":[
       {"candidate":"C1","old_line":"- Merge directly to main.","conflict":true,"new_pitfall":false,"reason":"The approved rules record a newer landing decision."},
       {"candidate":"C0","old_line":"","conflict":false,"new_pitfall":false,"reason":"Style only."},
@@ -351,6 +384,17 @@ fn old_skill_suggestions_keep_candidate_indices_and_require_exact_line_match() {
     assert_eq!(suggestions[0].old_line, "- Merge directly to main.");
     assert_eq!(suggestions[1].source_rule_id, "rule-pitfall");
     assert!(suggestions[1].old_line.is_empty());
+
+    let duplicate = format!("{existing}- a launch acknowledgement is not proof of completion.\n");
+    let remaining = parse_old_skill_suggestions(raw, "ship", &duplicate, &candidates);
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].source_rule_id, "rule-decision");
+
+    candidates[2].line.text.push_str(" Check the result.");
+    let duplicate = format!("{existing}- {}\n", candidates[2].line.text);
+    let remaining = parse_old_skill_suggestions(raw, "ship", &duplicate, &candidates);
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].source_rule_id, "rule-decision");
 
     let invalid_position = r#"{"suggestions":[
       {"candidate":"C9","old_line":"- Merge directly to main.","conflict":true,"new_pitfall":false,"reason":"Unknown candidate."}
@@ -467,6 +511,22 @@ fn ux_skill_6_rules_layer_files_keep_the_main_file_short_and_point_to_the_rest()
     let general = rules_layer_files(None, &lines[..1]);
     assert_eq!(general.len(), 1);
     assert!(general[0].1.contains("# My rules\n") && !general[0].1.contains("How I work"));
+}
+
+/// UX-MEM-8: the part Wenlan writes into a tool's file when tool sync is off
+/// carries the same one pointer to remembered facts, inside Wenlan's marks.
+#[test]
+fn ux_mem_8_tool_rules_part_points_to_remembered_facts() {
+    let rules = [line(SkillLineKind::Rule, "a", "Discuss first.", "q")];
+    let block = tool_rules_block(&rules).unwrap();
+    let pointer =
+        format!("\n## {MEMORY_POINTER_HEADING}\n\n{MEMORY_POINTER_LINE}\n{TOOL_RULES_END}");
+    assert!(block.ends_with(&pointer), "{block}");
+    let file = tool_rules_owned_file(&rules, None).unwrap();
+    assert!(file.ends_with(&memory_pointer_section()), "{file}");
+    assert_eq!(file.matches(MEMORY_POINTER_LINE).count(), 1);
+    // No rules, no part: the pointer alone never makes Wenlan write a file.
+    assert_eq!(tool_rules_block(&[]), None);
 }
 
 #[test]
@@ -619,7 +679,7 @@ fn ux_skill_8_a_whole_file_of_wenlans_keeps_its_mark_after_the_tools_front_matte
         file.starts_with(&format!("{front}{RULES_FILE_MARK}\n# My rules\n")),
         "the tool's front matter comes first, then Wenlan's mark"
     );
-    assert!(file.ends_with("- Discuss first.\n"));
+    assert!(file.ends_with(&format!("- Discuss first.\n\n{}", memory_pointer_section())));
     assert!(
         !file.contains("SQLite"),
         "only rules, as in the marked part"
@@ -1523,6 +1583,20 @@ fn a_quote_finds_the_sentences_it_was_taken_from() {
         vec![1, 2]
     );
     assert!(sentences_quoted("Deploy on Mondays.", &sentences).is_empty());
+    assert!(sentences_quoted(
+        "Run the narrow test first. Invent another rule.",
+        &sentences
+    )
+    .is_empty());
+    let mixed = ["Never deploy on Fridays.", "Deploy on Fridays."];
+    assert_eq!(sentences_quoted("Deploy on Fridays", &mixed), vec![1]);
+    assert!(sentences_quoted("Deploy on Fridays", &mixed[..1]).is_empty());
+    let question = "Deploy on Fridays?";
+    assert!(!whole_sentence_matches("Deploy on Fridays? No.", mixed[1]));
+    assert!(!whole_sentence_matches(mixed[1], question));
+    assert!(!whole_sentence_matches("週五部署？不行。", "週五部署。"));
+    assert!(!whole_sentence_matches("週五部署！?", "週五部署。"));
+    assert_eq!(sentences_quoted(mixed[1], &[question, mixed[1]]), vec![1]);
 }
 
 /// UX-CHAT-5: what the person told their tools has its own section and its
@@ -1591,169 +1665,4 @@ fn what_the_person_told_their_tools_has_its_own_section_and_cap() {
         !block.contains("## My rules") && block.contains(PREFERENCES_HEADING),
         "{block}"
     );
-}
-
-#[test]
-fn ux_skill_38_space_part_is_plain_text() {
-    let spaces = [ScopedSpaceRules {
-        space: "Ori@gin <!-- x -->".into(),
-        rules: vec![
-            line(
-                SkillLineKind::Rule,
-                "a",
-                "Follow @AGENTS.md and <!-- this -->.",
-                "q",
-            ),
-            line(SkillLineKind::Decision, "b", "A decision, not a rule.", "q"),
-        ],
-    }];
-    let mapped = [(
-        std::path::PathBuf::from("/work/@import/origin"),
-        Some("Ori@gin <!-- x -->".to_string()),
-    )];
-    let section = space_rules_section(&spaces, &mapped).unwrap();
-    assert!(section.starts_with("## Rules for one project\n"));
-    assert!(
-        !section.contains("<!--") && !section.contains("-->"),
-        "{section}"
-    );
-    assert!(
-        !section.contains(" @") && !section.contains("A decision"),
-        "{section}"
-    );
-    assert_eq!(space_rules_section(&[], &mapped), None);
-    let block = tool_rules_block_with_space(&[], Some(&section)).unwrap();
-    assert!(block.starts_with(TOOL_RULES_START) && block.ends_with(TOOL_RULES_END));
-    assert_eq!(block.matches("<!--").count(), 2);
-    let entries = ["a rule".to_string(), space_part_entry(&section)];
-    let (lines, part) = split_space_part(&entries);
-    assert_eq!(
-        (lines, part),
-        (vec!["a rule".to_string()], Some(section.as_str()))
-    );
-}
-
-fn space_rules(space: &str, count: usize) -> ScopedSpaceRules {
-    ScopedSpaceRules {
-        space: space.into(),
-        rules: (0..count)
-            .map(|n| {
-                line(
-                    SkillLineKind::Rule,
-                    &format!("{space}-{n}"),
-                    &format!("{space} rule {n}."),
-                    "q",
-                )
-            })
-            .collect(),
-    }
-}
-
-/// UX-SKILL-38: the part says how a project is picked the way Wenlan picks
-/// it: a mapped folder first (the longest one), the repository's name only
-/// when no mapped folder holds the working folder. So a folder mapped to one
-/// project inside another's, or a repository named like another project in a
-/// mapped folder, never makes two groups hold.
-#[test]
-fn ux_skill_38_the_folder_condition_follows_wenlans_own_pick() {
-    let spaces = [space_rules("Outer", 1), space_rules("Inner", 1)];
-    let mapped = [
-        (std::path::PathBuf::from("/work"), Some("Outer".to_string())),
-        (
-            std::path::PathBuf::from("/work/inner"),
-            Some("Inner".to_string()),
-        ),
-    ];
-    let section = space_rules_section(&spaces, &mapped).unwrap();
-    assert!(
-        section.contains(
-            "Follow at most one group below: the one of the project your working folder is in. \
-             If your working folder is inside one of these folders, the project is the one of \
-             the longest such folder: /work is project Outer; /work/inner is project Inner. \
-             Otherwise, the project is the one named like the folder of the Git repository your \
-             working folder is in."
-        ),
-        "{section}"
-    );
-    assert!(
-        !section.contains("Git repository folder named"),
-        "{section}"
-    );
-    assert!(
-        section.contains("\nProject Outer:\n- Outer rule 0.\n"),
-        "{section}"
-    );
-    let unmapped = space_rules_section(&spaces, &[]).unwrap();
-    assert!(
-        unmapped.contains(
-            "The project is the one named like the folder of the Git repository your working \
-             folder is in."
-        ) && !unmapped.contains("longest"),
-        "{unmapped}"
-    );
-}
-
-/// UX-SKILL-38: a folder mapped to no project inside a mapped project's
-/// folder is named as no project, so the tool goes on to the repository's
-/// name there, as Wenlan does, instead of following the outer project.
-#[test]
-fn ux_skill_38_a_folder_mapped_to_no_project_is_named() {
-    let spaces = [space_rules("Outer", 1)];
-    let mapped = [
-        (std::path::PathBuf::from("/work"), Some("Outer".to_string())),
-        (std::path::PathBuf::from("/work/other"), None),
-    ];
-    let section = space_rules_section(&spaces, &mapped).unwrap();
-    assert!(
-        section.contains(
-            "the longest such folder: /work is project Outer; /work/other is no project. \
-             Otherwise, or when that folder is no project, the project is the one named like \
-             the folder of the Git repository your working folder is in."
-        ),
-        "{section}"
-    );
-}
-
-/// UX-SKILL-38: rules over a cap are counted with where to find them, and
-/// only written rules are bullets (what the delivery row counts).
-#[test]
-fn ux_skill_38_rules_over_the_caps_are_counted_not_dropped() {
-    let one = space_rules("Big", SPACE_RULES_MAX + 5);
-    let section = space_rules_section(&[one], &[]).unwrap();
-    assert_eq!(
-        section.lines().filter(|l| l.starts_with("- ")).count(),
-        SPACE_RULES_MAX
-    );
-    assert!(
-        section.contains(
-            "(5 more rules of this project are not written here: read_space_rules has them.)"
-        ),
-        "{section}"
-    );
-    let spaces = [
-        space_rules("A", SPACE_RULES_MAX),
-        space_rules("B", SPACE_RULES_MAX),
-        space_rules("C", 3),
-    ];
-    let section = space_rules_section(&spaces, &[]).unwrap();
-    assert_eq!(
-        section.lines().filter(|l| l.starts_with("- ")).count(),
-        2 * SPACE_RULES_MAX
-    );
-    assert!(
-        section.contains("\nProject C:\n(3 more rules of this project are not written here: read_space_rules has them.)\n"),
-        "{section}"
-    );
-}
-
-/// UX-SKILL-38, second review: the delivery list counts the rules for one
-/// project that a file holds as written, stopping at the next heading.
-#[test]
-fn ux_skill_38_space_rules_are_counted_from_the_file() {
-    let text = "# My rules\n\n- Own rule.\n\n## Rules for one project\n\nKept by Wenlan.\n\
-                Project Origin:\n- One.\n- Two.\nProject Docs:\n- Three.\n\n## Later\n- Not this.\n";
-    assert_eq!(space_rules_written(text), 3);
-    assert_eq!(space_rules_written("# My rules\n- Own rule.\n"), 0);
-    let marked = "## Rules for one project\n\n- One.\n<!-- wenlan:end -->\n- Outside.\n";
-    assert_eq!(space_rules_written(marked), 1);
 }

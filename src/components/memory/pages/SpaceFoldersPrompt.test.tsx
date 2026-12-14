@@ -22,10 +22,10 @@ describe("SpaceFoldersPrompt", () => {
     setSpaceFolders.mockReset().mockResolvedValue(undefined);
   });
 
-  it("asks once when the library already has pages, and says yes", async () => {
+  it("asks once when the library already has pages, and moves files on request", async () => {
     getSpaceFolders.mockResolvedValue(null);
     renderPrompt(12);
-    fireEvent.click(await screen.findByRole("button", { name: "Yes" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Move files" }));
     await waitFor(() => expect(setSpaceFolders).toHaveBeenCalledWith(true));
     await waitFor(() => expect(screen.queryByRole("group")).toBeNull());
   });
@@ -33,7 +33,7 @@ describe("SpaceFoldersPrompt", () => {
   it("can be turned down", async () => {
     getSpaceFolders.mockResolvedValue(null);
     renderPrompt(3);
-    fireEvent.click(await screen.findByRole("button", { name: "Not now" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Keep current folders" }));
     await waitFor(() => expect(setSpaceFolders).toHaveBeenCalledWith(false));
   });
 

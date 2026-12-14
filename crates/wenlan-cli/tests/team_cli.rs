@@ -35,6 +35,7 @@ fn team_subcommands_help_exits_zero() {
         &["team", "update", "--help"][..],
         &["team", "remove", "--help"][..],
         &["team", "new-key", "--help"][..],
+        &["team", "role", "--help"][..],
         &["team", "host", "--help"][..],
         &["team", "join", "--help"][..],
         &["team", "rules", "proposals", "--help"][..],
@@ -43,6 +44,9 @@ fn team_subcommands_help_exits_zero() {
         &["team", "rules", "shared", "--help"][..],
         &["team", "rules", "share", "--help"][..],
         &["team", "rules", "unshare", "--help"][..],
+        &["team", "rules", "offer", "--help"][..],
+        &["team", "skills", "offer", "--help"][..],
+        &["team", "skills", "decide", "--help"][..],
     ] {
         cli().args(args).assert().success();
     }
@@ -140,12 +144,12 @@ fn team_rules_list_and_propose_use_the_host_routes() {
     assert!(ok, "{stderr}");
     assert!(
         stdout.contains(
-            "p1  Roadmap  proposed by Amy  2026-11-27T00:00:00Z\n    - Ship behind a flag."
+            "p1  Amy offers a change to \"Roadmap\"  2026-11-27T00:00:00Z\n    - Ship behind a flag."
         ),
         "{stdout}"
     );
     assert!(
-        stdout.contains("p2  everyone  proposed by unknown"),
+        stdout.contains("p2  Someone offers a change to Everywhere"),
         "{stdout}"
     );
     assert!(served(&requests)
@@ -232,7 +236,7 @@ fn team_rules_decide_needs_a_terminal() {
         .assert()
         .failure();
     let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
-    assert!(stderr.contains("--accept|--reject"), "{stderr}");
+    assert!(stderr.contains("--accept|--not-now"), "{stderr}");
 }
 
 /// Sharing and taking back are one yes each, so they need a person at a
@@ -295,6 +299,65 @@ fn team_rules_shared_reads_the_host_route() {
         .any(|(line, _)| line == "GET /api/team/rules/shared"));
 }
 
+/// `team skills share` and `unshare` ask once at a terminal, and refuse
+/// without one before the daemon is asked (port 1 never answers).
+#[test]
+fn team_skills_share_needs_a_terminal() {
+    for args in [
+        &["team", "skills", "share", "ship", "--everywhere"][..],
+        &["team", "skills", "share", "ship", "--space", "Roadmap"][..],
+        &["team", "skills", "unshare", "ship"][..],
+    ] {
+        let out = cli()
+            .env("WENLAN_HOST", "http://127.0.0.1:1")
+            .args(args)
+            .assert()
+            .failure();
+        let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+        assert!(
+            stderr.contains("answer y at its \"Type y to go on\" prompt"),
+            "{args:?}: {stderr}"
+        );
+    }
+}
+
+/// `team skills shared` reads the host's list as the person, without a
+/// terminal, and says which skill changed since it was shared.
+#[test]
+fn team_skills_shared_reads_the_host_route() {
+    let data_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        wenlan_types::person_key::path_in(data_root.path()),
+        "ab".repeat(32),
+    )
+    .unwrap();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data_root.path()});
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "GET /api/team/skills/shared",
+            json!({"team":"Fixture team","skills":[
+                {"name":"ship","space":"everyone","revision":"a","changed_since_shared":true},
+                {"name":"review","space":"Roadmap","revision":"b"},
+                {"name":"notes","space":"everyone","revision":"c","changed_since_shared":true,
+                 "teammate_change":{"author_name":"Amy","accepted_at":"2026-12-10T09:30:00+00:00"}}
+            ]})
+            .to_string(),
+        ),
+    ]);
+    let (ok, stdout, stderr) =
+        run_with_data_root(&host, &["team", "skills", "shared"], data_root.path());
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("Team: Fixture team"), "{stdout}");
+    assert!(stdout.contains("ship · everywhere\n  Changed since shared: run wenlan team skills share ship --everywhere to update the team's copy."), "{stdout}");
+    assert!(stdout.contains("review · in \"Roadmap\""), "{stdout}");
+    assert!(stdout.contains("notes · everywhere\n  The team's copy has a change from Amy you accepted on 2026-12-10, so it differs from your own skill."), "{stdout}");
+    assert!(served(&requests)
+        .iter()
+        .any(|(line, _)| line == "GET /api/team/skills/shared"));
+}
+
 /// `received` reads what this computer received as the person, without a
 /// terminal, and says where each page applies.
 #[test]
@@ -335,6 +398,268 @@ fn team_rules_received_reads_the_local_route() {
     assert!(served(&requests)
         .iter()
         .any(|(line, _)| line == "GET /api/team/rules/received"));
+}
+
+/// UX-RULE-SHARE-5: `offer` sends the page and the file's whole text as
+/// the person from their own terminal, and as their AI tool from one that
+/// named an AI tool; a refusal fails with the next step, and `--withdraw`
+/// takes an offer back.
+#[test]
+fn ux_rule_share_5_team_rules_offer_goes_as_the_person_or_their_ai_tool() {
+    let data_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        wenlan_types::person_key::path_in(data_root.path()),
+        "ab".repeat(32),
+    )
+    .unwrap();
+    let file = data_root.path().join("rules.md");
+    std::fs::write(&file, "- Write the test first.\n- Keep it short.\n").unwrap();
+    let file = file.to_str().unwrap();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data_root.path()});
+    let sent = json!({"team":"Acme","url":SERVER,"by_ai_tool":false,
+        "outcome":"sent","id":"offer-1","space":"everyone"});
+
+    // The person's own terminal.
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "POST /api/team/rules/offer",
+            format!("AUTH403 x-wenlan-caller person {sent}"),
+        ),
+    ]);
+    let (ok, stdout, stderr) = run_with_data_root(
+        &host,
+        &["team", "rules", "offer", "--space", "everyone", file],
+        data_root.path(),
+    );
+    assert!(ok, "{stderr}");
+    assert!(
+        stdout.starts_with("Sent. Acme's owner or an admin decides; once accepted it reaches your tools with the team's rules.\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("wenlan team rules offer --withdraw offer-1"),
+        "{stdout}"
+    );
+    let (_, body) = served(&requests)
+        .into_iter()
+        .find(|(line, _)| line == "POST /api/team/rules/offer")
+        .expect("offer sent");
+    let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(
+        body,
+        json!({"space":"everyone","markdown":"- Write the test first.\n- Keep it short.\n"})
+    );
+
+    // A terminal that named an AI tool: not refused, and it goes as that.
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "POST /api/team/rules/offer",
+            format!("AUTH403 x-agent-name codex {sent}"),
+        ),
+    ]);
+    let output = cli()
+        .env("WENLAN_HOST", &host)
+        .env("WENLAN_DATA_DIR", data_root.path())
+        .env("WENLAN_AGENT_NAME", "codex")
+        .args(["--format", "table", "team", "rules", "offer"])
+        .args(["--space", "everyone", "--team", "Acme", file])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let (_, body) = served(&requests)
+        .into_iter()
+        .find(|(line, _)| line == "POST /api/team/rules/offer")
+        .expect("offer sent");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap()["team"],
+        "Acme"
+    );
+
+    // Out of date: nothing was sent, and the next step is the last line.
+    let (host, _requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "POST /api/team/rules/offer",
+            json!({"team":"Acme","url":SERVER,"outcome":"refused","code":"stale",
+                "error":"The team's rules changed since you read them.",
+                "current_markdown":"- The owner's own change.\n"})
+            .to_string(),
+        ),
+    ]);
+    let (ok, _, stderr) = run_with_data_root(
+        &host,
+        &["team", "rules", "offer", "--space", "everyone", file],
+        data_root.path(),
+    );
+    assert!(!ok);
+    assert!(
+        stderr
+            .lines()
+            .next()
+            .unwrap_or_default()
+            .ends_with("Read the current text with: wenlan team rules received"),
+        "{stderr}"
+    );
+
+    // Taken back.
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "POST /api/team/rules/offer/offer-1/withdraw",
+            json!({"team":"Acme","url":SERVER,"outcome":"withdrawn",
+                "id":"offer-1","space":"everyone"})
+            .to_string(),
+        ),
+    ]);
+    let (ok, stdout, stderr) = run_with_data_root(
+        &host,
+        &["team", "rules", "offer", "--withdraw", "offer-1"],
+        data_root.path(),
+    );
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout, "Taken back. The team's rules stay as they were.\n");
+    assert!(served(&requests)
+        .iter()
+        .any(|(line, _)| line == "POST /api/team/rules/offer/offer-1/withdraw"));
+}
+
+/// UX-SKILL-SHARE-4: `team skills offer --from` sends the folder's text
+/// files (hidden ones left out) as the person, and as their AI tool from a
+/// terminal that named one; a refusal fails with the person's own next
+/// step; `--withdraw` takes an offer back; `decide` needs a terminal.
+#[test]
+fn ux_skill_share_4_team_skills_offer_goes_as_the_person_or_their_ai_tool() {
+    let data_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        wenlan_types::person_key::path_in(data_root.path()),
+        "ab".repeat(32),
+    )
+    .unwrap();
+    let folder = data_root.path().join("ship");
+    std::fs::create_dir_all(folder.join("notes")).unwrap();
+    std::fs::write(folder.join("SKILL.md"), "---\nname: ship\n---\nShip it.\n").unwrap();
+    std::fs::write(folder.join("notes/steps.md"), "1. Tag.\n").unwrap();
+    std::fs::write(folder.join(".DS_Store"), "x").unwrap();
+    let from = folder.to_str().unwrap();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data_root.path()});
+    let sent = json!({"team":"Acme","url":SERVER,"by_ai_tool":false,
+        "outcome":"sent","id":"offer-1","name":"ship","space":"everyone"});
+
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "POST /api/team/skills/offer",
+            format!("AUTH403 x-wenlan-caller person {sent}"),
+        ),
+    ]);
+    let (ok, stdout, stderr) = run_with_data_root(
+        &host,
+        &["team", "skills", "offer", "ship", "--from", from],
+        data_root.path(),
+    );
+    assert!(ok, "{stderr}");
+    assert!(stdout.starts_with("Sent. Acme's owner decides"), "{stdout}");
+    assert!(
+        stdout.contains("wenlan team skills offer --withdraw offer-1"),
+        "{stdout}"
+    );
+    let (_, body) = served(&requests)
+        .into_iter()
+        .find(|(line, _)| line == "POST /api/team/skills/offer")
+        .expect("offer sent");
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&body).unwrap(),
+        json!({"name":"ship","files":[
+            {"path":"SKILL.md","text":"---\nname: ship\n---\nShip it.\n"},
+            {"path":"notes/steps.md","text":"1. Tag.\n"}
+        ]})
+    );
+
+    // A terminal that named an AI tool: not refused, and it goes as that.
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "POST /api/team/skills/offer",
+            format!("AUTH403 x-agent-name codex {sent}"),
+        ),
+    ]);
+    let output = cli()
+        .env("WENLAN_HOST", &host)
+        .env("WENLAN_DATA_DIR", data_root.path())
+        .env("WENLAN_AGENT_NAME", "codex")
+        .args(["--format", "table", "team", "skills", "offer", "ship"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(served(&requests)
+        .iter()
+        .any(|(line, _)| line == "POST /api/team/skills/offer"));
+
+    // Refused: nothing was sent, and the last step is the person's own.
+    let (host, _requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "POST /api/team/skills/offer",
+            json!({"team":"Acme","url":SERVER,"outcome":"refused","code":"no_copy",
+                "error":"This computer has no changed copy of \"ship\" to offer, so nothing was sent."})
+            .to_string(),
+        ),
+    ]);
+    let (ok, _, stderr) = run_with_data_root(
+        &host,
+        &["team", "skills", "offer", "ship"],
+        data_root.path(),
+    );
+    assert!(!ok);
+    assert!(
+        stderr.contains("Offer it again with: wenlan team skills offer ship"),
+        "{stderr}"
+    );
+
+    // Taken back.
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", health.to_string()),
+        (
+            "POST /api/team/skills/offer/offer-1/withdraw",
+            json!({"team":"Acme","url":SERVER,"outcome":"withdrawn",
+                "id":"offer-1","name":"ship","space":"everyone"})
+            .to_string(),
+        ),
+    ]);
+    let (ok, stdout, stderr) = run_with_data_root(
+        &host,
+        &["team", "skills", "offer", "--withdraw", "offer-1"],
+        data_root.path(),
+    );
+    assert!(ok, "{stderr}");
+    assert_eq!(stdout, "Taken back. The team's skill stays as it was.\n");
+    assert!(served(&requests)
+        .iter()
+        .any(|(line, _)| line == "POST /api/team/skills/offer/offer-1/withdraw"));
+
+    // Deciding is the host person's, at their own terminal.
+    let out = cli()
+        .env("WENLAN_HOST", "http://127.0.0.1:1")
+        .args(["team", "skills", "decide", "offer-1", "--accept"])
+        .assert()
+        .failure();
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+    assert!(
+        stderr.contains("answer y at its \"Type y to go on\" prompt"),
+        "{stderr}"
+    );
 }
 
 #[test]
@@ -675,25 +1000,112 @@ fn ux_cli_4_a_daemon_refusal_is_shown_as_its_own_sentence() {
     assert!(!stderr.contains("/api/team"), "{stderr}");
 }
 
+/// The owner's member management and `team role` answer only the person:
+/// an AI tool's terminal is refused before any daemon is asked (port 1
+/// never answers), and `team role` also needs a terminal for its yes.
+#[test]
+fn team_member_changes_refuse_an_ai_tool_before_the_daemon() {
+    for (name, value) in [
+        ("WENLAN_SESSION", "codex:fixture"),
+        ("WENLAN_AGENT_NAME", "codex"),
+    ] {
+        for (args, said) in [
+            (
+                &["team", "invite", "Amy"][..],
+                "Only you can change who is on the team",
+            ),
+            (
+                &["team", "update", "Amy", "--name", "Amy B"][..],
+                "Only you can change who is on the team",
+            ),
+            (
+                &["team", "remove", "Amy"][..],
+                "Only you can change who is on the team",
+            ),
+            (
+                &["team", "new-key", "Amy"][..],
+                "Only you can change who is on the team",
+            ),
+            (
+                &["team", "role", "Amy", "admin"][..],
+                "Only you can make someone an admin",
+            ),
+            (
+                &["team", "role", "Amy", "member"][..],
+                "Only you can make someone an admin",
+            ),
+        ] {
+            let out = cli()
+                .env("WENLAN_HOST", "http://127.0.0.1:1")
+                .env(name, value)
+                .args(args)
+                .assert()
+                .failure();
+            let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+            assert!(stderr.contains(said), "{name} {args:?}: {stderr}");
+        }
+    }
+    // Without a terminal there is nobody to say yes.
+    let out = cli()
+        .env("WENLAN_HOST", "http://127.0.0.1:1")
+        .args(["team", "role", "Amy", "admin"])
+        .assert()
+        .failure();
+    let stderr = String::from_utf8_lossy(&out.get_output().stderr).to_string();
+    assert!(
+        stderr.contains("Run this command in your own terminal"),
+        "{stderr}"
+    );
+    // Only `admin` or `member`.
+    cli()
+        .args(["team", "role", "Amy", "owner"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("invalid value"));
+}
+
+/// The owner's list says who is an admin.
+#[test]
+fn status_names_the_team_s_admins() {
+    let mut amy = member("m1", "Amy");
+    amy["admin"] = json!(true);
+    let (host, _requests) = common::spawn_stub(vec![
+        ("GET /api/team", team_status(vec![amy, member("m2", "Bo")])),
+        ("GET /api/team/membership", "[]".to_string()),
+        ("GET /api/shared", json!({"shares": []}).to_string()),
+    ]);
+    let (ok, stdout, stderr) = run(&host, &["team", "status"]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("Amy · admin"), "{stdout}");
+    assert!(!stdout.contains("Bo · admin"), "{stdout}");
+}
+
 #[test]
 fn invite_says_which_spaces_the_person_gets() {
     let mut status: serde_json::Value = serde_json::from_str(&team_status(vec![])).unwrap();
     status["everyone"] = json!([{ "space": "Product", "access": "read" }]);
+    let data = scratch_person_key();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data.path()});
+    // The member is added as the person: with the person key, or refused.
+    let added = format!(
+        "AUTH403 {} {} {}",
+        wenlan_types::requests::PERSON_KEY_HEADER,
+        "ab".repeat(32),
+        json!({ "member": member("m1", "Amy"), "key": "wlt_abc", "join_code": LINK })
+    );
     let (host, requests) = common::spawn_stub(vec![
         ("GET /api/team", status.to_string()),
-        (
-            "POST /api/team/members",
-            json!({ "member": member("m1", "Amy"), "key": "wlt_abc", "join_code": LINK })
-                .to_string(),
-        ),
+        ("GET /api/health", health.to_string()),
+        ("POST /api/team/members", added),
     ]);
-    let (ok, stdout, stderr) = run(&host, &["team", "invite", "Amy"]);
+    let (ok, stdout, stderr) = run_with_data(&host, data.path(), &["team", "invite", "Amy"]);
     assert!(ok, "{stderr}");
     assert!(stdout.contains(&format!("Invite link: {LINK}")), "{stdout}");
     assert!(stdout.contains("They can use: Product (read)"), "{stdout}");
     // The id is never something to read or type.
     assert!(!stdout.contains("m1"), "{stdout}");
-    assert_eq!(served(&requests).len(), 2);
+    assert_eq!(served(&requests).len(), 3);
 }
 
 #[test]
@@ -712,20 +1124,56 @@ fn invite_refuses_a_name_already_on_the_team() {
 
 #[test]
 fn remove_takes_a_name_and_removes_that_member() {
+    let data = scratch_person_key();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data.path()});
     let (host, requests) = common::spawn_stub(vec![
         (
             "GET /api/team",
             team_status(vec![member("m1", "Amy"), member("m2", "Bo")]),
         ),
+        ("GET /api/health", health.to_string()),
         (
             "DELETE /api/team/members/m2",
-            member("m2", "Bo").to_string(),
+            format!(
+                "AUTH403 {} {} {}",
+                wenlan_types::requests::PERSON_KEY_HEADER,
+                "ab".repeat(32),
+                member("m2", "Bo")
+            ),
         ),
     ]);
-    let (ok, stdout, stderr) = run(&host, &["team", "remove", "bo"]);
+    let (ok, stdout, stderr) = run_with_data(&host, data.path(), &["team", "remove", "bo"]);
     assert!(ok, "{stderr}");
     assert!(stdout.contains("Removed Bo"), "{stdout}");
-    assert_eq!(served(&requests)[1].0, "DELETE /api/team/members/m2");
+    assert_eq!(served(&requests)[2].0, "DELETE /api/team/members/m2");
+}
+
+/// A refusal because Wenlan cannot tell this is the person (no key here)
+/// says so, and how to do it instead.
+#[test]
+fn a_member_change_wenlan_cannot_tell_is_the_person_s_says_so() {
+    let (host, _requests) = common::spawn_stub(vec![
+        (
+            "GET /api/team",
+            team_status(vec![member("m1", "Amy"), member("m2", "Bo")]),
+        ),
+        (
+            "GET /api/health",
+            json!({"status":"ok","db_initialized":true,"version":"test"}).to_string(),
+        ),
+        (
+            "DELETE /api/team/members/m2",
+            "422:{\"error\":\"Only the person can change who is on the team\"}".to_string(),
+        ),
+    ]);
+    let data = tempfile::tempdir().unwrap();
+    let (ok, _stdout, stderr) = run_with_data(&host, data.path(), &["team", "remove", "bo"]);
+    assert!(!ok);
+    assert!(
+        stderr.contains("Wenlan cannot tell this is you"),
+        "{stderr}"
+    );
 }
 
 #[test]

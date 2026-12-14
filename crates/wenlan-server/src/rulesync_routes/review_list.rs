@@ -283,6 +283,21 @@ pub(super) async fn list(
         )),
         Err(_) => None,
     };
+    // A plain list line a tool added to its own rules file goes to every
+    // tool without a question (UX-SKILL-10); the list is read after it.
+    if on_disk(|| {
+        Ok(enabled()
+            && Setup::system().is_ok_and(|setup| super::rule_line_share::may_share(&setup)))
+    })
+    .await?
+    {
+        if let Ok(generated) =
+            super::personal_rules::tool_lines_within(&state, super::personal_rules::LIBRARY_WAIT)
+                .await
+        {
+            let _ = on_disk(move || Setup::system()?.share_added_rule_lines(&generated)).await;
+        }
+    }
     let (mut queue, home, skills, dismissed) = on_disk(|| {
         let setup = Setup::system()?;
         let mut queue = local_queue(&setup)?;
@@ -321,6 +336,8 @@ pub(super) async fn list(
             .map(|manifest| {
                 queue.updated = super::skill_update::updated_lines(&manifest);
                 queue.sent = super::tool_change::sent_lines(&manifest);
+                queue.applied = super::personal_rules::applied::result_lines(&manifest);
+                queue.shared_lines = super::rule_line_share::listed(&setup, &manifest);
                 (manifest.master.skills, manifest.dismissed_skill_updates)
             })
             .unwrap_or_default();
@@ -328,6 +345,12 @@ pub(super) async fn list(
             .sent
             .extend(rulesync_registry::sent_edit_lines(&setup.data)?);
         queue.sent.sort_by_key(|line| std::cmp::Reverse(line.at));
+        // A skill the person removed, with Undo (UX-SKILL-42). A record
+        // Wenlan cannot read hides the lines, not the list.
+        queue.removed = setup.removed_lines().unwrap_or_else(|error| {
+            tracing::warn!(error = %format!("{error:#}"), "Removed skills not listed");
+            Vec::new()
+        });
         Ok((queue, setup.home, skills, dismissed))
     })
     .await?;
@@ -379,6 +402,8 @@ pub(super) async fn list(
 pub(super) fn for_an_ai_tool(queue: &mut RulesReviewList) {
     queue.updated.clear();
     queue.sent.clear();
+    queue.removed.clear();
+    queue.shared_lines.clear();
 }
 
 pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
@@ -463,7 +488,10 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
         items,
         review_tools: tools,
         updated: Vec::new(),
+        shared_lines: Vec::new(),
         sent: Vec::new(),
+        applied: Vec::new(),
+        removed: Vec::new(),
     })
 }
 
@@ -538,7 +566,20 @@ pub(super) fn proposal_tool(
 }
 
 fn skill_review_item(proposal: SkillProposal) -> RulesReviewItem {
-    let mut answers = vec![PullbackAction::AllTools];
+    // Tools that keep their own copy: use the newer one, or keep each own
+    // (UX-SKILL-53). Nothing else is offered.
+    if proposal.twin.is_some() {
+        return RulesReviewItem {
+            id: proposal.id.clone(),
+            answers: vec![PullbackAction::AllTools, PullbackAction::Dismiss],
+            content: RulesReviewContent::SkillProposal { proposal },
+        };
+    }
+    let mut answers = if matches!(proposal.origin, SkillProposalOrigin::Delivery { .. }) {
+        Vec::new()
+    } else {
+        vec![PullbackAction::AllTools]
+    };
     if proposal_tool(&proposal).is_some() {
         answers.insert(0, PullbackAction::ToolOnly);
     }
@@ -611,6 +652,12 @@ pub(super) async fn dismiss_update(
     Json(request): Json<DismissSkillUpdate>,
 ) -> Result<Json<()>, ServerError> {
     require_personal_rules_writer(&headers)?;
+    if super::rule_line_share::is_shared(&request.id) {
+        // Keep the rule, stop naming it: the notice goes, and with it Undo.
+        let id = request.id;
+        on_disk(move || Setup::system()?.dismiss_shared_rule_lines(&id)).await?;
+        return Ok(Json(()));
+    }
     let (offer, source) = existing_update_check()
         .await?
         .into_iter()
@@ -822,7 +869,9 @@ mod tests {
             also_saved_by: Vec::new(),
             other_versions: Vec::new(),
             from_web: false,
+            twin: None,
             hold: None,
+            same_in: Vec::new(),
             base_changed: false,
             base_conflict: false,
         };

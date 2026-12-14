@@ -4,9 +4,34 @@ import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { DEFAULTS, HANDLERS, liveInvoke } from "../../src/web/live-invoke";
+import { createOwnerRulesFixture } from "../rulesOwnerFixture";
+import { SkillsFixture } from "../../e2e/tauriMock/skills";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const TAURI_TS_PATH = resolve(__dirname, "../../src/lib/tauri.ts");
+
+describe("skill removal fixture preview", () => {
+  it("names delivered personal folders and identifies the shared Codex root", async () => {
+    const fixture = createOwnerRulesFixture();
+    expect(fixture("skills_remove_preview", { name: "orca-cli" }, false)).toEqual({
+      folders: ["~/.claude/skills/orca-cli", "~/.agents/skills/orca-cli"], shared: true,
+    });
+    expect(fixture("skills_remove_preview", { name: "frontend-design" }, false)).toEqual({ folders: [], shared: false });
+    fixture("skills_import_local", { names: ["harness-retro"] }, false);
+    expect(fixture("skills_remove_preview", { name: "harness-retro" }, false)).toEqual({
+      folders: ["~/.claude/skills/harness-retro", "~/.agents/skills/harness-retro", "~/.copilot/skills/harness-retro", "~/.cursor/skills/harness-retro", "~/.gemini/skills/harness-retro", "~/.gemini/config/skills/harness-retro", "~/.config/opencode/skills/harness-retro", "~/.config/muse/skills/harness-retro"],
+      shared: true,
+    });
+    fixture("skills_import_local", { names: ["last30days"] }, false);
+    expect(fixture("skills_remove_preview", { name: "last30days" }, false)).toEqual({ folders: [], shared: false });
+  });
+
+  it("e2e skill mock previews and removes the exact shared local folder", () => {
+    const fixture = new SkillsFixture();
+    expect(fixture.invoke("skills_remove_preview", { name: "sql-style", tool: "codexcli" })).toEqual({ folders: ["~/.agents/skills/sql-style"], shared: true });
+    expect(fixture.invoke("skills_remove", { name: "sql-style", tool: "codexcli", shared: true, expectedFolders: ["~/.agents/skills/sql-style"] })).toEqual({ removed: "sql-style", folders: ["~/.agents/skills/sql-style"] });
+  });
+});
 
 describe("live background AI preference", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
@@ -52,6 +77,27 @@ describe("live pasted-link sources", () => {
     expect(fetch).toHaveBeenCalledWith("/daemon/api/documents/webpage/https%3A%2F%2Fexample.com%2Fa%3Fb", expect.objectContaining({ method: "DELETE" }));
     await expect(liveInvoke("list_indexed_files", { space: "Work" })).resolves.toEqual([{ source: "webpage" }]);
     expect(fetch).toHaveBeenLastCalledWith("/daemon/api/indexed-files?space=Work", expect.objectContaining({ method: "GET" }));
+  });
+});
+
+describe("held memory update", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  it("ux_mem_7_web_sends_content_confirmation_and_expected_content", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ ok: true })));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("update_memory_cmd", { sourceId: "mem-1", content: "New.", confirmed: true, expectedContent: "Old." });
+    expect(fetch).toHaveBeenCalledWith("/daemon/api/memory/mem-1/update", expect.objectContaining({
+      method: "PUT", body: JSON.stringify({ content: "New.", expected_content: "Old.", confirmed: true }),
+    }));
+  });
+
+  it("ux_mem_7_web_neither_forgets_without_permanent_deletion", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ deleted: true, restorable: true })));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("delete_memory", { sourceId: "mem-1", permanent: false });
+    expect(fetch).toHaveBeenCalledWith("/daemon/api/memory/delete/mem-1", expect.objectContaining({ method: "DELETE" }));
+    await liveInvoke("delete_memory", { sourceId: "mem-1" });
+    expect(fetch).toHaveBeenLastCalledWith("/daemon/api/memory/delete/mem-1?permanent=true", expect.objectContaining({ method: "DELETE" }));
   });
 });
 
@@ -1699,7 +1745,9 @@ describe("liveInvoke skills and saved rules over the daemon (UX-SKILL-12, UX-SKI
       ["skills_install", { source: "o/r", skillId: "n", commit: "c", repoPath: "skills/n", scope }, "/daemon/api/skills/registry/install",
         { source: "o/r", skillId: "n", commit: "c", repoPath: "skills/n", scope }],
       ["skills_import_local", { names: ["a", "b"] }, "/daemon/api/skills/registry/import", { names: ["a", "b"] }],
-      ["skills_remove", { name: "n" }, "/daemon/api/skills/registry/remove", { name: "n" }],
+      ["skills_remove", { name: "n" }, "/daemon/api/skills/registry/remove", { name: "n", shared: false }],
+      // A skill only one tool has: that tool's folder is the one that goes.
+      ["skills_remove", { name: "n", tool: "claudecode" }, "/daemon/api/skills/registry/remove", { name: "n", tool: "claudecode", shared: false }],
       ["remove_saved_rule", { id: "own:3:abc" }, "/daemon/api/skills/rules/own%3A3%3Aabc/remove", { person_asked: "" }],
     ];
     for (const [command, args, url, body] of calls) {

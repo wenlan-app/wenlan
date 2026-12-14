@@ -9,7 +9,7 @@ part of packaging behavior, not generic local helpers.
 
 | Task | Location | Notes |
 | --- | --- | --- |
-| Stage sidecars | `prepare-sidecars.sh` | tree-build only; compiles from the checked-out backend |
+| Stage sidecars | `prepare-sidecars.sh` | compiles from the checked-out backend; release bundles set `WENLAN_SIDECARS_PREBUILT=1` to use the tested binaries instead |
 | Tauri build hook | `prepare-tauri-build-sidecars.sh` | picks debug vs release based on `TAURI_ENV_DEBUG` |
 | Resolve backend checkout | `resolve-backend-dir.sh` | validates the current checkout, or `WENLAN_BACKEND_DIR`; a sibling checkout is only a legacy fallback |
 | Isolated dev runtime | `dev-runtime.sh`, `dev-all.sh` | worktree-owned daemon/UI ports, data dir, debug MCP socket, PID, and teardown |
@@ -68,16 +68,8 @@ part of packaging behavior, not generic local helpers.
   invisible: absent and unreadable are both the empty string unless the `sed`
   status is checked.
 
-- `lock_owner_file_appeared` is the one probe here with FOUR statuses, and the
-  fourth is not decoration: `0` an owner appeared, `1` the lock DIRECTORY went
-  away while waiting, `2` the directory could not be read, `3` the lock is still
-  there and still names nobody. 1 and 3 were one status, and the caller refused
-  on both — while the source comment promised 1 would go round again and let
-  `mkdir` arbitrate. A lock that was released mid-wait is not an unattributable
-  lock; a lock that is still standing with no owner in it is, and recovering
-  THAT is how two commands come to share a lock directory. When a fourth answer
-  exists, spell it; folding it into a neighbour is the same defect as folding
-  "could not measure" into "no".
+- `lock_owner_file_appeared` has FOUR statuses (0 owner appeared, 1 lock gone, 2 unreadable,
+  3 still standing with no owner); 1 retries and lets `mkdir` decide, never fold one into another. Why: `scripts/REFERENCE.md`.
 
 - `dev-runtime.sh`'s LAST line on stderr is `DEV_RUNTIME_RESULT: <kind>`, with
   `<kind>` one of `ok`, `safety-refusal`, `build-failure`, `staging-failure`,
@@ -195,19 +187,8 @@ pnpm vitest run scripts/prepare-sidecars.test.ts scripts/release-version-sync.te
 # exit status, and prints one verdict. ~50 min; the posix harness is ~26 of it.
 bash scripts/negative-controls/run-all.sh
 
-# Individual harnesses, for iterating on one control. A green here is evidence
-# about that harness only -- it is not a sweep, and must not be reported as one.
-python3 scripts/negative-controls/posix-probes-negative-controls.py
-bash    scripts/negative-controls/lib-ps1-negative-controls.sh
-python3 scripts/negative-controls/authenticode-step-receipt.py
-python3 scripts/negative-controls/a-drift-guard-inventory.py
-python3 scripts/negative-controls/a-drift-guard-replica.py
-bash    scripts/negative-controls/port-precheck-controls.sh
-bash    scripts/negative-controls/dev-runtime-scan-controls.sh
-bash    scripts/negative-controls/dev-runtime-record-controls.sh
-bash    scripts/negative-controls/dev-runtime-stage-controls.sh
-bash    scripts/negative-controls/dev-runtime-lock-race-controls.sh
-python3 scripts/negative-controls/windows-probes-negative-controls.py
+# One harness at a time: scripts/REFERENCE.md ("Individual harnesses"); a green
+# there is not a sweep.
 ```
 
 - Creating and destroying need different evidence. A name being free beforehand

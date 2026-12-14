@@ -269,6 +269,16 @@ pub(crate) fn memory_file(
     if head.space_rejected {
         file.other.insert("space_rejected".into(), true.into());
     }
+    if head.is_open_question {
+        file.other.insert("is_open_question".into(), true.into());
+    }
+    if let Some(reason) = &head.held_reason {
+        file.other
+            .insert("held_reason".into(), reason.as_str().into());
+    }
+    if let Some(at) = head.held_at {
+        file.other.insert("held_at".into(), at.into());
+    }
     // A revision waiting for the person's yes: it stays a proposal.
     if head.pending_revision {
         file.other.insert("pending".into(), true.into());

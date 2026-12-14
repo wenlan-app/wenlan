@@ -356,6 +356,18 @@ fn setup_fixture_with(
     plan: &AdoptionPlan,
     unmanaged: &[&str],
 ) -> (Command, std::sync::mpsc::Receiver<(String, String)>) {
+    setup_fixture_routes(state, status_adopted, plan, unmanaged, vec![])
+}
+
+#[cfg(unix)]
+/// `extra` are more daemon routes the setup run may ask for.
+fn setup_fixture_routes(
+    state: &Path,
+    status_adopted: bool,
+    plan: &AdoptionPlan,
+    unmanaged: &[&str],
+    extra: Vec<(&'static str, String)>,
+) -> (Command, std::sync::mpsc::Receiver<(String, String)>) {
     fs::create_dir_all(state.join("unused-data-root")).unwrap();
     fs::write(state.join("unused-data-root/person.key"), "a".repeat(64)).unwrap();
     let tools: Vec<_> = plan
@@ -385,6 +397,7 @@ fn setup_fixture_with(
         ("POST /api/rules/setup/adopt", report.to_string()),
         ("POST /api/rules/setup/sync", report.to_string()),
     ]);
+    routes.extend(extra);
     let (base, requests) = spawn_stub(routes);
     let empty_path = state.join("no-tools");
     fs::create_dir_all(&empty_path).unwrap();
@@ -1144,6 +1157,8 @@ fn rules_confirmed_adoption_refuses_changed_plan_in_session() {
     assert!(!state.path().join("unused-data-root/personal.json").exists());
 }
 
+const KEY_NOTICE: &str = "billing keeps its key in Claude Code, so it isn't shared. Put the key in an environment variable and refer to it as ${NAME}; then it's shared to the tools that can read an environment reference.";
+
 /// A stub daemon whose share preview returns `plan`, then accepts a share.
 fn share_fixture(state: &Path) -> (Command, std::sync::mpsc::Receiver<(String, String)>) {
     fs::create_dir_all(state.join("ai-tools/home")).unwrap();
@@ -1153,10 +1168,11 @@ fn share_fixture(state: &Path) -> (Command, std::sync::mpsc::Receiver<(String, S
         "plan_id": "0123456789ab",
         "token": "fixture-token",
         "tools": [{"tool": "Codex", "skills": [], "commands": ["hello"], "subagents": [], "mcp_servers": ["docs"]}],
-        "stays": [{"tool": "Claude Code", "item": "an MCP server in .claude.json", "reason": "its name may contain a key"}],
+        "stays": [
+            {"tool": "Claude Code", "item": "an MCP server in .claude.json", "reason": "its name may contain a key"},
+            {"tool": "Claude Code", "item": "MCP server billing", "reason": KEY_NOTICE}
+        ],
         "already_there": 2,
-        "key_servers": ["billing", "search"],
-        "key_tools": ["Codex", "Cursor"],
         "rules": [
             {"number": 1, "line": "Run the release checklist.", "tools": ["Claude Code"], "kept": false},
             {"number": 2, "line": format!("Review {} for changes.", "規".repeat(60)), "tools": ["Claude Code"], "kept": false},
@@ -1177,7 +1193,7 @@ fn share_fixture(state: &Path) -> (Command, std::sync::mpsc::Receiver<(String, S
                 "written": [],
                 "blocked": [],
                 "proposals": [],
-                "message": "shared",
+                "message": format!("shared\n{KEY_NOTICE}"),
                 "kept_in_place": [
                     {"tool": "Claude Code", "count": 2},
                     {"tool": "Codex CLI", "count": 3}
@@ -1199,7 +1215,7 @@ fn shared(requests: &std::sync::mpsc::Receiver<(String, String)>) -> Option<Stri
 }
 
 #[test]
-fn rules_share_in_session_without_confirm_only_previews() {
+fn ux_skill_27_rules_share_in_session_without_confirm_only_previews() {
     let state = tempfile::tempdir().unwrap();
     let (mut cmd, requests) = share_fixture(state.path());
     // An AI session reads the plan as JSON.
@@ -1208,7 +1224,7 @@ fn rules_share_in_session_without_confirm_only_previews() {
         .success()
         .stdout(predicate::str::contains("\"plan_id\": \"0123456789ab\""))
         .stdout(predicate::str::contains("its name may contain a key"))
-        .stdout(predicate::str::contains("\"key_servers\""));
+        .stdout(predicate::str::contains(KEY_NOTICE).count(1));
     assert!(shared(&requests).is_none());
 
     // The person sees the same plan in words.
@@ -1223,10 +1239,7 @@ fn rules_share_in_session_without_confirm_only_previews() {
         .stdout(predicate::str::contains(
             "1 item stays in its own tool: 1 may hold credentials.",
         ))
-        .stdout(predicate::str::contains(
-            "These 2 servers may contain a key. Sharing copies the key into: Codex, Cursor.",
-        ))
-        .stdout(predicate::str::contains("  ? MCP server billing"))
+        .stdout(predicate::str::contains(KEY_NOTICE).count(1))
         .stdout(predicate::str::contains("Add --details to see every item."))
         .stdout(predicate::str::contains(
             "wenlan rules share --confirm 0123456789ab",
@@ -1245,6 +1258,7 @@ fn rules_share_in_session_without_confirm_only_previews() {
     .assert()
     .success()
     .stdout(predicate::str::contains("  + command hello"))
+    .stdout(predicate::str::contains(KEY_NOTICE).count(1))
     .stdout(predicate::str::contains(
         "Stays in Claude Code: an MCP server in .claude.json: its name may contain a key",
     ));
@@ -1275,8 +1289,18 @@ fn rules_share_in_session_applies_the_confirmed_plan() {
     );
     assert_eq!(request.approval.token, "fixture-token");
     assert_eq!(request.keep_rule, Some(vec![]));
-    // The AI confirm route never asks for the servers that may hold a key.
-    assert!(!request.approval.include_keys);
+    assert!(serde_json::to_value(request)
+        .unwrap()
+        .get("include_keys")
+        .is_none());
+
+    let (mut cmd, requests) = share_fixture(state.path());
+    cmd.args(["rules", "share", "--include-keys"])
+        .write_stdin("yes\nyes\n")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("--include-keys"));
+    assert!(requests.try_iter().next().is_none());
 }
 
 #[test]
@@ -1364,7 +1388,7 @@ fn rules_share_reports_kept_in_place_counts_once() {
     let stdout = String::from_utf8(output.stdout).unwrap();
     assert_eq!(
         stdout,
-        "shared\nKept 5 settings in place in their own tools because they may hold keys or cannot be copied.\n"
+        format!("shared\n{KEY_NOTICE}\nKept 5 settings in place in their own tools because they may hold keys or cannot be copied.\n")
     );
     assert!(shared(&requests).is_some());
 }
@@ -1785,7 +1809,8 @@ fn ux_skill_14_plain_rules_lists_a_saved_rule_with_where_it_came_from() {
              to remove it: wenlan rules remove rule0123456789abcdef\n\
              - Answer in plain words.\n  \
              saved from the terminal, kept in \"Rules I saved\", used in every Space\n  \
-             to remove it: wenlan rules remove rule1123456789abcdef\n",
+             to remove it: wenlan rules remove rule1123456789abcdef\n\n\
+             These come from your pages. The rules in your AI tools' own files: run `wenlan rules status`.\n",
         )
         .stdout(predicate::str::contains("written by you").not());
     assert_eq!(sent(&received)[0].0, "GET /api/skills/rules");
@@ -1980,7 +2005,7 @@ fn ux_skill_39_a_plan_preview_says_the_other_tools_get_the_change() {
         "blocked_tools": [],
         "skipped_tools": [{
             "tool": "codexcli",
-            "reason": "These changes do not have a verified author. Answer it with `wenlan rules review`.",
+            "reason": "This rules file was edited outside Wenlan. Answer it with `wenlan rules review`.",
             "reason_code": null,
         }],
         "unmanaged_tools": [],
@@ -2006,7 +2031,7 @@ fn ux_skill_39_a_plan_preview_says_the_other_tools_get_the_change() {
     assert!(
         shown.contains(
             "Codex is not changed by this: it has something to review. Your other tools get the change.\n  \
-             Codex: These changes do not have a verified author. Answer it with `wenlan rules review`.\n"
+             Codex: This rules file was edited outside Wenlan. Answer it with `wenlan rules review`.\n"
         ),
         "{shown}"
     );
@@ -2019,7 +2044,7 @@ fn ux_skill_39_a_plan_preview_says_the_other_tools_get_the_change() {
 #[test]
 fn ux_skill_39_rules_add_and_remove_say_why_a_tool_was_left_out() {
     let skipped = "Codex is not changed by this: it has something to review. Your other tools get the change. \
-                   Codex: These changes do not have a verified author. Answer it with `wenlan rules review`.";
+                   Codex: This rules file was edited outside Wenlan. Answer it with `wenlan rules review`.";
     let sent_to = json!([
         {"tool": "Codex", "needs_review": true},
         {"tool": "Cursor", "needs_review": false},
@@ -2299,4 +2324,111 @@ fn ux_cli_11_one_item_view_is_for_the_persons_own_terminal() {
             .stdout(predicate::str::is_empty())
             .stderr(predicate::str::contains(refusal));
     }
+}
+
+/// Setup's "N items need review" is the list `wenlan rules review` shows, which
+/// holds a skill update and a settings change, not only the edits in the share
+/// report. Needs a terminal: setup asks the person before sharing.
+#[cfg(target_os = "linux")]
+#[test]
+fn setup_share_review_count_is_what_rules_review_lists() {
+    use std::io::Write;
+    use std::process::Stdio;
+    use wenlan_types::rulesync::{
+        AdoptedSkillUpdate, RulesReviewContent, RulesReviewItem, RulesReviewList,
+        SkillUpdateStatus, SkillUpstream,
+    };
+    let state = tempfile::tempdir().unwrap();
+    let plan = setup_home(state.path());
+    let review = RulesReviewList {
+        items: vec![
+            RulesReviewItem {
+                id: "update1".into(),
+                answers: vec![],
+                content: RulesReviewContent::SkillUpdate {
+                    update: AdoptedSkillUpdate {
+                        name: "example".into(),
+                        upstream: SkillUpstream::GitHub {
+                            repository: "acme/skills".into(),
+                            directory: String::new(),
+                            revision: None,
+                            checkout: None,
+                        },
+                        status: SkillUpdateStatus::Current,
+                    },
+                    can_update: false,
+                },
+            },
+            RulesReviewItem {
+                id: "update2".into(),
+                answers: vec![],
+                content: RulesReviewContent::SkillUpdate {
+                    update: AdoptedSkillUpdate {
+                        name: "other".into(),
+                        upstream: SkillUpstream::GitHub {
+                            repository: "acme/other".into(),
+                            directory: String::new(),
+                            revision: None,
+                            checkout: None,
+                        },
+                        status: SkillUpdateStatus::Current,
+                    },
+                    can_update: false,
+                },
+            },
+        ],
+        ..RulesReviewList::default()
+    };
+    let waiting = review.items.len();
+    let share_plan = json!({
+        "plan_id": "0123456789ab", "token": "t",
+        "tools": [{"tool": "Codex", "skills": [], "commands": ["hello"], "subagents": [], "mcp_servers": []}],
+        "stays": [], "already_there": 0,
+        "rules": [], "rule_stays": []
+    });
+    // The share report has no edit of its own: the old count would say 0.
+    let applied = json!({"written": [], "blocked": [], "proposals": [], "message": "shared"});
+    let health = json!({"status":"ok","db_initialized":true,"version":"test"}).to_string();
+    let mut extra = vec![("GET /api/health", health); 6];
+    extra.extend([
+        (
+            "POST /api/rules/setup/share/preview",
+            share_plan.to_string(),
+        ),
+        ("POST /api/rules/setup/share", applied.to_string()),
+        (
+            "GET /api/rules/setup/review?with_also=true",
+            serde_json::to_string(&review).unwrap(),
+        ),
+    ]);
+    let (cmd, _requests) = setup_fixture_routes(state.path(), true, &plan, &[], extra);
+    let quote = |text: &std::ffi::OsStr| format!("'{}'", text.to_string_lossy());
+    let mut line = String::new();
+    for (key, value) in cmd.get_envs() {
+        if let Some(value) = value {
+            line.push_str(&format!("{}={} ", key.to_string_lossy(), quote(value)));
+        }
+    }
+    line.push_str(&quote(cmd.get_program()));
+    for arg in cmd.get_args() {
+        line.push(' ');
+        line.push_str(&quote(arg));
+    }
+    let mut child = std::process::Command::new("script")
+        .args(["-qec", &line, "/dev/null"])
+        .current_dir(state.path())
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    child.stdin.take().unwrap().write_all(b"y\n\n").unwrap();
+    let output = child.wait_with_output().unwrap();
+    let text = String::from_utf8_lossy(&output.stdout).into_owned();
+    assert!(
+        text.contains(&format!(
+            "{waiting} items need review. Run `wenlan rules review`."
+        )),
+        "{text}"
+    );
 }

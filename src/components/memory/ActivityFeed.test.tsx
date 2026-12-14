@@ -67,7 +67,7 @@ describe("ActivityFeed i18n", () => {
       assets: [],
       everyday: { job: "everyday", lane: "none", model: null, mode: "unconfigured", available: false },
       synthesis: { job: "synthesis", lane: "none", model: null, mode: "unconfigured", available: false },
-      refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+      refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
     });
     await i18n.changeLanguage("zh-Hant");
     agentsMock.mockResolvedValue([
@@ -121,6 +121,15 @@ describe("ActivityFeed i18n", () => {
     expect(screen.queryByText("你的 AI 工具與記憶互動時，會出現在這裡。")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "重新讀取" }));
     expect(await screen.findByText("你的 AI 工具與記憶互動時，會出現在這裡。")).toBeInTheDocument();
+  });
+
+  it("shows a note's name without the chunker's section label", async () => {
+    activityMock.mockResolvedValue([
+      activity({ id: 7, action: "store", memory_ids: "memory-1", memory_titles: ["Weekly notes (section_h2_part2)"] }),
+    ]);
+    renderActivityFeed();
+    expect(await screen.findAllByText(/Weekly notes/)).not.toHaveLength(0);
+    expect(document.body.textContent).not.toContain("section_h");
   });
 
   it("localizes visible activity chrome and event copy", async () => {
@@ -205,6 +214,33 @@ describe("ActivityFeed i18n", () => {
 
     expect(await screen.findByText("使用了「How I work」中的一條規則")).toBeInTheDocument();
     expect(screen.queryByText(/spc_|rule_id|skill_read|\{/)).not.toBeInTheDocument();
+  });
+
+  it("lists one tool once in the agent filter, whatever session id its name carries", async () => {
+    activityMock.mockResolvedValue([
+      activity({ id: 1, action: "store", agent_name: "codex" }),
+      activity({ id: 2, action: "search", agent_name: "codex:01a10ab0-1111-4222-8333-444455556666" }),
+      activity({ id: 3, action: "store", agent_name: "claude-code" }),
+    ]);
+
+    renderActivityFeed();
+
+    const select = await screen.findByRole("combobox", { name: "代理" });
+    const labels = Array.from(select.querySelectorAll("option")).map((o) => o.textContent);
+    expect(labels.filter((l) => l === "Codex")).toHaveLength(1);
+  });
+
+  it("names a page attach and any unknown kind in plain words, never the raw key", async () => {
+    activityMock.mockResolvedValue([
+      activity({ id: 1, action: "page_attach" }),
+      activity({ id: 2, action: "some_future_kind" }),
+    ]);
+
+    renderActivityFeed();
+
+    expect((await screen.findAllByText("加入頁面")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("其他動態").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/page_attach|some_future_kind/i)).not.toBeInTheDocument();
   });
 
   it.each([

@@ -51,6 +51,8 @@ pub(crate) struct ExportMemoryRow {
     pub space: Option<String>,
     pub source_agent: Option<String>,
     pub confirmed: bool,
+    pub held_reason: Option<String>,
+    pub held_at: Option<i64>,
     pub pinned: bool,
     pub supersedes: Option<String>,
     pub supersede_mode: Option<String>,
@@ -67,6 +69,7 @@ pub(crate) struct ExportMemoryRow {
     pub authored_content: Option<String>,
     pub entity_id: Option<String>,
     pub is_recap: bool,
+    pub is_open_question: bool,
     /// From `enrichment_origin`; a memory without a row there counts as
     /// explicit, as enrichment treats it.
     pub memory_type_explicit: bool,
@@ -303,7 +306,7 @@ impl MemoryDB {
                         COALESCE(m.is_recap, 0), \
                         COALESCE(o.memory_type_explicit, 1), \
                         COALESCE(o.structured_fields_explicit, 1), m.last_modified, \
-                        m.retrieval_cue, COALESCE(o.space_rejected, 0), m.id, m.summary \
+                        m.retrieval_cue, COALESCE(o.space_rejected, 0), m.id, m.summary, m.held_reason, m.held_at, m.is_open_question \
                  FROM memories m LEFT JOIN enrichment_origin o ON o.source_id = m.source_id \
                  {filter}\
                  ORDER BY m.source_id, m.source, m.chunk_index, m.id"
@@ -351,6 +354,9 @@ impl MemoryDB {
                 space_rejected: flag(row.get(30).map_err(decode)?),
                 id: row.get(31).map_err(decode)?,
                 summary: row.get(32).map_err(decode)?,
+                held_reason: row.get(33).map_err(decode)?,
+                held_at: row.get(34).map_err(decode)?,
+                is_open_question: flag(row.get(35).map_err(decode)?),
             });
         }
         Ok(out)

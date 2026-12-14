@@ -4,12 +4,14 @@ import { createPortal } from "react-dom";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
-  adoptRulesSetup, daemonErrorMessage, previewRulesAdoption, previewUseSharedAgain, restoreRulesSetup, applySharedRulesAgain, syncRulesSetup, getRulesDelivery,
+  adoptRulesSetup, daemonErrorMessage, previewRulesAdoption, previewUseSharedAgain, restoreRulesSetup, applySharedRulesAgain, syncRulesSetup, getRulesDelivery, undoBringInRules, isBringInUndoStale,
   type RulesAdoptionPlan, type RulesSetupNotice, type RulesSetupStatus, type RulesSyncReport,
 } from "../../../lib/tauri";
+import { RulesAppliedLine } from "./RulesAppliedLine";
 import { RulesNeedYou, answerableRows, isSkillItem, needRows, skillAnswersHoldingRules, skillNeedRows, useSpaceRulesWaiting, type NeedRow, type NeedToolRow } from "./RulesNeedYou";
 import { RulesReadState } from "./RulesReadState";
 import { UpdatedLines } from "./SkillsNeedYou";
+import { RuleLinesShared } from "./RuleLinesShared";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
 import { SettingsChanges, reviewItemTitle, reviewItemTools } from "./RulesSetupReviews";
@@ -72,7 +74,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
   const [busy, setBusy] = useState(false);
   // The tool whose one-tool preview is being prepared; it can take a while.
   const [preparing, setPreparing] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ failed: boolean; message: string; notices?: (RulesSetupNotice | undefined)[] } | null>(null);
+  const [feedback, setFeedback] = useState<{ failed: boolean; message: string; notices?: (RulesSetupNotice | undefined)[]; undoId?: string } | null>(null);
 
   async function preview(oneTool?: { tool: string; name: string }) {
     setBusy(true);
@@ -104,12 +106,39 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
       setFeedback({
         failed: false,
         message: result.blocked.length ? t("rulesSetup.setupRemaining") : success,
+        undoId: result.bring_in_undo_id,
         notices: [...(result.notice_codes ?? []), ...result.blocked.map((_, index) => result.blocked_codes?.[index])],
       });
     } catch {
       setFeedback({ failed: true, message: t("rulesSetup.changeFailed") });
     } finally {
       await refreshRulesSetup(client, refreshSkills);
+      setBusy(false);
+    }
+  }
+
+  async function undoBringIn(receiptId = feedback?.undoId ?? status?.bring_in_undo_id) {
+    const id = receiptId;
+    if (!id) return;
+    setBusy(true);
+    setFeedback(null);
+    try {
+      await undoBringInRules(id);
+      setFeedback({ failed: false, message: t("rulesSetup.bringInUndoDone") });
+    } catch (error) {
+      // The daemon's own text can hold ids, paths or commands, so only fixed
+      // sentences are shown: which one depends on whether it answered at all.
+      const said = daemonErrorMessage(error);
+      const key = isBringInUndoStale(error)
+        ? "rulesSetup.bringInUndoFailed"
+        : said === null || said === undefined
+          ? "rulesSetup.bringInUndoError"
+          : said.includes("no longer available")
+            ? "rulesSetup.bringInUndoGone"
+            : "rulesSetup.bringInUndoRefused";
+      setFeedback({ failed: true, message: t(key) });
+    } finally {
+      await refreshRulesSetup(client, true);
       setBusy(false);
     }
   }
@@ -199,11 +228,14 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
       setFocusTool(toolId ?? null);
     }
   };
+  const [undone, setUndone] = useState(0);
   const focused = useCallback(() => setFocusTool(null), []);
   const list = <>
+    {rulesPage && <RulesAppliedLine lines={reviewData?.applied ?? []} onUndone={() => setUndone((count) => count + 1)} />}
     <RulesNeedYou rows={rows} review={reviewData} focusTool={focusTool} onFocused={focused}
-      onOpenPage={onOpenPageId ?? (() => undefined)} skillTools={skillHold?.tools} />
+      onOpenPage={onOpenPageId ?? (() => undefined)} skillTools={skillHold?.tools} clearNote={undone} />
     {!rulesPage && <UpdatedLines lines={reviewData?.updated ?? []} sent={reviewData?.sent ?? []} />}
+    {rulesPage && <RuleLinesShared lines={reviewData?.shared_lines ?? []} />}
   </>;
   const skillLine = !!skillHold?.count && (
     <p className="rules-need-skills" role="status">
@@ -256,6 +288,9 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
           return menuSlot ? createPortal(more, menuSlot) : more;
         })()}
       </div>
+      {rulesPage && status.mcp_key_notices?.map((notice, index) => (
+        <p className="rules-setup-status" key={index}>{notice}</p>
+      ))}
       {showTools && <div className="rules-setup-tools-detail">
         <RulesToolsHeader delivers setupOnly quiet onSkills={onSkills} reviewCount={pill} onReview={openReview} opensSkills={onlySkills} />
         {lastCheck && <p className="rules-setup-status">{t("rulesSetup.lastCheck", { date: new Intl.DateTimeFormat(i18n.resolvedLanguage, {
@@ -280,9 +315,14 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
       </ul>}
       {preparing && <p className="rules-setup-status" role="status">{t("rulesSetup.useSharedAgainPreparing", { tool: preparing })}</p>}
       {status.rule_import_finished && <p className="rules-setup-status" role="status">{t("rulesSetup.ruleImportFinished")}</p>}
+      {!feedback && status.bring_in_undo_id && <div className="rules-setup-feedback" role="status">
+        <p>{t("rulesSetup.bringInUndoAvailable")}</p>
+        <button type="button" className="rules-setup-row-action" disabled={busy} onClick={() => void undoBringIn(status.bring_in_undo_id)}>{t("rulesSetup.bringInUndo")}</button>
+      </div>}
         {feedback && (
           <div className="rules-setup-feedback" role={feedback.failed ? "alert" : "status"} aria-label={feedback.message}>
             <p>{feedback.message}</p>
+            {feedback.undoId && <button type="button" className="rules-setup-row-action" disabled={busy} onClick={() => void undoBringIn()}>{t("rulesSetup.bringInUndo")}</button>}
             {!!feedback.notices?.length && <ul className="rules-setup-files">
               {feedback.notices.map((notice, index) => <li key={index}>{rulesSetupNotice(t, i18n.language, notice)}</li>)}
             </ul>}

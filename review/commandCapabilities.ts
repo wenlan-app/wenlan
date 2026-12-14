@@ -33,6 +33,8 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "accept_space_rules",
     "decline_space_rules",
     "set_skills_from_library",
+    "get_weekly_rules_enabled",
+    "set_weekly_rules",
     "refresh_skills",
     "undo_space_rules",
     "list_skill_suggestions",
@@ -58,6 +60,7 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "skills_set_additions",
     "skills_set_scope",
     "skills_remove",
+    "skills_remove_preview",
     // What this Wenlan shares with people; the fixture shares nothing.
     "list_shares",
     // Spaces lists the pages of teams this person joined; the fixture joined none.
@@ -194,6 +197,9 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "get_ai_memory_import",
     "start_ai_memory_import",
     "stop_ai_memory_import",
+    "undo_ai_memory_tool",
+    "follow_ai_memory_tool",
+    "tell_ai_memory_import",
     "answer_thing_map_proposal",
     "list_registered_sources",
   ],

@@ -33,6 +33,7 @@ fn port_discovery_via_stdout() {
     let tmp = tempfile::tempdir().unwrap();
     let data_dir = prepare_isolated_data_dir(tmp.path());
     let mut child = Command::new(daemon_binary::wenlan_server_binary())
+        .env("WENLAN_NO_AUTOSTART", "1")
         .env("WENLAN_BIND_ADDR", "127.0.0.1:0")
         .env("WENLAN_DATA_DIR", data_dir)
         .stdout(Stdio::piped())
@@ -77,6 +78,7 @@ fn port_discovery_via_port_file() {
     let data_dir = prepare_isolated_data_dir(tmp.path());
     let port_file = tmp.path().join("port");
     let mut child = Command::new(daemon_binary::wenlan_server_binary())
+        .env("WENLAN_NO_AUTOSTART", "1")
         .env("WENLAN_BIND_ADDR", "127.0.0.1:0")
         .env("WENLAN_DATA_DIR", data_dir)
         .env("WENLAN_PORT_FILE", &port_file)
@@ -110,6 +112,7 @@ fn port_file_is_published_only_after_startup_preparation() {
     let port_file = tmp.path().join("port");
     std::fs::create_dir_all(&barrier).unwrap();
     let mut child = Command::new(daemon_binary::wenlan_server_binary())
+        .env("WENLAN_NO_AUTOSTART", "1")
         .env("WENLAN_BIND_ADDR", "127.0.0.1:0")
         .env("WENLAN_DATA_DIR", data_dir)
         .env("WENLAN_PORT_FILE", &port_file)

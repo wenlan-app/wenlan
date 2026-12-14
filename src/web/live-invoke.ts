@@ -5,6 +5,7 @@
 import { daemonMeetsFloor } from "../lib/daemonVersion";
 import type { RenamePageResponse, RestorePageResponse } from "../lib/tauri";
 import { archiveFixturePage, restoreFixturePage } from "../../e2e/tauriMock/pageRestore";
+import { readableBriefText } from "../components/memory/space-detail/briefText";
 import { isWebBuild } from "./runtime";
 import { MEMBER_THEME_COMMANDS } from "./memberThemes";
 import { isTeamMemberMode, readTeamKey, resetTeamMe, teamCallAllowed, TeamCallUnavailable, teamCredential, TEAM_GATE_PREFIX } from "./team";
@@ -718,6 +719,16 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   team_rules_shared: () => get("/api/team/rules/shared", AS_PERSON),
   team_rules_share: (a) => post("/api/team/rules/share", { space: a.space, heading: a.heading, head: a.head ?? null, text: a.text }, AS_PERSON),
   team_rules_unshare: (a) => post("/api/team/rules/unshare", { space: a.space, heading: a.heading, head: a.head ?? null }, AS_PERSON),
+  team_rules_lock: (a) => post("/api/team/rules/locks", { space: a.space, heading: a.heading, reason: a.reason, head: a.head, ...(a.team ? { team: a.team } : {}), undo: a.undo }, AS_PERSON),
+  team_rules_unlock: (a) => post("/api/team/rules/unlock", { space: a.space, heading: a.heading, ...(a.team ? { team: a.team } : {}), undo: a.undo, ...(Array.isArray(a.copies) && a.copies.length > 0 ? { copies: a.copies } : {}) }, AS_PERSON),
+  team_rules_received: () => get("/api/team/rules/received", AS_PERSON),
+  team_rules_proposals: () => post("/api/team/rules/proposals", {}, AS_PERSON),
+  team_rules_decide: (a) => post(`/api/team/rules/proposals/${enc(String(a.id))}/decision`, { accept: a.accept === true }, AS_PERSON),
+  team_rules_everywhere: (a) => http("PUT", "/api/team/rules/everywhere", { team: a.team, on: a.on }, AS_PERSON),
+  team_skills_shared: () => get("/api/team/skills/shared", AS_PERSON),
+  team_skills_decide: (a) => post(`/api/team/skills/offers/${enc(String(a.id))}/decision`, { accept: a.accept === true }, AS_PERSON),
+  team_skills_share: (a) => post("/api/team/skills/share", a.replace === true ? { name: a.name, space: a.space, replace: true } : { name: a.name, space: a.space }, AS_PERSON),
+  team_skills_unshare: (a) => post("/api/team/skills/unshare", { name: a.name }, AS_PERSON),
   team_memberships: () => get("/api/team/membership", AS_PERSON),
   team_library_spaces: () => teamRequest("spaces", get("/api/team/library/spaces", AS_PERSON)),
   team_library_sent: (a) => teamRequest(
@@ -741,16 +752,17 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     post("/api/team/library/terminal", { action: "create_space", name: String(a.name), restricted: Boolean(a.restricted) }, AS_PERSON),
   ),
   team_rename: (a) => put("/api/team", { name: String(a.name) }),
-  team_add_member: (a) => post("/api/team/members", { name: String(a.name), spaces: a.spaces ?? [], url: a.url ?? undefined }),
-  team_update_member: (a) => put(`/api/team/members/${enc(String(a.id))}`, { name: a.name ?? undefined, spaces: a.spaces ?? undefined }),
-  team_remove_member: (a) => del(`/api/team/members/${enc(String(a.id))}`),
-  team_new_member_key: (a) => post(`/api/team/members/${enc(String(a.id))}/key${a.url ? `?url=${encodeURIComponent(String(a.url))}` : ""}`, {}),
-  team_invite: (a) => post("/api/team/invites", { name: String(a.name), email: a.email ?? undefined, spaces: a.spaces ?? [] }),
-  team_new_invite_link: (a) => post(`/api/team/members/${enc(String(a.id))}/invite`, {}),
-  team_approve_member: (a) => post(`/api/team/members/${enc(String(a.id))}/approve`, {}),
-  team_member_compromised: (a) => post(`/api/team/members/${enc(String(a.id))}/compromised${a.url ? `?url=${encodeURIComponent(String(a.url))}` : ""}`, {}),
+  team_add_member: (a) => post("/api/team/members", { name: String(a.name), spaces: a.spaces ?? [], url: a.url ?? undefined }, AS_PERSON),
+  team_update_member: (a) => http("PUT", `/api/team/members/${enc(String(a.id))}`, { name: a.name ?? undefined, spaces: a.spaces ?? undefined }, AS_PERSON),
+  team_remove_member: (a) => http("DELETE", `/api/team/members/${enc(String(a.id))}`, undefined, AS_PERSON),
+  team_set_admin: (a) => http("PUT", `/api/team/members/${enc(String(a.id))}/admin`, { admin: a.admin === true }, AS_PERSON),
+  team_new_member_key: (a) => post(`/api/team/members/${enc(String(a.id))}/key${a.url ? `?url=${encodeURIComponent(String(a.url))}` : ""}`, {}, AS_PERSON),
+  team_invite: (a) => post("/api/team/invites", { name: String(a.name), email: a.email ?? undefined, spaces: a.spaces ?? [] }, AS_PERSON),
+  team_new_invite_link: (a) => post(`/api/team/members/${enc(String(a.id))}/invite`, {}, AS_PERSON),
+  team_approve_member: (a) => post(`/api/team/members/${enc(String(a.id))}/approve`, {}, AS_PERSON),
+  team_member_compromised: (a) => post(`/api/team/members/${enc(String(a.id))}/compromised${a.url ? `?url=${encodeURIComponent(String(a.url))}` : ""}`, {}, AS_PERSON),
   team_member_tools: (a) => get(`/api/team/members/${enc(String(a.id))}/keys`),
-  team_remove_member_tool: (a) => del(`/api/team/members/${enc(String(a.id))}/keys/${enc(String(a.key))}`),
+  team_remove_member_tool: (a) => http("DELETE", `/api/team/members/${enc(String(a.id))}/keys/${enc(String(a.key))}`, undefined, AS_PERSON),
   team_host_space: (a) => post("/api/team/spaces", { space: String(a.space), ...(a.everyone ? { everyone: a.everyone } : {}) }),
   team_joined_library: () => get("/api/team/joined/library", AS_PERSON),
   team_joined_page: (a) => get(`/api/team/joined/${enc(String(a.teamId))}/pages/${enc(String(a.pageId))}`, AS_PERSON),
@@ -1055,7 +1067,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       `/api/pages/recent-changes${qs({ limit: a?.limit, space: isTeamMemberMode() ? a?.space : undefined })}`,
       a?.space ? { "x-wenlan-space": a.space } : undefined,
     ).then((r) => r.changes ?? r),
-  get_page_sources: (a) => get(`/api/pages/${enc(a.pageId)}/sources`).then((r) => r?.sources ?? r),
+  get_page_sources: (a) => get(`/api/pages/${enc(a.pageId)}/sources?links=true`).then((r) => r?.sources ?? r),
   get_page_links: (a) => get(`/api/pages/${enc(a.pageId)}/links`),
   get_page_sessions: (a) => get(`/api/pages/${enc(a.pageId)}/sessions`),
   get_page_original: (a) => get(`/api/pages/${enc(a.pageId)}/original`).catch((error) => {
@@ -1325,6 +1337,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       space: a?.domain ?? null,
       limit: a?.limit ?? 200,
       confirmed: a?.confirmed ?? null,
+      held: a?.held ?? false,
     }).then((r) =>
       (r.memories ?? []).map((info: any) => ({
         supersedes: null,
@@ -1350,9 +1363,10 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     get(`/api/memory/unconfirmed${qs({ limit: a?.limit ?? 50 })}`).then((r) => r.memories ?? r),
   get_memory_stats_cmd: () => get("/api/memory/stats").then((r) => r.stats),
   get_memory_revisions: (a) => get(`/api/memory/${enc(a.sourceId)}/revisions`),
-  get_version_chain_cmd: (a) => get(`/api/memory/${enc(a.sourceId)}/versions`),
+  get_version_chain_cmd: (a) => get(`/api/memory/${enc(a.sourceId)}/versions`).then((r) => r.versions),
+  // As the person: their own search also finds memories on hold (UX-MEM-7).
   search: (a) =>
-    post("/api/search", { query: a.query, limit: a?.limit ?? 20 }).then((r) => r.results ?? []),
+    post("/api/search", { query: a.query, limit: a?.limit ?? 20 }, AS_PERSON).then((r) => r.results ?? []),
 
   // --- entities / knowledge ---
   list_entities_cmd: (a) =>
@@ -1467,10 +1481,12 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     const read = await post("/api/brief", { space: name }) as { brief?: { last_session_summary: string; last_handoff_at?: number | null; active: { id: string; text: string; added_at: number }[] } | null };
     const brief = read?.brief;
     if (!brief) return null;
-    const plain = await (get(`/api/brief/plain${qs({ space: name })}`) as Promise<{ summary?: string | null; lines?: Record<string, string> }>).catch(() => ({} as { summary?: string | null; lines?: Record<string, string> }));
-    const short = (text: string) => { const flat = text.split(/\s+/).join(" ").trim(); return flat.length > 80 ? `${flat.slice(0, 80)}…` : flat; };
-    const active = [...brief.active].sort((x, y) => y.added_at - x.added_at).map(item => ({ id: item.id, line: plain.lines?.[item.id] ?? short(item.text), raw: !plain.lines?.[item.id] }));
-    const summary = plain.summary ?? (brief.last_session_summary.trim() ? brief.last_session_summary.trim() : null);
+    const plain = await (get(`/api/brief/plain${qs({ space: name })}`) as Promise<{ summary?: string | null; lines?: Record<string, string>; fallback?: Record<string, string> }>).catch(() => ({} as { summary?: string | null; lines?: Record<string, string>; fallback?: Record<string, string> }));
+    // The daemon cleans every line it serves (night lines and the cut words
+    // of items without one); the page shows them as given. Only what this
+    // side makes itself (an older daemon, no plain view) is cleaned here.
+    const active = [...brief.active].sort((x, y) => y.added_at - x.added_at).map(item => ({ id: item.id, line: plain.lines?.[item.id] ?? plain.fallback?.[item.id] ?? (readableBriefText(item.text, true) || item.text), raw: !plain.lines?.[item.id] }));
+    const summary = plain.summary ?? (brief.last_session_summary.trim() ? readableBriefText(brief.last_session_summary.trim()) : null);
     if (!summary && active.length === 0) return null;
     return { summary, handed_off_at: brief.last_handoff_at ?? null, active };
   },
@@ -1480,6 +1496,8 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   get_space: async (a) => (await listPreviewSpaces()).find(space => space.name === a.name) ?? null,
   get_skills_from_library_enabled: () =>
     get("/api/config").then((config) => config?.skills_from_library === true),
+  get_weekly_rules_enabled: () =>
+    get("/api/config").then((config) => config?.weekly_rules_enabled === true),
   list_space_rules_suggestions: () =>
     get("/api/skills/spaces/suggestions", AS_PERSON),
   accept_space_rules: (a) => {
@@ -1516,6 +1534,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   // Adoption verifies the desktop's canonical local tool home against the daemon.
   rules_setup_adopt_preview: async () => { throw unsupportedWebCommand("rules_setup_adopt_preview"); },
   rules_setup_adopt: async () => { throw unsupportedWebCommand("rules_setup_adopt"); },
+  rules_setup_undo_bring_in: (a) => post(`/api/rules/personal/history/${enc(String(a.previousVersion))}/undo-bring-in`, {}, AS_PERSON),
   rules_setup_use_shared_again_preview: async () => { throw unsupportedWebCommand("rules_setup_use_shared_again_preview"); },
   rules_setup_use_shared_again: async () => { throw unsupportedWebCommand("rules_setup_use_shared_again"); },
   rules_setup_restore: () => post("/api/rules/setup/restore", {}, AS_PERSON),
@@ -1524,11 +1543,15 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   rules_setup_review_list: () => get("/api/rules/setup/review?with_also=true", AS_PERSON),
   rules_setup_personal_overview: () => get("/api/rules/personal/overview", AS_PERSON),
   rules_setup_held_skills: () => get("/api/rules/personal/skills", AS_PERSON),
+  rules_setup_share_skill: (a) => post("/api/skills/registry/share", { name: a.name }, AS_PERSON),
+  rules_setup_undo_share_skill: (a) => post("/api/skills/registry/share/undo", { name: a.name }, AS_PERSON),
+  rules_setup_dismiss_share_skill: (a) => post("/api/skills/registry/share/dismiss", { name: a.name }, AS_PERSON),
   rules_setup_skill_review: (a) => post("/api/skills/registry/review", a.request, AS_PERSON),
   rules_setup_settings_apply: (a) => post("/api/rules/setup/settings/apply", { token: a.token }, AS_PERSON),
   rules_setup_dismiss_update: (a) => post("/api/rules/setup/review/dismiss-update", { id: a.id }, AS_PERSON),
   rules_setup_update_plan: (a) => post("/api/rules/setup/review/update-plan", { id: a.id }, AS_PERSON),
   rules_setup_take_update: (a) => post("/api/rules/setup/review/take-update", { id: a.id, token: a.token }, AS_PERSON),
+  rules_applied_undo: (a) => post(`/api/rules/personal/applied/${enc(String(a.id))}/undo`, {}, AS_PERSON),
   rules_setup_undo_update: (a) => post("/api/rules/setup/review/undo-update", { id: a.id }, AS_PERSON),
   rules_setup_read_held_skill: (a) => post("/api/rules/personal/skills/read", a.file ? { name: a.name, file: a.file } : { name: a.name }, AS_PERSON),
   // One personal-rule plan, applied only as the person (the daemon checks it).
@@ -1567,7 +1590,11 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   },
   skills_remove: (a) => {
     requireSourcePreview();
-    return daemonSentence(() => post("/api/skills/registry/remove", { name: a.name }, AS_PERSON)).then(() => undefined);
+    return daemonSentence(() => post("/api/skills/registry/remove", { name: a.name, ...(a.tool ? { tool: a.tool } : {}), shared: a.shared === true, ...(Array.isArray(a.expectedFolders) ? { expectedFolders: a.expectedFolders } : {}) }, AS_PERSON));
+  },
+  skills_remove_preview: (a) => {
+    requireSourcePreview();
+    return daemonSentence(() => post("/api/skills/registry/remove/preview", { name: a.name, ...(a.tool ? { tool: a.tool } : {}) }, AS_PERSON));
   },
   create_space: (a) => { requireSourcePreview(); return post("/api/spaces", { name: a.name, description: a.description }); },
   delete_space: (a) => del(`/api/spaces/${encodeURIComponent(a.name)}`).then(() => undefined),
@@ -1618,6 +1645,9 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   get_ai_memory_import: () => get("/api/import/ai-memory"),
   start_ai_memory_import: () => post("/api/import/ai-memory", {}, AS_PERSON),
   stop_ai_memory_import: () => post("/api/import/ai-memory/undo", {}, AS_PERSON),
+  undo_ai_memory_tool: (a) => post("/api/import/ai-memory/undo-tool", { tool: a.tool }, AS_PERSON),
+  follow_ai_memory_tool: (a) => post("/api/import/ai-memory/follow-tool", { tool: a.tool }, AS_PERSON),
+  tell_ai_memory_import: () => post("/api/import/ai-memory/told", {}),
   answer_thing_map_proposal: (a) => post(`/api/things/${enc(String(a?.id ?? ""))}/map/ops`, {
     expected_revision: Number(a?.revision ?? 0),
     ops: [{ op: a?.accept ? "accept" : "reject", proposal_id: String(a?.proposalId ?? "") }],
@@ -1702,7 +1732,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   get_pending_contradictions: () =>
     get("/api/memory/contradictions").then((r) => r.contradictions ?? r),
   get_nurture_cards_cmd: () => get("/api/memory/nurture").then((r) => r.cards ?? r),
-  list_refinements: () => get("/api/refinery/queue"),
+  list_refinements: a => get(`/api/refinery/queue${qs({include_found:a?.includeFound ? "true" : undefined})}`),
   // Review-only pass: POST /api/distill with an empty body never creates pages.
   distill_review: () => post("/api/distill", {}),
   list_new_material: () => get("/api/steep/new?limit=200"),
@@ -1759,13 +1789,24 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     }
     return http(
       "DELETE",
-      `/api/memory/delete/${enc(sourceId)}?permanent=true`,
+      `/api/memory/delete/${enc(sourceId)}${a.permanent === false ? "" : "?permanent=true"}`,
       undefined,
       AS_PERSON,
-    );
+    ).then((reply) => {
+      if (a.permanent === false && !(reply?.deleted && reply?.restorable)) {
+        throw new Error("Could not forget this memory.");
+      }
+      return reply;
+    });
   },
+  restore_memory: (a) =>
+    post(`/api/memory/restore/${enc(a.sourceId)}`, {}, AS_PERSON).then((reply) => {
+      if (!reply?.restored) throw new Error("Could not restore this memory.");
+    }),
   update_memory_cmd: (a) =>
-    http("PUT", `/api/memory/${enc(a.sourceId)}/update`, { content: a.content }, AS_PERSON),
+    http("PUT", `/api/memory/${enc(a.sourceId)}/update`, {
+      content: a.content, expected_content: a.expectedContent, confirmed: a.confirmed,
+    }, AS_PERSON),
   get_activity: () => get("/api/activity"),
   list_onboarding_milestones: () =>
     get("/api/onboarding/milestones").then((r) => r.milestones ?? r),
@@ -1885,6 +1926,11 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     if (typeof a?.on !== "boolean") throw new Error("Invalid how-I-work setting");
     const updated = await put("/api/config", { skills_from_library: a.on });
     if (updated?.skills_from_library !== a.on) throw new Error("The daemon does not support the how-I-work setting yet");
+  },
+  set_weekly_rules: async (a) => {
+    if (typeof a?.on !== "boolean") throw new Error("Invalid weekly rules setting");
+    const updated = await put("/api/config", { weekly_rules_enabled: a.on });
+    if (updated?.weekly_rules_enabled !== a.on) throw new Error("The daemon does not support the weekly rules setting yet");
   },
   set_space_folders: async (a) => {
     if (typeof a?.on !== "boolean") throw new Error("Invalid Space folders setting");
@@ -2046,8 +2092,7 @@ export const DEFAULTS: Record<string, unknown> = {
 const PREVIEW_ONLY_HANDLERS = new Set([
   "add_source", "approve_remote_pairing", "attach_bytes_to_page",
   "attach_image_url_to_page", "configure_remote_access", "deny_remote_pairing",
-  "download_on_device_model", "get_on_device_model", "import_theme_image",
-  "inspect_remote_pairing", "lookup_remote_pairing", "on_device_model_download_bytes",
+  "import_theme_image", "inspect_remote_pairing", "lookup_remote_pairing",
   "open_themes_folder", "problem_report", "reconnect_remote_access",
   "renew_remote_access", "repair_apply", "repair_cancel", "repair_lint",
   "repair_operation_status", "repair_plan", "repair_plan_entries", "repair_prepare",
@@ -2097,6 +2142,28 @@ const NATIVE_ONLY_COMMANDS = new Set([
  */
 const optional = (value: unknown) => (value === undefined ? null : value);
 export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
+  // The model on this computer and the Anthropic key go through the daemon,
+  // as the app's commands do. The daemon never hands a key back, so a saved
+  // one shows as dots; the download has no byte count to read from a browser.
+  get_on_device_model: () => get("/api/on-device-model"),
+  download_on_device_model: async (a) => { await post("/api/on-device-model/download", { model_id: a.modelId }); },
+  on_device_model_download_bytes: async () => null,
+  // Web access: see it and stop it. Turning it on pairs an app, which only
+  // the app on this computer does.
+  // The daemon says "retrying" while it reconnects; the app shows that as starting.
+  get_remote_access_status: async () => {
+    const status = await get("/api/remote-link/status", AS_PERSON);
+    return status?.status === "retrying" ? { status: "starting", retry_reason: status.retry_reason } : status;
+  },
+  toggle_remote_access: async (a) => {
+    if (a.enabled) throw unsupportedWebCommand("toggle_remote_access");
+    return post("/api/remote-link/stop", {}, AS_PERSON);
+  },
+  get_api_key: async () => ((await get("/api/setup/status")).anthropic_key_configured ? "••••••••" : null),
+  set_api_key: async (a) => {
+    const key = String(a.key ?? "").trim();
+    await (key ? put("/api/setup/anthropic-key", { api_key: key }) : del("/api/setup/anthropic-key"));
+  },
   quick_capture: async (a) => {
     const req = a.req as { content: string; title?: string; tags?: string[]; domain?: string; memory_type?: string };
     const firstLine = req.content.split(/\r?\n/).map((line) => line.trim()).find(Boolean) ?? "Untitled";

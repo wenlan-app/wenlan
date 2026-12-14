@@ -17,6 +17,7 @@ fn vault(id: &str, root: &Path) -> Source {
         space: None,
         queued_files: 0,
         waiting_files: 0,
+        is_file: false,
     }
 }
 

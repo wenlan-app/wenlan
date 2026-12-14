@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-// Generates every Codex skill plus the shared SessionStart/Stop hook scripts
-// from the Claude plugin and plugin-codex/overlay.json. A `hidden_routed` skill
+// Generates every Codex skill plus the shared SessionStart, UserPromptSubmit
+// and Stop hook scripts from the Claude plugin and plugin-codex/overlay.json. A `hidden_routed` skill
 // (hidden from the Claude
 // menu, reached through /wenlan) becomes a reference file instead,
 // plugin-codex/skills/<codex_reference>, with no frontmatter and no
@@ -35,7 +35,7 @@ import { dirname, relative, resolve } from "node:path";
 
 const OVERLAY_PATH = "plugin-codex/overlay.json";
 const CONTRACT_PATH = "plugin-contract.json";
-const SHARED_HOOK_FILES = ["brief-context.sh", "handoff-reminder.sh"];
+const SHARED_HOOK_FILES = ["brief-context.sh", "handoff-reminder.sh", "prompt-context.sh"];
 
 const CODEX_RESOLVER_BLOCK = [
   "# The resolver ships inside the installed plugin; the relative path only",
@@ -283,6 +283,9 @@ function renderOpenai(skill, openai) {
     "interface:",
     `  display_name: ${yamlString(openai.display_name)}`,
     `  short_description: ${yamlString(openai.short_description)}`,
+    // Codex starts a skill by itself when its description fits the task;
+    // `implicit: false` keeps it to the person's own `$skill` request.
+    ...(openai.implicit === false ? ["policy:", "  allow_implicit_invocation: false"] : []),
     "",
   ].join("\n");
 }

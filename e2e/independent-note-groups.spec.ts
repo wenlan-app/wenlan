@@ -184,7 +184,7 @@ test("opening a page owned by the other group requires an explicit action", asyn
  await expect(right.getByRole("tab",{name:"Independent research",exact:true})).toHaveAttribute("aria-selected","true");
  await expect(left.getByRole("tab",{name:"Independent research",exact:true})).toHaveCount(0);
  await left.getByRole("tab",{name:"Fixture architecture",exact:true}).click();
- await openWikiNote(page,"Why fixtures stay deterministic");
+ await openWikiNote(page,"Why fixtures stay deterministic",{preview:true});
  await expect(right.getByRole("tab",{name:"Independent research",exact:true})).toHaveAttribute("aria-selected","true");
  // The central group opened nothing: it still shows the list, with its own tab and no other.
  await expect(sectionList(page,"docs")).toBeVisible();

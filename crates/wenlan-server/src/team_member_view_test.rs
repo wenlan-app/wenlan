@@ -630,10 +630,12 @@ async fn round4_canary_covers_member_http_and_hosted_mcp_catalogs() {
                     browser(&f.state, Method::GET, &uri, Some(&reviewer), None, None).await;
                 let status = response.status();
                 let body = response_text(response).await;
+                // Only the owner or an admin reviews offered changes; a
+                // Write member is refused with Wenlan's plain sentence.
                 scan(
                     &format!("GET {uri} {status}"),
                     &body,
-                    status == StatusCode::OK && body.contains(PROPOSED),
+                    status == StatusCode::FORBIDDEN && !body.contains(PROPOSED),
                 );
             }
             "/team/v1/spaces/{space}/versions/{page}/{name}" => {
@@ -663,7 +665,7 @@ async fn round4_canary_covers_member_http_and_hosted_mcp_catalogs() {
                 scan(
                     &format!("POST {uri} {status}"),
                     &response_text(response).await,
-                    status == StatusCode::NO_CONTENT,
+                    status == StatusCode::FORBIDDEN,
                 );
             }
             _ => panic!("supply a member data route probe for {template}"),

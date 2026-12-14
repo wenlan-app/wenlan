@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Explicit installation of Wenlan's Codex SessionStart and Stop hooks.
+//! Explicit installation of Wenlan's Codex SessionStart, UserPromptSubmit and
+//! Stop hooks.
 
 use anyhow::{bail, Context};
 use serde_json::{json, Map, Value};
@@ -9,6 +10,9 @@ use std::path::{Path, PathBuf};
 
 const BRIEF_CONTEXT: &str = include_str!("../../../../plugin-codex/hooks/brief-context.sh");
 const HANDOFF_REMINDER: &str = include_str!("../../../../plugin-codex/hooks/handoff-reminder.sh");
+/// UserPromptSubmit (UX-MEM-8): Codex adds the hook's plain stdout to the
+/// turn as context, so the facts that bear on the prompt reach the AI.
+const PROMPT_CONTEXT: &str = include_str!("../../../../plugin-codex/hooks/prompt-context.sh");
 const RESOLVE_SPACE: &str = include_str!("../../../../plugin-codex/bin/resolve-space.sh");
 const INSTALL_DIR: &str = "wenlan-hooks";
 
@@ -103,9 +107,13 @@ pub(super) fn plan(codex_home: &Path) -> anyhow::Result<HookPlan> {
     let install_dir = codex_home.join(INSTALL_DIR);
     let brief_command = command(&install_dir.join("brief-context.sh"));
     let reminder_command = command(&install_dir.join("handoff-reminder.sh"));
+    let prompt_command = command(&install_dir.join("prompt-context.sh"));
     let mut added_events = Vec::new();
     if add_hook(&mut root, "SessionStart", &brief_command)? {
         added_events.push("session start");
+    }
+    if add_hook(&mut root, "UserPromptSubmit", &prompt_command)? {
+        added_events.push("each prompt");
     }
     if add_hook(&mut root, "Stop", &reminder_command)? {
         added_events.push("stop");
@@ -118,6 +126,7 @@ pub(super) fn plan(codex_home: &Path) -> anyhow::Result<HookPlan> {
     };
     let scripts_differ = file_differs(&install_dir.join("brief-context.sh"), BRIEF_CONTEXT)
         || file_differs(&install_dir.join("handoff-reminder.sh"), HANDOFF_REMINDER)
+        || file_differs(&install_dir.join("prompt-context.sh"), PROMPT_CONTEXT)
         || file_differs(&install_dir.join("resolve-space.sh"), RESOLVE_SPACE);
 
     Ok(HookPlan {
@@ -175,6 +184,7 @@ pub(super) fn apply(plan: &HookPlan) -> anyhow::Result<()> {
         .with_context(|| format!("create {}", install_dir.display()))?;
     write_if_changed(&install_dir.join("brief-context.sh"), BRIEF_CONTEXT)?;
     write_if_changed(&install_dir.join("handoff-reminder.sh"), HANDOFF_REMINDER)?;
+    write_if_changed(&install_dir.join("prompt-context.sh"), PROMPT_CONTEXT)?;
     write_if_changed(&install_dir.join("resolve-space.sh"), RESOLVE_SPACE)?;
     write_if_changed(&hooks_path, &plan.merged_json)
 }
@@ -215,6 +225,15 @@ mod tests {
         assert!(first.merged_json.contains("brief-context.sh"));
         assert!(first.merged_json.contains("handoff-reminder.sh"));
         assert!(first.merged_json.contains("WENLAN_HOOK_HOST=codex"));
+        let merged: Value = serde_json::from_str(&first.merged_json).unwrap();
+        let prompt = merged["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+            .as_str()
+            .unwrap();
+        assert!(
+            prompt.starts_with("WENLAN_HOOK_HOST=codex bash ")
+                && prompt.ends_with("prompt-context.sh'"),
+            "{prompt}"
+        );
         apply(&first).unwrap();
         assert_eq!(
             fs::read_to_string(codex_home.join(INSTALL_DIR).join("brief-context.sh")).unwrap(),
@@ -223,6 +242,10 @@ mod tests {
         assert_eq!(
             fs::read_to_string(codex_home.join(INSTALL_DIR).join("handoff-reminder.sh")).unwrap(),
             HANDOFF_REMINDER
+        );
+        assert_eq!(
+            fs::read_to_string(codex_home.join(INSTALL_DIR).join("prompt-context.sh")).unwrap(),
+            PROMPT_CONTEXT
         );
         assert_eq!(
             fs::read_to_string(codex_home.join(INSTALL_DIR).join("resolve-space.sh")).unwrap(),

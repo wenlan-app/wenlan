@@ -14,7 +14,7 @@ are read only when the task needs them.
 | Business logic, storage, retrieval, enrichment | `crates/wenlan-core/AGENTS.md` |
 | HTTP daemon and runtime workers | `crates/wenlan-server/AGENTS.md` |
 | Desktop app and frontend | `app/AGENTS.md` or the closest nested `AGENTS.md` |
-| Anything that changes what a person sees or how an AI tool behaves for them | `docs/ux/spec.md` (agreed UX rules, each with an id and a test) |
+| Anything that changes what a person sees or how an AI tool behaves for them | `docs/ux/spec.md` (product goal first, then agreed UX rules with ids and tests) |
 | React frontend (Tauri UI) | `src/AGENTS.md` |
 | Browser e2e tests | `e2e/AGENTS.md` |
 | Browser-only preview harness | `preview/AGENTS.md` |
@@ -66,6 +66,7 @@ selected explicitly with `-p wenlan-app`.
   also run the changed journey on a copy of a real setup (`scripts/real-data-copy.sh`,
   then `scripts/real-data-daemon.sh <copy>`). The copy reads the real folders and never
   writes them; sample data hides what real setups hold (dead links, old lines, huge skills).
+- Rules, skills, sync or keys work: run `scripts/product-check.sh --fresh`; report it in "How verified".
 - Test lists for completeness and readability with `crates/wenlan-server/src/large_library_fixture.rs`.
 - A missing fixture or unavailable gate is `unchecked`, never a pass. Follow
   `docs/ci-flake-policy.md` before rerunning or quarantining an intermittent CI failure.
@@ -118,6 +119,8 @@ Control, or another agent) makes sure the helper's answer reaches the lead's thr
 - The helper writes its final report to a file first, then sends it to the lead. On
   the Mac the file is `~/Repos/sol-reviews/helper-reports/<date>-<topic>.md`. If its
   send tool is missing or fails, it says so on its last line and stops.
+- A lead that hands work to the Mac sets its own check-in when it does, so the
+  work never sits unseen; a missed report is looked into and said, not waited on.
 - The lead closes the helper's connection only after reading the final report. A
   closed helper cannot be messaged, so if no report arrived the lead starts a new
   helper to read the report file back, and tells the maintainer the report is missing
@@ -127,6 +130,13 @@ Control, or another agent) makes sure the helper's answer reaches the lead's thr
   the lead. If the maintainer types into a finished helper's own window, the helper
   acts on nothing: it copies the message into its report file and replies only that
   the project thread will answer.
+- Astra 6.3 (Codex, on the Mac) plans, judges and reviews bigger work; Codex builds.
+- The lead owns a helper's result (Codex often over-tests and over-engineers): it gives
+  a narrow brief and cuts tests, unused abstractions and scope beyond what the brief,
+  the spec and these rules require. Real review findings are fixed, or stated with the PR
+  held; never dropped.
+- A helper AI tool keeps its native login; never copy its login files into a temp home.
+  Test only on a scratch daemon (`scripts/REFERENCE.md`, "Scratch runs").
 - A helper whose step is refused by a safety check does not retry it or proceed on
   another agent's approval: it reports the step as one question, the lead asks the
   maintainer once, and restarts the helper only with the maintainer's own answer.
@@ -152,6 +162,7 @@ once a day against real runs.
 - PR and merge-queue checks cover the core, the CLI, the MCP server and the web UI,
   on Linux. Desktop app, Windows and macOS checks run only when native code changes
   (`scripts/ci_native_lane.py`), on the main push after merge, and on the Release PR.
+  Exception: `app-linux-compile` (docs/test-layers.md).
   Do not add a native check to every PR.
 - A new CI job needs a line in the budget file, and that file waits for the
   maintainer's yes. Do not raise a limit to get a PR through; make the check faster,
@@ -250,7 +261,7 @@ changes, and anything posted outside the project. The `Maintainer gate` check de
 this from `.github/maintainer-gate.txt`, not from judgment: red means wait. The
 independent reviewer adds the `needs-maintainer` label when a PR changes direction or
 adds an unapproved feature; only after the maintainer's yes does the agent add
-`maintainer-ok`. Never edit the rule file to get a PR through. Keep PRs small. Put half-done
+`maintainer-ok`. Never edit the rule file to get a PR through. Keep PRs small; split one that still has findings after 2 review rounds. Put half-done
 features behind a switch that is off by default. When the maintainer reports a
 merged change as wrong, revert it or fix forward the same day.
 

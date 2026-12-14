@@ -209,6 +209,12 @@ pub struct ServerState {
     /// (`session|page|change`), so an update or a suggestion is mentioned
     /// once (UX-CHAT-7).
     pub saved_in_pages: Arc<std::sync::Mutex<std::collections::HashSet<String>>>,
+    /// The bar a remembered fact must pass to come with a prompt, and how
+    /// many may come (UX-MEM-8). Always the measured
+    /// [`wenlan_core::chat_check::FACT_FLOOR`] and `FACTS_PER_PROMPT`; route
+    /// tests loosen it for their library of a few memories.
+    pub fact_floor: wenlan_core::chat_check::FactFloor,
+    pub facts_per_prompt: usize,
 }
 
 #[derive(Default)]
@@ -262,6 +268,8 @@ impl Default for ServerState {
             agent_presence: Arc::default(),
             saved_in_reported: Arc::default(),
             saved_in_pages: Arc::default(),
+            fact_floor: wenlan_core::chat_check::FACT_FLOOR,
+            facts_per_prompt: wenlan_core::chat_check::FACTS_PER_PROMPT,
         }
     }
 }

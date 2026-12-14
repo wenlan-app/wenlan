@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
 import { useState } from "react";
 import { i18n } from "../../i18n";
@@ -11,7 +11,7 @@ import { pinPage } from "./navigation/pinnedPages";
 import { invoke } from "@tauri-apps/api/core";
 import { RECENT_PAGES_STORAGE_KEY } from "../../lib/recentPages";
 import { RECENT_SPACES_STORAGE_KEY } from "../../lib/recentSpaces";
-import { RECENT_PLACES_STORAGE_KEY } from "../../lib/recentPlaces";
+import { RECENT_PLACES_STORAGE_KEY, recordRecentPlace } from "../../lib/recentPlaces";
 import type { Page, Space } from "../../lib/tauri";
 
 const { activePages } = vi.hoisted(() => ({ activePages: vi.fn() }));
@@ -53,6 +53,8 @@ function renderSidebar(extraProps: Partial<ComponentProps<typeof Sidebar>> = {})
   );
 }
 
+const SYNCED_SETUP = { enabled: true, adopted: true, can_adopt: true, can_restore: true, in_sync: true, proposals: [], review_tools: {} };
+
 describe("Sidebar workspace", () => {
   afterEach(() => vi.unstubAllGlobals());
   beforeEach(async () => {
@@ -70,8 +72,9 @@ describe("Sidebar workspace", () => {
     activePages.mockResolvedValue([page("p1", "Pricing")]);
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "list_spaces") return [space("s1", "Wenlan renamed")];
+      if (command === "get_space_folders") return false;
       if (command === "rules_setup_held_skills") return { skills: [{ name: "release", description: null, store: "personal", scope: { kind: "every" } }], tools: [] };
-      if (command === "skills_installed" || command === "skills_scan_local") return [];
+      if (command === "rules_setup_status") return SYNCED_SETUP;
       if (command === "rules_setup_personal_overview") return { shared: "## Git\n\n- Small commits.\n", tools: [], read_when_needed: [] };
       return undefined;
     });
@@ -92,6 +95,8 @@ describe("Sidebar workspace", () => {
     const group = await screen.findByRole("group", { name: "Recent" });
     await vi.waitFor(() => expect([...group.querySelectorAll("button")].map((row) => row.textContent))
       .toEqual(["Wenlan renamedSpaces", "releaseSkills", "PricingDocs", "GitRules"]));
+    const sections = ["Docs", "Skills", "Rules"];
+    expect(sections.map((name) => screen.getByRole("button", { name }).textContent)).toEqual(sections);
     await user.click(screen.getByRole("button", { name: "release" }));
     // A skill in Recent opens as a tab, as a page does.
     expect(onOpenSkill).toHaveBeenCalledExactlyOnceWith("release");
@@ -99,6 +104,25 @@ describe("Sidebar workspace", () => {
     expect(onOpenRule).toHaveBeenCalledExactlyOnceWith("shared-h:Git", "Git");
     await user.click(screen.getByRole("button", { name: "Wenlan renamed" }));
     expect(onOpenSpace).toHaveBeenCalledWith("s1", "Wenlan renamed");
+  });
+
+  it("reads the rules setup status without refetching it when the window regains focus", async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return SYNCED_SETUP;
+      if (command === "rules_setup_personal_overview") return { shared: "## Git\n\n- Small commits.\n", tools: [], read_when_needed: [] };
+      if (command === "get_space_rules") return { space_id: "", space_name: "", rules_page_id: null, lines: [], saved_rules_page_ids: [] };
+      return undefined;
+    });
+    recordRecentPlace({ kind: "rule", id: "shared-h:Git", title: "Git" });
+    renderSidebar({ onOpenPinnedPage: vi.fn() });
+    await screen.findByRole("button", { name: "Git" });
+    const statusReads = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "rules_setup_status").length;
+    const before = statusReads();
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(statusReads()).toBe(before);
+    focusManager.setFocused(undefined);
   });
 
   it("UX-SKILL-2: lists each Space's pinned How I work page with its Space, so two are never confused", () => {

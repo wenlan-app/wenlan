@@ -1067,6 +1067,7 @@ async fn source_states(
     (
         HashMap<String, Option<(i64, String, String)>>,
         Vec<crate::db::CitationSourceSnapshot>,
+        crate::citations::MemoryChunks,
     ),
     WenlanError,
 > {
@@ -1080,7 +1081,8 @@ async fn source_states(
         .iter()
         .map(|citation| citation.locator.clone())
         .collect::<Vec<_>>();
-    let sources = db.citation_sources(&locators, &scope).await?;
+    let mut sources = db.citation_sources(&locators, &scope).await?;
+    let chunks = crate::citations::take_memory_chunks(&mut sources);
     let mut states = HashMap::new();
     let mut snapshots = Vec::new();
     for (locator, source) in locators.into_iter().zip(sources) {
@@ -1099,7 +1101,7 @@ async fn source_states(
         });
         states.insert(locator, state);
     }
-    Ok((states, snapshots))
+    Ok((states, snapshots, chunks))
 }
 
 fn is_stale(citation: &PageCitation, current: Option<&(i64, String, String)>) -> bool {
@@ -1665,7 +1667,7 @@ pub async fn recheck_sentence(
         .map(|(i, _)| i)
         .collect();
     if !targets.is_empty() {
-        let (states, snapshots) = source_states(db, &citations, &page).await?;
+        let (states, snapshots, chunks) = source_states(db, &citations, &page).await?;
         if targets.iter().any(|&index| {
             states
                 .get(&citations[index].locator)
@@ -1709,7 +1711,7 @@ pub async fn recheck_sentence(
         let sentence = crate::citations::strip_markers(&unit.text);
         let paragraph = crate::citations::strip_markers(paragraph_at(&page.content, unit.start));
         let (_, scope, scores, supported) =
-            crate::citations::claim_support(&sentence, &paragraph, &texts);
+            crate::citations::claim_support(&sentence, &paragraph, &texts, &chunks);
         for (k, &i) in targets.iter().enumerate() {
             let state = states.get(&citations[i].locator).and_then(Option::as_ref);
             let citation = &mut citations[i];

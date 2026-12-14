@@ -214,5 +214,16 @@
     "rules": 0
    }
   ]
+ },
+ {
+  "name": "a plain sentence under a heading is a group with no list item",
+  "text": "## Tone\nAlways answer in plain words.\n",
+  "groups": [
+   {
+    "heading": "Tone",
+    "body": "Always answer in plain words.",
+    "rules": 0
+   }
+  ]
  }
 ]

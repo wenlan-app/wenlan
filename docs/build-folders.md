@@ -41,8 +41,8 @@ its own checkout, so neither problem above reaches it.
 
 `scripts/cargo-low-disk-linker.sh` is a linker that checks the free space on the
 disk a link writes to. Under `WENLAN_BUILD_MIN_FREE_GB` (default 10) GB it stops
-the build with a message saying what to do; otherwise it runs `cc`, the linker
-Rust uses anyway. A cold build links its first build script within seconds, and
+the build. It also stops if it cannot measure free space. Otherwise it runs
+`cc`, the linker Rust uses anyway. A cold build links its first build script within seconds, and
 every later link checks again. It acts only at links: incremental data written
 before the next link, or several links passing the check at once, can still use
 the last gigabytes.

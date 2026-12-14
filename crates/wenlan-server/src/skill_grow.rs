@@ -13,7 +13,6 @@ use axum::response::Json;
 use chrono::{Datelike, TimeZone};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
-use wenlan_core::db::derived_space::SpaceFacts;
 use wenlan_core::db::skill_grow::{
     NightlySkillBudget, RulesPageUndo, SkillFileCheckpoint, SpaceRulesState, SpaceRulesStatus,
     StoredSkillSuggestion, SuggestionStatus,
@@ -191,7 +190,7 @@ fn library_answered() -> bool {
 
 /// Record the library-wide answer. A no also turns the feature off, so the
 /// night pass makes no more model calls until the person turns it back on.
-fn record_library_answer(yes: bool) -> Result<(), ServerError> {
+pub(crate) fn record_library_answer(yes: bool) -> Result<(), ServerError> {
     wenlan_core::config::update_config(|cfg| {
         cfg.skills_answered = true;
         if !yes {
@@ -351,150 +350,22 @@ fn last_page_edit_is_person(page: &wenlan_types::Page) -> bool {
     page.last_edited_at.is_some() && page.last_edited_at == page.human_edited_at
 }
 
-/// Whether a page sentence's own words are the person's: they wrote, edited
-/// or accepted it, or it comes from a page older than per-version history,
-/// where nobody can say. An AI's sentence, or an AI chat's imported words, is
-/// not.
-fn sentence_is_the_persons(author: wenlan_types::authorship::SentenceAuthor) -> bool {
-    use wenlan_types::authorship::SentenceAuthor;
-    matches!(author, SentenceAuthor::Person | SentenceAuthor::Unknown)
-}
-
-/// Whether every sentence of a page is the person's own. A page with no
-/// sentences is not.
-fn page_is_the_persons(sentences: &wenlan_types::authorship::PageSentencesResponse) -> bool {
-    !sentences.sentences.is_empty()
-        && sentences
-            .sentences
-            .iter()
-            .all(|sentence| sentence_is_the_persons(sentence.author))
-}
-
-/// Whether a cited memory keeps something the person said: the line they
-/// typed that a night kept with it, or a line of theirs the AI tool sent with
-/// it when saving.
-async fn memory_keeps_the_persons_words(
-    db: &MemoryDB,
-    memory_id: &str,
-) -> Result<bool, ServerError> {
-    let Some(anchor) = db
-        .memory_said_anchor(memory_id, &wenlan_core::read_scope::ReadScope::Global)
-        .await?
-    else {
-        return Ok(false);
-    };
-    Ok(anchor.line.is_some()
-        || anchor
-            .kept
-            .iter()
-            .any(|line| line.speaker == wenlan_types::conversations::ConversationSpeaker::You))
-}
-
-/// Who wrote what, read once per page for one pass.
-#[derive(Default)]
-struct SentenceReads {
-    pages: HashMap<String, wenlan_types::authorship::PageSentencesResponse>,
-}
-
-impl SentenceReads {
-    async fn of(
-        &mut self,
-        db: &MemoryDB,
-        page_id: &str,
-    ) -> Result<&wenlan_types::authorship::PageSentencesResponse, ServerError> {
-        if !self.pages.contains_key(page_id) {
-            let sentences = wenlan_core::sentences::page_sentences(db, page_id).await?;
-            self.pages.insert(page_id.to_string(), sentences);
-        }
-        Ok(&self.pages[page_id])
-    }
-}
-
-/// Whether a page follows only pages that are wholly the person's: one
-/// step, with every basis still there.
-async fn follows_only_the_persons_pages(
-    db: &MemoryDB,
-    reads: &mut SentenceReads,
-    page_id: &str,
-) -> Result<bool, ServerError> {
-    let bases = db.list_page_basis(page_id).await?;
-    if bases.is_empty() || bases.iter().any(|basis| basis.current_version.is_none()) {
-        return Ok(false);
-    }
-    for basis in bases {
-        if !page_is_the_persons(reads.of(db, &basis.basis_page_id).await?) {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// Design v5 F4: whether what a line quotes traces to the person. Each quoted
-/// sentence is the person's own, cites a memory that keeps their words, or
-/// sits on a page that follows only the person's pages. What an AI wrote
-/// from its own reading does not count.
-async fn quote_traces_to_person(
-    db: &MemoryDB,
-    reads: &mut SentenceReads,
-    page_id: &str,
-    quote: &str,
-) -> Result<bool, ServerError> {
-    let sentences = reads.of(db, page_id).await?;
-    let texts: Vec<&str> = sentences
-        .sentences
-        .iter()
-        .map(|s| s.text.as_str())
-        .collect();
-    let quoted = skill_grow::sentences_quoted(quote, &texts);
-    if quoted.is_empty() {
-        return Ok(false);
-    }
-    let untraced: Vec<Vec<String>> = quoted
-        .into_iter()
-        .map(|idx| &sentences.sentences[idx])
-        .filter(|sentence| !sentence_is_the_persons(sentence.author))
-        .map(|sentence| {
-            sentence
-                .citations
-                .iter()
-                .filter(|citation| citation.source_kind == "memory")
-                .map(|citation| citation.locator.clone())
-                .collect()
-        })
-        .collect();
-    for memories in untraced {
-        let mut traced = false;
-        for memory in &memories {
-            if memory_keeps_the_persons_words(db, memory).await? {
-                traced = true;
-                break;
-            }
-        }
-        if !traced && !follows_only_the_persons_pages(db, reads, page_id).await? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
-}
-
-/// F4: the lines Wenlan may add on its own, with no one looking: those
-/// already there (the person saw them, or they traced then), those the
-/// person rewrote, and those whose quote traces to the person now.
-async fn lines_that_trace_to_person(
+/// The lines of a Space's rules page Wenlan may apply on its own, with no one
+/// looking (UX-SKILL-51): those whose evidence passes, that is, what they quote
+/// is the person's own words or shows up in two or more separate
+/// conversations. A line the person wrote, saved or edited passes at once. A
+/// line already on the page passes no longer for being there: it is judged
+/// each time, and the one-time cleanup re-judges the old ones (UX-SKILL-52).
+async fn lines_that_pass_the_evidence_bar(
     db: &MemoryDB,
     lines: Vec<SkillLine>,
-    already_there: &[SkillLine],
 ) -> Result<Vec<SkillLine>, ServerError> {
-    let mut reads = SentenceReads::default();
+    let mut reads = wenlan_core::rule_evidence::SentenceReads::default();
     let mut out = Vec::new();
     for line in lines {
-        let known = already_there.iter().any(|old| {
-            old.source_page_id == line.source_page_id && old.source_quote == line.source_quote
-        });
-        if known
-            || line.person_edited
-            || quote_traces_to_person(db, &mut reads, &line.source_page_id, &line.source_quote)
-                .await?
+        if wenlan_core::rule_evidence::skill_line_evidence(db, &mut reads, &line)
+            .await?
+            .passes()
         {
             out.push(line);
         }
@@ -532,7 +403,10 @@ async fn source_line_is_eligible(
         return Ok(false);
     };
     Ok(revision.created_at == line.source_revision_at
-        && skill_grow::citation_free(&revision.content).contains(&line.source_quote)
+        && skill_grow::whole_sentence_matches(
+            &skill_grow::citation_free(&revision.content),
+            &line.source_quote,
+        )
         && (line.person_edited
             || skill_grow::meaning_is_consistent(&line.text, &line.source_quote)))
 }
@@ -1163,14 +1037,26 @@ async fn read_personal_rules_for_space(
             rules_page_id = Some(page.id);
         }
     }
-    // The same sentence is told once; the person's own wording comes first.
-    let mut seen = HashSet::new();
-    lines.retain(|line| seen.insert(line.text.trim().to_lowercase()));
+    // Check authorship before delivery.
+    let mut reads = wenlan_core::rule_evidence::SentenceReads::default();
+    let mut eligible = Vec::with_capacity(lines.len());
+    for line in lines {
+        if line.source_page_id.is_empty()
+            || matches!(
+                wenlan_core::rule_evidence::skill_line_ai_wrote(db, &mut reads, &line).await,
+                Ok(false)
+            )
+        {
+            eligible.push(line);
+        }
+    }
+    let lines = eligible;
     Ok(SpaceRulesResponse {
         space_id: space.id.clone(),
         space_name: space.name.clone(),
         rules_page_id,
         saved_rules_page_ids: Vec::new(),
+        repo_rules: None,
         lines,
     })
 }
@@ -1200,12 +1086,73 @@ async fn page_rule_lines(
     Ok(lines)
 }
 
+/// The Space lines kept off the tools, read once for a pass over Spaces
+/// (reading them loads the whole tool setup). `None` when sync is off both
+/// before (`was_on`) and after the Space lines were read. Read after the Space
+/// lines, as a Space accepted mid-pass records its hold before its page is
+/// published; a pass that started with sync on still filters if it goes off.
+async fn held_lines(was_on: bool) -> Result<Option<BTreeSet<(String, String)>>, ServerError> {
+    if was_on || wenlan_core::rulesync_personal::enabled() {
+        Ok(Some(
+            crate::rulesync_routes::personal_rules::applied::held_back_lines().await?,
+        ))
+    } else {
+        Ok(None)
+    }
+}
+
 async fn read_rules_for_space(
     db: &MemoryDB,
     own: &OwnRulePages,
     space: &wenlan_types::Space,
 ) -> Result<SpaceRulesResponse, ServerError> {
-    let mut response = read_personal_rules_for_space(db, own, space).await?;
+    let was_on = wenlan_core::rulesync_personal::enabled();
+    let response = read_personal_rules_for_space(db, own, space).await?;
+    let held = held_lines(was_on).await?;
+    finish_space_rules(db, space, response, held.as_ref()).await
+}
+
+/// Each Space's own lines, then the held set once, then each Space finished.
+async fn read_rules_for_spaces(
+    db: &MemoryDB,
+    own: &OwnRulePages,
+    spaces: &[wenlan_types::Space],
+) -> Result<Vec<SpaceRulesResponse>, ServerError> {
+    let was_on = wenlan_core::rulesync_personal::enabled();
+    let mut responses = Vec::with_capacity(spaces.len());
+    for space in spaces {
+        responses.push(read_personal_rules_for_space(db, own, space).await?);
+    }
+    if spaces.is_empty() {
+        return Ok(responses);
+    }
+    let held = held_lines(was_on).await?;
+    let mut finished = Vec::with_capacity(spaces.len());
+    for (space, response) in spaces.iter().zip(responses) {
+        finished.push(finish_space_rules(db, space, response, held.as_ref()).await?);
+    }
+    Ok(finished)
+}
+
+async fn finish_space_rules(
+    db: &MemoryDB,
+    space: &wenlan_types::Space,
+    mut response: SpaceRulesResponse,
+    held: Option<&BTreeSet<(String, String)>>,
+) -> Result<SpaceRulesResponse, ServerError> {
+    if let Some(held) = held {
+        // Lines kept off the tools for want of evidence stay on their page,
+        // and no AI tool reads them here.
+        if !held.is_empty() {
+            response.lines.retain(|line| {
+                !held.contains(&(
+                    line.source_page_id.clone(),
+                    wenlan_core::skill_grow::normalized(&line.text),
+                ))
+            });
+        }
+    }
+    // The project and shared layers follow sync as it is now, as before.
     if wenlan_core::rulesync_personal::enabled() {
         crate::repo_wiki_routes::include_reviewed_project_rules(db, space, &mut response.lines)
             .await?;
@@ -1221,6 +1168,7 @@ async fn read_rules_for_space(
             lines.retain(|line| line.general || line.kind != wenlan_types::SkillLineKind::Rule);
             let mut seen: HashSet<_> = lines
                 .iter()
+                .filter(|line| !line.general && line.kind == wenlan_types::SkillLineKind::Rule)
                 .map(|line| line.text.trim().to_lowercase())
                 .collect();
             for text in layer
@@ -1251,6 +1199,32 @@ async fn read_rules_for_space(
             }
         }
     }
+    // A Space line an AI wrote stays on its page and out of every tool
+    // (UX-SKILL-51): judged here, the one reader tools and rule files use.
+    // A line the person wrote, saved or edited passes as theirs. A failed
+    // read withholds the line.
+    let mut kept = Vec::with_capacity(response.lines.len());
+    let mut reads = wenlan_core::rule_evidence::SentenceReads::default();
+    for line in response.lines {
+        if !line.source_page_id.is_empty()
+            && !matches!(
+                wenlan_core::rule_evidence::skill_line_ai_wrote(db, &mut reads, &line).await,
+                Ok(false)
+            )
+        {
+            continue;
+        }
+        kept.push(line);
+    }
+    let mut seen = HashSet::new();
+    kept.retain(|line| {
+        seen.insert((
+            line.text.trim().to_lowercase(),
+            line.kind.as_str(),
+            line.general,
+        ))
+    });
+    response.lines = kept;
     Ok(response)
 }
 
@@ -1369,23 +1343,29 @@ pub async fn handle_read_rules(
             space_name: String::new(),
             rules_page_id: None,
             saved_rules_page_ids: saved_pages,
+            repo_rules: None,
             lines: projected.unwrap_or_else(|| general.into_iter().map(|(_, line)| line).collect()),
         }));
     }
     let space = resolved_space(&db, &headers, query.space.as_deref()).await?;
     let mut response = read_rules_for_space(&db, &own, &space).await?;
-    if let Some(projected) = projected {
+    // The repository's own AGENTS.md is this project's own layer: read here,
+    // never copied (UX-SKILL-47).
+    let space_name = space.name.clone();
+    response.repo_rules =
+        tokio::task::spawn_blocking(move || wenlan_core::repo_wiki::repo_own_rules(&space_name))
+            .await
+            .ok()
+            .flatten();
+    if let Some(mut projected) = projected {
         response.lines.retain(|line| !line.general);
         let known: HashSet<_> = response
             .lines
             .iter()
-            .map(|line| line.text.trim().to_owned())
+            .map(|line| (line.text.trim(), line.kind.as_str()))
             .collect();
-        response.lines.extend(
-            projected
-                .into_iter()
-                .filter(|line| !known.contains(line.text.trim())),
-        );
+        projected.retain(|line| !known.contains(&(line.text.trim(), line.kind.as_str())));
+        response.lines.extend(projected);
         return Ok(PageResponse::Local(response));
     }
     if by_tool && feature_enabled() && !response.lines.is_empty() {
@@ -1394,14 +1374,14 @@ pub async fn handle_read_rules(
     }
     // General lines from other Spaces apply here too (UX-SKILL-5).
     let general = general_lines(&db, &own, Some(&space.id), by_tool).await?;
-    let known: HashSet<String> = response
+    let known: HashSet<_> = response
         .lines
         .iter()
-        .map(|line| line.text.trim().to_lowercase())
+        .map(|line| (line.text.trim().to_lowercase(), line.kind.as_str()))
         .collect();
     let general: Vec<_> = general
         .into_iter()
-        .filter(|(_, line)| !known.contains(&line.text.trim().to_lowercase()))
+        .filter(|(_, line)| !known.contains(&(line.text.trim().to_lowercase(), line.kind.as_str())))
         .collect();
     if by_tool {
         record_general_reads(&db, &tool, &general).await?;
@@ -1441,26 +1421,41 @@ async fn general_lines(
     except: Option<&str>,
     preferences: bool,
 ) -> Result<Vec<(String, SkillLine)>, ServerError> {
+    let was_on = wenlan_core::rulesync_personal::enabled();
     let mut seen = HashSet::new();
     let mut out = Vec::new();
     for line in own.lines_in(None) {
-        if seen.insert(line.text.trim().to_lowercase()) {
+        if seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
             out.push((String::new(), line));
         }
     }
+    let mut space_lines = Vec::new();
     for space in db.list_spaces().await? {
         if Some(space.id.as_str()) == except {
             continue;
         }
+        // read_personal_rules_for_space already withheld lines an AI wrote.
         for line in read_personal_rules_for_space(db, own, &space).await?.lines {
-            if line.general && seen.insert(line.text.trim().to_lowercase()) {
-                out.push((space.id.clone(), line));
-            }
+            space_lines.push((space.id.clone(), line));
+        }
+    }
+    let held = held_lines(was_on).await?;
+    for (space, line) in space_lines {
+        if line.general
+            && !held.as_ref().is_some_and(|held| {
+                held.contains(&(
+                    line.source_page_id.clone(),
+                    wenlan_core::skill_grow::normalized(&line.text),
+                ))
+            })
+            && seen.insert((line.text.trim().to_lowercase(), line.kind.as_str()))
+        {
+            out.push((space, line));
         }
     }
     if preferences {
         for line in preference_lines(db).await? {
-            if seen.insert(line.text.trim().to_lowercase()) {
+            if seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
                 out.push((String::new(), line));
             }
         }
@@ -1648,6 +1643,7 @@ pub(crate) async fn preference_rule_on_confirm(
                         layer_name: layer.name,
                         revision: layer.revision,
                         markdown,
+                        shown: None,
                         files: vec![format!("preference:{preference_id}")],
                         first_seen: chrono::Utc::now().to_rfc3339(),
                     },
@@ -1682,9 +1678,10 @@ pub(crate) async fn preference_rule_on_confirm(
     } else {
         None
     };
+    let own_words = db.memory_in_own_words(source_id, &memory.content).await?;
     let generated = ToolFileLines::read(db, page_root).await?;
     Ok(crate::rulesync_routes::personal_rules::preference_change(
-        headers, generated, snapshot, from_tool,
+        headers, generated, snapshot, from_tool, own_words,
     )
     .await?
     .plan_id)
@@ -1864,6 +1861,9 @@ struct ToolFileRecord {
     /// Wenlan also made the folder the file is in.
     #[serde(default)]
     created_folder: bool,
+    /// Hash of just the managed text last written. Older records prove only the path.
+    #[serde(default)]
+    block_hash: Option<String>,
 }
 
 type ToolFileRecords = std::collections::BTreeMap<String, ToolFileRecord>;
@@ -1899,10 +1899,23 @@ fn write_tool_file_records(dirs: &SkillDirs, records: &ToolFileRecords) {
     }
 }
 
-/// Whether `text` holds what Wenlan writes: its one marked part, or a whole
-/// file of its own.
-fn holds_wenlans_part(text: &str) -> bool {
-    skill_grow::holds_tool_rules_block(text) || skill_grow::is_wenlan_rules_text(text)
+/// The text Wenlan writes between its markers, or the whole file it owns.
+fn wenlans_part(text: &str) -> Option<std::ops::Range<usize>> {
+    use wenlan_core::skill_grow::{TOOL_RULES_END, TOOL_RULES_START};
+    if skill_grow::is_wenlan_rules_text(text) {
+        return Some(0..text.len());
+    }
+    if !skill_grow::holds_tool_rules_block(text) {
+        return None;
+    }
+    let lines = skill_grow::lines_outside_code_fences(text);
+    let marker = |mark: &str| {
+        lines
+            .iter()
+            .find(|(_, line)| line.trim().trim_start_matches('\u{feff}') == mark)
+            .map(|(range, _)| range)
+    };
+    Some(marker(TOOL_RULES_START)?.end..marker(TOOL_RULES_END)?.start)
 }
 
 /// What Wenlan does about one tool's always-read file.
@@ -1984,6 +1997,51 @@ async fn connected_rules_tools(db: &MemoryDB) -> Result<HashSet<&'static str>, S
         .collect())
 }
 
+pub(crate) const OLD_PROJECT_INTRO: &str =
+    "Kept by Wenlan from my own pages. Wenlan rewrites this \
+    part; change the pages, not these lines. Follow at most one group below: the one of \
+    the project your working folder is in.";
+pub(crate) const OLD_PROJECT_MORE: &str =
+    " more rules of this project are not written here: read_space_rules has them.)";
+
+/// Only the last delivery can establish which lines Wenlan wrote.
+fn checked_project_section(
+    text: &str,
+    record: Option<&ToolFileRecord>,
+) -> Result<Option<std::ops::Range<usize>>, &'static str> {
+    const HEADING: &str = "## Rules for one project";
+    if !text.contains(HEADING) {
+        return Ok(None);
+    }
+    let Some(part) = wenlans_part(text) else {
+        return Ok(None);
+    };
+    let mut offset = part.start;
+    let mut start = None;
+    let mut end = part.end;
+    for raw in text[part.clone()].split_inclusive('\n') {
+        let line = raw.trim_end_matches(['\r', '\n']);
+        if line.trim() == HEADING {
+            if start.replace(offset).is_some() {
+                return Err("unverified_project_rules");
+            }
+        } else if start.is_some() && line.starts_with("## ") && end == part.end {
+            end = offset;
+        }
+        offset += raw.len();
+    }
+    let Some(start) = start else {
+        return Ok(None);
+    };
+    let hash = record
+        .and_then(|record| record.block_hash.as_ref())
+        .ok_or("missing_project_rules_record")?;
+    if &content_hash(&text[part]) != hash {
+        return Err("unverified_project_rules");
+    }
+    Ok(Some(start..end))
+}
+
 /// Decide, without writing anything, what each tool's always-read file should
 /// hold. A file reached through a link is planned where the link points, and
 /// tools that share one file share one plan, under the smallest limit any of
@@ -1995,13 +2053,10 @@ fn plan_tool_rules(
     dirs: &SkillDirs,
     connected: &HashSet<&'static str>,
     general: &[SkillLine],
-    space_part: Option<&str>,
 ) -> Vec<ToolRulesPlan> {
     let roots = dirs.rules_roots();
     let records = read_tool_file_records(dirs);
-    let block = skill_grow::tool_rules_block_with_space(general, space_part);
-    // Under a tool's limit the part of rules for one project goes first.
-    let plain_block = space_part.and_then(|_| skill_grow::tool_rules_block(general));
+    let block = skill_grow::tool_rules_block(general);
     let files: Vec<(RulesLocation, PathBuf, Option<PathBuf>)> = GLOBAL_RULES_TOOLS
         .iter()
         .filter_map(|tool| rules_location(tool, roots.windows))
@@ -2066,19 +2121,22 @@ fn plan_tool_rules(
                 location,
                 max_chars,
                 target,
-                (block.as_deref().filter(|_| wanted), plain_block.as_deref()),
+                block.as_deref().filter(|_| wanted),
                 &kept,
                 record.is_some_and(|record| record.created_file),
             ),
             RulesFileKind::OwnedFile => {
-                let file = skill_grow::tool_rules_owned_file_with_space(
-                    general,
-                    location.front_matter,
-                    space_part,
-                );
+                let file = skill_grow::tool_rules_owned_file(general, location.front_matter);
                 plan_owned_file(target, file.filter(|_| wanted))
             }
         };
+        if let Some(current) = file.seen.as_deref() {
+            if let Err(reason) = checked_project_section(current, record) {
+                file.outcome = ToolRulesOutcome::Blocked(reason);
+                file.change = None;
+                file.covered_by = None;
+            }
+        }
         if file.outcome == ToolRulesOutcome::NoFile {
             let fallback = location.falls_back_to.and_then(|tool| {
                 files
@@ -2120,7 +2178,7 @@ fn plan_block(
     location: &RulesLocation,
     max_chars: Option<usize>,
     target: &Path,
-    (block, plain_block): (Option<&str>, Option<&str>),
+    block: Option<&str>,
     kept: &HashSet<PathBuf>,
     wenlan_made_the_file: bool,
 ) -> ToolFilePlan {
@@ -2155,17 +2213,7 @@ fn plan_block(
             let too_long = |text: &str| max_chars.is_some_and(|max| text.chars().count() > max);
             match skill_grow::upsert_tool_rules_block(&current, Some(block)) {
                 Err(reason) => return blocked(reason),
-                Ok(text) if too_long(&text) => {
-                    match plain_block
-                        .map(|plain| skill_grow::upsert_tool_rules_block(&current, Some(plain)))
-                    {
-                        Some(Ok(text)) if !too_long(&text) => {
-                            wanted = plain_block;
-                            ToolRulesOutcome::Kept
-                        }
-                        _ => ToolRulesOutcome::OverLimit,
-                    }
-                }
+                Ok(text) if too_long(&text) => ToolRulesOutcome::OverLimit,
                 Ok(_) => {
                     wanted = Some(block);
                     ToolRulesOutcome::Kept
@@ -2341,13 +2389,18 @@ fn apply_tool_rules(dirs: &SkillDirs, plans: Vec<ToolRulesPlan>) {
         // found still held its part.
         let earlier = records
             .remove(&key)
-            .filter(|_| plan.seen.as_deref().is_some_and(holds_wenlans_part));
+            .filter(|_| plan.seen.as_deref().and_then(wenlans_part).is_some());
         match change {
-            ToolFileChange::Write(text) if holds_wenlans_part(&text) => {
+            ToolFileChange::Write(text) => {
+                let Some(part) = wenlans_part(&text) else {
+                    // Wenlan's part was taken out; the rest is the person's.
+                    continue;
+                };
                 records.insert(
                     key,
                     ToolFileRecord {
                         written_at: chrono::Utc::now().timestamp(),
+                        block_hash: Some(content_hash(&text[part])),
                         created_file: plan.seen.is_none()
                             || earlier.as_ref().is_some_and(|record| record.created_file),
                         created_folder: created_folder
@@ -2355,8 +2408,6 @@ fn apply_tool_rules(dirs: &SkillDirs, plans: Vec<ToolRulesPlan>) {
                     },
                 );
             }
-            // Wenlan's part was taken out; the rest is the person's.
-            ToolFileChange::Write(_) => {}
             ToolFileChange::Remove => {
                 // A folder goes only when Wenlan's record says it made it,
                 // and only when it is empty.
@@ -2382,94 +2433,88 @@ async fn sync_tool_rules(
     db: &MemoryDB,
     dirs: &SkillDirs,
     general: &[SkillLine],
-    space_part: Option<String>,
-) {
+    cleanup_only: bool,
+) -> Result<(), String> {
     if !dirs.tool_files {
-        return;
+        return Ok(());
     }
-    let connected = match connected_rules_tools(db).await {
-        Ok(connected) => connected,
-        Err(error) => {
-            tracing::warn!(%error, "[skills] connected tools not read; tool rules left as they are");
-            return;
-        }
+    let connected = if cleanup_only {
+        HashSet::new()
+    } else {
+        connected_rules_tools(db).await.map_err(|e| e.to_string())?
     };
     let (dirs, general) = (dirs.clone(), general.to_vec());
-    let done = tokio::task::spawn_blocking(move || {
-        let plans = plan_tool_rules(&dirs, &connected, &general, space_part.as_deref());
-        apply_tool_rules(&dirs, plans);
-    })
-    .await;
-    if let Err(error) = done {
-        tracing::warn!(%error, "[skills] tool rules sync did not finish");
-    }
-}
-
-/// The part of a tool's own file for the rules of one project (UX-SKILL-38):
-/// each Space's own rules, and the folder mappings that pick a Space. A Space
-/// shared with other people, or whose sharing could not be read, is left out.
-/// The count is the rule lines the part writes.
-fn space_rules_part(
-    layers: &HashMap<String, (String, Vec<SkillLine>)>,
-    facts: &SpaceFacts,
-) -> (Option<String>, usize) {
-    let mut spaces: Vec<_> = layers
-        .values()
-        .filter(|(name, _)| facts.is_shared(name) == Some(false))
-        .map(|(name, lines)| skill_grow::ScopedSpaceRules {
-            space: name.clone(),
-            rules: lines.iter().filter(|line| !line.general).cloned().collect(),
-        })
-        .collect();
-    spaces.sort_by(|a, b| a.space.cmp(&b.space));
-    // Wenlan takes the longest mapped folder of all, and one folder mapped
-    // twice goes to the first (`folder_space::mapped_space`). Only when that
-    // mapping names no registered Space does it go on to the repository's
-    // name. So a folder mapped to no Space inside a listed one is listed as
-    // no project; anywhere else it picks what an unlisted folder picks.
-    let registered: HashSet<&str> = layers.values().map(|(name, _)| name.as_str()).collect();
-    let mut first: Vec<(PathBuf, Option<String>)> = Vec::new();
-    for (folder, space) in facts.folder_mappings() {
-        if !first.iter().any(|(f, _)| *f == folder) {
-            let space = Some(space).filter(|space| registered.contains(space.as_str()));
-            first.push((folder, space));
+    tokio::task::spawn_blocking(move || {
+        let mut held = Vec::new();
+        if cleanup_only {
+            // Personal sync disables rules_location. Visit the actual old
+            // destinations, without enrolling tools or adding new rules.
+            let mut records = read_tool_file_records(&dirs);
+            let mut changed = false;
+            for (path, record) in &mut records {
+                let target = Path::new(path);
+                if !target.is_absolute() || canonical_target(target) != target {
+                    held.push(path.clone());
+                    continue;
+                }
+                let current = match read_tool_file(target) {
+                    ToolFileNow::Missing => continue,
+                    ToolFileNow::Text(text) => text,
+                    ToolFileNow::Blocked(_) => {
+                        held.push(path.clone());
+                        continue;
+                    }
+                };
+                let range = match checked_project_section(&current, Some(record)) {
+                    Ok(None) => continue,
+                    Ok(Some(range)) if !is_read_only(target) => range,
+                    _ => {
+                        held.push(path.clone());
+                        continue;
+                    }
+                };
+                let mut updated = current.clone();
+                updated.replace_range(range, "");
+                let hash = wenlans_part(&updated).map(|part| content_hash(&updated[part]));
+                if matches!(
+                    apply_tool_file_change(target, Some(&current), &ToolFileChange::Write(updated)),
+                    Ok(ToolFileApplied::Done { .. })
+                ) {
+                    record.block_hash = hash;
+                    record.written_at = chrono::Utc::now().timestamp();
+                    changed = true;
+                } else {
+                    held.push(path.clone());
+                }
+            }
+            if changed {
+                write_tool_file_records(&dirs, &records);
+            }
+        } else {
+            let plans = plan_tool_rules(&dirs, &connected, &general);
+            for plan in &plans {
+                if matches!(
+                    plan.outcome,
+                    ToolRulesOutcome::Blocked(
+                        "missing_project_rules_record" | "unverified_project_rules"
+                    )
+                ) {
+                    held.push(plan.target.display().to_string());
+                }
+            }
+            apply_tool_rules(&dirs, plans);
         }
-    }
-    let mappings: Vec<(PathBuf, Option<String>)> = first
-        .iter()
-        .filter(|(folder, space)| {
-            space.is_some()
-                || first.iter().any(|(outer, outer_space)| {
-                    outer_space.is_some() && outer != folder && folder.starts_with(outer)
-                })
-        })
-        .cloned()
-        .collect();
-    let section = skill_grow::space_rules_section(&spaces, &mappings);
-    let count = section.as_deref().map_or(0, |section| {
-        section
-            .lines()
-            .filter(|line| line.starts_with("- "))
-            .count()
-    });
-    (section, count)
-}
-
-/// Which Spaces are shared, read off the async runtime: it reads settings
-/// files.
-async fn space_facts_now() -> Result<SpaceFacts, ServerError> {
-    tokio::task::spawn_blocking(SpaceFacts::here)
-        .await
-        .map_err(|error| ServerError::Internal(error.to_string()))
-}
-
-/// The part of rules for one project as it stands now, and its rule count.
-async fn space_part_now(
-    db: &MemoryDB,
-    page_root: Option<&Path>,
-) -> Result<(Option<String>, usize), ServerError> {
-    let (_, layers) = rules_by_layer(db, page_root).await?;
-    Ok(space_rules_part(&layers, &space_facts_now().await?))
+        if held.is_empty() {
+            Ok(())
+        } else {
+            Err(format!(
+                "Wenlan could not verify or update the old project rules in {}. They were left untouched. Check the files and delivery record, then sync again.",
+                held.join(", ")
+            ))
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// The rules used in every Space, and each Space folder's own with the
@@ -2482,27 +2527,29 @@ async fn rules_by_layer(
     let mut general = Vec::new();
     let mut seen = HashSet::new();
     for line in own.lines_in(None) {
-        if seen.insert(line.text.trim().to_lowercase()) {
+        if seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
             general.push(line);
         }
     }
     let mut layers: HashMap<String, (String, Vec<SkillLine>)> = HashMap::new();
-    for space in db.list_spaces().await? {
+    let spaces = db.list_spaces().await?;
+    let responses = read_rules_for_spaces(db, &own, &spaces).await?;
+    for (space, response) in spaces.iter().zip(responses) {
         let folder = wenlan_core::space_folders::folder_name(&space.name);
         let layer = &mut layers
             .entry(folder)
             .or_insert_with(|| (space.name.clone(), Vec::new()))
             .1;
-        for line in read_rules_for_space(db, &own, &space).await?.lines {
+        for line in response.lines {
             if !line.general {
                 layer.push(line);
-            } else if seen.insert(line.text.trim().to_lowercase()) {
+            } else if seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
                 general.push(line);
             }
         }
     }
     for line in preference_lines(db).await? {
-        if seen.insert(line.text.trim().to_lowercase()) {
+        if seen.insert((line.text.trim().to_lowercase(), line.kind.as_str())) {
             general.push(line);
         }
     }
@@ -2513,6 +2560,82 @@ async fn rules_by_layer(
 /// rules watch, a person's Sync, Review and Share, a plan's signature).
 pub(crate) async fn general_tool_rules(state: &SharedState) -> Result<ToolFileLines, ServerError> {
     ToolFileLines::now(state).await
+}
+
+/// A name an AI tool's session made up: `codex:01a10ab0-…` is the tool
+/// `codex` in one session, not a tool of its own.
+fn is_session_agent(name: &str) -> bool {
+    let Some((_, tail)) = name.rsplit_once(':') else {
+        return false;
+    };
+    let parts: Vec<&str> = tail.split('-').collect();
+    parts.len() == 5
+        && [8, 4, 4, 4, 12]
+            .iter()
+            .zip(&parts)
+            .all(|(len, part)| part.len() == *len && part.chars().all(|c| c.is_ascii_hexdigit()))
+}
+
+/// A tool as a person reads it: the registry name, else the slug in title
+/// case (`web-ai` is "Web AI"). Never an id or a session.
+fn plain_tool_name(id: &str) -> String {
+    let id = id
+        .rsplit_once(':')
+        .filter(|_| is_session_agent(id))
+        .map_or(id, |(tool, _)| tool);
+    if let Some(known) = wenlan_core::db::known_client_display_name(id) {
+        return known.to_string();
+    }
+    id.split(['-', '_'])
+        .filter(|word| !word.is_empty())
+        .map(|word| match word.to_ascii_lowercase().as_str() {
+            "ai" | "api" | "mcp" | "cli" | "ui" => word.to_ascii_uppercase(),
+            "vscode" => "VS Code".to_string(),
+            lower => {
+                let mut chars = lower.chars();
+                chars.next().map_or_else(String::new, |first| {
+                    first.to_uppercase().chain(chars).collect()
+                })
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// One row per tool: a session's own name (`codex:<session>`) folds into its
+/// tool's row, or becomes that tool's row when none is listed; a helper of a
+/// tool that is already listed (`codex-ulw-loop` beside `codex`) folds in only
+/// when it has nothing to show (not connected, no rules).
+fn fold_tool_rows(tools: Vec<ToolRulesDelivery>) -> Vec<ToolRulesDelivery> {
+    let ids: Vec<String> = tools.iter().map(|tool| tool.id.clone()).collect();
+    let mut out: Vec<ToolRulesDelivery> = Vec::new();
+    for mut tool in tools {
+        if is_session_agent(&tool.id) {
+            let base = tool
+                .id
+                .rsplit_once(':')
+                .map_or(tool.id.as_str(), |(base, _)| base)
+                .to_string();
+            if ids.contains(&base) || out.iter().any(|other| other.id == base) {
+                continue;
+            }
+            tool.display_name = plain_tool_name(&base);
+            tool.id = base;
+        }
+        // A helper (`codex-ulw-loop`) has no rules file of its own: it reads
+        // rules on request like the tool it belongs to, so it folds into that
+        // tool's row. A known tool id is never folded.
+        let helper = tool.path.is_none()
+            && wenlan_core::db::known_client_display_name(&tool.id).is_none()
+            && ids.iter().any(|other| {
+                wenlan_core::db::known_client_display_name(other).is_some()
+                    && tool.id.strip_prefix(&format!("{other}-")).is_some()
+            });
+        if !helper {
+            out.push(tool);
+        }
+    }
+    out
 }
 
 fn rulesync_delivery_row(
@@ -2531,7 +2654,7 @@ fn rulesync_delivery_row(
     ToolRulesDelivery {
         display_name: display_name
             .or_else(|| wenlan_core::db::known_client_display_name(&id).map(str::to_owned))
-            .unwrap_or_else(|| id.clone()),
+            .unwrap_or_else(|| plain_tool_name(&id)),
         id,
         connected,
         method: if file.is_some() {
@@ -2546,10 +2669,6 @@ fn rulesync_delivery_row(
             .and_then(|file| file.blocked)
             .filter(|_| connected)
             .map(str::to_owned),
-        space_rule_count: match (&file, state) {
-            (Some(file), RulesDeliveryState::Delivered) => file.space_rules,
-            _ => 0,
-        },
         delivered_at: file.and_then(|file| file.at).filter(|_| connected),
         rule_count,
     }
@@ -2563,9 +2682,8 @@ async fn rules_delivery(
     page_root: Option<&Path>,
     dirs: &SkillDirs,
 ) -> Result<RulesDeliveryResponse, ServerError> {
-    let (general, layers) = rules_by_layer(db, page_root).await?;
+    let (general, _) = rules_by_layer(db, page_root).await?;
     let rule_count = skill_grow::tool_rules(&general).len();
-    let (space_part, space_count) = space_rules_part(&layers, &space_facts_now().await?);
     let agents = db.list_agents().await?;
     if wenlan_core::rulesync_personal::enabled() {
         let mut deliveries = tokio::task::spawn_blocking(crate::rulesync_routes::delivery_status)
@@ -2591,7 +2709,9 @@ async fn rules_delivery(
                 rule_count,
             ));
         }
-        return Ok(RulesDeliveryResponse { tools });
+        return Ok(RulesDeliveryResponse {
+            tools: fold_tool_rows(tools),
+        });
     }
     let connected: HashSet<&'static str> = agents
         .iter()
@@ -2605,7 +2725,7 @@ async fn rules_delivery(
             // A run that may not write the tools' files does not read them either.
             let (plans, records) = if dirs.tool_files {
                 (
-                    plan_tool_rules(&dirs, &connected, &general, space_part.as_deref()),
+                    plan_tool_rules(&dirs, &connected, &general),
                     read_tool_file_records(&dirs),
                 )
             } else {
@@ -2623,7 +2743,7 @@ async fn rules_delivery(
             .find(|agent| agent.name == id)
             .and_then(|agent| agent.display_name.clone())
             .or_else(|| wenlan_core::db::known_client_display_name(id).map(str::to_string))
-            .unwrap_or_else(|| id.to_string())
+            .unwrap_or_else(|| plain_tool_name(id))
     };
     let nothing_to_write = || {
         if enabled {
@@ -2648,7 +2768,7 @@ async fn rules_delivery(
         let state = match plan.map(|plan| (plan.outcome, plan.in_line)) {
             _ if !is_connected => RulesDeliveryState::NotConnected,
             _ if !dirs.tool_files => RulesDeliveryState::IsolatedRun,
-            _ if rule_count == 0 && space_count == 0 => nothing_to_write(),
+            _ if rule_count == 0 => nothing_to_write(),
             // No file Wenlan may write: the tool still gets them by asking.
             None | Some((ToolRulesOutcome::NoFile, _)) => RulesDeliveryState::OnRequest,
             Some((ToolRulesOutcome::FolderMissing, _)) => RulesDeliveryState::FolderMissing,
@@ -2695,15 +2815,6 @@ async fn rules_delivery(
             blocked_reason,
             delivered_at,
             rule_count,
-            // Read from the file on disk: it is the first thing a tool's
-            // limit drops.
-            space_rule_count: match plan {
-                Some(plan) if state == RulesDeliveryState::Delivered => plan
-                    .seen
-                    .as_deref()
-                    .map_or(0, skill_grow::space_rules_written),
-                _ => 0,
-            },
         });
     }
     // Every other tool Wenlan knows has no file it can write.
@@ -2721,7 +2832,7 @@ async fn rules_delivery(
             path: None,
             state: if !agent.enabled {
                 RulesDeliveryState::NotConnected
-            } else if rule_count == 0 && space_count == 0 {
+            } else if rule_count == 0 {
                 nothing_to_write()
             } else {
                 RulesDeliveryState::OnRequest
@@ -2729,10 +2840,11 @@ async fn rules_delivery(
             blocked_reason: None,
             delivered_at: None,
             rule_count,
-            space_rule_count: 0,
         });
     }
-    Ok(RulesDeliveryResponse { tools })
+    Ok(RulesDeliveryResponse {
+        tools: fold_tool_rows(tools),
+    })
 }
 
 /// The refusal for `GET /api/skills/delivery` asked by anyone but the person.
@@ -2778,16 +2890,12 @@ async fn sync_rules_files(
         &home,
         &skill_grow::rules_layer_files(None, projected.as_deref().unwrap_or(&general)),
     );
-    let (space_part, _) = space_rules_part(&layers, &space_facts_now().await?);
-    let tool_files = if wenlan_core::rulesync_personal::enabled() {
+    let personal = wenlan_core::rulesync_personal::enabled();
+    let cleanup = sync_tool_rules(db, dirs, &general, personal || projected.is_some()).await;
+    let mut tool_files = if personal {
         // After the move every line reaches tools from shared rules.
         let team_part = crate::rulesync_layers::team_part_now().await;
-        let rules = ToolFileLines::from_parts(
-            projected.is_some(),
-            &general,
-            space_part.as_deref(),
-            team_part.as_deref(),
-        );
+        let rules = ToolFileLines::from_parts(projected.is_some(), &general, team_part.as_deref());
         let empty = rules.page_lines_empty()
             && crate::rulesync_routes::personal_rules::page_rules_unanswered()?
             && !page_rules::all(db, page_root).await?.has_candidates();
@@ -2797,14 +2905,22 @@ async fn sync_rules_files(
         })
         .await
         {
-            Ok(Ok(PageDelivery::Synced { waiting: 0 })) => ToolFiles::Updated,
-            Ok(Ok(PageDelivery::Synced { .. })) => ToolFiles::NeedsAttention,
+            Ok(Ok(PageDelivery::Synced { waiting: 0 })) => {
+                delivery_stopped_once(None);
+                ToolFiles::Updated
+            }
+            Ok(Ok(PageDelivery::Synced { .. })) => {
+                delivery_stopped_once(None);
+                ToolFiles::NeedsAttention
+            }
             Ok(Ok(PageDelivery::NotAdopted)) => ToolFiles::NotUpdated(
                 "the tool setup on this computer is not finished; see `wenlan rules adopt --dry-run`"
                     .into(),
             ),
             Ok(Err(error)) => {
-                if !crate::rulesync_routes::saved_rules_unreadable(&error) {
+                if !crate::rulesync_routes::saved_rules_unreadable(&error)
+                    && delivery_stopped_once(Some(format!("{error:#}")))
+                {
                     tracing::warn!(%error, "[rules setup] automatic delivery stopped");
                 }
                 ToolFiles::NotUpdated(format!("the tool files could not be written: {error:#}"))
@@ -2815,11 +2931,357 @@ async fn sync_rules_files(
             }
         }
     } else {
-        if projected.is_none() {
-            sync_tool_rules(db, dirs, &general, space_part).await;
-        }
         ToolFiles::NotUpdated("tool sync is off on this computer".into())
     };
+    if personal {
+        if let Ok(setup) = crate::rulesync_routes::Setup::system_read_only() {
+            let isolated_home =
+                wenlan_core::config::isolated_data_root().map(|_| setup.home.clone());
+            let record = setup.data.join("project-checkouts.json");
+            let mapping_record = record.clone();
+            match tokio::task::spawn_blocking(move || {
+                let spaces = setup.home.join(".wenlan/spaces.toml");
+                let mut mappings_complete = true;
+                let mappings: Vec<(PathBuf, String)> = match std::fs::read_to_string(&spaces) {
+                    Ok(text) if text.trim().is_empty() => Vec::new(),
+                    Ok(text) => {
+                        let parsed = match text.parse::<toml::Value>() {
+                            Ok(parsed) => parsed,
+                            Err(_) => {
+                                mappings_complete = false;
+                                toml::Value::Table(Default::default())
+                            }
+                        };
+                        let entries = parsed.get("mapping");
+                        if entries.is_some_and(|value| !value.is_array()) {
+                            mappings_complete = false;
+                        }
+                        entries
+                            .and_then(toml::Value::as_array)
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|entry| {
+                                let (Some(prefix), Some(space)) = (
+                                    entry.get("prefix").and_then(toml::Value::as_str),
+                                    entry.get("space").and_then(toml::Value::as_str),
+                                ) else {
+                                    mappings_complete = false;
+                                    return None;
+                                };
+                                if prefix.trim().is_empty() || space.trim().is_empty() {
+                                    mappings_complete = false;
+                                    return None;
+                                }
+                                let space = space.to_owned();
+                                let folder = if prefix == "~" {
+                                    setup.home.clone()
+                                } else if let Some(suffix) = prefix.strip_prefix("~/") {
+                                    setup.home.join(suffix)
+                                } else {
+                                    PathBuf::from(prefix)
+                                };
+                                Some((folder, space))
+                            })
+                            .collect()
+                    }
+                    Err(error)
+                        if error.kind() == std::io::ErrorKind::NotFound
+                            && matches!(std::fs::symlink_metadata(&spaces), Err(ref e) if e.kind() == std::io::ErrorKind::NotFound) =>
+                    {
+                        // A missing mapping is safe only before any checkout delivery.
+                        // Otherwise it may be a temporary loss, not an unmapping.
+                        for path in [
+                            mapping_record.clone(),
+                            mapping_record.with_file_name("project-checkout-blocks.json"),
+                        ] {
+                            match std::fs::read(&path) {
+                                Ok(bytes) => {
+                                    let value: serde_json::Value = serde_json::from_slice(&bytes)
+                                        .map_err(|error| format!(
+                                            "Project checkout record could not be read: {error}"
+                                        ))?;
+                                    let empty = value
+                                        .as_array()
+                                        .map(|v| v.is_empty())
+                                        .or_else(|| value.as_object().map(|v| v.is_empty()))
+                                        .ok_or_else(|| {
+                                            "Project checkout record could not be read".to_string()
+                                        })?;
+                                    if !empty {
+                                        return Err(
+                                            "Space mappings could not be read; restore them and sync again.".into(),
+                                        );
+                                    }
+                                }
+                                Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                                Err(error) => {
+                                    return Err(format!(
+                                        "Project checkout record could not be read: {error}"
+                                    ));
+                                }
+                            }
+                        }
+                        Vec::new()
+                    }
+                    Err(error) => return Err(error.to_string()),
+                };
+                wenlan_core::shared_space::spaces_shared_with_others(
+                    &wenlan_core::shared_space::settings_path(),
+                )
+                .map_err(|e| format!("Sharing settings could not be read: {e}"))?;
+                if mappings_complete {
+                    wenlan_core::repo_wiki::load_bindings_at(&wenlan_core::repo_wiki::store_path())
+                        .map_err(|e| e.to_string())?;
+                }
+                Ok::<_, String>((
+                    mappings,
+                    mappings_complete,
+                    wenlan_core::db::derived_space::SpaceFacts::read(
+                        &wenlan_core::shared_space::settings_path(),
+                        &wenlan_core::repo_wiki::store_path(),
+                        Some(&spaces),
+                        Some(&setup.home),
+                    ),
+                ))
+            })
+            .await
+            {
+                Ok(Ok((_mappings, _, facts))) if facts.is_shared("").is_none() => {
+                    tool_files = ToolFiles::NotUpdated(
+                        "Sharing settings could not be read; fix the settings and sync again."
+                            .into(),
+                    );
+                }
+                Ok(Ok((mappings, mappings_complete, facts))) => {
+                    if !mappings_complete {
+                        tool_files = ToolFiles::NotUpdated(
+                            "Some Space mappings in ~/.wenlan/spaces.toml couldn't be read; fix them and sync again.".into(),
+                        );
+                    }
+                    let mut seen = HashSet::new();
+                    let mut previous: HashSet<PathBuf> = match std::fs::read(&record) {
+                        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
+                            ServerError::ValidationError(format!(
+                                "Project checkout record could not be read: {error}"
+                            ))
+                        })?,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                            HashSet::new()
+                        }
+                        Err(error) => {
+                            return Err(ServerError::ValidationError(format!(
+                                "Project checkout record could not be read: {error}"
+                            )))
+                        }
+                    };
+                    let blocks_path = record.with_file_name("project-checkout-blocks.json");
+                    let mut blocks: HashMap<PathBuf, String> = match std::fs::read(&blocks_path) {
+                        Ok(bytes) => serde_json::from_slice(&bytes).map_err(|error| {
+                            ServerError::ValidationError(format!(
+                                "Project checkout blocks could not be read: {error}"
+                            ))
+                        })?,
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                            HashMap::new()
+                        }
+                        Err(error) => {
+                            return Err(ServerError::ValidationError(format!(
+                                "Project checkout blocks could not be read: {error}"
+                            )))
+                        }
+                    };
+                    for (folder, space) in mappings.into_iter().chain(
+                        facts
+                            .repository_bindings()
+                            .iter()
+                            .filter(|_| mappings_complete)
+                            .cloned(),
+                    ) {
+                        if isolated_home.as_ref().is_some_and(|home| {
+                        !matches!((std::fs::canonicalize(&folder), std::fs::canonicalize(home)), (Ok(folder), Ok(home)) if folder.starts_with(&home))
+                    }) {
+                        continue;
+                    }
+                        let identity =
+                            std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
+                        if seen.contains(&identity) || facts.is_shared(&space) != Some(false) {
+                            continue;
+                        }
+                        let Some(lines) = project_rules(db, page_root, &space).await else {
+                            if !matches!(db.get_space(&space).await, Ok(None)) {
+                                seen.insert(identity);
+                                let notice = format!("Project rules for {space} could not be read; check the rules and sync again.");
+                                tool_files = match tool_files {
+                                    ToolFiles::NotUpdated(previous) => {
+                                        ToolFiles::NotUpdated(format!("{previous} {notice}"))
+                                    }
+                                    _ => ToolFiles::NotUpdated(notice),
+                                };
+                            }
+                            continue;
+                        };
+                        seen.insert(identity);
+                        let body = if lines.is_empty() {
+                            String::new()
+                        } else {
+                            format!(
+                                "# Project rules for {}\n\n{}",
+                                skill_grow::tool_file_text(&space),
+                                lines
+                                    .iter()
+                                    .map(|line| format!("- {}\n", skill_grow::tool_file_text(line)))
+                                    .collect::<String>()
+                            )
+                        };
+                        let folder_name = folder
+                            .file_name()
+                            .unwrap_or_default()
+                            .to_string_lossy()
+                            .into_owned();
+                        let mut prior = blocks.get(&folder).cloned();
+                        let outcome = tokio::task::spawn_blocking(move || {
+                            let mut report = crate::rulesync_routes::report("Project rules");
+                            let result = crate::rulesync_checkout_local::sync_project_claude(
+                                &folder,
+                                &body,
+                                &mut prior,
+                                &mut report,
+                            );
+                            (folder, prior, report, result)
+                        })
+                        .await;
+                        match outcome {
+                            Ok((folder, prior, report, result)) => {
+                                if report.blocked.is_empty() && result.is_ok() {
+                                    if let Some(block) = prior {
+                                        blocks.insert(folder.clone(), block);
+                                    } else {
+                                        blocks.remove(&folder);
+                                    }
+                                    std::fs::create_dir_all(record.parent().unwrap()).map_err(
+                                        |error| ServerError::ValidationError(error.to_string()),
+                                    )?;
+                                    std::fs::write(
+                                        &blocks_path,
+                                        serde_json::to_vec(&blocks).map_err(|error| {
+                                            ServerError::ValidationError(error.to_string())
+                                        })?,
+                                    )
+                                    .map_err(|error| {
+                                        ServerError::ValidationError(error.to_string())
+                                    })?;
+                                    previous.insert(folder.clone());
+                                    std::fs::create_dir_all(record.parent().unwrap()).map_err(
+                                        |error| ServerError::ValidationError(error.to_string()),
+                                    )?;
+                                    std::fs::write(
+                                        &record,
+                                        serde_json::to_vec(&previous).map_err(|error| {
+                                            ServerError::ValidationError(error.to_string())
+                                        })?,
+                                    )
+                                    .map_err(|error| {
+                                        ServerError::ValidationError(error.to_string())
+                                    })?;
+                                }
+                                if !report.blocked.is_empty() || result.is_err() {
+                                    let notice = if !report.blocked.is_empty() {
+                                        report.blocked.join(" ")
+                                    } else {
+                                        format!("Project rules in {} could not be delivered: {:#}.", folder.display(), result.as_ref().unwrap_err())
+                                    };
+                                    tool_files = match tool_files {
+                                        ToolFiles::NotUpdated(previous) => {
+                                            ToolFiles::NotUpdated(format!("{previous} {notice}"))
+                                        }
+                                        _ => ToolFiles::NotUpdated(notice),
+                                    };
+                                }
+                                for line in report.blocked {
+                                    tracing::warn!("{line}");
+                                }
+                                if let Err(error) = result {
+                                    tracing::warn!("{}: {error:#}", folder.display());
+                                }
+                            }
+                            Err(error) => {
+                                let notice = format!("Project rules in {folder_name} could not be delivered; check the checkout and sync again.");
+                                tool_files = match tool_files {
+                                    ToolFiles::NotUpdated(previous) => {
+                                        ToolFiles::NotUpdated(format!("{previous} {notice}"))
+                                    }
+                                    _ => ToolFiles::NotUpdated(notice),
+                                };
+                                tracing::warn!(%error, "[skills] project rules delivery stopped")
+                            }
+                        }
+                    }
+                    for folder in previous.clone() {
+                        let identity =
+                            std::fs::canonicalize(&folder).unwrap_or_else(|_| folder.clone());
+                        if !mappings_complete || facts.is_shared("").is_none() || seen.contains(&identity) || isolated_home.as_ref().is_some_and(|home| {
+                        !matches!((std::fs::canonicalize(&folder), std::fs::canonicalize(home)), (Ok(folder), Ok(home)) if folder.starts_with(&home))
+                    }) {
+                        continue;
+                    }
+                        let mut report = crate::rulesync_routes::report("Project rules");
+                        let mut prior = blocks.get(&folder).cloned();
+                        let result = crate::rulesync_checkout_local::sync_project_claude(
+                            &folder,
+                            "",
+                            &mut prior,
+                            &mut report,
+                        );
+                        if result.is_ok() && report.blocked.is_empty() {
+                            blocks.remove(&folder);
+                            std::fs::write(
+                                &blocks_path,
+                                serde_json::to_vec(&blocks).map_err(|error| {
+                                    ServerError::ValidationError(error.to_string())
+                                })?,
+                            )
+                            .map_err(|error| ServerError::ValidationError(error.to_string()))?;
+                            previous.remove(&folder);
+                        } else {
+                            let notice = if !report.blocked.is_empty() {
+                                report.blocked.join(" ")
+                            } else {
+                                format!("Project rules in {} could not be removed: {:#}.", folder.display(), result.unwrap_err())
+                            };
+                            tool_files = match tool_files {
+                                ToolFiles::NotUpdated(previous) => {
+                                    ToolFiles::NotUpdated(format!("{previous} {notice}"))
+                                }
+                                _ => ToolFiles::NotUpdated(notice),
+                            };
+                        }
+                    }
+                    if record.exists() {
+                        std::fs::write(
+                            &record,
+                            serde_json::to_vec(&previous)
+                                .map_err(|error| ServerError::ValidationError(error.to_string()))?,
+                        )
+                        .map_err(|error| ServerError::ValidationError(error.to_string()))?;
+                    }
+                }
+                Ok(Err(error)) => {
+                    tool_files = ToolFiles::NotUpdated(format!(
+                        "Project folders could not be read: {error}. Fix the file and run `wenlan rules status --sync`."
+                    ));
+                }
+                Err(error) => {
+                    tool_files = ToolFiles::NotUpdated(format!(
+                        "Project folders could not be read: {error}. Run `wenlan rules status --sync` to retry."
+                    ));
+                }
+            }
+        } else {
+            tool_files = ToolFiles::NotUpdated(
+                "Project checkout setup could not be read; check the setup and sync again.".into(),
+            );
+        }
+    }
     let spaces = home.join("spaces");
     // Folders of Spaces that no longer exist still lose the files Wenlan wrote.
     if !has_symlink_below(&home, &spaces) {
@@ -2829,7 +3291,8 @@ async fn sync_rules_files(
             }
         }
     }
-    for (folder, (name, lines)) in layers {
+    let ignore_case = folder_names_ignore_case(&spaces);
+    for (folder, (name, lines)) in layers_by_disk_folder(layers, ignore_case) {
         let files = skill_grow::rules_layer_files(Some(&name), &lines);
         let folder = spaces.join(folder);
         sync_rules_layer(&home, &folder, &files);
@@ -2838,7 +3301,86 @@ async fn sync_rules_files(
             let _ = std::fs::remove_dir(&folder);
         }
     }
+    if let Err(reason) = cleanup {
+        tool_files = match tool_files {
+            ToolFiles::NotUpdated(other) => ToolFiles::NotUpdated(format!("{reason} {other}")),
+            _ => ToolFiles::NotUpdated(reason),
+        };
+    }
     Ok(tool_files)
+}
+
+/// Whether `Wenlan` and `wenlan` are one folder where the Spaces' folders
+/// live. Asked of the disk itself, since a Mac can use a volume that tells
+/// case apart; before the folder exists, the system's usual answer (macOS and
+/// Windows ignore case).
+fn folder_names_ignore_case(spaces: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let swapped = spaces
+            .file_name()
+            .and_then(|name| name.to_str())
+            .map(|name| {
+                name.chars()
+                    .map(|c| {
+                        if c.is_ascii_lowercase() {
+                            c.to_ascii_uppercase()
+                        } else {
+                            c.to_ascii_lowercase()
+                        }
+                    })
+                    .collect::<String>()
+            });
+        if let (Ok(here), Some(swapped)) = (std::fs::metadata(spaces), swapped) {
+            return std::fs::metadata(spaces.with_file_name(swapped))
+                .is_ok_and(|there| there.dev() == here.dev() && there.ino() == here.ino());
+        }
+    }
+    cfg!(any(target_os = "macos", windows))
+}
+
+/// The Space layers by the folder they land in on disk. Where folder names
+/// differ only in case and the file system ignores case, two Spaces
+/// (`Wenlan` and `wenlan`) share one folder: their lines go together, in
+/// Space-name order, so one pass never removes what another Space just
+/// wrote and the folder holds the same file on every pass.
+fn layers_by_disk_folder(
+    layers: HashMap<String, (String, Vec<SkillLine>)>,
+    ignore_case: bool,
+) -> std::collections::BTreeMap<String, (String, Vec<SkillLine>)> {
+    let mut sorted: Vec<_> = layers.into_iter().collect();
+    sorted.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut grouped: std::collections::BTreeMap<String, (String, Vec<SkillLine>)> =
+        std::collections::BTreeMap::new();
+    let mut folder_of: HashMap<String, String> = HashMap::new();
+    for (folder, (name, lines)) in sorted {
+        let key = if ignore_case {
+            folder.to_lowercase()
+        } else {
+            folder.clone()
+        };
+        let Some(first) = folder_of.get(&key) else {
+            folder_of.insert(key, folder.clone());
+            grouped.insert(folder, (name, lines));
+            continue;
+        };
+        let (kept_name, kept) = grouped.get_mut(first).expect("grouped by its first folder");
+        if kept.is_empty() && !lines.is_empty() {
+            // The Space whose lines the file holds names it.
+            *kept_name = name;
+        }
+        let mut seen: HashSet<String> = kept
+            .iter()
+            .map(|line| line.text.trim().to_lowercase())
+            .collect();
+        kept.extend(
+            lines
+                .into_iter()
+                .filter(|line| seen.insert(line.text.trim().to_lowercase())),
+        );
+    }
+    grouped
 }
 
 /// The Space's own approved rules as plain sentences, for the repository
@@ -2870,6 +3412,8 @@ pub(crate) async fn project_rules(
     };
     // Only rules: a decision or a pitfall read as a bare order misleads.
     lines.retain(|line| !line.general && line.kind == wenlan_types::SkillLineKind::Rule);
+    let mut seen = HashSet::new();
+    lines.retain(|line| seen.insert(line.text.trim().to_lowercase()));
     Some(lines.into_iter().map(|line| line.text).collect())
 }
 
@@ -2905,21 +3449,37 @@ pub(crate) async fn sync_rules_files_reporting(
 /// Same, for callers that must not fail because a file could not be written.
 ///
 /// It takes the skills lock itself: never call it while holding that lock.
-pub(crate) async fn sync_rules_files_quietly(db: &MemoryDB, page_root: Option<&Path>) {
+pub(crate) async fn sync_rules_files_quietly(db: &MemoryDB, page_root: Option<&Path>) -> ToolFiles {
     let _serial = SKILLS_MUTATION_LOCK.lock().await;
-    sync_rules_files_locked(db, page_root, &SkillDirs::system()).await;
+    sync_rules_files_locked(db, page_root, &SkillDirs::system()).await
 }
 
 /// Same, with the tool folders given: for a caller that holds its own.
 #[cfg(test)]
-async fn sync_rules_files_in(db: &MemoryDB, page_root: Option<&Path>, dirs: &SkillDirs) {
+async fn sync_rules_files_in(
+    db: &MemoryDB,
+    page_root: Option<&Path>,
+    dirs: &SkillDirs,
+) -> ToolFiles {
     let _serial = SKILLS_MUTATION_LOCK.lock().await;
-    sync_rules_files_locked(db, page_root, dirs).await;
+    sync_rules_files_locked(db, page_root, dirs).await
 }
 
-async fn sync_rules_files_locked(db: &MemoryDB, page_root: Option<&Path>, dirs: &SkillDirs) {
-    if let Err(error) = sync_rules_files(db, page_root, dirs).await {
-        warn_rules_files_not_updated(&error);
+async fn sync_rules_files_locked(
+    db: &MemoryDB,
+    page_root: Option<&Path>,
+    dirs: &SkillDirs,
+) -> ToolFiles {
+    match sync_rules_files(db, page_root, dirs).await {
+        Ok(ToolFiles::NotUpdated(reason)) => {
+            tracing::warn!(%reason, "[skills] rules files not updated");
+            ToolFiles::NotUpdated(reason)
+        }
+        Ok(result) => result,
+        Err(error) => {
+            warn_rules_files_not_updated(&error);
+            ToolFiles::NotUpdated(error.to_string())
+        }
     }
 }
 
@@ -2952,11 +3512,11 @@ async fn sync_rules_files_naming_tools(
     rule: &str,
     held_before: BTreeSet<String>,
     removed: bool,
-) -> Vec<wenlan_types::RuleToolReached> {
+) -> (Vec<wenlan_types::RuleToolReached>, Option<String>) {
     match sync_rules_files(db, page_root, dirs).await {
         Ok(ToolFiles::Updated | ToolFiles::NeedsAttention) => {
             let rule = rule.trim().to_string();
-            tokio::task::spawn_blocking(move || {
+            let reached = tokio::task::spawn_blocking(move || {
                 tools_reached(
                     &crate::rulesync_routes::delivery_status(),
                     &|path| file_holds(path, &rule),
@@ -2965,12 +3525,18 @@ async fn sync_rules_files_naming_tools(
                 )
             })
             .await
-            .unwrap_or_default()
+            .unwrap_or_default();
+            (reached, None)
         }
-        Ok(ToolFiles::NotUpdated(_)) => Vec::new(),
+        Ok(ToolFiles::NotUpdated(reason)) => (Vec::new(), Some(reason)),
         Err(error) => {
             warn_rules_files_not_updated(&error);
-            Vec::new()
+            (
+                Vec::new(),
+                Some(format!(
+                    "Rules could not be delivered; check the setup and sync again: {error}"
+                )),
+            )
         }
     }
 }
@@ -3308,6 +3874,137 @@ async fn keep_general_to_own_pages(
     Ok(())
 }
 
+/// After the move, a line of a Space's rules page that holds in every
+/// Space reaches the person's tools through shared rules. Wenlan adds it by
+/// itself when it passes the evidence bar and tells the person after, with
+/// Undo (UX-SKILL-51). A refusal here only means it waits for the next night.
+async fn apply_space_lines_by_wenlan(
+    db: &MemoryDB,
+    page_root: Option<&Path>,
+    state: &SpaceRulesState,
+) {
+    use crate::rulesync_routes::personal_rules::applied;
+    let Some(page_id) = state.rules_page_id.as_deref() else {
+        return;
+    };
+    let result = async {
+        if !crate::rulesync_routes::personal_rules::page_rules_merged()? {
+            return Ok(());
+        }
+        let snapshot = page_rules::snapshot(db, page_root, Some(page_id)).await?;
+        let evidence = applied::rule_evidence(db, &snapshot).await?;
+        let lines: Vec<_> = snapshot
+            .rules
+            .iter()
+            .zip(&evidence)
+            .filter(|(_, evidence)| evidence.passes())
+            .map(|(rule, evidence)| applied::auto_line(rule, evidence))
+            .collect();
+        if lines.is_empty() {
+            return Ok(());
+        }
+        let generated = crate::rulesync_routes::personal_rules::library_within(
+            crate::rulesync_routes::personal_rules::LIBRARY_WAIT,
+            ToolFileLines::read(db, page_root),
+        )
+        .await?;
+        applied::apply_by_wenlan_with(
+            generated,
+            applied::AutoRequest {
+                caller: wenlan_core::rule_auto::AutoCaller::SpaceNight,
+                target: wenlan_core::rule_auto::AutoTarget::Shared,
+                op: wenlan_core::rule_auto::AutoOp::Add,
+                lines,
+                waiting_id: None,
+                snapshot,
+            },
+        )
+        .await
+        .map(|_| ())
+    }
+    .await;
+    if let Err(error) = result {
+        tracing::debug!(%error, "[rules] Space lines wait for the next night");
+    }
+}
+
+/// A Space nobody looked at, accepted under the library's one yes. Its page
+/// keeps every line, so none vanishes; the tools get only those that pass the
+/// evidence bar, and the rest are counted as kept off the tools, with Undo.
+/// Where that cannot be recorded the page keeps only the lines that pass.
+/// True when the page was written.
+async fn accept_unseen_space(
+    db: &MemoryDB,
+    page_root: Option<&Path>,
+    state: &mut SpaceRulesState,
+    space: &wenlan_types::Space,
+    lines: Vec<SkillLine>,
+) -> Result<bool, ServerError> {
+    let passing = lines_that_pass_the_evidence_bar(db, lines.clone()).await?;
+    let held: Vec<SkillLine> = lines
+        .iter()
+        .filter(|line| !passing.iter().any(|pass| pass.id == line.id))
+        .cloned()
+        .collect();
+    let recorded = !held.is_empty()
+        && crate::rulesync_routes::personal_rules::applied::hold_back(
+            held.iter().map(held_line).collect(),
+        )
+        .await?;
+    state.lines = if recorded { lines } else { passing };
+    if state.lines.is_empty() {
+        return Ok(false);
+    }
+    accept_space(db, page_root, state, space.clone()).await?;
+    apply_space_lines_by_wenlan(db, page_root, state).await;
+    Ok(true)
+}
+
+fn held_line(line: &SkillLine) -> wenlan_core::rule_auto::AutoLine {
+    wenlan_core::rule_auto::AutoLine {
+        text: line.text.clone(),
+        wenlan_worded: false,
+        person_made: false,
+        page_id: Some(line.source_page_id.clone()),
+        line: 0,
+        source_text: String::new(),
+        rule_id: Some(line.id.clone()),
+        memory_ids: Vec::new(),
+        session_ids: Vec::new(),
+    }
+}
+
+/// After the person's own yes for a Space and the library's, every other
+/// Space still waiting is handled now, not at the next night: its lines no
+/// longer have an ask to wait on, and none may vanish unseen.
+async fn settle_waiting_spaces(
+    db: &MemoryDB,
+    page_root: Option<&Path>,
+    except_space_id: &str,
+) -> Result<(), ServerError> {
+    for mut waiting in db.space_rules_states().await? {
+        if waiting.space_id == except_space_id
+            || waiting.status != SpaceRulesStatus::Suggested
+            || waiting.lines.is_empty()
+        {
+            continue;
+        }
+        let Some(space) = db
+            .list_spaces()
+            .await?
+            .into_iter()
+            .find(|space| space.id == waiting.space_id)
+        else {
+            continue;
+        };
+        let lines = eligible_lines(db, &space.id, &waiting.lines).await?;
+        if let Err(error) = accept_unseen_space(db, page_root, &mut waiting, &space, lines).await {
+            tracing::debug!(%error, space = %space.name, "[rules] Space lines wait for the next night");
+        }
+    }
+    Ok(())
+}
+
 async fn process_space(
     db: &MemoryDB,
     page_root: Option<&Path>,
@@ -3349,20 +4046,32 @@ async fn process_space(
                 // accept this Space without asking again (UX-SKILL-1). Nobody
                 // sees these lines first, so only those that trace to the
                 // person go (F4).
-                state.lines = lines_that_trace_to_person(db, lines, &[]).await?;
-                if !state.lines.is_empty() {
-                    accept_space(db, page_root, &mut state, space.clone()).await?;
-                    updated = true;
-                }
+                updated = accept_unseen_space(db, page_root, &mut state, space, lines).await?;
             } else {
                 state.lines = lines;
                 suggested = !state.lines.is_empty();
             }
         }
         SpaceRulesStatus::Accepted => {
-            // A line new tonight reaches every AI tool unseen (F4).
-            let lines = lines_that_trace_to_person(db, lines, &state.lines).await?;
+            // A line new tonight reaches every AI tool unseen: only one that
+            // passes the evidence bar goes. A line already on the page stays
+            // on it either way: the page is the person's to edit, and Wenlan
+            // takes nothing off it.
+            let passing = lines_that_pass_the_evidence_bar(db, lines.clone()).await?;
+            let lines: Vec<SkillLine> = lines
+                .into_iter()
+                .filter(|line| {
+                    passing.iter().any(|pass| pass.id == line.id)
+                        || state.lines.iter().any(|old| {
+                            old.source_page_id == line.source_page_id
+                                && old.source_quote == line.source_quote
+                        })
+                })
+                .collect();
             updated = write_maintained_rules_page(db, page_root, &mut state, &lines).await?;
+            if updated || !passing.is_empty() {
+                apply_space_lines_by_wenlan(db, page_root, &state).await;
+            }
         }
         SpaceRulesStatus::ExcludedPrivate
         | SpaceRulesStatus::Accepting
@@ -3908,8 +4617,10 @@ async fn state_and_space(
     Ok((state, space))
 }
 
-/// Whether an answer on one Space's ask covers the whole library (the
-/// default, checkbox ticked) or only that Space (checkbox cleared).
+/// Whether an answer on one Space's ask covers the whole library or only that
+/// Space. A per-Space Accept or Skip in the app is for that Space only: the
+/// library-wide yes is the person's own, given by Accept all, or once every
+/// Space shown has been answered with at least one Accept.
 #[derive(Debug, Default, serde::Deserialize)]
 pub struct SpaceAnswerScope {
     #[serde(default)]
@@ -3938,6 +4649,24 @@ pub async fn handle_accept_space_rules(
         )
     };
     let (mut rules, space) = state_and_space(&db, &id).await?;
+    if rules.status == SpaceRulesStatus::Accepted && rules.rules_page_id.is_some() {
+        // This Space is accepted already (an Accept all that reaches it after
+        // another Space's answer): change nothing. When the person's last
+        // answer was a Skip, this carries the library-wide yes their earlier
+        // Accept earned.
+        if !scope.this_space_only && !library_answered() {
+            record_library_answer(true)?;
+            if let Err(error) = settle_waiting_spaces(&db, page_root.as_deref(), &id).await {
+                tracing::debug!(%error, "[rules] the other Spaces wait for the next night");
+            }
+        }
+        return Ok(Json(SpaceRulesActionResponse {
+            space_id: id,
+            status: "accepted".into(),
+            rules_page_id: rules.rules_page_id,
+            undo_available: false,
+        }));
+    }
     if !matches!(
         rules.status,
         SpaceRulesStatus::Suggested | SpaceRulesStatus::Accepting
@@ -3979,6 +4708,11 @@ pub async fn handle_accept_space_rules(
     let page_id = accept_space(&db, page_root.as_deref(), &mut rules, space).await?;
     if !scope.this_space_only {
         record_library_answer(true)?;
+        // The person's yes covers the lines they were shown for this Space.
+        // The others were not shown: they follow the evidence bar now.
+        if let Err(error) = settle_waiting_spaces(&db, page_root.as_deref(), &id).await {
+            tracing::debug!(%error, "[rules] the other Spaces wait for the next night");
+        }
     }
     if moved {
         const ACCEPTED: &str = "The Space rules were accepted, but shared rules did not change";
@@ -4226,8 +4960,8 @@ pub async fn handle_suggestions(
 async fn approved_rule_ids(db: &MemoryDB) -> Result<HashSet<String>, ServerError> {
     let own = OwnRulePages::none();
     let mut ids = HashSet::new();
-    for space in db.list_spaces().await? {
-        let response = read_rules_for_space(db, &own, &space).await?;
+    let spaces = db.list_spaces().await?;
+    for response in read_rules_for_spaces(db, &own, &spaces).await? {
         ids.extend(response.lines.into_iter().map(|line| line.id));
     }
     Ok(ids)
@@ -4778,4 +5512,38 @@ pub(crate) use tool_file_lines::{ToolFileLines, AUTHORED_ONLY};
 
 #[cfg(test)]
 #[path = "skill_grow_test.rs"]
-mod tests;
+pub(crate) mod tests;
+
+/// The automatic delivery runs every few seconds: a refusal that stays the
+/// same is logged when it first happens, not on every round. `None` records a
+/// delivery that went through. True when `error` is new.
+fn delivery_stopped_once(error: Option<String>) -> bool {
+    static LAST: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+    delivery_stopped_once_in(&LAST, error)
+}
+
+/// [`delivery_stopped_once`] over the last refusal kept in `last`, so a test
+/// reads its own state, never the one the running delivery changes.
+fn delivery_stopped_once_in(
+    last: &std::sync::Mutex<Option<String>>,
+    error: Option<String>,
+) -> bool {
+    let mut last = last.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let new = error.is_some() && *last != error;
+    *last = error;
+    new
+}
+
+#[cfg(test)]
+mod delivery_stopped_tests {
+    #[test]
+    fn the_same_delivery_refusal_is_logged_once_until_it_changes() {
+        let last = std::sync::Mutex::new(None);
+        let once = |error: Option<String>| super::delivery_stopped_once_in(&last, error);
+        assert!(once(Some("refused".into())));
+        assert!(!once(Some("refused".into())));
+        assert!(once(Some("another".into())));
+        assert!(!once(None));
+        assert!(once(Some("another".into())));
+    }
+}

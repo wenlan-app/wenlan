@@ -61,6 +61,24 @@ else
   [[ ! -e $work/cc-args ]] || fail "an overlong floor switched the check off"
 fi
 
+# An unreadable or malformed measurement cannot silently disable the stop.
+cat >"$work/bin/df" <<'STUB'
+#!/bin/sh
+printf 'header\ndisk 100 1 %s 1%% /\n' "$FAKE_AVAILABLE"
+exit "$FAKE_STATUS"
+STUB
+chmod +x "$work/bin/df"
+for case in "999999999 1" "unknown 0"; do
+  read -r available status <<<"$case"
+  rm -f "$work/cc-args"
+  if PATH="$work/bin:$PATH" FAKE_AVAILABLE="$available" FAKE_STATUS="$status" WENLAN_BUILD_MIN_FREE_GB=1 \
+    "$linker" -o "$work/out/app" 2>"$work/err"; then
+    fail "linked without a reliable free space measurement"
+  fi
+  [[ ! -e $work/cc-args ]] || fail "cc ran despite a failed measurement"
+  grep -q "could not measure" "$work/err" || fail "no measurement error"
+done
+
 [[ -x $linker ]] || fail "the linker script is not executable"
 
 echo "cargo-low-disk-linker: all checks passed"

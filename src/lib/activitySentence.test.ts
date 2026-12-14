@@ -15,6 +15,7 @@ import {
   onDemandPagesWaiting,
   routeFor,
   routeSentence,
+  suggestionLines,
   stepCount,
   trustSentence,
   type KnownActivityAsset,
@@ -73,7 +74,7 @@ function activity(fields: Partial<ActivityResponse> = {}): ActivityResponse {
     assets: [],
     everyday: route("everyday", "on_device", true),
     synthesis: route("synthesis", "on_device", true),
-    refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+    refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
     ...fields,
   };
 }
@@ -517,5 +518,16 @@ describe("key coverage", () => {
 
   it("resolves every lane key", () => {
     for (const lane of lanes) expect(i18n.exists(laneKey(lane))).toBe(true);
+  });
+});
+
+describe("suggestionLines", () => {
+  it("lists housekeeping Wenlan found as its own line, apart from what waits for review", () => {
+    const base = activity();
+    const lines = suggestionLines({ ...base, refinement: { ...base.refinement, ready_for_review: 2, found_not_applied: 5 } });
+    expect(lines.map((line) => [line.kind, line.params])).toEqual([
+      ["ready", { count: 2 }],
+      ["found", { count: 5 }],
+    ]);
   });
 });

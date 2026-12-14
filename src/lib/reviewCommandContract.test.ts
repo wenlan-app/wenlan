@@ -50,6 +50,9 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "set_open_in",
   // The fixture sets nothing aside, so home never offers "Try again".
   "release_set_aside_material",
+  // The fixture holds no memory on hold, so nothing is forgotten from a
+  // decision and Undo never shows.
+  "restore_memory",
   // Sharing needs a real cloud folder and a second Wenlan; the fixture lists
   // no shares and must not pretend a folder was shared or joined.
   "share_space",
@@ -57,15 +60,22 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "team_status",
   "team_memberships",
   "team_joined_page",
+  // Team rules a teammate's computer received, and its per-team switch.
+  "team_rules_received",
+  "team_rules_everywhere",
   // Personal tool setup requires a local daemon. Review has its own fixtures.
   "rules_setup_status",
   "rules_setup_adopt_preview",
   "rules_setup_adopt",
+  "rules_setup_undo_bring_in",
   "rules_setup_use_shared_again_preview",
   "rules_setup_use_shared_again",
   "rules_setup_sync",
   "rules_setup_restore",
   "rules_setup_skill_updates",
+  "rules_setup_share_skill",
+  "rules_setup_undo_share_skill",
+  "rules_setup_dismiss_share_skill",
   "rules_setup_review_list",
   "rules_setup_personal_overview",
   "rules_setup_apply_personal_plan",
@@ -76,6 +86,7 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "rules_setup_update_plan",
   "rules_setup_take_update",
   "rules_setup_undo_update",
+  "rules_applied_undo",
   "rules_setup_read_held_skill",
   "rules_setup_review_preview",
   "rules_setup_review",
@@ -83,6 +94,7 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "team_add_member",
   "team_update_member",
   "team_remove_member",
+  "team_set_admin",
   "team_new_member_key",
   "team_invite",
   "team_new_invite_link",

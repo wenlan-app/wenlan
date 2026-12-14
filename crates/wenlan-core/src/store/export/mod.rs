@@ -137,6 +137,8 @@ pub const FILE_COLUMNS: &[(&str, &[&str])] = &[
             "space",
             "source_agent",
             "confirmed",
+            "held_reason",
+            "held_at",
             "pinned",
             "supersedes",
             "supersede_mode",
@@ -153,6 +155,7 @@ pub const FILE_COLUMNS: &[(&str, &[&str])] = &[
             "authored_content",
             "entity_id",
             "is_recap",
+            "is_open_question",
             "last_modified",
             "retrieval_cue",
             // What enrichment wrote; a model would have to write it again.

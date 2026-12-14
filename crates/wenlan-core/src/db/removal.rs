@@ -42,13 +42,251 @@ struct ForgetRow {
     version: i64,
     changelog: Vec<serde_json::Value>,
     mode: Option<String>,
+    held: bool,
 }
 
 fn db_err(context: &str) -> impl Fn(libsql::Error) -> WenlanError + '_ {
     move |e| WenlanError::VectorDb(format!("{context}: {e}"))
 }
 
+/// Why an AI tool may not change a memory on hold: only the person decides it.
+pub const HELD_NEEDS_PERSON: &str =
+    "Only you can decide a held memory. Ask to decide here, or run `wenlan memories decide` in your own terminal.";
+
 impl MemoryDB {
+    /// Count the same current memories as the held list, without loading their text.
+    pub async fn held_memory_count(&self) -> Result<usize, WenlanError> {
+        let sql = format!(
+            "SELECT COUNT(DISTINCT source_id) FROM memories
+             WHERE source = 'memory' AND held_reason IS NOT NULL AND pending_revision = 0
+               AND COALESCE(supersede_mode, '') <> 'evicted' AND {}",
+            super::not_hidden_by_superseder(&super::ReadScope::Global, "memories"),
+        );
+        let conn = self.conn.lock().await;
+        let mut rows = conn.query(&sql, ()).await.map_err(db_err("count holds"))?;
+        let row = rows
+            .next()
+            .await
+            .map_err(db_err("count holds"))?
+            .ok_or_else(|| WenlanError::VectorDb("Missing held memory count".into()))?;
+        Ok(row.get::<i64>(0).map_err(db_err("count holds"))? as usize)
+    }
+
+    /// The memories on hold whose words match `query`, best match first, each
+    /// with why it is held (UX-MEM-7). For the person's own search only: no
+    /// AI tool is given a held memory, so no reader an AI tool reaches calls
+    /// this. A keyword match, never a nearest neighbour, so a held memory
+    /// only shows up when it says what was searched for. Scores run from 1
+    /// down by rank, as a normalised hybrid search's do.
+    pub async fn search_held_memories(
+        &self,
+        query: &str,
+        limit: usize,
+        scope: &super::ReadScope,
+    ) -> Result<Vec<wenlan_types::SearchResult>, WenlanError> {
+        use crate::retrieval::fts_query::{build_relaxed_or, sanitize_fts_query, stopwords};
+        if limit == 0 || query.trim().is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut conditions = Vec::new();
+        let mut values = Vec::new();
+        super::push_read_scope_filter_folded(scope, "c.space", &mut conditions, &mut values);
+        let scope_sql: String = conditions
+            .iter()
+            .enumerate()
+            .map(|(i, c)| format!(" AND {}", c.replacen('?', &format!("?{}", i + 3), 1)))
+            .collect();
+        let sql = format!(
+            "SELECT c.id, c.content, c.source, c.source_id, c.title, c.summary, c.url,
+                    c.chunk_index, c.last_modified, c.chunk_type, c.language, c.byte_start,
+                    c.byte_end, c.semantic_unit, c.memory_type, c.space, c.source_agent,
+                    c.confidence, c.confirmed, c.stability, c.supersedes,
+                    c.entity_id, c.quality, c.is_recap, c.supersede_mode,
+                    c.structured_fields, c.retrieval_cue, c.source_text,
+                    c.version, c.pending_revision,
+                    fts.rank,
+                    c.importance, c.event_date, c.content_hash, c.held_reason
+             FROM memories_fts fts
+             JOIN memories c ON fts.rowid = c.rowid
+             WHERE memories_fts MATCH ?1 AND c.source = 'memory'
+               AND c.held_reason IS NOT NULL AND c.pending_revision = 0
+               AND {} AND {}{scope_sql}
+             ORDER BY fts.rank
+             LIMIT ?2",
+            super::not_self_archived("c"),
+            super::not_hidden_by_superseder(scope, "c"),
+        );
+        let mut queries = vec![sanitize_fts_query(query)];
+        if let Some(or) = build_relaxed_or(query, stopwords()) {
+            queries.push(or);
+        }
+        let conn = self.conn.lock().await;
+        let mut out: Vec<wenlan_types::SearchResult> = Vec::new();
+        for fts in queries.into_iter().filter(|q| !q.trim().is_empty()) {
+            let mut params = vec![
+                libsql::Value::Text(fts),
+                libsql::Value::Integer((limit * 3) as i64),
+            ];
+            params.extend(values.clone());
+            let mut rows = match conn.query(&sql, params).await {
+                Ok(rows) => rows,
+                Err(error) => {
+                    log::warn!("[memory_db] held search failed: {error}");
+                    continue;
+                }
+            };
+            // FTS5 reports a query it cannot parse on the first row, not
+            // when the query is prepared: a failed lookup ends this query's
+            // rows, as in the normal keyword search, never the search.
+            loop {
+                let row = match rows.next().await {
+                    Ok(Some(row)) => row,
+                    Ok(None) => break,
+                    Err(error) => {
+                        log::warn!("[memory_db] held search row scan aborted: {error}");
+                        break;
+                    }
+                };
+                let Ok(mut hit) = Self::row_to_search_result(&row, 0.0) else {
+                    continue;
+                };
+                if out.iter().any(|h| h.source_id == hit.source_id) {
+                    continue;
+                }
+                hit.on_hold = row.get::<Option<String>>(34).unwrap_or(None);
+                out.push(hit);
+            }
+            if !out.is_empty() {
+                break;
+            }
+        }
+        out.truncate(limit);
+        for (rank, hit) in out.iter_mut().enumerate() {
+            hit.score = 1.0 / (rank as f32 + 1.0);
+            hit.raw_score = hit.score;
+        }
+        Ok(out)
+    }
+
+    pub async fn hold_memory(
+        &self,
+        source_id: &str,
+        reason: &str,
+        at: i64,
+    ) -> Result<(), WenlanError> {
+        self.change_hold(source_id, Some(reason), at, None)
+            .await
+            .map(|_| ())
+    }
+
+    pub async fn release_hold(&self, source_id: &str) -> Result<bool, WenlanError> {
+        self.change_hold(source_id, None, chrono::Utc::now().timestamp(), None)
+            .await
+    }
+
+    /// A point `from`'s note held and `to`'s note holds too, once `from`
+    /// is undone: a reason that names `from` names `to` instead, without
+    /// `from`'s words. Any other reason, and the hold itself, stay.
+    pub async fn rename_hold_reason(
+        &self,
+        source_id: &str,
+        from: crate::ai_memory_import::MemoryTool,
+        to: crate::ai_memory_import::MemoryTool,
+    ) -> Result<(), WenlanError> {
+        let named = from.conflict_reason(None);
+        let prefix = named.trim_end_matches('.');
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET held_reason = ?1
+              WHERE source = 'memory' AND source_id = ?2 AND held_reason IS NOT NULL
+                AND substr(held_reason, 1, length(?3)) = ?3",
+            libsql::params![to.conflict_reason(None), source_id, prefix],
+        )
+        .await
+        .map_err(db_err("hold reason"))?;
+        Ok(())
+    }
+
+    /// Record the conflict and hold the point in the same transaction.
+    pub async fn hold_ai_memory_conflict(
+        &self,
+        key: &str,
+        file: &str,
+        source_id: &str,
+        reason: &str,
+        at: i64,
+    ) -> Result<(), WenlanError> {
+        let value = super::ai_memory_import::conflict_ledger_value(file, source_id)?;
+        self.change_hold(source_id, Some(reason), at, Some((key, &value)))
+            .await
+            .map(|_| ())
+    }
+
+    async fn change_hold(
+        &self,
+        source_id: &str,
+        reason: Option<&str>,
+        at: i64,
+        ledger: Option<(&str, &str)>,
+    ) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        conn.execute("BEGIN", ())
+            .await
+            .map_err(db_err("hold begin"))?;
+        let result = async {
+            let mut changed = false;
+            let rows = Self::forget_rows(&conn, source_id).await?;
+            if ledger.is_some() {
+                // A candidate belongs to its own Space even when the import is global.
+                // Any non-global scope applies the correlated same-Space predicate.
+                let scope = super::ReadScope::Uncategorized;
+                // The person's own yes on a kind only they can confirm (a
+                // preference, tool problem or lesson) stands over a tool's
+                // note, and a conversation turn has no confirm to settle a
+                // hold with: neither is held (the conflict is only recorded).
+                let sql = format!("SELECT 1 FROM memories m WHERE m.source = 'memory' AND m.source_id = ?1 AND m.pending_revision = 0 AND NOT (COALESCE(m.confirmed, 0) = 1 AND COALESCE(m.memory_type, '') IN ('preference', 'gotcha', 'lesson')) AND COALESCE(m.semantic_unit, '') <> 'chat_turn' AND {} AND {} AND NOT {} LIMIT 1", super::not_self_archived("m"), super::not_hidden_by_superseder(&scope, "m"), super::superseder_archives(&scope, "m"));
+                let mut current = conn.query(&sql, libsql::params![source_id]).await.map_err(db_err("hold current lookup"))?;
+                if current.next().await.map_err(db_err("hold current row"))?.is_none() {
+                    return Err(WenlanError::NotFound(format!("No point to hold: {source_id}")));
+                }
+            }
+            let found = !rows.is_empty();
+            for mut row in rows {
+                let mut existing = conn.query("SELECT held_reason FROM memories WHERE id = ?1", libsql::params![row.id.as_str()]).await.map_err(db_err("hold lookup"))?;
+                let old = match existing.next().await.map_err(db_err("hold lookup row"))? { Some(r) => r.get::<Option<String>>(0).unwrap_or(None), None => None };
+                if old.as_deref() == reason { continue; }
+                if row.mode.as_deref() == Some("evicted") {
+                    // A forgotten row keeps its forget as the last change, so
+                    // its Undo still works: only the hold itself follows.
+                    conn.execute("UPDATE memories SET held_reason = ?1, held_at = ?2 WHERE id = ?3", libsql::params![reason, reason.map(|_| at), row.id.as_str()]).await.map_err(db_err("hold update"))?;
+                    continue;
+                }
+                let version = row.version + 1;
+                row.changelog.push(serde_json::json!({"version": version, "at": at, "delta": if reason.is_some() { "Put on hold" } else { "Hold released" }, "retirement": if reason.is_some() { "hold" } else { "release" }}));
+                let changelog = serde_json::to_string(&row.changelog).map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+                conn.execute("UPDATE memories SET held_reason = ?1, held_at = ?2, version = ?3, changelog = ?4 WHERE id = ?5", libsql::params![reason, reason.map(|_| at), version, changelog, row.id.as_str()]).await.map_err(db_err("hold update"))?;
+                changed = true;
+            }
+            if changed {
+                Self::mark_pages_depending_on_memory_source(&conn, "memory", source_id).await?;
+            }
+            if let Some((key, value)) = ledger {
+                if !found {
+                    return Err(WenlanError::NotFound(format!("No point to hold: {source_id}")));
+                }
+                conn.execute(
+                    "INSERT INTO source_sync_state (source_id, file_path, mtime_ns, content_hash, last_synced_at)
+                     VALUES (?1, ?2, 0, ?3, ?4)
+                     ON CONFLICT(source_id, file_path) DO UPDATE SET mtime_ns = excluded.mtime_ns,
+                     content_hash = excluded.content_hash, last_synced_at = excluded.last_synced_at",
+                    libsql::params![super::ai_memory_import::LEDGER, key, value, at],
+                ).await.map_err(db_err("hold ledger"))?;
+            }
+            Ok(changed)
+        }.await;
+        Self::finish_removal_transaction(&conn, result, "hold").await
+    }
+
     /// Forget memory `source_id` so that it can be restored: its rows leave
     /// search, lists and page compiles, the Pages built from it are marked to
     /// rebuild, and one `forget` row naming `agent` is written to
@@ -59,12 +297,26 @@ impl MemoryDB {
         agent: &str,
         detail: &str,
     ) -> Result<ForgetOutcome, WenlanError> {
+        self.forget_memory_by_caller(source_id, agent, detail, true)
+            .await
+    }
+
+    pub async fn forget_memory_by_caller(
+        &self,
+        source_id: &str,
+        agent: &str,
+        detail: &str,
+        person: bool,
+    ) -> Result<ForgetOutcome, WenlanError> {
         let conn = self.conn.lock().await;
         conn.execute("BEGIN", ())
             .await
             .map_err(db_err("forget_memory begin"))?;
         let result = async {
             let rows = Self::forget_rows(&conn, source_id).await?;
+            if !person && rows.iter().any(|row| row.held) {
+                return Err(WenlanError::Conflict(HELD_NEEDS_PERSON.into()));
+            }
             if rows.is_empty() {
                 return Ok(ForgetOutcome::NotFound);
             }
@@ -207,7 +459,7 @@ impl MemoryDB {
     ) -> Result<Vec<ForgetRow>, WenlanError> {
         let mut rows = conn
             .query(
-                "SELECT id, COALESCE(version, 1), changelog, supersede_mode FROM memories \
+                "SELECT id, COALESCE(version, 1), changelog, supersede_mode, held_reason IS NOT NULL FROM memories \
                  WHERE source = 'memory' AND source_id = ?1",
                 libsql::params![source_id],
             )
@@ -227,6 +479,7 @@ impl MemoryDB {
                 version: row.get::<i64>(1).map_err(db_err("forget row version"))?,
                 changelog,
                 mode: row.get::<Option<String>>(3).ok().flatten(),
+                held: row.get::<i64>(4).map_err(db_err("forget row hold"))? != 0,
             });
         }
         Ok(out)
