@@ -542,15 +542,16 @@ pub(super) fn adds_a_command(before: &SkillFiles, after: &SkillFiles) -> bool {
         let old = header(before.get(path).map_or("", |bytes| text(bytes)));
         let new = header(new);
         old != new
-            && new.lines().any(|line| {
-                let key = line
-                    .split(':')
-                    .next()
-                    .unwrap_or_default()
-                    .trim()
-                    .trim_matches(['\'', '"']);
-                matches!(key, "hooks" | "allowed-tools" | "allowed_tools")
-            })
+            && (wenlan_core::skill_registry::front_matter_may_run(text(bytes))
+                || new.lines().any(|line| {
+                    let key = line
+                        .split(':')
+                        .next()
+                        .unwrap_or_default()
+                        .trim()
+                        .trim_matches(['\'', '"']);
+                    matches!(key, "hooks" | "allowed-tools" | "allowed_tools")
+                }))
     })
 }
 

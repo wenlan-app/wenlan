@@ -988,9 +988,20 @@ fn ux_skill_36_new_shell_commands_count_as_runnable_code() {
             "{added:?} was not caught"
         );
     }
-    // Prose, an untagged example and a markdown block add nothing runnable.
+    for added in [
+        "/usr/local/bin/sync --all\n",
+        "Then $ /opt/tools/run now.\n",
+    ] {
+        let next = format!("{saved}{added}");
+        assert!(
+            !runnable_code(&next).is_subset(&runnable_code(saved)),
+            "{added:?} was not caught"
+        );
+    }
+    // Prose, an untagged example, a markdown block, a slash command and a
+    // link add nothing runnable.
     let prose = format!(
-        "{saved}Write the date first.\n```\nMonday: Lisbon\n```\n```markdown\n# Day 1\n```\nUse Python and/or a notebook. Keep notes in ./ order.\n"
+        "{saved}Write the date first.\n```\nMonday: Lisbon\n```\n```markdown\n# Day 1\n```\nUse Python and/or a notebook. Keep notes in ./ order.\nThen type /review and read [the guide](/docs/skills/x).\nIt reads /etc/hosts when asked.\n"
     );
     assert!(runnable_code(&prose).is_subset(&runnable_code(saved)));
 }

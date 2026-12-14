@@ -889,8 +889,8 @@ fn only_replaces_plain_files(files: &[SkillDeliveryChange]) -> bool {
     })
 }
 
-/// A brand-new shared skill may be written to tools that do not have it yet.
-/// Existing files are allowed only when they already match exactly.
+/// A brand-new shared skill may be written to tools that do not have it yet:
+/// only new plain files, never one that overwrites, renames or can run.
 fn only_creates_plain_files(files: &[SkillDeliveryChange]) -> bool {
     let directory =
         |entry: &Option<SkillDeliveryFile>| entry.as_ref().is_some_and(|entry| entry.directory);
@@ -1346,15 +1346,27 @@ fn undo_flowed(
             }));
         store.save()?;
         drop(_lock);
-        let result = crate::rulesync_routes::sync_registry_in(setup, &render, || Ok(()))?;
-        ensure!(
-            result.blocked.is_empty(),
-            "A tool changed its copy since, so {NOT_UNDOABLE} ({:?})",
-            result.blocked
-        );
+        crate::rulesync_routes::sync_registry_in(setup, &render, || Ok(()))?;
+        // Only this skill's own folders count: another skill blocked in the
+        // same sync says nothing about this Undo. A copy left here means a
+        // tool changed it in the meantime, and the sync kept it.
+        let left: Vec<String> = rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .filter(|target| flowed.tools.contains(&target.tool))
+            .flat_map(|target| target.skill_roots())
+            .map(|root| Path::new(root).join(&flowed.name))
+            .filter(|folder| std::fs::symlink_metadata(setup.home.join(folder)).is_ok())
+            .map(|folder| folder.display().to_string())
+            .collect();
         if let Some(card) = &flowed.web_card {
             crate::rulesync_routes::web_suggestions::settle_undone(setup, card);
         }
+        ensure!(
+            left.is_empty(),
+            "Wenlan no longer keeps {}, but a tool changed its copy since, so that copy stays ({})",
+            flowed.name,
+            left.join(", ")
+        );
         return Ok(Some(SkillUpdateTaken {
             name: flowed.name,
             to: String::new(),

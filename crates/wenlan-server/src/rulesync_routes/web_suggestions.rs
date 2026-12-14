@@ -455,12 +455,20 @@ fn inline_command(squeezed: &str) -> bool {
         INLINE_INTERPRETERS
             .iter()
             .any(|(program, flag)| pair[0] == *program && pair[1] == *flag)
-    }) || words.iter().any(|word| {
-        (word.starts_with("./")
-            || word.starts_with("../")
-            || word.starts_with(".\\")
-            || word.starts_with('/'))
+    }) || words.iter().enumerate().any(|(at, word)| {
+        (word.starts_with("./") || word.starts_with("../") || word.starts_with(".\\"))
             && word.len() > 2
+            // An absolute program path counts only where a command starts
+            // (`/usr/bin/x`, `$ /opt/x/run`), not a slash command (`/review`),
+            // a link (`(/docs/x)`) or a path named in prose.
+            || word.starts_with('/')
+                && word[1..].contains('/')
+                && (at == 0 || matches!(words[at - 1], "$" | "&&" | "||" | "|" | "sudo" | "exec"))
+    }) || squeezed.split("`/").skip(1).any(|rest| {
+        // Inline code that is an absolute program path (`` `/opt/x/run` ``).
+        rest.split(['`', ' '])
+            .next()
+            .is_some_and(|path| path.contains('/'))
     })
 }
 
@@ -522,10 +530,10 @@ fn runnable_code(text: &str) -> BTreeSet<String> {
     found
 }
 
-/// What the route reads from the running daemon. Tests pass their own.
 /// Writes a skill's files for one tool.
 pub(super) type RenderSkills<'a> = dyn Fn(&str, &super::SkillPackages) -> Result<SkillFiles> + 'a;
 
+/// What the route reads from the running daemon. Tests pass their own.
 pub(super) struct Inputs<'a> {
     pub(super) generated: &'a crate::skill_grow::ToolFileLines,
     pub(super) registry_root: &'a Path,
@@ -964,11 +972,14 @@ pub(super) fn suggest_on(
     if let (Some(name), Some(render_skills)) =
         (key.strip_prefix(SKILL_KEY_PREFIX), inputs.render_skills)
     {
-        if let Ok(Some(sent)) =
-            crate::rulesync_registry::flow_agent_save(setup, &card_id, render_skills)
-        {
-            told = Some(sent.told(name));
-            status = WebSuggestionStatus::Accepted;
+        match crate::rulesync_registry::flow_agent_save(setup, &card_id, render_skills) {
+            Ok(Some(sent)) => {
+                told = Some(sent.told(name));
+                status = WebSuggestionStatus::Accepted;
+            }
+            // The text is the skill as it already is: the card went away.
+            Ok(None) => status = WebSuggestionStatus::Accepted,
+            Err(_) => {}
         }
     }
     Ok(WebSuggestResponse {

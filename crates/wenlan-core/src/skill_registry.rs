@@ -410,6 +410,33 @@ pub fn front_matter_field(skill_md: &str, field: &str) -> Option<String> {
     yaml.get(field)?.as_str().map(|s| s.trim().to_string())
 }
 
+/// Whether a SKILL.md's front matter, read as YAML the way AI tools read it,
+/// may carry hooks or tool permissions: it names `hooks`, `allowed-tools` or
+/// `allowed_tools`, or it is there but cannot be read as a plain mapping.
+/// No front matter at all is `false`.
+pub fn front_matter_may_run(skill_md: &str) -> bool {
+    let Some(rest) = without_leading_bom(skill_md)
+        .trim_start()
+        .strip_prefix("---")
+    else {
+        return false;
+    };
+    let Some(end) = rest.find("\n---") else {
+        return false;
+    };
+    match serde_yaml::from_str::<serde_yaml::Value>(&rest[..end]) {
+        Ok(serde_yaml::Value::Mapping(map)) => map.keys().any(|key| {
+            !matches!(key, serde_yaml::Value::String(_))
+                || matches!(
+                    key.as_str(),
+                    Some("hooks" | "allowed-tools" | "allowed_tools")
+                )
+        }),
+        Ok(serde_yaml::Value::Null) => false,
+        _ => true,
+    }
+}
+
 /// A list field (`allowed-tools:`) of a SKILL.md's front matter: a YAML
 /// list, or one string of comma-separated entries. `None` when the field is
 /// absent or the front matter cannot be read.
