@@ -93,7 +93,7 @@ struct NewClaim {
     item_ids: Vec<String>,
     /// `(memory source id, text)` in citation order: `[n]` is `sources[n - 1]`.
     sources: Vec<(String, String)>,
-    /// Automatic grouping pins sources for creation and both attachment paths.
+    /// Scoped claims pin sources for creation and both attachment paths.
     snapshots: Vec<crate::db::CitationSourceSnapshot>,
     space: Option<String>,
     scope: ReadScope,
@@ -504,6 +504,41 @@ pub struct NewPageClaim {
     pub thin_group: bool,
 }
 
+// Both manual and automatic scoped claims must still refer to the same
+// sources when the create or attachment transaction actually runs.
+async fn scoped_source_snapshots(
+    db: &MemoryDB,
+    sources: &[(String, String)],
+    scope: &ReadScope,
+) -> Result<Vec<crate::db::CitationSourceSnapshot>, SteepError> {
+    if *scope == ReadScope::Global {
+        return Ok(Vec::new());
+    }
+    let mut snapshots = Vec::with_capacity(sources.len());
+    for (id, text) in sources {
+        let current = match db.citation_sources(std::slice::from_ref(id), scope).await {
+            Ok(mut read) => read.pop().flatten(),
+            Err(WenlanError::Validation(_)) => None,
+            Err(error) => return Err(error.into()),
+        };
+        let Some(current) = current else {
+            return Err(SteepError::CitationGate(
+                "A source is no longer available in the page's Space.".into(),
+            ));
+        };
+        // Claiming trims the ends of each chunk and caps the excerpt.
+        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if &current.snapshot.source_id != id || !words(&current.full_text).starts_with(&words(text))
+        {
+            return Err(SteepError::Changed(
+                "A source changed during grouping.".into(),
+            ));
+        }
+        snapshots.push(current.snapshot);
+    }
+    Ok(snapshots)
+}
+
 /// Hold `item_ids` (one topic) for one note and number their text.
 ///
 /// With `organize` (the caller's AI tool does the model work, no background
@@ -595,7 +630,7 @@ pub async fn claim_new_on(
         .iter()
         .flat_map(|m| m.source_ids.iter().cloned())
         .collect();
-    let texts = db.unpaged_texts(&source_ids).await?;
+    let texts = db.unpaged_texts(&source_ids, scope).await?;
     let mut joined: HashMap<String, String> = HashMap::new();
     for (source_id, _, text) in texts {
         let slot = joined.entry(source_id).or_default();
@@ -654,6 +689,7 @@ pub async fn claim_new_on(
         )));
     }
 
+    let snapshots = scoped_source_snapshots(db, &sources, scope).await?;
     // The note goes to the items' Space when they share one, else unfiled.
     let mut spaces = taken
         .iter()
@@ -692,7 +728,7 @@ pub async fn claim_new_on(
             NewClaim {
                 item_ids: claimed_items,
                 sources: sources.clone(),
-                snapshots: Vec::new(),
+                snapshots: snapshots.clone(),
                 space: space.clone(),
                 scope: scope.clone(),
                 until,
@@ -709,7 +745,7 @@ pub async fn claim_new_on(
     let read_sources = started.elapsed();
     let mut organize_work = None;
     if let Some(options) = organize {
-        match crate::steep_organize::plan(db, options, &source_ids).await {
+        match crate::steep_organize::plan(db, options, &source_ids, scope).await {
             Ok(tasks) => {
                 organize_work = crate::steep_organize::work(&tasks);
                 if let Some(claim) = holds().by_token.get_mut(&token) {
@@ -730,6 +766,29 @@ pub async fn claim_new_on(
         existing_page.as_ref().map(|page| page.page_id.as_str()),
     )
     .await;
+    if scope != &ReadScope::Global {
+        let current = match scoped_source_snapshots(db, &sources, scope).await {
+            Ok(current) => current,
+            Err(error) => {
+                holds().drop_token(&token);
+                return Err(match error {
+                    SteepError::Db(WenlanError::Validation(_))
+                    | SteepError::Db(WenlanError::Conflict(_))
+                    | SteepError::CitationGate(_) => {
+                        SteepError::Changed("a source changed or left this Space. Nothing was handed out; list and claim again".into())
+                    }
+                    other => other,
+                });
+            }
+        };
+        if current != snapshots {
+            holds().drop_token(&token);
+            return Err(SteepError::Changed(
+                "a source changed or left this Space. Nothing was handed out; list and claim again"
+                    .into(),
+            ));
+        }
+    }
     log::info!(
         "[steep-new] claim of {} sources: items {:?}, sources {:?}, organize {:?}, total {:?}",
         sources.len(),
@@ -771,7 +830,8 @@ fn renew(token: &str) -> Result<NewClaim, SteepError> {
 /// small model fetches them with nothing but the token: the main model never
 /// passes source text on. `scope` is the caller's: a Space-locked caller
 /// reads only a claim made in its Space. Needs no model.
-pub fn organize_tasks_new(
+pub async fn organize_tasks_new(
+    db: &MemoryDB,
     token: &str,
     scope: &ReadScope,
 ) -> Result<Option<SteepOrganizeWork>, SteepError> {
@@ -779,7 +839,39 @@ pub fn organize_tasks_new(
     if *scope != ReadScope::Global && claim.scope != *scope {
         return Err(SteepError::TokenGone);
     }
+    validate_claim_scope(db, token, &claim).await?;
     Ok(crate::steep_organize::work(&claim.organize))
+}
+
+async fn validate_claim_scope(
+    db: &MemoryDB,
+    token: &str,
+    claim: &NewClaim,
+) -> Result<(), SteepError> {
+    if claim.scope == ReadScope::Global {
+        return Ok(());
+    }
+    let current = match scoped_source_snapshots(db, &claim.sources, &claim.scope).await {
+        Ok(current) => current,
+        Err(error) => {
+            holds().drop_token(token);
+            return Err(match error {
+                SteepError::Db(WenlanError::Validation(_))
+                | SteepError::Db(WenlanError::Conflict(_))
+                | SteepError::CitationGate(_) => SteepError::Changed(
+                    "a source changed or left this Space since the claim. Nothing was organized; list and claim again".into(),
+                ),
+                other => other,
+            });
+        }
+    };
+    if current != claim.snapshots {
+        holds().drop_token(token);
+        return Err(SteepError::Changed(
+            "a source changed or left this Space since the claim. Nothing was organized; list and claim again".into(),
+        ));
+    }
+    Ok(())
 }
 
 /// Words too common to tell two titles apart.
@@ -1445,6 +1537,12 @@ pub async fn organize_new(
     token: &str,
     answers: &[SteepCodeAnswer],
 ) -> Result<SteepOrganizeCommitResponse, SteepError> {
+    let claim = holds()
+        .by_token
+        .get(token)
+        .cloned()
+        .ok_or(SteepError::TokenGone)?;
+    validate_claim_scope(db, token, &claim).await?;
     let (taken, unknown, sources, scope, topic) = {
         let mut holds = holds();
         holds.expire(Instant::now());
@@ -1476,7 +1574,7 @@ pub async fn organize_new(
         ..Default::default()
     };
     for (task, answer) in &taken {
-        match crate::steep_organize::apply(db, task, answer).await? {
+        match crate::steep_organize::apply(db, task, answer, &scope).await? {
             crate::steep_organize::Applied::Saved => match task.input {
                 crate::steep_organize::OrganizeInput::Classify(_) => out.classified += 1,
                 crate::steep_organize::OrganizeInput::Entities(_) => out.detected += 1,
@@ -1588,7 +1686,7 @@ async fn sources_as_claimed(
 ) -> Result<Vec<String>, SteepError> {
     let ids: Vec<String> = claim.sources.iter().map(|(id, _)| id.clone()).collect();
     let mut now_texts: HashMap<String, String> = HashMap::new();
-    for (source_id, _, text) in db.unpaged_texts(&ids).await? {
+    for (source_id, _, text) in db.unpaged_texts(&ids, &claim.scope).await? {
         let slot = now_texts.entry(source_id).or_default();
         if !slot.is_empty() {
             slot.push_str("\n\n");

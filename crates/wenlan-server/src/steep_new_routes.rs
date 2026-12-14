@@ -307,8 +307,9 @@ pub async fn handle_steep_new_tasks(
         .clone()
         .ok_or(ServerError::DbNotInitialized)?;
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
-    let organize =
-        wenlan_core::steep_new::organize_tasks_new(&req.token, &scope).map_err(steep_error)?;
+    let organize = wenlan_core::steep_new::organize_tasks_new(&db, &req.token, &scope)
+        .await
+        .map_err(steep_error)?;
     let next_step = if organize.is_some() {
         "Answer these tasks, then call steep with action \"organize\", this token, and the answers."
     } else {

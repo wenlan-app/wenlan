@@ -60821,7 +60821,19 @@ async fn a_held_point_is_not_given_to_page_writing_or_to_rule_files() {
         .await
         .unwrap();
     let ids = ["held_fact".to_string(), "held_pref".to_string()];
-    assert_eq!(db.unpaged_texts(&ids).await.unwrap().len(), 2);
+    assert_eq!(
+        db.unpaged_texts(&ids, &ReadScope::Global)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    let unfiled = db
+        .unpaged_texts(&ids, &ReadScope::Uncategorized)
+        .await
+        .unwrap();
+    assert_eq!(unfiled.len(), 1);
+    assert_eq!(unfiled[0].0, "held_pref");
     assert!(db
         .person_preferences(10)
         .await
@@ -60834,7 +60846,11 @@ async fn a_held_point_is_not_given_to_page_writing_or_to_rule_files() {
             .unwrap();
     }
     // Page writing (Steep, distill) hands its pool to AI tools.
-    assert!(db.unpaged_texts(&ids).await.unwrap().is_empty());
+    assert!(db
+        .unpaged_texts(&ids, &ReadScope::Global)
+        .await
+        .unwrap()
+        .is_empty());
     // A held preference is not written into any tool's rule file.
     assert!(!db
         .person_preferences(10)
@@ -60875,7 +60891,7 @@ async fn legacy_dream_questions_exclude_only_nights_not_undone() {
         "legacy_future_undo".into(),
         "legacy_fact".into(),
     ];
-    let texts = db.unpaged_texts(&ids).await.unwrap();
+    let texts = db.unpaged_texts(&ids, &ReadScope::Global).await.unwrap();
     assert_eq!(
         texts.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(),
         vec!["legacy_fact", "legacy_undone"]

@@ -457,6 +457,7 @@ pub async fn write_one_new_page(
             // two sources, or one long enough to stand alone.
             let reason = match error {
                 SteepError::Invalid(_) => SteepSetAsideReason::TooShort,
+                SteepError::CitationGate(_) => SteepSetAsideReason::SourcesDidNotMatch,
                 _ => SteepSetAsideReason::Other,
             };
             remember_failed(db, &topic, reason, &group).await?;
@@ -466,7 +467,7 @@ pub async fn write_one_new_page(
             }));
         }
     };
-    let outcome = land(db, llm, prompts, &claim, &scope, &topic, knowledge_path).await;
+    let outcome = land(db, llm, prompts, &claim, &topic, knowledge_path).await;
     // `commit_new` and `attach_new` end the claim; a turn that did neither
     // gives the items back.
     let _ = release_new(&claim.token);
@@ -489,57 +490,14 @@ pub async fn write_one_new_page(
     Ok(Some(NewPageTurn { outcome, more }))
 }
 
-// A title match may attach without a draft. Capture the sources before either
-// path and keep their exact versions on the claim for the write transaction.
-async fn check_automatic_sources(
-    db: &MemoryDB,
-    claim: &NewPageClaim,
-    scope: &ReadScope,
-) -> Result<(), SteepError> {
-    let mut snapshots = Vec::with_capacity(claim.sources.len());
-    for source in &claim.sources {
-        let current = match db
-            .citation_sources(std::slice::from_ref(&source.memory_id), scope)
-            .await
-        {
-            Ok(mut read) => read.pop().flatten(),
-            Err(WenlanError::Validation(_)) => None,
-            Err(error) => return Err(error.into()),
-        };
-        let Some(current) = current else {
-            return Err(SteepError::CitationGate(
-                "A source is no longer available in the page's Space.".into(),
-            ));
-        };
-        // Claiming trims the ends of each chunk and caps the excerpt.
-        let words = |text: &str| text.split_whitespace().collect::<Vec<_>>().join(" ");
-        if current.snapshot.source_id != source.memory_id
-            || !words(&current.full_text).starts_with(&words(&source.text))
-        {
-            return Err(SteepError::Changed(
-                "A source changed during grouping.".into(),
-            ));
-        }
-        snapshots.push(current.snapshot);
-    }
-    super::holds()
-        .by_token
-        .get_mut(&claim.token)
-        .ok_or(SteepError::TokenGone)?
-        .snapshots = snapshots;
-    Ok(())
-}
-
 async fn land(
     db: &MemoryDB,
     llm: &Arc<dyn LlmProvider>,
     prompts: &PromptRegistry,
     claim: &NewPageClaim,
-    scope: &ReadScope,
     topic: &str,
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<NewPageOutcome, SteepError> {
-    check_automatic_sources(db, claim, scope).await?;
     if claim.existing_page.is_some() {
         let done = attach_new(db, &claim.token, AGENT).await?;
         return Ok(done.page_id.map_or(NewPageOutcome::Failed, |page_id| {

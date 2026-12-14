@@ -615,11 +615,10 @@ async fn automatic_checks_the_source_again_before_attaching_by_title() {
         .await
         .unwrap();
     assert!(claim.existing_page.is_some());
-    super::check_automatic_sources(&db, &claim, &scope)
-        .await
-        .unwrap();
-    // Move the second source after grouping, without changing its text.
+    // Move out and back so both the text and the Space still match.
+    // Only the transaction's snapshot check can catch the new version.
     db.update_memory_space("moved_b", "other").await.unwrap();
+    db.update_memory_space("moved_b", "test").await.unwrap();
     let result = super::attach_new(&db, &claim.token, "steep").await;
     assert!(
         matches!(
