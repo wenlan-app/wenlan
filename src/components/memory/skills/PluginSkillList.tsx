@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { Code, FileText, GithubLogo, GoogleDriveLogo, MagnifyingGlass, NotionLogo, Palette, Plug, PuzzlePiece, Scroll, SlackLogo, VideoCamera } from "@phosphor-icons/react";
+import { Airplane, Browser, ChartLineUp, Code, Desktop, FileText, GithubLogo, GoogleDriveLogo, MagnifyingGlass, NotionLogo, Palette, Plug, PuzzlePiece, Scroll, SlackLogo, TerminalWindow, VideoCamera } from "@phosphor-icons/react";
 import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { PluginSkills } from "../../../lib/tauri";
@@ -60,7 +60,23 @@ export function bundledCount(rows: readonly PluginSkills[], query = "", tool: st
 const marks = new Map([["notion", NotionLogo], ["github", GithubLogo], ["google-drive", GoogleDriveLogo], ["slack", SlackLogo]]);
 
 const symbols = { plugin: PuzzlePiece, connector: Plug, skill: Scroll, video: VideoCamera,
-  design: Palette, docs: FileText, code: Code, search: MagnifyingGlass };
+  design: Palette, docs: FileText, code: Code, search: MagnifyingGlass, browser: Browser,
+  terminal: TerminalWindow, analytics: ChartLineUp, computer: Desktop, travel: Airplane };
+
+function symbolFor(name: string, kind: "skill" | "connector" | "plugin"): keyof typeof symbols {
+  const title = name.toLowerCase();
+  if (/video|movie|film|clip/.test(title)) return "video";
+  if (/design|colou?r|illustrat|brand|(?:^|[-_])art(?:$|[-_])/.test(title)) return "design";
+  if (/browser/.test(title)) return "browser";
+  if (/computer|desktop/.test(title)) return "computer";
+  if (/terminal|repl|shell|[-_]cli/.test(title)) return "terminal";
+  if (/docs?|write|read|note|page/.test(title)) return "docs";
+  if (/analytics|metrics|seo/.test(title)) return "analytics";
+  if (/search|find|query|keyword/.test(title)) return "search";
+  if (/travel|flight/.test(title)) return "travel";
+  if (/code|dev|program/.test(title)) return "code";
+  return kind;
+}
 
 function LocalImage({ src, children }: { readonly src: string; readonly children: ReactNode }) {
   const [failed, setFailed] = useState(false);
@@ -73,14 +89,7 @@ export function DirectoryMark({ name, iconPng, skill = false, connector = false,
   const id = name.toLowerCase().replace(/\s+/g, "-");
   const Mark = marks.get(id);
   const tool = targetAgentId(id);
-  const title = (fallbackFor ?? name).toLowerCase();
-  const fallbackKind = skill
-    ? /video|movie|film|clip/.test(title) ? "video"
-      : /design|colou?r|illustrat|(?:^|[-_])art(?:$|[-_])/.test(title) ? "design"
-      : /doc|write|read|note|page/.test(title) ? "docs"
-      : /code|dev|program|terminal/.test(title) ? "code"
-      : /search|find|research|query/.test(title) ? "search" : "skill"
-    : connector ? "connector" : "plugin";
+  const fallbackKind = symbolFor(fallbackFor ?? name, skill ? "skill" : connector ? "connector" : "plugin");
   const Fallback = symbols[fallbackKind];
   const symbol = <Fallback className="plugin-directory-fallback" data-fallback={fallbackKind} size={30} />;
   // A standalone skill named after a tool need not be published by that tool.
