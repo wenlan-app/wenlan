@@ -86,7 +86,7 @@ export const QUERY_TOOLS = new Set(['brief', 'recall', 'get_page_sources', 'read
 /** Extra tools a write grant may call, beyond QUERY_TOOLS. */
 export const WEB_WRITE_TOOLS = new Set(['report_space_rule_use', 'read_page', 'list_pages', 'capture', 'write_page', 'rename_page', 'forget', 'delete_page', 'update_brief', 'handoff']);
 /** Read and suggest changes to the owner's own rules and skills, only for a whole-library write grant. */
-export const OWNER_TOOLS = new Set(['read_personal_rules', 'propose_personal_rules', 'read_skill', 'save_skill']);
+export const OWNER_TOOLS = new Set(['read_personal_rules', 'propose_personal_rules', 'read_skill', 'save_skill', 'withdraw_skill']);
 /** The owner's answer to a waiting rule change, only for a whole-library write
  * grant. `ask_to_sync_rules` puts the question in front of the person;
  * `answer_rule_plan` is the card's button. The MCP server counts a yes only
