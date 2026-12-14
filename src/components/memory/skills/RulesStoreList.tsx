@@ -1125,9 +1125,11 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
   const isSome = isSomeTools;
   // The search reads a tile's title, its tag and every rule in it.
   const spaceNames = [...new Set(entries.flatMap((entry) => typeof entry.where === "string" ? [entry.where] : []))].sort((a, b) => a.localeCompare(b));
+  const spaces = spaceNames.map((name) => ({ name, count: ruleTotal(entries.filter((entry) => entry.where === name)) }))
+    .filter(({ count }) => count > 0);
   // A chosen chip (a Space, Pages, Shared, Only some tools) that no longer has anything falls back to All, so the page is never left blank with no chip pressed.
   // The same number that shows or hides the chip decides it.
-  const placeCount = place.kind === "space" ? (spaceNames.includes(place.name) ? 1 : 0)
+  const placeCount = place.kind === "space" ? (spaces.find(({ name }) => name === place.name)?.count ?? 0)
     : place.kind === "pages" ? ruleTotal(entries.filter(isPageOnly))
     : place.kind === "everywhere" ? ruleTotal(entries.filter((entry) => entry.where === null))
     : place.kind === "some" ? ruleTotal(entries.filter(isSome)) : 1;
@@ -1155,7 +1157,7 @@ export function RulesStoreList({ showStore, spacePages, pages, toolIds = [], wai
       <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.store.search")} />
       {ownTiles && <ToolFilterChips all={ruleTotal(entries)} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.store.filterLabel")}
         everywhere={ruleTotal(entries.filter((entry) => entry.where === null))} some={ruleTotal(entries.filter(isSome))} pages={ruleTotal(entries.filter(isPageOnly))} place={shownPlace} onPlace={setPlace}
-        spaces={spaceNames.map((name) => ({ name, count: ruleTotal(entries.filter((entry) => entry.where === name)) }))}
+        spaces={spaces}
         tools={[...tools].sort(([a], [b]) => a.localeCompare(b)).map(([name, id]) => ({ name, id, count: ruleTotal(entries.filter((entry) => matches(entry, name))) }))} />}
       {received && shownTeams.size > 0 && <ReceivedStateLines received={received} teams={shownTeams} />}
       <ul className="skills-list-tiles">

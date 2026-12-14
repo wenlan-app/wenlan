@@ -103,15 +103,16 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect(chip).toHaveTextContent(/^research$/);
     expect(chip).toHaveAttribute("data-where", "space");
   });
-  it("UX-SKILL-19: a chosen Space that no longer has a rules page falls back to All", async () => {
+  it("UX-SKILL-19: a chosen Space that no longer has rules falls back to All", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const page = (id: string, title: string) => ({ id, title, content: "- Cite the source.", space: null }) as unknown as Page;
-    const list = (spaces: string[]) => <QueryClientProvider client={client}><RulesStoreList onOpen={() => {}} showStore={false} pages={[]} openPage={() => {}} openMenu={() => {}}
-      spacePages={spaces.map((space) => ({ page: page(space, `How I work — ${space}`), label: space, space }))} /></QueryClientProvider>;
-    const view = render(list(["research", "writing"]));
+    const page = (id: string, content: string) => ({ id, title: `How I work — ${id}`, content, space: null }) as unknown as Page;
+    const list = (research: string) => <QueryClientProvider client={client}><RulesStoreList onOpen={() => {}} showStore={false} pages={[]} openPage={() => {}} openMenu={() => {}}
+      spacePages={["research", "writing"].map((space) => ({ page: page(space, space === "research" ? research : "- Keep it short."), label: space, space }))} /></QueryClientProvider>;
+    const view = render(list("- Cite the source."));
     await userEvent.click(screen.getByRole("button", { name: "research · 1" }));
     expect(document.querySelectorAll(".skills-list-tiles > .skills-list-tile")).toHaveLength(1);
-    view.rerender(list(["writing"]));
+    view.rerender(list(""));
+    expect(screen.queryByRole("button", { name: "research · 0" })).toBeNull();
     expect(screen.getByRole("button", { name: "All · 1" })).toHaveAttribute("aria-pressed", "true");
     expect(document.querySelector('[data-page-id="writing"]')).not.toBeNull();
   });
@@ -120,7 +121,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     const section = await rulesTileSection();
     const tiles = () => [...section.querySelectorAll<HTMLElement>(".skills-list-tiles > .skills-list-tile")];
     const total = tiles().length;
-    const box = within(section).getByRole("searchbox", { name: "Search your rules" });
+    const box = within(section).getByRole("searchbox", { name: "Search rules" });
     await userEvent.type(box, "delegation");
     expect(tiles().map((tile) => tile.querySelector(".skills-tile-title")?.textContent)).toEqual(["Delegation"]);
     await userEvent.clear(box);
@@ -474,7 +475,12 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
   });
 
   it("UX-SKILL-19: lists shared and tool-only rules as tagged tiles, one line per Space, and no skills", async () => {
-    const handlers = mount();
+    const owner = createOwnerRulesFixture();
+    const handlers = mount(false, (command, args, clear) => {
+      const answer = owner(command, args, clear);
+      if (command !== "list_pages" && command !== "list_pages_explicit_browse") return answer;
+      return (answer as Page[]).map((page) => page.id === "owner-how-research" ? { ...page, content: "- Cite the source." } : page);
+    });
     const store = await rulesTileSection();
     const all = within(store).getByRole("button", { name: /^All · \d+$/ });
     expect(all).toHaveAttribute("aria-pressed", "true");
@@ -526,7 +532,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     expect([...store.querySelectorAll(".skills-list-tiles > .skills-list-tile")].every((tile) => tile.getAttribute("data-reach") === "shared")).toBe(true);
     expect(store.querySelectorAll('.skills-tile-where[data-where="space"]')).toHaveLength(0);
     expect(store.querySelector('[data-page-id="owner-how-research"]')).toBeNull();
-    await userEvent.click(within(store).getByRole("button", { name: /^research · \d+$/ }));
+    await userEvent.click(within(store).getByRole("button", { name: "research · 1" }));
     expect([...store.querySelectorAll(".skills-list-tiles > .skills-list-tile")].map((tile) => tile.getAttribute("data-page-id"))).toEqual(["owner-how-research"]);
     // A Space and a tool that share nothing say so, and the chip naming the tool clears it.
     await userEvent.click(within(store).getByRole("button", { name: /^Claude Code · \d+$/ }));
@@ -540,7 +546,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
 
     const research = store.querySelector<HTMLElement>('[data-page-id="owner-how-research"]')!;
     expect(research.querySelector(".skills-tile-where")).toHaveTextContent(/^research$/);
-    await userEvent.click(within(research).getByRole("button", { name: /How I work — research/ }));
+    await userEvent.click(within(research).getByRole("button", { name: /Cite the source\./ }));
     expect(handlers.onOpenPage).toHaveBeenCalledWith(expect.objectContaining({ id: "owner-how-research" }));
     // The 37 skills belong on Skills.
     expect(screen.queryByText("orca-cli")).toBeNull();
@@ -1846,9 +1852,9 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     mountTabs(living([{ space: "everyone", markdown: TEAM_TEXT }]));
     await shareDelegation(await rulesTileSection());
     let section = await backToList();
-    await userEvent.type(within(section).getByRole("searchbox", { name: "Search your rules" }), "d");
+    await userEvent.type(within(section).getByRole("searchbox", { name: "Search rules" }), "d");
     expect(screen.queryByText(/^Shared “Delegation”/)).toBeNull();
-    await userEvent.clear(within(section).getByRole("searchbox", { name: "Search your rules" }));
+    await userEvent.clear(within(section).getByRole("searchbox", { name: "Search rules" }));
     const tab = await openTile(section, OWN_DELEGATION);
     await userEvent.click(within(tab).getByRole("button", { name: "Stop sharing everywhere" }));
     await screen.findByText("Stopped sharing “Delegation” everywhere.");

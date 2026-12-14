@@ -65,14 +65,16 @@ describe("rules applied line", () => {
     expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
   });
 
-  it("See them lists the rules Wenlan stopped sending, and Undo stays", () => {
+  it("the sentence opens and closes the list of rules Wenlan stopped sending, and Undo stays", () => {
     renderLine([{ ...out, count: 2, texts: ["Cite the source.", "Keep it short."] }]);
     expect(screen.queryByText("Cite the source.")).toBeNull();
-    fireEvent.click(screen.getByRole("button", { name: "See them" }));
+    const sentence = screen.getByRole("button", { name: "Wenlan stopped sending 2 rules that weren't your own words" });
+    fireEvent.click(sentence);
+    expect(sentence).toHaveAttribute("aria-expanded", "true");
     expect(screen.getByText("Cite the source.")).toBeTruthy();
     expect(screen.getByText("Keep it short.")).toBeTruthy();
     expect(screen.getByRole("button", { name: "Undo" })).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Hide them" }));
+    fireEvent.click(sentence);
     expect(screen.queryByText("Cite the source.")).toBeNull();
   });
 
@@ -94,6 +96,15 @@ describe("rules applied line", () => {
     fireEvent.click(screen.getByRole("button", { name: "Undo" }));
     await waitFor(() => expect(api.undo).toHaveBeenCalledWith("a1"));
     expect(await screen.findByText("Put your rules back as they were.")).toBeTruthy();
+  });
+
+  it("folds changes by the same tool and undoes only the chosen change", async () => {
+    renderLine([1, 2, 3, 4, 5].map((at) => ({ id: `c${at}`, kind: "changed", by: "Codex", count: 2, at })));
+    fireEvent.click(screen.getByRole("button", { name: "Codex changed your rules 5 times" }));
+    const buttons = screen.getAllByRole("button", { name: "Undo" });
+    fireEvent.click(buttons[2]);
+    await screen.findByRole("status");
+    expect({ buttons: buttons.length, calls: api.undo.mock.calls }).toEqual({ buttons: 5, calls: [["c3"]] });
   });
 
   it("Undo sends the change's id once and says it will not be done again", async () => {
