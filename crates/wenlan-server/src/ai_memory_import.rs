@@ -328,6 +328,15 @@ async fn follow_with_facts(
         let Some(model) = model.filter(|_| found.contains(&row.key)) else {
             continue;
         };
+        // A hold another note shares is left as it is, without asking.
+        if held.as_ref().is_some_and(|id| {
+            ledger.iter().any(|other| {
+                other.key != row.key
+                    && matches!(&other.decided, Decided::Conflict { held: Some(other_id), .. } if other_id == id)
+            })
+        }) {
+            continue;
+        }
         if model_up.is_none() {
             let probe = seen
                 .found
@@ -532,10 +541,8 @@ async fn follow_with_facts(
         return result;
     };
     let current = db.ai_memory_ledger().await.map_err(err)?;
-    let model_answered = result.as_ref().is_ok_and(|pass| {
-        let c = &pass.counts;
-        c.added + c.already + c.conflicts + c.not_knowledge + c.updated > 0
-    });
+    // The model answered when asked at the start of this pass.
+    let model_answered = model_up == Some(true);
     for (row, reason, content) in retried {
         if gates::key_tool(&row.key)
             .is_some_and(|tool| following.stopped.iter().any(|name| name == tool.as_str()))
@@ -544,9 +551,8 @@ async fn follow_with_facts(
         }
         // Only a verdict on the disagreement lifts an old hold. With none (a
         // failed call, an unusable answer, the note set aside as not
-        // knowledge) the hold comes back. It is marked as judged only when
-        // the model answered in this pass; when every call failed it is
-        // tried again after a pass that works.
+        // knowledge) the hold comes back, marked as judged: it was tried
+        // once in a pass where the model answered.
         let unjudged = match current.iter().find(|existing| existing.key == row.key) {
             None => true,
             Some(existing) => existing.decided == Decided::NotKnowledge,
