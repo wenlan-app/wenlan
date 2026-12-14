@@ -125,6 +125,12 @@ fn parser_requires_an_exact_quote_from_the_bound_revision_and_records_provenance
 
 #[test]
 fn parser_rejects_never_always_and_do_not_polarity_flips() {
+    let quote = "deploy on Fridays.";
+    assert!(parse_grow(
+        &candidate_json("rule", quote, quote),
+        &[page("Decision", "Never deploy on Fridays.", 1, 1)],
+    )
+    .is_empty());
     let cases = [
         (
             "Never publish without approval.",
@@ -335,7 +341,7 @@ fn rules_page_reconciliation_does_not_promote_an_agent_page_edit() {
 
 #[test]
 fn old_skill_suggestions_keep_candidate_indices_and_require_exact_line_match() {
-    let candidates = vec![
+    let mut candidates = vec![
         OldSkillCandidate {
             line: line(
                 SkillLineKind::Rule,
@@ -364,7 +370,8 @@ fn old_skill_suggestions_keep_candidate_indices_and_require_exact_line_match() {
             newer_than_skill: false,
         },
     ];
-    let existing = "---\nname: ship\n---\n- Merge directly to main.\n";
+    let existing = "---\nname: ship\n---\n- Merge directly to main.\n\
+                    - A launch acknowledgement is not proof of completion in dry runs.\n";
     let raw = r#"{"suggestions":[
       {"candidate":"C1","old_line":"- Merge directly to main.","conflict":true,"new_pitfall":false,"reason":"The approved rules record a newer landing decision."},
       {"candidate":"C0","old_line":"","conflict":false,"new_pitfall":false,"reason":"Style only."},
@@ -377,6 +384,17 @@ fn old_skill_suggestions_keep_candidate_indices_and_require_exact_line_match() {
     assert_eq!(suggestions[0].old_line, "- Merge directly to main.");
     assert_eq!(suggestions[1].source_rule_id, "rule-pitfall");
     assert!(suggestions[1].old_line.is_empty());
+
+    let duplicate = format!("{existing}- a launch acknowledgement is not proof of completion.\n");
+    let remaining = parse_old_skill_suggestions(raw, "ship", &duplicate, &candidates);
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].source_rule_id, "rule-decision");
+
+    candidates[2].line.text.push_str(" Check the result.");
+    let duplicate = format!("{existing}- {}\n", candidates[2].line.text);
+    let remaining = parse_old_skill_suggestions(raw, "ship", &duplicate, &candidates);
+    assert_eq!(remaining.len(), 1);
+    assert_eq!(remaining[0].source_rule_id, "rule-decision");
 
     let invalid_position = r#"{"suggestions":[
       {"candidate":"C9","old_line":"- Merge directly to main.","conflict":true,"new_pitfall":false,"reason":"Unknown candidate."}
@@ -1565,6 +1583,20 @@ fn a_quote_finds_the_sentences_it_was_taken_from() {
         vec![1, 2]
     );
     assert!(sentences_quoted("Deploy on Mondays.", &sentences).is_empty());
+    assert!(sentences_quoted(
+        "Run the narrow test first. Invent another rule.",
+        &sentences
+    )
+    .is_empty());
+    let mixed = ["Never deploy on Fridays.", "Deploy on Fridays."];
+    assert_eq!(sentences_quoted("Deploy on Fridays", &mixed), vec![1]);
+    assert!(sentences_quoted("Deploy on Fridays", &mixed[..1]).is_empty());
+    let question = "Deploy on Fridays?";
+    assert!(!whole_sentence_matches("Deploy on Fridays? No.", mixed[1]));
+    assert!(!whole_sentence_matches(mixed[1], question));
+    assert!(!whole_sentence_matches("週五部署？不行。", "週五部署。"));
+    assert!(!whole_sentence_matches("週五部署！?", "週五部署。"));
+    assert_eq!(sentences_quoted(mixed[1], &[question, mixed[1]]), vec![1]);
 }
 
 /// UX-CHAT-5: what the person told their tools has its own section and its

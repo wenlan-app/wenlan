@@ -24,6 +24,7 @@ struct Scripted {
     body: String,
     calls: AtomicUsize,
     labels: Mutex<Vec<String>>,
+    prompts: Mutex<Vec<String>>,
 }
 
 impl Scripted {
@@ -33,6 +34,7 @@ impl Scripted {
             body: body.to_string(),
             calls: AtomicUsize::new(0),
             labels: Mutex::new(Vec::new()),
+            prompts: Mutex::new(Vec::new()),
         })
     }
 
@@ -45,6 +47,10 @@ impl Scripted {
 impl LlmProvider for Scripted {
     async fn generate(&self, request: LlmRequest) -> Result<String, LlmError> {
         self.calls.fetch_add(1, Ordering::SeqCst);
+        self.prompts
+            .lock()
+            .unwrap()
+            .push(request.user_prompt.clone());
         let label = request.label.unwrap_or_default();
         self.labels.lock().unwrap().push(label.clone());
         Ok(if label == "steep_new_group" {
@@ -518,4 +524,110 @@ async fn the_paid_page_count_persists_for_the_day_and_starts_again_the_next_day(
     assert_eq!(note_paid_new_pages(&db, "2026-11-11", 1).await.unwrap(), 1);
     assert_eq!(paid_new_pages_on(&db, "2026-11-10").await.unwrap(), 0);
     assert_eq!(PAID_NEW_PAGES_PER_DAY, 8);
+}
+
+#[tokio::test]
+async fn automatic_groups_only_one_space_and_leaves_other_spaces_waiting() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp() + 60;
+    row(&db, "sg_a", BREAD_1, "folder", now).await;
+    row(&db, "sg_b", BREAD_2, "folder", now - 1).await;
+    row(&db, "sg_other", "Other space secret", "folder", now - 2).await;
+    db.update_memory_space("sg_other", "other").await.unwrap();
+    let model = Scripted::new("TOPIC: Sourdough timing\nITEMS: sg_a, sg_b", BODY);
+    let done = turn(&db, &model).await.unwrap();
+    assert!(matches!(done.outcome, NewPageOutcome::Written { .. }));
+    assert!(done.more);
+    assert_eq!(waiting(&db, "sg_").await, vec!["sg_other"]);
+    assert!(model
+        .prompts
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|prompt| !prompt.contains("Other space secret")));
+
+    let next = Scripted::new("TOPIC: Other\nITEMS: sg_other", "");
+    let last = turn(&db, &next).await.expect("the other Space gets a turn");
+    assert!(!last.more);
+    let prompts = next.prompts.lock().unwrap();
+    assert!(prompts[0].contains("Other space secret"));
+    assert!(!prompts[0].contains("Sourdough timing"));
+}
+
+#[tokio::test]
+async fn automatic_keeps_only_unfiled_sections_and_ignores_other_space_titles() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp() + 60;
+    row(&db, "sgu_doc::1", BREAD_1, "folder", now).await;
+    row(&db, "sgu_b", BREAD_2, "folder", now - 1).await;
+    row(&db, "sgu_doc::0", "Foreign folded text", "folder", now - 2).await;
+    db.update_memory_space("sgu_doc::0", "other").await.unwrap();
+    db.update_memory_space_opt("sgu_doc::1", None)
+        .await
+        .unwrap();
+    db.update_memory_space_opt("sgu_b", None).await.unwrap();
+    db.insert_page(
+        "sgu_page",
+        "Sourdough timing",
+        None,
+        "Other page",
+        None,
+        Some("other"),
+        &[],
+        &chrono::Utc::now().to_rfc3339(),
+    )
+    .await
+    .unwrap();
+    let model = Scripted::new("TOPIC: Sourdough timing\nITEMS: sgu_doc, sgu_b", BODY);
+    let done = turn(&db, &model).await.unwrap();
+    assert!(
+        matches!(done.outcome, NewPageOutcome::Written { .. }),
+        "{done:?}"
+    );
+    let prompts = model.prompts.lock().unwrap();
+    assert!(prompts
+        .iter()
+        .all(|prompt| !prompt.contains("Foreign folded text")));
+    assert!(!prompts[0].contains("Sourdough timing"));
+}
+
+#[tokio::test]
+async fn automatic_checks_the_source_again_before_attaching_by_title() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().timestamp();
+    row(&db, "moved_a", BREAD_1, "folder", now).await;
+    row(&db, "moved_b", BREAD_2, "folder", now).await;
+    db.insert_page(
+        "moved_page",
+        "Starter",
+        None,
+        "Original",
+        None,
+        Some("test"),
+        &[],
+        &chrono::Utc::now().to_rfc3339(),
+    )
+    .await
+    .unwrap();
+    let scope = ReadScope::Space("test".into());
+    let ids = ["moved_a".into(), "moved_b".into()];
+    let claim = super::claim_new_on(&db, &scope, &ids, None, Some("Starter"))
+        .await
+        .unwrap();
+    assert!(claim.existing_page.is_some());
+    // Move out and back so both the text and the Space still match.
+    // Only the transaction's snapshot check can catch the new version.
+    db.update_memory_space("moved_b", "other").await.unwrap();
+    db.update_memory_space("moved_b", "test").await.unwrap();
+    let result = super::attach_new(&db, &claim.token, "steep").await;
+    assert!(
+        matches!(
+            result,
+            Err(crate::steep::SteepError::Db(crate::WenlanError::Conflict(
+                _
+            )))
+        ),
+        "{result:?}"
+    );
+    assert!(db.get_page_evidence("moved_page").await.unwrap().is_empty());
 }

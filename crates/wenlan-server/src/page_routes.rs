@@ -2670,6 +2670,7 @@ pub async fn handle_update_page(
                 preserve_source_links: false,
                 research_write: None,
                 citation_snapshots: Vec::new(),
+                steep_sources: None,
                 minor: minor.unwrap_or(false),
                 actor: "human".to_string(),
                 marks: Vec::new(),
@@ -3255,6 +3256,7 @@ async fn handle_refresh_page_inner(
                 member_projected_body: !private,
                 research_write: research_write.clone(),
                 citation_snapshots: Vec::new(),
+                steep_sources: None,
                 minor: req.minor.unwrap_or(false),
                 actor: proposer.unwrap_or("unknown").to_string(),
                 marks: req

@@ -3,7 +3,7 @@ import type {
   AdoptedSkillUpdate, PullbackCard, PullbackDecision, RulesAdoptionPlan,
   RulesReviewItem, RulesSetupStatus, RulesSyncReport, TeamRulesHostProposal, TeamRulesReceived, TeamRulesShared, TeamSkillsShared, ToolRulesDelivery,
 } from "../src/lib/tauri";
-import { createOwnerRulesFixture, HOSTED_SKILLS_TEAM_STATUS, HOSTED_TEAM_STATUS, hostedTeamRules, hostedTeamSkills, ownerOffers, ownerOwnChange, teammateReceivedRules, teammateReceivedSkills } from "./rulesOwnerFixture";
+import { createOwnerRulesFixture, HOSTED_SKILLS_TEAM_STATUS, HOSTED_TEAM_STATUS, hostedLockableRules, LOCKS_TEAM_STATUS, hostedTeamRules, hostedTeamSkills, ownerOffers, ownerOwnChange, teammateReceivedRules, teammateReceivedSkills } from "./rulesOwnerFixture";
 
 export const rulesSetupStates = [
   { id: "synced", label: "In sync" },
@@ -12,6 +12,7 @@ export const rulesSetupStates = [
   { id: "ownerskills", label: "Real-shape setup · Skills page" },
   { id: "ownerwait", label: "Real-shape setup · rules wait on a skill" },
   { id: "owneroffers", label: "Team owner · teammates offer changes" },
+  { id: "ownerlocks", label: "Team owner · lock and unlock team rules" },
   { id: "teammate", label: "Teammate · team rules received" },
   { id: "teammatesyncoff", label: "Teammate · team rules received, tool sync off" },
   { id: "teammateunreachable", label: "Teammate · a team server not reached" },
@@ -185,6 +186,27 @@ export function createRulesSetupFixture() {
           hosted = { ...team, scopes: team.scopes.map((scope) => scope.space === offer.space ? { ...scope, markdown: offer.markdown, head: `head-${offer.id}` } : scope) };
         }
         return { space: offer.space, accepted: !!args?.accept };
+      }
+      return owner(command, args, true);
+    }
+    if (state === "ownerlocks") {
+      // The team owner's computer (UX-RULE-SHARE-8): a lock or an unlock changes only this page's copy.
+      const team = (): TeamRulesShared => hosted ??= hostedLockableRules();
+      if (command === "team_status") return LOCKS_TEAM_STATUS;
+      if (command === "team_rules_shared") return team();
+      if (command === "team_rules_proposals") return [];
+      if (command === "team_rules_lock" || command === "team_rules_unlock") {
+        const lock = command === "team_rules_lock";
+        const at = new Date().toISOString();
+        const page = team().scopes.find((scope) => scope.space === args?.space);
+        const was = [...page?.locked ?? [], ...page?.inactive ?? []].find((item) => item.heading === args?.heading);
+        // As the team server: the lock the page saw is the lock there now, or nothing changes.
+        if ((was?.at ?? "") !== args?.undo) throw new Error(JSON.stringify({ error: "Someone else locked or unlocked this rule since you last saw it, so nothing changed.", code: "changed_since" }));
+        hosted = { ...team(), scopes: team().scopes.map((scope) => scope !== page ? scope : { ...scope,
+          inactive: (scope.inactive ?? []).filter((item) => item.heading !== args?.heading),
+          locked: [...(scope.locked ?? []).filter((item) => item.heading !== args?.heading),
+            ...lock ? [{ heading: String(args?.heading), reason: args?.reason as "safety" | "permissions", by: "Sam", at }] : []] }) };
+        return { space: args?.space, heading: args?.heading, locked: lock, reason: lock ? args?.reason : undefined, at: lock ? at : undefined, was: was?.reason };
       }
       return owner(command, args, true);
     }

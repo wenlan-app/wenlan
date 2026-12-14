@@ -6,7 +6,7 @@ use crate::error::WenlanError;
 use crate::read_scope::ReadScope;
 use wenlan_types::{SkillBorrowRecord, SkillLine, SkillReportKind, SkillSuggestion};
 
-const LEDGER: &str = "skills";
+pub(crate) const LEDGER: &str = "skills";
 const SPACE_PREFIX: &str = "space:";
 const SUGGESTION_PREFIX: &str = "suggestion:";
 const FILE_PREFIX: &str = "file:";
@@ -455,7 +455,7 @@ impl MemoryDB {
         said: Option<&str>,
         authored: Option<&str>,
     ) -> Result<bool, WenlanError> {
-        let matches = |words: &str| !text.trim().is_empty() && words.contains(text.trim());
+        let matches = |words: &str| crate::skill_grow::whole_sentence_matches(words, text);
         if said.is_some_and(matches) || authored.is_some_and(matches) {
             return Ok(true);
         }

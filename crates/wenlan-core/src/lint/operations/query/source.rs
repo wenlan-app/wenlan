@@ -42,7 +42,7 @@ pub(super) async fn load(
             && mtime >= 0
             && !hash.trim().is_empty()
             && ages.observe(last_sync, context.clock().epoch_seconds())
-            && (!config.captured || config.configured_ids.contains(&source_id));
+            && (!config.captured || config.has_source_owner(&source_id));
         if !valid {
             sync_invalid = sync_invalid.saturating_add(1);
             if let Ok(offset) = usize::try_from(sync_count) {

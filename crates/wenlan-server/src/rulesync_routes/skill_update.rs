@@ -1201,10 +1201,10 @@ mod tests {
     #[test]
     fn ux_skill_41_a_failed_write_keeps_the_old_version_and_sync_restores_it() {
         use std::os::unix::fs::PermissionsExt;
-        struct ReadOnly(std::path::PathBuf);
+        struct ReadOnly(std::path::PathBuf, fs::Permissions);
         impl Drop for ReadOnly {
             fn drop(&mut self) {
-                let _ = fs::set_permissions(&self.0, fs::Permissions::from_mode(0o755));
+                let _ = fs::set_permissions(&self.0, self.1.clone());
             }
         }
         let f = installed();
@@ -1212,8 +1212,9 @@ mod tests {
         let shown = plan(&f, &change).unwrap();
         let folder = f.setup.home.join(".agents/skills/notes");
         let docs = folder.join("docs");
+        let original_permissions = fs::metadata(&docs).unwrap().permissions();
         fs::set_permissions(&docs, fs::Permissions::from_mode(0o555)).unwrap();
-        let guard = ReadOnly(docs.clone());
+        let guard = ReadOnly(docs.clone(), original_permissions);
         let probe = docs.join("probe");
         if fs::write(&probe, "").is_ok() {
             let _ = fs::remove_file(probe);

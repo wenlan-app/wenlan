@@ -573,3 +573,156 @@ async fn active_entity_shadow_needs_no_markdown_projection() {
     let snapshot = db.open_lint_snapshot().await.unwrap();
     assert!(!has_active_pages(&snapshot).await.unwrap());
 }
+
+#[test]
+fn archive_only_projection_requires_writer_evidence() {
+    let base = serde_json::json!({
+        "schema_version": 2,
+        "pages": {},
+        "archived_from": {"page_a": "folder/a.md"},
+        "archived_versions": {"page_a": 2}
+    });
+    let valid = "---\norigin_id: page_a\norigin_version: 1\n---\nbody\n";
+    for selected in [false, true] {
+        let (_root, scan) = scan(Some(&base.to_string()), &[("archive/a.md", valid)]);
+        let result = evaluate_identity(&scan, &[page("page_a", "archived", 2)], selected)
+            .result(IDENTITY_ID, 0)
+            .unwrap();
+        assert_eq!(result.outcome(), LintOutcome::Pass, "selected={selected}");
+    }
+    let cases = [
+        (base.clone(), "archive/moved.md", valid, "archived", 2),
+        (
+            serde_json::json!({"schema_version":2,"pages":{},"archived_from":{"page_a":"a.md"},"archived_versions":{"page_a":2},"member_archived_files":{"page_a":"Team/__wenlan_member_archive_v1__/a.md"}}),
+            "archive/a.md",
+            valid,
+            "archived",
+            2,
+        ),
+        (base.clone(), "archive/a.md", valid, "active", 2),
+        (base.clone(), "archive/a.md", valid, "archived", 3),
+        (
+            serde_json::json!({"schema_version":2,"pages":{},"archived_from":{"page_a":"folder/a.md"},"archived_versions":{"page_a":4}}),
+            "archive/a.md",
+            valid,
+            "archived",
+            4,
+        ),
+        (
+            base.clone(),
+            "archive/a.md",
+            "---\norigin_id: page_a\norigin_version: 3\n---\n",
+            "archived",
+            2,
+        ),
+        (
+            base.clone(),
+            "archive/a.md",
+            "---\norigin_id: page_a\norigin_version: bad\n---\n",
+            "archived",
+            2,
+        ),
+        (
+            serde_json::json!({"schema_version":2,"pages":{}}),
+            "archive/a.md",
+            valid,
+            "archived",
+            2,
+        ),
+        (
+            serde_json::json!({"schema_version":2,"pages":{},"archived_from":{"page_a":"../a.md"},"archived_versions":{"page_a":2}}),
+            "archive/a.md",
+            valid,
+            "archived",
+            2,
+        ),
+    ];
+    for (state, path, content, status, version) in cases {
+        let (_root, scan) = scan(Some(&state.to_string()), &[(path, content)]);
+        assert_eq!(
+            outcome(evaluate_identity(
+                &scan,
+                &[page("page_a", status, version)],
+                false
+            ))
+            .0,
+            LintOutcome::Finding,
+            "{state} {path} {status} {version}"
+        );
+    }
+    let (_root, scan) = scan(
+        Some(&base.to_string()),
+        &[("archive/a.md", valid), ("copy.md", valid)],
+    );
+    assert_eq!(
+        outcome(evaluate_identity(
+            &scan,
+            &[page("page_a", "archived", 2)],
+            false
+        ))
+        .0,
+        LintOutcome::Finding
+    );
+}
+
+#[test]
+fn archive_writer_names_need_occupied_preceding_files() {
+    let valid = "---\norigin_id: page_a\norigin_version: 1\n---\nbody\n";
+    for (source, path, preceding) in [
+        ("folder/a.md", "archive/a-2.md", Some("archive/a.md")),
+        ("folder/index.md", "archive/index-page.md", None),
+    ] {
+        let state = serde_json::json!({"schema_version": 2, "pages": {},
+            "archived_from": {"page_a": source}, "archived_versions": {"page_a": 2}})
+        .to_string();
+        let mut files = vec![(path, valid)];
+        if let Some(path) = preceding {
+            files.push((path, "older file"));
+        }
+        let (_root, scan) = scan(Some(&state), &files);
+        for selected in [false, true] {
+            assert_eq!(
+                outcome(evaluate_identity(
+                    &scan,
+                    &[page("page_a", "archived", 2)],
+                    selected
+                ))
+                .0,
+                LintOutcome::Pass,
+                "{path} selected={selected}"
+            );
+        }
+    }
+    let base = serde_json::json!({"schema_version": 2, "pages": {},
+        "archived_from": {"page_a": "folder/a.md"}, "archived_versions": {"page_a": 2}});
+    for files in [
+        vec![("archive/a-2.md", valid)],
+        vec![("archive/a.md", "older file"), ("archive/a-3.md", valid)],
+    ] {
+        let (_root, scan) = scan(Some(&base.to_string()), &files);
+        assert_eq!(
+            outcome(evaluate_identity(
+                &scan,
+                &[page("page_a", "archived", 2)],
+                true
+            ))
+            .0,
+            LintOutcome::Finding
+        );
+    }
+    let mut conflict = base;
+    conflict["pages"]["page_other"] = serde_json::json!({"file": "archive/a.md", "version": 1});
+    let (_root, scan) = scan(
+        Some(&conflict.to_string()),
+        &[("archive/a.md", "older file"), ("archive/a-2.md", valid)],
+    );
+    assert_eq!(
+        outcome(evaluate_identity(
+            &scan,
+            &[page("page_a", "archived", 2)],
+            true
+        ))
+        .0,
+        LintOutcome::Finding
+    );
+}

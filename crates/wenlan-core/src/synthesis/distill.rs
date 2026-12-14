@@ -1900,7 +1900,7 @@ pub(crate) async fn synthesize_candidate_body(
     // A note built only from other notes has no memory citations to check, so
     // the body-length and no-change rules downstream are its only gates.
     let basis_only = numbered.is_empty();
-    if !basis_only && (stats.verified == 0 || stats.unverified > stats.verified) {
+    if !basis_only && stats.insufficient_support() {
         log::warn!(
             "[refresh] page '{title}' synthesis failed the citation verification gate ({}); discarding",
             stats.summary()
@@ -1948,6 +1948,29 @@ pub(crate) async fn refresh_page_with_prompt(
         None,
     )
     .await
+}
+
+/// A changed source or a successful write clears the marker and re-arms
+/// automatic refresh. Ignore failures for an obsolete page or source set.
+async fn record_refresh_discard(
+    db: &MemoryDB,
+    page_id: &str,
+    page_fence: &crate::db::PageFence,
+    discard_reason: String,
+) -> Result<RefreshOutcome, WenlanError> {
+    if !db
+        .set_page_refresh_blocked_reason_at_fence(page_id, &discard_reason, page_fence)
+        .await?
+    {
+        log::info!(
+            "[refresh] page {page_id} changed during generation; dropping its obsolete discard"
+        );
+        return Ok(RefreshOutcome::default());
+    }
+    Ok(RefreshOutcome {
+        discard_reason: Some(discard_reason),
+        ..RefreshOutcome::default()
+    })
 }
 
 /// Propose evidence without invalidating the saved page before verification.
@@ -2056,32 +2079,7 @@ pub(crate) async fn refresh_page_with_candidate_sources(
     {
         CandidateOutcome::Unavailable => return Ok(RefreshOutcome::default()),
         CandidateOutcome::Discarded { discard_reason } => {
-            // Surface the discard instead of leaving the page silently
-            // "updating..." forever: persist WHY on the page row so reads can
-            // show it, and hand it back on the outcome so the re-distill routes
-            // can put it in their responses. The marker is cleared by every
-            // successful canonical page write and by every mark-stale site (a
-            // real source change re-arms the automatic retry).
-            //
-            // The marker rides the page fence read before generation. An
-            // edit or source change that landed meanwhile already cleared it,
-            // and a page recreated under the same id is a different row;
-            // pinning the discard on either would pause the retry of a state
-            // this generation never saw, so it is dropped and not attributed
-            // to the current page.
-            if !db
-                .set_page_refresh_blocked_reason_at_fence(page_id, &discard_reason, &page_fence)
-                .await?
-            {
-                log::info!(
-                    "[refresh] page {page_id} changed during generation; dropping its obsolete discard"
-                );
-                return Ok(RefreshOutcome::default());
-            }
-            return Ok(RefreshOutcome {
-                discard_reason: Some(discard_reason),
-                ..RefreshOutcome::default()
-            });
+            return record_refresh_discard(db, page_id, &page_fence, discard_reason).await;
         }
         CandidateOutcome::Verified(candidate) => candidate,
     };
@@ -2187,7 +2185,7 @@ pub(crate) async fn refresh_page_with_candidate_sources(
                 citations,
             },
         )
-        .await?
+        .await
     } else {
         crate::post_write::update_page_at_source_revision(
             db,
@@ -2199,7 +2197,14 @@ pub(crate) async fn refresh_page_with_candidate_sources(
             knowledge_path,
             citations,
         )
-        .await?
+        .await
+    };
+
+    let result = match result {
+        Err(WenlanError::Validation(reason)) if reason.starts_with("source_read_refused:") => {
+            return record_refresh_discard(db, page_id, &page_fence, reason).await;
+        }
+        other => other?,
     };
 
     if user_forced_write && result.gated {
@@ -2817,6 +2822,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
                 .to_string(),
                 last_modified: chrono::Utc::now().timestamp(),
                 memory_type: Some("fact".to_string()),
+                space: Some("work".to_string()),
                 source_agent: Some("test".to_string()),
                 confirmed: Some(true),
                 ..Default::default()
@@ -2869,8 +2875,8 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             let conn = db.test_primary_session().await;
             conn.execute(
                 "INSERT INTO memories (id, source_id, title, content, chunk_index, chunk_type, memory_type, space, source_agent, created_at, last_modified, confirmed, stability, source) \
-                 VALUES (?1, ?1, ?1, 'recompiled body reference material', 0, 'text', 'fact', 'test', 'claude-code', ?2, ?2, 1, 'confirmed', 'memory')",
-                libsql::params!["mem_seed".to_string(), now_ts],
+                 VALUES (?1, ?1, ?1, 'recompiled body reference material', 0, 'text', 'fact', ?3, 'claude-code', ?2, ?2, 1, 'confirmed', 'memory')",
+                libsql::params!["mem_seed".to_string(), now_ts, crate::db::UNFILED_SPACE_ID],
             )
             .await
             .unwrap();
@@ -3188,7 +3194,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             None,
             "original body",
             None,
-            None,
+            Some("test"),
             &["mem_seed"],
             &now,
         )
@@ -3265,7 +3271,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             Some("Does Tokio scale past one core?"),
             "original body\n\n## Open Questions\n- Does Tokio scale past one core?",
             None,
-            None,
+            Some("test"),
             &["mem_seed"],
             &now,
         )
@@ -3522,7 +3528,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             None,
             "original body",
             None,
-            None,
+            Some("test"),
             &["mem_seed", "folder-notes::rust/tokio.md"],
             &now,
         )
@@ -4363,7 +4369,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             None,
             "original body",
             None,
-            None,
+            Some("test"),
             &["mem_seed"],
             &now,
         )
@@ -4424,6 +4430,34 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let faithful: Arc<dyn LlmProvider> = Arc::new(MockProvider::new(
             "Tokio is an async runtime for Rust programs [1]",
         ));
+        // A matching excerpt still cannot support the page in a different
+        // Space. The maintenance loop must wait for an input change.
+        db.set_page_workspace("page_c", Some("other"))
+            .await
+            .unwrap();
+        let refused = refresh_page(
+            &db,
+            &faithful,
+            &prompts,
+            "page_c",
+            RefreshReason::SourceChanged,
+            None,
+        )
+        .await
+        .unwrap();
+        let blocked = db.get_page("page_c").await.unwrap().unwrap();
+        assert!(!refused.wrote && !refused.gated);
+        assert_eq!(blocked.content, before.content);
+        assert_eq!(blocked.version, before.version);
+        assert_eq!(blocked.stale_reason, before.stale_reason);
+        let why = refused.discard_reason.unwrap();
+        assert!(why.contains("source_read_refused"));
+        assert_eq!(
+            blocked.refresh_blocked_reason.as_deref(),
+            Some(why.as_str())
+        );
+
+        db.set_page_workspace("page_c", Some("test")).await.unwrap();
         let outcome = refresh_page(
             &db,
             &faithful,

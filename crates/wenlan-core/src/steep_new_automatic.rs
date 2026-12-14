@@ -383,7 +383,12 @@ pub async fn write_one_new_page(
     knowledge_path: Option<&std::path::Path>,
 ) -> Result<Option<NewPageTurn>, WenlanError> {
     let set_aside = load_set_aside(db).await?;
-    let material = new_material(db, &ReadScope::Global).await?;
+    // Choose the Space and build its prompt from one reading of the queue.
+    // A second selection could go empty while another Space still has work.
+    let rows = db
+        .list_unpaged_memory_rows(super::SNIPPET_CHARS + 40)
+        .await?;
+    let material = super::fold_material(db, &ReadScope::Global, rows, true).await?;
     let open: Vec<&NewMaterial> = material
         .iter()
         .filter(|m| !m.item.held && !set_aside.holds(m))
@@ -391,8 +396,20 @@ pub async fn write_one_new_page(
     if open.is_empty() {
         return Ok(None);
     }
-    let offered = &open[..open.len().min(GROUP_ITEMS)];
-    let page_titles = recent_titles(db).await;
+    let scope = open[0]
+        .item
+        .space
+        .clone()
+        .map(ReadScope::Space)
+        .unwrap_or(ReadScope::Uncategorized);
+    let offered: Vec<_> = open
+        .iter()
+        .copied()
+        .filter(|m| scope.matches(m.item.space.as_deref()))
+        .take(GROUP_ITEMS)
+        .collect();
+    let offered = offered.as_slice();
+    let page_titles = recent_titles(db, &scope).await;
     let (topic, group) = match ask(
         llm,
         Some(GROUP_SYSTEM),
@@ -431,7 +448,7 @@ pub async fn write_one_new_page(
     };
     let more = open.len() > group.len();
     let ids: Vec<String> = group.iter().map(|m| m.item.item_id.clone()).collect();
-    let claim = match claim_new_on(db, &ReadScope::Global, &ids, None, Some(&topic)).await {
+    let claim = match claim_new_on(db, &scope, &ids, None, Some(&topic)).await {
         Ok(claim) => claim,
         Err(SteepError::Db(error)) => return Err(error),
         Err(error) => {
@@ -440,6 +457,7 @@ pub async fn write_one_new_page(
             // two sources, or one long enough to stand alone.
             let reason = match error {
                 SteepError::Invalid(_) => SteepSetAsideReason::TooShort,
+                SteepError::CitationGate(_) => SteepSetAsideReason::SourcesDidNotMatch,
                 _ => SteepSetAsideReason::Other,
             };
             remember_failed(db, &topic, reason, &group).await?;
@@ -542,12 +560,15 @@ async fn ask(
     }
 }
 
-async fn recent_titles(db: &MemoryDB) -> Vec<String> {
+async fn recent_titles(db: &MemoryDB, scope: &ReadScope) -> Vec<String> {
     let mut titles = Vec::new();
-    match db.recent_notes(MAX_PAGE_TITLES).await {
+    match db.recent_notes(MAX_PAGE_TITLES * 4).await {
         Ok(notes) => {
-            for (_, title, _) in notes {
-                if !titles.contains(&title) {
+            for (_, title, space) in notes {
+                if titles.len() < MAX_PAGE_TITLES
+                    && scope.matches(space.as_deref())
+                    && !titles.contains(&title)
+                {
                     titles.push(title);
                 }
             }

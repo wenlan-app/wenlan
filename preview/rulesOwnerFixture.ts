@@ -465,6 +465,25 @@ export function hostedTeamRules(): TeamRulesShared {
   ] };
 }
 
+/** The team status of the computer whose team's rules are locked and unlocked below. */
+export const LOCKS_TEAM_STATUS = { ...HOSTED_TEAM_STATUS, team: { id: "fixture", name: "Fixture team" }, spaces: ["Roadmap", "Website"] };
+
+/** A team's Rules on the owner's computer (UX-RULE-SHARE-8): everywhere a
+ *  short one-line Safety, locked, just before Reviews, which is not; one
+ *  locked for permissions in Roadmap, where two rules share the heading On
+ *  call (neither can be locked); and in Website a lock that no longer
+ *  holds, since the page ends in an open code block. */
+export function hostedLockableRules(): TeamRulesShared {
+  return { team: "Fixture team", scopes: [
+    { space: "everyone", head: "head-everyone", markdown: "## Safety\n\nNever force push\n<!-- Agreed after the December outage -->\n\n## Reviews\n\n- Ask for a second review on schema changes.\n- Keep pull requests small.\n\n# Also require two reviewers\n",
+      locked: [{ heading: "Safety", reason: "safety", by: "Sam", at: "2026-12-11T09:00:00Z" }] },
+    { space: "Roadmap", head: "head-roadmap", markdown: "## Roadmap releases\n\n- Tag a release only from main.\n\n## Release keys\n\n- Only the release job reads the signing key.\n\n## On call\n\n- Page the lead first.\n\n## On call\n\n- Hand over on Mondays.\n",
+      locked: [{ heading: "Release keys", reason: "permissions", by: "Bo", at: "2026-12-10T09:00:00Z" }] },
+    { space: "Website", head: "head-website", markdown: "## Deploys\n\n- Deploy only from the release branch.\n\n## Preview builds\n\n- Run the preview before a deploy:\n\n```sh\npnpm preview\n",
+      inactive: [{ heading: "Deploys", reason: "safety", by: "Sam", at: "2026-12-09T09:00:00Z" }] },
+  ] };
+}
+
 /** The owner's computer with three open offers (UX-RULE-SHARE-4): Amy's own
  *  change to Reviews, her AI tool's new Roadmap group, and an offer on
  *  Writing made before the team's rules changed (stale). */

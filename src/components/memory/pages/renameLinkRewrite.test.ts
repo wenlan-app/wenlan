@@ -35,6 +35,20 @@ describe("rename link rewrite", () => {
     expect(rewrite("`a [[Old]] b` [[Old]]")).toBe("`a [[Old]] b` [[New]]");
   });
 
+  it("ends unmatched code at Markdown block boundaries and honors escape parity", () => {
+    for (const body of [
+      "`a\r\n\r\n[[Old]] b`",
+      "`a\n  \t\n[[Old]] b`",
+      "`a\n# [[Old]] b`",
+      "- `a\n- [[Old]] b`",
+    ]) {
+      expect(rewrite(body)).toBe(body.replace("[[Old]]", "[[New]]"));
+    }
+    expect(rewrite("`a\n  [[Old]] b` [[Old]]")).toBe("`a\n  [[Old]] b` [[New]]");
+    expect(rewrite(String.raw`\[[Old]] \\[[Old]] \\\[[Old]]`))
+      .toBe(String.raw`\[[Old]] \\[[New]] \\\[[Old]]`);
+  });
+
   it("stops rewriting once the rename window has passed", () => {
     vi.useFakeTimers();
     try {

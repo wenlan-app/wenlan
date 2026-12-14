@@ -534,26 +534,25 @@ pub async fn new_page_folder(
     root: &Path,
     page: &crate::pages::Page,
 ) -> Option<String> {
-    if !is_on(root) {
-        return None;
-    }
-    let space = page
-        .space
-        .as_deref()
-        .filter(|s| *s != UNFILED_SPACE_ID && *s != "uncategorized")?;
-    let input = layout_input(
-        db,
-        root,
-        &crate::shared_space::settings_path(),
-        &vault_folders(),
-    )
-    .await
-    .ok()?;
-    let folder = layout(&input).get(space)?.clone();
+    let folder = page_folder_hint(db, root, page).await?;
     make_folders(root, &folder)
         .map_err(|error| log::warn!("[space-folders] could not make {folder}: {error}"))
         .ok()?;
     Some(folder)
+}
+
+/// Decide where a new projection would go. The writer creates the
+/// directory only if the locked mapping still needs it.
+pub(crate) async fn page_folder_hint(
+    db: &MemoryDB,
+    root: &Path,
+    page: &crate::pages::Page,
+) -> Option<String> {
+    let space = page
+        .space
+        .as_deref()
+        .filter(|s| *s != UNFILED_SPACE_ID && *s != "uncategorized")?;
+    space_folder(db, root, space).await
 }
 
 /// The folder of Space `space`, relative to the pages folder, while pages
