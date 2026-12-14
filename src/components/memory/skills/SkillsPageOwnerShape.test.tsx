@@ -197,7 +197,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     await screen.findByText("Now in every tool.");
     const tile = openSkill("hooks-setup").closest("li") as HTMLElement;
     expect(within(tile).queryByRole("button", { name: "Keep in Claude Code only" })).toBeNull();
-    await userEvent.click(within(tile).getByRole("button", { name: "Undo" }));
+    await userEvent.click(within(tile).getByRole("button", { name: "Undo: hooks-setup" }));
     expect(await within(tile).findByRole("status")).toHaveTextContent("Kept in Claude Code only.");
     expect(mock).toHaveBeenCalledWith("rules_setup_undo_share_skill", { name: "hooks-setup" });
   });
@@ -217,7 +217,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     const tile = openSkill("hooks-setup").closest("li") as HTMLElement;
     expect(await within(tile).findByRole("status")).toHaveTextContent("hooks-setup is in Claude Code. Codex’s folder could not be updated.");
     expect(within(tile).queryByText("Now in every tool.")).toBeNull();
-    expect(within(tile).getByRole("button", { name: "Undo" })).toBeEnabled();
+    expect(within(tile).getByRole("button", { name: "Undo: hooks-setup" })).toBeEnabled();
   });
 
   it("ux_skill_42_auto_share_notice_can_be_dismissed_without_undo", async () => {
@@ -231,7 +231,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     });
     await screen.findByText("Now in every tool.");
     const tile = openSkill("hooks-setup").closest("li") as HTMLElement;
-    await userEvent.click(within(tile).getByRole("button", { name: "Dismiss" }));
+    await userEvent.click(within(tile).getByRole("button", { name: "Dismiss: hooks-setup" }));
     await waitFor(() => expect(within(tile).queryByText("Now in every tool.")).toBeNull());
     expect(mock).toHaveBeenCalledWith("rules_setup_dismiss_share_skill", { name: "hooks-setup" });
     expect(mock).not.toHaveBeenCalledWith("rules_setup_undo_share_skill", expect.anything());

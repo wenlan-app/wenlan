@@ -448,8 +448,8 @@ export function AutoShareNotice({ name, onlyTool, receipt }: { readonly name: st
       : t("rulesSetup.skillList.autoSharedNone", { name, reason: receipt.reason ?? t("rulesSetup.skillList.incompleteDelivery") });
   return <>
     {deliveryText && !keptOnly && <p className="find-skills-muted skills-list-used" role="status">
-      {deliveryText} <button type="button" className="rules-need-link" disabled={undo.mutation.isPending} onClick={() => undo.mutation.mutate(undefined, { onSuccess: (result) => setKeptOnly(result.keptOnlyTool) })}>{t("rulesSetup.skillList.undoShare", { tool: receipt?.onlyTool ?? onlyTool ?? t("rulesSetup.skillList.originalTool") })}</button>
-      {" "}<button type="button" className="rules-need-link" disabled={dismiss.isPending} onClick={() => dismiss.mutate()}>{t("rulesSetup.dismiss")}</button>
+      {deliveryText} <button type="button" className="rules-need-link" aria-label={`${t("rulesSetup.skillList.undoShare")}: ${name}`} disabled={undo.mutation.isPending} onClick={() => undo.mutation.mutate(undefined, { onSuccess: (result) => setKeptOnly(result.keptOnlyTool) })}>{t("rulesSetup.skillList.undoShare")}</button>
+      {" "}<button type="button" className="rules-need-link" aria-label={`${t("rulesSetup.dismiss")}: ${name}`} disabled={dismiss.isPending} onClick={() => dismiss.mutate()}>{t("rulesSetup.dismiss")}</button>
     </p>}
     {keptOnly && <p className="find-skills-muted skills-list-used" role="status">{t("rulesSetup.skillList.keptOnly", { tool: onlyTool ?? keptOnly })}</p>}
     {undo.mutation.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.undoShareFailed", { name })}</p>}
