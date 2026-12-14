@@ -102,7 +102,7 @@ remove_setup() {
 check_setup() (
   unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME COPILOT_HOME \
     CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_HOME CURSOR_HOME
-  local name="$1" dir="$2" port="$3"
+  local name="$1" dir="$2" port="$3" member="${4:-}"
   if ! WENLAN_BIN_DIR="$BIN" bash "$REPO/scripts/real-data-daemon.sh" "$dir" --port "$port" >>"$LOGF" 2>&1; then
     log "$name: the scratch daemon did not start; see $LOGF"
     return 1
@@ -116,6 +116,16 @@ check_setup() (
   # The web walk uses Playwright from a checkout's node_modules, on the setup's
   # own daemon, which serves the built web screens.
   [[ -n $WEB_FROM ]] && web=(--web-from "$WEB_FROM")
+  # A teammate: a second fresh setup, joined to a scratch team this one starts.
+  if [[ -n $member ]]; then
+    if WENLAN_BIN_DIR="$BIN" bash "$REPO/scripts/real-data-daemon.sh" "$member" --port $((port + 2)) >>"$LOGF" 2>&1 \
+      && ( source "$member/scratch.env" && cd "$HOME" && "$BIN/wenlan" setup --basic --yes --format table ) >>"$LOGF" 2>&1; then
+      web+=(--member-env "$member/scratch.env")
+    else
+      log "$name: the scratch teammate did not start; see $LOGF"
+      web+=(--member-env "$member/missing.env")
+    fi
+  fi
   python3 "$REPO/scripts/product_check.py" run --env "$dir/scratch.env" --setup "$name" --out "$OUT" ${web[@]+"${web[@]}"} 2>&1 | tee -a "$LOGF" >&2
 )
 
@@ -142,7 +152,21 @@ if ((FRESH)); then
     mkdir -p "$dir/data/memorydb"
     cp -cR "$EMBED" "$dir/data/memorydb/fastembed_cache" 2>/dev/null || cp -R "$EMBED" "$dir/data/memorydb/fastembed_cache"
   fi
-  check_setup fresh "$dir" 17981 || true
+  # The teammate: the same two tools and rules, nothing else.
+  mate="$SCRATCH/teammate"
+  [[ -d $mate ]] && { chmod -R u+w "$mate" 2>>"$LOGF" || true; }
+  rm -rf "$mate"
+  mkdir -p "$mate/data" "$mate/ai-tools/home/.claude" "$mate/ai-tools/home/.codex" "$mate/ai-tools/config"
+  printf '%s\n' "$RUN_ID" >"$mate/IN-USE"
+  ln -s ai-tools/home "$mate/home"
+  cp "$h/.claude/CLAUDE.md" "$mate/ai-tools/home/.claude/CLAUDE.md"
+  cp "$h/.codex/AGENTS.md" "$mate/ai-tools/home/.codex/AGENTS.md"
+  if [[ -n $EMBED ]]; then
+    mkdir -p "$mate/data/memorydb"
+    cp -cR "$EMBED" "$mate/data/memorydb/fastembed_cache" 2>/dev/null || cp -R "$EMBED" "$mate/data/memorydb/fastembed_cache"
+  fi
+  check_setup fresh "$dir" 17981 "$mate" || true
+  remove_setup "$mate"
   remove_setup "$dir"
 fi
 
