@@ -262,7 +262,8 @@ pub(crate) fn send_tool_edits(
     let mut sent = crate::rulesync_routes::PlainEditsSent::default();
     for (card, by_ai_tool, twin) in cards {
         let taken = if by_ai_tool {
-            flow_agent_save(setup, &card, &render).map(Option::unwrap_or_default)
+            flow_agent_save(setup, &card, &render)
+                .map(|result| result.map_or_else(Vec::new, |sent| sent.written))
         } else if twin {
             use_the_newest(setup, &card, &render).inspect_err(|error| {
                 tracing::debug!(%error, "Copies of a skill that differ stay a question");
@@ -940,8 +941,32 @@ pub(crate) fn flow_agent_save(
     setup: &Setup,
     card: &str,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
-) -> Result<Option<Vec<String>>> {
+) -> Result<Option<FlowResult>> {
     flow_agent_save_where(setup, card, listens_only_here(), render)
+}
+
+/// What an AI tool's save that went on by itself wrote, and the line its
+/// reply says (UX-SKILL-50).
+#[derive(Debug)]
+pub(crate) struct FlowResult {
+    pub written: Vec<String>,
+    pub id: String,
+    pub added: bool,
+    pub tools: usize,
+}
+
+impl FlowResult {
+    pub fn told(&self, name: &str) -> String {
+        let verb = if self.added { "Added" } else { "Updated" };
+        let to = if self.added { "to" } else { "in" };
+        let tools = if self.tools == 1 { "tool" } else { "tools" };
+        format!(
+            "{verb} {name} {to} {} {tools}. The person can undo it on the Skills page or with `{} {} undo`.",
+            self.tools,
+            wenlan_types::rulesync::TO_REVIEW_COMMAND,
+            self.id
+        )
+    }
 }
 
 /// `flow_agent_save` with whether the daemon listens only on this computer
@@ -951,7 +976,7 @@ pub(crate) fn flow_agent_save_where(
     card: &str,
     only_here: bool,
     render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
-) -> Result<Option<Vec<String>>> {
+) -> Result<Option<FlowResult>> {
     ensure!(only_here, "this daemon listens beyond this computer");
     let _lock = setup.lock()?;
     let mut store = SkillStore::open(&setup.data)?;
@@ -1033,8 +1058,11 @@ pub(crate) fn flow_agent_save_where(
         .filter(|old| {
             crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(&before, &old.after)
         });
+    let added = before.is_empty();
+    let id = format!("{ID}save:{name}");
+    let count = tools.len();
     let mut record = FlowedSave {
-        id: format!("{ID}save:{name}"),
+        id: id.clone(),
         name,
         agent,
         tools: tools.clone(),
@@ -1063,11 +1091,17 @@ pub(crate) fn flow_agent_save_where(
     if from_web {
         crate::rulesync_routes::web_suggestions::settle(setup, card, WebSuggestionStatus::Accepted);
     }
-    Ok(Some(match result {
+    let written = match result {
         SaveSkillResult::Saved { delivery, .. } => {
             delivery.map_or_else(Vec::new, |report| report.written)
         }
         _ => Vec::new(),
+    };
+    Ok(Some(FlowResult {
+        written,
+        id,
+        added,
+        tools: count,
     }))
 }
 

@@ -57,7 +57,7 @@ mod twin;
 #[cfg(test)]
 pub(crate) use sent::flow_agent_save_where;
 pub(crate) use sent::{
-    is_sent_edit, may_send_edit, send_tool_edits, sent_edit_lines, undo_sent_edit,
+    flow_agent_save, is_sent_edit, may_send_edit, send_tool_edits, sent_edit_lines, undo_sent_edit,
 };
 
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
@@ -188,23 +188,18 @@ async fn save_skill(
                     setup.render_skills(&session, target, skills)
                 }) {
                     Ok(written) => {
-                        let sent = written.is_some();
+                        let message = written.as_ref().map_or_else(|| "Already the same as the saved skill; nothing changed.".to_owned(), |sent| sent.told(&proposal.name));
                         saved_with_delivery(
                             proposal.name,
                             Ok(RulesSyncReport {
-                                written: written.unwrap_or_default(),
+                                written: written.map_or_else(Vec::new, |sent| sent.written),
                                 blocked: Vec::new(),
                                 blocked_codes: Vec::new(),
                                 notice_codes: Vec::new(),
                                 kept_in_place: Vec::new(),
                                 proposals: Vec::new(),
                                 bring_in_undo_id: None,
-                                message: if sent {
-                                    "Sent to your AI tools by itself. Undo is on the Skills page."
-                                } else {
-                                    "Already the same as the saved skill; nothing changed."
-                                }
-                                .into(),
+                                message,
                             }),
                         )
                     }

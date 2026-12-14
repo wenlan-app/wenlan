@@ -34,7 +34,7 @@ pub(crate) use saved_skills::{
     WebSkillCheck,
 };
 pub(crate) use saved_skills::{
-    is_sent_edit, may_send_edit, send_tool_edits, sent_edit_lines, undo_sent_edit,
+    flow_agent_save, is_sent_edit, may_send_edit, send_tool_edits, sent_edit_lines, undo_sent_edit,
 };
 
 // The registry swaps source directories in place. A snapshot taken during

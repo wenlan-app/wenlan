@@ -53,6 +53,9 @@ impl Web {
             app,
             request,
             &Inputs {
+                // Card behaviour: putting a plain save in right away is
+                // covered in skill_flow_tests.
+                render_skills: None,
                 generated: &crate::skill_grow::tfl(&[]),
                 registry_root: self.registry.path(),
                 render: &fixture_rule_renderer,

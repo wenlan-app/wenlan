@@ -450,12 +450,11 @@ fn ux_skill_50_a_plain_web_save_to_a_held_skill_flows() {
             generated: &generated,
             registry_root: &registry,
             render: &render,
+            render_skills: Some(&fixture_skill_renderer),
         },
     )
     .unwrap();
-    assert_eq!(response.status, WebSuggestionStatus::Pending);
-    assert_eq!(pending(&f).len(), 1);
-    assert!(flow(&f));
+    assert_eq!(response.status, WebSuggestionStatus::Accepted);
     assert!(pending(&f).is_empty());
     assert_eq!(
         super::web_suggestions::skill_states(&f.setup)
@@ -627,11 +626,13 @@ fn ux_skill_50_a_plain_new_web_skill_flows_and_is_recorded_as_accepted() {
             generated: &generated,
             registry_root: &registry,
             render: &render,
+            render_skills: Some(&fixture_skill_renderer),
         },
     )
     .unwrap();
-    assert_eq!(response.status, WebSuggestionStatus::Pending);
-    assert!(flow(&f));
+    assert_eq!(response.status, WebSuggestionStatus::Accepted);
+    let [sent] = lines(&f).try_into().unwrap();
+    assert_eq!(response.told.as_deref(), Some(format!("Added {name} to 2 tools. The person can undo it on the Skills page or with `wenlan rules review {} undo`.", sent.id).as_str()));
     assert!(pending(&f).is_empty());
     assert!(f
         .text(".agents/skills/web-brand-new/SKILL.md")
