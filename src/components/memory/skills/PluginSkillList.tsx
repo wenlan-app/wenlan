@@ -38,7 +38,7 @@ const displayName = (name: string) => Object.prototype.hasOwnProperty.call(title
 function pluginLabel({ plugin: id, displayName: title }: Plugin, names: readonly string[], includes: (name: string | undefined) => string): string {
   const [name, ...market] = id.split("@");
   const label = title ?? (/^(app|dev)-[0-9a-f]{24,}$/i.test(name)
-    ? names.length ? includes(names[0]) : `${includes(undefined)} · ${name.slice(-6)}`
+    ? names.length ? includes(names[0]) : includes(undefined)
     : displayName(name));
   return market.length ? `${label} (${market.join("@")})` : label;
 }

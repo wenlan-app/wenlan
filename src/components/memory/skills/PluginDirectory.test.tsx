@@ -35,10 +35,12 @@ describe("plugin directory", () => {
   });
   it("finds a cached app by its display name without printing an opaque id", () => {
     const id = "app-0123456789abcdef0123456789abcdef";
-    render(<PluginDirectory rows={[{ tool: "codexcli", plugin: id, displayName: "City Guide", names: [] }]}
+    const { rerender } = render(<PluginDirectory rows={[{ tool: "codexcli", plugin: id, displayName: "City Guide", names: [] }]}
       connectors={[]} query="city" kind="plugins" />);
     expect(screen.getByText("City Guide")).toBeVisible();
     expect(screen.queryByText(id)).toBeNull();
+    rerender(<PluginDirectory rows={[{ tool: "codexcli", plugin: id, names: [] }]} connectors={[]} query="" kind="plugins" />);
+    expect(screen.getByText("rulesSetup.skillList.unnamedPlugin")).toBeVisible();
   });
   it("uses calm pictograms for missing, failed, and replaced artwork", () => {
     const { container, rerender } = render(<PluginDirectory rows={[{ tool: "codexcli", plugin: "unknown-plugin", names: ["video-edit"] }]}
