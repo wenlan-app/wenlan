@@ -4372,7 +4372,7 @@ async fn old_rule_holds_are_rejudged() {
             _ => {
                 assert!(on_hold.unwrap().contains(note));
                 assert!(
-                    matches!(decided, Decided::Conflict { held: Some(id), rule: 1 } if id == "held")
+                    matches!(decided, Decided::Conflict { held: Some(id), rule: 2 } if id == "held")
                 );
             }
         }
@@ -4413,8 +4413,9 @@ async fn old_hold_is_restored_if_no_model_can_decide() {
             .as_deref(),
         Some(reason.as_str())
     );
-    // A model that fails gives no verdict either: the hold comes back, and
-    // the row is marked judged so later passes leave it alone.
+    // A model that fails gives no verdict either: the hold comes back and
+    // the row stays as it was, to be judged after a pass that works. The
+    // pass after a failed one leaves the hold untouched.
     let down = Judge::new(true);
     follow(
         &db,
@@ -4426,11 +4427,15 @@ async fn old_hold_is_restored_if_no_model_can_decide() {
     .unwrap();
     let held = db.get_memory_detail("mem_release").await.unwrap().unwrap();
     assert_eq!(held.on_hold.as_deref(), Some(reason.as_str()));
-    assert_eq!(
-        db.ai_memory_ledger().await.unwrap()[0].decided,
-        Decided::Conflict {
-            held: Some("mem_release".into()),
-            rule: wenlan_core::db::ai_memory_import::HOLD_RULE,
-        }
-    );
+    assert_eq!(db.ai_memory_ledger().await.unwrap(), original);
+    follow(
+        &db,
+        Some(down.as_ref()),
+        &keep(&db),
+        seen(vec![memory("The release process is a manual decision.")]),
+    )
+    .await
+    .unwrap();
+    let after = db.get_memory_detail("mem_release").await.unwrap().unwrap();
+    assert_eq!(after.version, held.version, "not lifted and put back again");
 }

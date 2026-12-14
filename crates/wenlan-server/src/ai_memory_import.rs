@@ -307,12 +307,21 @@ async fn follow_with_facts(
         .collect();
     let mut retry = HashSet::new();
     let mut retried = Vec::new();
+    // The last pass decided nothing and left notes undecided: its model
+    // calls failed (an expired sign-in, for one). Old holds wait for a pass
+    // that follows a working one, so they are not lifted and put back hourly.
+    let last = &record.counts;
+    let model_was_down = last.undecided > 0
+        && last.added + last.already + last.conflicts + last.not_knowledge + last.updated == 0;
     let result = async {
     let mut released = 0;
     for row in &ledger {
-        let Decided::Conflict { held, rule: 0 } = &row.decided else {
+        let Decided::Conflict { held, rule } = &row.decided else {
             continue;
         };
+        if *rule >= wenlan_core::db::ai_memory_import::HOLD_RULE || model_was_down {
+            continue;
+        }
         // A tool the person stopped following keeps its rows for later.
         if gates::key_tool(&row.key).is_some_and(|tool| stopped.contains(&tool)) {
             continue;
@@ -509,6 +518,10 @@ async fn follow_with_facts(
         return result;
     };
     let current = db.ai_memory_ledger().await.map_err(err)?;
+    let model_answered = result.as_ref().is_ok_and(|pass| {
+        let c = &pass.counts;
+        c.added + c.already + c.conflicts + c.not_knowledge + c.updated > 0
+    });
     for (row, reason, content) in retried {
         if gates::key_tool(&row.key)
             .is_some_and(|tool| following.stopped.iter().any(|name| name == tool.as_str()))
@@ -517,8 +530,9 @@ async fn follow_with_facts(
         }
         // Only a verdict on the disagreement lifts an old hold. With none (a
         // failed call, an unusable answer, the note set aside as not
-        // knowledge) the hold comes back, marked as judged so it is not
-        // lifted and put back on every pass.
+        // knowledge) the hold comes back. It is marked as judged only when
+        // the model answered in this pass; when every call failed it is
+        // tried again after a pass that works.
         let unjudged = match current.iter().find(|existing| existing.key == row.key) {
             None => true,
             Some(existing) => existing.decided == Decided::NotKnowledge,
@@ -526,7 +540,7 @@ async fn follow_with_facts(
         if unjudged {
             let row = LedgerRow {
                 decided: match &row.decided {
-                    Decided::Conflict { held, .. } => Decided::Conflict {
+                    Decided::Conflict { held, .. } if model_answered => Decided::Conflict {
                         held: held.clone(),
                         rule: wenlan_core::db::ai_memory_import::HOLD_RULE,
                     },
