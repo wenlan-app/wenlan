@@ -214,6 +214,7 @@ export function PrimaryNavigation({
               data-section={page.section}
               key={`${page.kind ?? "page"}:${page.id}`}
               onClick={() => isPage ? onOpenPinnedPage(page.id) : onOpenRecent?.(page)}
+              title={page.title}
               type="button"
             >
               <span aria-hidden="true" className="notes-navigation-glyph">{sectionIcon[page.section]}</span>

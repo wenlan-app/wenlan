@@ -3066,7 +3066,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   scope or shared-rule proposal, a skill review, a settings change) alone
   never shows it; its own row says what to do. The line Wenlan leaves after it
   added or took out rules by itself (UX-SKILL-51) sits above the list as one
-  quiet line with Undo: it is not a row and is not counted in the pill. Under the list, one tile grid
+  quiet line with Undo: it is not a row and is not counted in the pill.
+  Several changes by the same tool fold into one line, such as
+  "Codex changed your rules 5 times", which opens a list with an Undo for each change.
+  Under the list, one tile grid
   shows shared rule groups in file order, then each tool's own rules,
   read-when-needed items, Space rules pages and other rules pages. Tiles show
   a plain-text preview, rule count when nonzero, and a chip saying where the
@@ -3083,8 +3086,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Filter chips show "All", which the page opens on, "Shared", "Only some
   tools" (the tool tiles and the read-when-needed items for some tools; shown
   when there is one), "Pages" (rules pages in no Space, shown when there is
-  one) and each Space that has a rules page, with rule counts, so the chips
-  after All always add up to All; a "Tools" chip opens a second row
+  one) and each Space with at least one rule of its own, with rule counts, so
+  the chips after All always add up to All. While the chosen Space has no
+  rules of its own, the filter shows All. A "Tools" chip opens a second row
   with All tools and each managed tool with tile counts, and the chips behave
   as on the Skills page (UX-SKILL-42), including the line shown when they
   leave no tile. A search box above the chips
@@ -4403,9 +4407,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   not make its wording the person's own; it remains a separate proposal. Qi-Xuan chose "Yes, only my own words", 2026-12-11. Wenlan adds a passing line and takes out one that fails, and records
   it as done by Wenlan, never as the person's. One quiet line above the Rules
   list says what happened in plain words: "3 rules added from your pages · Undo"
-  or "Wenlan stopped sending 2 rules that weren't your own words · See them
-  · Undo" (See them lists the rules' own words; the terminal prints them under
-  the line, and `read_personal_rules` lists them too). Everything Wenlan
+  or "Wenlan stopped sending 2 rules that weren't your own words · Undo".
+  The line's own words open the list of rules. The terminal prints them under
+  the line, and `read_personal_rules` lists them too. Everything Wenlan
   stopped sending is one line with one Undo, however many passes took rules
   out. It is not a row and is not counted in the pill. It is told once: after
   the page has shown it, it is gone on the next visit; a tile's "not sent to
@@ -4463,9 +4467,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   while an older move plan or its 24-hour offer is held; the offer is dropped.
   Lines that pass go into shared rules quietly (the tools already had them, so
   no line says so). Lines that fail stay out: one line, "Wenlan stopped sending
-  N rules that weren't your own words · See them · Undo", covers all of
-  them, and one Undo puts them
-  all back. A Space the person accepted one at a time, with no library yes,
+  N rules that weren't your own words · Undo", covers all of them. The line's
+  own words open the list, and one Undo puts them all back. A Space the
+  person accepted one at a time, with no library yes,
   gets the library yes recorded with the cleanup, and the old lines are judged
   once, not exempt for having been there. Space lines that fail the bar stay
   on their pages and stop reaching tools.
