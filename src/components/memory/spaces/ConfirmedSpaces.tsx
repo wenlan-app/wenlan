@@ -12,11 +12,12 @@ import type { SpacesOverviewLabels, SpaceEditorValue } from "./spacesTypes";
 
 type ConfirmedSpacesProps = {
   readonly spaces: readonly Space[];
+  readonly readOnly?: boolean;
   readonly allSpaces: readonly Space[];
   readonly labels: SpacesOverviewLabels;
   readonly filter: string;
   readonly noResults: boolean;
-  readonly pageCounts: ReadonlyMap<string, number>;
+  readonly pageCounts: ReadonlyMap<string, number> | null;
   readonly pendingIds: readonly string[];
   readonly lens: AssetLens;
   readonly onSelect: (name: string) => void;
@@ -24,6 +25,8 @@ type ConfirmedSpacesProps = {
   readonly onRename: (space: Space, value: SpaceEditorValue) => Promise<boolean>;
   readonly onReorder: (space: Space, target: Space) => void | boolean | Promise<boolean>;
   readonly onDelete: (space: Space) => void;
+  /** Spaces this computer hosts for a team: their delete question says the team loses access. */
+  readonly hostedSpaces?: ReadonlySet<string>;
 };
 
 export function ConfirmedSpaces(props: ConfirmedSpacesProps) {
@@ -50,12 +53,13 @@ export function ConfirmedSpaces(props: ConfirmedSpacesProps) {
       ) : props.lens === "cards" ? (
         <div className={`asset-cards${cardDrag.dragging ? " is-reordering" : ""}`} data-testid="spaces-cards">
           {props.spaces.map((space) => (
-            <div key={space.id} {...cardDrag.cardProps(space)} onClickCapture={cardDrag.onClickCapture}>
+            <div key={space.id} {...(props.readOnly ? {} : cardDrag.cardProps(space))} onClickCapture={props.readOnly ? undefined : cardDrag.onClickCapture}>
               <SpaceCard
                 space={space}
+                readOnly={props.readOnly}
                 spaces={props.allSpaces}
                 labels={props.labels}
-                pageCount={props.pageCounts.get(space.name.toLocaleLowerCase()) ?? 0}
+                pageCount={props.pageCounts === null ? null : (props.pageCounts.get(space.name) ?? 0)}
                 pending={props.pendingIds.includes(space.id)}
                 onSelect={props.onSelect}
                 onStar={props.onStar}
@@ -71,12 +75,13 @@ export function ConfirmedSpaces(props: ConfirmedSpacesProps) {
             const canMoveUp = props.pendingIds.length === 0 && findReorderTarget(props.spaces, space.id, "up") !== null;
             const canMoveDown = props.pendingIds.length === 0 && findReorderTarget(props.spaces, space.id, "down") !== null;
             return (
-              <div key={space.id} {...drag.rowProps(space)} onClickCapture={drag.onClickCapture}>
+              <div key={space.id} {...(props.readOnly ? {} : drag.rowProps(space))} onClickCapture={props.readOnly ? undefined : drag.onClickCapture}>
                 <SpaceRow
                   space={space}
+                  readOnly={props.readOnly}
                   spaces={props.allSpaces}
                   labels={props.labels}
-                  pageCount={props.pageCounts.get(space.name.toLocaleLowerCase()) ?? 0}
+                  pageCount={props.pageCounts === null ? null : (props.pageCounts.get(space.name) ?? 0)}
                   pending={props.pendingIds.includes(space.id)}
                   canMoveUp={canMoveUp}
                   canMoveDown={canMoveDown}
@@ -97,7 +102,7 @@ export function ConfirmedSpaces(props: ConfirmedSpacesProps) {
       )}
       {askingDelete ? (
         <ConfirmDialog
-          message={props.labels.deleteQuestion(askingDelete.name)}
+          message={props.hostedSpaces?.has(askingDelete.name) ? props.labels.deleteHostedQuestion(askingDelete.name) : props.labels.deleteQuestion(askingDelete.name)}
           confirmLabel={props.labels.delete}
           cancelLabel={props.labels.cancel}
           onAnswer={(confirmed) => {

@@ -78,6 +78,8 @@ fn take_handover_bundle() -> Option<PathBuf> {
 /// with `code`. A failed teardown exits non-zero but still hands over, so the
 /// newer bundle opens either way.
 pub(crate) fn exit_after_quit(app_handle: &AppHandle, code: i32) {
+    record_exit_reason(format!("full quit finished (exit code {code})"));
+    log::warn!("[quit] full quit finished; exiting with code {code}");
     #[cfg(target_os = "macos")]
     if let Some(bundle) = take_handover_bundle() {
         crate::handover::relaunch_after_exit(&bundle);
@@ -117,6 +119,75 @@ impl Drop for QuitAttemptGuard<'_> {
 
 pub fn is_quitting() -> bool {
     QUITTING.load(Ordering::Acquire)
+}
+
+/// Why this process is about to exit, set only once an exit is certain by the
+/// path that ends the process. The first reason wins: a SIGTERM that lands
+/// during a full quit's teardown should not rename the exit already under way.
+static EXIT_REASON: std::sync::Mutex<Option<String>> = std::sync::Mutex::new(None);
+
+/// Record why the app is exiting. Every exit path calls this before it ends
+/// the process, so `RunEvent::Exit` can write one line saying why.
+pub(crate) fn record_exit_reason(reason: impl Into<String>) {
+    record_first_reason(&EXIT_REASON, reason.into());
+}
+
+fn record_first_reason(slot: &std::sync::Mutex<Option<String>>, reason: String) {
+    let mut slot = slot
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if slot.is_none() {
+        *slot = Some(reason);
+    }
+}
+
+/// The line written when the run loop ends. An exit nobody recorded (AppKit
+/// ending the app on its own) still gets a line, so the log never just stops.
+pub(crate) fn exit_log_line(reason: Option<&str>) -> String {
+    match reason {
+        Some(reason) => format!("[app] exiting: {reason}"),
+        None => "[app] exiting: no recorded reason (the system or AppKit ended the run loop)"
+            .to_string(),
+    }
+}
+
+/// Called from `RunEvent::Exit`: the last point every orderly exit passes.
+/// Logged at WARN because the app's log file keeps only WARN and above.
+pub(crate) fn log_process_exit() {
+    let reason = EXIT_REASON
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    log::warn!("{}", exit_log_line(reason.as_deref()));
+}
+
+static LOG_FILE_PATH: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// Tell the direct writer where the app's log file is. Called once at start.
+pub(crate) fn set_log_file_path(path: PathBuf) {
+    let _ = LOG_FILE_PATH.set(path);
+}
+
+/// Append one line to the log file right now, without the logger's
+/// background worker. For lines written as the process dies (a panic, a
+/// restart that never returns to the run loop), where a queued line can be
+/// lost. Best effort: a failure to write is ignored.
+pub(crate) fn write_log_line_now(line: &str) {
+    if let Some(path) = LOG_FILE_PATH.get() {
+        append_line(path, line);
+    }
+}
+
+fn append_line(path: &Path, line: &str) {
+    use std::io::Write;
+    if let Ok(mut file) = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+    {
+        let _ = writeln!(file, "{line}");
+        let _ = file.sync_data();
+    }
 }
 
 /// Spec line 198: set_run_at_login holds a global Mutex for the duration of
@@ -515,7 +586,7 @@ fn legacy_server_plist_is_owned(content: &str) -> bool {
 pub fn server_plist_program() -> Option<String> {
     #[cfg(not(target_os = "macos"))]
     {
-        return None;
+        None
     }
     #[cfg(target_os = "macos")]
     {
@@ -558,6 +629,49 @@ pub fn server_plist_program_outside_bundle() -> Option<String> {
         return None;
     }
     Some(program)
+}
+
+/// The `.app` bundle that contains `path`, if any.
+fn enclosing_app_bundle(path: &Path) -> Option<&Path> {
+    path.ancestors().find(|ancestor| {
+        ancestor
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("app"))
+    })
+}
+
+/// The release a macOS `.app` bundle declares in its `Info.plist`.
+fn bundle_release(bundle: &Path) -> Option<semver::Version> {
+    let info = plist::Value::from_file(bundle.join("Contents/Info.plist")).ok()?;
+    let version = info
+        .as_dictionary()?
+        .get("CFBundleShortVersionString")?
+        .as_string()?;
+    semver::Version::parse(crate::release_part(version)).ok()
+}
+
+/// Whether the registered daemon `server_program` lives in another, newer
+/// Wenlan bundle than the running app's. An older copy left on disk (a
+/// second `Wenlan.app` in `~/Applications`, a stale login item) must not
+/// take the registration over: that stops the newer daemon and points
+/// launchd at older binaries than the data was last opened with.
+fn server_owned_by_newer_bundle(
+    server_program: &str,
+    exe_canonical: &Path,
+    own_release: &str,
+    bundle_release: impl Fn(&Path) -> Option<semver::Version>,
+) -> bool {
+    let Some(server_bundle) = enclosing_app_bundle(Path::new(server_program)) else {
+        return false;
+    };
+    if enclosing_app_bundle(exe_canonical) == Some(server_bundle) {
+        return false;
+    }
+    let Ok(own) = semver::Version::parse(crate::release_part(own_release)) else {
+        return false;
+    };
+    bundle_release(server_bundle).is_some_and(|theirs| theirs > own)
 }
 
 fn remove_legacy_app_plist_file_if_owned() -> Result<()> {
@@ -1417,6 +1531,27 @@ fn first_run_install_if_needed_at_path(
         })
         .unwrap_or(true);
 
+    if server_plist_stale {
+        let registered = server_plist_path()
+            .ok()
+            .and_then(|p| std::fs::read_to_string(p).ok())
+            .and_then(|content| plist_first_program(&content));
+        if let Some(program) = registered.filter(|program| {
+            server_owned_by_newer_bundle(
+                program,
+                exe_canonical,
+                env!("CARGO_PKG_VERSION"),
+                bundle_release,
+            )
+        }) {
+            log::warn!(
+                "[first-run] leaving LaunchAgents to the newer Wenlan at {program}; this copy ({}) is older",
+                exe_canonical.display()
+            );
+            return Ok(());
+        }
+    }
+
     if !app_plist_stale && !server_plist_stale {
         if let Err(e) = remove_legacy_app_plist_file_if_owned() {
             log::warn!("[first-run] legacy app plist cleanup failed: {e}");
@@ -1638,11 +1773,9 @@ pub async fn quit_origin(app_handle: &AppHandle) -> Result<()> {
     else {
         return Ok(());
     };
-    log::info!("{FULL_QUIT_BREADCRUMB}");
-
-    if let Err(error) = crate::remote_access::shutdown_for_exit(app_handle).await {
-        log::error!("[quit] remote access cleanup did not finish: {error}");
-    }
+    // No exit reason here: a failed teardown recovers and keeps running.
+    // `exit_after_quit` records it once the exit is certain.
+    log::warn!("{FULL_QUIT_BREADCRUMB}");
 
     if data_dir_env_overridden() {
         log::info!("[lifecycle] skipping quit teardown: isolated run (data-dir env override)");
@@ -1766,6 +1899,61 @@ mod tests {
     use std::sync::Mutex;
 
     use crate::test_env::EnvGuard;
+
+    #[test]
+    fn older_copy_leaves_a_newer_bundles_registration_alone() {
+        let release =
+            |version: &'static str| move |_: &Path| Some(semver::Version::parse(version).unwrap());
+        let server = "/Applications/Wenlan.app/Contents/MacOS/wenlan-server";
+        let older_copy = Path::new("/Users/me/Applications/Wenlan.app/Contents/MacOS/wenlan-app");
+        assert!(server_owned_by_newer_bundle(
+            server,
+            older_copy,
+            "0.21.4",
+            release("0.22.2")
+        ));
+        // Same or older registered release: this copy may take over.
+        assert!(!server_owned_by_newer_bundle(
+            server,
+            older_copy,
+            "0.22.2",
+            release("0.22.2")
+        ));
+        assert!(!server_owned_by_newer_bundle(
+            server,
+            older_copy,
+            "0.23.0",
+            release("0.22.2")
+        ));
+        // Build metadata is not a newer release.
+        assert!(!server_owned_by_newer_bundle(
+            server,
+            older_copy,
+            "0.22.2+abc",
+            release("0.22.2")
+        ));
+        // Our own bundle, a bundle with no readable version, or a program
+        // outside any bundle never block the install.
+        let own = Path::new("/Applications/Wenlan.app/Contents/MacOS/wenlan-app");
+        assert!(!server_owned_by_newer_bundle(
+            server,
+            own,
+            "0.21.4",
+            release("0.22.2")
+        ));
+        assert!(!server_owned_by_newer_bundle(
+            server,
+            older_copy,
+            "0.21.4",
+            |_: &Path| None
+        ));
+        assert!(!server_owned_by_newer_bundle(
+            "/Users/me/.wenlan/bin/wenlan-server",
+            older_copy,
+            "0.21.4",
+            release("0.22.2")
+        ));
+    }
 
     /// Build an ExitStatus from a plain exit code. The two platforms disagree
     /// about what `from_raw` takes — unix wants the wait(2) encoding, where
@@ -3479,6 +3667,40 @@ mod tests {
         assert_eq!(
             run_at_login_capability("linux"),
             Err(RUN_AT_LOGIN_UNSUPPORTED)
+        );
+    }
+
+    #[test]
+    fn exit_line_names_the_first_recorded_reason_or_says_none_was_recorded() {
+        // The installed app vanished after a Dock Quit with nothing in its
+        // WARN-only log. Every exit now ends in one line that says why.
+        let slot = std::sync::Mutex::new(None);
+        assert_eq!(
+            exit_log_line(slot.lock().unwrap().as_deref()),
+            "[app] exiting: no recorded reason (the system or AppKit ended the run loop)"
+        );
+        record_first_reason(
+            &slot,
+            "quit Apple event from Sender(Some(\"com.apple.dock\"))".into(),
+        );
+        record_first_reason(&slot, "full quit finished (exit code 0)".into());
+        assert_eq!(
+            exit_log_line(slot.lock().unwrap().as_deref()),
+            "[app] exiting: quit Apple event from Sender(Some(\"com.apple.dock\"))"
+        );
+    }
+
+    #[test]
+    fn a_line_written_now_is_on_disk_when_the_call_returns() {
+        // A panic or a restart can end the process before the logger's
+        // background worker writes; these lines go straight to the file.
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.log");
+        std::fs::write(&path, "earlier line\n").unwrap();
+        append_line(&path, "ERROR [app] panic: boom");
+        assert_eq!(
+            std::fs::read_to_string(&path).unwrap(),
+            "earlier line\nERROR [app] panic: boom\n"
         );
     }
 

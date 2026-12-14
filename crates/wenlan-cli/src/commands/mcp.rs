@@ -33,9 +33,14 @@ pub struct ConnectArgs {
     /// Print the command or file edit without changing anything.
     #[arg(long)]
     pub dry_run: bool,
+    /// List every Wenlan tool in the client, not only the everyday ones.
+    /// Health checks, review queues, entities, folders and version history
+    /// then load into each conversation too.
+    #[arg(long)]
+    pub all_tools: bool,
 }
 
-#[derive(Clone, Copy, Debug, ValueEnum)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 #[value(rename_all = "kebab-case")]
 pub enum McpClient {
     /// Claude Code without the Wenlan plugin.
@@ -53,18 +58,139 @@ pub enum McpClient {
     Vscode,
 }
 
+/// Returns whether the tool's settings changed: `false` when its own command
+/// said Wenlan is already there, or on a dry run.
 pub async fn run_connect(
     client: &crate::client::WenlanClient,
     args: ConnectArgs,
     quiet: bool,
-) -> Result<()> {
+    explain_ai: bool,
+    agent_name: Option<&str>,
+    explicit_session: Option<&str>,
+) -> Result<bool> {
     let agent = agent_name_for_client(args.client);
     let dry_run = args.dry_run;
-    add(args, quiet)?;
+    let note = tool_list_note(args.client, args.all_tools);
+    let added = add(args, quiet)?;
+    if !quiet {
+        println!("{note}");
+    }
     if !dry_run {
         register_connected_tool(client, agent).await;
+        let agent_identity = crate::space_context::resolve_agent_name(
+            agent_name,
+            env::var("WENLAN_AGENT_NAME").ok().as_deref(),
+        );
+        let session = wenlan_types::session_context::resolve_session_from_env(explicit_session);
+        if wenlan_core::rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .any(|target| target.agent == agent)
+        {
+            if let Ok(local) = crate::client::WenlanClient::for_local_rules_with_identity(
+                agent_name,
+                session.session.as_ref(),
+            ) {
+                let adopted = local
+                    .rules_setup_status()
+                    .await
+                    .is_ok_and(|status| status.enabled && status.adopted);
+                if adopted {
+                    if agent_identity.is_some() || session.session.is_some() {
+                        if explain_ai {
+                            println!("If your rules are not in {} yet, run `wenlan rules sync` from your own terminal.", display_name(agent));
+                        }
+                    } else {
+                        match sync_and_confirm_delivery(&local, agent).await {
+                            Some(true) if !quiet => {
+                                println!("Your rules are now in {}.", display_name(agent))
+                            }
+                            Some(false) if quiet => eprintln!(
+                                "wenlan: your rules are not in {} yet. Run `wenlan rules status`.",
+                                display_name(agent)
+                            ),
+                            Some(false) => println!(
+                                "Your rules are not in {} yet. Run `wenlan rules status`.",
+                                display_name(agent)
+                            ),
+                            _ => {}
+                        }
+                    }
+                } else if !quiet {
+                    if let Some(step) = rules_next_step(&local, agent).await {
+                        println!("{step}");
+                    }
+                }
+            }
+        }
     }
-    Ok(())
+    Ok(added)
+}
+
+async fn sync_and_confirm_delivery(
+    client: &crate::client::WenlanClient,
+    agent: &str,
+) -> Option<bool> {
+    use wenlan_types::skills::RulesDeliveryState::*;
+    if client.sync_rules_as_person().await.is_err() {
+        return Some(false);
+    }
+    let delivery = match client.rules_delivery().await {
+        Ok(value) => value,
+        Err(_) => return Some(false),
+    };
+    match delivery
+        .tools
+        .iter()
+        .find(|tool| tool.id == agent)
+        .map(|tool| &tool.state)
+    {
+        Some(Delivered | CoveredByAnotherFile) => Some(true),
+        Some(OutOfDate | Blocked | OverLimit | FolderMissing) => Some(false),
+        _ => None,
+    }
+}
+
+fn display_name(agent: &str) -> &'static str {
+    match agent {
+        "claude-code" => "Claude Code",
+        "codex" => "Codex",
+        "gemini-cli" => "Gemini CLI",
+        "cursor" => "Cursor",
+        "claude-desktop" => "Claude Desktop",
+        "vscode" => "VS Code",
+        _ => "your tool",
+    }
+}
+
+/// After a connect, say how to send the person's rules to the tool when they
+/// are not there yet. Best effort and silent when the daemon is not running
+/// or the tool already has them.
+async fn rules_next_step(client: &crate::client::WenlanClient, agent: &str) -> Option<String> {
+    let delivery = client.rules_delivery().await.ok()?;
+    let tool = delivery.tools.iter().find(|tool| tool.id == agent)?;
+    rules_not_sent_note(tool)
+}
+
+fn rules_not_sent_note(tool: &wenlan_types::skills::ToolRulesDelivery) -> Option<String> {
+    use wenlan_types::skills::RulesDeliveryState;
+    // "On request" is where a tool with no rules file stays for good, and
+    // where every tool sits while the person has no rules: say the next
+    // step only when there are rules and Wenlan can write this tool's file.
+    let writes_a_file = wenlan_core::rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .any(|target| target.agent == tool.id);
+    if !tool.connected
+        || tool.state != RulesDeliveryState::OnRequest
+        || !writes_a_file
+        || tool.rule_count == 0
+    {
+        return None;
+    }
+    Some(format!(
+        "Your rules are not in {} yet. `wenlan rules adopt --dry-run` shows what would be sent; \
+         `wenlan rules adopt` sends it after you say yes.",
+        tool.display_name
+    ))
 }
 
 /// Tell a running daemon the user connected this tool, as connecting it from
@@ -92,8 +218,11 @@ fn agent_name_for_client(client: McpClient) -> &'static str {
     }
 }
 
-fn add(args: ConnectArgs, quiet: bool) -> Result<()> {
-    let server = with_agent_name(server_command(), agent_name_for_client(args.client));
+fn add(args: ConnectArgs, quiet: bool) -> Result<bool> {
+    let server = with_tool_list(
+        with_agent_name(server_command(), agent_name_for_client(args.client)),
+        args.all_tools,
+    );
     match args.client {
         McpClient::ClaudeCode => add_native(
             "claude-code",
@@ -129,7 +258,8 @@ fn add(args: ConnectArgs, quiet: bool) -> Result<()> {
             &server,
             args.dry_run,
             quiet,
-        ),
+        )
+        .map(|()| !args.dry_run),
         McpClient::ClaudeDesktop => add_json_config(
             "claude-desktop",
             claude_desktop_config_file()?,
@@ -137,13 +267,15 @@ fn add(args: ConnectArgs, quiet: bool) -> Result<()> {
             &server,
             args.dry_run,
             quiet,
-        ),
+        )
+        .map(|()| !args.dry_run),
         McpClient::Vscode => {
             let path = std::env::current_dir()
                 .context("determine current directory")?
                 .join(".vscode")
                 .join("mcp.json");
             add_json_config("vscode", path, "servers", &server, args.dry_run, quiet)
+                .map(|()| !args.dry_run)
         }
     }
 }
@@ -165,7 +297,7 @@ fn add_native(
     dry_run: bool,
     quiet: bool,
     note: Option<&str>,
-) -> Result<()> {
+) -> Result<bool> {
     if dry_run {
         println!("Would run:");
         println!("  {} {}", binary, add_args.join(" "));
@@ -178,21 +310,25 @@ fn add_native(
             println!();
             println!("{note}");
         }
-        return Ok(());
+        return Ok(false);
     }
 
     // Add first: the legacy entry is only retired once its replacement is in
     // place, so a failed add never leaves the client with neither.
-    run_external(binary, &add_args)?;
+    let added = run_external(client, binary, &add_args)?;
     retire_legacy_native(binary, &legacy_remove);
 
     if !quiet {
-        println!("Configured Wenlan MCP for {client}.");
+        if added {
+            println!("Configured Wenlan MCP for {client}.");
+        } else {
+            println!("Wenlan MCP already configured for {client}.");
+        }
         if let Some(note) = note {
             println!("{note}");
         }
     }
-    Ok(())
+    Ok(added)
 }
 
 /// Best effort, and silent: an absent legacy entry is the common case and the
@@ -209,27 +345,72 @@ fn retire_legacy_native(binary: &str, args: &[String]) {
         .output();
 }
 
-fn run_external(binary: &str, args: &[String]) -> Result<()> {
+/// The AI tool's own command is not on PATH. Said in one plain line, without a
+/// chain of causes.
+#[derive(Debug)]
+pub struct ToolNotFound(String);
+
+impl std::fmt::Display for ToolNotFound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = self
+            .0
+            .split('-')
+            .map(|word| {
+                let mut chars = word.chars();
+                chars.next().map_or_else(String::new, |first| {
+                    first.to_uppercase().chain(chars).collect::<String>()
+                })
+            })
+            .collect::<Vec<_>>()
+            .join(" ");
+        write!(
+            f,
+            "{name} is not installed or not on PATH; install it, or use --dry-run to see the config."
+        )
+    }
+}
+
+impl std::error::Error for ToolNotFound {}
+
+/// Run the tool's own "add an MCP server" command. Its output is held back
+/// and shown only when it fails. `Ok(false)` means the tool said the entry is
+/// already there (`claude mcp add` exits 1 with "already exists"), which is
+/// what running `wenlan connect` or `wenlan setup` a second time meets.
+fn run_external(client_label: &str, binary: &str, args: &[String]) -> Result<bool> {
     // Resolve via PATHEXT so .cmd / .bat shims on Windows match. CreateProcess
     // only auto-appends `.exe`, which would miss a fake `claude.cmd` in tests
     // and also any real Windows shell-script wrappers the user installed.
-    let resolved = which::which(binary)
-        .with_context(|| format!("could not find `{binary}`. Is it installed and on PATH?"))?;
-    let status = Command::new(&resolved)
+    let Ok(resolved) = which::which(binary) else {
+        return Err(ToolNotFound(client_label.to_string()).into());
+    };
+    let output = Command::new(&resolved)
         .args(args)
-        .status()
+        .stdin(std::process::Stdio::null())
+        .output()
         .with_context(|| format!("could not run `{binary}`. Is it installed and on PATH?"))?;
-
-    if !status.success() {
-        bail!(
-            "`{} {}` failed with status {}",
-            binary,
-            args.join(" "),
-            status
-        );
+    if output.status.success() {
+        return Ok(true);
     }
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    if says_already_there(&said) {
+        return Ok(false);
+    }
+    bail!(
+        "`{} {}` failed with status {}: {}",
+        binary,
+        args.join(" "),
+        output.status,
+        said.trim()
+    );
+}
 
-    Ok(())
+/// Whether a tool's refusal to add an MCP server means "it is already there".
+fn says_already_there(said: &str) -> bool {
+    said.to_ascii_lowercase().contains("already exists")
 }
 
 fn add_json_config(
@@ -607,7 +788,7 @@ fn claude_desktop_config_file() -> Result<PathBuf> {
 
 fn claude_code_tools_only_note() -> &'static str {
     "Claude Code MCP tools only: capture, recall, read_page, update_brief, and the other Wenlan tools. \
-This does not install Wenlan plugin skills like /brief, /handoff, /distill, or /setup."
+This does not install the Wenlan plugin, which adds /wenlan and skills like /brief and /handoff."
 }
 
 fn server_command() -> ServerCommand {
@@ -656,6 +837,34 @@ fn with_agent_name(mut server: ServerCommand, agent_name: &str) -> ServerCommand
     server
 }
 
+/// `server` asked for the everyday tool list unless the person wants every
+/// tool. A client loads each listed tool's definition into every
+/// conversation, so the short list is the default; `wenlan-mcp` with no
+/// profile still lists everything, which is what the plugins start.
+fn with_tool_list(mut server: ServerCommand, all_tools: bool) -> ServerCommand {
+    if !all_tools {
+        server
+            .args
+            .extend(["--tool-profile".to_string(), "daily".to_string()]);
+    }
+    server
+}
+
+/// What `connect` says about the list it asked for.
+fn tool_list_note(client: McpClient, all_tools: bool) -> String {
+    if all_tools {
+        return "Every Wenlan tool is listed.".to_string();
+    }
+    let name = client
+        .to_possible_value()
+        .map(|value| value.get_name().to_owned())
+        .unwrap_or_default();
+    format!(
+        "The everyday tools are listed. For every tool (health checks, review queues, \
+         entities, folders): wenlan connect {name} --all-tools"
+    )
+}
+
 fn native_args(prefix: &str, args: &[&str], server: &ServerCommand) -> Vec<String> {
     let mut out = Vec::with_capacity(1 + args.len() + 1 + server.args.len());
     out.push(prefix.to_string());
@@ -667,6 +876,52 @@ fn native_args(prefix: &str, args: &[&str], server: &ServerCommand) -> Vec<Strin
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_connected_tool_without_the_rules_yet_gets_the_next_step() {
+        use wenlan_types::skills::{RulesDeliveryMethod, RulesDeliveryState, ToolRulesDelivery};
+        let mut tool = ToolRulesDelivery {
+            id: "codex".into(),
+            display_name: "Codex".into(),
+            connected: true,
+            method: RulesDeliveryMethod::File,
+            path: None,
+            state: RulesDeliveryState::OnRequest,
+            blocked_reason: None,
+            delivered_at: None,
+            rule_count: 1,
+        };
+        let note = rules_not_sent_note(&tool).unwrap();
+        assert!(note.contains("Your rules are not in Codex yet"), "{note}");
+        assert!(note.contains("`wenlan rules adopt --dry-run`"), "{note}");
+        for state in [RulesDeliveryState::Delivered, RulesDeliveryState::OutOfDate] {
+            tool.state = state;
+            assert_eq!(rules_not_sent_note(&tool), None);
+        }
+        // No rules yet, or a tool that never gets a rules file: nothing to send.
+        tool.state = RulesDeliveryState::OnRequest;
+        tool.rule_count = 0;
+        assert_eq!(rules_not_sent_note(&tool), None);
+        tool.rule_count = 1;
+        tool.id = "claude-desktop".into();
+        assert_eq!(rules_not_sent_note(&tool), None);
+    }
+    #[test]
+    fn a_missing_tool_is_one_plain_line() {
+        let error = run_external("codex", "wenlan-no-such-tool-for-test", &[]).unwrap_err();
+        let missing = error.downcast_ref::<ToolNotFound>().expect("typed error");
+        assert_eq!(
+            missing.to_string(),
+            "Codex is not installed or not on PATH; install it, or use --dry-run to see the config."
+        );
+        assert_eq!(
+            ToolNotFound("claude-code".into()).to_string(),
+            "Claude Code is not installed or not on PATH; install it, or use --dry-run to see the config."
+        );
+        // No chain of causes follows it.
+        assert!(error.source().is_none());
+    }
+
     use super::*;
 
     fn p(path: &str) -> PathBuf {
@@ -799,6 +1054,23 @@ mod tests {
         assert_eq!(
             server_json(&npx)["args"],
             json!(["-y", "wenlan-mcp", "--agent-name", "gemini-cli"])
+        );
+    }
+
+    #[test]
+    fn connect_asks_for_the_everyday_list_unless_told_otherwise() {
+        let daily = with_tool_list(with_agent_name(wenlan_server(), "cursor"), false);
+        assert_eq!(
+            daily.args,
+            ["--agent-name", "cursor", "--tool-profile", "daily"]
+        );
+        let all = with_tool_list(with_agent_name(wenlan_server(), "cursor"), true);
+        assert_eq!(all.args, ["--agent-name", "cursor"]);
+        assert!(
+            tool_list_note(McpClient::Cursor, false).contains("wenlan connect cursor --all-tools")
+        );
+        assert!(
+            tool_list_note(McpClient::Vscode, false).contains("wenlan connect vscode --all-tools")
         );
     }
 

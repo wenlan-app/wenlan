@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Bash tests for prompt-context.sh: the UserPromptSubmit hook sends the prompt
-# to POST /api/check/context and prints the daemon's context block only when
-# it has one. A stand-in daemon on a free loopback port answers; the real
+# Bash tests for prompt-context.sh: the UserPromptSubmit hook (Claude Code,
+# and Codex with WENLAN_HOOK_HOST=codex) sends the prompt to
+# POST /api/check/context and prints the daemon's context block only when it
+# has one. A stand-in daemon on a free loopback port answers; the real
 # daemon's port is never used.
 
 set -u
@@ -66,7 +67,8 @@ for _ in $(seq 1 50); do [ -s "$tmpbase/port" ] && break; sleep 0.1; done
 HOST="http://127.0.0.1:$(cat "$tmpbase/port")"
 
 run() { # stdin payload
-    printf '%s' "$1" | WENLAN_HOST="$HOST" CLAUDE_PLUGIN_ROOT="$SCRIPT_DIR/.." bash "$HOOK"
+    printf '%s' "$1" | env -u WENLAN_SPACE -u WENLAN_HOOK_HOST WENLAN_HOST="$HOST" \
+        CLAUDE_PLUGIN_ROOT="$SCRIPT_DIR/.." bash "$HOOK"
 }
 
 BLOCK='Past decisions in Wenlan that bear on this (check before contradicting them):
@@ -80,9 +82,28 @@ check 'posts to /api/check/context' '/api/check/context' "${sent%% *}"
 check 'sends the prompt and the session' \
     '{"prompt": "Should entities move to a graph database?", "session": "claude-code:abc-1"}' "${sent#* }"
 
+# UX-MEM-8: remembered facts come in the same block, with the check off too.
+FACTS='Wenlan remembers (from your earlier work):
+- The sidecar build needs the Windows SDK. (wenlan://memory/mem_sdk)'
+python3 -I -c 'import json,sys; print(json.dumps({"decisions":[],"facts":[{"fact":"The sidecar build needs the Windows SDK.","source":{"memory_id":"mem_sdk","memory_version":1,"link":"wenlan://memory/mem_sdk"}}],"context":sys.argv[1]+"\n","skipped":"off"}))' "$FACTS" >"$tmpbase/response.json"
+out=$(run '{"session_id":"abc-1","prompt":"Why does the sidecar build fail?"}')
+check 'prints remembered facts with the check off' "$FACTS" "$out"
+
+# Codex (developers.openai.com/codex/hooks): stdin has prompt, session_id,
+# cwd and turn_id, and plain stdout is added as context. The installed copy
+# under plugin-codex is the same script.
+CODEX_HOOK="$SCRIPT_DIR/../../plugin-codex/hooks/prompt-context.sh"
+check 'Codex copy is the shared script' "$(cat "$HOOK")" "$(cat "$CODEX_HOOK")"
+out=$(printf '%s' '{"session_id":"019a-77b","turn_id":"t1","cwd":"/nonexistent","prompt":"Why does the sidecar build fail?","hook_event_name":"UserPromptSubmit"}' \
+    | env -u CLAUDE_PLUGIN_ROOT WENLAN_HOOK_HOST=codex WENLAN_HOST="$HOST" WENLAN_SPACE=work bash "$CODEX_HOOK")
+check 'Codex prints the block' "$FACTS" "$out"
+sent=$(tail -n 1 "$tmpbase/requests")
+check 'Codex sends its session and the Space' \
+    '{"prompt": "Why does the sidecar build fail?", "session": "codex:019a-77b", "space": "work"}' "${sent#* }"
+
 printf '{"decisions":[]}' >"$tmpbase/response.json"
 out=$(run '{"session_id":"abc-1","prompt":"Rename the helper."}')
-check 'no decisions prints nothing' "" "$out"
+check 'nothing found prints nothing' "" "$out"
 
 printf '{"decisions":[],"context":"late"}' >"$tmpbase/response.json"
 touch "$tmpbase/slow"

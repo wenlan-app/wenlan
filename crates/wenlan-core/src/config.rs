@@ -33,6 +33,30 @@ fn default_skip_title_patterns() -> Vec<String> {
     vec![]
 }
 
+/// Typed interpretation of the link-opening preference stored in config.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OpenIn {
+    App,
+    Web,
+}
+
+impl OpenIn {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::Web => "web",
+        }
+    }
+
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "app" => Some(Self::App),
+            "web" => Some(Self::Web),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct Config {
     /// Legacy field — kept for backward compat with old config files.
@@ -109,12 +133,37 @@ pub struct Config {
     #[serde(default)]
     pub page_map_auto_suggest: bool,
     /// "Remind me in chat when an AI reply goes against an earlier
-    /// decision" (the in-chat check, `POST /api/check` and
-    /// `/api/check/context`). A Beta setting: the need is not confirmed yet,
+    /// decision" (the in-chat check, `POST /api/check` and the decisions
+    /// of `/api/check/context`; the remembered facts that route also hands
+    /// out, UX-MEM-8, do not depend on it). A Beta setting: the need is not confirmed yet,
     /// so it is off unless the person turns it on, for existing and new
     /// installs alike, and any screen offering it labels it Beta.
     #[serde(default)]
     pub chat_check_enabled: bool,
+    /// Suggest and maintain approved Space working rules, and suggest edits to
+    /// the person's existing skills. On by default (Qi-Xuan 2026-11-15, after
+    /// one real night); nothing is accepted until the one library-wide ask.
+    #[serde(default = "default_true")]
+    pub skills_from_library: bool,
+    /// The person answered the one library-wide "let AI tools follow how you
+    /// work?" ask (UX-SKILL-1). After a yes, every non-private Space is
+    /// accepted without asking again; after a no, `skills_from_library` is
+    /// turned off and nothing asks again.
+    #[serde(default)]
+    pub skills_answered: bool,
+    /// "Learn from the week" (UX-SKILL-54): once a week, at night, Wenlan
+    /// turns what the person told their tools more than once, and tool
+    /// problems and lessons that came back, into rules, and tells them
+    /// after with Undo. On by default since its walk on a copy of the
+    /// maintainer's real setup (2026-12-10). Stored as `weekly_rules`: the
+    /// earlier off-by-default key from before that walk is not read, so
+    /// nobody keeps an off they never chose.
+    #[serde(rename = "weekly_rules", default = "default_true")]
+    pub weekly_rules_enabled: bool,
+    /// Each Space's pages in a folder of its own (`space_folders`). `None`:
+    /// not asked yet; `Some(false)`: the person said no.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_folders: Option<bool>,
     /// A pages folder the person picked, moved into at the next daemon start
     /// by `pages_folder::apply_pending_move`, which then sets
     /// `knowledge_path` and clears this.
@@ -133,6 +182,10 @@ pub struct Config {
     /// folder, `dir/note.md` = one file). Stored here, never in the notes.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub note_ai_changes: BTreeMap<String, BTreeMap<String, AiChanges>>,
+    /// Preferred surface for opening Wenlan links. Unknown stored values are
+    /// treated as unset by [`Config::open_in`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_in: Option<String>,
 }
 
 /// Generate a source ID slug from a directory path (last component, lowercased, sanitized).
@@ -144,6 +197,11 @@ fn slug_from_path(path: &std::path::Path) -> String {
 }
 
 impl Config {
+    /// Parse the stored link-opening preference, ignoring unknown legacy values.
+    pub fn open_in(&self) -> Option<OpenIn> {
+        self.open_in.as_deref().and_then(OpenIn::parse)
+    }
+
     pub fn background_ai_enabled(&self) -> bool {
         self.background_ai_enabled.unwrap_or(true)
     }
@@ -187,6 +245,7 @@ impl Config {
                 space: None,
                 queued_files: 0,
                 waiting_files: 0,
+                is_file: false,
             });
         }
         // Clear legacy field so it doesn't re-migrate on next load
@@ -240,8 +299,8 @@ fn default_config_root() -> PathBuf {
 /// process, which is the same save-then-load semantics they had before.
 #[cfg(any(test, feature = "scratch-config"))]
 fn default_config_root() -> PathBuf {
-    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-    ROOT.get_or_init(|| {
+    static WARNED: std::sync::Once = std::sync::Once::new();
+    WARNED.call_once(|| {
         // Under `cfg(test)` this is the point. Reached from a *binary*, it means
         // the binary was built with the dev-dependency feature on (`cargo test`
         // leaves such a `target/debug/wenlan-server` behind), so say so loudly:
@@ -252,6 +311,15 @@ fn default_config_root() -> PathBuf {
              reads and writes go to a temporary directory, not the real data \
              dir. This is a test-only feature; rebuild without it."
         );
+    });
+    scratch_root()
+}
+
+/// The per-process scratch root behind `default_config_root` in test builds.
+#[cfg(any(test, feature = "scratch-config"))]
+pub(crate) fn scratch_root() -> PathBuf {
+    static ROOT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    ROOT.get_or_init(|| {
         let root =
             std::env::temp_dir().join(format!("wenlan-scratch-config-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&root);
@@ -279,11 +347,21 @@ pub(crate) fn config_root() -> PathBuf {
 pub fn data_root() -> PathBuf {
     crate::env_compat::var_compat("WENLAN_DATA_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            dirs::data_local_dir()
-                .unwrap_or_else(|| PathBuf::from("."))
-                .join("wenlan")
-        })
+        .unwrap_or_else(default_data_root)
+}
+
+#[cfg(any(test, feature = "scratch-config"))]
+fn default_data_root() -> PathBuf {
+    // Integration tests link wenlan-core without cfg(test). The scratch-config
+    // feature must cover rulesync manifests too, not just config.json.
+    default_config_root()
+}
+
+#[cfg(not(any(test, feature = "scratch-config")))]
+fn default_data_root() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("wenlan")
 }
 
 /// Stable instance identity for lifecycle requests, including symlink aliases.
@@ -309,6 +387,33 @@ pub fn default_pages_root() -> PathBuf {
         Some(root) => root.join("pages"),
         None => home_pages_root(),
     }
+}
+
+/// Wenlan's own folder: `~/.wenlan`, or the data root of an isolated run. It
+/// stays put when the pages folder is moved elsewhere.
+pub fn wenlan_home() -> PathBuf {
+    isolated_data_root().unwrap_or_else(real_wenlan_home)
+}
+
+#[cfg(not(any(test, feature = "scratch-config")))]
+fn real_wenlan_home() -> PathBuf {
+    dirs::home_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(".wenlan")
+}
+
+/// A test build never resolves the person's real `~/.wenlan`.
+#[cfg(any(test, feature = "scratch-config"))]
+fn real_wenlan_home() -> PathBuf {
+    default_config_root().join("wenlan-home")
+}
+
+/// Whether this run may write into the person's own AI-tool files
+/// (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md`). Only the installed app's
+/// own run does: a dev, test or demo run on other data must never put that
+/// data's rules into the person's real tools.
+pub fn may_write_tool_files() -> bool {
+    !cfg!(any(test, feature = "scratch-config")) && isolated_data_root().is_none()
 }
 
 fn home_pages_root() -> PathBuf {
@@ -440,9 +545,11 @@ pub fn load_config() -> Config {
     config
 }
 
-fn new_install_config() -> Config {
+pub(crate) fn new_install_config() -> Config {
     Config {
         background_ai_enabled: Some(false),
+        skills_from_library: true,
+        weekly_rules_enabled: true,
         ..Config::default()
     }
 }
@@ -575,6 +682,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn ux_skill_56_test_data_root_uses_the_same_scratch_root_as_config() {
+        assert_eq!(default_data_root(), default_config_root());
+        assert!(default_data_root().starts_with(std::env::temp_dir()));
+    }
+
+    #[test]
+    fn open_in_reads_known_values_and_ignores_invalid_stored_values() {
+        let app: Config = serde_json::from_str(r#"{"open_in":"app"}"#).unwrap();
+        let web: Config = serde_json::from_str(r#"{"open_in":"web"}"#).unwrap();
+        let invalid: Config = serde_json::from_str(r#"{"open_in":"unsupported"}"#).unwrap();
+        assert_eq!(app.open_in(), Some(OpenIn::App));
+        assert_eq!(web.open_in(), Some(OpenIn::Web));
+        assert_eq!(invalid.open_in(), None);
+    }
+
+    /// UX-SKILL-54: "Learn from the week" is on by default, for a new
+    /// install and for a saved config that never chose; the off written by
+    /// the build before its walk is not read; an off the person chose stays.
+    #[test]
+    fn learn_from_the_week_is_on_unless_the_person_turned_it_off() {
+        assert!(new_install_config().weekly_rules_enabled);
+        let never_chose: Config = serde_json::from_str("{}").unwrap();
+        assert!(never_chose.weekly_rules_enabled);
+        let before_walk: Config =
+            serde_json::from_str(r#"{"weekly_rules_enabled":false}"#).unwrap();
+        assert!(before_walk.weekly_rules_enabled);
+        let chose_off: Config = serde_json::from_str(r#"{"weekly_rules":false}"#).unwrap();
+        assert!(!chose_off.weekly_rules_enabled);
+        let saved = serde_json::to_value(&chose_off).unwrap();
+        assert_eq!(saved["weekly_rules"], false);
+    }
+
+    #[test]
     fn new_install_is_off_but_old_config_keeps_legacy_behavior() {
         assert_eq!(new_install_config().background_ai_enabled, Some(false));
         assert!(!new_install_config().background_ai_enabled());
@@ -643,6 +783,7 @@ mod tests {
                             space: None,
                             queued_files: 0,
                             waiting_files: 0,
+                            is_file: false,
                         };
                         // Widen the window a racing writer would need.
                         std::thread::sleep(std::time::Duration::from_millis(5));

@@ -204,7 +204,7 @@ test("has no page-level horizontal overflow across all responsive surfaces", asy
   ] as const) {
     await page.setViewportSize(viewport);
     await openSidebar(page);
-    await openPrimaryDestination(page, "Wiki");
+    await openPrimaryDestination(page, "Docs");
     await assertNoPageOverflow(page);
     await openSpaces(page);
     await assertNoPageOverflow(page);
@@ -279,7 +279,7 @@ test("switches exactly at the management and dossier breakpoints", async ({ page
   await page.setViewportSize({ width: 899, height: 900 });
   await openSidebar(page);
   const primaryNavigation = page.getByRole("navigation", { name: "Primary navigation" });
-  for (const name of ["Home", "Wiki", "Spaces", "Graph"]) {
+  for (const name of ["Home", "Docs", "Spaces", "Graph"]) {
     await expect(primaryNavigation.getByRole("button", { name, exact: true })).toBeVisible();
   }
   await expect(primaryNavigation.locator('[aria-current="page"]')).toHaveCount(1);
@@ -318,7 +318,7 @@ test("meets computed browser contrast on redesigned surfaces in both themes", as
     results.push(...await renderedContrast(page, [
       { label: `${theme} space title`, selector: ".space-dossier-title-input textarea", foregroundProperty: "color", minimum: 4.5 },
       { label: `${theme} space description`, selector: ".space-dossier-description textarea", foregroundProperty: "color", minimum: 4.5 },
-      { label: `${theme} selected page tab`, selector: ".space-project-tabs [aria-selected=\"true\"]", foregroundProperty: "color", minimum: 4.5 },
+      { label: `${theme} selected page lens`, selector: ".space-project-controls [aria-pressed=\"true\"]", foregroundProperty: "color", minimum: 3 },
     ]));
 
     await openSpaceEntity(page, "Ada Lovelace");
@@ -351,7 +351,7 @@ test("supports keyboard-only drawer and dossier navigation with visible focus", 
   await expect(aside).toHaveAttribute("aria-hidden", "false");
   await expect(primaryNavigation.locator('[aria-current="page"]')).toHaveCount(1);
   const search = aside.getByRole("button", { name: "Search", exact: true });
-  const wiki = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Wiki", exact: true });
+  const rules = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Rules", exact: true });
   await expect(search).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(aside).toHaveAttribute("aria-hidden", "true");
@@ -367,9 +367,12 @@ test("supports keyboard-only drawer and dossier navigation with visible focus", 
   await expect(search).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Home", exact: true })).toBeFocused();
+  // The rows keep one order at every width: Home, Spaces, Rules (UX-FIND-4).
   await page.keyboard.press("Tab");
-  await expect(wiki).toBeFocused();
+  await expect(spaces).toBeFocused();
   await page.keyboard.press("Tab");
+  await expect(rules).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
   await expect(spaces).toBeFocused();
   await assertFocusOutline(page);
   await page.keyboard.press("Enter");
@@ -412,16 +415,8 @@ test("reaches management, dossier, graph, ledger, observation, and linked-memory
   await tabTo(page, spaceRow);
   await page.keyboard.press("Enter");
   await expect(page.locator(".space-dossier")).toBeVisible();
-  const sourcesTab = page.getByRole("tab", { name: "Sources" });
-  const notesTab = page.getByRole("tab", { name: "Pages" });
-  await tabTo(page, notesTab);
-  await assertFocusOutline(page);
-  await page.keyboard.press("ArrowRight");
-  await expect(sourcesTab).toBeFocused();
-  await expect(sourcesTab).toHaveAttribute("aria-selected", "true");
-  await page.keyboard.press("ArrowLeft");
-  await expect(notesTab).toBeFocused();
-  await expect(notesTab).toHaveAttribute("aria-selected", "true");
+  // UX-SPACE-1: the Brief and pages are one page, with no tabs to step through.
+  await expect(page.getByRole("tab")).toHaveCount(0);
 
   const entity = await getSpaceEntityButton(page, "Ada Lovelace");
   await tabTo(page, entity);
@@ -572,14 +567,14 @@ test("preserves the Entity signature and CJK dossiers at 200 percent zoom", asyn
   await installTauriMock(zoomPage, { locale: "zh-Hant", localStorage: { "wenlan-spaces-view-mode": "rows" }, rawActions: [] });
   await zoomPage.goto("/");
   await openSidebar(zoomPage, "顯示側邊欄");
-  await zoomPage.getByRole("navigation", { name: "主要導覽" }).getByRole("button", { name: "Wiki", exact: true }).click();
+  await zoomPage.getByRole("navigation", { name: "主要導覽" }).getByRole("button", { name: "文件", exact: true }).click();
   const pagesHeading = zoomPage.getByRole("heading", { level: 1, name: "Independent research" });
   await openWikiNote(zoomPage, "Independent research");
   await expect(pagesHeading).toBeVisible();
   const selectedNoteTab = zoomPage.getByRole("tab", { name: "Independent research", exact: true });
   await expect(selectedNoteTab).toBeVisible();
   await assertNotClipped(selectedNoteTab);
-  const pageEditor = zoomPage.getByRole("textbox", { name: "筆記編輯器", exact: true });
+  const pageEditor = zoomPage.getByRole("textbox", { name: "頁面編輯器", exact: true });
   await expect(pageEditor).toBeVisible();
   await expect(pageEditor).toContainText("Independent research");
   const editorBounds = await pageEditor.evaluate((node) => { const box = node.getBoundingClientRect(); const element = node as HTMLElement; return { left: box.left, right: box.right, scrollWidth: element.scrollWidth, clientWidth: element.clientWidth }; });
@@ -694,5 +689,5 @@ test("removes non-essential transitions under reduced motion", async ({ page }) 
   await expect(newSpace).toHaveCSS("transition-duration", "0s");
   await spaceOverviewButton(page).click();
   await expect(page.locator(".space-dossier-archive-trigger")).toHaveCount(0);
-  await expect(page.getByRole("tab", { name: "Pages" })).toHaveCSS("transition-duration", "0s");
+  await expect(page.getByTestId("asset-lens-rows")).toHaveCSS("transition-duration", "0s");
 });

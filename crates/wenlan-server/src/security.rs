@@ -42,6 +42,26 @@ pub(crate) fn fetch_site_blocks(sec_fetch_site: Option<&str>, origin: Option<&st
     !origin.is_some_and(origin_is_local)
 }
 
+/// A browser opening the page itself in a tab: `GET /` as a top-level
+/// navigation, with no Origin. `wenlan open` gets there from a launcher file,
+/// which Chrome marks `cross-site`. The page is the static bundle and holds
+/// nothing of the person's; the other site cannot read it, and the person
+/// pass in `?pass=` is known only to this account. Everything else a cross-site
+/// page sends (fetches, frames, forms, any other path) stays refused.
+fn opens_the_page(req: &Request) -> bool {
+    let header_is = |name: &str, want: &str| {
+        req.headers()
+            .get(name)
+            .and_then(|v| v.to_str().ok())
+            .is_some_and(|v| v.trim().eq_ignore_ascii_case(want))
+    };
+    req.method() == axum::http::Method::GET
+        && req.uri().path() == "/"
+        && !req.headers().contains_key(header::ORIGIN)
+        && header_is("sec-fetch-mode", "navigate")
+        && header_is("sec-fetch-dest", "document")
+}
+
 /// Reject browser-driven cross-origin requests before they reach a handler.
 pub async fn guard_local_only(req: Request, next: Next) -> Result<Response, StatusCode> {
     let headers = req.headers();
@@ -57,7 +77,7 @@ pub async fn guard_local_only(req: Request, next: Next) -> Result<Response, Stat
     // above leaves open.
     let sec_fetch_site = headers.get("sec-fetch-site").and_then(|v| v.to_str().ok());
     let origin = headers.get(header::ORIGIN).and_then(|v| v.to_str().ok());
-    if fetch_site_blocks(sec_fetch_site, origin) {
+    if fetch_site_blocks(sec_fetch_site, origin) && !opens_the_page(&req) {
         return Err(StatusCode::FORBIDDEN);
     }
 

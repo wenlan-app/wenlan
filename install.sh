@@ -7,7 +7,7 @@ set -euo pipefail
 # Skip checksum verification (only if the release predates SHA256SUMS): WENLAN_SKIP_CHECKSUM=1
 #
 # Supported platforms: macOS (arm64), Linux (aarch64, x86_64).
-# Windows users: download wenlan-windows-x64.zip from the GitHub release page.
+# Windows users: run `npx -y wenlan setup`, or download wenlan-windows-x64.zip from the GitHub release page.
 
 REPO="wenlan-app/wenlan"
 REQUESTED_TAG="${WENLAN_RELEASE_TAG:-${WENLAN_TAG:-${ORIGIN_RELEASE_TAG:-${ORIGIN_TAG:-}}}}"
@@ -147,14 +147,21 @@ for bin in wenlan wenlan-server wenlan-mcp; do
   install -m 0755 "${TMP_DIR}/${bin}" "${BIN_DIR}/${bin}"
 done
 
+# The tray helper was added after the first published Linux archives. Keep
+# accepting those archives; new builds still include the helper.
+if [[ -f "${TMP_DIR}/wenlan-tray" ]]; then
+  install -m 0755 "${TMP_DIR}/wenlan-tray" "${BIN_DIR}/wenlan-tray"
+fi
+
 # Clear macOS quarantine attribute (unsigned binaries downloaded from the internet)
 if [[ "${OS}" == "Darwin" ]]; then
   xattr -cr "${BIN_DIR}/wenlan"        2>/dev/null || true
   xattr -cr "${BIN_DIR}/wenlan-server" 2>/dev/null || true
   xattr -cr "${BIN_DIR}/wenlan-mcp"    2>/dev/null || true
+  [[ ! -f "${BIN_DIR}/wenlan-tray" ]] || xattr -cr "${BIN_DIR}/wenlan-tray" 2>/dev/null || true
 fi
 
-ok "Installed wenlan, wenlan-server, wenlan-mcp to ${BIN_DIR}"
+ok "Installed Wenlan binaries to ${BIN_DIR}"
 
 # ── PATH setup ────────────────────────────────────────────────────────────────
 
@@ -209,31 +216,11 @@ printf '\033[1;32m━━━━━━━━━━━━━━━━━━━━�
 printf '\n'
 printf 'Next steps:\n\n'
 if [[ -z "${REQUESTED_TAG}" ]]; then
-  printf '  1. Reload your shell (or open a new terminal):\n'
+  printf '  Set up Wenlan and connect your AI tools:\n'
   printf '\n'
-  printf '       source %s\n' "${RC_FILE}"
+  printf '       "%s/wenlan" setup\n' "${BIN_DIR}"
   printf '\n'
-  printf '  2. Set up Wenlan:\n'
-  printf '\n'
-  printf '       wenlan setup --basic\n'
-  printf '\n'
-  printf '  3. Register Wenlan as a background service (launchd):\n'
-  printf '\n'
-  printf '       wenlan background on\n'
-  printf '\n'
-  printf '  4. Verify the daemon and memory setup:\n'
-  printf '\n'
-  printf '       wenlan status\n'
-  printf '\n'
-  printf '  5. Add the MCP server to Claude Desktop or Cursor:\n'
-  printf '\n'
-  printf '       {\n'
-  printf '         "mcpServers": {\n'
-  printf '           "wenlan": {\n'
-  printf '             "command": "%s/wenlan-mcp"\n' "${BIN_DIR}"
-  printf '           }\n'
-  printf '         }\n'
-  printf '       }\n'
+  printf '  In a new terminal, plain `wenlan` works too.\n'
   printf '\n'
 else
   printf '  1. Use this exact tagged release in the current shell session:\n'
@@ -264,10 +251,7 @@ else
   printf '     That replaces the stable com.wenlan.server LaunchAgent.\n'
   printf '\n'
 fi
-printf '\033[1;33mNote:\033[0m Wenlan can store and retrieve memories without a local model or API key.\n'
-printf '      Distill cycles are opt-in with `wenlan models install`.\n'
-printf '      Anthropic can be configured with `wenlan keys set anthropic`.\n'
 if [[ -n "${REQUESTED_TAG}" ]]; then
-  printf '      Manual release page for this install: %s\n' "${RELEASE_PAGE}"
+  printf '\033[1;33mNote:\033[0m Manual release page for this install: %s\n' "${RELEASE_PAGE}"
 fi
 printf '\n'

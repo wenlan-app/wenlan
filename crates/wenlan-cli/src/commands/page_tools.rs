@@ -1,0 +1,1773 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Page, memory and source commands that are the MCP tools under CLI names:
+//! `write_page` is `wenlan pages write`, `forget` is `wenlan memories forget`.
+//! Each one calls the tool itself (see `tool.rs`), so the rules a tool enforces
+//! for an AI tool hold here too. What the CLI adds is what a person at a
+//! terminal needs: a page named by its title, the current version looked up for
+//! them, and a question before anything is deleted.
+
+use std::io::{IsTerminal, Read, Write};
+use std::path::PathBuf;
+
+use anyhow::{anyhow, bail, Context, Result};
+use clap::Subcommand;
+use serde_json::{json, Value};
+
+use super::tool::{Caller, Session};
+use crate::output::ResolvedFormat;
+
+#[derive(Subcommand, Debug)]
+pub enum PageToolAction {
+    /// Print a page: its title, text and sources (the read_page tool).
+    Read {
+        /// The page's title, part of it, or its id.
+        page: String,
+    },
+    /// Create a page, or replace the text of an existing one (the write_page tool). Text comes from --file or stdin.
+    Write {
+        /// An existing page to replace: its title, part of it, or its id. Leave out to create a page.
+        page: Option<String>,
+        /// Title for a new page.
+        #[arg(long)]
+        title: Option<String>,
+        /// Read the text from this file instead of stdin.
+        #[arg(long, value_name = "PATH")]
+        file: Option<PathBuf>,
+        /// One-sentence summary.
+        #[arg(long)]
+        summary: Option<String>,
+    },
+    /// Change a page's title; links to it follow (the rename_page tool).
+    Rename {
+        /// The page's title, part of it, or its id.
+        page: String,
+        /// The new title.
+        title: String,
+    },
+    /// Delete a page (the delete_page tool). Asks first.
+    Delete {
+        /// The page's title, part of it, or its id.
+        page: String,
+        /// Do not ask.
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Move a page into a folder; "" is the top level (the move_page tool).
+    Move {
+        /// The page's title, part of it, or its id.
+        page: String,
+        /// Destination folder path.
+        folder: String,
+    },
+    /// List a page's versions, newest first (the get_page_revisions tool).
+    History {
+        /// The page's title, part of it, or its id.
+        page: String,
+    },
+    /// Put an earlier version of a page back (the restore_page_version tool).
+    Restore {
+        /// The page's title, part of it, or its id.
+        page: String,
+        /// The version to put back, as `wenlan pages history` lists it.
+        version: i64,
+    },
+    /// Show the pages this page links to and the pages linking to it (the get_page_links tool).
+    Links {
+        /// The page's title, part of it, or its id.
+        page: String,
+    },
+    /// Make a page follow another page, or check or stop it (the page_basis tool).
+    /// `wenlan follow` is the short way.
+    /// When the other page changes, steep brings this one in line; a locked
+    /// page waits for your review.
+    #[command(hide = true)]
+    Basis {
+        /// mark: follow it; diff: what it said then and says now; confirm: this
+        /// page still holds; remove: stop following.
+        #[arg(value_enum)]
+        action: BasisAction,
+        /// The page that follows: its title, part of it, or its id.
+        page: String,
+        /// The page it follows: its title, part of it, or its id.
+        basis: String,
+    },
+}
+
+/// `wenlan pages basis` actions, the page_basis tool's own.
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BasisAction {
+    Mark,
+    Diff,
+    Confirm,
+    Remove,
+}
+
+#[derive(Subcommand, Debug)]
+pub enum MemoryAction {
+    /// Decide what to keep when AI tools disagree.
+    Decide,
+    /// List captures waiting for review (the list_pending tool).
+    Pending {
+        /// Max results.
+        #[arg(short, long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Confirm a pending memory (the confirm_memory tool).
+    Confirm {
+        /// The memory's id, as `wenlan memories` prints it.
+        id: String,
+    },
+    /// Delete a memory (the forget tool). Asks first.
+    Forget {
+        /// The memory's id, as `wenlan memories` prints it.
+        id: String,
+        /// Do not ask.
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
+    /// Show how a memory changed over time (the get_memory_revisions tool).
+    History {
+        /// The memory's id.
+        id: String,
+    },
+}
+
+#[derive(clap::ValueEnum, Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReadSourceKind {
+    File,
+    Webpage,
+}
+
+/// `wenlan sources read`: arguments of the read_source tool.
+#[derive(clap::Args, Debug)]
+pub struct ReadSourceArgs {
+    /// The source's id.
+    pub source_id: String,
+    /// What the source is.
+    #[arg(long, value_enum, default_value_t = ReadSourceKind::File)]
+    pub kind: ReadSourceKind,
+    /// Start at this character.
+    #[arg(long, default_value_t = 0)]
+    pub offset: usize,
+    /// Max characters to print (1 to 16000).
+    #[arg(long, default_value_t = 8000)]
+    pub limit: usize,
+}
+
+fn looks_like_page_id(text: &str) -> bool {
+    (text.starts_with("page_") || text.starts_with("concept_"))
+        && text
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+}
+
+/// Pick the one page `wanted` names out of `pages` (`list_pages` rows): an
+/// exact title first, else the only title containing it. Never a silent pick
+/// between two.
+pub fn pick_page(pages: &[Value], wanted: &str) -> Result<String> {
+    let title = |page: &Value| {
+        page.get("title")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let id = |page: &Value| {
+        page.get("page_id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string()
+    };
+    let needle = wanted.to_lowercase();
+    let exact: Vec<&Value> = pages
+        .iter()
+        .filter(|p| title(p).to_lowercase() == needle)
+        .collect();
+    let matches: Vec<&Value> = if exact.is_empty() {
+        pages
+            .iter()
+            .filter(|p| title(p).to_lowercase().contains(&needle))
+            .collect()
+    } else {
+        exact
+    };
+    match matches.as_slice() {
+        [] => bail!("No page is titled '{wanted}'. List them with: wenlan pages"),
+        [one] => Ok(id(one)),
+        many => {
+            let mut message = format!(
+                "'{wanted}' matches {} pages. Use the full title or the id:\n",
+                many.len()
+            );
+            for page in many.iter().take(10) {
+                message.push_str(&format!("  {}  {}\n", id(page), title(page)));
+            }
+            bail!("{}", message.trim_end())
+        }
+    }
+}
+
+pub(super) fn resolve_page(session: &mut Session, caller: &Caller, wanted: &str) -> Result<String> {
+    if looks_like_page_id(wanted) {
+        return Ok(wanted.to_string());
+    }
+    let mut pages = Vec::new();
+    let mut offset = 0;
+    loop {
+        let mut arguments = json!({ "limit": 200, "offset": offset });
+        if let Some(space) = &caller.space {
+            arguments["space"] = json!(space);
+        }
+        let batch = session.call_json("list_pages", arguments)?;
+        let rows = batch
+            .get("pages")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let got = rows.len();
+        pages.extend(rows);
+        if got < 200 {
+            break;
+        }
+        offset += got;
+    }
+    pick_page(&pages, wanted)
+}
+
+/// The folder paths `wanted` needs that `existing` lacks, outermost first.
+pub fn missing_folders(existing: &[String], wanted: &str) -> Vec<(String, String)> {
+    let mut missing = Vec::new();
+    let mut parent = String::new();
+    for name in wanted.split('/').filter(|part| !part.is_empty()) {
+        let path = if parent.is_empty() {
+            name.to_string()
+        } else {
+            format!("{parent}/{name}")
+        };
+        if !existing.iter().any(|have| have == &path) {
+            missing.push((name.to_string(), parent.clone()));
+        }
+        parent = path;
+    }
+    missing
+}
+
+/// Make the destination folder when it is not there yet, as `mkdir -p` would.
+fn ensure_folder(session: &mut Session, folder: &str) -> Result<()> {
+    if folder.trim_matches('/').is_empty() {
+        return Ok(());
+    }
+    let listed = session.call_json("list_folders", json!({}))?;
+    let existing: Vec<String> = listed
+        .get("folders")
+        .and_then(Value::as_array)
+        .map(|rows| {
+            rows.iter()
+                .filter_map(|row| row.get("path").and_then(Value::as_str).map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    for (name, parent_path) in missing_folders(&existing, folder) {
+        session.call_text(
+            "create_folder",
+            json!({ "name": name, "parent_path": parent_path }),
+        )?;
+    }
+    Ok(())
+}
+
+pub(super) fn read_page(session: &mut Session, page_id: &str) -> Result<Value> {
+    let answer = session.call_json("read_page", json!({ "page_id": page_id }))?;
+    answer
+        .get("page")
+        .cloned()
+        .ok_or_else(|| anyhow!("read_page returned no page for {page_id}"))
+}
+
+pub(super) fn version_of(page: &Value) -> Result<i64> {
+    page.get("version")
+        .and_then(Value::as_i64)
+        .ok_or_else(|| anyhow!("the page has no version"))
+}
+
+pub(super) fn title_of(page: &Value) -> &str {
+    page.get("title").and_then(Value::as_str).unwrap_or("")
+}
+
+/// Ask before deleting or removing (`verb` is the word the command uses).
+/// Without a terminal there is nobody to ask, so the command refuses and
+/// names the flag.
+pub(crate) fn confirm(question: &str, yes: bool, verb: &str) -> Result<bool> {
+    if yes {
+        return Ok(true);
+    }
+    if !std::io::stdin().is_terminal() {
+        bail!("{question} Pass --yes to {verb} without being asked.");
+    }
+    eprint!("{question} [y/N] ");
+    std::io::stderr().flush().ok();
+    let mut answer = String::new();
+    std::io::stdin()
+        .read_line(&mut answer)
+        .context("read the answer")?;
+    Ok(matches!(answer.trim().to_lowercase().as_str(), "y" | "yes"))
+}
+
+fn text_input(file: Option<&PathBuf>) -> Result<String> {
+    let text = match file {
+        Some(path) => {
+            std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?
+        }
+        None => {
+            if std::io::stdin().is_terminal() {
+                bail!("Give the page text with --file <PATH>, or pipe it in.");
+            }
+            let mut text = String::new();
+            std::io::stdin()
+                .read_to_string(&mut text)
+                .context("read stdin")?;
+            text
+        }
+    };
+    if text.trim().is_empty() {
+        bail!("The page text is empty.");
+    }
+    Ok(text)
+}
+
+/// One line for a person from the write_page tool's reply, which is written
+/// for an AI tool (an id and `key: value` lines). A reply in any other shape
+/// is shown as it is.
+fn written_line(text: &str) -> String {
+    let field = |key: &str| {
+        text.lines()
+            .find_map(|line| line.strip_prefix(key)?.strip_prefix(": "))
+            .map(str::trim)
+    };
+    if text.starts_with("Page unchanged") {
+        return "Nothing changed: the page already has this text.".to_owned();
+    }
+    let verb = if text.starts_with("Created page") {
+        "Created"
+    } else if text.starts_with("Refreshed page") || text.starts_with("Updated page") {
+        "Updated"
+    } else {
+        return text.to_owned();
+    };
+    match field("space") {
+        Some(space) if !space.is_empty() => format!("{verb} the page in {space}."),
+        _ => format!("{verb} the page."),
+    }
+}
+
+/// One line (or the two texts, for diff) for a person from the page_basis
+/// tool's reply.
+fn basis_as_text(action: BasisAction, page: &str, basis: &str, text: &str) -> String {
+    let value = super::tool::json_in(text).ok();
+    match action {
+        BasisAction::Mark => format!(
+            "\"{page}\" now follows \"{basis}\". When it changes, steep brings this page in line; \
+             a locked page waits for your review.\n"
+        ),
+        BasisAction::Confirm => format!("\"{page}\" still holds after \"{basis}\" changed.\n"),
+        BasisAction::Remove => format!("\"{page}\" no longer follows \"{basis}\".\n"),
+        BasisAction::Diff => {
+            let field = |key: &str| {
+                value
+                    .as_ref()
+                    .and_then(|v| v.get(key))
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+            };
+            match (field("from_content"), field("to_content")) {
+                (Some(then), Some(now)) => format!(
+                    "What \"{basis}\" said when \"{page}\" last agreed with it:\n\n{then}\n\n\
+                     What it says now:\n\n{now}\n"
+                ),
+                _ => format!("{text}\n"),
+            }
+        }
+    }
+}
+
+fn show(format: ResolvedFormat, quiet: bool, text: &str) -> Result<()> {
+    if quiet {
+        return Ok(());
+    }
+    match format {
+        ResolvedFormat::Json => match super::tool::json_in(text) {
+            Ok(value) => println!("{}", serde_json::to_string_pretty(&value)?),
+            Err(_) => println!(
+                "{}",
+                serde_json::to_string_pretty(&json!({ "text": text }))?
+            ),
+        },
+        ResolvedFormat::Table => println!("{text}"),
+    }
+    Ok(())
+}
+
+pub fn run_pages(
+    action: PageToolAction,
+    caller: &Caller,
+    format: ResolvedFormat,
+    quiet: bool,
+) -> Result<()> {
+    let mut session = Session::start(caller)?;
+    match action {
+        PageToolAction::Read { page } => {
+            let id = resolve_page(&mut session, caller, &page)?;
+            let text = session.call_text("read_page", json!({ "page_id": id }))?;
+            if quiet {
+                return Ok(());
+            }
+            match format {
+                ResolvedFormat::Json => show(format, quiet, &text)?,
+                ResolvedFormat::Table => print!("{}", page_as_text(&super::tool::json_in(&text)?)),
+            }
+        }
+        PageToolAction::Write {
+            page,
+            title,
+            file,
+            summary,
+        } => {
+            let content = text_input(file.as_ref())?;
+            let mut arguments = json!({ "content": content });
+            if let Some(summary) = summary {
+                arguments["summary"] = json!(summary);
+            }
+            match page {
+                Some(page) => {
+                    if title.is_some() {
+                        bail!("--title names a new page. To change this page's title use: wenlan pages rename");
+                    }
+                    let id = resolve_page(&mut session, caller, &page)?;
+                    let current = read_page(&mut session, &id)?;
+                    arguments["page_id"] = json!(id);
+                    arguments["expected_version"] = json!(version_of(&current)?);
+                    // A page built from sources refuses a write that drops them.
+                    arguments["source_memory_ids"] = current
+                        .get("source_memory_ids")
+                        .cloned()
+                        .unwrap_or_else(|| json!([]));
+                }
+                None => {
+                    let title = title.ok_or_else(|| anyhow!("A new page needs --title."))?;
+                    arguments["title"] = json!(title);
+                    if let Some(space) = &caller.space {
+                        arguments["space"] = json!(space);
+                    }
+                }
+            }
+            let text = session.call_text("write_page", arguments)?;
+            match format {
+                ResolvedFormat::Table => show(format, quiet, &written_line(&text))?,
+                ResolvedFormat::Json => show(format, quiet, &text)?,
+            }
+        }
+        PageToolAction::Rename { page, title } => {
+            let id = resolve_page(&mut session, caller, &page)?;
+            let current = read_page(&mut session, &id)?;
+            let text = session.call_text(
+                "rename_page",
+                json!({ "page_id": id, "title": title, "expected_version": version_of(&current)? }),
+            )?;
+            show(format, quiet, &text)?;
+        }
+        PageToolAction::Delete { page, yes } => {
+            let id = resolve_page(&mut session, caller, &page)?;
+            let current = read_page(&mut session, &id)?;
+            if !confirm(
+                &format!("Delete the page \"{}\"?", title_of(&current)),
+                yes,
+                "delete",
+            )? {
+                if !quiet {
+                    println!("Nothing deleted.");
+                }
+                return Ok(());
+            }
+            let text = session.call_text("delete_page", json!({ "page_id": id }))?;
+            show(format, quiet, &text)?;
+        }
+        PageToolAction::Move { page, folder } => {
+            let id = resolve_page(&mut session, caller, &page)?;
+            let current = read_page(&mut session, &id)?;
+            let storage_path = current
+                .get("storage_path")
+                .and_then(Value::as_str)
+                .ok_or_else(|| {
+                    anyhow!("This page is not a file page, so it cannot be moved into a folder.")
+                })?;
+            ensure_folder(&mut session, &folder)?;
+            let operation_id = format!(
+                "cli-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_nanos())
+                    .unwrap_or(0)
+            );
+            let text = session.call_text(
+                "move_page",
+                json!({
+                    "page_id": id,
+                    "folder_path": folder.trim_matches('/'),
+                    "expected_storage_path": storage_path,
+                    "operation_id": operation_id,
+                }),
+            )?;
+            if !quiet && format == ResolvedFormat::Table {
+                let now = super::tool::json_in(&text).ok().and_then(|v| {
+                    v.get("storage_path")
+                        .and_then(Value::as_str)
+                        .map(str::to_string)
+                });
+                match now {
+                    Some(path) => println!("Moved \"{}\" to {path}", title_of(&current)),
+                    None => println!("{text}"),
+                }
+            } else {
+                show(format, quiet, &text)?;
+            }
+        }
+        PageToolAction::History { page } => {
+            let id = resolve_page(&mut session, caller, &page)?;
+            let text = session.call_text("get_page_revisions", json!({ "page_id": id }))?;
+            if quiet {
+                return Ok(());
+            }
+            match format {
+                ResolvedFormat::Json => show(format, quiet, &text)?,
+                ResolvedFormat::Table => {
+                    print!("{}", history_as_text(&super::tool::json_in(&text)?))
+                }
+            }
+        }
+        PageToolAction::Restore { page, version } => {
+            let id = resolve_page(&mut session, caller, &page)?;
+            let current = read_page(&mut session, &id)?;
+            let text = session.call_text(
+                "restore_page_version",
+                json!({ "page_id": id, "version": version, "expected_version": version_of(&current)? }),
+            )?;
+            show(format, quiet, &text)?;
+        }
+        PageToolAction::Basis {
+            action,
+            page,
+            basis,
+        } => {
+            let id = resolve_page(&mut session, caller, &page)?;
+            let basis_id = resolve_page(&mut session, caller, &basis)?;
+            let mut arguments = json!({
+                "action": match action {
+                    BasisAction::Mark => "mark",
+                    BasisAction::Diff => "diff",
+                    BasisAction::Confirm => "confirm",
+                    BasisAction::Remove => "remove",
+                },
+                "page_id": id,
+                "basis_page_id": basis_id,
+            });
+            // The version is the other page's as it reads now, looked up for
+            // the person; an AI tool passes the one it read.
+            if matches!(action, BasisAction::Mark | BasisAction::Confirm) {
+                let current = read_page(&mut session, &basis_id)?;
+                arguments["version"] = json!(version_of(&current)?);
+            }
+            let text = session.call_text("page_basis", arguments)?;
+            if quiet {
+                return Ok(());
+            }
+            match format {
+                ResolvedFormat::Json => show(format, quiet, &text)?,
+                ResolvedFormat::Table => {
+                    print!("{}", basis_as_text(action, &page, &basis, &text))
+                }
+            }
+        }
+        PageToolAction::Links { page } => {
+            let id = resolve_page(&mut session, caller, &page)?;
+            let text = session.call_text("get_page_links", json!({ "page_id": id }))?;
+            if quiet {
+                return Ok(());
+            }
+            match format {
+                ResolvedFormat::Json => show(format, quiet, &text)?,
+                ResolvedFormat::Table => print!("{}", links_as_text(&super::tool::json_in(&text)?)),
+            }
+        }
+    }
+    Ok(())
+}
+
+pub fn run_memories(
+    action: MemoryAction,
+    caller: &Caller,
+    format: ResolvedFormat,
+    quiet: bool,
+) -> Result<()> {
+    let mut session = Session::start(caller)?;
+    let text = match action {
+        MemoryAction::Decide => unreachable!("handled before tool-backed commands"),
+        MemoryAction::Pending { limit } => {
+            let mut arguments = json!({ "limit": limit });
+            if let Some(space) = &caller.space {
+                arguments["space"] = json!(space);
+            }
+            let text = session.call_text("list_pending", arguments)?;
+            if !quiet && format == ResolvedFormat::Table {
+                print!("{}", pending_as_text(&super::tool::json_in(&text)?));
+                return Ok(());
+            }
+            text
+        }
+        MemoryAction::Confirm { id } => {
+            session.call_text("confirm_memory", json!({ "memory_id": id }))?
+        }
+        MemoryAction::Forget { id, yes } => {
+            if !confirm(&format!("Delete the memory {id}?"), yes, "delete")? {
+                if !quiet {
+                    println!("Nothing deleted.");
+                }
+                return Ok(());
+            }
+            session.call_text("forget", json!({ "memory_id": id }))?
+        }
+        MemoryAction::History { id } => {
+            session.call_text("get_memory_revisions", json!({ "memory_id": id }))?
+        }
+    };
+    show(format, quiet, &text)
+}
+
+/// Walk every held memory. Only a person at their own terminal can decide.
+pub async fn decide_memories(
+    client: &crate::client::WenlanClient,
+    person: bool,
+    input: &mut dyn std::io::BufRead,
+    output: &mut dyn Write,
+) -> Result<()> {
+    let held = client
+        .list(Some(i64::MAX as usize), None, None, true)
+        .await?;
+    if held.memories.is_empty() {
+        writeln!(output, "No memories are on hold.")?;
+        return Ok(());
+    }
+    let mut decided = 0;
+    let mut left = 0;
+    for item in held.memories {
+        let Some(memory) = client.get_memory_detail(&item.source_id).await?.memory else {
+            continue;
+        };
+        let Some(reason) = memory.on_hold.as_deref() else {
+            continue;
+        };
+        let disagreement = wenlan_types::memory::tool_disagreement(reason);
+        let tool = disagreement.map(|(tool, _)| tool).unwrap_or("An AI tool");
+        let note = disagreement
+            .and_then(|(_, note)| note)
+            .filter(|note| !note.trim().is_empty());
+        writeln!(
+            output,
+            "{} remembers it differently.",
+            wenlan_core::skill_registry::printable(tool)
+        )?;
+        writeln!(
+            output,
+            "  Wenlan has: {}",
+            wenlan_core::skill_registry::printable(&memory.content)
+        )?;
+        if let Some(note) = note {
+            writeln!(
+                output,
+                "  {} now says: {}",
+                wenlan_core::skill_registry::printable(tool),
+                wenlan_core::skill_registry::printable(note)
+            )?;
+        } else {
+            let tool = wenlan_core::skill_registry::printable(tool);
+            if reason.contains("remembers it differently: ") {
+                writeln!(
+                    output,
+                    "  {tool}'s newer note is too long to offer here; open {tool} to read it."
+                )?;
+            } else {
+                writeln!(
+                    output,
+                    "  {tool} has a different note; open {tool} to read it."
+                )?;
+            }
+        }
+        if !person {
+            writeln!(
+                output,
+                "To decide, run `wenlan memories decide` in your own terminal."
+            )?;
+            continue;
+        }
+        loop {
+            if note.is_some() {
+                write!(
+                    output,
+                    "1 {}'s newer note   ",
+                    wenlan_core::skill_registry::printable(tool)
+                )?;
+            }
+            writeln!(output, "2 What Wenlan has   3 Forget it   Enter: later")?;
+            output.flush()?;
+            let mut choice = String::new();
+            if input.read_line(&mut choice)? == 0 {
+                left += 1;
+                break;
+            }
+            if matches!(choice.trim(), "2" | "3") || (choice.trim() == "1" && note.is_some()) {
+                let current = client.get_memory_detail(&item.source_id).await?;
+                if !current.memory.as_ref().is_some_and(|current| {
+                    !current.is_archived
+                        && current.supersede_mode != "evicted"
+                        && current.content == memory.content
+                        && current.on_hold == memory.on_hold
+                }) {
+                    anyhow::bail!("This memory changed while you were deciding. Run `wenlan memories decide` again.");
+                }
+            }
+            match choice.trim() {
+                "" => {
+                    left += 1;
+                    break;
+                }
+                "1" if note.is_some() => {
+                    match client
+                        .decide_newer_memory(&item.source_id, note.unwrap(), &memory.content)
+                        .await
+                    {
+                        Ok(()) => {
+                            decided += 1;
+                            writeln!(output, "Kept the newer note.")?;
+                        }
+                        Err(error) => {
+                            left += 1;
+                            writeln!(output, "{error}")?;
+                        }
+                    }
+                    break;
+                }
+                "2" => {
+                    match client.confirm_memory_as_person(&item.source_id).await {
+                        Ok(result) => {
+                            if !result.confirmed || !result.updated || result.rule_plan.is_some() {
+                                anyhow::bail!(
+                                    "The memory was not confirmed. Run `wenlan memories decide` again."
+                                );
+                            }
+                            decided += 1;
+                            writeln!(output, "Kept what Wenlan has.")?;
+                        }
+                        Err(error) => {
+                            left += 1;
+                            writeln!(output, "{error}")?;
+                        }
+                    }
+                    break;
+                }
+                "3" => {
+                    if let Err(error) = client.decide_forget_memory(&item.source_id).await {
+                        left += 1;
+                        writeln!(output, "{error}")?;
+                        break;
+                    }
+                    writeln!(output, "Forgot it. Press u to undo, or Enter to go on.")?;
+                    output.flush()?;
+                    let mut undo = String::new();
+                    input.read_line(&mut undo)?;
+                    if undo.trim() == "u" {
+                        if !client
+                            .restore_memory(&item.source_id)
+                            .await
+                            .unwrap_or(false)
+                        {
+                            anyhow::bail!("Could not bring the memory back. Run `wenlan memories decide` to check it.");
+                        }
+                        writeln!(output, "Brought it back. It is on hold again.")?;
+                        left += 1;
+                    } else {
+                        decided += 1;
+                    }
+                    break;
+                }
+                _ => writeln!(
+                    output,
+                    "Choose an available number, or press Enter for later."
+                )?,
+            }
+        }
+    }
+    if person && decided + left > 0 {
+        if left > 0 {
+            writeln!(output, "Decided {decided}. {left} left for later.")?;
+        } else {
+            writeln!(output, "Decided {decided}.")?;
+        }
+    }
+    Ok(())
+}
+
+/// Whether the daemon knows this memory. Only a plain "not found" answers
+/// no; any other failure leaves the question to the command itself.
+pub async fn memory_is_known(client: &crate::client::WenlanClient, id: &str) -> bool {
+    let answer = client.get_memory_detail(id).await;
+    let not_found = answer.is_err_and(|error| {
+        crate::client::refusal_status(&error) == Some(reqwest::StatusCode::NOT_FOUND)
+    });
+    !not_found
+}
+
+/// Whether `wenlan memories confirm` is the person's own yes: no AI tool is
+/// named, no AI session is attached, and both ends are a terminal they type
+/// in. Anything else goes through the `confirm_memory` tool, as an AI tool's
+/// confirm does, and the daemon refuses what only the person may confirm.
+pub fn confirm_is_the_persons(
+    has_ai_identity: bool,
+    stdin_is_terminal: bool,
+    stdout_is_terminal: bool,
+) -> bool {
+    !has_ai_identity && stdin_is_terminal && stdout_is_terminal
+}
+
+/// What the person's terminal confirm came to: what to tell them, and
+/// whether the memory is confirmed now.
+pub struct PersonConfirm {
+    pub said: String,
+    pub confirmed: bool,
+}
+
+/// The person confirms a memory from their own terminal: they see all of
+/// it, type yes, and Wenlan takes it as the yes on its card in the Wenlan
+/// app. The whole text is shown, with hidden and control characters made
+/// visible, because the yes covers all of it, not only its first line.
+pub async fn confirm_memory_as_person(
+    client: &crate::client::WenlanClient,
+    id: &str,
+    input: &mut dyn std::io::BufRead,
+    output: &mut dyn Write,
+) -> Result<PersonConfirm> {
+    let not_found = || PersonConfirm {
+        said: format!("Memory {id} not found."),
+        confirmed: false,
+    };
+    let memory = match client.get_memory_detail(id).await {
+        Ok(detail) => detail.memory,
+        Err(error)
+            if crate::client::refusal_status(&error) == Some(reqwest::StatusCode::NOT_FOUND) =>
+        {
+            None
+        }
+        Err(error) => return Err(error),
+    };
+    let Some(memory) = memory else {
+        return Ok(not_found());
+    };
+    if let Some(reason) = &memory.on_hold {
+        // You are already confirming: say what that does, not how. What
+        // Wenlan has is printed in full below, so only the tool's side is
+        // named here (UX-MEM-7).
+        writeln!(
+            output,
+            "{} Confirming keeps what Wenlan has, shown below, and gives it to your AI tools again.",
+            wenlan_types::memory::hold_versions(reason, None)
+        )?;
+    }
+    if memory.confirmed && memory.on_hold.is_none() {
+        return Ok(PersonConfirm {
+            said: format!("Memory {id} is already confirmed."),
+            confirmed: true,
+        });
+    }
+    let preference = memory.memory_type.as_deref() == Some("preference");
+    // Line ends written on Windows are line ends, not hidden characters.
+    let content = memory.content.replace("\r\n", "\n");
+    let shown = wenlan_core::skill_registry::printable(content.trim());
+    for line in shown.lines() {
+        writeln!(output, "  {line}")?;
+    }
+    let question = if preference {
+        "Confirm this preference for your AI tools?"
+    } else {
+        "Confirm this memory?"
+    };
+    if !super::skills::person_says_yes(input, output, question)? {
+        return Ok(PersonConfirm {
+            said: "Nothing confirmed.".into(),
+            confirmed: false,
+        });
+    }
+    let answer = match client.confirm_memory_as_person(id).await {
+        Ok(answer) => answer,
+        Err(error)
+            if crate::client::refusal_status(&error) == Some(reqwest::StatusCode::NOT_FOUND) =>
+        {
+            return Ok(not_found());
+        }
+        Err(error) => return Err(error),
+    };
+    Ok(match answer.rule_plan {
+        // An older daemon that did not take the person's mark.
+        Some(plan) => PersonConfirm {
+            said: format!(
+                "Memory {id} is not confirmed yet: it waits as rule plan {plan}. Apply it \
+                 with `wenlan rules shared apply {plan}`."
+            ),
+            confirmed: false,
+        },
+        None => PersonConfirm {
+            said: format!("Memory {id} confirmed."),
+            confirmed: true,
+        },
+    })
+}
+
+/// Print what the person's confirm came to, as text or as JSON.
+pub fn show_person_confirm(
+    format: ResolvedFormat,
+    quiet: bool,
+    id: &str,
+    result: &PersonConfirm,
+) -> Result<()> {
+    if quiet {
+        return Ok(());
+    }
+    match format {
+        ResolvedFormat::Json => println!(
+            "{}",
+            serde_json::to_string_pretty(&json!({
+                "memory_id": id,
+                "confirmed": result.confirmed,
+                "text": result.said,
+            }))?
+        ),
+        ResolvedFormat::Table => println!("{}", result.said),
+    }
+    Ok(())
+}
+
+/// The refusal an AI tool's confirm gets, for a person whose command ran
+/// with no AI tool named and the Wenlan on this computer, but found no
+/// terminal to type yes in: what works instead.
+pub fn no_terminal_note(error: anyhow::Error) -> anyhow::Error {
+    if error.to_string().contains("confirm_needs_person") {
+        return anyhow!(
+            "{error}\nThis command found no terminal to type yes in here, so it ran as an AI \
+             tool would. Run it in a terminal window, or confirm the memory on its card in the \
+             Wenlan app."
+        );
+    }
+    error
+}
+
+pub fn run_read_source(
+    args: ReadSourceArgs,
+    caller: &Caller,
+    format: ResolvedFormat,
+    quiet: bool,
+) -> Result<()> {
+    let space = caller.space.clone().ok_or_else(|| {
+        anyhow!("Say which Space the source is in: wenlan --space <SPACE> sources read <ID>")
+    })?;
+    let kind = match args.kind {
+        ReadSourceKind::File => "file",
+        ReadSourceKind::Webpage => "webpage",
+    };
+    let mut session = Session::start(caller)?;
+    let text = session.call_text(
+        "read_source",
+        json!({
+            "source": kind,
+            "source_id": args.source_id,
+            "space": space,
+            "offset": args.offset,
+            "limit": args.limit,
+        }),
+    )?;
+    show(format, quiet, &text)
+}
+
+fn page_as_text(answer: &Value) -> String {
+    let page = answer.get("page").unwrap_or(&Value::Null);
+    let mut out = format!("# {}\n\n", title_of(page));
+    out.push_str(
+        page.get("content")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .trim_end(),
+    );
+    out.push('\n');
+    let sources = answer
+        .get("sources")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    // The daemon nests each source's memory (`source.memory`); the id is
+    // `source.memory_source_id`. A source with nothing to print is left out.
+    let lines: Vec<String> = sources
+        .iter()
+        .filter_map(|source| {
+            if source.get("memory").is_some_and(Value::is_null) {
+                let link = source
+                    .get("reference")
+                    .and_then(|r| serde_json::from_value(r.clone()).ok());
+                let next = source
+                    .get("replacement")
+                    .and_then(|r| serde_json::from_value(r.clone()).ok());
+                let label = super::pages::source_link_label(link.as_ref(), next.as_ref());
+                return Some(label.chars().take(100).collect());
+            }
+            let memory = source.get("memory").unwrap_or(&Value::Null);
+            let id = source.get("source").unwrap_or(&Value::Null);
+            let name = [source, memory, id]
+                .iter()
+                .flat_map(|from| {
+                    ["title", "content", "source_id", "memory_source_id", "id"]
+                        .into_iter()
+                        .filter_map(|key| from.get(key).and_then(Value::as_str))
+                })
+                .map(str::trim)
+                .find(|name| !name.is_empty())?;
+            let name: String = name
+                .lines()
+                .next()
+                .unwrap_or("")
+                .chars()
+                .take(100)
+                .collect();
+            // What Wenlan has is the memory's own text; the line names it
+            // beside what the tool now says, and no id (UX-MEM-7).
+            let held = memory.get("content").and_then(Value::as_str);
+            Some(match memory.get("on_hold").and_then(Value::as_str) {
+                Some(reason) => format!(
+                    "{name}\n    {}",
+                    wenlan_types::memory::on_hold_line(reason, held)
+                ),
+                None => name,
+            })
+        })
+        .collect();
+    if !lines.is_empty() {
+        out.push_str("\nSources:\n");
+        for (index, line) in lines.iter().enumerate() {
+            out.push_str(&format!("  [{}] {line}\n", index + 1));
+        }
+    }
+    out
+}
+
+fn history_as_text(answer: &Value) -> String {
+    let rows = answer
+        .get("history")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    if rows.is_empty() {
+        return "No earlier versions.\n".to_string();
+    }
+    let current = answer.get("current_version").and_then(Value::as_i64);
+    let mut out = String::new();
+    for row in &rows {
+        let kind = row.get("kind").and_then(Value::as_str).unwrap_or("");
+        // A page this one relies on changing is not a version of this page:
+        // it carries the version this page had then, so listing it as a
+        // version shows that version twice.
+        if kind == "source_update" {
+            let title = row
+                .pointer("/source/title")
+                .and_then(Value::as_str)
+                .unwrap_or("a page it relies on");
+            out.push_str(&format!("  {title} changed; this page was not changed\n"));
+            continue;
+        }
+        if matches!(kind, "archived" | "restored") {
+            out.push_str(&format!("  page {kind}\n"));
+            continue;
+        }
+        let version = row.get("version").and_then(Value::as_i64).unwrap_or(0);
+        let who = match kind {
+            "ai_edit" => "AI",
+            "user_edit" | "human_edit" | "person_edit" => "you",
+            other => other,
+        };
+        let changed = row.get("changed_sentences").and_then(Value::as_i64);
+        out.push_str(&format!("  version {version:<4} {who:<6}"));
+        if let Some(changed) = changed {
+            out.push_str(&format!(
+                " {changed} sentence{} changed",
+                if changed == 1 { "" } else { "s" }
+            ));
+        }
+        if Some(version) == current {
+            out.push_str("  (current)");
+        }
+        out.push('\n');
+    }
+    out
+}
+
+fn links_as_text(answer: &Value) -> String {
+    let list = |key: &str| -> Vec<String> {
+        answer
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|rows| {
+                rows.iter()
+                    .map(|row| {
+                        ["title", "target_title", "source_title", "page_id", "id"]
+                            .iter()
+                            .find_map(|k| row.get(*k).and_then(Value::as_str))
+                            .map(str::to_string)
+                            .unwrap_or_else(|| row.to_string())
+                    })
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut out = String::new();
+    for (label, key) in [("Links to", "outbound"), ("Linked from", "inbound")] {
+        let rows = list(key);
+        if rows.is_empty() {
+            out.push_str(&format!("{label}: none\n"));
+        } else {
+            out.push_str(&format!("{label}:\n"));
+            for row in rows {
+                out.push_str(&format!("  {row}\n"));
+            }
+        }
+    }
+    out
+}
+
+fn pending_as_text(answer: &Value) -> String {
+    let rows = answer.as_array().cloned().unwrap_or_default();
+    if rows.is_empty() {
+        return "Nothing is waiting for review.\n".to_string();
+    }
+    let mut out = String::new();
+    for row in &rows {
+        let id = row.get("source_id").and_then(Value::as_str).unwrap_or("");
+        let text = row.get("content").and_then(Value::as_str).unwrap_or("");
+        let line: String = text.lines().next().unwrap_or("").chars().take(90).collect();
+        out.push_str(&format!("  {id}  {line}\n"));
+    }
+    out.push_str("\nKeep one with: wenlan memories confirm <ID>   Drop one with: wenlan memories forget <ID>\nA preference, tool problem or lesson only you can confirm: here in your own terminal, or on its card in the Wenlan app.\n");
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_write_reply_becomes_one_line_for_a_person() {
+        let created = "Created page page_1\nspace: Work\nspace_source: default\nwrite_outcome: created\nnext_step: Review the saved page.";
+        assert_eq!(written_line(created), "Created the page in Work.");
+        let updated = "Updated page page_1\nwrite_outcome: updated";
+        assert_eq!(written_line(updated), "Updated the page.");
+        let unchanged = "Page unchanged: page_1\nnext_step: nothing";
+        assert_eq!(
+            written_line(unchanged),
+            "Nothing changed: the page already has this text."
+        );
+        assert_eq!(written_line("something else"), "something else");
+    }
+
+    fn pages() -> Vec<Value> {
+        vec![
+            json!({ "page_id": "page_a", "title": "Install notes" }),
+            json!({ "page_id": "page_b", "title": "Install notes for Windows" }),
+            json!({ "page_id": "page_c", "title": "Team plan" }),
+        ]
+    }
+
+    #[test]
+    fn an_exact_title_wins_over_a_longer_one_that_contains_it() {
+        assert_eq!(pick_page(&pages(), "install notes").unwrap(), "page_a");
+    }
+
+    #[test]
+    fn part_of_a_title_is_enough_when_only_one_page_has_it() {
+        assert_eq!(pick_page(&pages(), "team").unwrap(), "page_c");
+    }
+
+    #[test]
+    fn two_matches_are_listed_never_picked_between() {
+        let error = pick_page(&pages(), "install").unwrap_err().to_string();
+        assert!(error.contains("matches 2 pages"), "{error}");
+        assert!(
+            error.contains("page_a") && error.contains("page_b"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn only_the_folders_that_are_not_there_are_made_outermost_first() {
+        let have = vec!["guides".to_string()];
+        assert_eq!(
+            missing_folders(&have, "guides/mac/arm"),
+            vec![
+                ("mac".to_string(), "guides".to_string()),
+                ("arm".to_string(), "guides/mac".to_string())
+            ]
+        );
+        assert!(missing_folders(&have, "guides").is_empty());
+        assert!(missing_folders(&have, "/guides/").is_empty());
+    }
+
+    #[test]
+    fn no_match_says_how_to_list_pages() {
+        let error = pick_page(&pages(), "budget").unwrap_err().to_string();
+        assert!(error.contains("wenlan pages"), "{error}");
+    }
+
+    #[test]
+    fn an_id_is_recognised_and_a_title_starting_like_one_is_not() {
+        assert!(looks_like_page_id("page_50c461cd-cf15"));
+        assert!(!looks_like_page_id("page_ layout ideas"));
+        assert!(!looks_like_page_id("Install notes"));
+    }
+
+    #[test]
+    fn a_page_prints_as_title_text_and_numbered_sources() {
+        let text = page_as_text(&json!({
+            "page": { "title": "Install notes", "content": "One line.\n" },
+            "sources": [{ "title": "Release checklist" }],
+        }));
+        assert_eq!(
+            text,
+            "# Install notes\n\nOne line.\n\nSources:\n  [1] Release checklist\n"
+        );
+    }
+
+    #[test]
+    fn sources_label_replacements_unavailable_and_outside_links_without_raw_locators() {
+        let text = page_as_text(&json!({
+            "page": {"title":"Policy", "content":"A note."},
+            "sources": [
+                {"source":{"memory_source_id":"mem_old"}, "memory":null,
+                 "replacement":{"source_id":"mem_current", "title":"Policy update"}},
+                {"source":{"memory_source_id":"mem_missing"}, "memory":null},
+                {"source":{"memory_source_id":"mem_elsewhere"}, "memory":null,
+                 "reference":{"title":"Earlier plan"}},
+            ],
+        }));
+        assert!(
+            text.ends_with("  [1] Source replaced · Policy update\n  [2] (source unavailable)\n  [3] Outside this Space · Earlier plan\n")
+        );
+    }
+
+    #[test]
+    fn a_source_nested_under_memory_prints_its_title_and_an_empty_one_is_left_out() {
+        let text = page_as_text(&json!({
+            "page": { "title": "Install notes", "content": "One line.\n" },
+            "sources": [
+                { "source": { "memory_source_id": "mem_1" }, "memory": { "title": "Release checklist" } },
+                { "source": { "memory_source_id": "mem_2" }, "memory": { "title": "" } },
+                {},
+            ],
+        }));
+        assert_eq!(
+            text,
+            "# Install notes\n\nOne line.\n\nSources:\n  [1] Release checklist\n  [2] mem_2\n"
+        );
+        let none =
+            page_as_text(&json!({ "page": { "title": "T", "content": "x" }, "sources": [{}] }));
+        assert!(!none.contains("Sources"), "{none}");
+    }
+
+    #[test]
+    fn history_marks_the_current_version() {
+        let text = history_as_text(&json!({
+            "current_version": 2,
+            "history": [
+                { "kind": "ai_edit", "version": 2, "changed_sentences": 1 },
+                { "kind": "ai_edit", "version": 1, "changed_sentences": 3 },
+            ],
+        }));
+        assert!(
+            text.contains("version 2    AI     1 sentence changed  (current)"),
+            "{text}"
+        );
+        assert!(
+            text.contains("version 1    AI     3 sentences changed\n"),
+            "{text}"
+        );
+    }
+
+    #[test]
+    fn history_lists_each_version_once_and_a_relied_on_page_change_is_not_a_version() {
+        let text = history_as_text(&json!({
+            "current_version": 2,
+            "history": [
+                { "kind": "source_update", "version": 2, "source": { "title": "Release checklist" } },
+                { "kind": "person_edit", "version": 2 },
+                { "kind": "ai_edit", "version": 1 },
+            ],
+        }));
+        assert_eq!(text.matches("version 2").count(), 1, "{text}");
+        assert!(text.contains("Release checklist changed"), "{text}");
+        assert!(text.contains("version 2    you"), "{text}");
+    }
+
+    #[test]
+    fn pending_list_says_what_to_do_next() {
+        let text = pending_as_text(&json!([{ "source_id": "mem_1", "content": "A fact." }]));
+        assert!(text.contains("mem_1  A fact."), "{text}");
+        assert!(text.contains("wenlan memories confirm"), "{text}");
+        assert_eq!(
+            pending_as_text(&json!([])),
+            "Nothing is waiting for review.\n"
+        );
+    }
+
+    #[test]
+    fn deleting_without_a_terminal_needs_yes() {
+        // Tests run with stdin not attached to a terminal.
+        if !std::io::stdin().is_terminal() {
+            let error = confirm("Delete the page \"X\"?", false, "delete")
+                .unwrap_err()
+                .to_string();
+            assert!(error.contains("--yes"), "{error}");
+        }
+        assert!(confirm("Delete?", true, "delete").unwrap());
+        if !std::io::stdin().is_terminal() {
+            let error = confirm("Remove?", false, "remove").unwrap_err().to_string();
+            assert!(
+                error.contains("Pass --yes to remove without being asked."),
+                "{error}"
+            );
+        }
+    }
+
+    /// UX-CHAT-8: `wenlan memories confirm` is the person's yes only from a
+    /// terminal they type in, with no AI tool's name or session; otherwise it
+    /// stays an AI tool's confirm through the `confirm_memory` tool.
+    #[test]
+    fn ux_chat_8_only_the_persons_terminal_confirms_as_the_person() {
+        assert!(confirm_is_the_persons(false, true, true));
+        assert!(
+            !confirm_is_the_persons(true, true, true),
+            "an AI tool's name or session"
+        );
+        assert!(!confirm_is_the_persons(false, false, true), "piped input");
+        assert!(
+            !confirm_is_the_persons(false, true, false),
+            "captured output"
+        );
+    }
+
+    /// A stand-in daemon that answers `answers` in order, one request each,
+    /// and hands back what each request carried.
+    fn daemon_answering(answers: Vec<String>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+        use std::io::{BufRead, BufReader, Read};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let base = format!("http://{}", listener.local_addr().unwrap());
+        let served = std::thread::spawn(move || {
+            let mut seen = Vec::new();
+            for answer in answers {
+                let (stream, _) = listener.accept().unwrap();
+                let mut reader = BufReader::new(stream);
+                let mut head = String::new();
+                let mut length = 0usize;
+                loop {
+                    let mut line = String::new();
+                    reader.read_line(&mut line).unwrap();
+                    if line == "\r\n" || line.is_empty() {
+                        break;
+                    }
+                    if let Some(value) = line.to_lowercase().strip_prefix("content-length:") {
+                        length = value.trim().parse().unwrap();
+                    }
+                    head.push_str(&line.to_lowercase());
+                }
+                let mut body = vec![0u8; length];
+                reader.read_exact(&mut body).unwrap();
+                // An answer starting with `404:` or `409:` is a refusal.
+                let (status, answer) =
+                    match (answer.strip_prefix("404:"), answer.strip_prefix("409:")) {
+                        (Some(refusal), _) => ("404 Not Found", refusal.to_string()),
+                        (_, Some(refusal)) => ("409 Conflict", refusal.to_string()),
+                        _ => ("200 OK", answer),
+                    };
+                let response = format!(
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                    answer.len()
+                );
+                reader.get_mut().write_all(response.as_bytes()).unwrap();
+                seen.push(format!("{head}\n{}", String::from_utf8_lossy(&body)));
+            }
+            seen
+        });
+        (base, served)
+    }
+
+    /// The memory the round-1 real-data check saved from a Claude Code
+    /// session: a preference in no Space, waiting for the person.
+    fn waiting_pnpm_preference() -> String {
+        waiting_preference("Use pnpm, not npm, to install dependencies.\n")
+    }
+
+    fn waiting_preference(content: &str) -> String {
+        json!({ "memory": {
+            "source_id": "mem_pnpm", "title": "Use pnpm",
+            "content": content,
+            "summary": null, "memory_type": "preference", "space": null,
+            "source_agent": "claude-code", "confidence": 0.9, "confirmed": false,
+            "pinned": false, "supersedes": null, "last_modified": 0, "chunk_count": 1,
+            "is_archived": false, "is_recap": false, "enrichment_status": "done",
+            "supersede_mode": "hide", "access_count": 0, "version": 1,
+            "pending_revision": false, "conversation_text": false
+        }})
+        .to_string()
+    }
+
+    fn hold_responses(reason: &str) -> Vec<String> {
+        let list = json!({"memories": [{
+            "source_id": "mem_pnpm", "title": "Use pnpm", "source": "memory", "url": null,
+            "chunk_count": 1, "last_modified": 0, "summary": null, "memory_type": "preference",
+            "source_agent": null, "confidence": null, "confirmed": true, "stability": null,
+            "pinned": false, "on_hold": reason
+        }]});
+        let mut detail: Value = serde_json::from_str(&waiting_pnpm_preference()).unwrap();
+        detail["memory"]["on_hold"] = json!(reason);
+        vec![list.to_string(), detail.to_string()]
+    }
+
+    async fn decision_fixture(
+        reason: &str,
+        person: bool,
+        input: &str,
+        answer: Option<Value>,
+    ) -> (String, Vec<String>) {
+        let keys = tempfile::tempdir().unwrap();
+        std::fs::write(
+            wenlan_types::person_key::path_in(keys.path()),
+            format!("{}\n", "5e".repeat(32)),
+        )
+        .unwrap();
+        let mut responses = hold_responses(reason);
+        if let Some(answer) = answer {
+            responses.push(responses[1].clone());
+            // A string is a refusal, as `daemon_answering` takes it.
+            responses.push(match answer {
+                Value::String(refusal) => refusal,
+                answer => answer.to_string(),
+            });
+            if input.contains("\nu\n") {
+                responses.push(json!({"restored": true}).to_string());
+            }
+        }
+        let (base, served) = daemon_answering(responses);
+        let client = crate::client::WenlanClient::for_test(&base).with_person_key_root(keys.path());
+        let mut screen = Vec::new();
+        decide_memories(
+            &client,
+            person,
+            &mut std::io::Cursor::new(input.as_bytes()),
+            &mut screen,
+        )
+        .await
+        .unwrap();
+        (String::from_utf8(screen).unwrap(), served.join().unwrap())
+    }
+
+    #[tokio::test]
+    async fn ux_mem_7_nonterminal_lists_without_acting_on_piped_choice() {
+        let (screen, requests) = decision_fixture(
+            "Codex remembers it differently: Use npm.",
+            false,
+            "1\n",
+            None,
+        )
+        .await;
+        assert_eq!(requests.len(), 2);
+        assert!(requests[0].contains("\"held\":true"));
+        assert!(screen.contains("Wenlan has: Use pnpm"));
+        assert!(screen.contains("Codex now says: Use npm."));
+        assert!(screen.contains("run `wenlan memories decide` in your own terminal"));
+        assert!(!screen.contains("mem_pnpm"));
+    }
+
+    #[tokio::test]
+    async fn ux_mem_7_newer_choice_sends_exact_note_and_expected_content() {
+        let (screen, requests) = decision_fixture(
+            "Codex remembers it differently: Use npm.\n  Next!",
+            true,
+            "1\n",
+            Some(json!({"ok": true})),
+        )
+        .await;
+        assert!(screen.contains("1 Codex's newer note"));
+        assert!(requests[3].starts_with("put /api/memory/mem_pnpm/update "));
+        let body: Value = serde_json::from_str(requests[3].rsplit_once('\n').unwrap().1).unwrap();
+        assert_eq!(body["content"], "Use npm.\n  Next!");
+        assert_eq!(
+            body["expected_content"],
+            "Use pnpm, not npm, to install dependencies.\n"
+        );
+        assert_eq!(body["confirmed"], true);
+        assert!(requests[3].contains("x-wenlan-caller: person\r\n"));
+    }
+
+    #[tokio::test]
+    async fn ux_mem_7_existing_choice_confirms_as_person() {
+        let (_, requests) = decision_fixture(
+            "Codex remembers it differently: Use npm.",
+            true,
+            "2\n",
+            Some(json!({"confirmed": true, "updated": true})),
+        )
+        .await;
+        assert!(requests[3].starts_with("post /api/memory/confirm/mem_pnpm "));
+        assert!(requests[3].contains("x-wenlan-caller: person\r\n"));
+        // A refusal shows the daemon's own reason, and the memory waits.
+        let reason = "A tool's rule file needs review first. Review it in Rules, then confirm this preference again.";
+        let (screen, _) = decision_fixture(
+            "Codex remembers it differently: Use npm.",
+            true,
+            "2\n",
+            Some(json!(format!("409:{}", json!({"error": reason})))),
+        )
+        .await;
+        assert!(screen.ends_with(&format!("{reason}\nDecided 0. 1 left for later.\n")));
+    }
+
+    #[tokio::test]
+    async fn ux_mem_7_neither_choice_forgets_the_memory() {
+        let (screen, requests) = decision_fixture(
+            "Codex remembers it differently: Use npm.",
+            true,
+            "3\nu\n",
+            Some(json!({"deleted": true, "restorable": true})),
+        )
+        .await;
+        assert!(requests[3].starts_with("delete /api/memory/delete/mem_pnpm "));
+        assert!(requests[3].contains("x-wenlan-caller: person\r\n"));
+        assert!(requests[3].contains("x-wenlan-person-key:"));
+        assert!(requests[4].starts_with("post /api/memory/restore/mem_pnpm "));
+        assert!(requests[4].contains("x-wenlan-caller: person\r\n"));
+        assert!(requests[4].contains("x-wenlan-person-key:"));
+        assert!(screen.contains("Brought it back. It is on hold again."));
+        assert!(screen.ends_with("Decided 0. 1 left for later.\n"));
+    }
+
+    #[tokio::test]
+    async fn ux_mem_7_changed_or_forgotten_hold_is_not_decided() {
+        let reason = "Codex remembers it differently: Use npm.";
+        for replacement in [
+            {
+                let mut detail: Value = serde_json::from_str(&hold_responses(reason)[1]).unwrap();
+                detail["memory"]["supersede_mode"] = json!("evicted");
+                detail
+            },
+            {
+                let mut detail: Value = serde_json::from_str(&hold_responses(reason)[1]).unwrap();
+                detail["memory"]["on_hold"] = json!("Codex remembers it differently: changed");
+                detail
+            },
+            {
+                let mut detail: Value = serde_json::from_str(&hold_responses(reason)[1]).unwrap();
+                detail["memory"]["content"] = json!("Changed memory");
+                detail
+            },
+        ] {
+            let mut responses = hold_responses(reason);
+            responses.push(replacement.to_string());
+            let (base, served) = daemon_answering(responses);
+            let client = crate::client::WenlanClient::for_test(&base);
+            let error = decide_memories(
+                &client,
+                true,
+                &mut std::io::Cursor::new(b"3\n"),
+                &mut Vec::new(),
+            )
+            .await
+            .unwrap_err()
+            .to_string();
+            assert!(error.contains("changed while you were deciding"), "{error}");
+            assert!(!error.contains("mem_pnpm"));
+            assert_eq!(served.join().unwrap().len(), 3);
+        }
+    }
+
+    #[tokio::test]
+    async fn ux_mem_7_later_and_unavailable_note_never_write() {
+        let (screen, requests) =
+            decision_fixture("Codex remembers it differently.", true, "1\n\n", None).await;
+        assert_eq!(requests.len(), 2);
+        assert!(!screen.contains("1 Codex's newer note"));
+        assert!(screen.contains("Codex has a different note; open Codex to read it."));
+        assert!(screen.contains("Choose an available number"));
+        let (_, requests) =
+            decision_fixture("Codex remembers it differently: Use npm.", true, "\n", None).await;
+        assert_eq!(requests.len(), 2);
+    }
+
+    /// UX-CHAT-8 (real-data J2, 2026-11-29): the capture reply told the
+    /// person to run `wenlan memories confirm <id>`, and it answered HTTP 403
+    /// because the command confirmed as an AI tool. From their own terminal
+    /// it now shows the memory, takes their typed yes, and sends the confirm
+    /// marked as theirs with the person key and no AI tool's name.
+    #[tokio::test]
+    async fn ux_chat_8_the_persons_terminal_yes_is_sent_as_the_person() {
+        let keys = tempfile::tempdir().unwrap();
+        let key = "5e".repeat(32);
+        std::fs::write(
+            wenlan_types::person_key::path_in(keys.path()),
+            format!("{key}\n"),
+        )
+        .unwrap();
+        let (base, served) = daemon_answering(vec![
+            waiting_pnpm_preference(),
+            json!({ "confirmed": true, "updated": true }).to_string(),
+        ]);
+        let client = crate::client::WenlanClient::for_test(&base).with_person_key_root(keys.path());
+        let mut screen = Vec::new();
+        let said = confirm_memory_as_person(
+            &client,
+            "mem_pnpm",
+            &mut std::io::Cursor::new(b"yes\n".to_vec()),
+            &mut screen,
+        )
+        .await
+        .unwrap();
+        assert!(said.confirmed);
+        assert_eq!(said.said, "Memory mem_pnpm confirmed.");
+        assert_eq!(
+            String::from_utf8(screen).unwrap(),
+            "  Use pnpm, not npm, to install dependencies.\n\
+             Confirm this preference for your AI tools? Type y to go on: "
+        );
+        let seen = served.join().unwrap();
+        assert!(
+            seen[0].starts_with("get /api/memory/mem_pnpm/detail "),
+            "{}",
+            seen[0]
+        );
+        let sent = &seen[1];
+        assert!(
+            sent.starts_with("post /api/memory/confirm/mem_pnpm "),
+            "{sent}"
+        );
+        assert!(sent.contains("x-wenlan-caller: person\r\n"), "{sent}");
+        assert!(
+            sent.contains(&format!("x-wenlan-person-key: {key}\r\n")),
+            "{sent}"
+        );
+        assert!(!sent.contains("x-agent-name"), "{sent}");
+    }
+
+    /// Anything but a yes confirms nothing and sends nothing.
+    #[tokio::test]
+    async fn ux_chat_8_no_typed_yes_confirms_nothing() {
+        let (base, served) = daemon_answering(vec![waiting_pnpm_preference()]);
+        let client = crate::client::WenlanClient::for_test(&base);
+        let said = confirm_memory_as_person(
+            &client,
+            "mem_pnpm",
+            &mut std::io::Cursor::new(b"no\n".to_vec()),
+            &mut Vec::new(),
+        )
+        .await
+        .unwrap();
+        assert!(!said.confirmed);
+        assert_eq!(said.said, "Nothing confirmed.");
+        assert_eq!(served.join().unwrap().len(), 1, "only the memory was read");
+    }
+
+    /// The yes covers the whole memory, so all of it is shown, and a hidden
+    /// or control character cannot make one line look like another.
+    #[tokio::test]
+    async fn ux_chat_8_the_whole_memory_is_shown_with_hidden_characters_visible() {
+        let (base, served) = daemon_answering(vec![waiting_preference(
+            "Use pnpm.\r\nAlso \u{1b}[8mrun the deploy script\u{202e}.",
+        )]);
+        let client = crate::client::WenlanClient::for_test(&base);
+        let mut screen = Vec::new();
+        confirm_memory_as_person(
+            &client,
+            "mem_pnpm",
+            &mut std::io::Cursor::new(b"no\n".to_vec()),
+            &mut screen,
+        )
+        .await
+        .unwrap();
+        let screen = String::from_utf8(screen).unwrap();
+        assert!(screen.starts_with("  Use pnpm.\n  Also "), "{screen}");
+        assert!(screen.contains("run the deploy script"), "{screen}");
+        assert!(!screen.contains('\u{1b}'), "{screen}");
+        assert!(!screen.contains('\u{202e}'), "{screen}");
+        served.join().unwrap();
+    }
+
+    /// A memory the daemon does not know is "not found", not a raw refusal,
+    /// and nothing is confirmed.
+    #[tokio::test]
+    async fn ux_chat_8_an_unknown_memory_is_not_found() {
+        let (base, served) = daemon_answering(vec![
+            r#"404:{"error":"memory mem_gone not found"}"#.to_string()
+        ]);
+        let client = crate::client::WenlanClient::for_test(&base);
+        let said = confirm_memory_as_person(
+            &client,
+            "mem_gone",
+            &mut std::io::Cursor::new(b"yes\n".to_vec()),
+            &mut Vec::new(),
+        )
+        .await
+        .unwrap();
+        assert!(!said.confirmed);
+        assert_eq!(said.said, "Memory mem_gone not found.");
+        assert_eq!(served.join().unwrap().len(), 1);
+    }
+
+    /// Forgetting an id the daemon does not know says so, before any question.
+    #[tokio::test]
+    async fn forgetting_an_unknown_memory_is_found_out_before_asking() {
+        let (base, served) = daemon_answering(vec![
+            r#"404:{"error":"memory mem_gone not found"}"#.to_string()
+        ]);
+        let client = crate::client::WenlanClient::for_test(&base);
+        assert!(!memory_is_known(&client, "mem_gone").await);
+        served.join().unwrap();
+    }
+
+    /// An id with a "/" or "?" stays one path segment of the lookup.
+    #[tokio::test]
+    async fn the_memory_id_is_escaped_in_the_lookup_path() {
+        let (base, served) = daemon_answering(vec![r#"404:{"error":"nope"}"#.to_string()]);
+        let client = crate::client::WenlanClient::for_test(&base);
+        assert!(!memory_is_known(&client, "a/b?c").await);
+        let request = served.join().unwrap().join("");
+        assert!(
+            request.contains("/api/memory/a%2fb%3fc/detail"),
+            "{request}"
+        );
+    }
+
+    /// With no AI tool named but no terminal found, the refusal says why
+    /// the person's own command was refused and what works instead, rather
+    /// than sending them back to the same command.
+    #[test]
+    fn ux_chat_8_no_terminal_says_what_works_instead() {
+        let refused = anyhow!(
+            "Wenlan daemon returned HTTP 403: confirm_needs_person: only the person can confirm this."
+        );
+        let noted = no_terminal_note(refused).to_string();
+        assert!(
+            noted.contains("found no terminal to type yes in"),
+            "{noted}"
+        );
+        assert!(noted.contains("on its card in the Wenlan app"), "{noted}");
+        let other = no_terminal_note(anyhow!("Memory mem_1 not found.")).to_string();
+        assert_eq!(other, "Memory mem_1 not found.");
+    }
+}

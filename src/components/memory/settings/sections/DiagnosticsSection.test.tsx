@@ -143,7 +143,7 @@ function activity(fields: Partial<ActivityResponse> = {}): ActivityResponse {
     ],
     everyday: { job: "everyday", lane: "on_device", model: "qwen3-8b", mode: "pinned", available: true },
     synthesis: { job: "synthesis", lane: "none", model: null, mode: "unconfigured", available: false },
-    refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+    refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
     ...fields,
   };
 }
@@ -156,6 +156,22 @@ describe("DiagnosticsSection", () => {
   });
 
   describe("compact overview", () => {
+    it("leaves out the AI-tool check in the owner's web build, which cannot read this computer's tool settings", async () => {
+      vi.stubGlobal("__WENLAN_WEB__", true);
+      try {
+        renderDiagnosticsOverview();
+        const overview = await screen.findByTestId("diagnostics-overview");
+        await within(overview).findByTestId("diagnostics-overview-background");
+        expect(within(overview).queryByTestId("diagnostics-overview-integration")).not.toBeInTheDocument();
+        expect(overview).not.toHaveTextContent("Wenlan app");
+        fireEvent.click(screen.getByTestId("diagnostics-details-toggle"));
+        expect(screen.queryByText("AI-tool integration")).not.toBeInTheDocument();
+        expect(document.body).not.toHaveTextContent("Open the Wenlan app");
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
+
     it("shows three concise checks without paths, versions, routine counts, or detail tables", async () => {
       vi.mocked(getWireState).mockResolvedValue({
         ...wireFixture,
@@ -246,6 +262,20 @@ describe("DiagnosticsSection", () => {
       expect(onOpenActivity).toHaveBeenCalledTimes(1);
     });
 
+    it("says waiting, not blocked, when no model is set up at all", async () => {
+      vi.mocked(getActivity).mockResolvedValue(activity({
+        state: "blocked",
+        everyday: { ...activity().everyday, mode: "unconfigured", lane: "none", model: null, available: false },
+      }));
+      renderDiagnosticsOverview();
+      fireEvent.click(screen.getByTestId("diagnostics-details-toggle"));
+
+      const summary = await screen.findByTestId("diagnostics-activity-summary");
+      expect(summary).toHaveTextContent("Waiting");
+      expect(summary).not.toHaveTextContent("Blocked");
+      expect(summary).not.toHaveTextContent("Some background work is blocked.");
+    });
+
     it("reports On demand as a mode, not as blocked or off", async () => {
       vi.mocked(getActivity).mockResolvedValue(activity({
         state: "off",
@@ -270,6 +300,27 @@ describe("DiagnosticsSection", () => {
       expect(summary).not.toHaveTextContent("Some background work is blocked.");
       expect(summary).not.toHaveTextContent("The pinned everyday model is unavailable.");
       expect(within(summary).getByText("On demand").closest("span[class*='status-danger']")).toBeNull();
+    });
+
+    it("reports given-up items without marking background work as down", async () => {
+      vi.mocked(getActivity).mockResolvedValue(activity({
+        state: "up_to_date",
+        assets: [
+          asset("pages", {
+            done: 289,
+            total: 327,
+            blocked: 38,
+            steps: [step("write", { done: 289, total: 327, failed: 38, job: "synthesis" })],
+          }),
+        ],
+        synthesis: { job: "synthesis", lane: "on_device", model: "qwen3.5-9b", mode: "pinned", available: true },
+      }));
+      renderDiagnostics();
+
+      const summary = await screen.findByTestId("diagnostics-activity-summary");
+      expect(summary).toHaveTextContent("Some background work failed.");
+      expect(summary).not.toHaveTextContent("Some background work is blocked.");
+      expect(summary.querySelector("[class*='status-danger']")).toBeNull();
     });
 
     it("preserves unknown and unavailable-model warnings in the compact summary", async () => {
@@ -311,6 +362,7 @@ describe("DiagnosticsSection", () => {
           refinement: {
             ready_for_review: 2,
             not_ready: 5,
+            found_not_applied: 0,
             groups: [
               { action: "detect_contradiction", status: "awaiting_review", count: 2 },
               { action: "entity_merge", status: "pending", count: 5 },

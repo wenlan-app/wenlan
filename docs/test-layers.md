@@ -18,7 +18,7 @@ Wenlan runs across several layers. The split is driven by three questions: **(1)
 | **L1 dev loop** | rust-analyzer / IDE | Local | Every save | <1s | No |
 | **L2 pre-commit** | `cargo fmt --all -- --check`; Clippy on directly changed crates only | Local | `git commit` | ~5s | Yes |
 | **L3 pre-push** | Reader-inventory freshness check (Python, no compile); `WENLAN_PUSH_FULL=1` opts into the planner-selected Clippy + lib-test closure | Local | `git push` | ~4s when core/server changed, ~0.1s otherwise (opt-in run: change-dependent) | Yes (fast checks only) |
-| **L4 CI on PR/queue/main** | Fail-closed differential plan: affected lib, integration, contract, platform, and HTTP smoke owners only; aggregate `conclusion` verifies every expected job. Each merge queue entry (`merge_group`) reruns the plan on the exact commit `main` will become, planned like a PR from the files that differ from the queue base; see [`ci-flake-policy.md`](ci-flake-policy.md#multiple-merge-ready-prs). Pushes to `main` reuse the same source-owned routing; release-sensitive pushes retain the Windows release-profile cache warmer, while CI-only pushes skip it. Manual dispatch is the full backstop. An exact same-repository Release PR whose current-main diff passes the semantic validator omits duplicate base-tree Rust/platform lanes only after independently proving that base's main CI succeeded; release-managed plugin/npm/docs checks and all four shipped-target preflights remain. | GitHub (`ci.yml`) | Every PR, merge queue entry, and main push | target ≤20min | Yes (required) |
+| **L4 CI on PR/queue/main** | Fail-closed differential plan: affected lib, integration, contract, platform, and HTTP smoke owners only; aggregate `conclusion` verifies every expected job. Each merge queue entry (`merge_group`) reruns the plan on the exact commit `main` will become, planned like a PR from the files that differ from the queue base; see [`ci-flake-policy.md`](ci-flake-policy.md#multiple-merge-ready-prs). Pushes to `main` reuse the same source-owned routing and skip each Linux lane the merge queue already passed on the same commit (`scripts/ci_queue_tested.py`); release-sensitive pushes retain the Windows release-profile cache warmer, while CI-only pushes skip it. Manual dispatch is the full backstop. Browser e2e (`app-e2e`) and `release-preflight` skip ordinary PR pushes and run in the merge queue, on main, on manual runs and on the Release PR; run `gh workflow run ci.yml --ref <branch>` to check them on a branch before queueing. An exact same-repository Release PR whose current-main diff passes the semantic validator omits duplicate base-tree Rust/platform lanes only after independently proving that base's main CI succeeded; release-managed plugin/npm/docs checks and all four shipped-target preflights remain. | GitHub (`ci.yml`) | Every PR, merge queue entry, and main push | target ≤20min | Yes (required) |
 | **L5 coverage** | `cargo llvm-cov` on wenlan-core + wenlan-server only | GitHub (`coverage.yml`) | Relevant source-owner push to `main`, or manual dispatch | ~30min | **No (informational)** |
 | **L6 main canary** | Exact retrieval-quality + ranking-drift pair (`test_run_quality_cost_eval_basic`, `ranking_drift_vs_golden`) | GitHub (`main-canary.yml`) | Relevant core/eval-owner push to `main`, or manual dispatch | <20min | No (post-merge) |
 | **L7 manual local** | `bash scripts/coverage.sh` (HTML coverage), GPU eval suite (`cargo test -- --ignored`), Anthropic batch judge (`ANTHROPIC_API_KEY=... cargo test ...`), live smokes with a real on-device judge (`bash scripts/live-smoke-doc-reconcile.sh`, `bash scripts/live-smoke-page-citations.sh`, `bash scripts/live-smoke-distill.sh`) — run the matching live smoke before merging a feature whose e2e stubs the LLM or never boots the daemon | Your laptop | On demand | minutes-hours | No |
@@ -27,13 +27,19 @@ Wenlan runs across several layers. The split is driven by three questions: **(1)
 
 Windows release preflight treats cache availability as an optimization: a measured host+target cold miss waits 25 seconds and makes one pinned restore-only retry before Cargo. The final probe fails on partial or exact-but-empty state, records exact/fallback/cold plus the selected Cargo job bound, and continues a coherent cold build with two jobs.
 
+The ignored tests that call the real pinned rulesync binary run in the `rulesync real renderer` job whenever a `rulesync_*` source file in `wenlan-core` or `wenlan-server`, or `scripts/rulesync-real-renderer-tests.sh`, changes. The script downloads the pinned Linux release asset, checks its SHA-256 against `rulesync_renderer.rs`, and fails unless every listed test ran and passed; `drift_guard` keeps that list equal to the ignored tests that read `WENLAN_TEST_RULESYNC_BINARY`. The macOS Seatbelt variants and the copied-real-home and manual Codex checks stay local.
+
+Tests of what a long-used setup holds (dead links, folders without a `SKILL.md`, a skill of hundreds of files, folded descriptions) build their home with the shared skills-shapes helper `crates/wenlan-server/src/rulesync_routes/real_setup_home.rs` (the rules journey keeps its own shapes in `personal_rules/tests/real_shapes.rs`): every name and line in it is made up, and it also writes the three homes a new user has. `scripts/real-setup-shapes.py` prints the structure of a copy made by `scripts/real-data-copy.sh` (counts, sizes, link kinds, never a name or a line), which is how a new shape is found and added to the helper. The journeys on that home are in `real_setup_tests.rs` beside it and run in the workspace-lib suite; the full-size run (668 files, 19 MB) is `#[ignore]`d and stays local.
+
+Every L4 plan for a Rust source under `crates/` or a workflow file also runs `wenlan-core`'s `drift_guard::` tests on Linux, inside the workspace-lib archive. The guard reads text across the workspace (a `cfg!` in a server file must appear in the native path lists in `ci.yml`), so selecting packages by dependency alone missed it: a server-only change never builds `wenlan-core`'s tests, and #1492 left main red until an unrelated PR ran the guard. It adds `wenlan-core`'s lib test binary to the archive but does not widen Clippy, `wenlan-core`'s integration tests, or the native lanes.
+
 A required CI check failed intermittently? Follow [`ci-flake-policy.md`](ci-flake-policy.md) before rerunning, quarantining, rerouting, or reverting.
 
 ### What does NOT run in CI and why
 
 - **GPU evals (LongMemEval / LoCoMo runner functions, Qwen3.5-9B inference)** — GitHub macOS runners have no Metal acceleration. The tests are `#[ignore]`d so they don't accidentally run.
 - **Anthropic API batch judge** — costs $0.35/run and requires `ANTHROPIC_API_KEY` which we don't expose to PR runs from forks.
-- **Tauri / desktop coverage** — the path-filtered `app-check` job on macos-15 owns Rust format/Clippy/tests, updater/installer and script contracts, and the real fixture-only Review `.app` build/verification. Portable TypeScript, i18n, the full frontend unit suite, mandatory production first-paint checks and Review browser tests run beside it in `app-frontend` on ubuntu-24.04. The four-shard `app-e2e` job stays separate under the same path filter. All three jobs are required when selected. Line/branch coverage (`.github/workflows/coverage.yml`) stays scoped to `wenlan-core + wenlan-server`.
+- **Tauri / desktop coverage** — the path-filtered `app-check` job on macos-15 owns Rust format/Clippy/tests, updater/installer and script contracts, and the real fixture-only Review `.app` build/verification. Portable TypeScript, i18n, the full frontend unit suite, mandatory production first-paint checks and Review browser tests run beside it in `app-frontend` on ubuntu-24.04. The four-shard `app-e2e` job stays separate under the same path filter, but it skips ordinary PR pushes: it runs once in the merge queue, on the main push, on manual runs and on the Release PR. All three jobs are required when selected. Because `app-check` runs only on the main push, `app-linux-compile` (ubuntu-24.04) compiles and lints the app and its tests (`cargo clippy -p wenlan-app --all-targets`) on every PR and queue run that touches the app or a crate it builds against; macOS- and Windows-only code paths still compile only after merge. Line/branch coverage (`.github/workflows/coverage.yml`) stays scoped to `wenlan-core + wenlan-server`.
 
 ### Why pre-push doesn't run coverage
 
@@ -63,15 +69,78 @@ owns that suite` and stops at Clippy. Narrow plans still run their own lib and
 integration tests locally, which is where the fast local signal is worth paying
 for.
 
-**macOS runs in the merge queue, not on PR pushes.** Hosted macOS allows five
-jobs at once, and in the week of 2026-11-02 PR pushes used 159 of 263 macOS
-runner-hours while the merge queue re-ran the same work. Ordinary PR runs now
-skip every macOS job (`detect-changes.outputs.macos-allowed == 'false'`): the
-macOS nextest archive and slices, the macOS `test`, `platform-compile` and
-`native-platform-contracts` legs, `app-check`, and the darwin release preflight.
-The merge-queue run keeps all of them, and its `conclusion` still requires each
-selected one before a PR lands. Release-please and manual runs keep macOS on the
-PR. A macOS-only failure therefore first shows up in the queue.
+**macOS never blocks a merge.** Hosted macOS allows five jobs at once and its
+arm64 pool is often short: a queued macOS job that no runner picks up within 15
+minutes is cancelled ("not acquired by Runner"), and the merge queue drops the
+entry. On 2026-11-16 five queue entries in three hours were dropped this way and
+on 2026-11-18 one PR was dropped three times; none was a macOS test failure. So
+ordinary PR runs and merge-queue runs skip every macOS job
+(`detect-changes.outputs.macos-allowed == 'false'`): the macOS nextest archive
+and slices, the macOS `test`, `platform-compile` and `native-platform-contracts`
+legs, `app-check`, and the darwin release preflight.
+
+The main push after merge runs every macOS job, including the darwin release
+preflight when release packaging changed. A macOS-only break therefore shows up
+red on main, not before merge, and must be fixed forward before the next
+release. The Release PR (release-please) and manual runs keep every native lane,
+so a release never ships without a macOS pass. For a change aimed at macOS
+(the app, the updater, packaging, `target_os = "macos"` code), run the workflow
+by hand on the branch before queueing.
+
+**Windows runs before merge only when native code changed.** On a PR push and
+in the merge queue, `scripts/ci_native_lane.py` reads the files that woke any
+macOS or Windows filter. Windows (`windows-allowed`) runs only when one of them
+is native code: the desktop app (`app/`), a Windows script or packaging file
+(`*.ps1`, `*.nsi`, `*.wxs`, any path naming Windows), a `build.rs`, or a
+C-family source. Shared Rust, the CLI, the MCP server and the web UI are proved
+on Linux. Like macOS, the main push after merge and the Release PR run every
+Windows job, so a Windows-only break shows up red on main and is fixed forward
+before the next release. Until 2026-12-02 every PR ran the Windows service
+tests; they had grown from 16 to 38 minutes and set the pace of every PR.
+
+**The main push does not repeat Linux work the merge queue just did.** Main is
+fast-forwarded to the exact commit the queue tested, so on a push to `main`
+`detect-changes` runs `scripts/ci_queue_tested.py`. It finds the successful
+`merge_group` CI run for the same commit, built on the commit main moved from
+(so it planned the same diff), and lists each Linux lane in which every job of
+that run succeeded (`queue-passed-jobs`). Those lanes are skipped on the main
+push and `conclusion` expects them skipped. A lane the queue skipped, and every
+macOS and Windows lane, still runs. A direct push, a commit with no passing
+queue run, or any API error lists nothing and runs every lane. Linux jobs with
+a macOS or Windows leg in the same matrix (`release-preflight`, `test`,
+`mcp-platform`, `native-platform-contracts`) are not split and keep running.
+Jobs that save a cache only `main` may write (`lint`'s Rust cache and the
+`linux-nextest archive` sccache) always run on main too: PRs and the queue only
+read those caches, so skipping them would leave them stale and every PR would
+build cold. The nextest slices still skip; the archive they would use is then
+just unused.
+
+**Runner shortages re-run themselves.** `ci-runner-retry.yml` watches finished
+CI runs. When every failed job is one GitHub never gave a runner (no steps, a
+"was not acquired by Runner" annotation), it re-runs the failed jobs of a PR or
+main run, or puts a dropped merge-queue entry back in the queue, at most twice.
+A job whose machine died mid-step ("The hosted runner lost communication with
+the server", with no failed step of its own; or a step killed with exit 143
+where the job log ends with the runner's shutdown line) is retried the same way; on
+2026-12-02 that dropped three green PRs from the queue. A PR whose own code
+kills the machine looks the same and is retried too; the two-retry limit is
+what stops it. A real test failure is never retried.
+
+Skipped lanes are expected skipped by `conclusion`. `app-frontend` also runs
+`pnpm build:web`, the bundle the daemon embeds.
+
+**Linux Rust lanes split by ownership.** `linux-nextest` compiles the selected
+workspace-lib inventory once and fans it out to five archive-only slices.
+`linux-integration` independently owns the planner-selected CLI/server and
+core integration tests, while `canonical-acceptance` owns only the page-lint
+receipt and end-to-end background, ingest, CLI, and MCP smokes. `conclusion`
+requires each job from its own planner output, so an integration-only change
+does not schedule the smoke lane and a smoke-only change does not schedule the
+integration lane.
+
+The Linux desktop bundle (`linux-app-bundle.yml`, about 90 minutes) follows the
+same rule on PRs: it runs for the app, updater, dependency graph, build scripts
+and packaging, not for frontend source or crate source alone.
 
 **Focused Windows unit coverage.** `workspace-lib-required` runs on Linux and
 macOS; the full Windows workspace lib suite remains skipped. The required
@@ -105,3 +174,29 @@ it). Community consensus puts a local hook's ceiling at 30 s–2 min; past that,
 routine `--no-verify` is a hook defect, not developer misconduct. The heavy
 affected-closure run stays available on demand via `WENLAN_PUSH_FULL=1`.
 
+
+### Build output and disk (helpers and previews)
+
+Rust build output is the biggest thing that fills a disk (about 20 GB for one
+full build of the four binaries, measured on the Linux container).
+
+- `scripts/dev-channel.sh` builds main and every PR preview, one at a time, into
+  one shared folder, `~/.wenlan-dev/cargo-target` (override:
+  `WENLAN_DEV_CARGO_TARGET`). Before each build it drops Wenlan's own crates
+  from that folder, and after it Cargo's incremental data; it keeps the outside
+  crates, which are the part worth sharing. That folder belongs to the dev
+  channel: a helper never points `CARGO_TARGET_DIR` at it, because the trim
+  would break a helper's build running at the same time, and two branches'
+  builds would overwrite each other's.
+- A helper builds into its own worktree's `target/` (the default). Before it
+  ends it deletes `<worktree>/target` together with its test output and preview
+  builds, and then the worktree itself after the only-copy check in
+  `AGENTS.md`. When a worktree is kept, `<worktree>/target` is still deleted: a
+  `target/` is never left behind.
+- Below `WENLAN_DEV_MIN_FREE_GB` (default 40, a guess to be measured on the Mac:
+  one build is about 20 GB, plus room for the built copy and kept builds of
+  main) the dev channel frees space itself, each step once, in this order: main's
+  old build folder moved into the shared one, incremental data, Wenlan's own
+  crates, old builds of main. If that is not enough it skips the build and
+  `dev-channel.sh status` prints "builds paused" with the reason. Nobody is asked
+  to delete anything.

@@ -4,6 +4,8 @@
 use anyhow::Result;
 use clap::Subcommand;
 
+use wenlan_types::shared_space::SharedKind;
+
 use crate::client::WenlanClient;
 use crate::output::ResolvedFormat;
 
@@ -28,7 +30,18 @@ pub enum SpaceCmd {
         #[arg(long)]
         clear: bool,
     },
+    /// Delete a Space. The pages in it stay.
+    /// Asks first.
+    #[command(alias = "remove")]
+    Delete {
+        /// Space name, as `wenlan spaces list` prints it.
+        name: String,
+        /// Do not ask.
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
     /// Bulk-reassign all memories from one space to another.
+    #[command(hide = true)]
     Move {
         /// Source space.
         from: String,
@@ -44,6 +57,7 @@ pub enum SpaceCmd {
     /// iCloud) keeps the same on each member's computer: write this Space's
     /// new page versions there and take the other members' versions. Pages
     /// only; nothing from other Spaces, memories or chats goes into the folder.
+    #[command(hide = true)]
     ShareSync {
         // Not called `space`: that id is the global `--space` flag, and
         // clap would fill it with this value.
@@ -72,6 +86,7 @@ pub async fn run(
         SpaceCmd::Default { name, clear } => {
             default_cmd(client, format, quiet, name.as_deref(), clear).await
         }
+        SpaceCmd::Delete { name, yes } => delete(client, quiet, &name, yes).await,
         SpaceCmd::Move { from, to } => move_cmd(client, format, quiet, &from, &to).await,
         SpaceCmd::Show { name } => show(client, format, quiet, &name).await,
         SpaceCmd::ShareSync {
@@ -150,6 +165,53 @@ async fn add(
     }
     Ok(())
 }
+/// The question before a Space goes: what stays, and who loses access.
+fn delete_question(name: &str, hosted: bool) -> String {
+    let mut question = format!("Delete the Space '{name}'? The pages in it stay.");
+    if hosted {
+        question.push_str(" Your teammates lose access to the Space.");
+    }
+    question
+}
+
+async fn delete(client: &WenlanClient, quiet: bool, name: &str, yes: bool) -> Result<()> {
+    // Space names are case-sensitive: "wenlan" and "Wenlan" are two Spaces.
+    let spaces = client.list_spaces().await?;
+    let Some(space) = spaces.iter().find(|s| s.name == name) else {
+        let known: Vec<&str> = spaces.iter().map(|s| s.name.as_str()).collect();
+        anyhow::bail!(
+            "No Space named '{name}'. Names are case-sensitive; `wenlan spaces list` shows them{}.",
+            if known.is_empty() {
+                String::new()
+            } else {
+                format!(" ({})", known.join(", "))
+            }
+        );
+    };
+    // A Space this computer hosts for a team: removing it ends the team's access.
+    let hosted = client.shared_list().await.map_err(|error| {
+        anyhow::anyhow!(
+            "Could not check whether teammates use the Space '{}': {error:#} Nothing deleted. Try again.",
+            space.name
+        )
+    })?;
+    let hosted = hosted
+        .iter()
+        .any(|share| share.kind == SharedKind::Space && share.target == space.name && share.hosted);
+    let question = delete_question(&space.name, hosted);
+    if !super::page_tools::confirm(&question, yes, "delete")? {
+        if !quiet {
+            println!("Nothing deleted.");
+        }
+        return Ok(());
+    }
+    client.delete_space(&space.name).await?;
+    if !quiet {
+        println!("Deleted the Space '{}'. The pages in it stay.", space.name);
+    }
+    Ok(())
+}
+
 async fn default_cmd(
     client: &WenlanClient,
     format: ResolvedFormat,
@@ -254,6 +316,8 @@ async fn share_sync(
             &wenlan_types::shared_space::SharedSyncRequest {
                 folder: folder.to_string_lossy().into_owned(),
                 member_name: name.map(str::to_string),
+                host: None,
+                member_id: None,
             },
         )
         .await?;

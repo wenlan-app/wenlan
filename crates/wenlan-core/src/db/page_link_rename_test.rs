@@ -4,7 +4,10 @@
 use super::tests::test_db;
 use crate::{
     export::knowledge::KnowledgeProjectionWrite,
-    post_write::{rename_page, restore_page},
+    post_write::{
+        rename_page, restore_page, update_links_to_renamed_headings,
+        update_links_to_renamed_headings_for,
+    },
     read_scope::ReadScope,
 };
 use std::{path::Path, sync::Arc};
@@ -176,6 +179,67 @@ async fn rename_rewrites_every_link_form_in_same_space_pages() {
     assert!(outbound
         .iter()
         .any(|link| link.label == "New" && link.target_page_id.as_deref() == Some("page-a")));
+}
+
+#[tokio::test]
+async fn member_heading_rewrite_skips_an_ineligible_page_without_counting_it() {
+    let fixture = fixture(&[
+        (
+            "page-a",
+            "Book",
+            "work",
+            "# Book\n\n## New heading",
+            0,
+            0,
+            "authored",
+        ),
+        (
+            "page-b",
+            "Private Rules",
+            "work",
+            "See [[Book#Old heading]].",
+            0,
+            0,
+            "source",
+        ),
+    ])
+    .await;
+    fixture
+        .db
+        .conn
+        .lock()
+        .await
+        .execute(
+            "UPDATE pages SET workspace='work' WHERE id IN ('page-a','page-b')",
+            (),
+        )
+        .await
+        .unwrap();
+    assert!(!fixture
+        .db
+        .member_can_access_page(
+            "page-b",
+            &ReadScope::Space("work".into()),
+            crate::db::MemberPageTarget::Published,
+        )
+        .await
+        .unwrap());
+
+    let before = fixture.db.get_page("page-b").await.unwrap().unwrap();
+    let counts = update_links_to_renamed_headings_for(
+        &fixture.db,
+        "page-a",
+        "# Book\n\n## Old heading",
+        "# Book\n\n## New heading",
+        &ReadScope::Space("work".into()),
+        Some(fixture.page_root.path()),
+        true,
+    )
+    .await;
+    assert_eq!(counts, (0, 0, 0));
+    let after = fixture.db.get_page("page-b").await.unwrap().unwrap();
+    assert_eq!(after.content, before.content);
+    assert_eq!(after.version, before.version);
 }
 
 /// One record per `[1]` marker in `page-b`, with the fields a stored record
@@ -1167,4 +1231,71 @@ async fn an_untagged_link_card_is_kept_when_its_page_moved_since() {
         bodies,
         vec!["Locked [[Mid]].".to_string(), "Locked [[New]].".to_string()]
     );
+}
+
+#[tokio::test]
+async fn renaming_a_heading_retargets_section_links_to_it() {
+    let fixture = fixture(&[
+        (
+            "page-a",
+            "Book",
+            "work",
+            "# Book\n\n## Third chapter\n\ntext",
+            0,
+            0,
+            "distilled",
+        ),
+        (
+            "page-b",
+            "Linker",
+            "work",
+            "Read [[Book#Third chapter]], [[Book# third chapter |there]] and [[Book#Other]]. `[[Book#Third chapter]]`",
+            0,
+            0,
+            "distilled",
+        ),
+        (
+            "page-c",
+            "Elsewhere",
+            "home",
+            "From home: [[Book#Third chapter]].",
+            0,
+            0,
+            "distilled",
+        ),
+    ])
+    .await;
+    let db = &fixture.db;
+    let counts = update_links_to_renamed_headings(
+        db,
+        "page-a",
+        "# Book\n\n## Third chapter\n\ntext",
+        "# Book\n\n## Third chapter, key points\n\ntext",
+        &ReadScope::Global,
+        Some(fixture.page_root.path()),
+    )
+    .await;
+    assert_eq!(counts.0, 1, "{counts:?}");
+    let linker = db.get_page("page-b").await.unwrap().unwrap();
+    assert_eq!(
+        linker.content,
+        "Read [[Book#Third chapter, key points]], [[Book# Third chapter, key points |there]] and [[Book#Other]]. `[[Book#Third chapter]]`"
+    );
+    assert!(projected_markdown(fixture.page_root.path(), "page-b")
+        .contains("[[Book#Third chapter, key points]]"));
+    // Another Space's page is not this page's to write.
+    let elsewhere = db.get_page("page-c").await.unwrap().unwrap();
+    assert_eq!(elsewhere.content, "From home: [[Book#Third chapter]].");
+
+    // An edit that only adds a heading renames nothing.
+    let none = update_links_to_renamed_headings(
+        db,
+        "page-a",
+        "# Book\n\n## Third chapter, key points",
+        "# Book\n\n## Third chapter, key points\n\n## Fourth",
+        &ReadScope::Global,
+        Some(fixture.page_root.path()),
+    )
+    .await;
+    assert_eq!(none, (0, 0, 0));
 }

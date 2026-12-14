@@ -8,7 +8,6 @@ test.use({ userAgent: devices['Desktop Chrome'].userAgent });
 for (const viewport of [{ width: 1173, height: 672 }, { width: 640, height: 420 }, { width: 390, height: 420 }]) {
   test(`failed setup remains escapable at ${viewport.width}x${viewport.height}`, async ({ page }, testInfo) => {
     await page.setViewportSize(viewport);
-    await page.route('**/favicon.ico', route => route.fulfill({ status: 204 }));
     const errors = collectBrowserErrors(page);
     const controller = await installTauriMock(page, {
       locale: 'zh-Hant', rawActions: [],
@@ -48,7 +47,7 @@ for (const viewport of [{ width: 1173, height: 672 }, { width: 640, height: 420 
     await open.click();
     await expect(page.getByTestId('setting-up-tasks')).toHaveCount(0);
     await expect(page.getByTestId('wizard-action-bar')).toHaveCount(0);
-    await expect(page.getByRole('heading', { name: '筆記暫時無法載入' })).toBeVisible();
+    await expect(page.getByRole('heading', { name: '頁面暫時無法載入' })).toBeVisible();
     expect(controller.calls().filter(call => call.command === 'set_setup_completed')).toEqual([]);
     expect(errors.pageErrors).toEqual([]);
     // The launch pin-fill read also meets the intentionally unavailable

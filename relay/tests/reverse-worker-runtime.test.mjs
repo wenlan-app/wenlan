@@ -224,6 +224,9 @@ test('actual Worker reverse enrollment, OAuth routing, reconnect and revocation 
     const device = await prepared.json();
     assert(device.pendingUntil < device.expiresAt);
     const deviceHeaders = { authorization: `Bearer ${device.managementToken}`, 'x-wenlan-device-id': device.id };
+    const enrollmentStatus = await request('/devices/reverse/enrollment', { headers: deviceHeaders });
+    assert.equal(enrollmentStatus.status, 200);
+    assert.deepEqual(await enrollmentStatus.json(), { status: 'pending' });
     const upgradeHeaders = { ...deviceHeaders, upgrade: 'websocket', 'sec-websocket-protocol': 'wenlan.reverse.v1' };
     await t.test('upgrade requires native credentials and an exact wire protocol', async () => {
       assert.equal((await request('/devices/reverse/connect', { headers: { upgrade: 'websocket' } })).status, 401);
@@ -269,6 +272,9 @@ test('actual Worker reverse enrollment, OAuth routing, reconnect and revocation 
       assert.fail('Verified reverse activation deadline');
     }
     let connected = await connect();
+    const activeEnrollment = await request('/devices/reverse/enrollment', { headers: deviceHeaders });
+    assert.equal(activeEnrollment.status, 200);
+    assert.deepEqual(await activeEnrollment.json(), { status: 'active' });
     assert.equal(connected.requests.filter(frame => frame.path === '/connector-info').length, 2);
     assert.equal((await post(`/pairings/${pairingId}/approve`, consent, deviceHeaders)).status, 200);
     const completed = await post('/pairing/complete', {}, { cookie, origin });

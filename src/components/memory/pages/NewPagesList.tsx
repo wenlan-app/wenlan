@@ -4,10 +4,13 @@ import { CheckCircle } from "@phosphor-icons/react";
 import type { Page, SharedStatus } from "../../../lib/tauri";
 import { PeopleIcon } from "../sharing/SharedWithLine";
 import { others, pageShare, spaceShare } from "../sharing/sharing";
+import { useScope } from "../team/scope";
 import { PageIcon } from "../assets/PageIcon";
 import { askablePages } from "../../onboarding/useGettingStartedState";
 import { addedWhen } from "./WorkingOn";
 import { readablePageContent } from "../page/original/originalContent";
+import { displayTitle } from "../../../lib/displayTitle";
+import { howIWorkPageTitle, isHowIWorkPage } from "../skills/howIWorkModel";
 
 /** How many of the newest pages the Wiki home lists. */
 export const NEW_PAGES_LISTED = 5;
@@ -97,6 +100,7 @@ export function NewPagesList({
   readonly shares?: readonly SharedStatus[];
 }) {
   const { t, i18n } = useTranslation();
+  const scope = useScope();
   const rows = recentPages(pages);
   if (rows.length === 0) return null;
   return (
@@ -112,8 +116,10 @@ export function NewPagesList({
       <ul>
         {rows.map(({ page, byAi, at }) => {
           const fresh = justWritten?.has(page.id) === true;
-          const preview = pagePreview(page);
-          const share = pageShare(shares, page.id) ?? (page.space ? spaceShare(shares, page.space) : undefined);
+          const title = displayTitle(howIWorkPageTitle(page, t));
+          const preview = isHowIWorkPage(page) ? t("howIWork.page.preview") : pagePreview(page);
+          // On a team's side every page is the team's: no mark says so on each.
+          const share = scope.team ? undefined : pageShare(shares, page.id) ?? (page.space ? spaceShare(shares, page.space) : undefined);
           const sharedWith = share ? others(share).map((member) => member.name).join(", ") : "";
           return (
             <li key={page.id}>
@@ -129,7 +135,7 @@ export function NewPagesList({
                   ) : (
                     <PageIcon className="wiki-new-pages-icon" size={16} />
                   )}
-                  <span className="wiki-new-pages-title" title={page.title}>{page.title}</span>
+                  <span className="wiki-new-pages-title" title={title}>{title}</span>
                 </span>
                 <span className="wiki-new-pages-preview">{preview}</span>
                 {/* Home counts nothing, sources included (UX-HOME-2). */}

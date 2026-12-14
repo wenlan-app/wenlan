@@ -3,7 +3,8 @@
 // query, and how a folder and its members are named on screen.
 import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
-import { listShares, type SharedMember, type SharedStatus } from "../../../lib/tauri";
+import { listShares, type SharedMember, type SharedStatus, type TeamInfo } from "../../../lib/tauri";
+import { teamWriter } from "./teamPeople";
 
 export const SHARES_KEY = ["shares"] as const;
 
@@ -12,7 +13,8 @@ export function useShares() {
   return useQuery({
     queryKey: SHARES_KEY,
     queryFn: () => listShares(),
-    refetchInterval: 10_000,
+    // Every second while a pass reports how far it is, else every 10.
+    refetchInterval: (query) => (query.state.data?.some((share) => share.progress) ? 1_000 : 10_000),
     staleTime: 5_000,
   });
 }
@@ -88,6 +90,8 @@ export function withLine(share: SharedStatus, t: TFunction): string {
 /** Who wrote a page's last version, when it was another member: their name,
  *  or "<name>'s AI tool". `null` for this person and anyone else. */
 export function sharedWriter(editedBy: string | null | undefined, shares: readonly SharedStatus[] | undefined, t: TFunction): string | null {
+  const fromTeam = teamWriter(editedBy, t);
+  if (fromTeam) return fromTeam;
   const found = /^(shared_person|shared_ai):([A-Za-z0-9_-]+)$/.exec(editedBy ?? "");
   if (!found || !shares) return null;
   const [, kind, id] = found;
@@ -108,4 +112,69 @@ export function revealFolderLabel(
   if (ua && /\b(Macintosh|Mac OS X)\b/.test(ua)) return t("sharing.showInFinder");
   if (ua && /\bWindows\b/.test(ua)) return t("sharing.showInExplorer");
   return t("sharing.showInFolder");
+}
+
+/** True when a Space syncs through a team server, or this computer hosts it
+ *  for a team. */
+export function isTeamShare(share: SharedStatus | undefined): boolean {
+  return Boolean(share && (share.host || share.hosted));
+}
+
+/** The share of a Space by its name, compared the way Space names are. */
+export function shareOfSpace(shares: readonly SharedStatus[] | undefined, name: string): SharedStatus | undefined {
+  const key = name.trim().toLocaleLowerCase();
+  return shares?.find((share) => share.kind === "space" && share.target.trim().toLocaleLowerCase() === key);
+}
+
+/** Which team a shared Space belongs to: its team's id once the server has
+ *  said, else its server; `null` for a Space on no team. The address is
+ *  only a fallback key, never shown. */
+export function teamKeyOf(share: SharedStatus | undefined): string | null {
+  if (!share || share.kind !== "space") return null;
+  if (share.team?.id) return `team:${share.team.id}`;
+  if (share.host) return `host:${share.host.replace(/^[a-z][a-z0-9+.-]*:\/\//i, "").replace(/\/+$/, "")}`;
+  return share.hosted ? "hosted" : null;
+}
+
+/** A team as people read it: the name its owner gave it, the same for
+ *  everyone, or plain "Team" until it has one. */
+export function teamLabel(t: TFunction, team: TeamInfo | null | undefined): string {
+  return team?.name?.trim() || t("team.unnamed");
+}
+
+/** Why a team Space stopped syncing: this person's key no longer works, or
+ *  the team's server cannot be reached for now (turned off, or offline).
+ *  The second picks up again by itself. */
+export function teamPausedText(t: TFunction, share: Pick<SharedStatus, "last">): string {
+  return share.last?.paused?.includes("member key") ? t("team.pausedRemoved") : t("team.pausedOff");
+}
+
+export type TeamSpaceGroup<T> = {
+  readonly key: string;
+  /** The team, once its server has said; `null` before. */
+  readonly team: TeamInfo | null;
+  readonly spaces: T[];
+};
+
+/** Splits Spaces into the person's own (Private) and one group per team.
+ *  Order inside each is kept. */
+export function groupTeamSpaces<T extends { name: string }>(
+  spaces: readonly T[],
+  shares: readonly SharedStatus[] | undefined,
+): { own: T[]; groups: TeamSpaceGroup<T>[] } {
+  const own: T[] = [];
+  const byTeam = new Map<string, { team: TeamInfo | null; spaces: T[] }>();
+  for (const space of spaces) {
+    const share = shareOfSpace(shares, space.name);
+    const key = teamKeyOf(share);
+    if (!key) {
+      own.push(space);
+      continue;
+    }
+    const group = byTeam.get(key) ?? { team: share?.team ?? null, spaces: [] };
+    group.spaces.push(space);
+    byTeam.set(key, group);
+  }
+  const groups = [...byTeam].map(([key, group]) => ({ key, team: group.team, spaces: group.spaces }));
+  return { own, groups };
 }

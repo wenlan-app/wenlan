@@ -31,6 +31,7 @@ import { archiveFixturePage, restoreFixturePage } from "./pageRestore";
 import { PageBasisStore } from "./pageBasis";
 import { PageCodeBasisStore } from "./pageCodeBasis";
 import { ResearchFixtureStore } from "./research";
+import { SkillsFixture } from "./skills";
 import { PageMapStore } from "./pageMap";
 import type { MockCommandCall, MockFailure, TauriMockPageScenario } from "./types";
 
@@ -137,6 +138,7 @@ function stringArray(args: unknown, key: string): readonly string[] {
 
 export class TauriMockRuntime {
   private readonly research = new ResearchFixtureStore();
+  private readonly skills = new SkillsFixture();
   private spaces: Space[];
   private folders: KnowledgeFolder[];
   private readonly folderMoveReceipts = new Map<string, {id:string;expectedStoragePath:string;folderPath:string;storage_path:string}>();
@@ -234,6 +236,7 @@ export class TauriMockRuntime {
     const delay = this.delays[command];
     if (delay) await new Promise((resolve) => setTimeout(resolve, delay));
 
+    if (this.skills.supports(command)) return this.skills.invoke(command, args as Record<string, unknown> | undefined);
     if (this.research.supports(command)) return this.research.invoke(command, args, this.spaces, this.pages, (this.fixture.documents ?? []).map(document => document.file), this.refinements);
 
     switch (command) {
@@ -280,6 +283,9 @@ export class TauriMockRuntime {
       }
       case "list_spaces": return this.spaces.map((space) => ({ ...space }));
       case "list_shares": return { shares: [] };
+      case "team_joined_library": return { teams: [] };
+      case "team_library_sent": return { places: [] };
+      case "get_space_folders": return false;
       case "get_space": return this.spaces.find((space) => space.name === requiredString(command, args, "name")) ?? null;
       case "create_space": return this.createSpace(args);
       case "update_space": return this.updateSpace(args);
@@ -368,19 +374,11 @@ export class TauriMockRuntime {
         return this.pageCodeBasis.confirm(requiredString(command, args, "pageId"), locatorArg(command, args));
       case "remove_page_code_basis":
         return this.pageCodeBasis.remove(requiredString(command, args, "pageId"), locatorArg(command, args));
-      case "get_page_code_basis_cited":
-        return this.pageCodeBasis.cited(requiredString(command, args, "pageId"), locatorArg(command, args));
-      case "read_git_blob_lines":
-        return this.pageCodeBasis.readBlobLines(
-          requiredString(command, args, "blob"),
-          requiredNumber(command, args, "lineStart"),
-          requiredNumber(command, args, "lineEnd"),
-        );
-      case "read_code_lines":
-        return this.pageCodeBasis.readLines(
-          requiredString(command, args, "path"),
-          requiredNumber(command, args, "lineStart"),
-          requiredNumber(command, args, "lineEnd"),
+      case "get_page_code_basis_lines":
+        return this.pageCodeBasis.lines(
+          requiredString(command, args, "pageId"),
+          locatorArg(command, args),
+          requiredNumber(command, args, "extra"),
         );
       case "get_page_sources": {
         const pageId = requiredString(command, args, "pageId");
@@ -443,7 +441,8 @@ export class TauriMockRuntime {
       // Nor anything Automatic set aside.
       case "list_set_aside_material": return { groups: [] };
       case "list_pending_revisions": return structuredClone(this.fixture.pendingRevisions ?? []);
-      case "list_refinements": return { proposals: structuredClone(this.refinements) };
+      // Like the daemon: housekeeping Wenlan found is left out unless asked for.
+      case "list_refinements": return { proposals: structuredClone(this.refinements.filter((proposal) => optionalValue(args, "includeFound") === true || ["detect_contradiction", "relation_conflict", "page_merge", "page_keep_or_archive", "source_classification", "research_dispute"].includes(proposal.action) || (proposal.action === "lint_repair_review" && (proposal as { bound_repair?: boolean }).bound_repair !== false))) };
       case "accept_refinement": return this.resolveRefinement(args, true);
       case "reject_refinement": return this.resolveRefinement(args, false);
       case "list_entities_cmd": return this.listEntities(args);
@@ -489,6 +488,7 @@ export class TauriMockRuntime {
         requiredString(command, args, "id");
         return null;
       case "search": return this.search(args);
+      case "get_space_brief": return this.fixture.spaceBriefs?.[requiredString(command, args, "name")] ?? null;
       default: return baseResponse(command, args, { activityRows: this.activityRows, memoryCount: this.memories.length });
     }
   }

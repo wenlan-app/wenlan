@@ -9,9 +9,10 @@ import type { SpacesOverviewLabels, SpaceEditorValue } from "./spacesTypes";
 
 type SpaceRowProps = {
   readonly space: Space;
+  readonly readOnly?: boolean;
   readonly spaces: readonly Space[];
   readonly labels: SpacesOverviewLabels;
-  readonly pageCount: number;
+  readonly pageCount: number | null;
   readonly pending: boolean;
   readonly canMoveUp: boolean;
   readonly canMoveDown: boolean;
@@ -55,7 +56,7 @@ export function SpaceRow(props: SpaceRowProps) {
 
   return (
     <div className={`spaces-row${props.dragActive === true ? " spaces-row-dragging" : ""}`} data-testid={`space-row-${props.space.id}`} aria-busy={props.pending}>
-      <button
+      {!props.readOnly && <button
         type="button"
         className="mem-icon-action spaces-drag-handle"
         aria-label={props.labels.dragSpace(props.space.name)}
@@ -73,12 +74,12 @@ export function SpaceRow(props: SpaceRowProps) {
           <circle cx="2" cy="7" r="1" /><circle cx="6" cy="7" r="1" />
           <circle cx="2" cy="12" r="1" /><circle cx="6" cy="12" r="1" />
         </svg>
-      </button>
+      </button>}
       <div className="spaces-row-content" data-space-column="name">
         <button
           className="spaces-row-main"
           aria-label={props.space.name}
-          aria-describedby={description ? `space-pages-${rowContentId} space-description-${rowContentId}` : `space-pages-${rowContentId}`}
+          aria-describedby={[props.pageCount === null ? null : `space-pages-${rowContentId}`, description ? `space-description-${rowContentId}` : null].filter(Boolean).join(" ") || undefined}
           onClick={() => props.onSelect(props.space.name)}
         >
           <span className="spaces-row-mark" aria-hidden="true">
@@ -88,15 +89,17 @@ export function SpaceRow(props: SpaceRowProps) {
             <span className="spaces-row-name">
               <span className="spaces-row-label">{props.space.name}</span>
               {props.space.starred ? <span className="spaces-star" aria-hidden="true">★</span> : null}
-              <span id={`space-pages-${rowContentId}`} className="spaces-row-pages" data-testid="space-pages">
-                {t("spaces.overview.card.pages", { count: props.pageCount })}
-              </span>
+              {props.pageCount === null ? null : (
+                <span id={`space-pages-${rowContentId}`} className="spaces-row-pages" data-testid="space-pages">
+                  {t("spaces.overview.card.pages", { count: props.pageCount })}
+                </span>
+              )}
             </span>
             {description ? <span id={`space-description-${rowContentId}`} className="spaces-row-description">{description}</span> : null}
           </span>
         </button>
       </div>
-      <div className="spaces-menu-anchor" data-space-column="menu">
+      {!props.readOnly && <div className="spaces-menu-anchor" data-space-column="menu">
         <SpaceActionsMenu
           space={props.space}
           labels={props.labels}
@@ -105,7 +108,7 @@ export function SpaceRow(props: SpaceRowProps) {
           onRename={() => setRenaming(true)}
           onDelete={props.onDelete}
         />
-      </div>
+      </div>}
     </div>
   );
 }

@@ -10,13 +10,20 @@ use std::collections::HashMap;
 
 /// Header the desktop app sends on a request the person made with their own
 /// gesture (delete a page, forget a memory). The daemon treats a request as
-/// the person's only when it carries this header with [`PERSON_CALLER_VALUE`]
-/// and no `x-agent-name`; a request without it is treated as an AI tool's,
-/// named or not. Like `x-agent-name`, it is a cooperative label from a local
-/// client, not proof: the remote relay does not forward it.
+/// the person's only when it carries this header with [`PERSON_CALLER_VALUE`],
+/// the person key in [`PERSON_KEY_HEADER`], and no `x-agent-name`; a request
+/// without both is treated as an AI tool's, named or not. The marker alone is
+/// a label any local program can write; the key is what the daemon believes
+/// (see [`crate::person_key`]). The remote relay forwards neither.
 pub const CALLER_HEADER: &str = "x-wenlan-caller";
 /// The value of [`CALLER_HEADER`] that marks the person, in the app.
 pub const PERSON_CALLER_VALUE: &str = "person";
+/// A local MCP caller, never a person credential.
+pub const MCP_CALLER_VALUE: &str = "ai-tool";
+/// Header that carries the person key next to [`CALLER_HEADER`]. Only the
+/// Wenlan app, the `wenlan` command and the page the daemon serves send it;
+/// `wenlan-mcp` never does.
+pub const PERSON_KEY_HEADER: &str = "x-wenlan-person-key";
 
 // ===== Memory CRUD =====
 
@@ -106,12 +113,34 @@ pub struct ListMemoriesRequest {
     pub limit: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub confirmed: Option<bool>,
+    /// Only memories on hold (UX-MEM-7).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub held: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ConfirmRequest {
     #[serde(default = "default_confirmed")]
     pub confirmed: bool,
+}
+
+/// A person's choice in their AI tool about the two versions they saw.
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum HeldMemoryChoice {
+    Newer,
+    Keep,
+    Neither,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HeldMemoryAnswer {
+    pub source: crate::personal_rules::AiToolAnswerSource,
+    pub choice: HeldMemoryChoice,
+    pub shown_content: String,
+    pub shown_reason: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -771,6 +800,9 @@ pub struct UpdateConfigRequest {
     pub screen_capture_enabled: Option<bool>,
     #[serde(default)]
     pub remote_access_enabled: Option<bool>,
+    /// Surface for opening links: `app` or `web`. Omitted preserves; `""` clears.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_in: Option<String>,
     /// Anthropic model used for fast/routine tasks (e.g. classification, tagging).
     #[serde(default)]
     pub routine_model: Option<String>,
@@ -817,6 +849,16 @@ pub struct UpdateConfigRequest {
     /// The in-chat check (opt-in). Omitted = preserve; present = set.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat_check_enabled: Option<bool>,
+    /// Suggest and maintain approved Space working rules. Omitted = preserve;
+    /// present = set. Defaults off in the daemon config.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub skills_from_library: Option<bool>,
+    /// "Learn from the week" (UX-SKILL-54). Omitted = preserve; present = set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weekly_rules_enabled: Option<bool>,
+    /// Keep each Space's pages in a folder of its own. Omitted = preserve.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_folders: Option<bool>,
     /// Scopes `everyday_source` and `synthesis_source` in this same request to
     /// jobs that are currently unpinned. No other field is affected. Omitted or
     /// `false` = overwrite, which is what every caller did before this field
@@ -1248,6 +1290,7 @@ mod list_memories_confirmed_test {
             space: None,
             limit: 20,
             confirmed: Some(false),
+            held: false,
         };
         let s = serde_json::to_string(&req).unwrap();
         assert!(s.contains("\"confirmed\":false"), "got: {s}");
@@ -1260,6 +1303,7 @@ mod list_memories_confirmed_test {
             space: None,
             limit: 20,
             confirmed: None,
+            held: false,
         };
         let s = serde_json::to_string(&req).unwrap();
         assert!(!s.contains("confirmed"), "got: {s}");
@@ -1360,6 +1404,16 @@ mod tests {
             serde_json::from_str(r#"{"everyday_source":"on_device","only_if_unset":true}"#)
                 .unwrap();
         assert_eq!(r.only_if_unset, Some(true));
+    }
+
+    #[test]
+    fn update_config_request_preserves_open_in_wire_value() {
+        let request: UpdateConfigRequest = serde_json::from_str(r#"{"open_in":"app"}"#).unwrap();
+        assert_eq!(request.open_in.as_deref(), Some("app"));
+        let clear: UpdateConfigRequest = serde_json::from_str(r#"{"open_in":""}"#).unwrap();
+        assert_eq!(clear.open_in.as_deref(), Some(""));
+        let omitted: UpdateConfigRequest = serde_json::from_str("{}").unwrap();
+        assert_eq!(omitted.open_in, None);
     }
 
     #[test]

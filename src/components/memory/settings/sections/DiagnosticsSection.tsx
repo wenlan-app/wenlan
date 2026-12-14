@@ -33,6 +33,7 @@ import {
 } from "../../../../lib/activitySentence";
 import "./diagnosticsContent.css";
 import { Button, Card, SectionHeader, Skeleton, StatusChip, type ProbeState } from "../primitives";
+import { isWebBuild } from "../../../../web/runtime";
 
 /** A daemon from before `/api/activity` answers it with a plain 404. */
 function isOldDaemonError(error: unknown): boolean {
@@ -724,7 +725,7 @@ function suggestionStatusLabel(t: TFunction, status: string): string {
 
 function SuggestionsBlock({ activity }: { activity: ActivityResponse }) {
   const { t } = useTranslation();
-  const { ready_for_review: ready, not_ready: notReady, groups } = activity.refinement;
+  const { ready_for_review: ready, not_ready: notReady, found_not_applied: found, groups } = activity.refinement;
   const headerStyle = {
     fontFamily: "var(--mem-font-body)",
     fontSize: "var(--mem-text-sm)",
@@ -739,6 +740,7 @@ function SuggestionsBlock({ activity }: { activity: ActivityResponse }) {
         {(
           [
             ["ready", t("settings.diagnostics.readyForReview"), ready],
+            ["found", t("settings.diagnostics.foundNotApplied"), found],
             ["not-ready", t("settings.diagnostics.notReady"), notReady],
           ] as const
         ).map(([id, label, count]) => (
@@ -841,8 +843,12 @@ function activityOverview(t: TFunction, activity: ActivityResponse): {
   needsIntelligence: boolean;
 } {
   const state = knownState(activity);
+  // Items a step gave up on are reported, but are not a fault: nobody can
+  // act on them (a page keeps its last version, a memory stays searchable).
+  // Blocked comes from the state and the asset state only, because an asset's
+  // `blocked` count also carries those given-up items.
   const failed = activity.assets.some((asset) => asset.steps.some((step) => step.failed > 0));
-  const blocked = activity.assets.some((asset) => asset.state === "blocked" || asset.blocked > 0);
+  const blocked = activity.assets.some((asset) => asset.state === "blocked");
   const hasUnknownDetails = activity.assets.some((asset) =>
     !isKnownKind(asset.kind) ||
     !["idle", "running", "blocked"].includes(asset.state) ||
@@ -859,10 +865,14 @@ function activityOverview(t: TFunction, activity: ActivityResponse): {
   // unavailable model are not faults here: the user's AI tool does the work.
   // It says what is waiting instead, the same as Activity.
   const onDemand = state === "off";
+  // No model is set up at all: that is waiting for a step the person has not
+  // taken, not a fault, so it reads calmly like Activity does.
+  const noModel = state === "blocked" && !activity.everyday.available && !activity.synthesis.available
+    && !everydayUnavailable && !synthesisUnavailable;
   const pagesWaiting = onDemandPagesWaiting(activity);
   const messages: string[] = [];
   if (failed) messages.push(t("settings.diagnostics.overview.backgroundFailed"));
-  if (blocked && !onDemand) messages.push(t("settings.diagnostics.overview.backgroundBlocked"));
+  if (blocked && !onDemand && !noModel) messages.push(t("settings.diagnostics.overview.backgroundBlocked"));
   if (everydayUnavailable && !onDemand) messages.push(t("settings.diagnostics.overview.everydayUnavailable"));
   if (synthesisUnavailable && !onDemand) messages.push(t("settings.diagnostics.overview.synthesisUnavailable"));
   if (pagesWaiting > 0) messages.push(t("activityStatus.assetOnDemand.pages", { count: pagesWaiting }));
@@ -870,14 +880,15 @@ function activityOverview(t: TFunction, activity: ActivityResponse): {
 
   let probe: ProbeState = { kind: "up" };
   if (state === undefined) probe = { kind: "unknown" };
-  else if (failed) probe = { kind: "down" };
-  else if (onDemand) probe = { kind: "idle" };
+  else if (onDemand || noModel) probe = { kind: "idle" };
   else if (state === "blocked" || blocked || everydayUnavailable || synthesisUnavailable) probe = { kind: "down" };
   else if (hasUnknownDetails || hasUnknownRoute) probe = { kind: "unknown" };
 
   return {
     state: probe,
-    label: state === undefined ? t("settings.diagnostics.overview.unknown") : t(`activityStatus.state.${state}`),
+    label: state === undefined
+      ? t("settings.diagnostics.overview.unknown")
+      : noModel ? t("activityStatus.stepState.waiting") : t(`activityStatus.state.${state}`),
     messages,
     needsIntelligence: !onDemand && (everydayUnavailable || synthesisUnavailable),
   };
@@ -960,12 +971,16 @@ function OverviewRow({
 }
 
 function DiagnosticsOverview({
+  web,
   wireQuery,
   activityQuery,
   onOpenConnections,
   onOpenIntelligence,
   onOpenActivity,
 }: {
+  /** The owner's web build: no wiring report (it reads this computer's AI
+   *  tool configs), so the service row comes from the daemon's own answer. */
+  web: boolean;
   wireQuery: UseQueryResult<WireState>;
   activityQuery: UseQueryResult<ActivityResponse>;
   onOpenConnections?: () => void;
@@ -976,7 +991,16 @@ function DiagnosticsOverview({
   let serviceState: ProbeState = { kind: "probing" };
   let serviceLabel = t("settings.diagnostics.overview.checking");
   let serviceMessage: string[] = [];
-  if (wireQuery.isError) {
+  if (web) {
+    if (activityQuery.isSuccess) {
+      serviceState = { kind: "up" };
+      serviceLabel = t("settings.diagnostics.overview.responding");
+    } else if (activityQuery.isError) {
+      serviceState = { kind: "unknown" };
+      serviceLabel = t("settings.diagnostics.overview.unknown");
+      serviceMessage = [t("settings.diagnostics.overview.serviceCheckUnknown")];
+    }
+  } else if (wireQuery.isError) {
     serviceState = { kind: "unknown" };
     serviceLabel = t("settings.diagnostics.overview.unknown");
     serviceMessage = [t("settings.diagnostics.overview.serviceCheckUnknown")];
@@ -1018,7 +1042,7 @@ function DiagnosticsOverview({
     needsIntelligence = summary.needsIntelligence;
   }
 
-  const wireIssue = wireQuery.isError || Boolean(wireQuery.data && (!wireQuery.data.daemon.reachable || integrationState.kind === "down" || integrationState.kind === "unknown"));
+  const wireIssue = !web && (wireQuery.isError || Boolean(wireQuery.data && (!wireQuery.data.daemon.reachable || integrationState.kind === "down" || integrationState.kind === "unknown")));
   return (
     <div className="settings-diagnostics-overview" data-testid="diagnostics-overview">
       <OverviewRow
@@ -1028,14 +1052,17 @@ function DiagnosticsOverview({
         label={serviceLabel}
         messages={serviceMessage}
       />
-      <OverviewRow
+      {/* Which AI tools are set up is read from this computer's own tool
+          settings; the browser cannot read them (Connections lists the tools
+          the daemon knows), so the row is left out instead of reading Unknown. */}
+      {!web && <OverviewRow
         testId="diagnostics-overview-integration"
         title={t("settings.diagnostics.overview.aiIntegration")}
         state={integrationState}
         label={integrationLabel}
         messages={integrationMessages}
         actions={wireIssue && onOpenConnections ? <Button variant="ghost" size="sm" onClick={onOpenConnections}>{t("settings.diagnostics.overview.openConnections")}</Button> : undefined}
-      />
+      />}
       <OverviewRow
         testId="diagnostics-overview-background"
         title={t("settings.diagnostics.overview.backgroundProcessing")}
@@ -1095,14 +1122,16 @@ export default function DiagnosticsSection({
 }) {
   const { t } = useTranslation();
   const [showDetails, setShowDetails] = useState(false);
+  const web = isWebBuild();
   const wireQuery = useQuery({
     queryKey: ["wireState"],
     queryFn: getWireState,
     retry: false,
+    enabled: !web,
   });
   const activityQuery = useActivity();
   const refreshChecks = () => {
-    void wireQuery.refetch();
+    if (!web) void wireQuery.refetch();
     void activityQuery.refetch();
   };
 
@@ -1123,6 +1152,7 @@ export default function DiagnosticsSection({
         {!showDetails ? (
           <Card padding="rows">
             <DiagnosticsOverview
+              web={web}
               wireQuery={wireQuery}
               activityQuery={activityQuery}
               onOpenConnections={onOpenConnections}
@@ -1134,6 +1164,7 @@ export default function DiagnosticsSection({
           <div className="settings-diagnostics-details">
             {wireQuery.isError && wireQuery.data && <StaleSnapshot error={wireQuery.error} />}
             {activityQuery.isError && activityQuery.data && <StaleSnapshot error={activityQuery.error} />}
+            {!web && (<>
             <DetailSection title={t("settings.diagnostics.wiring.daemonTitle")}>
               {wireQuery.isLoading && <WireLoading announce />}
               {wireQuery.isError && <WiringError onRetry={() => wireQuery.refetch()} />}
@@ -1149,6 +1180,7 @@ export default function DiagnosticsSection({
               {wireQuery.isError && <WireUnavailable />}
               {wireQuery.data && <ClientsWiring clients={wireQuery.data.clients} />}
             </DetailSection>
+            </>)}
             <DetailSection title={t("settings.diagnostics.backgroundTitle")}>
               {activityQuery.isLoading && <ActivityPending loading />}
               {activityQuery.isError && <DiagnosticsError error={activityQuery.error} onRetry={() => activityQuery.refetch()} />}

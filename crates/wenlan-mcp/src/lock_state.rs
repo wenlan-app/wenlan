@@ -15,6 +15,31 @@ use std::sync::RwLock;
 
 static LOCKED: RwLock<Option<String>> = RwLock::new(None);
 static DEFAULT: RwLock<Option<String>> = RwLock::new(None);
+/// The Space the server's working folder points at (`folder_space`). Last in
+/// the chain: a strict pin, a `space` argument and `WENLAN_DEFAULT_SPACE`
+/// all win over it.
+static FOLDER: RwLock<Option<String>> = RwLock::new(None);
+
+tokio::task_local! {
+    /// A strict Space pin for one MCP connection, set while it handles a
+    /// call: a team server serves every member's connection from one
+    /// process, each pinned to the Space it was opened for. It wins over the
+    /// process-wide `WENLAN_SPACE` and turns off `WENLAN_DEFAULT_SPACE`.
+    static SESSION_PIN: String;
+}
+
+/// Runs `work` with `pin` as the strict Space pin (see [`SESSION_PIN`]);
+/// `None` runs it under the process-wide pin as before.
+pub async fn with_session_pin<F: std::future::Future>(pin: Option<String>, work: F) -> F::Output {
+    match pin {
+        Some(pin) => SESSION_PIN.scope(pin, work).await,
+        None => work.await,
+    }
+}
+
+fn session_pin() -> Option<String> {
+    SESSION_PIN.try_with(Clone::clone).ok()
+}
 
 /// Initialise from the environment. Call once at process startup before
 /// accepting any requests. Subsequent calls overwrite the value, which is
@@ -30,10 +55,14 @@ pub fn init_from_env() {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     *DEFAULT.write().expect("default_state write lock poisoned") = default;
+    *FOLDER.write().expect("folder_state write lock poisoned") = None;
 }
 
 /// Return the locked space slug, or `None` if `WENLAN_SPACE` was not set.
 pub fn locked_space() -> Option<String> {
+    if let Some(pin) = session_pin() {
+        return Some(pin);
+    }
     LOCKED
         .read()
         .expect("lock_state read lock poisoned")
@@ -42,10 +71,31 @@ pub fn locked_space() -> Option<String> {
 
 /// Return the overridable process fallback from `WENLAN_DEFAULT_SPACE`.
 pub fn default_space() -> Option<String> {
+    if session_pin().is_some() {
+        return None;
+    }
     DEFAULT
         .read()
         .expect("default_state read lock poisoned")
         .clone()
+}
+
+/// Return the Space the server's working folder points at, when one was
+/// found (`folder_space::FolderSpaceWatch`). A connection's own pin turns it
+/// off, as it does `WENLAN_DEFAULT_SPACE`.
+pub fn folder_space() -> Option<String> {
+    if session_pin().is_some() {
+        return None;
+    }
+    FOLDER
+        .read()
+        .expect("folder_state read lock poisoned")
+        .clone()
+}
+
+/// Record (or clear) the Space the server's working folder points at.
+pub fn set_folder_space(space: Option<String>) {
+    *FOLDER.write().expect("folder_state write lock poisoned") = space;
 }
 
 /// Drop the `WENLAN_DEFAULT_SPACE` fallback for this process. Whole-library
@@ -57,6 +107,9 @@ pub fn clear_default_space() {
 
 /// Return `true` if a space lock is active.
 pub fn is_locked() -> bool {
+    if session_pin().is_some() {
+        return true;
+    }
     LOCKED
         .read()
         .expect("lock_state read lock poisoned")
@@ -115,6 +168,20 @@ mod tests {
         assert!(!is_locked());
         std::env::remove_var("WENLAN_DEFAULT_SPACE");
         init_from_env();
+    }
+
+    #[test]
+    fn folder_space_is_set_and_reset_with_the_environment() {
+        let _guard = ENV_LOCK.blocking_lock();
+        std::env::remove_var("WENLAN_SPACE");
+        std::env::remove_var("WENLAN_DEFAULT_SPACE");
+        init_from_env();
+        assert_eq!(folder_space(), None);
+        set_folder_space(Some("repo".into()));
+        assert_eq!(folder_space().as_deref(), Some("repo"));
+        assert!(!is_locked());
+        init_from_env();
+        assert_eq!(folder_space(), None);
     }
 
     #[test]

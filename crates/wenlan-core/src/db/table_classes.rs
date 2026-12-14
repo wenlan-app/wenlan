@@ -53,6 +53,9 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("profiles", File),
         ("agent_connections", File),
         ("onboarding_milestones", File),
+        // A page's looks, every version (UX-LOOK-6): kept in
+        // `backstage/settings/looks.json`, never in the pages folder or a vault.
+        ("page_looks", File),
         ("app_metadata", File),
         ("entity_page_map", File),
         ("page_evidence", File),
@@ -91,6 +94,7 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("brief_history", History),
         ("operation_receipts", History),
         ("presence_receipts", History),
+        ("served_points", History),
         ("presence_nonces", History),
         ("rejected_memories", History),
         ("page_truth_state", History),
@@ -102,6 +106,7 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("chat_reminders", History),
         ("thing_sessions", History),
         ("thing_history", History),
+        ("preference_seen_again", History),
         // Every move of a memory's main topic off a topic (UX-GRAPH-8).
         ("memory_topic_changes", History),
         // Usage counts are rebuilt from the reads stream, never reset.
@@ -123,6 +128,8 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("summary_nodes_fts_docsize", Cache),
         ("summary_nodes_fts_idx", Cache),
         ("child_vectors", Cache),
+        // Page sections with one vector each, rebuilt from the page.
+        ("page_chunks", Cache),
         ("child_vectors_vec_idx_shadow", Cache),
         ("idx_pages_embedding_shadow", Cache),
         ("idx_summary_nodes_embedding_shadow", Cache),

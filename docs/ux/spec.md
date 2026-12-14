@@ -21,6 +21,73 @@ documents: the spec doc (claude.ai artifact G5qFLYM31zsH8iKHXBQPHW) and the
 design boards (claude.ai artifact Xcq7Uh2EAmoyGHeL3JdmFU), both from
 2026-10-31.
 
+## Product goal
+
+Qi-Xuan's words, 2026-12-09:
+
+> I imagine that people can have the single like shared set of like their
+> plugins, skills, MCP servers, and all that, all those within the harness.
+> And for now, we're focusing on the skills and rules like agents.md with
+> their, progressive disclosure, like nested agents, like nested markdown,
+> which point from agents.md to their own places. The most important thing
+> here is that user can use the the shared set of harness. Again, focus on
+> rules, skills, and that they're shared across tools, and for some cases,
+> some tool may have their own stuff, but that's rare. Most of the cases,
+> they're just shared, right? And I think And consider the team cases where
+> they have the common rules and skills shared across with the team members,
+> and admin can have the access. Each team has their own role to determine
+> what behavior and what scope they can do. On top of that, I think that's
+> the main idea, that member can share the things from the team, but they
+> have the higher priority to do whatever they wanted to do on their own,
+> except for certain permissions issues and a team enforce on them. But most
+> of the case, they have the higher priority. And for the repo, I believe the
+> repo has their own agents.md scoped to that certain places, scoped to their
+> spaces, and they should work work with a team or work for the personal. I
+> think they should all work. [...] I think the memories, they're also very
+> important.
+
+In short:
+
+- One shared harness per person: rules, skills (later plugins, MCP servers)
+  are the same in every AI tool. Tool-only items are rare (his earlier words
+  the same day: "Make tool-specific only if needed and sufficiently
+  justified").
+- Now: rules (AGENTS.md with nested markdown it points to, read when needed)
+  and skills.
+- Teams: common rules and skills for members; the admin has access, and
+  roles decide who can do what.
+  A member's own choice wins over a team item, except what the team enforces.
+- Repos: a repo's AGENTS.md applies to its own place (its Space), for
+  personal and team use alike.
+- Memories matter too.
+
+Agreed with Qi-Xuan 2026-12-09/10 (his north-star page "Wenlan product
+intent and spec"); every change is checked against these:
+
+- Every rule and skill works in every tool, and nobody presses anything to
+  make that happen.
+- Add or change one in any tool and it shows up everywhere. If two copies
+  differ, the newest wins, and the person is told once with Undo.
+- Wenlan asks only when it truly cannot decide, which should almost never
+  happen.
+- Each item shows its layer and who set it, with nothing to manage.
+- A rule comes only from the person's own words: a line they typed in a
+  tool's rules file, something they told an AI in a conversation, or a team
+  rule they accepted. Sentences Wenlan or an AI writes on pages stay what
+  Wenlan knows and never become rules (Qi-Xuan, 2026-12-11).
+- Team: a member's own line wins for them. Only admins lock a rule, and only
+  for safety or permissions (such as never pushing to main). Members offer a
+  change and the owner accepts it; that is the one ask that stays.
+- MCP keys: servers with environment references are shared across tools. A
+  server with a literal key stays in its tool until the key is moved to an
+  environment variable and the server refers to it by name. Keys are never
+  copied.
+- Memory: what one tool learns, every tool can use through Wenlan. It stays
+  private and never reaches a team unless the person says so. Wenlan holds
+  the master copy; each tool's own notes are scratch Wenlan only reads.
+- Done means visible on the real setup and checked by an independent agent;
+  a merged PR alone is not done.
+
 ## The whole experience
 
 You only think, in your own AI tool. Wenlan steeps the conversations into
@@ -79,12 +146,113 @@ and wait for evidence that people need them.
   make it yours. Only yours counts as decided.
 - **Proposal**: a change the AI suggests to one of your sentences. It lands
   only when you accept it.
+- **UX-WORDS-1** `shipped` A Wenlan page has one name: "page/pages" in
+  English, 頁面 in Traditional Chinese and 页面 in Simplified Chinese. The app
+  never calls it a note, 筆記/笔记, wiki, 文章 or 文檔/文档, and never calls the
+  collection of pages a wiki (the `/wenlan wiki` command keeps its name).
+  Chinese text says 空間/空间, never the English word "Space". "Note" stays
+  only where it means the person's own material or another app's notes (an
+  Obsidian vault, Apple Notes, Zotero, release notes), and 文章/文档 only for
+  Zotero papers and source-library documents; the test lists those keys, each
+  kept only for that one word, with a reason. "Docs"/文件/文档 stays only as
+  the kind of page next to Skills and Rules (sidebar section, README banner),
+  never as another word for page (decided 2026-11-27). Test:
+  `src/i18n/pageNaming.test.ts`, which covers the app's copy only; the CLI,
+  MCP tool text, plugins and docs follow the same rule and are reviewed by
+  hand.
+  決定（2026-11-26，Qi-Xuan）：Wenlan 的頁一律叫「頁面」，不叫筆記、wiki、文檔；中文裡的 Space 一律寫「空間」。
+
+## Team member view
+
+- **UX-TEAM-MEMBER-1** `shipped` A joined team's published pages appear live in a Team group beneath Private, with whole-team pages first and the remaining pages grouped by Space; the rows are read-only and have no page or Space management actions.
+- **UX-TEAM-MEMBER-2** `shipped` Opening a joined team page shows its title, body, publisher line and read-only label; a citation the publisher did not share reads as 「私人來源」/「私人来源」/"private source" without exposing its text.
+- **UX-TEAM-MEMBER-3** `shipped` When a team server cannot be reached, the member view says only the localized plain-language unreachable message and offers Retry; it does not expose a URL, id, path or error code.
+- **UX-TEAM-MEMBER-4** `shipped` After joining, the app invalidates the live joined-library read so newly visible team pages do not wait for a sync loop.
+- **UX-TEAM-MEMBER-5** `shipped` A joined team page with no citations shows no Citations heading.
+- **UX-TEAM-MEMBER-6** `shipped` On a joined team's side, Home and Docs list that team's published pages (newest send first, with their Space or "Whole team", publisher and time), read-only, opening the team's copy; Docs never says "No pages yet" while the team has pages. Private and the hosted team show none of them; a browser, which has no side switch, shows every joined team's.
+- **UX-TEAM-MEMBER-7** `shipped` A view-only team member sees View only by the team name, readable Spaces without New, and no prompt to start writing; page info shows no broken time or sections the team cannot provide. Tests: `team.test.ts`, `TeamAccountMenu.test.tsx`, `SpacesOverview.creation.test.tsx`, `PagesOverview.test.tsx`, `PageDetail.team-member.test.tsx`.
+
+## Handoff between AI sessions
+
+- **UX-HAND-1** `shipped` One Space has one Brief, with one versioned
+  person-facing line and optional AI-facing details per Brief item. Details
+  hold the goal, decisions and why, failed attempts, unknowns, and next step.
+  Brief items stay on the Brief and are not things (UX-HOME-6);
+  linking one to the conversation's thing is a follow-up. The app, terminal,
+  and MCP read and write that same Brief; `handoff` is the write verb over
+  HTTP, CLI, and MCP.
+  Tests `ux_hand_1_handoff_route_uses_the_shared_brief_write_contract`,
+  `handoff_add_makes_no_thing_and_replay_stays_single`,
+  `handoff_origin_migration_marks_existing_items_confirmed`,
+  `handoff_details_round_trip_and_edit_without_details_preserves_them`,
+  `handoff_command_posts_the_same_file_twice_with_one_operation_id`, and
+  `handoff_tool_posts_the_shared_write_shape`.
+- **UX-HAND-2** `shipped` At 80% context use, or when the person asks to hand
+  off, the AI doing the work writes the handoff. The 80% Stop-hook reminder
+  appears only once in a Claude Code or Codex session.
+  Test `ux_hand_2_stop_reminder_is_wired_to_its_behavioral_test` and
+  `plugin/hooks/test-handoff-reminder.sh`.
+- **UX-HAND-3** `shipped` If a conversation stops without a newer handoff,
+  after 50 minutes Wenlan fills its last item from the prior line and details
+  plus the later local conversation. When the everyday model is available it
+  writes a new bounded line and details. Without a model, or if generation
+  fails or repeats a normalized 40-character transcript run, the line stays
+  unchanged and only a bounded transcript excerpt goes into details; raw
+  transcript text never goes into the person-facing line.
+  The item says "Filled in by Wenlan" (「Wenlan 補的」) and is not confirmed;
+  the next real handoff replaces that fill.
+  Tests `ux_hand_3_idle_fill_is_replaced_by_a_real_handoff`,
+  `idle_fill_uses_model_for_line_and_details_without_copying_raw_transcript`,
+  `idle_fill_rejects_model_output_that_echoes_the_transcript`, and the
+  `UX-HAND-3` Space Brief component test.
+- **UX-HAND-4** `shipped` A stale item version conflicts and never overwrites
+  the newer line. Retrying the same operation id applies it once and does not
+  change the version again.
+  Tests `ux_hand_4_stale_item_conflict_does_not_overwrite_and_unrelated_mutation_applies`
+  and `ux_hand_4_replay_is_idempotent_and_digest_mismatch_conflicts`.
+- **UX-HAND-5** `shipped` Starting a Claude Code or Codex session
+  automatically brings in each Brief item's one line and id, capped at about
+  2,000 tokens. If Wenlan is down, the hook prints nothing and exits
+  successfully. A normal `brief` read omits every item's details; passing an
+  item id returns details for that item only.
+  Test `ux_hand_5_session_start_brief_is_wired_to_its_behavioral_test` and
+  `plugin/hooks/test-brief-context.sh`; server test
+  `brief_omits_details_by_default_and_returns_only_requested_item_details`.
+- **UX-HAND-6** `shipped` A failed save is never reported as saved. If the
+  daemon is unreachable, the terminal says the handoff is in the project
+  folder and names the file. SessionStart imports pending files from that
+  project root only after resolving the same project Space, preserving
+  operation ids. Each file is atomically claimed before posting; a replacement
+  written while the request is in flight stays pending. Successful or duplicate
+  claims move without overwrite into a real, non-symlink `imported/` directory;
+  malformed, mismatched, conflicting, or symlink files stay pending with a
+  one-line note.
+  Tests `ux_hand_6_offline_file_is_project_local_and_same_operation_is_stable`,
+  `import_pending_moves_success_replays_once_and_keeps_bad_file`,
+  `import_pending_requires_the_resolved_matching_space`,
+  `import_pending_claims_before_posting_and_leaves_a_replacement_pending`, and
+  `import_pending_refuses_symlink_files_and_archive_directories`.
+- **UX-HAND-7** `shipped` A handoff changes the Brief only. It does not write
+  a memory, a page, any AI tool's memory files, or `AGENTS.md`. Pages stay
+  current another way: a memory change makes the pages that cite it follow,
+  and at night Wenlan checks the pages a session read through recall and
+  changes only a sentence that a new decision contradicts.
+  Test `ux_hand_7_handoff_writes_no_memory_rows`; the project-file test bounds
+  the offline write to the one handoff file.
+- **UX-HAND-8** `planned` In a team Space, only a writer may hand off. Private
+  conversation text never enters a shared Space. Idle fill already skips team
+  and folder-shared Spaces, rechecking after model generation, and hosted MCP
+  withholds `handoff`; the hosted member route does not yet expose
+  `/api/handoff`, so there is no write-grant path to test yet. Tests
+  `idle_fill_rechecks_when_space_becomes_shared_during_generation` and
+  `idle_fill_shared_space_list_includes_folder_shared_spaces` cover the private
+  transcript boundary.
 
 ## Home
 
 - **UX-HOME-1** `shipped` Home opens with one quiet line naming what last
   night steeped, with a visible Replay; steeping spans every Space and the
-  Wiki, so the line sits above them. Then your Spaces: the one whose pages
+  Library, so the line sits above them. Then your Spaces: the one whose pages
   changed last leads, set large; under it starred Spaces, then the rest, each
   used-last first. Then the pages edited last. "What you're working on" is an experiment, off
   until you turn it on in Settings, Experiments (a tab of its own); on, it leads home instead
@@ -122,14 +290,33 @@ and wait for evidence that people need them.
   steeped name is written out whole: only the window's width cuts it, and a
   card title takes two lines before it is cut.
   原文：選擇卡「只放对话来的事」（2026-11-06 04:08，問：首页「正在做」还要不要放 Space Brief 里的条目）；「我以為 brief 一直沒有和正在做的事給討論好邊界」（2026-11-06 04:09）；「可以啊，總之這三點都要修掉，還有左上的 icon 都卡在一起」（2026-11-06 03:47，回覆：首頁「正在做」被 AI 的工作紀錄填滿、帶 PR 號和 commit、標題和「今天沉澱」被截斷）
-- **UX-HOME-7** `shipped` Under the steeped line, a second quiet line names
-  what Automatic tried to write as a page and set aside: "Not written yet:"
-  and at most two names, then "and more", never a count. Its button hands the
-  connected AI tool, by that tool's own name, its write-pages command for
-  exactly those items; with no AI tool connected it is "Try again", which
-  lets Automatic try them again. The line is gone when nothing is set aside.
-  While "What you're working on" is on, it sits above that section.
-  原文：首頁「還沒寫成頁：…」一行與「交給 {工具}」／「再試一次」按鈕的設計稿，Qi-Xuan 同意（2026-11-10），原話：「yes」（2026-11-10 19:55Z，回覆草圖）。
+- **UX-HOME-7** `shipped` Home says nothing about what Automatic tried to
+  write as a page and set aside: it needs no one, since Automatic tries an
+  item again when it changes. Activity lists it under "Not written yet", one
+  row per group with its name and why it was set aside, and a "Try again"
+  that gives that group back to Automatic. The section is gone when nothing
+  is set aside.
+  原文：首頁「還沒寫成頁」那一行拿掉，移到活動頁（Qi-Xuan 2026-11-24 18:51Z 選「拿掉，移到活動頁」；18:55Z 對草圖說「可以」）。取代 2026-11-10「yes」的首頁那一行設計。
+
+- **UX-HOME-8** `shipped` Your own library has no home once it is past
+  getting started: the app opens on the page you read last, beside the Docs
+  folder tree, or on Docs when there is none; afterwards (Back, the last tab
+  closed) it goes to Docs, never reopening a page you just left. A refresh
+  keeps exactly what the browser tab showed: whatever screen it was (a list,
+  a page, a new page being written, a skill or rule tab, a Space, Settings,
+  Review, a topic) and the tabs open beside it, with the same one active, not
+  Docs or the page read last ("refresh, taking me back to docs page, which is
+  wrong", 2026-12-09; reported again 2026-12-12). The sidebar
+  has no Home row and the tab strip no home button. Home stays where it still
+  has a job: a library with fewer than ten pages or its getting-started card
+  open, a team's side, the example wiki, the "What you're working on"
+  experiment, and a view an AI tool drew for home (UX-LOOK-10); there
+  UX-HOME-1 to 7 still hold. What home held moves to the top of Activity:
+  last night's steep with Replay, an AI's suggested note edit, the linked-vault
+  question, the writing-pages line and the "how I work" line; when one of them
+  waits for you, Activity's sidebar row carries a small amber dot. The way
+  back to archived pages sits at the foot of Docs.
+  原文：選擇卡「No home: open where you left off」（2026-12-04 06:22Z，問：看過 GitHub、Linear、Granola、Notion、Obsidian 的首頁後，首頁往哪走）；「I don't see the value of this... can u see how others design round it?」（06:14Z）；「But we both have personal and team usese」（06:28Z）：個人那邊回到上次的地方，團隊那邊保留首頁。
 
 ## Sorting conversations into things
 
@@ -163,8 +350,9 @@ and wait for evidence that people need them.
 - **UX-VIEW-1** `shipped` Short text and mind map are two views of the same
   thing. Switching does not change pages, and the last view you used is
   remembered. There is no third view for now: an HTML page an AI tool draws in
-  chat is saved as its own page (UX-ART-1 to 3). Add a third view only once
-  people save such pages for their things often.
+  chat is saved as its own page (UX-ART-1 to 3). A page can also have a look
+  an AI tool drew for it, with a pencil to edit its text (UX-LOOK-1 to 9);
+  that is a way to show one page, not a third view of a thing.
   原文：短文、心智圖、你要的其他樣子是同一件事的三個看法，切換不換頁，記得你上次用哪個。「因为我们还没有很明确的用户需求，这样的情境下做的选择会是哪一个就选哪一个」→ 先不做第三種（2026-10-31 19:10）
 - **UX-VIEW-2** `shipped` While reading you can pick short or full text. It is
   one page, not two copies: short is the page's first paragraph, never a
@@ -180,9 +368,24 @@ and wait for evidence that people need them.
 - **UX-VIEW-3** `shipped` The first screen is only for people; the details for
   AI are one collapsed section.
   原文：第一屏只有給人看的，給 AI 的細節是一個收起來的展開。
-- **UX-VIEW-4** `shipped` The mind map keeps today's rule: the AI proposes,
-  and nothing counts until you accept it.
-  原文：心智圖現在「AI 提議、你收下才算」的做法留著。
+- **UX-VIEW-4** `shipped` The mind map draws the page's own headings, items
+  and the links written in the page, with nothing to accept. Memories and
+  connections the AI guesses are dashed, and count only once you keep them.
+  原文：心智圖直接畫出頁面自己的標題、條目和寫在頁面裡的連結，不用收下。AI 猜的記憶和關聯是虛線，你收下才算。
+- **UX-VIEW-8** `shipped` A box drawn from the page is the page. Renaming
+  it, adding a line beside or under it, moving it (Option-arrow, or dragging
+  it onto another line) or deleting it changes the page itself, including
+  lines the AI wrote; each change can be taken back. If the page changed since
+  the map was drawn, nothing is written and the map says so.
+  原文：「那些如果想要手動做基本的還是允許啊？除非是進階複雜操作」「要能刪除」（2026-11-11）
+  「就把之前的先合併，之後的繼續做完，因為這些都蠻基本的」（2026-11-11）
+- **UX-VIEW-9** `shipped` A `[[link]]` to a page is a door on the mind map,
+  drawn under the heading it was written in. Opening it grows only that page's
+  headings in place, read-only and on a tinted band; links inside it are grey
+  and one hop only (a click makes that page the center, with a way back). A
+  link back to the center never expands, and the same page written twice is a
+  door plus a grey copy that goes to it.
+  原文：「ok 沒問題」（2026-11-11），核准了心智圖「門」的草圖
 - **UX-VIEW-6** `planned` A thing's short text is a recap in a fixed order:
   where it stands and the next step (at most two sentences), what is decided,
   what is still open, then the background. A group with nothing in it is not
@@ -210,21 +413,47 @@ and wait for evidence that people need them.
 - **UX-WHO-2** `shipped` The AI updates the sentences it wrote that nobody has
   touched; each update is recorded and can be undone. It cannot change your
   sentences: it proposes, one sentence at a time, with accept or no under that
-  sentence. When the AI rebuilds a whole page that holds a sentence you wrote,
-  edited or accepted, the page stays as it is and the rebuild waits as one
-  card for that page; only you accept it, in the Wenlan app, and an AI write
-  that could not land on your sentences says which ones. Each page has one Lock switch, off by
+  sentence. When you ask for a whole page to be rebuilt and it holds a
+  sentence you wrote, edited or accepted, the page stays as it is and the
+  rebuild waits as one card for that page; only you accept it, in the Wenlan
+  app, and an AI write that could not land on your sentences says which ones.
+  When a source changes, the automatic update goes sentence by sentence
+  instead, on a page you edited too: the AI's own sentences change in place
+  and yours stay, with a proposal only when their facts changed. A page that
+  relies on other pages follows the same rule. Each page has one Lock switch, off by
   default; there is no "may edit directly" mode. The AI proposes a change to
   your sentence only when the facts changed: a source no longer supports it or
   it has gone out of date. It never proposes a rewording. When you explicitly
   ask an AI tool to change or remove your sentence, the change lands directly:
   history lists it as asked by you, with your words, and restoring an earlier
   version undoes it. The Lock still holds: a locked page still waits as a card.
+  A page you set to follow another page is the same standing ask: when that
+  page changes, the AI tool brings yours in line, your sentences included,
+  and restoring an earlier version undoes it; a locked page waits as a card.
   Such a change is not refused because the page also cites sources its Space
   can no longer read: sentences the change leaves as they were keep their
   citations as they were, and only what it changed is checked against its
   sources. A changed sentence citing an unreadable source is still refused.
-  原文：AI 改不了你的句子，只能提議；提議能一句一句收。（2026-10-31 16:11 選擇卡：AI 自己寫、沒人動過的句子直接更新，可還原；你寫的、改過的、收下的才問你；每頁一個「鎖定」。）選擇卡「只在事实变了时」（2026-10-31 21:44）：AI 只在來源和你的句子對不上、或已經過時時才對你的句子提建議；只是換個說法不提。「尽量不 review 就尽量不 review」。「都同意，請根據這去解決根本問題」（2026-11-08，回覆信任檢查清單：AI 重建你改過的頁時不蓋掉你的修改，改成一張等你收的卡；只有你能收；沒寫進去的修改要說出來）。「寧願這樣，畢竟都已經特別問我且授權了」（2026-11-09，回覆：你授權時 AI 直接改、可還原，還是變成卡片讓你按一下）。「把 wenlan 本身修復掉」（2026-11-10，回覆：你要求改一句話，卻因為那頁有 16 筆來源讀不到而整頁不讓改）。
+  Saving a rule you asked for (UX-SKILL-14) is not a change to your
+  sentences: it adds one new line to the "Rules I saved" page, or takes one
+  saved line out, and never changes or removes a sentence that was already
+  there. It is not the AI nodding for you either: it lands only where you
+  asked in so many words, and the Lock still holds.
+  A page an AI tool only read in a conversation, without citing anything that
+  conversation wrote, is a candidate and nothing more (the tool reads a page
+  with `read_page`, and a recall returns pages too): the night changes one of
+  its sentences only when a new point from that conversation, in the same
+  Space, clearly contradicts that sentence, and changes nothing else on the
+  page. An AI-written sentence on an unlocked page changes in place, as in the
+  automatic update; a sentence you wrote, and any sentence on a locked page,
+  only gets a proposal that names the point it came from. Tests:
+  `a_night_changes_the_ai_sentence_a_new_point_contradicts_on_a_note_a_recall_returned`,
+  `a_night_only_proposes_when_the_contradicted_sentence_is_the_persons`,
+  `a_night_only_proposes_on_a_locked_note_even_for_the_ais_sentence`,
+  `a_read_note_with_no_contradicted_sentence_is_not_written`,
+  `a_note_read_in_another_space_is_never_a_candidate`,
+  `a_recall_records_the_notes_it_returned_but_the_card_does_not_list_them`.
+  原文：AI 改不了你的句子，只能提議；提議能一句一句收。（2026-10-31 16:11 選擇卡：AI 自己寫、沒人動過的句子直接更新，可還原；你寫的、改過的、收下的才問你；每頁一個「鎖定」。）選擇卡「只在事实变了时」（2026-10-31 21:44）：AI 只在來源和你的句子對不上、或已經過時時才對你的句子提建議；只是換個說法不提。「尽量不 review 就尽量不 review」。「都同意，請根據這去解決根本問題」（2026-11-08，回覆信任檢查清單：AI 重建你改過的頁時不蓋掉你的修改，改成一張等你收的卡；只有你能收；沒寫進去的修改要說出來）。「寧願這樣，畢竟都已經特別問我且授權了」（2026-11-09，回覆：你授權時 AI 直接改、可還原，還是變成卡片讓你按一下）。「把 wenlan 本身修復掉」（2026-11-10，回覆：你要求改一句話，卻因為那頁有 16 筆來源讀不到而整頁不讓改）。「想要自動改，現在不是可以讓人鎖住嗎？」（2026-11-17，回覆：跟著另一頁的頁，那頁改了是 AI 直接改、留舊版可還原，還是等你收；鎖住的頁照樣先問你）。「如果這體驗比較好，那就這樣改」（2026-11-21，回覆：來源變了時，你改過的頁不再整頁等你收，改成一句一句：AI 寫的句子直接改，你寫的只建議；鎖住的才整頁出草稿。同日：依賴其他頁的頁，沒鎖就讓 AI 判斷直接改）。「這次讀過但沒引用的頁只當候選；夜裡對到句子確實衝突才改那一句」（F6／D15：只讀過的頁，夜裡只在新的一點確實和某一句衝突時改那一句；AI 寫的句子直接改，人寫的只給建議，鎖住的頁只給建議）。存成規則的補充（2026-11-17）：選擇卡 08:29Z，見 UX-SKILL-14；這段補充的英文字句待 Qi-Xuan 確認。
 - **UX-WHO-3** `shipped` Every sentence has "not right": fix it yourself or ask
   the AI; the AI's fix is still a proposal.
   原文：每一句都能按「不對」：你自己改，或讓 AI 改，AI 改的仍然是提議。
@@ -235,6 +464,16 @@ and wait for evidence that people need them.
 - **UX-WHO-5** `shipped` An unverified source can't be hidden and can't look
   verified.
   原文：現有規則不變：沒驗證的出處不能藏，也不能看起來像驗證過。
+
+- **UX-WHO-11** `shipped` A citation whose source does not clearly support its
+  sentence is still saved, and the page shows it with a visible amber "?"
+  beside its number ([2?]), in reading and editing, and says in words "source
+  doesn't clearly say this" on the sentence (short form "not confirmed by its
+  source" in the popover, Info and the screen-reader name). Not-yet-checked
+  and historical citations get no "?".
+  Public copy never says every sentence has a source. Test
+  `UX-WHO-11 shows a visible question mark on an unconfirmed citation`.
+  原文：UX 稽核 2026-11（第 4 條，全照建議）：無法驗證的引用照存，但頁面上清楚標出；公開文案不說每句都有出處。
 
 - **UX-WHO-6** `shipped` Opening a sentence shows the lines of the
   conversation it came from: who said each one and when, at most three, each
@@ -256,6 +495,24 @@ and wait for evidence that people need them.
   text. Such a write is refused and the page stays as it was; damage already
   there is reported each night, and nothing is repaired until you approve it.
   原文：「都同意，請根據這去解決根本問題」（2026-11-08，回覆信任檢查清單：AI 寫入不能把頁弄壞；已經壞的每晚列出來，等你同意才修）
+- **UX-WHO-9** `shipped` A citation's card opens with one line: whether
+  Wenlan checked that the cited source supports the sentence, and who wrote
+  the sentence, naming the AI tool where its name was kept ("Written by
+  Claude Code"). Info's "This sentence" names the tool the same way. Without
+  a kept name it says only that an AI wrote it; no name is guessed. It never
+  claims the sentence is correct.
+  原文：「同意」（2026-11-24 23:38 PT，回覆草圖：點 [1] 的小卡最上面多一行「✓ 出處核對過 · Claude Code 寫的」；資訊面板「這一句」的「AI 寫的」改成寫工具名；舊頁面沒記到工具的還是寫「AI 寫的」）
+
+- **UX-WHO-10** `shipped` A team member who can only read is told why a change
+  is refused and what to do: "You can read this team's pages. To edit, sign in
+  with Google or GitHub on the team's web page (needs the team's https
+  address), or ask the team owner." The AI tool's instructions for such a
+  connection, its refusal, and the team server's refusal carry it. In the AI
+  tool, a member who can edit and meets another refusal is not told this. Tests
+  `ux_who_10_a_read_only_team_member_is_told_how_to_get_edit_rights`,
+  `only_a_read_only_member_is_told_how_to_get_edit_rights_on_a_403` and
+  `round6_hosted_mcp_routes_return_the_typed_member_response`.
+  原文：UX 稽核 2026-11（journey 3，已核准）。
 
 ## While you chat (in your own AI tool)
 
@@ -307,7 +564,127 @@ and wait for evidence that people need them.
   back to the map, both seen moving. With reduced motion everything jumps
   instead. Each night keeps one record of what it changed, and Undo takes its
   connections back too.
-  原文：「收尾？」一件事只問一次，你點頭的點才接進大圖。（2026-10-30 17:19 PT 定了：安靜幾天後問一次「收尾？」，算在一天 5 條裡，不猜。）選擇卡「对不上时才问」（2026-10-31 23:50）：AI 自己把整理好的點搬進大圖，可還原；只有跟你寫過、定過的東西對不上時才問你。「我觉得不一定只有我点头」。「如果是 AI 要自己收，我觉得要自己收」（2026-11-01 00:06）「就有点像 working memory 嘛…过一段时间没做，没有动作，它就自己收到图里面去，大图里面去，就更新了。然后呢，下一次你又有什么新的？跟就算跟这件事情是有关的话，它可能就有点像是在一个新的 working memory…然后它过一段时间，它又会回去更，就会自己回去更新的」（2026-11-01 00:08）「做到一半…他想要回去找到他的话，他要重开一个新的，这是不合理的」「他界面上面看到的样子，跟你实际上背后做的样子…不一定要全部都一致的」（2026-11-01 00:10）選擇卡「可以，讀一次再收」（2026-11-03 17:24）。「在睡觉的时候…会把东西给存进到长期记忆里面去…你视觉上它可以留在那里待一周，但是实际上呢，它背后的东西在晚上就已经处理好了」（2026-11-03 17:25）「能在界面上什么地方可以显示说，哦，他晚上的时候经过整理的，所以让用户感觉到价值，而不是哦默默做完就默默做完」（2026-11-03 17:48）「应该要更优雅的说法…我们之前一直在强调那个 steeping」（2026-11-03 17:59）「一个线板在那里长长的，要是离得很远，那不就拉了超长的一个线？」選「點去各自主題旁」並要動畫（2026-11-05 11:57 PT）「還是有線喔？」「你能不能找 Fable 設計一切好」，看了 Fable 的整套設計（不畫線、遠的主題在畫面邊上）說「可以」（2026-11-05 14:50 PT）
+  A conversation a night did not read is told apart on the thing's page, one
+  quiet line each and only when there is one: "Didn't get one conversation"
+  for one with no transcript to read (its tool keeps none Wenlan can read, or
+  it was deleted; counted only since the thing was last read, in the Space you
+  can see), naming the tool when it is one; "will be read once AI is
+  available" for one due on a night when this computer had no AI model for
+  the night (or background AI is off), until a later night reads it. That wait
+  is kept in memory, per computer, and cleared whenever the model is there.
+  Read ones stay in the steeped line. Tests:
+  `ux_chat_5_a_conversation_from_a_tool_with_no_transcript_reader_is_not_got`,
+  `ux_chat_5_a_due_conversation_is_waiting_until_a_night_reads_it`,
+  `ux_chat_5_conversations_wait_only_while_the_night_has_no_model`, and in
+  `ThingDetail.test.tsx` the "didn't get", "once AI is available" and
+  "Traditional Chinese" lines.
+  The same reading also keeps what you would want the next time you work with
+  AI tools, apart from the points: how you want AI tools to work for you (a
+  preference, not an always or never command, with its condition, and only
+  from a line you typed yourself, never from what an assistant typed for
+  you), a problem with a tool or setup and what got around it (only when it
+  worked), and why something was changed or what failed, with the condition
+  it happened under, so "failed on an old laptop" never becomes "never do
+  it". These are not on the thing's map and are not settled or open; each
+  keeps its conversation and the line it came from. They wait for your OK
+  like anything else an AI worked out on its own, and a night that only kept
+  these is not "the night" of that thing (no morning line, no Undo of its
+  own); Undo of a night that also wrote points takes them back with it. One
+  that no longer holds is replaced by a newer one of the same kind in the
+  same Space, never deleted for its age. A preference is the person's across
+  everything, so each night is shown the ones already kept from every thing.
+  Where it goes. What the night keeps goes in the Space of its conversation,
+  except a Space shared with other people (a team's, or one shared by folder
+  with someone else): it goes there only when something you set up ties the
+  conversation to it (a repository tied to the Space, a folder mapped to it,
+  a repository named like it, or a folder inside the Space's shared folder).
+  The AI's own label for the conversation is a guess and is not enough.
+  Otherwise it stays personal, in no Space. A preference is different
+  (2026-11-21, decided): what you said once about how you work applies in all
+  your own projects, so it is always kept in no Space, never in one, and is
+  given to your own AI tools in every Space once you have OK'd it (the rules
+  AI tools read, UX-SKILL-5); a preference still waiting for your OK is not
+  given. It is never given to a team: not written into a shared Space's
+  page or rules, not sent to a team server, and not in anything a team
+  member's read returns, and a night's reading of a shared Space is not shown
+  your preferences. A preference an AI tool saved itself, in a Space, stays
+  where it is. A preference replaces any earlier preference, whatever Space an
+  earlier night put it in. A night reads together only the conversations it
+  will write to the same place: a conversation nothing you set up ties to a
+  shared Space is read with the personal ones, never with that Space's, and
+  what it kept is shown back to the next reading by the Space the memory is in,
+  not by the AI's label. When Wenlan cannot
+  tell which Spaces are shared, the night keeps everything personal. Whatever
+  the night rewrites (a tidy, the old-memory pass) stays exactly in the Space
+  of what it replaces, and the old-memory pass files an old point into a
+  shared Space only under the same rule. A note in a shared Space is never
+  checked or changed from a conversation nothing ties to that Space. A
+  memory the store already has counts as kept: the store refuses a memory
+  that stands and starts the way the new one does, and the conversation then
+  counts as read (a shorter restatement of a longer memory is therefore not
+  stored, a known limit). One with the same words up to case and spacing, the
+  same kind and the same Space is also linked to the conversation when
+  nobody owns it. A memory another has replaced may be stated again (Friday,
+  Monday, Friday); a forgotten one still blocks, as before. A point the
+  store refuses for good (it counts characters, at least 10, so a short
+  Chinese point is refused) is dropped and does not keep its conversation
+  unread; a point whose Space is gone is kept personal instead. A memory the
+  person confirmed or pinned is never linked to a conversation by a night. A
+  tidy never hides or replaces a preference, tool problem or lesson you have
+  confirmed, and a newer version of one that a night or an AI tool writes
+  waits for your OK as a proposed revision while the confirmed one stands.
+  Only you confirm a preference, tool problem or lesson: an AI tool's
+  confirm is refused. The rules files of your tools follow a preference
+  being confirmed, unconfirmed, edited, forgotten, restored or replaced.
+  After the one-time move of rules (UX-SKILL-5), preferences are part of
+  shared rules, the one place tools follow: your confirm adds a new one
+  there at once, recorded in rule history and undoable; an AI tool's confirm
+  leaves the memory waiting and proposes the rule as a plan for you to
+  confirm; and unconfirming or forgetting the memory no longer changes the
+  rules, which you change in Rules. A
+  reading of a Space shared with other people is shown none of your
+  preferences, so a preference it restates cannot replace one (it stays as
+  it is), and none of the thing's map points no night kept yet; its topics
+  are those of the Space it writes to. Tests:
+  `a_team_label_the_model_chose_does_not_write_into_the_team`,
+  `a_conversation_the_person_tied_to_the_team_writes_to_the_team`,
+  `a_space_shared_by_folder_with_others_counts_as_shared`,
+  `a_team_default_space_is_not_where_an_unlabelled_night_writes`,
+  `unreadable_sharing_settings_keep_the_night_personal_and_later_nights_still_see_it`,
+  `a_team_note_is_not_touched_from_a_conversation_nothing_ties_to_the_team`,
+  `a_tidy_keeps_the_space_of_what_it_takes_the_place_of`,
+  `the_old_memory_pass_keeps_an_unfiled_memory_out_of_the_default_space`,
+  `the_old_memory_pass_files_a_point_into_a_shared_space_only_with_a_fact`,
+  `a_memory_the_store_already_has_marks_the_conversation_read`,
+  `a_night_is_shown_the_preferences_of_every_thing_and_one_replaces_any_standing_one`,
+  `a_conversation_nothing_backs_is_never_read_with_one_the_team_is_backed_for`,
+  `only_a_live_copy_in_the_same_kind_and_space_counts_as_already_kept`,
+  `a_point_the_store_refuses_for_good_does_not_keep_its_conversation_unread`,
+  `a_folder_mapped_to_another_space_is_not_backed_by_a_repository_named_like_the_team`,
+  `ux_graph_7_a_working_memory_the_person_confirmed_is_never_tidied`,
+  `a_copy_check_does_not_count_a_replaced_memory`,
+  `the_daemons_store_decides_what_a_night_has_already_kept`,
+  `a_refusal_that_will_not_change_is_dropped_and_a_missing_space_writes_personal`,
+  `a_shared_space_reading_is_offered_no_unkept_map_points`,
+  `a_confirmed_preference_is_replaced_only_when_the_person_says_so`,
+  `only_the_person_confirms_a_preference`,
+  `ux_chat_5_the_rules_files_follow_a_preference_being_confirmed_and_forgotten`,
+  `skill_grow_page_merge_moves_preferences_and_later_confirms_follow_the_person`,
+  `skill_grow_page_merge_with_nothing_to_move_leaves_a_new_person_working`,
+  `personal_rules_page_merge_preserves_origins_and_round_trips_through_two_tool_files`,
+  `what_the_person_told_their_tools_has_its_own_section_and_cap`,
+  `ux_chat_5_a_preference_in_no_space_reaches_the_persons_tools_in_every_space`,
+  `ux_chat_5_a_preference_is_not_written_into_the_rules_of_a_space_shared_with_others`,
+  `hosted_reads_never_return_the_persons_preference_kept_outside_any_space`,
+  `a_working_only_night_is_not_the_night_and_a_night_with_points_undoes_its_working`,
+  `nothing_an_assistant_typed_counts_as_the_persons_own_words`,
+  `a_tidy_merges_preferences_as_preferences_and_they_wait_for_the_person`,
+  `preferences_tool_problems_and_lessons_are_kept_with_their_source_and_not_as_points`,
+  `a_later_night_can_replace_a_kept_lesson_and_is_told_what_was_kept`,
+  `a_lesson_not_kept_leaves_its_conversation_for_the_next_night`,
+  `a_preference_needs_a_line_the_person_typed_in_its_own_conversation`,
+  `spaces_shared_with_other_people_are_told_from_the_ones_only_this_person_is_in`.
+  原文：「收尾？」一件事只問一次，你點頭的點才接進大圖。（2026-10-30 17:19 PT 定了：安靜幾天後問一次「收尾？」，算在一天 5 條裡，不猜。）選擇卡「对不上时才问」（2026-10-31 23:50）：AI 自己把整理好的點搬進大圖，可還原；只有跟你寫過、定過的東西對不上時才問你。「我觉得不一定只有我点头」。「如果是 AI 要自己收，我觉得要自己收」（2026-11-01 00:06）「就有点像 working memory 嘛…过一段时间没做，没有动作，它就自己收到图里面去，大图里面去，就更新了。然后呢，下一次你又有什么新的？跟就算跟这件事情是有关的话，它可能就有点像是在一个新的 working memory…然后它过一段时间，它又会回去更，就会自己回去更新的」（2026-11-01 00:08）「做到一半…他想要回去找到他的话，他要重开一个新的，这是不合理的」「他界面上面看到的样子，跟你实际上背后做的样子…不一定要全部都一致的」（2026-11-01 00:10）選擇卡「可以，讀一次再收」（2026-11-03 17:24）。「在睡觉的时候…会把东西给存进到长期记忆里面去…你视觉上它可以留在那里待一周，但是实际上呢，它背后的东西在晚上就已经处理好了」（2026-11-03 17:25）「能在界面上什么地方可以显示说，哦，他晚上的时候经过整理的，所以让用户感觉到价值，而不是哦默默做完就默默做完」（2026-11-03 17:48）「应该要更优雅的说法…我们之前一直在强调那个 steeping」（2026-11-03 17:59）「一个线板在那里长长的，要是离得很远，那不就拉了超长的一个线？」選「點去各自主題旁」並要動畫（2026-11-05 11:57 PT）「還是有線喔？」「你能不能找 Fable 設計一切好」，看了 Fable 的整套設計（不畫線、遠的主題在畫面邊上）說「可以」（2026-11-05 14:50 PT）「讀不到對話的工具顯示「沒拿到這段對話」；分清「無逐字稿／模型沒跑／已存好」」（design v5 F7，2026-11-21）
 - **UX-CHAT-6** `shipped` The check's rules live in Wenlan itself, not in each
   tool's plugin, so every AI tool gets the same result.
   原文：檢查的規則寫在文瀾本身，不寫在各家外掛裡；換哪個 AI 工具結果都一樣。
@@ -326,6 +703,266 @@ and wait for evidence that people need them.
   tidying in the background stay quiet. A reply has at most one such line;
   several of these join it ("Saved in Wenlan: Kyoto trip · wrote Gion stay").
   原文：「对话里面如果记一个也是可以」（2026-11-01 17:29）「聽起來可以，有辦法直接跳轉到 wenlan app?」（2026-11-01 20:11）「我觉得它其实是感觉是需要的…什么样的情况下…它是需要在 AI 工具那里面跟我们知会一声的」（2026-11-01 21:15）；選擇卡「四种都说」（2026-11-01 21:24）
+
+- **UX-CHAT-8** `shipped` When an AI tool saves a preference that belongs to
+  no Space, its receipt says in one line that the preference reaches other AI
+  tools only after the person says yes, and names where they say it: on the
+  preference's card in the Wenlan app, or their own terminal: `wenlan memories
+  confirm <id>` shows the memory and takes their typed yes as the card's yes,
+  before and after their rules live in Wenlan. It shows the whole memory, with
+  hidden characters made visible, since the yes covers all of it. Run with an
+  AI tool's name or session, without a terminal to type in, or against a
+  Wenlan on another computer, the same command is an AI tool's confirm and is
+  refused for a preference, tool problem or lesson; with no AI tool named,
+  the refusal says no terminal was found and points to a terminal window or
+  the app card. An AI tool
+  can never confirm for the person: the refusal it gets from `confirm_memory`
+  reaches the tool and the terminal in plain words and names both the app card
+  and the terminal command. A preference saved with no Space counts as the
+  person's whether it is stored with no Space or in the unfiled one.
+  Tests `ux_chat_8_capture_of_a_preference_says_it_waits_for_the_person_and_how`,
+  `confirm_memory_of_a_preference_names_the_terminal_step`,
+  `ux_chat_8_confirm_needs_person_reaches_the_tool_with_its_reason`,
+  `ux_chat_8_an_unfiled_preference_is_the_persons_before_and_after_the_move`,
+  `ux_chat_8_only_the_persons_terminal_confirms_as_the_person`,
+  `ux_chat_8_the_persons_terminal_yes_is_sent_as_the_person`,
+  `ux_chat_8_the_whole_memory_is_shown_with_hidden_characters_visible` and
+  `ux_chat_8_no_terminal_says_what_works_instead`.
+  原文：UX 稽核 2026-11（judge-top10 第 1 項）；2026-11-29 實機：終端指令在規則搬進 Wenlan 前會被拒，改成指向 app 卡片。2026-12-01 實機複查（J2）：人在自己終端機執行 `wenlan memories confirm` 仍得到 HTTP 403，因為指令走 AI 工具的路徑；改成人在終端機打 yes 即算數，app 不是唯一途徑（AGENTS.md：CLI 不需要 app）。
+
+- **UX-CHAT-9** `shipped` When a lookup in one Space finds nothing, one more
+  search asks whether other Spaces hold something. If so, the reply says only
+  that other Spaces have possibly related memories, names them, and says how
+  to look (`space` in the lookup; `wenlan --all-spaces recall` in a terminal).
+  It never says the thing was saved or that it exists. A connection limited to
+  one Space does not look. Tests
+  `other_spaces_message_names_the_spaces_and_the_next_step`,
+  `ux_chat_9_a_zero_result_recall_says_when_other_spaces_match` and
+  `zero_results_hint_does_not_claim_the_memory_exists`.
+  原文：UX 稽核 2026-11（judge-top10 第 3 項）。
+
+- **UX-CHAT-10** `shipped` When Wenlan cannot be reached, the AI tool is told
+  the address tried, that the save was NOT done so nothing was saved, to tell
+  the person and retry later, and the first step (`wenlan status`, then
+  `wenlan start`); no install menu. When Wenlan connected but did not answer
+  in time, it says the save may or may not have landed and to check with
+  recall before retrying, and never says it is not running. Tests
+  `ux_chat_10_a_daemon_that_is_not_running_is_named_with_the_address_and_the_first_step`
+  and `a_daemon_that_connected_but_did_not_answer_is_not_called_stopped`.
+  原文：UX 稽核 2026-11（judge-top10 第 6 項）。
+- **UX-CHAT-11** `shipped` An AI tool connected to the local Wenlan follows the
+  working rules even with no rule file of its own: at start the connection
+  reads them once (one try each, a few seconds at most) and lists them first in its
+  instructions, as of that start, with each rule and the whole list capped;
+  the instructions also say to call read_space_rules before the first task
+  for the current list. Each rule stays on one line and is shown whole or
+  left out and counted, never cut. Team and read-only
+  connections get none. A running daemon with a large library still gets
+  its rules in. Tests
+  `ux_chat_11_startup_rules_reach_the_instructions_first_and_stay_short`,
+  `startup_rules_wait_for_a_slow_daemon`,
+  `ux_chat_11_first_line_never_shows_part_of_a_rule`.
+  原文：UX 稽核 2026-11（judge-top10 第 2 項；實測只有 Wenlan 連線的 AI 0/3 → 5/5 照規則）。
+  2026-11-29 實機：真實資料副本上規則讀取要半秒多，原本一秒上限約每八次漏掉一次，放寬到五秒。
+- **UX-CHAT-12** `shipped` Every MCP connection advertises resources and the MCP
+  Apps UI extension (`io.modelcontextprotocol/ui` with mime type
+  `text/html;profile=mcp-app`) in its server capabilities. Test
+  `ux_chat_12_connection_advertises_mcp_apps_ui_extension`.
+  原文：Qi-Xuan 2026-11-29（in-chat proof card）。
+- **UX-CHAT-13** `shipped` The server lists and serves `ui://wenlan/updated.html`
+  ("Wenlan updated") with mime type `text/html;profile=mcp-app` as a
+  self-contained HTML card with no network calls or external assets, and returns
+  resource-not-found for any other URI. Test
+  `ux_chat_13_serves_updated_card_resource_with_no_network`.
+  原文：Qi-Xuan 2026-11-29（in-chat proof card）。
+- **UX-CHAT-14** `shipped` `write_page`, `add_rule`, `remove_rule`, `save_skill`,
+  `propose_personal_rules`, and `capture` carry `_meta.ui.resourceUri` and
+  `_meta["openai/outputTemplate"]` pointing to `ui://wenlan/updated.html` in
+  `tools/list` on the person's own connection; team connections list and
+  return no card yet. The web relay forwards `resources/list` and reads of
+  that one URI only. Tests `ux_chat_14_six_tools_carry_card_link_in_meta` and
+  the relay's `relay/tests/proxy.test.ts` ("The card page alone can be listed and read").
+  原文：Qi-Xuan 2026-11-29（in-chat proof card）。
+- **UX-CHAT-15** `shipped` On success, those six tools keep their own output
+  and add the card as `_meta["wenlan/updated"]`, and as `structuredContent.updated`
+  when the tool already returns structured output. A text-only tool gains none,
+  so hosts that show the model structured output still show its text. The card
+  names the change and the client it came from; which AI tools a rule
+  reached comes only from the save's own reply (UX-CHAT-18), never from the
+  per-tool status, which answers the person alone. Errors return no card. A change that waits for the person (a
+  locked rules page, a skill or rules proposal, a memory or page edit held for
+  review) is marked waiting and is never called updated or removed; a rule
+  saved on a page marked not for AI tools says it was not sent to them; a write
+  that may have changed nothing gets no card: one that landed on a page already
+  there, a refresh whose body stayed the same (even with a new summary), or one
+  whose daemon named no outcome. Tests
+  `ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_output`,
+  `ux_chat_15_a_change_that_waits_or_changed_nothing_is_not_called_updated` and
+  `ux_chat_15_a_rule_kept_from_ai_tools_or_a_pending_change_is_never_claimed_done`.
+  原文：Qi-Xuan 2026-11-29（in-chat proof card）。
+- **UX-CHAT-16** `shipped` On success, those six tools also return one plain-text
+  content block with the same lines as the card (`Wenlan · N thing(s) updated`,
+  or `… wait(s) for your OK`), describing
+  only the change and never mentioning host drawing capability. Test
+  `ux_chat_16_updated_plain_text_describes_only_the_change`.
+  原文：Qi-Xuan 2026-11-29（in-chat proof card）。
+- **UX-CHAT-17** `shipped` When Wenlan offers to send the rules from the
+  person's pages to their AI tools and keep them in sync, and the offer waits
+  for their yes, they can answer inside the AI tool. The AI tool asks "Send
+  your N rules to Claude Code and Codex and keep them in sync?" with "Only
+  you can answer this." In an AI tool on this computer that has its own
+  question box, the question comes up there. Over the web, it comes up on
+  the Wenlan card with "Turn on" and "Not now" in ChatGPT, and any other AI
+  tool on the web tells the person to answer in Wenlan, even when it has a
+  question box. Only a yes in that box or a press of "Turn on" counts; the
+  model asking on its own is refused, and "Not now", a closed box or no
+  answer leaves the offer waiting and says so. Elsewhere the AI tool tells
+  the person to answer in Wenlan.
+  A yes given this way shows in history as "answered in the AI tool". This
+  is safe because the answer is only relayed by Wenlan's own connection on
+  this computer, for that one offer as it was shown, once, and the offer can
+  only send the person's own rules from their own pages. From the web, a
+  press of "Turn on" counts only through a connection made from ChatGPT:
+  anyone could label a call as that button, but only ChatGPT holds the
+  access of a connection made from ChatGPT, so every other connection is
+  refused it. One risk stays: a program on this computer running as the
+  same person can still say yes for them. Tests
+  `ux_chat_17_a_plain_model_call_to_the_card_tool_is_refused`,
+  `ux_chat_17_a_card_call_naming_another_action_is_refused`,
+  `ux_chat_17_the_card_button_call_turns_it_on`,
+  `ux_chat_17_the_host_prompt_accept_turns_it_on`,
+  `ux_chat_17_declining_or_cancelling_the_host_prompt_leaves_it_waiting`,
+  `ux_chat_17_without_the_host_prompt_the_person_is_told_where_to_answer`,
+  `ux_chat_17_over_the_web_the_card_is_shown_and_the_host_prompt_is_not_sent`,
+  `ux_chat_17_copy_has_no_ids_paths_json_or_host_talk`,
+  `ux_chat_17_the_card_tool_is_app_only_and_the_ask_tool_carries_the_card`,
+  the daemon's `ux_chat_17_*` route tests and the relay's
+  `relay/tests/proxy.test.ts` ("the rule answer tools pass only for a
+  whole-library write grant", "ux_chat_17 the card button call passes only
+  for a ChatGPT connection"), `relay/tests/grants.test.ts` and
+  `relay/tests/client-identity.test.ts` (`ux_chat_17_*`).
+  原文：Qi-Xuan 2026-11-29（card B: answer in the AI tool）。
+- **UX-CHAT-18** `shipped` A rule saved or removed with `add_rule`,
+  `remove_rule` or `wenlan rules add/remove` names the AI tools it reached:
+  "✓ Claude Code" for a tool whose own rules file now holds the saved rule
+  (or no longer holds the removed one), "! Codex needs review" for one whose
+  file waits for the person's review. The names come from the save's own
+  reply, checked against the tools' files right after Wenlan writes them, so
+  no person-only route is opened to the AI connection. A change that waits, a
+  rule no tool file takes (a page marked not for AI tools, a Space shared
+  with a team, past the size cap), or a delivery that did not finish names no
+  tool. Tests `ux_chat_18_a_saved_or_removed_rule_names_the_tools_it_reached`,
+  `ux_chat_18_a_rule_change_names_each_tool_its_delivery_reached`,
+  `skill_grow_saved_global_rule_waits_for_a_person_and_local_remove_lands` and
+  `ux_chat_18_the_terminal_names_the_tools_a_rule_reached`.
+  原文：Qi-Xuan 2026-12-01（yes to naming each tool on the card）。
+- **UX-CHAT-19** `shipped` When an AI tool on this computer proposes a change
+  to the person's own rules (`propose_personal_rules`), a plain change goes on
+  by itself with no question (2026-12-11, see UX-SKILL-36): the reply says
+  "Changed your rules in N tools. The person can undo it on the Rules page or
+  with `wenlan rules review <id> undo`.", the Rules page says "<tool> changed
+  your rules" with Undo, and a newer waiting change from the same tool replaces
+  an older one. Only what needs the person waits, with the reason in the reply
+  (a change that takes out the person's lines with nothing in their place:
+  a line counts as reworded, and goes on, only when it sits in a diff hunk
+  with exactly one line out and one in, so ten lines replaced by ten others
+  wait with "it would take out 10 of the person's lines"; a line with hidden
+  characters, also at a line's edge, a change that would replace newer lines, a text
+  the person undid or declined before, a tool's file that needs review first,
+  a restore, an edit to page rules, a team's copies); a reworded line shows what it was
+  ("was: …") in the result line; the old line is not kept as a line of the change,
+  and Undo puts it back; a team's
+  copies left as they were are told after in the same reply; the CLI prints that same
+  line instead of a plan when the change went on, and after the plan when it
+  waits. The Rules page names the tool as the person knows it ("Claude Code"),
+  and then, when that AI tool has its own
+  question box, the box asks "Change your rules?" and shows every
+  line the change removes and adds, in place under its full heading path,
+  the line that introduces its list ("Prod:") and every list item it belongs
+  to, after the kept line it follows (the only line that reads so) or at the
+  very top, for each rules it touches, with
+  "Only you can answer this." A rule moved elsewhere shows as removed there
+  and added here. A yes applies it and shows in history as "answered in the
+  AI tool"; no, a closed box or no box leaves it waiting to be answered in
+  Wenlan, and the AI tool says so. The model cannot answer it, and the web
+  card button never does: the daemon refuses any yes for it that did not come
+  from the question box. Answered in Wenlan only: a restore, a change that
+  would replace newer lines, an edit to page rules, a change too long to read
+  whole in one box (about 4,000 characters), and a change a plain question
+  cannot show safely: one that adds or removes a heading or a blank line,
+  moves a kept line under another item, puts a line back differing only in
+  trailing spaces, text holding a code fence, comment or underline line, tab
+  indentation, two headings or list items naming the same place, a
+  spot no single kept line names, or a character the box may not show as
+  itself (only letters, digits, plain punctuation and common symbols pass).
+  Tests `ux_chat_19_a_proposed_change_is_shown_whole_and_applied_on_the_persons_yes`,
+  `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`,
+  `ux_chat_19_what_needs_the_person_waits_and_says_why`,
+  `ux_chat_19_undo_keeps_a_later_edit_to_another_layer_and_refuses_the_same_layer`,
+  `ux_chat_19_a_change_the_daemon_applied_is_not_asked_about_or_shown_as_waiting`,
+  `ux_chat_19_declining_a_proposed_change_leaves_it_waiting`,
+  `ux_chat_19_without_the_host_box_a_proposed_change_waits_for_wenlan`,
+  `ux_chat_19_the_card_button_never_answers_a_proposed_change`,
+  `ux_chat_19_the_sync_question_never_picks_a_proposed_change`,
+  `ux_chat_19_ai_tool_lists_and_applies_a_small_proposed_change`,
+  `ux_chat_19_ai_tool_cannot_answer_a_restore_a_conflict_or_a_long_change`,
+  `ux_chat_19_a_line_moved_between_headings_is_shown_in_both_places`,
+  `ux_chat_19_a_heading_change_or_a_repeated_place_is_not_shown`,
+  `ux_chat_19_indentation_and_parents_are_shown_and_an_unnamed_copy_is_not`,
+  `ux_chat_19_a_rule_turned_around_is_shown_moved_or_not_at_all`,
+  `ux_chat_19_nested_places_are_shown_whole_or_refused`,
+  `ux_chat_19_lists_that_read_alike_are_told_apart_or_refused`,
+  `ux_chat_19_each_change_names_the_line_it_follows`,
+  `ux_chat_19_no_two_results_read_as_the_same_question` and
+  `ux_chat_19_what_a_question_cannot_show_is_refused`.
+  原文：Qi-Xuan 2026-12-01（"what's the blockers to be fixed"; design review
+  gap 1: OK each rule inside the AI tool）；Qi-Xuan 2026-12-11（"Isn't that I
+  told you you can change it directly (AI)?"; "unless it truly need human?"）。
+  Test `ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back`.
+- **UX-CHAT-20** `shipped` When an AI tool on this computer saves a skill for
+  the person (`save_skill`) and that AI tool has its own question box, the box
+  asks "Add the skill run-tests to Claude Code and Codex?" (or "Change the
+  skill … in …?"). A new file is shown whole, as it is: "SKILL.md (new):"
+  and then every line after "  |", front matter, headings, blank lines and
+  code blocks included. A changed file is shown by name and then every line
+  it removes and adds, in place as UX-CHAT-19 shows a rule change. The box
+  ends with "Only you can answer this." A yes saves it exactly as accepting
+  it in Wenlan would; no, a closed box or no box leaves it waiting to be
+  answered in Wenlan, and the AI tool says so. Only a yes in the question
+  box counts, never the model asking on its own: Wenlan relays it only from
+  its own connection on this computer, once, for the skill and delivery that
+  were shown. One risk stays, as for UX-CHAT-17: a program on this computer
+  running as the same person could say yes for them, as it already could
+  through the CLI. Answered in Wenlan only: a file that is not Markdown (a
+  script or any other file), a file taken out, a permission change, a
+  delivery with a blocked path or one that would remove a tool's own
+  version, one that would overwrite a file in a tool's folder the question
+  shows as new or does not show (such as one tool's own version of a skill
+  that is shared already), a skill saved again since it was proposed, a
+  skill too long to read whole (about 4,000 characters), a skill from a
+  tool's folder or a web app, front matter holding a `\` escape; in a new
+  file, a character the box may not show as itself, a
+  tab, trailing spaces, an HTML tag or comment, a link, image, table, rule
+  line or link definition outside a code block, a code block left open or
+  opened with more than one word; and in a changed file anything UX-CHAT-19
+  cannot show safely (a heading, blank line or code fence among others).
+  Tests
+  `ux_chat_20_a_proposed_skill_is_shown_whole_and_saved_on_the_persons_yes`,
+  `ux_chat_20_declining_a_proposed_skill_leaves_it_waiting`,
+  `ux_chat_20_without_the_host_box_a_proposed_skill_waits_for_wenlan`,
+  `ux_chat_20_a_skill_the_question_cannot_show_is_not_asked`,
+  `ux_chat_20_ai_tool_lists_and_accepts_a_new_skill_md`,
+  `ux_chat_20_ai_tool_answer_is_refused_unless_it_is_the_skill_shown`,
+  `ux_chat_20_ai_tool_cannot_answer_a_script_a_long_or_unshowable_skill`,
+  `ux_chat_20_ai_tool_cannot_answer_a_permission_change`,
+  `ux_chat_20_router_refuses_everyone_but_the_local_mcp_server`,
+  `ux_chat_20_a_tool_version_over_a_shared_skill_is_answered_in_wenlan`,
+  `ux_chat_20_each_delivery_guard_leaves_it_to_wenlan`,
+  `ux_chat_20_a_new_skill_md_is_shown_whole_and_a_change_in_place` and
+  `ux_chat_20_what_a_skill_question_cannot_show_is_refused`.
+  原文：2026-12-01 design review gap 1: let the person OK each single
+  rule/skill inside Claude Code and Codex via their own question box
+  (direction relayed by the coordinator)。
 
 ## The big map
 
@@ -397,23 +1034,46 @@ and wait for evidence that people need them.
   原文：點出處只顯示那一句和用在哪，文瀾裡不顯示整段對話。「C 啊，不过能看到前后一点点的话会更好，然后也能展开看全部」（2026-10-31 16:54）「一般这种对话怎么渲染会更适合一些？就像现在这样在左边，还是说要左右左右这样子的？」（2026-11-02 16:03）「2. 同意」（2026-11-02 16:47）
 - **UX-FIND-3** `shipped` There is "open in the original AI tool".
   原文：有「在原本的 AI 工具打開」。
-- **UX-FIND-4** `shipped` The left side shows Search, Home, Wiki, Spaces and the
-  graph, with no More menu: there are few enough to show them all. Topics have
-  no entry of their own, since few open them: a topic opens from a page, the
-  graph or search, and the list of every topic from the graph's top corner.
-  It is one column: with labels, the Wiki comes last and every page and folder
-  follows it in the same column, on every screen, never as a second column
-  beside it. Only when the left side shrinks to icons do the pages sit beside
-  the Wiki. The pages show only as folders: no menu to pick another list (recent
-  pages are on Home), and archived pages stay out of the tree, as in Obsidian;
-  search finds them, and an archived page opens read only with Restore.
-  One New button heads the tree and offers a new page or a new folder.
+- **UX-FIND-4** `shipped` The left side always shows the same seven rows in
+  the same order: Search, Home, Spaces, Rules (規則), Skills (技能), Docs (文件)
+  and the graph, with no More menu. The order never changes, nothing is nested
+  under a row, and nothing on the left side folds or unfolds. Docs, Skills and
+  Rules keep their rows even when empty and never show totals in the sidebar.
+  A sidebar row shows a number or dot only when something waits for the person.
+  Clicking one opens its list in the main area. For Docs that is folders as
+  cards with their page counts, then the pages in no folder with when each
+  last changed, and one New button for a new page or a new folder; a folder
+  opens the same list for that folder. Skills and Rules list their pages. An
+  empty section's list says so in a few words. A person's own folders live
+  under Docs. Nothing moves on disk: Rules is the pages in a folder named
+  Rules (規則, 规则) and the "How I work" pages, Skills is the pages in a folder
+  named Skills (技能), and Docs is every other page. A Space's own folder is
+  never read as one of these, so a Space called Rules or Skills keeps its
+  pages under Docs, and every page is listed in the one section that counts
+  it. New under Rules or Skills puts the page in that section's folder
+  outside every Space's folder, making it if needed; when that cannot be
+  done it says so and makes no page elsewhere. A page picked from a list
+  opens in the group of pages that has focus. Below the rows come the
+  pinned pages (UX-FIND-6) and then Recent (最近): the last eight things opened
+  on this computer (four until 2026-12-09: "what's better number of items there"), each marked with where it lives: pages from all three
+  sections, Spaces, and the skills and rules opened on the Skills and Rules
+  lists, which have no page of their own. Picking a skill or rule opens its
+  list with that tile open.
+  With the left side shrunk to icons the same rows stay and Recent is left
+  out. There is no Library (檔案) or Wiki layer and no page tree on the left.
+  Docs keeps its folder tree beside the page, as in Obsidian: it shows on the
+  Docs list and on a Docs page, and never on Home, Rules or Skills. The number beside the tree's title counts Docs pages. In the tree, a page whose last update failed carries a small amber dot, and so does a closed folder holding one. Recent pages are also on Home. Archived pages stay out of the
+  lists, as in Obsidian; search finds them, and an archived page opens read
+  only with Restore. Topics have no entry of their own, since few open them:
+  a topic opens from a page, the graph or search, and the list of every topic
+  from the graph's top corner.
   Activity stays at the bottom. There is no Memories page and no
   Sources page: a source is what a sentence cites, so a source shows which
   pages cite it, and the list of added files and links opens from Settings.
   When a source can't be reached (moved, or its drive unplugged), Activity says
   so in its own place at the bottom left, not on Home, and opens that source.
-  原文：「以及要把左邊的導覽，只留下重要的，剩下的可以不用特別的 tab」（2026-11-01 22:20）「我确定是、不会特别需要有一个记忆的页面」（2026-11-01 23:35）「活动还是要在的……它就在左下角」（2026-11-01 23:46）「那你说你有什么情况下会特别需要到一个来源的页面，导览页面里面去管理那些东西？感觉机会并不是很大。」（2026-11-02 16:02）「1. 同意」（2026-11-02 16:47）選擇卡「左下角「活动」」（2026-11-02 18:11）「因為現在選項沒有很多，全放出來也還好」（2026-11-02 19:38）「我们会有左边的 navigation pane，然后我们还有这个 wiki 再靠右边一个，所以相当于我们会有两个 navigation，这个到底要怎么解决啊？」（2026-11-09 17:46）「同意」（2026-11-09 17:52，一欄方案）「好」（2026-11-09 17:58，草圖）「三種呈現類型有下拉選單過於複雜？」（2026-11-09 19:09）「2 或著 OB 放在哪」（2026-11-09 19:14，已歸檔不放左欄、靠搜尋找）「新建合成一個按鈕？」（2026-11-09 19:36）「主題在想怎麼收起來，沒人會點開那」（2026-11-09 19:37）選擇卡「拿掉，列表放进图谱」（2026-11-09 19:38）
+  原文：「do we still need those numbers there from best UI/UX」（2026-12-12 01:11Z，指左欄 Rules／Skills／Docs 的總數）「yes」（2026-12-12 01:11Z，回答：拿掉總數，只有等他處理的事才顯示數字或圓點）
+  原文：「以及要把左邊的導覽，只留下重要的，剩下的可以不用特別的 tab」（2026-11-01 22:20）「我确定是、不会特别需要有一个记忆的页面」（2026-11-01 23:35）「活动还是要在的……它就在左下角」（2026-11-01 23:46）「那你说你有什么情况下会特别需要到一个来源的页面，导览页面里面去管理那些东西？感觉机会并不是很大。」（2026-11-02 16:02）「1. 同意」（2026-11-02 16:47）選擇卡「左下角「活动」」（2026-11-02 18:11）「因為現在選項沒有很多，全放出來也還好」（2026-11-02 19:38）「我们会有左边的 navigation pane，然后我们还有这个 wiki 再靠右边一个，所以相当于我们会有两个 navigation，这个到底要怎么解决啊？」（2026-11-09 17:46）「同意」（2026-11-09 17:52，一欄方案）「好」（2026-11-09 17:58，草圖）「三種呈現類型有下拉選單過於複雜？」（2026-11-09 19:09）「2 或著 OB 放在哪」（2026-11-09 19:14，已歸檔不放左欄、靠搜尋找）「新建合成一個按鈕？」（2026-11-09 19:36）「主題在想怎麼收起來，沒人會點開那」（2026-11-09 19:37）選擇卡「拿掉，列表放进图谱」（2026-11-09 19:38）「我想要讓 Wiki 不再是那名字，而是改叫更加兼容的 Library? 因為裡面會放更多 skills 等等的東西，更像是資料夾？」（2026-11-15 12:44）「太學術？我以為有比較自然的叫法」（2026-11-15 12:47，否決書庫／資料庫）「那先這樣吧」（2026-11-15 12:50，Library／檔案／文件；2026-11-16 起由下一條決定取代）決定 1、2：「Docs, Skills, Rules are built-in fixed sidebar sections.」「The Library (檔案) layer is removed. Sidebar first level, in this order: Home, Spaces, Docs, Skills, Rules, Graph」「A person's own folders live under Docs.」Qi-Xuan 各以輸入「A」回答（2026-11-16 22:28Z–22:30Z，Graph 移到最下；記錄於 `/mnt/project-files/readme-2026-11/cover-v3/2026-11-16-app-changes-from-cover.md`）；草圖 C「固定側欄：上半七項不動，下面是釘選和最近」獲選（2026-11-17，草圖 `Fixed.dc.html`：「左側上半永遠是同樣七項，下面是你釘選的頁面和最近開過的幾頁。」）「the navigation order should be Rules Skills Docs」（2026-11-29 17:48Z，取代決定 2 的 Docs, Skills, Rules 順序）「我們以前那種 Obsidian 不好嗎」「We've the design and implementation, just got dropped during migration to docs page」（2026-12-04 01:26Z，Docs 的資料夾樹放回頁面旁邊）
 - **UX-FIND-5** `shipped` When an AI tool's lookup finds pages, the pages
   they link to come along in the same answer, at most two, each as its title
   and first paragraph, so no AI tool has to think of following the links
@@ -421,6 +1081,25 @@ and wait for evidence that people need them.
   read, does not come along. The AI tool reads the rest of a page when it
   needs it.
   原文：「自己 get page links 區別在哪」「可以做些量測，能確認方向對就行」（2026-11-09 03:48）「以上三點都同意」「為什麼不現在做？」（2026-11-09 03:55）
+- **UX-FIND-7** `shipped` When an AI tool's lookup finds a page, the answer
+  says which section of it matched best, so the AI tool can read that part
+  first. When the lookup finds a memory that a page is built from, that page
+  comes along too, after the real page hits and under the same Space and
+  permission rules.
+  原文：「所以我們切段的，不是也會在向量用上？這樣可以不只找頁，一次也能先找到段？」（2026-11-22 01:30Z）「那繼續」（2026-11-22 02:31Z）
+- **UX-FIND-6** `shipped` Any page of your own can be pinned to the left
+  side from its More menu, or by right-clicking it in a section's list
+  ("Pin", 釘選, 固定). Pinned
+  pages sit under the graph and above Recent, under a small "Pinned" (釘選,
+  固定) heading, and open in one click; with the left side shrunk to icons
+  each shows its
+  first letter. Hovering one shows a small x to unpin it, the page's menu
+  unpins it too, and dragging changes the order. Unpinning never touches the
+  page. With nothing pinned there is no Pinned heading and the left side is
+  exactly as UX-FIND-4 describes.
+  Pins stay on this computer, like a page's look (UX-LOOK-6). A team's side
+  and the example show none.
+  原文：「甚至在想導覽頁也能讓他們自由產生」「現在說的客製化還延伸到新的導覽，比如說要搞 skills hub or agents 等等 自由發揮」（2026-11-15 08:24–08:27）「可以」「是指 `我的` 用詞不好」（2026-11-15 13:20，草圖）「不放也行」（2026-11-15 13:21，那一段不放標題）「釘選左側改成丁選。大家也可以右鍵在左側邊欄的頁面丁選」（2026-11-15 13:53）草圖 C 獲選（2026-11-17，`Fixed.dc.html`：釘選有「釘選」小標題，下面接「最近」；取代「那一段不放標題」，右鍵改在各區的列表頁）
 
 ## What AI tools made (HTML, images)
 
@@ -439,6 +1118,3701 @@ and wait for evidence that people need them.
   conversation that kept a diagram always goes into a thing, so the diagram
   shows under it.
   原文：有用的图自己存：画出计划、流程、架构，或你接着用的图，AI 自己存；随手小草图不存。eli5 的 ASCII 图也算。（2026-11-08 22:26）
+
+## A page's look
+
+- **UX-LOOK-1** `shipped` A page can have a look an AI tool drew. It shows the
+  page's current text; changing the text never needs the AI. The page opens on
+  its look every time, and the look draws the page's title itself, in the
+  place the text's title takes. Only a page that has a look has the pencil (UX-LOOK-2);
+  a page without one is unchanged.
+  原文：跟你的 AI 說「把這頁做成 OO 的樣子」，AI 畫一份「樣子」；文瀾打開這頁時把最新內容填進去。改字不用叫 AI，換長相才叫。（2026-11-12）「只有做了樣子的頁才有 `樣子｜文字` 切換」；上下排（樣子+文字）被否決：同一內容出現兩次、不符 UI/UX（2026-11-12 01:43Z）
+- **UX-LOOK-2** `shipped` The text is one click away: a pencil in the page's
+  top bar, beside its other tools (tooltip "Edit page", 編輯這頁, 编辑这页).
+  Pressed, it lights up and shows the text, where you edit; pressed again, the
+  look comes back with the edits in it. Nothing sits above the look, so it
+  starts where the text's title does.
+  原文：「edit text 佔空間太多，而且本身名字也並不直觀」→ 草圖 2：右上角那排圖示多一支筆（2026-11-12 07:44Z）。原本的 `樣子｜文字` 切換被換掉：「Look 這個字難聽」。
+- **UX-LOOK-3** `shipped` A look that cannot be shown gives you the text and
+  says so in one line.
+  原文：樣子顯示不出來 / 卡住 → 自動回到文字，一行小字說明。
+- **UX-LOOK-4** `shipped` A look can read this page and the list of pages in
+  its Space. The only change it can make is ticking a checklist item
+  (UX-LOOK-7). It cannot reach the internet unless you allowed a site
+  (UX-LOOK-9), and opens nothing but a Wenlan page.
+  原文：樣子只能讀這頁和同 Space 的頁面清單；不能連網、只能打開文瀾的頁。勾清單例外，見 UX-LOOK-7；連網例外，見 UX-LOOK-9。
+- **UX-LOOK-5** `shipped` The AI changes a look only when asked; the one before
+  is kept and can be put back.
+  原文：AI 只在你要求時改樣子；前一版保留可還原。頁面選單多一項「請你的 AI 設計這一頁…」，和「拿掉樣子」（可復原）。
+- **UX-LOOK-6** `shipped` A look stays on this computer; it is not shared with
+  a shared Space.
+  原文：樣子只存在這台電腦，不隨共享 Space 分享。不寫 frontmatter，vault 和頁面檔案一個位元組都不變。
+- **UX-LOOK-7** `shipped` Ticking or unticking a checklist item in a look
+  changes that line of the page's text, saved as your own edit with Undo. Never
+  over text you are still typing; if it cannot be saved, it says so.
+  原文：「123 都要」：在樣子裡直接勾清單，寫回頁面文字，算你自己的修改、可以復原（2026-11-12）。
+- **UX-LOOK-8** `shipped` A look shows the page's pictures that are kept in
+  the pages folder, in their places. The app hands them in; the look still
+  loads nothing itself. A picture too big or unreadable shows its alt text.
+  原文：「123 都要」：樣子裡也看得到頁面的圖片（2026-11-12）。
+- **UX-LOOK-9** `shipped` A look that names sites it needs (at most five,
+  public https hosts only, never this computer or its network) runs offline
+  and asks once, in one line above it, saying the page's content could be
+  sent there. Allow lets only those sites in, for that page, and is
+  remembered; Not now keeps it offline.
+  原文：「123 都要」：1 連網＝每個樣子自己列要連的網站，你允許一次，不會全開（2026-11-12）。放進 0.22：「一起放進 0.22」。
+- **UX-LOOK-10** `shipped` Home can have an HTML view too: the AI draws it
+  from your Spaces and pages (newest first, never their text), and Private
+  home opens on it. The night line stays above it. The view is part of the
+  theme in use, kept in the theme's folder, so choosing another theme changes
+  home with it. Home itself carries no control for it: Settings › Appearance,
+  under the themes, shows this theme's home, takes the view off (with Undo),
+  and without a view says how to ask an AI tool for one (Qi-Xuan:
+  「Remove html view 實在是太醜了」, 「不要搞那麼複雜」, 「要改到設定」→「可以」,
+  「我以為首頁只是主題的一部分」, 「現在就要」).
+  A team's home and the example keep the usual home; a view that can't show
+  falls back to the usual home with one line.
+  原文：「要不把首頁也放進來」→「現在就做，趕 0.22」（2026-11-12）。
+
+## A Space's page
+
+- **UX-SPACE-1** `shipped` A Space's page opens with its Brief, in plain
+  words: where the work stands in a sentence or two, when an AI tool last
+  handed off, and what is in progress, newest first, one line each. Three
+  show; the rest fold under "N more". The Brief sits in one white panel with a thin border:
+  where it stands on the left, what is in progress on the right. A Space
+  with no Brief is its pages alone. No other new buttons or panels. Exception:
+  the one-time how-I-work ask (UX-SKILL-1).
+  原文：「照你說的建議。我想要把 brief 結合好，不要多餘的介面」（2026-11-10 23:10Z）；草圖選擇卡「照做，連 Brief 清理一起」（2026-11-10 23:15Z）；「space 里面应该要放一些什么去区隔它的就是价值…page 是确实是被 filter 完了，但是在这里面还有什么需要特别强调的呢？」（2026-11-10 23:02Z）
+- **UX-SPACE-2** `shipped` Each night, a Space whose Brief changed gets
+  those lines written for people, in their language, with no pull request
+  numbers, version numbers, hashes or paths; until then an item shows the
+  first sentence the AI wrote. The night closes an item only when a newer
+  note in the Space says, word for word, that it is done, and records the
+  close in the Brief's history. The Brief text the AI tool wrote is kept as
+  it is.
+  原文：同 UX-SPACE-1：選擇卡「照做，連 Brief 清理一起」，問：「照這張草圖做 Space 頁面，並讓每晚整理順便清理 Brief？」（2026-11-10 23:15Z）
+- **UX-SPACE-3** `shipped` Under the Brief are the Space's pages, with no
+  Pages/Sources tabs; a page's sources are read inside the page. A page the
+  AI changed in the last day is quietly marked.
+  原文：「不 sources 放里面我也不知道它能干嘛」（2026-11-10 23:02Z）；同 UX-SPACE-1 草圖。
+  版面：「感覺版面啥的不夠好看 UI/UX」（2026-11-11 00:24Z）後，選擇卡「1 淡色底一塊」（2026-11-11 00:30Z）：Brief 一塊，筆記用卡片、上方有「筆記」標題；底色選擇卡「C 白底細框」（2026-11-11 01:02Z）。
+  與首頁一致：選 A，「首頁和空間的排版要一致，譬如間距和周遭」（2026-11-11）。首頁對齊空間頁：兩頁用同一條 840px 欄、第一行同高（「我以為是對其 space?」，2026-11-11 02:04Z）；區塊小標題、間距與卡片樣式（細框、無陰影、無圖示）和首頁相同。
+
+## Memories shared across your AI tools
+
+Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
+(after Fable and Astra reviews, 2026-12-10).
+
+- **UX-MEM-1** `planned` What one AI tool learns, every AI tool can use,
+  through Wenlan. Memories from the person's AI tools stay private to them;
+  only what is saved in, or filed by the night into, a shared Space reaches
+  others (see "While you chat"). Facts read from a tool's own notes are never
+  filed into a shared Space, even when the repository is tied to one: they stay
+  unsorted until the person shares them. Facts never go into a
+  team's pages or rules, nor into a rule file Wenlan writes (that gets only a
+  pointer, UX-MEM-8; OK'd preferences follow their own rules, UX-SKILL-5),
+  and reach a team only when the person shares them.
+  原文："I think the memories, they're also very important."（2026-12-09）；目標同意（2026-12-09）；選擇卡「Yes, build it」brief v3（2026-12-10 08:18Z）。
+- **UX-MEM-2** `planned` A memory is one short fact with its source. It is one
+  line, with a hidden id, in its topic's memory page (one file per topic, not
+  one file per memory; until that move is built, memories stay in the
+  database with the same identity). A written page cites memory lines and never copies
+  them, so one fact can feed many pages without drifting.
+  原文："memory are just one line in each tool's topic page (.md?)"（2026-12-10 07:31Z）；"so no longer atomic memory md right? and the memory page is essentially just topic page?"（2026-12-10 08:17Z）；2026-11-21 D8。
+- **UX-MEM-3** `planned` Wenlan's memory is the one real copy. Each AI tool's
+  own notes (Claude Code's and Codex's memory files) are that tool's scratch
+  copy: Wenlan reads them and never writes into them.
+  原文：brief v3「End state (Fable and Astra agree)」（2026-12-10）。
+- **UX-MEM-4** `planned` Tools save what they learn into Wenlan as they work;
+  that is the main way in. Reading a tool's own notes catches what it missed,
+  and judges each fact in them on its own, not a whole file at once. A line
+  that looks like a secret is dropped on the computer and never sent to a
+  model.
+  原文：brief v3「Main way in (Astra)」（2026-12-10）。
+- **UX-MEM-5** `planned` When two tools say the same thing, Wenlan keeps one
+  memory with both as sources. A fact a tool got from Wenlan and saved back
+  is not a new source.
+  原文：brief v3 fixes「the second source is lost」、loop guard（2026-12-10）。
+- **UX-MEM-6** `planned` A fact keeps the project it came from and is not
+  given to another project's work. A work preference applies in all the
+  person's own projects once they have OK'd it, exactly as for any other
+  preference (2026-11-21); a preference read from a tool's notes waits for
+  that OK like the rest. A fact whose project is unknown is kept out of
+  project work rather than guessed.
+  原文：brief v3「The project a fact belongs to is guessed」（2026-12-10）；選擇卡「用在你所有自己的專案」（2026-11-21 14:44Z）。
+- **UX-MEM-7** `planned` A corrected fact stops being handed to AI tools: once
+  a traceable source corrects it, only the correction is given. When a tool
+  rewrites its note into something that contradicts Wenlan's memory, that
+  memory is not handed out until a traceable source decides it; the person
+  can decide it from any AI tool or the terminal by saying which is true,
+  and wherever the memory is shown or looked up it says it is on hold and
+  why. A tool merely dropping
+  its note changes nothing (2026-11-21 D10: a copy dropping a line is not a
+  decision that it no longer holds).
+  原文：brief v3「A corrected or deleted fact can live on and keep spreading」；Astra "Prove stale facts stop spreading before proving more facts spread."（2026-12-10）。
+- **UX-MEM-8** `shipped` Wenlan delivers the facts that matter for the current
+  work: Claude Code and Codex get them with each request, without being
+  asked. Other tools get a pointer in the rule file Wenlan already delivers
+  and look the facts up through their Wenlan connection; the pointer holds no
+  facts.
+  原文：brief v3 steps 4（2026-12-10）。
+- **UX-MEM-9** `planned` Following is on by default: once background AI is
+  on and ready and an AI tool keeps notes on this computer, Wenlan reads them
+  by itself. There is no Start step anywhere. Old notes come in in batches,
+  with Undo per tool or per memory. The person is told once, after the first
+  batch brings something in, on whichever surface they meet first (an AI
+  tool's first reply, the terminal, or Home on the web); the others then stay
+  quiet. The notice says how many memories came in and from which tools
+  (Home names the tools without a count, UX-HOME-2), that passwords stay out
+  and nothing is shared with a team, and how to take them back or turn this
+  off. When nothing came in, nothing is said. Turning it off is the person's
+  and is remembered: it never restarts by itself, an AI tool cannot turn it
+  on again, and the person can. With no background AI nothing starts and
+  nothing is said; status says it is waiting. Notes are judged by the same AI
+  that already does background reading.
+  原文：brief v3 steps 2-4 與 Privacy（2026-12-10）；選擇卡「Yes, on by default」（2026-12-11 19:02Z，問「Make following on by default for everyone with background AI on?」：「No Start step anywhere. You're told once what came in, with Take back and Turn off. Anyone who turned it off stays off.」）
+
+## Sharing pages with a team
+
+- **UX-SHARE-1** `shipped` On the computer running a team's server, Share on a
+  page offers 「和團隊共用」 ("With the team"). On the web it offers only the
+  team path; a folder share stays desktop-only. The dialog names the page and
+  team in the person's language and never shows an internal id or path.
+- **UX-SHARE-2** `shipped` Before a page goes to a team, the person sees the
+  server's preview text, can choose the whole team or one team Space, and sees
+  every cited personal memory unchecked. Unticked memories are sent as private
+  sources. The page is not published while the preview is loading or stale.
+- **UX-SHARE-3** `shipped` Sharing a Space first creates a team Space with the
+  same name, then lets the person tick pages and sends each selected page
+  through the same review window. Next opens one page, Skip leaves it alone,
+  and each Publish is a separate person action; the flow ends with a short done
+  line.
+- **UX-SHARE-4** `shipped` Creating a Space from the team side creates it in
+  the team library with the person-only CreateSpace action; it does not first
+  create or host a private Space.
+- **UX-SHARE-5** `shipped` Each page in a Space share has its own review state:
+  cited memories start unchecked, the destination picker lists the current
+  team-library Spaces, and a retry of the same CreateSpace action resumes the
+  existing group instead of creating a collision. A completed walk reports
+  published and skipped page counts.
+- **UX-SHARE-6** `shipped` Team-sharing failures are short, localized messages
+  about reachability, permission or a changed page. They never show daemon
+  routes, filesystem paths or internal IDs.
+- **UX-SHARE-7** `shipped` Sending a page again to the same team destination
+  updates the copy the team already has; it never adds a second copy. The
+  review says so, and members see the new send time. When the text is the
+  same as what the team has, the review says there is nothing new to send and
+  Publish stays off.
+- **UX-SHARE-8** `shipped` On the computer running the team, a page that was
+  sent to the team says so quietly in its Info: "Sent to Acme · 5m ago" (or
+  "Acme › Space"), with the time the team's copy was sent. A page never sent
+  shows nothing. The review lists every cited memory without a hidden scroll.
+- **UX-SHARE-9** `shipped` When the computer running the team does not take
+  memories, the review offers no memory boxes. One line says how many memories
+  the page cites and that teammates see them as "private source"; Publish still
+  works. The memories the review counts are the ones the page's Info lists
+  (less any since removed); ids the page once cited but no longer links are
+  not counted.
+
+## AI tools follow how you work
+
+- **UX-SKILL-1** `shipped` When library-derived skills are on, the ask comes
+  once for the whole library: the first non-private Space with grounded
+  candidates shows it at the top of its page above the Brief. The flat,
+  thin-bordered panel names each rule, decision or pitfall and links its source
+  page. A box above the buttons, ticked by default, says the answer is for
+  other Spaces too. Ticked, Yes makes this Space's page and every other
+  non-private Space, including later ones, gets its page on the night it first
+  has lines, with no further ask; No stops asking everywhere and stops looking
+  for candidates; the ask leaves every Space's page at once. Cleared, the
+  answer is for this Space only and other Spaces still ask. On the Rules page
+  every Space still asking is one decision on the Rules page (UX-SKILL-25):
+  its title counts the Spaces, explains that each set applies only in its own
+  Space, and offers Accept all or Go through them. Rules marked Every Space
+  apply across Spaces; the row says so and marks them in the review. The latter shows one tile
+  per Space with its name, rule and source-page counts, and a plain-text first
+  rule. Accept or Skip answers only that Space; See rules renders its full
+  sentences. Accept all accepts each listed Space, reporting progress and any
+  partial failure.
+  One Settings switch changes the answer later. Suggested edits to the person's own skills are still
+  asked one by one. The ask, a No and the switch are about what Wenlan takes
+  from pages; a rule the person wrote themselves needs none of them
+  (UX-SKILL-10). A line nobody sees before every AI tool reads it (a later
+  Space covered by that one yes, or a line new on a night in a Space that
+  already said yes) goes only when it passes the evidence bar of UX-SKILL-51:
+  every quoted sentence must be the person's own words, as defined in
+  UX-SKILL-51. A line whose authorship cannot be verified is left out;
+  being on the ask no longer exempts a line, and
+  an old line is judged once by the cleanup of UX-SKILL-52. Accept on the Rules
+  page answers for the whole library, like the ticked box above: it records the
+  one yes, and so does `wenlan rules review spaces accept-all`.
+  Moving rules keeps the lines already eligible, apart from lines that may
+  contain a credential. After the move, a new rule proposed by an AI tool
+  needs the person's confirmation of that exact change.
+  Tests `after_the_library_yes_a_line_an_ai_wrote_does_not_reach_every_tool_unseen`
+  and `a_rule_from_a_following_page_changes_the_night_after_that_page_catches_up`.
+  原文（後一段）：「上述提到的問題都要修好」（2026-11-21，設計 v5 F4「推斷的點升規則前對到你的原句」）。
+  原文：「可以」（2026-11-15 17:33Z，回覆[草圖](https://claude.ai/artifact/EqEaFuewDn2qBRyBrG7eHn)與「put the first ask at the top of the Space page, asked only once?」）；「而且儘量不用一直問用戶，或著第一次問，後面就不問了」（2026-11-15 20:21Z）；「第一次在空間那的改動，要有選項以後都自動，勾掉就是不要」（2026-11-15 21:24Z）。
+- **UX-SKILL-2** `shipped` The accepted "How I work" page is an ordinary
+  Wenlan page with Update now, Undo last night and Stop. They sit in a "…"
+  menu at the right end of the title row, with Stop's explanation under
+  Stop; the page body has no row of buttons, and a stopped page says so in a
+  short line on the page as well. The page's own heading is "How I work",
+  with no Space after it; every tab and list that names it (Recent, Pinned,
+  the Rules list, search, the tray) adds its Space ("How I work · Wenlan"),
+  so two Spaces' pages are never confused. Under the title one quiet line
+  says only what is true, from the page's history: "You edited" when the
+  person edited the page themselves (not a teammate, and not Stop, Start or
+  Undo), "AI updated it from N sources" (N the distinct pages its maintained
+  lines come from) and when Wenlan's rules write that still stands was made;
+  with none of these the line is absent, and without the history it names no
+  time. Owner's 2026-11-18 approval of sketch rules-page-v2 (選擇卡「照草圖做」);
+  the Space kept in lists follows the 2026-11-18 review. It shows its grounded
+  lines without internal ids or paths; a person's edited line says "You changed
+  this". Above them, real examples from this week say whether an AI tool
+  reported changing its approach or Wenlan recorded the read, with no counts.
+  Stop makes the page unreadable to AI tools at once but leaves it in Wenlan so
+  it can be started again.
+  After the move, the person's accept, edit or Stop changes the shared
+  rules used in every Space and can be undone in rule history.
+  原文：「可以」（2026-11-15 17:33Z，回覆[草圖](https://claude.ai/artifact/EqEaFuewDn2qBRyBrG7eHn)）。
+- **UX-SKILL-3** `shipped` Under those lines, a suggestion for a skill the
+  person owns shows the old line struck through, the proposed grounded line,
+  and the newer source page and date. Nothing changes until the person presses
+  Change; Don't change dismisses it, and an applied change can be undone.
+  原文：「可以」（2026-11-15 17:33Z，回覆[草圖](https://claude.ai/artifact/EqEaFuewDn2qBRyBrG7eHn)）。
+- **UX-SKILL-4** `shipped` Home shows at most one quiet line, with no numbers,
+  when an AI tool reported changing its approach to follow an earlier decision
+  this week, or when the first How-I-work page was just made. Its link opens
+  that page; with neither event the line is absent.
+  原文：「可以」（2026-11-15 17:33Z，回覆[草圖](https://claude.ai/artifact/EqEaFuewDn2qBRyBrG7eHn)）。
+- **UX-SKILL-5** `shipped` A line that holds for any project, not only its
+  own Space's, is marked "Used in every Space" on its Space's ask and page. AI
+  tools read it in every Space, and with no Space at all, where they read only
+  these lines; where it and a Space's own line disagree, the Space's line wins.
+  It stays on, and is checked against, its own Space's page, and
+  a report that it changed the plan is recorded there. The preferences you
+  said once and OK'd, kept in no Space (UX-CHAT-5), are given the same way: as
+  lines used in every Space, to your own AI tools, in every Space and in the
+  tool files of UX-SKILL-8, newest first and at most 30, in their own section
+  "What you told your tools" with a cap apart from the page rules. They have no page, so nothing is counted as borrowed from one;
+  the Rules list in the app does not mix them in, and a Space's own rules, a
+  repository copy of them and a team member's read never include them.
+  The move brings the page rules used in every Space into shared rules,
+  and the confirmed preferences with them, under "What you told your
+  tools" in the same order. A preference that says the same as a page rule
+  is kept once, and each one records the memory it came from. Wenlan makes
+  the move itself (UX-SKILL-52) and the move never changes or deletes a
+  memory. A preference counts only when the person confirmed it and it carries their own words; confirming one an AI wrote proposes a rule they accept instead. Rules for one Space stay on their pages. After the move, shared
+  rules are the one place tools follow: each line reaches each tool once,
+  and Wenlan no longer adds the preference section on top. A memory can
+  still hold the same preference without changing what tools get; the
+  person's confirm of a new preference adds it to shared rules at once,
+  and forgetting the memory leaves the rule where it is.
+  原文：選擇卡「加全局一份」（2026-11-15 21:24Z，問：「要不要加一份全局的「我的做事方式」？」）；「還有我們有全局跟空間範圍的 skill」（2026-11-15 21:24Z）。
+- **UX-SKILL-6** `shipped` The rules AI tools may read are also kept as files
+  in Wenlan's own folder, in the `AGENTS.md` shape other tools already read:
+  one layer for the lines used in every Space and one per Space, each a short
+  main file plus appendix files it names for when the work needs them. Every
+  line names the page it comes from. The files say what the AI tools would be
+  told right then, so Stop, the setting turned off, a deleted line and Undo
+  take them away the same way; with the setting off, the rules the person
+  wrote themselves stay (UX-SKILL-10). Wenlan never changes or removes a file
+  there that it did not write.
+  With tool sync on (`wenlan setup` turns it on, UX-CLI-8), an adopted personal setup
+  has one local master for shared and tool-specific rules and each skill's
+  target list. Wenlan keeps the rule pages and their provenance available.
+  Wenlan moves these rules once, by itself, by the evidence bar of
+  UX-SKILL-51, and tells the person after, with Undo (UX-SKILL-52). After the move, tool files get
+  these lines, preferences included, from shared rules alone.
+  原文：「現在只想要把這層整合好再 .wenlan」（2026-11-15 22:20Z）；「AGENTS 檔案可以分層 不論是個人還是空間/專案/repo」（2026-11-15 22:39Z）。
+- **UX-SKILL-7** `shipped` For a Space connected to a repository, the wiki
+  pull request also puts that Space's own rules (rules only, not decisions or
+  pitfalls) in Wenlan's part of the
+  repository's `AGENTS.md`, without the names of the pages they come from.
+  One line under the rules, only when there are rules, says: "For a rule's
+  source or reason, use `read_space_rules` if Wenlan is connected to this
+  project's Space." The pull request's description says what it changes and
+  that the rules come from notes approved in Wenlan, asks the reviewer to
+  check their wording, and does not name the Space. Lines used in every
+  Space are the person's habits and never go into a repository. Nothing
+  reaches the repository until the person merges.
+  The rules sit under the heading "Project rules", and the team section,
+  when there is one, under "Team rules". The files in the repository name
+  no Space, team or person; those names stay in Wenlan. When Wenlan knows
+  the day a section's version was approved, one line under its heading
+  says the layer and that day ("Project rules · approved 2026-11-27");
+  otherwise there is no such line. Headings of earlier blocks are still
+  read back. Wenlan's part goes in `AGENTS.md`. A repository
+  with no `CLAUDE.md` gets one that holds only the line `@AGENTS.md`, so
+  Claude Code reads the same part; a `CLAUDE.md` that already has that line
+  gets no copy, and one that held nothing but Wenlan's part becomes that
+  line. Only a `CLAUDE.md` with the person's own text and no such line keeps
+  a copy beside that text. Wenlan never writes a `CLAUDE.md` that holds only
+  its part. A linked `AGENTS.md` is left alone, with `CLAUDE.md`: writing
+  through the link could lose the rules or change a file outside the
+  repository; a linked `CLAUDE.md` is left alone too.
+  原文：「空間如果是 repo，那就直接對應上了」（2026-11-15 22:26Z）；「原本說就會寫 wiki folders 這點也要看要不要一起修改？」（2026-11-15 22:51Z）。「照 Astra 做」（2026-11-20 選擇卡：每條不附來源，整段加一行提示用 read_space_rules 查；PR 說明不寫空間名）；英文字句待 Qi-Xuan 確認。
+  With tool sync on (`wenlan setup` turns it on, UX-CLI-8), the Space also
+  renders project instructions for the supported tools through the wiki
+  pull request. The pull request shows the proposed adoption of hand-written
+  instructions. Wenlan keeps the repository's hand-written content and
+  reports edits as Space proposals. An accepted proposal changes the Space
+  rules for the next pull request. A symlink or suspected credential
+  blocks delivery.
+- **UX-SKILL-8** `shipped` The rules used in every Space (rules only, not
+  decisions or pitfalls) are also kept in
+  each connected AI tool's own always-read file, in one part marked as
+  Wenlan's: Claude Code's `CLAUDE.md`, Codex's `AGENTS.md`, Gemini CLI's
+  `~/.gemini/GEMINI.md`, Antigravity's `~/.gemini/config/GEMINI.md`, the `copilot-instructions.md` Copilot
+  CLI and Copilot in VS Code both read, Windsurf's `global_rules.md`,
+  OpenCode's and Zed's `AGENTS.md`. Kiro reads every file of a folder, so
+  there the rules are a file of Wenlan's own, `wenlan-rules.md`, and no file
+  of the person's is touched. Wenlan changes only
+  its part and never the person's own text around it: the file keeps its
+  line endings, its last line as it was, and its permissions. Wenlan's part
+  is what sits between its two marker lines, one start then one end, each
+  alone on a line and not inside a code example. A file Wenlan cannot safely
+  change is left exactly as it is and shown as blocked, with the reason: a
+  marker without its pair or more than one pair, a link that leads nowhere,
+  a file that is read-only, not text or unreadable, or a file of the
+  person's own where Wenlan's would go. A file the person saved while Wenlan
+  was working is left for the next pass. Wenlan never makes a
+  tool's folder: a tool that is not on the computer gets nothing. Only the
+  installed app does this: a test or trial run on other data never writes these files. The person is not asked
+  again: the one answer of UX-SKILL-1 covers it, and a rule the person wrote
+  themselves for every Space (UX-SKILL-10) needs no answer. When the lines
+  change the part follows; with the tool disconnected or no such lines left,
+  the part is taken out, and with the setting off only the rules the person
+  wrote themselves stay in it. A file is removed only when Wenlan made it
+  and nothing but Wenlan's part is in it; a file the person had first stays,
+  even empty. A file two tools share, or two names that
+  reach one file, gets one part, kept while either tool is connected, under
+  the smallest limit any connected tool reading it has. A file
+  that another one already brings in gets no second copy; only Claude Code's
+  and Gemini's files can bring one in, and a line shown inside a code example
+  brings nothing in. When OpenCode has no `AGENTS.md` of
+  its own Wenlan makes none, because OpenCode then reads Claude Code's file,
+  and the part there covers it. When the person's text and the part together
+  would pass the 6,000 characters Windsurf reads, the part is left out. Every
+  other tool (Cursor, Claude Desktop, ChatGPT and the rest) has no such file
+  Wenlan can write and gets the rules only when it asks Wenlan. Wenlan can
+  say, tool by tool, which of these holds and when Wenlan last wrote its
+  part (from Wenlan's own note, not the file's date); a tool is shown as
+  covered by another file only while that file holds the part. It
+  says what is in the file, not that the AI followed it.
+  The old marked team sections no longer go in these global tool files. On
+  the first person-run sync after that change, including a background sync,
+  Wenlan removes old team sections once, keeps every other line, records the
+  move in rule history, and says so once. A
+  section whose markers were changed stays in place with a reason. A team's
+  Everywhere rules come back to these files only as the unmarked team part
+  of UX-RULE-SHARE-3, on a teammate's computer.
+  A rule is written into these files, and into the files of UX-SKILL-6, as
+  words to read and nothing else: a word starting with `@` is written with
+  `&#64;`, the marks of an HTML comment with `&lt;!--` and `--&gt;`, and
+  characters that do not show are left out, so no rule, the person's own
+  included, makes a tool load another file or hides text from the person.
+  With the opt-in writer (UX-SKILL-6), Wenlan owns the whole file after
+  per-file adoption (UX-SKILL-15). Pinned rulesync renders into private
+  staging with only the environment it needs. Networking is disabled on macOS
+  and on Linux where the daemon can create a network namespace. Wenlan records
+  the delivered bytes and checks each destination against the plan before an
+  atomic write.
+  A symlink needs explicit adoption. The opt-in writer places rules and skills
+  by default.
+  Tests `rulesync_home_files_never_receive_team_rules`,
+  `rulesync_home_team_blocks_are_removed_once_and_recorded`, and
+  `rulesync_home_cleanup_leaves_a_hand_broken_block_and_says_so`.
+  原文：「為啥要外掛？直接把我們的規則同步過去工具，工具就會讀啊？」（2026-11-15 23:28Z）；「要有信心，馬上就要做了」（2026-11-17 05:01Z）。寫入工具檔案的補充（2026-11-17，審查發現）：規則只當文字寫入，`@` 與 HTML 註解改寫、看不見的字元拿掉；英文字句待 Qi-Xuan 確認。
+- **UX-SKILL-9** `shipped` In a Space shared with teammates, each person's
+  "How I work" page stays on their own computer and is not sent to the
+  others. With the opt-in writer, the hosted `everyone` Space has an approved
+  Rules page for the team. A repository-bound Space has its own Rules page.
+  Each member receives the team layer and only the project layers they can
+  read. `wenlan repo rules-checkout` renders the matching repo layers and
+  personal rules into a private directory on the member's machine. It also
+  renders approved project skills from those Spaces. Shared skills have a
+  plain name and description and Markdown or text files. A refused sync
+  removes the revoked project's rules and skills from that directory.
+  The team layer (the team-wide Rules) goes into the member's own tool rule
+  files as UX-RULE-SHARE-3 says, not into checkouts. A project layer goes
+  only to local copies of the repository bound to that team Space. A
+  matching checkout gets the personal rules, then that repository's project
+  sections. Claude Code reads them from
+  `CLAUDE.local.md`. Codex reads them from `.codex/config.toml` only when the
+  person already trusts that checkout in Codex. Wenlan never trusts it for
+  them; otherwise it says Codex will not get the rules there. Wenlan leaves a
+  Codex config it did not write alone and explains why. These local files go
+  in the repository's Git exclude list, not `.gitignore`. Other tools do not
+  yet get a project's rules in each repository.
+  A personal Space's project rules also use `CLAUDE.local.md` (UX-SKILL-38).
+  In a checkout, the personal rules come first, then the project sections.
+  Each project section says "My own rules win when they disagree with
+  these. When two of my team's rules disagree, follow the later one.": a
+  member's own rule wins over the team's project rules, as over the
+  team-wide rules (UX-RULE-SHARE-3); among the team's rules the later one
+  still wins. The rules the team locked are the exception
+  (UX-RULE-SHARE-9): they are taken out of their project section and
+  written after every project section, in a block headed "Project rules
+  for" the team's name and "(locked)", that says "<team> locked these for
+  safety or permissions. They win over my own rules and over every other
+  rule here." A hand edit to that block is never offered to the team: the
+  next sync puts the approved text back and says how to offer a change.
+  An offline member keeps the
+  last synced layer and sees its date. A refused sync removes its access and
+  layer. Read holders and AI tools can submit proposals. Tool-file edits can be sent as proposals after the person confirms.
+  The team's owner, or an admin with Write on that Space, can decide each
+  proposal once; Write alone no longer decides (UX-RULE-SHARE-7). Shared
+  rule text that looks like a credential is refused. A wiki pull request
+  carries the bound project's rules and its opted-in team section. Anyone
+  with repository read access can read that copy (UX-SKILL-7).
+  A team or project edit found in a tool file stays only in that file until
+  the person confirms once with `wenlan rules shared-edits` in their own
+  terminal. An AI tool cannot confirm. A confirmed edit goes to the Space's
+  Write holders as a proposal whose author is recorded as unknown, because
+  Wenlan cannot tell who edited the file. Declining puts the approved lines
+  back at the next sync the person starts, like a rejection.
+  This confirmation stops AI tools that only claim to be the person. Like every
+  person-only action, a program running under the same account that deliberately
+  reads Wenlan's key file can still act as the person; see the person key's limits.
+  A confirmed preference that names a repository in its Space waits for the
+  person's `shared-edits` confirmation before it is proposed to that
+  repository's project rules. A preference that does not name the repository
+  stays in the person's own rules. A local repository path is changed to the
+  repository name in the proposed rule. A preference with no Space still goes
+  into the person's own rules; a Space without bound project rules also uses
+  personal rules. Claude Code reads `CLAUDE.local.md` after the personal file, so its
+  project rules come after personal rules across those files; the personal
+  rules still win.
+  A team-library Space (one the team host makes with `wenlan team
+  create-space` or from the app's share window) is different for now.
+  Making it also makes its empty Rules page, and the team-wide page if there
+  is none; making it again changes neither
+  (`team_library_create_space_twice_keeps_the_rules_bytes`). If the Rules page
+  cannot be made, the Space is still made and the reply says the page will be
+  made with the first proposed change
+  (`team_library_space_is_created_when_its_rules_cannot_be`). The name
+  `everyone` belongs to the team-wide Rules and cannot name a Space
+  (`team_library_everyone_is_never_a_space`). The owner proposes and decides
+  changes to these pages, in their own terminal or on the web Rules page
+  (UX-RULE-SHARE-4); a teammate offers a change (UX-RULE-SHARE-5).
+  `wenlan team rules proposals` lists each change with its Space, its text,
+  who proposed it ("unknown" when no member is recorded) and when, and
+  `wenlan team rules propose --space NAME FILE` proposes the whole new text
+  (`team_rules_list_and_propose_use_the_host_routes`).
+  `wenlan team rules proposals decide ID --accept` or `--not-now` shows the
+  change and acts only after they answer y at its "Type y to go on" prompt
+  in a terminal (`team_rules_decide_needs_a_terminal`). A proposal for a name
+  that is not a team Space is refused with that name, unless the name looks
+  like a password or key
+  (`team_library_unknown_space_is_named_in_the_refusal`). An AI tool is refused before the
+  daemon is asked (`team_rules_refuse_an_ai_tool_before_the_daemon`), and the
+  daemon refuses it too (`team_rules_routes_refuse_an_ai_tool`). These
+  commands also refuse to run under `WENLAN_SPACE`
+  (`team_rules_refuse_a_wenlan_space_pin`).
+  A team-library Space has no repository binding of its own: its repository
+  is the one bound to the local Space of the same name. Accepted Rules reach
+  only the host's own checkouts of that repository, after the team-wide
+  section (`team_library_space_rules_reach_a_bound_checkout`); a checkout of
+  another repository gets neither
+  (`team_library_rules_skip_a_checkout_of_another_repository`). Accepting for
+  a Space no repository is bound to says the Rules are not in any
+  repository's tool files yet
+  (`team_library_unbound_space_accept_says_it_is_not_delivered`). The
+  team-wide Rules reach a checkout only beside a bound Space's own accepted
+  Rules, so accepting them while every bound Space still has its empty page
+  says the same, and no tool file changes
+  (`team_library_team_wide_accept_beside_an_empty_space_is_not_delivered`).
+  An accept tries to update the tool files right away. The reply says when
+  they were not updated and why
+  (`team_library_accept_says_when_the_tool_files_were_not_updated`), also
+  from the daemon's own route
+  (`team_library_decide_route_reports_the_delivery`); when some tool files
+  need the person's attention, it points to `wenlan rules status`; and when
+  this computer has no checkout of that repository, it says so
+  (`team_library_accept_says_when_no_checkout_here_gets_the_rules`).
+  A Space name that looks like a password or key is refused
+  (`team_library_space_name_that_looks_like_a_key_is_refused`), and a Space
+  that already has such a name, in the team library or hosted, is skipped,
+  so the other Spaces' Rules keep working
+  (`team_library_space_with_a_key_like_name_is_skipped`,
+  `team_library_hosted_space_with_a_key_like_name_is_skipped`).
+  A rejection is recorded and the tool file keeps its text
+  (`team_library_reject_keeps_the_tool_file`). A Rules page that is still
+  empty adds no section (`team_library_empty_seed_adds_no_section`). A Space
+  this team already hosted keeps its own Rules page, even when a
+  team-library Space has the same id
+  (`team_library_hosted_space_never_falls_back_to_the_library`). When the
+  team library cannot be read, its Spaces' Rules are skipped and the hosted
+  Spaces' Rules still reach their checkouts; only the host's review refuses
+  (`team_library_unreadable_library_keeps_hosted_rules_rendering`). Members
+  receive and offer changes to a team-library Space's Rules as
+  UX-RULE-SHARE-3 and UX-RULE-SHARE-5 say; the older per-Space proposal
+  routes do not serve them (`team_library_rules_are_not_on_the_listener`).
+  原文：「決定（2026-11-26，Qi-Xuan 核可的計畫）：團隊規則只放進團隊的倉庫，不再放進全域工具檔。」
+  原文：「我們這改動包含團隊了嗎？」「可以下個 PR 繼續開搞」（2026-11-15 23:30Z）。
+  原文：「除了介面都做完」（2026-11-20 08:15Z）；「不只是 by 項目，還有 by team 層級的設計」（2026-11-20 08:01Z）。英文字句待 Qi-Xuan 確認。
+  決定（2026-11-26，Qi-Xuan 核可的計畫）：順序 團隊→個人→專案；工具檔裡的團隊或專案修改要本人確認一次才送出。英文字句待 Qi-Xuan 確認。
+  決定（2026-12-09，Qi-Xuan）：在成員的電腦上，成員自己的規則勝過團隊的規則（專案規則也一樣），團隊鎖定的規則除外；鎖定之後再做。英文字句待 Qi-Xuan 確認。
+  Tests `rulesync_team_uses_space_grants_and_retains_only_approved_offline_layers`,
+  `rulesync_checkout_recovers_then_prunes_revoked_skill_before_a_render_failure`,
+  `rulesync_checkout_team_hand_edit_waits_for_a_write_holder_and_restores_on_rejection`,
+  `rulesync_checkout_project_hand_edit_survives_sync_until_a_writer_rejects_it`,
+  `rulesync_checkout_waiting_edit_survives_new_revision`,
+  `rulesync_checkout_write_holder_applies_their_team_hand_edit_after_person_and_write_holder_confirm`,
+  `rulesync_router_rejects_session_on_person_only_routes`,
+  `rulesync_shared_section_says_the_members_own_rules_win`,
+  `rulesync_checkout_waiting_edit_survives_the_own_rules_win_rewrite`,
+  `rulesync_waiting_edit_survives_a_new_team_revision`,
+  `rulesync_checkout_new_team_revision_refuses_old_confirmation_and_keeps_edit`,
+  `rulesync_checkout_old_host_refusal_returns_edit_to_waiting`,
+  `rulesync_checkout_refused_edit_can_be_declined_after_receipt`,
+  `rulesync_checkout_refused_edit_can_be_reconfirmed_then_rejected`,
+  `rulesync_checkout_changed_edit_is_offered_again_after_refusal`,
+  `page_path_rules_proposal_422_does_not_pause_without_a_sent_edit`,
+  `revoked_key_wins_over_a_concurrent_rules_refusal`,
+  `rulesync_checkout_changed_sent_edit_blocks_only_its_file`,
+  `rulesync_checkout_sent_edit_survives_changed_or_missing_file`,
+  `rulesync_checkout_waiting_edit_rebases_only_on_person_sync`,
+  `rulesync_refusal_retires_changed_or_removed_edits_without_reopening_them`,
+  `rulesync_refusal_reopens_only_the_refused_proposal_in_a_space`,
+  `rulesync_literal_0228_upload_refusal_requires_new_confirmation`,
+  `rulesync_refresh_reconciles_team_decisions_and_revoked_layers`,
+  `rulesync_background_refresh_keeps_confirmed_proposals_after_edits_or_missing_files`,
+  `rulesync_shared_edits_get_does_not_write_answers`,
+  `rulesync_declined_shared_edit_restores_approved_lines`,
+  `rulesync_checkout_declined_shared_edit_restores_approved_lines_on_person_sync`,
+  `rulesync_checkout_stale_shared_edit_cannot_be_sent`,
+  `checkout_local_files_get_project_rules_in_a_matching_repo`,
+  `checkout_local_files_skip_a_repo_of_no_team_project`,
+  `checkout_codex_config_written_only_when_trusted`,
+  `checkout_codex_config_refuses_a_file_that_is_not_wenlans`,
+  `checkout_codex_config_refuses_a_tracked_wenlan_header`,
+  `checkout_local_files_keep_the_persons_own_lines`,
+  `checkout_local_files_removed_after_access_is_revoked`,
+  `rulesync_checkout_one_revoked_project_is_removed_before_render_failure`,
+  `rulesync_checkout_prunes_one_revoked_project_with_another_edit_waiting`,
+  `rulesync_checkout_broken_claude_marker_does_not_block_codex_revocation`,
+  `rulesync_checkout_non_utf8_claude_does_not_block_codex_revocation`,
+  `rulesync_checkout_revocation_finds_the_real_codex_key_and_keeps_own_lines`,
+  `rulesync_checkout_revocation_refuses_a_key_spelling_hidden_by_personal_text`,
+  `rulesync_checkout_failed_proposal_retirement_keeps_sent_edit_retryable`,
+  `rulesync_checkout_broken_wrapper_during_rebase_does_not_block_codex`,
+  `rulesync_checkout_rebase_merges_identical_waiting_edits_from_two_repos`,
+  `rulesync_home_migration_waits_until_a_legacy_block_is_removed`,
+  `rulesync_checkout_codex_quoted_edit_stays_waiting_for_confirmation`,
+  `rulesync_checkout_refusal_reopens_only_live_files`,
+  `rulesync_checkout_rebase_error_in_one_file_allows_other_file_to_update`,
+  `rulesync_checkout_codex_rebase_checks_trust_and_tracking_first`,
+  `rulesync_background_home_cleanup_records_team_rules_migration`,
+  `rulesync_checkout_revocation_saves_hand_edits_and_removes_local_rules`,
+  `rulesync_checkout_codex_own_settings_survive_a_settled_team_edit`,
+  `rulesync_checkout_local_revocation_survives_a_render_failure`,
+  `checkout_local_block_hand_edit_is_kept_and_reported`,
+  `checkout_local_files_without_a_receipt_are_left_for_review`,
+  `checkout_local_exclude_uses_the_linked_worktree_common_dir`,
+  `rulesync_checkout_does_not_load_team_for_an_unmatched_origin`,
+  `rulesync_checkout_gets_its_project_rules_and_no_team_wide_rules`,
+  `checkout_local_tracked_files_are_refused_without_changes`,
+  `checkout_local_negated_ignore_refuses_both_files`,
+  `checkout_local_written_files_are_not_staged_by_git_add_all`,
+  `checkout_codex_special_rule_text_round_trips_and_revokes`,
+  `codex_trust_reader_round_trips_windows_style_project_paths`,
+  `rulesync_home_sync_with_real_team_layers_never_writes_a_team_block`,
+  `checkout_local_deleted_claude_rules_are_restored_without_a_shared_edit_notice`,
+  `checkout_local_deleted_codex_file_is_restored_without_a_shared_edit_notice`,
+  `checkout_local_crlf_claude_file_keeps_line_endings_and_one_block`,
+  `rulesync_home_global_crlf_survives_team_block_cleanup`,
+  `rulesync_home_edited_legacy_block_is_left_without_shared_edit_notice`,
+  `checkout_codex_trust_on_main_checkout_applies_to_linked_worktree`,
+  `checkout_codex_global_instructions_prevent_project_instructions`,
+  `history_list_uses_plain_label_for_team_rules_move`,
+  `repo_preference_goes_to_that_repos_project_rules`,
+  `repo_preference_duplicate_project_bullet_creates_no_waiting_edit`,
+  `preference_in_a_team_repo_that_does_not_name_the_repo_stays_personal`,
+  `repo_preference_with_an_absolute_path_is_refused`,
+  `preference_without_a_space_still_goes_to_personal_rules`,
+  `preference_in_a_space_without_project_rules_is_unchanged`,
+  `checkout_codex_files_for_a_real_codex_run` (ignored unless explicitly run),
+  `rulesync_ordered_rule_roots_are_personal_then_project_then_locked`,
+  `rulesync_checkout_claude_and_codex_roots_follow_personal_project_order` (ignored unless explicitly run),
+  `repo_wiki_legacy_precedence_is_read_and_team_precedes_project`,
+  `rulesync_shared_edits_answer_requires_yes_or_no`,
+  `rulesync_shared_edits_refuses_ai_or_pipes_before_request`,
+  `team_library_space_rules_reach_a_bound_checkout`,
+  `team_library_unbound_space_accept_says_it_is_not_delivered`,
+  `team_library_create_space_twice_keeps_the_rules_bytes`,
+  `team_library_reject_keeps_the_tool_file`,
+  `team_library_hosted_space_never_falls_back_to_the_library`,
+  `team_library_everyone_is_never_a_space`,
+  `team_library_space_is_created_when_its_rules_cannot_be`,
+  `team_library_rules_are_not_on_the_listener`,
+  `team_library_empty_seed_adds_no_section`,
+  `team_library_team_wide_accept_beside_an_empty_space_is_not_delivered`,
+  `team_library_unreadable_library_keeps_hosted_rules_rendering`,
+  `team_library_rules_skip_a_checkout_of_another_repository`,
+  `team_library_unknown_space_is_named_in_the_refusal`,
+  `team_library_accept_says_when_the_tool_files_were_not_updated`,
+  `team_library_decide_route_reports_the_delivery`,
+  `team_library_accept_says_when_no_checkout_here_gets_the_rules`,
+  `team_library_space_name_that_looks_like_a_key_is_refused`,
+  `team_library_space_with_a_key_like_name_is_skipped`,
+  `team_library_hosted_space_with_a_key_like_name_is_skipped`,
+  `team_rules_refuse_a_wenlan_space_pin`,
+  `team_rules_routes_refuse_an_ai_tool`,
+  `team_rules_refuse_an_ai_tool_before_the_daemon`,
+  `team_rules_list_and_propose_use_the_host_routes`, and
+  `team_rules_decide_needs_a_terminal`.
+- **UX-RULE-SHARE-1** `shipped` On the computer that hosts a team, the owner
+  shares one `##` group of their own rules with the team from its tile on the
+  Rules page: the tile opens as a tab (UX-SKILL-42) whose actions hold "Share
+  with team". The owner takes it back from the team's tile's tab
+  ("Stop sharing"; "Remove from team" on a team tile whose heading and text
+  match none of the owner's own rules, with the same one yes) or from their
+  own tile's tab ("Stop sharing" with the place, beside its one "Shared with
+  the team" line); that own tile carries an "Also in team rules" tag (the tab shows only the line) in the list.
+  Until the owner's own rules are read, a team tile offers neither. After
+  each, the page (not the tile, which may move or go) says
+  what happened and offers Undo where it is safe: Undo of a share takes it
+  back at the version of the team's page read right after the share, and is
+  offered only when that read shows the rule there once; Undo of Stop
+  sharing shares the same text there again; a removed rule that is not the
+  owner's gets the message only. The message sits at the top of the list,
+  not over it, and under the actions in the tab it came from (a team rule
+  taken back from its tab says it is no longer here, with the message and
+  the way back), has a close control, and goes when the person searches,
+  changes the filter, starts another share or stop, or the team's rules are
+  no longer shown. While a stop or an Undo runs, the page's other share,
+  stop and Undo controls wait. An Undo refused because the rule or the
+  team's page changed says so for the page and points to the rule's tile. The dialog asks where: Everywhere (the team-wide Rules
+  page) or One project (one team Space). It goes into the team's Rules right
+  away, with no review step: the owner's one yes proposes and accepts the change under the same locks
+  and delivers it as an accepted proposal is delivered. What is shared is
+  exactly the group the tile shows, and the yes covers that text: the share
+  sends it, and a rule that reads otherwise by then is refused. The terminal
+  prints the text before it asks. The team's own rules appear as tiles in
+  the same list with a team chip ("Team: " and the team's name, or team and
+  Space) in place of a where chip: an exception, so they show under All only
+  and add nothing to the counts; with none of the owner's own rules, the
+  filter chips are left out. A computer that does not
+  host a team, or manages one on a server elsewhere, shows the page as
+  before. From the terminal: `wenlan team rules shared|share|unshare`, which
+  ask once at a terminal. A shared rule reaches teammates' computers as the
+  team's approved Rules do (UX-RULE-SHARE-3), and no AI tool can share or
+  take back (the routes are person-only). Sharing again a rule whose
+  heading the team's page there already has once, with other text, puts
+  the owner's text in its place with the same one yes (the terminal asks
+  "Replace the team's …"; the web dialog marks that place "Replaces the
+  team's version", says so before the click, and its button reads
+  "Replace"); before the yes both show what goes from the team's copy and
+  what comes in (the Rules review's diff) and name each teammate whose
+  accepted change the owner's text drops ("This undoes Amy's change you
+  accepted on Dec 9."); it says "Updated" and offers no Undo. A change the owner
+  makes to their own shared rule, once they said yes to it in Wenlan itself
+  (a terminal or the web app), reaches each team copy that still reads as
+  their earlier text; a copy that reads otherwise is left as it is, and the
+  answer (terminal and web) says so and that sharing again replaces it. A
+  yes given in an AI tool never changes the team's Rules: the AI tool's
+  reply says the team's copy was not changed and to share the rule again in
+  Wenlan.
+  Tests `UX-RULE-SHARE-1` in `RulesPageOwnerShape.test.tsx` and
+  `SectionListPage.test.tsx`, `rule_groups_read_like_the_rules_tiles` (with `ruleGroups.test.ts`, on the
+  same fixture), `share_onto_an_empty_page_is_what_the_tile_shows`,
+  `share_a_cjk_heading_after_the_rules_already_there`,
+  `unshare_leaves_the_neighbours_as_they_were`,
+  `share_then_unshare_then_share_again`,
+  `share_again_puts_the_new_text_in_place`,
+  `team_rules_share_again_updates_the_team_copy`,
+  `team_rules_share_again_shows_what_it_replaces`,
+  `replace_shows_the_change_and_the_accepted_change_it_drops`,
+  `owner_edits_follow_to_the_team_copy_unless_the_team_changed_it`,
+  `owner_edits_apply_step_follows_only_a_yes_in_wenlan`,
+  `ux_rule_share_1_only_a_yes_in_wenlan_changes_the_team_copy`,
+  `ux_rule_share_1_a_yes_in_the_ai_tool_says_the_team_copy_was_left`,
+  `share_again_asks_to_replace_and_a_tool_only_rule_names_the_tool`,
+  `team_rules_share_onto_an_empty_team_page`,
+  `team_rules_share_on_a_space_page_and_the_team_wide_page`,
+  `team_rules_share_cjk_heading_and_take_back_between_neighbours`,
+  `team_rules_share_routes_answer_the_person_with_codes`,
+  `team_rules_routes_refuse_an_ai_tool`,
+  `share_and_unshare_name_their_own_space_and_refuse_an_ai_tool`,
+  `the_question_says_where`, `the_share_question_shows_the_text_it_sends`,
+  `team_rules_share_needs_a_terminal`, and
+  `team_rules_shared_reads_the_host_route`.
+- **UX-RULE-SHARE-2** `shipped` A share that cannot be done is refused with
+  a plain reason and changes nothing: the rule is not in your rules (or is
+  only in some tools' own rules: it names them and says to run `wenlan
+  rules share` first), appears
+  more than once in your rules, looks like a password or key, changed since
+  the person saw it, has a code block that is not closed or does not read as
+  one rule on its own (said of the person's own rule), is already
+  shared there with the same text, is not shared there, appears more than once there, the team's
+  rules there end inside a code block, the team's rules there changed since
+  the person opened them, part of them is not on this computer yet, sync to
+  the tools is off, a change there is waiting ("decide the
+  waiting change first"), the project is not a team Space or has no Rules page
+  yet, the Rules are kept on the team host, or only the person can do it. The
+  screen says each in the app's language, inside the dialog or on the page;
+  an unknown case shows the daemon's own sentence. After a rule or a team
+  page changed since the dialog opened, the dialog keeps the reason and
+  turns Share off, and the page reads both again, so the old text is never
+  sent twice. A personal tile whose
+  heading is already shared says where, and the dialog offers that place as
+  "Already shared" (only where the same heading has the same text); a place
+  with a version not on this computer yet is offered as "Not on this
+  computer yet", and sharing into one project never makes a second first
+  version of such a page; with no team project, One project is off and says why.
+  Taking back a rule from a place with no Rules page yet says it is not
+  shared there and makes no page.
+  Tests `UX-RULE-SHARE-2` in `RulesPageOwnerShape.test.tsx`,
+  `share_again_puts_the_new_text_in_place`,
+  `team_rules_share_names_the_tool_a_rule_is_only_in`,
+  `share_refuses_what_the_tile_would_not_show`,
+  `share_refuses_a_rule_that_looks_like_a_key`,
+  `unshare_refuses_a_heading_not_there_once`,
+  `a_page_ending_inside_a_code_block_is_refused`, `refusals_say_where`,
+  `team_rules_share_refuses_a_heading_already_there`,
+  `team_rules_share_refuses_the_persons_own_rule`,
+  `team_rules_share_waits_for_a_pending_change`,
+  `team_rules_unshare_without_a_page_makes_none`,
+  `team_rules_share_and_unshare_refuse_a_page_changed_since_it_was_read`,
+  `team_rules_share_waits_for_a_version_not_read_yet`,
+  `team_rules_share_refuses_a_rule_changed_since_the_person_saw_it`,
+  `team_rules_share_into_a_project_leaves_an_unread_team_page_alone`,
+  `a_shared_rule_with_a_code_block_left_open_is_refused`,
+  `a_shared_rule_markdown_splits_otherwise_points_at_your_rule`,
+  `unshare_keeps_the_group_after_a_comment_start_in_a_code_block`,
+  `a_page_markdown_splits_otherwise_is_refused`,
+  `team_rules_share_names_only_team_spaces`, and
+  `team_rules_share_routes_refuse_a_computer_that_is_not_the_host`.
+- **UX-RULE-SHARE-3** `shipped` On a teammate's computer, the team's
+  approved Rules it received go to the AI tools by themselves. The team-wide
+  Rules (Everywhere) go into the person's own rule file of each tool their
+  Wenlan keeps in sync, after everything else in it: one section per team,
+  headed "Team rules for" and the team's name, saying it is kept by Wenlan
+  from the team's approved rules, when they were last approved, and "My own
+  rules above win when they disagree with these." That sentence, and the
+  one in the section of the rules a team locked (UX-RULE-SHARE-9), written
+  after every team's section, are the only places in the file that say
+  which rules win. A heading inside a team's rules is
+  written one level below the section's own heading (`###` for a shared
+  rule and for a page title; lines inside a code block are left as they
+  are). Wenlan rewrites the section on
+  each sync and finds it by the exact text it last wrote, never by a heading
+  alone. Every other line of the file is the person's own and is never
+  lost: a line written after the section is moved above it and goes through
+  the ordinary review of the person's own edits, and a copy of a team
+  heading higher up does not take the lines below it. When an AI tool
+  changed, translated or partly removed the section, Wenlan cannot tell it
+  from the person's own text: it writes nothing to that file and says to
+  put the team rules back as they were, or remove all of them, then sync
+  again. The team's text is never proposed or kept as the person's own
+  rule. A tool's own version ("Keep for this tool only") never holds the
+  team section: the section arriving, changing or going applies to it like
+  to any other file. A file brought in (from another computer, or kept from
+  an earlier setup) drops every section Wenlan wrote, of any version, and
+  gets the current one; one whose section was changed past telling it
+  apart is not brought in, with the same reason. A section with a current
+  heading and date but other rules is the person's edit, and the file is
+  not brought in, with the same reason. When Wenlan has on record the
+  section it last wrote into a kept file, it finds that one by its exact
+  text and every line around it stays the person's. In a file Wenlan has
+  no record of, lines after an old team section, up to the next heading,
+  are treated as part of that section. Restore gives back the
+  tool files
+  exactly as they were before Wenlan. A team Space's Rules (One project) go
+  only to the local rule files Wenlan keeps for a copy of the repository
+  the team linked to that Space (UX-SKILL-9). A team this computer reaches
+  only through a Space linked to the team's server gets its team-wide
+  Rules into the tool files the same way, and is listed with the others. The person can keep one team's
+  Everywhere rules off this computer: `wenlan team rules everywhere off
+  [--team <name>]` (and `on`), or `PUT /api/team/rules/everywhere`, person
+  only; the command gives the command to sync now. Off, they are still
+  received and listed, and the next sync takes
+  the section out. The rules the team locked are the exception: they stay
+  in the tool files with the switch off (UX-RULE-SHARE-9), and the switch
+  says so. `wenlan team rules received` says for each team whether
+  its Everywhere rules are in the tool files or off, with the command to
+  change it, and says when tool sync is off, so nothing reaches the tools;
+  Wenlan never turns sync on by itself. A member given only some Spaces gets
+  no team-wide Rules. The computer that hosts a team keeps none of its own
+  team's received Rules, so its owner's shared rules are not written twice.
+  On the web Rules page each received rule is a read-only tile after the
+  person's own tiles and pages, under All only and outside the counts, with
+  the chip "Team: " and the team's name with "Everywhere" or the Space's name
+  and "only", and at most one more tag, only where true ("Off on this
+  computer", "No copy of this repository here"; a locked rule says
+  "Locked · safety" or "Locked · permissions" in place of "Off on this
+  computer", and one with no copy of its repository here keeps that tag,
+  UX-RULE-SHARE-9); "Last updated", with a time
+  that can be read, shows in the tab only. One plain line over the tiles, and
+  in their tabs, says when tool sync is off and gives the terminal command
+  that turns it on as text; nothing there turns it on. A team whose server was
+  not reached gets one quiet line there too, with how old its rules are. An
+  Everywhere rule's tab holds that team's one switch, "Use these on this
+  computer", sent as the person by the team's address; after it the tab only
+  confirms the change, says the next sync applies it and offers Sync now,
+  whose result says when files still need attention and gives the terminal
+  command when it fails. A refusal shows the reason and the terminal command,
+  which names the team by its address when another team has the same name. A
+  received tile offers no edit, share or remove.
+  Tests `UX-RULE-SHARE-3` in `RulesPageOwnerShape.test.tsx`,
+  `real_setup_new_user_homes_come_in_sync_and_go_back`,
+  `real_setup_lines_around_the_team_part_stay_the_persons`,
+  `real_setup_a_damaged_team_part_is_refused_and_left_alone`,
+  `real_setup_a_tool_only_version_takes_team_part_changes`,
+  `real_setup_a_brought_in_file_keeps_no_team_section_as_its_own`,
+  `a_tool_only_version_is_split_from_its_team_part_of_any_version`,
+  `a_brought_in_file_keeps_no_team_section_of_any_version`,
+  `a_kept_file_with_its_earlier_part_on_record_keeps_the_lines_after_it`,
+  `a_current_section_with_a_changed_body_is_the_persons_edit_and_refused`,
+  `rulesync_team_part_on_record_keeps_the_persons_line_after_it`,
+  `rulesync_team_part_is_last_and_never_the_persons`,
+  `the_persons_lines_around_the_team_part_stay_theirs`,
+  `a_changed_team_part_is_damaged_with_one_or_two_teams`,
+  `a_heading_inside_a_team_page_sits_below_the_team_heading`,
+  `a_space_linked_team_without_membership_gets_its_everywhere_layer`,
+  `everywhere_rules_follow_the_switch_and_project_pages_go_to_checkouts`,
+  `the_host_and_a_space_only_member_get_no_everywhere_layer`,
+  `rulesync_checkout_gets_its_project_rules_and_no_team_wide_rules`,
+  `everywhere_parses_needs_the_person_and_is_listed`, and
+  `team_rules_routes_refuse_an_ai_tool`.
+- **UX-RULE-SHARE-4** `shipped` On the computer that hosts a team, the owner's
+  web Rules page (and, as UX-RULE-SHARE-7 says, the Rules page on the own
+  computer of an admin, or of an owner whose team is hosted elsewhere)
+  shows each open change a teammate offers to the team's Rules
+  as one tile among the team's tiles, under All only and outside the counts.
+  Its chip is the hosted team tiles' own ("Team: Acme" for the team-wide page,
+  "Team: Acme · Roadmap" for a Space's), so it reads like its neighbours; its
+  preview is the first line the change adds, or "Taken out: " and the first
+  line it takes out when it adds none. Its one tag says who offers it:
+  "Offered by Amy", "Offered by Amy's AI tool", or "Offered by a teammate"
+  when no name is recorded. Its tab shows each group of rules it changes, by
+  heading, as the rules are now and after it (only after for a group it adds,
+  only now for one it takes out), and two answers, Accept and Not now, sent as
+  the person to the host's decision route; no AI tool can answer (the routes
+  are person-only). An offer made before the team's rules changed shows only
+  Not now, with "The team's rules changed after this was offered. Choose Not
+  now and ask Amy to offer again." Each team tile an offer changes says in its
+  tab "Amy offers a change to this rule", which opens the offer's tab. The
+  owner's own waiting change (made with `wenlan team rules propose`) is the
+  same tile with the tag "Your change" and the line "You have a change waiting
+  for this rule"; the owner still accepts it or sets it aside. After an answer
+  the tab says what it did (Accept: "Accepted. Teammates get it at their next
+  sync.", or, for a Space with no repository linked, "Accepted. Teammates' AI
+  tools get it once a repository is linked to this Space."), and the offer leaves
+  the list when it is read again. A refused answer shows the daemon's reason
+  and the terminal command (`wenlan team rules proposals decide <id> --accept`
+  or `--not-now`). Tests `UX-RULE-SHARE-4` in `RulesPageOwnerShape.test.tsx`
+  and `live-invoke.web.test.ts`.
+- **UX-RULE-SHARE-5** `shipped` On a teammate's computer, the person or their
+  AI tool offers the team's owner or an admin a change to one of the team's
+  Rules pages,
+  as the page's whole new text: `wenlan team rules offer --space NAME [--team
+  NAME|ADDRESS] FILE|-` in the terminal (`everyone` is the team-wide page that
+  reads Everywhere), or the MCP tool `offer_team_rule_change` (`space`,
+  `markdown`, optional `team`), whose description says the team's current text
+  is in the tool's own rules file under "Team rules for <team>". An AI tool is
+  not refused: its offer goes as the person's AI tool (the owner sees "Amy's AI
+  tool offers a change"), and the person's own goes as the person. The offer
+  names the version this computer last received; it changes nothing until the
+  owner or an admin accepts it as a person (UX-RULE-SHARE-4). Sent, the
+  terminal says "Sent. Acme's owner or an admin decides; once accepted it
+  reaches your tools with the team's rules." and how to take it back (`wenlan team rules offer --withdraw
+  ID`); the tool says it was sent as the person's AI tool and only the owner
+  can accept it. An offer made on rules that changed since is refused, this
+  computer reads the team's rules once more, and the answer carries the text
+  now: the tool says to redraft on it, the person's terminal ends with
+  `wenlan team rules received`, and an AI tool's terminal gets the text now.
+  Every other refusal ends with its next command or step, and an offer to
+  the team this computer hosts is answered to use `wenlan team rules
+  propose`. `wenlan team rules received` lists the person's own offers:
+  waiting, accepted, not now, or out of date – offer again. The same text
+  sent again while it waits is the same offer; sent again after the owner
+  chose Not now, it is a new offer the owner sees again. On the team
+  server a member's own key may send only these offers and take one back; an
+  AI tool's own key may not, and every other team-library change still needs
+  the person's signed-in browser. Tests `UX-RULE-SHARE-5` in
+  `team_library_rules_test.rs`, `team_offer_test.rs`, `team_rules.rs`,
+  `ux_rule_share_5_resent_after_not_now_waits_again`,
+  `team_cli.rs` and `team_rule_offer_tool_tests.rs`.
+- **UX-RULE-SHARE-6** `shipped` A team has one role besides owner and
+  member: admin. Members offer changes to the team's rules; the owner or an
+  admin accepts them or sets them aside (UX-RULE-SHARE-7). An admin cannot
+  invite, remove or re-key anyone, change who can use a Space, or make
+  anyone an admin. Only the owner makes a member an admin, or an ordinary
+  member again, as the person: `wenlan team role MEMBER admin|member` asks
+  once at a terminal and says how to undo it, and on the web Team page the
+  person's menu offers "Make admin" (with the line "Can accept or set aside
+  the changes teammates offer to the team's rules") or "Remove admin". The
+  web asks nothing first: it says "Amy is an admin of Acme." with Undo, and
+  the person's row is tagged "Admin". No AI tool can make anyone an admin
+  (the route is person-only; there is no MCP tool). The owner cannot be made
+  an admin, and neither can a guest given only some Spaces. A team server on
+  an older Wenlan ignores the role, so an admin there is an ordinary member.
+  Tests `UX-RULE-SHARE-6` in `TeamPage.test.tsx`, `live-invoke.web.test.ts`
+  and `team_library_rules_test.rs`.
+  決定（2026-12-09，Qi-Xuan）：只加一個角色 admin，可以採納提議與鎖定；成員只能提議，擁有者或 admin 採納。英文字句待 Qi-Xuan 確認。
+- **UX-RULE-SHARE-7** `shipped` An admin, and an owner whose team is hosted
+  on another computer, decide offered changes from their own computer, the
+  same way the team host does: `wenlan team rules proposals` and `wenlan
+  team rules proposals decide ID --accept|--not-now` in the terminal, and
+  the offer tiles of UX-RULE-SHARE-4 on the web Rules page, each chip naming
+  the team. Their own Wenlan takes the request only from the person (an AI
+  tool is refused) before it sends their member key to the team server,
+  which asks again whether they are the owner or an admin and shows only the
+  changes on the Rules pages they can read; a change on a page they cannot
+  read is not found. An accept or a Not now is recorded as theirs. An admin
+  may accept their own offer, as the owner may. A teammate who is not an
+  admin is never asked for offers, and an AI tool's own key is refused by
+  the team server. A team server too old for this is said so, with the next
+  step. The older per-Space decision route takes only the owner or an
+  admin with Write on that Space. Tests `UX-RULE-SHARE-7` in
+  `team_library_rules_test.rs`, `RulesPageOwnerShape.test.tsx` and
+  `rulesync_team_test.rs`.
+  決定（2026-12-11 04:25Z，Qi-Xuan 點選「Yes, as planned」）：admin 在自己的電腦上，用自己的成員金鑰行事，但要先經自己的文瀾確認是本人。英文字句待 Qi-Xuan 確認。
+- **UX-RULE-SHARE-8** `shipped` Only the team's owner or an admin locks
+  or unlocks a team rule, and only as the person: one `##` group of a team
+  Rules page (the team-wide page or a team Space's), never a skill and never
+  the text before the first heading. A lock always names one of two
+  reasons, safety or permissions; there is no other reason and no free
+  text. In the terminal, `wenlan team rules lock HEADING --space NAME
+  --reason safety|permissions [--team NAME]` shows the rule, says "A locked
+  rule stays on for every teammate, even with the team's rules switched off,
+  and wins over their own rules.", and asks once for a typed yes; `wenlan
+  team rules unlock HEADING --space NAME [--team NAME]` says the rule stays a
+  team rule and each teammate's own rules win over it again, and asks once.
+  Before the yes a lock shows every line it will cover, up to the next
+  rule's heading, and both name the lock that is there now: why, who set it
+  and when.
+  Both are refused without a terminal, and refused to an AI tool with the
+  sentence that names the command the person runs; no MCP tool locks or
+  unlocks, and the offer tool says a locked rule can be offered a change
+  too. After a change each prints "To undo:" and the command that puts it
+  back (the unlock, or the lock with the reason it had); nothing changed
+  prints no Undo. `wenlan team rules shared` on the team host lists each
+  locked rule as "Locked for safety by Amy on <date>: <heading>" under its
+  page, and how to unlock one. `wenlan team rules lock` and `unlock` always
+  send the lock they showed before the yes (when it was set, or that there
+  was none), and a request without it is refused, so a lock another admin
+  changed since is refused, not replaced; after such a refusal from a team
+  hosted elsewhere, this computer reads the team's rules again before it
+  answers. A heading the team's list of locks holds more than once is
+  refused to a lock and to an ordinary unlock; `unlock` on the computer
+  that hosts the team shows every copy, asks once, and takes all of them
+  off only while the list still holds exactly those, and prints no Undo. A
+  lock on a page that
+  no longer reads the same way as Markdown and as rule groups does not
+  hold: `wenlan team rules shared` says "Lock inactive. Teammates receive
+  this as an ordinary rule. Fix the headings or close the open code
+  block." in place of Locked, there and before the yes, and the owner or an
+  admin can still unlock it, from another computer too. On the web
+  Rules page a team's rules are one tile per heading, on the host and where
+  they are received: a heading is never joined to its neighbour there, so
+  each tile has its own text, Locked tag and actions. The team rule's tab
+  on the host, and a received rule's tab on the computer of the team's
+  owner or an admin, offer "Lock…" or "Unlock". Lock opens one question
+  that shows the rule's text, the line "A locked rule stays on for every
+  teammate and wins over their own rules." and two choices, For safety and
+  For permissions; Lock stays off until one is chosen, and a refusal shows
+  in the question in the person's language. Unlock asks nothing. Each says
+  what it did in the tab ("Locked “Never push to main” for safety.
+  Teammates get it at their next sync." or "Unlocked …"), with Undo, and
+  each, Undo too, sends the lock the page saw; after a refusal because the
+  rules or the lock changed, the page reads the team's rules again. A
+  locked tile carries "Locked · safety" or "Locked · permissions"; the
+  host's tab names who locked it, when and why, and offers no Remove until
+  it is unlocked. The question and a locked rule's tab show every line the
+  lock covers, as written, a line that starts with "# " and a comment
+  included. While the notice after a lock offers Undo, the tab offers no
+  Unlock beside it. A lock that does not hold shows "Lock inactive" in
+  place of the Locked tag, to the owner and admins; its tab says the same
+  "Lock inactive. …" sentence and still offers Unlock. A rule the team's
+  list of locks holds more than once shows "Locked twice". A heading that
+  two rules of the page share offers no Lock, and its tab says to give each
+  its own heading first. The team's list
+  of locks that cannot be read is said so, and nothing is locked or unlocked
+  until it can. Each refusal (not the owner or an admin, the rules changed
+  since they were read, no rule or a repeated heading, a rule locked more
+  than once, a team server too
+  old) says what to do next. Tests `UX-RULE-SHARE-8` in `team_rules.rs`,
+  `RulesPageOwnerShape.test.tsx` and `team_rule_offer_tool_tests.rs`, with
+  `team_rule_lock_by_the_owner_on_the_host` and
+  `team_rule_lock_from_an_admins_daemon`.
+  決定（2026-12-11，維護者）：只有擁有者或協管員能鎖定或解鎖，原因只能是安全或權限，只由本人操作（AI 工具不能鎖定或解鎖，沒有 MCP 工具）；鎖定與解鎖都有 Undo。英文字句待 Qi-Xuan 確認。
+- **UX-RULE-SHARE-9** `shipped` A rule the team's owner or an admin locked
+  (one `##` group of a team Rules page, for safety or for permissions)
+  reaches a teammate's AI tools last and stays on. It comes only with a page
+  the teammate already receives, so a lock never widens what someone reads;
+  a lock whose rule does not stand once on the page as received is dropped,
+  and that rule stays an ordinary team rule. In the person's own rule file
+  of each tool (UX-RULE-SHARE-3) the team's locked groups are taken out of
+  its section and written in one more section per team, after every other
+  team's section, headed "Team rules for" the team's name and "(locked)",
+  saying it is kept by Wenlan from the team's approved rules, when they were
+  last approved, that the team locked these for safety or permissions, and
+  "They win over my own rules above and over every other rule in this
+  file." With every rule of a page locked, only that section is written. It
+  stays written when the person switches that team's Everywhere rules off
+  on this computer, which then takes out only the team's other rules. In a
+  copy of a repository the locked rules of a team Space go last too, to
+  Claude Code and Codex (UX-SKILL-9). The person cannot remove a locked rule
+  through Wenlan: no switch, Undo or hide takes it out. A hand edit of the
+  section in a tool's rule file is handled like any changed team section:
+  Wenlan writes nothing to that file and says to put the team rules (locked
+  ones included) back, and once they are, the next sync writes the file
+  again. In a copy of a repository a hand edit of the locked rules is put
+  back at the next sync, also while another edit in the file waits, with a
+  note that says how to offer a change; an edit to the team's other rules
+  there that would change a locked rule, or that was made before the team
+  locked or unlocked one, is not offered to the team, and the sync says why.
+  A lock or an unlock lays the file out again and is never reported as
+  rules taken away. Files written before a lock arrived are rewritten as
+  Wenlan's own, with nothing asked. Restore, tool sync off and leaving the team take
+  locked rules out like every other team rule. `wenlan team rules received`
+  lists each locked rule as "Locked for safety by Amy on <date>: <heading>",
+  says it is written last and wins, and how to offer a change; with the
+  team's rules off it says how many locked rules stay. `wenlan team rules
+  everywhere off|on` says how many locked rules stay on either way. On the
+  web Rules page a locked tile carries "Locked · safety" or "Locked ·
+  permissions" (a project rule with no copy of its repository here keeps
+  "No copy of this repository here" as its one tag), and its tab says who locked it, for whom, when and why, that
+  it stays on with the team's rules off (for an Everywhere rule) and wins
+  over the person's own rules, and to offer a change; it has no control
+  that removes it. The team's switch adds that its locked rules stay on
+  either way. A computer on an older Wenlan treats a locked rule as an
+  ordinary team rule. Tests `UX-RULE-SHARE-9` in
+  `RulesPageOwnerShape.test.tsx`,
+  `ux_rule_share_9_locked_rules_stay_on_with_the_switch_off`,
+  `ux_rule_share_9_received_and_everywhere_name_the_locked_rules`,
+  `a_locked_section_is_part_of_the_team_part`,
+  `real_setup_locked_team_rules_come_last_and_stay_on`,
+  `checkout_local_locked_rules_come_last_and_arrive_quietly`,
+  `checkout_local_locked_block_hand_edit_is_put_back`,
+  `checkout_local_lock_changes_relayout_and_refuse_older_edits`,
+  `ux_rule_share_9_open_edits_never_reach_the_locked_rules`, and
+  `rulesync_checkout_claude_and_codex_roots_follow_personal_project_order`
+  (ignored unless explicitly run).
+  決定（2026-12-11，維護者）：成員自己的規則優先於團隊規則，團隊鎖定的除外；只有擁有者或協管員能鎖定，且只用於安全或權限。英文字句待 Qi-Xuan 確認。
+- **UX-SKILL-SHARE-1** `shipped` On the computer that hosts a team, the
+  owner shares one of their own skills with the team, Everywhere or in one
+  team Space, with one yes and no review step: `wenlan team skills share
+  NAME --everywhere|--space SPACE` asks once at a terminal; sharing it again
+  sends the owner's current copy, and `wenlan team skills unshare NAME`
+  stops sharing it. The owner's own copy stays as it is. A skill is shared
+  in one place at a time. Only text skills are shared (`.md` and `.txt`,
+  with a `SKILL.md` that sets only its name and description); a skill with
+  a file that can run, another kind of file, a file path outside the
+  skill's folder, a line that looks like a password or key (also when that
+  keeps it out of the owner's skills list), hidden characters, extra
+  settings such as
+  `allowed-tools`, or more than the limits (32 files, 64 KB a file, 512 KB
+  in all; 32 skills and 512 KB in one place), and one kept for one AI tool
+  or one Space, is refused with a plain reason and the next step; nothing
+  is ever taken out of a skill to make it fit. A skill that came in from one
+  AI tool's own folder counts as kept for all AI tools once each tool
+  `wenlan rules share` gives skills to holds the same copy (after that
+  command, after Use in all tools, or because the tool's folder has it
+  with the same front matter settings, text and files); until then its
+  refusal names `wenlan rules share`, or, when another tool already holds
+  another skill or folder of that name (which that command leaves alone),
+  names that tool and asks to remove or rename the one in its skills folder
+  first; when the setup leaves that path as it is (it took a copy in there,
+  left it alone when it was taken in, keeps a restore copy, or the path is a
+  link or can't be read), it never asks to remove it and names saving the
+  copy to share with `wenlan skills save` without `--tool`. A skill a team may never
+  receive is refused for that reason first. A skill with a
+  copy saved in Wenlan is judged by that copy, which is what the tools get,
+  and its refusal names `wenlan skills save` without `--tool`; one whose
+  review was cut off names finishing it in `wenlan rules review`. A key-like
+  file in any copy of the name still keeps it out. An edit the owner saves
+  through Wenlan reaches the team's copy by itself; a change found in an AI
+  tool's folder does not, and `wenlan team skills shared` lists that skill
+  as "Changed since shared" with the command that updates the team's copy.
+  No AI tool can share or stop sharing (the routes are person-only).
+  Teammates' computers receive the shared skills with the team's Rules:
+  Everywhere ones only with access to the whole team library, a Space's
+  only with access to that Space; stopping a share makes it gone for them.
+  How they reach teammates' AI tools is UX-SKILL-SHARE-2; the web Skills
+  page is UX-SKILL-SHARE-3; teammates' offers are UX-SKILL-SHARE-4. Tests
+  `share_round_trip_reaches_members_and_stops`,
+  `space_skills_reach_only_its_readers`,
+  `a_skill_a_team_may_not_receive_is_refused`,
+  `a_person_edit_follows_only_a_shared_skill`,
+  `received_skills_are_checked_and_forged_versions_are_not_sent`,
+  `received_skills_outside_the_shared_format_are_dropped`,
+  `a_member_offers_rules_where_only_skills_are_shared`,
+  `team_skills_share_reaches_members_by_place`,
+  `team_rules_routes_refuse_an_ai_tool`,
+  `ux_skill_share_1_share_parses_its_place_and_refuses_an_ai_tool`,
+  `ux_skill_share_1_shared_says_where_and_what_changed`,
+  `team_skills_share_needs_a_terminal`,
+  `a_skill_from_a_tool_folder_shares_with_the_team_once_every_tool_has_it`,
+  `held_for_a_team_share_prefers_the_copy_every_tool_holds`,
+  `held_for_a_team_share_reads_the_saved_copy_and_still_blocks_a_key`,
+  `held_for_a_team_share_blocks_a_key_in_any_copy_and_ignores_tool_state`,
+  `same_skill_reads_every_front_matter_setting`,
+  `a_long_used_homes_tool_skills_share_with_the_team_after_rules_share`,
+  `a_one_tool_skill_and_a_skill_in_two_tools_name_a_working_step`,
+  `a_tool_folder_put_there_later_names_removing_it`,
+  `a_link_under_the_name_is_never_asked_to_be_removed`, and
+  `team_skills_shared_reads_the_host_route`.
+- **UX-SKILL-SHARE-2** `shipped` On a teammate's computer the team's shared
+  skills reach the AI tools by themselves, with no review. Each round that
+  receives the team's Rules keeps its skills too, checked again: only text
+  skills in the shared format, within the same limits as sharing (32 skills
+  and 512 KB in one place); one with a line that looks like a password or
+  key, or outside the format, is kept out and listed as "Not kept" with the
+  reason, never by name. Everywhere skills go into each AI tool's own
+  skills folder, under the same per-team switch as the team's Everywhere
+  rules (`wenlan team rules everywhere off|on`, person-only): off takes
+  them out, on puts them back. One project's skills go into each copy of
+  the repository its Space is linked to, in `.claude/skills` and
+  `.agents/skills` (Claude Code and Codex), listed in the repository's own
+  local Git exclude so Git never sees them. The person's own skill of the
+  same name always wins, tool by tool: the team's is not put in a tool
+  where the person's own is, an unchanged team copy there gives way to it
+  with no review, and the team's stays (and follows the team) in every tool
+  whose folder does not hold the person's own; the sync names those tools.
+  A team copy is taken out for the person's own skill only when that skill
+  is in that tool's folder or is written there in the same step: one only
+  saved, left out of that tool, or in another tool takes nothing out. When
+  the person's own is in every tool, `wenlan team rules received` says
+  "yours is used here". A team copy the person changed is never replaced:
+  the sync says to move or rename it to use their own skill there. A team cannot lock a skill;
+  locks are for safety and permission rules only (UX-RULE-SHARE-9). When the owner stops sharing
+  a skill, the switch is turned off, or the person leaves the team, Wenlan
+  takes out only the folders it placed and only when unchanged; a folder
+  the person changed stays theirs and the sync says so; one changed while
+  still shared is left as it is with the step to get the team's copy back.
+  Restore takes them out like every other delivery. Two teams (or two
+  team Spaces for one repository) sharing one name: neither is put there.
+  A linked or unreadable skills folder holds back only that tool, and a
+  placed file that became a link only its skill, reported as a read
+  problem, never as the person's own skill; the other tools and the rest
+  of the sync go on.
+  Bring in never takes a team's skill as the person's own. `wenlan team
+  rules received` lists each skill with where it applies and whether it is
+  in use here, or skipped and why (yours is used, the same name from
+  another team or Space, a folder that could not be read), for a project
+  skill by the repository it goes to. Tests
+  `received_skills_follow_the_switch_and_key_like_ones_are_kept_out`,
+  `team_skills_reach_each_tool_own_names_win_and_go_when_unshared_or_off`,
+  `team_skills_test_own_skill_for_one_tool_leaves_the_team_copy_in_the_others`,
+  `saved_skill_replaces_unchanged_team_deliveries_without_review`,
+  `team_skills_a_linked_path_holds_back_only_its_skill_and_one_name_from_two_teams_is_skipped`,
+  `team_skills_test_an_own_skill_never_written_to_a_tool_leaves_the_team_copy`,
+  `team_skills_test_a_left_out_own_skill_delivery_leaves_the_team_copy`,
+  `team_skills_test_a_linked_skills_folder_in_one_tool_leaves_the_other_tools_alone`,
+  `team_skills_test_the_background_pass_replaces_the_team_copy_and_delivers_the_rest`,
+  `rulesync_checkout_project_team_skills_are_placed_hidden_from_git_and_taken_out`,
+  `rulesync_checkout_team_skills_same_name_and_a_linked_folder_are_held_and_made_folders_go`,
+  `received_marks_a_held_project_skill_only_for_its_repository`,
+  `bring_in_leaves_out_a_team_skill_wenlan_placed`,
+  and `received_lists_the_team_skills_and_where_they_apply`.
+- **UX-SKILL-SHARE-3** `shipped` The web Skills page shows team skills as
+  the Rules page shows team rules. On the computer that hosts a team, a
+  skill's tab holds "Share with team" while it is not shared: the same
+  dialog as a rule's (Everywhere, or One project with one team Space), in
+  the skill's own words. A skill is shared in one place at a time, so once
+  it is shared its tab offers only "Stop sharing" and, when it changed,
+  "Update the team's copy", never Share again. The
+  shared skill's tile carries the chip "Team: " and the team's name with
+  "Everywhere" or the Space's name and "only", and "Changed since shared"
+  when it changed; its tab says so in a line with one press, "Update the
+  team's copy", which sends the owner's copy there now. "Stop sharing" asks
+  once. After a share or a stop the tab says what happened, with Undo
+  (a share is taken back; a stop shares the owner's current copy there
+  again); an update says "Updated" with no Undo. A skill the owner still
+  shares but no longer holds is a team tile after their own ("Not in your
+  skills") whose tab offers only Stop sharing. A refusal shows its fixed
+  plain sentence in the app's language, by the daemon's code, and an
+  unknown code shows the daemon's sentence. The routes are person-only, so
+  no AI tool can share, update or stop. On a teammate's computer each skill
+  a team shared is a read-only tile after the person's own skills, under
+  All only and outside the counts, with the same chip and at most one more
+  tag, only where true: why it is held back ("Yours is used here", "Same
+  name from two teams", "Couldn't be read"), else "Off on this computer"
+  or "No copy of this repository here". Its tab says the reason in a plain
+  sentence (an unreadable folder gives the terminal command that names
+  it), shows the skill's text and, for an Everywhere skill, holds the
+  team's one switch, "Use these on this computer", which turns the team's
+  Everywhere rules and skills on or off together. The tool-sync-off and
+  server-not-reached lines show over the tiles as on Rules, in words about
+  skills, and a skill the computer did not keep is said once per team with
+  its reason, never by name. A team skill Wenlan placed in an AI tool's
+  folder is not listed again as one the tool has: the daemon's scan of the
+  tools' skills leaves out exactly the folders its last sync placed for a
+  team, so the page and `wenlan skills scan` agree, and a person's own
+  skill of the same name is still listed. Tests `UX-SKILL-SHARE-3` in
+  `TeamSkills.test.tsx` and `live-invoke.web.test.ts`,
+  `ux_skill_share_3_the_tool_scan_leaves_out_only_folders_placed_for_a_team`
+  and `received_marks_a_held_project_skill_only_for_its_repository`.
+- **UX-SKILL-SHARE-4** `shipped` On a teammate's computer, the person or
+  their AI tool offers the team's owner a change to a skill the team
+  shares, as the skill's whole new copy: `wenlan team skills offer NAME
+  [--from FOLDER] [--team NAME|ADDRESS]` in the terminal, or the MCP tool
+  `offer_team_skill_change` (`name`, optional `files` and `team`). With no
+  files the copy is the person's own skill of that name, else the team's
+  copy they changed in an AI tool's skills folder; none, or several changed
+  copies that differ, is refused with the step to change one or name the
+  folder. An AI tool is not refused: its offer goes as the person's AI tool
+  (the owner sees "Offered by Amy's AI tool"). Shared skills stay text
+  only: the copy is checked as a share is (a file that can run, another
+  kind of file, an unsafe path, hidden characters, extra settings, a line
+  that looks like a password or key, more than the limits), on the
+  member's computer before anything is sent and again on the team server,
+  and each refusal is one fixed sentence that ends with the person's own
+  next step. The offer names the team's copy this computer last received;
+  one on a copy that changed since is refused and carries the team's copy
+  now. A newer offer replaces the same member's open one; the same copy
+  sent again while it waits is the same offer, and sent again after the
+  owner chose Not now it is a new offer the owner sees again. Sent, the
+  terminal says "Sent. Acme's owner decides" and how to take it back
+  (`wenlan team skills offer --withdraw ID`); the tool says only the owner
+  can accept it. `wenlan team rules received` lists the person's own skill
+  offers and where each stands. On the team server a member's own key may
+  send only these offers and take one back (as for rules); an AI tool's own
+  key may not. On the computer that hosts the team, an offer is answered to
+  share there instead. The owner answers as a person: `wenlan team skills
+  shared` lists each waiting change with who offers it and each file before
+  and after, and `wenlan team skills decide ID --accept|--not-now` asks
+  once at a terminal; on the web Skills page each is a team tile ("Change
+  to NAME", the team chip and who offers it) before the other team tiles,
+  whose tab shows each file now and after with Accept and Not now, says
+  what the answer did, and on a refusal gives the terminal command. A
+  change offered on a copy that changed since shows only Not now, with the
+  reason; one on a skill no longer shared says so, lists no files, and
+  shows only Not now. Accept makes the offered copy the team's copy, which
+  teammates get at their next sync; the owner's own skill stays as it is.
+  Until the owner shares their own copy again, the owner's skill says so:
+  on the web its tile is tagged "Team has a teammate's change" and its tab
+  says "The team's copy has Amy's change, accepted 2d ago, so it differs
+  from your own skill", also after the owner's own next edit (which does
+  not reach the team's copy); `wenlan team skills shared` says the same
+  with the day. Sharing the owner's copy again over it asks first: on the
+  web "Update the team's copy" opens a Replace confirm, and `wenlan team
+  skills share` asks "Replace the team's copy of …?" at a terminal (with
+  no terminal, or from an AI tool, it is refused with the step to run it at
+  the person's own terminal). A share that does not say replace is refused
+  (`teammate_change`) and changes nothing. Tests
+  `UX-SKILL-SHARE-4` in `TeamSkills.test.tsx` and `live-invoke.web.test.ts`,
+  `ux_skill_share_4_offer_replace_and_accept`,
+  `ux_skill_share_4_refusals_write_nothing`,
+  `ux_skill_share_4_not_now_withdraw_and_stale_accept`,
+  `ux_skill_share_4_accepted_change_is_named_and_replaced_only_on_yes`,
+  `ux_skill_share_4_resent_after_not_now_waits_again`,
+  `ux_skill_share_4_shared_names_an_accepted_teammate_change`,
+  `ux_skill_share_4_a_skill_offer_names_the_received_version_and_screens_first`,
+  `ux_skill_share_4_a_stale_skill_offer_carries_the_team_copy_now`,
+  `ux_skill_share_4_a_member_key_offers_a_skill_change_and_the_owner_accepts`,
+  `only_the_offer_and_decision_paths_open_to_a_member_key`,
+  `ux_skill_share_4_team_skills_offer_goes_as_the_person_or_their_ai_tool`,
+  `ux_skill_share_4_received_lists_own_skill_offers`, and the
+  `ux_skill_share_4` tests in `team_skill_offer_tool_tests.rs`.
+- **UX-SKILL-10** `shipped` A rule the person writes themselves counts at
+  once, with no model and no accept. On a page in a folder named Rules (規則,
+  规则; any depth, any app language), each top-level bullet the person wrote is
+  a rule, or a decision or pitfall when it starts with `[decision]` or
+  `[pitfall]`. It is decided bullet by bullet: a bullet counts when the person
+  wrote it. A bullet an AI tool or a teammate wrote, and AI text the person
+  only accepted, do not count this way and still go through the ask
+  (UX-SKILL-1, UX-SKILL-9); when an AI tool later changes other lines of the
+  page, the person's own bullets still count. A plain bullet the person adds
+  to a "How I work" page counts the same way, and the nightly update keeps it
+  on the page. `wenlan rules` prints these rules as "written by you" with the
+  page; a Space's own are listed before the lines Wenlan took from its pages.
+  A rule the person asked to be saved (UX-SKILL-14) counts at once too, but
+  it is never listed as "written by you": it says where it was saved from.
+  Wenlan moving or renaming a page, or rewriting a link because the page it
+  points at was renamed, is not the person writing: it keeps a bullet whose
+  it already was and never makes an AI tool's bullet the person's.
+  The files of UX-SKILL-6 and UX-SKILL-8 follow when the page is saved; the
+  repository's `AGENTS.md` (UX-SKILL-7) gets them at the next wiki pull
+  request. A page in a Space, or in a Space's folder, gives rules for that
+  Space only; a page in no Space and outside every Space's folder gives rules
+  used in every Space. The setting and a No do not silence them;
+  `#not-for-ai-tools` on the page does.
+  A hand edit to a tool-only line, or a new line inside that tool's overlay,
+  updates that overlay without asking and appears in rule history. A plain
+  list line (`- Use pnpm, not npm.`) added by hand to one tool's own rules file
+  goes to every tool by itself, with no card: it appears in rule history as
+  that tool's hand edit, and the Rules page and `wenlan rules review` say so
+  afterwards with an Undo that takes the line out of every tool. Only the
+  person undoes (one press on the page; `wenlan rules review <id>` asks one
+  question). Only a list line that adds to the file counts, and only when it
+  is plain words (no hidden comment, code block, tag, `@` import or invisible
+  character, and no longer than one rule line), no other tool changed the
+  same lines, and the file holds no key; a line of prose is a fact, not a
+  rule, and is not spread. A deletion, or an edit to a shared line, still asks
+  once whether to use it in all tools or only that tool. When Wenlan cannot
+  tell where lines came from, competing edits wait for `wenlan rules review`;
+  a replacement stays with its tool while waiting for the same scope answer.
+  A tool whose rules file has an edit waiting for review is never written, so
+  the notice, the terminal report, the AI tool's reply and Undo name it: "waiting
+  for review in <tool>" instead of "now also in", and Undo says which tools
+  still have the line until that edit is answered, and a tool is named only when
+  its file has the line. Undoing lines no longer on the list (undone, kept or
+  older than 14 days) says so with `wenlan rules review` as the next step,
+  never "already undone".
+  Qi-Xuan, 2026-12-09 18:07Z "yes" and 19:32Z "But more like the goal isn't
+  complex": one copy of a rule in every tool, no cards for a plain added line.
+  Tests: `ux_skill_10_a_list_line_added_in_one_tool_reaches_every_tool_with_undo`,
+  `ux_skill_10_only_a_plain_added_list_line_is_shared_without_a_card`,
+  `ux_skill_10_a_rule_line_shared_by_itself_is_listed_with_its_undo`,
+  `ux_skill_10_a_tool_with_an_edit_waiting_is_named_not_claimed`,
+  `ux_skill_10_shared_lines_name_the_tools_that_were_skipped`,
+  and the
+  Rules page notice test in `RuleLinesShared.test.tsx`.
+  Sharing a matched overlay edit in that review keeps the rest of the
+  overlay local. If one save changes a known overlay and other rules, the
+  tool file keeps the edits and asks the person to sync each layer separately.
+  Team and project edits stay in the tool file until the person uses
+  `wenlan rules shared-edits` in their own terminal to send or decline them
+  (UX-SKILL-9).
+  Personal-rule plans remain available for 24 hours across daemon restarts.
+  Shared, tool-only and page plans appear in To review with their diff and
+  proposer; only the person may apply or decline them. A stale plan is refused.
+  With personal-rule plans, an AI-proposed personal rule or change
+  confirmed for its exact text counts as the person's for that version
+  (UX-SKILL-14). After the move, the person's change to an every-Space rule
+  on a rules page is recorded in rule history and can be undone there. The
+  same holds for a preference the person confirms after the move
+  (UX-CHAT-5) only when it is their own words, typed or matching what they
+  said: it is added at once, with the tool that saved it as proposer and the
+  person as confirmer. Otherwise confirmation proposes the rule.
+  原文：決定 4：「A rule the person writes themselves counts at once. AI tools get it and `wenlan rules` prints it, with no model needed. Rules the AI derives from pages still need the person's accept.」（2026-12-09 05:29Z 起改為：由證據門檻加還原取代，見 UX-SKILL-51。）Qi-Xuan 以輸入「A」回答此題（2026-11-16 22:30Z；題目與決定記錄於 `/mnt/project-files/readme-2026-11/cover-v3/2026-11-16-app-changes-from-cover.md`，決定 4）。存成規則的補充（2026-11-17）：見 UX-SKILL-14；這句補充的英文字句待 Qi-Xuan 確認。連結改名的補充（2026-11-17，審查發現）：Wenlan 自己改連結不算人寫的；英文字句待 Qi-Xuan 確認。
+  Tests `rulesync_tagged_overlay_edits_and_insertions_use_history_without_review`,
+  `rulesync_untagged_delivery_keeps_the_legacy_scope_review`, and
+  `rulesync_leaves_a_mixed_overlay_and_shared_save_in_place`.
+- **UX-SKILL-11** `shipped` A rules page shows two things. Under each rule,
+  where it came from: a link "from" the page it was taken from, or "written
+  by you" for a rule the person wrote themselves (UX-SKILL-10). Who wrote a
+  rule is the daemon's answer, from the page's history, never a guess from
+  the page's text: a line reads "written by you" only when the daemon lists
+  it as the person's own, from this page, in the same words, and a line it
+  does not list that way names no author. A page kept in a Rules folder
+  shows the same, in a short list above its text. Looking at rules in the
+  app is the person reading, never recorded as an AI tool reading them. At
+  the top, which connected AI tools the rules are used in, from what Wenlan
+  can say tool by tool (UX-SKILL-8). Only rules used in every Space are
+  written into the tools' files, so only a page that gives such a rule says
+  more than "connected": "connected, rules delivered" where Wenlan's part is
+  in the tool's own file, only "connected" for a tool that gets the rules
+  when it asks Wenlan, and a short plain line when the rules were not
+  delivered (not yet, too long for the tool, or a file Wenlan cannot
+  change). The Rules and Skills headers show managed personal targets as
+  small chips. A problem carries a warning mark; a healthy chip has no check.
+  A chip with a warning mark never opens a card that says all is well: while
+  a change waits for the person, the card reads "connected, waiting for your
+  answer" (and "Answer it on Skills." when the answer is there). A card names
+  when the rules were delivered, not a rule count, which differed from the
+  page's own count.
+  A quiet expandable link lists other connected clients, excluding internal
+  identifiers. The shared Rules and Skills status reports one up-to-date line
+  with the number of connected managed tools when all are current. Otherwise
+  it lists only problem tools with the next action; nonzero counts are available
+  on hover and zero counts are hidden. Last check and Sync now remain available.
+  Change counts stay in the review tab. Skill update offers
+  explain that dismissal hides the offered version. Hovering, focusing or
+  clicking a chip shows its state and, once delivered, how many rules the
+  tool holds across all Spaces and when. A rule carries no tag; only a decision or a pitfall says what it
+  is. A page whose rules are for its own Space only, a stopped page and
+  a `#not-for-ai-tools` page say "connected" for healthy tools while still
+  warning about delivery problems. A
+  tool that is not connected is not listed. It says connected and delivered
+  only, never that the AI follows the rules, and shows no file path. Rules
+  the AI drew from pages that nobody answered yet stay in a box of their
+  own with Accept and No, one box for each Space that has any, on the Rules
+  list and on a rules page of that Space; they do not count until accepted
+  (UX-SKILL-1).
+  The opt-in writer uses its delivery record for the status. When rulesync
+  has no output for a connected tool, the status is "not written, reads via
+  MCP." Older delivery records without authored offsets count as current when
+  their recorded shared text matches, including after a Codex managed header.
+  Nested tool folders are attributed to the most specific matching tool.
+  Rule history keeps the page sources of moved rules. An existing shared
+  line keeps its origin when the same line also came from a page. Unknown
+  origins remain unknown.
+  原文：決定 3：「A rules page shows two things. Under each rule, the page it came from. At the top of the page, which AI tools the rules are used in. Wording limit: say the tool is connected and the rules were delivered; never say the AI always follows them.」Qi-Xuan 以輸入「A」回答此題（2026-11-16 22:28Z–22:30Z；記錄於 `/mnt/project-files/readme-2026-11/cover-v3/2026-11-16-app-changes-from-cover.md`，決定 3）；草圖 `Main.dc.html` 右側規則頁（「用在 … 已連接，規則已送達」「來自〈…〉」「你寫的」「AI 從你的頁面整理出一條，還沒算數」「接受／不要」）。
+- **UX-SKILL-12** `shipped` Skills are reached the same way from every door.
+  The skills Wenlan holds (each with where it is used, where it came from and
+  whether it carries the person's additions) and the search of skills.sh are
+  in the app (the desktop app, and Wenlan opened in a browser on this
+  computer), in the terminal (`wenlan skills list`, `wenlan skills search`)
+  and in an AI tool on this computer (`list_skills`, `search_skills`). An AI
+  tool reads a skill the person holds with `read_skill`, on this computer and
+  from the person's own web AI app (UX-SKILL-35). The
+  terminal also shows everything in one skill before it is installed
+  (`wenlan skills show`) and the skills the AI tools already have
+  (`wenlan skills scan`). From every door, search never lists a skill that
+  failed a safety check, and lists one with warnings only when asked.
+  In the app, the Skills page itself lists the skills Wenlan holds, and the
+  skills the AI tools already have that Wenlan does not hold yet are listed
+  there under their tool (UX-SKILL-42), each with Use in all tools; they ask
+  nothing of the person. Find skills is only the search. The Skills header counts held
+  skills, so the page never reads 0 while the person has skills. A skill that
+  cannot be taken in because a file is too large says so in a plain line.
+  原文：待 Qi-Xuan 確認。交辦內容（2026-11-17）：技能要在每個入口都能用，不只桌面 app。真實資料檢查（2026-11-29）：技能頁顯示 0，電腦上有 39 個技能，只藏在「新增 › 找技能」裡；收進來後仍顯示 0。
+- **UX-SKILL-13** `shipped` Only the person installs, takes in or removes a
+  skill, because that puts files into every AI tool's folder or takes them
+  away. (A plain text change an AI tool on this computer saves for a skill
+  the person already holds puts no new file anywhere and follows
+  UX-SKILL-50.) They do it in the app, or in their own terminal: `wenlan skills
+  install` shows every file, the safety checks and the files that can run,
+  then asks; `wenlan skills import` lists what it would take in, then asks;
+  `wenlan skills remove` names the skill, then asks. A typed `y` or `yes`
+  (ignoring case and surrounding whitespace) goes
+  on, a skill that has not passed its checks asks once more first, and no
+  flag answers for the person; from a pipe, a script or an AI tool's shell
+  the command stops before asking. A skill cannot keep text from the person:
+  the terminal shows the skill's own text, with a visible mark in place of
+  any character that would hide, repaint or not show at all, and says when a
+  file is cut; Wenlan refuses to install or take in a skill with a text file
+  too long to show in full or a `SKILL.md` that is not readable text. An AI
+  tool can list and search but has no tool that installs, takes in or
+  removes, and Wenlan refuses such a request that does not come from the
+  person, or any such request while it listens beyond this computer. A trial
+  run on other data never reads or writes the person's real AI tool folders.
+  Following the owner's OK (2026-11-18): Wenlan tells the person apart with a
+  key it makes on its first start and keeps in a file only this computer's
+  account that runs Wenlan can read (on Windows, the user's own profile
+  folder). The Wenlan app and the `wenlan` command read it and send it with
+  the person's own actions; the page `wenlan open` opens is let in once, and a
+  page opened another way, an AI tool's connection and a teammate's call never
+  have it. The AI side never holds the person key; a yes the person gives
+  through the host's own prompt or the card button is recorded as answered
+  in the AI tool (UX-CHAT-17). A request that says it is the person without the key is treated as
+  any unnamed caller, so it cannot remove a saved rule in one press, install,
+  take in or remove a skill, or accept a card, and history never says "you"
+  for it. There is no sign-in and nothing for the person to do or see. The
+  browser page never holds the key itself, only a token that ends when
+  Wenlan stops, and the `wenlan` command sends the key only to the Wenlan on
+  this computer. The key cannot stop a program that runs under the same
+  account and reads the key file on purpose, nor a program that takes
+  Wenlan's address while Wenlan is not running and receives the key from the
+  app or the terminal. A data folder set outside the user's own profile on
+  Windows, or on a drive that keeps no Unix permissions, may let other
+  accounts read the key; Wenlan says so in its log.
+  Pending owner confirmation (2026-11-17): Wenlan also refuses to install or take in a skill with a text file that holds tag characters (U+E0000 to U+E007F) or direction override or isolate controls (U+202A to U+202E, U+2066 to U+2069); the app's preview writes out every other character that would not show as the same visible mark the terminal prints and says how many there are, a byte-order mark at the very start of a file is not shown, in the app or in the terminal, and does not keep the skill's name and description from being read, and the installed file is always the author's own, that mark included.
+  原文：待 Qi-Xuan 確認。交辦內容（2026-11-17）：AI 工具不能把檔案放進每個工具的資料夾，也不能替人點頭（UX-WHO-2）；當時要求終端機裡由人明確確認，不能有 `--yes`；採用流程後由 2026-11-22 決定取代。本機金鑰的補充（2026-11-18）：說明「現在任何本機程式只要帶上 `x-wenlan-caller: person` 就被當成你」並提議由 Wenlan 第一次啟動時產生只有你的帳號讀得到的金鑰、app 和 `wenlan` 自動帶上、沒帶對的不算你之後，Qi-Xuan 回「要」，再回「那可以」；英文字句待 Qi-Xuan 確認。看不見字元的補充（2026-11-17 交辦，實測發現 6b）：標籤字元和改變文字方向的控制字元直接拒絕，其他看不見的字元在 app 預覽裡標出來；英文字句待 Qi-Xuan 確認。
+  The opt-in writer requires the person’s confirmation for adopting existing
+  skill locations, including a yes in chat bound to the previewed plan when an
+  AI tool runs adoption; restoring the backup requires terminal confirmation
+  by the person (UX-SKILL-15).
+- **UX-SKILL-14** `shipped` When the person explicitly asks for a rule to be
+  saved, it counts at once, with no model and no accept. They ask in an AI
+  tool on this computer ("save this as a rule: ...", which the tool does with
+  `add_rule`) or type `wenlan rules add "<rule>"`; both do the same thing.
+  Either way it is the person's own rule. `add_rule` says that a rule saved
+  for a Space also goes into `AGENTS.md`, as a project rule, in each
+  repository connected to that Space (UX-SKILL-7), unless the Space shares
+  its rules with a team, when the team's approved rules go there instead,
+  and that rules a team approves come only from the Space's Rules page or a proposal approved
+  there.
+  The rule is kept as one line on a page named "Rules I saved", one per
+  Space and one for every Space, and the person's AI tools are told it from
+  then on: `wenlan rules`, `read_space_rules`, and the files of UX-SKILL-6
+  and UX-SKILL-8 all follow. Wenlan cannot know who spoke, so every place
+  that lists the rule says where it was saved from ("saved from Codex",
+  "saved from the terminal") and never "written by you". The tool's name is
+  what the tool reported about itself, and "the terminal" means only that
+  the `wenlan` command was run with no tool name: Wenlan cannot tell who ran
+  it. A tool that calls itself the terminal, you or Wenlan, in English or in
+  the app's Chinese words for them (`終端機`, `你`, `文瀾`), is listed as an
+  AI tool with that name in quotes. One save is one rule of one line, at
+  most 300 characters, and carries the person's own words, which the page's
+  history keeps. The rule is a plain sentence: Wenlan refuses one that an AI
+  tool's own file would act on instead of read (a word starting with `@`, an
+  HTML tag or comment, backticks, a Markdown link, characters that do not
+  show or that reorder the text). It is for the Space the tool or the
+  terminal is working in; for every Space only when asked in so many words
+  (`every_space`, `--every-space`), and with no Space and no such ask it is
+  refused. A tool or terminal limited to one Space (`WENLAN_SPACE`) saves and
+  removes only there. One tool saves at most ten rules a day, however it
+  spells its name, and all of them together at most thirty. Taking a saved
+  rule out is one step, `wenlan rules remove <id>` or `remove_rule` with the
+  person's words, and the files follow; an AI tool removes only the rules
+  saved under its own name, the terminal any saved rule. In the Wenlan app
+  the "Rules I saved" pages are listed under Rules; each saved rule shows
+  where it was saved from and a Remove that takes it out in one press, with
+  no question first. That press is the person's own: it carries no quoted
+  words, and the page's history lists it as a rule they removed. Only a save
+  counts this way: a line an AI tool adds to that page by an ordinary edit gives no
+  rule, a saved line that anyone but the person later changes, a comma
+  included, stops being a rule, and rules Wenlan takes from pages go by the
+  evidence bar and are told after, with Undo (UX-SKILL-51). The setting and a No do not silence a
+  saved rule; `#not-for-ai-tools` on the page does. On a locked page the
+  save waits as a card: only accepting that very card makes it count, and
+  dismissing it drops the save. A teammate's connection cannot save or
+  remove a rule, the page is not sent to the others in a team Space, and
+  Wenlan refuses a save or a removal while it listens beyond this computer.
+  With personal-rule plans, the immediate saved-rule path carries
+  the person's own dictated words only. The rule must be in the words the
+  person said, word for word; capital letters are not compared, so a tool
+  that starts the sentence with a capital is not refused, and the rule is
+  listed as the tool submitted it. An AI-proposed personal rule or change
+  counts as authored by the person once the person confirms that exact change.
+  Record the proposing tool and the person who confirmed it separately.
+  Unconfirmed AI text does not become a rule. `add_rule` must not bypass this
+  confirmation. The one-line, 300-character, plain-sentence limits still apply
+  to a saved rule. After the move, the person's save or removal for every
+  Space changes shared rules and goes in rule history. A tool's save or
+  removal waits for the person to confirm its personal-rule plan. A
+  confirmed preference (UX-CHAT-5) is part of shared rules after the move in
+  the same way only when it is the person's own words, typed or matching
+  what they said: the person's confirm adds it. Otherwise confirmation
+  proposes the rule. An AI tool's confirm leaves the memory unconfirmed
+  and proposes the rule as a plan instead.
+  The capture receipt for such a preference, and the refused confirm, say the
+  person's yes is still needed and name the terminal step (the person's own
+  `wenlan memories confirm <id>` with a typed yes, UX-CHAT-8) as well as the
+  Wenlan app, which is never required. A plan an AI tool's confirm proposed is
+  applied with `wenlan rules review` and `wenlan rules shared apply <plan id>`. `wenlan rules review` shows a plan's expiry as a local time,
+  and `wenlan rules status` lists a waiting plan.
+  原文：選擇卡（2026-11-17 08:29Z）：人在 AI 工具或用 `wenlan` 明確說「存成規則」時立即算數；規則清單顯示是從哪個工具存的；一步就能移除；AI 自己整理出來的規則仍要人點頭。App 裡的補充（2026-11-17 交辦）：「a rule saved through an AI tool or the terminal to show where it was saved from and be removable in one click」；這段補充的英文字句待 Qi-Xuan 確認。細節待 Qi-Xuan 確認：每次一條、最多 300 字、純文字句子；每個工具每天十條、全部合計三十條；沒有 Space 也沒說每個 Space 就拒絕；鎖定在一個 Space 的連線只能存在那個 Space；工具名稱是工具自己報的，「終端機」只代表指令沒帶工具名稱；AI 工具只能用 `remove_rule` 移除自己存的；鎖定頁面上的卡片被拒絕就不算；團隊成員暫不開放。
+
+- **UX-SKILL-15** `shipped` `wenlan rules adopt --dry-run` reads the
+  existing files and links. With the opt-in writer and a running daemon it
+  prints the delivered diff and line counts. It can also list the installed
+  files offline. Interactive adoption shows the same delivered diff and
+  asks the person to type `yes` at
+  their terminal. A changed plan names the part that changed and needs a
+  fresh review. An AI tool may show the preview in chat, wait for an explicit
+  yes, and run `wenlan rules adopt --confirm <plan id>` for that exact plan.
+  If it changes, the person reviews and approves a fresh preview. No `--yes`
+  is offered. Wenlan backs up every destination before writing
+  and replaces the adopted links with managed files or folders.
+  The skill diff uses pinned rulesync's staged output for each tool.
+  If rulesync rejects a skill's frontmatter, or drops or changes a field,
+  Wenlan delivers that skill folder byte-for-byte, keeps the copied file and
+  directory modes, and says why. Skills with internal symlinks stay unmanaged.
+  Unsafe paths and links stay in place with a reason in the plan. Adoption
+  stages the files again and checks their bytes against the approved plan before writing.
+  When a tool rule file holds text that looks like a key, Wenlan records the
+  tool, path and line positions and leaves the file in place. Adoption,
+  sync, review and restore keep those values out of previews and backups.
+  Wenlan also leaves a skill package in place if one of its files holds
+  text that looks like a key, and records the tool and affected file paths.
+  If a setup saved by an older version holds such text in a skill's saved
+  copy, backup or delivery record, Wenlan stops keeping that skill instead of
+  refusing the whole setup. It removes every stored copy of that skill, leaves
+  the tool folders untouched and stops syncing them, and tells the person once
+  which skills it stopped keeping. Such text in rule text or in any other saved
+  path still refuses the setup as before.
+  Tests `rulesync_saved_skill_with_a_key_is_dropped_and_the_setup_loads`,
+  `rulesync_legacy_rule_and_skill_credentials_leave_the_saved_setup_in_place`,
+  `rulesync_leaves_rule_credentials_at_their_original_locations`,
+  `rulesync_pullback_refuses_a_rule_edit_with_credentials_before_review`,
+  `rulesync_keeps_key_shaped_skill_assets_and_accepts_code_references`,
+  and `rulesync_skill_sync_keeps_an_asset_that_newly_contains_a_key`.
+  On Windows, the plan lists linked rule files and skill folders as unmanaged.
+  On Windows, a replacement keeps the destination's access rules, including
+  custom rules. New entries inherit permissions from their folder. A different
+  owner from the account running Wenlan, an integrity label or other security
+  policy, a protected audit list or a detected explicit audit rule, or a failure
+  to preserve permissions leaves the path unmanaged.
+  The preview names any Git worktree that contains a delivery destination.
+  When installed tools get files that do not exist yet, the preview prints
+  one line, `Will also write to: <Tool A>, <Tool B> (N files).`, and leaves
+  it out when every target already has its files. Tests
+  `rulesync_preview_names_tools_that_get_new_files` and
+  `personal_preview_lists_tools_that_get_new_files`.
+  At first setup, Wenlan imports a rule source referenced by a tool's rule
+  file through a Claude import, a symlink, or a generated header that names
+  the source. Each tool keeps its own remaining lines in its Wenlan layer.
+  With no reference, each tool's file becomes its own layer. When tools point
+  to different sources, each source becomes part of its tool's layer and
+  Share can offer their common lines. After import, edits to shared rules
+  happen in Wenlan. Setup is the only time Wenlan reads referenced rule
+  sources. Those files stay in place. Codex's personal skills use
+  `~/.agents/skills`. Wenlan continues to recognize older Codex copies
+  in `~/.codex/skills`. Cursor's own skills use `~/.cursor/skills`.
+  Tests `rulesync_adoption_without_a_shared_source_keeps_only_the_tool_files`,
+  `rulesync_adoption_imports_claude_source_at_arbitrary_path`,
+  `rulesync_adoption_imports_codex_symlink_at_arbitrary_path`, and
+  `ux_skill_26_share_offers_common_lines_from_different_imported_sources`.
+  The preview shows which skills track a verified upstream and which
+  become plain copies. `wenlan rules review` offers available
+  upstream versions for review without changing the master or tool files.
+  Codex adoption replaces a generated header with a Wenlan-managed header
+  when it recognizes the source. The preview shows the header change.
+  With `WENLAN_RULESYNC=1`, adoption also covers the personal folders for
+  Gemini CLI, Antigravity, GitHub Copilot CLI, Cursor, OpenCode, and Muse Code.
+  The initial plan names the tools it skips because their folders are
+  absent. When another tool appears, sync offers it for adoption. The next
+  adoption preview shows the added tool's rule overlay and skills. Approval
+  adds its files to the existing backup and leaves existing deliveries in place.
+  If an addition stops early, sync or restore rolls back that addition and
+  keeps earlier tools enrolled. Gemini
+  CLI owns the delivery to the legacy Gemini rule path and Antigravity's
+  own overlay goes to its config rule path. Cursor receives its personal
+  rules at `~/.cursor/rules/wenlan.mdc`, with the exact always-apply header
+  Cursor requires. On the next delivery after this change, Wenlan removes an
+  old `~/.cursor/AGENTS.md` only when its bytes still equal the last delivery;
+  an edited file stays untouched and is reported once. A Cursor rule file
+  whose Wenlan header changed is left untouched until that exact header is
+  restored. Cursor's automatic loading is still unverified.
+  A skill that exceeds 32 MiB total or 2048 files and directories stays
+  where it is, unmanaged. The preview states the limit it exceeded.
+  An AI session or named agent may run `wenlan rules status`, `wenlan rules
+  status --sync`, and the `wenlan rules review` list. Only the person may
+  restore or answer a review card; adoption in a session needs a confirmed
+  preview. Tests `rules_status_allowed_in_session`,
+  `rules_status_sync_allowed_in_session`, `rules_review_list_allowed_in_session`,
+  `rules_adopt_in_session_needs_confirmed_plan`,
+  `rules_confirmed_adoption_sends_previewed_plan_in_session`,
+  `rules_confirmed_adoption_refuses_changed_plan_in_session`,
+  `rulesync_ai_adoption_requires_the_current_confirmed_plan`,
+  `rulesync_confirmed_adoption_writes_previewed_files_and_links`,
+  `rules_restore_refused_in_session`, and `rules_review_answer_refused_in_session`.
+  `wenlan rules restore` asks the person again and uses that backup to
+  restore the original bytes and link targets. A rule file keeps the
+  original text followed by rules added in that tool, in their authored
+  order. When someone shared a rule from one tool, it stays in the tool
+  where they wrote it. Copies sent only by Wenlan are removed. Bringing
+  in the setup again reads the retained rules from the tool files.
+  Restore leaves a file in place with a reason if it cannot separate the
+  original text and later edits safely, including a rewrite of an original
+  rule. The backup stays available for review.
+  Restore keeps the backup when an unreviewed spelling differs at any point
+  in the path or when a needed parent disappeared outside an approved change.
+  On Windows, restore keeps the backup when it cannot verify its recorded owner
+  or preserve the permissions of the destination it would have to replace.
+  原文（2026-11-22）：「有 CLI，那你就能幫我執行，只在 AI 也要能支援」
+  原文：「我希望能把現有電腦上的一套改成用 wenlan 這套，目標就是減少摩擦和增加開發體驗，包含技能等等這些」（2026-11-20 08:11Z）。英譯待 Qi-Xuan 確認："I want to switch the setup on my current computer to Wenlan's system to reduce friction and improve the development experience, including skills."
+  Tests `ux_skill_15_rulesync_adopt_and_restore_exact_bytes_and_links`, `codex_delivery_reports_its_link_and_managed_state`, `personal_rules_dry_run_labels_skill_sources`, `adopted_skill_updates_share_the_registry_check_without_applying`, `personal_rules_dry_run_previews_the_generated_codex_header_change`, `adoption_replaces_the_codex_header_and_restore_keeps_the_script`, `personal_rules_dry_run_leaves_an_oversized_skill_unmanaged`, `personal_rules_dry_run_names_git_destinations_and_plans_codex_link_replacement`, `rulesync_share_writes_codex_and_cursor_skills_at_their_native_paths`, `rulesync_more_personal_targets_round_trip_with_pinned_binary`, `rulesync_adds_cursor_to_the_existing_adoption_and_restores_every_tool`, `cursor_body_edits_are_promoted_but_header_edits_are_refused` and `cursor_legacy_file_migration_requires_receipt_equality`.
+  Tests `rulesync_restore_keeps_accepted_tool_only_lines_in_byte_order`,
+  `rulesync_restore_blocks_a_settled_rewrite_of_an_original_rule`,
+  `rulesync_restore_then_adopt_keeps_the_rule_tool_only`,
+  `rulesync_restore_rechecks_rule_additions_on_retry`, and
+  `rulesync_restore_keeps_a_shared_addition_only_in_its_donor`.
+
+- **UX-SKILL-16** `shipped` `save_skill` in a local AI tool proposes the
+  skill's text and files; a plain text change to a skill the person already
+  holds goes on by itself and every other save stays a proposal
+  (UX-SKILL-50). `wenlan skills save` saves the source directly when
+  the person runs it. Wenlan offers delivery to enrolled tools for review.
+  Wenlan also detects a new or edited skill
+  in a tool's folder. It offers that content for the current tool or all
+  supported tools. The person's terminal shows the complete proposal and
+  asks for typed `y` or `yes` before accepting it. The review for an edited skill
+  shows the changed files and lists the removed files. A changed adopted
+  file that is too large to preview shows its size and SHA-256 before and
+  after the edit. Existing invisible characters on unchanged lines appear
+  as code points in the preview. Newly introduced invisible characters
+  and bidirectional controls are refused. Only accepted source files
+  are eligible for delivery.
+  Before approval, the review lists each file or directory the chosen scope
+  will create, change, or remove. It also names any saved tool versions the
+  shared version will replace. Content edits keep each existing file's
+  permissions. The review shows any planned permission change per destination.
+  If a destination is blocked or the delivery
+  plan changes before confirmation, Wenlan asks for a fresh review. A tool
+  enrolled later gets its own delivery proposal for a previously reviewed
+  shared skill. On a case-insensitive volume, a case-only rename is shown
+  with both spellings. Restoring the setup brings back the original spelling.
+  On the Skills page (UX-SKILL-42) a new skill found in a tool's folder is
+  answered on its row in one tap (UX-SKILL-25), so the row says before its
+  buttons what Use in all tools changes: one line names the tools it reaches,
+  one line names each tool's own saved version it replaces ("Replaces
+  Cursor’s own version of Ship") or copies it removes, and one line says when
+  a file's permissions change; See changes shows the skill's own text,
+  readable, without diff marks or its front matter (a changed file shows its
+  lines). The answers read "Use in all tools", "Claude Code only" and "Leave
+  it out"; Leave it out says that the tool keeps its copy. Until that is
+  known the answers stay off ("Checking what this changes…"); if it can't be
+  read, Use in all tools stays off and the other answers still work. If a
+  tool's skills folder can't be written, Use in all tools stays off and the
+  row names that tool ("Use in all tools is off: Wenlan can’t write to
+  Cursor’s skills folder."). "Claude Code only" answers in one tap only when
+  it writes nothing; otherwise the row lists the files it changes ("This also
+  changes:") and asks once more. An answer refused because the skill or what
+  it writes changed since the row showed it says "This changed. Check it
+  again." and checks again; any other answer on the page also checks again.
+  Tests `rulesync_skill_agent_proposal_survives_reopen_and_requires_review`,
+  `ux_skill_16_review_needs_one_scope_and_has_no_confirmation_flag` and
+  `UX-SKILL-16, UX-SKILL-25: a new skill says what Use in all tools changes before its buttons, then answers in one tap`.
+
+- **UX-SKILL-17** `shipped` With `WENLAN_RULESYNC=1`, `wenlan rules adopt`
+  previews existing personal MCP servers, hooks and permissions in the tools'
+  default home directories. The person types `yes` to import the listed entries
+  into the local settings source. Refused entries stay in their own tool; the
+  adoption preview and the adopt, share and person sync outputs show at most
+  one summary line with their total. JSON reports counts per tool. Review,
+  restore and status do not print this summary. A kept entry alone does not
+  block a file or make a tool need review. The preview explains skipped files.
+  It keeps supported native environment references, also
+  under names such as `API_KEY` or `Authorization`, because the entry then
+  holds only the variable's name. It checks commands and arguments, and skips
+  credential options and literal values in environment and header maps. A
+  header may hold a plain literal only when it is `Accept`, `Content-Type`
+  or `User-Agent` holding media-type or product text, or an
+  `X-<name>-Source` label. A server started with `npx`,
+  `bunx`, `uvx` or `pnpm dlx` may name one package; any other plain word in
+  its arguments skips the entry. An `oauth` block may hold only a client id,
+  a callback port and scopes; a client secret skips the entry. Wenlan's own
+  server entry, which `wenlan mcp connect` writes into each tool, is neither
+  managed nor reported as skipped, and it does not stop the file from being
+  written. An entry counts as free of keys only when every value matches a
+  named public pattern; anything else may hold a key and stays. Every string
+  in an entry, and every name the person chose, is checked for parts that
+  look like a key: a known key prefix (such as `ghp_`, `sk-ant-`, `glpat-`,
+  `npm_` or `xoxb-`), a Slack webhook path, 16 or more hex characters (a
+  UUID too), 16 or more letters and digits that include a digit, or 20 or
+  more letters in mixed case that do not split into camelCase words
+  (`skipDangerousModePermissionPrompt` is a name; a run of capitals and
+  single lowercase letters is not). Web addresses are checked part by
+  part (host, path, `;name=value`), and so are arguments, headers,
+  permission rules, Codex rule patterns (each word and the whole command)
+  and justifications, Gemini policy prefixes, hooks and environment values.
+  Setting names the catalog itself declares, such as Copilot's
+  `defaultPermissionMode`, are fixed spellings and skip this check. A name
+  the person chose (a server, a setting key) names a thing, not a value, so
+  it gets only the key-looking check: a server named `github-auth` or the
+  setting `apiKeyHelper` passes. One list of credential words marks a name
+  as credential-like, matched as whole words after splitting the name at
+  `_ - . :`, camelCase and digit boundaries: password, passwd, pass, pwd,
+  pw, pin, otp, totp, mfa, cvc, cvv, puk, ssn, secret, token, key, apikey,
+  auth, authorization, cred, credential, cookie, session, session id and
+  account number, and `code` after auth, access, backup, door,
+  verification, otp, pin or recovery (`DOOR_CODE`, `authCode`). One word
+  also counts when it joins two of them (`authtoken`) or ends in password,
+  passwd, secret, token, credential or apikey (`PGPASSWORD`). So `author`,
+  `spinner`, `bypass`, `keyboard`, `tokenizer` and `EXIT_CODE` name no
+  credential, and `DB_PASS` does. A value under a credential-like name may
+  only be an on/off value, an environment reference, a path (as
+  `apiKeyHelper` holds) or a number under a measure such as `_TOKENS`.
+  A credential word followed within three words by a value skips the text;
+  a lowercase word, a path or a flag after it is not a value, so
+  `gh auth status` and `npm run auth:test` pass. In a command (a permission
+  rule, hook, status line or Codex rule), one dash and up to four letters
+  (`-la`, `-rf`, `-xzf`) are switches; a longer cluster or one with a digit
+  or other character (`-phunter2`) skips the entry. A credential option
+  takes no value but a `$VAR` reference: a long flag with a credential word
+  (`--pass`, `--pin`, `--otp`, `--token`, `--auth`, `--key`, `--secret`,
+  `--password`, but not `--session` or `--author`), `-u` or `--user` with a
+  `user:password` value, and a named program's password flag: `mysql` or
+  `mariadb -p`, `sshpass -p`, `redis-cli -a`, `openssl -k` or `-pass`, and
+  `zip` or `7z -P|-p`. Such a flag with no value (`--passWithNoTests`) is
+  fine. After any other flag, the value must be a path, a `$VAR`
+  reference, or text whose words are each letters only, a version such as
+  `v2`, or a number of up to six digits (`HEAD`, `f.tgz`, `4096`); letters
+  and digits mixed in one word, as in `hunter2`, skip the entry. `-u value`
+  and `-H value` stay refused by the older header and user patterns.
+  `NAME=value` before a command is allowed only when the value is a `$VAR`
+  reference, or the name holds no credential word and the value does not
+  look like a key. A hook or status line command may use plain flags, and a
+  flag may take a value only when it is `--agent`, `--agent-name`,
+  `--tool`, `--tool-profile`, `--format`, `--space` or `--session`. Every
+  other word must be a path, a lowercase word without digits, or a number of
+  up to four digits that does not follow a credential word, `lock`, `unlock`
+  or `code`. Some passwords cannot be told apart from ordinary text, so
+  these pass the check and are shared only because the person approves the
+  plain words the preview lists: a password made only of lowercase letters
+  in a command (`notify hunter`, `fixture -e hunter`), a password shaped
+  like a package name after a launcher (`npx -y hunter2`), and a short
+  credential word inside a single-word name (`MYPIN`). A Codex field that
+  names an environment variable (`bearer_token_env_var`, `env_vars`,
+  `env_key`, `env_http_headers` values) must hold an uppercase name such as
+  `OPENAI_API_KEY` that does not look like a key.
+  Gemini's sign-in method (`security.auth.selectedType`) is not a credential.
+  In Claude Code's `env`, a value under an ordinary name is plain when it is
+  a number, an on/off value or text that does not look like a key, such as
+  `ANTHROPIC_MODEL: "claude-opus"`. Under a credential-like name, only a
+  number is plain, and only when its name ends in `_TOKENS`, `_LIMIT`,
+  `_TIMEOUT`, `_MS`, `_SECONDS`, `_PORT`, `_SIZE`, `_COUNT` or `_RETRIES`
+  and token is its only credential word (`API_SECRET_MS` is not plain).
+  `NODE_OPTIONS: "--max-old-space-size=4096"` and `EXIT_CODE: "0"` are
+  plain.
+  A file containing possible credentials
+  can supply safe entries but cannot be written or backed up by personal sync.
+  The backup check reads the raw file as well: a key-looking part anywhere,
+  a value under a credential-like name, or a credential word followed by a
+  value in a comment or text keeps the whole file out of backups.
+  Wenlan neither resolves references nor executes hooks or servers.
+  Wenlan reads Codex hooks from both native files and requires evidence of
+  the OpenCode config generation before using that file. Hard-linked settings
+  files stay unmanaged. `wenlan rules sync` keeps native line endings and
+  file permissions when adding or updating approved entries. A same-name
+  conflict blocks that entry and gives a reason. New entries wait for adoption.
+  An interrupted addition leaves the earlier tools enrolled.
+  A hand edit to a managed entry waits in To review and `wenlan rules review`
+  without a sync. The person keeps it in the originating tool, shares it
+  with the enrolled tools listed in the proposal, or answers No to put the
+  managed entry back. Plain MCP definitions and
+  compatible session-start command hooks can travel. Permission entries and
+  hooks that decide approvals stay local. Changes to an ordered permission
+  policy appear for review. No leaves permission entries and their order
+  in place. An accepted deletion settles that entry's receipt. Restore uses
+  the shared writer and the recorded fragments to undo managed changes while
+  keeping independent edits. If a recorded fragment overlaps a newer edit,
+  restore retains the backup for review.
+  Bring in also previews MCP servers, hooks and permissions from the local
+  rulesync source in Wenlan's rulesync data. One confirmation covers the whole
+  adoption plan. Later staged changes appear in To review and need approval.
+  Existing entries are kept. Conflicts, credentials in the source, symlinks and
+  changed destinations stop the apply. Team and project settings stay outside
+  personal sync.
+  Tests `personal_rules_dry_run_previews_safe_settings_only_with_the_flag`,
+  `personal_rules_setup_requires_interactive_confirmation`,
+  `rulesync_personal_settings_use_home_paths_on_macos_linux_windows`,
+  `rulesync_personal_settings_keep_jsonc_and_toml_siblings_byte_stable`,
+  `rulesync_personal_settings_read_codex_and_gemini_permissions_without_writing`,
+  `rulesync_personal_settings_accept_only_native_credential_references`,
+  `rulesync_personal_settings_keep_public_oauth_fields_and_refuse_a_client_secret`,
+  `rulesync_personal_settings_recognize_wenlan_own_server_without_sharing_it`,
+  `rulesync_personal_settings_keep_a_public_header_label_and_refuse_other_literals`,
+  `rulesync_personal_settings_keep_one_package_after_a_launcher_and_refuse_other_words`,
+  `rulesync_personal_settings_file_check_skips_wenlan_own_server_only`,
+  `rulesync_personal_settings_gemini_sign_in_method_is_not_a_credential`,
+  `rulesync_personal_settings_claude_plain_number_and_switch_settings_are_not_credentials`,
+  `rulesync_personal_settings_flag_values_are_checked_by_shape`,
+  `rulesync_personal_settings_hook_and_status_line_admit_plain_words_only`,
+  `rulesync_personal_settings_codex_variable_fields_hold_only_usual_names`,
+  `rulesync_personal_settings_wenlan_own_server_needs_a_plain_program`,
+  `rulesync_personal_settings_review_inputs_are_refused`,
+  `rulesync_personal_settings_approved_public_settings_pass`,
+  `rulesync_personal_settings_everyday_settings_pass`,
+  `rulesync_personal_settings_native_references_are_backup_safe_but_comments_are_checked`,
+  `rulesync_personal_settings_adopt_review_merge_and_restore`,
+  `rulesync_personal_settings_rejects_literals_in_sources_journal_and_pullback`,
+  `rulesync_personal_settings_summarizes_refused_hooks_and_permissions_without_review`,
+  `rulesync_report_summarizes_kept_in_place_entries_once_when_enabled`,
+  `rulesync_personal_settings_review_preserves_native_approval_and_mode`,
+  `rulesync_personal_settings_restore_owns_only_recorded_entries`,
+  `rulesync_personal_settings_journal_keeps_the_prior_setup_recoverable`,
+  `rulesync_personal_settings_uses_native_opencode_and_inline_codex_shapes`,
+  `rulesync_personal_settings_blocks_only_the_conflicting_entry_and_retries`,
+  `rulesync_personal_settings_stays_home_scoped_and_offers_new_entries`,
+  `rulesync_settings_changes_wait_in_to_review_without_sync` and
+  `ux_skill_17_rulesync_settings_merges_servers_and_only_previews_staged_additions`
+  and `UX-SKILL-22`.
+
+- **UX-SKILL-18** `shipped` With `WENLAN_RULESYNC=1`, the personal
+  adoption plan includes existing slash commands and subagents at their
+  native tool paths. Wenlan keeps every field and uses the original bytes
+  when pinned rulesync changes a file. The plan explains byte copies and
+  unsafe paths that stay unmanaged. Sync offers additional files and
+  tools for adoption into the existing backup.
+  Only ASCII file and directory names qualify. The plan explains skipped
+  names, including aliases of a recorded path. It keeps Unix files and
+  directories with extended ACLs or ACL extended attributes unmanaged.
+  On macOS this also covers access controls attached to a symlink itself.
+  On Windows, replacements follow the permission-preservation rules in
+  UX-SKILL-15. Wenlan stages new personal files beside their destination
+  so they inherit access rules from the destination folder.
+  A hand edit or removal appears in `wenlan rules review`.
+  The person can keep it in the originating tool or share it with enrolled
+  tools that read the same format. Commands and subagents that were already
+  there before adoption reach the other tools through `wenlan rules share`
+  (UX-SKILL-26). Any `$` or `!` in a command keeps it in
+  its own tool because the characters can introduce argument expansion or
+  shell execution. Tool-specific fields and Codex TOML subagents can also
+  keep a file in its own tool.
+  Wenlan skips an alias of a recorded destination, including after deletion.
+  A separate version or pending edit needs its own decision. Before asking
+  for confirmation, `wenlan rules review`
+  shows the selected source, each file or directory to create, replace or
+  remove with its permissions, and why each other enrolled tool is skipped.
+  It spells out when an all-tools review only affects the source tool.
+  Restore uses the original bytes, modes, and link targets and removes empty
+  directories created for delivery. A native skill, command, or subagent that
+  exists only in one tool stays there. A retry compares already-restored originals
+  with the backup and retains it if anything differs. If an interrupted deletion
+  displaced a file with changed bytes, permissions, or links, recovery reports a
+  conflict and puts the file back when the destination is vacant. The plan reports
+  that the eight tools have no global ignore destination.
+  Tests `ux_skill_18_personal_rules_dry_run_lists_commands_and_agents_only_with_the_flag`,
+  `rulesync_personal_commands_and_subagents_round_trip_through_review`,
+  `rulesync_personal_files_offer_new_sources_without_restoring`,
+  `rulesync_personal_file_sharing_protects_other_versions_and_stale_decisions`,
+  `rulesync_personal_file_links_and_directory_modes_restore_exactly` and
+  `rulesync_personal_files_use_pinned_rendering_and_byte_copies`,
+  `rulesync_review_displays_the_selected_plan_before_asking_for_yes` and the
+  `rulesync_round4_` and `rulesync_round5_` regression groups.
+
+- **UX-SKILL-19** `shipped` When local rules setup is enabled, the Rules and
+  Skills pages have no tabs. The Rules page header reads Rules · New · "⋯".
+  Under the title one line shows the logos of the tools that use the rules,
+  "Used by 8 tools", and a pill "N need you" whose N is exactly the number of
+  rows in the one list under it (UX-SKILL-25); with nothing waiting the pill
+  and the list are gone and the line reads only "Used by 8 tools". Pressing
+  the line shows each tool's chip and the last background check. The line
+  counts only managed tools. On Skills, the Shared count comes from the
+  daemon's readback of skills present in every managed tool; withheld or
+  failed deliveries do not count. A tool that needs the person is no row of its
+  own: its waiting change is a row of the list, and a tool with no card to
+  answer gets a row only when its rules file is held as it is (a link, a key,
+  unreadable), with the reason and its one step. A tool not managed yet is no
+  row: Bring in sits in the "⋯" beside New, with Restore. A tool that
+  keeps its own version needs nothing and keeps its line under the list
+  (UX-SKILL-37). On the Rules page Sync now appears while the daemon says a
+  sync is needed for a reason a sync can fix (shared rules not yet delivered
+  to a file nobody needs to answer for, a failed write, pending or staged
+  changes, or a tool edit with no card) and some tool that is neither held nor
+  waiting for an answer can take the write. A held file (a linked file can
+  stay so for good) or a review waiting for the person (a tool's card, a
+  scope or shared-rule proposal, a skill review, a settings change) alone
+  never shows it; its own row says what to do. The line Wenlan leaves after it
+  added or took out rules by itself (UX-SKILL-51) sits above the list as one
+  quiet line with Undo: it is not a row and is not counted in the pill. Under the list, one tile grid
+  shows shared rule groups in file order, then each tool's own rules,
+  read-when-needed items, Space rules pages and other rules pages. Tiles show
+  a plain-text preview, rule count when nonzero, and a chip saying where the
+  rules apply: a shared tile (every tool, every Space) carries no chip,
+  as shared is the normal case and only exceptions are marked; the Space's
+  name for a rules page of one Space (the Space the page list reads from the
+  page). A rules page with no Space carries the tag Page and no chip, and sits
+  under the Pages filter. A tile
+  whose rules only some tools get shows those tools' logos (a tool with no
+  logo by its name), with "Only in Claude Code" on hover and in the tile's
+  accessible name, and a Read when needed tile keeps those words and shows the
+  logos beside them ("when we say only in, can it just be icon rather than
+  text?" 2026-12-09).
+  Filter chips show "All", which the page opens on, "Shared", "Only some
+  tools" (the tool tiles and the read-when-needed items for some tools; shown
+  when there is one), "Pages" (rules pages in no Space, shown when there is
+  one) and each Space that has a rules page, with rule counts, so the chips
+  after All always add up to All; a "Tools" chip opens a second row
+  with All tools and each managed tool with tile counts, and the chips behave
+  as on the Skills page (UX-SKILL-42), including the line shown when they
+  leave no tile. A search box above the chips
+  narrows the tiles as the person types, by a tile's title, its tag and the
+  rules inside it, the same way as on the Skills page (UX-SKILL-42); when
+  nothing fits the page says "No rule matches “<words>”." with a Clear search button beside it. Shared and unrestricted
+  read-when-needed tiles appear for every tool; restricted items appear only
+  for their tools, and Space and page tiles appear only under All. A store
+  tile opens its rules as a tab, the way a doc opens: in the tab strip, taking the
+  content area, with the same Back, Forward, close and Recent as a doc, laid out as a
+  doc page (the name as the title, where the rules apply in
+  words: the quiet "Shared" chip, the Space's name, or "Only in Claude Code" in
+  place of the logos, and a Read when needed tile keeps its tag with the tools named in it; the rules read as Markdown).
+  There is no panel beside the list and no row that opens inside it. Back
+  returns to the list with its filter, search and place as they were. A tab
+  whose rule is no longer there says so in one line, with a way back to
+  the list, never a blank tab. A Space or page
+  tile opens its page. ("no panel at all", 2026-12-09, after "I want not just a dropdown when click in...") The header, the chips and each tile count rules,
+  never tiles, and agree (UX-SKILL-55). A rule is a list item:
+  "-", "*" or "+" bullets or numbered lines. Only a group with no text at
+  all (an empty General) is left out, so prose with no list item still shows.
+  A group whose whole text is one short label with no rule ("PR proof") is no
+  tile: it joins the group after it, or before it when it is last; a text of
+  nothing but such a line keeps it as its tile. Tiles in a
+  row keep one height with their chips right under the text, not at the foot.
+  Skills never show on the Rules page,
+  and neither does anything waiting on a skill (a new skill, a tool's edit of
+  a skill, command or agent, a new version): they are rows on Skills
+  (UX-SKILL-42); a tool's edit of a rules file stays on Rules. When an
+  answer waiting on Skills holds back a rules change (the plan skips a tool
+  until its new skill is answered), Rules says so in one line under the list,
+  "Waiting on 1 skill answer · Open Skills", instead of a skip line. A tool
+  mark whose only waiting items are skill items says so ("Claude Code waits
+  on a skill answer. Open Skills") and opens Skills. The
+  overview has no per-rule source yet, so an open group shows its rules
+  without "from <page>" under each (UX-SKILL-11 still applies on a rules page).
+  Reading the page makes no tool changes. An amber exclamation mark on a tool
+  that needs review opens that tool's row on Rules. Turning setup off
+  hides the setup controls and cards. Busy is never empty: when the daemon
+  says Wenlan is busy, a list or total already on screen stays; before the
+  first answer one line reads "Wenlan is busy. Trying again…" while the page
+  tries again with growing waits, and no pill, list or "No rules yet" shows.
+  Loading is never empty either: until the first status read and the rules
+  read answer, a quiet "Loading rules…" line stands in for them, and "No
+  rules yet" shows only once the reads have answered with nothing.
+  The tries stop after about two minutes, and the line then reads "Wenlan is
+  still busy. Try again in a minute." with Try again. Only busy keeps what is
+  on screen: any other failed refresh shows its error with Try again even
+  when older data is shown, the review list's old rows go, and a failed
+  status refresh ("Couldn’t refresh. This may be out of date.") takes away
+  the pill and Sync now. A busy read of the Spaces marks only the Spaces row
+  as loading; the other rows show, and the pill counts only rows that can be
+  answered. An answer that meets busy says "Wenlan is busy, so nothing
+  changed. Try again in a minute." and leaves its row in place.
+  Qi-Xuan chose Build it on the revised Rules page sketch, 2026-12-02 06:08Z.
+  The owner on tool-specific rules: "my goal is to not having tool specific skill/rule/plugin as much as possible. Make tool-specific only if needed and sufficiently justified" (2026-12-09).
+- **UX-SKILL-20** `shipped` A rule-line scope card says once that the edit already
+  applies in its tool. It offers Use in all tools first and Keep in that tool
+  only second; Use in all tools is left out when it would share the tool's
+  own lines or empty the shared rules. A card whose edit drops or changes a
+  shared line also offers Put the shared rules back (UX-SKILL-37). A conflict
+  card offers the same choices in the same order, followed by No. It says
+  “No puts <tool> back to the earlier version” (“選「不要」，<tool> 改回原本的版本”),
+  naming every affected tool when edits compete. The terminal calls that
+  answer `revert`. The app previews the selected choice and asks for
+  confirmation.
+  Tool-only edits with a known overlay skip this card, and so does a plain
+  list line added to a tool's own rules file: it goes to every tool with Undo
+  (UX-SKILL-10). Anything else (a deletion, an edit to a shared line, a line of
+  prose, a heading, a code block, a file that holds a key, a tool set up alone,
+  a conflict) still raises the card.
+  An open scope card does not stop a personal rule change: the plan keeps
+  that tool's edit, every tool gets the change, and the card stays open with
+  both choices. A change to the same lines is refused and names the card; a
+  file edited again since Wenlan last saw it still holds back that tool;
+  restoring the setup still waits for the card. After Keep in that tool only
+  on an edit that drops or changes a shared line, that tool keeps its own
+  version of its rule file (UX-SKILL-37). A change to that tool's own layer is
+  refused with the step that frees it: only the person, never an AI tool, can
+  use the shared rules again in that tool; restoring a version from history
+  applies to every other tool and leaves that tool as it is. An AI that proposes
+  a change gets these reasons as written, plus "No rule change was applied."
+  unless the reason already ends "nothing changed.", never a generic failure.
+  Tests `rulesync_conflict_review_refuses_dismiss_and_suggests_revert`,
+  `a_scope_card_kept_in_codex_leaves_its_file_and_never_blocks_the_others`,
+  `a_fixed_rule_state_refusal_reaches_the_ai_and_free_text_does_not`,
+  `an_open_tool_edit_card_does_not_block_a_rule_change_and_stays_answerable`,
+  `a_rule_change_touching_the_line_an_open_card_edited_names_the_card`,
+  `a_newer_hand_edit_after_an_open_card_still_leaves_that_tool_alone`,
+  `restoring_the_setup_still_waits_for_an_open_tool_edit_card`,
+  `after_sharing_an_open_card_the_next_rule_change_needs_no_card`,
+  `ux_skill_37_a_scope_card_that_leaves_the_shared_rules_can_put_them_back`,
+  `ux_skill_37_a_history_restore_leaves_a_kept_tool_and_restores_the_rest`,
+  `rulesync_review_lists_only_applicable_rule_answers`, and
+  `rulesync_scope_dismiss_matches_tool_only_through_watch_delivery`.
+- **UX-SKILL-21** `shipped` An available adopted skill update is a line of
+  the new-versions row on the Skills page (UX-SKILL-42), never a badge on the
+  skill's own line. Finding a release keeps the adopted version in place.
+  Skip applies to that release, and Update is UX-SKILL-41.
+- **UX-SKILL-22** `shipped` Bring in appears before adoption and opens the
+  daemon’s plan with affected tools, counts, reasons for skipped items,
+  and settings changes. For each referenced rule file Wenlan finds, the preview
+  names the file and says it will stay in place after import. Approval binds
+  the entire plan. Restore asks again and says later edits stay for review.
+- **UX-SKILL-23** `shipped` Rules setup renders daemon messages from
+  localized codes. A missing or unknown code shows a generic message.
+  Cards, previews, adoption details and feedback hide paths and file names
+  in labels, except for Exact in review-row See changes. Rules use the tool name alone and omit the label when the card title
+  already names the tool. Skills, commands and subagents add the item name to
+  the tool or shared setup label. Outside review-row See changes, previews show removed
+  and added lines with a minus or plus and a red or green tint, and mask
+  paths in the changed text, except that the Bring in preview shows a Markdown file's name and the rule's Wenlan path (UX-SKILL-29). Localized notes explain other changes. The
+  final newline note appears only for a newline-only change.
+- **UX-SKILL-24** `shipped` The daemon checks every two minutes and the open
+  Rules view refreshes Status and To review. The round skips a held setup lock.
+  It notices tool edits before attempting delivery. An open tool review,
+  interrupted stage, or blocking skill proposal stops all tool writes in that
+  round. Changed receipts surface for review. A clear round delivers approved
+  content through the same writer as Sync now.
+  Sync and the background check deliver the rules saved in Wenlan. For a
+  setup that previously followed an external source, the next sync keeps the
+  saved rules and tool files as they are. Status says once that shared rules
+  are now edited in Wenlan.
+  Tests `rulesync_watch_delivery_open_card`, `rulesync_watch_delivery_busy_lock`,
+  `rulesync_watch_delivery_receipt_mismatch`, `rulesync_watch_delivery_positive`,
+  `ux_skill_24_sync_and_watch_ignore_changes_to_the_imported_rules_file`, and
+  `ux_skill_24_legacy_source_followers_keep_their_rules_and_get_one_status_notice`.
+
+- **UX-SKILL-25** `shipped` Local rules setup uses the same action names in
+  the app, CLI help and command hints: Bring in, Status, To review and Restore
+  (搬進來、狀態、待確認、還原 in Traditional Chinese and 搬进来、状态、待确认、还原
+  in Simplified Chinese). The CLI verbs are `wenlan rules adopt`,
+  `wenlan rules status`, `wenlan rules review` and `wenlan rules restore`. In
+  the app, Bring in is a button only before the first adoption; afterwards
+  it sits with Restore in a "⋯" menu, and Bring in shows there only while a
+  tool is not managed. Status is the line under the title (UX-SKILL-19).
+  On the Rules page what waits is one list with no heading of its own, and
+  its count is the pill on the status line, equal to its rows. Each row can
+  be decided at a glance: its title says what yes does, one short line under
+  it gives the outcome or where it came from, and its buttons sit in one
+  tidy row under the text. When the answer needs no reading, the answer
+  buttons are on the row itself; otherwise the exact text stays behind the
+  row's button. Names are shown as people write them ("Harness retro", "PR
+  proof"), from a rule's When line or title rather than its file name. At
+  400px wide no English line wraps: a tool list too long for the row
+  shortens to "Claude Code, Codex and 5 more".
+  One row per thing to answer, one open at a time, opening in place: a plan
+  an AI tool proposed ("An AI tool suggests 1 change to your shared rules", with no
+  tool brand · Apply · See changes · No, the order of every ask, UX-SKILL-55): closed, one line names the tools it updates ("Updates Claude
+  Code, Codex, …"), short lines say what it changes, such as "Changes 3
+  groups of the rules every tool gets", one line per "Also does" step and
+  one line per reason for the tools it skips; See changes defaults to readable
+  plain text, grouped into additions, removals and changes. A remembered
+  Plain / Exact switch applies to the whole opened area; Exact shows each file
+  under its tool and base file name, with home paths shortened. Plain omits
+  front matter, headings, markup and paths, and shows description changes as
+  a sentence. If no readable text remains, localized notes explain the change.
+  See changes also shows the
+  text, each part under where it goes ("Shared rules", "Claude Code only",
+  "Read when needed", with each read-when-needed rule named once by its short
+  name, "Add “UI verification”", and its When line under it, at most two
+  lines), and Apply
+  takes the steps too, so the card of a removed file a step puts back folds
+  into the plan's row and is not listed twice, while another removed file of
+  that tool keeps its own row. A deleted rules file reads the same as the
+  plan step that would put it back ("Put back Muse Code’s missing rules
+  file", "If you leave it, Muse Code gets no rules.") and is answered on its
+  row: Put it back or Leave it. A new skill found in a tool ("New skill:
+  Ship") shows the first sentence of what it says it does, then what Use in
+  all tools changes (UX-SKILL-16) and a See changes link, then Use in all
+  tools, Claude Code only and Leave it out in one row (a tool name too long
+  for that row reads "This tool only"). A tool's edit of a command or
+  subagent keeps its Review, preview and confirm (UX-SKILL-20), as does a tool's edit of a skill on Skills
+  ("Claude Code changed the skill Harness retro", "Use it in all tools, keep
+  it in Claude Code only, or undo it."); a settings change opens with Review,
+  and its answer is then the one tap. All Spaces with
+  rules from pages are one plain card ("New rules from your pages", "Design
+  and Reading have 4 new rules. Rules apply only in their own Space unless
+  tagged Every Space." · Accept all · Go through them · No, UX-SKILL-55). Go
+  through them opens every Space ("writing · 18 rules") with all its rules
+  shown and Accept or Skip only; Accept all runs that Space's Accept for each
+  listed Space and is the person's own yes for every Space shown; No leaves
+  them all out. A plan's parts say what each
+  part changes in counts ("Shared rules: 3 updated", "Claude Code and Codex
+  only: 2 updated", "Read when needed: 4 added"). There is no "Move N rules" row:
+  Wenlan moves them (UX-SKILL-52), and the Spaces row's Accept records the
+  library yes (UX-SKILL-1). Where a plan has "Also does" steps, the row lists them
+  ("Puts back Codex’s missing rules file") and the card of a removed file a
+  step puts back folds into it, listed once. It
+  is listed unless a tool blocks it outright: a tool that needs review first
+  is skipped and the others still get the rules, so the row stays and says
+  in one line per reason who is skipped, the same way the plan does. A tool
+  skipped until a row of the list is answered is said once, on that row
+  ("Rule changes skip Muse Code until you answer this."), not on each change
+  it holds back; a file held another way says how ("Skips Cursor: its rules
+  file links elsewhere."). Its
+  why line says where the rules come from ("From your pages and accepted
+  Space rules."), so accepting Spaces can raise its count. An answer that
+  went through takes its row off the list at once (with any card it answers
+  too), then the list, the status and the rules are read again; an answered
+  skill proposal is not checked again. With saved rules that can't be read, the list still shows
+  what doesn't need them, such as the Spaces row. With nothing waiting,
+  nothing shows. The Skills page has the same status line, pill and one list
+  for its own rows (UX-SKILL-42), and no banner.
+  Qi-Xuan chose Build it on the revised Rules page sketch, 2026-12-02 06:08Z;
+  the row titles, buttons on rows and 400px fit follow the first-time-user
+  review of the shots, 2026-12-02.
+  Tests `UX-SKILL-25: names and orders the setup actions` and
+  `ux_skill_25_rulesync_action_hints_parse_with_the_real_cli`.
+
+- **UX-SKILL-26** `shipped` After adoption, `wenlan rules share` offers rule
+  lines, skills, commands, subagents and MCP servers a person already had in
+  one tool to every managed tool that supports that kind. Sharing keeps
+  existing skills, commands and subagents intact, including different items
+  with the same name. Portable overlay lines move to the end of the shared
+  rules and leave each overlay that held them. Each distinct line is offered
+  once, and lines already shared are left in place. The preview reads the
+  current reviewed rule files. Each tool keeps its tool-specific lines,
+  legacy Claude imports with recorded origins, and sections under a local
+  heading or lead-in.
+  The short preview shows each moving line, shortened when needed to fit
+  100 columns, and summarizes lines that stay. `--details` explains each
+  line that stays. A line that may hold a credential stays local. Details show
+  its tool or source file and line number. Wenlan can share lines from the
+  other tools while a rule file waits for the person to move the credential
+  out and review the file.
+  `--details` numbers portable lines. The person can keep any of those lines
+  locally with `--keep-rule N[,N]` in the same preview and confirmation.
+  The plan ID binds the saved shared rules, numbered lines, keep choices,
+  and reviewed versions of the tool files. Confirmation saves the selected
+  lines in Wenlan and delivers them to the managed tools. Restore uses the
+  adoption backups and preserves added rules in their originating tools.
+  Safe personal MCP
+  servers in managed tools are offered even if Wenlan does not yet manage the
+  entry; on confirmation they are first adopted with the usual receipts and
+  backups. Project-scoped servers stay out of this share. The preview lists each
+  tool with its counts, counts items every tool already has, and summarizes
+  items that stay by reason. `--details` lists the item names and a line
+  "Stays in <tool>: <item>: <reason>" for each item that cannot travel;
+  a subagent with several reasons has one line with the affected tools.
+  JSON retains the full list. Items stay for reasons including a same-name
+  item with different content (never replaced), a command with `$` or `!`,
+  an MCP server a tool cannot represent, or a settings layout that would
+  retain a nearby comment in a restore record. A refused MCP server is named
+  when its name passes the safety check, with its file when another file has
+  the same name; a key-looking name is never shown.
+  Kinds a tool has no place for are left out without a line. An MCP server
+  travels only when it passes the safety check and refers to keys through
+  environment variables; Wenlan rewrites a reference into each tool's own
+  syntax (`${VAR}`, `${env:VAR}`, `{env:VAR}`, Codex `env_vars`,
+  `env_http_headers` and `bearer_token_env_var`). A server that may hold a
+  literal key stays in its original tool as described in UX-SKILL-27. Wenlan
+  never edits a shell profile. Only files Wenlan may write receive copies.
+  The person types `y` or `yes`; an AI session shows the person
+  `wenlan rules share --dry-run` and runs
+  `wenlan rules share --confirm <plan id>` after they agree, and a plan id
+  from an older preview is refused. Confirmation applies the destination
+  entries in the approved plan. An entry whose source changed stays in its
+  own tool. Other copies go through the same backup as adoption, so
+  `wenlan rules restore` removes them. A second run says
+  "Nothing to share". In the app, sharing is Use in all tools (UX-SKILL-20,
+  UX-SKILL-42).
+  Hooks travel too, between Claude Code and Codex, when the hook runs at
+  session start or the end of a turn, as a group of plain commands with no
+  matcher, variable or relative path. A later change to a shared hook goes
+  through the usual review card and replaces its copy; when the copy cannot
+  be told apart from other unnamed hooks there, it stays as it was. Hooks around tool use, prompts or
+  permissions stay in their own tool with that reason, and Wenlan's own
+  installed hooks are neither shared nor listed. The preview names each hook
+  by its event and command. Hooks run commands, so only the person's own yes
+  in their terminal copies one (the CLI tells an AI tool apart by its session
+  or agent name): on the AI confirm route every hook copy is
+  left unmade and the result says only the person can share it. An AI caller
+  cannot review a changed hook either; `wenlan rules review` says only the
+  person can, in their own terminal.
+  Tests `ux_skill_26_rulesync_share_copies_lifecycle_hooks_only_on_the_persons_yes`,
+  `ux_skill_26_rulesync_share_offers_each_item_to_every_supporting_tool_and_restores`,
+  `ux_skill_26_rulesync_share_moves_common_rules_and_preserves_tool_only_files`,
+  `rulesync_share_offers_other_tools_rules_when_a_live_tool_file_holds_a_key`,
+  `rulesync_adoption_does_not_duplicate_shared_rules_via_a_protected_claude_import`,
+  `rulesync_share_classifies_imports_tool_references_and_empty_headings`,
+  `rulesync_share_redacts_a_credential_even_in_a_tool_line_or_key_block`,
+  `rulesync_share_requires_a_client_that_can_preview_rule_lines`,
+  `rulesync_share_keeps_numbered_rules_and_redacts_credentials`,
+  `rulesync_share_can_keep_every_numbered_rule_without_writing_tool_files`,
+  `rulesync_share_refuses_stale_rule_files_and_binds_the_line_set`,
+  `rulesync_share_refuses_a_projection_that_drops_a_local_line`,
+  `rulesync_share_redacts_http_credentials_before_building_approval`,
+  `rulesync_share_reclassifies_accepted_edits_and_binds_the_donor_revision`,
+  `rulesync_share_mid_batch_conflict_restores_peers_and_keeps_the_old_receipts`,
+  `rulesync_share_keeps_scoped_sections_and_preserves_repeated_lines_in_order`,
+  `rulesync_share_keeps_flattened_imports_local_with_or_without_saved_provenance`,
+  `rulesync_share_never_writes_back_to_an_imported_source`,
+  `ux_skill_26_share_offers_common_lines_from_different_imported_sources`,
+  `rules_share_short_preview_shows_each_moving_line_at_terminal_width`,
+  `ux_skill_26_rules_share_keep_rule_reaches_preview_and_confirm`,
+  `ux_skill_26_rulesync_share_adopts_unmanaged_mcp_before_projecting`,
+  `ux_skill_26_rulesync_share_names_an_unmanaged_unsafe_server`,
+  `ux_skill_26_rulesync_share_names_refused_servers_without_exposing_unsafe_names`,
+  `rulesync_share_jsonc_comment_never_enters_a_restore_receipt`,
+  `rulesync_share_rereads_unmanaged_donor_before_enrolling_copies`,
+  `rulesync_share_confirm_writes_only_approved_entries_in_the_destination`,
+  `rulesync_share_sorts_refusals_after_redacting_names`,
+  `ux_skill_26_rules_share_short_preview_summarizes_distinct_stays`,
+  `rulesync_share_keeps_a_codex_server_with_a_key_in_a_name_field`,
+  `rulesync_share_leaves_a_different_item_with_the_same_name`,
+  `rulesync_status_counts_mcp_servers_adopted_in_place`,
+  `rulesync_personal_settings_translate_environment_references_between_tools`,
+  `rulesync_personal_settings_mark_a_written_key_and_keep_it_out`,
+  `rules_share_in_session_without_confirm_only_previews`,
+  `rules_share_in_session_applies_the_confirmed_plan`,
+  `rules_share_in_session_refuses_a_stale_plan_id`,
+  `rulesync_share_never_copies_a_server_url_with_a_key_in_its_path`,
+  `rulesync_share_stores_no_password_from_a_permission_rule`,
+  `rulesync_share_backs_up_no_codex_file_with_a_literal_password`,
+  `personal_rules_setup_requires_interactive_confirmation` and
+  `ux_cli_8_setup_share_previews_numbered_rules_and_uses_one_yes`.
+
+- **UX-SKILL-27** `shipped` An MCP server with a literal key in an env,
+  header or token field stays in its original tool, including when the person
+  confirms sharing. A server with environment references remains shareable;
+  Wenlan translates and checks each reference for the destination tool.
+  Each surface shows one line per refused server:
+  "<server> keeps its key in <tool>, so it isn't shared. Put the key in an
+  environment variable and refer to it as ${NAME}; then it's shared to the
+  tools that can read an environment reference." Use "A server" when the
+  name is unsafe to display.
+
+  Existing key-copy receipts remain available. Status compares each old copy
+  with its source; restore removes it only when it still matches. Interrupted
+  writes are reconciled from their saved intents. Existing copies are not
+  removed by this change. Tests include
+  `ux_skill_27_rulesync_share_leaves_literal_keys_on_yes_and_shares_references`,
+  `ux_skill_27_rulesync_share_unmanaged_key_stays_on_confirm_and_stores_no_value_or_hash`,
+  `rulesync_personal_settings_translate_environment_references_between_tools`,
+  `ux_skill_27_rules_share_in_session_without_confirm_only_previews`,
+  `rules_share_reports_kept_in_place_counts_once`, `RulesSetup.test.tsx`,
+  `ux_chat_17_the_host_prompt_accept_turns_it_on`,
+  `ux_skill_27_rulesync_sync_keeps_an_old_copy_until_restore`,
+  `rulesync_status_checks_key_share_receipt_against_live_source_and_destination`,
+  `rulesync_restore_keeps_a_key_copy_the_person_changed`,
+  `rulesync_interrupted_key_share_is_claimed_when_the_copy_landed`,
+  `rulesync_key_share_post_rename_intent_becomes_a_receipt` and
+  `rulesync_interrupted_key_share_is_dropped_when_the_copy_is_not_there`.
+
+- **UX-SKILL-28** `shipped` Personal shared and tool-specific rules have one
+  editable store in Wenlan. A proposal changes no rule or delivered file. If
+  the request names no layer, the AI asks which layer before proposing. All
+  shared and tool-layer edits proposed in one request form one plan, with one
+  diff and one person confirmation; they apply together or not at all and make
+  one undoable history entry. The plan shows each layer, affected tools and
+  safe before and after text. A changed or expired plan needs a fresh preview
+  and answer.
+  Applying and restoring a plan is a person-only interactive terminal action;
+  an AI tool may read and propose. History keeps the author, proposing tool,
+  confirmer, layer and time when known, and leaves unknown values unknown.
+  Restoring a history entry previews its change and creates a new entry.
+  Bringing rules in follows a line that points to a Markdown file and makes
+  that file a read-when-needed item (UX-SKILL-29). Changes to page rules come
+  in a later PR.
+  Tests `ux_skill_28_plan_applies_shared_and_overlay_with_origins`,
+  `personal_rule_plan_expiry_requires_a_fresh_preview`, and
+  `personal_rule_history_restore_applies_as_one_new_history_entry`.
+
+- **UX-SKILL-29** `shipped` Long guidance that applies only in some situations
+  lives in one Wenlan file per item, not in every session's rules. Each item has
+  a name, a "when" sentence ("Before opening a pull request") and its full text.
+  Every enrolled tool's always-loaded rules get one line per item: "Before X,
+  read <path>", with a period, colon, comma or semicolon at the end of the
+  "when" sentence left out. An item can be only for some tools; only those tools get its
+  line, and a tool that is not set up gets nothing. The AI proposes an item and
+  the person confirms it through the same one plan as other rules. The card is
+  titled by what it does with the "when" sentence (Add "…", Remove "…", Change
+  "…"), says once which tools it reaches, and its diff shows only the rule's
+  text; the main button says the same verb (Add rule, Remove rule). The Rules
+  page lists the items read-only after the other groups, each by its "when"
+  sentence, with the full text when opened. Editing the file by hand becomes a
+  proposal titled '"…" was changed outside Wenlan' that the person answers:
+  Keep new wording, or Go back. If the item was changed in Wenlan and its
+  file was edited meanwhile, Wenlan refuses to deliver it and keeps the file;
+  other items still deliver. Wenlan never overwrites a file at that path it did
+  not deliver. A line points to its file only while that file is in place as
+  Wenlan delivered it: a foreign file, a link, or a failed write at one item's
+  path drops only that item's line, with a notice, and everything else still
+  delivers; the next sync tries again. Editing a generated line in a tool's
+  rules is refused with "change it on the Rules page"; edits to the person's
+  own lines next to it still work. Team sharing leaves these items out.
+  Bringing rules in for the first time follows a rule line that points to a
+  Markdown file ("Before opening a pull request: read `rules/pr-proof.md`",
+  also "see" and a Markdown link, with words after the path that only
+  qualify it, such as "first"; a sentence that goes on with another clause
+  or another path after the path stays as text, so nothing in it is lost). A comma
+  works in place of the colon when the sentence starts with a word that says
+  when ("Before, After, When, Whenever, While, During, If, Once, For, To, On":
+  "Before a merge, read `rules/merge.md`."). Each sentence of a line is read on
+  its own (a sentence ends before a capital letter, not after an
+  abbreviation such as "e.g."), so a line with two pointers brings in both
+  files; a numbered list item counts like a bulleted one. The path is
+  relative to the folder of the file holding the line, or starts at `~/`.
+  Each pointed file that exists becomes an item: its name comes from the file
+  name, its "when" sentence from the words before the colon or comma, and its
+  text from the file. A home folder at the start of a path is written as `~` when it is
+  the person's own (their home, or the same account name elsewhere, such as
+  `/Users/ada` for `/home/ada`) and as "[another home folder]" when it is
+  anyone else's. The pointing sentence is dropped, since the item's own
+  pointer replaces it; any other sentence on that line stays where it was. Only `.md` files inside the folders of the tool rule files and
+  the shared rules are followed; on macOS and Windows two spellings of one
+  file are one file. A web address, a file outside those folders, a rule file
+  or a command or subagent Bring in already takes, a bare file name that is
+  not there ("Tip: read CONTRIBUTING.md"), a line whose file Wenlan cannot
+  tell, and another line pointing to a file already brought in with another
+  "when" stay as text with no row. A pointed file's own pointers stay as
+  text, and a tool added later keeps its lines as written, as does a tool
+  that keeps its own version of its rule file (UX-SKILL-37), also when it
+  uses the shared rules again. Each other refusal
+  is a row under "Left as they are: files your rules point to", which says
+  once that the lines pointing to them stay as written. A row is the file name
+  and a short reason, without the file's text: missing, unreadable, a folder,
+  not plain text, a link or linked folder, over 64 KiB, empty, looks like it
+  holds a key, a hidden folder, a skill, a path Wenlan cannot follow (`~` in
+  a part), a name Wenlan cannot use or another item already has, a file
+  already at the item's Wenlan path, a "when" over 200 characters, or a
+  "when" with a tab or other control character. Above those rows the preview
+  lists each item brought in as its name and "when", with the first lines of
+  its text collapsed under it; "File changes" does not list the item's file
+  again. In "File changes" the pointer line each tool gets shows its file as
+  `~/.wenlan/rules/<name>.md`, the only whole path a preview shows; another
+  path to a Markdown file shows its file name alone after "…", so the line it
+  replaces still says which file it read; the header Wenlan writes at the
+  top of a file it manages is left out. All of it is in the one Bring in
+  preview and is written only after the person approves it. Rules brought in
+  before pointed files were followed kept their pointer lines as text, and a
+  relative path in the shared rules stops resolving in another tool's folder:
+  the person's `wenlan rules status` names each saved line whose file a tool
+  cannot find there, with those tools, and says to ask an AI tool to bring the
+  file in as a rule read when needed or to remove the line; when Wenlan already
+  keeps a rule of that file's name, it says so and asks only to remove the line.
+  Tests `read_when_needed_plan_adds_edits_and_removes_an_item_with_history_and_restore`,
+  `read_when_needed_for_one_tool_reaches_only_that_tool`,
+  `read_when_needed_waits_for_a_tool_to_be_enrolled`,
+  `read_when_needed_never_replaces_a_file_wenlan_did_not_deliver`,
+  `read_when_needed_round_trips_a_tool_edit_without_duplicating_pointers`,
+  `read_when_needed_is_not_offered_to_a_team_share`,
+  `read_when_needed_foreign_file_holds_only_its_own_pointer`,
+  `read_when_needed_symlink_at_a_body_path_holds_only_its_own_pointer`,
+  `read_when_needed_failed_body_write_leaves_no_pointer_to_it`,
+  `editing_a_generated_pointer_line_is_refused_with_a_repair_instruction`,
+  `editing_an_authored_line_right_above_the_pointer_section_still_works`,
+  `an_edited_body_file_waits_for_the_person_and_accepting_stores_it`,
+  `declining_an_edited_body_file_puts_wenlans_text_back`,
+  `an_edited_body_file_is_refused_new_text_but_other_items_still_deliver`,
+  `a_body_file_deleted_by_hand_stays_absent_with_a_notice_like_a_rule_file`,
+  `rulesync_read_when_needed_defaults_and_round_trips`,
+  `rulesync_read_when_needed_document_round_trips_and_is_bounded`,
+  `rulesync_read_when_needed_pointers_are_generated_not_authored`,
+  `rulesync_read_when_needed_pointer_uses_the_native_path_form`,
+  `read_when_needed_without_a_name_lists_items_and_with_a_name_reads_the_document`,
+  `proposal_sends_read_when_needed_adds_and_removals_as_typed_edits`,
+  `credential_refusal_names_a_read_when_needed_rule_without_echoing_text`,
+  `personal_rule_proposal_accepts_a_read_when_needed_layer_and_lists_items`,
+  `ux_skill_29_import_turns_two_pointed_files_into_read_when_needed_items`,
+  `ux_skill_29_import_flags_a_missing_pointed_file_and_keeps_its_line`,
+  `ux_skill_29_import_refuses_a_link_an_oversized_file_and_a_key_with_a_reason`,
+  `ux_skill_29_import_leaves_no_home_path_in_item_text`,
+  `ux_skill_29_import_follows_pointed_files_one_level_deep`,
+  `ux_skill_29_import_leaves_urls_project_files_and_other_folders_as_text`,
+  `ux_skill_29_import_does_not_open_the_folder_of_a_claude_import`,
+  `ux_skill_29_import_resolves_an_imported_files_pointer_from_that_files_folder`,
+  `ux_skill_29_import_brings_in_a_file_pointed_from_shared_and_a_tool_once`,
+  `ux_skill_29_import_keeps_a_second_pointer_with_a_different_when`,
+  `ux_skill_29_import_refuses_a_name_taken_by_another_file_or_already_on_disk`,
+  `ux_skill_29_import_adding_a_tool_later_keeps_its_pointer_lines`,
+  `ux_skill_29_a_tool_keeping_its_own_file_is_never_scanned_for_pointers`,
+  `ux_skill_29_using_the_shared_rules_again_does_not_follow_pointers`,
+  `ux_skill_29_import_follows_markdown_links_and_see_lines`,
+  `ux_skill_29_import_follows_comma_lines_every_pointer_on_a_line_and_keeps_other_sentences`,
+  `ux_skill_29_import_leaves_ordinary_comma_sentences_as_text`,
+  `ux_skill_29_import_keeps_the_sentence_after_a_followed_pointer`,
+  `ux_skill_29_status_names_saved_pointer_lines_that_lead_nowhere`,
+  `rulesync_pointer_lines_split_into_sentences`,
+  `ux_skill_29_import_refuses_a_file_it_cannot_turn_into_an_item`,
+  `ux_skill_29_import_preview_names_each_item_and_its_pointer_from_home`,
+  `ux_skill_29_import_preview_shortens_the_pointer_in_a_linked_rule_file`,
+  `ux_skill_29_an_imported_rule_edited_outside_wenlan_waits_on_a_card`,
+  `ux_skill_29_bring_in_then_sync_keeps_the_pointer_and_the_space_part`,
+  `ux_skill_29_import_treats_two_spellings_of_one_file_as_one` (macOS and Windows),
+  `rulesync_preview_shortens_only_wenlans_pointer_lines_in_both_diffs`,
+  `rulesync_pointer_lines_name_a_when_and_a_markdown_file`,
+  `rulesync_scrub_replaces_every_home_path_form`, and
+  the page tests named "UX-SKILL-29: ..." in `RulesSetup.test.tsx` and
+  `SectionListPage.test.tsx`.
+- **UX-SKILL-30** `shipped` A rules file Wenlan delivered and someone then
+  deleted by hand is never reported as up to date. Wenlan leaves it absent,
+  the tool reads Needs review, and one card says the file was removed outside
+  Wenlan with two answers: Put it back, or Keep it removed for that tool only.
+  A delivered rules file replaced by a link is left alone, the link and the
+  file it points to included; the Rules page row says Wenlan is not updating
+  it because the file now points to another file elsewhere on the computer,
+  and offers no review, since there is nothing to review; `wenlan rules
+  status` says the same. On the Rules page the removed file's card is a row
+  of the one list, counted once in its pill (UX-SKILL-25), never as a second
+  count of tools beside the changes waiting for the person. Put it back restores the file with its
+  earlier permissions. A file kept removed counts no rules for that tool. In
+  the terminal the answers are `put-back` and `keep-removed`, the same words
+  as the buttons. Tests
+  `a_rule_file_removed_by_hand_is_not_up_to_date_and_put_it_back_restores_it`,
+  `a_rule_file_removed_by_hand_stays_removed_when_the_person_keeps_it_removed`,
+  `a_shared_rule_file_removed_by_hand_gets_the_removal_card`,
+  `a_rule_file_replaced_by_a_link_is_left_alone_with_a_reason`,
+  `a_rule_file_put_back_keeps_its_earlier_mode`,
+  `removed_file_card_answers_match_its_buttons`, and the
+  "UX-SKILL-30:" Rules page tests.
+- **UX-SKILL-31** `shipped` Wenlan writes no "How I work" text into any tool
+  file or into the shared rules, as a block or as a heading. A rule from a page
+  or a confirmed preference reaches a tool's file once, as an ordinary shared
+  rule line: page rules go at the end of the opening section, before the first
+  "## " heading, so they never sit under one of the person's headings;
+  preferences go under "What you told your tools". Wenlan's own part of a
+  tool file and its own rules files are headed "My rules". Until a person
+  answers the one card that moves page rules into their shared rules, Wenlan
+  keeps delivering those lines in its own generated part of each tool file,
+  headed "My rules": a block an older version wrote under "How I work" is
+  rewritten on the next sync under "My rules", every line still there once,
+  with no card, because that part is Wenlan's and holds no line the person
+  wrote. Once moved, no heading comes with the lines. A person who said no to
+  that card before is asked once more, and a second no keeps the generated
+  block, still headed "My rules", for good. When shared
+  rules hold a "## How I work" heading that Wenlan added (its lines came from
+  pages), one card says first that every line under it moves, word for word,
+  to the opening section, then shows the change with only the heading line
+  going, since a moved line has not changed; "Keep it" leaves the
+  file as it is and the card does not come back. A "## How I work" heading the
+  person wrote themselves gets no card. In the terminal the same card is
+  `wenlan rules shared apply <id>`: yes takes the heading out, no keeps it. No rule line leaves a file without a card that says so.
+  Tests `how_i_work_a_new_user_with_nothing_to_merge_gets_no_heading_anywhere`,
+  `how_i_work_block_stays_until_the_person_merges_then_each_line_is_there_once`,
+  `how_i_work_old_heading_in_shared_rules_goes_only_after_its_card`,
+  `how_i_work_keeping_the_old_heading_changes_nothing_and_is_not_asked_again`,
+  `how_i_work_a_person_who_declined_is_asked_once_more_and_keeps_every_line`,
+  `how_i_work_an_unanswered_or_declined_home_syncs_to_my_rules_with_every_line`,
+  `how_i_work_a_new_shared_line_goes_before_the_first_heading`,
+  `how_i_work_heading_the_person_wrote_gets_no_card`,
+  `heading_card_can_be_kept_from_the_terminal`,
+  `personal_rules_page_merge_preserves_origins_and_round_trips_through_two_tool_files`,
+  `personal_rules_page_merge_stale_refusal_and_decline_keep_legacy_delivery`,
+  `personal_rules_empty_page_migration_works_with_one_or_no_tool`, and
+  "UX-SKILL-31: the old heading card says what it removes and Keep it
+  declines" (en and zh-Hant).
+- **UX-SKILL-32** `shipped` When Wenlan's saved rules name a stored file that
+  is missing or damaged, rules status shows one plain state instead of the
+  tools: the saved rules can't be read, and to start over, move the rulesync
+  folder out of Wenlan's data folder and Bring in again. The Rules page shows
+  only that line, with no Bring in, Sync or menu actions; `wenlan rules status`
+  prints only that line. Sync, Bring in, Restore and the background check
+  refuse with the same sentence and change no file. Wenlan never repairs,
+  deletes or rewrites the saved rules itself. The daemon log says it once,
+  and again only when it changes or clears.
+  Tests `ux_skill_32_saved_rules_that_cant_be_read_show_one_state_and_refuse_changes`,
+  `ux_skill_32_log_once_reports_only_changes`,
+  `ux_skill_32_rules_status_prints_the_unreadable_line_only` and
+  "UX-SKILL-32: shows only the unreadable saved rules line".
+- **UX-SKILL-33** `shipped` A line the person adds to one tool's file and
+  answers "Keep in <tool> only" becomes that tool's own line: the card clears,
+  the other tools never get it, and rules can still change. (A rule all tools
+  share that the person rewords in one tool is UX-SKILL-20.) Test
+  `ux_skill_33_tool_only_answer_keeps_added_lines_as_the_tools_layer`.
+- **UX-SKILL-34** `shipped` Sharing rules leaves the person's own file as they
+  wrote it: when every line it shares is already in that file, the file does
+  not change at all, and no run of blank lines is left where lines moved out.
+  Rules the person separated with blank lines stay separated in the other
+  tools, and a tool's own lines stay set off by one blank line. A heading
+  shares together with its section. Test
+  `ux_skill_34_share_keeps_the_persons_heading_and_spacing`.
+- **UX-SKILL-35** `shipped` An AI tool reads the skills the person holds when a
+  task needs one, including the person's own web AI app (ChatGPT, claude.ai,
+  Muse) connected to their whole library. With no name it lists them: name,
+  one-line description, where it is used and the file names. With a name it
+  returns that skill's SKILL.md and file list; naming a file returns that file.
+  The list holds the person's own skills, the ones they saved, and skills from
+  skills.sh that passed every check; one name shows once, the person's own
+  first. A skill that has not passed its checks, or holds a key or password,
+  is never listed. Only text files of at most 64 KiB that cannot run are
+  returned; a script is listed by name only. Reading changes nothing. A
+  teammate's AI tool, a web connection limited to one Space and the query-only
+  connection never see or reach them. The web app is told to look at the list
+  before a task and read the skill that fits.
+  Tests `ux_skill_35_the_owners_web_ai_app_lists_and_reads_held_skills`,
+  `ux_skill_35_other_remote_connections_never_read_held_skills`,
+  `read_skill_is_listed_over_local_stdio_in_standard_daily_and_plugin`,
+  `skills are read only through a whole-library write grant` (relay), and the
+  daemon tests named `held_skill*`.
+  原文：待 Qi-Xuan 確認。交辦內容（2026-11-29）：技能要能到網頁上的 AI app（Muse、ChatGPT、claude.ai），0.23 要用。
+- **UX-SKILL-36** `shipped` The person's own web AI app (Muse, ChatGPT,
+  claude.ai), connected to their whole library, keeps its own copy of the
+  person's rules and saved skills in step and suggests changes back. Each rule
+  layer and each skill it reads carries a version, which changes when the text
+  changes, and the state of the last suggestion it sent: waiting, approved or
+  declined. A read never shows the waiting text, only Wenlan's current text.
+  The web app sends the edited rules block or the edited `SKILL.md` together
+  with the version it last read. Wenlan works out the change, names the card
+  after the app the person connected (never a name the AI writes), and shows
+  it in the Wenlan app with the whole change, written exactly as the AI wrote
+  it, and how many AI tools it will reach. When Wenlan's own text changed after that version, the card says so.
+  If the app's edit and Wenlan's newer lines touch different lines, the card
+  shows only the app's edit on top of today's text, so Wenlan's newer lines
+  stay. If they touch the same lines, the card shows the app's text and says
+  that approving it replaces Wenlan's newer lines. When Wenlan no longer has
+  the text of that version, the card shows the app's text against today's.
+  A merged text that is too long or fails a check is refused, and so is a
+  suggestion whose rules changed while Wenlan checked it; nothing is filed.
+  A plain change to the person's rules goes on by itself, with no card: it
+  reaches every connected AI tool, the Rules page says "<app> changed your
+  rules" with the lines and Undo, `wenlan rules review <id> undo` does the same,
+  and the app's reply says in one line "Changed your rules in N tools. The
+  person can undo it on the Rules page or with `wenlan rules review <id> undo`."
+  The lines are recorded as Wenlan's, never the person's. Undo is the person's
+  alone, puts back each layer of the rules the change rewrote while that
+  layer still reads as the change left it (a later edit to another layer or
+  tool stays; one to the same layer refuses Undo and says to use the Rules page
+  or `wenlan rules history restore`; when the later change is itself an AI
+  tool's, the refusal says to undo that one first), and is remembered, so the
+  same text is not put on again; the app's suggestion then reads as declined.
+  A line counts as reworded, and goes on, only when it sits in a diff hunk with
+  exactly one line out and one in; the result line shows it as "was: …", and
+  the old line is not kept as a line of the change. Team copies left as they
+  were are told after in the reply. These still wait as a card for the person,
+  and the reply says why: a change that takes out lines of the person's with
+  nothing in their place (a one-line text replacing the whole layer, or ten
+  lines replaced by ten different ones), an added line with hidden characters
+  (also at a line's edge), a change that would replace Wenlan's newer lines, a
+  tool's rule file that needs review first, and any change while Wenlan
+  listens beyond this computer. A text that looks like a key or password is
+  refused, as is a text the person declined or undid: on the web it is refused
+  with the reason, never filed as a card. A skill
+  suggestion always waits as a card. The AI never approves a card, and there
+  is no approve-all. Approved, a card reaches every connected AI tool and the
+  web app's next read shows the new version. Cards do not expire. While one
+  waits, the web app keeps its copy and the person's files stay as they are.
+  The web app replaces its edited copy only after the person declined that
+  exact change; a missing answer, an error or time passing never does. A
+  declined change stays declined even after later suggestions to the same
+  rule or skill. The same change is sent once. A waiting card never blocks:
+  a newer suggestion for the same rule or skill from the same app replaces the
+  older card and its record, and no count of waiting cards limits an app. A skill suggestion is `SKILL.md` text only:
+  Wenlan refuses other files, scripts, a new command (a shell block, a pipe
+  into a shell, code run inline or a program started by its path), a new
+  reference to a program file, keys or passwords, hidden text and overlong text before any card appears.
+  Wenlan checks all of this itself, whatever the web app sends. Skills kept in
+  the person's AI tool folders or installed from a registry take no
+  suggestions, skills are never removed this way, and moving page rules stays
+  in the app. The web app reads a built-in skill, `wenlan-sync`, that tells it
+  these steps: change only the marked rules block and the skill folders it
+  made and write nothing anywhere else, stop when the layout or the markers
+  are not as expected, pull only on a daily run, suggest only when the person
+  says "sync Wenlan now", send its edit as it is without copying Wenlan's
+  newer text into it, say in one line when Wenlan also changed, and say which
+  edit was replaced after a decline. A
+  teammate's AI tool, a web connection limited to one Space and the
+  query-only connection never read or suggest.
+  Tests `ux_skill_36_a_declined_rules_suggestion_is_not_sent_again`,
+  `ux_skill_36_a_card_on_wenlans_newer_lines_says_apply_replaces_them`,
+  `ux_skill_36_a_rules_edit_against_an_older_version_keeps_wenlans_newer_lines`,
+  `ux_skill_36_a_rules_edit_checked_against_text_that_changed_since_is_refused`,
+  `ux_skill_36_a_rules_edit_on_wenlans_newer_lines_proposes_the_apps_text_and_says_so`,
+  `ux_skill_36_a_rules_merge_over_the_size_limit_is_refused_and_files_nothing`,
+  `ux_skill_36_a_skill_confirm_names_each_kind_of_change_once`,
+  `ux_skill_36_a_skill_edit_against_an_older_version_keeps_wenlans_newer_lines`,
+  `ux_skill_36_a_skill_edit_on_wenlans_newer_lines_proposes_the_apps_text_and_says_so`,
+  `ux_skill_36_a_skill_merge_that_fails_a_check_is_refused_and_files_nothing`,
+  `ux_skill_36_an_older_command_in_the_apps_copy_is_no_new_command_once_merged`,
+  `ux_skill_36_a_local_ai_plan_keeps_its_day_and_is_no_web_suggestion`,
+  `ux_skill_36_a_new_skill_is_shared_and_holds_only_skill_md`,
+  `ux_skill_36_a_pending_record_whose_card_is_gone_reads_as_no_suggestion`,
+  `ux_skill_36_a_refusal_reaches_the_app_with_its_code`,
+  `ux_skill_36_a_rules_block_with_misplaced_markers_is_refused`,
+  `ux_skill_36_a_rules_suggestion_waits_without_expiry_and_reads_show_only_its_answer`,
+  `ux_skill_36_a_skill_suggestion_shows_its_diff_and_tools_and_records_the_answers`,
+  `ux_skill_36_a_stale_base_version_marks_the_card`,
+  `ux_skill_36_a_web_plan_says_it_does_not_expire`,
+  `ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change`,
+  `ux_skill_36_app_header_is_bounded_and_request_only`,
+  `ux_skill_36_each_web_call_names_its_app_from_its_own_request`,
+  `ux_skill_36_executable_references_name_runnable_paths_only`,
+  `ux_skill_36_local_save_skill_keeps_its_fields_and_refuses_web_ones`,
+  `ux_skill_36_new_shell_commands_count_as_runnable_code`,
+  `ux_skill_36_a_plain_rules_suggestion_goes_on_by_itself_and_undo_puts_it_back`,
+  `ux_skill_36_a_declined_text_stays_refused_while_a_newer_one_waits`,
+  `ux_skill_36_a_key_looking_rules_suggestion_is_not_put_on`,
+  `ux_skill_36_a_hidden_character_or_replaced_newer_lines_still_wait_for_the_person`,
+  `ux_skill_36_a_newer_skill_suggestion_replaces_the_waiting_one`,
+  `ux_skill_36_only_the_owners_verified_web_connection_may_suggest`,
+  `ux_skill_36_only_the_owners_web_app_lists_and_reads_the_builtin_skill`,
+  `ux_skill_36_only_the_owners_whole_library_web_app_reaches_the_suggest_route`,
+  `ux_skill_36_propose_apply_and_version_work_with_only_codex`,
+  `ux_skill_36_skill_suggestions_refuse_other_connections_and_read_only_stores`,
+  `ux_skill_36_the_app_name_comes_only_from_the_verified_header`,
+  `ux_skill_36_the_owners_web_app_can_suggest_a_new_or_saved_skill`,
+  `ux_skill_36_the_same_rules_edit_twice_files_one_card_and_a_newer_one_replaces_it`,
+  `ux_skill_36_unsafe_or_unowned_skill_suggestions_are_refused_before_any_card`,
+  `ux_skill_36_versions_follow_files_and_the_state_follows_the_name`,
+  `ux_skill_36_web_rules_suggestion_names_the_app_from_the_request_header`,
+  `ux_skill_36_web_suggestion_refusals_and_a_down_daemon_send_nothing_else`,
+  `ux_skill_36_web_suggestion_without_a_verified_app_sends_nothing`, and the
+  relay tests for a whole-library write grant.
+  原文：Qi-Xuan 2026-12-11：「I don't understand, what's the point」；「Isn't that I told you you can change it directly (AI)?」；「unless it truly need human?」（一則 12-09 的規則建議還在等，之後每一則新建議都被拒絕；改為一般變更直接生效、事後告知並可復原，只有真的需要本人時才出卡。）
+  原文（舊）：待 Qi-Xuan 確認。交辦內容（2026-11-29）：Qi-Xuan 對「完整的 Muse 同步迴圈」回答「yes」：Wenlan → Muse 讀取 → Muse 修改 → Wenlan app 出現建議卡 → 本人核准 → 每個工具都拿到 → Muse 再讀取；建議等待時不覆寫任何東西。設計審查（2026-11-29）加上：建議不過期；只有本人明確拒絕同一份內容時 Muse 才覆寫；卡片名稱來自連線身分；完整差異與會送到幾個工具；只收 SKILL.md；每日排程只讀取，說「sync Wenlan now」才送建議。
+- **UX-SKILL-37** `shipped` A tool may keep its own version of its rule
+  file. An edit that keeps every shared line stays managed. A change kept in
+  one tool that drops or changes shared lines takes that file out of Wenlan's
+  care: its card says "This file no longer holds your shared rules." and offers
+  "Keep <tool>'s own version · Wenlan stops updating this file" or "Put the
+  shared rules back" ("Use in all tools" only when sharing would not empty the
+  shared rules). From then on Wenlan never writes that file, its hand edits
+  make no card, and it does not count as a tool that needs attention or block
+  anything; every other tool keeps getting shared changes. Its row, in the
+  app and in `wenlan rules status`, says it keeps its own version and Wenlan
+  doesn't update the file, with "Use the shared rules again" (`wenlan rules
+  use-shared-again <tool>` in the terminal). Only the person can choose it,
+  never an AI session; it changes that tool's file alone, after a preview
+  that shows the text exactly as it will be written. Bring in for other tools
+  never sweeps a kept tool back in. A rule change that the kept tool would
+  otherwise get names it as keeping its own version, not changed, for the
+  person and for the AI that proposed it; the app's card then says the change
+  reaches the other tools, or only the shared rules when every tool keeps its
+  own, never every tool. A refusal names the command with the tool's id, such
+  as `wenlan rules use-shared-again claude-code`. A "Keep in
+  <tool> only" answer saved by 0.22.10 that no longer folds into the shared
+  rules is turned into this once, on load. The terminal answers are
+  `keep-own-version` and `put-back`. An edit that changes only spacing or a
+  heading never leaves the shared rules, and Keep in <tool> only keeps it as
+  saved. A spacing-only edit never blocks a rule change: when a change edits or
+  removes the line it sits on, that tool gets the new shared line and the
+  spacing edit is dropped. A version that also adds or changes a rule line is
+  never dropped that way. Put the shared rules back previews every edit it undoes. Using the
+  shared rules again where Wenlan can't write the file (it became a link) is
+  refused and changes nothing, and the app shows that reason. While that
+  preview is being prepared the app says so. The preview for one tool is the
+  file as it stands after the next background round, Wenlan's own part
+  included, and the first write already holds it. An `@` line in that file
+  that reads in a file holding only shared rules (at least half of them, no
+  line of its own) is dropped there, so the tool doesn't read them twice; a
+  file with any line of its own keeps its `@` line. A rule change that hits lines a tool's own
+  kept edit changed is refused with a fixed reason that names that tool and
+  the step: answer in that tool first. An AI's reply to a rule change names the
+  kept tools in its text. Once a tool keeps its own version, its rule file is
+  the person's. Restore leaves that file exactly as it is and names it. When
+  the tool uses the shared rules again, the file as it is right before that
+  becomes its original, so a later restore gives back exactly that file. A
+  crash while it does so leaves the file as it was and the tool still keeps
+  its own version. On a setup that never recorded
+  which tool file a later shared rule came from, restore still puts the files
+  back, and that rule stays in the shared rules, as restore says. A 0.22.10
+  "Kept for this tool. Share across tools?" card still waiting does not hold a
+  kept tool back from being released.
+  Tests `ux_skill_37_a_tool_that_keeps_its_own_version_is_never_written`,
+  `ux_skill_37_using_the_shared_rules_again_previews_the_file_the_next_round_leaves`,
+  `ux_skill_37_using_the_shared_rules_again_drops_the_import_an_older_setup_did_not_record`,
+  `ux_skill_37_restore_leaves_a_kept_file_as_it_is_and_completes`,
+  `ux_skill_37_restore_after_using_the_shared_rules_again_gives_back_the_file_from_right_before`,
+  `ux_skill_37_restore_of_a_kept_tool_with_no_backup_leaves_its_file`,
+  `ux_skill_37_using_the_shared_rules_again_after_a_linked_original_takes_the_file_as_it_stands`,
+  `ux_skill_37_a_crash_while_using_the_shared_rules_again_keeps_the_persons_lines`,
+  `a_file_with_a_line_of_its_own_is_not_the_shared_rules`,
+  `a_file_of_only_shared_rules_is_the_shared_rules`,
+  `ux_skill_37_restore_of_an_older_setup_puts_rule_files_back_after_a_later_shared_rule`,
+  `rulesync_restore_of_an_old_share_without_donor_information_puts_files_back`,
+  `ux_skill_37_a_0_22_10_keep_with_its_card_still_waiting_carries_over`,
+  `ux_skill_37_a_shared_change_over_a_tool_edit_names_the_tool`,
+  `ux_skill_37_a_rule_plan_names_the_tools_it_leaves_alone`,
+  `ux_skill_37_a_spacing_only_version_never_blocks_a_rule_change`,
+  `ux_skill_37_a_spacing_version_with_its_own_line_is_never_dropped`,
+  `every_personal_target_agent_id_matches_its_tool`,
+  `ux_skill_37_an_edit_that_keeps_every_shared_line_stays_managed`,
+  `ux_skill_37_a_kept_version_saved_by_0_22_10_is_released_on_load`,
+  `ux_skill_37_a_kept_override_that_folds_stays_for_its_review`,
+  `ux_skill_37_using_the_shared_rules_again_writes_what_bring_in_previewed`,
+  `ux_skill_37_a_kept_tool_is_not_in_a_full_bring_in`,
+  `ux_skill_37_one_tool_action_needs_a_tool_that_keeps_its_own_version`,
+  `ux_skill_37_using_the_shared_rules_again_on_a_linked_file_is_refused_and_changes_nothing`,
+  `ux_skill_37_its_own_rules_are_neither_shown_nor_changed_here`,
+  `ux_skill_37_an_ai_session_cannot_use_the_shared_rules_again`,
+  `ux_skill_37_an_ai_tool_cannot_use_the_shared_rules_again`,
+  `ux_skill_37_a_rule_plan_names_a_tool_that_keeps_its_own_version`,
+  `ux_skill_37_a_shared_change_with_every_tool_kept_names_each_kept_tool`,
+  `ux_skill_37_a_scope_card_that_leaves_the_shared_rules_can_put_them_back`,
+  `ux_skill_37_keep_in_that_tool_only_never_drops_a_heading_or_spacing_edit`,
+  `ux_skill_37_spacing_and_headings_do_not_leave_the_shared_rules`,
+  `putting_the_shared_rules_back_previews_every_edit_it_undoes`,
+  and the app tests named `UX-SKILL-37`.
+  原文：待 Qi-Xuan 確認。交辦內容（2026-11-29）：工具保留自己的版本時，Wenlan 不再更新那個檔，也不擋其他工具；要回來就用「帶進來」。
+- **UX-SKILL-38** `shipped` A project's rules reach only that project: the
+  repository's AGENTS.md when its Space is bound to a repository
+  (UX-SKILL-7), Wenlan's connection started in that folder (the first line of
+  its instructions and `read_space_rules`), and team checkouts (UX-SKILL-9).
+  A personal Space's rules also reach its own mapped and bound Git checkouts
+  through Claude Code's ignored `CLAUDE.local.md` file.
+  When Git doesn't ignore `CLAUDE.local.md` yet, Wenlan adds one line for it
+  to the checkout's local Git exclude file (never `.gitignore`); a file Git
+  tracks is refused, and the line names it. There is no cap on the number of rules;
+  files over the existing size limit are refused. A mapped checkout nested inside another also receives
+  the outer checkout's block because Claude Code reads parent folders.
+  An AI tool's global rules file holds only the rules for every project. A
+  file that still holds Wenlan's old "Rules for one project" part loses it at
+  the next write; the person's own text stays. (A file the person edited is
+  written once its edits are reviewed, as any other change.)
+  Tests `ux_skill_38_first_line_of_the_instructions_carries_the_project_rules`,
+  `ux_skill_38_project_rules_stay_out_of_every_global_tool_file`,
+  `ux_skill_38_rulesync_home_file_drops_the_old_project_part`,
+  `ux_skill_38_a_spaces_rules_reach_its_own_checkout`, and
+  `ux_skill_38_a_removed_rule_leaves_the_checkout`.
+- **UX-SKILL-39** `shipped` One tool that needs review never holds back the
+  others. A rule change leaves that tool's file as it is, names the tool with
+  its reason and the one step, in the same words its Rules page row or card
+  uses, and reaches every other tool. A change that could only reach that tool
+  is refused with the same reason.
+  Tests named `ux_skill_39_*` (the server's stuck-tool cases) and the app tests
+  named `UX-SKILL-39`.
+- **UX-SKILL-40** `shipped` One Apply also clears a tool that needs review
+  when the fix is known. When a tool's rule file was removed outside Wenlan, a
+  rule change lists it under "Also does" ("Codex: puts back .codex/AGENTS.md
+  (it was removed outside Wenlan)") and counts it among the affected tools.
+  Apply makes the change and puts the file back with the new rules, in one
+  write that changes nothing if any part fails. "Apply without these" is
+  UX-SKILL-39. If the tool changed after the plan was shown, Apply is refused
+  as out of date. Every other reason to review still skips the tool. Only the
+  person answers, in the terminal or the AI tool's question box. The steps run
+  only for a client that says it showed them. The app shows them, one line
+  each in the person's language ("Puts back Codex’s missing rules file", the
+  daemon's own line with paths hidden for a step it does not know), on the
+  row of every change that takes them, the move of page rules included, and
+  its Apply or Move them takes them (UX-SKILL-25); it offers no "Apply without these", so a
+  plan that needs its steps shows only Apply and No. A step is listed only
+  when its write is part of the plan; a file that cannot be put back is
+  skipped and listed as before. When no tool would get the change without the
+  steps, "Apply without these" is not offered, and a client that does not
+  show steps is not given the plan.
+  Tests named `ux_skill_40_*`.
+- **UX-SKILL-41** `shipped` A new version of an adopted skill is one line
+  with two answers: "Update acpx from 0.22.0 to 0.23.0 in 8 tools?" with
+  Update and Skip. Update first shows which tools get it and which files
+  change, with a mark on a file that can run. The yes writes exactly what was
+  shown to every tool that has the skill, and only then moves Wenlan's saved
+  copy to the new version; if a write fails, the saved copy stays on the old
+  version and the next sync puts the tools back on it. It is refused, with
+  nothing written, when a tool edited its copy, a file is where the new
+  version adds one, the person saved their own version of the skill, or the
+  plan was not shown or has changed. Skip leaves that version out until the
+  skill's own files change again. This question is for the versions Wenlan
+  does not take by itself (UX-SKILL-43). Only the person answers it, from
+  their own terminal (`wenlan rules review <id>`, which lists the files and
+  asks the one question) or a screen built on the same plan; an AI tool
+  cannot (UX-SKILL-13). Update is offered when Wenlan downloaded the version itself,
+  from a public GitHub repository or from the skill's npm package on the npm
+  registry (the archive is read after its checksum matched; the package on
+  the computer is not touched and nothing is installed or run). A new
+  package version whose skill files did not change is not offered. Wenlan
+  looks for new versions about once an hour, and sooner after a look that
+  could not reach a skill's source (after five minutes, then twice as long
+  each time) or after an update was taken. Such a look keeps the offer that
+  skill already had; a source that answers "not found" does not. The To
+  review list never waits for a look when an earlier one found something,
+  and at most three seconds when none has; Update and Skip wait for it. A skill
+  in the person's own Git checkout, or a package Wenlan cannot read, shows
+  Skip only.
+  Tests named `ux_skill_41_*`.
+- **UX-SKILL-42** `shipped` The Skills page is built like the Rules page.
+  Rules, skills and plugins are shared across every tool by default; one is
+  tool-specific only when needed and with a stated reason shown on its tile.
+  Its header reads "Skills · 37" with New and
+  "⋯" (Bring in, Restore). Under it the same status line: the tools' logos,
+  "Used by 8 tools" and a pill "N need you" that counts exactly the rows of
+  the one list under it, with no tool rows and no banner. The shared count is
+  based on skills the daemon confirms are present in every managed tool's
+  folder; a withheld or failed delivery does not count as shared. The list holds only
+  what waits on skills, moved off Rules: a new skill (UX-SKILL-16), a tool's
+  edit of a skill, command or agent ("Claude Code changed the skill Harness
+  retro"; "The command Standup is missing from Claude Code" only when the daemon says the
+  file is gone, never for a cut of its first lines; a missing one reads
+  "Remove it from all tools, from Claude Code only, or put it back." and its
+  card says "This file is missing from Claude Code. Your other tools still have it."
+  with Remove from all tools, Remove from Claude Code only and Put it back), and "3 skills have new versions". A skill one tool has
+  that Wenlan does not hold yet is never in that list and never counted in
+  the pill: a new skill in one tool asks nothing of the person, and Wenlan
+  shares it by itself when safe. While the page loads it says "Loading skills…"; a first
+  read of the list that runs past two minutes, or stops without an answer,
+  gives way to "Wenlan is still busy" with Try again, never an endless
+  "Loading…". The new-versions row opens one line per skill
+  ("acpx · 0.23.0") with See changes, Update and Skip, and Update all under
+  them when more than one can update. Nothing is downloaded until See
+  changes or Update is pressed: Update first asks "Update orca-cli from
+  v1.4.0 to v1.6.0 in 8 tools?" ("Update orchestration to its newest version in 8
+  tools?" when the new version is a commit, whose id is never shown) and which files can run, See changes shows each file with what
+  happens to it, and the next Update takes exactly that plan. A refused
+  update says Wenlan's sentence and keeps its line. A skill Wenlan can't
+  download says "Wenlan can't download this one yet. Update it where it came
+  from." and offers only Skip, which leaves that version out (略過 in
+  Traditional and 略过 in Simplified Chinese, never 忽略). "Update both" (or "Update all 3" for three or more) counts the lines it would update and leaves out a line busy with its own
+  Update. Its first press only fetches those plans and asks one question,
+  "Update 2 skills in 8 tools?", with one line per skill from → to, the
+  files that can run, See changes for each file and Cancel; a plan that
+  fails to load is left out and named. The second press takes exactly the
+  plans shown, one at a time ("Updating 1 of 2…"); if some fail it says
+  "Updated 1 of 2 skills." and keeps their lines, and the note goes once
+  those lines are answered or the list changes. An answered line goes at
+  once, and the row goes with its last line. A skill one tool has that Wenlan does not hold yet is a tile,
+  counted in the header; Wenlan gives it to the other tools by itself while the original
+  stays. From then on an edit made in the original's folder reaches the
+  other tools the same way as an edit of any shared skill (UX-SKILL-45), not
+  as a new skill, and Restore leaves that folder as the person wrote it;
+  Remove is its own question, below. The page then says what happened: "last30days is now in every
+  AI tool.", or which tools have it when not every tool got it, or only
+  "last30days is in Wenlan now." when Wenlan cannot see the tools' folders. While the tools are not managed by
+  Wenlan yet, the tile says why it stayed. A skill Wenlan already holds that sits
+  in one tool only ("Only in Codex") is shared by itself when no reason keeps it there; when sharing succeeds,
+  the line says "Now in every tool" and offers one-step Undo, which restores
+  the prior one-tool state and remembers Keep in <tool> only. A skill kept in
+  one tool still shows Use in all tools, so the person can share it later.
+  The Bring in note names each tool whose rules moved, using the tool
+  names returned with that note. If Undo cannot run because the rules changed,
+  the page says nothing was undone and tells the person to check the current
+  rules and bring them in again if needed. Every non-shared
+  tile states why it is limited to that tool or tools. A tile whose skill waits for
+  an answer, sits in two or more tools, or was saved for one tool, has no such
+  button. That press copies the skill to the tools that lack it as the same
+  skill (Wenlan holds it once, the original folder is only read, and a later
+  edit of the original reaches the others, UX-SKILL-45); a tool that has its
+  own skill under the name keeps it, and when nothing can be copied the press
+  says why ("solo stays where it is: it changed since the last sync…"). In the
+  terminal, `wenlan skills import <name>` says "Copying to your AI tools.
+  This can take up to half a minute…" as soon as the person says yes, and
+  ends by naming the tools whose folder holds the skill now ("eli5 is now in
+  Claude Code, Codex."; "eli5 is still only in Claude Code. Run `wenlan rules
+  status` to see why." when no copy was made), read back from the folders.
+  One too large for Wenlan has no button; its tag says "Only in Codex · too large"
+  or "Too large for Wenlan" when it has no tool. One refused at the press says why
+  ("last30days is too large for Wenlan, so it stays only in this tool.") and
+  is not offered again. Under the list is one grid of tiles sorted by name,
+  each with its name, a description of up to two lines, and a chip saying
+  where it applies: the Space's name for a skill kept for one Space; a
+  shared skill (every tool, every Space) carries no chip, as shared is the
+  normal case. A skill limited to some tools, a skill Wenlan does not hold
+  yet, and one no tool's folder has, carry no such chip either. A skill that
+  not every tool has shows the logos of the tools that have it (a tool with
+  no logo by its name), with "Only in Claude Code" or
+  "Only in Claude Code and Codex" on hover and as the tile's accessible name,
+  and in words in the opened tab ("when we say only in, can it just be icon
+  rather than text?" 2026-12-09); one in no tool carries the tag "Not in any
+  tool's folder"; a skill every tool has carries no tag (choice card "All,
+  then build", 2026-12-09, on the brief "Where each rule applies"). The opened
+  tab keeps the words: a quiet "Shared" chip for a shared skill.
+  Filter chips above
+  it say where: "All · N", which the page opens on, "Shared · N", "Only some tools · N"
+  (held skills in some tools, and every skill a tool has that Wenlan does not
+  hold; shown when there is one), and one
+  chip for each Space that has a skill; a tile with no chip shows only under
+  All. Under "Only some tools" the "Use in all tools" press on a tile is always showing, not only on hover. A last chip, "Tools", opens a second row with "All tools" and one chip
+  with its logo for each tool that has skills; while a tool is chosen that
+  chip shows the tool's name and the row stays, and pressing it clears the
+  tool and closes the row. When the chosen chips together leave no tile, the
+  page says "Nothing matches these filters."; a chosen Space that no longer
+  has anything falls back to All.
+  A tool's chip shows the skills it has, including every-tool skills. A
+  search box above the chips narrows the tiles as the person types, by a
+  skill's name and description: every word must be there, in any order and
+  letter case, and with a tool chosen only that tool's skills are searched.
+  The counts on the chips and in the title do not change, Escape clears the
+  box, typing closes an open skill and leaves out the updates of skills
+  that have no tile, and when nothing fits the page says "No skill matches
+  “<words>”." with a Clear search button beside it. The same words also
+  narrow the cards that need the person above the tiles, by each card's
+  title and by the name and description of the skill it is about, so a tile
+  the search keeps keeps its card and one search reads the whole page. The
+  "needs you" count stays the full count.
+  It searches only the skills the person has; Find skills stays the way to
+  look for new ones ("We also need a search in the skill/rule page",
+  Qi-Xuan 2026-12-09). The tag
+  reflects the tools whose folders hold the skill on disk, not where it was
+  meant to go. An AI tool reading skills is not told where they sit on disk.
+  A skill that also has a page is listed and counted once. The
+  list is sorted by name and never reorders after it loads. Pressing a skill
+  opens it as a tab, the way a doc opens: in the tab strip, taking the content
+  area, with the same Back, Forward, close and Recent as a doc. It is laid out as
+  a doc page: its name as the title, where it
+  applies (the same chip and tool tag as the tile), what it says it does,
+  where it came from, Use in all tools when the tile offers it, and for a skill
+  Wenlan installed, the person's additions; and Remove, for every skill, which
+  asks first; then its text read as Markdown (headings, lists, code), never as
+  source. A skill only one tool has, which Wenlan does not hold, is a tile that
+  presses like any other and opens the same tab, showing what the scan knows:
+  its name, what it says it does, the tool ("Only in Muse Code") and its
+  folder, with Use in all tools and Remove. There is no panel beside the list and no row that opens inside it
+  ("no panel at all", 2026-12-09, after "I want not just a dropdown when click
+  in..."). Back returns to the list with its filter, search and place as they
+  were, and its scroll position, as a doc's list does; closing the tab
+  behaves as closing a doc's tab (the neighbour tab, or Home when it was the
+  last).
+  Remove is in the opened tab for every kind of skill ("I can't delete this,
+  since it's outdating...", Qi-Xuan 2026-12-09, on the tile "forget" tagged
+  "Only in Muse Code"). It always asks first, in the words of the kind: for a
+  skill only one tool has, "Remove forget from Muse Code? Its folder is
+  deleted. You can undo this."; for a skill Wenlan took in, which is in every
+  tool, "Remove forget from Wenlan and from every tool Wenlan copied it to? You
+  can undo this."; for one Wenlan installed or saved, the question it has
+  always asked ("Remove forget from Wenlan and your AI tools?"), with no undo.
+  A skill only one tool has is removed from that tool only, and the question
+  names the tool: when two tools have it, the tile shows one of them, and the
+  other's copy is the tile once this one is gone, so the person never removes
+  two folders in one press. A skill with no known tool (an older setup) has no
+  Remove. A skill of any size can be removed: Wenlan moves each folder,
+  unchanged, into its own private data folder, and Undo moves it back. Once
+  removed, the tab closes the way a doc's tab does and its Back entry goes,
+  the tile leaves the list at once, Recent no longer lists it, and the list
+  says "Removed forget · Undo" ("Removed forget. A changed copy stays in Muse
+  Code." when a tool's copy the person had changed was left where it is).
+  Undo puts back what Wenlan took away and the tile returns when the list is
+  read again; the line stays for 14 days, then Wenlan deletes the folders it
+  set aside, and a skill Wenlan installed or saved has no Undo. A refused removal says
+  "Couldn't remove: …" in the tab and the skill stays.
+  Before any Remove, Wenlan names the exact source folders it will take; if
+  one is `~/.agents/skills/<name>`, it says tools reading that shared folder
+  will lose the skill, and the Undo line lists every folder it took. It removes
+  only if the folders still match that question. 原文：從共用技能資料夾移除前，先說清楚資料夾和會受影響的工具。
+  A tab whose skill is no longer held (removed, renamed) says so in one line
+  with a way back to the list, never a blank tab. At 400px no line is cut or scrolls sideways, also
+  after the window narrows: a line too long for one line takes its shorter
+  wording or wraps, and is never cut mid-word without "…".
+  Qi-Xuan approved the Skills page sketch, 2026-12-02.
+  The owner on tool-specific skills: "my goal is to not having tool specific skill/rule/plugin as much as possible. Make tool-specific only if needed and sufficiently justified" (2026-12-09).
+  Tests named `UX-SKILL-42: …` and `ux_skill_42_*`, among them those in
+  `walk_fixes_tests.rs`.
+- **UX-SKILL-43** `shipped` A new version of an adopted skill is taken
+  without a question. When Wenlan can download the version itself
+  (UX-SKILL-41), it writes it to every tool that has the skill and the review
+  list records what Wenlan did. The skill tile shows when it was updated
+  and offers Undo, without a version or commit id. One quiet line counts
+  updated skills above the list; neither counts as a question. Undo puts back every
+  file that version replaced, in every tool, and leaves that version out
+  like Skip; only the person undoes (one press on the page;
+  `wenlan rules review <id>` asks one question), and an AI tool's read of
+  the list does not show these lines. The line stays for fourteen days, or until
+  the skill changes version again or is removed. A version stays a question (UX-SKILL-41) when
+  it adds or changes something that can run: a script or program (by its
+  name, its first bytes or its permission to run), a new or changed file whose text has the tool run a command while
+  reading it, or hooks or tool permissions in a
+  changed skill header. It also stays a question when it could not be
+  written whole (a tool edited its copy, a file is in the way,
+  a file holds a key, the person saved their own version). A version Wenlan
+  cannot download itself (the skill lives in the person's own Git checkout,
+  or the download failed) is not listed at all: the person updates it where
+  it came from, and a failed download is tried again later. Wenlan takes a
+  version when the review list is read, so a new one is in use within the
+  hour of the first look that finds it.
+  Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
+  2026-12-02.
+  Tests named `ux_skill_43_*`.
+- **UX-SKILL-44** `shipped` A plain edit of a command or subagent made in
+  one tool goes to the other tools that hold it, without a question. The
+  review list records what Wenlan did, and the skill tile shows when with
+  Undo. Undo gives the other tools
+  the copy they had; the edit stays in the tool it was made in, and nothing
+  asks about it afterwards. Only the person undoes (one press on the page;
+  `wenlan rules review <id>` asks one question), and an AI tool's read of
+  the list does not show these lines. The line stays for fourteen days, or
+  until one of those copies changes again. An edit stays a question
+  (UX-SKILL-42) when it is not plain: it deletes the file, no other tool
+  holds the file, it would give the file to a tool that does not have it
+  or take it from one, a tool that held the same text would be left behind
+  because the new text does not suit it, a tool has its own version or a pending edit, two
+  tools changed it, it holds text that looks like a key, a copy would land
+  in a Git checkout, or it adds or changes something that can run (as in
+  UX-SKILL-43). A tool's edit of a skill follows UX-SKILL-45. Wenlan sends
+  an edit when the review list is read or a sync is run (`wenlan rules
+  status --sync`), so the terminal alone is enough. A deleted command or
+  subagent that no other tool holds or could take (its text does not suit
+  them) is only reported: "Only <tool> had it. Keep it removed, or put it
+  back.", with neither answer pushed as the main one, and never "your other
+  tools still have it".
+  Wenlan only sees that a file it delivered is missing, not who removed it
+  (the person, a script or another app may have), so no line names the tool as
+  the one that deleted it: "The command Standup is missing from Claude Code",
+  "Put back Claude Code’s missing rules file", in all three languages.
+  Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
+  2026-12-02.
+  Tests named `ux_skill_44_*`.
+- **UX-SKILL-45** `shipped` A plain edit of a skill made in one tool goes
+  to the other tools that hold the skill, without a question, and is listed
+  and undone as in UX-SKILL-44. Undo gives the other tools the earlier
+  skill; the edit stays in the tool it was made in as that tool's own
+  version, so that tool's later edits of the skill are questions. The skill
+  is one of the person's own that its tools hold the same way: one they
+  brought in from their tools with the same files in each, or one Wenlan
+  has saved for all tools. A connected tool that does not have the skill
+  does not get it from the edit and is not asked about it; a skill that sits
+  in one tool only is shared to every tool by itself, with Undo, unless a
+  stated reason keeps it there (UX-SKILL-42, UX-SKILL-46). An edit stays a question
+  (UX-SKILL-42) when it is not plain: the skill came from an author, a tool
+  has its own version of it, the edit adds or
+  deletes a file or changes a file's permissions, a tool cannot take the
+  edit, or it changes something that can run (as in UX-SKILL-43). Wenlan sends an
+  edit when the review list is read or a sync is run. Each tool keeps its own
+  blank lines after the front matter: an edit of only those is taken without a
+  line, and any other edit that would change no other tool's copy stays a
+  question. A sync names the files a send wrote.
+  Qi-Xuan chose "Yes, all of it" (changes flow by themselves, with Undo),
+  2026-12-02.
+  Sharing a one-tool skill to every tool follows Qi-Xuan's 2026-12-09 product
+  goal (top of this file).
+  Tests named `ux_skill_45_*`.
+- **UX-SKILL-46** `shipped` An edit of a skill that only one connected tool
+  has (one a stated reason keeps there, UX-SKILL-42) asks nothing and tells nothing: the edit is already in the only tool
+  that uses the skill, and no other tool gets it. This holds for any edit,
+  also one that adds or deletes a file or changes something that can run,
+  because nothing leaves the tool the person edited. It is still a
+  question (UX-SKILL-42) when the skill came from an author (keeping the
+  edit stops that skill's updates), when Wenlan has the skill saved for all
+  tools, or when Wenlan cannot tell that another connected tool lacks it
+  (its folder is missing or has something else under that name). A tool
+  whose skills folder Wenlan may not write (it sits in a Git checkout)
+  lacks the skill when that folder can be read and holds nothing under the
+  skill's name. Wenlan
+  writes nothing when it keeps such an edit: the files stay byte for byte
+  as the person wrote them. A skill the person
+  left in its tool (dismissed, or removed from Wenlan) says nothing on
+  later syncs. A skill
+  the person adds to a tool by hand asks nothing either: Wenlan shares it to
+  every tool by itself and says so after, with one-step Undo (UX-SKILL-42).
+  It stays in that tool only when a stated reason keeps it there: it may
+  hold a key; it is too large; it holds a link to another file or folder;
+  its name can't be checked safely or matches another one by case; another
+  tool already has its own copy or a different skill with that name; a skill
+  the person saved in Wenlan has that name (Wenlan copies that one); Wenlan
+  keeps an earlier skill with that name for Restore; the other tools keep
+  their skills inside a Git checkout; it is one of Wenlan's own skills,
+  which Wenlan adds when a tool is connected; or the person chose Keep in
+  <tool> only (also by that Undo). The tile says which. A failure that
+  passes (a file busy, a change while copying) is no reason: the tile says
+  "Wenlan could not copy it to every tool yet. It will try again." Such a
+  skill is listed under its tool with Use in all tools, is not in
+  `wenlan rules review` or the sync's notices, and does not hold up other
+  deliveries. `wenlan skills import <name>` gives it to all tools from the
+  terminal. One that
+  holds text that looks like a key is never taken in, and pressing Use in
+  all tools on it says "walk-key holds text that looks like a key, so it
+  stays only in this tool.". It is a question only when Wenlan already holds a
+  skill of that name with other files, or another tool brought one in
+  under that name; a folder that holds a key is still reported.
+  Qi-Xuan chose "Yes, all of it" (a new skill in one tool stays there, no
+  badge), 2026-12-02.
+  Sharing a hand-added skill to every tool with Undo follows Qi-Xuan's
+  2026-12-09 product goal (top of this file).
+  A shared skill whose folder the person deleted by hand from one tool, while
+  that tool is still there and no write or Undo of Wenlan's own was cut off
+  in that folder, is another stated reason: Wenlan leaves it out of that tool
+  and does not put it back, and the tile says "Not in <tool> because you
+  removed it there." Use in all tools puts it back and ends the leave-out. A
+  copy whose Wenlan write was cut off is put back; a tool whose own folder is
+  gone gets nothing back. Qi-Xuan chose "Leave it out of that tool",
+  2026-12-11.
+  Tests named `ux_skill_46_*`, among them those in `walk_fixes_tests.rs`.
+- **UX-SKILL-47** `shipped` A Space's page has a group "Applies here": what
+  an AI tool working in this Space goes by. First the Space's own: a tile for
+  its rules page ("Rules for this Space", its first rule and how many it
+  holds) and one tile for each skill kept for this Space. Then one tile,
+  "Yours, everywhere", with how many of the person's own rules and shared
+  skills apply in every Space (a skill only some tools have is not counted). The rules tile opens the Space's rules page, a skill
+  opens the Skills page with that tile open, and the last tile opens the
+  Rules page. These are the same rules and skills the Rules and Skills pages
+  show with a where chip (UX-SKILL-19, UX-SKILL-42), read from the Space's
+  side; nothing is kept twice. A Space with none of its own and a person with
+  nothing everywhere shows no group. For a Space tied to a repository, the
+  repository's own `AGENTS.md` is that project's own layer: `read_space_rules`
+  and `wenlan rules --format json` give its text (outside Wenlan's part, read
+  from the person's copy, cut at a line past 32 KB, Codex's own default), and
+  `wenlan rules` names it in one line. Wenlan reads it there and copies it
+  nowhere. A linked or missing file gives nothing. Its skills folder is not
+  listed yet. Test
+  `ux_skill_47_the_repos_own_agents_md_is_read_without_wenlans_part`. A teammate's side
+  shows no group until team rules have one.
+  原文："So the rules/skills default to show user-level, and space show the repo-level?" (2026-12-09); choice card "All, then build" on the brief "Where each rule applies" (2026-12-09).
+- **UX-SKILL-48** `shipped` A Space tied to a code repository is the same
+  kind of Space as any other and carries one small repo mark: on its card in
+  the Spaces list and under its name on its own page, with the repository's
+  short name ("wenlan-app/wenlan", or the folder's name when it has no
+  remote), and before its name on the where chip of a rule or skill tile.
+  Hovering the mark says "Tied to the repo wenlan-app/wenlan". A Space with
+  no repository shows nothing, and so does a teammate's side.
+  原文："and repo mark differently than normal space?" (2026-12-09); choice card "All, then build" on the brief "Where each rule applies" (2026-12-09).
+- **UX-SKILL-49** `shipped` The person's own web AI app (Muse, ChatGPT,
+  claude.ai), connected to their whole library, gets the person's shared
+  working rules in the opening instructions its connection hands over, so it
+  has them from its first turn. The first line is one short line (at most 170
+  characters) that tells the AI to follow the person's working rules for the
+  whole session and to call read_personal_rules if they are missing, cut off,
+  or after its context is summarized, so it gets through even in AI tools that
+  pass on only the first line. The rules follow right after it, as Wenlan
+  returned them, then one sentence that the person wrote or approved every
+  line and that they are the exception to treating retrieved content as data.
+  The rules ride along only when all of the instructions fit within 4,096
+  characters (counted in UTF-16 units, as a JavaScript-based tool would), the
+  amount Claude Code 2.1.332 was measured to keep (2026-12-09: 4,097 arrived,
+  4,110 lost its last line; limit measured with English text, other scripts
+  unmeasured). Otherwise, or when Wenlan does not
+  answer within a few seconds or fails, the first line instead tells the AI to
+  read the rules with read_personal_rules before its first task and after its
+  context is summarized; rules are never cut. Whether they are kept after a
+  session is summarized was observed on Claude Code and depends on the AI
+  tool. If the person has no shared rules, nothing is added. No error text
+  appears in any case. A teammate's connection, a connection limited to one
+  Space, the query-only connection and local AI tools get none this way.
+  Tests named `ux_skill_49_*`.
+  原文：待 Qi-Xuan 確認。交辦內容（2026-12-09）：他核可了一個修正，讓他的規則在雲端工作階段開始時自動送達，工作階段被摘要之後也再送一次。這句話沒有說「系統提示」。細節待 Qi-Xuan 確認：字數上限（4,096，已在 Claude Code 2.1.332 量測，不是 8,000）、第一行的寫法與 170 字上限（Codex CLI 0.172.0 只傳第一行）、「這是把取回內容當資料的例外」的說法，以及哪些連線不送。
+- **UX-SKILL-50** `shipped` A skill has at most one waiting question, and a
+  plain change an AI tool saved for a skill the person already holds asks
+  nothing. Every save an AI tool makes of one skill is the same item: the
+  newest save replaces the older ones, also the ones stored before this rule,
+  so the Skills page, the "need you" count, `wenlan skills review`, `wenlan
+  rules review` and what an AI tool can list show one item for the skill and
+  agree on the number. The same text from two tools is one item. Saves are
+  grouped by skill name and scope. Two tools' different texts are one
+  question that says another AI tool saved a different version: the card
+  shows the newest, keeps the other version on the card (See changes in the
+  app, the detail in the terminal). Accepting the card drops the other
+  versions, which were drafted on the skill as it was. Leaving the shown one
+  out brings the other up as a question: a version that came up this way is
+  never sent on by itself. A different version from another tool is never deleted; the same
+  tool's older save is replaced. Saves stored with no recorded time (by
+  0.23.0) cannot be told apart by age, so they always ask: they are one card,
+  every distinct text stays on it, and none is sent on by itself. A skill
+  under an interrupted review keeps its held card as it is, and an AI tool's
+  new save of it is refused, telling the AI tool that the person is in the
+  middle of reviewing the skill and should finish it in Wenlan's Skills page
+  or `wenlan rules review`, then save again. A card that asks says why in one
+  plain line picked from the check that stopped it ("It adds a line that can run
+  a command.", "It holds text that looks like a key.", "It adds or removes a
+  file.", "You undid this text before.", "Saved before this update, so it waits
+  for you."), said once per card, in the app and as one line in the terminal; "Another AI
+  tool saved a different version." is its own line. A change to a held skill is
+  named the same on the card, its "updated · Undo" line and the note after
+  Undo ("Muse delegate"; the skill's own tile keeps its name as every tile
+  on the page does), says where it came from once,
+  and is answered with "Update in all tools" and "Leave it out" (`update` and
+  `leave-out` in the terminal), not "Use in all tools" and "Dismiss", which stay
+  for a new skill. In Plain view a line that runs reads "Runs:" with the command shown as
+  code, its characters and spaces intact, and the other version follows the same Plain or
+  Exact choice as the shown one. A change to a held skill reads "<Skill name>: change
+  suggested by an AI tool" and shows only the lines that change ("Will be
+  added", "Will be removed"); where it came from reads "From an AI tool
+  on this computer." or "Saved from a web AI app.", never a tool's internal
+  name or an id. In the terminal each waiting skill is one plain line with
+  the start of its ID and no text; its changes show when the person names
+  the ID. A save from an AI tool on this computer goes to the tools by
+  itself, as in UX-SKILL-45, when all of these hold: the skill is one the
+  person already holds and every connected tool that has it gets it the same
+  way; it did not come from an author; the save changes only files the skill
+  already has, with no file added, deleted or given other permissions; it
+  holds nothing that can run, nothing that looks like a key and no hidden or
+  direction-changing character, by the checks a web app's suggestion passes;
+  and no other version waits beside it; a skill brought in from the tools
+  and not yet saved by Wenlan goes on only while every tool still holds the
+  text brought in. A new skill, a save from a web
+  app, and a save while Wenlan listens beyond this computer stay questions as
+  before, and so does a text the person undid or left out, and a save drafted on
+  an older copy of the skill. The review list records what
+  Wenlan did and the skill tile reads "<Skill name> updated" with Undo, for
+  fourteen days; several saves in a row are one line. Only the person undoes
+  (as in UX-SKILL-44): Undo gives every tool the skill's text from before
+  the first of those saves, and a later save of any of those texts asks
+  instead of going on, also when it differs only in trailing spaces or blank
+  lines. Leaving an AI tool's card out remembers its text the same way.
+  Remembered texts are short fingerprints, kept until the skill is removed. The tool name an AI tool
+  gives is its own word, a guard against mistakes and not a security
+  boundary. An AI tool's read of the list does not show these
+  lines. `save_skill`'s description and its reply say whether a save went on
+  by itself or waits for the person.
+  Qi-Xuan chose "Build all of it" (rule and skill changes flow by
+  themselves, told after with Undo; questions stay for two tools changing one
+  thing differently, something that runs or holds a key, a delete, and a
+  first skill from a new author), 2026-12-09.
+  Tests named `ux_skill_50_*`.
+- **UX-SKILL-51** `shipped` Rules from the person's pages reach their AI
+  tools only when they are the person's own words, and Wenlan tells the
+  person after, with Undo; it does not ask first. A line passes when every
+  sentence it quotes on its page is theirs: written, edited or accepted by
+  them. A sentence Wenlan or an AI tool wrote never becomes a rule, even when
+  it cites a memory of what they said, sits on a page that follows theirs, or
+  turns up in many conversations: it stays on its page as what Wenlan knows.
+  A sentence nobody can name the writer of does not count as theirs. A
+  preference matched to the person's own words, or a line the person wrote,
+  saved or edited, passes at once. Confirming an AI-written preference does
+  not make its wording the person's own; it remains a separate proposal. Qi-Xuan chose "Yes, only my own words", 2026-12-11. Wenlan adds a passing line and takes out one that fails, and records
+  it as done by Wenlan, never as the person's. One quiet line above the Rules
+  list says what happened in plain words: "3 rules added from your pages · Undo"
+  or "Wenlan stopped sending 2 rules that weren't your own words · See them
+  · Undo" (See them lists the rules' own words; the terminal prints them under
+  the line, and `read_personal_rules` lists them too). Everything Wenlan
+  stopped sending is one line with one Undo, however many passes took rules
+  out. It is not a row and is not counted in the pill. It is told once: after
+  the page has shown it, it is gone on the next visit; a tile's "not sent to
+  your tools" brings it back with its Undo, and the terminal and
+  `read_personal_rules` keep it until Undo or 7 days. A change that
+  still waits for a tool's rule file shows Undo too (UX-SKILL-55). Only the person
+  can Undo (the app or `wenlan rules review <id> undo`; an AI tool is
+  refused). Undo puts everything back at once and sticks: the words and the
+  memories of what was undone are remembered, so no later pass adds that line
+  back or proposes that preference again; it changes no memory. Wenlan never
+  takes out or rewords a line the person wrote, confirmed or edited, and a line
+  already said by one of theirs adds nothing. While a tool's rule file waits
+  for the person's review, Wenlan writes nothing past it: the change waits and
+  is tried again, and a tool skipped one by one gets the lines once it is
+  answered. `wenlan rules status` prints the same line, `wenlan rules review`
+  lists it with its way to undo, and `read_personal_rules` lists the changes
+  Wenlan made, with the full command to undo each one (`wenlan rules review
+  <id> undo`, the id only in that command), without an Undo for the AI tool. A shared AI skill
+  proposal no longer marks every tool as needing review; each tool that does
+  needs review says why, by a reason of its own. After an Undo the web app and
+  the terminal say it in the past tense and the same words ("Put 7 rules back in
+  your tools. Wenlan won't take them out again."). `wenlan rules status` prints
+  that reason under a tool that needs review, as the web app does. A rule tile
+  whose rules Wenlan took out of the tools and nobody put back says "Not sent to
+  your tools"; it stays listed and counted. The Spaces ask says "Rules apply
+  only in their own Space unless tagged Every Space." (an Accept answers for the whole library, and the
+  other Spaces' cards go at once); `wenlan rules review` lists the waiting
+  Spaces as one item with the same line and `accept-all` or `no`. His Accept of
+  a Space is his own yes for the rules he was shown there only. The other
+  waiting Spaces are settled at once: each keeps all its lines on its page, the
+  tools get those that pass the evidence bar, and the rest are counted in the
+  one "stopped sending" line, with one Undo, and their
+  tiles say "Not sent to your tools". No AI tool reads them from that page
+  until Undo.
+  Tests `ux_skill_51_a_line_wenlan_applies_is_recorded_as_wenlan_not_person`,
+  `person_written_or_confirmed_line_is_never_removed_or_reworded`,
+  `repeat_covered_by_persons_line_adds_nothing`,
+  `apply_waits_while_every_tool_needs_review_then_retries`,
+  `undo_restores_all_and_later_pass_does_not_readd_or_repropose_preference`,
+  `undo_refused_for_ai_caller`,
+  `thirty_seven_lines_mixed_evidence_three_pass_rest_one_removed_line`,
+  `space_lines_kept_off_the_tools_are_one_change_and_undo_lifts_the_hold`,
+  `a_shared_skill_proposal_marks_no_tool_and_each_tool_that_needs_review_says_why`,
+  `ux_skill_51_review_answers_undo_and_accept_all_parse`,
+  `ux_skill_51_result_lines_name_the_count_and_the_undo`,
+  `ux_skill_51_read_personal_rules_lists_changes_wenlan_made`,
+  `ux_skill_52_status_names_why_a_tool_needs_review_in_the_web_apps_words`,
+  `ux_skill_52_review_lists_waiting_space_rules_as_one_item`,
+  `RulesAppliedLine.test.tsx`, and `RulesPageOwnerShape.test.tsx` (not sent mark,
+  Spaces refresh).
+  原文：2026-12-09 05:29Z，採用證據門檻加還原，取代「先問再收」。此段英文字句待 Qi-Xuan 確認。
+- **UX-SKILL-52** `shipped` Once per library, Wenlan moves the rules of the
+  person's pages into shared rules by the evidence bar of UX-SKILL-51, with no
+  preview and no ask, while the page rules are still unanswered. It runs even
+  while an older move plan or its 24-hour offer is held; the offer is dropped.
+  Lines that pass go into shared rules quietly (the tools already had them, so
+  no line says so). Lines that fail stay out: one line, "Wenlan stopped sending
+  N rules that weren't your own words · See them · Undo", covers all of
+  them, and one Undo puts them
+  all back. A Space the person accepted one at a time, with no library yes,
+  gets the library yes recorded with the cleanup, and the old lines are judged
+  once, not exempt for having been there. Space lines that fail the bar stay
+  on their pages and stop reaching tools.
+  Tests `nineteen_accepted_spaces_without_library_yes_get_one_cleanup_and_record_the_yes`,
+  `cleanup_runs_while_a_move_plan_is_held_and_drops_the_24h_offer` and
+  `ux_skill_52_what_is_taken_out_is_one_change_with_one_undo`, and
+  `ux_skill_52_a_space_line_an_ai_wrote_stays_out_of_its_space_rules`.
+  原文：2026-12-09 05:29Z，同 UX-SKILL-51。此段英文字句待 Qi-Xuan 確認。
+
+- **UX-SKILL-53** `shipped` One skill that several tools each keep as their
+  own copy is one thing, not one card for each tool. When the copies read the
+  same once what a person never sees is left out (line endings, spaces at the
+  end of a line, a blank line at the end, a description written plain, quoted
+  or folded), it is one skill already in sync and nothing is shown. When they
+  really differ, the newest copy wins and nothing is asked: Wenlan writes it
+  into the other tools that already hold the skill (and into no other tool),
+  and the Rules page and `wenlan rules review` say so once ("eli5 changed in
+  Claude Code, now also in Codex"), with Undo, which gives each of those tools
+  its own copy back. Qi-Xuan's 2026-12-10 intent: "copies differ, newest
+  wins, told once with Undo". It stays a card only when the older copies
+  differ from each other, a copy could run something, or a tool would get a
+  file it did not have. Such a card is one card: "Eli5 differs between Claude Code and Codex"
+  (or "and 2 others"), one plain line, "Claude Code's copy is newer." (by
+  when each copy was last changed), See changes (the newer copy against the
+  next different one), and two answers: "Use the newer one everywhere"
+  (writes the newer copy into the other tools that already hold this skill,
+  and into no other tool; their older copies stay recoverable with Restore)
+  and "Keep each tool's own" (asks again only if one of the copies changes).
+  The card has no greyed-out button, no list of tools Wenlan cannot write
+  and no "Replaces their own versions" line. In the terminal it is one item
+  in `wenlan rules review`, answered `newer` or `keep`, and it counts as one
+  in every "waiting" count. A copy that runs something or holds a key, a
+  folder Wenlan cannot write (unreadable, a link elsewhere, a Git checkout)
+  and a skill that has a stored copy failing its checks keep their own
+  questions and reasons (UX-SKILL-42, UX-SKILL-46). A skill has one card
+  whatever mix is behind it: when Wenlan already holds the skill, a tool's own
+  different copy is not "New skill" and joins the card an AI tool's save of
+  it already has, as one of its other versions ("Muse delegate: OpenCode's copy
+  differs" when no AI tool saved one). When two tools' copies of a skill
+  Wenlan holds carry exactly the same change, that is one card too ("Eli5:
+  the copy in Claude Code and Codex differs"; in the terminal "changed the
+  same way in the Claude Code and Codex skills folders"), and its answer
+  covers each of those copies. A plain edit of that kind (text only, nothing
+  that runs) asks nothing: it goes to the other tools that hold the skill by
+  itself, with Undo. When every tool that holds the skill already has the
+  edit, so only Wenlan's own copy is behind, Wenlan takes it with nothing to
+  send or list. The card for copies in several tools
+  counts every tool that holds the skill, copies that read the same included
+  ("Eli5 differs between Codex and 2 others", the newer copy named first). One stored skill that
+  fails its checks never turns the other skills in the tools into new ones. A
+  card that cannot use the skill in a tool because that tool keeps its own,
+  different copy says so and what is left to do ("Use in all tools is off:
+  OpenCode keeps its own, different Eli5. Keep this one where it is, or leave
+  it out."), never that the folder cannot be written. The cards check
+  what they change side by side, so no answer waits behind another card's
+  check.
+  Qi-Xuan chose "changes flow by themselves; ask only when two tools changed
+  the same thing differently, and one card for one thing", 2026-12-09.
+  Tests named `ux_skill_53_*` and `UX-SKILL-53: …`.
+- **UX-SKILL-54** `shipped` Once a week, in the night, Wenlan turns repeats
+  into rules by itself and tells the person after, with Undo (UX-SKILL-51); it
+  asks nothing. It looks only at what the nights already kept, after the
+  night's own work and while the computer is quiet, and runs at most once in 7
+  days (the time of the last run is kept in the library, so a restart does not
+  run it again; a failed or skipped try waits for the next night, quietly, and
+  a lessons rule that is full is skipped while the rest still counts as done).
+  A kept preference the person typed (never one an assistant typed for them,
+  and none that lives in a Space) that
+  shows up in two or more separate conversations goes into their shared rules.
+  A kept tool problem or lesson an AI found or saved that shows up in two or more goes
+  into one rule the AI reads only when needed, "lessons-from-past-work", not
+  into the shared rules every tool reads at the start (not one from a Space);
+  one event stays only a lesson. Separate conversations are counted as in UX-SKILL-51: a chat imported
+  twice is one, and a conversation nobody can name counts for nothing. There is
+  no limit and no quota: everything that passes the bar goes. A preference the
+  person already confirmed is a rule already and adds nothing. A line the
+  person wrote, confirmed or edited is never changed, a line one of theirs
+  already says adds nothing, and what the person undid is never put back, not
+  by this pass and not by another (its words and its memory are remembered,
+  and so is what a night's tidy made of it). Undo of a lesson whose line is
+  already gone or edited is still recorded; undoing the last lesson removes
+  the rule, since a rule with no lines cannot stay.
+  The lines are recorded as done by Wenlan, never as the person's. One quiet
+  line per change says it in plain words, with no number, in the app, in
+  `wenlan rules status` and `wenlan rules review`, and in `read_personal_rules`:
+  "Added to your rules: what you told your tools more than once · Undo", and
+  "Saved as a rule to read when needed: what went wrong more than once · Undo".
+  One switch, "Learn from the week" in Settings beside the one for how-I-work
+  rules, and `wenlan rules weekly [on|off]` in the terminal, which says whether
+  it is on when given no answer; the same in both. The terminal switch refuses
+  an AI session. It is on by default (turned on after a walk on a copy of the
+  maintainer's real setup, 2026-12-10).
+  Tests `ux_skill_54_repeats_become_rules_applied_by_wenlan`,
+  `learn_from_the_week_is_on_unless_the_person_turned_it_off`,
+  `ux_skill_54_what_the_person_undid_is_not_added_again`,
+  `ux_skill_54_the_persons_own_lines_are_never_changed`,
+  `ux_skill_54_an_undone_lesson_is_remembered_by_its_memory`,
+  `ux_skill_54_undo_of_a_line_that_is_gone_or_edited_is_still_recorded`,
+  `ux_skill_54_undo_of_the_last_lesson_removes_the_rule_and_it_stays_out`,
+  `ux_skill_54_a_full_lessons_rule_is_skipped_quietly`,
+  `ux_skill_54_a_failed_pass_waits_for_the_next_night`,
+  `weekly_retro_leaves_out_what_a_tidy_made_of_something_undone`,
+  `weekly_retro_reads_only_what_the_night_kept_outside_spaces`,
+  `ux_skill_54_it_runs_when_on_and_a_week_has_passed`,
+  `ux_skill_54_one_run_a_week_and_none_while_off`,
+  `ux_skill_54_a_failed_pass_is_tried_again_and_asks_for_nothing_it_has_not_earned`,
+  `ux_skill_54_weekly_result_lines_have_no_number`,
+  `ux_skill_54_weekly_changes_are_said_without_a_number`,
+  `ux_skill_54_weekly_switch_parses_and_speaks_plainly`,
+  `weekly_retro_reads_repeats_with_their_separate_conversations`, the unit tests
+  of `weekly_retro.rs`, `WeeklyRulesSetting.test.tsx` and `RulesAppliedLine.test.tsx`.
+  原文：「Yes on a schedule, so it improves weekly, updating rules/skills/and all that」「weekly retro yes」（2026-12-09 01:31Z/01:46Z）；「some AI lessons are useful though」「Should be based on evidence not guess」（2026-12-09 05:24Z）。此段英文字句待 Qi-Xuan 確認。
+
+- **UX-SKILL-55** `shipped` The Rules page asks little and reads plainly. Every
+  count on it counts rules, once each: the header "Rules · N", each
+  filter chip (the chips after All add up to All) and each tile's "N rules" are
+  the same number, from one count of the shared rules, each tool's own rules, the
+  read-when-needed rules and each rules page's own rules (a Space's page lists its
+  managed lines, any other page its list items, one prose rule counts one, an empty
+  page none). A rule shows once: a Space's rule that the shared rules already hold
+  (a rule for Every Space is in General) is left out of that Space's tile and
+  count; a Space whose rules are all shared has no tile. Every ask has the same buttons in
+  the same order: the yes (Apply, Accept all), the look (See changes, Go through
+  them) and No. The Spaces ask is one plain card, "New rules from your pages",
+  that names the Spaces and how many rules wait; Go through them gives each Space
+  Accept or Skip only, and each applies to that Space alone. The library-wide
+  yes is recorded only by Accept all, or once every Space shown has been
+  answered with at least one Accept. Accept all is the person's own yes for
+  every Space shown. An ask from an AI tool names no tool brand ("An AI tool
+  suggests 1 change to your shared rules"); the tools it reaches are named under
+  it. The same proposal made twice is one row, and an answer covers both. A change
+  that waits for a tool's rule file shows Undo like one that went through. On a
+  phone the filter chips wrap onto more lines; none is cut off. `wenlan rules
+  review` words the Spaces item and a waiting change as the web app does.
+  Tests `UX-SKILL-55: rule counts and de-duplication` (`rulesCount.test.tsx`),
+  `UX-SKILL-55: the same proposal made twice is one row, and No leaves both out`,
+  `UX-SKILL-55: No on the Spaces card leaves every Space's new rules out`,
+  `UX-SKILL-55: on a phone the filter chips wrap`, `UX-SKILL-55: a change held
+  for a tool's file review shows Undo too` and
+  `ux_skill_52_review_lists_waiting_space_rules_as_one_item`,
+  `accept_all_is_the_persons_yes_for_every_space_shown` and
+  `ux_skill_55_a_per_space_answer_is_for_that_space_only` and
+  `ux_skill_55_an_answer_in_the_terminal_covers_the_same_suggestion_made_twice`.
+  The maintainer, 2026-12-09: "the Rules and Skills pages ask me almost nothing".
+- **UX-SKILL-56** `shipped` Bring in moves rules from a tool's own
+  rules file into shared rules by default. Rules that name a tool, require
+  keeping a Markdown/import block together, or that the person chose to keep
+  only in that tool stay there; the Bring in preview says why. On first Bring
+  in, history retains the original tool-only rules and the Rules page offers a
+  one-step Undo. Undo restores those lines to the source tool and removes them
+  from other rendered tool files. It refuses if the rules changed after Bring
+  in. A list line in a tool's own rules that is, word for word, a shared
+  rule is a repeat under any heading (the tool already reads it in its
+  shared rules): a sync removes it, into rule history for Undo, and a copy
+  added by hand is not shared a second time. The same words written another
+  way (another bullet, other spacing) repeat a shared rule only under the
+  same headings. A person deleting such a copy from a tool's file is taken
+  as is, with no question; the shared rule stays, and it never stops a sync.
+  Tests named `ux_skill_56_*` and `UX-SKILL-56: …`.
+
+## From the terminal
+
+- **UX-CLI-1** `shipped` Same things, two doors. Whatever an AI tool can do in
+  Wenlan, a person can do from the terminal under the matching name
+  (`write_page` is `wenlan pages write`), and `wenlan tool call` reaches any
+  tool by its own name. The terminal adds only installing, setting up, team,
+  and what only the person may do with skills (UX-SKILL-12, UX-SKILL-13).
+  Saving and removing a rule is one of the same things: `wenlan rules add`
+  is `add_rule` and `wenlan rules remove` is `remove_rule` (UX-SKILL-14).
+  原文：「建議指令要完整，然後明確跟 MCP 的分工，有時候我還是會不太清楚區別」（2026-11-15 21:03Z）；「要的，以及你其他建議也同意。」（2026-11-15 21:36Z）。
+- **UX-CLI-2** `shipped` `wenlan --help` fits one screen: what a person needs
+  in the first week, in named groups. Everything else is under
+  `wenlan help all`. A command that leaves the short help, or gets a new name,
+  keeps working under its old name.
+  原文：「精簡這些，總感覺亂亂的」（2026-11-15 21:06Z）；選擇卡「四項都做」（2026-11-16 07:07Z）；選擇卡「wenlan repo」（2026-11-16 08:15Z）；第一頁只留 Start、Daily、Team 三組的草稿回「可」（2026-11-18 00:58Z）。
+- **UX-CLI-3** `shipped` Turning Wenlan on and off uses plain words:
+  `wenlan start`, `wenlan stop`, `wenlan restart`.
+  原文：「background 要改名？感覺像是 restart 就挺直觀的。」（2026-11-15 21:35Z）；「要的，以及你其他建議也同意。」（2026-11-15 21:36Z）。
+- **UX-CLI-4** `shipped` When something fails, the terminal says what happened
+  in plain words and names the next command to run. A refusal shows Wenlan's
+  own sentence, not a status code or an address. When Wenlan on this
+  computer cannot be reached, the terminal prints one line: Wenlan is not
+  running, at which local address when the command knows it, and `wenlan
+  start`. The operating-system error under it is left out. For Wenlan on
+  another host the cause stays, and the line does not say Wenlan is not
+  running. Tests `connect_errors_are_one_plain_line_across_cli_commands`,
+  `ux_cli_4_connect_failure_line_for_each_chain_send_builds`,
+  `ux_cli_4_a_bare_or_only_named_transport_error_gets_the_generic_line` and
+  `ux_cli_4_an_error_that_is_not_a_connect_failure_keeps_its_chain`.
+  原文：「要讓體驗簡潔易懂」（2026-11-16 08:23Z）。
+- **UX-CLI-5** `shipped` The repository is the Space. Inside a git
+  repository, `wenlan init` sets it up in one step: it makes a Space named
+  after the repository, ties the two, and connects the AI tools on this
+  computer. From then on the terminal and every AI tool started in that
+  folder use that Space without being told, and `wenlan status` shows which
+  Space the folder uses. `wenlan spaces` and `wenlan repo` keep working and
+  sit under `wenlan help all`. When it first ties a repository, `wenlan init`
+  asks once whether to open a pull request every day, and Enter means yes;
+  with nobody to ask, the daily run stays off and the command that turns it
+  on is named. It never ties a repository that is not yours without a yes;
+  a repository GitHub lets you push to (your team's) counts as yours.
+  原文：「跟空間啥的一起思考呢？」（2026-11-16 08:15Z）；「對 還有意思是指 讓他們進到 repo 後就可以下指令不用 wenlan repo 動作」（2026-11-16 08:30Z）；「那這樣 wenlan space 還有存在必要？」「還是說要怎麼整合整併」（2026-11-16 08:33Z）；「繼續推進」（2026-11-16 08:35Z）；「感覺可以」（2026-11-16，答「讓 init 多問一句『要不要每天自動開 PR』，預設是要」）；「可」（2026-11-18 06:00Z，答「組織的 repo，init 不要再多一步確認」）。
+- **UX-CLI-6** `shipped` One command sets Wenlan up. `wenlan setup` (and
+  `npx wenlan setup`) writes the settings, connects every AI tool it finds on
+  this computer without asking, asks once whether to bring a folder in (Enter
+  skips), and says what to try; the one thing left by hand is restarting the
+  AI tools. A tool that already has Wenlan, through its plugin or an earlier
+  run, is left as it is. It works the same outside a repository; inside one
+  it names `wenlan init` and ties nothing. `--config-only` connects nothing
+  and asks nothing. Codex hooks are summarized by the hooks actually added,
+  or as script updates when already installed; `--details` shows the full
+  JSON. The hook question accepts `y` or `yes`. The usual setup text uses
+  short lines that fit within 80 columns. Test
+  `ux_cli_6_setup_hooks_summary_names_only_hooks_actually_added`.
+  原文：「裝完的流程，是要那些需要人手動做，哪些是自動設好，要絲滑的體驗 dx ux」（2026-11-17 06:11Z）；「要的，另外想問如果不在 repo 內的情況，不知是否已考慮過」（2026-11-17 06:24Z）。
+- **UX-CLI-7** `shipped` In a repository Wenlan does not know, the terminal
+  asks only when the command cannot do its work without setup:
+  `wenlan repo publish` asks a person once "Set it up now?" and, on a yes,
+  sets the repository up and goes on. A command that works anyway (`recall`,
+  `capture`, `rules`, …) says one line about `wenlan init` the first time in
+  that repository and never again. An AI tool or a script is never asked and
+  is not shown the line; a command that cannot go on fails and names
+  `wenlan init`.
+  原文：「怎樣更好的 DX UX」（2026-11-17 05:28Z）；「沒問題，那繼續」（2026-11-17 06:45Z）。
+- **UX-CLI-8** `shipped` One `wenlan setup` run brings everything in. Once
+  Wenlan answers, setup turns tool sync on, previews the person's AI-tool
+  setup, brings it in and syncs once; running setup is the consent, so it asks
+  nothing, needs no terminal and works when an AI tool runs it. It ends with
+  a short report: "Rules written for" the tools whose files got them (the
+  line before names the tools that are connected, which can be fewer), how
+  many nonempty rule lines and skills, how many are left as they are, and
+  `To undo: wenlan rules restore`. When no rule and no skill was brought in
+  it says so in one line and shows no undo line, and the share step says
+  nothing; `wenlan rules adopt --dry-run` with nothing to adopt shows no plan
+  id. No paths or ids. `--format json` carries
+  the same counts. The shared rules count once, each tool's own overlay counts
+  separately, and an absent rule file is not created for empty content. An
+  already-adopted setup is skipped silently. After adoption and sync, setup
+  presents the same short share preview as `wenlan rules share` to a person
+  in a terminal. `--details` shows the numbered rule lines and
+  `--keep-rule N[,N]` keeps selected lines in their own tools. A yes shares
+  the remaining lines and offered items. Servers with literal keys stay in
+  their original tools (UX-SKILL-27). A no leaves sharing for `wenlan rules share` and
+  setup continues. AI and non-interactive setup never share, including with
+  `--yes`. A plan that
+  cannot be previewed completely, or that Wenlan refuses to adopt, is left
+  alone with one line saying so and setup still succeeds. The switch is a
+  `rulesync.on` file in the data root, so the daemon and the CLI agree and a
+  service reinstall keeps it; `wenlan rules on` and `wenlan rules off` change
+  it from the person's own terminal, `wenlan rules restore` does not, and
+  `WENLAN_RULESYNC=1` or `0` overrides it. Outside setup, an AI tool still
+  shows the preview and runs `wenlan rules adopt --confirm <plan id>` only
+  after a yes.
+  原文（2026-11-22）：「第一次用戶體驗就是，只要設置跑一次，就全部都弄好，看到一個同步好的簡短報告。」
+  Tests `ux_cli_8_setup_turns_sync_on_adopts_and_reports_the_counts`,
+  `ux_cli_8_setup_report_counts_and_preview_wrap_without_splitting_words`,
+  `ux_cli_8_setup_share_requires_person_tty_and_successful_adoption`,
+  `ux_cli_8_setup_share_previews_numbered_rules_and_uses_one_yes`,
+  `ux_cli_8_setup_noninteractive_yes_never_requests_share`,
+  `ux_cli_8_adoption_does_not_create_an_empty_rule_file_for_an_installed_tool`,
+  `ux_cli_8_empty_rule_target_is_journaled_without_creating_a_file_then_delivered_and_restored`,
+  `ux_cli_8_empty_rule_target_preserves_a_user_created_file_for_review`,
+  `ux_cli_8_whitespace_only_shared_rules_leave_missing_files_absent`,
+  `setup_says_nothing_about_undo_or_sharing_when_nothing_changed`,
+  `an_empty_adoption_preview_shows_no_plan_id`,
+  `setup_report_names_only_tools_that_end_up_managed`,
+  `setup_json_carries_the_same_counts`, `second_setup_does_not_adopt_again_or_touch_files`,
+  `setup_leaves_a_blocked_plan_alone_and_still_succeeds`,
+  `rules_switch_persists_and_environment_overrides_it` and
+  `rules_switch_survives_a_service_reinstall`.
+
+- **UX-CLI-9** `shipped` `wenlan open` prints the address and returns. With no
+  desktop session to open a browser in (no display and no `BROWSER`; WSL
+  counts as having one) it says so in one line and does not wait; otherwise it
+  waits up to a minute for the browser to read its launcher file, says so if
+  none did, and leaves no folder behind. Tests
+  `ux_cli_9_a_headless_linux_session_opens_no_browser` and
+  `a_launcher_nobody_reads_is_removed_when_the_wait_ends`.
+  原文：UX 稽核 2026-11（journey 1-2 S7）。
+- **UX-CLI-10** `shipped` A new user's first rules commands say what happens
+  next. `wenlan rules adopt` asks before it writes, even when it only writes
+  new tool files; with nothing to bring in it says so and how to save a first
+  rule. After bringing tools in, it says to run `wenlan rules share` when
+  there are rules or skills to share. `wenlan rules` with no rules from pages
+  says the rules in the tools' own files are under `wenlan rules status`.
+  Tests `ux_cli_10_adopt_asks_when_it_only_writes_new_tool_files` and
+  `ux_cli_10_with_no_space_the_heading_and_the_empty_line_name_no_space`; the share
+  hint is checked by the new-user walk.
+- **UX-CLI-11** `shipped` The terminal answers rule cards the way the app
+  does. `wenlan rules review <id>` takes the start of an ID when no other
+  item starts the same way; an ID that matches nothing, or a start more than
+  one item shares, says so and names the IDs. The confirm question names the
+  file and the tool ("Keep the change in .claude/CLAUDE.md for Claude Code
+  only?"). A plan that waits for the person's yes, such as taking out the
+  older heading, is answered with just its ID: the person types yes or no in
+  their own terminal, never from an AI session or piped input. `wenlan rules
+  status` lists a tool that gets the rules when it asks as "on request".
+  The list (`wenlan rules review` with no id) cuts an item's first line to
+  two rows of the terminal and its change to one screen, and names
+  `wenlan rules review <id>` to show the item whole. It cuts only for a
+  person at their own terminal whose size can be read; an AI session or
+  piped output gets the list whole. `wenlan rules review <id>` with no
+  answer, run by the person in their own terminal, shows that item whole
+  and exits zero (it used to stop with an error that named the answers); an
+  item nobody can answer yet still says so.
+  Tests `ux_cli_11_review_takes_the_start_of_an_id`,
+  `ux_cli_11_review_confirm_names_the_file_and_the_tool`,
+  `ux_cli_11_status_lists_the_tools_that_get_rules_on_request`,
+  `heading_card_can_be_kept_from_the_terminal`,
+  `ux_cli_11_review_list_uses_two_rows_and_one_screen`,
+  `ux_cli_11_review_list_is_cut_only_for_a_person_at_a_sized_terminal`,
+  `ux_cli_11_plan_cut_notes_follow_each_change`,
+  `ux_cli_11_review_of_an_id_alone_shows_the_item_or_asks`,
+  `ux_cli_11_review_of_one_item_is_never_cut`,
+  `ux_cli_11_a_short_review_list_is_unchanged`,
+  `ux_cli_11_piped_and_ai_review_lists_keep_long_items_whole` and
+  `ux_cli_11_one_item_view_is_for_the_persons_own_terminal`.
+- **UX-CLI-12** `shipped` A tool connected after setup gets your rules
+  without a second step. `wenlan connect <tool>`, when not run from an AI
+  session, sends the rules already brought in to that tool in the same step
+  and says "Your rules are now in <tool>." When they did not arrive (the
+  tool's file is out of date, blocked, over its limit or its folder is
+  missing, or the send failed) it says they are not there yet and names
+  `wenlan rules status`; a quiet connect, as from setup or init, says that in
+  one line on stderr. Only this tool's own state is reported, never another
+  tool's. A tool that gets no rule file (Claude Desktop, VS Code) is told
+  nothing about rules. From an AI session nothing is sent: the line says that
+  if your rules are not in the tool yet, run `wenlan rules sync` from your own
+  terminal, and setup run by an AI tool prints it for a tool it newly connects. When nothing has been brought in
+  yet, connect keeps its note on how to bring it in.
+  原文：真實環境測試 2026-12，維護者同意「a tool connected after setup gets your rules without a second step」（2026-12-09 00:11Z）。
+  Tests `ux_cli_12_connect_sends_adopted_rules_in_the_same_step`,
+  `ux_cli_12_connect_says_when_the_rules_did_not_arrive`,
+  `ux_cli_12_connect_says_when_this_tools_file_is_blocked`,
+  `ux_cli_12_connect_reports_only_this_tools_delivery_row`,
+  `ux_cli_12_connecting_a_tool_that_gets_no_rule_file_says_nothing_about_rules`,
+  `ux_cli_12_quiet_connect_syncs_without_output`,
+  `ux_cli_12_quiet_connect_says_one_line_on_stderr_when_the_rules_did_not_arrive`,
+  `ux_cli_12_connect_from_an_ai_session_does_not_sync_and_says_who_can`,
+  `ux_cli_12_ai_run_setup_names_rules_sync_for_a_newly_connected_tool` and
+  `ux_cli_12_connect_keeps_the_adopt_note_when_nothing_was_brought_in`.
+- **UX-CLI-13** `shipped` `wenlan lint` on a new library is clean. With no
+  pages folder yet and no page in the library, the pages check is complete
+  and empty and the command exits zero. A missing pages folder with pages in
+  the library, or a pages folder the person chose themselves, still reports
+  the check as incomplete.
+  原文：真實環境測試 2026-12（新用戶第一次跑 `wenlan lint`）。
+  Tests `ux_cli_13_an_empty_default_pages_report_exits_zero`,
+  `missing_default_pages_root_is_a_clean_empty_library`,
+  `missing_default_pages_root_with_active_pages_stays_incomplete`,
+  `missing_default_pages_root_through_symlink_stays_incomplete` and
+  `explicit_page_root_clears_default_flag`.
+- **UX-CLI-14** `planned` `wenlan open` is the one everyday command. It
+  starts Wenlan if it is off (with its menu bar icon), then opens the page,
+  one line per step: `Starting Wenlan…` only when it had to start it, then
+  `Wenlan is running at <address>`, then `Opened it in your browser.` If
+  Wenlan cannot start, one line names the next command (`wenlan start`,
+  `wenlan doctor`) and nothing opens. `wenlan open --default auto|app|web`
+  saves where the menu bar icon opens Wenlan and opens nothing. In
+  `wenlan --help`, `open` comes first; `start` and `stop` sit in a lower
+  group for servers and login.
+  原文：「wenlan open isn't saying opening website or the daemon, daemon come
+  first than website」（2026-12-09，經協調者轉述）；選擇卡「Yes: `wenlan open`
+  is the one」（2026-12-09 17:57Z）。
+- **UX-CLI-15** `planned` The menu bar icon belongs to Wenlan itself. Wenlan's
+  background service shows it in a desktop session and removes it when it
+  stops; there is no separate icon command. `wenlan start` and `wenlan stop`
+  start and stop both and print one line for each. `wenlan start
+  --no-menubar` hides the icon until a plain `wenlan start`, and
+  `wenlan status` says whether it is on, shown by the app, hidden, off or
+  not installed. With the desktop app open there is still one icon. No
+  terminal window appears.
+  原文：「icon on is a confusing name tbh」「isn't menu bar tied to the
+  daemon?」「We should not see the terminal at all」「Why they're not the same
+  daemon program, confusing?」（2026-12-09，經協調者轉述）。
+- **UX-CLI-16** `planned` An icon that is still coming up is never reported as
+  a failure. `wenlan start` waits up to 10 seconds and then says
+  `Menu bar icon is starting.` and exits successfully. The background
+  service keeps trying to show the icon; Wenlan itself keeps running.
+  原文：「the icon could not start: timed out after 5 seconds」誤報（2026-12-09，
+  經協調者轉述）。
 
 ## Adding to Wenlan
 
@@ -481,6 +4855,44 @@ and wait for evidence that people need them.
   as one change, because the editor saves at every pause. Every version is
   still kept under its own number; only the list is shorter.
   原文：把短時間內連續的存檔合成一個版本？「都可以」（2026-11-09 20:46）
+
+## Review
+
+- **UX-REVIEW-1** `planned` Review lists only real decisions: two sources
+  that disagree, a page to merge, keep or archive, a classification or research
+  dispute, and a Source repair a person must finish (the one a repair in
+  progress is bound to). Everything else Wenlan finds (fuzzy duplicate entity
+  merges, new vocabulary terms, entity and memory-duplicate suggestions,
+  cross-space links, other source repair) is not a decision and has no safe Undo
+  today, so it is not applied and not asked. Activity lists it as "found, not
+  applied", with a filter by kind (Duplicates, New terms, Source repair,
+  Related) and a search on what was found, where the person can dismiss each.
+  Wenlan applying it itself, with Undo, comes later and needs an Undo that
+  works first. One daemon rule decides which is which (`is_review_decision`).
+  Maintainer 2026-12-09 18:03Z: "fix the second". Summary (not his words): move
+  the housekeeping out of Review into Activity, apply nothing automatically.
+- **UX-REVIEW-2** `planned` Every count of what the person has to decide is
+  the same number: the Review header "N to decide", the "All" chip, and
+  Activity's "ready for review" count (also in Settings and Diagnostics). On the
+  Review screen, each chip counts exactly the rows its filter shows, "All" is
+  the sum of the chips, and the header is the "All" number. Pages counts the
+  page decisions, the pages whose sources changed (all of them, with the true
+  total from the daemon, not only the first ten listed) and the notes whose
+  source note or code changed. Each section heading counts only its own rows.
+  A "+" shows only when a total is genuinely unknown. Known gap, not yet equal
+  with Activity: pages to refresh and notes whose code changed count in Review
+  only (the first comes from a distill run the Review screen starts, the second
+  re-reads the files behind every code basis and depends on the everyday model,
+  so Activity cannot count them without doing that work on every refresh). The
+  AI-tool listing (`list_refinements`) lists only the proposals waiting for a
+  decision; it does not include memory or note revisions, notes with a changed
+  source or code, or pages to refresh, and it leaves what Wenlan found out
+  unless `action` names it. There is no terminal listing of the queue and no
+  sidebar count. The dialog's "3 of N" counts only the items the dialog walks
+  (decisions and pages to refresh), so it is lower than "All" by the notes with
+  a changed source or code, which are decided on the note.
+  Summary of the maintainer's 2026-12-09 ask (not his words): the same number
+  everywhere on one screen.
 
 ## Working in the background
 

@@ -621,34 +621,58 @@ describe("scoped dev runtime", () => {
     expect(viteConfig).toContain("process.env.WENLAN_DEV_UI_PORT");
   });
 
-  it("remote access passes the selected dev daemon URL to wenlan-mcp", () => {
-    // `--origin-url` moved out of the monolith into the relay runtime module;
-    // each half is asserted where it now lives so the chain is not weakened.
-    const relayRuntime = readFileSync(resolve(root, "app/src/remote_relay/runtime.rs"), "utf8");
+  it("passes the selected daemon listener URL through to the Remote Link MCP child", () => {
+    // Remote Link process ownership moved from the app to the daemon. Keep the
+    // whole URL chain visible here: main derives the origin from the bound
+    // listener, route setup puts it in supervisor config, and the supervisor
+    // appends it to the daemon-owned MCP command.
+    const main = readFileSync(resolve(root, "crates/wenlan-server/src/main.rs"), "utf8");
+    const routes = readFileSync(resolve(root, "crates/wenlan-server/src/remote_link_routes.rs"), "utf8");
+    const supervisor = readFileSync(resolve(root, "crates/wenlan-remote-link/src/supervisor.rs"), "utf8");
+    const relayRuntime = readFileSync(
+      resolve(root, "crates/wenlan-remote-link/src/remote_relay/runtime.rs"),
+      "utf8",
+    );
     const remoteAccess = readFileSync(resolve(root, "app/src/remote_access.rs"), "utf8");
 
+    expect(main).toContain("loopback_origin_for_listener(listener.local_addr()?)");
+    expect(main).toContain("supervisor_config_from_environment(\n            daemon_origin_url,");
+    expect(routes).toContain("daemon_origin_url,");
+    expect(supervisor).toContain("runtime::mcp_args(&config.daemon_origin_url, port, profile)");
     expect(relayRuntime).toContain('"--origin-url"');
     expect(relayRuntime).toContain("pub fn mcp_args(origin_url: &str");
-    expect(remoteAccess).toContain("crate::api::WenlanClient::new().base_url()");
-    expect(remoteAccess).toContain("relay_runtime::mcp_args(&origin_url");
-    expect(remoteAccess).toContain("mcp_child.pid()");
-    expect(remoteAccess).toContain("listener_pid_for_port");
-    expect(remoteAccess).toContain("wait_for_generation_change");
-    expect(remoteAccess).toContain("Remote access start cancelled.");
+    expect(remoteAccess).toContain("client.reload_remote_link().await");
+    expect(remoteAccess).toContain("client.stop_remote_link().await");
+    expect(remoteAccess).not.toContain("Command::new");
+    expect(remoteAccess).not.toContain('"--origin-url"');
+    // The Rust behavior test proves a non-default bound port survives the
+    // wildcard-to-loopback rewrite (7879 stays 7879) on the production helper.
+    expect(routes).toContain("fn loopback_origin_preserves_listener_family_and_port()");
+    expect(routes).toContain('"0.0.0.0:7879"');
+    expect(routes).toContain('"http://127.0.0.1:7879"');
   });
 
-  it("remote cleanup verifies listener identity before sending signals", () => {
-    // The old `*_process_identity` helper names were refactored into a
-    // measured-identity + expected-command gate; assert the current names so
-    // the identity-before-signal contract stays pinned.
+  it("keeps Remote Link process cleanup and identity checks in the daemon", () => {
+    // The app only sends stop/reload requests. The daemon owns its relay child
+    // and applies the shared orphan cleanup policy before it can signal one.
     const remoteAccess = readFileSync(resolve(root, "app/src/remote_access.rs"), "utf8");
-    const orphan = readFileSync(resolve(root, "app/src/remote_relay/orphan.rs"), "utf8");
+    const supervisor = readFileSync(resolve(root, "crates/wenlan-remote-link/src/supervisor.rs"), "utf8");
+    const orphan = readFileSync(
+      resolve(root, "crates/wenlan-remote-link/src/remote_relay/orphan.rs"),
+      "utf8",
+    );
 
-    expect(remoteAccess).toContain("measured_process_identity");
-    expect(remoteAccess).toContain("is_expected_remote_mcp_command");
-    expect(remoteAccess).toContain("is_expected_remote_tunnel_command");
-    expect(remoteAccess).toContain("signal_owned_process");
-    expect(remoteAccess).toContain("cleanup_orphaned_mcp");
+    expect(remoteAccess).toContain("client.stop_remote_link().await");
+    expect(remoteAccess).not.toContain("measured_process_identity");
+    expect(remoteAccess).not.toContain("signal_owned_process");
+    const cleanupStart = supervisor.indexOf("async fn cleanup_orphan(");
+    const cleanupEnd = supervisor.indexOf("\nfn remove_identity_if_matches", cleanupStart);
+    expect(cleanupStart).toBeGreaterThan(-1);
+    expect(cleanupEnd).toBeGreaterThan(cleanupStart);
+    const cleanup = supervisor.slice(cleanupStart, cleanupEnd);
+    expect(cleanup).toContain("orphan::cleanup(");
+    expect(cleanup).toContain("ProcessIdentity::from_process(pid.as_u32(), process)");
+    expect(cleanup).toContain("policy_identity.kill_if_same_blocking()");
     // The shared orphan policy only signals after the probed identity matches
     // the expected one; anything else is Gone/Replaced/Unknown, never a kill.
     expect(orphan).toContain("identity == expected_identity");
@@ -1195,13 +1219,19 @@ describe("dev runtime daemon staging", () => {
     env.WENLAN_TEST_REPO_ROOT = posix(fixture.repo);
     env.WENLAN_TEST_STAGE_DIR = posix(fixture.stage);
     env.WENLAN_TEST_SOURCE = posix(fixture.source);
-    const names = Object.keys(shims);
+    const effectiveShims: Record<string, string> = {
+      // stage_windows_daemon asks rustc for the host triple so it can select
+      // the exact prepared MCP sidecar for the Windows daemon fixture.
+      rustc: 'printf "host: x86_64-pc-windows-msvc\\n"',
+      ...shims,
+    };
+    const names = Object.keys(effectiveShims);
     if (names.length > 0) {
       const shimDir = resolve(fixture.root, "shim");
       mkdirSync(shimDir, { recursive: true });
       for (const name of names) {
         const path = resolve(shimDir, name);
-        writeFileSync(path, `#!/usr/bin/env bash\n${shims[name]}\n`, { mode: 0o755 });
+        writeFileSync(path, `#!/usr/bin/env bash\n${effectiveShims[name]}\n`, { mode: 0o755 });
         chmodSync(path, 0o755);
       }
       env.WENLAN_TEST_SHIM_DIR = shimDir;
@@ -1262,6 +1292,61 @@ describe("dev runtime daemon staging", () => {
     const result = runStaging(fixture);
     expect(result.stdout.trim(), result.stderr).toBe("rc=0");
     expect(readFileSync(staged, "utf8")).toBe("the library it was built against\n");
+  });
+
+  it("stages the prepared MCP sidecar beside the daemon that owns Remote Link", () => {
+    const fixture = makeFixture();
+    writeFileSync(fixture.source, "the daemon this run built\n");
+    writeFileSync(
+      resolve(fixture.repo, "app/binaries/wenlan-server-x86_64-pc-windows-msvc.exe"),
+      "the prepared daemon sidecar\n",
+    );
+    writeFileSync(
+      resolve(fixture.repo, "app/binaries/wenlan-mcp-x86_64-pc-windows-msvc.exe"),
+      "the prepared MCP sidecar\n",
+    );
+    for (const name of windowsRuntimeLibraries(root)) {
+      writeFileSync(resolve(fixture.build, name), `${name} from the daemon build\n`);
+    }
+
+    const result = runStaging(fixture);
+    expect(result.stdout.trim(), result.stderr).toBe("rc=0");
+    expect(readFileSync(resolve(fixture.stage, "wenlan-mcp.exe"), "utf8")).toBe(
+      "the prepared MCP sidecar\n",
+    );
+  });
+
+  it("refuses prepared daemon sidecars without a matching host MCP sidecar", () => {
+    const fixture = makeFixture();
+    writeFileSync(fixture.source, "the daemon this run built\n");
+    writeFileSync(
+      resolve(fixture.repo, "app/binaries/wenlan-server-x86_64-pc-windows-msvc.exe"),
+      "the prepared daemon sidecar\n",
+    );
+    // A sidecar for another target cannot stand in for the host executable the
+    // daemon resolves beside itself.
+    writeFileSync(
+      resolve(fixture.repo, "app/binaries/wenlan-mcp-aarch64-pc-windows-msvc.exe"),
+      "MCP for another target\n",
+    );
+    for (const name of windowsRuntimeLibraries(root)) {
+      writeFileSync(resolve(fixture.build, name), `${name} from the daemon build\n`);
+    }
+
+    const result = runStaging(fixture);
+    expect(result.stdout.trim(), result.stderr).toBe("rc=1");
+    expect(result.stderr).toContain("prepared app/binaries has no wenlan-mcp sidecar");
+    expect(result.stderr).toContain("x86_64-pc-windows-msvc");
+  });
+
+  it("refuses an unowned MCP sidecar left in the daemon stage", () => {
+    const fixture = makeFixture();
+    writeFileSync(fixture.source, "the daemon this run built\n");
+    writeFileSync(resolve(fixture.stage, "wenlan-mcp.exe"), "a stale sidecar\n");
+
+    const result = runStaging(fixture);
+    expect(result.stdout.trim(), result.stderr).toBe("rc=1");
+    expect(result.stderr).toContain("the dev daemon stage holds wenlan-mcp.exe");
   });
 
   it("does not copy over a staged daemon that is already the built bytes", () => {
@@ -1390,6 +1475,10 @@ describe("dev runtime daemon staging", () => {
     writeFileSync(
       resolve(fixture.repo, "app/binaries/wenlan-server-x86_64-pc-windows-msvc.exe"),
       "a prepared sidecar\n",
+    );
+    writeFileSync(
+      resolve(fixture.repo, "app/binaries/wenlan-mcp-x86_64-pc-windows-msvc.exe"),
+      "a prepared MCP sidecar\n",
     );
     const libraries = windowsRuntimeLibraries(root);
     for (const name of libraries) {

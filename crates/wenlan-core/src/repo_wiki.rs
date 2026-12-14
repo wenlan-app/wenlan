@@ -21,11 +21,15 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 use wenlan_types::repo_wiki::{
-    RepoDocCheck, RepoDocCode, RepoDocFix, RepoDocFixState, RepoWikiAgent, RepoWikiBinding,
-    RepoWikiCandidate, RepoWikiDaily, RepoWikiPublishResult, RepoWikiPublishStatus, RepoWikiRunner,
-    DEFAULT_REPO_WIKI_FOLDER, REPO_WIKI_BRANCH,
+    RepoDocCheck, RepoDocCode, RepoDocFix, RepoDocFixState, RepoDocFollow, RepoDocPageLine,
+    RepoWikiAgent, RepoWikiBinding, RepoWikiCandidate, RepoWikiDaily, RepoWikiPublishResult,
+    RepoWikiPublishStatus, RepoWikiRunner, DEFAULT_REPO_WIKI_FOLDER, EARLIER_REPO_WIKI_FOLDER,
+    REPO_WIKI_BRANCH,
 };
 use wenlan_types::CodeBasisLocator;
+
+#[path = "repo_wiki_project_rules.rs"]
+mod project_rules;
 
 const STORE_FILE: &str = "repo-wiki.json";
 const WORKTREES_DIR: &str = "repo-wiki";
@@ -40,6 +44,12 @@ const BUNDLE_MARKER: &str = ".wenlan-okf-export.json";
 const BUNDLE_ARCHIVE: &str = ".wenlan-archive";
 /// Most fixes waiting for or in the pull request at once.
 const MAX_OPEN_DOC_FIXES: usize = 50;
+/// Most docs one page can lead.
+const MAX_FOLLOW_FILES: usize = 20;
+/// Most pages the docs of one Space can follow.
+const MAX_FOLLOWS: usize = 20;
+/// Longest quote of a followed page a fix may rest on.
+const MAX_PAGE_QUOTE: usize = 500;
 
 #[derive(Debug, Default, serde::Serialize, serde::Deserialize)]
 struct Store {
@@ -50,6 +60,110 @@ struct Store {
 /// Where the bindings are kept.
 pub fn store_path() -> PathBuf {
     crate::config::data_root().join(STORE_FILE)
+}
+
+/// File beside the store holding this Wenlan's publisher id.
+const PUBLISHER_FILE: &str = "repo-wiki-publisher";
+/// Line inside Wenlan's block in `AGENTS.md` naming the Wenlan that keeps it.
+const PUBLISHER_MARK: &str = "<!-- wenlan-publisher: ";
+/// Trailer of the wiki commit naming the Wenlan that made it.
+const PUBLISHER_TRAILER: &str = "Wenlan-Publisher: ";
+
+/// This Wenlan's publisher id: a random id made once and kept beside the
+/// store at `store`. A repository's pages and rules are kept by one Wenlan;
+/// the id is how another one tells they are not its own.
+pub fn publisher_id_at(store: &Path) -> Result<String, WenlanError> {
+    let file = store.with_file_name(PUBLISHER_FILE);
+    if let Ok(id) = std::fs::read_to_string(&file) {
+        let id = id.trim();
+        if !id.is_empty() {
+            return Ok(id.to_owned());
+        }
+    }
+    if let Some(parent) = file.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    std::fs::write(&file, &id)?;
+    Ok(id)
+}
+
+/// The publisher named in Wenlan's block of an `AGENTS.md`, if it names one.
+pub fn block_publisher(agents_md: &str) -> Option<String> {
+    let start = agents_md.find(AGENTS_START)?;
+    let end = agents_md[start..].find(AGENTS_END)? + start;
+    let block = &agents_md[start..end];
+    let from = block.find(PUBLISHER_MARK)? + PUBLISHER_MARK.len();
+    let id = block[from..].split("-->").next()?.trim();
+    (!id.is_empty()).then(|| id.to_owned())
+}
+
+/// Whose pages and rules a text of `AGENTS.md` shows, seen from `ours`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Keeper {
+    /// No Wenlan block.
+    Nobody,
+    Ours,
+    /// A block written before publishers were named.
+    Unnamed,
+    Another,
+}
+
+fn keeper(agents_md: Option<&str>, ours: &str) -> Keeper {
+    match agents_md {
+        Some(text) if text.contains(AGENTS_START) => match block_publisher(text) {
+            Some(id) if id == ours => Keeper::Ours,
+            Some(_) => Keeper::Another,
+            None => Keeper::Unnamed,
+        },
+        _ => Keeper::Nobody,
+    }
+}
+
+/// What a second Wenlan is told when the repository is another one's.
+fn kept_by_another(folder: &str) -> WenlanError {
+    WenlanError::Conflict(format!(
+        "this repository's pages and rules are already kept by another Wenlan (a teammate's, \
+         or another computer of yours), and publishing from here would replace theirs. Nothing \
+         was sent. Read them in the repository: `AGENTS.md`, and `{folder}/` when it is there. \
+         To publish from this computer instead, run `wenlan repo bind --take-over`"
+    ))
+}
+
+/// Whether the working copy at `top` shows that another Wenlan keeps this
+/// repository: its `AGENTS.md` block names a publisher that is not `ours`.
+/// Reads the files on disk, no network.
+pub fn working_copy_kept_by_another(top: &Path, ours: &str) -> bool {
+    let text = std::fs::read_to_string(top.join("AGENTS.md")).ok();
+    // A block from before publishers were named counts too: this is asked
+    // before a first bind, so it cannot be this Wenlan's own.
+    matches!(
+        keeper(text.as_deref(), ours),
+        Keeper::Another | Keeper::Unnamed
+    )
+}
+
+/// The error for binding a repository another Wenlan keeps (see
+/// [`working_copy_kept_by_another`]).
+pub fn kept_by_another_error(folder: &str) -> WenlanError {
+    kept_by_another(folder)
+}
+
+/// Set or clear the "next publish may take the repository over" mark.
+pub fn set_take_over_at(
+    path: &Path,
+    space: &str,
+    take_over: bool,
+) -> Result<Option<RepoWikiBinding>, WenlanError> {
+    let mut out = None;
+    update_store_at(path, |bindings| {
+        if let Some(binding) = bindings.iter_mut().find(|binding| binding.space == space) {
+            binding.take_over = take_over;
+            out = Some(binding.clone());
+        }
+        Ok(())
+    })?;
+    Ok(out)
 }
 
 /// Where publishes check out the repository, one folder per Space.
@@ -75,6 +189,14 @@ pub fn binding_at(path: &Path, space: &str) -> Result<Option<RepoWikiBinding>, W
     Ok(load_bindings_at(path)?
         .into_iter()
         .find(|binding| binding.space == space))
+}
+
+/// The own `AGENTS.md` of the repository tied to `space`, as its people
+/// wrote it (outside Wenlan's part). `None` for a Space tied to no
+/// repository on this computer, or a file there is nothing of theirs in.
+pub fn repo_own_rules(space: &str) -> Option<String> {
+    let binding = binding_at(&store_path(), space).ok()??;
+    project_rules::own_rules_text(Path::new(&binding.repo_root))
 }
 
 /// Change the store at `path` under an exclusive lock and replace it
@@ -166,6 +288,57 @@ pub(crate) fn run(mut command: Command, what: &str) -> Result<String, WenlanErro
     }
 }
 
+/// How long a git command that reaches the remote may take.
+const NETWORK_LIMIT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// [`run`], stopping the command when it takes longer than `limit`: a stalled
+/// remote must not hold the daily run. For commands with little output.
+fn run_within(
+    mut command: Command,
+    what: &str,
+    limit: std::time::Duration,
+) -> Result<String, WenlanError> {
+    use std::process::Stdio;
+    let mut child = command
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| WenlanError::Generic(format!("{what}: could not run: {error}")))?;
+    let started = std::time::Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if started.elapsed() >= limit => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(WenlanError::Generic(format!(
+                    "{what} was stopped after {} seconds",
+                    limit.as_secs()
+                )));
+            }
+            Ok(None) => std::thread::sleep(std::time::Duration::from_millis(50)),
+            Err(error) => {
+                return Err(WenlanError::Generic(format!("{what}: {error}")));
+            }
+        }
+    }
+    let output = child
+        .wait_with_output()
+        .map_err(|error| WenlanError::Generic(format!("{what}: {error}")))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+    } else {
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        let detail = stderr.trim();
+        Err(WenlanError::Generic(if detail.is_empty() {
+            format!("{what} failed ({})", output.status)
+        } else {
+            format!("{what} failed: {detail}")
+        }))
+    }
+}
+
 /// The top level of the git working copy holding `path`, canonicalized.
 pub fn repository_top_level(path: &Path) -> Result<PathBuf, WenlanError> {
     let mut command = git(path);
@@ -182,6 +355,23 @@ pub fn origin_url(repo: &Path) -> Option<String> {
     run(command, "git remote get-url origin")
         .ok()
         .filter(|url| !url.is_empty())
+}
+
+/// The folder to use in the repository at `top` when none is named:
+/// [`DEFAULT_REPO_WIKI_FOLDER`], unless the repository has no pages there yet
+/// and still holds the ones an earlier publish wrote under
+/// [`EARLIER_REPO_WIKI_FOLDER`].
+pub fn default_folder(top: &Path) -> &'static str {
+    let published = |folder: &str| {
+        top.join(folder)
+            .join(crate::repo_wiki_ci::CODE_FILE)
+            .is_file()
+    };
+    if !published(DEFAULT_REPO_WIKI_FOLDER) && published(EARLIER_REPO_WIKI_FOLDER) {
+        EARLIER_REPO_WIKI_FOLDER
+    } else {
+        DEFAULT_REPO_WIKI_FOLDER
+    }
 }
 
 /// Bind `space` to the repository holding `repo_path` in the store at `path`,
@@ -214,7 +404,7 @@ pub fn bind_at(
             Some(folder) => normalize_folder(folder)?,
             None => existing
                 .map(|index| bindings[index].folder.clone())
-                .unwrap_or_else(|| DEFAULT_REPO_WIKI_FOLDER.to_owned()),
+                .unwrap_or_else(|| default_folder(&top).to_owned()),
         };
         let binding = match existing {
             Some(index) => {
@@ -225,6 +415,7 @@ pub fn bind_at(
                     current.doc_fixes.clear();
                     current.doc_check = None;
                     current.kept_edits.clear();
+                    current.follows.clear();
                 }
                 current.repo_root = repo_root.clone();
                 current.folder = folder;
@@ -246,6 +437,8 @@ pub fn bind_at(
                     doc_fixes: Vec::new(),
                     doc_check: None,
                     kept_edits: Vec::new(),
+                    follows: Vec::new(),
+                    take_over: false,
                 };
                 bindings.push(binding.clone());
                 binding
@@ -273,6 +466,14 @@ pub fn record_publish_at(
     update_store_at(path, |bindings| {
         if let Some(binding) = bindings.iter_mut().find(|binding| binding.space == space) {
             binding.last_publish = Some(published.result.clone());
+            if matches!(
+                published.result.status,
+                RepoWikiPublishStatus::Pushed
+                    | RepoWikiPublishStatus::PrOpened
+                    | RepoWikiPublishStatus::PrUpdated
+            ) {
+                binding.take_over = false;
+            }
             if let Some(kept) = &published.kept_edits {
                 binding.kept_edits = kept.clone();
             }
@@ -362,6 +563,9 @@ pub struct DocFixRequest {
     pub new_text: String,
     pub reason: String,
     pub code: Vec<RepoDocCode>,
+    /// For a fix from a followed page. The caller has checked that the quote
+    /// is in that version of the page and that the version is current.
+    pub page: Option<RepoDocPageLine>,
 }
 
 /// Record a fix to one of the repository's docs for the next publish of
@@ -401,10 +605,44 @@ pub fn suggest_doc_fix_at(
         ));
     }
     if reason.is_empty() || reason.chars().count() > 500 {
-        return Err(WenlanError::Validation(
-            "reason must say in one sentence what the code says instead".into(),
-        ));
+        return Err(WenlanError::Validation(if request.page.is_some() {
+            "reason must say in one sentence what the followed page says now".into()
+        } else {
+            "reason must say in one sentence what the code says instead".into()
+        }));
     }
+    let page = match request.page {
+        Some(page) => {
+            if !request.code.is_empty() {
+                return Err(WenlanError::Validation(
+                    "a fix rests on the code or on a followed page, not both".into(),
+                ));
+            }
+            let quote = page.quote.trim();
+            if quote.is_empty() || quote.chars().count() > MAX_PAGE_QUOTE {
+                return Err(WenlanError::Validation(format!(
+                    "page.quote must be the page's line the fix rests on, at most \
+                     {MAX_PAGE_QUOTE} characters"
+                )));
+            }
+            let follows_file = binding
+                .follows
+                .iter()
+                .any(|follow| follow.page_id == page.page_id && follow.files.contains(&path));
+            if !follows_file {
+                return Err(WenlanError::Validation(format!(
+                    "{path} does not follow page {}; only the files a page leads take fixes \
+                     from it",
+                    page.page_id
+                )));
+            }
+            Some(RepoDocPageLine {
+                quote: quote.to_owned(),
+                ..page
+            })
+        }
+        None => None,
+    };
     if request.code.len() > 20 {
         return Err(WenlanError::Validation(
             "at most 20 code entries per fix".into(),
@@ -469,6 +707,7 @@ pub fn suggest_doc_fix_at(
             new_text: new_text.clone(),
             reason: reason.clone(),
             code: code.clone(),
+            page: page.clone(),
             state: RepoDocFixState::Pending,
             found_at: now,
         };
@@ -523,6 +762,131 @@ pub fn record_doc_check_at(
         binding.doc_check = Some(RepoDocCheck { at: now, docs });
         Ok(open_fixes(binding))
     })
+}
+
+/// Make `files` of the repository follow the page `page_id` of `space`.
+/// Each must be one of the repository's docs (see [`is_repo_doc`]) and exist
+/// in the working copy. Following a page again replaces its files and keeps
+/// the version they last followed.
+pub fn follow_page_at(
+    store: &Path,
+    space: &str,
+    page_id: &str,
+    files: Vec<String>,
+    now: i64,
+) -> Result<RepoDocFollow, WenlanError> {
+    let binding = binding_at(store, space)?.ok_or_else(|| {
+        WenlanError::NotFound(format!(
+            "Space {space:?} is not connected to a repository; connect it first"
+        ))
+    })?;
+    let page_id = page_id.trim();
+    if page_id.is_empty() {
+        return Err(WenlanError::Validation("page_id is required".into()));
+    }
+    if files.is_empty() || files.len() > MAX_FOLLOW_FILES {
+        return Err(WenlanError::Validation(format!(
+            "name 1 to {MAX_FOLLOW_FILES} docs to follow the page"
+        )));
+    }
+    let mut normalized: Vec<String> = Vec::with_capacity(files.len());
+    for file in files {
+        let path = normalize_repo_path(&file)?;
+        if !is_repo_doc(&path, &binding.folder) {
+            return Err(WenlanError::Validation(format!(
+                "{path} is not one of the repository's docs: a page can lead Markdown files \
+                 outside `{}/`, not a changelog",
+                binding.folder
+            )));
+        }
+        if !Path::new(&binding.repo_root).join(&path).is_file() {
+            return Err(WenlanError::Validation(format!(
+                "{path} is not in {}",
+                binding.repo_root
+            )));
+        }
+        if !normalized.contains(&path) {
+            normalized.push(path);
+        }
+    }
+    update_store_at(store, |bindings| {
+        let binding = bindings
+            .iter_mut()
+            .find(|binding| binding.space == space)
+            .ok_or_else(|| WenlanError::NotFound(format!("Space {space:?} is not connected")))?;
+        if let Some(existing) = binding
+            .follows
+            .iter_mut()
+            .find(|follow| follow.page_id == page_id)
+        {
+            existing.files = normalized.clone();
+            return Ok(existing.clone());
+        }
+        if binding.follows.len() >= MAX_FOLLOWS {
+            return Err(WenlanError::Conflict(format!(
+                "the docs already follow {MAX_FOLLOWS} pages; stop following one first"
+            )));
+        }
+        let follow = RepoDocFollow {
+            page_id: page_id.to_owned(),
+            files: normalized.clone(),
+            followed_version: None,
+            added_at: now,
+        };
+        binding.follows.push(follow.clone());
+        Ok(follow)
+    })
+}
+
+/// The docs stop following `page_id`. Fixes already found from it stay.
+/// True when they followed it.
+pub fn unfollow_page_at(store: &Path, space: &str, page_id: &str) -> Result<bool, WenlanError> {
+    update_store_at(store, |bindings| {
+        let binding = bindings
+            .iter_mut()
+            .find(|binding| binding.space == space)
+            .ok_or_else(|| WenlanError::NotFound(format!("Space {space:?} is not connected")))?;
+        let before = binding.follows.len();
+        binding.follows.retain(|follow| follow.page_id != page_id);
+        Ok(binding.follows.len() != before)
+    })
+}
+
+/// An AI tool brought the docs that follow `page_id` up to `version` of it.
+/// The caller has checked that `version` is the page's current one.
+pub fn mark_followed_at(
+    store: &Path,
+    space: &str,
+    page_id: &str,
+    version: i64,
+) -> Result<RepoDocFollow, WenlanError> {
+    update_store_at(store, |bindings| {
+        let binding = bindings
+            .iter_mut()
+            .find(|binding| binding.space == space)
+            .ok_or_else(|| WenlanError::NotFound(format!("Space {space:?} is not connected")))?;
+        let follow = binding
+            .follows
+            .iter_mut()
+            .find(|follow| follow.page_id == page_id)
+            .ok_or_else(|| {
+                WenlanError::NotFound(format!("no docs follow page {page_id} in {space:?}"))
+            })?;
+        follow.followed_version = Some(version);
+        Ok(follow.clone())
+    })
+}
+
+/// Whether `quote` is on the page: the same text once surrounding white
+/// space is set aside on each line, so a quote copied from a Markdown line
+/// without its indent or list marker spacing still counts.
+pub fn page_has_quote(page_text: &str, quote: &str) -> bool {
+    let quote = quote.trim();
+    !quote.is_empty() && (page_text.contains(quote) || squeeze(page_text).contains(&squeeze(quote)))
+}
+
+fn squeeze(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 /// After a publish: fixes it put in the pull request are `in_pr`, fixes whose
@@ -667,20 +1031,153 @@ pub(crate) fn code_footer<'a>(
     out
 }
 
-/// The text between [`AGENTS_START`] and [`AGENTS_END`].
-fn agents_block(folder: &str) -> String {
-    format!(
-        "{AGENTS_START}\n## Wiki\n\nThis repository has a wiki written by Wenlan in `{folder}/`. Start at \
-         `{folder}/index.md`. Each page ends with the code lines it relies on. Read the page \
-         for an unfamiliar part before changing it, and check the cited lines: when a page \
-         and the code disagree, the code wins.\n{AGENTS_END}"
-    )
+/// How many of the Space's rules ride in the always-read block.
+pub const AGENTS_BLOCK_MAX_RULES: usize = 30;
+
+/// The text between [`AGENTS_START`] and [`AGENTS_END`]: where the wiki is
+/// (when the repository holds one, in `folder`), then the Space's own project
+/// rules, one per line, without their source pages (the repository may be
+/// public; the page titles are the person's), and one line under them that
+/// says where an AI tool finds a rule's source ([`RULES_HINT`]).
+fn agents_block(folder: Option<&str>, rules: &[String], publisher: Option<&str>) -> String {
+    let mut block = format!("{AGENTS_START}\n");
+    if let Some(publisher) = publisher {
+        block.push_str(&format!("{PUBLISHER_MARK}{publisher} -->\n"));
+    }
+    if let Some(folder) = folder {
+        block.push_str(&format!(
+            "## Wiki\n\nThis repository has a wiki written by Wenlan in `{folder}/`. Start at \
+             `{folder}/index.md`. Each page ends with the code lines it relies on. Read the page \
+             for an unfamiliar part before changing it, and check the cited lines: when a page \
+             and the code disagree, the code wins.\n"
+        ));
+    }
+    let rules = block_rules(rules);
+    if !rules.is_empty() {
+        if folder.is_some() {
+            block.push('\n');
+        }
+        block.push_str(&format!("{PROJECT_HEADING}\n\n"));
+        for rule in rules {
+            block.push_str(&format!("- {rule}\n"));
+        }
+        block.push_str(&format!("\n{RULES_HINT}\n"));
+    }
+    block.push_str(AGENTS_END);
+    block
+}
+
+/// The rules as they go into the block: one line each, at most
+/// [`AGENTS_BLOCK_MAX_RULES`].
+fn block_rules(rules: &[String]) -> Vec<String> {
+    rules
+        .iter()
+        .map(|rule| rule.split_whitespace().collect::<Vec<_>>().join(" "))
+        .filter(|rule| !rule.is_empty() && !rule.contains(AGENTS_END))
+        .take(AGENTS_BLOCK_MAX_RULES)
+        .collect()
+}
+
+/// The project rules heading. It names no Space: the repository may be
+/// public, and the Space's name stays in Wenlan.
+const PROJECT_HEADING: &str = "## Project rules";
+/// The project rules heading earlier releases wrote; still read back.
+const RULES_HEADING: &str = "## Rules for this project";
+/// A heading naming the Space, written by no release but read back.
+const NAMED_PROJECT_HEADING: &str = "## Project rules for ";
+
+/// Whether `line` heads the project rules in Wenlan's block.
+fn is_rules_heading(line: &str) -> bool {
+    line == PROJECT_HEADING || line == RULES_HEADING || line.starts_with(NAMED_PROJECT_HEADING)
+}
+
+/// The line under the rules: they carry no sources in the repository, and an
+/// AI tool connected to the Space can ask Wenlan for them. Not a bullet, so
+/// it is never read back as a rule.
+const RULES_HINT: &str = "For a rule's source or reason, use `read_space_rules` if Wenlan is \
+                          connected to this project's Space.";
+
+/// The line ending a file uses: CRLF when it has any, LF otherwise.
+fn line_ending(text: &str) -> &'static str {
+    if text.contains("\r\n") {
+        "\r\n"
+    } else {
+        "\n"
+    }
+}
+
+/// The lines of Wenlan's block in `text`, without their line endings.
+fn block_lines(text: &str) -> Option<Vec<&str>> {
+    let (start, end) = (text.find(AGENTS_START)?, text.find(AGENTS_END)?);
+    (start < end).then(|| text[start..end].lines().map(str::trim_end).collect())
+}
+
+/// Whether Wenlan's block in `text` carries project rules.
+fn block_holds_rules(text: &str) -> bool {
+    block_lines(text).is_some_and(|lines| lines.iter().any(|line| is_rules_heading(line)))
+}
+
+/// The rules Wenlan's block in `text` carries: the bullet lines under its
+/// rules heading, as written there.
+fn block_rule_lines(text: &str) -> Vec<String> {
+    let Some(lines) = block_lines(text) else {
+        return Vec::new();
+    };
+    lines
+        .iter()
+        .skip_while(|line| !is_rules_heading(line))
+        .skip(1)
+        .take_while(|line| !line.starts_with("## "))
+        .filter_map(|line| line.strip_prefix("- "))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// `text` without Wenlan's block, the person's text around it kept with its
+/// own line endings.
+fn remove_block(text: &str) -> String {
+    let (Some(start), Some(end)) = (text.find(AGENTS_START), text.find(AGENTS_END)) else {
+        return text.to_owned();
+    };
+    if start > end {
+        return text.to_owned();
+    }
+    let eol = line_ending(text);
+    let mut out = text[..start].trim_end().to_owned();
+    let rest = text[end + AGENTS_END.len()..].trim_start_matches(['\r', '\n']);
+    if !rest.is_empty() {
+        if !out.is_empty() {
+            out.push_str(eol);
+            out.push_str(eol);
+        }
+        out.push_str(rest);
+    } else if !out.is_empty() {
+        out.push_str(eol);
+    }
+    out
 }
 
 /// `text` with Wenlan's block replaced, or appended when it has none. Text
 /// outside the markers is never changed.
 pub fn upsert_agents_block(text: &str, folder: &str) -> String {
-    let block = agents_block(folder);
+    upsert_agents_block_with_rules(text, folder, &[])
+}
+
+/// [`upsert_agents_block`], with the Space's project rules inside the block.
+pub fn upsert_agents_block_with_rules(text: &str, folder: &str, rules: &[String]) -> String {
+    upsert_block(text, &agents_block(Some(folder), rules, None))
+}
+
+/// Wenlan's block with the project rules alone, for a repository that holds
+/// no wiki folder: nothing in it points at one.
+pub fn upsert_agents_rules_block(text: &str, rules: &[String]) -> String {
+    upsert_block(text, &agents_block(None, rules, None))
+}
+
+fn upsert_block(text: &str, block: &str) -> String {
+    // The block takes the file's own line endings.
+    let eol = line_ending(text);
+    let block = block.replace('\n', eol);
     if let (Some(start), Some(end)) = (text.find(AGENTS_START), text.find(AGENTS_END)) {
         if start < end {
             let end = end + AGENTS_END.len();
@@ -688,26 +1185,107 @@ pub fn upsert_agents_block(text: &str, folder: &str) -> String {
         }
     }
     if text.trim().is_empty() {
-        return format!("{block}\n");
+        return format!("{block}{eol}");
     }
-    format!("{}\n\n{block}\n", text.trim_end())
+    format!("{}{eol}{eol}{block}{eol}", text.trim_end())
 }
 
-/// Keep Wenlan's block in `AGENTS.md` (created when missing) and in an
-/// existing `CLAUDE.md` that does not already import `AGENTS.md`.
-fn maintain_agent_files(worktree: &Path, folder: &str) -> Result<Vec<&'static str>, WenlanError> {
-    let mut touched = vec!["AGENTS.md"];
+/// The line that makes Claude Code read `AGENTS.md`.
+const CLAUDE_IMPORT: &str = "@AGENTS.md";
+
+/// Whether a `CLAUDE.md` already imports `AGENTS.md` on a line of its own.
+fn imports_agents(text: &str) -> bool {
+    text.lines().any(|line| line.trim() == CLAUDE_IMPORT)
+}
+
+/// What `CLAUDE.md` should hold so Claude Code reads Wenlan's block in
+/// `AGENTS.md`: `None` leaves the file as it is. A missing file, or one that
+/// held nothing but Wenlan's block, becomes the import line alone; Wenlan
+/// never writes a `CLAUDE.md` that holds only its block. A file that already
+/// imports `AGENTS.md` loses any old block of Wenlan's. A file with the
+/// person's own text and no import keeps the block beside that text.
+fn claude_file_for(current: Option<&str>, block: &str) -> Option<String> {
+    let Some(current) = current else {
+        return Some(format!("{CLAUDE_IMPORT}\n"));
+    };
+    let hand = remove_block(current);
+    if imports_agents(&hand) {
+        return (hand != current).then_some(hand);
+    }
+    if hand.trim().is_empty() {
+        return Some(format!("{CLAUDE_IMPORT}{}", line_ending(current)));
+    }
+    let next = upsert_block(current, block);
+    (next != current).then_some(next)
+}
+
+/// Keep Wenlan's block in `AGENTS.md` (created when missing), and a
+/// `CLAUDE.md` that reads it ([`claude_file_for`]). `folder` is the wiki
+/// folder when the repository holds one; without it the block carries the
+/// rules alone. With no folder and no rules left, the block is taken out,
+/// and an `AGENTS.md` that held nothing else goes with it.
+fn maintain_agent_files(
+    worktree: &Path,
+    folder: Option<&str>,
+    rules: &[String],
+    publisher: &str,
+) -> Result<Vec<&'static str>, WenlanError> {
     let agents = worktree.join("AGENTS.md");
-    let current = std::fs::read_to_string(&agents).unwrap_or_default();
-    std::fs::write(&agents, upsert_agents_block(&current, folder))?;
     let claude = worktree.join("CLAUDE.md");
-    if let Ok(current) = std::fs::read_to_string(&claude) {
-        if !current.contains("@AGENTS.md") {
-            std::fs::write(&claude, upsert_agents_block(&current, folder))?;
-            touched.push("CLAUDE.md");
+    // A linked `AGENTS.md` may point at `CLAUDE.md` or outside the
+    // repository; writing through it could lose the rules or change another
+    // file. Wenlan leaves both files alone and says so.
+    if is_link(&agents) {
+        log::warn!("[repo_wiki] AGENTS.md is a link; Wenlan leaves it and CLAUDE.md alone");
+        return Ok(Vec::new());
+    }
+    if folder.is_none() && block_rules(rules).is_empty() {
+        let mut touched = Vec::new();
+        for name in ["AGENTS.md", "CLAUDE.md"] {
+            let path = worktree.join(name);
+            if is_link(&path) {
+                continue;
+            }
+            let Ok(current) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if !current.contains(AGENTS_START) {
+                continue;
+            }
+            let left = remove_block(&current);
+            if left.trim().is_empty() && name == "AGENTS.md" {
+                std::fs::remove_file(&path)?;
+            } else {
+                std::fs::write(&path, left)?;
+            }
+            touched.push(name);
         }
+        return Ok(touched);
+    }
+    let block = agents_block(folder, rules, Some(publisher));
+    let mut touched = vec!["AGENTS.md"];
+    let current = std::fs::read_to_string(&agents).unwrap_or_default();
+    std::fs::write(&agents, upsert_block(&current, &block))?;
+    // A linked `CLAUDE.md` (often to `AGENTS.md` itself) already reads the
+    // block; writing through the link would overwrite what it points at.
+    if is_link(&claude) {
+        return Ok(touched);
+    }
+    let current = match std::fs::read_to_string(&claude) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.into()),
+    };
+    if let Some(next) = claude_file_for(current.as_deref(), &block) {
+        std::fs::write(&claude, next)?;
+        touched.push("CLAUDE.md");
     }
     Ok(touched)
+}
+
+/// Whether `path` is a symbolic link (a missing path is not).
+fn is_link(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_ok_and(|meta| meta.file_type().is_symlink())
 }
 
 /// `text` with the files the export rewrites on every publish marked
@@ -795,6 +1373,9 @@ pub struct PublishTarget {
     pub slug: Option<String>,
     /// The GitHub account the GitHub CLI is signed in to, when known.
     pub signed_in_as: Option<String>,
+    /// Whether GitHub says that account may push to the repository: a
+    /// teammate in the organization that owns it, or a collaborator.
+    pub can_push: bool,
 }
 
 impl PublishTarget {
@@ -815,6 +1396,13 @@ impl PublishTarget {
             (self.owner(), self.signed_in_as.as_deref()),
             (Some(owner), Some(login)) if owner.eq_ignore_ascii_case(login)
         )
+    }
+
+    /// Whether pull requests may open here without the user naming the
+    /// repository: it is theirs, or GitHub lets them push to it (a team's
+    /// repository). Someone else's project they only cloned still needs naming.
+    pub fn ours(&self) -> bool {
+        self.owned() || self.can_push
     }
 
     /// Whether `confirm` names this target.
@@ -853,10 +1441,21 @@ pub fn publish_target(repo: &Path, gh: Option<&Path>) -> PublishTarget {
         }
         _ => None,
     };
+    let can_push = match (&slug, &signed_in_as, gh) {
+        (Some(slug), Some(_), Some(gh)) => {
+            let mut command = Command::new(gh);
+            command
+                .args(["api", &format!("repos/{slug}"), "--jq", ".permissions.push"])
+                .stdin(std::process::Stdio::null());
+            run(command, "gh api repos").is_ok_and(|push| push == "true")
+        }
+        _ => false,
+    };
     PublishTarget {
         remote_url,
         slug,
         signed_in_as,
+        can_push,
     }
 }
 
@@ -884,7 +1483,7 @@ fn bound_origin(binding: &RepoWikiBinding) -> Result<String, WenlanError> {
         if !same_remote(bound, &remote) {
             return Err(WenlanError::Validation(format!(
                 "the repository's `origin` changed since it was bound (was {bound}, now \
-                 {remote}); nothing was pushed. Run `wenlan wiki bind` again to publish there"
+                 {remote}); nothing was pushed. Run `wenlan repo bind` again to publish there"
             )));
         }
     }
@@ -915,6 +1514,15 @@ pub struct PublishInput<'a> {
     /// the remote's default branch.
     pub anchors: &'a CodeAnchors,
     pub concept_paths: &'a ConceptPathMap,
+    /// The Space's own approved project rules, for the block in `AGENTS.md`.
+    /// Never the general ones: those are the person's habits, not the
+    /// repository's.
+    /// `None` when they could not be read: the rules already in the
+    /// repository's block stay as they are, never taken for "no rules".
+    pub rules: Option<Vec<String>>,
+    /// This Wenlan's publisher id ([`publisher_id_at`]). A repository another
+    /// publisher keeps is left alone unless the binding says to take it over.
+    pub publisher: String,
     /// Folder for this Space's worktree (under [`worktrees_root`]).
     pub worktree: PathBuf,
     /// `gh` to open the pull request with; `None` pushes the branch only.
@@ -968,6 +1576,9 @@ pub struct Prepared {
     /// Other files people changed on the wiki branch after Wenlan's last
     /// commit there; the next commit keeps them as they are.
     carried: Vec<String>,
+    /// The commit the remote wiki branch was at when this was prepared, or
+    /// `None` when it was not there: the push replaces only that.
+    branch_at: Option<String>,
 }
 
 /// A publish's result, and what became of the doc fixes.
@@ -995,7 +1606,7 @@ pub(crate) fn remote_default_branch(repo: &Path) -> String {
     }
     let mut command = git(repo);
     command.args(["ls-remote", "--symref", "origin", "HEAD"]);
-    if let Ok(out) = run(command, "git ls-remote") {
+    if let Ok(out) = run_within(command, "git ls-remote", NETWORK_LIMIT) {
         for line in out.lines() {
             if let Some(rest) = line.strip_prefix("ref: refs/heads/") {
                 if let Some(branch) = rest.split_whitespace().next() {
@@ -1104,6 +1715,13 @@ fn tree_file(repo: &Path, tree: &str, path: &str) -> Option<String> {
         return None;
     }
     String::from_utf8(output.stdout).ok()
+}
+
+/// Whether `commit` is already in `tree`'s history.
+fn is_ancestor(repo: &Path, commit: &str, tree: &str) -> bool {
+    let mut command = git(repo);
+    command.args(["merge-base", "--is-ancestor", commit, tree]);
+    command.status().is_ok_and(|status| status.success())
 }
 
 /// The object id of `path` in `tree`, or `None` when it is not there.
@@ -1225,6 +1843,47 @@ fn written_by_export(path: &str, folder: &str) -> bool {
 /// Files people changed in their own commits on the wiki branch (not in
 /// Wenlan's, and not in ones merged in from elsewhere) that the default
 /// branch has not changed since the wiki branch started from it.
+/// The publisher named by the newest Wenlan commit that `branch` holds and
+/// the default branch does not: who keeps the open pull request.
+/// A merged pull request usually deletes its branch on the remote, and a plain
+/// fetch keeps our record of it. That stale record would be read as an open
+/// pull request and would make the next push fail, so drop it — this one
+/// branch only, never the person's other remote branches.
+fn forget_deleted_wiki_branch(repo: &Path) {
+    let mut command = git(repo);
+    command.args([
+        "ls-remote",
+        "--heads",
+        "origin",
+        &format!("refs/heads/{REPO_WIKI_BRANCH}"),
+    ]);
+    let Ok(out) = run(command, "git ls-remote") else {
+        return;
+    };
+    if out.trim().is_empty() {
+        let mut command = git(repo);
+        command.args([
+            "update-ref",
+            "-d",
+            &format!("refs/remotes/origin/{REPO_WIKI_BRANCH}"),
+        ]);
+        let _ = run(command, "git update-ref");
+    }
+}
+
+fn branch_publisher(repo: &Path, base_tree: &str, branch: &str) -> Option<String> {
+    let mut command = git(repo);
+    command.args(["log", "--format=%B%x00", &format!("{base_tree}..{branch}")]);
+    let log = run(command, "git log").ok()?;
+    log.split('\0').find_map(|message| {
+        message
+            .lines()
+            .find_map(|line| line.strip_prefix(PUBLISHER_TRAILER))
+            .map(|id| id.trim().to_owned())
+            .filter(|id| !id.is_empty())
+    })
+}
+
 fn files_changed_by_others(repo: &Path, base_tree: &str, branch: &str, fork: &str) -> Vec<String> {
     let mut command = git(repo);
     command.args([
@@ -1278,7 +1937,8 @@ pub fn prepare(binding: &RepoWikiBinding, worktree: &Path) -> Result<Prepared, W
     bound_origin(binding)?;
     let mut command = git(&repo);
     command.args(["fetch", "--quiet", "origin"]);
-    run(command, "git fetch origin")?;
+    run_within(command, "git fetch origin", NETWORK_LIMIT)?;
+    forget_deleted_wiki_branch(&repo);
     let base = remote_default_branch(&repo);
     prepare_worktree(&repo, worktree, &base)?;
 
@@ -1306,10 +1966,21 @@ pub fn prepare(binding: &RepoWikiBinding, worktree: &Path) -> Result<Prepared, W
                 .collect();
         }
     }
+    let mut command = git(&repo);
+    command.args([
+        "rev-parse",
+        "--verify",
+        "--quiet",
+        &format!("{branch}^{{commit}}"),
+    ]);
+    let branch_at = run(command, "git rev-parse")
+        .ok()
+        .filter(|sha| !sha.is_empty());
     Ok(Prepared {
         base,
         edits,
         carried,
+        branch_at,
     })
 }
 
@@ -1338,16 +2009,50 @@ fn plural(n: usize) -> &'static str {
     }
 }
 
+/// A quote on one line, for the pull request body.
+fn one_line_quote(quote: &str) -> String {
+    squeeze(quote).replace('"', "'")
+}
+
 struct PrBody<'a> {
     binding: &'a RepoWikiBinding,
     pages: usize,
     left_out: usize,
     waiting: usize,
     kept: usize,
+    /// Project rules written into the block in `AGENTS.md`.
+    rules: usize,
+    /// Every project rule was removed in Wenlan, and this takes them out.
+    rules_removed: bool,
+    /// `AGENTS.md` is a link, so Wenlan left it and `CLAUDE.md` unchanged.
+    agents_linked: bool,
+    project_paths: &'a [String],
+    project_adoptions: &'a [String],
+    team_rules: bool,
     fixes: Vec<&'a RepoDocFix>,
     /// `owner/name` on GitHub, for links to the code.
     slug: Option<&'a str>,
     base: &'a str,
+}
+
+#[cfg(test)]
+fn pr_body_for_test(binding: &RepoWikiBinding, fixes: Vec<&RepoDocFix>) -> String {
+    pr_body(PrBody {
+        binding,
+        pages: 0,
+        left_out: 0,
+        waiting: 0,
+        kept: 0,
+        rules: 0,
+        rules_removed: false,
+        agents_linked: false,
+        project_paths: &[],
+        project_adoptions: &[],
+        team_rules: false,
+        fixes,
+        slug: None,
+        base: "main",
+    })
 }
 
 fn pr_body(body: PrBody<'_>) -> String {
@@ -1357,31 +2062,100 @@ fn pr_body(body: PrBody<'_>) -> String {
         left_out,
         waiting,
         kept,
+        rules,
+        rules_removed,
+        agents_linked,
+        project_paths,
+        project_adoptions,
+        team_rules,
         fixes,
         slug,
         base,
     } = body;
-    let mut out = format!(
-        "Written by [Wenlan](https://wenlan.app) from the `{}` Space.",
-        binding.space
-    );
+    // The Space is not named: its name is the person's, and the repository
+    // may be public.
+    let mut out = String::from("Written by [Wenlan](https://wenlan.app).");
     if pages > 0 {
         out.push_str(&format!(
-            " {pages} wiki page{} in `{}/`, each ending with the code lines it relies on. \
-             `AGENTS.md` points coding agents at it.",
+            " {pages} wiki page{} in `{}/`, each ending with the code lines it relies on.{}",
             plural(pages),
-            binding.folder
+            binding.folder,
+            if agents_linked {
+                ""
+            } else {
+                " `AGENTS.md` points coding agents at it."
+            }
         ));
+    }
+    if agents_linked {
+        out.push_str(" `AGENTS.md` is a link, so Wenlan left it and `CLAUDE.md` unchanged.");
+    }
+    if rules > 0 {
+        out.push_str(&format!(
+            "{}`AGENTS.md` {} {rules} project rule{} under \"Project rules\", from \
+             notes approved in Wenlan. Check their wording before merging: they come from notes, \
+             not from the code.",
+            if pages > 0 { "\n\n" } else { " " },
+            if pages > 0 { "also carries" } else { "carries" },
+            plural(rules)
+        ));
+    }
+    if rules_removed {
+        out.push_str(
+            " Every project rule was removed in Wenlan, so this takes them out of Wenlan's part \
+             of `AGENTS.md`; the rest of the file is unchanged.",
+        );
+    }
+    if !project_paths.is_empty() {
+        out.push_str("\n\nProject rules are updated in ");
+        out.push_str(
+            &project_paths
+                .iter()
+                .map(|path| format!("`{path}`"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        out.push('.');
+        if team_rules {
+            out.push_str(" This update carries this project's rules and the opted-in team rules. Their visibility follows repository access.");
+        } else {
+            out.push_str(" This update carries only this project's rules. Their visibility follows repository access.");
+        }
+    }
+    if !project_adoptions.is_empty() {
+        out.push_str(" Wenlan's marked section is added to ");
+        out.push_str(
+            &project_adoptions
+                .iter()
+                .map(|path| format!("`{path}`"))
+                .collect::<Vec<_>>()
+                .join(", "),
+        );
+        out.push_str(" alongside the file's existing instructions. Review the section in the diff before merging.");
     }
     if !fixes.is_empty() {
         out.push_str(&format!(
-            "\n\n{} sentence{} in the repository's docs no longer match{} the code:\n",
+            "\n\n{} sentence{} in the repository's docs no longer match{} {}:\n",
             fixes.len(),
             plural(fixes.len()),
-            if fixes.len() == 1 { "es" } else { "" }
+            if fixes.len() == 1 { "es" } else { "" },
+            match (
+                fixes.iter().any(|fix| fix.page.is_none()),
+                fixes.iter().any(|fix| fix.page.is_some()),
+            ) {
+                (true, true) => "the code or the page the doc follows",
+                (false, true) => "the page the doc follows",
+                _ => "the code",
+            }
         ));
         for fix in fixes {
             out.push_str(&format!("\n- `{}`: {}", fix.path, fix.reason));
+            if let Some(page) = &fix.page {
+                out.push_str(&format!(
+                    " (the page it follows says: \"{}\")",
+                    one_line_quote(&page.quote)
+                ));
+            }
             let links: Vec<String> = fix
                 .code
                 .iter()
@@ -1553,6 +2327,65 @@ pub fn frontmatter_origin_id(text: &str) -> Option<&str> {
 /// taken back into Wenlan first (`input.taken_back`), and files people
 /// changed on the open wiki branch are kept as they are.
 pub fn publish(input: PublishInput<'_>) -> Result<Published, WenlanError> {
+    publish_inner(input, None, &[], &RuleSources::default())
+}
+
+/// The one-line sources ([`crate::rulesync_team::rules_source_line`]) shown
+/// under the team and project headings; a missing one leaves the heading
+/// alone.
+#[derive(Clone, Debug, Default)]
+pub struct RuleSources {
+    pub team_line: Option<String>,
+    pub project_line: Option<String>,
+}
+
+/// Publish with the pinned, project-mode rulesync renderer. The bound Space
+/// supplies the approved rules in `input.rules`, and the wiki PR delivers
+/// the resulting files. A renderer failure stops project delivery.
+pub fn publish_with_project_rules(
+    input: PublishInput<'_>,
+    store: &Path,
+    team: &[String],
+    sources: &RuleSources,
+) -> Result<Published, WenlanError> {
+    let mut project = project_rules::Project::open(store, input.binding)?;
+    project.check_links(Path::new(&input.binding.repo_root))?;
+    project.check_links(&input.worktree)?;
+    publish_inner(input, Some((store, &mut project)), team, sources)
+}
+
+pub fn project_rule_proposals_at(
+    store: &Path,
+    space: &str,
+) -> Result<Vec<wenlan_types::repo_wiki::ProjectRuleProposal>, WenlanError> {
+    project_rules::proposals(store, space)
+}
+
+/// Only call after authorizing the person to edit this Space and reading its
+/// current approved rules. A repository edit never changes the master on its own.
+pub fn approve_project_rule_proposal_at(
+    store: &Path,
+    space: &str,
+    id: &str,
+    approved_rules: &[String],
+) -> Result<(), WenlanError> {
+    project_rules::decide(store, space, id, Some(approved_rules))
+}
+
+pub fn dismiss_project_rule_proposal_at(
+    store: &Path,
+    space: &str,
+    id: &str,
+) -> Result<(), WenlanError> {
+    project_rules::decide(store, space, id, None)
+}
+
+fn publish_inner(
+    input: PublishInput<'_>,
+    mut project: Option<(&Path, &mut project_rules::Project)>,
+    team: &[String],
+    sources: &RuleSources,
+) -> Result<Published, WenlanError> {
     let binding = input.binding;
     let waiting = std::cell::Cell::new(0);
     let kept = std::cell::Cell::new(0);
@@ -1581,7 +2414,22 @@ pub fn publish(input: PublishInput<'_>) -> Result<Published, WenlanError> {
         .doc_fixes
         .iter()
         .any(|fix| fix.state != RepoDocFixState::Dismissed);
-    if input.pages.is_empty() && !open_fix {
+    // Nothing new to put in. Only a repository this Wenlan published to can
+    // still hold rules it put there that are now taken away.
+    let rules_known = input.rules.is_some();
+    let rules_given = input.rules.as_ref().is_some_and(|rules| !rules.is_empty());
+    let nothing_new = input.pages.is_empty() && !open_fix && !rules_given;
+    // Pushed before: a recorded "nothing to publish" put nothing there.
+    let pushed_before = binding.last_publish.as_ref().is_some_and(|last| {
+        last.branch.is_some()
+            || matches!(
+                last.status,
+                RepoWikiPublishStatus::Pushed
+                    | RepoWikiPublishStatus::PrOpened
+                    | RepoWikiPublishStatus::PrUpdated
+            )
+    });
+    if nothing_new && !pushed_before && !binding.take_over && project.is_none() {
         return Ok(nothing(result(
             RepoWikiPublishStatus::NothingToPublish,
             0,
@@ -1592,13 +2440,139 @@ pub fn publish(input: PublishInput<'_>) -> Result<Published, WenlanError> {
     }
     let repo = PathBuf::from(&binding.repo_root);
     let folder = normalize_folder(&binding.folder)?;
-    let remote = bound_origin(binding)?;
-    let prepared = match input.prepared {
-        Some(prepared) => prepared,
-        None => prepare(binding, &input.worktree)?,
+    let remote = bound_origin(binding);
+    let prepared = match (remote.is_ok(), input.prepared) {
+        (true, Some(prepared)) => Ok(prepared),
+        (true, None) => prepare(binding, &input.worktree),
+        (false, _) => Err(WenlanError::Generic(String::new())),
     };
+    // With nothing new, a repository that cannot be looked at now stays as
+    // it was, as before: there is nothing to tell the person.
+    if nothing_new && prepared.is_err() && project.is_none() {
+        if let (Some(rules), Err(error)) = (input.rules.as_ref(), prepared.as_ref()) {
+            if rules.is_empty() && remote.is_ok() {
+                log::warn!(
+                    "[repo_wiki] every rule of {:?} was removed, but the repository could not \
+                     be looked at ({error}); its AGENTS.md keeps the old rules until a later \
+                     publish",
+                    binding.space
+                );
+            }
+        }
+        return Ok(nothing(result(
+            RepoWikiPublishStatus::NothingToPublish,
+            0,
+            None,
+            None,
+            None,
+        )));
+    }
+    let remote = remote?;
+    let prepared = prepared?;
     let base = prepared.base.clone();
     let base_tree = format!("origin/{base}");
+
+    // Rules this Wenlan put into the default branch, or into the open wiki
+    // pull request, that are all taken away now: the pull request takes them
+    // out again (UX-SKILL-7). Rules that could not be read are not "none".
+    // Everything is read from the repository's copy, not the checkout, so
+    // line endings the checkout converted do not hide the block.
+    let published_before = binding.last_publish.is_some();
+    let branch_tree = format!("origin/{REPO_WIKI_BRANCH}");
+    let ours = |text: &str| {
+        binding.take_over
+            || match keeper(Some(text), &input.publisher) {
+                Keeper::Ours => true,
+                Keeper::Unnamed => pushed_before,
+                Keeper::Another | Keeper::Nobody => false,
+            }
+    };
+    let holds_our_rules = |tree: &str| {
+        ["AGENTS.md", "CLAUDE.md"].iter().any(|name| {
+            tree_file(&repo, tree, name).is_some_and(|text| block_holds_rules(&text) && ours(&text))
+        })
+    };
+    let all_rules_removed = rules_known && !rules_given;
+    let slug = github_slug(&remote);
+    // The open wiki pull request, asked only when its rules matter. With
+    // `gh` it is the open pull request GitHub names; without it, a wiki
+    // branch the default branch has not taken in yet.
+    let mut open_pr: Option<String> = None;
+    let branch_open = (all_rules_removed || !rules_known)
+        && tree_exists(&repo, &branch_tree)
+        && match (input.gh.as_ref(), slug.as_ref()) {
+            (Some(gh), Some(slug)) => match open_pull_request(gh, &input.worktree, slug) {
+                Ok(url) if !url.is_empty() => {
+                    open_pr = Some(url);
+                    true
+                }
+                Ok(_) => false,
+                Err(error) => {
+                    log::warn!("[repo_wiki] {error}");
+                    false
+                }
+            },
+            _ => !is_ancestor(&repo, &branch_tree, &base_tree),
+        };
+    let rules_on_branch = all_rules_removed && branch_open && holds_our_rules(&branch_tree);
+    let rules_to_take_out = all_rules_removed && (holds_our_rules(&base_tree) || rules_on_branch);
+    // Rules unread: the block keeps the ones it holds now, in the open pull
+    // request when that is ours, else on the default branch.
+    let rules = match input.rules {
+        Some(rules) => rules,
+        None => {
+            let on_branch = branch_open
+                .then(|| tree_file(&repo, &branch_tree, "AGENTS.md"))
+                .flatten()
+                .filter(|text| text.contains(AGENTS_START) && ours(text));
+            on_branch
+                .or_else(|| tree_file(&repo, &base_tree, "AGENTS.md"))
+                .map(|text| block_rule_lines(&text))
+                .unwrap_or_default()
+        }
+    };
+    if nothing_new && !rules_to_take_out && project.is_none() {
+        return Ok(nothing(result(
+            RepoWikiPublishStatus::NothingToPublish,
+            0,
+            None,
+            None,
+            None,
+        )));
+    }
+
+    // One Wenlan keeps a repository's pages and rules. Another one's are on
+    // the default branch (merged) or on the open wiki branch: either way a
+    // publish from here would replace them, so it stops unless told to take
+    // the repository over. A block from before publishers were named counts
+    // as ours only when this Wenlan has published here before.
+    if !binding.take_over {
+        let branch = format!("origin/{REPO_WIKI_BRANCH}");
+        let on_base = keeper(
+            tree_file(&repo, &base_tree, "AGENTS.md").as_deref(),
+            &input.publisher,
+        );
+        let on_branch = if tree_exists(&repo, &branch) {
+            match branch_publisher(&repo, &base_tree, &branch) {
+                Some(id) if id == input.publisher => Keeper::Ours,
+                Some(_) => Keeper::Another,
+                None => keeper(
+                    tree_file(&repo, &branch, "AGENTS.md").as_deref(),
+                    &input.publisher,
+                ),
+            }
+        } else {
+            Keeper::Nobody
+        };
+        let foreign = |keeper| match keeper {
+            Keeper::Another => true,
+            Keeper::Unnamed => !published_before,
+            Keeper::Ours | Keeper::Nobody => false,
+        };
+        if foreign(on_base) || foreign(on_branch) {
+            return Err(kept_by_another(&folder));
+        }
+    }
 
     // A page's lines were read from the working copy; the pull request is
     // built on the remote's default branch. Each code basis is looked up there
@@ -1655,7 +2629,55 @@ pub fn publish(input: PublishInput<'_>) -> Result<Published, WenlanError> {
         }
     }
     waiting.set(held);
-    if ready.is_empty() && !open_fix {
+    let project_plan = if let Some((store, project)) = &mut project {
+        let mut command = git(&input.worktree);
+        command.args(["rev-parse", "--verify", "HEAD"]);
+        let revision = run(command, "git rev-parse project rules base")?;
+        let staged = if rules_known {
+            project_rules::render(store, &rules, team)
+        } else {
+            Err(WenlanError::Conflict(
+                "the bound Space's approved rules are unavailable".into(),
+            ))
+        };
+        let observed = project.inspect(
+            &repo,
+            &revision,
+            prepared.branch_at.as_deref(),
+            &prepared.carried,
+            staged
+                .as_ref()
+                .into_iter()
+                .flat_map(|files| files.keys().cloned()),
+        )?;
+        let holds_wiki = !ready.is_empty()
+            || tree_blob(
+                &repo,
+                &revision,
+                &format!("{folder}/{}", crate::repo_wiki_ci::CODE_FILE),
+            )
+            .is_some();
+        let plan = observed.plan(
+            &staged?,
+            holds_wiki.then_some(folder.as_str()),
+            &input.publisher,
+            &rules,
+            binding.take_over,
+            published_before,
+            sources,
+        )?;
+        Some((revision, plan))
+    } else {
+        None
+    };
+    if ready.is_empty()
+        && !open_fix
+        && !rules_given
+        && !rules_to_take_out
+        && !project_plan
+            .as_ref()
+            .is_some_and(|(_, plan)| plan.changes())
+    {
         return Ok(nothing(result(
             RepoWikiPublishStatus::NothingToPublish,
             0,
@@ -1766,12 +2788,29 @@ pub fn publish(input: PublishInput<'_>) -> Result<Published, WenlanError> {
         applied.push(fix.id.clone());
     }
     fix_count.set(applied.len());
-    let branch_tree = format!("origin/{REPO_WIKI_BRANCH}");
     for path in &prepared.carried {
         restore(&input.worktree, &branch_tree, path)?;
     }
+    // The rules go into `AGENTS.md` with or without pages. The block points
+    // at the wiki folder only when the repository holds one: written now, or
+    // merged earlier and still on the default branch.
+    let holds_wiki = export
+        || input
+            .worktree
+            .join(&folder)
+            .join(crate::repo_wiki_ci::CODE_FILE)
+            .is_file();
+    let writes_block = export || rules_given || rules_to_take_out;
+    let agents_linked = project.is_none() && is_link(&input.worktree.join("AGENTS.md"));
+    if writes_block && project.is_none() {
+        maintain_agent_files(
+            &input.worktree,
+            holds_wiki.then_some(folder.as_str()),
+            &rules,
+            &input.publisher,
+        )?;
+    }
     if export {
-        maintain_agent_files(&input.worktree, &folder)?;
         maintain_gitattributes(&input.worktree, &folder)?;
     }
     crate::repo_wiki_github::maintain_workflow(
@@ -1784,6 +2823,9 @@ pub fn publish(input: PublishInput<'_>) -> Result<Published, WenlanError> {
     let mut command = git(&input.worktree);
     command.args(["add", "--all"]);
     run(command, "git add")?;
+    if let Some((_, plan)) = &project_plan {
+        plan.stage(&input.worktree)?;
+    }
     let page_count = pages.len();
     let settled = |result| Published {
         result,
@@ -1793,12 +2835,12 @@ pub fn publish(input: PublishInput<'_>) -> Result<Published, WenlanError> {
     };
     let mut command = git(&input.worktree);
     command.args(["diff", "--cached", "--quiet"]);
-    if command
+    let unchanged = command
         .status()
         .map_err(|error| WenlanError::Generic(format!("git diff: {error}")))?
         .success()
-        || only_bookkeeping_changed(&input.worktree, &folder)
-    {
+        || only_bookkeeping_changed(&input.worktree, &folder);
+    if unchanged && !rules_on_branch {
         return Ok(settled(result(
             RepoWikiPublishStatus::NoChanges,
             page_count,
@@ -1807,10 +2849,48 @@ pub fn publish(input: PublishInput<'_>) -> Result<Published, WenlanError> {
             None,
         )));
     }
+    // The open pull request still carries rules that are all taken away, and
+    // nothing else is left to change: it is closed, never left empty.
+    if unchanged {
+        if let (Some(gh), Some(slug), Some(url)) = (input.gh.as_ref(), slug.as_ref(), &open_pr) {
+            let mut command = Command::new(gh);
+            command.current_dir(&input.worktree).args([
+                "pr",
+                "close",
+                url,
+                "--repo",
+                slug,
+                "--comment",
+                "Wenlan: every rule was removed, nothing left to change.",
+                "--delete-branch",
+            ]);
+            match run(command, "gh pr close") {
+                Ok(_) => {
+                    return Ok(settled(result(
+                        RepoWikiPublishStatus::NoChanges,
+                        page_count,
+                        None,
+                        None,
+                        None,
+                    )))
+                }
+                // Not closed: the branch is still brought back below.
+                Err(error) => log::warn!("[repo_wiki] {error}"),
+            }
+        }
+    }
     // The commit stays on a detached HEAD: no local branch is added to the
     // user's repository, only the remote branch the push below names.
     let mut command = git(&input.worktree);
-    command.args(["commit", "--quiet", "-m", COMMIT_SUBJECT]);
+    command.args([
+        "commit",
+        "--quiet",
+        "--allow-empty",
+        "-m",
+        COMMIT_SUBJECT,
+        "-m",
+        &format!("{PUBLISHER_TRAILER}{}", input.publisher),
+    ]);
     run(command, "git commit")?;
     // The branch is rebuilt on the latest default branch every time. The
     // lease refuses to overwrite commits someone else pushed to it since the
@@ -1825,6 +2905,11 @@ pub fn publish(input: PublishInput<'_>) -> Result<Published, WenlanError> {
             .map_err(|error| WenlanError::Generic(format!("git diff: {error}")))?
             .success()
     {
+        if let (Some((_, project)), Some((base_commit, plan)), Some(branch_at)) =
+            (&mut project, &project_plan, &prepared.branch_at)
+        {
+            project.remember_delivery(&repo, base_commit, branch_at, plan, true)?;
+        }
         // Nothing new, but the pull request is still open: keep pointing at it.
         let open = match (input.gh.as_ref(), github_slug(&remote)) {
             (Some(gh), Some(slug)) => open_pull_request(gh, &input.worktree, &slug)
@@ -1840,26 +2925,62 @@ pub fn publish(input: PublishInput<'_>) -> Result<Published, WenlanError> {
             None,
         )));
     }
+    // Only the branch as it was when this was prepared is replaced: a
+    // commit someone pushed since, even one a later fetch brought in, stops
+    // the push.
+    let unconfirmed_delivery =
+        if let (Some((_, project)), Some((base_commit, plan))) = (&mut project, &project_plan) {
+            let mut command = git(&input.worktree);
+            command.args(["rev-parse", "--verify", "HEAD"]);
+            let commit = run(command, "git rev-parse project rules delivery")?;
+            project.remember_delivery(&repo, base_commit, &commit, plan, false)?;
+            Some(commit)
+        } else {
+            None
+        };
     let mut command = git(&input.worktree);
     command.args([
         "push",
         "--quiet",
-        &format!("--force-with-lease=refs/heads/{REPO_WIKI_BRANCH}"),
+        &format!(
+            "--force-with-lease=refs/heads/{REPO_WIKI_BRANCH}:{}",
+            prepared.branch_at.as_deref().unwrap_or_default()
+        ),
         "origin",
         &format!("HEAD:refs/heads/{REPO_WIKI_BRANCH}"),
     ]);
     run(command, "git push")?;
+    if let (Some((_, project)), Some(commit)) = (&mut project, &unconfirmed_delivery) {
+        project.confirm_delivery(commit)?;
+    }
 
-    let slug = github_slug(&remote);
-    let compare_url = slug.as_ref().map(|slug| {
+    // A branch with nothing in it but the default branch: no pull request
+    // is offered for it.
+    let compare_url = slug.as_ref().filter(|_| !unchanged).map(|slug| {
         format!("https://github.com/{slug}/compare/{base}...{REPO_WIKI_BRANCH}?expand=1")
     });
+    let project_paths = project_plan
+        .as_ref()
+        .map(|(_, plan)| plan.paths())
+        .unwrap_or_default();
     let body = pr_body(PrBody {
         binding,
         pages: page_count,
         left_out: input.left_out,
         waiting: waiting.get(),
         kept: kept.get(),
+        rules: if writes_block && !agents_linked {
+            rules.len().min(AGENTS_BLOCK_MAX_RULES)
+        } else {
+            0
+        },
+        rules_removed: rules_to_take_out && !unchanged && !agents_linked,
+        agents_linked: agents_linked && writes_block,
+        project_paths: &project_paths,
+        project_adoptions: project_plan
+            .as_ref()
+            .map_or(&[], |(_, plan)| plan.adopted.as_slice()),
+        team_rules: !team.is_empty(),
         fixes: binding
             .doc_fixes
             .iter()
@@ -1887,6 +3008,9 @@ pub fn publish(input: PublishInput<'_>) -> Result<Published, WenlanError> {
             return pushed(compare_url);
         }
     };
+    if open.is_empty() && unchanged {
+        return pushed(None);
+    }
     if !open.is_empty() {
         // The description says what is in the pull request now.
         let mut command = Command::new(gh);

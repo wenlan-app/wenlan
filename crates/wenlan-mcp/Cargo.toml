@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "MCP server for Wenlan, a living wiki your AI tools write, keep current, and cite"
+description = "MCP server for Wenlan: docs, skills and rules your AI tools keep current and work from"
 homepage = "https://wenlan.app"
 documentation = "https://docs.rs/wenlan-mcp"
 readme = "README.md"
@@ -20,7 +20,8 @@ name = "wenlan-mcp"
 path = "src/main.rs"
 
 [dependencies]
-rmcp = { version = "~2.1", features = ["server", "transport-io", "transport-streamable-http-server"] }
+async-trait = { workspace = true }
+rmcp = { version = "~2.1", features = ["server", "transport-io", "transport-streamable-http-server", "elicitation"] }
 # rmcp permits newer compatible rmcp-macros releases, so an unlocked `cargo install`
 # resolves the newest macros crate, whose `#[tool]` expansion calls helpers the
 # pinned rmcp does not have (`schema_for_input`, first-run gauntlet finding F3).
@@ -46,6 +47,9 @@ http = "1"
 dirs = "6"
 semver = "1"
 wenlan-types = { workspace = true }
+
+[features]
+in-process-test = []
 
 [dev-dependencies]
 tempfile = "3"

@@ -17,6 +17,9 @@ pub(super) const ROUTES: &[SensitiveReadRoute] = &[
     row!(Post,"/api/pages/export","page_export",HeaderOnly,UnauthenticatedLocal,PageWorkspace,NoGate,Rejected,Forbidden),
     row!(Get,"/api/pages/orphan-links","page_links",HeaderOnly,UnauthenticatedLocal,PageWorkspace,NoGate,Rejected,Forbidden),
     row!(Get,"/api/pages/{id}","page_detail",HeaderOnly,UnauthenticatedLocal,PageWorkspace,SingleId404,Rejected,Forbidden),
+    // Local requests can publish across the library when no Space is selected.
+    // A forwarded member request carries the Space checked by the team gate.
+    row!(Post,"/api/pages/drafts/{id}/publish","page_draft_publish",HeaderOnly,UnauthenticatedLocal,PageWorkspace,SingleId404,Rejected,Forbidden),
     row!(Post,"/api/pages/{id}/move","page_storage_move",HeaderOnly,UnauthenticatedLocal,PageWorkspace,SingleId404,Rejected,Forbidden),
     row!(Post,"/api/pages/{id}/export","page_export",HeaderOnly,UnauthenticatedLocal,PageWorkspace,SingleId404,Rejected,Forbidden),
     row!(Post,"/api/pages/{id}/rename","page_title",HeaderOnly,UnauthenticatedLocal,PageWorkspace,SingleId404,Rejected,Forbidden),
@@ -30,6 +33,8 @@ pub(super) const ROUTES: &[SensitiveReadRoute] = &[
     row!(Get,"/api/pages/basis-pending","page_basis",QueryThenHeader,UnauthenticatedLocal,PageWorkspace,NoGate,Rejected,Forbidden),
     row!(Get,"/api/pages/{id}/basis/{basis_id}/diff","page_basis",HeaderOnly,UnauthenticatedLocal,PageWorkspace,SingleId404,Rejected,Forbidden),
     row!(Get,"/api/pages/{id}/original","page_original",HeaderOnly,UnauthenticatedLocal,PageWorkspace,SingleId404,Rejected,Forbidden),
+    row!(Get,"/api/pages/{id}/look","page_look",HeaderOnly,UnauthenticatedLocal,PageWorkspace,SingleId404,Rejected,Forbidden),
+    row!(Get,"/api/pages/{id}/look/data","page_look",HeaderOnly,UnauthenticatedLocal,PageWorkspace,SingleId404,Rejected,Forbidden),
     row!(Get,"/api/pages/{id}/sentences","page_sentences",HeaderOnly,UnauthenticatedLocal,PageWorkspace,SingleId404,Rejected,Forbidden),
     row!(Post,"/api/pages/{id}/sentences/propose","page_sentences",HeaderOnly,UnauthenticatedLocal,PageWorkspace,SingleId404,Rejected,Forbidden),
     row!(Post,"/api/pages/{id}/sentences/proposals/{proposal_id}/accept","page_sentences",HeaderOnly,UnauthenticatedLocal,PageWorkspace,SingleId404,Rejected,Forbidden),
@@ -37,6 +42,7 @@ pub(super) const ROUTES: &[SensitiveReadRoute] = &[
     row!(Post,"/api/pages/{id}/sentences/recheck","page_sentences",HeaderOnly,UnauthenticatedLocal,PageWorkspace,SingleId404,Rejected,Forbidden),
     row!(Post,"/api/pages/code-basis/recheck","page_code_basis",QueryThenHeader,UnauthenticatedLocal,PageWorkspace,NoGate,Rejected,Forbidden),
     row!(Post,"/api/pages/{id}/code-basis/cited","page_code_basis",HeaderOnly,UnauthenticatedLocal,PageWorkspace,SingleId404,Rejected,Forbidden),
+    row!(Post,"/api/pages/{id}/code-basis/lines","page_code_basis",HeaderOnly,UnauthenticatedLocal,PageWorkspace,SingleId404,Rejected,Forbidden),
     row!(Get,"/api/steep/worklist","steep_worklist",QueryThenHeader,UnauthenticatedLocal,PageWorkspace,NoGate,Rejected,Forbidden),
     row!(Post,"/api/steep/claim","steep_claim",HeaderOnly,UnauthenticatedLocal,PageWorkspace,SingleId404,Rejected,Forbidden),
     row!(Get,"/api/pages/{id}/map","page_map",HeaderOnly,UnauthenticatedLocal,PageWorkspace,ParentCollectionFiltered,Rejected,Forbidden),

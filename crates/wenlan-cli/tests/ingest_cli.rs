@@ -8,6 +8,7 @@
 //! requests plus rendered output.
 
 use assert_cmd::Command;
+use predicates::prelude::PredicateBooleanExt;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpListener;
@@ -289,10 +290,19 @@ fn sources_add_okf_sends_the_type_and_space_and_renders_the_batch() {
 }
 
 #[test]
-fn sources_add_directory_refuses_a_space_flag() {
+fn sources_add_directory_sends_the_space_it_names() {
     let dir = tempfile::tempdir().expect("tempdir");
+    let abs = std::fs::canonicalize(dir.path()).expect("canonicalize");
+    let abs_str = abs.to_string_lossy().to_string();
+    let mut source: serde_json::Value =
+        serde_json::from_str(&source_json("directory-notes", &abs_str)).unwrap();
+    source["space"] = "Research".into();
+
+    let (base, recorded) = spawn_stub(vec![source.to_string(), stats_json(1, 1, 0, 0)]);
+
     cli()
-        .env("WENLAN_HOST", "http://127.0.0.1:9")
+        .env("WENLAN_HOST", &base)
+        .env_remove("WENLAN_SPACE")
         .args([
             "sources",
             "add",
@@ -301,11 +311,119 @@ fn sources_add_directory_refuses_a_space_flag() {
             dir.path().to_str().unwrap(),
         ])
         .assert()
-        .failure()
-        .stderr(predicates::str::contains("not supported by this command"));
+        .success()
+        .stderr(predicates::str::contains("added before").not());
+
+    let reqs = recorded.lock().unwrap().clone();
+    let add = reqs
+        .iter()
+        .find(|r| r.method == "POST" && r.path == "/api/sources")
+        .expect("POST /api/sources");
+    let body: serde_json::Value = serde_json::from_str(&add.body).expect("JSON body");
+    assert_eq!(body["source_type"], "directory");
+    assert_eq!(add.space_header.as_deref(), Some("Research"));
 }
 
 #[test]
 fn sources_add_help_exits_zero() {
     cli().args(["sources", "add", "--help"]).assert().success();
+}
+
+#[test]
+fn sources_remove_takes_the_source_out_by_its_folder_name() {
+    let (base, recorded) = spawn_stub(vec![
+        format!(
+            "[{},{}]",
+            source_json("directory-notes", "/tmp/notes"),
+            source_json("directory-work", "/tmp/work")
+        ),
+        "{}".to_string(),
+    ]);
+    cli()
+        .env("WENLAN_HOST", &base)
+        .args(["sources", "remove", "notes", "--yes"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "Files already taken in stay in Wenlan.",
+        ));
+    let reqs = recorded.lock().unwrap().clone();
+    assert!(
+        reqs.iter()
+            .any(|r| r.method == "DELETE" && r.path == "/api/sources/directory-notes"),
+        "{reqs:?}"
+    );
+}
+
+#[test]
+fn sources_remove_refuses_a_name_no_source_has_and_lists_the_ones_there_are() {
+    let (base, recorded) = spawn_stub(vec![format!(
+        "[{}]",
+        source_json("directory-notes", "/tmp/notes")
+    )]);
+    cli()
+        .env("WENLAN_HOST", &base)
+        .args(["sources", "remove", "elsewhere", "--yes"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("No source matches 'elsewhere'"))
+        .stderr(predicates::str::contains("/tmp/notes"));
+    assert!(recorded
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|r| r.method != "DELETE"));
+}
+
+#[test]
+fn sources_remove_a_saved_link_deletes_its_saved_copy_behind_the_same_confirm() {
+    let link = "https://example.com/post?a=1";
+    let files = serde_json::json!({"files": [
+        {"source_id": link, "title": "A post", "source": "webpage", "url": link,
+         "chunk_count": 1, "last_modified": 1, "pinned": false},
+        {"source_id": "/tmp/notes/a.md", "title": "a", "source": "file", "url": null,
+         "chunk_count": 1, "last_modified": 1, "pinned": false}
+    ]})
+    .to_string();
+    // Without a terminal or --yes nothing is deleted and the refusal says how to go ahead.
+    let (base, recorded) = spawn_stub(vec![files.clone()]);
+    cli()
+        .env("WENLAN_HOST", &base)
+        .args(["sources", "remove", link])
+        .write_stdin("")
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains(
+            "Pass --yes to delete without being asked.",
+        ));
+    assert!(recorded
+        .lock()
+        .unwrap()
+        .iter()
+        .all(|r| r.method != "DELETE"));
+
+    let (base, recorded) = spawn_stub(vec![files.clone(), "{}".to_string()]);
+    cli()
+        .env("WENLAN_HOST", &base)
+        .args(["sources", "remove", link, "--yes"])
+        .assert()
+        .success()
+        .stdout(predicates::str::contains(
+            "Deleted Wenlan's saved copy of https://example.com/post?a=1.",
+        ));
+    let reqs = recorded.lock().unwrap().clone();
+    assert!(
+        reqs.iter().any(|r| r.method == "DELETE"
+            && r.path == "/api/documents/webpage/https:%2F%2Fexample.com%2Fpost%3Fa=1"),
+        "{reqs:?}"
+    );
+
+    // A link nothing saved says so and what to do.
+    let (base, _) = spawn_stub(vec![files]);
+    cli()
+        .env("WENLAN_HOST", &base)
+        .args(["sources", "remove", "https://example.com/other", "--yes"])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("No saved link matches"));
 }

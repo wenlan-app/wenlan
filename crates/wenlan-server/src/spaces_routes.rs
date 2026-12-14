@@ -42,7 +42,7 @@ pub(crate) fn register_core(router: TrackedRouter<SharedState>) -> TrackedRouter
     router
         .route(
             "/api/spaces",
-            get(handle_list_spaces).post(handle_create_space),
+            crate::route_registry::member_get(handle_list_spaces).post(handle_create_space),
         )
         .route(
             "/api/spaces/default",
@@ -109,16 +109,28 @@ pub async fn handle_clear_default_space(
 
 pub async fn handle_list_spaces(
     State(state): State<Arc<RwLock<ServerState>>>,
-) -> Result<Json<Vec<wenlan_core::db::Space>>, ServerError> {
+    headers: axum::http::HeaderMap,
+    crate::space_header::SpaceHeader(pinned): crate::space_header::SpaceHeader,
+) -> Result<
+    crate::page_routes::PageResponse<
+        Vec<wenlan_core::db::Space>,
+        Vec<wenlan_core::member_view::MemberSpace>,
+    >,
+    ServerError,
+> {
+    use crate::page_routes::PageResponse;
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    let spaces = db
-        .list_spaces()
-        .await
-        .map_err(|e| ServerError::Internal(e.to_string()))?;
-    Ok(Json(spaces))
+    if !crate::team_actor::can_read_private_memories(&headers) {
+        let space = crate::team_actor::required_space(pinned.as_deref())?;
+        let space = db.get_space_without_private_counts(space).await?;
+        return Ok(PageResponse::Member(
+            space.into_iter().map(Into::into).collect(),
+        ));
+    }
+    Ok(PageResponse::Local(db.list_spaces().await?))
 }
 
 pub async fn handle_create_space(
@@ -146,10 +158,8 @@ pub async fn handle_update_space(
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
     let new_name = req.new_name.as_deref().unwrap_or(&name);
-    let space = db
-        .update_space(&name, new_name, req.description.as_deref())
-        .await
-        .map_err(ServerError::from)?;
+    let space =
+        crate::team_routes::rename_space(&db, &name, new_name, req.description.as_deref()).await?;
     Ok(Json(space))
 }
 
@@ -164,6 +174,15 @@ pub async fn handle_delete_space(
     db.delete_space(&name, "keep")
         .await
         .map_err(ServerError::from)?;
+    // A deleted Space this server hosted for its team stops being hosted.
+    let scope = wenlan_core::shared_space::Scope::Space(name.clone());
+    let settings = wenlan_core::shared_space::settings_path();
+    if wenlan_core::shared_space::share_settings_at(&settings, &scope)?
+        .is_some_and(|share| share.hosted)
+    {
+        wenlan_core::shared_space::leave_at(&settings, &scope)?;
+        forget_team_access(&scope)?;
+    }
     Ok(Json(serde_json::json!({"deleted": name})))
 }
 
@@ -195,6 +214,12 @@ pub(crate) fn register_extended(router: TrackedRouter<SharedState>) -> TrackedRo
         .route(
             "/api/pages/{id}/shared",
             get(handle_page_shared_status).delete(handle_page_shared_leave),
+        )
+        .route("/api/library/shared/sync", post(handle_library_shared_sync))
+        .route("/api/library/shared/main", post(handle_library_shared_main))
+        .route(
+            "/api/library/shared",
+            get(handle_library_shared_status).delete(handle_library_shared_leave),
         )
         .route("/api/shared", get(handle_shared_list))
         .route("/api/shared/folder", post(handle_shared_folder))
@@ -299,6 +324,10 @@ async fn shared_sync(
             s.lint_config.page_root().map(std::path::Path::to_path_buf),
         )
     };
+    let settings = wenlan_core::shared_space::settings_path();
+    if let Some(host) = req.host {
+        return host_sync(&db, scope, host, &settings, page_root.as_deref()).await;
+    }
     let folder = shared_folder_path(&req.folder)?;
     let member_name = shared_member_name(&db, req.member_name.as_deref()).await?;
     let scope = match scope {
@@ -310,7 +339,11 @@ async fn shared_sync(
         ),
         page => page,
     };
-    let settings = wenlan_core::shared_space::settings_path();
+    let member_id = req
+        .member_id
+        .as_deref()
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
     let counts = wenlan_core::shared_space::sync_space(
         &db,
         wenlan_core::shared_space::SyncTarget {
@@ -319,10 +352,163 @@ async fn shared_sync(
             member_name: &member_name,
             settings_path: &settings,
             knowledge_path: page_root.as_deref(),
+            member_id,
+            host: None,
+            rules_edit_proposals: &[],
         },
     )
     .await?;
+    wake_embedding_for_memories(counts.memories_applied);
+    if wenlan_core::rulesync_personal::enabled() {
+        crate::skill_grow::sync_rules_files_quietly(&db, page_root.as_deref()).await;
+    }
     Ok(Json(counts))
+}
+
+/// Memories a library pass made here are stored without a vector: the
+/// background embedding catch-up is asked to take them.
+pub(crate) fn wake_embedding_for_memories(applied: u32) {
+    if applied > 0 {
+        crate::embedding_backfill::request();
+    }
+}
+
+/// A Space synced through a team server: the server says who the key
+/// belongs to (the member id and name) and whether they may use the Space;
+/// this Wenlan keeps its copy of the server's folder under the data root.
+/// The Space is made here when there is none with that name yet.
+async fn host_sync(
+    db: &wenlan_core::db::MemoryDB,
+    scope: wenlan_core::shared_space::Scope,
+    host: wenlan_types::shared_space::SharedHost,
+    settings: &std::path::Path,
+    page_root: Option<&std::path::Path>,
+) -> Result<Json<wenlan_types::shared_space::SharedSyncCounts>, ServerError> {
+    use wenlan_core::shared_space::{remote, HostLink, Scope};
+    let Scope::Space(name) = scope else {
+        return Err(ServerError::ValidationError(
+            "a team server shares whole Spaces, not single pages".into(),
+        ));
+    };
+    let (url, key) = crate::team_routes::join_parts(&host.code, host.key.as_deref())?;
+    let remote_space = host
+        .space
+        .as_deref()
+        .map(str::trim)
+        .filter(|space| !space.is_empty())
+        .unwrap_or(name.trim())
+        .to_string();
+    let rulesync = wenlan_core::rulesync_personal::enabled();
+    let me = if rulesync {
+        match wenlan_core::shared_space::team_space_grant_for_sync(
+            settings,
+            &url,
+            &key,
+            &remote_space,
+        )
+        .await
+        {
+            Ok(me) => me,
+            Err(error) => {
+                crate::skill_grow::sync_rules_files_quietly(db, page_root).await;
+                return Err(error.into());
+            }
+        }
+    } else {
+        remote::me(&url, &key)
+            .await
+            .map_err(ServerError::ValidationError)?
+    };
+    let Some(remote_entry) = me.spaces.iter().find(|entry| entry.space == remote_space) else {
+        if rulesync {
+            crate::skill_grow::sync_rules_files_quietly(db, page_root).await;
+        }
+        return Err(ServerError::ValidationError(format!(
+            "the team server does not let {} use {remote_space:?}",
+            me.name
+        )));
+    };
+    let space_id = remote_entry.id.clone();
+    let space = match db
+        .registered_space_or_none(Some(&name))
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?
+    {
+        Some(space) => space,
+        None => {
+            db.create_space(name.trim(), None, false)
+                .await
+                .map_err(|e| ServerError::Internal(e.to_string()))?;
+            db.registered_space_or_none(Some(&name))
+                .await
+                .map_err(|e| ServerError::Internal(e.to_string()))?
+                .ok_or_else(|| ServerError::NotFound(format!("no Space named {name:?}")))?
+        }
+    };
+    let folder = remote::mirror_folder(settings, &url, &remote_space);
+    let rules_edit_proposals = if rulesync {
+        crate::rulesync_routes::sent_edit_proposal_ids().unwrap_or_else(|error| {
+            tracing::warn!(
+                "[rulesync] could not inspect confirmed edits for manual Space sync: {error:#}"
+            );
+            Vec::new()
+        })
+    } else {
+        Vec::new()
+    };
+    let scope = Scope::Space(space);
+    let counts = wenlan_core::shared_space::sync_space(
+        db,
+        wenlan_core::shared_space::SyncTarget {
+            scope: &scope,
+            folder: &folder,
+            member_name: &me.name,
+            settings_path: settings,
+            knowledge_path: page_root,
+            member_id: Some(&me.member_id),
+            host: Some(HostLink {
+                url,
+                key,
+                space: remote_space.clone(),
+                space_id,
+            }),
+            rules_edit_proposals: &rules_edit_proposals,
+        },
+    )
+    .await;
+    finish_host_rule_sync(
+        &counts,
+        rulesync,
+        |proposal_ids| {
+            crate::rulesync_routes::reopen_edits_after_old_host_refusal(proposal_ids)
+                .map_err(|error| ServerError::Internal(error.to_string()))
+        },
+        || async {
+            crate::skill_grow::sync_rules_files_quietly(db, page_root).await;
+        },
+    )
+    .await?;
+    Ok(Json(counts?))
+}
+
+pub(crate) async fn finish_host_rule_sync<R, S, F>(
+    counts: &Result<wenlan_types::shared_space::SharedSyncCounts, wenlan_core::WenlanError>,
+    rulesync: bool,
+    reopen: R,
+    sync_rules: S,
+) -> Result<(), ServerError>
+where
+    R: FnOnce(&[String]) -> Result<(), ServerError>,
+    S: FnOnce() -> F,
+    F: std::future::Future<Output = ()>,
+{
+    if rulesync {
+        if let Err(wenlan_core::WenlanError::TeamRulesProposalRefused { proposal_ids }) = counts {
+            reopen(proposal_ids)?;
+        }
+        sync_rules().await;
+    }
+    Ok(())
 }
 
 async fn space_scope(
@@ -341,23 +527,43 @@ async fn space_scope(
     Ok(wenlan_core::shared_space::Scope::Space(space))
 }
 
-fn shared_status(
-    scope: &wenlan_core::shared_space::Scope,
+/// Off the async runtime: it reads the folder's `space.json`, which can take
+/// up to the folder read wait on a cloud drive.
+async fn shared_status(
+    scope: wenlan_core::shared_space::Scope,
 ) -> Result<Json<wenlan_types::shared_space::SharedSyncStatus>, ServerError> {
     let settings = wenlan_core::shared_space::settings_path();
-    wenlan_core::shared_space::share_status_at(&settings, scope)?
-        .map(Json)
-        .ok_or_else(|| ServerError::NotFound("not shared from here".into()))
+    tokio::task::spawn_blocking(move || {
+        wenlan_core::shared_space::share_status_at(&settings, &scope)
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))??
+    .map(Json)
+    .ok_or_else(|| ServerError::NotFound("not shared from here".into()))
 }
 
 fn shared_leave(
     scope: &wenlan_core::shared_space::Scope,
 ) -> Result<Json<wenlan_types::responses::SuccessResponse>, ServerError> {
     let settings = wenlan_core::shared_space::settings_path();
+    let hosted = wenlan_core::shared_space::share_settings_at(&settings, scope)?
+        .is_some_and(|share| share.hosted);
     if !wenlan_core::shared_space::leave_at(&settings, scope)? {
         return Err(ServerError::NotFound("not shared from here".into()));
     }
+    if hosted {
+        forget_team_access(scope)?;
+    }
     Ok(Json(wenlan_types::responses::SuccessResponse { ok: true }))
+}
+
+/// A Space this server stops hosting for its team takes the team's access
+/// to it along: a later Space of the same name starts open to nobody.
+fn forget_team_access(scope: &wenlan_core::shared_space::Scope) -> Result<(), ServerError> {
+    if let wenlan_core::shared_space::Scope::Space(name) = scope {
+        wenlan_core::team::forget_space_access(&wenlan_core::team::team_path(), name)?;
+    }
+    Ok(())
 }
 
 /// POST /api/spaces/{name}/shared/sync — one sync pass of the Space's pages
@@ -381,7 +587,7 @@ pub async fn handle_shared_status(
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(name): Path<String>,
 ) -> Result<Json<wenlan_types::shared_space::SharedSyncStatus>, ServerError> {
-    shared_status(&space_scope(&state, &name).await?)
+    shared_status(space_scope(&state, &name).await?).await
 }
 
 /// DELETE /api/spaces/{name}/shared — stops sharing the Space from here.
@@ -408,7 +614,7 @@ pub async fn handle_page_shared_sync(
 pub async fn handle_page_shared_status(
     Path(id): Path<String>,
 ) -> Result<Json<wenlan_types::shared_space::SharedSyncStatus>, ServerError> {
-    shared_status(&wenlan_core::shared_space::Scope::Page(id))
+    shared_status(wenlan_core::shared_space::Scope::Page(id)).await
 }
 
 /// DELETE /api/pages/{id}/shared — stops sharing one page from here.
@@ -418,13 +624,63 @@ pub async fn handle_page_shared_leave(
     shared_leave(&wenlan_core::shared_space::Scope::Page(id))
 }
 
+/// POST /api/library/shared/sync — one sync pass of the whole library with
+/// its folder, between this person's own computers. The first call makes
+/// the folder's `space.json` (or joins it as the member id in the request,
+/// found in that file). Pages of a Space or a page that has its own share
+/// stay in that share. Returns counts only.
+pub async fn handle_library_shared_sync(
+    State(state): State<Arc<RwLock<ServerState>>>,
+    Json(req): Json<wenlan_types::shared_space::SharedSyncRequest>,
+) -> Result<Json<wenlan_types::shared_space::SharedSyncCounts>, ServerError> {
+    shared_sync(&state, wenlan_core::shared_space::Scope::Library, req).await
+}
+
+/// GET /api/library/shared — how this Wenlan shares the library.
+pub async fn handle_library_shared_status(
+) -> Result<Json<wenlan_types::shared_space::SharedSyncStatus>, ServerError> {
+    shared_status(wenlan_core::shared_space::Scope::Library).await
+}
+
+/// POST /api/library/shared/main — makes one of the library's computers the
+/// main one: it writes the phone read copy, takes the inbox and runs
+/// background AI page writing. Returns the library's status.
+pub async fn handle_library_shared_main(
+    Json(req): Json<wenlan_types::shared_space::SetMainDeviceRequest>,
+) -> Result<Json<wenlan_types::shared_space::SharedSyncStatus>, ServerError> {
+    use wenlan_core::shared_space::{library, Scope};
+    let settings = wenlan_core::shared_space::settings_path();
+    let share = wenlan_core::shared_space::share_settings_at(&settings, &Scope::Library)?
+        .ok_or_else(|| ServerError::NotFound("the library is not shared from here".into()))?;
+    let device = req.device_id.trim().to_string();
+    tokio::task::spawn_blocking(move || {
+        library::set_main_device(std::path::Path::new(&share.folder), &device)
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))??;
+    shared_status(Scope::Library).await
+}
+
+/// DELETE /api/library/shared — stops sharing the library from here; the
+/// pages and the folder stay as they are.
+pub async fn handle_library_shared_leave(
+) -> Result<Json<wenlan_types::responses::SuccessResponse>, ServerError> {
+    shared_leave(&wenlan_core::shared_space::Scope::Library)
+}
+
 /// GET /api/shared — every Space and page this Wenlan shares, with their
 /// member names and last pass. No page text.
 pub async fn handle_shared_list(
 ) -> Result<Json<wenlan_types::shared_space::SharedListResponse>, ServerError> {
     let settings = wenlan_core::shared_space::settings_path();
+    // Off the async runtime: each share's `space.json` is read.
+    let shares = tokio::task::spawn_blocking(move || {
+        wenlan_core::shared_space::share_statuses_at(&settings)
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))??;
     Ok(Json(wenlan_types::shared_space::SharedListResponse {
-        shares: wenlan_core::shared_space::share_statuses_at(&settings)?,
+        shares,
     }))
 }
 
@@ -531,6 +787,62 @@ pub async fn handle_set_document_space(
 
 #[cfg(test)]
 mod not_found_mapping_tests {
+    #[tokio::test]
+    async fn spaces_manual_sync_preflight_works_with_isolated_data_and_no_dev_state() {
+        // No process-wide env change: other tests read WENLAN_DATA_DIR in parallel.
+        let scratch = tempfile::tempdir().unwrap();
+        let ids = |root: &std::path::Path| crate::rulesync_routes::sent_edit_proposal_ids_at(root);
+        assert!(ids(scratch.path()).unwrap().is_empty());
+        // A sent record saved where confirmation writes it must be found.
+        let mut answers = crate::rulesync_shared_answers::Answers::default();
+        answers.sent_edits.insert(
+            "edit".into(),
+            crate::rulesync_shared_answers::SentEdit {
+                edit: crate::rulesync_shared_answers::Waiting {
+                    layer_id: "layer".into(),
+                    layer_name: "Team".into(),
+                    revision: "rev".into(),
+                    markdown: "rule".into(),
+                    shown: None,
+                    files: vec!["CLAUDE.md".into()],
+                    first_seen: "2026-11-26T00:00:00Z".into(),
+                },
+                proposal: "proposal-1".into(),
+                proposal_path: scratch.path().join("proposal-1"),
+            },
+        );
+        std::fs::create_dir_all(scratch.path().join("rulesync")).unwrap();
+        crate::rulesync_shared_answers::save(&scratch.path().join("rulesync"), &answers).unwrap();
+        assert_eq!(ids(scratch.path()).unwrap(), vec!["proposal-1".to_owned()]);
+        let counts = Ok(wenlan_types::shared_space::SharedSyncCounts::default());
+        super::finish_host_rule_sync(&counts, true, |_| Ok(()), || async {})
+            .await
+            .unwrap();
+    }
+    #[tokio::test]
+    async fn spaces_manual_old_host_reopens_before_rules_file_sync() {
+        use std::{cell::RefCell, rc::Rc};
+        let order = Rc::new(RefCell::new(Vec::new()));
+        let reopened = order.clone();
+        let synced = order.clone();
+        let ids = vec!["a".repeat(64)];
+        let counts = Err(wenlan_core::WenlanError::TeamRulesProposalRefused {
+            proposal_ids: ids.clone(),
+        });
+        super::finish_host_rule_sync(
+            &counts,
+            true,
+            move |proposal_ids| {
+                assert_eq!(proposal_ids, ids);
+                reopened.borrow_mut().push("reopen");
+                Ok(())
+            },
+            move || async move { synced.borrow_mut().push("sync rules") },
+        )
+        .await
+        .unwrap();
+        assert_eq!(*order.borrow(), ["reopen", "sync rules"]);
+    }
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use tower::ServiceExt;

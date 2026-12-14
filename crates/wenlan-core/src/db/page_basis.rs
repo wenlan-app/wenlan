@@ -70,10 +70,10 @@ pub enum BasisUnavailableReason {
 impl std::fmt::Display for BasisUnavailableReason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
-            Self::Deleted => "the basis note was deleted",
-            Self::IncarnationChanged => "the basis note was deleted and its id reused",
-            Self::Archived => "the basis note is archived",
-            Self::HistoryGone => "the version this note relied on is no longer stored",
+            Self::Deleted => "the basis page was deleted",
+            Self::IncarnationChanged => "the basis page was deleted and its id reused",
+            Self::Archived => "the basis page is archived",
+            Self::HistoryGone => "the version this page relied on is no longer stored",
         })
     }
 }
@@ -82,43 +82,43 @@ impl std::fmt::Display for BasisUnavailableReason {
 /// plain-language reason a caller can show; `Db` carries a storage failure.
 #[derive(Debug, thiserror::Error)]
 pub enum BasisError {
-    #[error("a note cannot be its own basis")]
+    #[error("a page cannot be its own basis")]
     SelfReference,
-    #[error("the note that would rely on it was not found")]
+    #[error("the page that would rely on it was not found")]
     CiterNotFound,
-    #[error("only an active note can rely on another note")]
+    #[error("only an active page can rely on another page")]
     CiterNotActive,
-    #[error("a draft cannot rely on another note")]
+    #[error("a draft cannot rely on another page")]
     CiterIsDraft,
-    #[error("an entity page cannot rely on another note")]
+    #[error("an entity page cannot rely on another page")]
     CiterIsEntityPage,
-    #[error("the basis note was not found")]
+    #[error("the basis page was not found")]
     BasisNotFound,
-    #[error("the basis note was deleted")]
+    #[error("the basis page was deleted")]
     BasisDeleted,
-    #[error("the basis note is archived")]
+    #[error("the basis page is archived")]
     BasisArchived,
     #[error("a draft cannot be a basis")]
     BasisIsDraft,
     #[error("an entity page cannot be a basis")]
     BasisIsEntityPage,
-    #[error("version {requested} is not a version of the basis note (current version {current})")]
+    #[error("version {requested} is not a version of the basis page (current version {current})")]
     InvalidVersion { requested: i64, current: i64 },
-    #[error("the basis note moved on: it is now at version {current}")]
+    #[error("the basis page moved on: it is now at version {current}")]
     MovedOn { current: i64 },
-    #[error("this note does not rely on that note")]
+    #[error("this page does not rely on that page")]
     NotABasis,
     /// The note relying on the basis was edited after the write checked it.
-    #[error("the note changed: it is now at version {current}")]
+    #[error("the page changed: it is now at version {current}")]
     CiterMovedOn { current: i64 },
-    #[error("the basis note is not available: {0}")]
+    #[error("the basis page is not available: {0}")]
     BasisUnavailable(BasisUnavailableReason),
     /// A mark recorded on a revision card (an agent's write to a locked note)
     /// could not be applied when the card was accepted. The message starts
     /// with [`wenlan_types::PAGE_REVISION_BASIS_REFUSED`] so the accept path,
     /// the app and the MCP client can recognise it.
     #[error(
-        "{code}: the change relied on note {basis_page_id}, and {reason}",
+        "{code}: the change relied on page {basis_page_id}, and {reason}",
         code = wenlan_types::PAGE_REVISION_BASIS_REFUSED
     )]
     CardMarkRefused {
@@ -880,6 +880,11 @@ pub(super) async fn confirm_page_basis_on_conn(
 /// edit) is what every writer that predates the page basis passes.
 #[derive(Debug, Clone, Default)]
 pub struct BasisWrite {
+    /// Server-owned links survive a hosted refresh or acceptance of its card.
+    /// The writer supplies no replacement sources or citation records.
+    pub preserve_source_links: bool,
+    /// The refresh claim's numbered prefix and active typed links.
+    pub steep_sources: Option<crate::steep::SteepSources>,
     pub research_write: Option<super::research_write::ResearchWriteFence>,
     pub citation_snapshots: Vec<super::CitationSourceSnapshot>,
     /// The history row is flagged as a minor edit (typo, formatting).
@@ -915,6 +920,12 @@ pub struct BasisWrite {
     /// of it after the caller's check reads as not found: nothing is written,
     /// marked, or staged as a revision card. `None` writes wherever it is.
     pub space_guard: Option<crate::read_scope::ReadScope>,
+    /// A team write also requires its page and named bases to be shared.
+    pub member_write: bool,
+    /// The incoming body is a member-facing projection with host citation
+    /// markers removed. Direct member page edits may restore references on
+    /// exact unchanged sentences; secondary page rewrites must leave this off.
+    pub member_projected_body: bool,
     /// UX-WHO-2: the person's own words, quoted verbatim, when they
     /// explicitly asked the AI tool for this change. Rides only a
     /// version-checked `person_asked` write; the sentence gate then lets it
@@ -922,6 +933,16 @@ pub struct BasisWrite {
     pub person_asked: Option<String>,
     /// The earlier version this write puts back ("restored version N").
     pub restored_from: Option<i64>,
+    /// An on-demand steep rewrite bringing a note in line with the pages it
+    /// follows. The person chose to have this note follow those pages, so on
+    /// a note that is not locked the rewrite lands on every sentence, theirs
+    /// included; the old version stays in history. A locked note still waits
+    /// as a whole-page card.
+    pub follows: bool,
+    /// A page summary to set with the body, in the write's own transaction
+    /// and under its eligibility check (`Some(None)` clears it). Nothing is
+    /// set when the body does not land.
+    pub summary: Option<Option<String>>,
 }
 
 /// One basis note as an "update from sources" run read it, recorded on the
@@ -943,6 +964,10 @@ pub struct StagedBasisMark {
     pub basis_page_id: String,
     pub version: i64,
     pub incarnation: String,
+    /// The write brought a note in line with a page it follows
+    /// (`BasisWrite::follows`), so the card can say which page changed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub follows: bool,
 }
 
 /// A basis note's current text, as context for an "update from sources" run.
@@ -969,7 +994,20 @@ pub(super) async fn apply_basis_write_on_conn(
     page_id: &str,
     basis: &BasisWrite,
 ) -> Result<BasisWriteOutcome, BasisError> {
+    let member_scope = if basis.member_write {
+        Some(
+            basis
+                .space_guard
+                .as_ref()
+                .ok_or(BasisError::CiterNotFound)?,
+        )
+    } else {
+        None
+    };
     for (basis_page_id, version) in &basis.marks {
+        if let Some(scope) = member_scope {
+            MemoryDB::authorize_shared_basis_pair(conn, page_id, basis_page_id, scope).await?;
+        }
         mark_page_basis_on_conn(
             conn,
             page_id,
@@ -999,9 +1037,25 @@ pub(super) async fn apply_basis_write_on_conn(
     }
     let mut outcome = BasisWriteOutcome::default();
     if let Some((basis_page_id, version)) = &basis.confirm {
-        outcome.confirm = Some(
-            match confirm_page_basis_on_conn(conn, page_id, basis_page_id, *version, &basis.actor)
-                .await
+        let allowed = match member_scope {
+            Some(scope) => {
+                MemoryDB::authorize_shared_basis_pair(conn, page_id, basis_page_id, scope).await
+            }
+            None => Ok(()),
+        };
+        outcome.confirm = Some(match allowed {
+            Err(BasisError::BasisNotFound | BasisError::CiterNotFound) => {
+                wenlan_types::BasisConfirmOutcome::MovedOn
+            }
+            Err(error) => return Err(error),
+            Ok(()) => match confirm_page_basis_on_conn(
+                conn,
+                page_id,
+                basis_page_id,
+                *version,
+                &basis.actor,
+            )
+            .await
             {
                 Ok(_) => wenlan_types::BasisConfirmOutcome::Confirmed,
                 Err(BasisError::MovedOn { .. } | BasisError::BasisUnavailable(_)) => {
@@ -1009,7 +1063,7 @@ pub(super) async fn apply_basis_write_on_conn(
                 }
                 Err(other) => return Err(other),
             },
-        );
+        });
     }
     for entry in &basis.confirm_snapshot {
         confirm_snapshot_entry_on_conn(conn, page_id, entry, &basis.actor).await?;
@@ -1101,6 +1155,30 @@ async fn entry_for(
 }
 
 impl MemoryDB {
+    /// Confirms the bases a rewrite of `page_id` read, each only while it is
+    /// still exactly what the rewrite read (the R9 rule an accepted preview
+    /// card follows). Used after the automatic refresh wrote a note that relies
+    /// on other notes directly.
+    pub(crate) async fn confirm_basis_snapshot(
+        &self,
+        page_id: &str,
+        snapshot: &[BasisSnapshotEntry],
+        confirmed_by: &str,
+    ) -> Result<(), BasisError> {
+        if snapshot.is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn.lock().await;
+        let tx = conn
+            .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
+            .await?;
+        for entry in snapshot {
+            confirm_snapshot_entry_on_conn(&tx, page_id, entry, confirmed_by).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
     /// Mark `basis_page_id` as a basis of `page_id` at the version the caller
     /// read. See [`mark_page_basis_on_conn`] for the rules.
     pub async fn mark_page_basis(
@@ -1124,10 +1202,34 @@ impl MemoryDB {
         added_by: &str,
         space_guard: Option<&crate::read_scope::ReadScope>,
     ) -> Result<PageBasisEntry, BasisError> {
+        self.mark_page_basis_for(
+            page_id,
+            basis_page_id,
+            read_version,
+            added_by,
+            space_guard,
+            false,
+        )
+        .await
+    }
+
+    pub async fn mark_page_basis_for(
+        &self,
+        page_id: &str,
+        basis_page_id: &str,
+        read_version: i64,
+        added_by: &str,
+        space_guard: Option<&crate::read_scope::ReadScope>,
+        member: bool,
+    ) -> Result<PageBasisEntry, BasisError> {
         let conn = self.conn.lock().await;
         let tx = conn
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await?;
+        if member {
+            let scope = space_guard.ok_or(BasisError::CiterNotFound)?;
+            Self::authorize_shared_basis_pair(&tx, page_id, basis_page_id, scope).await?;
+        }
         let entry = mark_page_basis_on_conn(
             &tx,
             page_id,
@@ -1147,10 +1249,23 @@ impl MemoryDB {
         page_id: &str,
         basis_page_id: &str,
     ) -> Result<bool, BasisError> {
+        self.unmark_page_basis_for(page_id, basis_page_id, None)
+            .await
+    }
+
+    pub async fn unmark_page_basis_for(
+        &self,
+        page_id: &str,
+        basis_page_id: &str,
+        member_scope: Option<&crate::read_scope::ReadScope>,
+    ) -> Result<bool, BasisError> {
         let conn = self.conn.lock().await;
         let tx = conn
             .transaction_with_behavior(libsql::TransactionBehavior::Immediate)
             .await?;
+        if let Some(scope) = member_scope {
+            Self::authorize_shared_basis_pair(&tx, page_id, basis_page_id, scope).await?;
+        }
         let removed = tx
             .execute(
                 "DELETE FROM page_basis WHERE page_id = ?1 AND basis_page_id = ?2",
@@ -1174,6 +1289,27 @@ impl MemoryDB {
         }
         tx.commit().await?;
         Ok(removed > 0)
+    }
+
+    async fn authorize_shared_basis_pair(
+        conn: &libsql::Connection,
+        page_id: &str,
+        basis_page_id: &str,
+        scope: &crate::read_scope::ReadScope,
+    ) -> Result<(), BasisError> {
+        use super::MemberPageTarget;
+        if !matches!(scope, crate::read_scope::ReadScope::Space(_))
+            || !Self::member_page_access_on(conn, page_id, scope, MemberPageTarget::Published)
+                .await?
+        {
+            return Err(BasisError::CiterNotFound);
+        }
+        if !Self::member_page_access_on(conn, basis_page_id, scope, MemberPageTarget::Published)
+            .await?
+        {
+            return Err(BasisError::BasisNotFound);
+        }
+        Ok(())
     }
 
     /// Confirm the citer has accounted for the basis at `version`. The version
@@ -1546,6 +1682,7 @@ impl MemoryDB {
                 basis_page_id: basis_page_id.clone(),
                 version: *version,
                 incarnation: basis.incarnation,
+                follows: false,
             });
         }
         Ok(staged)
@@ -1567,6 +1704,29 @@ impl MemoryDB {
         code_basis: &[crate::code_basis::PreparedCodeBasis],
         added_by: &str,
         space_guard: Option<&crate::read_scope::ReadScope>,
+    ) -> Result<(), BasisError> {
+        self.mark_page_bases_for(
+            page_id,
+            at_version,
+            marks,
+            code_basis,
+            added_by,
+            space_guard,
+            false,
+        )
+        .await
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) async fn mark_page_bases_for(
+        &self,
+        page_id: &str,
+        at_version: i64,
+        marks: &[(String, i64)],
+        code_basis: &[crate::code_basis::PreparedCodeBasis],
+        added_by: &str,
+        space_guard: Option<&crate::read_scope::ReadScope>,
+        member: bool,
     ) -> Result<(), BasisError> {
         if marks.is_empty() && code_basis.is_empty() {
             return Ok(());
@@ -1593,6 +1753,10 @@ impl MemoryDB {
             return Err(BasisError::CiterMovedOn { current });
         }
         for (basis_page_id, version) in marks {
+            if member {
+                let scope = space_guard.ok_or(BasisError::CiterNotFound)?;
+                Self::authorize_shared_basis_pair(&tx, page_id, basis_page_id, scope).await?;
+            }
             mark_page_basis_on_conn(&tx, page_id, basis_page_id, *version, added_by, space_guard)
                 .await?;
         }

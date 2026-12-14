@@ -253,6 +253,15 @@ test('encodeFrame validates runtime objects and wire bounds', () => {
   assert.throws(() => encodeFrame(tooLarge), /Invalid reverse frame/);
 });
 
+test('ux_skill_36 request frames may carry a bounded x-wenlan-app, response frames may not', () => {
+  assert.deepEqual(decodeFrame(encodeFrame(request({ headers: { 'x-wenlan-app': 'Muse' } }))),
+    request({ headers: { 'x-wenlan-app': 'Muse' } }));
+  for (const value of ['', 'x'.repeat(65), 'Mu\tse']) {
+    assertInvalid(JSON.stringify(request({ headers: { 'x-wenlan-app': value } })));
+  }
+  assertInvalid(JSON.stringify(response({ headers: { 'x-wenlan-app': 'Muse' } })));
+});
+
 test('request frames may carry x-wenlan-access, response frames may not', () => {
   const marked = request({ headers: { 'x-wenlan-access': 'write' } });
   assert.deepEqual(decodeFrame(encodeFrame(marked)), marked);

@@ -309,10 +309,10 @@ async fn an_export_of_the_rebuild_is_the_same_export() {
     memory(
         "mem_cap",
         0,
-        ", created_at, pinned, memory_type, structured_fields, space, origin_class, retrieval_cue",
+        ", created_at, pinned, memory_type, structured_fields, space, origin_class, retrieval_cue, held_reason, held_at",
         format!(
             ", 'memory', 'My own note', {at}, 1, 'preference', '{{\"a\":\"x\",\"b\":1}}', 'sp', \
-             'human_capture', 'window seat'"
+             'human_capture', 'window seat', 'contradicted', 100"
         ),
     )
     .await;
@@ -347,6 +347,13 @@ async fn an_export_of_the_rebuild_is_the_same_export() {
     )
     .await;
     memory("clipboard_1", 0, "", ", 'clipboard', 'copied'".to_string()).await;
+    memory(
+        "mem_question",
+        0,
+        ", is_open_question",
+        ", 'memory', 'Which route should we take?', 1".to_string(),
+    )
+    .await;
     for (chunk, text) in [(0, "Hello?"), (1, "Hi there.")] {
         memory(
             "import_chatgpt_conv1",
@@ -563,6 +570,28 @@ async fn an_export_of_the_rebuild_is_the_same_export() {
         .find(|row| row.source_id == "mem_pending")
         .unwrap();
     assert!(pending.pending_revision, "a pending revision stays pending");
+    let held = rows.iter().find(|row| row.source_id == "mem_cap").unwrap();
+    assert_eq!(held.held_reason.as_deref(), Some("contradicted"));
+    assert_eq!(held.held_at, Some(100));
+    let question = rows
+        .iter()
+        .find(|row| row.source_id == "mem_question")
+        .unwrap();
+    assert!(
+        question.is_open_question,
+        "export and rebuild retain the marker"
+    );
+    sql(
+        &fresh,
+        "UPDATE memories SET is_open_question = 0 WHERE source_id = ?1",
+        "mem_question",
+    )
+    .await;
+    let written = std::collections::HashSet::from(["mem_question".to_string()]);
+    let diff = super::compare::compare_memories(&db, &fresh, &written)
+        .await
+        .unwrap();
+    assert_eq!(diff.columns.get("is_open_question").unwrap().rows, 1);
 
     // The rebuild never writes into a database that has pages or memories.
     let refused = rebuild(&first, &db).await;
@@ -651,4 +680,104 @@ async fn what_the_ai_worked_out_comes_back_without_its_support_edges() {
         )
         .await;
     assert!(refused.is_err(), "{refused:?}");
+}
+
+/// UX-LOOK-6: a page's looks, every version, are exported to a backstage
+/// settings file and come back in a rebuilt database; the file holding the
+/// pages never carries them.
+#[tokio::test]
+async fn ux_look_6_a_pages_looks_and_their_versions_survive_export_and_rebuild() {
+    let (db, _db_dir) = test_db().await;
+    db.insert_page_with_kind(
+        "pg1",
+        "Trip",
+        None,
+        "Body text.",
+        None,
+        Some("sp"),
+        &[],
+        "2026-10-31T00:00:00Z",
+        "authored",
+        "confirmed",
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    db.set_page_look("pg1", "<h1>first look</h1>", 1, Some("claude-code:s1"))
+        .await
+        .unwrap();
+    db.set_page_look("pg1", "<h1>second look</h1>", 1, None)
+        .await
+        .unwrap();
+    db.record_page_look_error("pg1", "ReferenceError: x")
+        .await
+        .unwrap();
+
+    let out = tempfile::tempdir().unwrap();
+    let data_root = tempfile::tempdir().unwrap();
+    let target = out.path().join("export");
+    export_lossless(
+        &db,
+        &crate::store::export::run::PagesFolder::default(),
+        data_root.path(),
+        &target,
+    )
+    .await
+    .unwrap();
+
+    // In a backstage settings file, and in no file of the pages.
+    let looks = std::fs::read_to_string(target.join("backstage/settings/looks.json")).unwrap();
+    assert!(looks.contains("first look") && looks.contains("second look"));
+    let mut stack = vec![target.clone()];
+    while let Some(dir) = stack.pop() {
+        for entry in std::fs::read_dir(&dir).unwrap() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                stack.push(path);
+            } else if !path.ends_with("backstage/settings/looks.json") {
+                if let Ok(text) = std::fs::read_to_string(&path) {
+                    assert!(
+                        !text.contains("first look") && !text.contains("second look"),
+                        "a look leaked into {}",
+                        path.display()
+                    );
+                }
+            }
+        }
+    }
+
+    let (fresh, _fresh_dir) = test_db().await;
+    let rebuilt = rebuild_tables(&target, &fresh).await.unwrap();
+    assert!(rebuilt.problems.is_empty(), "{:?}", rebuilt.problems);
+    let diffs = compare_tables(&db, &fresh, &["page_looks"]).await.unwrap();
+    assert!(diffs.is_empty(), "{diffs:#?}");
+
+    let active = fresh.get_active_page_look("pg1").await.unwrap().unwrap();
+    assert_eq!(active.html, "<h1>second look</h1>");
+    assert_eq!(active.last_error.as_deref(), Some("ReferenceError: x"));
+    let versions = fresh.list_page_look_versions("pg1").await.unwrap();
+    assert_eq!(versions.len(), 2);
+    assert_eq!(
+        versions
+            .iter()
+            .filter(|v| v.session.as_deref() == Some("claude-code:s1"))
+            .count(),
+        1
+    );
+    // The earlier version can still be put back.
+    assert!(fresh
+        .restore_page_look("pg1", Some(versions[1].id))
+        .await
+        .unwrap()
+        .is_some());
+    assert_eq!(
+        fresh
+            .get_active_page_look("pg1")
+            .await
+            .unwrap()
+            .unwrap()
+            .html,
+        "<h1>first look</h1>"
+    );
 }

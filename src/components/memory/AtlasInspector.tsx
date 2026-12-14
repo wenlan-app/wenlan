@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { invalidateTopicLists } from "./invalidateTopics";
 import { useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
 import { ArrowLeft, ArrowRight } from "@phosphor-icons/react";
+import { archiveEntities, restoreEntities } from "../../lib/tauri";
 import type { GraphEdge, GraphNode, GraphNodeKind } from "../../lib/graph/model";
 import { entityTypeLabel } from "../../lib/graph/typeFilter";
 import PageInfoDrawer from "./page/PageInfoDrawer";
@@ -52,6 +56,8 @@ export interface AtlasInspectorProps {
   onSelect: (id: string) => void;
   onClose: () => void;
   onOpen?: () => void;
+  /** A page can also be opened as its own mind map. */
+  onOpenMindMap?: () => void;
 }
 
 function AtlasInspectorContents({
@@ -59,9 +65,37 @@ function AtlasInspectorContents({
   neighbors,
   edges = [],
   onSelect,
+  onClose,
   onOpen,
+  onOpenMindMap,
 }: AtlasInspectorProps) {
   const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const [archiving, setArchiving] = useState(false);
+  const refreshTopics = () => invalidateTopicLists(queryClient);
+  /** Archiving keeps the topic and its links; Undo puts it back. */
+  const archiveTopic = async () => {
+    setArchiving(true);
+    try {
+      await archiveEntities({ ids: [node.id], dry_run: false });
+      await refreshTopics();
+      onClose();
+      toast(t("atlas.topicArchived", { name: node.name }), {
+        action: {
+          label: t("atlas.undo"),
+          onClick: () => {
+            void restoreEntities({ ids: [node.id], dry_run: false })
+              .then(refreshTopics)
+              .catch(() => toast(t("atlas.undoFailed")));
+          },
+        },
+      });
+    } catch {
+      toast(t("atlas.archiveFailed"));
+    } finally {
+      setArchiving(false);
+    }
+  };
   const listRef = useRef<HTMLDivElement>(null);
   const sectionRefs = useRef<Partial<Record<GraphNodeKind, HTMLElement | null>>>({});
   const [filter, setFilter] = useState("");
@@ -113,6 +147,8 @@ function AtlasInspectorContents({
         {node.kind === "entity" ? t(`atlas.entityType.${node.entityType}`, { defaultValue: entityTypeLabel(node.entityType) }) : t(`reference.type.${node.kind}`)}
       </p>
       {onOpen && <button type="button" className="atlas-open-detail" onClick={onOpen}>{t("atlas.openDetails")}<ArrowRight size={14} aria-hidden="true" /></button>}
+      {node.kind === "entity" && <button type="button" className="atlas-open-detail atlas-archive-topic" disabled={archiving} onClick={() => void archiveTopic()}>{t("entities.actions.archive")}</button>}
+      {onOpenMindMap && node.kind === "page" && <button type="button" className="atlas-open-mind-map" onClick={onOpenMindMap}>{t("atlas.openMindMap")}<ArrowRight size={14} aria-hidden="true" /></button>}
     </div>
     <h3 className="atlas-inspector-connections-heading">{t("atlas.connections")} <span>{neighbors.length}</span></h3>
     {neighbors.length > 12 && <input className="atlas-connection-filter" aria-label={t("atlas.filterConnections")} placeholder={t("atlas.filterConnections")} value={filter} onChange={(event) => changeFilter(event.target.value)} />}

@@ -9,6 +9,7 @@ import {
   type RefinementProposalSummary,
 } from "../../../lib/tauri";
 import { isActionableReviewItem } from "../reviewDisposition";
+import { sharedWriter, useShares } from "../sharing/sharing";
 import type { ReviewItem } from "../useReviewQueue";
 import { CodeBasisLines, type NoteCodeBasisHandlers } from "./CodeBasisLines";
 import { NoteBasisLines, basisNeedingAttention, type NoteBasisHandlers } from "./NoteBasisLines";
@@ -106,7 +107,7 @@ export interface NoteReviewNoticeProps {
  * says "blocked because it has a basis" for a plain source change. That is the
  * normal state of such a note, not a problem to flag.
  */
-function isBlockingRefreshReason(reason: string | null | undefined): boolean {
+export function isBlockingRefreshReason(reason: string | null | undefined): boolean {
   return Boolean(reason) && reason !== "has_basis";
 }
 
@@ -131,7 +132,12 @@ export function NoteReviewNotice({ page, onReview, onShowSources, disabled = fal
     retry: false,
   });
 
+  const shares = useShares();
   const pendingItems = getPendingItems(page, revisions.data ?? [], refinements.data?.proposals ?? []);
+  // In a shared Space, a teammate's AI change waits here for anyone to decide.
+  const sharedRevision = (revisions.data ?? []).find((revision) =>
+    revision.target_kind === "page" && revision.target_source_id === page.id && revision.edited_by);
+  const sharedWho = sharedWriter(sharedRevision?.edited_by, shares.data, t);
   const categoryCounts = pendingItems.reduce<Record<PendingItem["category"], number>>((counts, item) => {
     counts[item.category] += 1;
     return counts;
@@ -151,7 +157,11 @@ export function NoteReviewNotice({ page, onReview, onShowSources, disabled = fal
       : page.stale_reason === "source_updated" && !pageRevisionPending
         ? "sourceUpdated"
         : null;
-  const basisLines = basis ? basisNeedingAttention(page.basis) : [];
+  // A page revision card waiting for review already brings in what changed in
+  // the pages this one follows: one decision, not a second "confirm" beside it.
+  const basisLines = basis
+    ? basisNeedingAttention(page.basis).filter((entry) => !(pageRevisionPending && entry.state === "pending"))
+    : [];
   const codeLines = codeBasis ? codeBasisNeedingAttention(page.code_basis, modelAvailable) : [];
   // Basis lines alone leave the review row empty; drawing it anyway adds a blank row and a gap above them.
   const hasTopRow = pendingItems.length > 0 || staleMessage !== null || queryFailed || capped;
@@ -176,6 +186,7 @@ export function NoteReviewNotice({ page, onReview, onShowSources, disabled = fal
           })}
         </span>
       </div>}
+      {sharedWho && <p className="note-review-notice__message">{t("noteReview.sharedRevision", { who: sharedWho })}</p>}
       {staleMessage && <p className="note-review-notice__message">{t(`noteReview.${staleMessage}`)}</p>}
       {queryFailed && <p className="note-review-notice__message">{t("noteReview.checkFailed")}</p>}
       {capped && <p className="note-review-notice__message">{t("noteReview.incomplete")}</p>}
@@ -187,6 +198,12 @@ export function NoteReviewNotice({ page, onReview, onShowSources, disabled = fal
         disabled={disabled}
         onClick={() => onReview(pendingItems[0].reviewId)}
       >{t("noteReview.reviewChanges")}</button>}
+      {staleMessage === "sourceUpdated" && basis && basis.canUpdateFromSources !== false && <button
+        type="button"
+        className="note-review-notice__button"
+        disabled={disabled || basis.updateFromSourcesDisabled}
+        onClick={basis.onUpdateFromSources}
+      >{t("noteBasis.updateFromSources")}</button>}
       {staleMessage && <button
         type="button"
         className="note-review-notice__button note-review-notice__button--quiet"

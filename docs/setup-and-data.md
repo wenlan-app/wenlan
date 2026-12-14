@@ -17,7 +17,7 @@ Contents: [Installation](#installation) · [Models and privacy](#models) · [Bac
 
 - **macOS (Apple Silicon):** open the `.dmg` and drag Wenlan to Applications. The app is signed and notarized.
 - **Windows x64:** run the `-setup.exe`. It is not signed yet. If SmartScreen warns you, confirm you downloaded it from the official Releases page before choosing "More info" → "Run anyway".
-- **Linux:** no desktop build yet; follow the [setup guide](setup-with-ai.md#install-the-runtime) to use Wenlan with your AI tools without the app.
+- **Linux x64 (from v0.22):** download the `.AppImage`, make it executable (`chmod +x Wenlan_*.AppImage`) and open it, or install the `.deb` on Debian and Ubuntu (`sudo apt install ./Wenlan_*_amd64.deb`). Needs Ubuntu 24.04, Debian 13, Fedora 40 or another distribution with glibc 2.39 or newer and WebKitGTK 4.1. The app is not signed by an OS vendor; it updates itself like the other platforms. ARM64 Linux has no desktop build yet; follow the [setup guide](setup-with-ai.md#install-the-runtime) to use Wenlan with your AI tools without the app.
 
 First launch downloads a model for local search, so keep an internet connection until setup finishes. [Download and privacy details](PRIVACY.md#when-wenlan-reaches-the-network).
 
@@ -35,15 +35,17 @@ The installer downloads the app, checks its SHA-256, and moves it to Application
 
 **Without the desktop app**
 
-On macOS Apple Silicon:
+On macOS Apple Silicon, Linux x64 or ARM64 (glibc), and Windows x64:
 
 ```bash
 npx -y wenlan setup
 ```
 
-`npx` requires Node.js; without it, run `curl -fsSL https://raw.githubusercontent.com/wenlan-app/wenlan/main/install.sh | bash` then `wenlan setup --basic`.
+`npx` requires Node.js; [without it](setup-with-ai.md#install-the-runtime), macOS and Linux have a shell installer and Windows has an archive on [Releases](https://github.com/wenlan-app/wenlan/releases/latest).
 
-This downloads the prebuilt CLI, daemon, and MCP connector, starts the local runtime, and verifies it. No Rust toolchain or Cargo is required. Linux x64/ARM64 with glibc has an automated [shell setup path](setup-with-ai.md#install-the-runtime); Windows x64 uses the matching archive from [Releases](https://github.com/wenlan-app/wenlan/releases/latest). macOS Intel currently has [no supported complete-runtime install](../crates/wenlan-cli/README.md#macos-intel).
+This downloads the prebuilt CLI, daemon, and MCP connector, starts the local runtime, and verifies it. No Rust toolchain or Cargo is required. macOS Intel currently has [no supported complete-runtime install](../crates/wenlan-cli/README.md#macos-intel).
+
+Once the runtime is running, open [http://127.0.0.1:7878/](http://127.0.0.1:7878/) to read and edit your Wenlan pages in a browser. `wenlan open` is the everyday command: it starts Wenlan and its menu bar icon if they are off, prints the local address, and opens it in your default browser. `wenlan start` keeps Wenlan running without opening anything (for servers and login); `wenlan start --no-menubar` runs it without the icon.
 
 **What is installed and how to update**
 
@@ -89,7 +91,7 @@ Your pages and session notes are Markdown files; memories and the graph live in 
 
 ### Backing up your knowledge
 
-Quit the app and stop the background service before copying these folders. Include any custom page or data folders you configured. A wiki export is not a full database backup.
+Quit the app and stop the background service before copying these folders. Include any custom page or data folders you configured. A page export is not a full database backup.
 
 Wenlan does not put `~/.wenlan` under version control. Page history lives in Wenlan's own revisions (`wenlan pages "<query>" --print` shows a page with its sources). If you also want a git history of the Markdown files, run `git init` in `~/.wenlan/pages` yourself and commit when you like; Wenlan never touches that repository.
 
@@ -99,7 +101,7 @@ If you upgraded from Origin, also check `~/.origin/` and the sibling `origin` pl
 
 Turn off *Run Wenlan in background at login* in Settings, quit the app, then delete `Wenlan.app` or run the Windows uninstaller. Your knowledge folders remain; delete them only if you no longer want the data and have any backup you need.
 
-`wenlan background off` stops the daemon and disables autostart, but does not remove the service registration. CLI-only uninstall, leftover AI-client settings, credentials, and other stored files are covered in the [removal details](PRIVACY.md#data-deletion).
+`wenlan stop` stops the daemon and its menu bar icon and disables autostart, but does not remove the service registration. CLI-only uninstall, leftover AI-client settings, credentials, and other stored files are covered in the [removal details](PRIVACY.md#data-deletion).
 
 <a id="offline-queue"></a>
 

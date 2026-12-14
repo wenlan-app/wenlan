@@ -11,6 +11,26 @@ use sha2::{Digest, Sha256};
 use std::collections::BTreeSet;
 use wenlan_types::{pages::PageCitation, source_lifecycle::*};
 
+#[cfg(any(test, feature = "test-query-observer"))]
+tokio::task_local! {
+    static MEMORY_LOOKUPS: std::cell::Cell<usize>;
+}
+
+#[cfg(any(test, feature = "test-query-observer"))]
+pub async fn count_citation_memory_lookups<F: std::future::Future>(read: F) -> (F::Output, usize) {
+    MEMORY_LOOKUPS
+        .scope(std::cell::Cell::new(0), async {
+            let result = read.await;
+            (result, MEMORY_LOOKUPS.with(std::cell::Cell::get))
+        })
+        .await
+}
+
+#[cfg(any(test, feature = "test-query-observer"))]
+pub(super) fn record_memory_lookup() {
+    let _ = MEMORY_LOOKUPS.try_with(|count| count.set(count.get() + 1));
+}
+
 fn sql(error: libsql::Error) -> WenlanError {
     WenlanError::VectorDb(format!("citation provenance: {error}"))
 }
@@ -305,6 +325,84 @@ async fn preserved_on(
         .map(|saved| (page, saved)))
 }
 
+/// Carry local targets onto the landing body while the page write holds the
+/// transaction. Citation work can refresh the stored map without a version bump.
+pub(super) async fn retain_refresh_citations_on(
+    conn: &libsql::Connection,
+    id: &str,
+    content: &str,
+) -> Result<Option<String>, WenlanError> {
+    let Some(page) = page_on(conn, id).await? else {
+        return Ok(None);
+    };
+    let citations = match page.citations.as_deref() {
+        Some(json) => serde_json::from_str(json).unwrap_or_default(),
+        None => match preserved_on(conn, id).await? {
+            Some((_, saved)) => effective_map(
+                &page.content,
+                &saved.citations,
+                &saved.affected_locators,
+                &saved.historical_locators,
+            ),
+            None => Vec::new(),
+        },
+    };
+    let kept =
+        crate::citations::retain_unchanged_sentence_references(&page.content, content, &citations);
+    if kept.is_empty() {
+        Ok(None)
+    } else {
+        Ok(Some(serde_json::to_string(&kept)?))
+    }
+}
+
+/// Restore references hidden by the member projection when a member writes the
+/// projected prose back. Only exact, unique sentence matches carry markers;
+/// a source map saved across invalidation is accepted only through
+/// `preserved_on`'s exact page-state fence.
+pub(super) async fn restore_member_projection_on(
+    conn: &libsql::Connection,
+    id: &str,
+    projected_content: &str,
+) -> Result<Option<(String, String)>, WenlanError> {
+    let Some(page) = page_on(conn, id).await? else {
+        return Ok(None);
+    };
+    if crate::citations::marker_spans(&page.content).is_empty() {
+        return Ok(None);
+    }
+    let citations: Vec<PageCitation> = match page.citations.as_deref() {
+        Some(json) => match serde_json::from_str(json) {
+            Ok(citations) => citations,
+            Err(_) => return Ok(None),
+        },
+        None => match preserved_on(conn, id).await? {
+            Some((stored, saved))
+                if stored.version == page.version
+                    && stored.space == page.space
+                    && stored.content == page.content =>
+            {
+                effective_map(
+                    &stored.content,
+                    &saved.citations,
+                    &saved.affected_locators,
+                    &saved.historical_locators,
+                )
+            }
+            _ => return Ok(None),
+        },
+    };
+    let Some((restored, citations)) = crate::citations::restore_unchanged_member_sentence_markers(
+        &page.content,
+        projected_content,
+        &citations,
+    )?
+    else {
+        return Ok(None);
+    };
+    Ok(Some((restored, serde_json::to_string(&citations)?)))
+}
+
 /// Shared by scoped/unscoped by-id readers and sentence evidence. Reads only
 /// the already authorized page identity and cannot expose another Space's map.
 pub(super) async fn apply_on(
@@ -352,6 +450,8 @@ async fn downgrade_on(
             historical.insert(citation.locator.clone());
             continue;
         }
+        #[cfg(any(test, feature = "test-query-observer"))]
+        record_memory_lookup();
         let mut rows=conn.query("SELECT DISTINCT source,source_id FROM memories WHERE (source_id=?1 OR id=?1) AND NULLIF(space,?3) IS ?2 AND COALESCE(pending_revision,0)=0 LIMIT 2",libsql::params![citation.locator.as_str(),space,UNFILED_SPACE_ID]).await.map_err(sql)?;
         let mut sources = Vec::new();
         while let Some(row) = rows.next().await.map_err(sql)? {
@@ -441,6 +541,37 @@ pub(super) async fn normalize_on(
     )?))
 }
 
+/// Checking a generated sentence against a draft excerpt cannot certify
+/// a citation the destination marks historical. Keep previously stamped
+/// references and historical evidence carried over from unchanged sentences.
+pub(super) fn guard_generated_citations(
+    proposed: Option<&str>,
+    normalized: Option<&str>,
+) -> Result<(), WenlanError> {
+    let Some(proposed) = proposed else {
+        return Ok(());
+    };
+    let saved: Vec<PageCitation> = serde_json::from_str(normalized.ok_or_else(|| {
+        WenlanError::Validation(
+            "source_read_refused: citation map is missing. Nothing was saved.".into(),
+        )
+    })?)?;
+    if saved.iter().any(|cite| cite.historical) {
+        // Normalization preserves occurrence order; it can only downgrade.
+        let draft: Vec<PageCitation> = serde_json::from_str(proposed)?;
+        if draft.len() != saved.len()
+            || draft.iter().zip(&saved).any(|(before, after)| {
+                !before.historical && before.cited_version.is_none() && after.historical
+            })
+        {
+            return Err(WenlanError::Validation(
+                "source_read_refused: the draft cites a source unavailable in the page's Space. Nothing was saved. Cite only sources the page can read.".into(),
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// The latest machine citation-count line must describe the normalized map.
 /// Earlier history and human text are retained verbatim.
 pub(super) fn normalize_summary(changelog: &str, normalized: Option<&str>) -> Option<String> {
@@ -455,8 +586,7 @@ pub(super) fn normalize_summary(changelog: &str, normalized: Option<&str>) -> Op
     }
     latest.insert(
         "citations_summary".into(),
-        serde_json::Value::String(format!(
-            "{} verified, {} unverified, {} unevaluated; retained source lifecycle requires review",
+        serde_json::Value::String(crate::citations::plain_citation_summary(
             citations.iter().filter(|c| c.status == "verified").count(),
             citations
                 .iter()
@@ -465,7 +595,8 @@ pub(super) fn normalize_summary(changelog: &str, normalized: Option<&str>) -> Op
             citations
                 .iter()
                 .filter(|c| c.status == "unevaluated")
-                .count()
+                .count(),
+            crate::citations::SOURCE_CHANGED_NOTE,
         )),
     );
     serde_json::to_string(&entries).ok()

@@ -9,7 +9,7 @@ pub(crate) struct OperationsRunConfig {
     pub(super) source_count: u64,
     pub(super) invalid_positions: Vec<usize>,
     pub(super) terminal_positions: Vec<usize>,
-    pub(crate) configured_ids: BTreeSet<String>,
+    configured_ids: BTreeSet<String>,
     snapshot_identity: [u8; 32],
 }
 
@@ -53,6 +53,13 @@ impl OperationsRunConfig {
             configured_ids: sources.iter().map(|source| source.id.clone()).collect(),
             snapshot_identity: digest_records(&records),
         }
+    }
+
+    // Both inventories must recognize the same internal ledger owners.
+    pub(crate) fn has_source_owner(&self, source_id: &str) -> bool {
+        self.configured_ids.contains(source_id)
+            || source_id == crate::db::skill_grow::LEDGER
+            || source_id == crate::db::ai_memory_import::LEDGER
     }
 
     pub(crate) fn fingerprint_selections(&self) -> [LintConfigSelection; 3] {

@@ -26,9 +26,10 @@ use std::time::Duration;
 /// find a bundle that is not in a fixed install directory.
 pub const RECORDED_MCP_PATH_REL: &str = ".wenlan/bin/wenlan-mcp.path";
 
-const RUNTIME_STEMS: [&str; 3] = ["wenlan", "wenlan-server", "wenlan-mcp"];
+const RUNTIME_STEMS: [&str; 4] = ["wenlan", "wenlan-server", "wenlan-mcp", "wenlan-tray"];
+const REQUIRED_STEMS: [&str; 3] = ["wenlan", "wenlan-server", "wenlan-mcp"];
 
-/// Where a desktop install keeps the three runtime binaries next to the app.
+/// Where a desktop install keeps the four runtime binaries next to the app.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DesktopHost {
     MacOs,
@@ -59,6 +60,10 @@ pub enum LinkMode {
     /// Symlink, and fall back to a copy only when replacing a file that is
     /// already there. A failed symlink does not seed a fresh copy.
     SymlinkOrCopy,
+    /// Write regular copies, including where nothing is there yet. For an app
+    /// whose own directory does not outlive the run (a Linux AppImage mounts
+    /// itself fresh on every launch), so a link would dangle once it quits.
+    CopyAll,
 }
 
 pub fn link_mode_for(host: DesktopHost) -> LinkMode {
@@ -231,11 +236,11 @@ pub fn default_bundle_candidates(
     }
 }
 
-/// A directory that contains the desktop app and the three runtime binaries,
+/// A directory that contains the desktop app and the required runtime binaries,
 /// and is not `~/.wenlan/bin` itself.
 pub fn dir_is_app_bundle(dir: &Path, host: DesktopHost) -> bool {
     dir.join(app_marker_name(host)).is_file()
-        && RUNTIME_STEMS
+        && REQUIRED_STEMS
             .iter()
             .all(|stem| is_runnable_path(&dir.join(executable_name(stem, host))))
 }
@@ -323,7 +328,7 @@ pub fn inspect_home_bin(
     request: &InspectRequest<'_>,
     version_of: &mut dyn FnMut(&Path) -> Result<Version, String>,
 ) -> BinaryReport {
-    let entries = RUNTIME_STEMS
+    let entries = REQUIRED_STEMS
         .iter()
         .map(|stem| {
             let path = home_bin_dir(request.home).join(executable_name(stem, request.host));
@@ -827,9 +832,13 @@ pub fn sync_home_bin(
         }
     };
     // The lock covers classification, backup-name selection, replacement and
-    // rollback for all three entries, including separate app/CLI processes.
+    // rollback for all four entries, including separate app/CLI processes.
     RUNTIME_STEMS
         .iter()
+        .filter(|stem| {
+            **stem != "wenlan-tray"
+                || is_runnable_path(&request.bundle_dir.join(executable_name(stem, request.host)))
+        })
         .map(|stem| sync_one(request, stem, version_of))
         .collect()
 }
@@ -931,6 +940,9 @@ fn replace(
     }) {
         Ok(installed) => {
             let backup = drop_backup_that_is_the_bundle(&backup, bundle_file);
+            if request.mode == LinkMode::CopyAll {
+                prune_older_backups(path, backup.as_deref());
+            }
             action_from_install(installed, path, bundle_file, backup)
         }
         Err((detail, original_kept)) => EntryAction::Failed {
@@ -980,7 +992,7 @@ fn install_at(
             create_symlink(&target, dest)?;
             Ok(InstalledAs::Link)
         }
-        LinkMode::Copy => {
+        LinkMode::Copy | LinkMode::CopyAll => {
             copy_exe(bundle_file, dest)?;
             Ok(InstalledAs::Copy)
         }
@@ -1015,6 +1027,31 @@ fn commit_replacement(
             let restored = fs::rename(backup, entry).is_ok();
             Err((error.to_string(), restored))
         }
+    }
+}
+
+/// An AppImage copies all four binaries on every update, so each update
+/// would otherwise leave four more full-size backups behind for good. Keep
+/// only the one this refresh just made (one step of rollback) and remove this
+/// entry's older `<name>.bak.*` files. Only regular files with that exact
+/// prefix go; anything else in the directory is left alone.
+fn prune_older_backups(entry: &Path, keep: Option<&Path>) {
+    let (Some(dir), Some(name)) = (entry.parent(), entry.file_name()) else {
+        return;
+    };
+    let prefix = format!("{}.bak.", name.to_string_lossy());
+    let Ok(read) = fs::read_dir(dir) else {
+        return;
+    };
+    for item in read.flatten() {
+        let candidate = item.path();
+        if keep == Some(candidate.as_path())
+            || !item.file_name().to_string_lossy().starts_with(&prefix)
+            || !item.file_type().is_ok_and(|kind| kind.is_file())
+        {
+            continue;
+        }
+        let _ = fs::remove_file(&candidate);
     }
 }
 
@@ -1169,17 +1206,43 @@ fn is_runnable_meta(metadata: &fs::Metadata) -> bool {
     }
 }
 
+/// Linux and macOS report "text file busy" (ETXTBSY) for 26.
+const TEXT_FILE_BUSY: i32 = 26;
+
+/// Spawn a binary that may have just been written. Another thread of this
+/// process can fork while the file is still open for writing; that child holds
+/// the write handle until it execs, and running the file meanwhile fails with
+/// "text file busy". It clears within milliseconds, so retry only that error
+/// until a short deadline (same race as the rulesync renderer's spawn). This
+/// file is also compiled standalone by scripts/platform-contracts, so the
+/// retry lives here rather than in a shared module.
+fn spawn_when_not_busy(command: &mut Command) -> std::io::Result<std::process::Child> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    loop {
+        match command.spawn() {
+            Err(error)
+                if cfg!(unix)
+                    && error.raw_os_error() == Some(TEXT_FILE_BUSY)
+                    && std::time::Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            result => return result,
+        }
+    }
+}
+
 /// Run `path --version` and parse it. The child is killed if it does not
 /// answer within `timeout`, so a binary that ignores the flag cannot stall
 /// `wenlan doctor`.
 pub fn read_binary_version_with_timeout(path: &Path, timeout: Duration) -> Result<Version, String> {
-    let mut child = Command::new(path)
+    let mut command = Command::new(path);
+    command
         .arg("--version")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|error| error.to_string())?;
+        .stderr(Stdio::null());
+    let mut child = spawn_when_not_busy(&mut command).map_err(|error| error.to_string())?;
     let started = std::time::Instant::now();
     let stdout = child
         .stdout
@@ -1258,6 +1321,34 @@ mod tests {
             write_runnable(&dir.join(executable_name(stem, host)), body);
         }
         fs::write(dir.join(app_marker_name(host)), b"app").unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn optional_tray_does_not_prevent_bundle_discovery_or_refresh() {
+        for has_tray in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let home = tmp.path().join("home");
+            let dir = tmp.path().join("bundle");
+            let host = DesktopHost::Linux;
+            bundle(&dir, host, "0.20.7\n");
+            if !has_tray {
+                fs::remove_file(dir.join("wenlan-tray")).unwrap();
+            }
+            assert!(dir_is_app_bundle(&dir, host));
+            let actions = sync_fixture(&home, &dir, LinkMode::Symlink, host);
+            assert_eq!(actions.len(), if has_tray { 4 } else { 3 });
+            assert!(actions
+                .iter()
+                .all(|a| matches!(a, EntryAction::Linked { backup: None, .. })));
+            for stem in ["wenlan", "wenlan-server", "wenlan-mcp"] {
+                assert_eq!(
+                    fs::canonicalize(home_bin_dir(&home).join(stem)).unwrap(),
+                    fs::canonicalize(dir.join(stem)).unwrap()
+                );
+            }
+            assert_eq!(home_bin_dir(&home).join("wenlan-tray").exists(), has_tray);
+        }
     }
 
     #[test]
@@ -1377,17 +1468,38 @@ mod tests {
         host: DesktopHost,
     ) -> Vec<EntryAction> {
         let bundle_version = version("0.20.7");
-        sync_home_bin(
-            &SyncRequest {
-                home,
-                bundle_dir,
-                bundle_version: &bundle_version,
-                host,
-                mode,
-                stamp: "t",
-            },
-            &mut text_version,
-        )
+        sync_until_lock_free(|| {
+            sync_home_bin(
+                &SyncRequest {
+                    home,
+                    bundle_dir,
+                    bundle_version: &bundle_version,
+                    host,
+                    mode,
+                    stamp: "t",
+                },
+                &mut text_version,
+            )
+        })
+    }
+
+    /// Other tests can spawn a child while this process has the refresh lock
+    /// open. On Unix, the child may briefly retain that open file description
+    /// before exec closes it, so a sync here sees "another binary refresh".
+    /// Retry only that explicit lock-contention result; every other outcome is
+    /// returned as is. (Flaked on 12-01 in native-platform-contracts.)
+    fn sync_until_lock_free(mut sync: impl FnMut() -> Vec<EntryAction>) -> Vec<EntryAction> {
+        let mut actions = sync();
+        for _ in 0..100 {
+            if !matches!(&actions[..], [EntryAction::Failed { detail, .. }]
+                if detail.contains("another binary refresh"))
+            {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+            actions = sync();
+        }
+        actions
     }
 
     #[cfg(unix)]
@@ -1456,20 +1568,7 @@ mod tests {
         let first = sync_fixture(&home, &bundle_dir, LinkMode::Symlink, host);
         fs::remove_file(&entry).unwrap();
         write_runnable(&entry, "0.18.10\n");
-        let mut second = sync_fixture(&home, &bundle_dir, LinkMode::Symlink, host);
-        // Other tests can spawn a child while this process has the lock open.
-        // On Unix, the child may briefly retain that open file description
-        // before exec closes it. Retry only an explicit lock-contention result;
-        // every other failure still reaches the backup assertions below.
-        for _ in 0..100 {
-            if !matches!(&second[..], [EntryAction::Failed { detail, .. }]
-                if detail.contains("another binary refresh"))
-            {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(10));
-            second = sync_fixture(&home, &bundle_dir, LinkMode::Symlink, host);
-        }
+        let second = sync_fixture(&home, &bundle_dir, LinkMode::Symlink, host);
         let bin = home_bin_dir(&home);
         let backups: Vec<_> = fs::read_dir(&bin)
             .unwrap()
@@ -1555,6 +1654,82 @@ mod tests {
             fs::read_to_string(bin.join("wenlan-mcp")).unwrap(),
             "0.20.7\n"
         );
+    }
+
+    #[test]
+    fn copy_all_mode_seeds_missing_entries_as_regular_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let bundle_dir = tmp.path().join("bundle");
+        fs::create_dir_all(&bundle_dir).unwrap();
+        let host = DesktopHost::Linux;
+        bundle(&bundle_dir, host, "0.20.7\n");
+        let bin = home_bin_dir(&home);
+        write_runnable(&bin.join("wenlan"), "0.18.10\n");
+        let actions = sync_fixture(&home, &bundle_dir, LinkMode::CopyAll, host);
+        assert!(matches!(
+            actions[0],
+            EntryAction::Copied {
+                backup: Some(_),
+                ..
+            }
+        ));
+        for name in ["wenlan", "wenlan-server", "wenlan-mcp", "wenlan-tray"] {
+            let meta = fs::symlink_metadata(bin.join(name)).unwrap();
+            assert!(meta.file_type().is_file(), "{name} must be a regular file");
+            assert_eq!(fs::read_to_string(bin.join(name)).unwrap(), "0.20.7\n");
+        }
+        // The bundle going away (the AppImage quit) leaves the copies working.
+        fs::remove_dir_all(&bundle_dir).unwrap();
+        assert_eq!(
+            fs::read_to_string(bin.join("wenlan-mcp")).unwrap(),
+            "0.20.7\n"
+        );
+    }
+
+    #[test]
+    fn copy_all_mode_keeps_only_the_newest_backup_across_updates() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().join("home");
+        let host = DesktopHost::Linux;
+        let bin = home_bin_dir(&home);
+        let unrelated = bin.join("notes.txt");
+        let first = tmp.path().join("bundle-1");
+        fs::create_dir_all(&first).unwrap();
+        bundle(&first, host, "0.21.0\n");
+        sync_fixture(&home, &first, LinkMode::CopyAll, host);
+        fs::write(&unrelated, "mine").unwrap();
+        for (n, release) in ["0.22.0\n", "0.23.0\n", "0.24.0\n"].iter().enumerate() {
+            let next = tmp.path().join(format!("bundle-{}", n + 2));
+            fs::create_dir_all(&next).unwrap();
+            bundle(&next, host, release);
+            let stamp = format!("t{n}");
+            let bundle_version = version(release.trim());
+            sync_until_lock_free(|| {
+                sync_home_bin(
+                    &SyncRequest {
+                        home: &home,
+                        bundle_dir: &next,
+                        bundle_version: &bundle_version,
+                        host,
+                        mode: LinkMode::CopyAll,
+                        stamp: &stamp,
+                    },
+                    &mut text_version,
+                )
+            });
+        }
+        for name in ["wenlan", "wenlan-server", "wenlan-mcp", "wenlan-tray"] {
+            let backups: Vec<String> = fs::read_dir(&bin)
+                .unwrap()
+                .flatten()
+                .map(|item| item.file_name().to_string_lossy().into_owned())
+                .filter(|file| file.starts_with(&format!("{name}.bak.")))
+                .collect();
+            assert_eq!(backups, vec![format!("{name}.bak.0.23.0.t2")], "{name}");
+            assert_eq!(fs::read_to_string(bin.join(name)).unwrap(), "0.24.0\n");
+        }
+        assert_eq!(fs::read_to_string(&unrelated).unwrap(), "mine");
     }
 
     #[test]
@@ -1767,7 +1942,7 @@ mod tests {
                 b"0.18.10\n"
             );
         }
-        let again = sync_home_bin(&request, &mut text_version);
+        let again = sync_until_lock_free(|| sync_home_bin(&request, &mut text_version));
         assert!(again
             .iter()
             .all(|action| matches!(action, EntryAction::AlreadyCurrent { .. })));
@@ -1780,7 +1955,18 @@ mod tests {
             let root = PathBuf::from(root);
             let home = root.join("home");
             let bundle_dir = root.join("bundle");
-            let actions = sync_fixture(&home, &bundle_dir, LinkMode::Copy, DesktopHost::current());
+            // No retry: this child exists to see the parent's lock held.
+            let actions = sync_home_bin(
+                &SyncRequest {
+                    home: &home,
+                    bundle_dir: &bundle_dir,
+                    bundle_version: &version("0.20.7"),
+                    host: DesktopHost::current(),
+                    mode: LinkMode::Copy,
+                    stamp: "t",
+                },
+                &mut text_version,
+            );
             assert!(
                 matches!(&actions[..], [EntryAction::Failed { original_kept: true, detail, .. }]
                 if detail.contains("another binary refresh")),
@@ -1848,7 +2034,8 @@ mod tests {
             start.elapsed() < Duration::from_secs(1),
             "probe exceeded its deadline"
         );
-        assert!(result.unwrap_err().contains("timed out"));
+        let error = result.unwrap_err();
+        assert!(error.contains("timed out"), "{error}");
     }
 
     #[cfg(unix)]

@@ -23,6 +23,10 @@ mod r4_test_support_test;
 #[path = "drift_guard/post_write_structure_test.rs"]
 mod post_write_structure_test;
 
+#[cfg(test)]
+#[path = "drift_guard/rulesync_real_renderer_test.rs"]
+mod rulesync_real_renderer_test;
+
 /// Repo root, resolved at compile time from this crate's manifest dir
 /// (crates/wenlan-core -> ../.. == repo root).
 fn repo_root() -> PathBuf {
@@ -173,7 +177,7 @@ fn fastembed_ci_cache_violations(workflow: &str) -> Vec<String> {
             &["Integration tests wenlan-cli + wenlan-server (Windows)"],
         ),
         (
-            "canonical-acceptance",
+            "linux-integration",
             &["Integration tests wenlan-cli + wenlan-server (Linux)"],
         ),
         (
@@ -351,7 +355,8 @@ fn fastembed_ci_cache_violations(workflow: &str) -> Vec<String> {
              (steps.test-plan.outputs.rust-ci-required == 'true' || \
              ((github.event_name == 'workflow_dispatch' || \
              startsWith(github.head_ref, '{branch_prefix}') || \
-             steps.filter.outputs.release-preflight == 'true') && \
+             (github.event_name != 'pull_request' && \
+             steps.filter.outputs.release-preflight == 'true')) && \
              contains(steps.release-preflight-targets.outputs.release-preflight-targets, \
              'x86_64-pc-windows-msvc')))"
         )
@@ -1070,7 +1075,9 @@ fn release_please_trigger_violations(workflow: &str) -> Vec<String> {
         .flatten()
         .filter_map(|(name, _)| name.as_str())
         .collect::<BTreeSet<_>>();
-    if jobs != BTreeSet::from(["route-main", "maintain-release-pr", "create-validated-tag"]) {
+    // The Release PR is synced by release-pr-maintenance.yml (nightly and on
+    // demand), never from this successful-main route.
+    if jobs != BTreeSet::from(["route-main", "create-validated-tag"]) {
         violations.push("release-please hybrid route job inventory drifted".into());
     }
     let route = &parsed["jobs"]["route-main"];
@@ -1095,18 +1102,6 @@ fn release_please_trigger_violations(workflow: &str) -> Vec<String> {
     .unwrap_or_default();
     if !revalidate.contains("scripts/release-promotion.py consume-main-receipt") {
         violations.push("release-please route does not consume the main promotion receipt".into());
-    }
-    let maintain = &parsed["jobs"]["maintain-release-pr"];
-    if maintain["if"].as_str() != Some("needs.route-main.outputs.state == 'ordinary'")
-        || job_step_using(
-            &parsed,
-            "maintain-release-pr",
-            "googleapis/release-please-action",
-        )
-        .and_then(|step| step["with"]["skip-github-release"].as_bool())
-            != Some(true)
-    {
-        violations.push("ordinary main is not restricted to PR-only release-please".into());
     }
     let create = &parsed["jobs"]["create-validated-tag"];
     let create_run = job_step(
@@ -1297,7 +1292,7 @@ fn the_sentence_delimiter_rule_has_exactly_one_definition() {
         sites,
         [concat!(
             "crates/wenlan-core/src/faithfulness.rs:",
-            r#"let re = regex::Regex::new(r"(?m)[.!?]+\s+").expect("static regex");"#
+            r#"std::sync::LazyLock::new(|| regex::Regex::new(r"(?m)[.!?]+\s+").expect("static regex"));"#
         )],
         "the sentence-boundary rule must live in exactly one place \
          (faithfulness::sentence_spans); callers needing offsets call it \
@@ -1358,7 +1353,7 @@ jobs:
         with:
           path: ~/.local/share/wenlan/memorydb/fastembed_cache
           name: stale
-  canonical-acceptance:
+  linux-integration:
     env:
       FASTEMBED_CACHE_DIR: ${{ github.workspace }}/.fastembed_cache
     steps:
@@ -1418,10 +1413,12 @@ jobs:
 // Compatibility pair grounded in ort commit 2de34065983a5c034f5afcc072b23b99479f465b:
 // ort-sys/build/download/dist.txt pins the Windows x64 CPU build to ms@1.23.2,
 // and ort-sys/src/version.rs exposes ORT_API_VERSION = 23.
+// The archive is Microsoft's NuGet package Microsoft.ML.OnnxRuntime 1.23.2
+// (the GitHub release zip began returning 404 on 2026-11-18).
 const ORT_CRATE_VERSION: &str = "2.0.0-rc.11";
 const WINDOWS_ORT_VERSION: &str = "1.23.2";
 const WINDOWS_ORT_ZIP_SHA256: &str =
-    "0b38df9af21834e41e73d602d90db5cb06dbd1ca618948b8f1d66d607ac9f3cd";
+    "25fe172f7fcdf34f2b5b02c8b997f6b88abc282956849d4af4335af23d0c4e4a";
 
 fn dependency_features<'a>(
     manifest: &'a toml::Value,
@@ -2229,7 +2226,7 @@ fn filter_routes_path(patterns: &BTreeSet<String>, path: &str) -> bool {
         })
 }
 
-const RELEASE_PREFLIGHT_CONDITION: &str = "needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || needs.detect-changes.outputs.release-preflight == 'true')";
+const RELEASE_PREFLIGHT_CONDITION: &str = "needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || (github.event_name != 'pull_request' && needs.detect-changes.outputs.release-preflight == 'true'))";
 
 fn ci_routing_contract_violations(
     workflow: &str,
@@ -2253,11 +2250,13 @@ fn ci_routing_contract_violations(
         "mcp-platform",
         "workspace-platform",
         "macos-archive-contract",
+        "tray-native",
         "trusted-release-candidate",
         "test-plan",
         "workspace-lib-required",
         "cli-server-integration-required",
         "core-integration-required",
+        "linux-integration-required",
         "contract-integration-required",
         "canonical-smokes-required",
         "canonical-acceptance-required",
@@ -2417,6 +2416,7 @@ fn ci_routing_contract_violations(
         "test",
         "mcp-platform",
         "canonical-acceptance",
+        "linux-integration",
         "contract-integration",
     ] {
         let condition = ci["jobs"][job]["if"].as_str().unwrap_or_default();
@@ -2505,6 +2505,7 @@ fn ci_routing_contract_violations(
         "workspace-lib-required",
         "cli-server-integration-required",
         "core-integration-required",
+        "linux-integration-required",
         "contract-integration-required",
         "canonical-smokes-required",
         "canonical-acceptance-required",
@@ -2618,7 +2619,7 @@ fn ci_routing_contract_violations(
         "no platform behavioral inputs changed",
         "PLATFORM_CONTRACT_ONLY_PATHS = {",
         "path not in PLATFORM_CONTRACT_ONLY_PATHS",
-        "behavioral_packages = {\"wenlan-core\", \"wenlan-server\", \"wenlan\"}",
+        "behavioral_packages = {\n            \"wenlan-core\",\n            \"wenlan-server\",\n            \"wenlan-remote-link\",\n            \"wenlan\",\n            \"wenlan-tray\",\n        }",
         "choices=(\"canonical\", \"platform\")",
     ] {
         if !planner_source.contains(contract) {
@@ -2701,8 +2702,7 @@ fn ci_routing_contract_violations(
     }
     if !rust_paths.contains(".github/workflows/release-pr-maintenance.yml") {
         violations.push(
-            "release PR maintenance workflow cannot bootstrap its push-only contract through rust"
-                .into(),
+            "release PR maintenance workflow cannot bootstrap its contract through rust".into(),
         );
     }
     if !rust_paths.contains("release-please-config.json") {
@@ -2778,7 +2778,18 @@ fn ci_routing_contract_violations(
     }
     let windows_paths = detect_change_filter_paths(&ci, "windows");
     let macos_paths = detect_change_filter_paths(&ci, "macos");
+    let tray_native_paths = detect_change_filter_paths(&ci, "tray-native");
     let mcp_platform = detect_change_filter_paths(&ci, "mcp-platform");
+    if ci["jobs"]["detect-changes"]["outputs"]["tray-native"].as_str()
+        != Some("${{ steps.filter.outputs.tray-native }}")
+        || tray_native_paths
+            != BTreeSet::from([
+                "crates/wenlan-cli/src/commands/icon.rs".to_string(),
+                "crates/wenlan-tray/**".to_string(),
+            ])
+    {
+        violations.push("tray-native routing is not the exact GUI source inventory".into());
+    }
     for (filter, paths) in [("macos", &macos_paths), ("windows", &windows_paths)] {
         if filter_routes_path(paths, "crates/wenlan-core/src/drift_guard.rs") {
             violations.push(format!(
@@ -2807,6 +2818,32 @@ fn ci_routing_contract_violations(
                 "platform-sensitive {platform} path cannot bootstrap the CI contract through rust: {path}"
             ));
         }
+    }
+
+    for path in [
+        "crates/wenlan-cli/src/commands/icon.rs",
+        "crates/wenlan-tray/src/gui.rs",
+        "crates/wenlan-tray/src/main.rs",
+    ] {
+        if !filter_routes_path(&tray_native_paths, path) {
+            violations.push(format!("tray-native filter omits GUI source: {path}"));
+        }
+        for (filter, paths) in [("macos", &macos_paths), ("windows", &windows_paths)] {
+            if !filter_routes_path(paths, path) {
+                violations.push(format!(
+                    "tray GUI source is not routed through {filter}: {path}"
+                ));
+            }
+        }
+    }
+    let tray_windows_test = job_step(&ci, "test", "Test tray GUI binary on Windows");
+    if tray_windows_test.and_then(|step| step["if"].as_str())
+        != Some("matrix.os == 'windows-2022' && needs.detect-changes.outputs.tray-native == 'true'")
+        || tray_windows_test.and_then(|step| step["run"].as_str())
+            != Some("cargo test -p wenlan-tray --bin wenlan-tray")
+    {
+        violations
+            .push("tray GUI binary tests are not run on the cached Windows test owner".into());
     }
 
     let release_sensitive = detect_change_filter_paths(&ci, "release-preflight");
@@ -2846,6 +2883,19 @@ fn ci_routing_contract_violations(
             violations.push(format!(
                 "{filter} routing omits nextest config that guards core-test parallelism"
             ));
+        }
+    }
+    for (filter, paths) in [("macos", &macos_paths), ("windows", &windows_paths)] {
+        for path in [
+            "crates/wenlan-core/src/rulesync_settings/**",
+            "crates/wenlan-server/src/rulesync_routes/displaced.rs",
+            "crates/wenlan-server/src/rulesync_routes/personal_settings.rs",
+        ] {
+            if !paths.contains(path) {
+                violations.push(format!(
+                    "{filter} routing omits personal settings path {path}"
+                ));
+            }
         }
     }
     for extension in ["c", "cc", "cpp", "cxx", "h", "hh", "hpp", "hxx"] {
@@ -3101,6 +3151,7 @@ fn ci_routing_contract_violations(
     }
     for job in [
         "canonical-acceptance",
+        "linux-integration",
         "contract-integration",
         "plugin-rust-contract",
     ] {
@@ -3108,7 +3159,7 @@ fn ci_routing_contract_violations(
             violations.push(format!("{job} sccache mode is not read-only"));
         }
     }
-    let fmt_condition = "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true'";
+    let fmt_condition = "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"fmt\"')";
     if ci["jobs"]["fmt"]["if"].as_str() != Some(fmt_condition) {
         violations.push("fmt does not derive exactly from its source-class owner".into());
     }
@@ -3116,7 +3167,7 @@ fn ci_routing_contract_violations(
     if ci["jobs"]["lint"]["if"].as_str() != Some(clippy_condition) {
         violations.push("Clippy does not derive exactly from its compiler-input owner".into());
     }
-    let contract_condition = "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.contract-integration-required == 'true'";
+    let contract_condition = "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.contract-integration-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"contract-integration\"')";
     if ci["jobs"]["contract-integration"]["if"].as_str() != Some(contract_condition) {
         violations.push(
             "required contract integration job does not derive exactly from its planner output"
@@ -3124,7 +3175,7 @@ fn ci_routing_contract_violations(
         );
     }
     let platform_condition = ci["jobs"]["test"]["if"].as_str().unwrap_or_default();
-    let expected_platform_condition = "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rust-ci-required == 'true' && (needs.detect-changes.outputs.macos-allowed == 'true' || needs.detect-changes.outputs.windows == 'true') && (needs.detect-changes.outputs.windows == 'true' || (github.event_name != 'pull_request' && needs.detect-changes.outputs.macos == 'true') || needs.detect-changes.outputs.m5-platform == 'true' || needs.detect-changes.outputs.nextest-config == 'true' || startsWith(github.head_ref, 'release-please--branches--') || github.event_name == 'workflow_dispatch')";
+    let expected_platform_condition = "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rust-ci-required == 'true' && needs.detect-changes.outputs.test-matrix-has-legs == 'true' && (needs.detect-changes.outputs.windows == 'true' || (github.event_name != 'pull_request' && needs.detect-changes.outputs.macos == 'true') || needs.detect-changes.outputs.m5-platform == 'true' || needs.detect-changes.outputs.nextest-config == 'true' || startsWith(github.head_ref, 'release-please--branches--') || github.event_name == 'workflow_dispatch')";
     if platform_condition != expected_platform_condition {
         violations.push(
             "platform test job does not derive from rust-ci-required plus its platform owner"
@@ -3185,12 +3236,22 @@ fn ci_routing_contract_violations(
         "else",
         r#"include="""#,
         "fi",
-        // Ordinary PRs leave macOS to the merge queue (`macos-allowed`).
+        // PR pushes and the merge queue leave macOS to the main push (`macos-allowed`).
         r#"if [ "${{ steps.macos-lane.outputs.allowed }}" != "true" ]; then"#,
         r#"include="${include//${macos},/}""#,
         r#"include="${include//${macos}/}""#,
         "fi",
+        // Frontend or ci.yml-only queue entries skip Windows (`windows-allowed`).
+        r#"if [ "${{ steps.windows-lane.outputs.allowed }}" != "true" ]; then"#,
+        r#"include="${include//,${windows}/}""#,
+        r#"include="${include//${windows}/}""#,
+        "fi",
         r#"echo "json={\"include\":[${include}]}" >> "$GITHUB_OUTPUT""#,
+        r#"if [ -n "$include" ]; then"#,
+        r#"echo "has-legs=true" >> "$GITHUB_OUTPUT""#,
+        "else",
+        r#"echo "has-legs=false" >> "$GITHUB_OUTPUT""#,
+        "fi",
     ];
     if matrix_lines != expected_matrix_lines {
         violations.push(
@@ -3232,15 +3293,17 @@ fn ci_routing_contract_violations(
             ));
         }
     }
-    let run_fmt = "run_fmt='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true' }}'";
+    let run_fmt = "run_fmt='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"fmt\"') }}'";
     let run_clippy = "run_clippy='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.clippy-required == 'true' }}'";
     let run_macos_archive = "run_macos_archive='${{ needs.detect-changes.outputs.macos-allowed == 'true' && needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (needs.detect-changes.outputs.workspace-platform == 'true' || needs.detect-changes.outputs.macos-archive-contract == 'true' || (needs.detect-changes.outputs.macos == 'true' && (needs.detect-changes.outputs.platform-workspace-lib-required == 'true' || needs.detect-changes.outputs.platform-cli-server-integration-required == 'true' || needs.detect-changes.outputs.macos-m4 == 'true')) || github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--')) }}'";
-    let run_platform = "run_platform='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rust-ci-required == 'true' && (needs.detect-changes.outputs.macos-allowed == 'true' || needs.detect-changes.outputs.windows == 'true') && (needs.detect-changes.outputs.windows == 'true' || (github.event_name != 'pull_request' && needs.detect-changes.outputs.macos == 'true') || needs.detect-changes.outputs.m5-platform == 'true' || needs.detect-changes.outputs.nextest-config == 'true' || startsWith(github.head_ref, 'release-please--branches--') || github.event_name == 'workflow_dispatch') }}'";
+    let run_platform = "run_platform='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rust-ci-required == 'true' && needs.detect-changes.outputs.test-matrix-has-legs == 'true' && (needs.detect-changes.outputs.windows == 'true' || (github.event_name != 'pull_request' && needs.detect-changes.outputs.macos == 'true') || needs.detect-changes.outputs.m5-platform == 'true' || needs.detect-changes.outputs.nextest-config == 'true' || startsWith(github.head_ref, 'release-please--branches--') || github.event_name == 'workflow_dispatch') }}'";
+    let run_integration = "run_integration='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.linux-integration-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"linux-integration\"') }}'";
     for (name, expected) in [
         ("run_fmt", run_fmt),
         ("run_clippy", run_clippy),
         ("run_macos_archive", run_macos_archive),
         ("run_platform", run_platform),
+        ("run_integration", run_integration),
     ] {
         if !conclusion_run
             .lines()
@@ -3275,6 +3338,7 @@ fn ci_routing_contract_violations(
         "macos-nextest",
         "mcp-platform",
         "canonical-acceptance",
+        "linux-integration",
         "contract-integration",
         "release-preflight",
         "plugin-rust-contract",
@@ -3287,7 +3351,7 @@ fn ci_routing_contract_violations(
         ("fmt", "\"$run_fmt\""),
         ("lint", "\"$run_clippy\""),
         ("linux-nextest-build", "\"$run_workspace_lib\""),
-        ("linux-nextest", "\"$run_workspace_lib\""),
+        ("linux-nextest", "\"$run_nextest_slices\""),
         ("macos-nextest-build", "\"$run_macos_archive\""),
         ("macos-nextest", "\"$run_macos_archive\""),
         ("test", "\"$run_platform\""),
@@ -3296,6 +3360,7 @@ fn ci_routing_contract_violations(
             "needs.detect-changes.outputs.workspace-platform",
         ),
         ("canonical-acceptance", "\"$run_canonical\""),
+        ("linux-integration", "\"$run_integration\""),
         ("contract-integration", "\"$run_contract\""),
         ("release-preflight", "startsWith(github.head_ref"),
         ("docs", "needs.detect-changes.outputs.docs"),
@@ -3437,12 +3502,12 @@ fn ci_routing_contract_violations(
         "mcp-platform",
         "Configure rust-lld linker (Windows MCP compile)",
     );
-    // Ordinary PRs leave the macOS leg to the merge queue (`macos-allowed`).
+    // Native legs follow `macos-allowed` and `windows-allowed`.
     let mcp_oses = ci["jobs"]["mcp-platform"]["strategy"]["matrix"]["os"]
         .as_str()
         .unwrap_or_default();
-    if mcp_oses
-        != "${{ fromJSON(needs.detect-changes.outputs.macos-allowed == 'true' && '[\"macos-15\",\"windows-2022\"]' || '[\"windows-2022\"]') }}"
+    if mcp_oses != "${{ fromJSON(needs.detect-changes.outputs.mcp-platform-os) }}"
+        || !mcp_condition.contains("needs.detect-changes.outputs.mcp-platform-os != '[]'")
         || !mcp_condition
             .contains("needs.detect-changes.outputs.trusted-release-candidate != 'true'")
         || !mcp_condition.contains("needs.detect-changes.outputs.workspace-platform == 'true'")
@@ -3514,14 +3579,14 @@ fn ci_routing_contract_violations(
             "${{ needs.detect-changes.outputs.platform-test-plan }}",
         ),
         (
-            "canonical-acceptance",
+            "linux-integration",
             "Integration tests wenlan-cli + wenlan-server (Linux)",
             "cli-server-integration",
             "--plan-json \"$CI_TEST_PLAN\"",
             "${{ needs.detect-changes.outputs.test-plan }}",
         ),
         (
-            "canonical-acceptance",
+            "linux-integration",
             "Run integration tests (core) (Linux)",
             "core-integration",
             "--plan-json \"$CI_TEST_PLAN\"",
@@ -3556,11 +3621,11 @@ fn ci_routing_contract_violations(
         ),
     ] {
         let expected = format!("needs.detect-changes.outputs.{output} == 'true'");
-        if job_step(&ci, "canonical-acceptance", step_name).and_then(|step| step["if"].as_str())
+        if job_step(&ci, "linux-integration", step_name).and_then(|step| step["if"].as_str())
             != Some(expected.as_str())
         {
             violations.push(format!(
-                "canonical acceptance {step_name} is not gated by planner output {output}"
+                "linux integration {step_name} is not gated by planner output {output}"
             ));
         }
     }
@@ -3709,7 +3774,7 @@ fn ci_planner_routing_rejects_optional_and_fail_open_mutations() {
             1,
         )
         .replacen(
-            "if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true'",
+            "if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"fmt\"')",
             "if: needs.detect-changes.outputs.rust == 'true'",
             1,
         )
@@ -3739,7 +3804,7 @@ fn ci_planner_routing_rejects_optional_and_fail_open_mutations() {
             1,
         )
         .replacen(
-            "if: \"needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || needs.detect-changes.outputs.release-preflight == 'true')\"",
+            "if: \"needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || (github.event_name != 'pull_request' && needs.detect-changes.outputs.release-preflight == 'true'))\"",
             "if: \"needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--') || needs.detect-changes.outputs.release-preflight == 'true')\"",
             1,
         )
@@ -3751,6 +3816,11 @@ fn ci_planner_routing_rejects_optional_and_fail_open_mutations() {
         .replacen(
             "run: cargo nextest run -p wenlan-core --features eval-harness --test m5_bench",
             "run: cargo nextest run -p wenlan-core --test m5_bench",
+            1,
+        )
+        .replacen(
+            "run: cargo test -p wenlan-tray --bin wenlan-tray",
+            "run: echo skipped",
             1,
         );
     let planner = std::fs::read_to_string(root.join("scripts/ci_test_plan.py"))
@@ -3781,6 +3851,26 @@ fn ci_planner_routing_rejects_optional_and_fail_open_mutations() {
         &platform_sensitive_paths,
         &release_profile_sensitive_paths,
     );
+    violations.extend(macos_archive_contract_violations(&workflow, &planner));
+    let windows_tray_workflow = std::fs::read_to_string(root.join(".github/workflows/ci.yml"))
+        .expect("read ci.yml")
+        .replacen(
+            "Test tray GUI binary on Windows",
+            "Skip tray GUI binary on Windows",
+            1,
+        );
+    let windows_tray_violations = ci_routing_contract_violations(
+        &windows_tray_workflow,
+        &planner,
+        &platform_sensitive_paths,
+        &release_profile_sensitive_paths,
+    );
+    assert!(
+        windows_tray_violations
+            .iter()
+            .any(|violation| violation.contains("cached Windows test owner")),
+        "the native Windows compile guard must reject removal of its compile step: {windows_tray_violations:?}"
+    );
     violations.extend(fastembed_ci_cache_violations(&workflow));
     for expected in [
         "every non-reused CI run",
@@ -3798,6 +3888,7 @@ fn ci_planner_routing_rejects_optional_and_fail_open_mutations() {
         "macos-m4 focused-owner allowlist has unreviewed path",
         "macos-m4 focused source crates/wenlan-core/src/db.rs acquired macos-specific cfg",
         "focused M5 platform owners",
+        "tray GUI binary",
     ] {
         assert!(
             violations
@@ -4112,6 +4203,7 @@ fn ci_release_reuse_and_linux_shards_are_fail_closed() {
         "test",
         "mcp-platform",
         "canonical-acceptance",
+        "linux-integration",
         "contract-integration",
         "release-preflight",
         "docs",
@@ -4190,9 +4282,14 @@ fn ci_release_reuse_and_linux_shards_are_fail_closed() {
         ["detect-changes", "linux-nextest-build"],
         "Linux partition consumers must wait for the one archive producer"
     );
+    // The archive always runs on main (it writes the sccache PRs read); only
+    // the slices skip when the merge queue already passed them.
+    let slice_condition = format!(
+        "{archive_condition} && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"linux-nextest\"')"
+    );
     assert_eq!(
         ci["jobs"]["linux-nextest"]["if"].as_str(),
-        Some(archive_condition),
+        Some(slice_condition.as_str()),
         "Linux partition consumers must use the canonical workspace-lib gate"
     );
     let partitions = ci["jobs"]["linux-nextest"]["strategy"]["matrix"]["partition"]
@@ -4203,7 +4300,13 @@ fn ci_release_reuse_and_linux_shards_are_fail_closed() {
         .collect::<Vec<_>>();
     assert_eq!(
         partitions,
-        ["slice:1/3", "slice:2/3", "slice:3/3"],
+        [
+            "slice:1/5",
+            "slice:2/5",
+            "slice:3/5",
+            "slice:4/5",
+            "slice:5/5"
+        ],
         "the shared Linux archive must fan out far enough to keep the PR tail below 20 minutes"
     );
     let linux_command_helper = planner
@@ -4290,10 +4393,13 @@ fn ci_release_reuse_and_linux_shards_are_fail_closed() {
         conclusion.contains(proof_ref),
         "conclusion can accept skipped main jobs without the verified release proof"
     );
-    for job in ["linux-nextest-build", "linux-nextest"] {
+    for (job, variable) in [
+        ("linux-nextest-build", "run_workspace_lib"),
+        ("linux-nextest", "run_nextest_slices"),
+    ] {
         assert!(
             conclusion.lines().any(|line| {
-                line.contains(&format!("expect_job {job} \"$run_workspace_lib\""))
+                line.contains(&format!("expect_job {job} \"${variable}\""))
                     && line.contains(&format!("needs.{job}.result"))
             }),
             "conclusion does not fail closed on {job}"
@@ -4340,7 +4446,7 @@ fn archive_server_binary_path_violations(
 fn macos_archive_contract_violations(ci_workflow: &str, planner: &str) -> Vec<String> {
     let ci: serde_yaml::Value = serde_yaml::from_str(ci_workflow).expect("parse ci.yml");
     let mut violations = Vec::new();
-    // Ordinary PRs leave macOS to the merge queue (`macos-allowed`).
+    // PR pushes and the merge queue leave macOS to the main push (`macos-allowed`).
     let condition = "needs.detect-changes.outputs.macos-allowed == 'true' && needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (needs.detect-changes.outputs.workspace-platform == 'true' || needs.detect-changes.outputs.macos-archive-contract == 'true' || (needs.detect-changes.outputs.macos == 'true' && (needs.detect-changes.outputs.platform-workspace-lib-required == 'true' || needs.detect-changes.outputs.platform-cli-server-integration-required == 'true' || needs.detect-changes.outputs.macos-m4 == 'true')) || github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--'))";
     let archive_plan = "${{ (needs.detect-changes.outputs.workspace-platform == 'true' || needs.detect-changes.outputs.macos-archive-contract == 'true') && needs.detect-changes.outputs.test-plan || needs.detect-changes.outputs.platform-test-plan }}";
     let m4_required = "${{ github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || needs.detect-changes.outputs.macos-m4 == 'true' }}";
@@ -4369,6 +4475,15 @@ fn macos_archive_contract_violations(ci_workflow: &str, planner: &str) -> Vec<St
     {
         violations
             .push("macOS archive producer is not an independently routed native owner".into());
+    }
+    let tray_compile = job_step(&ci, "macos-nextest-build", "Test tray GUI binary on macOS");
+    if tray_compile.and_then(|step| step["if"].as_str())
+        != Some("needs.detect-changes.outputs.tray-native == 'true'")
+        || tray_compile.and_then(|step| step["run"].as_str())
+            != Some("cargo test -p wenlan-tray --bin wenlan-tray")
+    {
+        violations
+            .push("tray GUI binary tests are not run on the cached macOS archive owner".into());
     }
     if job_needs(&ci, "macos-nextest") != ["detect-changes", "macos-nextest-build"]
         || ci["jobs"]["macos-nextest"]["if"].as_str() != Some(condition)
@@ -4411,14 +4526,16 @@ fn macos_archive_contract_violations(ci_workflow: &str, planner: &str) -> Vec<St
     {
         violations.push("macOS archive producer does not fail closed on the platform plan".into());
     }
+    // Its own cache key: sharing `test` let the 5-minute test (macos-15) job
+    // save first, so this build could never save and rebuilt cold every run.
     let producer_cache = job_step_using(&ci, "macos-nextest-build", "Swatinem/rust-cache");
-    if producer_cache.and_then(|step| step["with"]["shared-key"].as_str()) != Some("test")
+    if producer_cache.and_then(|step| step["with"]["shared-key"].as_str()) != Some("macos-nextest")
         || producer_cache.and_then(|step| step["with"]["cache-targets"].as_str()) != Some("true")
         || producer_cache.and_then(|step| step["with"]["save-if"].as_str())
             != Some("${{ github.ref == 'refs/heads/main' }}")
     {
         violations
-            .push("macOS archive producer does not reuse the native test target cache".into());
+            .push("macOS archive producer does not keep its own main-saved target cache".into());
     }
 
     let publish = job_step(
@@ -4890,6 +5007,7 @@ fn ci_fans_out_one_prepared_fastembed_artifact_per_run() {
         "linux-nextest",
         "test",
         "canonical-acceptance",
+        "linux-integration",
         "contract-integration",
     ] {
         assert!(
@@ -4925,7 +5043,7 @@ fn plugin_rust_contract_violations(ci_workflow: &str) -> Vec<String> {
         .unwrap_or_default();
     if job_needs(&ci, "plugin-rust-contract") != ["detect-changes"]
         || condition
-            != "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin-rust-contract == 'true'"
+            != "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin-rust-contract == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"plugin-rust-contract\"')"
         || ci["jobs"]["plugin-rust-contract"]["continue-on-error"].as_bool() == Some(true)
         || ci["jobs"]["plugin-rust-contract"]["runs-on"].as_str() != Some("ubuntu-24.04")
         || ci["jobs"]["plugin-rust-contract"]["timeout-minutes"].as_u64() != Some(20)
@@ -5273,7 +5391,7 @@ fn release_preflight_contract_violations(ci_workflow: &str, release_workflow: &s
     // the app one waits on the app builds, so a failed Windows bundle stops the
     // app assets alone instead of the whole release. Both halves are pinned
     // here: promote-assets must not name an app build at all, and
-    // promote-app-assets must name both.
+    // promote-app-assets must name all three.
     if job_needs(&release, "bind-release-tag") != ["resolve-promotion"]
         || job_needs(&release, "prepare-release") != ["resolve-promotion", "bind-release-tag"]
         || job_needs(&release, "promote-assets")
@@ -5285,6 +5403,7 @@ fn release_preflight_contract_violations(ci_workflow: &str, release_workflow: &s
                 "prepare-release",
                 "app-bundle",
                 "app-bundle-windows",
+                "app-bundle-linux",
             ]
     {
         violations.push("tag release artifact-promotion DAG bypasses receipt resolution".into());
@@ -5370,7 +5489,7 @@ fn release_preflight_contract_rejects_drift_and_side_effects() {
             "          echo release preflight matrix shell contract removed",
         )
         .replace(
-            "          expect_job release-preflight '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || false || needs.detect-changes.outputs.release-preflight == 'true') }}' '${{ needs.release-preflight.result }}'",
+            "          expect_job release-preflight '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || false || (github.event_name != 'pull_request' && needs.detect-changes.outputs.release-preflight == 'true')) }}' '${{ needs.release-preflight.result }}'",
             "          echo release-preflight skipped",
         )
         .replace(
@@ -5924,6 +6043,13 @@ fn release_promotion_contract_violations(
     let release: serde_yaml::Value =
         serde_yaml::from_str(release_workflow).expect("parse release.yml");
     let mut violations = Vec::new();
+    if release_please_workflow.contains("googleapis/release-please-action") {
+        violations.push(
+            "release-please.yml runs release-please-action; Release PR sync belongs only in \
+             release-pr-maintenance.yml"
+                .into(),
+        );
+    }
     if release_please_config["packages"]["."]["always-update"].as_bool() != Some(true) {
         violations.push("release-please package always-update is not exact true".into());
     }
@@ -5966,7 +6092,7 @@ fn release_promotion_contract_violations(
             jobs.keys()
                 .filter_map(serde_yaml::Value::as_str)
                 .collect::<BTreeSet<_>>()
-                != BTreeSet::from(["route-main", "maintain-release-pr", "create-validated-tag"])
+                != BTreeSet::from(["route-main", "create-validated-tag"])
         })
     {
         violations.push("release-please hybrid trigger or job inventory drifted".into());
@@ -5979,13 +6105,6 @@ fn release_promotion_contract_violations(
     if fast_maintenance["concurrency"]["group"].as_str() != Some("release-pr-maintenance-main")
         || fast_maintenance["concurrency"]["cancel-in-progress"].as_bool() != Some(false)
         || fast_maintenance["concurrency"]["queue"].as_str() != Some("max")
-        || release_please["jobs"]["maintain-release-pr"]["concurrency"]["group"].as_str()
-            != Some("release-pr-maintenance-main")
-        || release_please["jobs"]["maintain-release-pr"]["concurrency"]["cancel-in-progress"]
-            .as_bool()
-            != Some(false)
-        || release_please["jobs"]["maintain-release-pr"]["concurrency"]["queue"].as_str()
-            != Some("max")
     {
         violations.push("release PR branch writers do not share the fixed maintenance lock".into());
     }
@@ -5995,11 +6114,11 @@ fn release_promotion_contract_violations(
         .flatten()
         .filter_map(|(name, _)| name.as_str())
         .collect::<BTreeSet<_>>();
-    let fast_branches = fast_maintenance["on"]["push"]["branches"]
+    let fast_crons = fast_maintenance["on"]["schedule"]
         .as_sequence()
         .into_iter()
         .flatten()
-        .filter_map(serde_yaml::Value::as_str)
+        .map(|entry| entry["cron"].as_str().unwrap_or_default())
         .collect::<Vec<_>>();
     let fast_jobs = fast_maintenance["jobs"]
         .as_mapping()
@@ -6007,11 +6126,16 @@ fn release_promotion_contract_violations(
         .flatten()
         .filter_map(|(name, _)| name.as_str())
         .collect::<BTreeSet<_>>();
-    if fast_trigger_names != BTreeSet::from(["push"])
-        || fast_branches != ["main"]
+    // Nightly plus on demand, not after every merge: the Release PR's heavy
+    // checks run once a day and before a release (docs/RELEASING.md).
+    if fast_trigger_names != BTreeSet::from(["schedule", "workflow_dispatch"])
+        || fast_crons != ["0 13 * * *"]
+        || !fast_maintenance["on"]["workflow_dispatch"].is_null()
         || fast_jobs != BTreeSet::from(["maintain-release-pr"])
     {
-        violations.push("fast release maintenance is not exact main-push PR-only routing".into());
+        violations.push(
+            "fast release maintenance is not exact nightly-plus-manual PR-only routing".into(),
+        );
     }
     let fast_job = &fast_maintenance["jobs"]["maintain-release-pr"];
     let fast_action = job_step_using(
@@ -6026,7 +6150,9 @@ fn release_promotion_contract_violations(
         );
     }
     if fast_job["if"].as_str()
-        != Some("github.event_name == 'push' && github.ref == 'refs/heads/main'")
+        != Some(
+            "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'",
+        )
         || fast_job["timeout-minutes"].as_u64() != Some(5)
         || fast_maintenance["permissions"]["contents"].as_str() != Some("read")
         || fast_maintenance["permissions"]["pull-requests"].as_str() != Some("read")
@@ -6043,7 +6169,6 @@ fn release_promotion_contract_violations(
     }
     for forbidden in [
         "workflow_run:",
-        "workflow_dispatch:",
         "pull_request:",
         "create-validated-tag",
         "release-promotion.py",
@@ -6061,10 +6186,10 @@ fn release_promotion_contract_violations(
             ));
         }
     }
-    for (workflow, label, trusted_ref) in [
-        (&fast_maintenance, "fast", "${{ github.sha }}"),
-        (&release_please, "fallback", "${{ github.sha }}"),
-    ] {
+    {
+        let workflow = &fast_maintenance;
+        let label = "fast";
+        let trusted_ref = "${{ github.sha }}";
         let trusted_checkout = job_step(
             workflow,
             "maintain-release-pr",
@@ -6217,16 +6342,6 @@ fn release_promotion_contract_violations(
         violations.push(
             "validated tag is not exclusively bound to the observed successful main receipt".into(),
         );
-    }
-    if job_step_using(
-        &release_please,
-        "maintain-release-pr",
-        "googleapis/release-please-action",
-    )
-    .and_then(|step| step["with"]["skip-github-release"].as_bool())
-        != Some(true)
-    {
-        violations.push("ordinary main release-please is not PR-only".into());
     }
     let dispatch = &release["on"]["workflow_dispatch"]["inputs"];
     if dispatch["release_sha"]["required"].as_bool() != Some(true)
@@ -6467,6 +6582,7 @@ fn release_promotion_contract_violations(
                 "prepare-release",
                 "app-bundle",
                 "app-bundle-windows",
+                "app-bundle-linux",
             ]
     {
         violations
@@ -6643,6 +6759,31 @@ fn release_promotion_contract_rejects_rebuild_and_unbounded_receipts() {
             "{label} always-update mutation must fail closed: {config_violations:?}"
         );
     }
+    let anchor = "      - name: Verify observed main CI identity\n";
+    assert!(
+        release_please.contains(anchor),
+        "release-please.yml lost its route anchor"
+    );
+    let mutated_release_please = release_please.replacen(
+        anchor,
+        &format!("      - uses: googleapis/release-please-action@v5\n{anchor}"),
+        1,
+    );
+    let action_violations = release_promotion_contract_violations(
+        &ci,
+        &mutated_release_please,
+        &release_please_config,
+        &fast_maintenance,
+        &release,
+        &promotion,
+        &sync_release_pr,
+    );
+    assert!(
+        action_violations
+            .iter()
+            .any(|item| item.contains("release-please.yml runs release-please-action")),
+        "a release-please-action step in release-please.yml must fail closed: {action_violations:?}"
+    );
     for (label, old, new) in [
         ("zero", "if not payload:", "if False:"),
         ("multiple", "if len(payload) != 1:", "if False:"),
@@ -6814,6 +6955,11 @@ fn release_promotion_contract_rejects_rebuild_and_unbounded_receipts() {
         .replace(
             "ref: ${{ steps.release_pr.outputs.release_pr_head_sha }}",
             "ref: release-please--branches--main",
+        )
+        .replace("ref: ${{ github.sha }}", "ref: refs/heads/main")
+        .replace(
+            "  schedule:\n    - cron: '0 13 * * *'\n  workflow_dispatch:\n",
+            "  push:\n    branches: [main]\n",
         );
     let unsafe_release_please = release_please
         .replace(
@@ -6821,8 +6967,8 @@ fn release_promotion_contract_rejects_rebuild_and_unbounded_receipts() {
             "github.event.workflow_run.conclusion != 'success'",
         )
         .replace(
-            "      - name: Checkout trusted release PR synchronizer\n        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6\n        with:\n          # workflow_run's github.sha is the immutable default-branch commit\n          # that owns this privileged workflow. The observed CI head may be an\n          # older main commit that predates the synchronizer itself.\n          ref: ${{ github.sha }}",
-            "      - name: Checkout trusted release PR synchronizer\n        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6\n        with:\n          ref: ${{ github.event.workflow_run.head_sha }}",
+            "  create-validated-tag:\n",
+            "  maintain-release-pr:\n    if: false\n\n  create-validated-tag:\n",
         )
         .replace(
             "MAIN_SHA: ${{ github.event.workflow_run.head_sha }}",
@@ -6844,6 +6990,8 @@ fn release_promotion_contract_rejects_rebuild_and_unbounded_receipts() {
         "publishing or lifecycle mutation",
         "immutable resolved head",
         "stage the trusted synchronizer",
+        "nightly-plus-manual PR-only routing",
+        "hybrid trigger or job inventory drifted",
         "observed successful main receipt",
     ] {
         assert!(
@@ -6995,17 +7143,18 @@ fn canonical_acceptance_contract_violations(ci_workflow: &str) -> Vec<String> {
     let ci: serde_yaml::Value = serde_yaml::from_str(ci_workflow).expect("parse ci.yml");
     let mut violations = Vec::new();
     let job = &ci["jobs"]["canonical-acceptance"];
+    let integration_job = &ci["jobs"]["linux-integration"];
 
     if job_needs(&ci, "canonical-acceptance") != ["detect-changes"] {
         violations.push("Canonical acceptance is serialized behind another required job".into());
     }
     if job["if"].as_str()
         != Some(
-            "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.canonical-acceptance-required == 'true'",
+            "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.canonical-smokes-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"canonical-acceptance\"')",
         )
     {
         violations.push(
-            "Canonical acceptance does not use the planner's canonical aggregate gate".into(),
+            "Canonical acceptance does not use the planner's smoke gate".into(),
         );
     }
     if job["runs-on"].as_str() != Some("ubuntu-24.04")
@@ -7033,8 +7182,6 @@ fn canonical_acceptance_contract_violations(ci_workflow: &str) -> Vec<String> {
     for step_name in [
         "Page lint scale gate (Linux time + RSS)",
         "Upload Page lint scale receipt (Linux)",
-        "Integration tests wenlan-cli + wenlan-server (Linux)",
-        "Run integration tests (core) (Linux)",
         "E2E wenlan background on/off (Linux user-systemd)",
         "E2E folder ingest over HTTP (Linux)",
     ] {
@@ -7057,12 +7204,6 @@ fn canonical_acceptance_contract_violations(ci_workflow: &str) -> Vec<String> {
             "Canonical acceptance page lint command is not executable",
         ),
         (
-            "Integration tests wenlan-cli + wenlan-server (Linux)",
-            "python3 scripts/ci_test_plan.py run --suite cli-server-integration --plan-json \"$CI_TEST_PLAN\"",
-            "needs.detect-changes.outputs.cli-server-integration-required == 'true'",
-            "Canonical acceptance CLI/server integration command is not executable",
-        ),
-        (
             "E2E folder ingest over HTTP (Linux)",
             "bash scripts/smoke-folder-ingest.sh",
             "needs.detect-changes.outputs.canonical-smokes-required == 'true'",
@@ -7076,25 +7217,74 @@ fn canonical_acceptance_contract_violations(ci_workflow: &str) -> Vec<String> {
             violations.push(violation.into());
         }
     }
-    let core_integration = job_step(
-        &ci,
-        "canonical-acceptance",
+    if job_needs(&ci, "linux-integration") != ["detect-changes"]
+        || integration_job["if"].as_str()
+            != Some(
+                "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.linux-integration-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"linux-integration\"')",
+            )
+        || integration_job["runs-on"].as_str() != Some("ubuntu-24.04")
+        || integration_job["timeout-minutes"].as_str()
+            != Some("${{ github.event_name == 'pull_request' && 30 || 60 }}")
+    {
+        violations.push("Linux integration is not independently bounded by its planner gate".into());
+    }
+    for step_name in [
+        "Integration tests wenlan-cli + wenlan-server (Linux)",
         "Run integration tests (core) (Linux)",
-    );
+        "Check eval_harness compiles (Linux)",
+    ] {
+        if job_step(&ci, "test", step_name).is_some() {
+            violations.push(format!(
+                "required step {step_name} remains serialized in the workspace-lib matrix"
+            ));
+        }
+    }
     for step_name in [
         "Integration tests wenlan-cli + wenlan-server (Linux)",
         "Run integration tests (core) (Linux)",
     ] {
-        if job_step(&ci, "canonical-acceptance", step_name)
+        if job_step(&ci, "linux-integration", step_name)
             .and_then(|step| step["env"]["CI_TEST_PLAN"].as_str())
             != Some("${{ needs.detect-changes.outputs.test-plan }}")
         {
             violations.push(format!(
-                "Canonical acceptance {step_name} does not consume the validated test plan"
+                "Linux integration {step_name} does not consume the validated test plan"
             ));
         }
     }
-    if core_integration.and_then(|step| step["if"].as_str())
+    for (step_name, expected_run, expected_condition, violation) in [
+        (
+            "Integration tests wenlan-cli + wenlan-server (Linux)",
+            "python3 scripts/ci_test_plan.py run --suite cli-server-integration --plan-json \"$CI_TEST_PLAN\"",
+            "needs.detect-changes.outputs.cli-server-integration-required == 'true'",
+            "Linux integration CLI/server integration command is not executable",
+        ),
+        (
+            "Run integration tests (core) (Linux)",
+            "python3 scripts/ci_test_plan.py run --suite core-integration --plan-json \"$CI_TEST_PLAN\"",
+            "needs.detect-changes.outputs.core-integration-required == 'true'",
+            "Linux integration core integration command is not executable",
+        ),
+        (
+            "Check eval_harness compiles (Linux)",
+            "cargo check -p wenlan-core --features eval-harness --test eval_harness",
+            "needs.detect-changes.outputs.core-integration-required == 'true'",
+            "Linux integration eval_harness compile check is not planner-gated",
+        ),
+    ] {
+        let step = job_step(&ci, "linux-integration", step_name);
+        if step.and_then(|step| step["run"].as_str()) != Some(expected_run)
+            || step.and_then(|step| step["if"].as_str()) != Some(expected_condition)
+        {
+            violations.push(violation.into());
+        }
+    }
+    if job_step(
+        &ci,
+        "linux-integration",
+        "Run integration tests (core) (Linux)",
+    )
+    .and_then(|step| step["if"].as_str())
         != Some("needs.detect-changes.outputs.core-integration-required == 'true'")
     {
         violations.push("Linux core integration coverage is not planner-gated".into());
@@ -7209,11 +7399,11 @@ fn canonical_acceptance_contract_violations(ci_workflow: &str) -> Vec<String> {
     ] {
         if job_step(&ci, "canonical-acceptance", step_name).and_then(|step| step["if"].as_str())
             != Some(
-                "needs.detect-changes.outputs.canonical-smokes-required == 'true' && github.event_name != 'pull_request'",
+                "needs.detect-changes.outputs.canonical-smokes-required == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--'))",
             )
         {
             violations.push(format!(
-                "Canonical acceptance surface smoke {step_name} is not backstop-only and planner-gated"
+                "Canonical acceptance surface smoke {step_name} is not backstop-and-Release-PR-only and planner-gated"
             ));
         }
     }
@@ -7274,11 +7464,74 @@ fn canonical_acceptance_contract_violations(ci_workflow: &str) -> Vec<String> {
         violations.push("Canonical acceptance contains a FastEmbed cache action".into());
     }
 
+    let integration_steps = integration_job["steps"]
+        .as_sequence()
+        .map(Vec::as_slice)
+        .unwrap_or_default();
+    let integration_rust_caches = integration_steps
+        .iter()
+        .filter(|step| {
+            step["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.contains("Swatinem/rust-cache"))
+        })
+        .collect::<Vec<_>>();
+    let integration_rust_cache = integration_rust_caches.first().copied();
+    let integration_fastembed_downloads = integration_steps
+        .iter()
+        .filter(|step| {
+            step["uses"]
+                .as_str()
+                .is_some_and(|uses| uses.starts_with("actions/download-artifact@"))
+        })
+        .collect::<Vec<_>>();
+    let integration_fastembed = integration_fastembed_downloads.first().copied();
+    if integration_job["env"]["CARGO_PROFILE_DEV_DEBUG"].as_str() != Some("0")
+        || integration_job["env"]["CARGO_PROFILE_TEST_DEBUG"].as_str() != Some("0")
+        || integration_job["env"]["SCCACHE_GHA_RW_MODE"].as_str() != Some("READ_ONLY")
+        || integration_job["env"]["RUSTC_WRAPPER"].as_str() != Some("sccache")
+        || integration_job["env"]["FASTEMBED_CACHE_DIR"].as_str()
+            != Some("${{ github.workspace }}/.fastembed_cache")
+        || integration_steps
+            .iter()
+            .filter(|step| {
+                step["uses"]
+                    .as_str()
+                    .is_some_and(|uses| uses.contains("sccache-action"))
+            })
+            .count()
+            != 1
+        || integration_rust_caches.len() != 1
+        || integration_rust_cache.and_then(|step| step["with"]["shared-key"].as_str())
+            != Some("test")
+        || integration_rust_cache.and_then(|step| step["with"]["cache-targets"].as_str())
+            != Some("false")
+        || integration_rust_cache.and_then(|step| step["with"]["save-if"].as_str()) != Some("false")
+        || integration_fastembed_downloads.len() != 1
+        || integration_fastembed.and_then(|step| step["with"]["path"].as_str())
+            != Some(".fastembed_cache")
+        || integration_fastembed.and_then(|step| step["with"]["name"].as_str())
+            != Some("fastembed-bge-base-en-v1.5-q-v3-portable-${{ github.run_id }}")
+        || integration_steps
+            .iter()
+            .filter_map(|step| step["uses"].as_str())
+            .any(|uses| uses.starts_with("actions/cache"))
+    {
+        violations
+            .push("Linux integration does not retain the canonical restore-only setup".into());
+    }
+
     if !job_needs(&ci, "conclusion")
         .iter()
         .any(|need| need == "canonical-acceptance")
     {
         violations.push("conclusion.needs omits canonical acceptance".into());
+    }
+    if !job_needs(&ci, "conclusion")
+        .iter()
+        .any(|need| need == "linux-integration")
+    {
+        violations.push("conclusion.needs omits linux integration".into());
     }
     let conclusion = workflow_step_run(&ci, "Aggregate expected CI results").unwrap_or_default();
     if !conclusion.lines().map(str::trim).any(|line| {
@@ -7287,6 +7540,13 @@ fn canonical_acceptance_contract_violations(ci_workflow: &str) -> Vec<String> {
             && line.contains("needs.canonical-acceptance.result")
     }) {
         violations.push("conclusion does not fail closed on canonical acceptance".into());
+    }
+    if !conclusion.lines().map(str::trim).any(|line| {
+        line.starts_with("expect_job linux-integration ")
+            && line.contains("\"$run_integration\"")
+            && line.contains("needs.linux-integration.result")
+    }) {
+        violations.push("conclusion does not fail closed on linux integration".into());
     }
 
     violations
@@ -7316,6 +7576,8 @@ jobs:
     steps:
       - name: E2E folder ingest over HTTP (Linux)
         run: old
+      - name: Run integration tests (core) (Linux)
+        run: old
   canonical-acceptance:
     needs: [test]
     if: other
@@ -7337,7 +7599,7 @@ jobs:
     let violations = canonical_acceptance_contract_violations(ci);
     for expected in [
         "serialized",
-        "canonical aggregate gate",
+        "smoke gate",
         "canonical Linux runner",
         "env",
         "does not own required step",
@@ -7348,6 +7610,14 @@ jobs:
         "FastEmbed cache action",
         "conclusion.needs",
         "conclusion does not fail closed",
+        "Linux integration is not independently bounded",
+        "Linux integration does not retain the canonical restore-only setup",
+        "Linux integration CLI/server integration command",
+        "Linux integration core integration command",
+        "Linux integration eval_harness compile check",
+        "conclusion.needs omits linux integration",
+        "conclusion does not fail closed on linux integration",
+        "required step Run integration tests (core) (Linux) remains serialized",
     ] {
         assert!(
             violations
@@ -7386,6 +7656,10 @@ fn canonical_acceptance_contract_rejects_semantic_noops_and_secondary_writers() 
         .replace(
             "          expect_job canonical-acceptance \"$run_canonical\" '${{ needs.canonical-acceptance.result }}'",
             "          # expect_job canonical-acceptance \"$run_canonical\" '${{ needs.canonical-acceptance.result }}'",
+        )
+        .replace(
+            "          expect_job linux-integration \"$run_integration\" '${{ needs.linux-integration.result }}'",
+            "          # expect_job linux-integration \"$run_integration\" '${{ needs.linux-integration.result }}'",
         );
     let violations = canonical_acceptance_contract_violations(&ci);
     for expected in [
@@ -7395,6 +7669,7 @@ fn canonical_acceptance_contract_rejects_semantic_noops_and_secondary_writers() 
         "systemd acceptance command",
         "exactly one restore-only rust-cache",
         "conclusion does not fail closed",
+        "conclusion does not fail closed on linux integration",
     ] {
         assert!(
             violations
@@ -7441,7 +7716,7 @@ fn core_integration_contract_violations(ci_workflow: &str) -> Vec<String> {
     let ci: serde_yaml::Value = serde_yaml::from_str(ci_workflow).expect("parse ci.yml");
     let Some(step) = job_step(
         &ci,
-        "canonical-acceptance",
+        "linux-integration",
         "Run integration tests (core) (Linux)",
     ) else {
         return vec!["required Linux core integration step is missing".into()];
@@ -7482,7 +7757,7 @@ fn every_core_integration_target_has_a_required_or_manual_owner() {
 fn core_integration_inventory_rejects_direct_command_bypass() {
     let ci = r#"
 jobs:
-  canonical-acceptance:
+  linux-integration:
     steps:
       - name: Run integration tests (core) (Linux)
         run: cargo nextest run -p wenlan-core --features eval-harness --test known
@@ -7500,7 +7775,7 @@ jobs:
 fn core_integration_inventory_rejects_dead_text_coverage() {
     let ci = r#"
 jobs:
-  canonical-acceptance:
+  linux-integration:
     steps:
       - name: Run integration tests (core) (Linux)
         run: |
@@ -7523,7 +7798,7 @@ fn core_integration_inventory_rejects_shell_operator_dead_text() {
         let ci = format!(
             r#"
 jobs:
-  canonical-acceptance:
+  linux-integration:
     steps:
       - name: Run integration tests (core) (Linux)
         env:
@@ -9695,32 +9970,55 @@ fn doc_path_references_resolve() {
 /// Infra/transport/path flags exempt from the documentation requirement.
 /// Extend deliberately, each with a one-line reason.
 const FLAG_ALLOWLIST: &[&str] = &[
-    "WENLAN_PORT",                        // transport
-    "WENLAN_HOST",                        // transport
-    "WENLAN_BIND_ADDR",                   // transport
-    "WENLAN_DATA_DIR",                    // path
-    "WENLAN_PORT_FILE",                   // path
-    "WENLAN_LISTENING_ON",                // runtime status
-    "WENLAN_GIT_SHA",                     // build stamp
-    "WENLAN_MCP_CACHE_DIR",               // path
-    "WENLAN_MIGRATIONS_HASH",             // build stamp
-    "WENLAN_TEST_LINT_EPOCH",             // process-only lint test clock
-    "WENLAN_DATA_LOCK_CHILD_ROOT",        // test-only child-process lock root
-    "WENLAN_DATA_LOCK_CHILD_READY",       // test-only child-process ready signal
-    "WENLAN_DATA_LOCK_CHILD_RELEASE",     // test-only child-process release signal
-    "WENLAN_TEST_STARTUP_SIGNAL_BARRIER", // test-only startup signal synchronization
-    "WENLAN_TEST_NO_COMPUTER_NAME",       // test-only: pretend the computer has no account name
-    "WENLAN_RB01_PROFILE",                // test-only target-Mac profiler opt-in
-    "WENLAN_RB01_LANE",                   // test-only target-Mac profiler lane
-    "WENLAN_UPDATE_CLI_REFERENCE",        // test-only CLI README regeneration opt-in
-    "WENLAN_BATCH_LOG",                   // debug logging
-    "WENLAN_CHATGPT_ZIP",                 // import path
-    "WENLAN_CHAT_TURNS_DB_DIR",           // test-only ignored scratch-copy check
-    "WENLAN_TIDY_DRY_DIR",                // test-only night-tidy dry run on a store copy
-    "WENLAN_TIDY_DRY_REPORT",             // test-only night-tidy dry run report path
-    "WENLAN_TIDY_DRY_DAYS",               // test-only night-tidy dry run look-back
-    "WENLAN_BACKLOG_DRY_DIR",             // test-only old-memory report on a store copy
-    "WENLAN_BACKLOG_DRY_REPORT",          // test-only old-memory report path
+    "WENLAN_PORT",                          // transport
+    "WENLAN_HOST",                          // transport
+    "WENLAN_BIND_ADDR",                     // transport
+    "WENLAN_DATA_DIR",                      // path
+    "WENLAN_PORT_FILE",                     // path
+    "WENLAN_LISTENING_ON",                  // runtime status
+    "WENLAN_GIT_SHA",                       // build stamp
+    "WENLAN_MCP_CACHE_DIR",                 // path
+    "WENLAN_MIGRATIONS_HASH",               // build stamp
+    "WENLAN_TEST_LINT_EPOCH",               // process-only lint test clock
+    "WENLAN_DATA_LOCK_CHILD_ROOT",          // test-only child-process lock root
+    "WENLAN_DATA_LOCK_CHILD_READY",         // test-only child-process ready signal
+    "WENLAN_DATA_LOCK_CHILD_RELEASE",       // test-only child-process release signal
+    "WENLAN_TEST_STARTUP_SIGNAL_BARRIER",   // test-only startup signal synchronization
+    "WENLAN_TEST_NO_COMPUTER_NAME",         // test-only: pretend the computer has no account name
+    "WENLAN_TEST_COMPUTER_NAME",            // test-only: the computer name a library test uses
+    "WENLAN_RB01_PROFILE",                  // test-only target-Mac profiler opt-in
+    "WENLAN_RB01_LANE",                     // test-only target-Mac profiler lane
+    "WENLAN_UPDATE_CLI_REFERENCE",          // test-only CLI README regeneration opt-in
+    "WENLAN_BATCH_LOG",                     // debug logging
+    "WENLAN_CHATGPT_ZIP",                   // import path
+    "WENLAN_CHAT_TURNS_DB_DIR",             // test-only ignored scratch-copy check
+    "WENLAN_TIDY_DRY_DIR",                  // test-only night-tidy dry run on a store copy
+    "WENLAN_TIDY_DRY_REPORT",               // test-only night-tidy dry run report path
+    "WENLAN_TIDY_DRY_DAYS",                 // test-only night-tidy dry run look-back
+    "WENLAN_BACKLOG_DRY_DIR",               // test-only old-memory report on a store copy
+    "WENLAN_BACKLOG_DRY_REPORT",            // test-only old-memory report path
+    "WENLAN_ADOPTION_TEST_ROOT",            // test-only adoption subprocess fixture root
+    "WENLAN_ADOPTION_TEST_TOKEN",           // test-only adoption subprocess approval token
+    "WENLAN_TEST_CHECKOUT_WITHDRAWAL_DATA", // test-only interrupted rule withdrawal child
+    "WENLAN_TEST_FILE_APPLY_CRASH",         // test-only crash point in the rulesync applier
+    "WENLAN_TEST_FILE_APPLY_ROOT",          // test-only crash-during-apply child root
+    "WENLAN_TEST_PARENT_NET_NS",            // test-only renderer network-namespace probe
+    "WENLAN_RULESYNC_DOWNLOAD_BASE", // test-only stub base URL for the pinned rulesync download
+    "WENLAN_TEST_RULESYNC_BINARY",   // test-only pinned renderer binary for opt-in tests
+    "WENLAN_TEST_CODEX_CHECK_DIR",   // test-only opt-in real Codex check folder
+    "WENLAN_TEST_RULESYNC_COPIED_HOME", // test-only copied real-home fixture for opt-in adoption
+    "WENLAN_TEST_PERSONAL_REVIEW_ID", // test-only personal file review subprocess card id
+    "WENLAN_TEST_PERSONAL_REVIEW_ROOT", // test-only personal file review subprocess root
+    "WENLAN_TEST_SETTINGS_ROOT",     // test-only crash-during-settings child root
+    "WENLAN_TEST_SETTINGS_REVIEW_ID", // test-only settings review subprocess card id
+    "WENLAN_TEST_KEY_SETTINGS_ROOT", // test-only crash-during-key-copy child root
+    "WENLAN_TEST_KEY_SETTINGS_REVIEW_ID", // test-only key-copy review subprocess card id
+    "WENLAN_TEST_SKILL_REVIEW_ROOT", // test-only skill review subprocess fixture root
+    "WENLAN_TEST_SKILL_REVIEW_TOKEN", // test-only skill review subprocess approval token
+    "WENLAN_TEST_USE_AGAIN_ROOT",    // test-only crash-during-use-shared-again child root
+    "WENLAN_TEST_USE_AGAIN_TOKEN",   // test-only use-shared-again subprocess approval token
+    "WENLAN_RULESYNC_GUARD_CHILD",   // test-only rulesync guard subprocess marker
+    "WENLAN_RULESYNC_ISOLATED_CHILD", // test-only isolated rulesync subprocess marker
 ];
 
 /// BASELINE: behavioral flags undocumented when this contract was introduced
@@ -13484,6 +13782,143 @@ fn page_basis_refresh_guard_detects_an_unrefreshed_writer() {
         "crates/wenlan-core/src/db.rs",
         "#[cfg(test)]\nmod tests { async fn fixture(c: &Connection) { \
          c.execute(\"UPDATE pages SET status = 'archived' WHERE id = ?1\", ()).await; } }",
+    )
+    .is_empty());
+}
+
+// ── Teeth: no maintainer-only setup in product code ──
+
+/// Names that only exist on one maintainer's machine. Product code must work
+/// for a stranger's home, so these may appear only in tests and fixtures.
+const PERSONAL_SETUP_TOKENS: &[&str] = &[
+    "second-brain",
+    "lucian",
+    "sync-codex-agents",
+    "adapters/claude",
+    "adapters/codex",
+];
+
+/// Product lines allowed to keep a token, each with the reason.
+const PERSONAL_SETUP_ALLOWED: &[(&str, &str)] = &[
+    // Migration 38 already ran on existing databases; history is not rewritten.
+    (
+        "crates/wenlan-core/src/db.rs",
+        "OR title LIKE '%/second-brain/%'",
+    ),
+];
+
+fn is_product_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    !(lower.contains("test")
+        || lower.contains("/tests/")
+        || lower.contains("/fixtures/")
+        || lower.contains("/eval/")
+        || lower.contains("/__mocks__/")
+        || lower.ends_with(".md")
+        || lower.ends_with(".json"))
+}
+
+/// The part of a source file that ships: Rust files stop at their trailing
+/// `#[cfg(test)]` module.
+fn shipped_part<'a>(path: &str, source: &'a str) -> &'a str {
+    if !path.ends_with(".rs") {
+        return source;
+    }
+    source
+        .find("\n#[cfg(test)]\nmod ")
+        .map_or(source, |at| &source[..at])
+}
+
+fn personal_setup_violations(path: &str, source: &str) -> Vec<String> {
+    if !is_product_path(path) {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for (number, line) in shipped_part(path, source).lines().enumerate() {
+        let lower = line.to_ascii_lowercase();
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("//") || trimmed.starts_with('#') && !path.ends_with(".rs") {
+            continue;
+        }
+        if PERSONAL_SETUP_ALLOWED
+            .iter()
+            .any(|(file, text)| *file == path && line.contains(text))
+        {
+            continue;
+        }
+        for token in PERSONAL_SETUP_TOKENS {
+            if lower.contains(token) {
+                found.push(format!("{path}:{}: names `{token}`", number + 1));
+            }
+        }
+    }
+    found
+}
+
+#[test]
+fn product_code_does_not_assume_one_persons_setup() {
+    let root = repo_root();
+    let mut violations = Vec::new();
+    let mut scanned = Vec::new();
+    for pattern in [
+        ":(glob)crates/*/src/**/*.rs",
+        ":(glob)app/src/**/*.rs",
+        ":(glob)src/**/*.ts",
+        ":(glob)src/**/*.tsx",
+        ":(glob)plugin/hooks/**",
+        ":(glob)plugin-codex/hooks/**",
+        ":(glob)scripts/first-run/**",
+        ":(glob)install.sh",
+    ] {
+        for path in git_ls_files(&root, pattern) {
+            let Ok(source) = std::fs::read_to_string(root.join(&path)) else {
+                continue;
+            };
+            violations.extend(personal_setup_violations(&path, &source));
+            scanned.push(path);
+        }
+    }
+    // Files directly under src/ must be scanned too, so a pattern that
+    // silently skips files fails here instead of passing.
+    for expected in [
+        "crates/wenlan-server/src/cmd_backfill.rs",
+        "crates/wenlan-core/src/rulesync_adopt.rs",
+    ] {
+        assert!(
+            scanned.iter().any(|path| path == expected),
+            "the personal-setup guard did not scan {expected}"
+        );
+    }
+    assert!(
+        violations.is_empty(),
+        "product code names one person's folders or scripts; it must work for any \
+         user's home (move it to a test fixture or make it general):\n{}",
+        violations.join("\n")
+    );
+}
+
+#[test]
+fn personal_setup_guard_catches_product_lines_and_skips_tests() {
+    assert_eq!(
+        personal_setup_violations(
+            "crates/wenlan-core/src/x.rs",
+            "fn f() { let p = \"~/second-brain/inbox\"; }\n"
+        ),
+        ["crates/wenlan-core/src/x.rs:1: names `second-brain`"]
+    );
+    assert!(personal_setup_violations(
+        "crates/wenlan-core/src/x.rs",
+        "fn f() {}\n#[cfg(test)]\nmod tests { const H: &str = \"/Users/lucian\"; }\n"
+    )
+    .is_empty());
+    assert!(personal_setup_violations(
+        "crates/wenlan-core/src/x_test.rs",
+        "const H: &str = \"/Users/lucian\";\n"
+    )
+    .is_empty());
+    assert!(personal_setup_violations(
+        "crates/wenlan-core/src/db.rs",
+        "    OR title LIKE '%/second-brain/%' OR title LIKE '%/inbox/%' \\\n"
     )
     .is_empty());
 }

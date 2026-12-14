@@ -320,6 +320,45 @@ fn startup_repair_claim_disables_optional_runtime_workers() {
 }
 
 #[test]
+fn a_personal_cloud_wenlan_runs_no_background_work() {
+    let account = |value: &'static str| {
+        move |name: &str| (name == wenlan_server::cloud_pass::ACCOUNT_ENV).then(|| value.into())
+    };
+    assert!(cloud_tenant(account("0123456789abcdef0123456789abcdef")));
+    assert!(!cloud_tenant(account("")));
+    assert!(!cloud_tenant(|_: &str| None));
+}
+
+#[test]
+fn the_personal_cloud_commands_parse() {
+    let cli = Cli::try_parse_from([
+        "wenlan-server",
+        "gateway",
+        "https://cloud.example.com",
+        "--root",
+        "/srv/wenlan",
+    ])
+    .unwrap();
+    assert!(matches!(
+        cli.command,
+        Some(Command::Gateway {
+            max_running: 20,
+            idle_minutes: 15,
+            ..
+        })
+    ));
+    let cli = Cli::try_parse_from([
+        "wenlan-server",
+        "cloud-add-account",
+        "--root",
+        "/srv/wenlan",
+        "a@example.com",
+    ])
+    .unwrap();
+    assert!(matches!(cli.command, Some(Command::CloudAddAccount { .. })));
+}
+
+#[test]
 fn startup_model_working_set_uses_the_registry_ram_requirement() {
     let model = wenlan_core::on_device_models::get_model("qwen3-4b").unwrap();
     assert_eq!(
@@ -517,4 +556,53 @@ fn smoke_common_sed_strips_the_database_suffix_the_daemon_logs() {
         extracted.trim_end_matches('\n'),
         scratch_root.to_str().unwrap()
     );
+}
+
+#[test]
+fn team_runs_the_daemon_as_a_team_server_with_its_address() {
+    let cli = Cli::try_parse_from(["wenlan-server", "team", "https://wenlan.example.com"]).unwrap();
+    match cli.command {
+        Some(Command::Team { url, listen, .. }) => {
+            assert_eq!(url.as_deref(), Some("https://wenlan.example.com"));
+            assert_eq!(listen.to_string(), "0.0.0.0:7879");
+        }
+        _ => panic!("`team` is the team-server command"),
+    }
+    assert_eq!(
+        team_address(Some("https://wenlan.example.com/")).unwrap(),
+        Some("https://wenlan.example.com".to_string())
+    );
+    assert_eq!(team_address(None).unwrap(), None);
+    // An invite link is refused, and the key in it is never echoed back.
+    let key = format!("wlt_{}", "a1".repeat(32));
+    let refused = team_address(Some(&format!("https://wenlan.example.com/join#{key}")))
+        .unwrap_err()
+        .to_string();
+    assert!(!refused.contains(&key[4..]), "{refused}");
+    assert!(
+        refused.contains("https://wenlan.example.com/join"),
+        "{refused}"
+    );
+    // The owner's key comes as its SHA-256 only.
+    let hash = "ab".repeat(32);
+    let owned = Cli::try_parse_from([
+        "wenlan-server",
+        "team",
+        "https://wenlan.example.com",
+        "--owner",
+        &hash,
+    ])
+    .unwrap();
+    match owned.command {
+        Some(Command::Team { owner, .. }) => assert_eq!(owner.as_deref(), Some(hash.as_str())),
+        _ => panic!("`team` is the team-server command"),
+    }
+    assert_eq!(owner_sha256(Some(&hash)).unwrap(), Some(hash.clone()));
+    assert!(owner_sha256(Some(&key)).is_err());
+    assert!(owner_sha256(Some(&hash.to_uppercase())).is_err());
+    let bare = Cli::try_parse_from(["wenlan-server", "team"]).unwrap();
+    assert!(matches!(
+        bare.command,
+        Some(Command::Team { url: None, .. })
+    ));
 }

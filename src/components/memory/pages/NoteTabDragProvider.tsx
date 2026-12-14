@@ -74,6 +74,12 @@ function findInsertion(strip: HTMLElement, group: NoteTabDrop["targetGroup"], dr
   return { group, beforeKey, x: Math.max(bounds.left, Math.min(bounds.right, refBounds?.left ?? lastBounds?.right ?? bounds.left)), y: bounds.top, height: bounds.height };
 }
 
+/** A skill or Rules tab is not a page: only the primary strip holds it, so it is never offered the second group. */
+function allowedFor(tabKey: string, insertion: Insertion | null): Insertion | null {
+  const tile = tabKey.startsWith("skill:") || tabKey.startsWith("rule:");
+  return tile && insertion && insertion.group !== "primary" ? null : insertion;
+}
+
 /** A shared inspector is physically outside both note frames but belongs to
  * the Wiki reading workspace. Treat it as the rightmost drop target: transfer
  * into an existing secondary group, or split the primary group when none is
@@ -216,6 +222,7 @@ export function NoteTabDragProvider({ onDrop, disabled = false }: Props) {
         const validTargetGroup = groupForStrip(scrollStrip);
         if (validTargetGroup) insertion = findInsertion(scrollStrip, validTargetGroup, current.tabKey, x, y);
       }
+      insertion = allowedFor(current.tabKey, insertion);
       current.insertion = insertion;
       setOverlay({ title: current.title, x, y, insertion });
       return keepScrolling;
@@ -255,6 +262,7 @@ export function NoteTabDragProvider({ onDrop, disabled = false }: Props) {
           ? (() => { const group = groupForStrip(strip); return group && frameForStrip(strip, group) ? findInsertion(strip, group, current.tabKey, event.clientX, event.clientY) : null; })()
           : null;
         insertion ??= documentInsertion(current, event.clientX, event.clientY, point);
+        insertion = allowedFor(current.tabKey, insertion);
         const sourceStillValid = current.sourceButton.isConnected && current.sourceWrapper.isConnected && current.sourceStrip.isConnected
           && current.sourceWrapper.dataset.noteTabKey === current.tabKey && groupForStrip(current.sourceStrip) === current.sourceGroup;
         if (!disabledRef.current && sourceStillValid && insertion) {

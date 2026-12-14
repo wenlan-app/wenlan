@@ -433,8 +433,8 @@ stage_file_by_identity() {
 # would have run against a stage directory that does not exist. Every status
 # below is therefore read explicitly.
 stage_windows_daemon() {
-  local source="$1" source_dir dir listing name want rc
-  local staged=0 prepared=0 staged_names=" "
+  local source="$1" source_dir dir listing name want rc host_triple mcp_sidecar
+  local staged=0 prepared=0 staged_mcp=0 staged_names=" "
   local line previous previous_rc
   local -a missing=()
   local -a stray=()
@@ -480,6 +480,20 @@ stage_windows_daemon() {
   fi
   stage_file_by_identity "$source" "$DAEMON_STAGE_DIR/wenlan-server.exe" \
     "dev daemon" || return 1
+  # Remote Link is daemon-owned now. The supervisor resolves wenlan-mcp beside
+  # current_exe(), so staging only the server leaves that feature unable to
+  # launch its local MCP child. prepare-sidecars.sh is still the producer of
+  # the host-qualified MCP sidecar in app/binaries; copy that exact artifact
+  # into the daemon's private stage, where it becomes an ordinary sibling.
+  rc=0
+  host_triple="$(rustc -vV 2>/dev/null | sed -n 's/^host: //p')" || rc=$?
+  if (( rc != 0 )) || [[ ! "$host_triple" =~ ^[A-Za-z0-9_]+-[A-Za-z0-9_]+-windows-msvc$ ]]; then
+    echo "error: could not measure the Windows host triple for the dev MCP sidecar" >&2
+    echo "       rustc reported [$host_triple]; refusing to guess which prepared" >&2
+    echo "       wenlan-mcp belongs beside this daemon" >&2
+    return 1
+  fi
+  mcp_sidecar="wenlan-mcp-$host_triple.exe"
   # The loader resolves the runtime libraries from the executable's own
   # directory, so they have to travel with it. app/binaries is the staging area
   # prepare-sidecars.sh fills, and is the only source on a checkout that has not
@@ -529,6 +543,11 @@ stage_windows_daemon() {
       # difference is exactly what a zero-library stage has to be able to say.
       if [[ "$dir" == "$REPO_ROOT/app/binaries" && "$name" == wenlan-server-* ]]; then
         prepared=1
+      fi
+      if [[ "$dir" == "$REPO_ROOT/app/binaries" && "$name" == "$mcp_sidecar" ]]; then
+        stage_file_by_identity "$dir/$name" "$DAEMON_STAGE_DIR/wenlan-mcp.exe" \
+          "dev MCP sidecar" || return 1
+        staged_mcp=1
       fi
       [[ "$name" == *.dll ]] || continue
       stage_file_by_identity "$dir/$name" "$DAEMON_STAGE_DIR/$name" \
@@ -593,6 +612,10 @@ stage_windows_daemon() {
     0)
       while IFS= read -r name; do
         [[ -n "$name" ]] || continue
+        if [[ "$name" == wenlan-mcp.exe ]]; then
+          (( staged_mcp == 1 )) || stray+=("$name")
+          continue
+        fi
         [[ "$name" == *.dll ]] || continue
         [[ "$staged_names" == *" $name "* ]] || stray+=("$name")
       done <<<"$listing"
@@ -629,6 +652,12 @@ stage_windows_daemon() {
     echo "       directory is not a staged daemon; re-run pnpm prepare:sidecars" >&2
     return 1
   fi
+  if (( prepared == 1 )) && (( staged_mcp == 0 )); then
+    echo "error: prepared app/binaries has no wenlan-mcp sidecar for $host_triple" >&2
+    echo "       the daemon owns Remote Link and loads wenlan-mcp.exe beside itself" >&2
+    echo "       re-run pnpm prepare:sidecars for the host Windows target" >&2
+    return 1
+  fi
   if (( staged == 0 )); then
     # NAMED, and this is the whole point of the rewrite: a zero-library stage is
     # a real and ordinary outcome on a checkout that has not built the app, and
@@ -638,6 +667,10 @@ stage_windows_daemon() {
     echo "note: staged the dev daemon with no runtime libraries beside it" >&2
     echo "      neither $REPO_ROOT/app/binaries nor $source_dir holds any" >&2
     echo "      run pnpm prepare:sidecars if the daemon cannot load onnxruntime" >&2
+  fi
+  if (( staged_mcp == 0 )); then
+    echo "note: no prepared wenlan-mcp sidecar was found for $host_triple" >&2
+    echo "      Remote Link will remain unavailable until pnpm prepare:sidecars" >&2
   fi
 }
 

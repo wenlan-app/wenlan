@@ -2,10 +2,11 @@
 import { useEffect, useId, useRef, useState } from "react";
 import type { KeyboardEvent } from "react";
 import { useTranslation } from "react-i18next";
+import { repoWikiKey } from "../spaces/RepoMark";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { GithubLogo } from "@phosphor-icons/react";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { pickFolder } from "../../../lib/pickFolder";
 import {
   bindRepoWiki,
   getRepoWiki,
@@ -61,7 +62,7 @@ function repoName(binding: RepoWikiBinding): string {
   return binding.repo_root.split(/[\\/]/).filter(Boolean).pop() ?? binding.repo_root;
 }
 
-const repoWikiKey = (space: string) => ["repo-wiki", space] as const;
+
 const repoWikiSuggestKey = (space: string) => ["repo-wiki-suggest", space] as const;
 
 /**
@@ -280,7 +281,7 @@ function ConnectPanel({
   const folderId = useId();
   const pagesId = useId();
   const [repoRoot, setRepoRoot] = useState(candidates[0]?.repo_root ?? "");
-  const [folder, setFolder] = useState("wiki");
+  const [folder, setFolder] = useState("wenlan");
   const [daily, setDaily] = useState<RepoWikiDaily>(DEFAULT_DAILY);
   const found = githubRepo(
     candidates.find((candidate) => candidate.repo_root === repoRoot.trim())?.remote_url,
@@ -324,8 +325,8 @@ function ConnectPanel({
         <button
           className="repo-wiki-secondary"
           onClick={() => {
-            void openDialog({ directory: true, multiple: false }).then((picked) => {
-              if (typeof picked === "string") setRepoRoot(picked);
+            void pickFolder().then((picked) => {
+              if (picked !== null) setRepoRoot(picked);
             }).catch(() => {});
           }}
           type="button"

@@ -32,7 +32,7 @@ async fn stale_page(db: &MemoryDB, id: &str, sources: &[&str]) {
         None,
         "old body",
         None,
-        None,
+        Some("test"),
         sources,
         &now,
     )
@@ -83,6 +83,10 @@ async fn claim_then_rewrite_lands_body_citations_and_clears_staleness() {
     assert!(after.content.contains("iCloud Drive"));
     assert_eq!(after.stale_reason, None);
     assert_eq!(after.citations.len(), 2);
+    assert!(after
+        .citations
+        .iter()
+        .all(|c| c.status == "verified" && !c.historical));
     assert_eq!(db.steep_leases().holder_of("page_t"), None);
 
     // The same token again replays the first result instead of writing twice.
@@ -100,6 +104,308 @@ async fn claim_then_rewrite_lands_body_citations_and_clears_staleness() {
     assert!(again.replayed);
     assert_eq!(again.outcome, "written");
     assert_eq!(page(&db, "page_t").await.version, after.version);
+}
+
+async fn rewrite(db: &MemoryDB, token: &str, body: &str) -> Result<SteepCommit, SteepError> {
+    commit(db, token, STEEP_ACTION_REWRITE, Some(body), &[], None, None).await
+}
+
+async fn page_with_unreadable_middle_source(db: &MemoryDB) {
+    memory(db, "mem_a", SRC_A).await;
+    memory(db, "mem_b", SRC_B).await;
+    memory(db, "hidden_chunk", "Unavailable source text").await;
+    db.test_primary_session()
+        .await
+        .execute(
+            "UPDATE memories SET source_id = 'mem_ab', chunk_index = 1 WHERE id = 'hidden_chunk'",
+            (),
+        )
+        .await
+        .unwrap();
+    stale_page(db, "page_t", &["mem_a", "mem_ab", "mem_b"]).await;
+}
+
+#[tokio::test]
+async fn updated_page_keeps_unreadable_active_memory_link_without_numbering_it() {
+    let (db, _dir) = test_db().await;
+    page_with_unreadable_middle_source(&db).await;
+
+    let claim = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        claim
+            .sources
+            .iter()
+            .map(|s| (s.n, s.memory_id.as_str()))
+            .collect::<Vec<_>>(),
+        vec![(1, "mem_a"), (2, "mem_b")]
+    );
+    let token = claim.token.unwrap();
+    let error = rewrite(&db, &token, "Unavailable source text [3].")
+        .await
+        .unwrap_err();
+    assert!(matches!(error, SteepError::CitationGate(_)), "{error:?}");
+    let done = rewrite(&db, &token, BODY_AB).await.unwrap();
+    assert_eq!(done.outcome, "written");
+    let after = page(&db, "page_t").await;
+    assert_eq!(after.source_memory_ids, vec!["mem_a", "mem_b", "mem_ab"]);
+    let links = db.get_page_evidence("page_t").await.unwrap();
+    let mut ids = links
+        .iter()
+        .filter(|e| e.source_kind == "memory")
+        .filter_map(|e| e.locator.as_deref())
+        .collect::<Vec<_>>();
+    ids.sort();
+    assert_eq!(ids, vec!["mem_a", "mem_ab", "mem_b"]);
+    assert_eq!(after.citations.len(), 2);
+}
+
+async fn pending_refresh(db: &MemoryDB) -> String {
+    page_with_unreadable_middle_source(db).await;
+    db.set_page_workspace("page_t", Some("test")).await.unwrap();
+    db.update_page_content(
+        "page_t",
+        "my own words",
+        &["mem_a", "mem_ab", "mem_b"],
+        "fs_edit",
+    )
+    .await
+    .unwrap();
+    db.set_page_stale("page_t", "source_updated").await.unwrap();
+    let claim = claim(db, "page_t", &ReadScope::Global, None).await.unwrap();
+    assert_eq!(claim.plan, STEEP_PLAN_REVIEW_CARD);
+    let result = rewrite(db, claim.token.as_deref().unwrap(), BODY_AB)
+        .await
+        .unwrap();
+    assert_eq!(result.outcome, "review_card");
+    assert!(result.citations.unwrap().starts_with("2 verified"));
+    assert_eq!(page(db, "page_t").await.content, "my own words");
+    result.revision_card_id.unwrap()
+}
+
+#[tokio::test]
+async fn accepted_refresh_rechecks_numbered_sources_and_keeps_link_only_sources() {
+    let (db, _dir) = crate::db::tests::test_db().await;
+    let card = pending_refresh(&db).await;
+    crate::post_write::accept_pending_revision(&db, &card, "user")
+        .await
+        .unwrap();
+    let after = page(&db, "page_t").await;
+    assert_eq!(after.source_memory_ids, vec!["mem_a", "mem_b", "mem_ab"]);
+    assert_eq!(db.get_page_evidence("page_t").await.unwrap().len(), 3);
+    assert_eq!(after.citations.len(), 2);
+    for (citation, locator) in after.citations.iter().zip(["mem_a", "mem_b"]) {
+        assert_eq!(citation.locator, locator);
+        assert_eq!(citation.status, "verified");
+        assert!(citation.cited_version.is_some());
+    }
+}
+
+#[tokio::test]
+async fn adjusted_refresh_rechecks_only_the_edited_sentence() {
+    let (db, _dir) = crate::db::tests::test_db().await;
+    let card = pending_refresh(&db).await;
+    let staged = db
+        .pending_memory_revision_payload(&card)
+        .await
+        .unwrap()
+        .unwrap();
+    let edit = wenlan_types::requests::RevisionAcceptEditRequest {
+        expected_content: staged.full_body.unwrap_or(staged.content),
+        content: "Nightly backups copy the SQLite file to iCloud Drive [2].".into(),
+    };
+    crate::post_write::accept_pending_revision_edited_with_knowledge_path(
+        &db, &card, "user", None, &edit,
+    )
+    .await
+    .unwrap();
+    let after = page(&db, "page_t").await;
+    assert_eq!(after.content, edit.content);
+    assert_eq!(after.citations.len(), 1);
+    assert_eq!(after.citations[0].locator, "mem_b");
+    assert_eq!(after.citations[0].status, "verified");
+}
+
+#[tokio::test]
+async fn accepted_refresh_refuses_retyping_after_staging() {
+    let (db, _dir) = crate::db::tests::test_db().await;
+    let card = pending_refresh(&db).await;
+    // A link-only source changes kind without advancing the page's revision.
+    db.test_primary_session()
+        .await
+        .execute(
+            "UPDATE memories SET source_agent='authored' WHERE id='hidden_chunk'",
+            (),
+        )
+        .await
+        .unwrap();
+    let result = crate::post_write::accept_pending_revision(&db, &card, "user").await;
+    assert!(matches!(result, Err(WenlanError::Conflict(_))));
+    assert_eq!(page(&db, "page_t").await.content, "my own words");
+    assert!(db
+        .pending_memory_revision_payload(&card)
+        .await
+        .unwrap()
+        .is_some());
+}
+
+#[tokio::test]
+async fn accepted_refresh_cannot_verify_outside_the_current_space() {
+    let (db, _dir) = crate::db::tests::test_db().await;
+    let card = pending_refresh(&db).await;
+    db.test_primary_session()
+        .await
+        .execute("UPDATE memories SET space = 'other' WHERE id = 'mem_a'", ())
+        .await
+        .unwrap();
+    let result = crate::post_write::accept_pending_revision(&db, &card, "user").await;
+    assert!(result.is_err());
+    assert_eq!(page(&db, "page_t").await.content, "my own words");
+}
+
+#[tokio::test]
+async fn removing_unreadable_link_after_claim_invalidates_rewrite() {
+    let (db, _dir) = test_db().await;
+    page_with_unreadable_middle_source(&db).await;
+    let token = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap()
+        .token
+        .unwrap();
+    db.delete_by_source_id("memory", "mem_ab").await.unwrap();
+    let error = rewrite(&db, &token, BODY_AB).await.unwrap_err();
+    assert!(matches!(error, SteepError::Changed(_)), "{error:?}");
+    assert_eq!(page(&db, "page_t").await.content, "old body");
+}
+
+#[tokio::test]
+async fn updated_page_keeps_unreadable_external_url_link() {
+    let (db, _dir) = test_db().await;
+    two_source_page(&db).await;
+    let url = "https://example.invalid/old-source";
+    db.replace_page_sources("page_t", &["mem_a", "mem_b", url], "test")
+        .await
+        .unwrap();
+    let old = format!(
+        r#"[{{"occurrence":1,"marker":3,"source_kind":"external_url","locator":"{url}","score":1.0,"status":"verified"}}]"#
+    );
+    db.set_page_citations("page_t", Some(&old)).await.unwrap();
+    db.set_page_stale("page_t", "source_updated").await.unwrap();
+    let claim = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    assert_eq!(
+        claim
+            .sources
+            .iter()
+            .map(|s| s.memory_id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["mem_a", "mem_b"]
+    );
+    let result = rewrite(&db, claim.token.as_deref().unwrap(), BODY_AB)
+        .await
+        .unwrap();
+    assert_eq!(result.outcome, "written");
+    let after = page(&db, "page_t").await;
+    assert_eq!(after.source_memory_ids, vec!["mem_a", "mem_b", url]);
+    assert!(db
+        .get_page_evidence("page_t")
+        .await
+        .unwrap()
+        .iter()
+        .any(|e| e.locator.as_deref() == Some(url) && e.source_kind == "external_url"));
+}
+
+#[tokio::test]
+async fn orphaned_external_link_cannot_be_retyped_by_rewrite() {
+    let (db, _dir) = test_db().await;
+    memory(&db, "folder_chunk", "External text").await;
+    db.test_primary_session().await.execute(
+        "UPDATE memories SET source_id='folder::orphan', source_agent='folder' WHERE id='folder_chunk'",
+        (),
+    ).await.unwrap();
+    memory(&db, "mem_a", SRC_A).await;
+    stale_page(&db, "page_t", &["mem_a", "folder::orphan"]).await;
+    db.test_primary_session()
+        .await
+        .execute("DELETE FROM memories WHERE id='folder_chunk'", ())
+        .await
+        .unwrap();
+    assert!(db
+        .get_page_evidence("page_t")
+        .await
+        .unwrap()
+        .iter()
+        .any(
+            |e| e.locator.as_deref() == Some("folder::orphan") && e.source_kind == "external_file"
+        ));
+    let token = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap()
+        .token
+        .unwrap();
+    let error = rewrite(&db, &token, BODY_A).await.unwrap_err();
+    assert!(
+        matches!(error, SteepError::Changed(_) | SteepError::Invalid(_)),
+        "{error:?}"
+    );
+    assert_eq!(page(&db, "page_t").await.content, "old body");
+    assert_eq!(db.steep_leases().holder_of("page_t"), None);
+    let token = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap()
+        .token
+        .unwrap();
+    let result = commit(
+        &db,
+        &token,
+        STEEP_ACTION_STILL_ACCURATE,
+        None,
+        &[],
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    assert_eq!(result.outcome, "still_accurate");
+}
+
+#[tokio::test]
+async fn a_rewrite_refuses_citations_that_would_be_historical_on_arrival() {
+    let (db, _dir) = test_db().await;
+    memory(&db, "mem_a", SRC_A).await;
+    memory(&db, "mem_b", SRC_B).await;
+    db.update_memory_space("mem_b", "other").await.unwrap();
+    stale_page(&db, "page_t", &["mem_a", "mem_b"]).await;
+    let before = page(&db, "page_t").await;
+    let held = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    assert_eq!(held.sources.len(), 2);
+    let err = rewrite(&db, held.token.as_deref().unwrap(), BODY_AB)
+        .await
+        .unwrap_err();
+    assert!(err.to_string().contains("source_read_refused"), "{err:?}");
+    let after = page(&db, "page_t").await;
+    assert_eq!(after.version, before.version);
+    assert_eq!(after.content, before.content);
+    assert_eq!(after.source_memory_ids, before.source_memory_ids);
+    assert_eq!(after.stale_reason, before.stale_reason);
+
+    // An uncited reference stays linked without certifying a new sentence.
+    let held = claim(&db, "page_t", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    let done = rewrite(&db, held.token.as_deref().unwrap(), BODY_A)
+        .await
+        .unwrap();
+    assert_eq!(done.outcome, "written");
+    let after = page(&db, "page_t").await;
+    assert_eq!(after.source_memory_ids, before.source_memory_ids);
+    assert_eq!(after.citations.len(), 1);
+    assert_eq!(after.citations[0].status, "verified");
+    assert_eq!(after.citations[0].locator, "mem_a");
 }
 
 #[tokio::test]
@@ -301,7 +607,7 @@ async fn a_note_with_no_sources_left_needs_the_user() {
 #[tokio::test]
 async fn a_removed_source_is_rewritten_out_and_never_waved_through() {
     let (db, _dir) = test_db().await;
-    two_source_page(&db).await;
+    page_with_unreadable_middle_source(&db).await;
     db.delete_by_source_id("memory", "mem_b").await.unwrap();
 
     let claim = claim(&db, "page_t", &ReadScope::Global, None)
@@ -338,7 +644,8 @@ async fn a_removed_source_is_rewritten_out_and_never_waved_through() {
     assert_eq!(done.outcome, "written");
     let after = page(&db, "page_t").await;
     assert_eq!(after.stale_reason, None);
-    assert_eq!(after.source_memory_ids, vec!["mem_a".to_string()]);
+    assert_eq!(after.source_memory_ids, vec!["mem_a", "mem_ab"]);
+    assert_eq!(db.get_page_evidence("page_t").await.unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -505,6 +812,46 @@ async fn a_token_taken_over_after_expiry_is_refused() {
     .await
     .unwrap();
     assert_eq!(done.outcome, "written");
+}
+
+#[tokio::test]
+async fn work_list_uses_link_count_for_rewrite_limit() {
+    let (db, _dir) = test_db().await;
+    memory(&db, "mem_a", SRC_A).await;
+    // Only one linked memory is available for both pages. The rewrite limit
+    // counts links before filtering the ones that can supply text.
+    let unavailable: Vec<_> = (0..STEEP_SOURCE_CAP)
+        .map(|i| format!("missing_{i}"))
+        .collect();
+    let mut ids = vec!["mem_a"];
+    ids.extend(unavailable.iter().map(String::as_str));
+    stale_page(&db, "at_cap", &ids[..STEEP_SOURCE_CAP]).await;
+    stale_page(&db, "over_cap", &ids).await;
+
+    let work = list_work(&db, &ReadScope::Global, |_| true, 10, None, false)
+        .await
+        .unwrap();
+    assert_eq!(work.items.len(), 2);
+    assert!(work.items.iter().all(|item| item.source_count == 1));
+    let at = work
+        .items
+        .iter()
+        .find(|item| item.page_id == "at_cap")
+        .unwrap();
+    assert!(!at.needs_you && at.blocked_reason.is_none());
+    let over = work
+        .items
+        .iter()
+        .find(|item| item.page_id == "over_cap")
+        .unwrap();
+    let claim = claim(&db, "over_cap", &ReadScope::Global, None)
+        .await
+        .unwrap();
+    assert_eq!(claim.plan, STEEP_PLAN_NEEDS_YOU);
+    assert!(claim.note.contains(&STEEP_SOURCE_CAP.to_string()));
+    assert!(over.needs_you);
+    assert_eq!(over.blocked_reason.as_deref(), Some(claim.note.as_str()));
+    assert!(page(&db, "over_cap").await.refresh_blocked_reason.is_none());
 }
 
 #[tokio::test]

@@ -13,8 +13,8 @@ use crate::{
     outbox_routes, page_basis_routes, page_map_routes, page_routes, palace_routes,
     pinned_memory_routes, profile_agents_routes, profile_narrative_routes, refinery_routes,
     repair_read_routes, repair_routes, repo_wiki_routes, routes, security, session_routes,
-    snapshot_routes, source_annotation_routes, source_routes, spaces_routes, steep_new_routes,
-    steep_routes, telemetry_routes, things_routes, truth_guard, websocket,
+    skill_grow, snapshot_routes, source_annotation_routes, source_routes, spaces_routes,
+    steep_new_routes, steep_routes, telemetry_routes, things_routes, truth_guard, websocket,
 };
 use tower_http::cors::{AllowOrigin, Any, CorsLayer};
 use wenlan_core::truth_manifest::Builder;
@@ -71,6 +71,7 @@ pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) 
     let router = crate::sentence_routes::register(router);
     let router = code_basis_routes::register(router);
     let router = crate::original_routes::register(router);
+    let router = crate::page_look_routes::register(router);
     let router = repo_wiki_routes::register(router);
     let router = steep_routes::register(router);
     let router = steep_new_routes::register(router);
@@ -105,14 +106,27 @@ pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) 
     let router = onboarding_routes::register(router);
     let router = websocket::register(router);
     let router = session_routes::register(router);
+    let router = skill_grow::register(router);
+    let router = crate::rulesync_routes::register(router);
+    let router = crate::rulesync_checkout::register(router);
+    let router = crate::rulesync_settings_routes::register(router);
+    let router = crate::skill_registry_routes::register(router);
+    let router = crate::rulesync_registry::register(router);
     let router = things_routes::register(router);
     let router = crate::conversation_routes::register(router);
     let router = telemetry_routes::register(router);
     let router = crate::theme_routes::register(router);
     let router = crate::trust_scan_routes::register(router);
+    let router = crate::team_routes::register(router);
+    let router = crate::person_key::register(router);
+    let router = crate::remote_link_routes::register(router);
+    let router = crate::folder_check_routes::register(router);
 
     router
         .finish()
+        // Static files read no user data and therefore do not belong in the
+        // data-reading route inventory. The same local-browser guard wraps them.
+        .fallback(crate::web_static::handle)
         // Innermost of the three, and `route_layer` rather than `layer`: it
         // resolves the route's marker shape from `MatchedPath`, which only
         // exists after routing.
@@ -123,6 +137,13 @@ pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) 
             },
             truth_guard::guard,
         ))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::team_actor::guard_private_memory,
+        ))
+        // The person marker counts only next to the person key; the key
+        // itself never reaches a handler.
+        .layer(axum::middleware::from_fn(crate::person_key::gate))
         .layer(cors)
         // Outermost: reject cross-origin browser traffic before CORS/handlers.
         .layer(axum::middleware::from_fn(security::guard_local_only))
@@ -164,6 +185,7 @@ pub fn build_repair_router(state: SharedState) -> AppRouter {
         },
         truth_guard::guard,
     ))
+    .layer(axum::middleware::from_fn(crate::person_key::gate))
     .layer(cors)
     .layer(axum::middleware::from_fn(security::guard_local_only))
     .with_state(state)

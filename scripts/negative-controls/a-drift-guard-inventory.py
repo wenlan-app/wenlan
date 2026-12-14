@@ -1006,7 +1006,7 @@ INVENTORY: dict[str, tuple[str, str, str]] = {
     ),
     'release_preflight_contract_rejects_drift_and_side_effects': (
         CONTROL,
-        'c38ed072830cf536',
+        '213c4e14f83b8d04',
         'mutates ci.yml, reads release.yml unmutated, and asserts SOME violation '
         'exists. A release.yml edit can only break it by making the tooth panic '
         '- a YAML parse failure - which the replica reproduces by parsing the '

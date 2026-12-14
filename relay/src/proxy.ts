@@ -14,6 +14,12 @@ export interface QueryGrant {
   generation: number;
   scopes: readonly string[];
   expiresAt: number;
+  /** The client's display name from its grant record (the allowlisted
+   * product name, else the consent-time redirect host; see
+   * client-identity.ts `displayName`). Never the self-declared DCR name or
+   * anything in the request.
+   */
+  app?: string | null;
 }
 
 /** Read fresh from the authoritative store on every request, including DELETE. */
@@ -48,6 +54,10 @@ export interface ProxyOptions {
    * device (503) and from a request-scoped denial (403).
    */
   grantActive?: (route: ConnectorRoute) => Promise<boolean>;
+  /** Whether this grant belongs to a ChatGPT connection, read from the grant's
+   * own record. Asked only for the card button's call; absent means no.
+   */
+  chatGptGrant?: () => Promise<boolean>;
 }
 
 export const QUERY_SCOPE = 'wenlan:query';
@@ -56,9 +66,39 @@ export const WRITE_SCOPE = 'wenlan:write';
  * sets it; it is never in REQUEST_HEADERS, so a client cannot supply it.
  */
 export const ACCESS_HEADER = 'x-wenlan-access';
-const QUERY_TOOLS = new Set(['brief', 'recall', 'get_page_sources']);
+/** Header naming the web app on a whole-library write grant, for the cards
+ * its rule and skill suggestions make. Only forwardQuery sets it, from the
+ * grant record; it is never in REQUEST_HEADERS, so a client cannot supply it.
+ */
+export const APP_HEADER = 'x-wenlan-app';
+/** The app name forwarded for this grant, or null. A name the local side
+ * would refuse (empty, over 64 characters, not printable ASCII) is left out,
+ * so the suggestion is refused for lack of a verified name.
+ */
+export function grantAppName(grant: QueryGrant): string | null {
+  if (!isWriteGrant(grant) || grant.space !== WHOLE_LIBRARY_SPACE) return null;
+  const app = grant.app;
+  return typeof app === 'string' && /^[\x20-\x7e]{1,64}$/.test(app) && app.trim() === app
+    ? app : null;
+}
+/** Read-only tools any grant may call. Must match the MCP server's query-only profile. */
+export const QUERY_TOOLS = new Set(['brief', 'recall', 'get_page_sources', 'read_space_rules']);
 /** Extra tools a write grant may call, beyond QUERY_TOOLS. */
-export const WEB_WRITE_TOOLS = new Set(['read_page', 'list_pages', 'capture', 'write_page', 'rename_page', 'forget', 'delete_page']);
+export const WEB_WRITE_TOOLS = new Set(['report_space_rule_use', 'read_page', 'list_pages', 'capture', 'write_page', 'rename_page', 'forget', 'delete_page', 'update_brief', 'handoff']);
+/** Read and suggest changes to the owner's own rules and skills, only for a whole-library write grant. */
+export const OWNER_TOOLS = new Set(['read_personal_rules', 'propose_personal_rules', 'read_skill', 'save_skill']);
+/** The owner's answer to a waiting rule change, only for a whole-library write
+ * grant. `ask_to_sync_rules` puts the question in front of the person;
+ * `answer_rule_plan` is the card's button. The MCP server counts a yes only
+ * from the host's own prompt or the button's tagged call; the relay passes
+ * the call through unchanged.
+ */
+export const OWNER_ANSWER_TOOLS = new Set(['ask_to_sync_rules', 'answer_rule_plan']);
+/** The card button's tag is ChatGPT's, and any caller can write it. So the
+ * button's call is forwarded only for a ChatGPT connection, whose token only
+ * OpenAI's servers hold; every other client is refused it.
+ */
+export const CARD_BUTTON_TOOL = 'answer_rule_plan';
 const REQUEST_HEADERS = ['accept', 'content-type', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id'];
 const RESPONSE_HEADERS = ['content-type', 'mcp-session-id', 'mcp-protocol-version'];
 const MAX_BODY_BYTES = 64 * 1024;
@@ -323,6 +363,9 @@ export async function readQueryBody(request: Request): Promise<Uint8Array<ArrayB
   return bytes;
 }
 
+/** The card page the MCP server serves for its write tools (MCP Apps). */
+export const UPDATED_CARD_URI = 'ui://wenlan/updated.html';
+
 export const TOOL_UNAVAILABLE_TEXT = 'Wenlan could not reach your local device. Make sure Wenlan is running and the device is online, then try again. This does not mean your authorization was revoked.';
 
 /** An already allowed request, never a notification or malformed RPC id. */
@@ -330,7 +373,7 @@ function unavailableRpc(bytes: Uint8Array): { id: string | number; tool: boolean
   try {
     const rpc = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes));
     if (!rpc || Array.isArray(rpc) || rpc.jsonrpc !== '2.0') return null;
-    if (!['tools/call', 'initialize', 'tools/list', 'ping'].includes(rpc.method)) return null;
+    if (!['tools/call', 'initialize', 'tools/list', 'ping', 'resources/list', 'resources/read'].includes(rpc.method)) return null;
     if (typeof rpc.id === 'string' || (typeof rpc.id === 'number' && Number.isSafeInteger(rpc.id))) {
       return { id: rpc.id, tool: rpc.method === 'tools/call' };
     }
@@ -374,13 +417,27 @@ export function isWriteToolCall(bytes: Uint8Array): boolean {
   }
 }
 
+/** The tool a tools/call names, or null for anything else. */
+function toolCallName(bytes: Uint8Array): string | null {
+  try {
+    const rpc = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes));
+    return rpc?.method === 'tools/call' && typeof rpc.params?.name === 'string' ? rpc.params.name : null;
+  } catch {
+    return null;
+  }
+}
+
 function allowedRpc(bytes: Uint8Array, space: string, write = false): boolean {
   try {
     const rpc = JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(bytes));
     if (!rpc || Array.isArray(rpc) || rpc.jsonrpc !== '2.0') return false;
-    if (['initialize', 'notifications/initialized', 'ping', 'tools/list'].includes(rpc.method)) return true;
+    if (['initialize', 'notifications/initialized', 'ping', 'tools/list', 'resources/list'].includes(rpc.method)) return true;
+    // The one resource is the fixed "Wenlan · N things updated" card page: it
+    // holds no library data, and the result data comes with the tool call.
+    if (rpc.method === 'resources/read') return rpc.params?.uri === UPDATED_CARD_URI;
     const name = rpc.params?.name;
-    if (rpc.method !== 'tools/call' || !(QUERY_TOOLS.has(name) || (write && WEB_WRITE_TOOLS.has(name)))) return false;
+    const owner = write && space === WHOLE_LIBRARY_SPACE && (OWNER_TOOLS.has(name) || OWNER_ANSWER_TOOLS.has(name));
+    if (rpc.method !== 'tools/call' || !(QUERY_TOOLS.has(name) || (write && WEB_WRITE_TOOLS.has(name)) || owner)) return false;
     const args = rpc.params.arguments ?? {};
     if (!args || typeof args !== 'object' || Array.isArray(args)) return false;
     for (const key of ['space', 'domain']) {
@@ -395,6 +452,12 @@ function allowedRpc(bytes: Uint8Array, space: string, write = false): boolean {
   } catch {
     return false;
   }
+}
+
+/** Only a positive answer from the grant's record counts; a missing check or a failed read is a no. */
+async function chatGptCaller(options: ProxyOptions): Promise<boolean> {
+  if (!options.chatGptGrant) return false;
+  try { return await options.chatGptGrant() === true; } catch { return false; }
 }
 
 /** Policy boundary after OAuth verification; not a standalone auth server. */
@@ -418,6 +481,9 @@ export async function forwardQuery(
       return failure(413, 'Invalid or oversized request body');
     }
     if (!allowedRpc(body, grant.space, isWriteGrant(grant))) return failure(403, 'Operation is not authorized');
+    if (toolCallName(body) === CARD_BUTTON_TOOL && !await chatGptCaller(options)) {
+      return failure(403, 'Operation is not authorized');
+    }
   }
 
   // Check revocation after reading the body, not against a pre-upload snapshot.
@@ -459,6 +525,8 @@ export async function forwardQuery(
   headers.set('authorization', `Bearer ${route.backendToken}`);
   // Set from the verified grant only; a client-supplied value was never copied.
   if (isWriteGrant(grant)) headers.set(ACCESS_HEADER, 'write');
+  const app = grantAppName(grant);
+  if (app !== null) headers.set(APP_HEADER, app);
   const lease = responseLease(request, grant, route, options, authorizedAt);
   let upstream: Response;
   try {

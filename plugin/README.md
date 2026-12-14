@@ -1,15 +1,15 @@
 # Wenlan
 
-A living wiki your AI tools write, keep current, and cite. Pages link to their sources and update when those change.
+Docs, skills and rules your AI tools keep current and work from. Each page links to its sources. Open source, and works with your existing Obsidian vault.
 
 Wenlan is local-first. Memories, pages, and session notes live on your machine under `~/.wenlan`, served by a small local daemon. Nothing in this plugin is stored by Anthropic or by the plugin itself.
 
 ## What the plugin contains
 
-- **Skills**: one front door, `/wenlan`, plus `/brief`, `/capture`, `/recall`, and `/handoff`. Setup, page lookup, wiki, lint, curate, and forget are reached by saying them after `/wenlan` and stay out of the slash menu. Knowledge organization and maintenance share the Steep (沉澱) workflow. Each skill talks to the local daemon over HTTP on `127.0.0.1:7878`.
+- **Skills**: one front door, `/wenlan`, plus `/brief`, `/capture`, `/recall`, and `/handoff`. Setup, page lookup, repository docs, lint, curate, and forget are reached by saying them after `/wenlan` and stay out of the slash menu. Knowledge organization and maintenance share the Steep (沉澱) workflow. Each skill talks to the local daemon over HTTP on `127.0.0.1:7878`.
 - **One local MCP server** (`wenlan`), started by `plugin/scripts/wenlan-mcp-runner.sh`. It exposes memory tools, including the internal `distill` operation, to Claude Code and Cowork. User-directed knowledge organization and maintenance use the Steep Skill as their guided workflow. Claude chat on the web ignores local MCP servers.
-- **Two `SessionStart` hooks.** `plugin/hooks/session-context.sh` reads the session id Claude Code passes it, exports `WENLAN_SESSION=claude-code:<id>` for the commands Claude runs, and prints one line so Claude can pass that session when it saves a memory, note, or handoff; Wenlan then shows which conversation a memory or note came from. It makes no network call. `plugin/hooks/check-daemon.sh` probes the local daemon, tells a running daemon that Claude Code is connected (the same `POST /api/agents` the app sends when you connect a tool there, so Claude's first recall already sees your pages; a tool you changed or turned off in Connections stays as it is), and prints at most a few lines: a reminder if the daemon is not running, a count of handoff notes waiting to sync (from the local `wenlan outbox status` command, parsed with `python3`), and a notice if the daemon and plugin versions have drifted apart. It never blocks a session and never installs anything.
-- **A `UserPromptSubmit` hook and a `Stop` hook (Beta, off until you turn the in-chat check on).** `plugin/hooks/prompt-context.sh` sends your prompt to the local daemon (`POST /api/check/context`) and hands Claude the earlier decisions that bear on it, each with its date and a `wenlan://` link. `plugin/hooks/stop-check.sh` sends Claude's latest reply to the local daemon (`POST /api/check`); when the reply goes against something you decided earlier, Claude Code shows you a reminder with the date and a link to where it was decided (at most five a day). Both wait at most one second, parse JSON with `python3`, and print nothing when the check is off, the daemon is not running, or nothing applies.
+- **Three `SessionStart` hooks.** `session-context.sh` carries Claude Code's session id into Wenlan commands, `check-daemon.sh` reports local runtime or version problems without blocking startup and passes on, once, that Wenlan began sharing what your AI tools remember, and `brief-context.sh` quietly brings in each current Brief item's id and one line (about 2,000 tokens at most). The Brief hook prints nothing when Wenlan is unavailable.
+- **A `UserPromptSubmit` hook and two `Stop` hooks.** `prompt-context.sh` hands the AI the remembered facts of the folder's Space that bear on each prompt, plus earlier decisions when the optional in-chat check is on; `stop-check.sh` is the rest of that check. `handoff-reminder.sh` reads the latest assistant usage from Claude Code's local transcript and, once per session after 80%, asks Claude to run the Wenlan handoff before finishing the turn. The context window is the first of `WENLAN_CONTEXT_WINDOW` or `CLAUDE_CODE_AUTO_COMPACT_WINDOW` that is set, else 1M for a `[1m]` model or usage above 200k, and 200k otherwise. These variables apply to Claude Code only: in Codex the reminder reads `model_context_window` from the Codex session file. All stay local and fail quietly when their inputs or Wenlan are unavailable.
 
 ## Setup
 
@@ -20,7 +20,7 @@ Install from the Claude directory, or from the Claude Code marketplace:
 /plugin install wenlan@7xuanlu-wenlan
 ```
 
-Then restart Claude Code and run `/wenlan`. When Wenlan is not ready yet it starts setup, which installs the local runtime if it is missing (macOS Apple Silicon; elsewhere it links the install guide), configures local memory, verifies the MCP round trip, and prints "Wenlan ready". After that, `/capture <something to remember>` or `/brief` is the daily loop.
+Then restart Claude Code and run `/wenlan`. When Wenlan is not ready yet it starts setup, which installs the local runtime if it is missing (macOS Apple Silicon, Linux x64 or ARM64, Windows x64; elsewhere it links the install guide), configures local memory, verifies the MCP round trip, and prints "Wenlan ready". After that, `/capture <something to remember>` or `/brief` is the daily loop.
 
 The first run downloads an embedding model of roughly 210 MB, so allow a few minutes.
 
@@ -31,10 +31,10 @@ Everything the plugin does is listed here so you can decide whether to install i
 | Component | What it runs | Network destination |
 |---|---|---|
 | Skills and MCP server | Read and write memories, pages, and session notes | `127.0.0.1:7878` (the local Wenlan daemon on your machine) |
-| `/wenlan` setup | When the runtime is missing, runs `npx -y wenlan@<pinned version> setup` (macOS Apple Silicon). On other platforms it stops and points you to the install guide | `registry.npmjs.org` (npm package `wenlan`), which downloads release binaries from `github.com/wenlan-app/wenlan/releases` (GitHub serves the files from `objects.githubusercontent.com`) |
+| `/wenlan` setup | When the runtime is missing, runs `npx -y wenlan@<pinned version> setup` (macOS Apple Silicon, Linux x64 or ARM64, Windows x64). On other platforms it stops and points you to the install guide | `registry.npmjs.org` (npm package `wenlan`), which downloads release binaries from `github.com/wenlan-app/wenlan/releases` (GitHub serves the files from `objects.githubusercontent.com`) |
 | MCP runner fallback | If no local `wenlan-mcp` binary exists, runs `npx -y wenlan-mcp@<pinned version>` | `registry.npmjs.org` (npm package `wenlan-mcp`) |
-| `SessionStart` hooks | One health probe of the local daemon, plus the local outbox and version checks above | `127.0.0.1:7878` only (the session hook makes no network call) |
-| `UserPromptSubmit` and `Stop` hooks | When you turn the in-chat check on, send the prompt or the latest reply to the local daemon to check it against your earlier decisions | `127.0.0.1:7878` only |
+| `SessionStart` hooks | Health and version checks, session identity, and the current Brief's one-line items | `127.0.0.1:7878` only (the session-id hook makes no network call) |
+| `UserPromptSubmit` and `Stop` hooks | Remembered facts for each prompt, optional decision checks, plus one local 80% handoff reminder per session | `127.0.0.1:7878` only; reminder state stays under the Wenlan data directory or temporary directory |
 | Local daemon, first start | Downloads the search embedding model (about 210 MB, `Qdrant/bge-base-en-v1.5-onnx-Q`) once | `huggingface.co`. No memory content is sent. If a Hugging Face token is already saved on the machine, the download library attaches it |
 
 No memory content, prompts, or file contents leave your machine through this plugin. The daemon's full privacy notes are in [docs/PRIVACY.md](../docs/PRIVACY.md). Automatic Steep’s model-backed background work is opt-in and configured in the daemon with `wenlan steep configure`. On-demand Steep uses the connected AI tool; user-directed reorganization runs only when requested.
@@ -44,8 +44,8 @@ The MCP runner picks a binary in this order: the `WENLAN_MCP_DEV_BIN` environmen
 ## Where your data lives
 
 ```text
-~/.wenlan/pages/               wiki pages distilled from memories (Markdown)
-~/.wenlan/sessions/            session logs by date (Markdown)
+~/.wenlan/pages/               pages distilled from memories (Markdown)
+~/.wenlan/sessions/            older session logs by date (Markdown; no longer written)
 ~/.wenlan/sessions/_status/    current per-project goals and last-handoff timestamp
 ~/.wenlan/bin/                 installed binaries
 ```
@@ -75,13 +75,14 @@ The daemon stays the single writer and storage owner. The connected AI handles o
 
 - `/wenlan [what you want]` - the front door: say what you want, or type it bare for status and setup
 - `/brief [topic]` - load the Brief for the current Space (optional; not a boot step)
-- `/capture <x>` - save one durable memory in flow, or this conversation as one note on request
+- `/capture <x>` - save one durable memory in flow, or this conversation as one page on request
 - `/recall <q>` - search local memory
-- `/handoff` - end-of-session debrief: captures, session log, Brief update
+- `/handoff` - only when asked (交接, hand off) or at the 80% context reminder: update the Brief
+- `/how-i-work` - read this Space's approved rules before choosing an approach
 - `/wenlan setup` - set up or repair Wenlan (installs the local runtime)
 - `/wenlan lint [deep|repair] [scope]` - diagnose, or resolve all findings safely
 - `/wenlan steep [request] [space:<name>]` - prepare new material, update pages, or arrange existing knowledge around your goal
-- `/wenlan wiki [space:<name>]` - read this repository and write a wiki about it, sized to the repository, each page tied to the code lines it relies on
+- `/wenlan docs [space:<name>]` - read this repository and write docs about it, sized to the repository, each page tied to the code lines it relies on (earlier `/wenlan wiki`)
 - `/wenlan pages [q]` - browse and open distilled pages
 - `/wenlan curate <surface>` - deep audit of captures, revisions or refinements
 - `/wenlan forget <id>` - delete one memory by ID, after confirmation

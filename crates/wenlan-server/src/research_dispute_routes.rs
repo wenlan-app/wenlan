@@ -215,6 +215,7 @@ mod tests {
                 space: None,
                 action: None,
                 limit: None,
+                include_found: false,
             }),
         )
         .await
@@ -231,7 +232,8 @@ mod tests {
                 Query(ListRefinementsQuery {
                     space: Some("Other".into()),
                     action: None,
-                    limit: None
+                    limit: None,
+                    include_found: false
                 })
             )
             .await,
@@ -245,6 +247,7 @@ mod tests {
                 space: None,
                 action: None,
                 limit: None,
+                include_found: false,
             }),
         )
         .await

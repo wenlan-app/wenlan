@@ -1,30 +1,32 @@
 # wenlan-cli
 
-Wenlan's command line. Wenlan is a personal wiki your AI tools keep up to date; the CLI is how you capture, recall, hand off, and keep the pages healthy from a terminal, plus set up and check the local runtime.
+Wenlan's command line. Wenlan holds the docs, skills and rules your AI tools keep current and work from; the CLI is how you capture, recall, hand off, and keep the pages healthy from a terminal, plus set up and check the local runtime.
 
 License: Apache-2.0.
 
 ## Install
 
-Recommended user setup on macOS Apple Silicon:
+One line on macOS Apple Silicon, Linux x64 or ARM64 (glibc), and Windows x64. It needs Node.js 18 or newer:
 
 ```bash
 npx -y wenlan setup
 ```
 
-The setup package downloads `wenlan`, `wenlan-server`, and `wenlan-mcp` into `~/.wenlan/bin/`, configures local memory, starts the background runtime, and verifies status. It currently supports macOS Apple Silicon.
+It downloads `wenlan`, `wenlan-server`, and `wenlan-mcp` for this computer into `~/.wenlan/bin/` (`%USERPROFILE%\.wenlan\bin` on Windows, with the DLLs the daemon loads), checks the download against the release's `SHA256SUMS`, configures local memory, starts the background runtime, and prints its status. After that, `npx wenlan <command>` runs the installed CLI; the last lines of setup say how to put `wenlan` itself on `PATH`.
 
-Linux x64/ARM64 has an automated shell path:
+On Linux with no systemd user session (a container, WSL without systemd, some SSH logins) nothing can keep Wenlan running in the background. Setup starts it for now and says how to start it again after a restart.
+
+Without Node.js on macOS or Linux:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/wenlan-app/wenlan/main/install.sh | bash
 export PATH="$HOME/.wenlan/bin:$PATH"
 wenlan setup --basic
-wenlan background on
+wenlan start
 wenlan status
 ```
 
-Windows x64 users can unpack `wenlan-windows-x64.zip` from [Releases](https://github.com/wenlan-app/wenlan/releases/latest) into a directory on `PATH`. Keep the bundled `onnxruntime.dll` beside the three `.exe` files, then run the same three `wenlan` commands.
+Without Node.js on Windows, unpack `wenlan-windows-x64.zip` from [Releases](https://github.com/wenlan-app/wenlan/releases/latest) as a unit into a directory on `PATH`, then run the same three `wenlan` commands.
 
 ### macOS Intel
 
@@ -117,6 +119,42 @@ wenlan pages "project roadmap" --print
 
 `--print` writes the page text and the memories it was written from to the terminal instead of opening it. If the query matches more than one page, it lists them and asks you to narrow the query. With `--format json` it prints one object with `page` and `sources`.
 
+**Change pages from the terminal**
+
+Everything an AI tool can do to a page through the MCP server, under the same names. A page is named by its title, part of its title, or its id; if more than one page matches, the command lists them and stops.
+
+```bash
+wenlan pages read "project roadmap"
+wenlan pages write --title "Project roadmap" --file roadmap.md
+wenlan pages write "project roadmap" --file roadmap.md   # replace the text
+wenlan pages rename "project roadmap" "Roadmap 2027"
+wenlan pages move "Roadmap 2027" plans/2027               # folders are created as needed
+wenlan pages history "Roadmap 2027"
+wenlan pages restore "Roadmap 2027" <version>
+wenlan pages links "Roadmap 2027"
+```
+
+These commands act as an AI tool does, so the same limits apply. `wenlan pages delete` cannot remove a page a person wrote; delete those in the app.
+
+**`wenlan memories pending | confirm | forget | history`**
+
+```bash
+wenlan memories pending
+wenlan memories confirm <id>
+wenlan memories forget <id>
+```
+
+**`wenlan tool`**
+
+The full tool list the MCP server offers, callable by name. Use it for anything that has no command of its own yet.
+
+```bash
+wenlan tool list
+wenlan tool show write_page
+wenlan tool call list_pages limit=5
+wenlan tool call write_page --json '{"title":"Notes","content":"Hello"}'
+```
+
 **`wenlan curate`**
 
 Walk pending revisions (conflicts / merges) awaiting your accept or dismiss.
@@ -133,9 +171,19 @@ Check the health of memories, pages, and the running Wenlan; report, then resolv
 wenlan lint
 ```
 
+**`wenlan init`**
+
+Run it once inside a git repository. It makes a Space named after the repository, ties the two, and offers to connect the AI tools it finds. The first time, it also asks whether to open a pull request every day (Enter means yes; `wenlan repo bind --daily off` stops it). After that the terminal and AI tools started in that folder use that Space; `wenlan status` shows which one.
+
+```bash
+cd ~/Repos/acme-api
+wenlan init
+wenlan status
+```
+
 **`wenlan spaces`**
 
-Manage memory spaces (buckets).
+Manage Spaces by hand. `wenlan init` covers the usual case.
 
 ```bash
 wenlan spaces list
@@ -143,6 +191,16 @@ wenlan spaces add ideas --default
 wenlan spaces show career
 wenlan spaces default work
 wenlan spaces move scratch career
+```
+
+**`wenlan team`**
+
+Run a team server (invite people, share Spaces) or join one with an invite link.
+
+```bash
+wenlan team status
+wenlan team invite Ana --access Work --access Notes:read --url https://wenlan.example.com
+wenlan team join "https://wenlan.example.com/join#wlt_…"
 ```
 
 ### Setup
@@ -169,15 +227,15 @@ wenlan setup --anthropic-api-key-env ANTHROPIC_API_KEY
 
 **`wenlan background <on|off>` and `wenlan restart`**
 
-Start or stop the per-user background runtime. `wenlan background off` stops the current daemon while preserving its login registration and writes `<data root>/autostart.off`, so recovery will not start it again. Run `wenlan background on` to remove the marker and start it again; it waits up to 10 s for the daemon to answer before saying "started" and, on macOS, reports an error the daemon logged during this start (never one left over from an earlier run). Most users run `wenlan background on` once after setup and `wenlan restart` after upgrades installed outside `wenlan setup`.
+Start or stop the per-user background runtime. `wenlan open` is the everyday command: it starts Wenlan if it is off, then opens it. `wenlan start` keeps Wenlan running without opening anything (servers, login) and prints `Wenlan is running at <address>`; it waits up to 10 s for the daemon to answer before saying so and, on macOS, reports an error the daemon logged during this start (never one left over from an earlier run). `wenlan stop` stops the current daemon and its menu bar icon while preserving its login registration, and writes `<data root>/autostart.off`, so recovery will not start it again. Run `wenlan start` to remove the marker and start it again. The daemon runs the icon (a menu bar icon on macOS, a tray icon elsewhere) as its own child, so `wenlan start` shows it and `wenlan stop` ends it. `wenlan start --no-menubar` starts without the icon and keeps it hidden until a plain `wenlan start`. Most users run `wenlan start` once after setup and `wenlan restart` after upgrades installed outside `wenlan setup`.
 
 ```bash
-wenlan background on
-wenlan background off
+wenlan start
+wenlan stop
 wenlan restart
 ```
 
-**`wenlan steep <status|configure|disable>`**
+**`wenlan steep <status|configure|disable|run>`**
 
 Models and provider keys are capability only; they do not authorize automatic
 model calls. Inspect the two job groups, confirm exact hard-pinned sources, or
@@ -187,7 +245,13 @@ turn model-backed background work off while keeping providers installed:
 wenlan steep status
 wenlan steep configure --everyday on-device --synthesis on-device
 wenlan steep disable
+wenlan steep run
 ```
+
+`run` does one full pass now instead of waiting for the background: it
+organizes what came in and writes new pages from it with the page model chosen
+in `configure`, then says how many pages it made. With no page model chosen it
+writes nothing and says so.
 
 `configure` shows what each job does and discloses cloud cost/data transfer or
 on-device CPU/GPU/RAM use before confirmation. An unavailable hard pin pauses;
@@ -231,7 +295,10 @@ Configure Wenlan MCP for a supported client. This is the MCP-only path for Claud
 wenlan connect claude-code
 wenlan connect codex
 wenlan connect cursor --dry-run
+wenlan connect cursor --all-tools
 ```
+
+The client is given the 23 everyday tools: reading and searching, the approved working rules and saving one the person asks for, the skills Wenlan holds and the search for more, saving, writing and reshaping pages, and writing pages on demand. A client loads every listed tool into each conversation, and the full list of 63 is more than twice the size. `--all-tools` lists them all (health checks and repairs, review queues, entities, folders, version history); without it they are still one `wenlan tool call <name>` away in a terminal.
 
 Supported clients: `claude-code`, `codex`, `gemini`, `cursor`, `claude-desktop`, `vscode`.
 
@@ -283,6 +350,52 @@ This section is generated from the same definitions that produce `wenlan --help`
 
 **Daily**
 
+### `wenlan open`
+
+Start Wenlan if it is off, then open it.
+
+```text
+wenlan open [OPTIONS]
+```
+
+Options:
+
+- `--target <TARGET>`: Open a specific page, review, search, or capture.
+- `--default <WHERE>`: Choose where the menu bar icon opens Wenlan: auto, app or web. Possible values: `app`, `web`, `auto`.
+
+### `wenlan capture`
+
+Capture a memory. Provide text positionally, or use --file, or pipe via stdin.
+
+```text
+wenlan capture [OPTIONS] [TEXT]
+```
+
+Arguments:
+
+- `[TEXT]`: Content text. If omitted and --file unset, read from stdin.
+
+Options:
+
+- `-f, --file <FILE>`: Read content from a file.
+- `-t, --type <MEMORY_TYPE>`: Memory type (e.g. fact, decision).
+
+### `wenlan recall`
+
+Find the memories and pages that match a query.
+
+```text
+wenlan recall [OPTIONS] <QUERY>...
+```
+
+Arguments:
+
+- `<QUERY>...`: Query to recall memories for.
+
+Options:
+
+- `-l, --limit <LIMIT>`: Max memories to return. Default: `10`.
+
 ### `wenlan brief`
 
 Read the current Space Brief, optionally with related context.
@@ -294,6 +407,10 @@ wenlan brief [OPTIONS] [TOPIC] [COMMAND]
 Arguments:
 
 - `[TOPIC]`: Optional topic for a separately-labelled same-Space recall.
+
+Options:
+
+- `--all`: Print every item instead of the newest few.
 
 #### `wenlan brief update`
 
@@ -327,42 +444,398 @@ Show the Brief as it stood after one past update.
 wenlan brief show [OPTIONS] --version <VERSION>
 ```
 
-### `wenlan capture`
+### `wenlan handoff`
 
-Capture a memory. Provide text positionally, or use --file, or pipe via stdin.
+Hand off work through the Space Brief; keeps a project file if Wenlan is down.
 
 ```text
-wenlan capture [OPTIONS] [TEXT]
+wenlan handoff [OPTIONS] --file <JSON_FILE>
+       wenlan handoff [OPTIONS] <COMMAND>
+```
+
+Options:
+
+- `--file <JSON_FILE>`: Read a HandoffRequest or wenlan.handoff.v1 file.
+
+#### `wenlan handoff import-pending`
+
+Import pending handoff files from this project's root.
+
+```text
+wenlan handoff import-pending [OPTIONS]
+```
+
+### `wenlan rules`
+
+Read and save working rules for a Space, or manage your personal AI-tool setup.
+
+```text
+wenlan rules [OPTIONS] [COMMAND]
+```
+
+#### `wenlan rules merge-pages`
+
+Preview moving page rules into shared rules and confirm at a terminal.
+
+```text
+wenlan rules merge-pages [OPTIONS]
+```
+
+#### `wenlan rules shared`
+
+The shared personal rules that apply across tools.
+
+```text
+wenlan rules shared [OPTIONS] <COMMAND>
+```
+
+##### `wenlan rules shared show`
+
+Show the complete current text for this layer.
+
+```text
+wenlan rules shared show [OPTIONS]
+```
+
+##### `wenlan rules shared propose`
+
+Propose one atomic plan. Repeat `--edit LAYER=FILE` for every layer; LAYER is `shared`, `tool:NAME` or `read-when-needed:NAME`. Every layer must be named explicitly.
+
+```text
+wenlan rules shared propose [OPTIONS] --edit <LAYER=FILE>
+```
+
+Options:
+
+- `--edit <LAYER=FILE>`: Explicit layer and UTF-8 text file, e.g. `shared=rules.md`, `tool:claude=claude.md` or `read-when-needed:pr-proof=pr-proof.md`. Repeat to make one multi-layer plan.
+
+##### `wenlan rules shared apply`
+
+Review a fresh copy of the full plan and apply it after typing `yes`.
+
+```text
+wenlan rules shared apply [OPTIONS] <PLAN_ID>
 ```
 
 Arguments:
 
-- `[TEXT]`: Content text. If omitted and --file unset, read from stdin.
+- `<PLAN_ID>`: Plan ID printed by a propose command.
 
-Options:
+#### `wenlan rules tool`
 
-- `-f, --file <FILE>`: Read content from a file.
-- `-t, --type <MEMORY_TYPE>`: Memory type (e.g. fact, decision).
-
-### `wenlan recall`
-
-Recall scored memories for a query, plus the compiled pages that match it.
+Rules that belong to one named tool.
 
 ```text
-wenlan recall [OPTIONS] <QUERY>
+wenlan rules tool [OPTIONS] <NAME> <COMMAND>
 ```
 
 Arguments:
 
-- `<QUERY>`: Query to recall memories for.
+- `<NAME>`: Tool name, for example `claude` or `codex`.
+
+##### `wenlan rules tool show`
+
+Show the complete current text for this layer.
+
+```text
+wenlan rules tool <NAME> show [OPTIONS]
+```
+
+##### `wenlan rules tool propose`
+
+Propose one atomic plan. Repeat `--edit LAYER=FILE` for every layer; LAYER is `shared`, `tool:NAME` or `read-when-needed:NAME`. Every layer must be named explicitly.
+
+```text
+wenlan rules tool <NAME> propose [OPTIONS] --edit <LAYER=FILE>
+```
 
 Options:
 
-- `-l, --limit <LIMIT>`: Max memories to return. Default: `10`.
+- `--edit <LAYER=FILE>`: Explicit layer and UTF-8 text file, e.g. `shared=rules.md`, `tool:claude=claude.md` or `read-when-needed:pr-proof=pr-proof.md`. Repeat to make one multi-layer plan.
+
+##### `wenlan rules tool apply`
+
+Review a fresh copy of the full plan and apply it after typing `yes`.
+
+```text
+wenlan rules tool <NAME> apply [OPTIONS] <PLAN_ID>
+```
+
+Arguments:
+
+- `<PLAN_ID>`: Plan ID printed by a propose command.
+
+#### `wenlan rules read-when-needed`
+
+Long rules the AI reads only when their `When:` applies.
+
+```text
+wenlan rules read-when-needed [OPTIONS] <COMMAND>
+```
+
+##### `wenlan rules read-when-needed list`
+
+List the rules: name, when, tools and where the text is delivered.
+
+```text
+wenlan rules read-when-needed list [OPTIONS]
+```
+
+##### `wenlan rules read-when-needed item`
+
+One rule by name.
+
+```text
+wenlan rules read-when-needed item [OPTIONS] <NAME> <COMMAND>
+```
+
+Arguments:
+
+- `<NAME>`: Lowercase letters, digits and dashes, for example `pr-proof`.
+
+###### `wenlan rules read-when-needed item show`
+
+Show the rule as a `When:` line, optional `Only:` line and text.
+
+```text
+wenlan rules read-when-needed item <NAME> show [OPTIONS]
+```
+
+###### `wenlan rules read-when-needed item propose`
+
+Propose adding or replacing the rule from a UTF-8 file in that shape.
+
+```text
+wenlan rules read-when-needed item <NAME> propose [OPTIONS] --file <FILE>
+```
+
+Options:
+
+- `--file <FILE>`
+
+###### `wenlan rules read-when-needed item remove`
+
+Propose deleting the rule.
+
+```text
+wenlan rules read-when-needed item <NAME> remove [OPTIONS]
+```
+
+###### `wenlan rules read-when-needed item apply`
+
+Review a fresh copy of the full plan and apply it after typing `yes`.
+
+```text
+wenlan rules read-when-needed item <NAME> apply [OPTIONS] <PLAN_ID>
+```
+
+Arguments:
+
+- `<PLAN_ID>`: Plan ID printed by a propose command.
+
+#### `wenlan rules history`
+
+Browse and restore confirmed personal rule versions.
+
+```text
+wenlan rules history [OPTIONS] <COMMAND>
+```
+
+##### `wenlan rules history list`
+
+List confirmed personal rule versions.
+
+```text
+wenlan rules history list [OPTIONS]
+```
+
+##### `wenlan rules history show`
+
+Show all rule text in a confirmed version.
+
+```text
+wenlan rules history show [OPTIONS] <VERSION_ID>
+```
+
+Arguments:
+
+- `<VERSION_ID>`: Version ID from `wenlan rules history list`.
+
+##### `wenlan rules history restore`
+
+Propose restoring a version, then review and confirm the new plan.
+
+```text
+wenlan rules history restore [OPTIONS] <VERSION_ID>
+```
+
+Arguments:
+
+- `<VERSION_ID>`: Version ID from `wenlan rules history list`.
+
+#### `wenlan rules add`
+
+Save a rule your AI tools follow from now on (what an AI tool does with add_rule).
+
+```text
+wenlan rules add [OPTIONS] <TEXT>
+```
+
+Arguments:
+
+- `<TEXT>`: The rule, as one sentence.
+
+Options:
+
+- `--every-space`: Save it for every Space instead of this one. Not with --space.
+- `--kind <KIND>`: Save it as a decision or a pitfall instead of a rule. Possible values: `rule`, `decision`, `pitfall`.
+
+#### `wenlan rules remove`
+
+Remove a rule saved this way, by the id `wenlan rules` prints (remove_rule).
+
+```text
+wenlan rules remove [OPTIONS] <ID>
+```
+
+Arguments:
+
+- `<ID>`: The rule's id, as `wenlan rules` prints it.
+
+#### `wenlan rules shared-edits`
+
+Confirm or decline edits to team and project rule sections.
+
+```text
+wenlan rules shared-edits [OPTIONS]
+```
+
+#### `wenlan rules on`
+
+Turn on personal tool sync for this data root.
+
+```text
+wenlan rules on [OPTIONS]
+```
+
+#### `wenlan rules off`
+
+Turn off personal tool sync without restoring files.
+
+```text
+wenlan rules off [OPTIONS]
+```
+
+#### `wenlan rules weekly`
+
+Learn from the week: once a week, at night, what you told your tools more than once becomes a rule. Wenlan tells you after, with Undo. With no answer it says whether this is on.
+
+```text
+wenlan rules weekly [OPTIONS] [STATE]
+```
+
+Arguments:
+
+- `[STATE]` Possible values: `on`, `off`.
+
+#### `wenlan rules adopt`
+
+Bring in your personal AI-tool setup and preview the changes.
+
+```text
+wenlan rules adopt [OPTIONS]
+```
+
+Options:
+
+- `--dry-run`: Preview the changes, or list the installed files while offline.
+- `--confirm <CONFIRM>`: Confirm the plan shown to the person.
+
+#### `wenlan rules undo-bring-in`
+
+Undo the rules moved by Bring in, while that Undo is still available.
+
+```text
+wenlan rules undo-bring-in [OPTIONS] <ID>
+```
+
+Arguments:
+
+- `<ID>`: The Undo id printed after Bring in.
+
+#### `wenlan rules share`
+
+Share your rule lines, skills, commands, subagents, MCP servers and hooks with every managed tool that supports them.
+
+```text
+wenlan rules share [OPTIONS]
+```
+
+Options:
+
+- `--dry-run`: Preview what each tool would get.
+- `--details`: Show every item in the preview.
+- `--keep-rule <N[,N]>`: Keep numbered rule lines in their own tools.
+- `--confirm <CONFIRM>`: Confirm the plan shown to the person.
+
+#### `wenlan rules status`
+
+Status of the personal setup in each tool.
+
+```text
+wenlan rules status [OPTIONS]
+```
+
+Options:
+
+- `--sync`: Check for edits and sync approved content now.
+
+#### `wenlan rules review`
+
+To review: list changes, or answer one item.
+
+Skill proposals and updates also accept `dismiss`. A plan that waits for your yes (such as taking out the heading) takes just its ID; you type yes or no when asked. The start of an ID is enough when no other item starts the same way. An ID alone, at your own terminal, shows that item whole.
+
+```text
+wenlan rules review [OPTIONS] [ID] [ANSWER]
+```
+
+Arguments:
+
+- `[ID]`: The ID shown by `wenlan rules review`, or its start.
+- `[ANSWER]` Possible values: `tool-only` (Keep the change in that tool only (`keep-removed` for a removed file, `keep-own-version` for a file that no longer holds the shared rules)), `all-tools` (Use the change in all tools (`update` for an AI tool's change to a skill Wenlan holds)), `revert` (Put the tool back to the earlier version (`put-back` for a removed file, or to put the shared rules back in a file)), `undo` (Take back a change Wenlan made by itself (UX-SKILL-51)), `accept` (`spaces` only: say yes to the new rules of one Space), `accept-all` (`spaces` only: say yes for the whole library), `no` (`spaces` only: leave the new rules out).
+
+Options:
+
+- `--file <PATH>`: Choose the source file when a proposal contains competing edits.
+
+#### `wenlan rules use-shared-again`
+
+Use the shared rules again in one tool that keeps its own version. Only that tool's rule file changes; you type y when asked.
+
+```text
+wenlan rules use-shared-again [OPTIONS] <TOOL>
+```
+
+Arguments:
+
+- `<TOOL>`: The tool, for example `claude-code` or `codex`.
+
+Options:
+
+- `--dry-run`: Show what would be written, without changing anything.
+
+#### `wenlan rules restore`
+
+Restore the original tool setup and keep rules you added.
+
+```text
+wenlan rules restore [OPTIONS]
+```
 
 ### `wenlan pages`
 
-Browse distilled pages, open one in your editor by title query, or lock a page so machine updates wait for your review.
+List pages or open one by title; read, write, rename, move, delete or restore one (read, write, rename, delete, move, history, restore, links, lock, unlock).
 
 ```text
 wenlan pages [OPTIONS] [QUERY]
@@ -371,7 +844,7 @@ wenlan pages [OPTIONS] [QUERY]
 
 Arguments:
 
-- `[QUERY]`: Title/filename substring. Omit to list pages newest-first.
+- `[QUERY]`: Title/filename substring. Omit (or say `list`) to list pages newest-first. For a page titled "list", add --print or --resolve-id.
 
 Options:
 
@@ -403,12 +876,924 @@ Arguments:
 
 - `<PAGE_ID>`: The page's id (see `wenlan pages <query> --resolve-id`).
 
+#### `wenlan pages read`
+
+Print a page: its title, text and sources (the read_page tool).
+
+```text
+wenlan pages read [OPTIONS] <PAGE>
+```
+
+Arguments:
+
+- `<PAGE>`: The page's title, part of it, or its id.
+
+#### `wenlan pages write`
+
+Create a page, or replace the text of an existing one (the write_page tool). Text comes from --file or stdin.
+
+```text
+wenlan pages write [OPTIONS] [PAGE]
+```
+
+Arguments:
+
+- `[PAGE]`: An existing page to replace: its title, part of it, or its id. Leave out to create a page.
+
+Options:
+
+- `--title <TITLE>`: Title for a new page.
+- `--file <PATH>`: Read the text from this file instead of stdin.
+- `--summary <SUMMARY>`: One-sentence summary.
+
+#### `wenlan pages rename`
+
+Change a page's title; links to it follow (the rename_page tool).
+
+```text
+wenlan pages rename [OPTIONS] <PAGE> <TITLE>
+```
+
+Arguments:
+
+- `<PAGE>`: The page's title, part of it, or its id.
+- `<TITLE>`: The new title.
+
+#### `wenlan pages delete`
+
+Delete a page (the delete_page tool). Asks first.
+
+```text
+wenlan pages delete [OPTIONS] <PAGE>
+```
+
+Arguments:
+
+- `<PAGE>`: The page's title, part of it, or its id.
+
+Options:
+
+- `-y, --yes`: Do not ask.
+
+#### `wenlan pages move`
+
+Move a page into a folder; "" is the top level (the move_page tool).
+
+```text
+wenlan pages move [OPTIONS] <PAGE> <FOLDER>
+```
+
+Arguments:
+
+- `<PAGE>`: The page's title, part of it, or its id.
+- `<FOLDER>`: Destination folder path.
+
+#### `wenlan pages history`
+
+List a page's versions, newest first (the get_page_revisions tool).
+
+```text
+wenlan pages history [OPTIONS] <PAGE>
+```
+
+Arguments:
+
+- `<PAGE>`: The page's title, part of it, or its id.
+
+#### `wenlan pages restore`
+
+Put an earlier version of a page back (the restore_page_version tool).
+
+```text
+wenlan pages restore [OPTIONS] <PAGE> <VERSION>
+```
+
+Arguments:
+
+- `<PAGE>`: The page's title, part of it, or its id.
+- `<VERSION>`: The version to put back, as `wenlan pages history` lists it.
+
+#### `wenlan pages links`
+
+Show the pages this page links to and the pages linking to it (the get_page_links tool).
+
+```text
+wenlan pages links [OPTIONS] <PAGE>
+```
+
+Arguments:
+
+- `<PAGE>`: The page's title, part of it, or its id.
+
+**Start**
+
+### `wenlan setup`
+
+Set Wenlan up and connect the AI tools on this computer; optionally a local model or an Anthropic key.
+
+```text
+wenlan setup [OPTIONS]
+```
+
+Options:
+
+- `--basic`: Set up without a model or API key.
+- `--model <MODEL_ID>`: Download and select a local model, for example qwen3.5-4b.
+- `--anthropic-api-key-env <ENV_VAR>`: Read an Anthropic key from this environment variable.
+- `-y, --yes`: Skip confirmation prompts where possible.
+- `--details`: Show the full Codex hooks preview and share details.
+- `--keep-rule <N[,N]>`: Keep numbered rule lines in their own tools during sharing.
+- `--config-only`: Write the settings only: connect no AI tool and ask nothing.
+
+### `wenlan init`
+
+Set this repository up: a Space named after it, tied to it, and your AI tools connected.
+
+```text
+wenlan init [OPTIONS]
+```
+
+### `wenlan status`
+
+Check whether Wenlan is running, and which Space this folder uses.
+
+```text
+wenlan status [OPTIONS]
+```
+
+**Team**
+
+### `wenlan team`
+
+Work with a team: start one here, invite people, or join with an invite link.
+
+Publication commands:
+  draft         Prepare a private publication draft.
+  publish       Review and publish a personal item.
+  withdraw      Withdraw a team item and its revisions.
+  create-space  Create a team Space for published pages.
+  grant         Set a member's team-library access.
+
+```text
+wenlan team [OPTIONS] <COMMAND>
+```
+
+#### `wenlan team draft`
+
+Prepare a private team publication draft from your personal library.
+
+```text
+wenlan team draft [OPTIONS] <KIND> <ID>
+```
+
+Arguments:
+
+- `<KIND>` Possible values: `page`, `memory`.
+- `<ID>`
+
+#### `wenlan team publish`
+
+Review and publish a personal item from the team host's terminal.
+
+```text
+wenlan team publish [OPTIONS] <KIND> <ID>
+```
+
+Arguments:
+
+- `<KIND>` Possible values: `page`, `memory`.
+- `<ID>`: ID in this computer's personal library.
+
+Options:
+
+- `--space-id <SPACE_ID>`: Destination Space ID. Omit to publish directly to the team.
+- `--brief`: Publish the page as the Brief for this destination.
+- `--text <TEXT>`: A local JSON file containing edited title and body.
+- `--redactions <REDACTIONS>`: A local JSON object mapping personal source IDs to edited title and body. Sources still require selection during review.
+
+#### `wenlan team withdraw`
+
+Withdraw a team item and its revisions from this host.
+
+```text
+wenlan team withdraw [OPTIONS] <ITEM_ID>
+```
+
+Arguments:
+
+- `<ITEM_ID>`
+
+#### `wenlan team create-space`
+
+Create a group for team pages and memories without sharing a personal Space.
+
+```text
+wenlan team create-space [OPTIONS] <NAME>
+```
+
+Arguments:
+
+- `<NAME>`
+
+Options:
+
+- `--restricted`: Require a grant for this Space.
+
+#### `wenlan team grant`
+
+Set a member's team-wide library grant. Their Space grants are separate.
+
+```text
+wenlan team grant [OPTIONS] <MEMBER> <ACCESS>
+```
+
+Arguments:
+
+- `<MEMBER>`
+- `<ACCESS>` Possible values: `read`, `write`, `none`.
+
+#### `wenlan team start`
+
+Start a team on this computer: others reach it with an invite link.
+
+```text
+wenlan team start [OPTIONS] <NAME>
+```
+
+Arguments:
+
+- `<NAME>`: The team's name, such as the company's. Everyone on it sees it.
+
+Options:
+
+- `--as <YOUR NAME>`: Your own name, as the team sees what you write. Left out, the name you already have in Wenlan.
+- `--url <URL>`: The address others reach this computer at, put in every invite link. Left out, Wenlan picks one: its Tailscale address first, else its address on the local network. A loopback address (`http://127.0.0.1:<PORT>`, `localhost`) keeps the team on this computer only: nothing else on the network can reach it.
+- `--port <PORT>`: The port the team listens on. Left out, 7879.
+
+#### `wenlan team stop`
+
+Stop letting the team reach this computer. The team, its people and Spaces stay; `wenlan team start` turns it on again.
+
+```text
+wenlan team stop [OPTIONS]
+```
+
+#### `wenlan team status`
+
+Show the team this computer runs (its people and Spaces) and the teams it has joined.
+
+```text
+wenlan team status [OPTIONS]
+```
+
+#### `wenlan team rename`
+
+Name the team; every member's Wenlan shows the name.
+
+```text
+wenlan team rename [OPTIONS] <NAME>
+```
+
+Arguments:
+
+- `<NAME>`: The team's name, such as the company's.
+
+#### `wenlan team invite`
+
+Invite someone: add them and print their invite link once.
+
+```text
+wenlan team invite [OPTIONS] <NAME>
+```
+
+Arguments:
+
+- `<NAME>`: The person's name.
+
+Options:
+
+- `--access <SPACE[:read]>`: A Space they can use, `Space` for read and write or `Space:read` for read only. Repeat for more Spaces. Left out, they get the Spaces open to everyone on the team.
+- `--url <URL>`: The address their computer reaches this one at, put in the invite link. Left out, the address the team was started with.
+
+#### `wenlan team update`
+
+Rename a member or replace the Spaces they can use.
+
+```text
+wenlan team update [OPTIONS] <MEMBER>
+```
+
+Arguments:
+
+- `<MEMBER>`: The member's name, or their id from `wenlan team status --format json`.
+
+Options:
+
+- `--name <NAME>`: The new name.
+- `--access <SPACE[:read]>`: A Space the member can use, `Space` or `Space:read`. Repeat for more; the list replaces the current one.
+
+#### `wenlan team remove`
+
+Remove a member: their key stops working at once.
+
+```text
+wenlan team remove [OPTIONS] <MEMBER>
+```
+
+Arguments:
+
+- `<MEMBER>`: The member's name, or their id from `wenlan team status --format json`.
+
+#### `wenlan team role`
+
+Make a member an admin of the team, or an ordinary member again, after you type yes. An admin accepts offered changes to the team's rules and locks safety or permission rules, from their own computer.
+
+```text
+wenlan team role [OPTIONS] <MEMBER> <ROLE>
+```
+
+Arguments:
+
+- `<MEMBER>`: The member's name, or their id from `wenlan team status --format json`.
+- `<ROLE>`: `admin`, or `member` to take it back. Possible values: `admin` (An admin of the team), `member` (An ordinary member again).
+
+#### `wenlan team new-key`
+
+Give a member a new invite link; the old one stops working.
+
+```text
+wenlan team new-key [OPTIONS] <MEMBER>
+```
+
+Arguments:
+
+- `<MEMBER>`: The member's name, or their id from `wenlan team status --format json`.
+
+Options:
+
+- `--url <URL>`: The address the member's computer reaches this one at, put in the invite link. Left out, the address the team was started with.
+
+#### `wenlan team share`
+
+Change access to an existing hosted Space.
+
+```text
+wenlan team share [OPTIONS] <SPACE>
+```
+
+Arguments:
+
+- `<SPACE>`: Existing hosted Space name.
+
+Options:
+
+- `--everyone <ACCESS>`: Open it to everyone on the team, now and when invited later: `--everyone` to read and write, `--everyone read` to read only, `--everyone nobody` to take that back. Left out, only the people given it with `--access` can use it.
+
+#### `wenlan team join`
+
+Join a team with an invite link: its published pages show in the Wenlan app right away, read live from the team. Older shared Spaces open to you are synced to this computer.
+
+```text
+wenlan team join [OPTIONS] <INVITE LINK>
+```
+
+Arguments:
+
+- `<INVITE LINK>`: The invite link you were sent (`https://…/join#wlt_…`).
+
+Options:
+
+- `--server-space <SERVER_SPACE>`: Take only this Space of the team (not `--space`, which picks a Space on this computer).
+- `--as <LOCAL_SPACE>`: The Space's name on this computer. Left out, the team's name for it.
+- `--list`: Only show the Spaces the link opens; join nothing.
+
+#### `wenlan team leave`
+
+Leave a team you joined: its Spaces stop syncing here. The pages already on this computer stay.
+
+```text
+wenlan team leave [OPTIONS] [TEAM]
+```
+
+Arguments:
+
+- `[TEAM]`: The team's name or its server's address. Not needed when this computer is on one team.
+
+#### `wenlan team keys`
+
+List the AI tools you connected to a team with `wenlan login`.
+
+```text
+wenlan team keys [OPTIONS]
+```
+
+Options:
+
+- `--team <TEAM>`: The team's name or its server's address. Left out, every team this computer joined.
+
+#### `wenlan team revoke-key`
+
+Remove an AI tool you connected: it stops working at its next request.
+
+```text
+wenlan team revoke-key [OPTIONS] <ID>
+```
+
+Arguments:
+
+- `<ID>`: The tool's id, from `wenlan team keys`.
+
+Options:
+
+- `--team <TEAM>`: The team's name or its server's address. Not needed when this computer is on one team.
+
+#### `wenlan team rules`
+
+Review the team-wide Rules and each Space's Rules this team host keeps.
+
+```text
+wenlan team rules [OPTIONS] <COMMAND>
+```
+
+##### `wenlan team rules shared`
+
+Show the approved text of each Rules page this team host keeps.
+
+```text
+wenlan team rules shared [OPTIONS]
+```
+
+##### `wenlan team rules received`
+
+Show the team Rules this computer received from each team you are on.
+
+```text
+wenlan team rules received [OPTIONS]
+```
+
+##### `wenlan team rules everywhere`
+
+Keep a team's Everywhere rules in your AI tools' rule files on this computer (on, the default), or keep them out (off).
+
+```text
+wenlan team rules everywhere [OPTIONS] <SWITCH>
+```
+
+Arguments:
+
+- `<SWITCH>` Possible values: `on`, `off`.
+
+Options:
+
+- `--team <NAME>`: The team's name or address; needed when you are on more than one team.
+
+##### `wenlan team rules share`
+
+Share one `##` group of your own rules with the team, after you type yes.
+
+```text
+wenlan team rules share [OPTIONS] --rule <HEADING>
+```
+
+Options:
+
+- `--rule <HEADING>`: The group's heading, without `##`.
+- `--space <NAME>`: A team Space, or `everyone` for the whole team. Default: `everyone`.
+
+##### `wenlan team rules unshare`
+
+Take a shared group back off the team's Rules, after you type yes.
+
+```text
+wenlan team rules unshare [OPTIONS] --rule <HEADING>
+```
+
+Options:
+
+- `--rule <HEADING>`: The group's heading, without `##`.
+- `--space <NAME>`: A team Space, or `everyone` for the whole team. Default: `everyone`.
+
+##### `wenlan team rules proposals`
+
+List the changes to the team's Rules waiting for review: on the team host, or on the computer of the team's owner or an admin.
+
+```text
+wenlan team rules proposals [OPTIONS] [COMMAND]
+```
+
+###### `wenlan team rules proposals decide`
+
+Show one change, then accept it or set it aside (not now) after you type yes.
+
+```text
+wenlan team rules proposals decide [OPTIONS] <--accept|--not-now> <ID>
+```
+
+Arguments:
+
+- `<ID>`: The change's ID, from `wenlan team rules proposals`.
+
+Options:
+
+- `--accept`: Make this text the Space's Rules.
+- `--not-now`: Keep the current Rules and set the change aside.
+
+##### `wenlan team rules offer`
+
+Offer a change to one of a team's Rules pages: the team's owner or an admin decides. Or take back your offer while it waits, with --withdraw.
+
+```text
+wenlan team rules offer [OPTIONS] <FILE|--withdraw <ID>>
+```
+
+Arguments:
+
+- `[FILE]`: A Markdown file with the whole new Rules text, or `-` to read it from standard input.
+
+Options:
+
+- `--space <NAME>`: The Space whose Rules change, or `everyone` for the team-wide (Everywhere) Rules.
+- `--team <NAME>`: The team's name or address; needed when you are on more than one team.
+- `--withdraw <ID>`: Take back your offer with this ID while it waits (see the IDs with `wenlan team rules received`).
+
+##### `wenlan team rules lock`
+
+Lock one `##` rule on a team's Rules, for safety or permissions, after you type yes: it stays on for every teammate and wins over their own rules. Only the team's owner or an admin.
+
+```text
+wenlan team rules lock [OPTIONS] --space <NAME> --reason <REASON> <HEADING>
+```
+
+Arguments:
+
+- `<HEADING>`: The rule's heading, without `##`.
+
+Options:
+
+- `--space <NAME>`: A team Space, or `everyone` for the team-wide (Everywhere) rules.
+- `--reason <REASON>`: Why it is locked. Possible values: `safety`, `permissions`.
+- `--team <NAME>`: The team's name or address; needed when you are on more than one team.
+
+##### `wenlan team rules unlock`
+
+Take the lock off a team rule, after you type yes: it stays a team rule, and each teammate's own rules win over it again.
+
+```text
+wenlan team rules unlock [OPTIONS] --space <NAME> <HEADING>
+```
+
+Arguments:
+
+- `<HEADING>`: The rule's heading, without `##`.
+
+Options:
+
+- `--space <NAME>`: A team Space, or `everyone` for the team-wide (Everywhere) rules.
+- `--team <NAME>`: The team's name or address; needed when you are on more than one team.
+
+##### `wenlan team rules propose`
+
+Propose new text for a Rules page this team host keeps.
+
+```text
+wenlan team rules propose [OPTIONS] --space <NAME> <FILE>
+```
+
+Arguments:
+
+- `<FILE>`: A Markdown file with the whole new Rules text.
+
+Options:
+
+- `--space <NAME>`: The Space whose Rules change, or `everyone` for the team-wide Rules.
+
+#### `wenlan team skills`
+
+Share your own skills with the team this computer hosts.
+
+```text
+wenlan team skills [OPTIONS] <COMMAND>
+```
+
+##### `wenlan team skills shared`
+
+List the skills you share with the team, and where.
+
+```text
+wenlan team skills shared [OPTIONS]
+```
+
+##### `wenlan team skills share`
+
+Share one of your skills with the team, after you type yes. Sharing it again sends the team your current copy.
+
+```text
+wenlan team skills share [OPTIONS] <--everywhere|--space <NAME>> <SKILL>
+```
+
+Arguments:
+
+- `<SKILL>`: The skill's name, as `wenlan skills list` shows it.
+
+Options:
+
+- `--everywhere`: Share it with the whole team, in every project.
+- `--space <NAME>`: Share it in one team Space only.
+
+##### `wenlan team skills unshare`
+
+Stop sharing one skill with the team, after you type yes. Your own copy stays as it is.
+
+```text
+wenlan team skills unshare [OPTIONS] <SKILL>
+```
+
+Arguments:
+
+- `<SKILL>`
+
+##### `wenlan team skills offer`
+
+On a teammate's computer: offer the team's owner a change to a skill the team shares; the owner decides. Your copy is your own skill of that name, else the team's copy you changed in an AI tool's skills folder, else the folder you name with --from. Or take back your offer while it waits, with --withdraw.
+
+```text
+wenlan team skills offer [OPTIONS] <SKILL|--withdraw <ID>>
+```
+
+Arguments:
+
+- `[SKILL]`: The team skill's name, as `wenlan team rules received` lists it.
+
+Options:
+
+- `--from <FOLDER>`: The folder that holds your changed copy (its SKILL.md and other files).
+- `--team <NAME>`: The team's name or address; needed when you are on more than one team.
+- `--withdraw <ID>`: Take back your offer with this ID while it waits (see the IDs with `wenlan team rules received`).
+
+##### `wenlan team skills decide`
+
+On the computer that hosts the team: show a teammate's offered change to a shared skill, then accept it or set it aside (not now) after you type yes.
+
+```text
+wenlan team skills decide [OPTIONS] <--accept|--not-now> <ID>
+```
+
+Arguments:
+
+- `<ID>`: The offer's ID, from `wenlan team skills shared`.
+
+Options:
+
+- `--accept`: Make the offered copy the team's copy.
+- `--not-now`: Keep the team's copy and set the offer aside.
+
+### `wenlan login`
+
+Connect an AI tool on this computer to a team with a short code you allow in a browser.
+
+```text
+wenlan login [OPTIONS] --tool <TOOL> <SERVER>
+```
+
+Arguments:
+
+- `<SERVER>`: The team's address, such as `https://team.example.com`.
+
+Options:
+
+- `--tool <TOOL>`: The AI tool to connect: `claude-code`, `codex` or `cursor`.
+
+**Running**
+
+### `wenlan connect`
+
+Connect Wenlan to a supported agent or editor.
+
+```text
+wenlan connect [OPTIONS] <CLIENT>
+```
+
+Arguments:
+
+- `<CLIENT>`: Client to configure. Possible values: `claude-code` (Claude Code without the Wenlan plugin), `codex` (OpenAI Codex CLI), `gemini` (Gemini CLI), `cursor` (Cursor editor), `claude-desktop` (Claude Desktop), `vscode` (VS Code workspace MCP config).
+
+Options:
+
+- `--dry-run`: Print the command or file edit without changing anything.
+- `--all-tools`: List every Wenlan tool in the client, not only the everyday ones. Health checks, review queues, entities, folders and version history then load into each conversation too.
+
+### `wenlan doctor`
+
+Diagnose runtime, model, and API key setup.
+
+```text
+wenlan doctor [OPTIONS]
+```
+
+Options:
+
+- `--repair`: Point older ~/.wenlan/bin copies at the app bundle. The previous file is renamed aside, not deleted.
+
+**Background**
+
+### `wenlan start`
+
+Keep Wenlan running without opening anything (servers, login).
+
+```text
+wenlan start [OPTIONS]
+```
+
+Options:
+
+- `--no-menubar`: Start without the menu bar icon. It stays hidden until a plain `wenlan start`.
+
+### `wenlan stop`
+
+Stop Wenlan and its menu bar icon.
+
+```text
+wenlan stop [OPTIONS]
+```
+
+### `wenlan restart`
+
+Restart the Wenlan background process. Required after an update.
+
+```text
+wenlan restart [OPTIONS]
+```
+
+**More**
+
+### `wenlan skills`
+
+Find, save, review and install skills your AI tools can use.
+
+```text
+wenlan skills [OPTIONS] [COMMAND]
+```
+
+#### `wenlan skills list`
+
+List the skills Wenlan holds (what an AI tool gets from list_skills).
+
+```text
+wenlan skills list [OPTIONS]
+```
+
+Options:
+
+- `--json`: Print registry fields and current delivery details as JSON.
+
+#### `wenlan skills undo-share`
+
+Undo a recent share and keep the skill in its original tool only.
+
+```text
+wenlan skills undo-share [OPTIONS] <NAME>
+```
+
+Arguments:
+
+- `<NAME>`: Name shown by `wenlan skills list`.
+
+#### `wenlan skills share`
+
+Share a held skill with every managed AI tool.
+
+```text
+wenlan skills share [OPTIONS] <NAME>
+```
+
+Arguments:
+
+- `<NAME>`: Name shown by `wenlan skills list`.
+
+#### `wenlan skills search`
+
+Search skills.sh (what an AI tool gets from search_skills).
+
+```text
+wenlan skills search [OPTIONS] <QUERY>...
+```
+
+Arguments:
+
+- `<QUERY>...`: What your AI tools should be able to do.
+
+Options:
+
+- `--warnings`: Also show skills whose safety checks warned or have not run.
+
+#### `wenlan skills show`
+
+Show everything in one skill and its safety checks, before installing.
+
+```text
+wenlan skills show [OPTIONS] <SKILL>
+```
+
+Arguments:
+
+- `<SKILL>`: A name from `wenlan skills list` (the copy Wenlan holds), or owner/repo/skill as search prints it (the latest on skills.sh).
+
+#### `wenlan skills scan`
+
+List skills already in your AI tools' folders that Wenlan does not hold.
+
+```text
+wenlan skills scan [OPTIONS]
+```
+
+#### `wenlan skills import`
+
+Take skills from your AI tools' folders into Wenlan. Asks you first.
+
+```text
+wenlan skills import [OPTIONS] [NAMES]...
+```
+
+Arguments:
+
+- `[NAMES]...`: Names from `wenlan skills scan`. Omit to take all of them.
+
+#### `wenlan skills install`
+
+Install a skill from skills.sh. Shows it and asks you first.
+
+```text
+wenlan skills install [OPTIONS] <SKILL>
+```
+
+Arguments:
+
+- `<SKILL>`: The skill as search prints it: owner/repo/skill.
+
+Options:
+
+- `--only-in <SPACE>`: Use it only while working in this Space instead of everywhere.
+
+#### `wenlan skills remove`
+
+Remove a skill Wenlan holds, took in, or only an AI tool has. Asks you first.
+
+```text
+wenlan skills remove [OPTIONS] <NAME>
+```
+
+Arguments:
+
+- `<NAME>`: The skill's name as `wenlan skills list` or `wenlan skills scan` prints it.
+
+Options:
+
+- `--tool <TOOL>`: Delete a skill only one AI tool has from this tool only, for example `codex` or `muse-code`. Needed when more than one tool has it.
+
+#### `wenlan skills save`
+
+Save your own skill from a Markdown body and optional text files.
+
+```text
+wenlan skills save [OPTIONS] --description <DESCRIPTION> --body <FILE> <NAME>
+```
+
+Arguments:
+
+- `<NAME>`: Folder name for the skill.
+
+Options:
+
+- `--description <DESCRIPTION>`: When an AI tool should use the skill.
+- `--body <FILE>`: Markdown file containing the SKILL.md body without YAML front matter.
+- `--extra <PATH>`: A UTF-8 file relative to the body file's folder. Repeat for each extra file.
+- `--tool <TOOL>`: Use the skill for one tool. Omit to share across tools. Possible values: `claude-code`, `codex`, `gemini-cli`, `antigravity`, `copilot-cli`, `cursor`, `opencode`, `muse-code`.
+
+#### `wenlan skills review`
+
+List the skills your AI tools proposed, or accept or dismiss one.
+
+```text
+wenlan skills review [OPTIONS] [ID] [ACTION]
+```
+
+Arguments:
+
+- `[ID]`: A proposal from the list. Omit to see what is waiting.
+- `[ACTION]`: What to do with it: accept it into Wenlan, or dismiss it. Possible values: `accept`, `dismiss`.
+
+Options:
+
+- `--tool <TOOL>`: Keep an accepted skill for one tool. Possible values: `claude-code`, `codex`, `gemini-cli`, `antigravity`, `copilot-cli`, `cursor`, `opencode`, `muse-code`.
+- `--shared`: Share an accepted skill across tools.
+
 ### `wenlan memories`
 
-List recent memories.
+List recent memories, or confirm, forget and review them (pending, confirm, forget, history).
 
 ```text
 wenlan memories [OPTIONS]
+       wenlan memories <COMMAND>
 ```
 
 Options:
@@ -416,69 +1801,239 @@ Options:
 - `-l, --limit <LIMIT>`: Max results. Default: `20`.
 - `-t, --type <MEMORY_TYPE>`: Filter by memory type.
 - `--pending`: Only pending captures (not yet confirmed; what the MCP list_pending tool returns).
+- `--held`: Only memories on hold: an AI tool's note disagrees with them, so no AI tool is given them until you decide.
 
-### `wenlan curate`
+#### `wenlan memories decide`
 
-Walk pending revisions (conflicts / merges) awaiting your accept or dismiss.
+Decide what to keep when AI tools disagree.
 
 ```text
-wenlan curate [OPTIONS] [COMMAND]
+wenlan memories decide [OPTIONS]
 ```
 
-#### `wenlan curate revisions`
+#### `wenlan memories pending`
 
-List pending revisions (the default when no action is given).
-
-```text
-wenlan curate revisions [OPTIONS]
-```
-
-Options:
-
-- `-l, --limit <LIMIT>`: Max revisions to fetch. Default: `20`.
-
-#### `wenlan curate accept`
-
-Not available here: only the person accepts a revision, in the Wenlan app. Prints where to accept it and exits with an error.
+List captures waiting for review (the list_pending tool).
 
 ```text
-wenlan curate accept [OPTIONS] <REVISION_SOURCE_ID>
-```
-
-Arguments:
-
-- `<REVISION_SOURCE_ID>`: `revision_source_id` of the revision (from the list output).
-
-#### `wenlan curate dismiss`
-
-Dismiss a revision: drop it, keep the original memory.
-
-```text
-wenlan curate dismiss [OPTIONS] <REVISION_SOURCE_ID>
-```
-
-Arguments:
-
-- `<REVISION_SOURCE_ID>`: `revision_source_id` of the revision (from the list output).
-
-### `wenlan lint`
-
-Check the health of memories, pages, and the running Wenlan; report, then resolve findings safely.
-
-```text
-wenlan lint [OPTIONS]
+wenlan memories pending [OPTIONS]
 ```
 
 Options:
 
-- `--profile <PROFILE>`
-- `--allow-external`: Permit a deep semantic pass to use an already configured external provider.
-- `--agent-assist`: Return bounded high-recall semantic candidates for the calling agent.
-- `--agent-submission <JSON_FILE>`: Submit typed agent verdicts produced from a prior prepare report.
+- `-l, --limit <LIMIT>`: Max results. Default: `20`.
+
+#### `wenlan memories confirm`
+
+Confirm a pending memory (the confirm_memory tool).
+
+```text
+wenlan memories confirm [OPTIONS] <ID>
+```
+
+Arguments:
+
+- `<ID>`: The memory's id, as `wenlan memories` prints it.
+
+#### `wenlan memories forget`
+
+Delete a memory (the forget tool). Asks first.
+
+```text
+wenlan memories forget [OPTIONS] <ID>
+```
+
+Arguments:
+
+- `<ID>`: The memory's id, as `wenlan memories` prints it.
+
+Options:
+
+- `-y, --yes`: Do not ask.
+
+#### `wenlan memories history`
+
+Show how a memory changed over time (the get_memory_revisions tool).
+
+```text
+wenlan memories history [OPTIONS] <ID>
+```
+
+Arguments:
+
+- `<ID>`: The memory's id.
+
+### `wenlan sources`
+
+Manage folders and files Wenlan should learn from (add, save, read, remove), and what your AI tools remember (ai-memory).
+
+```text
+wenlan sources [OPTIONS] <COMMAND>
+```
+
+#### `wenlan sources read`
+
+Print the text of one saved file or webpage (the read_source tool). Needs --space.
+
+```text
+wenlan sources read [OPTIONS] <SOURCE_ID>
+```
+
+Arguments:
+
+- `<SOURCE_ID>`: The source's id.
+
+Options:
+
+- `--kind <KIND>`: What the source is. Possible values: `file`, `webpage`. Default: `file`.
+- `--offset <OFFSET>`: Start at this character. Default: `0`.
+- `--limit <LIMIT>`: Max characters to print (1 to 16000). Default: `8000`.
+
+#### `wenlan sources add`
+
+Add a folder or file source and sync it now.
+
+```text
+wenlan sources add [OPTIONS] <PATH>
+```
+
+Arguments:
+
+- `<PATH>`: Path to a directory or file to add as a source.
+
+Options:
+
+- `--type <SOURCE_TYPE>`: Kind of source. `okf` imports an OKF bundle (for example an OpenWiki folder). Pass --space to put the pages in one Space. Possible values: `directory` (A folder or single file of documents), `okf` (An OKF knowledge bundle). Default: `directory`.
+
+#### `wenlan sources remove`
+
+Stop reading a folder or file source (what it already brought in stays), or delete Wenlan's saved copy of a link. Asks first.
+
+```text
+wenlan sources remove [OPTIONS] <SOURCE>
+```
+
+Arguments:
+
+- `<SOURCE>`: The source's folder or file path, or its name; or a saved link.
+
+Options:
+
+- `-y, --yes`: Do not ask.
+
+#### `wenlan sources save`
+
+Save one document read elsewhere (an email, a Notion or Drive page, a Slack thread, an article) with its link, so pages cite the original. Text comes from --file or stdin. Saving the same link again replaces the saved copy; Wenlan does not re-fetch the original.
+
+```text
+wenlan sources save [OPTIONS] --url <URL> --title <TITLE>
+```
+
+Options:
+
+- `--url <URL>`: Permanent http(s) link to the original.
+- `--title <TITLE>`: Title of the original.
+- `--label <LABEL>`: Where it came from, e.g. gmail, notion, drive, slack, github, web.
+- `--file <FILE>`: Read the text from this file instead of stdin.
+- `--create-only`: Refuse if this link is already saved instead of replacing it.
+
+#### `wenlan sources ai-memory`
+
+What your AI tools remember: what Claude Code and Codex keep on this computer, brought into Wenlan (start, stop, undo, follow). Without a command, says what came in.
+
+```text
+wenlan sources ai-memory [OPTIONS] [COMMAND]
+```
+
+##### `wenlan sources ai-memory start`
+
+Turn it on again after you turned it off (or, when it is on, read the tools again). It is on by itself until you turn it off.
+
+```text
+wenlan sources ai-memory start [OPTIONS]
+```
+
+##### `wenlan sources ai-memory stop`
+
+Turn it off: what it brought in and you did not edit is taken back. Asks first.
+
+```text
+wenlan sources ai-memory stop [OPTIONS]
+```
+
+Options:
+
+- `-y, --yes`: Do not ask.
+
+##### `wenlan sources ai-memory undo`
+
+Take back what came in from one tool, and stop following that tool (with nothing in from it, only stop following it); the others are still followed. Asks first.
+
+```text
+wenlan sources ai-memory undo [OPTIONS] <TOOL>
+```
+
+Arguments:
+
+- `<TOOL>` Possible values: `claude-code`, `codex`.
+
+Options:
+
+- `-y, --yes`: Do not ask.
+
+##### `wenlan sources ai-memory follow`
+
+Follow a tool you stopped following again.
+
+```text
+wenlan sources ai-memory follow [OPTIONS] <TOOL>
+```
+
+Arguments:
+
+- `<TOOL>` Possible values: `claude-code`, `codex`.
+
+### `wenlan follow`
+
+Make a page or a repo file follow a page, so it keeps up when that page changes.
+
+```text
+wenlan follow [OPTIONS] <WHAT> <PAGE>
+```
+
+Arguments:
+
+- `<WHAT>`: What follows: a page (its title, part of it, or its id) or a file of this repository such as README.md.
+- `<PAGE>`: The page it follows: its title, part of it, or its id.
+
+### `wenlan unfollow`
+
+Stop a page or a repo file following a page.
+
+```text
+wenlan unfollow [OPTIONS] <WHAT> [PAGE]
+```
+
+Arguments:
+
+- `<WHAT>`: The page or file that stops following.
+- `[PAGE]`: The page it follows. Needed only when it follows more than one.
+
+### `wenlan follows`
+
+Show what follows which page, and what is waiting to catch up.
+
+```text
+wenlan follows [OPTIONS] [PAGE]
+```
+
+Arguments:
+
+- `[PAGE]`: Show what this page follows. Leave out to list the files that follow a page and the pages waiting to catch up.
 
 ### `wenlan spaces`
 
-Manage Spaces, the separate wikis Wenlan keeps (list, add, default, move, show, share-sync).
+Manage Spaces, the separate sets of pages Wenlan keeps (list, add, default, show, delete).
 
 ```text
 wenlan spaces [OPTIONS] <COMMAND>
@@ -524,18 +2079,21 @@ Options:
 
 - `--clear`: Clear the daemon-owned default save space.
 
-#### `wenlan spaces move`
+#### `wenlan spaces delete`
 
-Bulk-reassign all memories from one space to another.
+Delete a Space. The pages in it stay. Asks first.
 
 ```text
-wenlan spaces move [OPTIONS] <FROM> <TO>
+wenlan spaces delete [OPTIONS] <NAME>
 ```
 
 Arguments:
 
-- `<FROM>`: Source space.
-- `<TO>`: Destination space.
+- `<NAME>`: Space name, as `wenlan spaces list` prints it.
+
+Options:
+
+- `-y, --yes`: Do not ask.
 
 #### `wenlan spaces show`
 
@@ -549,187 +2107,211 @@ Arguments:
 
 - `<NAME>`: Space name.
 
-#### `wenlan spaces share-sync`
-
-Share a Space's pages through a folder a sync tool (Google Drive, iCloud) keeps the same on each member's computer: write this Space's new page versions there and take the other members' versions. Pages only; nothing from other Spaces, memories or chats goes into the folder.
-
-```text
-wenlan spaces share-sync [OPTIONS] --folder <FOLDER> <SPACE>
-```
-
-Arguments:
-
-- `<SPACE>`: Space name.
-
-Options:
-
-- `--folder <FOLDER>`: The shared folder. The first sync adds you to it.
-- `--name <NAME>`: The name the other members see for you. Left out, your display name in Settings.
-
-### `wenlan wiki`
+### `wenlan repo`
 
 Put this Space's code pages into its git repository as a pull request.
 
 ```text
-wenlan wiki [OPTIONS] <COMMAND>
+wenlan repo [OPTIONS] <COMMAND>
 ```
 
-#### `wenlan wiki bind`
+#### `wenlan repo bind`
 
 Tie the Space to this git repository (or --repo), so its code pages can go into the repository as a pull request.
 
 ```text
-wenlan wiki bind [OPTIONS]
+wenlan repo bind [OPTIONS]
 ```
 
 Options:
 
 - `--repo <REPO>`: Any folder inside the repository. Default: the current folder.
 - `--folder <FOLDER>`: Folder inside the repository for the pages. Default: wiki.
-- `--daily <HOUR|off>`: Bring the wiki up to date by itself every day after this local hour (0-23), or `off`.
+- `--daily <HOUR|off>`: Bring the pages up to date by itself every day after this local hour (0-23), or `off`.
 - `--agent <AGENT>`: The AI tool the daily run starts. Default: claude. Possible values: `claude`, `codex`, `cursor`, `copilot`.
 - `--on-github`: Run the daily update on GitHub Actions instead of this computer: the next publish adds the workflow to the pull request.
-- `--confirm-repo <OWNER/NAME>`: The repository pull requests go to (`owner/name` on GitHub, else the remote URL). Needed when it is not yours.
+- `--confirm-repo <OWNER/NAME>`: The repository pull requests go to (`owner/name` on GitHub, else the remote URL). Needed when it is not yours and GitHub does not let you push to it.
+- `--take-over`: Publish from this computer although another Wenlan (a teammate's, or another computer of yours) keeps this repository's pages and rules. The next publish replaces theirs.
 
-#### `wenlan wiki publish`
+#### `wenlan repo publish`
 
 Write the Space's code pages into the repository and open or update the pull request.
 
 ```text
-wenlan wiki publish [OPTIONS]
+wenlan repo publish [OPTIONS]
 ```
 
-#### `wenlan wiki status`
+#### `wenlan repo status`
 
 Show the repository the Space is bound to and the last publish.
 
 ```text
-wenlan wiki status [OPTIONS]
+wenlan repo status [OPTIONS]
 ```
 
-#### `wenlan wiki unbind`
+#### `wenlan repo unbind`
 
 Stop putting this Space's pages into its repository.
 
 ```text
-wenlan wiki unbind [OPTIONS]
+wenlan repo unbind [OPTIONS]
 ```
 
-#### `wenlan wiki refresh`
+#### `wenlan repo rules-proposals`
 
-Check the wiki folder of this checkout against the code: fix line numbers that moved and have an AI tool rewrite pages whose code changed. Works without Wenlan running; the GitHub Actions workflow runs it.
+Show repository rule changes waiting for review in this Space.
 
 ```text
-wenlan wiki refresh [OPTIONS]
+wenlan repo rules-proposals [OPTIONS]
 ```
 
-Options:
+#### `wenlan repo rules-review`
 
-- `--repo <REPO>`: Any folder inside the repository. Default: the current folder.
-- `--folder <FOLDER>`: The wiki folder inside the repository. Default: `wiki`.
-- `--agent <AGENT>`: The AI tool that rewrites pages whose code changed. Possible values: `claude`, `codex`, `cursor`, `copilot`, `none` (Only fix line numbers and list the pages that need rewriting). Default: `claude`.
-- `--pull-request`: Commit the changed pages on `wenlan/wiki-refresh` and open or update the pull request.
-
-#### `wenlan wiki workflow`
-
-Print, or `--write`, the GitHub Actions workflow that runs `refresh` every day and opens a pull request when a page changed.
+Review a repository rule change and decide whether to keep it in this Space.
 
 ```text
-wenlan wiki workflow [OPTIONS]
-```
-
-Options:
-
-- `--repo <REPO>`: Any folder inside the repository. Default: the current folder.
-- `--folder <FOLDER>`: The wiki folder inside the repository. Default: `wiki`.
-- `--agent <AGENT>`: The AI tool the workflow runs. Possible values: `claude`, `codex`, `cursor`, `copilot`. Default: `claude`.
-- `--utc-hour <UTC_HOUR>`: The hour (0-23, UTC) it runs every day. Default: `1`.
-- `--write`: Write it into the repository's GitHub workflows folder, as wenlan-wiki.yml, instead of printing it.
-
-**Setup**
-
-### `wenlan setup`
-
-Guided setup: get Wenlan running, optionally with a local model or an Anthropic key.
-
-```text
-wenlan setup [OPTIONS]
-```
-
-Options:
-
-- `--basic`: Set up without a model or API key.
-- `--model <MODEL_ID>`: Download and select a local model, for example qwen3.5-4b.
-- `--anthropic-api-key-env <ENV_VAR>`: Read an Anthropic key from this environment variable.
-- `-y, --yes`: Skip confirmation prompts where possible.
-
-### `wenlan status`
-
-Check whether Wenlan is running.
-
-```text
-wenlan status [OPTIONS]
-```
-
-### `wenlan doctor`
-
-Diagnose runtime, model, and API key setup.
-
-```text
-wenlan doctor [OPTIONS]
-```
-
-Options:
-
-- `--repair`: Point older ~/.wenlan/bin copies at the app bundle. The previous file is renamed aside, not deleted.
-
-### `wenlan background`
-
-Control whether Wenlan keeps running in the background.
-
-```text
-wenlan background [OPTIONS] <COMMAND>
-```
-
-#### `wenlan background on`
-
-Start Wenlan now and keep it running in the background after login.
-
-```text
-wenlan background on [OPTIONS]
-```
-
-#### `wenlan background off`
-
-Stop Wenlan now while keeping its background registration.
-
-```text
-wenlan background off [OPTIONS]
-```
-
-### `wenlan restart`
-
-Restart the Wenlan background process. Required after an update.
-
-```text
-wenlan restart [OPTIONS]
-```
-
-### `wenlan connect`
-
-Connect Wenlan to a supported agent or editor.
-
-```text
-wenlan connect [OPTIONS] <CLIENT>
+wenlan repo rules-review [OPTIONS] <ID> <ACTION>
 ```
 
 Arguments:
 
-- `<CLIENT>`: Client to configure. Possible values: `claude-code` (Claude Code without the Wenlan plugin), `codex` (OpenAI Codex CLI), `gemini` (Gemini CLI), `cursor` (Cursor editor), `claude-desktop` (Claude Desktop), `vscode` (VS Code workspace MCP config).
+- `<ID>`: The proposal ID from `wenlan repo rules-proposals`.
+- `<ACTION>` Possible values: `accept`, `dismiss`.
+
+#### `wenlan repo rules-checkout`
+
+Prepare readable rules and project skills for this checkout in Wenlan's data directory.
+
+```text
+wenlan repo rules-checkout [OPTIONS]
+```
 
 Options:
 
-- `--dry-run`: Print the command or file edit without changing anything.
+- `--repo <REPO>`: A directory inside the checkout. Defaults to the current directory.
+
+#### `wenlan repo rules-team`
+
+Include one team Rules layer in future page pull requests, or turn it off.
+
+```text
+wenlan repo rules-team [OPTIONS] <TEAM>
+```
+
+Arguments:
+
+- `<TEAM>`: The team's name or ID, or `off`.
+
+#### `wenlan repo shared-rules-propose`
+
+Propose the next Rules page for a Space hosted on this computer.
+
+```text
+wenlan repo shared-rules-propose [OPTIONS] <FILE>
+```
+
+Arguments:
+
+- `<FILE>`
+
+#### `wenlan repo shared-rules-proposals`
+
+List Rules proposals for a Space hosted on this computer.
+
+```text
+wenlan repo shared-rules-proposals [OPTIONS]
+```
+
+#### `wenlan repo shared-rules-review`
+
+Review a Rules proposal in a Space hosted on this computer.
+
+```text
+wenlan repo shared-rules-review [OPTIONS] <ID> <ACTION>
+```
+
+Arguments:
+
+- `<ID>`
+- `<ACTION>` Possible values: `accept`, `dismiss`.
+
+#### `wenlan repo refresh`
+
+Check the pages folder of this checkout against the code: fix line numbers that moved and have an AI tool rewrite pages whose code changed. Works without Wenlan running; the GitHub Actions workflow runs it.
+
+```text
+wenlan repo refresh [OPTIONS]
+```
+
+Options:
+
+- `--repo <REPO>`: Any folder inside the repository. Default: the current folder.
+- `--folder <FOLDER>`: The folder of pages inside the repository. Default: wenlan, or wiki when the repository already holds its pages there.
+- `--agent <AGENT>`: The AI tool that rewrites pages whose code changed. Possible values: `claude`, `codex`, `cursor`, `copilot`, `none` (Only fix line numbers and list the pages that need rewriting). Default: `claude`.
+- `--pull-request`: Commit the changed pages on `wenlan/wiki-refresh` and open or update the pull request.
+
+#### `wenlan repo workflow`
+
+Print, or `--write`, the GitHub Actions workflow that runs `refresh` every day and opens a pull request when a page changed.
+
+```text
+wenlan repo workflow [OPTIONS]
+```
+
+Options:
+
+- `--repo <REPO>`: Any folder inside the repository. Default: the current folder.
+- `--folder <FOLDER>`: The folder of pages inside the repository. Default: wenlan, or wiki when the repository already holds its pages there.
+- `--agent <AGENT>`: The AI tool the workflow runs. Possible values: `claude`, `codex`, `cursor`, `copilot`. Default: `claude`.
+- `--utc-hour <UTC_HOUR>`: The hour (0-23, UTC) it runs every day. Default: `1`.
+- `--write`: Write it into the repository's GitHub workflows folder, as wenlan-wiki.yml, instead of printing it.
+
+### `wenlan curate`
+
+List changes waiting for review, or dismiss one. Accepting is done in the Wenlan app.
+
+```text
+wenlan curate [OPTIONS] [COMMAND]
+```
+
+#### `wenlan curate revisions`
+
+List pending revisions (the default when no action is given).
+
+```text
+wenlan curate revisions [OPTIONS]
+```
+
+Options:
+
+- `-l, --limit <LIMIT>`: Max revisions to fetch. Default: `20`.
+
+#### `wenlan curate dismiss`
+
+Dismiss a revision: drop it, keep the original memory.
+
+```text
+wenlan curate dismiss [OPTIONS] <REVISION_SOURCE_ID>
+```
+
+Arguments:
+
+- `<REVISION_SOURCE_ID>`: `revision_source_id` of the revision (from the list output).
+
+### `wenlan lint`
+
+Check the health of memories, pages, and the running Wenlan; report, then resolve findings safely.
+
+```text
+wenlan lint [OPTIONS]
+```
+
+Options:
+
+- `--profile <PROFILE>`
+- `--allow-external`: Permit a deep semantic pass to use an already configured external provider.
+- `--agent-assist`: Return bounded high-recall semantic candidates for the calling agent.
+- `--agent-submission <JSON_FILE>`: Submit typed agent verdicts produced from a prior prepare report.
 
 ### `wenlan models`
 
@@ -770,18 +2352,6 @@ Arguments:
 Options:
 
 - `-y, --yes`: Skip confirmation before downloading.
-
-#### `wenlan models reranker`
-
-Set the cross-encoder reranker mode (off/lite/full).
-
-```text
-wenlan models reranker [OPTIONS] <MODE>
-```
-
-Arguments:
-
-- `<MODE>`: Mode to persist; the daemon reads it at startup. Possible values: `off` (No cross-encoder on any path (default)), `lite` (Turbo CE (jina-turbo, ~146MB) on quick + context + explicit deep rerank), `full` (Turbo on the light paths; heavy bge-base (~1.1GB) on the deep rerank).
 
 ### `wenlan keys`
 
@@ -865,51 +2435,17 @@ Turn off all model-backed background work without removing providers.
 wenlan steep disable [OPTIONS]
 ```
 
-**Maintenance**
+#### `wenlan steep run`
 
-### `wenlan sources`
-
-Manage folders and files Wenlan should learn from.
+Steep once now: organize what came in and write new pages from it.
 
 ```text
-wenlan sources [OPTIONS] <COMMAND>
+wenlan steep run [OPTIONS]
 ```
-
-#### `wenlan sources add`
-
-Add a folder or file source and sync it now.
-
-```text
-wenlan sources add [OPTIONS] <PATH>
-```
-
-Arguments:
-
-- `<PATH>`: Path to a directory or file to add as a source.
-
-Options:
-
-- `--type <SOURCE_TYPE>`: Kind of source. `okf` imports an OKF bundle (for example an OpenWiki folder) into one Space; pass --space to choose it. Possible values: `directory` (A folder or single file of documents), `okf` (An OKF knowledge bundle). Default: `directory`.
-
-#### `wenlan sources save`
-
-Save one document read elsewhere (an email, a Notion or Drive page, a Slack thread, an article) with its link, so notes cite the original. Text comes from --file or stdin. Saving the same link again replaces the saved copy; Wenlan does not re-fetch the original.
-
-```text
-wenlan sources save [OPTIONS] --url <URL> --title <TITLE>
-```
-
-Options:
-
-- `--url <URL>`: Permanent http(s) link to the original.
-- `--title <TITLE>`: Title of the original.
-- `--label <LABEL>`: Where it came from, e.g. gmail, notion, drive, slack, github, web.
-- `--file <FILE>`: Read the text from this file instead of stdin.
-- `--create-only`: Refuse if this link is already saved instead of replacing it.
 
 ### `wenlan outbox`
 
-Inspect or sync notes saved locally while Wenlan was not running.
+Show or send what was saved locally while Wenlan was not running.
 
 ```text
 wenlan outbox [OPTIONS] <COMMAND>
@@ -917,7 +2453,7 @@ wenlan outbox [OPTIONS] <COMMAND>
 
 #### `wenlan outbox status`
 
-List queued and failed envelope files without contacting the daemon.
+List what is waiting or failed, without contacting Wenlan.
 
 ```text
 wenlan outbox status [OPTIONS]
@@ -925,7 +2461,7 @@ wenlan outbox status [OPTIONS]
 
 #### `wenlan outbox drain`
 
-Ask the daemon to replay queued envelopes.
+Send what is waiting to Wenlan now.
 
 ```text
 wenlan outbox drain [OPTIONS]
@@ -1036,6 +2572,51 @@ Arguments:
 
 - `<ENTITY>`: Entity id or exact name.
 - `<ALIAS>`: The alias to add.
+
+### `wenlan tool`
+
+Call any Wenlan tool an AI tool can call, by the same name (list, show, call).
+
+```text
+wenlan tool [OPTIONS] <COMMAND>
+```
+
+#### `wenlan tool list`
+
+List every tool, with one line on what it does.
+
+```text
+wenlan tool list [OPTIONS]
+```
+
+#### `wenlan tool show`
+
+Show one tool's description and the arguments it takes.
+
+```text
+wenlan tool show [OPTIONS] <NAME>
+```
+
+Arguments:
+
+- `<NAME>`: Tool name, as `wenlan tool list` prints it.
+
+#### `wenlan tool call`
+
+Call a tool. Arguments are `key=value` pairs, or one JSON object with --json.
+
+```text
+wenlan tool call [OPTIONS] <NAME> [ARGS]...
+```
+
+Arguments:
+
+- `<NAME>`: Tool name, as `wenlan tool list` prints it.
+- `[ARGS]...`: Arguments as key=value. A value that parses as JSON (a number, true, a list) is sent as that; anything else is sent as text. `key=@file` reads the value from a file, `key=-` from stdin.
+
+Options:
+
+- `--json <OBJECT>`: All arguments as one JSON object. Not with key=value pairs.
 
 <!-- cli-reference:end -->
 

@@ -28,8 +28,11 @@ import { PageMergeStripOff, usePageMergeEvidence } from "./ReviewPageMerge";
 import { MemoryRevisionChain, PageRevisionChain } from "./ReviewHistory";
 import SourceRepairReview from "./SourceRepairReview";
 import MarkdownDiff from "./MarkdownDiff";
+import { mergeReasonText } from "../../lib/mergeOverlap";
+import { displayTitle } from "../../lib/displayTitle";
 import { useActivity } from "../../lib/useActivity";
 import { SteepNeedsAiToolError } from "../../lib/steepMode";
+import { firstWithHeld, holdReasonText } from "../../lib/heldResults";
 import { useAskAiCommand } from "./askAi/AskAiHint";
 
 // The writer id the desktop app sends on its own saves and rebuilds.
@@ -202,8 +205,15 @@ export function truncateReviewText(value: string, max: number): string {
 }
 
 /** Why a page revision card needs review; nothing for a reason we do not know. */
-function revisionReasonText(t: TFunction, reason: string | null | undefined): string | null {
+function revisionReasonText(
+  t: TFunction,
+  reason: string | null | undefined,
+  followsTitle?: string | null,
+): string | null {
   switch (reason) {
+    case "follows": return followsTitle
+      ? t("review.reasonFollows", { title: followsTitle })
+      : t("review.reasonFollowsUntitled");
     case "authored": return t("review.reasonAuthored");
     case "locked": return t("review.reasonLocked");
     case "background": return t("review.reasonBackground");
@@ -211,6 +221,14 @@ function revisionReasonText(t: TFunction, reason: string | null | undefined): st
     case "source_selection_changed": return t("review.reasonSourceSelectionChanged");
     default: return null;
   }
+}
+
+/** The daemon writes some issue lines for developers ("AddPageEvidence proposed
+ *  for ... at 9900 basis points", "2 verified, 1 unverified, 16 unevaluated;
+ *  ... lifecycle requires review"). A person reads the plain next step instead. */
+const DEVELOPER_ISSUE = /basis points|lifecycle requires review|\d+ unevaluated|\b[A-Z][a-z]+[A-Z]\w+ proposed for\b/;
+function plainIssue(t: TFunction, issue: string): string {
+  return DEVELOPER_ISSUE.test(issue) ? t("sourceRepair.reviewHint") : issue;
 }
 
 function sourceRepairHint(t: TFunction, item: Extract<ReviewItem, { kind: "refinement" }>): string {
@@ -222,7 +240,7 @@ function sourceRepairHint(t: TFunction, item: Extract<ReviewItem, { kind: "refin
     case "kg.semantic.entity_relations": return t("sourceRepair.relationHint");
     case "pages.semantic.provenance_adequacy": return t("sourceRepair.provenanceHint");
     case "pages.semantic.faithfulness": return t("sourceRepair.faithfulnessHint");
-    default: return item.payload.issue;
+    default: return plainIssue(t, item.payload.issue);
   }
 }
 
@@ -296,7 +314,7 @@ async function fetchReviewName(
 ): Promise<{ name: string | null; text: string | null }> {
   if (lookup === "page") {
     const page = await getPage(id);
-    return { name: page?.title ?? null, text: page?.content ?? null };
+    return { name: displayTitle(page?.title), text: page?.content ?? null };
   }
   if (lookup === "entity") {
     const detail = await getEntityDetail(id);
@@ -322,17 +340,26 @@ export function useReviewItemSummary(item: ReviewItem | null): {
 } {
   const { t } = useTranslation();
   const { lookup, aId, bId } = reviewLookupRefs(item);
+  // The daemon names the pages in the queue payload; the fetch is the fallback.
+  const payload = item?.kind === "refinement" ? item.payload : null;
+  const payloadA = payload?.action === "page_merge" ? payload.left_title
+    : payload?.action === "page_keep_or_archive" ? payload.page_title : null;
+  const payloadB = payload?.action === "page_merge" ? payload.right_title : null;
+  const namedA = displayTitle(payloadA?.trim() || null);
+  const namedB = displayTitle(payloadB?.trim() || null);
   const a = useQuery({
     queryKey: ["review-summary", lookup, aId],
     queryFn: () => fetchReviewName(lookup as Exclude<ReviewLookup, null>, aId as string),
-    enabled: lookup != null && aId != null,
+    enabled: lookup != null && aId != null && !namedA,
     staleTime: 60_000,
+    retry: 1,
   });
   const b = useQuery({
     queryKey: ["review-summary", lookup, bId],
     queryFn: () => fetchReviewName(lookup as Exclude<ReviewLookup, null>, bId as string),
-    enabled: lookup != null && bId != null,
+    enabled: lookup != null && bId != null && !namedB,
     staleTime: 60_000,
+    retry: 1,
   });
   const delta = useMemo(
     () =>
@@ -347,8 +374,9 @@ export function useReviewItemSummary(item: ReviewItem | null): {
     const trimmed = value?.trim();
     return trimmed ? truncateReviewText(trimmed, max) : null;
   };
-  const aName = short(a.data?.name);
-  const bName = short(b.data?.name);
+  const aName = short(namedA ?? a.data?.name);
+  const bName = short(namedB ?? b.data?.name);
+  const nameLoading = (a.isLoading && !namedA) || (b.isLoading && !namedB);
   let title: string | null = null;
   let reason: string | null = null;
   if (item.kind === "revision") {
@@ -402,10 +430,11 @@ export function useReviewItemSummary(item: ReviewItem | null): {
         if (aName && bName)
           title = t("review.pageMergeTitle", { keep: aName, absorb: bName });
         if (item.payload?.action === "page_merge")
-          reason = t("review.mergeReason", {
-            count: item.payload.source_overlap,
-            percent: Math.round(item.payload.source_overlap_ratio * 100),
-          });
+          reason = mergeReasonText(
+            t,
+            item.payload.source_overlap,
+            item.payload.source_overlap_ratio,
+          );
         break;
       case "entity_merge":
         if (aName && bName)
@@ -424,7 +453,7 @@ export function useReviewItemSummary(item: ReviewItem | null): {
           title = t("review.dedupTitle", { a: aName, b: bName });
         break;
       case "page_keep_or_archive":
-        title = short(a.data?.name, 96);
+        title = short(namedA ?? a.data?.name, 96);
         if (item.payload?.action === "page_keep_or_archive")
           reason = `${t("review.sources", { count: item.payload.source_count })} · ${confidence}`;
         break;
@@ -446,7 +475,14 @@ export function useReviewItemSummary(item: ReviewItem | null): {
         break;
     }
   }
-  return { title: title ?? reviewKindLabel(t, item), reason, delta };
+  const waitingForName = title == null && nameLoading &&
+    item.kind === "refinement" &&
+    (item.action === "page_merge" || item.action === "page_keep_or_archive");
+  return {
+    title: displayTitle(title) ?? (waitingForName ? t("review.loadingName") : reviewKindLabel(t, item)),
+    reason,
+    delta,
+  };
 }
 
 // A clear green and red, the same strength in both themes: the sage accent
@@ -552,7 +588,7 @@ function ReviewEvidencePane({
   const { t } = useTranslation();
   const evidence = useReviewEvidence(query);
   if (query == null) return null;
-  const results = (evidence.data ?? []).slice(0, 3);
+  const results = firstWithHeld(evidence.data ?? [], 3);
   return (
     <div>
       <p style={paneLabelStyle}>{t("review.mentionedIn")}</p>
@@ -585,6 +621,17 @@ function ReviewEvidencePane({
                 }}
               >
                 {result.title || truncateReviewText(result.content, 60)}
+                {result.on_hold && (
+                  <>
+                    {" "}
+                    <span
+                      className="memory-list-row-archived"
+                      title={t("memoryDetail.onHold", { reason: holdReasonText(t, result.on_hold) })}
+                    >
+                      {t("memoryList.onHold")}
+                    </span>
+                  </>
+                )}
               </div>
               <div
                 style={{
@@ -642,6 +689,8 @@ interface ReviewDialogProps {
   isResolving: boolean;
   onOpenMemory?: (sourceId: string) => void;
   onOpenPage?: (pageId: string) => void;
+  /** Source updates the list's header counts but this dialog does not walk: decided on their note. */
+  decidedOnNote?: number;
 }
 
 export default function ReviewDialog({
@@ -652,6 +701,7 @@ export default function ReviewDialog({
   isResolving,
   onOpenMemory,
   onOpenPage,
+  decidedOnNote = 0,
 }: ReviewDialogProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
@@ -1135,7 +1185,8 @@ export default function ReviewDialog({
           position: "relative",
           width: "min(760px, 100%)",
           maxHeight: "86vh",
-          overflowY: item?.kind === "refinement" && item.action === "lint_repair_review" ? "hidden" : "auto",
+          // The body scrolls inside; the header and the action buttons stay in view.
+          overflowY: !done && item ? "hidden" : "auto",
           backgroundColor: "var(--mem-surface)",
           border: "1px solid var(--mem-border)",
           borderRadius: "var(--mem-r-16)",
@@ -1232,6 +1283,19 @@ export default function ReviewDialog({
             ✕
           </button>
         </div>
+        {!done && item && decidedOnNote > 0 && (
+          <p
+            role="note"
+            style={{
+              margin: 0,
+              padding: "8px 20px 0",
+              fontSize: "var(--mem-text-meta)",
+              color: "var(--mem-text-secondary)",
+            }}
+          >
+            {t("review.decidedOnNote", { count: decidedOnNote })}
+          </p>
+        )}
 
         {done ? (
           <div style={{ textAlign: "center", padding: "40px 24px 44px" }}>
@@ -1288,9 +1352,7 @@ export default function ReviewDialog({
           </div>
         ) : item ? (
           <>
-            <div style={{ padding: "20px 22px 8px", ...(item.kind === "refinement" && item.action === "lint_repair_review" ? {
-              minHeight: 0, flex: 1, overflowY: "auto" as const,
-            } : {}) }}>
+            <div style={{ padding: "20px 22px 8px", minHeight: 0, flex: 1, overflowY: "auto" as const }}>
               <h3
                 style={{
                   fontFamily: "var(--mem-font-heading)",
@@ -1313,9 +1375,9 @@ export default function ReviewDialog({
                 {item.kind === "revision"
                   ? <>
                       {summary.reason}
-                      {revisionReasonText(t, item.reviewReason) && (
+                      {revisionReasonText(t, item.reviewReason, item.followsTitle) && (
                         <span data-testid="review-reason" style={{ display: "block" }}>
-                          {revisionReasonText(t, item.reviewReason)}
+                          {revisionReasonText(t, item.reviewReason, item.followsTitle)}
                         </span>
                       )}
                     </>
@@ -1357,14 +1419,18 @@ export default function ReviewDialog({
                               : item.action === "dedup_merge"
                                 ? t("review.dedupHint")
                                 : item.payload?.action === "page_merge"
-                                  ? `${t("review.mergeReason", {
-                                      count: item.payload.source_overlap,
-                                      percent: Math.round(
-                                        item.payload.source_overlap_ratio * 100,
+                                  ? [
+                                      mergeReasonText(
+                                        t,
+                                        item.payload.source_overlap,
+                                        item.payload.source_overlap_ratio,
                                       ),
-                                    })} · ${t("review.confidence", {
-                                      percent: Math.round(item.confidence * 100),
-                                    })}`
+                                      t("review.confidence", {
+                                        percent: Math.round(item.confidence * 100),
+                                      }),
+                                    ]
+                                      .filter(Boolean)
+                                      .join(" · ")
                                   : t("review.confidence", {
                                       percent: Math.round(item.confidence * 100),
                                     })}
@@ -1763,9 +1829,8 @@ export default function ReviewDialog({
                   <div style={{ display: "grid", gap: 12 }}>
                     <div>
                       <p style={paneLabelStyle}>
-                        {archivePage.data?.title ??
-                          archivePageId ??
-                          t("review.kindPageArchive")}
+                        {displayTitle(archivePage.data?.title) ??
+                          summary.title}
                       </p>
                       <div style={paneStyle}>
                         {archivePage.isLoading
@@ -1881,10 +1946,8 @@ export default function ReviewDialog({
                 padding: "14px 20px 16px",
                 borderTop: "1px solid var(--mem-detail-divider)",
                 marginTop: 14,
-                ...(item.kind === "refinement" && item.action === "lint_repair_review" ? {
-                  flexShrink: 0,
-                  backgroundColor: "var(--mem-surface)",
-                } : {}),
+                flexShrink: 0,
+                backgroundColor: "var(--mem-surface)",
               }}
             >
               {!reviewDismissBlocked(item) && (

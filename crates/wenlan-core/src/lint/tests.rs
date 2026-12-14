@@ -202,6 +202,117 @@ async fn invalid_scope_fails_before_page_scan() {
 }
 
 #[tokio::test]
+async fn missing_default_pages_root_is_a_clean_empty_library() {
+    let (db, dir) = test_db().await;
+    let missing = dir.path().join("default-pages");
+    let report = LintRunner::new(LintClock::fixed(), CancellationToken::new())
+        .with_default_page_root()
+        .run(
+            &db,
+            &LintQuery {
+                profile: None,
+                space: None,
+            },
+            Some(&missing),
+            true,
+        )
+        .await
+        .unwrap();
+
+    assert!(!missing.exists(), "lint must not create the pages folder");
+    assert!(report.complete(), "{report:#?}");
+    assert_eq!(report.totals().incomplete(), 0);
+}
+
+#[tokio::test]
+async fn missing_default_pages_root_with_active_pages_stays_incomplete() {
+    let (db, dir) = test_db().await;
+    db.insert_page_with_kind(
+        "page-marble",
+        "Marble",
+        None,
+        "A blue marble",
+        None,
+        Some("orchard"),
+        &[],
+        "2026-01-01T00:00:00Z",
+        "authored",
+        "confirmed",
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    let missing = dir.path().join("default-pages");
+    let report = LintRunner::new(LintClock::fixed(), CancellationToken::new())
+        .with_default_page_root()
+        .run(
+            &db,
+            &LintQuery {
+                profile: None,
+                space: None,
+            },
+            Some(&missing),
+            true,
+        )
+        .await
+        .unwrap();
+
+    assert!(!report.complete());
+    assert!(report.totals().incomplete() > 0);
+    assert!(!missing.exists(), "lint must not create the pages folder");
+}
+
+#[tokio::test]
+async fn missing_configured_pages_root_stays_incomplete() {
+    let (db, dir) = test_db().await;
+    let missing = dir.path().join("configured-pages");
+    let report = LintRunner::new(LintClock::fixed(), CancellationToken::new())
+        .run(
+            &db,
+            &LintQuery {
+                profile: None,
+                space: None,
+            },
+            Some(&missing),
+            true,
+        )
+        .await
+        .unwrap();
+
+    assert!(!missing.exists(), "lint must not create the pages folder");
+    assert!(!report.complete());
+    assert!(report.totals().incomplete() > 0);
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn missing_default_pages_root_through_symlink_stays_incomplete() {
+    let (db, dir) = test_db().await;
+    let missing_parent_target = dir.path().join("missing-target");
+    let symlink_parent = dir.path().join("pages-link");
+    std::os::unix::fs::symlink(&missing_parent_target, &symlink_parent)
+        .expect("create symlinked missing parent");
+    let missing = symlink_parent.join("pages");
+    let report = LintRunner::new(LintClock::fixed(), CancellationToken::new())
+        .with_default_page_root()
+        .run(
+            &db,
+            &LintQuery {
+                profile: None,
+                space: None,
+            },
+            Some(&missing),
+            true,
+        )
+        .await
+        .unwrap();
+
+    assert!(!report.complete());
+    assert!(report.totals().incomplete() > 0);
+}
+
+#[tokio::test]
 async fn fixed_clock_report_is_deterministic() {
     let (db, _dir) = test_db().await;
     let runner = LintRunner::new(LintClock::fixed(), CancellationToken::new());

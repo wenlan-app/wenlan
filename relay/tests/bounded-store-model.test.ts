@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { boundedStore, CAPACITY_KEY, AuthorityCapacityError } from '../src/bounded-store.ts';
+import {
+  boundedStore, CAPACITY_KEY, RECOVERY_CAPACITY_KEY, RECOVERY_LIMIT_KEY,
+  RECOVERY_RECEIPT_LIMIT, AuthorityCapacityError,
+} from '../src/bounded-store.ts';
 import { MemoryStore } from './fixtures/memory-store.ts';
 
 type Op = { type: 'put'; key: string; value: string } | { type: 'delete'; key: string };
@@ -20,7 +23,7 @@ function mulberry32(seed: number): () => number {
 function appEntries(raw: MemoryStore): Map<string, unknown> {
   const out = new Map<string, unknown>();
   for (const [key, value] of raw.data) {
-    if (key === CAPACITY_KEY || key === 'maintenance:cursor') continue;
+    if ([CAPACITY_KEY, RECOVERY_CAPACITY_KEY, RECOVERY_LIMIT_KEY, 'maintenance:cursor'].includes(key)) continue;
     out.set(key, value);
   }
   return out;
@@ -34,6 +37,8 @@ function assertModelMatches(raw: MemoryStore, model: Map<string, unknown>): void
     assert.deepEqual(actual.get(key), value);
   }
   assert.equal(raw.data.get(CAPACITY_KEY), model.size, 'durable capacity count mismatch');
+  assert.equal(raw.data.get(RECOVERY_CAPACITY_KEY), 0, 'durable recovery capacity count mismatch');
+  assert.equal(raw.data.get(RECOVERY_LIMIT_KEY), RECOVERY_RECEIPT_LIMIT, 'durable recovery limit mismatch');
 }
 
 async function runModelSweep(limit: number, seed: number, transactions: number): Promise<{ committed: number; rejected: number }> {

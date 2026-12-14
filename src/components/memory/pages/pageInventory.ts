@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Page } from "../../../lib/tauri";
+import { matchesQuery } from "../skills/TileSearch";
 
 export type PageProjectionIssue = { readonly expectedVersion: number };
 
@@ -54,4 +55,17 @@ export function filterPageInventory(pages: readonly Page[], filter: string, loca
     page.title.toLocaleLowerCase(locale).includes(normalized)
     || (inventoryPageFilename(page) ?? "").toLocaleLowerCase(locale).includes(normalized),
   );
+}
+
+/** The Docs tree narrowed by what was typed: the pages whose title holds every
+ *  typed word, and every folder above them (shown open). An empty query keeps
+ *  everything. */
+export function filterTreeInventory(pages: readonly Page[], query: string, titleOf: (page: Page) => string): { pages: Page[]; folders: Set<string> } {
+  const kept = pages.filter(page => matchesQuery(query, titleOf(page)));
+  const folders = new Set<string>();
+  for (const page of kept) {
+    const parts = (pageFolderPath(page) ?? "").split("/").filter(Boolean);
+    for (let i = 1; i <= parts.length; i++) folders.add(parts.slice(0, i).join("/"));
+  }
+  return { pages: kept, folders };
 }

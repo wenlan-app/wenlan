@@ -1,6 +1,7 @@
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::oneshot;
 
 use axum::body::{to_bytes, Body};
 use axum::extract::Request;
@@ -11,7 +12,9 @@ use axum::routing::get;
 use axum::Router;
 use rmcp::model::{ClientJsonRpcMessage, ClientRequest};
 use rmcp::transport::streamable_http_server::{
-    session::local::LocalSessionManager, StreamableHttpServerConfig, StreamableHttpService,
+    session::local::LocalSessionManager,
+    session::{SessionState, SessionStore, SessionStoreError},
+    StreamableHttpServerConfig, StreamableHttpService,
 };
 use tower_http::cors::CorsLayer;
 
@@ -119,6 +122,14 @@ pub async fn run_serve_with_profile(
     config: ServeConfig,
     tool_profile: ToolProfile,
 ) -> anyhow::Result<()> {
+    run_serve_with_profile_and_parent_shutdown(config, tool_profile, None).await
+}
+
+pub async fn run_serve_with_profile_and_parent_shutdown(
+    config: ServeConfig,
+    tool_profile: ToolProfile,
+    parent_shutdown: Option<oneshot::Receiver<()>>,
+) -> anyhow::Result<()> {
     if is_connector_profile(tool_profile)
         && config
             .token
@@ -157,6 +168,7 @@ pub async fn run_serve_with_profile(
     // Authenticated tunnels forward a public hostname in Host, so only that
     // mode disables Host filtering; the outer bearer gate still protects it.
     let mut mcp_config = StreamableHttpServerConfig::default();
+    mcp_config.session_store = Some(Arc::new(IdleSessionResume::default()));
     if token.is_some() {
         mcp_config = mcp_config.disable_allowed_hosts();
     }
@@ -177,7 +189,7 @@ pub async fn run_serve_with_profile(
             )
             .with_tool_profile(tool_profile))
         },
-        Arc::new(LocalSessionManager::default()),
+        Arc::new(session_manager()),
         mcp_config,
     );
 
@@ -242,14 +254,29 @@ pub async fn run_serve_with_profile(
             let ctrl_c = tokio::signal::ctrl_c();
             let mut sigterm =
                 signal(SignalKind::terminate()).expect("failed to register SIGTERM handler");
-            tokio::select! {
-                _ = ctrl_c => {},
-                _ = sigterm.recv() => {},
+            if let Some(parent_shutdown) = parent_shutdown {
+                tokio::select! {
+                    _ = ctrl_c => {},
+                    _ = sigterm.recv() => {},
+                    _ = parent_shutdown => {},
+                }
+            } else {
+                tokio::select! {
+                    _ = ctrl_c => {},
+                    _ = sigterm.recv() => {},
+                }
             }
         }
         #[cfg(not(unix))]
         {
-            tokio::signal::ctrl_c().await.ok();
+            if let Some(parent_shutdown) = parent_shutdown {
+                tokio::select! {
+                    _ = tokio::signal::ctrl_c() => {},
+                    _ = parent_shutdown => {},
+                }
+            } else {
+                tokio::signal::ctrl_c().await.ok();
+            }
         }
         tracing::info!("Shutting down wenlan-mcp HTTP server");
     };
@@ -259,6 +286,152 @@ pub async fn run_serve_with_profile(
         .await?;
 
     Ok(())
+}
+
+/// The MCP service a team server serves one member's AI tools in one
+/// Space: `web-write` for a member who may write, `query-only` for one who
+/// may only read, pinned to that Space for this connection only, and writing
+/// as `<tool>@team.<member>` so the server files the edits under them. The
+/// caller authenticates the member's Space grant before every request and
+/// supplies the daemon client with its internal team forwarding credential.
+pub fn team_member_service(
+    daemon_client: WenlanClient,
+    member_id: String,
+    space: String,
+    tool_profile: ToolProfile,
+) -> StreamableHttpService<WenlanMcpServer, LocalSessionManager> {
+    let mut config = StreamableHttpServerConfig::default()
+        .disable_allowed_hosts()
+        .with_sse_keep_alive(Some(Duration::from_secs(15)));
+    config.session_store = Some(Arc::new(IdleSessionResume::default()));
+    StreamableHttpService::new(
+        move || {
+            let identity =
+                AgentIdentity::new("remote-mcp".into(), false).for_team_member(member_id.clone());
+            Ok(WenlanMcpServer::new_with_identity(
+                daemon_client.clone(),
+                TransportMode::Http,
+                identity,
+                None,
+            )
+            .with_tool_profile(tool_profile)
+            .with_space_pin(space.clone()))
+        },
+        Arc::new(session_manager()),
+        config,
+    )
+}
+
+/// Existing Rules channels for a connection pinned to a migrated Space.
+pub struct MigratedSpaceRules {
+    pub daemon_client: WenlanClient,
+    pub space: String,
+    pub profile: ToolProfile,
+}
+
+/// The hosted library's MCP service. Library reads are supplied by the
+/// authenticated host. A migrated Space can also keep its pinned Rules tools.
+pub fn team_library_service(
+    member_id: String,
+    pinned: bool,
+    lookup: crate::tools::team_library::Lookup,
+    rules: Option<MigratedSpaceRules>,
+) -> StreamableHttpService<WenlanMcpServer, LocalSessionManager> {
+    let mut config = StreamableHttpServerConfig::default()
+        .disable_allowed_hosts()
+        .with_sse_keep_alive(Some(Duration::from_secs(15)));
+    config.session_store = Some(Arc::new(IdleSessionResume::default()));
+    StreamableHttpService::new(
+        move || {
+            let identity =
+                AgentIdentity::new("remote-mcp".into(), false).for_team_member(member_id.clone());
+            let client = rules.as_ref().map_or_else(
+                || WenlanClient::new("http://127.0.0.1:9".into()),
+                |rules| rules.daemon_client.clone(),
+            );
+            let mut server =
+                WenlanMcpServer::new_with_identity(client, TransportMode::Http, identity, None)
+                    .with_team_library(pinned, lookup.clone());
+            if let Some(rules) = &rules {
+                server = server
+                    .with_tool_profile(rules.profile)
+                    .with_space_pin(rules.space.clone());
+            }
+            Ok(server)
+        },
+        Arc::new(session_manager()),
+        config,
+    )
+}
+
+/// How long a connection may go without a message before the SDK drops it.
+/// The SDK's own five minutes also ends a connection while one slow call is
+/// still running (the timer only restarts on a new message), so a save that
+/// took longer than that failed at the five-minute mark. A connection dropped
+/// for being idle is picked back up by `IdleSessionResume`.
+pub(crate) const SESSION_IDLE_LIMIT: Duration = Duration::from_secs(60 * 60);
+
+pub(crate) fn session_manager() -> LocalSessionManager {
+    let mut manager = LocalSessionManager::default();
+    manager.session_config.keep_alive = Some(SESSION_IDLE_LIMIT);
+    manager
+}
+
+/// Most recent connections whose opening handshake is kept for picking back up.
+const RESUMABLE_SESSIONS: usize = 512;
+
+/// Keeps each connection's opening handshake so a connection that sat idle
+/// past the SDK's five-minute cleanup is picked back up on its next call,
+/// instead of answering "session not found". ChatGPT does not open a new
+/// connection on that answer, so a chat that paused for five minutes could no
+/// longer save or search. Held in memory only, for the newest
+/// `RESUMABLE_SESSIONS` connections; the bearer gate in front still decides
+/// who may call at all.
+#[derive(Default)]
+pub(crate) struct IdleSessionResume {
+    sessions: tokio::sync::Mutex<(
+        std::collections::HashMap<String, SessionState>,
+        std::collections::VecDeque<String>,
+    )>,
+}
+
+#[async_trait::async_trait]
+impl SessionStore for IdleSessionResume {
+    async fn load(&self, session_id: &str) -> Result<Option<SessionState>, SessionStoreError> {
+        Ok(self.sessions.lock().await.0.get(session_id).cloned())
+    }
+
+    async fn store(&self, session_id: &str, state: &SessionState) -> Result<(), SessionStoreError> {
+        let mut guard = self.sessions.lock().await;
+        let (states, order) = &mut *guard;
+        if states
+            .insert(session_id.to_owned(), state.clone())
+            .is_none()
+        {
+            order.push_back(session_id.to_owned());
+        }
+        while order.len() > RESUMABLE_SESSIONS {
+            if let Some(oldest) = order.pop_front() {
+                states.remove(&oldest);
+            }
+        }
+        Ok(())
+    }
+
+    async fn delete(&self, session_id: &str) -> Result<(), SessionStoreError> {
+        let mut guard = self.sessions.lock().await;
+        let (states, order) = &mut *guard;
+        if states.remove(session_id).is_some() {
+            order.retain(|id| id != session_id);
+        }
+        Ok(())
+    }
+}
+
+/// The first-message guard every HTTP profile runs, for a caller that
+/// serves MCP from its own router (a team server).
+pub async fn guard_initialization(req: Request, next: Next) -> axum::response::Response {
+    validate_initialization(req, next).await
 }
 
 // Reject invalid first messages before SDK session allocation on every HTTP

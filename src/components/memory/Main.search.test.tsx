@@ -67,6 +67,12 @@ const useSearchMock = vi.hoisted(() => vi.fn((): {
   results: [],
 })));
 
+// These walk the Home row of a library that keeps its home (UX-HOME-8).
+const homeRetiredState = vi.hoisted(() => ({ retired: false }));
+vi.mock("./pages/homeRetired", async original => ({ ...await original<typeof import("./pages/homeRetired")>(), useHomeRetired: () => homeRetiredState.retired }));
+// Only a library without a home asks what waits on Activity. Every pages view (Docs, Rules, Skills) gets the section-list stub: its reads are not this suite's subject.
+vi.mock("./activity/ActivityAsks", () => ({ ActivityAsks: () => null, useActivityNeedsYou: () => false }));
+vi.mock("./pages/SectionListPage", () => ({ SectionListPage: (props: { section: string }) => <div data-testid="section-list" data-section={props.section} /> }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn((event: string, handler: (payload?: unknown) => void) => {
     eventListeners.set(event, handler);
@@ -83,6 +89,10 @@ vi.mock("../../hooks/useSearch", () => ({
 
 vi.mock("../../lib/tauri", () => ({
   shouldShowWizard: vi.fn().mockResolvedValue(true),
+  // "Team" in the navigation: this computer is part of no team.
+  listShares: vi.fn().mockResolvedValue([]),
+  teamStatus: vi.fn().mockRejectedValue(new Error("off")),
+  teamMemberships: vi.fn().mockResolvedValue([]),
   listMemoriesRich: vi.fn().mockResolvedValue([]),
   getMemoryStats: vi.fn().mockResolvedValue({ total: 0, new_today: 0, confirmed: 0, domains: [] }),
   searchEntities: vi.fn().mockResolvedValue([]),
@@ -275,7 +285,6 @@ vi.mock("./pages/WikiWorkspace", () => ({
   ),
 }));
 vi.mock("./pages/PagesOverview", () => ({
-  WikiStart: () => <div data-testid="wiki-start" />,
   PagesOverview: (props: {
     onCreatePage: (space: string | null) => void;
     onSelectDraft: (draftId: string, space: string | null) => void;
@@ -742,6 +751,12 @@ describe("Main search", () => {
     expect(screen.getByRole("button", { name: i18n.t("main.forward") })).toBeDisabled();
   });
 
+  it("UX-HOME-8: a link to a page wins over the screen a refresh would reopen", () => {
+    sessionStorage.setItem("wenlan:current-view:v1", JSON.stringify({ kind: "pages", section: "rules" }));
+    renderMain({ initialPageId: "page-1" });
+    expect(screen.getByTestId("page-detail")).toHaveAttribute("data-page-id", "page-1");
+  });
+
   it("keeps the search overlay on a same-Page intent until its pending save ends", async () => {
     const user = userEvent.setup();
     renderMain({ initialPageId: "page-1" });
@@ -915,6 +930,31 @@ describe("Main search", () => {
 
     // Then the parent always replaces with the Spaces overview
     expect(screen.getByTestId("spaces-overview")).toBeInTheDocument();
+  });
+
+  it("UX-HOME-8: names the Settings exit in the top bar after where it leads", async () => {
+    // Given a narrow viewport, where the Settings sidebar and its own exit are closed
+    stubResponsiveViewport(true);
+    const user = userEvent.setup();
+    const first = renderMain();
+    await user.click(screen.getByRole("button", { name: "Open settings" }));
+    expect(screen.getByRole("button", { name: "Back to home" })).toBeVisible();
+    first.unmount();
+    // A new window, not a refresh: it does not reopen the Settings this one showed.
+    sessionStorage.removeItem("wenlan:current-view:v1");
+
+    // When the library has no home any more, the same arrow leads to Docs and says so
+    homeRetiredState.retired = true;
+    try {
+      renderMain();
+      await user.click(screen.getByRole("button", { name: "Open settings" }));
+      expect(screen.queryByRole("button", { name: "Back to home" })).not.toBeInTheDocument();
+      // One way back: the header Back arrow, no second "Back to Docs" control.
+      expect(screen.queryByRole("button", { name: "Back to Docs" })).not.toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Back" })).toBeEnabled();
+    } finally {
+      homeRetiredState.retired = false;
+    }
   });
 
   it("closes a narrow drawer without mutating desktop preference and returns focus", async () => {

@@ -307,8 +307,9 @@ pub async fn handle_steep_new_tasks(
         .clone()
         .ok_or(ServerError::DbNotInitialized)?;
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
-    let organize =
-        wenlan_core::steep_new::organize_tasks_new(&req.token, &scope).map_err(steep_error)?;
+    let organize = wenlan_core::steep_new::organize_tasks_new(&db, &req.token, &scope)
+        .await
+        .map_err(steep_error)?;
     let next_step = if organize.is_some() {
         "Answer these tasks, then call steep with action \"organize\", this token, and the answers."
     } else {
@@ -324,6 +325,17 @@ pub async fn handle_steep_new_tasks(
 ///
 /// Write the note a claim was for, or give the items back.
 pub async fn handle_steep_new_commit(
+    state: State<Arc<RwLock<ServerState>>>,
+    headers: axum::http::HeaderMap,
+    req: Json<SteepNewCommitRequest>,
+) -> Result<Json<SteepNewCommitResponse>, ServerError> {
+    let mut slow = crate::slow_save::SlowSaveLog::start("saving an organized page");
+    let result = handle_steep_new_commit_inner(state, headers, req).await;
+    slow.finish(&result);
+    result
+}
+
+async fn handle_steep_new_commit_inner(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: axum::http::HeaderMap,
     Json(req): Json<SteepNewCommitRequest>,

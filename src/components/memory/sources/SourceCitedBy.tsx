@@ -9,8 +9,10 @@ import { PageIcon } from "../assets/PageIcon";
  * The pages whose sentences cite this source. A source is what a sentence
  * cites, so the person reads it from here rather than from a list of sources.
  */
-export function SourceCitedBy({ sourceId, onOpenPage }: {
+export function SourceCitedBy({ sourceId, sectionIds, onOpenPage }: {
   readonly sourceId: string;
+  /** A note stored in sections is cited by any of its section ids. */
+  readonly sectionIds?: readonly string[];
   readonly onOpenPage: (pageId: string) => void;
 }) {
   const { t } = useTranslation();
@@ -18,11 +20,12 @@ export function SourceCitedBy({ sourceId, onOpenPage }: {
   const graph = useQuery({ queryKey: ["knowledge-graph"], queryFn: getKnowledgeGraph, staleTime: 0, retry: false });
   const pages = useMemo(() => {
     if (!graph.data) return [];
+    const cited = new Set(sectionIds?.length ? sectionIds : [sourceId]);
     const ids = new Set(graph.data.page_links
-      .filter((link) => link.link_type === "cites" && link.to.kind === "memory" && link.to.id === sourceId && link.from.kind === "page")
+      .filter((link) => link.link_type === "cites" && link.to.kind === "memory" && cited.has(link.to.id) && link.from.kind === "page")
       .map((link) => link.from.id));
     return graph.data.pages.filter((page) => ids.has(page.id));
-  }, [graph.data, sourceId]);
+  }, [graph.data, sourceId, sectionIds]);
   if (!graph.data) return null;
   return (
     <section className="source-cited-by" aria-label={t("sourceAccess.citedBy")}>

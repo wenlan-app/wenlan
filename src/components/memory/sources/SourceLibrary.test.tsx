@@ -3,11 +3,12 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useState } from "react";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { getActiveImportBatches, listIndexedFiles, listRegisteredSources, type IndexedFileInfo, type RegisteredSource } from "../../../lib/tauri";
+import { deleteFileChunks, getActiveImportBatches, listIndexedFiles, listRegisteredSources, removeSource, type IndexedFileInfo, type RegisteredSource } from "../../../lib/tauri";
 import SourceLibrary, { type SourceLibraryProps, type SourceLibraryState } from "./SourceLibrary";
 import SourcesView from "../SourcesView";
+import { setConfirmPresenter } from "../../../lib/confirmAction";
 
-vi.mock("../../../lib/tauri", () => ({ getActiveImportBatches: vi.fn().mockResolvedValue({ batches: [] }), listIndexedFiles: vi.fn(), listRegisteredSources: vi.fn() }));
+vi.mock("../../../lib/tauri", () => ({ getActiveImportBatches: vi.fn().mockResolvedValue({ batches: [] }), listIndexedFiles: vi.fn(), listRegisteredSources: vi.fn(), removeSource: vi.fn(), deleteFileChunks: vi.fn() }));
 
 const file = (patch: Partial<IndexedFileInfo> = {}): IndexedFileInfo => ({
   source: "file", source_id: "/notes/research/Design.pdf", title: "Design study", chunk_count: 1, last_modified: 1, ...patch,
@@ -31,6 +32,77 @@ beforeEach(() => {
 });
 
 describe("SourceLibrary", () => {
+  it("shows a vault note stored in sections as one row without the section label", async () => {
+    const id = "vault-1::/Users/me/vault/2026-03-07-2330-origin.md";
+    const section = (n: number, label: string) => file({
+      source: "memory", source_agent: "obsidian", source_id: `${id}::${n}`,
+      title: `2026-03-07-2330-origin (${label})`, chunk_count: 2,
+    });
+    vi.mocked(listIndexedFiles).mockResolvedValue([
+      section(0, "section_h1"), section(1, "section_h2"), section(2, "section_h2"), section(3, "section_h2"),
+    ]);
+    renderLibrary();
+    expect(await screen.findAllByText("2026-03-07-2330-origin")).toHaveLength(1);
+    expect(document.body.textContent).not.toContain("section_h");
+  });
+
+  it("shows a one-file source once, with a file icon and no folder chevron", async () => {
+    vi.mocked(listRegisteredSources).mockResolvedValue([
+      folder({ id: "one-file", path: "/notes/Plan.md", is_file: true, file_count: 1 }),
+    ]);
+    vi.mocked(listIndexedFiles).mockResolvedValue([
+      file({ source: "file", source_id: "one-file::/notes/Plan.md", title: "Plan" }),
+    ]);
+    const { container } = render(
+      <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+        <SourceLibrary onAdd={vi.fn()} onOpenDocument={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByText("Plan.md");
+    expect(screen.queryByText("Plan")).not.toBeInTheDocument();
+    expect(container.querySelector('[data-resource-icon="folder"]')).toBeNull();
+    expect(container.querySelector('[data-resource-icon="file"]')).not.toBeNull();
+    expect(container.querySelector(".source-collection-chevron")).toBeNull();
+  });
+
+  it("removes a folder from its row menu after asking, and leaves the files already taken in", async () => {
+    vi.mocked(listRegisteredSources).mockResolvedValue([folder()]);
+    vi.mocked(removeSource).mockResolvedValue(undefined);
+    const ask = vi.fn().mockResolvedValue(true);
+    setConfirmPresenter(ask);
+    renderLibrary();
+    fireEvent.click(await screen.findByRole("button", { name: "More for Research" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+    await waitFor(() => expect(removeSource).toHaveBeenCalledWith("folder-notes"));
+    expect(ask.mock.calls[0][0]).toContain("Indexed files stay in your library");
+    setConfirmPresenter();
+  });
+
+  it("removes nothing when the person says no, and opens the same menu on right-click", async () => {
+    vi.mocked(listRegisteredSources).mockResolvedValue([folder()]);
+    setConfirmPresenter(vi.fn().mockResolvedValue(false));
+    renderLibrary();
+    fireEvent.contextMenu(await screen.findByText("Research"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Remove" }));
+    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+    expect(removeSource).not.toHaveBeenCalled();
+    setConfirmPresenter();
+  });
+
+  it("deletes the saved copy of a link, and offers no menu on a file from the person's own folder", async () => {
+    const link = file({ source: "webpage", source_id: "https://docs.example.com/guide", title: "Reference guide", url: "https://docs.example.com/guide" });
+    vi.mocked(listIndexedFiles).mockResolvedValue([file(), link]);
+    vi.mocked(deleteFileChunks).mockResolvedValue(undefined);
+    setConfirmPresenter(vi.fn().mockResolvedValue(true));
+    renderLibrary();
+    await screen.findByText("Reference guide");
+    expect(screen.getAllByRole("button", { name: /^More for / })).toHaveLength(1);
+    fireEvent.click(screen.getByRole("button", { name: "More for Reference guide" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Delete" }));
+    await waitFor(() => expect(deleteFileChunks).toHaveBeenCalledWith("webpage", "https://docs.example.com/guide"));
+    setConfirmPresenter();
+  });
+
   it("uses supplied state and reports complete changes without overriding its owner", async () => {
     vi.mocked(listIndexedFiles).mockResolvedValue([file()]);
     const onStateChange = vi.fn();

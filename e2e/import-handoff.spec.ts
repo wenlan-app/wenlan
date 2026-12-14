@@ -127,7 +127,7 @@ async function installHandoffMock(page: Page): Promise<void> {
               ],
               everyday: { job: "everyday", lane: "on_device", model: "Qwen3 4B", mode: "auto", available: true },
               synthesis: { job: "synthesis", lane: "on_device", model: "Qwen3 4B", mode: "auto", available: true },
-              refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+              refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
             }
           : {
               // The fixture begins up to date; the Activity rail renders its
@@ -141,7 +141,7 @@ async function installHandoffMock(page: Page): Promise<void> {
               ],
               everyday: { job: "everyday", lane: "on_device", model: "Qwen3 4B", mode: "auto", available: true },
               synthesis: { job: "synthesis", lane: "on_device", model: "Qwen3 4B", mode: "auto", available: true },
-              refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+              refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
             };
       }
 
@@ -163,11 +163,14 @@ test("an import hands background work to Activity after returning to the workspa
   await expect(statusLine).toHaveAccessibleName("Activity");
   await expect(statusLine).not.toHaveAttribute("data-state");
 
-  // Account menu → Settings → Sources → Import memories.
+  // Account menu → Settings → Sources → Add source → Past AI chats → the
+  // quick paste for tools whose memory is in their cloud.
   await page.getByRole("button", { name: /account menu/i }).click();
   await page.getByRole("menuitem", { name: "Settings" }).click();
   await page.getByRole("button", { name: "Sources", exact: true }).click();
-  await page.getByRole("button", { name: "Paste or import", exact: true }).click();
+  await page.getByRole("button", { name: /^Add (your first )?source/ }).first().click();
+  await page.getByRole("button", { name: /^Past AI chats/ }).click();
+  await page.getByTestId("source-chats-quick").click();
 
   await page
     .getByPlaceholder(/paste your memories/i)
@@ -220,7 +223,7 @@ test("an import hands background work to Activity after returning to the workspa
   await historyBack.click();
   const settingsHeading = page.getByRole("heading", { level: 1, name: "Sources", exact: true });
   await expect(settingsHeading).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Import Memories", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { name: "Connected sources", exact: true })).toBeVisible();
   await historyBack.click();
   await expect(page.getByRole("heading", { level: 1, name: "General", exact: true })).toBeVisible();
   await expect(page.getByRole("heading", { name: "App", exact: true })).toBeVisible();
@@ -228,7 +231,8 @@ test("an import hands background work to Activity after returning to the workspa
   await expect(page.getByRole("navigation", { name: "Primary navigation" })).toBeVisible();
 
   // The sidebar's Activity status now reflects the background work handed off
-  // by this import. Its summary preserves the actual memory count and units.
+  // by this import. Its summary shows Pages only (no Memories row: the app has
+  // no Memories view anywhere else).
   await expect(statusLine).toHaveAttribute("data-state", "organizing", { timeout: 15_000 });
   await expect(statusLine).toHaveAccessibleName("Activity, Steeping");
   await expect(page.getByTestId("activity-status-icon")).toHaveAttribute(
@@ -238,9 +242,8 @@ test("an import hands background work to Activity after returning to the workspa
   await statusLine.click();
   const popover = page.getByRole("dialog", { name: "Background activity" });
   await expect(popover).toBeVisible();
-  await expect(popover.getByTestId("activity-asset-memories")).toContainText(
-    "1 of 3 summarized and linked",
-  );
+  await expect(popover.getByTestId("activity-asset-pages")).toBeVisible();
+  await expect(popover.getByTestId("activity-asset-memories")).toHaveCount(0);
 
   expect(errors.pageErrors).toEqual([]);
   expect(errors.consoleErrors).toEqual([]);

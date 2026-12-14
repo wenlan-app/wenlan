@@ -323,7 +323,8 @@ pub struct Source {
     pub last_sync_error_detail: Option<String>,
     /// Space every new document from this source lands in, fixed at
     /// registration. `None` keeps today's behavior (unfiled, or the
-    /// Obsidian first-tag rule). Only `okf` sources set it.
+    /// Obsidian first-tag rule). `okf` sources always set it; `directory`
+    /// sources set it when added with a Space named.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub space: Option<String>,
     /// `okf` sources: files in the document queue that were not yet prepared
@@ -334,6 +335,11 @@ pub struct Source {
     /// because a batch was still being prepared or that sync's batch was full.
     #[serde(default)]
     pub waiting_files: u64,
+    /// `directory` sources: the registered path is one file, not a folder.
+    /// Set when the source is added; the daemon re-derives it from the path
+    /// when listing, so sources added before this field existed read right.
+    #[serde(default)]
+    pub is_file: bool,
 }
 
 fn default_sync_status() -> SyncStatus {
@@ -369,6 +375,15 @@ pub enum AiChangesFrom {
     Default,
     /// PDFs are always [`AiChanges::Never`].
     Pdf,
+}
+
+/// A file in a folder source that Wenlan will never read (a scan with no
+/// text, a corrupt or empty document), with the reason the reader gave.
+/// `GET /api/sources/{id}/unreadable-files` answers with a list of these.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UnreadableFile {
+    pub path: String,
+    pub reason: String,
 }
 
 /// The effective setting for one path in a vault.

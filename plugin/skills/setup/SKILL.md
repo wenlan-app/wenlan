@@ -5,7 +5,7 @@ description: >
   configures local memory, and verifies the full plugin -> MCP -> local runtime
   round-trip. Run after `/plugin install wenlan@7xuanlu-wenlan`, or any time the user
   says "set up wenlan", "is wenlan working", "fix wenlan".
-allowed-tools: ["Bash", "mcp__plugin_wenlan_wenlan__brief"]
+allowed-tools: ["Bash", "mcp__plugin_wenlan_wenlan__brief", "mcp__plugin_wenlan_wenlan__list_skills"]
 user-invocable: false
 ---
 
@@ -16,6 +16,28 @@ ready, and so does asking to set up or fix it.
 
 Self-healing setup. Goal: two user actions max: install plugin, type `/wenlan`.
 Default backend is local memory: no local model, no API key, no prompts.
+
+## Check the skill list
+
+For a missing skill or a count question, start here. A working Brief can
+still hide an older MCP server. For a check alone, report the result and
+stop. Leave installations, sharing and disabled choices alone.
+
+1. On the same local library, compare the names in `list_skills().skills`
+   with the names marked `held` in `wenlan --format json skills list`.
+   Try `~/.wenlan/bin/wenlan` if the CLI is off PATH. Report local-only
+   skills separately.
+2. Compare the CLI's `delivered` entries for this tool with the skills
+   it has enabled. Match by installed file or provider and declared name.
+   A folder name can differ from the command. Recheck after providers
+   load. Report missing names, disabled choices, duplicate entries and
+   other providers separately. Equal totals can hide a missing skill.
+3. If the held names differ, compare the connected MCP version with the
+   daemon and check which binary this tool started. Report any difference
+   or unavailable check. After a requested repair, repeat the comparison
+   in a fresh session before reporting success.
+4. If the person asked to use a skill, try it on the requested task within
+   their permissions and check the result. Mark untested use as unchecked.
 
 ## Steps
 
@@ -61,7 +83,7 @@ comparing numerically per component with build metadata (`+g<sha>`) stripped.
   runtime (`result=older`):
 
 ```bash
-npx -y wenlan@0.21.4 setup
+npx -y wenlan@0.23.3 setup
 export PATH="$HOME/.wenlan/bin:$PATH"
 ```
 
@@ -84,11 +106,12 @@ pinned to this plugin's exact version. It installs the runtime into
 prints the status:
 
 ```bash
-npx -y wenlan@0.21.4 setup
+npx -y wenlan@0.23.3 setup
 export PATH="$HOME/.wenlan/bin:$PATH"
 ```
 
-The package supports macOS Apple Silicon and needs Node.js. On any other
+The package supports macOS Apple Silicon, Linux x64 or ARM64, and Windows x64,
+and needs Node.js. On Windows the folder is `%USERPROFILE%\.wenlan\bin`. On any other
 platform, or when `npx` is missing or the command fails, do not fetch or run an
 installer yourself. Stop and tell the user to install the runtime by following
 <https://github.com/wenlan-app/wenlan/blob/main/docs/setup-with-ai.md#install-the-runtime>,
@@ -103,6 +126,11 @@ wenlan background on
 
 `wenlan setup --basic` is idempotent. `wenlan background on` starts the
 managed background process.
+
+Once the daemon answers, run `wenlan setup --finish`: it also turns tool
+sync on and brings the person's AI-tool setup in, then prints a short report.
+Show the person that report, including its `To undo` line. There is no
+separate adopt step.
 
 ### 4. Re-probe health and version
 
@@ -165,9 +193,12 @@ Call the Wenlan MCP `brief` tool as a read-only round-trip.
 brief()
 ```
 
-Pass: continue. Fail: MCP is not wired. Tell the user:
+If the call fails, stop and tell the person:
 "wenlan-mcp did not respond. Restart Claude Code so the plugin's `.mcp.json`
 respawns the server."
+
+For a skill repair, repeat the skill list check above. If a skill is still
+missing or either comparison could not run, explain the gap and stop here.
 
 ### 7. Ready report
 
@@ -205,6 +236,6 @@ without deleting the model or key.
 
 ## When NOT to use
 
-- Runtime already verified this session: `/brief` instead.
+- For a project update after setup, use `/brief`. Recheck reported mismatches.
 - Editing one config field: rerun the CLI doctor command from Step 5 or edit the
   settings file directly.

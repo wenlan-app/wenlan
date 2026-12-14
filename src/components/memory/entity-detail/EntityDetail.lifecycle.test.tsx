@@ -14,6 +14,8 @@ vi.mock("../../../lib/tauri", () => ({
   deleteObservation: vi.fn(), confirmObservation: vi.fn(),
 }));
 vi.mock("../FocusGraph", () => ({ default: () => <div /> }));
+const toastMock = vi.hoisted(() => vi.fn());
+vi.mock("sonner", () => ({ toast: toastMock }));
 
 import {
   archiveEntities, restoreEntities, confirmEntity, getEntityDetail, search, updateObservation,
@@ -98,6 +100,31 @@ describe("Topic detail lifecycle", () => {
     expect(screen.queryByRole("menuitemcheckbox")).not.toBeInTheDocument();
     expect(confirmEntity).not.toHaveBeenCalled();
     expect(onBack).not.toHaveBeenCalled();
+  });
+
+  it("offers Undo right after archiving, and Undo restores the topic", async () => {
+    let current = topic;
+    vi.mocked(getEntityDetail).mockImplementation(async () => current);
+    vi.mocked(archiveEntities).mockImplementation(async () => {
+      current = { ...topic, entity: { ...topic.entity, status: "archived" } };
+      return { count: 1, entity_ids: ["topic-a"], dry_run: false };
+    });
+    vi.mocked(restoreEntities).mockImplementation(async () => {
+      current = topic;
+      return { count: 1, entity_ids: ["topic-a"], dry_run: false };
+    });
+    const { user } = renderTopic();
+    await screen.findByRole("heading", { name: "Topic A" });
+    await user.click(screen.getByRole("button", { name: "Topic actions" }));
+    await user.click(screen.getByRole("menuitem", { name: "Archive" }));
+    await waitFor(() => expect(toastMock).toHaveBeenCalledOnce());
+    const [message, options] = toastMock.mock.calls[0] as [string, { action: { label: string; onClick: () => void } }];
+    expect(message).toBe("Topic A archived");
+    expect(options.action.label).toBe("Undo");
+    options.action.onClick();
+    await waitFor(() => expect(restoreEntities).toHaveBeenCalledExactlyOnceWith({ ids: ["topic-a"], dry_run: false }));
+    await waitFor(() => expect(screen.queryByText("archived")).not.toBeInTheDocument());
+    expect(toastMock).toHaveBeenCalledOnce();
   });
 
   it("shows archive errors on the topic and blocks duplicate or conflicting pending actions", async () => {

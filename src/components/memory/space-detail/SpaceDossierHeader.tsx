@@ -7,6 +7,7 @@ import type { Space } from "../../../lib/tauri";
 import type { SpaceDetailCopy } from "./copy";
 import { InlineTextField } from "../editor/InlineTextField";
 import { useSpaceIdentityAutosave } from "./useSpaceIdentityAutosave";
+import { useTeamAccess } from "../../../web/teamAccess";
 
 type SpaceIdentityActions = {
   readonly onBack: () => void;
@@ -14,6 +15,8 @@ type SpaceIdentityActions = {
   readonly onDelete: () => void;
   readonly onKeep: () => void;
   readonly onReviewAll?: () => void;
+  /** Opens the big map on this Space alone, with its regions drawn. */
+  readonly onOpenGraph?: () => void;
   /** Opens the box that shares the Space with people (or lists its members). */
   readonly onShare?: () => void;
   readonly onSaveIdentity: (value: SpaceIdentityValue) => Promise<void> | void;
@@ -35,6 +38,8 @@ type SpaceDossierHeaderProps = {
   readonly shared?: boolean;
   /** The line under the description, such as who the Space is shared with. */
   readonly sharedLine?: ReactNode;
+  /** This computer hosts the Space for a team: deleting it ends their access. */
+  readonly hostedForTeam?: boolean;
   readonly onRegisterFlush?: (flush: (() => Promise<boolean>) | null) => void;
 };
 
@@ -46,6 +51,7 @@ export function SpaceDossierHeader({
   leadingAction,
   shared = false,
   sharedLine,
+  hostedForTeam = false,
   onRegisterFlush,
 }: SpaceDossierHeaderProps) {
   const { t } = useTranslation();
@@ -59,6 +65,7 @@ export function SpaceDossierHeader({
   }, [onRegisterFlush, registeredFlush]);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const teamAccess = useTeamAccess();
   const actionsRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuTriggerRef = useRef<HTMLButtonElement>(null);
@@ -155,6 +162,7 @@ export function SpaceDossierHeader({
               <InlineTextField
                 aria-label={t("spaces.overview.nameLabel")}
                 className="space-dossier-title-input"
+                readOnly={teamAccess.member}
                 value={draft.name}
                 onChange={(event) => change({ ...draft, name: event.target.value })}
                 onCompositionStart={compositionStart}
@@ -167,8 +175,9 @@ export function SpaceDossierHeader({
             <InlineTextField
               aria-label={copy.editDescription}
               className="space-dossier-description"
+              readOnly={teamAccess.member}
               value={draft.description}
-              placeholder={copy.descriptionPlaceholder}
+              placeholder={teamAccess.member ? undefined : copy.descriptionPlaceholder}
               onChange={(event) => change({ ...draft, description: event.target.value })}
               onCompositionStart={compositionStart}
               onCompositionEnd={compositionEnd}
@@ -182,13 +191,15 @@ export function SpaceDossierHeader({
           {!space.suggested && (
             <div ref={actionsRef} className="space-dossier-actions">
               {leadingAction}
-              <button
+              {teamAccess.canEdit(space.name) && <button
                 className="page-create-action space-dossier-new-page"
                 onClick={actions.onCreatePage}
                 type="button"
               >
                 {t("pages.overview.newPage")}
-              </button>
+              </button>}
+              {/* A team member cannot rename, share or remove a Space. */}
+              {!teamAccess.member && <>
               <button
                 ref={menuTriggerRef}
                 aria-expanded={menuOpen}
@@ -220,6 +231,12 @@ export function SpaceDossierHeader({
                       actions.onReviewAll?.();
                     }}>{t("home.reviewPageChanges")}</button>
                   )}
+                  {actions.onOpenGraph && (
+                    <button role="menuitem" type="button" onClick={() => {
+                      setMenuOpen(false);
+                      actions.onOpenGraph?.();
+                    }}>{t("pageCanvas.menuShowBigMap")}</button>
+                  )}
                   {actions.onShare && (
                     <button role="menuitem" type="button" onClick={() => {
                       setMenuOpen(false);
@@ -239,13 +256,14 @@ export function SpaceDossierHeader({
                   </button>
                 </div>
               )}
+              </>}
             </div>
           )}
         </div>
 
         {confirmingDelete && (
           <div className="space-dossier-delete-confirmation">
-            <span>{copy.deleteWarning}</span>
+            <span>{t(hostedForTeam ? "spaces.overview.deleteHostedQuestion" : "spaces.overview.deleteQuestion", { name: space.name })}</span>
             <button aria-label={copy.confirmDeleteSpace} onClick={actions.onDelete} type="button">{copy.deleteSpace}</button>
             <button onClick={() => setConfirmingDelete(false)} type="button">{copy.cancel}</button>
           </div>

@@ -1,12 +1,21 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { QueryClient, QueryClientProvider, focusManager } from "@tanstack/react-query";
 import type { ComponentProps } from "react";
 import { useState } from "react";
 import { i18n } from "../../i18n";
 import Sidebar, { SidebarToggleButton } from "./Sidebar";
+import { pinPage } from "./navigation/pinnedPages";
+import { invoke } from "@tauri-apps/api/core";
+import { RECENT_PAGES_STORAGE_KEY } from "../../lib/recentPages";
+import { RECENT_SPACES_STORAGE_KEY } from "../../lib/recentSpaces";
+import { RECENT_PLACES_STORAGE_KEY, recordRecentPlace } from "../../lib/recentPlaces";
+import type { Page, Space } from "../../lib/tauri";
+
+const { activePages } = vi.hoisted(() => ({ activePages: vi.fn() }));
+vi.mock("./pages/listAllPages", () => ({ EXPLICIT_BROWSE_QUERY_POLICY: {}, listAllActivePages: activePages, listAllDraftPages: vi.fn().mockResolvedValue([]), listAllActivePagesExplicitBrowse: activePages, listAllDraftPagesExplicitBrowse: vi.fn().mockResolvedValue([]) }));
 vi.mock("./IdentityCard", () => ({
   default: ({ onOpenAbout, onOpenDetail, onOpenSettings }: {
     readonly onOpenAbout?: () => void;
@@ -35,6 +44,8 @@ function renderSidebar(extraProps: Partial<ComponentProps<typeof Sidebar>> = {})
         onEntityClick={() => {}}
         onNavigateGraph={() => {}}
         onNavigatePages={() => {}}
+        onNavigateSkills={() => {}}
+        onNavigateRules={() => {}}
         onNavigateSpaces={() => {}}
         {...extraProps}
       />
@@ -42,10 +53,97 @@ function renderSidebar(extraProps: Partial<ComponentProps<typeof Sidebar>> = {})
   );
 }
 
+const SYNCED_SETUP = { enabled: true, adopted: true, can_adopt: true, can_restore: true, in_sync: true, proposals: [], review_tools: {} };
+
 describe("Sidebar workspace", () => {
+  afterEach(() => vi.unstubAllGlobals());
   beforeEach(async () => {
     localStorage.clear();
+    activePages.mockReset().mockResolvedValue([]);
     await i18n.changeLanguage("en");
+  });
+
+  it("UX-FIND-4: Recent merges pages, Spaces, skills and rules by when each was opened, leaving out what is gone", async () => {
+    const user = userEvent.setup();
+    const now = Date.now();
+    const at = new Date(now - 86_400_000).toISOString();
+    const page = (id: string, title: string): Page => ({ id, title, summary: null, content: "", entity_id: null, domain: null, source_memory_ids: [], version: 1, status: "active", created_at: at, last_modified: at, last_compiled: at, storage_path: `${id}.md` });
+    const space = (id: string, name: string): Space => ({ id, name, description: null, suggested: false, starred: false, sort_order: 0, memory_count: 0, entity_count: 0, created_at: 0, updated_at: 0 });
+    activePages.mockResolvedValue([page("p1", "Pricing")]);
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "list_spaces") return [space("s1", "Wenlan renamed")];
+      if (command === "get_space_folders") return false;
+      if (command === "rules_setup_held_skills") return { skills: [{ name: "release", description: null, store: "personal", scope: { kind: "every" } }], tools: [] };
+      if (command === "rules_setup_status") return SYNCED_SETUP;
+      if (command === "rules_setup_personal_overview") return { shared: "## Git\n\n- Small commits.\n", tools: [], read_when_needed: [] };
+      return undefined;
+    });
+    localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({ version: 1, entries: [{ id: "p1", title: "Pricing", visitedAt: now - 5 }] }));
+    localStorage.setItem(RECENT_SPACES_STORAGE_KEY, JSON.stringify({ version: 1, entries: [
+      { id: "s1", name: "Wenlan", visitedAt: now - 1 }, { id: "gone", name: "Deleted Space", visitedAt: now - 2 },
+    ] }));
+    localStorage.setItem(RECENT_PLACES_STORAGE_KEY, JSON.stringify({ version: 1, entries: [
+      { kind: "skill", id: "removed", title: "removed", visitedAt: now - 3 },
+      { kind: "skill", id: "release", title: "release", visitedAt: now - 4 },
+      { kind: "rule", id: "shared-h:Git", title: "Git (old name)", visitedAt: now - 6 },
+      { kind: "rule", id: "shared-h:Removed", title: "Removed", visitedAt: now },
+    ] }));
+    const onOpenSkill = vi.fn();
+    const onOpenRule = vi.fn();
+    const onOpenSpace = vi.fn();
+    renderSidebar({ onOpenPinnedPage: vi.fn(), onOpenSkill, onOpenRule, onOpenSpace });
+    const group = await screen.findByRole("group", { name: "Recent" });
+    await vi.waitFor(() => expect([...group.querySelectorAll("button")].map((row) => row.textContent))
+      .toEqual(["Wenlan renamedSpaces", "releaseSkills", "PricingDocs", "GitRules"]));
+    const sections = ["Docs", "Skills", "Rules"];
+    expect(sections.map((name) => screen.getByRole("button", { name }).textContent)).toEqual(sections);
+    await user.click(screen.getByRole("button", { name: "release" }));
+    // A skill in Recent opens as a tab, as a page does.
+    expect(onOpenSkill).toHaveBeenCalledExactlyOnceWith("release");
+    await user.click(screen.getByRole("button", { name: "Git" }));
+    expect(onOpenRule).toHaveBeenCalledExactlyOnceWith("shared-h:Git", "Git");
+    await user.click(screen.getByRole("button", { name: "Wenlan renamed" }));
+    expect(onOpenSpace).toHaveBeenCalledWith("s1", "Wenlan renamed");
+  });
+
+  it("reads the rules setup status without refetching it when the window regains focus", async () => {
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return SYNCED_SETUP;
+      if (command === "rules_setup_personal_overview") return { shared: "## Git\n\n- Small commits.\n", tools: [], read_when_needed: [] };
+      if (command === "get_space_rules") return { space_id: "", space_name: "", rules_page_id: null, lines: [], saved_rules_page_ids: [] };
+      return undefined;
+    });
+    recordRecentPlace({ kind: "rule", id: "shared-h:Git", title: "Git" });
+    renderSidebar({ onOpenPinnedPage: vi.fn() });
+    await screen.findByRole("button", { name: "Git" });
+    const statusReads = () => vi.mocked(invoke).mock.calls.filter(([command]) => command === "rules_setup_status").length;
+    const before = statusReads();
+    focusManager.setFocused(false);
+    focusManager.setFocused(true);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(statusReads()).toBe(before);
+    focusManager.setFocused(undefined);
+  });
+
+  it("UX-SKILL-2: lists each Space's pinned How I work page with its Space, so two are never confused", () => {
+    pinPage({ id: "rules-a", title: "How I work — Wenlan" });
+    pinPage({ id: "rules-b", title: "How I work — Client" });
+    pinPage({ id: "doc", title: "Pricing" });
+    renderSidebar({ onOpenPinnedPage: vi.fn() });
+    expect(screen.getByText("How I work · Wenlan")).toBeInTheDocument();
+    expect(screen.getByText("How I work · Client")).toBeInTheDocument();
+    expect(screen.getByText("Pricing")).toBeInTheDocument();
+  });
+
+  it("hides native service and account controls but keeps Settings reachable in the production web build", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const user = userEvent.setup();
+    const onNavigateSettings = vi.fn();
+    renderSidebar({ onNavigateSettings, onOpenAbout: vi.fn() });
+    expect(screen.queryByTestId("identity-card")).not.toBeInTheDocument();
+    expect(document.querySelector(".service-status")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Settings" }));
+    expect(onNavigateSettings).toHaveBeenCalledOnce();
   });
 
   it("shows the 240px labels navigation without an inventory panel", () => {
@@ -54,7 +152,7 @@ describe("Sidebar workspace", () => {
     expect(aside).toHaveStyle({ width: "var(--workspace-sidebar-width, 240px)" });
     expect(container.querySelector(".notes-icon-rail")).toBeInTheDocument();
     expect(container.querySelector(".notes-workspace-panel")).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Wiki" })).toBeInTheDocument();
+    for (const name of ["Docs", "Skills", "Rules"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Spaces" })).toBeInTheDocument();
     // Every destination is on the left; memories and sources have no page.
     expect(screen.getByRole("button", { name: "Graph" })).toBeInTheDocument();
@@ -73,13 +171,13 @@ describe("Sidebar workspace", () => {
     expect(aside).toHaveStyle({ width: "64px" });
     expect(aside).not.toHaveAttribute("aria-hidden", "true");
     expect(screen.queryByRole("region", { name: "Notes" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Wiki" }));
+    await user.click(screen.getByRole("button", { name: "Docs" }));
     expect(onNavigatePages).toHaveBeenCalledTimes(1);
   });
 
   it("UX-FIND-4: puts Graph on the left, with no More, Topics, Memories or Sources", () => {
     renderSidebar({ onNavigateEntities: vi.fn() });
-    for (const name of ["Wiki", "Spaces", "Graph"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    for (const name of ["Spaces", "Docs", "Skills", "Rules", "Graph"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
     for (const name of ["More", "Topics", "Memories", "Sources", "Home"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
   });
 
@@ -122,7 +220,7 @@ describe("Sidebar workspace", () => {
 
   it("keeps the closed narrow drawer out of the accessibility tree", () => {
     renderSidebar({ hidden: true, open: false, presentation: "overlay" });
-    expect(screen.queryByRole("button", { name: "Wiki" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Docs" })).not.toBeInTheDocument();
   });
 
   it("removes hidden desktop navigation from the focusable accessibility surface", () => {
@@ -130,7 +228,7 @@ describe("Sidebar workspace", () => {
     const aside = container.querySelector(".notes-workspace-sidebar");
     expect(aside).toHaveAttribute("aria-hidden", "true");
     expect(aside).toHaveAttribute("inert");
-    expect(screen.queryByRole("button", { name: "Wiki" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Docs" })).not.toBeInTheDocument();
   });
 
   it("keeps account controls in the bottom utilities", async () => {

@@ -1,0 +1,483 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Tests for scripts/product_check.py's page and scripts/product_check_alarm.py.
+
+The journeys themselves run against a real scratch daemon (scripts/product-check.sh
+--fresh); these tests cover what decides the page and the alarm.
+"""
+
+import json
+import os
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import product_check as pc  # noqa: E402
+import product_check_alarm as alarm  # noqa: E402
+
+
+def write_run(out, setup, **statuses):
+    journeys = {k: {"status": v, "summary": "%s is %s" % (k, v), "proof": []} for k, v in statuses.items()}
+    with open(os.path.join(out, "%s.json" % setup), "w") as f:
+        json.dump({"setup": setup, "at": "2026-12-11T03:00:00Z", "journeys": journeys}, f)
+
+
+class ProductInventoryTest(unittest.TestCase):
+    def setUp(self):
+        self.tools = [{"id": agent, "name": agent, "state": "up_to_date", "counts": {"rules": 1, "skills": 1}}
+                      for agent in ("codex", "claude-code")]
+        self.targets = ["codexcli", "claudecode"]
+        self.shared = {"name": "example", "held": True, "heldScope": {"kind": "every"},
+                       "delivered": self.targets, "setBy": {"kind": "saved"}}
+        self.data = {"skills": [self.shared], "tools": self.targets + ["kimi_code"]}
+
+    def cli_json(self, *args):
+        if args[0] == "tool":
+            return self.rules, ""
+        return ({"skills": []} if args[1] == "scan" else self.data), ""
+
+    def status(self, sync=False):
+        if sync:
+            self.shared["name"], = os.listdir(os.path.join(self.home, ".claude", "skills"))
+            for tool in self.tools:
+                tool["counts"]["skills"] += 1
+        return {"tools": self.tools}, ""
+
+    managed = pc.Setup.managed
+    guard = pc.Setup.guard
+
+    def test_counts_prose_not_headings_and_only_held_skills(self):
+        known = {"author": "person", "layer": {"kind": "shared"}}
+        self.rules = {"text": "# Title\n\nPlain rule\n- Known\n", "origins": [None, None, None, known]}
+        self.data["skills"].extend([{"held": False}, {"held": True, "setBy": {"kind": "person_in_tool"}}])
+        self.assertIn("1 of 2 shared rule lines and 1 of 2 skills", pc.who_set_it(self)[1])
+        self.rules["origins"].pop(0)
+        self.assertIn("2 of 2 shared rule lines", pc.who_set_it(self)[1])
+
+    def test_delivery_honors_selected_tools_and_requires_complete_evidence(self):
+        scoped = {"held": True, "heldScope": {"kind": "tools", "tools": ["codexcli"]},
+                  "name": "codex-only", "delivered": []}
+        self.data["skills"].extend([scoped, {"held": False}, {"held": True, "store": "builtin"}])
+        self.assertEqual(pc.every_tool(self)[0], pc.NOT_YET)
+        scoped["delivered"] = ["codexcli"]
+        self.tools[0]["counts"]["skills"] += 1
+        self.assertEqual(pc.every_tool(self)[0], pc.TRUE)
+        self.shared.update(delivered=["codexcli"], leftOut=["claudecode"])
+        self.assertEqual(pc.every_tool(self)[0], pc.TRUE)
+        self.data["tools"].remove("claudecode")
+        self.assertEqual(pc.every_tool(self)[0], pc.UNCHECKED)
+
+    def test_equal_or_rising_counts_can_hide_the_wrong_skills(self):
+        self.shared["delivered"] = ["codexcli"]
+        self.data["skills"].append(dict(self.shared, name="other", delivered=["claudecode"]))
+        self.assertEqual(pc.every_tool(self)[0], pc.NOT_YET)
+        with tempfile.TemporaryDirectory() as home:
+            self.home = self.root = os.path.realpath(home)
+            self.assertEqual(pc.add_skill(self)[0], pc.NOT_YET)
+
+
+class WorstTest(unittest.TestCase):
+    def test_merge(self):
+        self.assertEqual(pc.worst([pc.TRUE, pc.TRUE]), pc.TRUE)
+        self.assertEqual(pc.worst([pc.TRUE, pc.NOT_YET]), pc.PARTLY)
+        self.assertEqual(pc.worst([pc.NOT_YET, pc.UNCHECKED]), pc.NOT_YET)
+        self.assertEqual(pc.worst([pc.UNCHECKED, pc.UNCHECKED]), pc.UNCHECKED)
+        # A pass on one setup and no run on the other is never a full pass.
+        self.assertEqual(pc.worst([pc.TRUE, pc.UNCHECKED]), pc.PARTLY)
+        self.assertEqual(pc.worst([]), pc.UNCHECKED)
+
+
+class PageTest(unittest.TestCase):
+    def page(self, out, expect="", catches=None):
+        cpath = None
+        if catches is not None:
+            cpath = os.path.join(out, "catches.txt")
+            with open(cpath, "w") as f:
+                json.dump(catches, f)
+        pc.main(["page", "--out", out, "--expect", expect, "--date", "2026-12-11"]
+                + (["--catches", cpath] if cpath else []))
+        with open(os.path.join(out, "scorecard.md")) as f:
+            md = f.read()
+        with open(os.path.join(out, "scorecard.json")) as f:
+            return md, json.load(f)
+
+    def test_missing_setup_is_named(self):
+        with tempfile.TemporaryDirectory() as out:
+            write_run(out, "fresh", every_tool=pc.TRUE)
+            md, data = self.page(out, expect="fresh,your-setup")
+            self.assertIn("**Could not run on: your-setup.**", md)
+            self.assertEqual(data["missing_setups"], ["your-setup"])
+            # A line that passed on the setup that ran is not a full pass.
+            self.assertEqual({r["id"]: r["status"] for r in data["lines"]}["every-tool"], pc.PARTLY)
+
+    def test_setup_that_tried_nothing_counts_as_not_run(self):
+        with tempfile.TemporaryDirectory() as out:
+            write_run(out, "fresh", every_tool=pc.TRUE)
+            write_run(out, "your-setup", every_tool=pc.UNCHECKED, keys=pc.UNCHECKED)
+            md, data = self.page(out, expect="fresh,your-setup")
+            self.assertEqual(data["missing_setups"], ["your-setup"])
+            self.assertIn("**Could not run on: your-setup.**", md)
+
+    def test_every_line_is_on_the_page_and_unrun_ones_are_unchecked(self):
+        with tempfile.TemporaryDirectory() as out:
+            write_run(out, "fresh", every_tool=pc.NOT_YET)
+            md, data = self.page(out, expect="fresh")
+            self.assertEqual(len(data["lines"]), len(pc.LINES))
+            by_id = {r["id"]: r["status"] for r in data["lines"]}
+            self.assertEqual(by_id["every-tool"], pc.NOT_YET)
+            self.assertEqual(by_id["team-lock"], pc.UNCHECKED)
+            self.assertEqual(by_id["keys"], pc.UNCHECKED)
+            self.assertIn("every_tool is not yet", md)
+            # Worst first: the not-yet line comes before any true or unchecked one.
+            first = [l for l in md.splitlines() if l.startswith("- **")][0]
+            self.assertIn("Not yet", first)
+
+    def test_catches_without_a_check_are_listed(self):
+        with tempfile.TemporaryDirectory() as out:
+            write_run(out, "fresh")
+            md, data = self.page(out, catches=[
+                {"date": "2026-12-08", "catch": "Two back arrows", "check": None, "why": "Web only."},
+                {"date": "2026-12-09", "catch": "3 of 38 skills shared", "check": "every_tool"}])
+            self.assertIn("- No check yet: Two back arrows (2026-12-08). Web only.", md)
+            self.assertIn("Your catches with a permanent check: 1 of 2.", md)
+            self.assertEqual(data["catches_unchecked"], 1)
+
+    def test_a_catch_that_still_happens_is_named(self):
+        with tempfile.TemporaryDirectory() as out:
+            write_run(out, "fresh", every_tool=pc.NOT_YET)
+            md, _ = self.page(out, catches=[
+                {"date": "2026-12-09", "catch": "3 of 38 skills shared", "check": "every_tool"}])
+            self.assertIn("- Still happens: 3 of 38 skills shared (2026-12-09)", md)
+
+    def test_a_catch_whose_check_could_not_run_is_named(self):
+        with tempfile.TemporaryDirectory() as out:
+            write_run(out, "fresh", web_back_once=pc.UNCHECKED)
+            md, _ = self.page(out, catches=[{"date": "2026-12-08", "catch": "Two back arrows", "check": "web_back_once"}])
+            self.assertIn("- Not tried tonight: Two back arrows (2026-12-08)", md)
+
+    def test_catches_file_names_only_real_checks(self):
+        path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "product_check_catches.json")
+        with open(path) as f:
+            catches = json.load(f)
+        for c in catches:
+            self.assertTrue(c["date"] and c["catch"])
+            if not c.get("check"):
+                self.assertTrue(c.get("why"), c["catch"])
+            if c.get("check"):
+                self.assertIn(c["check"], pc.JOURNEYS)
+
+    def test_every_line_names_known_journeys(self):
+        for line in pc.LINES:
+            for c in line["checks"]:
+                self.assertIn(c, pc.JOURNEYS)
+            if not line["checks"]:
+                self.assertTrue(line.get("why"))
+        self.assertEqual(sorted(pc.RUN_ORDER), sorted(pc.JOURNEYS))
+
+
+class FakeCards(object):
+    """Stands in for a Setup: skill cards already waiting, plus what the probe's
+    sends leave. `sends`: "one" keeps one card per name (newest), "each" leaves a
+    card per send, "by_text" keeps one card per text, "none" leaves no card."""
+
+    def __init__(self, cards=(), held=(), sends="one"):
+        self.cards, self.held, self.sends, self.sent = list(cards), held, sends, []
+
+    def cli_json(self, *args):
+        if args[:3] == ("tool", "call", "save_skill"):
+            sent = json.loads(args[4])
+            self.sent.append(sent["name"])
+            if self.sends == "one":
+                self.cards = [c for c in self.cards if c[0] != sent["name"]]
+            if self.sends == "by_text":  # a Wenlan that folds the same text into one card
+                self.cards = [c for c in self.cards if c[1] != sent["body"]]
+            if self.sends != "none":
+                self.cards.append((sent["name"], sent["body"]))
+            return {}, ""
+        return {"skills": [{"name": n} for n in self.held]}, ""
+
+    def review_items(self):
+        return [{"kind": "skill_proposal", "id": "%s-%d" % (n, i), "proposal": {
+            "name": n, "files": [{"path": "SKILL.md", "text": "---\nname: %s\n---\n%s" % (n, body)}]}}
+            for i, (n, body) in enumerate(self.cards)]
+
+
+class SkillCardsTest(unittest.TestCase):
+    def test_one_card_each_is_true(self):
+        s = FakeCards([("a", "one")], held=["c"])
+        self.assertEqual(pc.one_card_per_skill(s)[0], pc.TRUE)
+        self.assertEqual(len(s.sent), 3)
+
+    def test_a_resend_that_makes_a_second_card_is_not_yet(self):
+        status, summary, _ = pc.one_card_per_skill(FakeCards(sends="each"))
+        self.assertEqual(status, pc.NOT_YET)
+        self.assertIn("sent again", summary)
+
+    def test_your_own_duplicates_are_named_as_yours(self):
+        status, summary, _ = pc.one_card_per_skill(FakeCards([("a", "one"), ("a", "two")], held=["c", "c"]))
+        self.assertEqual(status, pc.NOT_YET)
+        self.assertIn("1 of your skills have more than one card", summary)
+        self.assertIn("1 of your skills are listed twice", summary)
+
+    def test_no_card_for_the_probe_is_unchecked_even_with_other_cards(self):
+        s = FakeCards([("a", "one"), ("b", "same"), ("b2", "same")], sends="none")
+        self.assertEqual(pc.one_card_per_skill(s)[0], pc.UNCHECKED)
+        self.assertEqual(pc.skill_two_names(s)[0], pc.UNCHECKED)
+
+    def test_same_text_under_two_names(self):
+        self.assertEqual(pc.skill_two_names(FakeCards())[0], pc.NOT_YET)
+        status, summary, _ = pc.skill_two_names(FakeCards([("b", "same"), ("b2", "same")]))
+        self.assertEqual(status, pc.NOT_YET)
+        self.assertEqual(pc.skill_two_names(FakeCards(sends="by_text"))[0], pc.TRUE)
+
+    def test_frontmatter_with_windows_line_endings_is_stripped(self):
+        self.assertEqual(pc.skill_body("---\r\nname: a\r\n---\r\nbody\r\n"), "body")
+
+
+class Seen(object):
+    def __init__(self, seen):
+        self.web_seen = seen
+
+
+class WebTest(unittest.TestCase):
+    ok = {"screens": [{"name": "Rules", "backs": 1, "repeated": []}], "skills": {"held": 0, "walked": 0},
+          "recent": {"found": True, "opened": 6, "shown": 6}}
+
+    def test_one_back_one_label_all_recent_is_true(self):
+        for j in (pc.web_back_once, pc.web_shown_once, pc.web_recent_all):
+            self.assertEqual(j(Seen(self.ok))[0], pc.TRUE)
+
+    def test_two_backs_a_twice_label_and_a_short_recent_are_not_yet(self):
+        seen = {"screens": [{"name": "Skills", "backs": 2, "repeated": ["My additions\nhint"]}],
+                "recent": {"found": True, "opened": 6, "shown": 4}}
+        self.assertEqual(pc.web_back_once(Seen(seen))[0], pc.NOT_YET)
+        status, summary, _ = pc.web_shown_once(Seen(seen))
+        self.assertEqual(status, pc.NOT_YET)
+        self.assertIn('"My additions"', summary)
+        self.assertEqual(pc.web_recent_all(Seen(seen))[0], pc.NOT_YET)
+
+    def test_a_walk_that_could_not_run_is_unchecked(self):
+        for seen in ({"error": "Playwright is not installed here"}, {"screens": [{"name": "Rules", "error": "x"}]}):
+            self.assertEqual(pc.web_back_once(Seen(seen))[0], pc.UNCHECKED)
+            self.assertEqual(pc.web_shown_once(Seen(seen))[0], pc.UNCHECKED)
+            self.assertEqual(pc.web_recent_all(Seen(seen))[0], pc.UNCHECKED)
+        no_recent = {"screens": self.ok["screens"], "recent": {"found": False}}
+        self.assertEqual(pc.web_recent_all(Seen(no_recent))[0], pc.UNCHECKED)
+
+    def test_skills_held_but_none_walked_is_unchecked(self):
+        seen = dict(self.ok, skills={"held": 3, "walked": 0, "failed": ["a"]})
+        self.assertEqual(pc.web_back_once(Seen(seen))[0], pc.UNCHECKED)
+        self.assertEqual(pc.web_recent_all(Seen(dict(self.ok, recent={"error": "x"})))[0], pc.UNCHECKED)
+
+    def test_a_walk_with_screens_it_could_not_open_is_only_partly(self):
+        seen = {"screens": self.ok["screens"] + [{"name": "Docs", "error": "timeout"}],
+                "skills": {"held": 3, "walked": 3, "failed": []}}
+        self.assertEqual(pc.web_back_once(Seen(seen))[0], pc.PARTLY)
+        seen = {"screens": self.ok["screens"], "skills": {"held": 38, "walked": 1, "failed": []}}
+        self.assertEqual(pc.web_shown_once(Seen(seen))[0], pc.PARTLY)
+        seen = {"screens": self.ok["screens"], "skills": {"held": 1, "walked": 1, "failed": []}}
+        self.assertEqual(pc.web_shown_once(Seen(seen))[0], pc.TRUE)
+
+    def test_no_web_build_is_unchecked(self):
+        s = Seen(None)
+        del s.web_seen
+        s.web_from = None
+        self.assertEqual(pc.web_back_once(s)[0], pc.UNCHECKED)
+
+
+class Waiting(object):
+    def __init__(self, items):
+        self.items = items
+
+    def review_items(self):
+        return self.items
+
+
+def proposal(name, agent, files=(("SKILL.md", "Say hi."),)):
+    return {"kind": "skill_proposal", "proposal": {"name": name, "origin": {"kind": "agent", "agent": agent},
+                                                   "files": [{"path": p, "text": t} for p, t in files]}}
+
+
+class NeedYouTest(unittest.TestCase):
+    def test_allowed_causes_only_is_partly(self):
+        items = [proposal("a", "codex"), proposal("b", "claude", [("SKILL.md", "x"), ("run.sh", "echo")]),
+                 {"kind": "tool_edit", "card": {"reason_code": "delete_skill", "reason": "Removed in Codex"}}]
+        self.assertEqual(pc.need_you(Waiting(items))[0], pc.PARTLY)
+
+    def test_a_scope_edit_or_a_second_skill_from_the_same_author_is_not_yet(self):
+        edit = {"kind": "tool_edit", "card": {"reason_code": "scope_edit", "reason": "Kept for this tool."}}
+        self.assertEqual(pc.need_you(Waiting([edit]))[0], pc.NOT_YET)
+        status, summary, _ = pc.need_you(Waiting([proposal("a", "codex"), proposal("b", "codex")]))
+        self.assertEqual(status, pc.NOT_YET)
+        self.assertIn("1 of 2", summary)
+        self.assertEqual(pc.need_you(Waiting([]))[0], pc.TRUE)
+
+    def test_holds_name_their_cause(self):
+        held = proposal("a", "codex")
+        held["proposal"].update(hold="runs_command", changes={"x": 1})
+        twin = proposal("b", "codex")
+        twin["proposal"]["twin"] = {"name": "a"}
+        self.assertEqual(pc.need_you(Waiting([held, twin]))[0], pc.PARTLY)
+        undone = proposal("c", "claude")
+        undone["proposal"]["hold"] = "undone_before"
+        self.assertEqual(pc.need_you(Waiting([undone]))[0], pc.NOT_YET)
+
+
+class JudgeTest(unittest.TestCase):
+    def setup_out(self, tmp, codex_body):
+        out = os.path.join(tmp, "out")
+        os.makedirs(os.path.join(out, "fresh-screens"))
+        open(os.path.join(out, "fresh-screens", "docs.png"), "wb").close()
+        with open(os.path.join(out, "scorecard.md"), "w") as f:
+            f.write("# page\n")
+        bindir = os.path.join(tmp, "bin")
+        os.makedirs(bindir)
+        codex = os.path.join(bindir, "codex")
+        with open(codex, "w") as f:
+            f.write("#!/bin/sh\n" + codex_body)
+        os.chmod(codex, 0o755)
+        return out, bindir
+
+    def judge(self, out, bindir):
+        saved = os.environ.get("PATH")
+        os.environ["PATH"] = bindir + os.pathsep + saved
+        try:
+            pc.main(["judge", "--out", out, "--model", "astra-test"])
+        finally:
+            os.environ["PATH"] = saved
+        return open(os.path.join(out, "scorecard.md")).read()
+
+    def test_notes_are_added_under_the_model_name(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            # The prompt must come last, right after "--", or Codex reads it as one more image.
+            body = ('ans=""; prev=""; for a in "$@"; do [ "$prev" = "--output-last-message" ] && ans="$a"; '
+                    'last2="$prev"; prev="$a"; done\n'
+                    '[ "$last2" = "--" ] || exit 3\n'
+                    'case "$prev" in "You are judging"*) ;; *) exit 4 ;; esac\n'
+                    'echo "1. docs.png: loud border" > "$ans"\n')
+            md = self.judge(*self.setup_out(tmp, body))
+            self.assertIn("## Look and wording (astra-test; notes, not pass or fail)", md)
+            self.assertIn("1. docs.png: loud border", md)
+
+    def test_a_judge_that_fails_says_not_judged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            out, bindir = self.setup_out(tmp, "exit 1\n")
+            with open(os.path.join(out, "judge.md"), "w") as f:
+                f.write("yesterday's notes")
+            md = self.judge(out, bindir)
+            self.assertIn("Not judged: Codex stopped without an answer (exit 1).", md)
+            self.assertNotIn("yesterday's notes", md)
+
+
+class CopySafetyTest(unittest.TestCase):
+    """A copy of the real setup may hold links to real files: nothing may write there."""
+
+    def make(self, tmp):
+        real = os.path.join(tmp, "real")
+        os.makedirs(os.path.join(real, "skills", "one"))
+        with open(os.path.join(real, "CLAUDE.md"), "w") as f:
+            f.write("- a real rule\n")
+        with open(os.path.join(real, "skills", "one", "SKILL.md"), "w") as f:
+            f.write("real skill\n")
+        copy = os.path.join(tmp, "copy")
+        home = os.path.join(copy, "ai-tools", "home")
+        os.makedirs(os.path.join(home, ".claude"))
+        os.symlink(os.path.join(real, "CLAUDE.md"), os.path.join(home, ".claude", "CLAUDE.md"))
+        os.symlink(os.path.join(real, "skills"), os.path.join(home, ".claude", "skills"))
+        os.symlink(os.path.join(tmp, "gone"), os.path.join(home, ".claude", "dead"))
+        os.makedirs(os.path.join(copy, "data", "pages"))
+        os.symlink(real, os.path.join(copy, "data", "pages", "linked"))
+        with open(os.path.join(copy, "scratch.env"), "w") as f:
+            f.write("export HOME=%s\n" % home)
+        return real, copy, home
+
+    def test_guard_refuses_a_write_through_a_link(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real, copy, home = self.make(tmp)
+            s = pc.Setup(os.path.join(copy, "scratch.env"))
+            with self.assertRaises(RuntimeError):
+                s.guard(os.path.join(home, ".claude", "CLAUDE.md"))
+            with self.assertRaises(RuntimeError):
+                s.guard(os.path.join(home, ".claude", "skills", "new"))
+            self.assertTrue(s.guard(os.path.join(home, ".claude", "AGENTS.md")))
+
+    def test_settings_pointing_at_real_folders_are_dropped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real, copy, home = self.make(tmp)
+            saved = dict(os.environ)
+            try:
+                os.environ["XDG_CONFIG_HOME"] = real
+                os.environ["COPILOT_HOME"] = real
+                s = pc.Setup(os.path.join(copy, "scratch.env"))
+            finally:
+                os.environ.clear()
+                os.environ.update(saved)
+            self.assertNotIn("XDG_CONFIG_HOME", s.env)
+            self.assertNotIn("COPILOT_HOME", s.env)
+            self.assertEqual(s.env["HOME"], home)
+
+    def test_run_tries_nothing_while_links_lead_out(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real, copy, home = self.make(tmp)
+            out = os.path.join(tmp, "out")
+            pc.main(["run", "--env", os.path.join(copy, "scratch.env"), "--setup", "your-setup", "--out", out])
+            with open(os.path.join(out, "your-setup.json")) as f:
+                got = json.load(f)["journeys"]
+            self.assertEqual({j["status"] for j in got.values()}, {pc.UNCHECKED})
+            with open(os.path.join(real, "CLAUDE.md")) as f:
+                self.assertEqual(f.read(), "- a real rule\n")
+
+    def test_contain_copies_link_targets_in_and_leaves_the_real_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            real, copy, home = self.make(tmp)
+            self.assertEqual(pc.main(["contain", "--root", copy]), 0)
+            self.assertEqual(pc.links_outside(copy, copy), [])
+            rule = os.path.join(home, ".claude", "CLAUDE.md")
+            self.assertFalse(os.path.islink(rule))
+            with open(rule, "a") as f:
+                f.write("- probe\n")
+            with open(os.path.join(real, "CLAUDE.md")) as f:
+                self.assertEqual(f.read(), "- a real rule\n")
+            self.assertTrue(os.path.isfile(os.path.join(home, ".claude", "skills", "one", "SKILL.md")))
+            self.assertFalse(os.path.lexists(os.path.join(home, ".claude", "dead")))
+            self.assertFalse(os.path.islink(os.path.join(copy, "data", "pages", "linked")))
+
+
+class AlarmTest(unittest.TestCase):
+    NOW = 1796950000  # 2026-12-11
+
+    def status(self, hours_ago, desc="2 true, 1 partly, 3 not yet, 5 unchecked"):
+        t = self.NOW - hours_ago * 3600
+        return {"context": alarm.CONTEXT, "created_at": alarm.iso(t), "description": desc}
+
+    def test_recent_run_is_fine(self):
+        ok, msg = alarm.decide([self.status(10)], self.NOW)
+        self.assertTrue(ok)
+        self.assertIn("3 not yet", msg)
+
+    def test_old_run_alarms(self):
+        ok, msg = alarm.decide([self.status(40)], self.NOW)
+        self.assertFalse(ok)
+        self.assertIn("did not run", msg)
+
+    def test_no_run_alarms(self):
+        ok, msg = alarm.decide([{"context": "ci/other", "created_at": alarm.iso(self.NOW), "description": ""}],
+                               self.NOW)
+        self.assertFalse(ok)
+        self.assertIn("no result was ever posted", msg)
+
+    def test_run_that_could_not_reach_your_setup_alarms(self):
+        ok, msg = alarm.decide([self.status(5, "1 true, 0 partly, 3 not yet, 7 unchecked; not run: your-setup")],
+                               self.NOW)
+        self.assertFalse(ok)
+        self.assertIn("your-setup", msg)
+
+    def test_run_that_checked_nothing_alarms(self):
+        ok, msg = alarm.decide([self.status(5, "0 true, 0 partly, 0 not yet, 11 unchecked; nothing was checked")],
+                               self.NOW)
+        self.assertFalse(ok)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -11,6 +11,9 @@ import { useTranslation } from "react-i18next";
 import { ArrowLeft, ArrowSquareOut, ShieldCheck } from "@phosphor-icons/react";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import { ICONS_SIDEBAR_WIDTH, type SidebarMode } from "../navigation/navigationPreferences";
+import { isWebBuild } from "../../../web/runtime";
+import { isTeamMemberMode } from "../../../web/team";
+import { getDaemonVersion } from "../../../lib/tauri";
 
 export type SettingsSection =
   | "sources"
@@ -19,6 +22,8 @@ export type SettingsSection =
   | "diagnostics"
   | "general"
   | "appearance"
+  | "sync"
+  | "team"
   | "experiments";
 
 type SettingsGroupLabelKey =
@@ -27,7 +32,9 @@ type SettingsGroupLabelKey =
   | "settings.groups.intelligence.label"
   | "settings.groups.diagnostics.label"
   | "settings.groups.agents.label"
+  | "settings.groups.sync.label"
   | "settings.groups.sources.label"
+  | "settings.groups.team.label"
   | "settings.groups.experiments.label";
 
 type SettingsGroupHintKey =
@@ -36,7 +43,9 @@ type SettingsGroupHintKey =
   | "settings.groups.intelligence.hint"
   | "settings.groups.diagnostics.hint"
   | "settings.groups.agents.hint"
+  | "settings.groups.sync.hint"
   | "settings.groups.sources.hint"
+  | "settings.groups.team.hint"
   | "settings.groups.experiments.hint";
 
 export interface SettingsGroup {
@@ -116,6 +125,17 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     ),
   },
   {
+    id: "sync",
+    labelKey: "settings.groups.sync.label",
+    hintKey: "settings.groups.sync.hint",
+    icon: (
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        <rect x="4" y="5" width="16" height="11" rx="1.5" />
+        <path d="M2 19h20" />
+      </svg>
+    ),
+  },
+  {
     id: "sources",
     labelKey: "settings.groups.sources.label",
     hintKey: "settings.groups.sources.hint",
@@ -124,6 +144,18 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         <ellipse cx="12" cy="5" rx="9" ry="3" />
         <path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5" />
         <path d="M3 12c0 1.7 4 3 9 3s9-1.3 9-3" />
+      </svg>
+    ),
+  },
+  {
+    id: "team",
+    labelKey: "settings.groups.team.label",
+    hintKey: "settings.groups.team.hint",
+    icon: (
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        <circle cx="9" cy="8" r="3.2" />
+        <path d="M3 20a6 6 0 0112 0" />
+        <path d="M16 5.2a3.2 3.2 0 010 5.6M18 14.4A6 6 0 0121 20" />
       </svg>
     ),
   },
@@ -150,6 +182,8 @@ interface SettingsSidebarProps {
   presentation?: "desktop" | "overlay";
   onRequestClose?: () => void;
   onNavigateHome?: () => void;
+  /** No home on this side (UX-HOME-8): going back lands on Docs. */
+  noHome?: boolean;
   navigationDisabled?: boolean;
 }
 
@@ -162,8 +196,11 @@ export default function SettingsSidebar({
   presentation = "desktop",
   onRequestClose,
   onNavigateHome,
+  noHome = false,
   navigationDisabled = false,
 }: SettingsSidebarProps) {
+  const web = isWebBuild();
+  const teamMember = isTeamMemberMode();
   const { t } = useTranslation();
   const [appVersion, setAppVersion] = useState<string>("");
   const [linkFailed, setLinkFailed] = useState(false);
@@ -174,8 +211,11 @@ export default function SettingsSidebar({
   const contentInert = !sidebarVisible;
 
   useEffect(() => {
-    getVersion().then(setAppVersion).catch(() => setAppVersion(""));
-  }, []);
+    // The web build has no app bundle; it shows the version of the Wenlan
+    // that serves it. A team member's gate does not say which one that is.
+    if (teamMember) return;
+    (web ? getDaemonVersion() : getVersion()).then(setAppVersion).catch(() => setAppVersion(""));
+  }, [web, teamMember]);
   useEffect(() => {
     if (!overlay || !open) return;
     const first = asideRef.current?.querySelector<HTMLElement>(
@@ -201,6 +241,7 @@ export default function SettingsSidebar({
     }
   };
 
+  const backLabel = noHome ? "settings.backToDocs" : "settings.home";
   return (
     <>
       {overlay && open && (
@@ -242,24 +283,27 @@ export default function SettingsSidebar({
           pointerEvents: contentInert ? "none" : "auto",
         }}
       >
-        <div className={`notes-sidebar-search${compact ? " notes-sidebar-search--compact" : ""}`}>
-          <button
-            aria-label={t("settings.home")}
-            className={`notes-search-entry${compact ? " notes-search-entry--compact" : ""}`}
-            disabled={navigationDisabled || !onNavigateHome}
-            onClick={onNavigateHome}
-            title={compact ? t("settings.home") : undefined}
-            type="button"
-          >
-            <ArrowLeft aria-hidden="true" size={22} weight="regular" />
-            {!compact && <span className="notes-search-entry-label">{t("settings.home")}</span>}
-          </button>
-        </div>
+        {/* With no home (UX-HOME-8) the header Back arrow already leads to Docs: one way back. */}
+        {!noHome && (
+          <div className={`notes-sidebar-search${compact ? " notes-sidebar-search--compact" : ""}`}>
+            <button
+              aria-label={t(backLabel)}
+              className={`notes-search-entry${compact ? " notes-search-entry--compact" : ""}`}
+              disabled={navigationDisabled || !onNavigateHome}
+              onClick={onNavigateHome}
+              title={compact ? t(backLabel) : undefined}
+              type="button"
+            >
+              <ArrowLeft aria-hidden="true" size={22} weight="regular" />
+              {!compact && <span className="notes-search-entry-label">{t(backLabel)}</span>}
+            </button>
+          </div>
+        )}
 
         {/* Group list */}
         <div className="notes-icon-rail">
           <nav aria-label={t("settings.title")} className={`notes-rail-nav${compact ? " notes-rail-nav--icons" : " notes-rail-nav--labels"}`}>
-            {SETTINGS_GROUPS.map((group) => {
+            {SETTINGS_GROUPS.filter((group) => !teamMember || group.id === "general" || group.id === "appearance").map((group) => {
               const isActive = group.id === active;
               return (
                 <button
@@ -290,10 +334,13 @@ export default function SettingsSidebar({
             className={`settings-sidebar-privacy${compact ? " settings-sidebar-privacy--compact" : ""}`}
             href="https://github.com/wenlan-app/wenlan/blob/main/docs/PRIVACY.md"
             onClick={(event) => {
+              if (web) return;
               event.preventDefault();
               setLinkFailed(false);
               void openExternal(event.currentTarget.href).catch(() => setLinkFailed(true));
             }}
+            rel={web ? "noreferrer" : undefined}
+            target={web ? "_blank" : undefined}
             title={compact ? t("settings.privacyPolicyLabel") : undefined}
           >
             {compact ? <ShieldCheck aria-hidden="true" size={22} weight="regular" /> : <span>{t("settings.privacyPolicyLabel")}</span>}

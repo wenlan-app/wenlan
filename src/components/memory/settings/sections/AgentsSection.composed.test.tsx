@@ -11,6 +11,8 @@ import { detectMcpClients, writeMcpConfig, type McpClient, type RemoteAccessStat
 // no-auth warning consolidation (redesign spec §6/§8) is proven against the
 // actual composed Settings screen, not a component that merely intends to be
 // the sole renderer.
+vi.mock("../../skills/HowIWorkSetting", () => ({ HowIWorkSetting: () => null }));
+vi.mock("../../skills/WeeklyRulesSetting", () => ({ WeeklyRulesSetting: () => null }));
 vi.mock("../../../../lib/tauri", () => ({
   listAgents: vi.fn().mockResolvedValue([]),
   updateAgent: vi.fn().mockResolvedValue(null),
@@ -19,7 +21,7 @@ vi.mock("../../../../lib/tauri", () => ({
   writeMcpConfig: vi.fn().mockResolvedValue([]),
   installClientPlugin: vi.fn().mockResolvedValue(undefined),
   installClientSkills: vi.fn().mockResolvedValue("/home/u/.config/opencode/skills"),
-  removeRawMcpEntry: vi.fn().mockResolvedValue(undefined),
+  disconnectClient: vi.fn().mockResolvedValue(undefined),
   clipboardWrite: vi.fn().mockResolvedValue(undefined),
   getRemoteAccessProfile: vi.fn().mockResolvedValue(null),
   configureRemoteAccess: vi.fn(),

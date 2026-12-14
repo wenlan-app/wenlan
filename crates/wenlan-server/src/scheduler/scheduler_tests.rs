@@ -2042,6 +2042,7 @@ fn register_directory_source(id: &str, path: &std::path::Path) {
             space: None,
             queued_files: 0,
             waiting_files: 0,
+            is_file: false,
         }],
         ..wenlan_core::config::Config::default()
     })
@@ -2064,6 +2065,7 @@ fn directory_sync_tick_polls_recoverable_sources_but_not_paused() {
         space: None,
         queued_files: 0,
         waiting_files: 0,
+        is_file: false,
     };
 
     assert!(should_poll_directory_source(&source));
@@ -2244,6 +2246,7 @@ fn directory_source(
         space: None,
         queued_files: 0,
         waiting_files: 0,
+        is_file: false,
     }
 }
 
@@ -4465,6 +4468,7 @@ async fn maintenance_slices_detect_page_merge_cards_and_route_stale_pages() {
         "mem_human",
     ] {
         store_test_memory(&db, id, source).await;
+        db.update_memory_space(id, "work").await.unwrap();
     }
 
     let page_dup_a = insert_test_page(
@@ -4507,6 +4511,26 @@ async fn maintenance_slices_detect_page_merge_cards_and_route_stale_pages() {
         "research",
     )
     .await;
+    // The person writes the page's sentence themself, so it is theirs: a
+    // refresh changes the AI's sentences and keeps the person's (UX-WHO-2).
+    db.update_page_content(
+        &page_human_stale,
+        "Human-written prose must remain untouched.",
+        &["mem_human"],
+        "fs_edit",
+    )
+    .await
+    .unwrap();
+    // The person writes the page's sentence themself, so it is theirs: a
+    // refresh changes the AI's sentences and keeps the person's (UX-WHO-2).
+    db.update_page_content(
+        &page_human_stale,
+        "Human-written prose must remain untouched.",
+        &["mem_human"],
+        "fs_edit",
+    )
+    .await
+    .unwrap();
     db.set_page_stale(&page_machine_stale, "source_updated")
         .await
         .unwrap();
@@ -4573,13 +4597,16 @@ async fn maintenance_slices_detect_page_merge_cards_and_route_stale_pages() {
 
     let first_stale = run_stage(wenlan_core::maintenance::MaintenanceStage::StalePage).await;
     let second_stale = run_stage(wenlan_core::maintenance::MaintenanceStage::StalePage).await;
+    // The machine page is rewritten. The person's page goes sentence by
+    // sentence (UX-WHO-2): its only sentence is theirs, so nothing is
+    // written, no whole-page card is staged, and the change is settled.
     assert_eq!(
         first_stale.stale_machine_refreshed + second_stale.stale_machine_refreshed,
         1
     );
     assert_eq!(
         first_stale.stale_human_cards + second_stale.stale_human_cards,
-        1
+        0
     );
 
     let overview = run_stage(wenlan_core::maintenance::MaintenanceStage::Overview).await;
@@ -4617,10 +4644,10 @@ async fn maintenance_slices_detect_page_merge_cards_and_route_stale_pages() {
 
     let revisions = db.list_pending_revisions(10).await.unwrap();
     assert!(
-        revisions
+        !revisions
             .iter()
             .any(|r| r.target_source_id == page_human_stale),
-        "human-owned stale page should stage a revision card"
+        "an edited stale page is not held back as one whole-page card"
     );
 
     assert!(
@@ -4954,6 +4981,33 @@ fn on_demand_has_no_page_writer_and_never_arms_a_late_writer_window() {
     let mut arrival = PageWriterArrival::default();
     for _ in 0..3 {
         assert!(!arrival.observe(automatic_synthesis_pin(false, Some("anthropic")), false));
+    }
+}
+
+/// The gate of `page_writing_allowed_at` (tested in `wenlan-core`, where the
+/// library's main computer is decided) reaches both page-writing paths: the
+/// page writer pin (steep new pages, synthesis, import window, late writer)
+/// and the ambient page-growth lane; capture, indexing and classification stay.
+#[test]
+fn a_computer_that_is_not_the_librarys_main_writes_no_page_text_in_the_background() {
+    let background_ai = true;
+    for allowed in [true, false] {
+        let pin = automatic_synthesis_pin(background_ai && allowed, Some("on_device"));
+        assert_eq!(pin.is_some(), allowed, "page writer pin, allowed={allowed}");
+        let availability = AmbientAvailability::for_provider(true).with_page_writing(allowed);
+        assert_eq!(availability.supports(AmbientJob::PageGrowth), allowed);
+        if !allowed {
+            assert!(!availability.supports(AmbientJob::CodeBasisRecheck));
+        }
+        for kept in [
+            AmbientJob::Document,
+            AmbientJob::Classification,
+            AmbientJob::StructuredExtract,
+            AmbientJob::Title,
+            AmbientJob::EntityIdleArchive,
+        ] {
+            assert!(availability.supports(kept), "{kept:?} keeps running");
+        }
     }
 }
 

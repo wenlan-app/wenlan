@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { joinChunks } from "../../../lib/joinChunks";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
-import { getChunks, openSearchResult, type IndexedFileInfo, type PageCitation } from "../../../lib/tauri";
+import { deleteUploadedFile, getChunks, openSearchResult, uploadsFolder, type IndexedFileInfo, type PageCitation } from "../../../lib/tauri";
+import { uploadedFilePath } from "./uploadedFile";
+import { confirmAction } from "../../../lib/confirmAction";
 import { DetailInfoContent, DetailReadingFrame } from "../DetailLayout";
 import PageInfoDrawer from "../page/PageInfoDrawer";
 import { InfoToggle } from "../page/InfoToggle";
@@ -49,15 +52,20 @@ export function SourceDocumentReader({ file, space, onReady, onRegisterFlush, fr
   const zoteroReaderKey = JSON.stringify([file.source_id, space ?? null]);
   const [zoteroJump, setZoteroJump] = useState<{ readerKey: string; target: ZoteroAnnotationTarget } | null>(null);
   const chunks = useQuery({
-    queryKey: ["sourceDocument", space ?? null, source, file.source_id],
-    queryFn: () => space === undefined ? getChunks(source, file.source_id) : getChunks(source, file.source_id, space),
+    queryKey: ["sourceDocument", space ?? null, source, file.source_id, file.section_ids ?? null],
+    queryFn: async () => {
+      // A note kept as several sections reads as all of them, in order.
+      const ids = file.section_ids?.length ? file.section_ids : [file.source_id];
+      const parts = await Promise.all(ids.map((id) => space === undefined ? getChunks(source, id) : getChunks(source, id, space)));
+      return parts.flatMap((chunks) => [...chunks].sort((a, b) => a.chunk_index - b.chunk_index));
+    },
     enabled: !isWebpage,
     retry: false,
   });
   useEffect(() => { if (!isWebpage && !chunks.isPending) onReady?.(); }, [isWebpage, chunks.isPending, onReady]);
   const originalUrl = isZotero ? null : safeOriginalUrl(file);
   const app = isWebpage ? getSourceAppFromUrl(originalUrl) : null;
-  const content = [...(chunks.data ?? [])].sort((a, b) => a.chunk_index - b.chunk_index).map((chunk) => chunk.content).join("\n\n");
+  const content = joinChunks((chunks.data ?? []).map((chunk) => chunk.content));
 
   return <div className={`source-document-reader${frame ? " reading-document-frame" : ""}`}>
     <SourceLifecycleNotice source={source} sourceId={file.source_id} space={space ?? file.space ?? undefined} />
@@ -89,8 +97,42 @@ export function SourceDocumentReader({ file, space, onReady, onRegisterFlush, fr
   </div>;
 }
 
+/** A file the person added with "Add your material" can be deleted from its
+ *  details; a document from one of their own folders cannot (Wenlan never
+ *  deletes their files). */
+function DeleteUploadedFile({ file, onDeleted }: { file: IndexedFileInfo; onDeleted?: () => void }) {
+  const { t } = useTranslation();
+  const qc = useQueryClient();
+  const { data: folder } = useQuery({ queryKey: ["uploadsFolder"], queryFn: uploadsFolder, staleTime: Infinity });
+  const path = uploadedFilePath(file.source_id, folder);
+  const name = path?.split("/").pop() ?? file.title;
+  const remove = useMutation({
+    mutationFn: async () => {
+      if (!path) return false;
+      const ok = await confirmAction(t("sourceAccess.deleteUploadConfirm", { name }), { confirm: t("sourceAccess.deleteUpload"), cancel: t("common.cancel") });
+      if (!ok) return false;
+      await deleteUploadedFile(path);
+      return true;
+    },
+    onSuccess: (deleted) => {
+      if (!deleted) return;
+      void qc.invalidateQueries({ queryKey: ["indexedFiles"] });
+      void qc.invalidateQueries({ queryKey: ["registeredSources"] });
+      void qc.invalidateQueries({ queryKey: ["sourceDir"] });
+      toast(t("sourceAccess.deleteUploadDone", { name }));
+      onDeleted?.();
+    },
+    onError: () => toast(t("sourceAccess.deleteUploadFailed")),
+  });
+  if (!path) return null;
+  return <section className="source-upload-delete">
+    <button type="button" className="page-editor-action" data-testid="source-delete-upload" disabled={remove.isPending} onClick={() => remove.mutate()}>{t("sourceAccess.deleteUpload")}</button>
+    <p>{t("sourceAccess.deleteUploadHint")}</p>
+  </section>;
+}
+
 /** Shared source document shell for indexed sources and full local-file reads. */
-export function SourceDocumentLayout({ file, space, onReady, onRegisterFlush, content, infoContent, breadcrumbs, onOpenPage }: {
+export function SourceDocumentLayout({ file, space, onReady, onRegisterFlush, content, infoContent, breadcrumbs, onOpenPage, onDeleted }: {
   file: IndexedFileInfo;
   space?: string;
   onReady?: () => void;
@@ -100,6 +142,8 @@ export function SourceDocumentLayout({ file, space, onReady, onRegisterFlush, co
   breadcrumbs?: ReactNode;
   /** Shows which pages cite this source, each opening that page. */
   onOpenPage?: (pageId: string) => void;
+  /** After an uploaded file is deleted from its details: leave the reader. */
+  onDeleted?: () => void;
 }) {
   const { t, i18n } = useTranslation();
   const { open, setOpen, toggle } = useDetailInfoOpen(JSON.stringify([file.source, file.source_id, space ?? null]));
@@ -112,7 +156,7 @@ export function SourceDocumentLayout({ file, space, onReady, onRegisterFlush, co
     open={open} onClose={() => setOpen(false)} title={t("knowledgeContext.memoryPanel")} closeLabel={t("common.close")}>
     <DetailInfoContent className="source-document-info">
       {relatedPages}
-      {onOpenPage && <SourceCitedBy sourceId={file.source_id} onOpenPage={onOpenPage} />}
+      {onOpenPage && <SourceCitedBy sourceId={file.source_id} sectionIds={file.section_ids} onOpenPage={onOpenPage} />}
       <section>
         <h3 className="note-info-section-heading">{t("sourceAccess.details")}</h3>
         <dl className="source-info-metadata">
@@ -123,6 +167,7 @@ export function SourceDocumentLayout({ file, space, onReady, onRegisterFlush, co
         </dl>
       </section>
       {infoContent}
+      <DeleteUploadedFile file={file} {...(onDeleted === undefined ? {} : { onDeleted })} />
     </DetailInfoContent>
   </PageInfoDrawer>;
   return <article className={`page-detail source-document-page document-context-host${open ? " document-context-open" : ""}`}>
@@ -138,7 +183,7 @@ export function SourceDocumentLayout({ file, space, onReady, onRegisterFlush, co
   </article>;
 }
 
-export function SourceDocumentPage({ file, space, onReady, onRegisterFlush, onOpenPage }: { file: IndexedFileInfo; space?: string; onReady?: () => void; onRegisterFlush?: (flush: (() => Promise<boolean>) | null) => void; onOpenPage?: (pageId: string) => void }) {
+export function SourceDocumentPage({ file, space, onReady, onRegisterFlush, onOpenPage, onDeleted }: { file: IndexedFileInfo; space?: string; onReady?: () => void; onRegisterFlush?: (flush: (() => Promise<boolean>) | null) => void; onOpenPage?: (pageId: string) => void; onDeleted?: () => void }) {
   const scope = space ?? file.space ?? undefined;
-  return <SourceDocumentLayout file={file} {...(scope === undefined ? {} : { space: scope })} {...(onReady === undefined ? {} : { onReady })} {...(onRegisterFlush === undefined ? {} : { onRegisterFlush })} {...(onOpenPage === undefined ? {} : { onOpenPage })} />;
+  return <SourceDocumentLayout file={file} {...(scope === undefined ? {} : { space: scope })} {...(onReady === undefined ? {} : { onReady })} {...(onRegisterFlush === undefined ? {} : { onRegisterFlush })} {...(onOpenPage === undefined ? {} : { onOpenPage })} {...(onDeleted === undefined ? {} : { onDeleted })} />;
 }

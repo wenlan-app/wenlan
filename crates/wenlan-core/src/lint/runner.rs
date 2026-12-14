@@ -55,6 +55,7 @@ pub struct LintRunner {
     semantic_external_egress_enabled: bool,
     semantic_agent_request: super::semantic::AgentRequest,
     observer: Arc<dyn LintRunObserver>,
+    page_root_is_default: bool,
     #[cfg(test)]
     run_timeout_override: Option<std::time::Duration>,
     #[cfg(test)]
@@ -143,11 +144,18 @@ impl LintRunner {
             semantic_external_egress_enabled: false,
             semantic_agent_request: super::semantic::AgentRequest::Disabled,
             observer: Arc::new(NoopLintRunObserver),
+            page_root_is_default: false,
             #[cfg(test)]
             run_timeout_override: None,
             #[cfg(test)]
             page_timeout_override: None,
         }
+    }
+
+    /// Treat a missing default pages folder as an empty library during lint.
+    pub fn with_default_page_root(mut self) -> Self {
+        self.page_root_is_default = true;
+        self
     }
 
     #[cfg(test)]
@@ -255,15 +263,26 @@ impl LintRunner {
         let mut execution_failed = self.run_budget_exceeded(profile);
 
         let page_started = self.clock.elapsed();
+        let page_root_missing = self.page_root_is_default
+            && page_root.is_some_and(is_plain_missing_path)
+            && matches!(
+                super::pages::state_checks::has_active_pages(&snapshot).await,
+                Ok(false)
+            );
         let page_scan = if page_projection_enabled && !execution_failed {
             self.observer.observe(LintRunEvent::PageScan);
             let page_scan = match page_root {
+                // A new library has no pages folder until its first page is made.
+                Some(_) if page_root_missing => {
+                    Ok(Some(PageScan::empty(profile == LintProfile::Deep)))
+                }
                 Some(root) => self.scan_pages(root, profile).await.map(Some),
                 None => Ok(None),
             };
             match page_scan {
                 Ok(scan) => scan,
-                Err(_) => {
+                Err(error) => {
+                    log::warn!("[lint] could not scan the pages folder: {error}");
                     execution_failed = true;
                     None
                 }
@@ -333,10 +352,23 @@ impl LintRunner {
             .map(PageScan::normalized_bytes)
             .unwrap_or([0; 32]);
         let (page_after, page_receipt_failed) = match (page_root, page_scan.as_ref()) {
-            (Some(root), Some(scan)) => {
+            (Some(root), Some(_)) if page_root_missing => {
+                if is_plain_missing_path(root) {
+                    (page_before, false)
+                } else {
+                    log::warn!("[lint] the default pages folder changed while lint was running");
+                    (page_before, true)
+                }
+            }
+            (Some(root), Some(scan)) if !page_root_missing => {
                 match self.verify_pages(root, scan, profile, page_elapsed).await {
                     Ok(after) => (after, false),
-                    Err(_) => (page_before, true),
+                    Err(error) => {
+                        log::warn!(
+                            "[lint] could not confirm the pages folder stayed the same: {error}"
+                        );
+                        (page_before, true)
+                    }
                 }
             }
             _ => (page_before, false),
@@ -543,6 +575,21 @@ impl LintRunner {
         }
         Ok((results, page_elapsed, None))
     }
+}
+
+/// Not there at all, inside a folder that is: the pages folder of a library
+/// that has no page yet. A dangling link, or a parent that is missing or
+/// not a folder (an unmounted drive), is not that.
+fn is_plain_missing_path(root: &Path) -> bool {
+    let missing = matches!(
+        std::fs::symlink_metadata(root),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound
+    );
+    missing
+        && root
+            .parent()
+            .and_then(|parent| std::fs::metadata(parent).ok())
+            .is_some_and(|parent| parent.is_dir())
 }
 
 #[cfg(test)]

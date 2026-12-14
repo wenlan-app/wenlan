@@ -13,8 +13,14 @@ GitHub CI, release builds, and current benchmark baselines pin the standard ARM6
 | Linux | `~/.local/share/wenlan/` (or `$XDG_DATA_HOME/wenlan`) | systemd user unit at `~/.config/systemd/user/wenlan-server.service` (qualifier dropped per `ServiceLabel::to_script_name()`). Enable lingering with `loginctl enable-linger` if you want the service alive after logout. |
 | Windows | `%LOCALAPPDATA%\wenlan\` | Per-user Task Scheduler ONLOGON task registered via `schtasks.exe /create /tn <task-name> /xml <definition.xml> /f`. The XML separates the executable from its arguments and records the selected data root, bind address, and port. The default root uses `WenlanServer`; custom roots use `WenlanServer-<root-hash>`. |
 
-`wenlan background on` / `wenlan background off` work on macOS, Linux, and Windows,
+`wenlan start` / `wenlan stop` work on macOS, Linux, and Windows,
 using launchd, systemd-user, or Task Scheduler for registration and startup.
+The daemon itself starts the menu bar / tray icon (`wenlan-tray`) as its own child
+process when it runs in a desktop session (macOS Aqua; Linux with `DISPLAY` or
+`WAYLAND_DISPLAY`; Windows assumed), the helper binary sits beside it or in
+`~/.wenlan/bin`, there is no `icon.off` marker, and `WENLAN_NO_AUTOSTART` is unset.
+There is no separate icon login registration any more; `wenlan start` removes one
+left by 0.23.x.
 Stopping uses the daemon's root-checked HTTP shutdown endpoint, verifies that the
 selected instance has stopped, and writes its autostart-off marker while preserving
 the registration. An unknown or mismatched instance is refused; stopping does not
@@ -28,6 +34,19 @@ filesystem. A directory the user picks in the installer is kept, and so is the
 directory of an install that predates the move when the in-app updater runs (that
 path skips the old uninstaller and keeps the existing shortcuts); running the full
 installer moves it.
+
+The Linux desktop app ships for x86_64 as an AppImage and a `.deb`, built on
+`ubuntu-24.04`, so it needs glibc 2.39 or newer (Ubuntu 24.04, Debian 13, Fedora 40),
+the same floor as the Linux CLI archives: the prebuilt static ONNX Runtime references
+glibc 2.38 symbols, so linking on 22.04 fails. The tauri updater picks
+`linux-x86_64-appimage` or `linux-x86_64-deb` by how the app was installed. `scripts/verify-linux-app-bundle.sh` is the proof: it
+checks both packages carry the three sidecars, then opens the AppImage under Xvfb
+and waits for the bundled daemon's `/api/health`. Two Linux-only traps it found:
+a hidden GTK window has no GDK surface until shown, so making the toast window
+click-through must realize it first (tao unwraps that surface and aborts the app at
+startup otherwise); and the dev-only `tauri-plugin-mcp` is not built on Linux,
+because its screen capture needs PipeWire headers. Run at Login is macOS-only, as on
+Windows. ARM64 Linux has the CLI archives but no desktop build yet.
 
 In sidecar mode (no service registration) a quit or SIGTERM asks the daemon to shut
 down over HTTP and kills it through the child handle if it has not released the port
@@ -105,10 +124,18 @@ the command still fails if the shutdown response names a different PID. New Linu
 
 macOS updates require the previous job to be unloaded, even after its daemon has
 exited. The CLI writes the confirmed plist and uses `bootstrap` without implicit
-unload/remove behavior; starting a verified inactive loaded job uses `kickstart`
-without `-k`. If an update reports that the old job is still loaded, inspect and
-boot out that confirmed job using the steps below, then retry. Other root's loaded
+unload/remove behavior, and it checks for a loaded job before it asks any daemon
+to shut down, so a refused update leaves the running service as it was. Starting
+a verified inactive loaded job uses `kickstart` without `-k`; launchd gets up to
+five seconds to report a gracefully stopped job as exited. The job parser counts
+the nested ` => {` values of a signed job's `LWCR` block, so a notarized install
+is measured like any other. If an update reports that the old job is still
+loaded, inspect and boot out that confirmed job using the steps below, then retry. Other root's loaded
 configuration cannot be replaced merely by editing the plist on disk.
+
+The desktop app never hands the registration to itself when the registered
+daemon lives in another `Wenlan.app` bundle with a newer release (an old copy
+left in `~/Applications`, say), and it never restarts a daemon newer than itself.
 
 For a one-time upgrade, first inspect the existing service and confirm its
 executable, arguments, and data directory against the store you intend to upgrade:
@@ -126,7 +153,7 @@ executable, arguments, and data directory against the store you intend to upgrad
 
 On macOS/Linux, back up the confirmed registration. If it has no reliable root marker, move that
 registration out of its service directory (and run `systemctl --user daemon-reload`
-on Linux). Then run `wenlan background on` with the intended absolute
+on Linux). Then run `wenlan start` with the intended absolute
 `WENLAN_DATA_DIR` and loopback `WENLAN_BIND_ADDR`. Do not delete the data directory.
 A manually started legacy daemon must be stopped from its own terminal or by its
 verified PID before retrying. A root mismatch means the selected endpoint or
@@ -147,6 +174,54 @@ bash scripts/smoke-linux.sh
 ```
 
 Builds the multi-arch daemon image (linux/arm64 for native Apple Silicon speed via OrbStack / Docker Desktop), starts a container, exercises the HTTP API, asserts responses, tears down. Runtime ~3 minutes after the first build.
+
+## Rules and skills renderer
+
+Wenlan stages the source, output, scratch home and executable before rendering.
+It verifies the staged executable against the SHA-256 for the local platform in
+[`THIRD_PARTY_NOTICES`](../THIRD_PARTY_NOTICES). The child runs with a cleared
+environment, explicit staging paths and `DO_NOT_TRACK=1`. Windows also receives
+its `SystemRoot` and staged profile, app-data and temp paths. Wenlan reports the
+exit status without retaining the child's output, which can contain source text.
+
+On macOS, `sandbox-exec` denies network access. The renderer can read the staging
+tree, the system runtime paths listed in its profile (including `/usr/share/icu`),
+and the individual ancestor directories of the canonical stage path. Writes are
+limited to staged output, scratch and `/dev/null`. A session that cannot apply
+the profile cannot render through this path.
+
+On Linux x86_64 and aarch64, Wenlan checks whether the daemon can create a network
+namespace with `unshare -n` or `unshare -Urn`. If `unshare` is unavailable or the
+kernel refuses both modes, the verified renderer runs directly. Windows x86_64
+also launches it directly. These direct launches have the daemon's filesystem and
+network permissions. The staged paths and allowlisted environment constrain which
+data is supplied to the executable.
+
+Run the portable checks with `cargo test -p wenlan-core --lib rulesync_renderer::tests::`.
+On macOS, run `macos_sandbox_allows_staged_reads_and_denies_unrelated_reads` with
+`-- --ignored` from a native session that permits `sandbox-exec`. The
+`renders_rules_with_local_pinned_binary` test also takes `-- --ignored` and
+requires `WENLAN_TEST_RULESYNC_BINARY` to point to the release executable for the
+test host. Run it on each supported platform to verify native launch and output.
+
+`bash scripts/rulesync-real-renderer-tests.sh` runs every portable real-renderer
+test in both crates: it downloads the pinned asset for the host, refuses it unless
+its SHA-256 matches `rulesync_renderer.rs`, and runs the tests with a scratch
+`HOME`, `CODEX_HOME` and `WENLAN_DATA_DIR`. CI runs it on Linux x86_64 when rulesync
+sources change. Point `WENLAN_TEST_RULESYNC_BINARY` at a downloaded copy to skip the
+download.
+
+In a macOS session that permits `sandbox-exec`, run the personal rules fixture
+with the pinned rulesync executable for your architecture. The test uses the
+same renderer and staging layout as adoption and checks the staged root rule
+for every personal delivery target.
+
+```bash
+WENLAN_NO_AUTOSTART=1 WENLAN_TEST_RULESYNC_BINARY=/path/to/rulesync-darwin-arm64 \
+  cargo test --locked -p wenlan-core --lib \
+  rulesync_renderer::tests::macos_sandbox_renders_personal_rules_with_pinned_binary \
+  -- --ignored --exact
+```
 
 ## Microsoft runtime on Windows
 

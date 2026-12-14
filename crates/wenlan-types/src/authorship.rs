@@ -182,6 +182,12 @@ pub struct PageSentence {
     /// so the app can name them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub shared_by: Option<String>,
+    /// The AI tool that wrote it (`claude-code`), as that tool named itself
+    /// when it wrote the version that last changed this sentence. Only for an
+    /// AI sentence written on this computer whose tool name was kept; never
+    /// guessed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub writer_tool: Option<String>,
 }
 
 /// Where a sentence proposal stands.
@@ -354,6 +360,10 @@ pub struct SentenceProposalResponse {
 pub struct SentenceAcceptResponse {
     pub proposal: SentenceProposal,
     pub version: i64,
+    /// AI tools whose rule file this change left as it is, because each
+    /// needs review first; every other tool got the rule change (UX-SKILL-39).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_tools: Vec<crate::personal_rules::SkippedTool>,
 }
 
 /// Answer to a flag.

@@ -13,6 +13,7 @@ use anyhow::{Context, Result};
 use reqwest::header::{HeaderMap, HeaderValue};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use wenlan_types::{
+    repo_wiki::ProjectRuleProposal,
     requests::{
         AddEntityAliasRequest, ArchiveEntitiesRequest, EntitySelection, ExportFormat,
         ExportPagesRequest, ListEntitiesRequest, ListMemoriesRequest, MergeEntityRequest,
@@ -25,6 +26,10 @@ use wenlan_types::{
         ListMemoriesResponse, MemoryDetailResponse, MergeEntityResponse, PageReadResponse,
         PendingRevisionItem, RevisionDismissResponse, SearchMemoryResponse, StoreMemoryResponse,
     },
+    rulesync::{
+        AdoptPreviewRequest, AdoptRequest, AdoptionPlan, PullbackDecision, PullbackPreview,
+        RulesSyncReport, SharingPlan,
+    },
     sources::Source,
     BriefHistoryResponse, BriefReadRequest, BriefReadResponse, BriefUpdateReceipt,
     BriefUpdateRequest, BriefVersionResponse, EntityDetail, OutboxDrainReport,
@@ -34,6 +39,7 @@ use wenlan_types::{
 mod lint;
 pub(crate) mod recovery;
 pub use lint::origin_host_from_env;
+pub use recovery::{connect_failure_line, is_connect_failure};
 
 const DEFAULT_HOST: &str = "http://127.0.0.1:7878";
 
@@ -87,6 +93,40 @@ pub struct WenlanClient {
     session: Option<SessionRef>,
     /// Set once the daemon has been told where the session ran.
     session_announced: tokio::sync::OnceCell<()>,
+    /// Where the person key is read; `None` is the data root this command
+    /// uses (`wenlan_core::config::data_root`).
+    person_key_root: Option<std::path::PathBuf>,
+}
+
+/// The icon destination saved in daemon config. `None` means automatic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IconOpenInPreference {
+    App,
+    Web,
+}
+
+/// Typed mirror of the relevant `/api/config` fields. The CLI does not depend
+/// on the server crate, so unknown config fields are intentionally ignored.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IconOpenInConfig {
+    #[serde(default)]
+    pub open_in: Option<IconOpenInPreference>,
+}
+
+/// The one `/api/config` field `wenlan rules weekly` reads and writes.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+struct WeeklyRulesConfig {
+    #[serde(default)]
+    weekly_rules_enabled: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IconOpenInSelection {
+    App,
+    Web,
+    Auto,
 }
 
 impl WenlanClient {
@@ -99,7 +139,49 @@ impl WenlanClient {
     /// Create a client that consistently identifies the caller and supplies
     /// client-local Space context through the common request headers.
     pub fn from_env_with_context(agent_name: Option<&str>, space: Option<&str>) -> Result<Self> {
+        Self::from_env_with_options(agent_name, space, false)
+    }
+
+    /// Personal setup and project proposals require a direct connection to
+    /// the local daemon. Its key lookup must never start the daemon.
+    pub fn for_local_rules() -> Result<Self> {
+        Self::from_env_with_options(None, None, true)
+    }
+
+    pub fn for_local_rules_with_identity(
+        agent_name: Option<&str>,
+        session: Option<&SessionRef>,
+    ) -> Result<Self> {
+        let mut client = Self::from_env_with_options(agent_name, None, true)?;
+        if let Some(session) = session {
+            client.headers.insert(
+                SESSION_HEADER,
+                HeaderValue::from_str(&session.to_string()).context("invalid session value")?,
+            );
+            client.http = reqwest::Client::builder()
+                .no_proxy()
+                .redirect(reqwest::redirect::Policy::none())
+                .default_headers(client.headers.clone())
+                .build()
+                .context("building Wenlan HTTP client")?;
+        }
+        Ok(client)
+    }
+
+    fn from_env_with_options(
+        agent_name: Option<&str>,
+        space: Option<&str>,
+        local_rules: bool,
+    ) -> Result<Self> {
         let base_url = origin_host_from_env();
+        let mut http = reqwest::Client::builder();
+        if local_rules {
+            anyhow::ensure!(
+                recovery::is_local_daemon_url(&base_url),
+                "Use the Wenlan daemon on this computer for this rules command."
+            );
+            http = http.no_proxy().redirect(reqwest::redirect::Policy::none());
+        }
         let mut headers = HeaderMap::new();
         if let Some(agent_name) = agent_name {
             headers.insert(
@@ -115,14 +197,15 @@ impl WenlanClient {
         }
         Ok(Self {
             base_url,
-            http: reqwest::Client::builder()
+            http: http
                 .default_headers(headers.clone())
                 .build()
                 .context("building Wenlan HTTP client")?,
             headers,
-            recovery_enabled: true,
+            recovery_enabled: !local_rules,
             session: None,
             session_announced: tokio::sync::OnceCell::new(),
+            person_key_root: None,
         })
     }
 
@@ -137,7 +220,15 @@ impl WenlanClient {
             recovery_enabled: false,
             session: None,
             session_announced: tokio::sync::OnceCell::new(),
+            person_key_root: None,
         }
+    }
+
+    /// Read the person key from `root` instead of the data root, for tests.
+    #[cfg(test)]
+    pub(crate) fn with_person_key_root(mut self, root: &std::path::Path) -> Self {
+        self.person_key_root = Some(root.to_path_buf());
+        self
     }
 
     /// Attribute this client's writes to an AI session by sending
@@ -292,9 +383,7 @@ impl WenlanClient {
             format!("GET {} failed", url)
         };
         let resp = self.send(self.http.get(&url), &what).await?;
-        let resp = resp
-            .error_for_status()
-            .with_context(|| format!("daemon returned error for {}", url))?;
+        let resp = ensure_ok(resp, &url).await?;
         resp.json()
             .await
             .with_context(|| format!("parsing {} response", path))
@@ -313,9 +402,7 @@ impl WenlanClient {
                 &format!("POST {} failed", url),
             )
             .await?;
-        let resp = resp
-            .error_for_status()
-            .with_context(|| format!("daemon returned error for {}", url))?;
+        let resp = ensure_ok(resp, &url).await?;
         resp.json()
             .await
             .with_context(|| format!("parsing {} response", path))
@@ -327,9 +414,7 @@ impl WenlanClient {
         let resp = self
             .send(self.http.post(&url), &format!("POST {} failed", url))
             .await?;
-        let resp = resp
-            .error_for_status()
-            .with_context(|| format!("daemon returned error for {}", url))?;
+        let resp = ensure_ok(resp, &url).await?;
         resp.json()
             .await
             .with_context(|| format!("parsing {} response", path))
@@ -344,9 +429,7 @@ impl WenlanClient {
                 &format!("PUT {} failed", url),
             )
             .await?;
-        let resp = resp
-            .error_for_status()
-            .with_context(|| format!("daemon returned error for {}", url))?;
+        let resp = ensure_ok(resp, &url).await?;
         resp.json()
             .await
             .with_context(|| format!("parsing {} response", path))
@@ -365,9 +448,7 @@ impl WenlanClient {
                 &format!("PATCH {} failed", url),
             )
             .await?;
-        let resp = resp
-            .error_for_status()
-            .with_context(|| format!("daemon returned error for {}", url))?;
+        let resp = ensure_ok(resp, &url).await?;
         resp.json()
             .await
             .with_context(|| format!("parsing {} response", path))
@@ -377,29 +458,71 @@ impl WenlanClient {
     /// discarding the response body.
     async fn post_ok<B: Serialize>(&self, path: &str, body: &B) -> Result<()> {
         let url = format!("{}{}", self.base_url, path);
-        self.send(
-            self.http.post(&url).json(body),
-            &format!("POST {} failed", url),
-        )
-        .await?
-        .error_for_status()
-        .with_context(|| format!("daemon returned error for {}", url))?;
+        let resp = self
+            .send(
+                self.http.post(&url).json(body),
+                &format!("POST {} failed", url),
+            )
+            .await?;
+        ensure_ok(resp, &url).await?;
         Ok(())
     }
 
     /// DELETE `path`, treating any 2xx as success and discarding the response body.
     async fn delete_ok(&self, path: &str) -> Result<()> {
         let url = format!("{}{}", self.base_url, path);
-        self.send(self.http.delete(&url), &format!("DELETE {} failed", url))
-            .await?
-            .error_for_status()
-            .with_context(|| format!("daemon returned error for {}", url))?;
+        let resp = self
+            .send(self.http.delete(&url), &format!("DELETE {} failed", url))
+            .await?;
+        ensure_ok(resp, &url).await?;
         Ok(())
     }
 
     /// GET /api/health — daemon liveness + version.
     pub async fn health(&self) -> Result<HealthResponse> {
         self.get_json("/api/health", true).await
+    }
+
+    /// GET `/api/config`'s icon destination preference (`null` means auto).
+    pub async fn icon_open_in(&self) -> Result<IconOpenInConfig> {
+        self.get_json("/api/config", true).await
+    }
+
+    /// PUT the icon destination preference. `auto` is stored as JSON null by
+    /// the daemon, matching the GET representation.
+    pub async fn set_icon_open_in(&self, open_in: IconOpenInSelection) -> Result<IconOpenInConfig> {
+        #[derive(Serialize)]
+        struct Request {
+            open_in: IconOpenInSelection,
+        }
+        self.put_json("/api/config", &Request { open_in }).await
+    }
+
+    /// Whether "Learn from the week" (UX-SKILL-54) is on.
+    pub async fn weekly_rules(&self) -> Result<bool> {
+        let config: WeeklyRulesConfig = self.get_json("/api/config", true).await?;
+        Ok(config.weekly_rules_enabled)
+    }
+
+    /// Turn "Learn from the week" on or off, and say what the daemon kept.
+    pub async fn set_weekly_rules(&self, on: bool) -> Result<()> {
+        #[derive(Serialize)]
+        struct Request {
+            weekly_rules_enabled: bool,
+        }
+        let saved: WeeklyRulesConfig = self
+            .put_json(
+                "/api/config",
+                &Request {
+                    weekly_rules_enabled: on,
+                },
+            )
+            .await?;
+        anyhow::ensure!(
+            saved.weekly_rules_enabled == on,
+            "The running Wenlan does not support this yet. Update it first."
+        );
+        Ok(())
     }
 
     /// POST /api/memory/search — semantic recall for one query.
@@ -416,6 +539,42 @@ impl WenlanClient {
         self.post_json("/api/memory/search", &request).await
     }
 
+    /// Whether this client reads one Space (it sends `x-wenlan-space`).
+    pub fn is_space_scoped(&self) -> bool {
+        self.headers.contains_key("x-wenlan-space")
+    }
+
+    /// The same recall with no Space (an empty `x-wenlan-space` reads as none),
+    /// to say whether other Spaces hold matches when this one holds none.
+    pub async fn recall_outside_space(
+        &self,
+        query: String,
+        limit: usize,
+    ) -> Result<SearchMemoryResponse> {
+        let request = SearchMemoryRequest {
+            query,
+            limit,
+            memory_type: None,
+            space: None,
+            source_agent: None,
+            rerank: false,
+        };
+        let url = format!("{}/api/memory/search", self.base_url);
+        let resp = self
+            .send(
+                self.http
+                    .post(&url)
+                    .header("x-wenlan-space", "")
+                    .json(&request),
+                &format!("POST {url} failed"),
+            )
+            .await?;
+        let resp = ensure_ok(resp, &url).await?;
+        resp.json()
+            .await
+            .context("parsing /api/memory/search response")
+    }
+
     /// POST /api/brief — complete Brief plus optional same-Space recall.
     pub async fn brief(&self, request: &BriefReadRequest) -> Result<BriefReadResponse> {
         self.announce_session().await;
@@ -426,6 +585,33 @@ impl WenlanClient {
     pub async fn update_brief(&self, request: &BriefUpdateRequest) -> Result<BriefUpdateReceipt> {
         self.announce_session().await;
         self.patch_json("/api/brief", request).await
+    }
+
+    /// POST /api/handoff — the canonical handoff write contract.
+    pub async fn handoff(
+        &self,
+        request: &wenlan_types::HandoffRequest,
+        session: Option<&SessionRef>,
+    ) -> Result<wenlan_types::HandoffReceipt> {
+        if session == self.session.as_ref() {
+            self.announce_session().await;
+        }
+        let url = format!("{}/api/handoff", self.base_url);
+        let mut builder = self.http.post(&url).json(request);
+        if let Some(session) = session {
+            builder = builder.header(SESSION_HEADER, session.to_string());
+        }
+        let response = self.send(builder, &format!("POST {url} failed")).await?;
+        ensure_ok(response, &url)
+            .await?
+            .json()
+            .await
+            .context("parsing /api/handoff response")
+    }
+
+    /// GET /api/brief/plain — the plain lines the web shows for the Brief.
+    pub async fn brief_plain(&self) -> Result<wenlan_types::BriefPlainView> {
+        self.get_json("/api/brief/plain", true).await
     }
 
     /// GET /api/brief/history — past Brief updates, newest first.
@@ -488,12 +674,28 @@ impl WenlanClient {
                 self.http.post(&url).timeout(SWEEP_TIMEOUT),
                 &format!("POST {url} failed"),
             )
-            .await?
-            .error_for_status()
-            .with_context(|| format!("daemon returned error for {url}"))?;
+            .await?;
+        let resp = ensure_ok(resp, &url).await?;
         resp.json()
             .await
             .context("parsing /api/ambient/sweep response")
+    }
+
+    /// POST /api/steep — run every Steep phase once now, page writing
+    /// included, with the models chosen in `wenlan steep configure`. A full
+    /// pass on an on-device model can take many minutes (the daemon's own
+    /// deadline for it is 20), so the request waits longer than that.
+    pub async fn run_steep(&self) -> Result<wenlan_types::responses::SteepResponse> {
+        const STEEP_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(25 * 60);
+        let url = format!("{}/api/steep", self.base_url);
+        let resp = self
+            .send(
+                self.http.post(&url).timeout(STEEP_TIMEOUT),
+                &format!("POST {url} failed"),
+            )
+            .await?;
+        let resp = ensure_ok(resp, &url).await?;
+        resp.json().await.context("parsing /api/steep response")
     }
 
     /// GET /api/sources — list registered sources.
@@ -540,9 +742,78 @@ impl WenlanClient {
         limit: Option<usize>,
         memory_type: Option<String>,
         confirmed: Option<bool>,
+        held: bool,
     ) -> Result<ListMemoriesResponse> {
-        let req = build_list_request(limit, memory_type, confirmed);
+        let req = build_list_request(limit, memory_type, confirmed, held);
         self.post_json("/api/memory/list", &req).await
+    }
+
+    /// GET /api/import/ai-memory — what AI tools remember on this computer,
+    /// and following, with what came in from each tool. Counts only.
+    pub async fn ai_memory_status(
+        &self,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportStatus> {
+        self.get_json("/api/import/ai-memory", true).await
+    }
+
+    /// POST /api/import/ai-memory — the person starts following (or reads
+    /// the tools now).
+    pub async fn ai_memory_start(
+        &self,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportSummary> {
+        self.post_json_as_person("/api/import/ai-memory", &serde_json::json!({}), None, true)
+            .await
+    }
+
+    /// POST /api/import/ai-memory/undo — the person stops following.
+    pub async fn ai_memory_stop(
+        &self,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportUndo> {
+        self.post_json_as_person(
+            "/api/import/ai-memory/undo",
+            &serde_json::json!({}),
+            None,
+            true,
+        )
+        .await
+    }
+
+    /// POST /api/import/ai-memory/undo-tool — the person takes back what
+    /// following brought in from one tool.
+    pub async fn ai_memory_undo_tool(
+        &self,
+        tool: &str,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryToolUndo> {
+        self.post_json_as_person(
+            "/api/import/ai-memory/undo-tool",
+            &wenlan_types::ai_memory_import::AiMemoryToolRequest { tool: tool.into() },
+            None,
+            true,
+        )
+        .await
+    }
+
+    /// POST /api/import/ai-memory/follow-tool — the person follows a tool
+    /// again.
+    pub async fn ai_memory_follow_tool(
+        &self,
+        tool: &str,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportSummary> {
+        self.post_json_as_person(
+            "/api/import/ai-memory/follow-tool",
+            &wenlan_types::ai_memory_import::AiMemoryToolRequest { tool: tool.into() },
+            None,
+            true,
+        )
+        .await
+    }
+
+    /// POST /api/import/ai-memory/told — asks whether this is the surface
+    /// that tells the person, once, that following brought something in.
+    /// The notice comes back only to the one call that marks it told.
+    pub async fn ai_memory_told(&self) -> Result<wenlan_types::ai_memory_import::AiMemoryTold> {
+        self.post_json("/api/import/ai-memory/told", &serde_json::json!({}))
+            .await
     }
 
     /// GET /api/agents — list registered agents.
@@ -561,15 +832,54 @@ impl WenlanClient {
             .await
     }
 
+    /// DELETE /api/spaces/{name} — remove the Space. Its pages and memories stay, unfiled.
+    pub async fn delete_space(&self, name: &str) -> Result<()> {
+        self.delete_segments(&["api", "spaces", name]).await
+    }
+
+    /// DELETE /api/sources/{id} — stop reading a source. What it already
+    /// brought in stays.
+    pub async fn remove_source(&self, id: &str) -> Result<()> {
+        self.delete_segments(&["api", "sources", id]).await
+    }
+
+    /// GET /api/indexed-files — everything Wenlan has taken in, saved links
+    /// included.
+    pub async fn list_indexed_files(&self) -> Result<Vec<wenlan_types::IndexedFileInfo>> {
+        let response: wenlan_types::responses::IndexedFilesResponse =
+            self.get_json("/api/indexed-files", true).await?;
+        Ok(response.files)
+    }
+
+    /// DELETE /api/documents/{source}/{source_id} — delete Wenlan's saved copy
+    /// of one document (a saved link is `webpage`, keyed by its link).
+    pub async fn delete_document(&self, source: &str, source_id: &str) -> Result<()> {
+        self.delete_segments(&["api", "documents", source, source_id])
+            .await
+    }
+
+    /// DELETE the URL made of `segments` (each one escaped), treating any 2xx as success.
+    async fn delete_segments(&self, segments: &[&str]) -> Result<()> {
+        let mut url = reqwest::Url::parse(&self.base_url).context("parsing the daemon URL")?;
+        url.path_segments_mut()
+            .map_err(|_| anyhow::anyhow!("the daemon URL cannot take a path"))?
+            .pop_if_empty()
+            .extend(segments.iter().copied());
+        let url = String::from(url);
+        let resp = self
+            .send(self.http.delete(&url), &format!("DELETE {url} failed"))
+            .await?;
+        ensure_ok(resp, &url).await?;
+        Ok(())
+    }
+
     /// POST /api/spaces/{from}/move-to/{to} — bulk reassign memories from one space to another.
     pub async fn move_space(&self, from: &str, to: &str) -> Result<usize> {
         let url = format!("{}/api/spaces/{}/move-to/{}", self.base_url, from, to);
         let resp = self
             .send(self.http.post(&url), &format!("POST {} failed", url))
             .await?;
-        let resp = resp
-            .error_for_status()
-            .with_context(|| format!("daemon returned error for {}", url))?;
+        let resp = ensure_ok(resp, &url).await?;
         let json: serde_json::Value = resp.json().await.context("parsing move-to response")?;
         Ok(json["affected"].as_u64().unwrap_or(0) as usize)
     }
@@ -655,8 +965,76 @@ impl WenlanClient {
     /// Used by `wenlan curate` to fetch the ORIGINAL a revision would replace, so the
     /// card can show an original->revision diff.
     pub async fn get_memory_detail(&self, source_id: &str) -> Result<MemoryDetailResponse> {
-        self.get_json(&format!("/api/memory/{}/detail", source_id), true)
+        // The id is one path segment: a "/" or "?" in it must not reshape the URL.
+        let url = self.team_url(&["api", "memory", source_id, "detail"], &[])?;
+        let resp = self
+            .send(
+                self.http.get(&url),
+                &format!("GET {url} failed (is the daemon running?)"),
+            )
+            .await?;
+        let resp = ensure_ok(resp, &url).await?;
+        resp.json()
             .await
+            .context("parsing /api/memory/{id}/detail response")
+    }
+
+    /// POST /api/memory/confirm/{id} as the person. Their typed yes in a
+    /// terminal counts as the yes on the memory's card in the Wenlan app.
+    pub(crate) async fn confirm_memory_as_person(
+        &self,
+        source_id: &str,
+    ) -> Result<wenlan_types::responses::ConfirmResponse> {
+        anyhow::ensure!(
+            !source_id.trim().is_empty(),
+            "Give the memory's id, as `wenlan memories pending` prints it."
+        );
+        let mut url = reqwest::Url::parse(&self.base_url).context("parsing the daemon URL")?;
+        url.path_segments_mut()
+            .map_err(|_| anyhow::anyhow!("the daemon URL cannot take a path"))?
+            .pop_if_empty()
+            .extend(["api", "memory", "confirm", source_id]);
+        self.post_url_as_person(url.as_str(), &serde_json::json!({}), None, true)
+            .await
+    }
+
+    pub(crate) async fn decide_newer_memory(
+        &self,
+        id: &str,
+        content: &str,
+        expected: &str,
+    ) -> Result<()> {
+        anyhow::ensure!(
+            id.chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'),
+            "Invalid memory id."
+        );
+        let _: wenlan_types::responses::SuccessResponse = self.put_local_as_person(
+            &format!("/api/memory/{id}/update"),
+            &serde_json::json!({"content": content, "expected_content": expected, "confirmed": true}),
+        ).await?;
+        Ok(())
+    }
+
+    pub(crate) async fn decide_forget_memory(&self, id: &str) -> Result<()> {
+        let url = self.team_url(&["api", "memory", "delete", id], &[])?;
+        let result: wenlan_types::responses::ForgetMemoryResponse = self
+            .team_call_as_person(reqwest::Method::DELETE, url, None)
+            .await?;
+        anyhow::ensure!(result.deleted && result.restorable, "The memory was not confirmed as forgotten and restorable. Check your memories before trying again.");
+        Ok(())
+    }
+
+    pub(crate) async fn restore_memory(&self, id: &str) -> Result<bool> {
+        anyhow::ensure!(
+            self.is_local(),
+            "Decide from your own terminal on this computer."
+        );
+        let url = self.team_url(&["api", "memory", "restore", id], &[])?;
+        let result: wenlan_types::responses::RestoreMemoryResponse = self
+            .team_call_as_person(reqwest::Method::POST, url, None)
+            .await?;
+        Ok(result.restored)
     }
 
     /// GET /api/memory/entities/{id} — full entity detail by id. `Ok(None)` on 404
@@ -672,9 +1050,7 @@ impl WenlanClient {
         if resp.status() == reqwest::StatusCode::NOT_FOUND {
             return Ok(None);
         }
-        let resp = resp
-            .error_for_status()
-            .with_context(|| format!("daemon returned error for {}", url))?;
+        let resp = ensure_ok(resp, &url).await?;
         resp.json()
             .await
             .map(Some)
@@ -744,15 +1120,861 @@ impl WenlanClient {
         self.get_json("/api/knowledge/path", true).await
     }
 
+    /// Only the daemon knows which live page files a Space-scoped reader can use.
+    pub async fn page_files_in_scope(&self) -> Result<std::collections::HashMap<String, String>> {
+        let mut files = std::collections::HashMap::new();
+        let mut offset = 0;
+        loop {
+            let inventory: wenlan_types::responses::PageInventoryResponse = self
+                .get_json(&format!("/api/pages?limit=200&offset={offset}"), true)
+                .await?;
+            let count = inventory.pages.len();
+            for entry in inventory.pages {
+                if let Some(path) = entry.storage_path {
+                    files.insert(path, entry.page.id);
+                }
+            }
+            if count < 200 {
+                return Ok(files);
+            }
+            offset += count;
+        }
+    }
+
     /// GET /api/pages/{id} — one page with its live-file metadata.
     pub async fn read_page(&self, id: &str) -> Result<PageReadResponse> {
         self.announce_session().await;
         self.get_json(&format!("/api/pages/{}", id), true).await
     }
 
+    pub async fn team_library_terminal(
+        &self,
+        action: &wenlan_types::team_library::TeamTerminalAction,
+    ) -> Result<wenlan_types::team_library::TeamTerminalReply> {
+        anyhow::ensure!(
+            self.is_local() && !self.names_an_agent() && self.session().is_none(),
+            "The host's person must approve this from their own terminal."
+        );
+        Self::for_local_rules()?
+            .post_json_as_person("/api/team/library/terminal", action, None, true)
+            .await
+    }
+
+    pub async fn team_library_draft(
+        &self,
+        kind: wenlan_types::team_library::TeamItemKind,
+        id: &str,
+    ) -> Result<wenlan_types::team_library::TeamDraft> {
+        anyhow::ensure!(
+            self.is_local() && !self.names_an_agent() && self.session().is_none(),
+            "The host's person must prepare this from their own terminal."
+        );
+        anyhow::ensure!(
+            wenlan_core::shared_space::version::is_safe_id(id),
+            "Use a Wenlan item ID."
+        );
+        let kind = match kind {
+            wenlan_types::team_library::TeamItemKind::Page => "page",
+            wenlan_types::team_library::TeamItemKind::Memory => "memory",
+        };
+        self.get_local_as_person(&format!("/api/team/library/draft?kind={kind}&id={id}"))
+            .await
+    }
+
+    /// GET /api/skills/rules — read approved rules for the resolved Space.
+    pub async fn read_space_rules(&self) -> Result<wenlan_types::SpaceRulesResponse> {
+        self.get_json("/api/skills/rules", true).await
+    }
+
+    /// POST /api/skills/rules — save one rule the person asked for. Sent as
+    /// this process is: under a tool's name it is that tool's save, with
+    /// none it is the terminal's.
+    pub async fn save_rule(
+        &self,
+        request: &wenlan_types::SaveRuleRequest,
+    ) -> Result<wenlan_types::SaveRuleResponse> {
+        self.post_json("/api/skills/rules", request).await
+    }
+
+    /// POST /api/skills/rules/{id}/remove — take a saved rule out.
+    pub async fn remove_rule(
+        &self,
+        id: &str,
+        request: &wenlan_types::RemoveRuleRequest,
+    ) -> Result<wenlan_types::RemoveRuleResponse> {
+        anyhow::ensure!(
+            !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric()),
+            "that is not a rule id; `wenlan rules` prints each saved rule's id"
+        );
+        self.post_json(&format!("/api/skills/rules/{id}/remove"), request)
+            .await
+    }
+
+    pub(crate) async fn preview_adoption_as_person(
+        &self,
+        request: &AdoptPreviewRequest,
+    ) -> Result<AdoptionPlan> {
+        self.post_rules_adoption("/api/rules/setup/adopt/preview", request)
+            .await
+    }
+
+    pub(crate) async fn adopt_rules_as_person(
+        &self,
+        request: &AdoptRequest,
+    ) -> Result<RulesSyncReport> {
+        self.post_rules_adoption("/api/rules/setup/adopt", request)
+            .await
+    }
+
+    pub(crate) async fn preview_use_shared_again_as_person(
+        &self,
+        request: &wenlan_types::rulesync::UseSharedAgainPreviewRequest,
+    ) -> Result<AdoptionPlan> {
+        self.post_rules_adoption("/api/rules/setup/use-shared-again/preview", request)
+            .await
+    }
+
+    pub(crate) async fn use_shared_again_as_person(
+        &self,
+        request: &wenlan_types::rulesync::UseSharedAgainRequest,
+    ) -> Result<RulesSyncReport> {
+        self.post_rules_adoption("/api/rules/setup/use-shared-again", request)
+            .await
+    }
+
+    pub(crate) async fn preview_share_as_person(
+        &self,
+        request: &wenlan_types::rulesync::SharePreviewRequest,
+    ) -> Result<SharingPlan> {
+        self.post_rules_adoption("/api/rules/setup/share/preview", request)
+            .await
+    }
+
+    pub(crate) async fn share_rules_as_person(
+        &self,
+        request: &wenlan_types::rulesync::ShareRequest,
+    ) -> Result<RulesSyncReport> {
+        self.post_rules_adoption("/api/rules/setup/share", request)
+            .await
+    }
+
+    pub(crate) async fn restore_rules_as_person(&self) -> Result<RulesSyncReport> {
+        self.post_json_as_person(
+            "/api/rules/setup/restore",
+            &serde_json::json!({}),
+            None,
+            true,
+        )
+        .await
+    }
+
+    pub(crate) async fn sync_rules_as_person(&self) -> Result<RulesSyncReport> {
+        self.rules_request("/api/rules/setup/sync", true).await
+    }
+
+    pub(crate) async fn rules_setup_status(
+        &self,
+    ) -> Result<wenlan_types::rulesync::RulesSetupStatus> {
+        self.rules_request("/api/rules/setup/status", false).await
+    }
+
+    pub(crate) async fn shared_rule_edits(
+        &self,
+    ) -> Result<Vec<wenlan_types::rulesync::SharedEditWaiting>> {
+        self.rules_request("/api/rules/setup/shared-edits", false)
+            .await
+    }
+
+    pub(crate) async fn decide_shared_rule_edit(
+        &self,
+        request: &wenlan_types::rulesync::SharedEditDecisionRequest,
+    ) -> Result<wenlan_types::rulesync::SharedEditDecision> {
+        self.post_json_as_person("/api/rules/setup/shared-edits/decide", request, None, true)
+            .await
+    }
+
+    pub(crate) async fn rules_setup_review(
+        &self,
+    ) -> Result<wenlan_types::rulesync::RulesReviewList> {
+        // The terminal card lists a plan's "Also does" steps.
+        self.rules_request("/api/rules/setup/review?with_also=true", false)
+            .await
+    }
+
+    /// Which AI tools get the rules and how (`GET /api/skills/delivery`).
+    pub(crate) async fn rules_delivery(
+        &self,
+    ) -> Result<wenlan_types::skills::RulesDeliveryResponse> {
+        self.rules_request("/api/skills/delivery", false).await
+    }
+
+    pub(crate) async fn show_personal_rule(
+        &self,
+        request: &wenlan_types::personal_rules::PersonalRuleShowRequest,
+    ) -> Result<wenlan_types::personal_rules::PersonalRuleShow> {
+        self.post_json("/api/rules/personal/show", request).await
+    }
+
+    pub(crate) async fn personal_rules_overview(
+        &self,
+    ) -> Result<wenlan_types::personal_rules::PersonalRulesOverview> {
+        self.get_json("/api/rules/personal/overview", false).await
+    }
+
+    pub(crate) async fn propose_personal_rules(
+        &self,
+        request: &wenlan_types::personal_rules::PersonalRuleProposeRequest,
+    ) -> Result<wenlan_types::personal_rules::PersonalRulePlan> {
+        self.post_json("/api/rules/personal/propose?with_also=true", request)
+            .await
+    }
+
+    pub(crate) async fn personal_rule_plan(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::personal_rules::PersonalRulePlan> {
+        validate_personal_rule_id(id)?;
+        self.get_json(
+            &format!("/api/rules/personal/plan/{id}?with_also=true"),
+            false,
+        )
+        .await
+    }
+
+    pub(crate) async fn preview_merge_page_rules(
+        &self,
+    ) -> Result<Option<wenlan_types::personal_rules::PersonalRulePlan>> {
+        self.get_json("/api/rules/personal/merge-pages?with_also=true", false)
+            .await
+    }
+
+    pub(crate) async fn decline_merge_page_rules(
+        &self,
+        request: &wenlan_types::personal_rules::PersonalRuleApplyRequest,
+    ) -> Result<()> {
+        self.post_json_as_person("/api/rules/personal/merge-pages", request, None, true)
+            .await
+    }
+
+    pub(crate) async fn apply_personal_rule_plan(
+        &self,
+        request: &wenlan_types::personal_rules::PersonalRuleApplyRequest,
+    ) -> Result<wenlan_types::personal_rules::PersonalRuleVersion> {
+        self.post_json_as_person("/api/rules/personal/apply", request, None, true)
+            .await
+    }
+
+    pub(crate) async fn personal_rule_history(
+        &self,
+    ) -> Result<Vec<wenlan_types::personal_rules::PersonalRuleVersionSummary>> {
+        self.get_json("/api/rules/personal/history", false).await
+    }
+
+    pub(crate) async fn personal_rule_version(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::personal_rules::PersonalRuleVersion> {
+        validate_personal_rule_id(id)?;
+        self.get_json(&format!("/api/rules/personal/history/{id}"), false)
+            .await
+    }
+
+    pub(crate) async fn undo_bring_in(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::personal_rules::PersonalRuleVersion> {
+        validate_personal_rule_id(id)?;
+        self.post_json_as_person(
+            &format!("/api/rules/personal/history/{id}/undo-bring-in"),
+            &serde_json::json!({}),
+            None,
+            true,
+        )
+        .await
+    }
+
+    pub(crate) async fn propose_personal_rule_restore(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::personal_rules::PersonalRulePlan> {
+        validate_personal_rule_id(id)?;
+        self.post_json(
+            &format!("/api/rules/personal/history/{id}/propose?with_also=true"),
+            &serde_json::json!({}),
+        )
+        .await
+    }
+
+    async fn rules_request<R: DeserializeOwned>(&self, path: &str, post: bool) -> Result<R> {
+        anyhow::ensure!(
+            self.is_local(),
+            "Use the Wenlan daemon on this computer for this rules command."
+        );
+        let key = self.person_key().await.context("Wenlan could not read the person key. Run this from your own account with the local daemon running.")?;
+        let url = format!("{}{path}", self.base_url);
+        let request = if post {
+            self.http.post(&url).json(&serde_json::json!({}))
+        } else {
+            self.http.get(&url)
+        }
+        .header(
+            wenlan_types::requests::CALLER_HEADER,
+            wenlan_types::requests::PERSON_CALLER_VALUE,
+        )
+        .header(wenlan_types::requests::PERSON_KEY_HEADER, key);
+        let response = self
+            .send(request, &format!("rules request {url} failed"))
+            .await?;
+        ensure_ok(response, &url)
+            .await?
+            .json()
+            .await
+            .with_context(|| format!("parsing {path} response"))
+    }
+
+    pub(crate) async fn rules_skill_update_plan(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::rulesync::SkillUpdatePlan> {
+        self.post_json_as_person(
+            "/api/rules/setup/review/update-plan",
+            &wenlan_types::rulesync::DismissSkillUpdate { id: id.into() },
+            None,
+            true,
+        )
+        .await
+    }
+
+    pub(crate) async fn take_rules_skill_update(
+        &self,
+        id: &str,
+        token: &str,
+    ) -> Result<wenlan_types::rulesync::SkillUpdateTaken> {
+        self.post_json_as_person(
+            "/api/rules/setup/review/take-update",
+            &wenlan_types::rulesync::TakeSkillUpdate {
+                id: id.into(),
+                token: token.into(),
+            },
+            None,
+            true,
+        )
+        .await
+    }
+
+    /// Take back a change Wenlan made by itself (`wenlan rules review <id> undo`).
+    pub(crate) async fn undo_rules_applied(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::rulesync::AppliedChangeUndone> {
+        self.rules_request(&format!("/api/rules/personal/applied/{id}/undo"), true)
+            .await
+    }
+
+    /// The Spaces whose new rules wait for the person's answer.
+    pub(crate) async fn space_rules_suggestions(
+        &self,
+    ) -> Result<Vec<wenlan_types::skills::SpaceRulesSuggestion>> {
+        self.rules_request("/api/skills/spaces/suggestions", false)
+            .await
+    }
+
+    /// The person's answer for one Space. `library` also answers for the
+    /// other Spaces (the library-wide yes), as the Rules page does.
+    pub(crate) async fn answer_space_rules(
+        &self,
+        space_id: &str,
+        accept: bool,
+        library: bool,
+    ) -> Result<wenlan_types::skills::SpaceRulesActionResponse> {
+        let verb = if accept { "accept" } else { "decline" };
+        let scope = if library { "false" } else { "true" };
+        self.rules_request(
+            &format!("/api/skills/spaces/{space_id}/{verb}?this_space_only={scope}"),
+            true,
+        )
+        .await
+    }
+
+    pub(crate) async fn undo_rules_skill_update(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::rulesync::SkillUpdateTaken> {
+        self.post_json_as_person(
+            "/api/rules/setup/review/undo-update",
+            &wenlan_types::rulesync::DismissSkillUpdate { id: id.into() },
+            None,
+            true,
+        )
+        .await
+    }
+
+    pub(crate) async fn dismiss_rules_skill_update(&self, id: &str) -> Result<()> {
+        self.post_json_as_person(
+            "/api/rules/setup/review/dismiss-update",
+            &wenlan_types::rulesync::DismissSkillUpdate { id: id.into() },
+            None,
+            true,
+        )
+        .await
+    }
+
+    pub(crate) async fn review_rules_as_person(
+        &self,
+        request: &PullbackDecision,
+    ) -> Result<RulesSyncReport> {
+        self.post_json_as_person("/api/rules/setup/review", request, None, true)
+            .await
+    }
+
+    pub(crate) async fn preview_rules_review_as_person(
+        &self,
+        request: &PullbackDecision,
+    ) -> Result<PullbackPreview> {
+        self.post_json_as_person("/api/rules/setup/review/preview", request, None, true)
+            .await
+    }
+
+    pub(crate) async fn preview_settings_as_person(
+        &self,
+        request: &wenlan_types::rulesync_settings::SettingsPreviewRequest,
+    ) -> Result<wenlan_types::rulesync_settings::SettingsPlan> {
+        self.post_json_as_person("/api/rules/setup/settings/preview", request, None, true)
+            .await
+    }
+
+    pub(crate) async fn apply_settings_as_person(
+        &self,
+        request: &wenlan_types::rulesync_settings::SettingsApplyRequest,
+    ) -> Result<RulesSyncReport> {
+        self.post_json_as_person("/api/rules/setup/settings/apply", request, None, true)
+            .await
+    }
+
+    /// GET /api/skills/registry/installed — the skills Wenlan holds.
+    pub async fn list_skills(
+        &self,
+    ) -> Result<wenlan_types::skill_registry::InstalledSkillsResponse> {
+        self.get_json("/api/skills/registry/installed", true).await
+    }
+
+    /// GET /api/rules/personal/skills — every skill an AI tool can read.
+    pub async fn held_skills(&self) -> Result<wenlan_types::held_skills::HeldSkillsList> {
+        if self.is_local() && !self.names_an_agent() && self.session().is_none() {
+            self.get_local_as_person("/api/rules/personal/skills").await
+        } else {
+            self.get_json("/api/rules/personal/skills", false).await
+        }
+    }
+
+    pub async fn undo_skill_share(
+        &self,
+        name: &str,
+    ) -> Result<wenlan_types::skill_registry::SkillShareUndoResult> {
+        self.post_json_as_person(
+            "/api/skills/registry/share/undo",
+            &wenlan_types::skill_registry::SkillShareUndoRequest {
+                name: name.to_owned(),
+            },
+            None,
+            true,
+        )
+        .await
+    }
+
+    pub async fn share_skill(
+        &self,
+        name: &str,
+    ) -> Result<wenlan_types::skill_registry::SkillShareResult> {
+        self.post_json_as_person(
+            "/api/skills/registry/share",
+            &wenlan_types::skill_registry::SkillShareRequest {
+                name: name.to_owned(),
+            },
+            None,
+            true,
+        )
+        .await
+    }
+
+    /// POST /api/rules/personal/skills/read — the copy of a held skill that
+    /// Wenlan holds (what an AI tool gets from `read_skill`).
+    pub async fn read_held_skill(
+        &self,
+        name: &str,
+    ) -> Result<wenlan_types::held_skills::HeldSkillRead> {
+        let request = wenlan_types::held_skills::HeldSkillReadRequest {
+            name: name.to_owned(),
+            file: None,
+        };
+        self.post_json("/api/rules/personal/skills/read", &request)
+            .await
+    }
+
+    /// GET /api/skills/registry/search — skills.sh results with their checks.
+    pub async fn search_skills(
+        &self,
+        query: &str,
+    ) -> Result<wenlan_types::skill_registry::SkillSearchResponse> {
+        self.get_json_with_query("/api/skills/registry/search", &[("q", query)])
+            .await
+    }
+
+    /// GET /api/skills/registry/preview — every file of one skill and its
+    /// safety checks, before anything is kept.
+    pub async fn preview_skill(
+        &self,
+        source: &str,
+        skill_id: &str,
+    ) -> Result<wenlan_types::skill_registry::SkillPreview> {
+        self.get_json_with_query(
+            "/api/skills/registry/preview",
+            &[("source", source), ("skillId", skill_id)],
+        )
+        .await
+    }
+
+    /// GET /api/skills/registry/local — skills in the AI tools' own folders
+    /// that Wenlan does not hold yet.
+    pub async fn scan_local_skills(
+        &self,
+    ) -> Result<wenlan_types::skill_registry::LocalSkillsResponse> {
+        self.get_json("/api/skills/registry/local", true).await
+    }
+
+    /// POST /api/skills/registry/import, as the person.
+    pub async fn import_local_skills_as_person(
+        &self,
+        names: Vec<String>,
+    ) -> Result<wenlan_types::skill_registry::SkillImportResult> {
+        let request = wenlan_types::skill_registry::SkillImportRequest { names };
+        self.post_json_as_person("/api/skills/registry/import", &request, None, false)
+            .await
+    }
+
+    /// POST /api/skills/registry/install, as the person.
+    pub async fn install_skill_as_person(
+        &self,
+        request: &wenlan_types::skill_registry::SkillInstallRequest,
+    ) -> Result<wenlan_types::skill_registry::SkillInstallResult> {
+        self.post_json_as_person("/api/skills/registry/install", request, None, false)
+            .await
+    }
+
+    /// Preview the exact folders a removal would take from this computer.
+    pub async fn preview_remove_skill_as_person(
+        &self,
+        name: &str,
+        tool: Option<&str>,
+    ) -> Result<wenlan_types::skill_registry::SkillRemovePreview> {
+        self.post_json_as_person(
+            "/api/skills/registry/remove/preview",
+            &wenlan_types::skill_registry::SkillRemovePreviewRequest {
+                name: name.to_string(),
+                tool: tool.map(str::to_string),
+            },
+            None,
+            false,
+        )
+        .await
+    }
+
+    /// Remove only after the person confirmed the previewed folder list.
+    pub async fn remove_skill_as_person(
+        &self,
+        name: &str,
+        tool: Option<&str>,
+        shared: bool,
+        expected_folders: Option<&[String]>,
+    ) -> Result<wenlan_types::skill_registry::SkillRemoveResponse> {
+        self.post_json_as_person(
+            "/api/skills/registry/remove",
+            &wenlan_types::skill_registry::SkillRemoveRequest {
+                name: name.to_string(),
+                tool: tool.map(str::to_string),
+                shared,
+                expected_folders: expected_folders.map(|folders| folders.to_vec()),
+            },
+            None,
+            false,
+        )
+        .await
+    }
+
+    pub(crate) async fn save_personal_skill(
+        &self,
+        request: &wenlan_types::rulesync_skill::SaveSkillRequest,
+    ) -> Result<wenlan_types::rulesync_skill::SaveSkillResult> {
+        self.post_json_as_person("/api/skills/registry/save", request, None, true)
+            .await
+    }
+
+    /// GET /api/rules/personal/skills — every skill Wenlan holds and where
+    /// it is kept, including the ones it took in from the tools.
+    pub(crate) async fn held_skills_as_person(
+        &self,
+    ) -> Result<wenlan_types::held_skills::HeldSkillsList> {
+        self.get_local_as_person("/api/rules/personal/skills").await
+    }
+
+    pub(crate) async fn pending_saved_skills(
+        &self,
+    ) -> Result<wenlan_types::rulesync_skill::SkillProposalsResponse> {
+        self.get_local_as_person("/api/skills/registry/proposals")
+            .await
+    }
+
+    async fn get_local_as_person<R: DeserializeOwned>(&self, path: &str) -> Result<R> {
+        anyhow::ensure!(
+            self.is_local() && !self.names_an_agent() && self.session().is_none(),
+            "Only you can see the personal tool setup on this computer."
+        );
+        let key = self.person_key().await.context(
+            "Wenlan could not read the person key. Run this from your own account with the local daemon running.",
+        )?;
+        let url = format!("{}{path}", self.base_url);
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .context("building Wenlan HTTP client")?;
+        let request = http
+            .get(&url)
+            .header(
+                wenlan_types::requests::CALLER_HEADER,
+                wenlan_types::requests::PERSON_CALLER_VALUE,
+            )
+            .header(wenlan_types::requests::PERSON_KEY_HEADER, key);
+        let response = self.send(request, &format!("GET {url} failed")).await?;
+        ensure_ok(response, &url)
+            .await?
+            .json()
+            .await
+            .with_context(|| format!("parsing {path} response"))
+    }
+
+    /// PUT `path` with a JSON `body` as the person, on the local daemon
+    /// only, as [`Self::get_local_as_person`] reads.
+    async fn put_local_as_person<B: Serialize, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<R> {
+        anyhow::ensure!(
+            self.is_local() && !self.names_an_agent() && self.session().is_none(),
+            "Only you can change this on this computer."
+        );
+        let key = self.person_key().await.context(
+            "Wenlan could not read the person key. Run this from your own account with the local daemon running.",
+        )?;
+        let url = format!("{}{path}", self.base_url);
+        let http = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .context("building Wenlan HTTP client")?;
+        let request = http
+            .put(&url)
+            .header(
+                wenlan_types::requests::CALLER_HEADER,
+                wenlan_types::requests::PERSON_CALLER_VALUE,
+            )
+            .header(wenlan_types::requests::PERSON_KEY_HEADER, key)
+            .json(body);
+        let response = self.send(request, &format!("PUT {url} failed")).await?;
+        ensure_ok(response, &url)
+            .await?
+            .json()
+            .await
+            .with_context(|| format!("parsing {path} response"))
+    }
+
+    pub(crate) async fn review_saved_skill(
+        &self,
+        request: &wenlan_types::rulesync_skill::SkillReviewRequest,
+    ) -> Result<wenlan_types::rulesync_skill::SaveSkillResult> {
+        self.post_json_as_person("/api/skills/registry/review", request, None, true)
+            .await
+    }
+
+    /// POST /api/person/browser-pass, as the person: a one-time pass that
+    /// opens Wenlan in the browser with the person key (`wenlan open`).
+    pub async fn browser_pass_as_person(
+        &self,
+    ) -> Result<wenlan_types::person_key::BrowserPassResponse> {
+        // Short: a daemon still starting must not hold up opening the page.
+        self.post_json_as_person(
+            "/api/person/browser-pass",
+            &serde_json::json!({}),
+            Some(std::time::Duration::from_secs(3)),
+            false,
+        )
+        .await
+    }
+
+    /// Whether this process told the daemon it is an AI tool.
+    pub fn names_an_agent(&self) -> bool {
+        self.headers.contains_key("x-agent-name")
+    }
+
+    /// GET `path` with query parameters, each value encoded.
+    async fn get_json_with_query<R: DeserializeOwned>(
+        &self,
+        path: &str,
+        query: &[(&str, &str)],
+    ) -> Result<R> {
+        let url = format!("{}{}", self.base_url, path);
+        let what = format!("GET {url} failed (is the daemon running?)");
+        let resp = self.send(self.http.get(&url).query(query), &what).await?;
+        let resp = ensure_ok(resp, &url).await?;
+        resp.json()
+            .await
+            .with_context(|| format!("parsing {path} response"))
+    }
+
+    /// POST `path` marked as the person's own request. The mark is only
+    /// honest from a terminal the person is typing in, so callers ask them
+    /// first; a process that named an AI tool cannot send it at all. The
+    /// daemon believes the mark only next to the person key
+    /// ([`Self::person_key`]). Legacy routes can send the mark alone for an
+    /// older daemon that knows no key. Setup routes require a key.
+    async fn post_json_as_person<B: Serialize, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+        timeout: Option<std::time::Duration>,
+        require_key: bool,
+    ) -> Result<R> {
+        let url = format!("{}{}", self.base_url, path);
+        self.post_url_as_person(&url, body, timeout, require_key)
+            .await
+    }
+
+    async fn post_rules_adoption<B: Serialize, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<R> {
+        let key = self.person_key().await.context("Wenlan could not read the person key. Run this from your own account with the local daemon running.")?;
+        let url = format!("{}{path}", self.base_url);
+        let request = self
+            .http
+            .post(&url)
+            .header(
+                wenlan_types::requests::CALLER_HEADER,
+                wenlan_types::requests::PERSON_CALLER_VALUE,
+            )
+            .header(wenlan_types::requests::PERSON_KEY_HEADER, key)
+            .json(body);
+        let response = self.send(request, &format!("POST {url} failed")).await?;
+        ensure_ok(response, &url)
+            .await?
+            .json()
+            .await
+            .with_context(|| format!("parsing {url} response"))
+    }
+
+    async fn post_url_as_person<B: Serialize, R: DeserializeOwned>(
+        &self,
+        url: &str,
+        body: &B,
+        timeout: Option<std::time::Duration>,
+        require_key: bool,
+    ) -> Result<R> {
+        anyhow::ensure!(
+            !self.names_an_agent(),
+            "this is the person's to do, and this command is running as an AI tool"
+        );
+        let key = self.person_key().await;
+        anyhow::ensure!(
+            !require_key || key.is_some(),
+            "Wenlan could not read the person key. Run this from your own account with the local daemon running."
+        );
+        // A client of its own: no default header may ride along, and the
+        // key never goes through a proxy or a redirect.
+        let mut http = reqwest::Client::builder();
+        if key.is_some() {
+            http = http.no_proxy().redirect(reqwest::redirect::Policy::none());
+        }
+        let http = http.build().context("building Wenlan HTTP client")?;
+        let mut request = http
+            .post(url)
+            .header(
+                wenlan_types::requests::CALLER_HEADER,
+                wenlan_types::requests::PERSON_CALLER_VALUE,
+            )
+            .json(body);
+        if let Some(key) = &key {
+            request = request.header(wenlan_types::requests::PERSON_KEY_HEADER, key);
+        }
+        if let Some(timeout) = timeout {
+            request = request.timeout(timeout);
+        }
+        let resp = self.send(request, &format!("POST {url} failed")).await?;
+        let refused_without_key = key.is_none() && resp.status().is_client_error();
+        if url.ends_with("/api/rules/setup/shared-edits/decide")
+            && resp.status() == reqwest::StatusCode::CONFLICT
+        {
+            let body = resp.text().await.unwrap_or_default();
+            if shared_edit_stale_revision(&body) {
+                return Err(SharedEditStaleRevision.into());
+            }
+            if refused_without_key {
+                anyhow::bail!(NO_PERSON_KEY);
+            }
+            anyhow::bail!("{}", daemon_error_message(&body));
+        }
+        let resp = match ensure_ok(resp, url).await {
+            Ok(resp) => resp,
+            Err(_) if refused_without_key => anyhow::bail!(NO_PERSON_KEY),
+            Err(error) => return Err(error),
+        };
+        resp.json()
+            .await
+            .with_context(|| format!("parsing {url} response"))
+    }
+
+    /// The person key, when this command may send it: only to a daemon on
+    /// this computer (`WENLAN_HOST` on loopback), never to another host. It
+    /// is read from the data root the daemon itself reports, so the command
+    /// and the app find the same key on an older `origin` data root too, and
+    /// otherwise from the data root this command uses. Never printed.
+    pub(crate) async fn person_key(&self) -> Option<String> {
+        if !recovery::is_local_daemon_url(&self.base_url) {
+            return None;
+        }
+        if let Some(root) = &self.person_key_root {
+            return wenlan_types::person_key::read(root);
+        }
+        let reported = self
+            .http
+            .get(format!("{}/api/health", self.base_url))
+            .timeout(std::time::Duration::from_secs(3))
+            .send()
+            .await
+            .ok()
+            .filter(|answer| answer.status().is_success());
+        if let Some(answer) = reported {
+            if let Ok(health) = answer.json::<HealthResponse>().await {
+                if let Some(key) = health
+                    .data_root
+                    .and_then(|root| wenlan_types::person_key::read(std::path::Path::new(&root)))
+                {
+                    return Some(key);
+                }
+            }
+        }
+        wenlan_types::person_key::read(&wenlan_core::config::data_root())
+    }
+
     /// GET /api/pages/{id}/sources — the memories a page was written from.
     pub async fn get_page_sources(&self, id: &str) -> Result<Vec<PageSourceWithMemory>> {
-        self.get_json(&format!("/api/pages/{}/sources", id), true)
+        let links = if self.is_local() && !self.is_space_scoped() {
+            "?links=true"
+        } else {
+            ""
+        };
+        self.get_json(&format!("/api/pages/{id}/sources{links}"), true)
             .await
     }
 
@@ -795,12 +2017,13 @@ impl WenlanClient {
 
     /// `/api/spaces/{space}/wiki/{tail}`, with the Space name encoded as one
     /// path segment.
-    fn space_wiki_url(&self, space: &str, tail: &str) -> Result<String> {
+    fn space_wiki_url(&self, space: &str, tail: &[&str]) -> Result<String> {
         let mut url = reqwest::Url::parse(&self.base_url).context("parsing the daemon URL")?;
         url.path_segments_mut()
             .map_err(|_| anyhow::anyhow!("the daemon URL cannot take a path"))?
             .pop_if_empty()
-            .extend(["api", "spaces", space, "wiki", tail]);
+            .extend(["api", "spaces", space, "wiki"])
+            .extend(tail.iter().copied());
         Ok(url.into())
     }
 
@@ -823,8 +2046,262 @@ impl WenlanClient {
                 &format!("POST {url} failed"),
             )
             .await?;
-        let resp = ensure_daemon_success(resp, &url).await?;
+        let resp = ensure_team_success(resp, &url).await?;
         resp.json().await.context("parsing shared sync response")
+    }
+
+    /// A daemon URL from percent-encoded path segments and an optional query.
+    fn team_url(&self, segments: &[&str], query: &[(&str, &str)]) -> Result<String> {
+        let mut url = reqwest::Url::parse(&self.base_url).context("parsing the daemon URL")?;
+        url.path_segments_mut()
+            .map_err(|_| anyhow::anyhow!("the daemon URL cannot take a path"))?
+            .pop_if_empty()
+            .extend(segments);
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query);
+        }
+        Ok(url.into())
+    }
+
+    async fn team_call<T: serde::de::DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        url: String,
+        body: Option<serde_json::Value>,
+    ) -> Result<T> {
+        let mut req = self.http.request(method.clone(), &url);
+        if let Some(body) = body {
+            req = req.json(&body);
+        }
+        let resp = self.send(req, &format!("{method} {url} failed")).await?;
+        let resp = ensure_team_success(resp, &url).await?;
+        resp.json().await.context("parsing the team response")
+    }
+
+    /// [`Self::team_call`] as the person: the owner's member management on
+    /// this computer answers only them (an AI tool is refused). Refused here
+    /// first for a command that named an AI tool or runs in an AI session.
+    /// The daemon believes the mark only next to the person key, which goes
+    /// only to a daemon on this computer ([`Self::person_key`]).
+    async fn team_call_as_person<T: serde::de::DeserializeOwned>(
+        &self,
+        method: reqwest::Method,
+        url: String,
+        body: Option<serde_json::Value>,
+    ) -> Result<T> {
+        anyhow::ensure!(
+            !self.names_an_agent() && self.session().is_none(),
+            ONLY_YOU_MANAGE_THE_TEAM
+        );
+        let key = self.person_key().await;
+        // A client of its own: no default header may ride along, and the
+        // key never goes through a proxy or a redirect.
+        let mut http = reqwest::Client::builder();
+        if key.is_some() {
+            http = http.no_proxy().redirect(reqwest::redirect::Policy::none());
+        }
+        let http = http.build().context("building Wenlan HTTP client")?;
+        let mut req = http.request(method.clone(), &url).header(
+            wenlan_types::requests::CALLER_HEADER,
+            wenlan_types::requests::PERSON_CALLER_VALUE,
+        );
+        if let Some(key) = &key {
+            req = req.header(wenlan_types::requests::PERSON_KEY_HEADER, key);
+        }
+        if let Some(body) = body {
+            req = req.json(&body);
+        }
+        let resp = self.send(req, &format!("{method} {url} failed")).await?;
+        if key.is_none() && resp.status().is_client_error() {
+            let status = resp.status();
+            let msg = daemon_error_message(&resp.text().await.unwrap_or_default());
+            if msg.starts_with("Only the person") {
+                anyhow::bail!(NO_PERSON_KEY);
+            }
+            if !msg.is_empty() {
+                anyhow::bail!("{msg}");
+            }
+            anyhow::bail!("daemon returned {status} for {url}");
+        }
+        let resp = ensure_team_success(resp, &url).await?;
+        resp.json().await.context("parsing the team response")
+    }
+
+    /// `POST /api/team/start`: make this computer a team's server.
+    pub async fn team_start(
+        &self,
+        req: &wenlan_types::team::TeamStartRequest,
+    ) -> Result<wenlan_types::team::TeamStatus> {
+        let url = self.team_url(&["api", "team", "start"], &[])?;
+        self.team_call(reqwest::Method::POST, url, Some(serde_json::to_value(req)?))
+            .await
+    }
+
+    /// `POST /api/team/stop`: turn the team listener off.
+    pub async fn team_stop(&self) -> Result<wenlan_types::team::TeamStatus> {
+        let url = self.team_url(&["api", "team", "stop"], &[])?;
+        self.team_call(reqwest::Method::POST, url, None).await
+    }
+
+    /// `GET /api/team/firewall`: on Windows, whether other computers get
+    /// through to the team listener; `None` elsewhere.
+    pub async fn team_firewall(&self) -> Result<Option<wenlan_types::team::TeamFirewall>> {
+        let url = self.team_url(&["api", "team", "firewall"], &[])?;
+        self.team_call(reqwest::Method::GET, url, None).await
+    }
+
+    /// `GET /api/team/membership`: the teams this computer has joined.
+    pub async fn team_memberships(&self) -> Result<Vec<wenlan_types::team::TeamMembershipInfo>> {
+        let url = self.team_url(&["api", "team", "membership"], &[])?;
+        self.team_call(reqwest::Method::GET, url, None).await
+    }
+
+    /// `POST /api/team/membership`: keep that this computer is on the team
+    /// an invite link is for.
+    pub async fn team_remember_membership(&self, code: &str) -> Result<wenlan_types::team::TeamMe> {
+        let url = self.team_url(&["api", "team", "membership"], &[])?;
+        let body = serde_json::to_value(&wenlan_types::team::TeamMembershipRequest {
+            code: code.to_string(),
+        })?;
+        self.team_call(reqwest::Method::POST, url, Some(body)).await
+    }
+
+    /// `DELETE /api/team/membership?url=`: this person left the team at `url`.
+    pub async fn team_forget_membership(&self, server: &str) -> Result<()> {
+        let url = self.team_url(&["api", "team", "membership"], &[("url", server)])?;
+        let _: serde_json::Value = self.team_call(reqwest::Method::DELETE, url, None).await?;
+        Ok(())
+    }
+
+    /// `GET /api/team/my-tools?url=`: this person's AI tools on the teams
+    /// they joined (one team with `server`).
+    pub async fn team_my_tools(
+        &self,
+        server: Option<&str>,
+    ) -> Result<Vec<wenlan_types::team::TeamToolsOnServer>> {
+        let query: Vec<(&str, &str)> = server.map(|url| ("url", url)).into_iter().collect();
+        let url = self.team_url(&["api", "team", "my-tools"], &query)?;
+        self.team_call(reqwest::Method::GET, url, None).await
+    }
+
+    /// `DELETE /api/team/my-tools/{id}?url=`: remove one of them.
+    pub async fn team_remove_my_tool(
+        &self,
+        id: &str,
+        server: Option<&str>,
+    ) -> Result<wenlan_types::team::TeamToolsOnServer> {
+        let query: Vec<(&str, &str)> = server.map(|url| ("url", url)).into_iter().collect();
+        let url = self.team_url(&["api", "team", "my-tools", id], &query)?;
+        self.team_call(reqwest::Method::DELETE, url, None).await
+    }
+
+    /// `GET /api/shared`: everything this Wenlan shares or syncs.
+    pub async fn shared_list(&self) -> Result<Vec<wenlan_types::shared_space::SharedSyncStatus>> {
+        let url = self.team_url(&["api", "shared"], &[])?;
+        let list: wenlan_types::shared_space::SharedListResponse =
+            self.team_call(reqwest::Method::GET, url, None).await?;
+        Ok(list.shares)
+    }
+
+    /// `DELETE /api/spaces/{space}/shared`: stop syncing `space` from here.
+    /// Its pages stay.
+    pub async fn shared_leave(&self, space: &str) -> Result<()> {
+        let url = self.team_url(&["api", "spaces", space, "shared"], &[])?;
+        let _: serde_json::Value = self.team_call(reqwest::Method::DELETE, url, None).await?;
+        Ok(())
+    }
+
+    /// `GET /api/team`: the member list and hosted Spaces.
+    pub async fn team_status(&self) -> Result<wenlan_types::team::TeamStatus> {
+        let url = self.team_url(&["api", "team"], &[])?;
+        self.team_call(reqwest::Method::GET, url, None).await
+    }
+
+    /// `PUT /api/team`: name the team.
+    pub async fn team_rename(&self, name: &str) -> Result<wenlan_types::team::TeamInfo> {
+        let url = self.team_url(&["api", "team"], &[])?;
+        let body = serde_json::to_value(&wenlan_types::team::TeamRenameRequest {
+            name: name.to_string(),
+        })?;
+        self.team_call(reqwest::Method::PUT, url, Some(body)).await
+    }
+
+    /// `POST /api/team/members`: add a member; the key is in the answer once.
+    pub async fn team_add_member(
+        &self,
+        req: &wenlan_types::team::TeamAddMemberRequest,
+    ) -> Result<wenlan_types::team::TeamMemberKey> {
+        let url = self.team_url(&["api", "team", "members"], &[])?;
+        self.team_call_as_person(reqwest::Method::POST, url, Some(serde_json::to_value(req)?))
+            .await
+    }
+
+    /// `PUT /api/team/members/{id}`: rename a member or replace their Spaces.
+    pub async fn team_update_member(
+        &self,
+        id: &str,
+        req: &wenlan_types::team::TeamUpdateMemberRequest,
+    ) -> Result<wenlan_types::team::TeamMember> {
+        let url = self.team_url(&["api", "team", "members", id], &[])?;
+        self.team_call_as_person(reqwest::Method::PUT, url, Some(serde_json::to_value(req)?))
+            .await
+    }
+
+    /// `PUT /api/team/members/{id}/admin`: make a member an admin of the
+    /// team, or an ordinary member again. The person's own, after their yes.
+    pub async fn team_set_admin(
+        &self,
+        id: &str,
+        admin: bool,
+    ) -> Result<wenlan_types::team::TeamMember> {
+        let url = self.team_url(&["api", "team", "members", id, "admin"], &[])?;
+        let body = serde_json::to_value(wenlan_types::team::TeamAdminRequest { admin })?;
+        self.team_call_as_person(reqwest::Method::PUT, url, Some(body))
+            .await
+    }
+
+    /// `DELETE /api/team/members/{id}`: remove a member; their key stops working.
+    pub async fn team_remove_member(&self, id: &str) -> Result<wenlan_types::team::TeamMember> {
+        let url = self.team_url(&["api", "team", "members", id], &[])?;
+        self.team_call_as_person(reqwest::Method::DELETE, url, None)
+            .await
+    }
+
+    /// `POST /api/team/members/{id}/key`: a new key for a member.
+    pub async fn team_new_member_key(
+        &self,
+        id: &str,
+        server_url: Option<&str>,
+    ) -> Result<wenlan_types::team::TeamMemberKey> {
+        let query: Vec<(&str, &str)> = server_url.map(|u| ("url", u)).into_iter().collect();
+        let url = self.team_url(&["api", "team", "members", id, "key"], &query)?;
+        self.team_call_as_person(reqwest::Method::POST, url, None)
+            .await
+    }
+
+    /// `POST /api/team/spaces`: host a Space for the team.
+    pub async fn team_host_space(
+        &self,
+        space: &str,
+        everyone: Option<wenlan_types::team::TeamEveryone>,
+    ) -> Result<wenlan_types::shared_space::SharedSyncCounts> {
+        let url = self.team_url(&["api", "team", "spaces"], &[])?;
+        let body = serde_json::to_value(&wenlan_types::team::TeamHostSpaceRequest {
+            space: space.to_string(),
+            everyone,
+            rename_to: None,
+        })?;
+        self.team_call(reqwest::Method::POST, url, Some(body)).await
+    }
+
+    /// `POST /api/team/join`: read a join code and list the Spaces it opens.
+    pub async fn team_join(&self, code: &str) -> Result<wenlan_types::team::TeamJoinResponse> {
+        let url = self.team_url(&["api", "team", "join"], &[])?;
+        let body = serde_json::to_value(&wenlan_types::team::TeamJoinRequest {
+            code: code.to_string(),
+            key: None,
+        })?;
+        self.team_call(reqwest::Method::POST, url, Some(body)).await
     }
 
     /// `GET /api/spaces/{space}/wiki/repo`: the repository `space` is bound
@@ -833,7 +2310,7 @@ impl WenlanClient {
         &self,
         space: &str,
     ) -> Result<Option<wenlan_types::repo_wiki::RepoWikiBinding>> {
-        let url = self.space_wiki_url(space, "repo")?;
+        let url = self.space_wiki_url(space, &["repo"])?;
         let resp = self
             .send(self.http.get(&url), &format!("GET {url} failed"))
             .await?;
@@ -848,7 +2325,7 @@ impl WenlanClient {
         space: &str,
         req: &wenlan_types::repo_wiki::BindRepoWikiRequest,
     ) -> Result<wenlan_types::repo_wiki::RepoWikiBinding> {
-        let url = self.space_wiki_url(space, "repo")?;
+        let url = self.space_wiki_url(space, &["repo"])?;
         let resp = self
             .send(self.http.put(&url).json(req), &format!("PUT {url} failed"))
             .await?;
@@ -858,7 +2335,7 @@ impl WenlanClient {
 
     /// `DELETE /api/spaces/{space}/wiki/repo`. True when a binding was removed.
     pub async fn unbind_repo_wiki(&self, space: &str) -> Result<bool> {
-        let url = self.space_wiki_url(space, "repo")?;
+        let url = self.space_wiki_url(space, &["repo"])?;
         let resp = self
             .send(self.http.delete(&url), &format!("DELETE {url} failed"))
             .await?;
@@ -870,18 +2347,380 @@ impl WenlanClient {
             .unwrap_or(false))
     }
 
+    /// `POST /api/spaces/{space}/wiki/docs`: record a doc fix, or change
+    /// which docs follow a page.
+    pub async fn repo_wiki_docs(
+        &self,
+        space: &str,
+        req: &wenlan_types::repo_wiki::RepoDocsRequest,
+    ) -> Result<wenlan_types::repo_wiki::RepoDocsReply> {
+        let url = self.space_wiki_url(space, &["docs"])?;
+        let resp = self
+            .send(
+                self.http.post(&url).json(req),
+                &format!("POST {url} failed"),
+            )
+            .await?;
+        let resp = ensure_daemon_success(resp, &url).await?;
+        resp.json().await.context("parsing wiki docs response")
+    }
+
     /// `POST /api/spaces/{space}/wiki/publish`: write the Space's code pages
     /// into its repository and open or update the pull request.
     pub async fn publish_repo_wiki(
         &self,
         space: &str,
     ) -> Result<wenlan_types::repo_wiki::RepoWikiPublishResult> {
-        let url = self.space_wiki_url(space, "publish")?;
+        let url = self.space_wiki_url(space, &["publish"])?;
         let resp = self
             .send(self.http.post(&url), &format!("POST {url} failed"))
             .await?;
         let resp = ensure_daemon_success(resp, &url).await?;
         resp.json().await.context("parsing wiki publish response")
+    }
+
+    pub(crate) async fn project_rule_proposals(
+        &self,
+        space: &str,
+    ) -> Result<Vec<ProjectRuleProposal>> {
+        let url = self.space_wiki_url(space, &["rules", "proposals"])?;
+        self.post_url_as_person(&url, &serde_json::json!({}), None, true)
+            .await
+    }
+
+    /// `GET /api/team/joined/library`: best-effort live page counts after a
+    /// join. The app remains the authoritative read-through surface if this
+    /// optional follow-up cannot reach the team server.
+    pub async fn team_joined_library(
+        &self,
+    ) -> Result<wenlan_types::team_library::JoinedTeamLibraries> {
+        self.get_local_as_person("/api/team/joined/library").await
+    }
+
+    pub(crate) async fn decide_project_rule_proposal(
+        &self,
+        space: &str,
+        id: &str,
+        accept: bool,
+    ) -> Result<ProjectRuleProposal> {
+        let action = if accept { "accept" } else { "dismiss" };
+        let url = self.space_wiki_url(space, &["rules", "proposals", id, action])?;
+        self.post_url_as_person(&url, &serde_json::json!({}), None, true)
+            .await
+    }
+
+    pub(crate) async fn checkout_rules(
+        &self,
+        repo: std::path::PathBuf,
+    ) -> Result<wenlan_types::rulesync::CheckoutRulesReceipt> {
+        self.post_json_as_person(
+            "/api/rules/setup/checkout",
+            &wenlan_types::rulesync::CheckoutRulesRequest { repo },
+            None,
+            true,
+        )
+        .await
+    }
+
+    pub(crate) async fn use_team_rules_in_repo(
+        &self,
+        space: &str,
+        team: Option<String>,
+    ) -> Result<wenlan_types::rulesync::ProjectTeamRulesRequest> {
+        let url = self.space_wiki_url(space, &["rules", "team"])?;
+        self.post_url_as_person(
+            &url,
+            &wenlan_types::rulesync::ProjectTeamRulesRequest { team },
+            None,
+            true,
+        )
+        .await
+    }
+
+    pub(crate) async fn shared_rule_proposals(
+        &self,
+        space: &str,
+    ) -> Result<Vec<wenlan_types::team::TeamRulesProposal>> {
+        let url = self.space_wiki_url(space, &["shared-rules", "proposals"])?;
+        self.post_url_as_person(&url, &(), None, true).await
+    }
+
+    pub(crate) async fn propose_shared_rules(
+        &self,
+        space: &str,
+        markdown: String,
+    ) -> Result<String> {
+        let url = self.space_wiki_url(space, &["shared-rules", "propose"])?;
+        self.post_url_as_person(
+            &url,
+            &wenlan_types::rulesync::SharedRulesProposalRequest { markdown },
+            None,
+            true,
+        )
+        .await
+    }
+
+    pub(crate) async fn decide_shared_rules(
+        &self,
+        space: &str,
+        id: &str,
+        accept: bool,
+    ) -> Result<()> {
+        let url = self.space_wiki_url(space, &["shared-rules", "proposals", id, "decision"])?;
+        self.post_url_as_person(
+            &url,
+            &wenlan_types::team::TeamRulesDecisionRequest { accept },
+            None,
+            true,
+        )
+        .await
+    }
+
+    /// `/api/team/rules/{tail}`: the team host's own Rules review.
+    fn team_rules_url(&self, tail: &[&str]) -> Result<String> {
+        let mut url = reqwest::Url::parse(&self.base_url).context("parsing the daemon URL")?;
+        url.path_segments_mut()
+            .map_err(|_| anyhow::anyhow!("the daemon URL cannot take a path"))?
+            .pop_if_empty()
+            .extend(["api", "team", "rules"])
+            .extend(tail.iter().copied());
+        Ok(url.into())
+    }
+
+    /// GET /api/team/skills/shared — the skills the team host's owner shares.
+    pub(crate) async fn team_skills_shared(&self) -> Result<wenlan_types::team::TeamSkillsShared> {
+        self.get_local_as_person("/api/team/skills/shared").await
+    }
+
+    /// POST /api/team/skills/share (with `space`) or /unshare (without).
+    /// `replace`: the person said yes to replacing a team's copy that holds
+    /// a teammate's accepted change.
+    pub(crate) async fn team_skills_share(
+        &self,
+        name: &str,
+        space: Option<&str>,
+        replace: bool,
+    ) -> Result<wenlan_types::team::TeamSkillShareAnswer> {
+        let action = if space.is_some() { "share" } else { "unshare" };
+        let mut url = reqwest::Url::parse(&self.base_url).context("parsing the daemon URL")?;
+        url.path_segments_mut()
+            .map_err(|_| anyhow::anyhow!("the daemon URL cannot take a path"))?
+            .pop_if_empty()
+            .extend(["api", "team", "skills", action]);
+        self.post_url_as_person(
+            url.as_str(),
+            &wenlan_types::team::TeamSkillShareRequest {
+                name: name.into(),
+                space: space.map(Into::into),
+                replace,
+            },
+            None,
+            true,
+        )
+        .await
+    }
+
+    /// `/api/team/skills/<tail…>` on this client's daemon, each part escaped.
+    fn team_skills_url(&self, tail: &[&str]) -> Result<String> {
+        let mut url = reqwest::Url::parse(&self.base_url).context("parsing the daemon URL")?;
+        url.path_segments_mut()
+            .map_err(|_| anyhow::anyhow!("the daemon URL cannot take a path"))?
+            .pop_if_empty()
+            .extend(["api", "team", "skills"])
+            .extend(tail.iter().copied());
+        Ok(url.into())
+    }
+
+    /// POST /api/team/skills/offer — offers the team's owner a new copy of
+    /// a shared skill (UX-SKILL-SHARE-4). From the person's own terminal it
+    /// goes as the person; from a terminal that named an AI tool, as their
+    /// AI tool.
+    pub(crate) async fn team_skills_offer(
+        &self,
+        request: wenlan_types::team::TeamSkillOfferRequest,
+    ) -> Result<wenlan_types::team::TeamSkillOfferAnswer> {
+        let url = self.team_skills_url(&["offer"])?;
+        self.post_offer(&url, &request).await
+    }
+
+    /// POST /api/team/skills/offer/{id}/withdraw — takes back the member's
+    /// own skill offer while it waits.
+    pub(crate) async fn team_skills_withdraw_offer(
+        &self,
+        id: &str,
+        team: Option<String>,
+    ) -> Result<wenlan_types::team::TeamSkillOfferAnswer> {
+        let url = self.team_skills_url(&["offer", id, "withdraw"])?;
+        self.post_offer(
+            &url,
+            &wenlan_types::team::TeamRulesOfferWithdrawRequest { team },
+        )
+        .await
+    }
+
+    /// POST /api/team/skills/offers/{id}/decision — the team host's person
+    /// accepts a teammate's skill offer or sets it aside.
+    pub(crate) async fn team_skills_decide(
+        &self,
+        id: &str,
+        accept: bool,
+    ) -> Result<wenlan_types::team::TeamSkillOfferDecision> {
+        let url = self.team_skills_url(&["offers", id, "decision"])?;
+        self.post_url_as_person(
+            &url,
+            &wenlan_types::team::TeamRulesDecisionRequest { accept },
+            None,
+            true,
+        )
+        .await
+    }
+
+    pub(crate) async fn team_rules_shared(&self) -> Result<wenlan_types::team::TeamRulesShared> {
+        self.get_local_as_person("/api/team/rules/shared").await
+    }
+
+    pub(crate) async fn team_rules_received(
+        &self,
+    ) -> Result<wenlan_types::team::TeamRulesReceived> {
+        self.get_local_as_person("/api/team/rules/received").await
+    }
+
+    pub(crate) async fn team_rules_everywhere(
+        &self,
+        team: Option<String>,
+        on: bool,
+    ) -> Result<wenlan_types::team::TeamRulesEverywhereAnswer> {
+        self.put_local_as_person(
+            "/api/team/rules/everywhere",
+            &wenlan_types::team::TeamRulesEverywhereRequest { team, on },
+        )
+        .await
+    }
+
+    pub(crate) async fn team_rules_share(
+        &self,
+        heading: &str,
+        space: &str,
+        head: Option<String>,
+        text: Option<String>,
+    ) -> Result<wenlan_types::team::TeamRulesHostDecision> {
+        // A share names the text the person said yes to; a take-back none.
+        let action = if text.is_some() { "share" } else { "unshare" };
+        let url = self.team_rules_url(&[action])?;
+        self.post_url_as_person(
+            &url,
+            &wenlan_types::team::TeamRulesShareRequest {
+                heading: heading.into(),
+                space: space.into(),
+                head,
+                text,
+            },
+            None,
+            true,
+        )
+        .await
+    }
+
+    /// POST /api/team/rules/locks — the person locks one rule group on a
+    /// team's Rules, as the team's owner or an admin (UX-RULE-SHARE-8).
+    pub(crate) async fn team_rules_lock(
+        &self,
+        request: &wenlan_types::team::TeamRuleLockRequest,
+    ) -> Result<wenlan_types::team::TeamRuleLockAnswer> {
+        let url = self.team_rules_url(&["locks"])?;
+        self.post_url_as_person(&url, request, None, true).await
+    }
+
+    /// POST /api/team/rules/unlock — the person takes a lock off.
+    pub(crate) async fn team_rules_unlock(
+        &self,
+        request: &wenlan_types::team::TeamRuleUnlockRequest,
+    ) -> Result<wenlan_types::team::TeamRuleLockAnswer> {
+        let url = self.team_rules_url(&["unlock"])?;
+        self.post_url_as_person(&url, request, None, true).await
+    }
+
+    /// POST /api/team/rules/offer — offers a change to one of a team's
+    /// Rules pages to its owner. From the person's own terminal it goes as
+    /// the person; from a terminal that named an AI tool, as their AI tool.
+    pub(crate) async fn team_rules_offer(
+        &self,
+        request: wenlan_types::team::TeamRulesOfferRequest,
+    ) -> Result<wenlan_types::team::TeamRulesOfferAnswer> {
+        let url = self.team_rules_url(&["offer"])?;
+        self.post_offer(&url, &request).await
+    }
+
+    /// POST /api/team/rules/offer/{id}/withdraw — takes back the member's
+    /// own offer while it waits.
+    pub(crate) async fn team_rules_withdraw_offer(
+        &self,
+        id: &str,
+        team: Option<String>,
+    ) -> Result<wenlan_types::team::TeamRulesOfferAnswer> {
+        let url = self.team_rules_url(&["offer", id, "withdraw"])?;
+        self.post_offer(
+            &url,
+            &wenlan_types::team::TeamRulesOfferWithdrawRequest { team },
+        )
+        .await
+    }
+
+    async fn post_offer<B: Serialize, A: serde::de::DeserializeOwned>(
+        &self,
+        url: &str,
+        body: &B,
+    ) -> Result<A> {
+        if !self.names_an_agent() && self.session().is_none() {
+            return self.post_url_as_person(url, body, None, true).await;
+        }
+        let response = self
+            .send(
+                self.http.post(url).json(body),
+                &format!("POST {url} failed"),
+            )
+            .await?;
+        ensure_ok(response, url)
+            .await?
+            .json()
+            .await
+            .with_context(|| format!("parsing {url} response"))
+    }
+
+    pub(crate) async fn team_rules_proposals(
+        &self,
+    ) -> Result<Vec<wenlan_types::team::TeamRulesHostProposal>> {
+        let url = self.team_rules_url(&["proposals"])?;
+        self.post_url_as_person(&url, &(), None, true).await
+    }
+
+    pub(crate) async fn team_rules_propose(&self, space: &str, markdown: String) -> Result<String> {
+        let url = self.team_rules_url(&["propose"])?;
+        self.post_url_as_person(
+            &url,
+            &wenlan_types::team::TeamRulesHostProposeRequest {
+                space: space.to_string(),
+                markdown,
+            },
+            None,
+            true,
+        )
+        .await
+    }
+
+    pub(crate) async fn team_rules_decide(
+        &self,
+        id: &str,
+        accept: bool,
+    ) -> Result<wenlan_types::team::TeamRulesHostDecision> {
+        let url = self.team_rules_url(&["proposals", id, "decision"])?;
+        self.post_url_as_person(
+            &url,
+            &wenlan_types::team::TeamRulesDecisionRequest { accept },
+            None,
+            true,
+        )
+        .await
     }
 
     /// POST /api/pages/export with `format: "okf"` — write a pure OKF v0.2
@@ -921,11 +2760,160 @@ impl WenlanClient {
     }
 }
 
+fn validate_personal_rule_id(id: &str) -> Result<()> {
+    anyhow::ensure!(
+        !id.is_empty()
+            && id
+                .chars()
+                .all(|ch| ch.is_ascii_alphanumeric() || ch == '-' || ch == '_'),
+        "that is not a personal rule version or plan id"
+    );
+    Ok(())
+}
+
+/// The refusal of the owner's member management to a command that named
+/// an AI tool or runs in an AI session, before the daemon is asked.
+pub(crate) const ONLY_YOU_MANAGE_THE_TEAM: &str = "Only you can change who is on the team and \
+     what they can use. Run this from your own terminal outside an AI session.";
+
+/// A response the daemon answered with a non-success status.
+///
+/// The sentence a person-only command shows when Wenlan refused it and this
+/// account could not read the person key, so Wenlan cannot tell the command
+/// is the person's.
+pub(crate) const NO_PERSON_KEY: &str = "Wenlan cannot tell this is you: this command could not \
+     read Wenlan's key on this computer. Run it from your own account against the Wenlan on this \
+     computer (start it once with `wenlan start`), or do it in the Wenlan app.";
+
+/// A 4xx is the daemon telling the person what to change ("too short to
+/// save", "page not found"), so when it carries a message that message is
+/// the whole error: the status line and the daemon's own address say
+/// nothing they can act on. A 4xx with no message, and every other
+/// failure, keeps the status and the address.
+#[derive(Debug)]
+pub struct DaemonRefusal {
+    pub status: reqwest::StatusCode,
+    url: String,
+    message: String,
+}
+
+impl std::fmt::Display for DaemonRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.status.is_client_error() && !self.message.is_empty() {
+            return write!(f, "{}", self.message);
+        }
+        write!(f, "Wenlan returned {} for {}", self.status, self.url)?;
+        if !self.message.is_empty() {
+            write!(f, ": {}", self.message)?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for DaemonRefusal {}
+
+/// The status of a refused request anywhere in `error`'s chain, whether it
+/// came through [`ensure_ok`] or from `reqwest` itself.
+pub fn refusal_status(error: &anyhow::Error) -> Option<reqwest::StatusCode> {
+    error.chain().find_map(|cause| {
+        cause
+            .downcast_ref::<DaemonRefusal>()
+            .map(|refusal| refusal.status)
+            .or_else(|| {
+                cause
+                    .downcast_ref::<reqwest::Error>()
+                    .and_then(reqwest::Error::status)
+            })
+    })
+}
+
+/// Non-success response -> a [`DaemonRefusal`] carrying the daemon's own
+/// words. Every generic request helper goes through this.
+async fn ensure_ok(resp: reqwest::Response, url: &str) -> Result<reqwest::Response> {
+    if resp.status().is_success() {
+        return Ok(resp);
+    }
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    Err(DaemonRefusal {
+        status,
+        url: url.to_owned(),
+        message: daemon_refusal_message(status, &body),
+    }
+    .into())
+}
+
+/// What to show for a refusal body. `{"error": "..."}` is the shape every
+/// `ServerError` uses; a rejected save answers `{"reason", "detail"}`; a
+/// body that is neither (a framework's own text) is shown as it is. The
+/// daemon's own sentence refusing a request (4xx) is shown whole, since its
+/// last step is often what the person has to do next; a server failure or a
+/// framework's own text is cut to a line a terminal can hold.
+fn daemon_refusal_message(status: reqwest::StatusCode, body: &str) -> String {
+    #[derive(Deserialize)]
+    struct Rejection {
+        reason: Option<String>,
+        detail: Option<String>,
+    }
+    const MAX: usize = 300;
+    let (message, sentence) = match serde_json::from_str::<Rejection>(body) {
+        Ok(Rejection {
+            reason: Some(reason),
+            detail,
+        }) => (
+            match reason.as_str() {
+                "too_short" => {
+                    "Not saved: too short to be useful later. Write a full sentence.".to_string()
+                }
+                "credential_leak" => {
+                    "Not saved: this looks like it contains a password or key.".to_string()
+                }
+                _ => match detail {
+                    Some(detail) if !detail.is_empty() => format!("Not saved: {detail}"),
+                    _ => format!("Not saved ({reason})."),
+                },
+            },
+            true,
+        ),
+        _ => {
+            let message = daemon_error_message(body);
+            // Anything other than the raw text came from an `{"error"}` envelope.
+            let sentence = message != body.trim();
+            (message, sentence)
+        }
+    };
+    if !(status.is_client_error() && sentence) && message.chars().count() > MAX {
+        let cut: String = message.chars().take(MAX).collect();
+        return format!("{cut}…");
+    }
+    message
+}
+
 /// Non-success response -> `anyhow::Error` carrying the daemon's own error
-/// message, not just the status line `error_for_status()` alone gives.
-/// Used only by `list_entities`, `merge_entity`, `add_entity_alias` and
-/// `export_pages_okf`; every other client method keeps `error_for_status()`
-/// as-is.
+/// message. Used by `list_entities`, `merge_entity`, `add_entity_alias` and
+/// `export_pages_okf`, which keep the status and address in every case.
+#[derive(Debug)]
+pub(crate) struct SharedEditStaleRevision;
+
+impl std::fmt::Display for SharedEditStaleRevision {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(wenlan_types::rulesync::SHARED_EDIT_STALE_REVISION_MESSAGE)
+    }
+}
+
+impl std::error::Error for SharedEditStaleRevision {}
+
+pub(crate) fn shared_edit_stale_revision(body: &str) -> bool {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|body| {
+            body.get("code")
+                .and_then(|code| code.as_str())
+                .map(str::to_owned)
+        })
+        .is_some_and(|code| code == wenlan_types::rulesync::SHARED_EDIT_STALE_REVISION_CODE)
+}
+
 async fn ensure_daemon_success(resp: reqwest::Response, url: &str) -> Result<reqwest::Response> {
     if resp.status().is_success() {
         return Ok(resp);
@@ -933,6 +2921,24 @@ async fn ensure_daemon_success(resp: reqwest::Response, url: &str) -> Result<req
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     let msg = daemon_error_message(&body);
+    anyhow::bail!("daemon returned {status} for {url}: {msg}");
+}
+
+/// `ensure_daemon_success` for the team and sharing commands. A 4xx there is
+/// the daemon telling the person what to change ("this is not an invite
+/// link", "no member has that id"), so its message is the whole error: the
+/// status line and the daemon's own address say nothing they can act on. A
+/// 4xx with no message, and every other failure, keeps the full detail.
+async fn ensure_team_success(resp: reqwest::Response, url: &str) -> Result<reqwest::Response> {
+    if resp.status().is_success() {
+        return Ok(resp);
+    }
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    let msg = daemon_error_message(&body);
+    if status.is_client_error() && !msg.is_empty() {
+        anyhow::bail!("{msg}");
+    }
     anyhow::bail!("daemon returned {status} for {url}: {msg}");
 }
 
@@ -979,19 +2985,22 @@ fn build_list_request(
     limit: Option<usize>,
     memory_type: Option<String>,
     confirmed: Option<bool>,
+    held: bool,
 ) -> ListMemoriesRequest {
     ListMemoriesRequest {
         memory_type,
         space: None,
         limit: limit.unwrap_or(100),
         confirmed,
+        held,
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        build_list_request, daemon_error_message, daemon_supports_okf_export, WenlanClient,
+        build_list_request, daemon_error_message, daemon_refusal_message,
+        daemon_supports_okf_export, refusal_status, DaemonRefusal, WenlanClient,
     };
 
     #[test]
@@ -1119,6 +3128,91 @@ mod tests {
     }
 
     #[test]
+    fn a_refused_save_says_why_in_plain_words() {
+        let body = r#"{"detail":"Only 1 meaningful words (below minimum)","reason":"too_short","status":"rejected"}"#;
+        assert_eq!(
+            daemon_refusal_message(reqwest::StatusCode::UNPROCESSABLE_ENTITY, body),
+            "Not saved: too short to be useful later. Write a full sentence."
+        );
+        let other = r#"{"detail":"matched system_prompt_markers","reason":"noise_pattern"}"#;
+        assert_eq!(
+            daemon_refusal_message(reqwest::StatusCode::UNPROCESSABLE_ENTITY, other),
+            "Not saved: matched system_prompt_markers"
+        );
+    }
+
+    #[test]
+    fn a_client_error_with_a_message_is_only_that_message() {
+        let refusal = DaemonRefusal {
+            status: reqwest::StatusCode::NOT_FOUND,
+            url: "http://127.0.0.1:7878/api/pages/x".into(),
+            message: daemon_refusal_message(
+                reqwest::StatusCode::NOT_FOUND,
+                r#"{"error":"page not found"}"#,
+            ),
+        };
+        assert_eq!(refusal.to_string(), "page not found");
+    }
+
+    #[test]
+    fn a_server_error_or_an_empty_refusal_keeps_the_status_and_address() {
+        let server = DaemonRefusal {
+            status: reqwest::StatusCode::INTERNAL_SERVER_ERROR,
+            url: "http://127.0.0.1:7878/api/x".into(),
+            message: "boom".into(),
+        };
+        assert_eq!(
+            server.to_string(),
+            "Wenlan returned 500 Internal Server Error for http://127.0.0.1:7878/api/x: boom"
+        );
+        let empty = DaemonRefusal {
+            status: reqwest::StatusCode::UNPROCESSABLE_ENTITY,
+            url: "http://127.0.0.1:7878/api/x".into(),
+            message: String::new(),
+        };
+        assert_eq!(
+            empty.to_string(),
+            "Wenlan returned 422 Unprocessable Entity for http://127.0.0.1:7878/api/x"
+        );
+    }
+
+    #[test]
+    fn a_long_server_error_is_cut_to_one_line_worth() {
+        let status = reqwest::StatusCode::INTERNAL_SERVER_ERROR;
+        let message = daemon_refusal_message(status, &"x".repeat(1000));
+        assert_eq!(message.chars().count(), 301);
+        assert!(message.ends_with('…'));
+        let body = serde_json::json!({ "error": "y".repeat(1000) }).to_string();
+        assert_eq!(daemon_refusal_message(status, &body).chars().count(), 301);
+        // A framework's own text refusing a request is cut too.
+        let raw = daemon_refusal_message(reqwest::StatusCode::BAD_REQUEST, &"z".repeat(1000));
+        assert_eq!(raw.chars().count(), 301);
+    }
+
+    #[test]
+    fn a_long_daemon_refusal_is_shown_whole_with_its_last_step() {
+        let sentence = format!(
+            "{} answer the card in that tool, then propose the change again.",
+            "Only the person can clear this. ".repeat(12)
+        );
+        let body = serde_json::json!({ "error": sentence }).to_string();
+        let message = daemon_refusal_message(reqwest::StatusCode::CONFLICT, &body);
+        assert_eq!(message, sentence);
+        assert!(message.ends_with("then propose the change again."));
+    }
+
+    #[test]
+    fn refusal_status_is_found_through_added_context() {
+        let error = anyhow::Error::from(DaemonRefusal {
+            status: reqwest::StatusCode::CONFLICT,
+            url: String::new(),
+            message: "already there".into(),
+        })
+        .context("adding the source");
+        assert_eq!(refusal_status(&error), Some(reqwest::StatusCode::CONFLICT));
+    }
+
+    #[test]
     fn daemon_error_message_reads_error_envelope() {
         let body =
             r#"{"error":"alias \"origin-core\" is the name of live entity e1; use merge instead"}"#;
@@ -1138,14 +3232,22 @@ mod tests {
 
     #[test]
     fn list_request_can_filter_unconfirmed_memories() {
-        let request = build_list_request(Some(20), None, Some(false));
+        let request = build_list_request(Some(20), None, Some(false), false);
         let json = serde_json::to_value(request).expect("serialize list request");
         assert_eq!(json["confirmed"], false);
+        assert!(json.get("held").is_none());
+    }
+
+    #[test]
+    fn list_request_can_ask_for_held_memories_only() {
+        let request = build_list_request(Some(20), None, None, true);
+        let json = serde_json::to_value(request).expect("serialize list request");
+        assert_eq!(json["held"], true);
     }
 
     #[test]
     fn list_request_omits_confirmation_filter_by_default() {
-        let request = build_list_request(Some(20), None, None);
+        let request = build_list_request(Some(20), None, None, false);
         let json = serde_json::to_value(request).expect("serialize list request");
         assert!(json.get("confirmed").is_none());
     }
@@ -1181,6 +3283,7 @@ mod tests {
             recovery_enabled: true,
             session: None,
             session_announced: tokio::sync::OnceCell::new(),
+            person_key_root: None,
         }
     }
 

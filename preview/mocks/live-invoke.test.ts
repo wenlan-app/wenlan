@@ -3,10 +3,35 @@ import { readdirSync, readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { DEFAULTS, HANDLERS, liveInvoke } from "./live-invoke";
+import { DEFAULTS, HANDLERS, liveInvoke } from "../../src/web/live-invoke";
+import { createOwnerRulesFixture } from "../rulesOwnerFixture";
+import { SkillsFixture } from "../../e2e/tauriMock/skills";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const TAURI_TS_PATH = resolve(__dirname, "../../src/lib/tauri.ts");
+
+describe("skill removal fixture preview", () => {
+  it("names delivered personal folders and identifies the shared Codex root", async () => {
+    const fixture = createOwnerRulesFixture();
+    expect(fixture("skills_remove_preview", { name: "orca-cli" }, false)).toEqual({
+      folders: ["~/.claude/skills/orca-cli", "~/.agents/skills/orca-cli"], shared: true,
+    });
+    expect(fixture("skills_remove_preview", { name: "frontend-design" }, false)).toEqual({ folders: [], shared: false });
+    fixture("skills_import_local", { names: ["harness-retro"] }, false);
+    expect(fixture("skills_remove_preview", { name: "harness-retro" }, false)).toEqual({
+      folders: ["~/.claude/skills/harness-retro", "~/.agents/skills/harness-retro", "~/.copilot/skills/harness-retro", "~/.cursor/skills/harness-retro", "~/.gemini/skills/harness-retro", "~/.gemini/config/skills/harness-retro", "~/.config/opencode/skills/harness-retro", "~/.config/muse/skills/harness-retro"],
+      shared: true,
+    });
+    fixture("skills_import_local", { names: ["last30days"] }, false);
+    expect(fixture("skills_remove_preview", { name: "last30days" }, false)).toEqual({ folders: [], shared: false });
+  });
+
+  it("e2e skill mock previews and removes the exact shared local folder", () => {
+    const fixture = new SkillsFixture();
+    expect(fixture.invoke("skills_remove_preview", { name: "sql-style", tool: "codexcli" })).toEqual({ folders: ["~/.agents/skills/sql-style"], shared: true });
+    expect(fixture.invoke("skills_remove", { name: "sql-style", tool: "codexcli", shared: true, expectedFolders: ["~/.agents/skills/sql-style"] })).toEqual({ removed: "sql-style", folders: ["~/.agents/skills/sql-style"] });
+  });
+});
 
 describe("live background AI preference", () => {
   afterEach(() => { vi.unstubAllGlobals(); });
@@ -52,6 +77,27 @@ describe("live pasted-link sources", () => {
     expect(fetch).toHaveBeenCalledWith("/daemon/api/documents/webpage/https%3A%2F%2Fexample.com%2Fa%3Fb", expect.objectContaining({ method: "DELETE" }));
     await expect(liveInvoke("list_indexed_files", { space: "Work" })).resolves.toEqual([{ source: "webpage" }]);
     expect(fetch).toHaveBeenLastCalledWith("/daemon/api/indexed-files?space=Work", expect.objectContaining({ method: "GET" }));
+  });
+});
+
+describe("held memory update", () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+  it("ux_mem_7_web_sends_content_confirmation_and_expected_content", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ ok: true })));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("update_memory_cmd", { sourceId: "mem-1", content: "New.", confirmed: true, expectedContent: "Old." });
+    expect(fetch).toHaveBeenCalledWith("/daemon/api/memory/mem-1/update", expect.objectContaining({
+      method: "PUT", body: JSON.stringify({ content: "New.", expected_content: "Old.", confirmed: true }),
+    }));
+  });
+
+  it("ux_mem_7_web_neither_forgets_without_permanent_deletion", async () => {
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ deleted: true, restorable: true })));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("delete_memory", { sourceId: "mem-1", permanent: false });
+    expect(fetch).toHaveBeenCalledWith("/daemon/api/memory/delete/mem-1", expect.objectContaining({ method: "DELETE" }));
+    await liveInvoke("delete_memory", { sourceId: "mem-1" });
+    expect(fetch).toHaveBeenLastCalledWith("/daemon/api/memory/delete/mem-1?permanent=true", expect.objectContaining({ method: "DELETE" }));
   });
 });
 
@@ -1376,7 +1422,6 @@ const UNSTUBBED_DEBT = new Set([
   "add_watch_path",
   "confirm_entity_cmd",
   "confirm_observation_cmd",
-  "confirm_space",
   "connect_source",
   "correct_memory_cmd",
   "create_entity_cmd",
@@ -1386,7 +1431,6 @@ const UNSTUBBED_DEBT = new Set([
   "delete_entity_cmd",
   "delete_observation_cmd",
   "delete_snapshot",
-  "delete_space",
   "delete_tag",
   "detect_obsidian_vaults",
   "disconnect_source",
@@ -1402,14 +1446,14 @@ const UNSTUBBED_DEBT = new Set([
   "import_chat_export",
   "install_client_plugin",
   "install_client_skills",
+  "skills_set_additions",
+  "skills_set_scope",
   "list_external_models",
   "move_space",
   "open_file",
   "open_search_result",
   "open_tool_with_prompt",
   "quick_capture",
-  "read_code_lines",
-  "read_git_blob_lines",
   "read_source_dir",
   "read_text_file",
   "rebuild_activities",
@@ -1421,7 +1465,6 @@ const UNSTUBBED_DEBT = new Set([
   "remove_legacy_mcp_entry",
   "remove_raw_mcp_entry",
   "remove_watch_path",
-  "reorder_space",
   "reset_onboarding_milestones",
   "save_temp_file",
   "set_api_key",
@@ -1436,12 +1479,10 @@ const UNSTUBBED_DEBT = new Set([
   "test_external_llm",
   "test_remote_mcp_connection",
   "toggle_remote_access",
-  "toggle_space_starred",
   "update_agent",
   "update_chunk",
   "update_observation_cmd",
   "update_profile",
-  "upload_source_file",
   "write_mcp_config",
 ]);
 
@@ -1663,5 +1704,75 @@ describe("modular research API preview routes",()=>{
   });
   it("refuses native diagnostics collection explicitly",async()=>{
     await expect(liveInvoke("problem_report")).rejects.toThrow("native app");
+  });
+});
+
+describe("liveInvoke skills and saved rules over the daemon (UX-SKILL-12, UX-SKILL-13, UX-SKILL-14)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("ux_skill_12 reads skills through the daemon's own routes, with no person marker", async () => {
+    const fetch = vi.fn(async (url: string) => new Response(JSON.stringify(
+      url.includes("/installed") || url.includes("/local") ? { skills: [{ name: "a" }] } : { via: "skills.sh", rows: [] },
+    ), { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+
+    await liveInvoke("skills_search", { query: "meeting notes" });
+    expect(fetch).toHaveBeenLastCalledWith("/daemon/api/skills/registry/search?q=meeting%20notes", expect.anything());
+    await liveInvoke("skills_preview", { source: "acme/agent-skills", skillId: "meeting-notes" });
+    expect(fetch).toHaveBeenLastCalledWith(
+      "/daemon/api/skills/registry/preview?source=acme%2Fagent-skills&skillId=meeting-notes",
+      expect.anything(),
+    );
+    await expect(liveInvoke("skills_installed")).resolves.toEqual([{ name: "a" }]);
+    await expect(liveInvoke("skills_scan_local")).resolves.toEqual([{ name: "a" }]);
+    for (const call of fetch.mock.calls as unknown as Array<[string, { headers?: Record<string, string> }]>) {
+      expect(call[1].headers ?? {}).not.toHaveProperty("x-wenlan-caller");
+    }
+    // No route looks for an author's new version: nothing is asked.
+    const asked = fetch.mock.calls.length;
+    await expect(liveInvoke("skills_refresh")).resolves.toEqual([]);
+    expect(fetch.mock.calls.length).toBe(asked);
+  });
+
+  it("ux_skill_13 installs, takes in and removes a skill only as the person", async () => {
+    vi.stubGlobal("__WENLAN_SOURCE_PREVIEW__", true);
+    const fetch = vi.fn(async () => new Response(JSON.stringify({}), { status: 200 }));
+    vi.stubGlobal("fetch", fetch);
+    const scope = { kind: "space", name: "Work" };
+    const calls: Array<[string, Record<string, unknown>, string, unknown]> = [
+      ["skills_install", { source: "o/r", skillId: "n", commit: "c", repoPath: "skills/n", scope }, "/daemon/api/skills/registry/install",
+        { source: "o/r", skillId: "n", commit: "c", repoPath: "skills/n", scope }],
+      ["skills_import_local", { names: ["a", "b"] }, "/daemon/api/skills/registry/import", { names: ["a", "b"] }],
+      ["skills_remove", { name: "n" }, "/daemon/api/skills/registry/remove", { name: "n", shared: false }],
+      // A skill only one tool has: that tool's folder is the one that goes.
+      ["skills_remove", { name: "n", tool: "claudecode" }, "/daemon/api/skills/registry/remove", { name: "n", tool: "claudecode", shared: false }],
+      ["remove_saved_rule", { id: "own:3:abc" }, "/daemon/api/skills/rules/own%3A3%3Aabc/remove", { person_asked: "" }],
+    ];
+    for (const [command, args, url, body] of calls) {
+      await liveInvoke(command, args);
+      expect(fetch, command).toHaveBeenLastCalledWith(url, expect.objectContaining({
+        method: "POST",
+        headers: expect.objectContaining({ "x-wenlan-caller": "person" }),
+        body: JSON.stringify(body),
+      }));
+    }
+  });
+
+  it("ux_skill_13 passes on the daemon's own sentence when it refuses", async () => {
+    vi.stubGlobal("__WENLAN_SOURCE_PREVIEW__", true);
+    vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const sentence = "skills_need_this_computer: this Wenlan listens beyond this computer";
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: sentence }), { status: 422 })));
+    for (const [command, args] of [
+      ["skills_install", { source: "o/r", skillId: "n", commit: "c", repoPath: "", scope: { kind: "all" } }],
+      ["skills_import_local", { names: ["a"] }],
+      ["skills_remove", { name: "n" }],
+      ["remove_saved_rule", { id: "r" }],
+    ] as const) {
+      await expect(liveInvoke(command, args), command).rejects.toThrow(sentence);
+    }
+    vi.restoreAllMocks();
   });
 });

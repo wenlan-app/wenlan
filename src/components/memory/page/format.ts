@@ -1,14 +1,22 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // Shared display helpers for the page-detail subcomponents.
 import type { TFunction } from "i18next";
-import { agentDisplayName, type MemoryItem, type PageChangelogEntry } from "../../../lib/tauri";
+import { agentDisplayName, RULE_REMOVED_IN_APP, SAVED_FROM_TERMINAL, type MemoryItem, type PageChangelogEntry } from "../../../lib/tauri";
+import { writerAgentName } from "../sharing/teamPeople";
 
 export function prettyAgent(name: string | null | undefined): string {
   return agentDisplayName(name) ?? "unknown agent";
 }
 
+/** How the daemon opens the id of a tool whose own name reads as the
+ *  terminal, the person or Wenlan (`saved_rules::SELF_NAMED_TOOL_ID_PREFIX`). */
+const SELF_NAMED_TOOL_PREFIX = "tool:";
+
 const WRITER_LABEL_KEYS = {
   manual_edit: "revisionLabel.writer.manualEdit",
+  // The person, or their AI tool, on another of their own computers.
+  own_device: "revisionLabel.writer.ownDevice",
+  own_device_ai: "revisionLabel.writer.ownDeviceAi",
   fs_edit: "revisionLabel.writer.fsEdit",
   distill: "revisionLabel.writer.distill",
   re_distill: "revisionLabel.writer.reDistill",
@@ -23,21 +31,66 @@ const WRITER_LABEL_KEYS = {
   create: "revisionLabel.writer.create",
 } as const;
 
+/** A rule the person asked to be saved, or to be taken out again
+ * (`edited_by` is `rule_save`, UX-SKILL-14): where the ask came from. It
+ * names the AI tool or the terminal, and "you" only for the Remove the
+ * person pressed in the app. `removed` says the change took a rule out. */
+function ruleSaveLabel(t: TFunction, agent: string | null | undefined, removed: boolean): string {
+  const from = agent?.trim() ?? "";
+  if (from === RULE_REMOVED_IN_APP) {
+    return t(removed ? "revisionLabel.writer.ruleRemovedByYou" : "revisionLabel.writer.ruleSaved");
+  }
+  if (from === SAVED_FROM_TERMINAL) {
+    return t(removed ? "revisionLabel.writer.ruleRemovedTerminal" : "revisionLabel.writer.ruleSavedTerminal");
+  }
+  // A tool that calls itself the terminal, the person or Wenlan is recorded
+  // as `tool:<name>`. It is said to be an AI tool, with the name it gave in
+  // quotes and as it gave it: never the terminal, the person or the app.
+  if (from.startsWith(SELF_NAMED_TOOL_PREFIX)) {
+    const called = from.slice(SELF_NAMED_TOOL_PREFIX.length).trim();
+    if (!called) return t(removed ? "revisionLabel.writer.ruleRemoved" : "revisionLabel.writer.ruleSaved");
+    return t(removed ? "revisionLabel.writer.ruleRemovedSelfNamed" : "revisionLabel.writer.ruleSavedSelfNamed", { name: called });
+  }
+  const name = writerAgentName(t, from);
+  if (!name) return t(removed ? "revisionLabel.writer.ruleRemoved" : "revisionLabel.writer.ruleSaved");
+  return t(removed ? "revisionLabel.writer.ruleRemovedNamed" : "revisionLabel.writer.ruleSavedNamed", { agent: name });
+}
+
+/** The AI tool that wrote something, by its own name where it was kept, or
+ * null. A tool that calls itself the terminal, the person or Wenlan is not
+ * named as itself. */
+export function aiToolName(t: TFunction, agent: string | null | undefined): string | null {
+  const from = agent?.trim() ?? "";
+  const selfNamed = from === SAVED_FROM_TERMINAL || from === RULE_REMOVED_IN_APP
+    || from.startsWith(SELF_NAMED_TOOL_PREFIX);
+  return selfNamed ? null : writerAgentName(t, from);
+}
+
 /** Who made a page revision, in words the reader can use. Never the raw
- * `edited_by` slug: an unrecognized writer reads as a plain "Updated". */
+ * `edited_by` slug: an unrecognized writer reads as a plain "Updated".
+ * `charDelta` is the change's size where it is known; it tells a saved rule
+ * from a removed one. */
 export function revisionWriterLabel(
   t: TFunction,
   editedBy: string,
   agent?: string | null,
+  charDelta?: number | null,
 ): string {
+  if (editedBy === "rule_save") return ruleSaveLabel(t, agent, (charDelta ?? 0) < 0);
   if (editedBy === "agent_refresh") {
-    const name = agentDisplayName(agent?.trim());
+    const name = writerAgentName(t, agent);
     return name
       ? t("revisionLabel.writer.agentRefreshNamed", { agent: name })
       : t("revisionLabel.writer.agentRefresh");
   }
+  if (editedBy === "agent_create") {
+    const name = aiToolName(t, agent);
+    return name
+      ? t("revisionLabel.writer.agentCreateNamed", { agent: name })
+      : t("revisionLabel.writer.agentCreate");
+  }
   if (editedBy === "person_asked") {
-    const name = agentDisplayName(agent?.trim());
+    const name = writerAgentName(t, agent);
     return name
       ? t("revisionLabel.writer.personAskedNamed", { agent: name })
       : t("revisionLabel.writer.personAsked");

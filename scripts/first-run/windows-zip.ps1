@@ -61,7 +61,7 @@ $preDataDir = $null
 # in this block is: `finally` reads them and `try` may never reach them.
 $InstallDirMark = $null
 $DataDirMark = $null
-$ExpectedMembers = @("wenlan.exe", "wenlan-server.exe", "wenlan-mcp.exe", "onnxruntime.dll", "vulkan-1.dll", "VulkanRT-License.txt", "concrt140.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll", "vccorlib140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll", "MSVC-Runtime-License.rtf", "MSVC-Runtime-Source.txt")
+$ExpectedMembers = @("wenlan.exe", "wenlan-server.exe", "wenlan-mcp.exe", "wenlan-tray.exe", "onnxruntime.dll", "vulkan-1.dll", "VulkanRT-License.txt", "concrt140.dll", "msvcp140.dll", "msvcp140_1.dll", "msvcp140_2.dll", "msvcp140_atomic_wait.dll", "msvcp140_codecvt_ids.dll", "vccorlib140.dll", "vcruntime140.dll", "vcruntime140_1.dll", "vcomp140.dll", "MSVC-Runtime-License.rtf", "MSVC-Runtime-Source.txt")
 if (-not $env:GAUNTLET_CHANNEL) { $env:GAUNTLET_CHANNEL = $script:GauntletChannel }
 # Recovery is the behaviour under test; a harness-wide opt-out would hide it.
 Remove-Item Env:\WENLAN_NO_AUTOSTART -ErrorAction SilentlyContinue
@@ -1280,7 +1280,7 @@ try {
     Check-Helper -Name "cli-roundtrip-driver" -Interpreter "pwsh" -InterpreterArgs @("-NoProfile", "-File") -Path (Join-Path $Helpers "cli-roundtrip.ps1") -MustDeclare "^cli-"
     $env:MCP_BIN = Join-Path $InstallDir "wenlan-mcp.exe"
     $env:MCP_ARGS = "[]"
-    $env:EXPECT_TOOL_COUNT = "55"
+    $env:EXPECT_TOOL_COUNT = "74"
     $env:MCP_TOOLS = "capture,recall,brief"
     Check-Helper -Name "mcp-roundtrip-driver" -Interpreter "python" -Path (Join-Path $Helpers "mcp-roundtrip.py") -MustDeclare "^mcp-"
 

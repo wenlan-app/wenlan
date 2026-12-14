@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { boundedStore, CAPACITY_KEY, AUTHORITY_VALUE_BYTES, AuthorityCapacityError } from '../src/bounded-store.ts';
+import { boundedStore, CAPACITY_KEY, RECOVERY_CAPACITY_KEY, AUTHORITY_VALUE_BYTES, AuthorityCapacityError } from '../src/bounded-store.ts';
+import { maintainAuthority } from '../src/cleanup.ts';
+import { prepareReverseDevice } from '../src/reverse-devices.ts';
+import { revokeDevice, type DeviceRecord } from '../src/devices.ts';
 import { MemoryStore } from './fixtures/memory-store.ts';
 
 test('capacity rejects a whole transaction, not just its final insert', async () => {
@@ -13,7 +16,10 @@ test('capacity rejects a whole transaction, not just its final insert', async ()
     await tx.put('device:new', {});
     await tx.put('connector:new', {});
   }), AuthorityCapacityError);
-  assert.deepEqual([...raw.data], [['maintenance:capacity', 1], ['existing', { enabled: true }]]);
+  assert.equal(raw.data.get(CAPACITY_KEY), 1);
+  assert.deepEqual(raw.data.get('existing'), { enabled: true });
+  assert.equal(raw.data.has('device:new'), false);
+  assert.equal(raw.data.has('connector:new'), false);
 });
 
 test('full capacity permits reads, revocation updates, cleanup and replacement', async () => {
@@ -49,7 +55,7 @@ test('repeated and concurrent operations on one key count its final existence on
   const results = await Promise.allSettled(Array.from({ length: 12 }, (_, n) =>
     store.transaction(tx => tx.put(`other:${n}`, {}))));
   assert(results.every(result => result.status === 'rejected' && result.reason instanceof AuthorityCapacityError));
-  assert.equal(raw.data.size, 2);
+  assert.equal(raw.data.size, 4);
 });
 
 test('bootstrap counts unknown records in bounded pages; restart uses durable count', async () => {
@@ -88,4 +94,62 @@ test('record bytes and accounting metadata are guarded on both insertion and upd
   await assert.rejects(store.transaction(tx => tx.put(CAPACITY_KEY, 0)), AuthorityCapacityError);
   await assert.rejects(store.transaction(tx => tx.delete(CAPACITY_KEY)), AuthorityCapacityError);
   assert.equal(raw.data.get(CAPACITY_KEY), 1);
+});
+
+test('recovery receipts use a separate bounded budget from authority records', async () => {
+  const raw = new MemoryStore();
+  const store = boundedStore(raw, 1, 2);
+  await store.transaction(tx => tx.put('device:active', { enabled: true }));
+  await store.transaction(tx => tx.put('device:expired-one', { enabled: false, expiredPendingReverse: true }));
+  await store.transaction(tx => tx.put('device:expired-two', { enabled: false, expiredPendingReverse: true }));
+  await assert.rejects(store.transaction(tx => tx.put('device:expired-three', {
+    enabled: false, expiredPendingReverse: true,
+  })), AuthorityCapacityError);
+  await assert.rejects(store.transaction(tx => tx.put('other:authority', {})), AuthorityCapacityError);
+  assert.equal(raw.data.get('device:active')?.enabled, true);
+  assert.equal(raw.data.get('device:expired-one')?.expiredPendingReverse, true);
+  assert.equal(raw.data.get('device:expired-two')?.expiredPendingReverse, true);
+  assert.equal(raw.data.has('device:expired-three'), false);
+  assert.equal(raw.data.has('other:authority'), false);
+});
+
+test('cleanup moves an abandoned enrollment without changing either budget', async () => {
+  const raw = new MemoryStore();
+  const store = boundedStore(raw, 1, 1);
+  const now = 1_800_000_000_000;
+  await store.transaction(tx => tx.put('authority:existing', { enabled: true }));
+  const credential = await prepareReverseDevice(store, { backendToken: 'b'.repeat(43), space: 'review' }, () => now);
+  assert(credential);
+  assert.equal(raw.data.get(CAPACITY_KEY), 1);
+  assert.equal(raw.data.get(RECOVERY_CAPACITY_KEY), 1);
+  await maintainAuthority(store, async () => {}, credential.pendingUntil);
+  assert.equal(raw.data.get(CAPACITY_KEY), 1);
+  assert.equal(raw.data.get(RECOVERY_CAPACITY_KEY), 1);
+  assert.equal((raw.data.get(`device:${credential.id}`) as { expiredPendingReverse?: boolean }).expiredPendingReverse, true);
+
+});
+
+test('reverse enrollment reserves recovery capacity before cleanup and can retry after it frees', async () => {
+  const raw = new MemoryStore();
+  const store = boundedStore(raw, 1, 1);
+  const now = 1_800_000_000_000;
+  const candidate = { backendToken: 'b'.repeat(43), space: 'review' };
+  await store.transaction(tx => tx.put('authority:full', { enabled: true }));
+  const first = await prepareReverseDevice(store, candidate, () => now);
+  assert(first);
+  await assert.rejects(prepareReverseDevice(store, candidate, () => now), AuthorityCapacityError);
+  assert.equal(raw.data.get(CAPACITY_KEY), 1);
+  assert.equal(raw.data.get(RECOVERY_CAPACITY_KEY), 1);
+
+  const sweep = await maintainAuthority(store, async () => {}, first.pendingUntil);
+  assert.equal(sweep.more, true);
+  assert.equal((raw.data.get(`device:${first.id}`) as DeviceRecord).expiredPendingReverse, true);
+  assert.equal(raw.data.get(CAPACITY_KEY), 1);
+  assert.equal(raw.data.get(RECOVERY_CAPACITY_KEY), 1);
+
+  assert.equal(await revokeDevice(store, first.id, first.managementToken, () => now + 1), true);
+  const retry = await prepareReverseDevice(store, candidate, () => now + 2);
+  assert(retry);
+  assert.equal(raw.data.get(CAPACITY_KEY), 1);
+  assert.equal(raw.data.get(RECOVERY_CAPACITY_KEY), 1);
 });

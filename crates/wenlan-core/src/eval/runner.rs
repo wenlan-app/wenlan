@@ -41,7 +41,8 @@ pub(crate) fn seed_to_doc(seed: &SeedMemory, _confidence_cfg: &ConfidenceConfig)
         content: seed.content.clone(),
         source_id: seed.id.clone(),
         source: "memory".to_string(),
-        title: format!("Eval: {}", seed.id.chars().take(30).collect::<String>()),
+        // Index the same title a capture gets. Fixture IDs often contain the answer.
+        title: crate::sources::truncate_for_title(&seed.content),
         memory_type: Some(seed.memory_type.clone()),
         space: seed.space.clone(),
         structured_fields: seed.structured_fields.clone(),
@@ -420,6 +421,19 @@ mod tests {
             age_days,
             supersedes: supersedes.map(|s| s.to_string()),
         }
+    }
+
+    #[test]
+    fn test_seed_title_does_not_depend_on_fixture_id() {
+        let cfg = ConfidenceConfig::default();
+        let first = seed_to_doc(&make_seed("fitness_relevant", None, Some("old_id")), &cfg);
+        let second = seed_to_doc(&make_seed("unrelated_xyz_739", None, Some("old_id")), &cfg);
+        assert_eq!(first.content, second.content);
+        assert_eq!(first.title, second.title);
+        assert_eq!(first.title, "test content");
+        assert_eq!(first.source_id, "fitness_relevant");
+        assert_eq!(second.source_id, "unrelated_xyz_739");
+        assert_eq!(first.supersedes, second.supersedes);
     }
 
     #[test]

@@ -44,6 +44,37 @@ fn build_http_client(connect_timeout: Duration, request_timeout: Duration) -> Cl
         .expect("static reqwest client config cannot fail")
 }
 
+/// Requests carrying the reusable person key must stay on the local daemon
+/// connection even when the user's environment configures an HTTP proxy, and
+/// must never forward the key through a redirect.
+fn build_person_key_client() -> Client {
+    Client::builder()
+        .connect_timeout(CONNECT_TIMEOUT)
+        .timeout(REQUEST_TIMEOUT)
+        .no_proxy()
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+        .expect("static person-key client config cannot fail")
+}
+
+fn person_key_client() -> &'static Client {
+    static CLIENT: std::sync::OnceLock<Client> = std::sync::OnceLock::new();
+    CLIENT.get_or_init(build_person_key_client)
+}
+
+fn require_remote_link_stopped(
+    status: wenlan_types::remote_link::RemoteLinkStatus,
+) -> Result<wenlan_types::remote_link::RemoteLinkStatus, String> {
+    if matches!(
+        &status,
+        wenlan_types::remote_link::RemoteLinkStatus::Off { .. }
+    ) {
+        Ok(status)
+    } else {
+        Err("Remote Link stop was not confirmed by the daemon".to_string())
+    }
+}
+
 /// HTTP client that proxies requests to the Wenlan daemon.
 #[derive(Clone)]
 pub struct WenlanClient {
@@ -61,6 +92,68 @@ pub(crate) enum PageUpdateRequestError {
 pub(crate) enum RepairRuntimeRequestError {
     Uncertain(String),
     Http { status: u16, body: String },
+}
+
+/// The headers of a request the person made with their own gesture: the
+/// person marker, and the person key the daemon wrote to the data root this
+/// app gives it (`wenlan_types::person_key`). The daemon believes the marker
+/// only next to the key; when the key cannot be read the request goes out
+/// with the marker alone, and the daemon answers the person-only ones with
+/// its plain refusal. Read on each gesture, so a key made after the app
+/// started is used at once. Never logged.
+pub(crate) fn person_headers() -> reqwest::header::HeaderMap {
+    match person_key_root() {
+        Some(root) => person_headers_from(&root),
+        // No data root: the marker alone, never a key file read from the
+        // working folder.
+        None => marker_only(),
+    }
+}
+
+#[cfg(not(test))]
+fn person_key_root() -> Option<std::path::PathBuf> {
+    Some(crate::identity_paths::app_data_dir())
+}
+
+/// A unit test never resolves the developer's real profile: it reads a key
+/// only from a data root it set itself.
+#[cfg(test)]
+fn person_key_root() -> Option<std::path::PathBuf> {
+    std::env::var_os("WENLAN_DATA_DIR").map(std::path::PathBuf::from)
+}
+
+fn marker_only() -> reqwest::header::HeaderMap {
+    let mut headers = reqwest::header::HeaderMap::new();
+    headers.insert(
+        wenlan_types::requests::CALLER_HEADER,
+        reqwest::header::HeaderValue::from_static(wenlan_types::requests::PERSON_CALLER_VALUE),
+    );
+    headers
+}
+
+/// Keep daemon details in the native log, but give the sharing UI a stable
+/// error category that it can localize without exposing routes or IDs.
+fn team_user_error(operation: &str, error: String) -> String {
+    log::warn!("[team] {operation} failed: {error}");
+    if error.contains(" 403") {
+        "team_not_allowed".into()
+    } else if operation == "create space" && error.contains(" 409") {
+        "team_space_taken".into()
+    } else if error.contains(" 404") || error.contains(" 409") {
+        "team_page_changed".into()
+    } else {
+        "team_unavailable".into()
+    }
+}
+
+pub(crate) fn person_headers_from(data_root: &std::path::Path) -> reqwest::header::HeaderMap {
+    let mut headers = marker_only();
+    if let Some(key) = wenlan_types::person_key::read(data_root)
+        .and_then(|key| reqwest::header::HeaderValue::from_str(&key).ok())
+    {
+        headers.insert(wenlan_types::requests::PERSON_KEY_HEADER, key);
+    }
+    headers
 }
 
 impl RepairRuntimeRequestError {
@@ -208,6 +301,9 @@ pub struct DistillReviewResponse {
     pub pending: Vec<DistillPendingCluster>,
     pub stale_pages: Vec<DistillStalePage>,
     pub stale_truncated: bool,
+    /// True number of out-of-date pages, which can exceed `stale_pages`.
+    #[serde(default)]
+    pub stale_total: Option<usize>,
     pub orphan_topics: Vec<DistillOrphanTopic>,
     #[serde(default)]
     pub clusters_found: Option<usize>,
@@ -295,20 +391,6 @@ pub enum CodeBasisConfirmResult {
     Conflict {
         message: String,
     },
-}
-
-/// The file a note cited, as git knew it then
-/// (`POST /api/pages/{id}/code-basis/cited`). `cited_blob` is the 40 hex
-/// character git blob id of the whole file when the note last cited or
-/// confirmed the lines; `null` for rows written before the id was kept.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct CodeBasisCited {
-    #[serde(default)]
-    pub cited_blob: Option<String>,
-    #[serde(default)]
-    pub confirmed_at: i64,
-    #[serde(default)]
-    pub state: String,
 }
 
 /// The comparison for a basis, or the reason there is none to show.
@@ -561,6 +643,27 @@ impl WenlanClient {
             .map_err(|e| format!("Parse {}: {}", path, e))
     }
 
+    /// [`Self::get_json`] for a collection the daemon exposes only while a
+    /// person is looking at its review surface. This is the read-side twin of
+    /// [`Self::post_empty_as_person`]: it carries the established person
+    /// marker, but never grants an AI tool permission to accept a suggestion.
+    pub async fn get_json_as_person<T: DeserializeOwned>(&self, path: &str) -> Result<T, String> {
+        let resp = person_key_client()
+            .get(self.url(path))
+            .headers(person_headers())
+            .send()
+            .await
+            .map_err(|e| format!("HTTP GET {}: {}", path, e))?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(format!("HTTP GET {} returned {}: {}", path, status, text));
+        }
+        resp.json()
+            .await
+            .map_err(|e| format!("Parse {}: {}", path, e))
+    }
+
     /// Read within the daemon's existing Space scope, without changing truth intent.
     /// Encode canonical names as query values, including Unicode and punctuation.
     /// A supplied but empty name must fail instead of becoming global.
@@ -744,9 +847,9 @@ impl WenlanClient {
             "/api/memory/{}/update-page",
             percent_encode_path_segment(page_id)
         );
-        let response = self
-            .client
+        let response = person_key_client()
             .post(self.url(&path))
+            .headers(person_headers())
             .json(body)
             .send()
             .await
@@ -794,13 +897,9 @@ impl WenlanClient {
         path: &str,
         body: &Req,
     ) -> Result<Resp, String> {
-        let resp = self
-            .client
+        let resp = person_key_client()
             .put(self.url(path))
-            .header(
-                wenlan_types::requests::CALLER_HEADER,
-                wenlan_types::requests::PERSON_CALLER_VALUE,
-            )
+            .headers(person_headers())
             .json(body)
             .send()
             .await
@@ -844,13 +943,9 @@ impl WenlanClient {
         path: &str,
         body: &Req,
     ) -> Result<Resp, String> {
-        let resp = self
-            .client
+        let resp = person_key_client()
             .patch(self.url(path))
-            .header(
-                wenlan_types::requests::CALLER_HEADER,
-                wenlan_types::requests::PERSON_CALLER_VALUE,
-            )
+            .headers(person_headers())
             .json(body)
             .send()
             .await
@@ -889,13 +984,36 @@ impl WenlanClient {
         &self,
         path: &str,
     ) -> Result<Resp, String> {
-        let resp = self
-            .client
+        let resp = person_key_client()
             .delete(self.url(path))
-            .header(
-                wenlan_types::requests::CALLER_HEADER,
-                wenlan_types::requests::PERSON_CALLER_VALUE,
-            )
+            .headers(person_headers())
+            .send()
+            .await
+            .map_err(|e| format!("HTTP DELETE {}: {}", path, e))?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(format!(
+                "HTTP DELETE {} returned {}: {}",
+                path, status, text
+            ));
+        }
+        resp.json()
+            .await
+            .map_err(|e| format!("Parse {}: {}", path, e))
+    }
+
+    /// [`Self::delete_json`] with the person marker; see
+    /// [`Self::delete_path_as_person`].
+    pub async fn delete_json_as_person<Req: Serialize, Resp: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &Req,
+    ) -> Result<Resp, String> {
+        let resp = person_key_client()
+            .delete(self.url(path))
+            .headers(person_headers())
+            .json(body)
             .send()
             .await
             .map_err(|e| format!("HTTP DELETE {}: {}", path, e))?;
@@ -918,13 +1036,9 @@ impl WenlanClient {
         &self,
         path: &str,
     ) -> Result<Resp, String> {
-        let resp = self
-            .client
+        let resp = person_key_client()
             .post(self.url(path))
-            .header(
-                wenlan_types::requests::CALLER_HEADER,
-                wenlan_types::requests::PERSON_CALLER_VALUE,
-            )
+            .headers(person_headers())
             .send()
             .await
             .map_err(|e| format!("HTTP POST {}: {}", path, e))?;
@@ -1010,13 +1124,9 @@ impl WenlanClient {
         path: &str,
         body: &Req,
     ) -> Result<Resp, String> {
-        let resp = self
-            .client
+        let resp = person_key_client()
             .post(self.url(path))
-            .header(
-                wenlan_types::requests::CALLER_HEADER,
-                wenlan_types::requests::PERSON_CALLER_VALUE,
-            )
+            .headers(person_headers())
             .json(body)
             .send()
             .await
@@ -1029,6 +1139,179 @@ impl WenlanClient {
         resp.json()
             .await
             .map_err(|e| format!("Parse {}: {}", path, e))
+    }
+
+    /// Reads the member's joined team-library index through the person-only
+    /// daemon route.
+    pub async fn team_joined_library(
+        &self,
+    ) -> Result<wenlan_types::team_library::JoinedTeamLibraries, String> {
+        self.get_json_as_person("/api/team/joined/library").await
+    }
+
+    /// Reads one page from a joined team library through the person-only
+    /// daemon route.
+    pub async fn team_joined_page(
+        &self,
+        team_id: &str,
+        page_id: &str,
+    ) -> Result<wenlan_types::team_library::JoinedTeamPage, String> {
+        let path = format!(
+            "/api/team/joined/{}/pages/{}",
+            percent_encode_path_segment(team_id),
+            percent_encode_path_segment(page_id),
+        );
+        self.get_json_as_person(&path).await
+    }
+
+    pub async fn team_library_draft(
+        &self,
+        kind: wenlan_types::team_library::TeamItemKind,
+        id: &str,
+    ) -> Result<wenlan_types::team_library::TeamDraft, String> {
+        let kind = match kind {
+            wenlan_types::team_library::TeamItemKind::Page => "page",
+            wenlan_types::team_library::TeamItemKind::Memory => "memory",
+        };
+        let path = format!(
+            "/api/team/library/draft?kind={kind}&id={}",
+            percent_encode_path_segment(id)
+        );
+        self.get_json_as_person(&path)
+            .await
+            .map_err(|error| team_user_error("draft", error))
+    }
+
+    pub async fn team_library_sent(
+        &self,
+        kind: wenlan_types::team_library::TeamItemKind,
+        id: &str,
+    ) -> Result<wenlan_types::team_library::TeamSent, String> {
+        let kind = match kind {
+            wenlan_types::team_library::TeamItemKind::Page => "page",
+            wenlan_types::team_library::TeamItemKind::Memory => "memory",
+        };
+        let path = format!(
+            "/api/team/library/sent?kind={kind}&id={}",
+            percent_encode_path_segment(id)
+        );
+        self.get_json_as_person(&path)
+            .await
+            .map_err(|error| team_user_error("sent", error))
+    }
+
+    pub async fn team_rules_shared(&self) -> Result<wenlan_types::team::TeamRulesShared, String> {
+        self.get_json_as_person("/api/team/rules/shared").await
+    }
+
+    pub async fn team_rules_received(
+        &self,
+    ) -> Result<wenlan_types::team::TeamRulesReceived, String> {
+        self.get_json_as_person("/api/team/rules/received").await
+    }
+
+    pub async fn team_rules_everywhere(
+        &self,
+        request: &wenlan_types::team::TeamRulesEverywhereRequest,
+    ) -> Result<wenlan_types::team::TeamRulesEverywhereAnswer, String> {
+        self.put_json_as_person("/api/team/rules/everywhere", request)
+            .await
+    }
+
+    pub async fn team_rules_proposals(
+        &self,
+    ) -> Result<Vec<wenlan_types::team::TeamRulesHostProposal>, String> {
+        self.post_json_as_person("/api/team/rules/proposals", &())
+            .await
+    }
+
+    pub async fn team_rules_decide(
+        &self,
+        id: &str,
+        accept: bool,
+    ) -> Result<wenlan_types::team::TeamRulesHostDecision, String> {
+        self.post_json_as_person(
+            &format!(
+                "/api/team/rules/proposals/{}/decision",
+                percent_encode_path_segment(id)
+            ),
+            &wenlan_types::team::TeamRulesDecisionRequest { accept },
+        )
+        .await
+    }
+
+    pub async fn team_rules_share(
+        &self,
+        action: &str,
+        request: &wenlan_types::team::TeamRulesShareRequest,
+    ) -> Result<wenlan_types::team::TeamRulesHostDecision, String> {
+        self.post_json_as_person(&format!("/api/team/rules/{action}"), request)
+            .await
+    }
+
+    pub async fn team_rules_lock(
+        &self,
+        request: &wenlan_types::team::TeamRuleLockRequest,
+    ) -> Result<wenlan_types::team::TeamRuleLockAnswer, String> {
+        self.post_json_as_person("/api/team/rules/locks", request)
+            .await
+    }
+
+    pub async fn team_rules_unlock(
+        &self,
+        request: &wenlan_types::team::TeamRuleUnlockRequest,
+    ) -> Result<wenlan_types::team::TeamRuleLockAnswer, String> {
+        self.post_json_as_person("/api/team/rules/unlock", request)
+            .await
+    }
+
+    pub async fn team_skills_shared(&self) -> Result<wenlan_types::team::TeamSkillsShared, String> {
+        self.get_json_as_person("/api/team/skills/shared").await
+    }
+
+    pub async fn team_skills_decide(
+        &self,
+        id: &str,
+        accept: bool,
+    ) -> Result<wenlan_types::team::TeamSkillOfferDecision, String> {
+        self.post_json_as_person(
+            &format!(
+                "/api/team/skills/offers/{}/decision",
+                percent_encode_path_segment(id)
+            ),
+            &wenlan_types::team::TeamRulesDecisionRequest { accept },
+        )
+        .await
+    }
+
+    pub async fn team_skills_share(
+        &self,
+        action: &str,
+        request: &wenlan_types::team::TeamSkillShareRequest,
+    ) -> Result<wenlan_types::team::TeamSkillShareAnswer, String> {
+        self.post_json_as_person(&format!("/api/team/skills/{action}"), request)
+            .await
+    }
+
+    pub async fn team_library_spaces(
+        &self,
+    ) -> Result<Vec<wenlan_types::team_library::TeamGroup>, String> {
+        self.get_json_as_person("/api/team/library/spaces")
+            .await
+            .map_err(|error| team_user_error("spaces", error))
+    }
+
+    pub async fn team_library_terminal(
+        &self,
+        action: &wenlan_types::team_library::TeamTerminalAction,
+    ) -> Result<wenlan_types::team_library::TeamTerminalReply, String> {
+        let operation = match action {
+            wenlan_types::team_library::TeamTerminalAction::CreateSpace { .. } => "create space",
+            _ => "terminal",
+        };
+        self.post_json_as_person("/api/team/library/terminal", action)
+            .await
+            .map_err(|error| team_user_error(operation, error))
     }
 
     // ── Health ──────────────────────────────────────────────────────
@@ -1424,16 +1707,21 @@ impl WenlanClient {
         }
     }
 
-    /// The git blob of the file as the note cited it, for the "when cited"
-    /// side of the before and after view.
-    pub async fn get_page_code_basis_cited(
+    /// A code basis' lines as cited and as they read now, for the before
+    /// and after view: `extra` lines past its end on the "now" side.
+    pub async fn get_page_code_basis_lines(
         &self,
         page_id: &str,
         locator: &wenlan_types::CodeBasisLocator,
-    ) -> Result<CodeBasisCited, String> {
-        let path = format!("{}/cited", Self::code_basis_path(page_id));
+        extra: u32,
+    ) -> Result<wenlan_types::CodeBasisLinesResponse, String> {
+        let path = format!("{}/lines", Self::code_basis_path(page_id));
+        let body = wenlan_types::CodeBasisLinesRequest {
+            locator: locator.clone(),
+            extra,
+        };
         let (status, text) = self
-            .basis_call(reqwest::Method::POST, &path, Some(locator))
+            .basis_call(reqwest::Method::POST, &path, Some(&body))
             .await?;
         match status {
             200..=299 => serde_json::from_str(&text).map_err(|e| format!("Parse {path}: {e}")),
@@ -1879,6 +2167,18 @@ impl WenlanClient {
         self.post_empty(&path).await
     }
 
+    /// The source's files Wenlan could not read (no text, corrupt), with why.
+    pub async fn list_unreadable_files(
+        &self,
+        id: &str,
+    ) -> Result<Vec<wenlan_types::sources::UnreadableFile>, String> {
+        let path = format!(
+            "/api/sources/{}/unreadable-files",
+            percent_encode_path_segment(id)
+        );
+        self.get_json(&path).await
+    }
+
     // ── Onboarding milestones ──────────────────────────────────────
 
     pub async fn list_onboarding_milestones(
@@ -1935,9 +2235,29 @@ impl WenlanClient {
     pub async fn list_recent_changes(
         &self,
         limit: i64,
+        space: Option<&str>,
     ) -> Result<Vec<wenlan_types::PageChange>, String> {
         let path = format!("/api/pages/recent-changes?limit={}", limit);
-        self.get_json(&path).await
+        let Some(space) = space.map(str::trim).filter(|space| !space.is_empty()) else {
+            return self.get_json(&path).await;
+        };
+        // The route reads its Space from the Space header, like the rest of
+        // the page reads.
+        let resp = self
+            .client
+            .get(self.url(&path))
+            .header("x-wenlan-space", space)
+            .send()
+            .await
+            .map_err(|e| format!("HTTP GET {}: {}", path, e))?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let body = resp.text().await.unwrap_or_default();
+            return Err(format!("HTTP GET {} returned {}: {}", path, status, body));
+        }
+        resp.json()
+            .await
+            .map_err(|e| format!("Parse {}: {}", path, e))
     }
 
     pub async fn list_recent_memories(
@@ -1999,7 +2319,7 @@ impl WenlanClient {
         page_id: &str,
     ) -> Result<Vec<wenlan_types::PageSourceWithMemory>, String> {
         let path = format!(
-            "/api/pages/{}/sources",
+            "/api/pages/{}/sources?links=true",
             percent_encode_path_segment(page_id)
         );
         self.get_json(&path).await
@@ -2163,6 +2483,65 @@ impl WenlanClient {
         self.post_empty("/api/things/old-pass/undo").await
     }
 
+    /// `GET /api/import/ai-memory`: what AI tools remember on this computer,
+    /// and following, if it is on. Counts only.
+    pub async fn get_ai_memory_import(
+        &self,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportStatus, String> {
+        self.get_json("/api/import/ai-memory").await
+    }
+
+    /// `POST /api/import/ai-memory`: the person turns following AI tools'
+    /// memory on, and a pass runs now.
+    pub async fn start_ai_memory_import(
+        &self,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportSummary, String> {
+        self.post_json_as_person("/api/import/ai-memory", &()).await
+    }
+
+    /// `POST /api/import/ai-memory/undo`: the person turns following off.
+    pub async fn stop_ai_memory_import(
+        &self,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportUndo, String> {
+        self.post_json_as_person("/api/import/ai-memory/undo", &())
+            .await
+    }
+
+    /// `POST /api/import/ai-memory/undo-tool`: the person takes back what
+    /// following brought in from one tool, and stops following it.
+    pub async fn undo_ai_memory_tool(
+        &self,
+        tool: &str,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryToolUndo, String> {
+        self.post_json_as_person(
+            "/api/import/ai-memory/undo-tool",
+            &wenlan_types::ai_memory_import::AiMemoryToolRequest { tool: tool.into() },
+        )
+        .await
+    }
+
+    /// `POST /api/import/ai-memory/told`: asks whether this window is the
+    /// surface that tells the person, once, that following brought
+    /// something in; the notice comes back only to the call that marks it.
+    pub async fn tell_ai_memory_import(
+        &self,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryTold, String> {
+        self.post_json("/api/import/ai-memory/told", &()).await
+    }
+
+    /// `POST /api/import/ai-memory/follow-tool`: the person follows a tool
+    /// they stopped following again.
+    pub async fn follow_ai_memory_tool(
+        &self,
+        tool: &str,
+    ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportSummary, String> {
+        self.post_json_as_person(
+            "/api/import/ai-memory/follow-tool",
+            &wenlan_types::ai_memory_import::AiMemoryToolRequest { tool: tool.into() },
+        )
+        .await
+    }
+
     /// `POST /api/things/nights/undo`: the person takes back the whole night
     /// on the big map, every thing whose newest night ran at or after `since`
     /// (UX-GRAPH-5).
@@ -2199,6 +2578,72 @@ impl WenlanClient {
             percent_encode_path_segment(page_id)
         );
         self.get_optional_json(&path).await
+    }
+
+    /// `GET /api/pages/{id}/look`: the page's active look and its versions.
+    pub async fn get_page_look(
+        &self,
+        page_id: &str,
+    ) -> Result<wenlan_types::page_look::PageLookResponse, String> {
+        let path = format!("/api/pages/{}/look", percent_encode_path_segment(page_id));
+        self.get_json(&path).await
+    }
+
+    /// `GET /api/pages/{id}/look/data`: `window.wenlan` for the page.
+    pub async fn get_page_look_data(
+        &self,
+        page_id: &str,
+    ) -> Result<wenlan_types::page_look::LookData, String> {
+        let path = format!(
+            "/api/pages/{}/look/data",
+            percent_encode_path_segment(page_id)
+        );
+        self.get_json(&path).await
+    }
+
+    /// `DELETE /api/pages/{id}/look`: take the page's look off.
+    pub async fn remove_page_look(
+        &self,
+        page_id: &str,
+    ) -> Result<wenlan_types::page_look::RemovePageLookResponse, String> {
+        let path = format!("/api/pages/{}/look", percent_encode_path_segment(page_id));
+        self.delete_path(&path).await
+    }
+
+    /// `POST /api/pages/{id}/look/restore`: put a look version back.
+    pub async fn restore_page_look(
+        &self,
+        page_id: &str,
+        version: Option<i64>,
+    ) -> Result<wenlan_types::page_look::SetPageLookResponse, String> {
+        let path = format!(
+            "/api/pages/{}/look/restore",
+            percent_encode_path_segment(page_id)
+        );
+        self.post_json(
+            &path,
+            &wenlan_types::page_look::RestorePageLookRequest { id: version },
+        )
+        .await
+    }
+
+    /// `POST /api/pages/{id}/look/error`: what went wrong showing the look.
+    pub async fn report_page_look_error(
+        &self,
+        page_id: &str,
+        message: &str,
+    ) -> Result<wenlan_types::page_look::PageLookErrorResponse, String> {
+        let path = format!(
+            "/api/pages/{}/look/error",
+            percent_encode_path_segment(page_id)
+        );
+        self.post_json(
+            &path,
+            &wenlan_types::page_look::PageLookErrorRequest {
+                message: message.to_string(),
+            },
+        )
+        .await
     }
 
     /// `GET /api/pages/{id}/sessions`.
@@ -2607,10 +3052,19 @@ impl WenlanClient {
     pub async fn list_refinements(
         &self,
         limit: Option<usize>,
+        include_found: bool,
     ) -> Result<wenlan_types::responses::ListRefinementsResponse, String> {
         let mut path = "/api/refinery/queue".to_string();
+        let mut query = Vec::new();
         if let Some(limit) = limit {
-            path.push_str(&format!("?limit={limit}"));
+            query.push(format!("limit={limit}"));
+        }
+        if include_found {
+            query.push("include_found=true".to_string());
+        }
+        if !query.is_empty() {
+            path.push('?');
+            path.push_str(&query.join("&"));
         }
         // The daemon can run ahead of our pinned wenlan-types and emit proposal
         // actions this build doesn't know yet. Parse proposals one-by-one so an
@@ -2686,6 +3140,19 @@ impl WenlanClient {
         self.put_json("/api/config", &body).await
     }
 
+    pub async fn set_open_in(&self, value: String) -> Result<(), String> {
+        let mut req = empty_update();
+        req.open_in = Some(value);
+        self.update_config(req).await?;
+        Ok(())
+    }
+
+    pub async fn browser_pass(
+        &self,
+    ) -> Result<wenlan_types::person_key::BrowserPassResponse, String> {
+        self.post_empty_as_person("/api/person/browser-pass").await
+    }
+
     pub async fn background_ai_enabled(&self) -> Result<bool, String> {
         Ok(self
             .get_config()
@@ -2700,6 +3167,45 @@ impl WenlanClient {
         let updated = self.update_config(req).await?;
         if updated.background_ai_enabled != Some(enabled) {
             return Err("The daemon does not support the background AI setting yet".into());
+        }
+        Ok(())
+    }
+
+    /// One switch for library-derived working rules (UX-SKILL-1). Turning it
+    /// back on after a "no" counts as the one yes for the whole library.
+    pub async fn set_skills_from_library(&self, on: bool) -> Result<(), String> {
+        let mut req = empty_update();
+        req.skills_from_library = Some(on);
+        let updated = self.update_config(req).await?;
+        if updated.skills_from_library != on {
+            return Err("The daemon does not support the how-I-work setting yet".into());
+        }
+        Ok(())
+    }
+
+    /// "Learn from the week" (UX-SKILL-54): the weekly pass that turns
+    /// repeats into rules.
+    pub async fn set_weekly_rules(&self, on: bool) -> Result<(), String> {
+        let mut req = empty_update();
+        req.weekly_rules_enabled = Some(on);
+        let updated = self.update_config(req).await?;
+        if updated.weekly_rules_enabled != on {
+            return Err("The daemon does not support the weekly rules setting yet".into());
+        }
+        Ok(())
+    }
+
+    /// Each Space's pages in a folder of its own: `None` = not asked yet.
+    pub async fn space_folders(&self) -> Result<Option<bool>, String> {
+        Ok(self.get_config().await?.space_folders)
+    }
+
+    pub async fn set_space_folders(&self, on: bool) -> Result<(), String> {
+        let mut req = empty_update();
+        req.space_folders = Some(on);
+        let updated = self.update_config(req).await?;
+        if updated.space_folders != Some(on) {
+            return Err("The daemon does not support Space folders yet".into());
         }
         Ok(())
     }
@@ -2801,6 +3307,110 @@ impl WenlanClient {
     ) -> Result<wenlan_types::responses::ConfigResponse, String> {
         self.update_config(empty_update().with_remote_access_enabled(enabled))
             .await
+    }
+
+    /// Read the daemon-owned Remote Link supervisor state. This is a
+    /// person-only local control surface; the response is deliberately
+    /// credential-free.
+    pub async fn remote_link_status(
+        &self,
+    ) -> Result<wenlan_types::remote_link::RemoteLinkStatus, String> {
+        let path = "/api/remote-link/status";
+        let response = person_key_client()
+            .get(self.url(path))
+            .headers(person_headers())
+            .timeout(HEALTH_TIMEOUT)
+            .send()
+            .await
+            .map_err(|error| format!("HTTP GET {path}: {error}"))?;
+        if !response.status().is_success() {
+            return Err(format!("HTTP GET {path} returned {}", response.status()));
+        }
+        response
+            .json()
+            .await
+            .map_err(|error| format!("Parse {path}: {error}"))
+    }
+
+    /// Ask the daemon to exercise its protected MCP backend and live relay
+    /// connection, rather than treating a cached status as a connectivity test.
+    pub async fn test_remote_link(
+        &self,
+    ) -> Result<wenlan_types::remote_link::RemoteLinkTestResponse, String> {
+        self.post_json_as_person("/api/remote-link/test", &serde_json::json!({}))
+            .await
+    }
+
+    /// Take the daemon's one-shot stopped/expired notice, if any.
+    pub async fn take_remote_link_notice(
+        &self,
+    ) -> Result<Option<wenlan_types::remote_link::RemoteLinkNotice>, String> {
+        let path = "/api/remote-link/notice/take";
+        let response = person_key_client()
+            .post(self.url(path))
+            .headers(person_headers())
+            .json(&serde_json::json!({}))
+            .timeout(HEALTH_TIMEOUT)
+            .send()
+            .await
+            .map_err(|error| format!("HTTP POST {path}: {error}"))?;
+        if !response.status().is_success() {
+            return Err(format!("HTTP POST {path} returned {}", response.status()));
+        }
+        response
+            .json()
+            .await
+            .map_err(|error| format!("Parse {path}: {error}"))
+    }
+
+    /// Ask the daemon to reconcile its supervisor with the saved profile.
+    /// Call after an app-side pairing or profile change.
+    pub async fn reload_remote_link(
+        &self,
+    ) -> Result<wenlan_types::remote_link::RemoteLinkStatus, String> {
+        self.post_json_as_person("/api/remote-link/reload", &serde_json::json!({}))
+            .await
+    }
+
+    /// Reconcile after an updater stopped the supervisor and the new daemon
+    /// binary could not be installed. The recovery marker is accepted only by
+    /// the daemon's updater stop gate.
+    pub async fn reload_remote_link_after_update(
+        &self,
+    ) -> Result<wenlan_types::remote_link::RemoteLinkStatus, String> {
+        self.post_json_as_person(
+            "/api/remote-link/reload",
+            &serde_json::json!({ "update_recovery": true }),
+        )
+        .await
+    }
+
+    /// Stop only the daemon-owned transport while preserving saved settings.
+    /// Used before replacing the daemon binary during an app update.
+    pub async fn stop_remote_link(
+        &self,
+    ) -> Result<wenlan_types::remote_link::RemoteLinkStatus, String> {
+        self.stop_remote_link_with_body(&serde_json::json!({}))
+            .await
+    }
+
+    /// Stop and lock the daemon supervisor for the updater handoff. A
+    /// subsequent recovery reload must carry the recovery marker.
+    pub async fn stop_remote_link_for_update(
+        &self,
+    ) -> Result<wenlan_types::remote_link::RemoteLinkStatus, String> {
+        self.stop_remote_link_with_body(&serde_json::json!({ "update_install": true }))
+            .await
+    }
+
+    async fn stop_remote_link_with_body(
+        &self,
+        body: &serde_json::Value,
+    ) -> Result<wenlan_types::remote_link::RemoteLinkStatus, String> {
+        let status: wenlan_types::remote_link::RemoteLinkStatus = self
+            .post_json_as_person("/api/remote-link/stop", body)
+            .await?;
+        require_remote_link_stopped(status)
     }
 
     /// GET /api/config/routing — resolved per-job routing (daemon ≥ PR #357).
@@ -2928,9 +3538,13 @@ fn empty_update() -> wenlan_types::requests::UpdateConfigRequest {
         everyday_source: None,
         synthesis_source: None,
         background_ai_enabled: None,
+        open_in: None,
         ui_language: None,
         page_map_auto_suggest: None,
         chat_check_enabled: None,
+        skills_from_library: None,
+        weekly_rules_enabled: None,
+        space_folders: None,
         only_if_unset: None,
         // Tri-state (Option<Option<_>>): outer None = omit from JSON =
         // preserve the stored key. Note sparse_update_config strips nulls,
@@ -2993,6 +3607,44 @@ mod tests {
     use std::sync::{Mutex, OnceLock};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+    #[test]
+    fn team_errors_keep_routes_out_and_name_space_conflicts() {
+        let raw = "HTTP POST /api/team/library/terminal returned 409 Conflict".to_string();
+        assert_eq!(
+            team_user_error("create space", raw.clone()),
+            "team_space_taken"
+        );
+        assert_eq!(team_user_error("terminal", raw), "team_page_changed");
+        assert_eq!(
+            team_user_error(
+                "draft",
+                "HTTP GET /api/team/library/draft?id=x returned 403 Forbidden".into()
+            ),
+            "team_not_allowed"
+        );
+        assert_eq!(
+            team_user_error("spaces", "connection refused".into()),
+            "team_unavailable"
+        );
+    }
+
+    /// UX-SKILL-13: the app's gestures carry the person key from the data
+    /// root it gives the daemon; without a readable key, the marker alone.
+    #[test]
+    fn ux_skill_13_app_gesture_carries_the_person_key() {
+        let root = tempfile::tempdir().unwrap();
+        let alone = person_headers_from(root.path());
+        assert_eq!(alone[wenlan_types::requests::CALLER_HEADER], "person");
+        assert!(!alone.contains_key(wenlan_types::requests::PERSON_KEY_HEADER));
+        let key = "9a".repeat(32);
+        std::fs::write(wenlan_types::person_key::path_in(root.path()), &key).unwrap();
+        let both = person_headers_from(root.path());
+        assert_eq!(
+            both[wenlan_types::requests::PERSON_KEY_HEADER],
+            key.as_str()
+        );
+    }
+
     fn env_lock() -> std::sync::MutexGuard<'static, ()> {
         static LOCK: OnceLock<Mutex<()>> = OnceLock::new();
         LOCK.get_or_init(|| Mutex::new(())).lock().unwrap()
@@ -3001,6 +3653,41 @@ mod tests {
     struct PortEnvGuard {
         wenlan_port: Option<std::ffi::OsString>,
         origin_port: Option<std::ffi::OsString>,
+    }
+
+    struct ProxyEnvGuard(Vec<(&'static str, Option<std::ffi::OsString>)>);
+
+    impl ProxyEnvGuard {
+        fn capture() -> Self {
+            let names = [
+                "HTTP_PROXY",
+                "HTTPS_PROXY",
+                "ALL_PROXY",
+                "NO_PROXY",
+                "http_proxy",
+                "https_proxy",
+                "all_proxy",
+                "no_proxy",
+                "WENLAN_DATA_DIR",
+            ];
+            Self(
+                names
+                    .into_iter()
+                    .map(|name| (name, std::env::var_os(name)))
+                    .collect(),
+            )
+        }
+    }
+
+    impl Drop for ProxyEnvGuard {
+        fn drop(&mut self) {
+            for (name, value) in &self.0 {
+                match value {
+                    Some(value) => std::env::set_var(name, value),
+                    None => std::env::remove_var(name),
+                }
+            }
+        }
     }
 
     impl PortEnvGuard {
@@ -3044,6 +3731,36 @@ mod tests {
         (format!("http://{}", addr), handle)
     }
 
+    async fn read_complete_http_request(stream: &mut tokio::net::TcpStream) -> String {
+        let mut request = Vec::new();
+        let header_end = loop {
+            if let Some(position) = request.windows(4).position(|window| window == b"\r\n\r\n") {
+                break position + 4;
+            }
+            let mut chunk = [0_u8; 1024];
+            let count = stream.read(&mut chunk).await.unwrap();
+            assert_ne!(count, 0, "connection closed before HTTP headers completed");
+            request.extend_from_slice(&chunk[..count]);
+        };
+        let headers = String::from_utf8_lossy(&request[..header_end]);
+        let content_length = headers
+            .lines()
+            .find_map(|line| {
+                let (name, value) = line.split_once(':')?;
+                name.eq_ignore_ascii_case("content-length")
+                    .then(|| value.trim().parse::<usize>().unwrap())
+            })
+            .unwrap_or(0);
+        let request_length = header_end + content_length;
+        while request.len() < request_length {
+            let mut chunk = [0_u8; 1024];
+            let count = stream.read(&mut chunk).await.unwrap();
+            assert_ne!(count, 0, "connection closed before HTTP body completed");
+            request.extend_from_slice(&chunk[..count]);
+        }
+        String::from_utf8(request[..request_length].to_vec()).unwrap()
+    }
+
     async fn serve_response_once(
         status: &'static str,
         body: &'static str,
@@ -3063,6 +3780,131 @@ mod tests {
             request
         });
         (format!("http://{}", addr), handle)
+    }
+
+    /// Proxy variables are process-wide and reqwest reads them whenever any
+    /// client is built, so setting them here would leak into tests running in
+    /// parallel. Run the real check in a child test process instead.
+    #[test]
+    fn person_key_requests_bypass_proxies_and_do_not_follow_redirects() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "api::tests::person_key_proxy_child",
+                "--ignored",
+                "--nocapture",
+                "--test-threads=1",
+            ])
+            .env("WENLAN_PERSON_KEY_PROXY_CHILD", "1")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            output.status.success() && stdout.contains("1 passed"),
+            "child test failed:\n{stdout}\n{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+
+    // Runs only inside the child process started above, which owns its env.
+    #[allow(clippy::await_holding_lock)]
+    #[ignore = "run by person_key_requests_bypass_proxies_and_do_not_follow_redirects"]
+    #[tokio::test]
+    async fn person_key_proxy_child() {
+        assert!(
+            std::env::var_os("WENLAN_PERSON_KEY_PROXY_CHILD").is_some(),
+            "run through the parent test or set WENLAN_PERSON_KEY_PROXY_CHILD=1"
+        );
+        let _guard = env_lock();
+        let _proxy_env = ProxyEnvGuard::capture();
+        for name in [
+            "HTTP_PROXY",
+            "HTTPS_PROXY",
+            "ALL_PROXY",
+            "http_proxy",
+            "https_proxy",
+            "all_proxy",
+        ] {
+            std::env::set_var(name, "http://127.0.0.1:1");
+        }
+        for name in ["NO_PROXY", "no_proxy"] {
+            std::env::remove_var(name);
+        }
+        let data_dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            wenlan_types::person_key::path_in(data_dir.path()),
+            "9a".repeat(32),
+        )
+        .unwrap();
+        std::env::set_var("WENLAN_DATA_DIR", data_dir.path());
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (redirect_check_done, redirect_check_wait) = tokio::sync::oneshot::channel();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let first_request = read_complete_http_request(&mut stream).await;
+            stream
+                .write_all(
+                    b"HTTP/1.1 302 Found\r\nLocation: /redirect-target\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                )
+                .await
+                .unwrap();
+            let redirected = tokio::time::timeout(Duration::from_millis(250), listener.accept())
+                .await
+                .ok()
+                .map(|_| true)
+                .unwrap_or(false);
+            let _ = redirect_check_done.send(());
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let second_request = read_complete_http_request(&mut stream).await;
+            let body = r#"{"status":"off","reason":null}"#;
+            let response = format!(
+                "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+                body.len(),
+            );
+            stream.write_all(response.as_bytes()).await.unwrap();
+            (first_request, redirected, second_request)
+        });
+        let client = WenlanClient {
+            client: reqwest::Client::new(),
+            base_url: format!("http://{addr}"),
+        };
+
+        let error = client
+            .remote_link_status()
+            .await
+            .expect_err("polling refuses a redirect response");
+        assert!(error.contains("302"), "{error}");
+        redirect_check_wait.await.unwrap();
+        let recovered = client.reload_remote_link_after_update().await.unwrap();
+        assert!(matches!(
+            recovered,
+            wenlan_types::remote_link::RemoteLinkStatus::Off { reason: None }
+        ));
+        let (request, redirected, recovery_request) = server.await.unwrap();
+        assert!(request.starts_with("GET /api/remote-link/status HTTP/1.1"));
+        assert!(
+            request
+                .to_ascii_lowercase()
+                .contains("x-wenlan-person-key: "),
+            "the fixture did not exercise a person-key request: {request}"
+        );
+        assert!(!redirected, "the poll followed a redirect");
+        assert!(
+            recovery_request.starts_with("POST /api/remote-link/reload HTTP/1.1"),
+            "the recovery request did not reach the local daemon: {recovery_request}"
+        );
+        assert!(
+            recovery_request
+                .to_ascii_lowercase()
+                .contains("x-wenlan-person-key: "),
+            "the recovery request did not carry the person key: {recovery_request}"
+        );
+        assert!(
+            recovery_request.contains(r#"{"update_recovery":true}"#),
+            "the recovery marker was missing: {recovery_request}"
+        );
     }
 
     #[tokio::test]
@@ -3654,40 +4496,37 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn get_page_code_basis_cited_reads_the_blob_id_or_null() {
-        let blob = "0123456789abcdef0123456789abcdef01234567";
+    async fn get_page_code_basis_lines_reads_both_sides_or_null() {
         let (base_url, requests) = serve_sequence(vec![
             (
                 "200 OK",
-                r#"{"cited_blob":"0123456789abcdef0123456789abcdef01234567","confirmed_at":1700000000,"state":"pending"}"#,
+                r#"{"cited":["one"],"cited_start":4,"now":["added","one"]}"#,
             ),
-            (
-                "200 OK",
-                r#"{"cited_blob":null,"confirmed_at":1700000000,"state":"ok"}"#,
-            ),
+            ("200 OK", r#"{"cited":null,"now":null}"#),
         ])
         .await;
         let client = client_at(base_url);
 
-        let cited = client
-            .get_page_code_basis_cited("plan", &code_locator())
+        let lines = client
+            .get_page_code_basis_lines("plan", &code_locator(), 8)
             .await
             .unwrap();
-        assert_eq!(cited.cited_blob.as_deref(), Some(blob));
-        assert_eq!(cited.confirmed_at, 1_700_000_000);
+        assert_eq!(lines.cited, Some(vec!["one".to_string()]));
+        assert_eq!(lines.cited_start, Some(4));
+        assert_eq!(lines.now.as_deref().map(<[String]>::len), Some(2));
         let none = client
-            .get_page_code_basis_cited("plan", &code_locator())
+            .get_page_code_basis_lines("plan", &code_locator(), 8)
             .await
             .unwrap();
-        assert_eq!(none.cited_blob, None);
+        assert_eq!((none.cited, none.now), (None, None));
 
+        let request = &requests.await.unwrap()[0];
         assert_eq!(
-            requests.await.unwrap()[0]
-                .lines()
-                .next()
-                .unwrap_or_default(),
-            "POST /api/pages/plan/code-basis/cited HTTP/1.1"
+            request.lines().next().unwrap_or_default(),
+            "POST /api/pages/plan/code-basis/lines HTTP/1.1"
         );
+        assert_eq!(request_body(request)["extra"], 8);
+        assert_eq!(request_body(request)["locator"]["path"], "src/lib.rs");
     }
 
     #[tokio::test]
@@ -4006,6 +4845,31 @@ mod tests {
             headers.contains("x-wenlan-reader-intent: explicit"),
             "missing intent header: {request}"
         );
+    }
+
+    #[tokio::test]
+    async fn get_json_as_person_marks_a_review_read_as_the_persons() {
+        let (base_url, request) = serve_json_once("[]").await;
+        let client = WenlanClient {
+            client: reqwest::Client::new(),
+            base_url,
+        };
+
+        let _: Vec<serde_json::Value> = client
+            .get_json_as_person("/api/skills/spaces/suggestions")
+            .await
+            .unwrap();
+
+        let request = request.await.unwrap().to_ascii_lowercase();
+        assert!(
+            request.starts_with("get /api/skills/spaces/suggestions http/1.1"),
+            "{request}"
+        );
+        assert!(
+            request.contains("\r\nx-wenlan-caller: person\r\n"),
+            "{request}"
+        );
+        assert!(!request.contains("x-agent-name"), "{request}");
     }
 
     #[tokio::test]
@@ -4472,6 +5336,18 @@ mod tests {
             request_body(&request),
             serde_json::json!({"remote_access_enabled": true})
         );
+    }
+
+    #[test]
+    fn remote_link_stop_refuses_http_success_with_unconfirmed_status() {
+        let status = wenlan_types::remote_link::RemoteLinkStatus::Error {
+            error: wenlan_types::remote_link::RemoteLinkError::StopFailed,
+        };
+
+        let error = require_remote_link_stopped(status)
+            .expect_err("a successful HTTP response does not prove the supervisor stopped");
+
+        assert!(error.contains("not confirmed"), "{error}");
     }
 
     #[test]
@@ -5451,6 +6327,11 @@ mod tests {
         let _detail = WenlanClient::get_session_detail;
         let _page = WenlanClient::get_page_sessions;
         let _original = WenlanClient::get_page_original;
+        let _look = WenlanClient::get_page_look;
+        let _look_data = WenlanClient::get_page_look_data;
+        let _remove_look = WenlanClient::remove_page_look;
+        let _restore_look = WenlanClient::restore_page_look;
+        let _look_error = WenlanClient::report_page_look_error;
     }
 
     #[test]

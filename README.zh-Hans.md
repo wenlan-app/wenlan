@@ -1,16 +1,15 @@
-<!-- README_SYNC: source=README.md sha256=30b6ff5b752a6fd1a08377d57c043c4aef9d98f4e96e976d2ac6abc0d7af3e4b -->
+<!-- README_SYNC: source=README.md sha256=4e7d293bb40bec109afb0cb2d4db32d383abe053cdc706b1344a1fef333eac95 -->
 
 <p align="center">
   <picture>
     <source media="(max-width: 600px)" srcset="./docs/assets/readme-banner-zh-Hans-mobile.png">
-    <img src="./docs/assets/readme-banner-zh-Hans.png" alt="Wenlan：持续更新的知识库。免费、开源、本地优先。" width="100%">
+    <img src="./docs/assets/readme-banner-zh-Hans.png" alt="文澜：会自己更新的图书馆，你的 AI 工具都拿来做事。" width="100%">
   </picture>
 </p>
 
 <p align="center">
-  <strong>笔记、代码、AI 对话整理成知识库，对照过来源。</strong><br>
-  你和 AI 工具共用同一份资料，来源变了会跟着更新。<br>
-  你的笔记留在你的电脑上，只会发给你选的 AI 工具。
+  <strong>给你、团队和 AI 代理的文档、技能和规则，保持最新，各处同步。</strong><br>
+  把笔记和记忆写成附出处的页面，做过的成果每次都能再用。
 </p>
 
 <p align="center">
@@ -31,9 +30,7 @@
   <a href="#license"><img alt="许可证：Apache-2.0 与 AGPL-3.0" src="https://img.shields.io/badge/license-Apache--2.0%20%2B%20AGPL--3.0-blue.svg"></a>
 </p>
 
-<p align="center">
-  <a href="https://youtu.be/vM2GXS6UjyA"><img src="./docs/assets/readme-video-cover-zh-Hans.png" alt="观看 Wenlan 介绍视频（1:44，英文）" width="100%"></a>
-</p>
+https://github.com/user-attachments/assets/05a32c9d-de71-415d-8474-8354e4a73e81
 
 <a id="why-wenlan"></a>
 
@@ -41,13 +38,28 @@
 
 ## 为什么用文澜
 
-我做文澜，是因为笔记、文档和 AI 对话散落各处又一直在变，要让笔记库不荒废得不停维护。我想要一个 AI 原生、不用费心照顾的知识库。
+每个 AI 工具各记各的、规则各一份。文澜把你工作中定下的事写成文档、技能和规则，一直保持最新，你的 AI 工具拿到的都是同一份。
 
-- **你的 AI 帮你写、帮你维护：** 你平常用的 AI 工具把你的文档、旧笔记和 AI 对话写成新的笔记，不用另外装模型。
-- **站不住的会告诉你：** 引用大多对不上来源的笔记不会保存，每个引用都能点回原文。
-- **变了会标出来：** 来源、笔记或代码一变，只有依靠它的笔记会被标出来。
-- **你写的还是你的：** 没有你同意，不会改动你原有的笔记；你写的笔记设成“先问我”。
-- **带进现有资料，换工具也不怕：** 笔记、文档、链接和对话都能带进来（[完整清单](#what-can-i-bring-in)），存成本地 Markdown，你选的 AI 工具都能用。
+免费、开源。给每天用好几个 AI 工具的人，和小团队，全是工程师或混着其他角色都行。
+
+- **有出处的页面。** 保存前，文澜会确认每个引用的来源支持那一句。
+- **技能和规则只有一份。** Claude Code、Codex、Copilot 等工具从自己的文件读到同一份。
+- **整理过的记忆。** 你定下的事会整理进文档、技能和规则，所以它们一直是新的。
+- **你说了算。** 改了什么都看得到、能还原；锁定的页面，AI 会先问你。
+- **文件优先，可以自己架，带得走。** 都是纯 Markdown 文件，数据库只是索引。
+- **人也好读。** 一页可以是文字，也可以请 AI 画成网页。
+
+<a id="how-it-compares"></a>
+
+### 文澜，还是每个工具各放一份规则文件？
+
+只用一个工具、一个仓库时，一份规则文件（AGENTS.md、CLAUDE.md、.cursor/rules）就够了。再多的话：
+
+- **一份，你的工具都用。** 不用每个工具各复制一份、再手动对齐。
+- **旧规则不会一直留着。** 来源变了，你的 AI 工具会更新那一页。
+- **不只规则。** 文档、技能和记忆就放在旁边。
+
+跟 Obsidian、Notion AI 和各种记忆工具的比较：[wenlan.app/learn](https://wenlan.app/learn)。
 
 <a id="quickstart"></a>
 <a id="start-in-30-seconds"></a>
@@ -63,237 +75,174 @@
 
 ## 开始使用
 
-### 1. 下载并打开 Wenlan
+**自己用。** 从你的 AI 工具开始，不用装 App。
 
-[下载桌面版](https://github.com/wenlan-app/wenlan/releases/latest)，支持 macOS 11 以上的 Apple Silicon 和 Windows x64。App 界面有英文、简体中文和繁體中文。
+1. 运行一行命令（需要 Node.js）。它会装好、启动文澜，连上它找到的 AI 工具，并把这些工具已有的规则和技能带进来。
 
-更喜欢终端？在 Mac 上运行 `npx -y wenlan setup`，或运行 `brew install 7xuanlu/tap/wenlan` 再运行 `wenlan setup`。Linux 和 Windows 请看 [CLI 安装说明](docs/setup-and-data.zh-Hans.md#installation)。
+   ```sh
+   npx -y wenlan setup
+   ```
 
-### 2. 带入你的资料
+   它会问一次要不要带入一个放笔记或文档的文件夹，再问一次要不要让这些工具共用你的规则和技能，按 Enter 跳过。[其他安装方式](docs/setup-and-data.zh-Hans.md#installation)。
 
-新建一篇笔记，或带入 Obsidian 仓库、Logseq 图谱、文件夹或之前的 AI 对话。[导入指南](docs/import-guide.md)。
+   之后：`wenlan connect cursor` 再连一个工具，`wenlan sources add ~/notes` 再加一个文件夹。[更多](docs/import-guide.md)。
 
-### 3. 连接你的 AI 工具
+2. 在一个 AI 工具里说你定下的事，再换另一个工具问，马上问得到。
 
-| AI 工具 | 连接方式 | 设置入口 |
-|---|---|---|
-| Claude Code / Claude Desktop | 插件 / MCP | [Claude 指南](docs/setup-with-ai.md#claude-code) |
-| ChatGPT Desktop（Codex）、Codex CLI | 插件 | [Codex 指南](docs/setup-with-ai.md#codex) |
-| Cursor、GitHub Copilot、VS Code、Gemini CLI、Antigravity、Windsurf、Kiro、OpenCode、Kimi Code | MCP 和技能 | [MCP 指南](docs/setup-with-ai.md#mcp-only-setup-and-other-clients) |
-| Muse Code 和其他 MCP 工具 | MCP | [MCP 指南](docs/setup-with-ai.md#mcp-only-setup-and-other-clients) |
-| Grok Bot | 本机 CLI，或 MCP | [Grok Bot 指南](docs/setup-with-ai.md#grok-bot) |
+   > 存到文澜：我们每周二发版，测试过了才发。
 
-在 App 的设置里，“添加工具”会找出你电脑上的 AI 工具，点“全部连接”一次设好。接着开一个新的 AI 会话，问它：
+   > 问文澜：我们什么时候发版？
 
-> /recall 我之前对这件事的笔记和决定，再帮我：……
+   装了[插件](docs/setup-with-ai.md)，这两句就是 `/capture` 和 `/recall`。[全部指令](plugin/skills/README.md)。
 
-Codex 中用 `$recall`；只用 MCP 的工具，直接请它先查文澜。Grok Bot 在你的电脑上运行 `wenlan recall`，或在那里开一段短暂的 `wenlan-mcp` 会话（[Grok Bot 指南](docs/setup-with-ai.md#grok-bot)）。
+3. 你的 AI 工具把你定下的事整理成文档和规则，每条都附出处。装了[插件](docs/setup-with-ai.md)的 Claude Code，下次打开时会自己开始；其他情况，跟你的 AI 工具说“帮我写页面”。装了本地模型或 API 密钥，文澜也可以在后台自己做。
 
-导入完成后，App 会提供“用（你的 AI 工具）写页面”，把资料写成第一批带引用的笔记，不用输入指令。
+   你让 AI 工具存进某个空间的规则马上生效。个人规则（对所有空间都适用）和 AI 自己提议的规则，要等你点一次头：AI 工具能问你时就在工具里，或在 App 的规则页，或用 `wenlan rules review`。之后 Claude Code、Codex 和文澜管理的其他工具，就会在自己的规则文件里读到。
+
+4. 在浏览器里看和改你的页面：`wenlan open`。
+
+想要的话再装：[桌面 App](https://github.com/wenlan-app/wenlan/releases/latest)（macOS、Windows、Linux）多了导入和一键连接 AI 工具。
+
+**团队用。** 架一台文澜服务器。[团队服务器说明](docs/team-server.md)。
+
+- 每个人用自己的密钥连上，每个空间可以设成只能看或可以改。
+- 成员打开邀请链接，用自己的 AI 工具加入，这样连上的 AI 工具只能读：搜索和读页面，不能改。
+- 在 App 里把页面或空间分享给团队，成员在自己的 App 就看得到。
+
+https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
+
+支持 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI 和其他 MCP 工具：[设置说明](docs/setup-with-ai.md)。`wenlan connect` 没有 GitHub Copilot CLI 的选项，由 App 设置。VS Code 里的 Copilot 用 `wenlan connect vscode`。
 
 <a id="what-can-i-bring-in"></a>
+<a id="sources-and-imports"></a>
 
 <br>
 
-## 来源与导入
+## 能带进什么
 
-| 导入内容 | 用途 |
-| --- | --- |
-| Markdown、文本、文本型 PDF、DOCX 或文件夹 | 搜索和引用导入文本。文件夹可以只导入一次，也可以持续同步文件的变化。 |
-| Obsidian 仓库或 Logseq 图谱 | 搜索和引用现有笔记。选择持续同步，在后台跟上变化；或只导入一次。没有你同意，不会改动你原有的笔记：在 Obsidian 仓库里，设成“先问我”的笔记会收到 AI 的修改建议，由你接受或不要。 |
-| 网页链接 | 在笔记里粘贴链接，就会存成来源。YouTube、X、Threads、Instagram 和小红书的链接会显示成卡片、可播放的视频或原始帖子。也可以粘贴文本与 URL，保存那段摘录。 |
-| Gmail、Notion、Google Drive、Slack、GitHub | 你的 AI 工具用它自己的连接器读取，把重要的内容存进文澜，并附上原文链接。 |
-| 代码仓库 | `/wenlan wiki` 写出对应到代码行数的笔记。[代码 wiki](#code-repository-wiki)。 |
-| OKF 文件夹 | 把 Open Knowledge Format 文件夹（例如 OpenWiki 或文澜的导出）连接成来源。 |
-| 工作中的 AI 对话 | Claude Code、Codex 和你的其他 AI 工具，会把每次对话里的决定、发现和进度存成记忆，笔记再引用它们。不会导入完整对话记录。 |
-| ChatGPT 或 Claude 导出 ZIP | 检索过去的对话文本（包括最后一条没有得到回复的消息）并作为上下文引用；导入是快照，不会连接实时账户。 |
-| 文本形式的现有记忆 | 将偏好、决定或经验保存为单条记忆。 |
+- **文件和文件夹：** Markdown、文本文件、文本型 PDF、DOCX。导入一次，或让文澜持续留意这个文件夹。
+- **Obsidian 仓库和 Logseq 图谱：** 持续同步或只导入一次。你自己写的笔记默认是“不能改”：AI 只读，不会改。
+- **网页链接：** 在页面里粘贴链接，就会保存为来源。
+- **Gmail、Notion、Google Drive、Slack、GitHub：** 你的 AI 工具读取后存下重点，附上原文链接。
+- **AI 对话：** 决定和发现会存成记忆。ChatGPT 和 Claude 导出的 ZIP 也能带进来。
+- **代码仓库：** AI 工具读代码，写出对应到代码的文档。[代码文档](#code-repository-wiki)。
 
-扫描版 PDF 需先提取文本；聊天附件不会导入。[导入指南（英文）](docs/import-guide.md)。
+OKF 文件夹也可以。扫描版 PDF 需要先提取文字。[导入指南](docs/import-guide.md)。
 
 <a id="what-makes-wenlan-distinct"></a>
 <a id="why-is-wenlan-different"></a>
 <a id="two-lifecycles"></a>
 <a id="two-lifecycles-one-maintained-knowledge-system"></a>
-<a id="两套生命周期一个持续维护的知识系统"></a>
 <a id="local-markdown"></a>
-<a id="原子记忆"></a>
-<a id="持续维护的页面"></a>
-<a id="与-obsidian-共存的本地-markdown"></a>
-
-<a id="持续更新知识并保留历史"></a>
-
-<br>
-
-## Steep（沉淀）：让知识跟上新发现
-
-<p align="center">
-  <img src="./docs/assets/wenlan-updates-history-zh-Hans.png" alt="示意流程：文件来源中的发现将记忆由 V1 更新为 V2，再影响自动更新或待审修订的笔记。" width="100%">
-</p>
-<p>示意图依据当前的更新行为绘制；并非 App 截图。</p>
-
-保存资料只是开始。**Steep 会整理资料以便重用，并让受支持的笔记保持更新**，让你和 AI 能接续先前的发现，而不必反复重读原始材料。
-
-在“设置”中选择两种方式之一：
-
-- **随叫**（新安装默认）：AI 工具会处理你提出的知识整理要求，也能接手新素材与待更新笔记。保存资料后，符合条件的工作会提供给 AI 工具；运行 `/wenlan steep` 可一次补做。
-- **自动：** 文澜用你指定的模型处理符合条件的后台工作。它不会自行推测你想重整既有知识；要调整内容时，请告诉 AI 你的目标。
-
-沉淀会做这些事：
-
-- **整理记忆：** 添加类型、结构化细节、搜索线索和图谱链接，让单条发现更容易在上下文中检索。
-- **让依据带动更新：** 来源、记忆或引用的代码变化时，依赖它们的笔记会标记待刷新；新记忆也可以丰富符合条件的笔记。如果草稿未通过引用检查，刷新会保留已保存笔记。通过检查并不代表事实正确。
-- **保留控制权与历史：** 后台刷新会更新符合条件的 AI 维护笔记；你撰写或编辑的笔记会收到修订提案。明确替代记忆时，旧记忆会隐藏或归档，同时保留其链接。笔记修订可供检查。
-- **按你的目标整理：** 告诉沉淀你想整理哪些记忆、笔记、文件夹、主题或关系；它会根据要求只更新需要的部分。常规整理不需要另外确认计划。
-- **先问我：** 开启“我写过的笔记：先问我”（新安装默认开启）后，AI 对你写过或改过的笔记所做的修改会先等你同意。每篇笔记的“AI 修改”设置会显示“直接改”或“先问我”。AI 写的笔记照常更新。
-
+<a id="atomic-memory"></a>
+<a id="maintained-page"></a>
+<a id="local-markdown-that-works-with-obsidian"></a>
+<a id="keep-knowledge-current-and-preserve-history"></a>
+<a id="steep-keep-knowledge-useful-as-it-changes"></a>
 <a id="what-it-does-on-its-own"></a>
-
-### 它自己会做的事
-
-两种模式都会做，不需要模型：
-
-- **标出过期的笔记：** 来源、记忆或引用的代码变了，相关笔记会被标记。代码 wiki 的笔记会显示代码改了什么。
-- **建议合并近似重复的笔记：** 生成一张合并卡，由你或你的 AI 决定接受或忽略。
-- **整理笔记链接：** 列出还没有对应笔记的 `[[链接]]`，并移除指向你已删除记忆的引用。
-
-重写被标记的笔记需要模型。“自动”模式下，文澜在后台完成；“随叫”模式下，AI 工具会得知哪些笔记在等待更新，并能在工作时顺手更新。
-
-[Steep 指南：触发条件、审核规则与模型设置（英文）](docs/steep.md)。可选择设备端模型、本地服务器或云端提供商；由模型驱动的后台工作为选配。
-
-<a id="code-repository-wiki"></a>
-
-<br>
-
-## 为代码仓库建 wiki
-
-在代码仓库中运行 `/wenlan wiki`（Codex 中为 `$wenlan wiki`）。AI 工具会依据仓库本身规划 wiki：先写一篇列出所有笔记的总览，再为新人需要了解的每个部分或流程各写一篇。小工具只需几篇，大型 monorepo 会多得多。再次运行时只补写缺少的笔记。
-
-- **与代码绑定：** 每篇笔记都会记录它所依据的代码行。代码改动时，笔记会显示改了什么，并提供一个审核按钮；沉淀会把笔记更新到最新。
-- **以 pull request 放进仓库：** Space 上的 GitHub 按钮会把 Space 连接到对应的仓库，并把依据这些代码的笔记以 pull request 放进仓库的 `wiki/` 文件夹。可以从按钮运行，也可以开启每日更新：在你的电脑上用你自己的 AI 工具运行，或在 GitHub Actions 上运行（AI 工具的密钥存为仓库 secret），电脑关着也可以。同一个 pull request 还会修正仓库自身文档中与代码不再相符的句子，供你审核。
-- **保留你的修改：** 有人在仓库中修改过的 wiki 笔记会保留那次修改。引用你的记忆或对话的笔记不会放进仓库。
-
 <a id="what-does-wenlan-build"></a>
 <a id="why-it-compounds"></a>
-<a id="这是什么"></a>
 <a id="what-is-this"></a>
 <a id="what-you-get"></a>
 <a id="what-can-it-do"></a>
 <a id="knowledge-graph"></a>
-
-<a id="浏览和整理个人知识"></a>
-
-<a id="让知识彼此连接"></a>
-
-<br>
-
-## 把散落的资料整理成知识
-
-<a id="探索你的个人知识图谱"></a>
-
-<p align="center">
-  <img src="./docs/assets/wenlan-personal-graph-zh-Hans.png" alt="Wenlan 实机知识图谱，搭配个人兴趣、研究与开发的区域示意" width="100%">
-</p>
-<p>保留实机节点与连线；文字经翻译，区域名称与范围为示意。</p>
-
-**来源**保留文档与对话；**记忆**记录值得重用的决定、经验与理由。将两者整理成可编辑的**带引用 Markdown 笔记**，用 `[[wikilinks]]` 连接笔记，并沿引用回到原始资料。笔记可以包含 Mermaid 图表，由 App 绘制；AI 工具写入笔记时，文澜会检查图表的常见错误，并指出要修改的那一行。
-
-- **原子记忆：** 遵循 [Zettelkasten 的原子性原则](https://zettelkasten.de/posts/create-zettel-from-reading-notes/)，让每条发现都能独立检索和重用，无需加载整段对话或笔记。
-- **共享主题：** 配置整理模型后，LLM 实体提取与实体消歧会将文档和对话中对同一人物、项目或概念的提及关联起来，并保留其记忆与来源。
-- **知识群集：** 将相连主题分组，发现资料中的相关知识。默认使用 Label Propagation；Leiden 可作为选配算法。[图谱详情](docs/technical-foundations.md#graph-data-and-entity-resolution)。
-
+<a id="browse-and-organize-your-knowledge"></a>
+<a id="connect-your-knowledge"></a>
+<a id="organize-scattered-material-into-knowledge"></a>
+<a id="explore-your-personal-knowledge-graph"></a>
 <a id="daily-workflow"></a>
-
-<br>
-
-## 日常使用
-
-工作中留下新发现与进度，下次直接接着用。
-
-<p align="center">
-  <img src="./docs/assets/wenlan-daily-workflow-zh-Hans.png" alt="来源与已有记忆积累在 Wenlan；在 App 或 AI 中使用，再存回新记忆与工作进度，供下次继续。" width="100%">
-</p>
-
-简化流程示意；插件指令与笔记整理均按需使用，没有固定顺序。
-
-- **在 App 中使用。** 添加资料、撰写或编辑笔记、查看引用来源与审核修订，无需连接 AI。点菜单栏（或系统托盘）图标会打开一个小面板，列出需要你处理的事、最近的笔记和快速记下。
-- **运用知识、编写新笔记。** 请 AI 找回相关来源与记忆，用于当前任务（`/recall`）；也能编写带引用的新笔记，或依据现有版本更新笔记，再存回 Wenlan。笔记用 `[n]` 引用来源时，文澜会拿每个引用的句子对照它的来源；引用大多对不上时，不会保存该笔记。
-- **留下你的新发现。** 保存决定或心得，以及其理由和来源；可在 App 操作，或请 AI 代存（`/capture`）。
-- **告一段落，下次继续。** 保存发现与会话记录，更新受影响的笔记，并将进度和下一步写进项目摘要 Brief（`/handoff`）。下次读取这些上下文继续工作（`/brief`）。
-
-**按目标整理既有知识：** 请沉淀（`/wenlan steep`）按你的要求整理记忆、笔记、文件夹、主题与关系；只处理需要更新的部分。[沉淀指南](docs/steep.zh-Hant.md)与[插件指令](plugin/skills/README.md)。
-
+<a id="in-everyday-use"></a>
 <a id="how-wenlan-works"></a>
 <a id="how-does-it-work"></a>
+<a id="use-your-knowledge-with-ai"></a>
+<a id="put-your-knowledge-to-work-with-ai"></a>
+<a id="if-you-already-use-claude-code-on-your-notes"></a>
+
+<a id="两套生命周期一个持续维护的知识系统"></a>
+<a id="原子记忆"></a>
+<a id="持续维护的页面"></a>
+<a id="与-obsidian-共存的本地-markdown"></a>
+<a id="持续更新知识并保留历史"></a>
+<a id="这是什么"></a>
+<a id="浏览和整理个人知识"></a>
+<a id="让知识彼此连接"></a>
+<a id="探索你的个人知识图谱"></a>
+<a id="从关键词语义与关联找回正确内容"></a>
+<a id="用-ai-延续已有知识"></a>
+<a id="让-ai-接续已有知识"></a>
+<br>
+
+## 它怎么帮你整理
+
+你的 AI 工具把你带进来的资料写成 Markdown 页面，连起相关的页面、标出引用的出处，并保持最新。
+
+<p align="center">
+  <img src="./docs/assets/wenlan-updates-history-zh-Hans.animated.svg" alt="示意流程：AI 对话、文件与文件夹（含 Obsidian）、代码和网页内容进入沉淀。它把几条记忆写成新页、合并重复的页，并更新旧页，引用会对照来源核查；锁定的页会等你点头。它也会找出新关联，处理矛盾时改用较新的说法，旧的留在记录可还原。下次再问，AI 工具会引用更新后的页面。" width="100%">
+</p>
+<p>示意图依据当前的更新行为绘制；并非 App 截图。</p>
+
+- **有出处的页面：** 引用大多对不上来源的页面，文澜不会保存。通过检查不代表内容一定正确。
+- **跟着来源更新：** 来源、记忆或引用的代码变了，依据它们的页面会被标出来等更新。
+- **AI 能改什么由你决定：** 锁定一页，AI 的每个修改都等你点头；也能还原到之前的版本。
+- **两种方式：** 你的 AI 工具边工作边写（默认），或由你选的模型在后台处理。[沉淀指南](docs/steep.md)。
+- **技能：** 把你已有的技能收进来，或找新的来装。共用的技能在一个工具里改了文字，其他工具也会跟着改，可以撤销；更大的改动会先问你。
+- **在你的 AI 工具里：** 用平常的话说，提到文澜就行。装了插件还有 `/wenlan` 快捷指令。[全部指令](plugin/skills/README.md)。
+- **在 App 里：** 不连 AI 也能加资料、改页面、看你的规则、审核修改建议。在浏览器里，文件夹和文件要从 App 或 `wenlan sources add` 添加。
+
+https://github.com/user-attachments/assets/908fb7ef-49ac-46a7-8c95-0ecae4138c38
+
+https://github.com/user-attachments/assets/5de34d88-bc24-4718-8ee7-a78f2e65038f
+
+https://github.com/user-attachments/assets/02ec8fa5-2854-429a-acea-613bc42558f7
+
+已经用 Claude Code 或 Codex 管一个笔记文件夹？继续用就好。文澜补上引用检查和每一页的修改控制。
+
+<a id="code-repository-wiki"></a>
+<a id="a-wiki-for-your-code-repository"></a>
+
+<br>
+
+## 帮代码仓库写文档
+
+在仓库里，AI 工具读代码，写一篇总览，每个部分再各写一个页面。
+
+```sh
+cd your-repo
+wenlan init
+```
+
+它会连上找到的 AI 工具，并问一次要不要每天开 pull request。装了插件，打 `/wenlan docs` 马上写出文档。
+
+- **对得回代码：** 每句重点都标出它依据的代码行；代码变了，你看得到。
+- **以 pull request 放进仓库：** 点一下按钮，或每天自动跑一次。
+- **现有文档也一起修：** 同一个 pull request 会修正仓库文档中与代码不再相符的句子。
+- **项目规则也一起送：** 项目规则会写进 `AGENTS.md`，队友的 AI 工具都读得到。
+- **保留你的修改：** 在仓库里改过的页面会保留。引用你的记忆或对话的页面不会放进去。
 
 <a id="what-wenlan-is-not"></a>
 <a id="retrieval"></a>
-<a id="从关键词语义与关联找回正确内容"></a>
 <a id="retrieval-across-words-meaning-and-connections"></a>
-
-<a id="用-ai-延续已有知识"></a>
-
-<a id="让-ai-接续已有知识"></a>
-
-<br>
-
-## 让知识活用起来
-
-资料放进文澜后，AI 就能接着用：找回带有依据的既有决定、保存新成果，并随着证据变化继续使用。
-
-<a id="if-you-already-use-claude-code-on-your-notes"></a>
-
-### 如果你已经用 Claude Code 或 Codex 管笔记
-
-继续用就好。文澜接上同一个 AI 工具，补上一个 Markdown 文件夹自己做不到的检查：引用大多和来源对不上的笔记不会保存，来源变了会标记，AI 改你写的笔记先等你审核，而且没有你同意，不会改动你原有的笔记。
-
-**适用场景：**
-
-- **开发：** 将先前的技术决定、经验与验收标准带入实现和调试。
-- **产品与网站：** 运用客户研究、定位与设计原则撰写规格或构建网页。
-- **研究与学习：** 将阅读资料与保存的发现整理成带引用的报告或可复用的学习资料。
-
-**检索与连接：** 插件会引导检索和保存；MCP 连接则提供工具供 AI 调用。
-
-- **[本地混合检索（Hybrid Retrieval）](docs/technical-foundations.md#retrieval-pipeline)**：用 SQLite FTS5 找出相同词句、BGE 向量找出相近语义（libSQL 的 DiskANN 向量索引），再以加权 RRF 合并排名；基础搜索无需 API key。
-- **图谱辅助排序：** 共享实体链接可提升相关记忆的排名，即使措辞不同也能关联。可选的 cross-encoder 重排会比较每条候选内容与问题，以调整顺序。
-- **按 Space 限定检索：** 选择 Space，将返回的知识限制在相关项目或个人资料集合内。
-
-在“设置”中开启“网页访问”开关，即可让 Claude、ChatGPT 或 Muse 等受支持的网页 AI 客户端，在你的电脑保持联网时搜索整个资料库或指定空间。允许应用时可以选“只能搜索”或“搜索和写入”；可以写入的应用还能新增、修改和删除内容，AI 应用可以在每次改动前先问你。此功能仍处于实验阶段；查询与结果会经过中继服务，详见[隐私边界](docs/PRIVACY.md#pre-release-standalone-wenlan-relay-connector)。
-
 <a id="architecture"></a>
 
 <br>
 
-## 系统架构
+## 给技术读者
 
-**共用本地知识库。** App、CLI 与 AI 工具通过 Wenlan 本地服务读写。笔记以 Markdown 保存；记忆、关系与搜索索引由本地 libSQL 管理。
-
-**技术：** 本地服务、CLI 和 MCP server 用 Rust 写成；桌面 app 用 Tauri，界面是 React 和 TypeScript。
+**共用本地知识库。** App、CLI 与连上的 AI 工具通过文澜的本地服务读写。页面以 Markdown 文件保存；记忆、关系与搜索索引存在本地 libSQL。本地服务、CLI 和 MCP server 用 Rust 写成；桌面 app 用 Tauri，界面是 React 和 TypeScript。团队服务器是在一台共用机器上跑同一个服务，每位成员的文澜和它同步共用的页面。
 
 <p align="center">
   <img src="./docs/assets/wenlan-architecture-zh-Hans.png" alt="架构示意：App 与 AI 工具共用本地知识库，后台整理模型为可选项。" width="100%">
 </p>
 
-架构示意。[检索、引用与模型](docs/technical-foundations.md)。
+- **检索：** 用 SQLite FTS5 找出相同词句、BGE 向量找出相近语义（libSQL 的 DiskANN 向量索引），再以加权 RRF 合并排名；基础搜索不需要 API key。共同实体会提高相关记忆的排名，另可启用 cross-encoder reranking 精排。选定空间就只返回该项目的内容。
+- **图谱：** 配置整理模型后，实体抽取与实体消歧会把不同来源里提到的同一人物、项目或概念连起来；用 Label Propagation（默认）或 Leiden 把相关主题分组。
+- **记忆：** 发现存成一条一条独立的小记忆，不必载入整段对话或整个页面就能找回。
 
-<a id="models-and-privacy"></a>
-
-<br>
-
-## 数据与隐私
-
-**导出知识库：** 将符合条件的笔记导出为 Open Knowledge Format（OKF）知识库。
-
-云端 AI 客户端可能会把找回的知识传给其服务商，云端模型也会收到它处理所需的内容。本地存储不代表这些交互都留在本机。使用统计默认关闭。
-
-[文件位置、备份与卸载](docs/setup-and-data.zh-Hans.md#backup-and-removal) · [联网与隐私详情](docs/PRIVACY.md#when-wenlan-reaches-the-network)。
+[检索、引用与模型](docs/technical-foundations.md)。
 
 <a id="evaluation"></a>
 
-<br>
-
-## 评估
+### 评估
 
 这些 LongMemEval（LME）测量结果评估的是已存知识的检索，不是 AI 回答质量。Recall@5 表示相关资料出现在前五条结果中的比例。
 
@@ -304,11 +253,28 @@ Codex 中用 `$recall`；只用 MCP 的工具，直接请它先查文澜。Grok 
 | LME_S (deep, 90 Q) | 87.7% | 0.815 | 0.822 |
 <!-- EVAL_SNAPSHOT_END -->
 
-一万篇笔记的测试（生成的测试笔记，M2 Pro 16 GB，v0.20.0）：App 搜索 11 到 50 毫秒，重启不到 0.3 秒，内存峰值约 1.2 GB。0.20.1 修好搜索后，AI 工具在同一个资料库里找到了全部 30 个罕见测试字词。
+一万个页面的测试（生成的测试页面，M2 Pro 16 GB，v0.20.0）：App 搜索 11 到 50 毫秒，重启不到 0.3 秒，内存峰值约 1.2 GB。0.20.1 修好搜索后，AI 工具在同一个资料库里找到了全部 30 个罕见测试字词。
 
-在 0.20.2 导入一万篇笔记的 Obsidian 仓库（虚构的笔记，M2 Pro Mac 16 GB，debug build，由 Claude Code 写笔记）：15 秒后可以搜索，约 2 分钟写出第一篇笔记，约 4 分钟写出 8 篇带引用的笔记。
+在 0.20.2 导入一万篇笔记的 Obsidian 仓库（虚构的笔记，M2 Pro Mac 16 GB，debug build，由 Claude Code 写页面）：15 秒后可以搜索，约 2 分钟写出第一个页面，约 4 分钟写出 8 个带引用的页面。
 
 [评估方法与基准详情](docs/eval/README.md)。
+
+<a id="models-and-privacy"></a>
+<a id="data-and-privacy"></a>
+
+<br>
+
+## 数据与隐私
+
+- 页面是你电脑上的 Markdown 文件，只会去你让它去的地方。
+- 用团队服务器时，只有共用空间里的页面会送过去。记忆、来源和其他空间都留在你的电脑。
+- 符合条件的页面可以导出为 Open Knowledge Format（OKF）文件夹。
+- 云端 AI 工具可能会把找回的内容传给它的服务商，云端模型也会收到它处理的内容，所以本地存储不代表这些交互都留在本机。
+- 使用统计默认关闭。
+
+**网页访问（实验中）：** 在“设置”中开启“网页访问”，就能让 Claude、ChatGPT 或 Muse 等网页 AI 客户端，在你的电脑保持在线时搜索整个资料库或指定空间，并读取你的规则和技能。允许应用时可以选“只能搜索”或“搜索和写入”；可以写入的应用还能新增、修改和删除内容，AI 应用可以在每次改动前先问你。查询与结果会经过中继服务，详见[隐私边界](docs/PRIVACY.md#pre-release-standalone-wenlan-relay-connector)。
+
+[文件位置、备份与移除](docs/setup-and-data.zh-Hans.md#backup-and-removal) · [联网与隐私详情](docs/PRIVACY.md#when-wenlan-reaches-the-network)。
 
 <a id="learn-more"></a>
 <a id="whats-new"></a>
@@ -324,6 +290,7 @@ Codex 中用 `$recall`；只用 MCP 的工具，直接请它先查文澜。Grok 
 - [本地文件、备份与离线使用](docs/setup-and-data.zh-Hans.md)
 - [隐私](docs/PRIVACY.md)
 - [Doctor 与问题反馈](https://wenlan.app/docs/diagnostics-and-issue-reports)
+- [团队服务器](docs/team-server.md)
 - [每次发布的更新记录](CHANGELOG.md)
 - [完整文档索引](docs/README.md)
 
@@ -357,4 +324,4 @@ Codex 中用 `$recall`；只用 MCP 的工具，直接请它先查文澜。Grok 
 
 ## 源流与同类项目
 
-Wenlan 名称来自文澜阁，产品方向承接 LLM-wiki 与 agent-memory 脉络：[Karpathy 的 LLM-wiki note](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f)、[Rohitg00 的提案](https://gist.github.com/rohitg00/2067ab416f7bbe447c1977edaaa681e2)和 [nashsu/llm_wiki](https://github.com/nashsu/llm_wiki)。
+Wenlan 名称来自文澜阁，产品方向承接 LLM-wiki 与 agent-memory 脉络：[Karpathy 的 LLM-wiki note](https://gist.github.com/karpathy/442a6bf555914893e9891c11519de94f)、[Rohitg00 的提案](https://gist.github.com/rohitg00/2067ab416f7bbe447c1977edaaa681e2)和 [nashsu/llm_wiki](https://github.com/nashsu/llm_wiki)。代码文档方面，最接近的同类项目是 [OpenWiki](https://github.com/langchain-ai/openwiki)；文澜每天开 pull request 的做法参考了它。

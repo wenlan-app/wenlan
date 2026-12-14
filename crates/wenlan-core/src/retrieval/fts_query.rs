@@ -10,13 +10,13 @@
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-/// FTS5 operator characters that trigger a syntax error when unquoted.
-/// `+` and `-` are phrase operators; `*` is a prefix wildcard;
-/// `(` `)` group subexpressions; `:` selects a column; `^` boosts a token;
-/// `"` is a phrase delimiter; `{` `}` `[` `]` `~` `\` are reserved.
-const FTS5_SPECIAL_CHARS: &[char] = &[
-    '"', '*', '(', ')', ':', '^', '+', '-', '{', '}', '[', ']', '~', '\\',
-];
+/// Whether FTS5 accepts `c` inside an unquoted word. Every other ASCII
+/// character is an operator (`+` `-` `*` `(` `)` `:` `^` `"` ...) or a syntax
+/// error outright (`` ` `` `.` `'` `/` `#` ...), so a token holding one must be
+/// quoted. Non-ASCII characters (CJK, accents, emoji) are word characters.
+fn fts5_bareword_char(c: char) -> bool {
+    !c.is_ascii() || c.is_ascii_alphanumeric() || c == '_' || c == '\u{1a}'
+}
 
 /// Bare-keyword tokens that FTS5 interprets as operators.
 const FTS5_KEYWORDS: &[&str] = &["AND", "OR", "NOT", "NEAR"];
@@ -100,8 +100,9 @@ pub fn selective_fts_weight(
 /// Sanitize a raw user query for safe use in an FTS5 `MATCH` expression.
 ///
 /// Each whitespace-delimited token is examined. A token is "unsafe" when it
-/// contains any FTS5-significant character (`"`, `*`, `(`, `)`, `:`, `^`,
-/// `+`, `-`, `{`, `}`, `[`, `]`, `~`, `\\`) OR is a bare FTS5 keyword
+/// contains any ASCII character FTS5 does not take in a bare word (operators
+/// such as `"` `*` `(` `)` `:` `^` `+` `-`, and punctuation such as `` ` ``,
+/// `.`, `'` and `/`, which are syntax errors) OR is a bare FTS5 keyword
 /// (`AND`, `OR`, `NOT`, `NEAR`) case-sensitively. Unsafe tokens are wrapped
 /// in double-quotes after escaping interior `"` as `""`, making FTS5 treat
 /// the entire token as a literal phrase.
@@ -118,8 +119,8 @@ pub fn sanitize_fts_query(raw: &str) -> String {
 
     raw.split_whitespace()
         .map(|token| {
-            let needs_quoting = token.chars().any(|c| FTS5_SPECIAL_CHARS.contains(&c))
-                || FTS5_KEYWORDS.contains(&token);
+            let needs_quoting =
+                !token.chars().all(fts5_bareword_char) || FTS5_KEYWORDS.contains(&token);
             if needs_quoting {
                 // Escape interior double-quotes by doubling them, then wrap.
                 let escaped: String = token
@@ -169,6 +170,25 @@ pub fn build_relaxed_or(raw: &str, stopwords: &HashSet<&str>) -> Option<String> 
     let parts: Vec<String> = survivors.into_iter().map(sanitize_fts_query).collect();
 
     Some(parts.join(" OR "))
+}
+
+/// The page-search FTS queries tried in order when hardening is on.
+///
+/// First every word (sanitized AND). When that finds nothing, any one of the
+/// non-stopword words ([`build_relaxed_or`], each survivor sanitized, so no
+/// operator can reach `MATCH`). A natural question almost never has every one
+/// of its words on a page, so without the second query page search fell back
+/// to the page vector alone, which only sees a page's first 1,500 characters.
+/// Overlong queries (>128 tokens) skip FTS entirely.
+pub fn hardened_page_fts_queries(query: &str) -> Vec<String> {
+    if fts_length_exceeded(query, 128) {
+        return Vec::new();
+    }
+    let mut queries = vec![sanitize_fts_query(query)];
+    if let Some(or) = build_relaxed_or(query, stopwords()) {
+        queries.push(or);
+    }
+    queries
 }
 
 #[cfg(test)]
@@ -258,6 +278,38 @@ mod tests {
     }
 
     #[test]
+    fn sanitize_quotes_every_token_fts5_cannot_take_bare() {
+        // Backticks, dots, apostrophes and slashes are FTS5 syntax errors
+        // unquoted, as are the operators: each such token becomes a phrase.
+        for token in [
+            "`cargo`",
+            "config.toml",
+            "queue's",
+            "a/b",
+            "#12",
+            "x=1",
+            "foo*",
+            "-merge",
+            "merge:",
+            "(merge)",
+            "\"merge\"",
+        ] {
+            let out = sanitize_fts_query(&format!("{token} queue"));
+            let first = out.split(' ').next().unwrap();
+            assert!(
+                first.starts_with('"') && first.ends_with('"') && first.len() > 2,
+                "{token:?} must be quoted; got {out:?}"
+            );
+            assert!(out.ends_with(" queue"), "{out:?}");
+        }
+        // Word characters, CJK and accents stay bare.
+        assert_eq!(
+            sanitize_fts_query("snake_case 合併佇列 naïve"),
+            "snake_case 合併佇列 naïve"
+        );
+    }
+
+    #[test]
     fn sanitize_empty_in_empty_out() {
         assert_eq!(sanitize_fts_query(""), "");
     }
@@ -323,6 +375,41 @@ mod tests {
             .join(" ");
         // Exactly 128 tokens: NOT exceeded (strictly greater than)
         assert!(!fts_length_exceeded(&q, 128));
+    }
+
+    // ── hardened_page_fts_queries ──────────────────────────────────────────
+
+    #[test]
+    fn page_fts_queries_try_all_words_then_any_word() {
+        let qs = hardened_page_fts_queries("how do we gate the merge queue");
+        assert_eq!(qs.len(), 2, "{qs:?}");
+        assert_eq!(qs[0], "how do we gate the merge queue");
+        assert!(qs[1].contains(" OR "), "{qs:?}");
+        assert!(qs[1].contains("merge") && qs[1].contains("queue"), "{qs:?}");
+    }
+
+    #[test]
+    fn page_fts_or_fallback_keeps_operators_quoted() {
+        let qs = hardened_page_fts_queries("C++ NOT 2026-12-15 release");
+        assert_eq!(qs.len(), 2, "{qs:?}");
+        for q in &qs {
+            for bare in ["NOT", "C++", "2026-12-15"] {
+                assert!(
+                    !q.split_whitespace().any(|t| t == bare),
+                    "bare {bare} reached MATCH: {q}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn page_fts_single_word_or_overlong_query() {
+        assert_eq!(
+            hardened_page_fts_queries("roadmap"),
+            vec!["roadmap".to_string()]
+        );
+        let long = "word ".repeat(129);
+        assert!(hardened_page_fts_queries(&long).is_empty());
     }
 
     // ── build_relaxed_or ──────────────────────────────────────────────────

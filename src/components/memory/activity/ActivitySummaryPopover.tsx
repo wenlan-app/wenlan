@@ -7,7 +7,8 @@ import type { ActivityResponse, RegisteredSource } from "../../../lib/tauri";
 import { relativeTime } from "../../../lib/relativeTime";
 import { assetCount, assetProgress, assetSentence, knownAssets, onDemandPagesWaiting, type KnownActivityAsset, type KnownActivityAssetKind } from "../../../lib/activitySentence";
 
-import { ACTIVITY_ASSET_ORDER } from "./activityPresentation";
+import { ACTIVITY_SUMMARY_ASSETS } from "./activityPresentation";
+import { NoModelLine, noModelUsable } from "./ActivityNow";
 import { AskAiCopyButton, useAskAiCommand } from "../askAi/AskAiHint";
 const ASSET_COLOR: Record<KnownActivityAssetKind, string> = {
   memories: "var(--mem-accent-indigo)",
@@ -108,11 +109,14 @@ export default function ActivitySummaryPopover({ id, activity, isError, firstAct
             </p>
           )}
           <div className="mem-activity-summary-list">
-            {ACTIVITY_ASSET_ORDER.map((kind) => {
+            {ACTIVITY_SUMMARY_ASSETS.map((kind) => {
               const asset = byKind.get(kind);
               return asset ? <AssetRow key={kind} activity={activity} asset={asset} /> : null;
             })}
           </div>
+          {noModelUsable(activity) !== "none" && (
+            <NoModelLine down={noModelUsable(activity) === "down"} className="mem-activity-summary-description" testId="activity-summary-no-model" />
+          )}
         </>
       )}
       <footer className="mem-activity-summary-footer">

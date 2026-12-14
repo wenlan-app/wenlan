@@ -174,3 +174,41 @@ async fn a_forget_is_logged_once_with_who_asked() {
     let lines = logs.matching("INFO", &["[forget]", SOURCE_ID, "forgotten by codex"]);
     assert_eq!(lines.len(), 1, "{:?}", logs.lines());
 }
+
+async fn listed(db: &MemoryDB, confirmed: Option<bool>) -> bool {
+    db.list_filtered_held_scoped(
+        Some("memory"),
+        None,
+        &ReadScope::Global,
+        confirmed,
+        false,
+        50,
+    )
+    .await
+    .unwrap()
+    .iter()
+    .any(|row| row.source_id == SOURCE_ID)
+}
+
+/// The memory list (`wenlan memories`, the app's Recent memories) leaves a
+/// forgotten memory out, as recall does, and lists it again once restored.
+#[tokio::test]
+async fn a_forgotten_memory_leaves_the_memory_list_and_restore_lists_it_again() {
+    let (db, _tmp) = test_db().await;
+    db.upsert_documents(vec![memory_doc()]).await.unwrap();
+    assert!(listed(&db, None).await);
+    db.forget_memory(SOURCE_ID, "person", "not true")
+        .await
+        .unwrap();
+    for confirmed in [None, Some(true), Some(false)] {
+        assert!(
+            !listed(&db, confirmed).await,
+            "a forgotten memory is not listed (confirmed {confirmed:?})"
+        );
+    }
+    assert!(db
+        .restore_forgotten_memory(SOURCE_ID, "person")
+        .await
+        .unwrap());
+    assert!(listed(&db, None).await);
+}

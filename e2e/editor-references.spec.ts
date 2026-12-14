@@ -3,7 +3,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { installTauriMock } from './tauriMock';
 import { createSpacesNavigationFixture } from './fixtures/spacesNavigation';
 import { createReviewDecisionFixture } from './fixtures/reviewDecisions';
-import { showWikiFolders } from './helpers/wikiWorkspace';
+import { openWikiNote } from './helpers/wikiWorkspace';
 import { openPrimaryDestination, openSourceLibrary } from './helpers/primaryNavigation';
 
 const body = '# Three references\n\nRead [城市散步](#concept:linked-page), [討論記憶](#memory:linked-memory), and the imported source [1].\n';
@@ -31,11 +31,8 @@ async function openReferences(page: Page, withAuthorship = false) {
     });
   }
   await page.goto('/');
-  await openPrimaryDestination(page, 'Wiki');
-  const directory = await showWikiFolders(page);
-  const panel = directory.locator('.notes-list-panel');
-  await panel.getByRole('button', { name: 'Work', exact: true }).click();
-  await panel.getByRole('button', { name: 'Open Three references', exact: true }).click();
+  await openPrimaryDestination(page, 'Docs');
+  await openWikiNote(page, 'Three references');
   const editor = page.getByRole('textbox', { name: 'Page editor', exact: true });
   await expect(editor).toBeEditable();
   await page.mouse.move(1, 1);
@@ -66,7 +63,7 @@ test('page, memory and source previews share rendering without changing Markdown
   await sourceLink.hover();
   const sourcePreview = page.locator('[data-reference-preview]');
   await expect(sourcePreview).toContainText('A local imported source excerpt.');
-  await expect(sourcePreview).toContainText(/unverified/i);
+  await expect(sourcePreview).toContainText(/not confirmed by its source/i);
   expect(controller.calls().filter(call => ['open_file', 'plugin:shell|open', 'update_page'].includes(call.command))).toEqual([]);
   expect(controller.calls().filter(call => call.command === 'get_page_explicit_browse' && (call.args as { id?: string }).id === 'linked-page')).toEqual([]);
   const raw = await editor.evaluate(el => (el as unknown as { cmTile: { root: { view: { state: { doc: { toString(): string } } } } } }).cmTile.root.view.state.doc.toString());
@@ -179,7 +176,7 @@ for (const theme of ['light', 'dark'] as const) {
     await expect(citation).toHaveCSS('text-decoration-line', 'underline');
     await page.screenshot({ path: testInfo.outputPath(`quiet-authorship-${theme}.png`) });
     await citation.hover();
-    await expect(page.locator('[data-reference-preview]')).toContainText(/unverified/i);
+    await expect(page.locator('[data-reference-preview]')).toContainText(/not confirmed by its source/i);
     expect(controller.calls().filter(call => call.command === 'update_page')).toEqual([]);
   });
 }

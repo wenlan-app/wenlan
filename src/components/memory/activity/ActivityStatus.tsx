@@ -21,6 +21,8 @@ interface ActivityStatusProps {
   /** Opens a source that cannot be reached, or the whole source list for
    *  null. Without it, Activity does not check sources. */
   readonly onOpenSource?: (source: RegisteredSource | null) => void;
+  /** Something on Activity waits for the person (UX-HOME-8): a small dot. */
+  readonly needsYou?: boolean;
 }
 
 export default function ActivityStatus({
@@ -28,6 +30,7 @@ export default function ActivityStatus({
   current = false,
   compact = false,
   onOpenSource,
+  needsYou = false,
 }: ActivityStatusProps) {
   const { t } = useTranslation();
   const query = useActivity();
@@ -60,24 +63,22 @@ export default function ActivityStatus({
     };
   }, [expanded]);
   const measuredActivity = isError ? undefined : activity;
-  const failed = measuredActivity?.assets.some((asset) =>
-    asset.steps.some((step) => step.failed > 0),
-  ) ?? false;
+  // The warning shows only when the person has to act: a folder Wenlan cannot
+  // reach. Items background work gave up on need no one, and a library with
+  // no model still works through the person's AI tools, so neither raises it.
   // On demand (`off`) runs nothing in the background, so pending steps there
   // wait for the user's AI tool and must not read as Steeping.
   const running = measuredActivity !== undefined && measuredActivity.state !== "off" && measuredActivity.assets.some((asset) =>
     asset.steps.some((step) => step.state === "running"),
   );
-  const stateWord = failed
-    ? t("activityStatus.state.failed")
-    : running
-      ? t("activityStatus.state.organizing")
-      : undefined;
+  const stateWord = running ? t("activityStatus.state.organizing") : undefined;
   const brokenLabel = broken.length > 0
     ? t("activityStatus.sourcesBroken", { count: broken.length })
     : undefined;
-  const attention = failed || brokenLabel !== undefined;
-  const label = brokenLabel ?? (stateWord === undefined
+  const attention = brokenLabel !== undefined;
+  // Something waits on Activity (UX-HOME-8): the row goes straight there.
+  const opensView = needsYou && !attention;
+  const label = brokenLabel ?? (needsYou ? t("activityStatus.needsYou") : undefined) ?? (stateWord === undefined
     ? t("main.activity")
     : t("activityStatus.buttonLabel", { state: stateWord }));
 
@@ -114,14 +115,20 @@ export default function ActivityStatus({
         ref={triggerRef}
         type="button"
         data-testid="activity-status"
-        data-state={failed ? "failed" : brokenLabel ? "source" : running ? "organizing" : undefined}
+        data-state={brokenLabel ? "source" : running ? "organizing" : undefined}
         aria-current={current ? "page" : undefined}
         aria-label={label}
         title={label}
-        aria-haspopup="dialog"
-        aria-expanded={expanded}
+        aria-haspopup={opensView ? undefined : "dialog"}
+        aria-expanded={opensView ? undefined : expanded}
         aria-controls={expanded ? summaryId : undefined}
         onClick={(event) => {
+          // What waits for the person is on the Activity view, not the summary card.
+          if (opensView) {
+            setExpanded(false);
+            onOpenActivity();
+            return;
+          }
           // Safari does not focus buttons on pointer activation. Keep Escape local.
           event.currentTarget.focus();
           setExpanded((open) => !open);
@@ -150,6 +157,7 @@ export default function ActivityStatus({
           />
         )}
         {!compact && <span aria-hidden="true" className="mem-activity-status-label">{brokenLabel ?? t("main.activity")}</span>}
+        {needsYou && !attention ? <span aria-hidden="true" className="mem-activity-needs-dot" data-testid="activity-needs-you" /> : null}
       </button>
       {expanded && (
         <ActivitySummaryPopover

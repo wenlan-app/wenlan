@@ -25,8 +25,48 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "search_pages",
     "search_entities_cmd",
     "list_spaces",
+    // Library-derived working rules are off in Review. The read still belongs
+    // to shared navigation because every Space page asks it before deciding
+    // whether the one-time panel exists.
+    "get_skills_from_library_enabled",
+    "list_space_rules_suggestions",
+    "accept_space_rules",
+    "decline_space_rules",
+    "set_skills_from_library",
+    "get_weekly_rules_enabled",
+    "set_weekly_rules",
+    "refresh_skills",
+    "undo_space_rules",
+    "list_skill_suggestions",
+    "apply_skill_suggestion",
+    "dismiss_skill_suggestion",
+    "undo_skill_suggestion",
+    "list_skill_borrow_records",
+    "get_rules_delivery",
+    "get_space_rules",
+    // The fixture keeps no saved rule, so no rules page offers Remove; the
+    // command still answers.
+    "remove_saved_rule",
+    // Skills › Find skills: the fixture answers with example skills, never
+    // skills.sh, and keeps what was installed for the session only.
+    "skills_search",
+    "skills_preview",
+    "skills_install",
+    "skills_installed",
+    "rules_setup_held_skills",
+    "skills_refresh",
+    "skills_scan_local",
+    "skills_import_local",
+    "skills_set_additions",
+    "skills_set_scope",
+    "skills_remove",
+    "skills_remove_preview",
     // What this Wenlan shares with people; the fixture shares nothing.
     "list_shares",
+    // Spaces lists the pages of teams this person joined; the fixture joined none.
+    "team_joined_library",
+    // Page Info asks where the page was sent; the fixture sent nothing.
+    "team_library_sent",
     // Home asks once about AI changes to a newly linked Obsidian vault; the
     // fixture links none, so no question shows.
     "list_linked_vaults",
@@ -48,6 +88,7 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "list_onboarding_milestones",
     "acknowledge_onboarding_milestone",
     "get_briefing",
+    "get_space_brief",
     "get_pending_contradictions",
     "get_truth_status",
     "active_import_batches_cmd",
@@ -87,6 +128,9 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     // Isolated in-memory folders; these never touch a native knowledge root.
     "knowledge_folders_list",
     "knowledge_folder_create",
+    // The one-time "a folder per Space" question; the fixture says it was
+    // already answered no, so nothing moves and no question shows.
+    "get_space_folders",
     "page_move",
     "list_pages",
     "get_page",
@@ -121,9 +165,7 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "list_code_basis_pending",
     "confirm_page_code_basis",
     "remove_page_code_basis",
-    "get_page_code_basis_cited",
-    "read_code_lines",
-    "read_git_blob_lines",
+    "get_page_code_basis_lines",
     "get_page_revisions",
     "get_page_sources",
     // Fixtures have no AI conversations; both answer with the quiet shape.
@@ -131,6 +173,8 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "get_session_detail",
     // Fixtures keep no originals: no page names one.
     "get_page_original",
+    // Fixtures give no page a look.
+    "get_page_look",
     // Fixtures have no things: the list is empty and no id resolves.
     "list_things",
     // Home's "not written yet" line: the fixture sets nothing aside.
@@ -150,6 +194,12 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "undo_nights",
     "get_old_memory_pass",
     "undo_old_memory_pass",
+    "get_ai_memory_import",
+    "start_ai_memory_import",
+    "stop_ai_memory_import",
+    "undo_ai_memory_tool",
+    "follow_ai_memory_tool",
+    "tell_ai_memory_import",
     "answer_thing_map_proposal",
     "list_registered_sources",
   ],

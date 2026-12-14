@@ -116,6 +116,38 @@ printf '%s\n' "$case_dir/Downloads/Wenlan.app/Contents/MacOS/wenlan-mcp" \
 assert_eq 'the path the app recorded wins over the /Applications bundle' \
     "BIN:recorded:${agent_args}tool-arg" "$(run_runner)"
 
+# The installed links and builds/current identify the same dev build.
+# The app can re-record its older bundle at any time.
+new_case
+make_bin "$home/.wenlan-dev/builds/version with spaces/wenlan-mcp" active-dev
+make_bin "$home/.wenlan-dev/builds/version with spaces/wenlan-server" active-server
+ln -s "version with spaces" "$home/.wenlan-dev/builds/current"
+mkdir -p "$home/.wenlan/bin"
+ln -s "$home/.wenlan-dev/builds/version with spaces/wenlan-mcp" "$home/.wenlan/bin/wenlan-mcp"
+ln -s "$home/.wenlan-dev/builds/version with spaces/wenlan-server" "$home/.wenlan/bin/wenlan-server"
+make_bin "$case_dir/old app/wenlan-mcp" old-app
+printf '%s\n' "$home/.wenlan/bin/wenlan-mcp" > "$case_dir/$recorded_file"
+assert_eq 'active dev pair runs through the installed link' \
+    "BIN:active-dev:${agent_args}tool-arg" "$(run_runner)"
+printf '%s\n' "$case_dir/old app/wenlan-mcp" > "$case_dir/$recorded_file"
+assert_eq 'active dev pair still wins after the old app rewrites its path' \
+    "BIN:active-dev:${agent_args}tool-arg" "$(run_runner)"
+make_bin "$case_dir/dev override" override
+assert_eq 'explicit override still wins over the active dev pair' \
+    "BIN:override:${agent_args}tool-arg" "$(run_runner WENLAN_MCP_DEV_BIN="$case_dir/dev override")"
+make_bin "$plugin/run/wenlan-mcp.local" local
+assert_eq 'sibling override still wins over the active dev pair' \
+    "BIN:local:${agent_args}tool-arg" "$(run_runner)"
+rm "$plugin/run/wenlan-mcp.local"
+rm "$home/.wenlan/bin/wenlan-server"
+make_bin "$case_dir/other-server" other-server
+ln -s "$case_dir/other-server" "$home/.wenlan/bin/wenlan-server"
+assert_eq 'a server link to a different build keeps the recorded app first' \
+    "BIN:old-app:${agent_args}tool-arg" "$(run_runner)"
+rm "$home/.wenlan/bin/wenlan-server"
+assert_eq 'a missing server link keeps the recorded app first' \
+    "BIN:old-app:${agent_args}tool-arg" "$(run_runner)"
+
 new_case
 make_bin "$case_dir/Program Files/Wenlan/wenlan-mcp.exe" recorded
 make_bin "$case_dir/$installed" installed
@@ -241,6 +273,30 @@ make_bin "$case_dir/$installed" installed
 printf '#!/bin/sh\necho NO-EXEC-BIT\n' > "$case_dir/dev-file"
 assert_eq 'a non-executable WENLAN_MCP_DEV_BIN is skipped' \
     "BIN:installed:${agent_args}tool-arg" "$(run_runner WENLAN_MCP_DEV_BIN="$case_dir/dev-file")"
+
+# The `plugin` tool profile: passed only to a binary whose --help lists it.
+make_profile_bin() {
+    mkdir -p "$(dirname "$1")"
+    if [ "$2" = knows ]; then
+        printf '#!/bin/sh\ncase "$1" in --help) echo "      --tool-profile <P>  [possible values: standard, daily, plugin, query-only]";; *) echo "BIN:$*";; esac\n' > "$1"
+    else
+        printf '#!/bin/sh\ncase "$1" in --help) echo "      --tool-profile <P>  [possible values: standard, daily, query-only]";; *) echo "BIN:$*";; esac\n' > "$1"
+    fi
+    chmod +x "$1"
+}
+
+new_case
+make_profile_bin "$case_dir/$installed" knows
+assert_eq 'a binary that lists the plugin profile is started with it'     "BIN:${agent_args}--tool-profile plugin tool-arg" "$(run_runner)"
+
+new_case
+make_profile_bin "$case_dir/$installed" old
+assert_eq 'a binary that does not list the plugin profile is started without the flag'     "BIN:${agent_args}tool-arg" "$(run_runner)"
+
+new_case
+make_profile_bin "$case_dir/$installed" knows
+out="$(env -i HOME="$home" PATH="$path_dir:/usr/bin:/bin" WENLAN_APP_DIRS="$apps" bash "$runner" --tool-profile daily 2>&1)"
+assert_eq 'a caller-supplied --tool-profile is kept and not doubled'     "BIN:${agent_args}--tool-profile daily" "$out"
 
 rm -rf "$plugin/run/wenlan-mcp.local"
 

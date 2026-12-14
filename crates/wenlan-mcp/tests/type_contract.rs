@@ -125,6 +125,8 @@ async fn captured_body(mock: &MockServer) -> serde_json::Value {
 
 fn sample_search_result() -> SearchResult {
     SearchResult {
+        on_hold: None,
+        matched_section: None,
         basis: Vec::new(),
         code_basis: Vec::new(),
         id: "1".into(),
@@ -198,6 +200,7 @@ fn sample_memory(source_id: &str) -> MemoryItem {
         merged_from: None,
         session_id: None,
         conversation_text: false,
+        on_hold: None,
     }
 }
 
@@ -316,6 +319,7 @@ async fn create_relation_successful_preflight_maps_source_into_post() {
         .respond_with(
             ResponseTemplate::new(200).set_body_json(MemoryDetailResponse {
                 memory: Some(sample_memory(source_id)),
+                also_from: Vec::new(),
             }),
         )
         .mount(&mock)
@@ -666,6 +670,7 @@ async fn t8b_confirm_memory_reports_missing_row() {
         .respond_with(ResponseTemplate::new(200).set_body_json(&ConfirmResponse {
             confirmed: true,
             updated: true,
+            rule_plan: None,
         }))
         .mount(&hit_mock)
         .await;
@@ -684,6 +689,7 @@ async fn t8b_confirm_memory_reports_missing_row() {
         .respond_with(ResponseTemplate::new(200).set_body_json(&ConfirmResponse {
             confirmed: true,
             updated: false,
+            rule_plan: None,
         }))
         .mount(&miss_mock)
         .await;
@@ -695,6 +701,26 @@ async fn t8b_confirm_memory_reports_missing_row() {
             .expect("confirm_memory_impl failed for updated=false"),
     );
     assert_eq!(miss_text, "Memory mem_miss not found.");
+
+    // After the rule move, a tool's confirm of a preference is a rule plan.
+    let (plan_mock, plan_client) = setup().await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/confirm/mem_pref"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(&ConfirmResponse {
+            confirmed: false,
+            updated: true,
+            rule_plan: Some("plan_1".into()),
+        }))
+        .mount(&plan_mock)
+        .await;
+    let plan_text = text_of(
+        &make_server(plan_client)
+            .confirm_memory_impl("mem_pref")
+            .await
+            .expect("confirm_memory_impl failed for a rule plan"),
+    );
+    assert!(plan_text.contains("plan_1"), "{plan_text}");
+    assert!(plan_text.contains("not confirmed"), "{plan_text}");
 }
 
 #[tokio::test]
@@ -1260,6 +1286,8 @@ fn sample_pending_revision_item(target: &str, rev: &str) -> PendingRevisionItem 
         target_kind: wenlan_types::responses::RevisionTargetKind::Memory,
         grounded_in: None,
         review_reason: None,
+        follows_title: None,
+        edited_by: None,
     }
 }
 
@@ -1637,6 +1665,7 @@ async fn t_list_pending_uses_post_with_confirmed_false() {
             content: String::new(),
             is_archived: false,
             conversation_text: false,
+            on_hold: None,
         }],
     };
 

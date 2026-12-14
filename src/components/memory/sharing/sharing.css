@@ -2,7 +2,7 @@
    under a shared title. No divider lines, restrained radii. */
 .share-dialog { margin:auto;inset:0;background:var(--mem-bg);color:var(--mem-text);border:1px solid var(--mem-border);border-radius:var(--mem-r-10);padding:24px;width:min(460px,calc(100vw - 32px));font:14px/1.55 var(--mem-font-body); }
 .share-dialog::backdrop { background:rgba(0,0,0,.35); }
-.share-dialog h2 { margin:0 0 16px;font-size:18px;font-weight:500;overflow-wrap:anywhere; }
+.share-dialog h2 { margin:0 0 16px;font-size:18px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
 .share-dialog form, .share-members { display:flex;flex-direction:column;gap:14px; }
 .share-field { display:flex;flex-direction:column;gap:6px; }
 .share-label { color:var(--mem-text-secondary);font-size:13px; }
@@ -24,6 +24,7 @@
 .share-dialog button { white-space:nowrap;font:inherit;cursor:pointer; }
 .share-dialog button:disabled { opacity:.45;cursor:default; }
 .share-primary { border:0;background:var(--mem-accent-indigo);color:var(--mem-text-on-accent);padding:8px 14px;border-radius:var(--mem-r-5); }
+.share-primary:disabled { opacity:1;background:transparent;border:1px solid var(--mem-border);color:var(--mem-text-tertiary);padding:7px 13px;cursor:not-allowed; }
 .share-secondary { border:1px solid var(--mem-border);background:transparent;color:var(--mem-text);padding:7px 12px;border-radius:var(--mem-r-5); }
 .share-danger { border:0;background:transparent;color:var(--mem-danger);padding:8px 0; }
 .share-link { border:0;background:transparent;color:var(--mem-text-secondary);padding:0;text-decoration:underline;text-underline-offset:3px; }
@@ -44,3 +45,54 @@
 .page-detail-shared-line { margin: 0 0 8px; }
 .shared-conflict-line { flex-wrap:wrap;row-gap:4px;color:var(--mem-text); }
 .shared-conflict-line .share-link { color:var(--mem-text-secondary); }
+.team-member-name { min-width:0;overflow-wrap:anywhere; }
+.team-access { padding:5px 6px; }
+.team-issued { gap:6px; }
+.team-issued-head { display:flex;align-items:center;justify-content:space-between;gap:12px; }
+.team-issued-title { font-weight:500; }
+.team-issued-tool-hint { white-space:nowrap;font-size:12px;letter-spacing:-.01em; }
+.team-issued-done { display:flex;justify-content:flex-end; }
+.team-code { font-family:var(--mem-font-mono);font-size:13px;width:100%;box-sizing:border-box; }
+.team-space-access { display:flex;flex-direction:column;gap:6px; }
+.team-space-access-choice { display:flex;align-items:center;gap:8px;min-height:34px;font-size:14px; }
+.team-space-access-choice .team-access { margin-left:auto; }
+.team-space-access-people { list-style:none;margin:0 0 0 26px;padding:0;display:flex;flex-direction:column;gap:4px; }
+.team-space-access-people li { display:flex;align-items:center;gap:8px;min-height:34px;font-size:14px; }
+.team-space-access-people .team-member-name { flex:1; }
+.team-space-access-add { max-width:260px; }
+.team-menu { position:relative; }
+.team-menu-button { border:0;background:transparent;color:var(--mem-text-secondary);width:28px;height:28px;border-radius:var(--mem-r-5);cursor:pointer;font:inherit;font-size:18px;line-height:1; }
+.team-menu-button:hover { background:var(--mem-hover);color:var(--mem-text); }
+.team-menu-list { position:fixed;z-index:20;min-width:240px;max-width:min(300px,calc(100vw - 16px));margin:0;padding:4px;list-style:none;background:var(--mem-surface);border:1px solid var(--mem-border);border-radius:var(--mem-r-5);box-shadow:0 8px 24px rgba(0,0,0,.18); }
+.team-menu .team-menu-list li { display:block;min-height:0;font-size:inherit; }
+.team-menu-list button { display:block;width:100%;text-align:left;border:0;background:transparent;color:var(--mem-text);padding:7px 10px;border-radius:var(--mem-r-5);font:inherit;cursor:pointer;white-space:nowrap; }
+.team-menu-list button:hover { background:var(--mem-hover); }
+.team-menu-list button[data-danger="true"] { color:var(--mem-danger); }
+.team-menu-list button.team-menu-two-line { display:flex;flex-direction:column;gap:2px;white-space:normal; }
+.team-menu-sub { color:var(--mem-text-secondary);font-size:12.5px;line-height:1.35; }
+.team-menu .team-menu-list li.team-menu-separator { height:1px;margin:4px;background:var(--mem-border);list-style:none; }
+.share-ways, .share-rows { list-style:none;margin:0;padding:0;display:flex;flex-direction:column; }
+.share-way { display:flex;width:100%;align-items:center;justify-content:space-between;gap:12px;border:0;background:transparent;color:var(--mem-text);padding:12px 8px;margin:0 -8px;width:calc(100% + 16px);border-radius:var(--mem-r-5);text-align:left; }
+.share-way:hover:not(:disabled) { background:var(--mem-hover); }
+.share-way:focus-visible, .share-dialog .share-link:focus-visible { outline:2px solid var(--mem-focus-ring);outline-offset:2px; }
+.share-way-text { display:flex;flex-direction:column;gap:2px;min-width:0; }
+.share-way-title { font-size:15px;font-weight:500; }
+.share-way-hint { color:var(--mem-text-secondary);font-size:13px;white-space:normal; }
+.share-way-chevron { color:var(--mem-text-tertiary);font-size:20px;line-height:1;flex:none; }
+.share-back { align-self:flex-start; }
+.share-rows { gap:10px; }
+.share-rows li { display:flex;flex-direction:column;gap:8px; }
+.share-row-line { display:flex;gap:12px;align-items:center;justify-content:space-between; }
+.share-row-name { min-width:0;overflow-wrap:anywhere; }
+.team-join-actions { display:flex;gap:8px; }
+.team-review-window { display:flex;flex-direction:column;gap:14px;min-width:0; }
+.team-review-title { margin-bottom:2px !important; }
+.team-review-content { max-height:220px;overflow:auto;background:var(--mem-surface);border-radius:var(--mem-r-5);padding:12px 14px; }
+.team-review-content h3 { margin:0 0 8px;font-size:15px;font-weight:500;white-space:pre-wrap; }
+.team-review-body { overflow-wrap:anywhere;color:var(--mem-text);font-size:14px; }
+.team-review-body > :first-child { margin-top:0; }
+.team-review-sources { display:flex;flex-direction:column;gap:8px;border:0;padding:0;margin:0;min-width:0; }
+.team-review-sources legend { color:var(--mem-text-secondary);font-size:13px;padding:0; }
+.team-review-source-list { display:flex;flex-direction:column;gap:8px; }
+.team-review-source { display:flex;gap:8px;align-items:baseline;min-width:0; }
+.team-review-source span { overflow-wrap:anywhere; }

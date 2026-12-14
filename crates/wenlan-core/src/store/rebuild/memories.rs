@@ -49,6 +49,9 @@ const COLUMNS: &[&str] = &[
     "authored_content",
     "stability",
     "summary",
+    "held_reason",
+    "held_at",
+    "is_open_question",
 ];
 
 /// What the rebuild wrote.
@@ -164,6 +167,8 @@ struct Decisions {
     created: Option<i64>,
     pinned: bool,
     confirmed: bool,
+    held_reason: Option<String>,
+    held_at: Option<i64>,
     supersedes: Option<String>,
     supersede_mode: Option<String>,
     episode_of: Option<String>,
@@ -174,6 +179,7 @@ struct Decisions {
     session: Option<String>,
     entity: Option<String>,
     recap: bool,
+    is_open_question: bool,
     /// A revision still waiting for the person's yes.
     pending: bool,
     fields: Option<String>,
@@ -262,6 +268,8 @@ fn memory_row(mut file: MemoryFile, problems: &mut Vec<String>) -> Vec<libsql::V
         created,
         pinned: file.pinned,
         confirmed: file.confirmed,
+        held_reason: text_key(&mut file.other, "held_reason"),
+        held_at: file.other.shift_remove("held_at").and_then(|v| v.as_i64()),
         supersedes: file.supersedes,
         supersede_mode: file.supersede_mode,
         episode_of: file.episode_of,
@@ -272,6 +280,11 @@ fn memory_row(mut file: MemoryFile, problems: &mut Vec<String>) -> Vec<libsql::V
         session: file.session,
         entity: file.entity,
         recap: file.recap,
+        is_open_question: file
+            .other
+            .shift_remove("is_open_question")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false),
         pending: file
             .other
             .shift_remove("pending")
@@ -317,6 +330,8 @@ fn original_rows(mut file: OriginalFile, problems: &mut Vec<String>) -> Vec<Vec<
         created,
         pinned: flag(other, "pinned"),
         confirmed: flag(other, "confirmed"),
+        held_reason: text_key(other, "held_reason"),
+        held_at: other.shift_remove("held_at").and_then(|v| v.as_i64()),
         supersedes: text_key(other, "supersedes"),
         supersede_mode: text_key(other, "supersede_mode"),
         episode_of: text_key(other, "episode_of"),
@@ -327,6 +342,7 @@ fn original_rows(mut file: OriginalFile, problems: &mut Vec<String>) -> Vec<Vec<
         session: text_key(other, "session"),
         entity: text_key(other, "entity"),
         recap: flag(other, "recap"),
+        is_open_question: flag(other, "is_open_question"),
         pending: flag(other, "pending"),
         fields: other
             .shift_remove("fields")
@@ -435,6 +451,9 @@ fn row_of(
             .to_string(),
         ),
         text(&d.summary(chunk)),
+        text(&d.held_reason),
+        int(d.held_at),
+        flag(d.is_open_question),
     ]
 }
 
@@ -464,7 +483,7 @@ fn text_key(other: &mut serde_yaml::Mapping, key: &str) -> Option<String> {
 
 /// Stated fields back as the JSON they were stored as; YAML that was text
 /// stays that text.
-fn fields_text(value: &serde_yaml::Value) -> String {
+pub(crate) fn fields_text(value: &serde_yaml::Value) -> String {
     if let serde_yaml::Value::String(text) = value {
         return text.clone();
     }
@@ -482,7 +501,7 @@ fn time_of(text: Option<String>, id: &str, what: &str, problems: &mut Vec<String
     at
 }
 
-fn seconds_of(text: &str) -> Option<i64> {
+pub(crate) fn seconds_of(text: &str) -> Option<i64> {
     chrono::DateTime::parse_from_rfc3339(text)
         .map(|at| at.timestamp())
         .ok()

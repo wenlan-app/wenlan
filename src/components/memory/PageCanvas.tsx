@@ -14,10 +14,11 @@ import {
   type ReactNode,
   type SetStateAction,
 } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   Background,
+  ControlButton,
   Controls,
   ReactFlow,
   ReactFlowProvider,
@@ -34,19 +35,50 @@ import {
   asPageMapApiError,
   createPageMapNode,
   deletePageMapNode,
+  getPage,
   getPageMap,
   improvePageMap,
   patchPageMapNode,
   putPageMapLayout,
+  updatePage,
   type PageMapLayoutPosition,
   type PageMap,
   type PageMapNode,
   type PageMapStatus,
 } from "../../lib/tauri";
-import { layoutMap, nodeBoxSize, NODE_HEIGHT } from "../../lib/pageMap/tree";
-import { useGraphPalette } from "../../lib/graph/palette";
-import CanvasNode, { type CanvasNodeData } from "./canvas/CanvasNode";
-import SpineEdge from "./canvas/SpineEdge";
+import {
+  layoutIndented,
+  layoutMap,
+  layoutTree,
+  lineBoxWidth,
+  nodeBoxSize,
+  NODE_HEIGHT,
+  OUTLINE_NODE_HEIGHT,
+} from "../../lib/pageMap/tree";
+import {
+  branchHeadings,
+  branchSlots,
+  doorSlot,
+  doorTargets,
+  foldableHeadings,
+  isPageLine,
+  lineAncestors,
+  lineDepths,
+  lineIdOf,
+  moreFor,
+  outlineLine,
+  PAGE_LINE_PREFIX,
+  PAGE_LINE_ROOT,
+  shutByDepth,
+  withinLine,
+  withPageLinesDetailed,
+  type BoxMeta,
+} from "../../lib/pageMap/pageLines";
+import { hopBack, popHop, pushHop, setPendingJump } from "../../lib/pageMap/doorTrail";
+import { mixOver, useGraphPalette } from "../../lib/graph/palette";
+import { applyOutlineEdit, editableText, type MovePlace, type OutlineEdit } from "../../lib/pageMap/outlineEdits";
+import CanvasNode, { DIMMED_OPACITY, underlineInk, type CanvasNodeData } from "./canvas/CanvasNode";
+import SpineEdge, { SAME_PAGE_MARGIN } from "./canvas/SpineEdge";
 import "./canvas/pageCanvasApply.css";
 
 interface PageCanvasProps {
@@ -57,7 +89,26 @@ interface PageCanvasProps {
   onMemoryClick: (sourceId: string) => void;
   onPageClick?: (pageId: string) => void;
   onEntityClick?: (entityId: string) => void;
+  /** Show the part of the page a heading or item of the map came from. */
+  onSectionClick?: (line: { text: string; heading: string | null }) => void;
+  /** The page has edits in its editor not yet saved: its lines wait until they are. */
+  pageEditDirty?: boolean;
+  /** Open a page in this tab with its mind map showing (a grey link, the way back). */
+  onOpenPageMap?: (pageId: string) => void;
+  /** Show this page on the big map. */
+  onShowBigMap?: () => void;
 }
+
+/** Why an edit made on the map did not reach the page. */
+class LineEditRefused extends Error {
+  constructor(readonly reason: "moved" | "notEditable" | "failed") {
+    super(`page line edit refused: ${reason}`);
+    this.name = "LineEditRefused";
+  }
+}
+
+/** Inline marks a renamed line would lose, since the box shows plain text. */
+const INLINE_MARKS = /\[\[|\]\(|`|<[a-z]/i;
 
 // The map shape this build knows how to edit. A map stamped higher was written
 // by a newer Wenlan: render it, never write to it (spec: degrade, never
@@ -105,6 +156,9 @@ const SHORTCUTS = [
   { cap: "Enter", key: "pageCanvas.hintAddSibling" },
   { cap: "F2", key: "pageCanvas.hintRename" },
   { cap: "Delete", key: "pageCanvas.hintDelete" },
+  { cap: "Option ↑ ↓", key: "pageCanvas.hintMoveLine" },
+  { cap: "Option 1–9, 0", key: "pageCanvas.hintFoldLevel" },
+  { cap: "/", key: "pageCanvas.hintSearch" },
   { cap: "+ -", key: "pageCanvas.hintZoom" },
   { cap: "Shift 0", key: "pageCanvas.hintActualSize" },
   { cap: "Shift 1", key: "pageCanvas.hintFit" },
@@ -180,6 +234,103 @@ function spineLook(depth: number): Partial<Edge> {
   };
 }
 
+/**
+ * A spoke inside a page heading's branch takes that branch's ink, softened
+ * toward the surface, and goes quiet with its line when another branch is in
+ * focus. Spokes with no branch (the page's lead lines, stored boxes) keep the
+ * canvas inks.
+ */
+function branchLook(
+  base: Partial<Edge>,
+  ink: string | undefined,
+  depth: number,
+  dimmed: boolean,
+  surface: string,
+): Partial<Edge> {
+  const style = { ...base.style };
+  if (ink) {
+    style.stroke = mixOver(ink, surface, depth <= 1 ? 0.75 : 0.55);
+    style.strokeWidth = depth <= 1 ? 2 : depth === 2 ? 1.4 : 1;
+  }
+  if (dimmed) style.opacity = 0.25;
+  return { ...base, style };
+}
+
+/**
+ * A guess the map would show once revealed. Stored section boxes give way to
+ * the page's own headings whenever the daemon sends them, so a guessed section
+ * then has nowhere to appear and must not be counted.
+ */
+function countsAsSuggestion(n: PageMapNode, map: PageMap | undefined): boolean {
+  if (n.status !== "suggested") return false;
+  return !(n.ref_kind === "section" && (map?.outline?.length ?? 0) > 0);
+}
+
+/** Drawn as text on a stroke rather than as a box: page lines past the first ring. */
+function onStroke(v: { node: { id: string }; depth: number }): boolean {
+  return isPageLine(v.node.id) && v.depth >= 2 && moreFor(v.node.id) === null;
+}
+
+/** Thickness of the underline CanvasNode draws under a page line at this depth. */
+function underlineThickness(depth: number): number {
+  return depth <= 2 ? 1.5 : 1;
+}
+
+/**
+ * Y of an underlined line's stroke center. CanvasNode draws the stroke as an
+ * inset shadow inside a 1px transparent border, so it sits `1 + thickness / 2`
+ * above the box's bottom edge, not on it. Guide lines meet it here so the curve
+ * and the underline read as one stroke.
+ */
+export function strokeCenterY(v: { depth: number; y: number; height: number }): number {
+  return v.y + v.height / 2 - 1 - underlineThickness(v.depth) / 2;
+}
+
+/**
+ * Where an edge lands on an underline it is drawn as thick, as opaque and in
+ * the same ink as that underline, so the two read as one line.
+ */
+export function withLineStroke(
+  look: Partial<Edge>,
+  line: { depth: number } | null,
+  ink: string | undefined,
+  surface: string,
+  dimmed: boolean,
+): Partial<Edge> {
+  if (!line) return look;
+  const style = { ...look.style, strokeWidth: underlineThickness(line.depth) };
+  if (ink) style.stroke = underlineInk(ink, surface);
+  style.opacity = dimmed ? DIMMED_OPACITY : undefined;
+  return { ...look, style };
+}
+
+/** The underline is an inset shadow inside the node's 1px border: it starts and ends one px in. */
+const UNDERLINE_INSET = 1;
+
+/** X where a connector meets the start of an underlined line's stroke. */
+export function strokeStartX(v: { x: number; width: number }): number {
+  return v.x - v.width / 2 + UNDERLINE_INSET;
+}
+
+type Placed = { node: { id: string }; depth: number; x: number; y: number; width: number; height: number };
+
+/**
+ * Where a left-to-right tree line meets its two boxes. A filled box hides the
+ * part of a center-to-center line inside it; text on a stroke hides nothing, so
+ * the line leaves from the end of the parent's stroke and runs into the start
+ * of the child's.
+ */
+export function treeEnds(from: Placed, to: Placed) {
+  const fromOnStroke = onStroke(from);
+  const toOnStroke = onStroke(to);
+  return {
+    fromX: fromOnStroke ? from.x + from.width / 2 - UNDERLINE_INSET : from.x,
+    fromY: from.y + (fromOnStroke ? from.height / 2 : 0),
+    toX: toOnStroke ? strokeStartX(to) : to.x - (moreFor(to.node.id) !== null ? to.width / 2 : 0),
+    toY: to.y + (toOnStroke ? to.height / 2 : 0),
+  };
+}
+
 /** An open right-click menu, positioned in surface-local pixels. */
 type CanvasMenu =
   | { kind: "pane"; x: number; y: number; clientX: number; clientY: number }
@@ -211,6 +362,25 @@ class PartialSubtreeDelete extends Error {
   }
 }
 
+function readOpenHeadings(key: string): Set<string> {
+  try {
+    const raw = localStorage.getItem(key);
+    const parsed: unknown = raw ? JSON.parse(raw) : [];
+    return new Set(Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === "string") : []);
+  } catch {
+    return new Set();
+  }
+}
+
+/** Keep which headings are open or shut on this device; a convenience only. */
+function rememberHeadings(key: string, ids: ReadonlySet<string>): void {
+  try {
+    localStorage.setItem(key, JSON.stringify([...ids]));
+  } catch {
+    // Private windows and blocked storage: the fold still works this session.
+  }
+}
+
 const nodeTypes: NodeTypes = { pageMapNode: CanvasNode as NodeTypes[string] };
 const edgeTypes: EdgeTypes = { spine: SpineEdge };
 
@@ -230,12 +400,26 @@ function PageCanvasInner({
   onMemoryClick,
   onPageClick,
   onEntityClick,
+  onSectionClick,
+  pageEditDirty = false,
+  onOpenPageMap,
+  onShowBigMap,
 }: PageCanvasProps) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const palette = useGraphPalette();
-  const { getViewport, screenToFlowPosition, fitView, zoomIn, zoomOut, zoomTo } =
-    useReactFlow();
+  const {
+    getViewport,
+    setViewport,
+    screenToFlowPosition,
+    fitView,
+    zoomIn,
+    zoomOut,
+    zoomTo,
+    setCenter,
+    getZoom,
+    viewportInitialized,
+  } = useReactFlow();
   const [notice, setNotice] = useState<string | null>(null);
   const [menu, setMenu] = useState<CanvasMenu | null>(null);
   const surfaceRef = useRef<HTMLDivElement | null>(null);
@@ -246,14 +430,58 @@ function PageCanvasInner({
   // of re-deriving the whole tree, and every other node keeps its identity so
   // memo(CanvasNode) actually holds.
   const [nodes, setNodes, onNodesChange] = useNodesState<Node>([]);
-  const [draft, setDraft] = useState<{ parentId: string; x: number; y: number; label: string; refId: string } | null>(null);
+  const [draft, setDraft] = useState<{
+    parentId: string;
+    x: number;
+    y: number;
+    label: string;
+    refId: string;
+    /** Set when the new box is a new line of the page rather than a box of the map's own. */
+    line?: { op: "addUnder" | "addAfter"; line: number };
+  } | null>(null);
   // The named idea stays visible while the map write/refetch completes. Its
   // ref_id is stable across retries so an uncertain response cannot duplicate it.
   const [pending, setPending] = useState<
-    { parentId: string; label: string; x: number; y: number; refId: string } | null
+    { parentId: string; label: string; x: number; y: number; refId: string; line?: { op: "addUnder" | "addAfter"; line: number } } | null
   >(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [showSuggestions, setShowSuggestions] = useState(false);
+  // Headings the person unfolded on this page, remembered per page on this
+  // device. A convenience only: losing it just folds long sections again.
+  const openKey = `wenlan.pageMap.open.${pageId}`;
+  const [openHeadings, setOpenHeadings] = useState<Set<string>>(() => readOpenHeadings(openKey));
+  useEffect(() => setOpenHeadings(readOpenHeadings(openKey)), [openKey]);
+  // A heading the person clicked: its branch stays bright, the rest goes quiet
+  // but stays in view. Escape or a click on empty canvas lets go.
+  const [focusLine, setFocusLine] = useState<string | null>(null);
+  useEffect(() => setFocusLine(null), [pageId]);
+  const toggleHeading = useCallback((id: string) => {
+    setOpenHeadings((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      try {
+        localStorage.setItem(openKey, JSON.stringify([...next]));
+      } catch {
+        // Private windows and blocked storage: the fold still works this session.
+      }
+      return next;
+    });
+  }, [openKey]);
+  // Headings the person shut with their arrow, remembered the same way.
+  const closedKey = `wenlan.pageMap.closed.${pageId}`;
+  const [closedHeadings, setClosedHeadings] = useState<Set<string>>(() => readOpenHeadings(closedKey));
+  useEffect(() => setClosedHeadings(readOpenHeadings(closedKey)), [closedKey]);
+  // Doors the person opened on this page, remembered the same way.
+  const doorsKey = `wenlan.pageMap.doors.${pageId}`;
+  const [openDoors, setOpenDoors] = useState<Set<string>>(() => readOpenHeadings(doorsKey));
+  useEffect(() => setOpenDoors(readOpenHeadings(doorsKey)), [doorsKey]);
+  // Headings of an opened page whose items show, and its "show the rest".
+  // Remembered per centre page next to the open doors, so coming back from a
+  // hop finds the same headings open.
+  const foreignKey = `wenlan.pageMap.foreign.${pageId}`;
+  const [foreignOpen, setForeignOpen] = useState<Set<string>>(() => readOpenHeadings(foreignKey));
+  useEffect(() => setForeignOpen(readOpenHeadings(foreignKey)), [foreignKey]);
   const [helpOpen, setHelpOpen] = useState(false);
   const [ideaDraft, setIdeaDraft] = useState("");
   const [ideaEntryOpen, setIdeaEntryOpen] = useState(false);
@@ -328,15 +556,168 @@ function PageCanvasInner({
 
   // Suggestions are the daemon's guesses, not the user's map, so a page opens
   // on what the user actually put there. The counted reveal keeps them reachable.
-  const visibleNodes = useMemo(() => {
-    const all = map?.nodes ?? [];
-    return showSuggestions ? all : all.filter((n) => n.status !== "suggested");
-  }, [map?.nodes, showSuggestions]);
-  const views = useMemo(
-    () => layoutMap(visibleNodes, labelOverrides, untitled, "portrait"),
-    [visibleNodes, labelOverrides, untitled],
+  //
+  // The page's own headings and items join them read-only: the map opens on
+  // what the page already says (UX-VIEW-4).
+  const deepShut = useMemo(() => shutByDepth(map), [map]);
+  // A heading is open when nothing it hangs on is shut: a deep one starts
+  // shut until opened, every other one starts open until shut.
+  const branchOpen = useCallback(
+    (id: string) => !closedHeadings.has(id) && (!deepShut.has(id) || openHeadings.has(id)),
+    [closedHeadings, deepShut, openHeadings],
   );
-  const isEmptyMap = !map || map.revision === 0 || views.length === 0;
+  const toggleBranch = useCallback(
+    (id: string) => {
+      const opening = !branchOpen(id);
+      setClosedHeadings((current) => {
+        const next = new Set(current);
+        if (opening) next.delete(id);
+        else next.add(id);
+        try {
+          localStorage.setItem(closedKey, JSON.stringify([...next]));
+        } catch {
+          // Blocked storage: the branch still opens and shuts this session.
+        }
+        return next;
+      });
+      if (deepShut.has(id) && opening !== openHeadings.has(id)) toggleHeading(id);
+    },
+    [branchOpen, closedKey, deepShut, openHeadings, toggleHeading],
+  );
+  // The whole map shut down to one level at once (Option 1–9), or opened
+  // all the way (Option 0), the way an outliner's level keys work.
+  // Set by a fold-to-level, consumed once the new layout is in `nodes`.
+  const fitAfterFoldRef = useRef(false);
+  const foldToLevel = useCallback(
+    (level: number | null) => {
+      fitAfterFoldRef.current = true;
+      const depth = lineDepths(map);
+      const closed = new Set<string>();
+      const open = new Set(openHeadings);
+      for (const id of branchHeadings(map)) {
+        if (level !== null && (depth.get(id) ?? 0) >= level) {
+          closed.add(id);
+          open.delete(id);
+        } else if (deepShut.has(id)) open.add(id);
+      }
+      if (level === null) for (const id of foldableHeadings(map)) open.add(id);
+      setClosedHeadings(closed);
+      setOpenHeadings(open);
+      rememberHeadings(closedKey, closed);
+      rememberHeadings(openKey, open);
+    },
+    [map, openHeadings, deepShut, closedKey, openKey],
+  );
+  // A line found by search: everything it hangs on opens so it is drawn, then
+  // the map moves to it once it is laid out.
+  const [revealId, setRevealId] = useState<string | null>(null);
+  const revealLine = useCallback(
+    (lineId: string, openSelf = false) => {
+      const ups = openSelf ? [lineId, ...lineAncestors(map, lineId)] : lineAncestors(map, lineId);
+      const parent = ups[0];
+      setClosedHeadings((current) => {
+        const next = new Set(current);
+        for (const id of ups) next.delete(id);
+        rememberHeadings(closedKey, next);
+        return next;
+      });
+      setOpenHeadings((current) => {
+        const next = new Set(current);
+        for (const id of ups) if (deepShut.has(id) || id === parent) next.add(id);
+        rememberHeadings(openKey, next);
+        return next;
+      });
+      setRevealId(`${PAGE_LINE_PREFIX}${lineId}`);
+    },
+    [map, deepShut, closedKey, openKey],
+  );
+  const [search, setSearch] = useState<{ query: string; at: number } | null>(null);
+  useEffect(() => setSearch(null), [pageId]);
+  const searchMatches = useMemo(() => {
+    const query = search?.query.trim().toLocaleLowerCase();
+    if (!query) return [];
+    return (map?.outline ?? [])
+      .filter((line) => `${line.label} ${line.text}`.toLocaleLowerCase().includes(query))
+      .map((line) => line.id);
+  }, [search?.query, map]);
+  const searchStep = useCallback(
+    (direction: 1 | -1) => {
+      if (!search || searchMatches.length === 0) return;
+      const total = searchMatches.length;
+      const at = search.at < 0 ? (direction === 1 ? 0 : total - 1) : (search.at + direction + total) % total;
+      setSearch({ ...search, at });
+      revealLine(searchMatches[at]);
+    },
+    [search, searchMatches, revealLine],
+  );
+  const showRestLabel = t("pageCanvas.showRest");
+  const backLabel = t("pageCanvas.backToCentre");
+  // The pages behind the doors the person opened. Each is the ordinary map
+  // read of that page, so it is cached with the rest and shared with a visit.
+  const openDoorTargets = useMemo(
+    () => [...doorTargets(map, pageId)].filter(([boxId]) => openDoors.has(boxId)),
+    [map, pageId, openDoors],
+  );
+  const foreignReads = useQueries({
+    queries: openDoorTargets.map(([, target]) => ({
+      queryKey: ["page-map", target],
+      queryFn: () => getPageMap(target),
+      retry: false,
+    })),
+  });
+  const foreignStamp = foreignReads.map((r) => r.dataUpdatedAt).join(",");
+  const foreign = useMemo(() => {
+    const out = new Map<string, PageMap | undefined>();
+    openDoorTargets.forEach(([boxId], i) => out.set(boxId, foreignReads[i]?.data));
+    return out;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [openDoorTargets, foreignStamp]);
+  const detailed = useMemo(
+    () =>
+      withPageLinesDetailed(map, {
+        pageId,
+        pageTitle,
+        open: openHeadings,
+        closed: closedHeadings,
+        showSuggestions,
+        showRestLabel,
+        doors: { centreId: pageId, open: openDoors, foreign, foreignOpen, backLabel },
+      }),
+    [map, pageId, pageTitle, openHeadings, closedHeadings, showSuggestions, showRestLabel, openDoors, foreign, foreignOpen, backLabel],
+  );
+  const visibleNodes = detailed.nodes;
+  const boxMeta = detailed.meta;
+  // Every heading with lines under it carries an arrow to shut its branch.
+  const foldable = useMemo(() => branchHeadings(map), [map]);
+  const hasPageLines = useMemo(() => visibleNodes.some((n) => isPageLine(n.id)), [visibleNodes]);
+  // The side panel is a column: the page's lines read top to bottom there,
+  // indented by level. With room to spare they grow left to right.
+  const [narrow, setNarrow] = useState(true);
+  const layoutMode = !hasPageLines ? "radial" : narrow ? "indent" : "tree";
+  const views = useMemo(() => {
+    if (layoutMode === "radial") return layoutMap(visibleNodes, labelOverrides, untitled, "portrait");
+    const heightOf = (n: PageMapNode) => (isPageLine(n.id) ? OUTLINE_NODE_HEIGHT : NODE_HEIGHT);
+    const widthOf = (n: PageMapNode, label: string, base: number) => {
+      if (!isPageLine(n.id)) return base;
+      const meta = boxMeta.get(n.id);
+      // A door carries a page glyph and a toggle; a heading of another page
+      // carries a toggle only when it has items to show.
+      if (meta?.kind === "door") return lineBoxWidth(label, 46);
+      if (meta?.kind === "foreignHeading") return lineBoxWidth(label, meta.foreign?.hasItems ? 24 : 0);
+      if (meta) return lineBoxWidth(label, 0);
+      return lineBoxWidth(label, foldable.has(n.id.slice(PAGE_LINE_PREFIX.length)) ? 24 : 0);
+    };
+    return layoutMode === "indent"
+      ? layoutIndented(visibleNodes, labelOverrides, untitled, heightOf, widthOf)
+      : layoutTree(visibleNodes, labelOverrides, untitled, heightOf, widthOf);
+  }, [layoutMode, visibleNodes, labelOverrides, untitled, foldable, boxMeta]);
+  // Nothing stored yet. The page's lines may still be on screen; this only
+  // decides how a new box of the person's own gets its first parent.
+  const storedRootId = useMemo(
+    () => map?.nodes.find((n) => n.parent_id === null && n.status !== "dismissed")?.id ?? null,
+    [map?.nodes],
+  );
+  const isEmptyMap = !map || map.revision === 0 || storedRootId === null;
 
   // Suggestions outlive the session that hid them: `showSuggestions` resets on
   // every mount, so without a count to offer back, a reload would strand the
@@ -345,8 +726,8 @@ function PageCanvasInner({
     () =>
       showSuggestions
         ? 0
-        : (map?.nodes ?? []).filter((n) => n.status === "suggested").length,
-    [map?.nodes, showSuggestions],
+        : (map?.nodes ?? []).filter((n) => countsAsSuggestion(n, map)).length,
+    [map, showSuggestions],
   );
 
   // Box metrics and collapse state by id, so the layout PUT can be built from
@@ -354,7 +735,7 @@ function PageCanvasInner({
   const metaRef = useRef(new Map<string, { width: number; height: number; collapsed: boolean }>());
   useEffect(() => {
     metaRef.current = new Map(
-      views.map((v) => [
+      views.filter((v) => !isPageLine(v.node.id)).map((v) => [
         v.node.id,
         { width: v.width, height: v.height, collapsed: v.node.collapsed },
       ]),
@@ -394,10 +775,29 @@ function PageCanvasInner({
       return improvePageMap(pageId);
     },
     onMutate: () => setNotice(t("pageCanvas.generating")),
-    onSuccess: () => {
-      setShowSuggestions(true);
+    onSuccess: (fresh) => {
       onMutated();
+      const found = fresh.nodes.some((n) => n.status === "suggested" && n.ref_kind !== "section");
+      setShowSuggestions(found);
+      if (!found) setNotice(t("pageCanvas.noRelated"));
     },
+    onError: handleMutationError,
+  });
+
+  // Each accept moves the map's revision, so they go one after another, each
+  // on the revision the last one returned.
+  const acceptAllMutation = useMutation({
+    mutationFn: async () => {
+      let revision = revisionRef.current;
+      const ids = (map?.nodes ?? [])
+        .filter((n) => n.status === "suggested" && n.ref_kind !== "section")
+        .map((n) => n.id);
+      for (const id of ids) {
+        const result = await patchPageMapNode(pageId, id, { base_revision: revision, status: "active" });
+        revision = result.revision;
+      }
+    },
+    onSuccess: onMutated,
     onError: handleMutationError,
   });
 
@@ -516,6 +916,206 @@ function PageCanvasInner({
       handleMutationError(error instanceof PartialSubtreeDelete ? error.reason : error);
     },
   });
+
+  // A line drawn from the page is the page: renaming, adding or deleting one
+  // writes the page itself, the way the editor does, and only onto the
+  // version the map was read from. Each write can be taken back.
+  const undoRef = useRef<{ before: string; after: string }[]>([]);
+  const [undoOffer, setUndoOffer] = useState(false);
+  useEffect(() => {
+    undoRef.current = [];
+    setUndoOffer(false);
+  }, [pageId]);
+  const writePage = useCallback(
+    async (content: string, expectedVersion: number) => {
+      const outcome = await updatePage({
+        id: pageId,
+        content,
+        expectedVersion,
+        callerId: "wenlan-app",
+        operationId: globalThis.crypto.randomUUID(),
+      });
+      if (outcome.outcome === "conflict") throw new LineEditRefused("moved");
+      if (outcome.outcome !== "saved") throw new LineEditRefused("failed");
+    },
+    [pageId],
+  );
+  const refreshPage = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ["page-map", pageId] });
+    void queryClient.invalidateQueries({ queryKey: ["page", pageId] });
+    void queryClient.invalidateQueries({ queryKey: ["pages"] });
+  }, [queryClient, pageId]);
+  const lineEditMutation = useMutation({
+    mutationFn: async (edit: OutlineEdit) => {
+      const expected = map?.page_version;
+      const page = await getPage(pageId);
+      if (!page || expected == null || page.version !== expected) throw new LineEditRefused("moved");
+      const raw = page.content.split(/\r?\n/)[edit.line] ?? "";
+      if (edit.op === "rename" && INLINE_MARKS.test(raw)) throw new LineEditRefused("notEditable");
+      const next = applyOutlineEdit(page.content, edit);
+      if (next === null) throw new LineEditRefused("notEditable");
+      if (next === page.content) return;
+      await writePage(next, page.version);
+      undoRef.current.push({ before: page.content, after: next });
+    },
+    onSuccess: () => {
+      setUndoOffer(undoRef.current.length > 0);
+      setNotice(undoRef.current.length > 0 ? t("pageCanvas.lineEdited") : null);
+    },
+    onError: (error) => {
+      const reason = error instanceof LineEditRefused ? error.reason : "failed";
+      setNotice(
+        t(
+          reason === "moved"
+            ? "pageCanvas.lineMoved"
+            : reason === "notEditable"
+              ? "pageCanvas.lineNotEditable"
+              : "pageCanvas.lineEditFailed",
+        ),
+      );
+    },
+    onSettled: () => {
+      setPending(null);
+      refreshPage();
+    },
+  });
+  const { mutate: mutateLine } = lineEditMutation;
+  const undoLineEdit = useCallback(async () => {
+    const last = undoRef.current.pop();
+    setUndoOffer(undoRef.current.length > 0);
+    if (!last) return;
+    try {
+      const page = await getPage(pageId);
+      // Only put back what the map changed: anything written since stays.
+      if (!page || page.content !== last.after) throw new LineEditRefused("moved");
+      await writePage(last.before, page.version);
+      setNotice(t("pageCanvas.lineUndone"));
+    } catch (error) {
+      setNotice(
+        t(error instanceof LineEditRefused && error.reason === "moved" ? "pageCanvas.lineMoved" : "pageCanvas.lineEditFailed"),
+      );
+    } finally {
+      refreshPage();
+    }
+  }, [pageId, writePage, refreshPage, t]);
+  // Whether a line of the page can be changed from here right now.
+  const lineEditable = useCallback(
+    (id: string) => {
+      if (readOnly || map?.page_version == null) return null;
+      const line = outlineLine(map, id);
+      return line && line.line != null ? line : null;
+    },
+    [readOnly, map],
+  );
+  // Unsaved typing in the editor would be overwritten by a write from here.
+  const linesPaused = useCallback(() => {
+    if (!pageEditDirty) return false;
+    setNotice(t("pageCanvas.lineEditPaused"));
+    return true;
+  }, [pageEditDirty, t]);
+  const editLine = useCallback(
+    (edit: OutlineEdit) => {
+      if (linesPaused()) return;
+      setMenu(null);
+      mutateLine(edit);
+    },
+    [linesPaused, mutateLine],
+  );
+  // A moved line keeps the selection: after the page is reread, the line with
+  // the same words is picked again, so Option-arrow can be pressed repeatedly.
+  const [moveFollow, setMoveFollow] = useState<{ label: string; version: number } | null>(null);
+  useEffect(() => {
+    if (!moveFollow || map?.page_version == null || map.page_version === moveFollow.version) return;
+    const found = (map.outline ?? []).find((line) => line.label === moveFollow.label);
+    setMoveFollow(null);
+    if (found) setRevealId(`${PAGE_LINE_PREFIX}${found.id}`);
+  }, [moveFollow, map]);
+  const moveLine = useCallback(
+    (sourceId: string, targetId: string, place: MovePlace) => {
+      const source = lineEditable(sourceId);
+      const target = lineEditable(targetId);
+      if (!source || !target || source.line == null || target.line == null) return;
+      if (map?.page_version != null) setMoveFollow({ label: source.label, version: map.page_version });
+      editLine({ op: "move", line: source.line, target: target.line, place });
+    },
+    [lineEditable, editLine, map],
+  );
+  // Option-arrow: past the neighbour of the same kind under the same heading.
+  const moveLineStep = useCallback(
+    (id: string, direction: 1 | -1): boolean => {
+      const line = lineEditable(id);
+      if (!line) return false;
+      const row = (map?.outline ?? []).filter(
+        (l) => l.parent_id === line.parent_id && (l.kind === "heading") === (line.kind === "heading"),
+      );
+      const next = row[row.findIndex((l) => l.id === line.id) + direction];
+      if (next) moveLine(id, `${PAGE_LINE_PREFIX}${next.id}`, direction === 1 ? "after" : "before");
+      return true;
+    },
+    [lineEditable, map, moveLine],
+  );
+  // Where a line dragged to `point` would land: above or below an item, or
+  // above, into or below a heading. Never inside what it carries.
+  const dropFor = useCallback(
+    (sourceId: string, point: { x: number; y: number }): { id: string; place: MovePlace } | null => {
+      const source = lineEditable(sourceId);
+      if (!source || !Number.isFinite(point.x) || !Number.isFinite(point.y)) return null;
+      for (const v of views) {
+        if (v.node.id === sourceId) continue;
+        if (Math.abs(point.x - v.x) > v.width / 2 || Math.abs(point.y - v.y) > v.height / 2 + 4) continue;
+        const target = lineEditable(v.node.id);
+        if (!target || lineAncestors(map, target.id).includes(source.id)) return null;
+        const rel = (point.y - (v.y - v.height / 2)) / v.height;
+        if (target.kind === "heading") {
+          if (source.kind !== "heading") return { id: v.node.id, place: "under" };
+          return { id: v.node.id, place: rel < 1 / 3 ? "before" : rel > 2 / 3 ? "after" : "under" };
+        }
+        if (source.kind === "heading") return null;
+        return { id: v.node.id, place: rel < 0.5 ? "before" : "after" };
+      }
+      return null;
+    },
+    [lineEditable, views, map],
+  );
+  const [drop, setDrop] = useState<{ id: string; place: MovePlace } | null>(null);
+  // The words being renamed, read from the page itself: the box shows a
+  // shortened label, and renaming must start from what the page says.
+  const [lineRename, setLineRename] = useState<{ id: string; line: number; text: string } | null>(null);
+  const lineRenameRef = useRef(lineRename);
+  lineRenameRef.current = lineRename;
+  const startLineRename = useCallback(
+    async (id: string) => {
+      const line = lineEditable(id);
+      if (!line || line.line == null || linesPaused()) return;
+      // A door is a link: renaming it here would rewrite the link.
+      if (boxMeta.get(id)) {
+        setNotice(t("pageCanvas.lineNotEditable"));
+        return;
+      }
+      const at = line.line;
+      try {
+        const page = await getPage(pageId);
+        if (!page || page.version !== map?.page_version) {
+          setNotice(t("pageCanvas.lineMoved"));
+          refreshPage();
+          return;
+        }
+        const raw = page.content.split(/\r?\n/)[at];
+        const text = raw !== undefined && !INLINE_MARKS.test(raw) ? editableText(raw) : null;
+        if (text === null) {
+          setNotice(t("pageCanvas.lineNotEditable"));
+          return;
+        }
+        setMenu(null);
+        setNotice(null);
+        setLineRename({ id, line: at, text });
+        setEditingId(id);
+      } catch {
+        setNotice(t("pageCanvas.lineEditFailed"));
+      }
+    },
+    [lineEditable, linesPaused, pageId, map?.page_version, refreshPage, t, boxMeta],
+  );
 
   // Every canvas add gesture creates an independent idea. It never writes the
   // page body, and uses the fresh map revision plus the draft's stable ref_id so
@@ -877,19 +1477,79 @@ function PageCanvasInner({
     [flushLayout],
   );
 
+  const dragPoint = useCallback(
+    (event: MouseEvent | TouchEvent | ReactMouseEvent) => {
+      const touch = "changedTouches" in event ? event.changedTouches[0] : null;
+      const at = touch ?? (event as MouseEvent);
+      return screenToFlowPosition({ x: at.clientX, y: at.clientY });
+    },
+    [screenToFlowPosition],
+  );
+  const handleNodeDrag = useCallback(
+    (event: MouseEvent | TouchEvent | ReactMouseEvent, node: Node) => {
+      if (!isPageLine(node.id)) return;
+      const next = dropFor(node.id, dragPoint(event));
+      setDrop((current) =>
+        current?.id === next?.id && current?.place === next?.place ? current : next,
+      );
+    },
+    [dropFor, dragPoint],
+  );
   const handleNodeDragStop = useCallback(
-    (_event: unknown, node: Node) => markMoved([node.id]),
-    [markMoved],
+    (event: MouseEvent | TouchEvent | ReactMouseEvent, node: Node) => {
+      if (!isPageLine(node.id)) {
+        markMoved([node.id]);
+        return;
+      }
+      // A line of the page goes back to its place in the page's order; where
+      // it was dropped decides only where in the page it moves to.
+      setDrop(null);
+      const placed = views.find((v) => v.node.id === node.id);
+      if (placed) {
+        const home = { x: placed.x - placed.width / 2, y: placed.y - placed.height / 2 };
+        setNodes((ns) => ns.map((n) => (n.id === node.id ? { ...n, position: home } : n)));
+      }
+      const target = dropFor(node.id, dragPoint(event));
+      if (target) moveLine(node.id, target.id, target.place);
+    },
+    [markMoved, views, setNodes, dropFor, dragPoint, moveLine],
+  );
+
+  // A line of the page opens the part of the page it came from; "show the
+  // rest" unfolds its heading; the page box itself has nowhere else to go.
+  const openPageLine = useCallback(
+    (id: string) => {
+      const heading = moreFor(id);
+      if (heading !== null) {
+        toggleHeading(heading);
+        return;
+      }
+      const line = outlineLine(map, id);
+      if (!line) return;
+      if (line.kind === "heading") {
+        setFocusLine((current) => (current === line.id ? null : line.id));
+        // WebKit does not focus a clicked button, so the Escape that should
+        // let go of the branch would otherwise land outside the map and leave
+        // the page instead.
+        surfaceRef.current?.focus({ preventScroll: true });
+      }
+      const parent = line.kind === "heading"
+        ? line
+        : map?.outline?.find((l) => l.id === line.parent_id) ?? null;
+      onSectionClick?.({ text: line.text, heading: parent?.text ?? null });
+    },
+    [map, onSectionClick, toggleHeading],
   );
 
   const openNode = useCallback(
     (node: PageMapNode) => {
+      if (isPageLine(node.id)) return openPageLine(node.id);
       if (node.ref_kind === "memory") onMemoryClick(node.ref_id);
       else if (node.ref_kind === "page") onPageClick?.(node.ref_id);
       else if (node.ref_kind === "entity") onEntityClick?.(node.ref_id);
       // "section" and "idea" are pure grouping nodes with no backing page.
     },
-    [onMemoryClick, onPageClick, onEntityClick],
+    [onMemoryClick, onPageClick, onEntityClick, openPageLine],
   );
 
   const { mutate: mutateStatus } = statusMutation;
@@ -900,9 +1560,151 @@ function PageCanvasInner({
   // Server-derived nodes. Rebuilt only when the map itself changes, never on a
   // drag frame — every callback below closes over stable identities so the
   // `data` object can survive a whole drag untouched.
+  // Each top-level heading gets its own ink, shared by everything under it.
+  const inks = useMemo(() => branchSlots(map), [map]);
+  const inkOf = useCallback(
+    (id: string) => {
+      const lineId = boxMeta.has(id) ? boxMeta.get(id)?.ownerLineId : lineIdOf(id);
+      const slot = lineId ? inks.get(lineId) : undefined;
+      return slot ? palette[slot] : undefined;
+    },
+    [inks, palette, boxMeta],
+  );
+  const isDimmed = useCallback(
+    (id: string, isRoot: boolean) => {
+      if (!focusLine || isRoot) return false;
+      const lineId = boxMeta.has(id) ? boxMeta.get(id)?.ownerLineId : lineIdOf(id);
+      return !(lineId && withinLine(map, focusLine, lineId));
+    },
+    [focusLine, map, boxMeta],
+  );
+
+  const selectOnly = useCallback(
+    (id: string) => setNodes((ns) => ns.map((n) => (n.selected !== (n.id === id) ? { ...n, selected: n.id === id } : n))),
+    [setNodes],
+  );
+  const toggleDoor = useCallback(
+    (id: string) => {
+      setOpenDoors((current) => {
+        const next = new Set(current);
+        if (next.has(id)) next.delete(id);
+        else next.add(id);
+        rememberHeadings(doorsKey, next);
+        return next;
+      });
+    },
+    [doorsKey],
+  );
+  const toggleForeign = useCallback((id: string) => {
+    setForeignOpen((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      rememberHeadings(foreignKey, next);
+      return next;
+    });
+  }, [foreignKey]);
+  // A link back to the centre: the camera goes to the root. It never expands.
+  // The camera is read through a ref so the boxes' handlers keep their identity.
+  const cameraRef = useRef({ setCenter, getZoom });
+  cameraRef.current = { setCenter, getZoom };
+  const goCentre = useCallback(() => {
+    const root = views.find((v) => v.node.parent_id === null);
+    if (!root) return;
+    selectOnly(root.node.id);
+    void cameraRef.current.setCenter(root.x, root.y, { zoom: Math.max(cameraRef.current.getZoom(), 0.9), duration: 200 });
+  }, [views, selectOnly]);
+  // The same page again: the camera goes to its door, which opens.
+  const [pendingDoor, setPendingDoor] = useState<string | null>(null);
+  const goToDoor = useCallback(
+    (doorId: string) => {
+      setOpenDoors((current) => {
+        if (current.has(doorId)) return current;
+        const next = new Set(current);
+        next.add(doorId);
+        rememberHeadings(doorsKey, next);
+        return next;
+      });
+      if (views.some((v) => v.node.id === doorId)) {
+        setRevealId(doorId);
+        return;
+      }
+      // The door sits under a shut or folded heading: open what hides it.
+      const slot = doorSlot(map, pageId, doorId);
+      if (!slot) return;
+      revealLine(slot.ownerId, slot.ownerIsHeading);
+      setPendingDoor(doorId);
+    },
+    [views, map, pageId, doorsKey, revealLine],
+  );
+  useEffect(() => {
+    if (pendingDoor && views.some((v) => v.node.id === pendingDoor)) {
+      setPendingDoor(null);
+      setRevealId(pendingDoor);
+    }
+  }, [pendingDoor, views]);
+  // One hop out: the map re-roots on that page, and remembers the way back.
+  const reRoot = useCallback(
+    (target: string) => {
+      pushHop({ id: pageId, title: pageTitle }, target);
+      if (onOpenPageMap) onOpenPageMap(target);
+      else onPageClick?.(target);
+    },
+    [pageId, pageTitle, onOpenPageMap, onPageClick],
+  );
+  const hop = hopBack(pageId);
+  const goBack = useCallback(() => {
+    const from = hopBack(pageId);
+    if (!from) return;
+    popHop(pageId);
+    if (onOpenPageMap) onOpenPageMap(from.id);
+    else onPageClick?.(from.id);
+  }, [pageId, onOpenPageMap, onPageClick]);
+  // A heading or item of an opened page: that page opens at it.
+  const jumpInto = useCallback(
+    (meta: BoxMeta) => {
+      const at = meta.foreign;
+      if (!at) return;
+      setPendingJump({
+        pageId: at.pageId,
+        text: at.line.text,
+        heading: at.line.kind === "heading" ? at.line.text : (at.parent?.text ?? null),
+      });
+      onPageClick?.(at.pageId);
+    },
+    [onPageClick],
+  );
+  const openDoorBox = useCallback(
+    (id: string, meta: BoxMeta): (() => void) | null => {
+      switch (meta.kind) {
+        case "dup":
+          return () => meta.doorId && goToDoor(meta.doorId);
+        case "back":
+        case "foreignBack":
+          return goCentre;
+        case "foreignGhost":
+          return () => meta.pageId && reRoot(meta.pageId);
+        case "foreignMore":
+          return () => toggleForeign(`${id.replace("|more:", "|")}#all`);
+        case "foreignHeading":
+        case "foreignItem":
+          return () => jumpInto(meta);
+        default:
+          return null;
+      }
+    },
+    [goToDoor, goCentre, reRoot, toggleForeign, jumpInto],
+  );
+
   const serverNodes = useMemo<Node[]>(
     () =>
       views.map((v) => {
+        const pageLine = isPageLine(v.node.id);
+        const line = pageLine ? outlineLine(map, v.node.id) : null;
+        const foldId = line?.kind === "heading" && foldable.has(line.id) ? line.id : null;
+        const door = boxMeta.get(v.node.id);
+        const greyLink = door && ["dup", "back", "foreignGhost", "foreignBack", "foreignMore"].includes(door.kind);
+        const foreignToggle = door?.kind === "foreignHeading" && door.foreign?.hasItems;
         const data: CanvasNodeData = {
           label: v.label,
           refKind: v.node.ref_kind,
@@ -912,35 +1714,77 @@ function PageCanvasInner({
           depth: v.depth,
           // Layout puts the page at the origin, so the box's own center already
           // points away from it.
-          outward: Math.atan2(v.y, v.x),
-          readOnly,
+          // The tree grows rightward, so the grow dot sits on the right.
+          outward: 0,
+          readOnly: readOnly || pageLine,
+          hint: door
+            ? door.space ? t("pageCanvas.inSpace", { space: door.space }) : door.title
+            : line && line.text !== v.label ? line.text : undefined,
+          link: moreFor(v.node.id) !== null || !!greyLink,
+          door: door?.kind === "door",
+          // Every line grown from another page wears the same tint, its grey
+          // links too (they keep their muted, underlined words); only the
+          // "more" control, which is not a line, stays bare.
+          band: !!door && door.kind.startsWith("foreign") && door.kind !== "foreignMore",
+          unfolded: door?.kind === "door"
+            ? openDoors.has(v.node.id)
+            : foreignToggle
+              ? foreignOpen.has(v.node.id)
+              : foldId ? branchOpen(foldId) : undefined,
+          onToggleFold: door?.kind === "door"
+            ? () => toggleDoor(v.node.id)
+            : foreignToggle
+              ? () => toggleForeign(v.node.id)
+              : foldId ? () => toggleBranch(foldId) : undefined,
+          toggleLabel: door?.kind === "door"
+            ? t(openDoors.has(v.node.id) ? "pageCanvas.doorClose" : "pageCanvas.doorOpen", { title: door.title })
+            : undefined,
+          branchColor: inkOf(v.node.id),
+          underline: pageLine && v.depth >= 2 && !door,
+          dimmed: isDimmed(v.node.id, v.node.parent_id === null),
           palette,
           width: v.width,
           height: v.height,
           editing: false,
           nameInputLabel: v.node.ref_kind === "idea" ? t("pageCanvas.nodeNameLabel") : undefined,
-          onOpen: () => openNode(v.node),
+          onOpen: (door && openDoorBox(v.node.id, door)) || (() => openNode(v.node)),
           onAccept: () => mutateStatus({ nodeId: v.node.id, status: "active" }),
           onDismiss: () => mutateStatus({ nodeId: v.node.id, status: "dismissed" }),
           onCommit: (label: string) => {
             const trimmed = label.trim();
+            if (pageLine) {
+              const renaming = lineRenameRef.current;
+              setEditingId(null);
+              setLineRename(null);
+              if (renaming && renaming.id === v.node.id && trimmed && trimmed !== renaming.text.trim()) {
+                editLine({ op: "rename", line: renaming.line, text: trimmed });
+              }
+              return;
+            }
             if (!trimmed || trimmed === v.label) {
               setEditingId(null);
               return;
             }
             return mutateRenameAsync({ nodeId: v.node.id, label: trimmed }).then(() => undefined);
           },
-          onCancel: () => setEditingId(null),
+          onCancel: () => {
+            setEditingId(null);
+            setLineRename(null);
+          },
         };
         return {
           id: v.node.id,
           type: "pageMapNode",
-          draggable: !readOnly,
+          // The page's lines are laid out by the page's own order.
+          // The narrow list is not a canvas to arrange; the wide tree is.
+          // A line of the page can be dragged to another place in the page.
+          draggable: !readOnly && (pageLine ? !!lineEditable(v.node.id) : layoutMode !== "indent"),
+          connectable: !readOnly && !moreFor(v.node.id),
           position: { x: v.x - v.width / 2, y: v.y - v.height / 2 },
           data,
         };
       }),
-    [views, readOnly, palette, openNode, mutateStatus, mutateRename, mutateRenameAsync, t],
+    [views, readOnly, palette, openNode, mutateStatus, mutateRename, mutateRenameAsync, t, map, foldable, branchOpen, toggleBranch, layoutMode, inkOf, isDimmed, editLine, lineEditable, boxMeta, openDoors, foreignOpen, toggleDoor, toggleForeign, openDoorBox],
   );
 
   // Fold the server's copy into local state, keeping what the user has done
@@ -969,6 +1813,27 @@ function PageCanvasInner({
     });
   }, [serverNodes, setNodes]);
 
+  // After "show N levels" / "show everything" the map is a different size, so
+  // it refits once, with the same frame as the fit button. One toggled heading
+  // never sets the flag.
+  useEffect(() => {
+    if (!fitAfterFoldRef.current) return;
+    fitAfterFoldRef.current = false;
+    const frame = requestAnimationFrame(() => void fitView(FIT_ALL_VIEW));
+    return () => cancelAnimationFrame(frame);
+  }, [serverNodes, fitView]);
+
+  // Declared after the sync above so a line drawn just now is in `nodes` by the
+  // time it is selected.
+  useEffect(() => {
+    if (!revealId) return;
+    const at = views.find((v) => v.node.id === revealId);
+    if (!at) return;
+    setRevealId(null);
+    setNodes((ns) => ns.map((n) => (n.selected !== (n.id === revealId) ? { ...n, selected: n.id === revealId } : n)));
+    void setCenter(at.x, at.y, { zoom: Math.max(getZoom(), 0.9), duration: 200 });
+  }, [revealId, views, setNodes, setCenter, getZoom]);
+
   const commitDraft = useCallback(
     (label: string) => {
       const pending = draft;
@@ -981,6 +1846,11 @@ function PageCanvasInner({
       if (!trimmed) return;
       setDraft(null);
       setPending({ ...pending, label: trimmed });
+      if (pending.line) {
+        // A new line of the page: the box stays drawn until the page is reread.
+        mutateLine({ op: pending.line.op, line: pending.line.line, text: trimmed });
+        return;
+      }
       mutateAdd({
         targetPageId: pageId,
         targetPageTitle: pageTitle,
@@ -991,7 +1861,7 @@ function PageCanvasInner({
         refId: pending.refId,
       });
     },
-    [draft, mutateAdd, pageId, pageTitle],
+    [draft, mutateAdd, mutateLine, pageId, pageTitle],
   );
 
   // One box, two moments: being named, then waiting for the daemon. It keeps the
@@ -1018,8 +1888,8 @@ function PageCanvasInner({
       width: DRAFT_SIZE.width,
       height: DRAFT_SIZE.height,
       editing: naming,
-      placeholder: t("pageCanvas.newSectionPlaceholder"),
-      nameInputLabel: t("pageCanvas.newSectionPlaceholder"),
+      placeholder: t(spot.line ? "pageCanvas.newLinePlaceholder" : "pageCanvas.newSectionPlaceholder"),
+      nameInputLabel: t(spot.line ? "pageCanvas.newLinePlaceholder" : "pageCanvas.newSectionPlaceholder"),
       onNameChange: (label: string) => {
         setDraft((current) => current ? { ...current, label } : current);
       },
@@ -1045,16 +1915,46 @@ function PageCanvasInner({
     };
   }, [draft, pending, views, palette, commitDraft, t]);
 
-  const rootId = useMemo(
-    () => views.find((v) => v.node.parent_id === null)?.node.id ?? null,
-    [views],
-  );
+  // The stored page box. Null while nothing is stored, even when the page's
+  // own lines are drawn around a stand-in page box.
+  const rootId = storedRootId;
+
+  const localPoint = useCallback((clientX: number, clientY: number) => {
+    const box = surfaceRef.current?.getBoundingClientRect();
+    return { x: clientX - (box?.left ?? 0), y: clientY - (box?.top ?? 0) };
+  }, []);
+
+  const openEmptyIdeaAt = useCallback((x: number, y: number) => {
+    const surface = surfaceRef.current;
+    const width = surface?.clientWidth ?? 320;
+    const height = surface?.clientHeight ?? 240;
+    const formWidth = Math.min(280, Math.max(120, width - 16));
+    const left = Math.min(Math.max(8, x), Math.max(8, width - formWidth - 8));
+    const top = Math.min(Math.max(8, y + 8), Math.max(8, height - 140));
+    setIdeaError(null);
+    setMenu(null);
+    setIdeaEntryAnchor({ x: left, y: top });
+    refocusSurfaceRef.current = false;
+    setIdeaEntryOpen(true);
+    return false;
+  }, []);
 
   const startDraftAt = useCallback((parentId: string, x: number, y: number) => {
     if (readOnly) return;
     if (!independentIdeasSupported) {
       setNotice(t("pageCanvas.independentIdeasUnavailable"));
       return;
+    }
+    if (isPageLine(parentId)) {
+      // The page's lines live in the page, not in the map, so a box of the
+      // person's own hangs off the page box instead.
+      if (rootId) {
+        parentId = rootId;
+      } else {
+        const surface = surfaceRef.current;
+        openEmptyIdeaAt((surface?.clientWidth ?? 320) / 2, (surface?.clientHeight ?? 240) / 2);
+        return;
+      }
     }
     setEditingId(null);
     setMenu(null);
@@ -1063,22 +1963,46 @@ function PageCanvasInner({
     // read as a complaint about that one.
     setNotice(null);
     setDraft({ parentId, x, y, label: "", refId: globalThis.crypto.randomUUID() });
-  }, [readOnly, independentIdeasSupported, t]);
+  }, [readOnly, independentIdeasSupported, t, rootId, openEmptyIdeaAt]);
 
   const startDraft = useCallback(
     (mode: "child" | "sibling") => {
-      if (!rootId) return;
       const selected = nodesRef.current.find((n) => n.selected);
-      const anchorId = selected?.id ?? rootId;
+      const line = selected ? lineEditable(selected.id) : null;
+      if (selected && line && line.line != null) {
+        // On a line of the page, Tab and Enter write a new line of the page:
+        // Tab goes inside a heading, Enter (or Tab on an item) adds the next one.
+        if (linesPaused()) return;
+        const op = mode === "child" && line.kind === "heading" ? "addUnder" : "addAfter";
+        const parentId = op === "addUnder"
+          ? selected.id
+          : line.parent_id
+            ? `${PAGE_LINE_PREFIX}${line.parent_id}`
+            : (rootId ?? PAGE_LINE_ROOT);
+        setEditingId(null);
+        setMenu(null);
+        setNotice(null);
+        setDraft({
+          parentId,
+          x: selected.position.x + DRAFT_OFFSET.x,
+          y: selected.position.y + DRAFT_OFFSET.y,
+          label: "",
+          refId: globalThis.crypto.randomUUID(),
+          line: { op, line: line.line },
+        });
+        return;
+      }
+      if (!rootId && !selected) return;
+      const anchorId = selected?.id ?? (rootId as string);
       const parentId =
         !selected || mode === "child"
           ? anchorId
-          : (views.find((v) => v.node.id === anchorId)?.node.parent_id ?? rootId);
+          : (views.find((v) => v.node.id === anchorId)?.node.parent_id ?? rootId ?? anchorId);
       const base =
         nodesRef.current.find((n) => n.id === anchorId)?.position ?? { x: 0, y: 0 };
       startDraftAt(parentId, base.x + DRAFT_OFFSET.x, base.y + DRAFT_OFFSET.y);
     },
-    [views, rootId, startDraftAt],
+    [views, rootId, startDraftAt, lineEditable, linesPaused],
   );
 
   // A box drawn on empty canvas still has to join the tree — every node here
@@ -1086,7 +2010,12 @@ function PageCanvasInner({
   // itself. It lands centered on the pointer, where the user aimed.
   const addBoxAt = useCallback(
     (clientX: number, clientY: number, parentId?: string) => {
-      if (readOnly || !rootId) return;
+      if (readOnly) return;
+      if (!rootId) {
+        const point = localPoint(clientX, clientY);
+        openEmptyIdeaAt(point.x, point.y);
+        return;
+      }
       if (!independentIdeasSupported) {
         setNotice(t("pageCanvas.independentIdeasUnavailable"));
         return;
@@ -1106,7 +2035,7 @@ function PageCanvasInner({
         point.y - DRAFT_SIZE.height / 2,
       );
     },
-    [readOnly, independentIdeasSupported, rootId, screenToFlowPosition, getViewport, startDraftAt, t],
+    [readOnly, independentIdeasSupported, rootId, screenToFlowPosition, getViewport, startDraftAt, t, localPoint, openEmptyIdeaAt],
   );
 
   // Drag a box's connector into empty space and let go: the new box is already
@@ -1136,10 +2065,43 @@ function PageCanvasInner({
     setNodes((ns) => ns.map((n) => (n.selected ? { ...n, selected: false } : n)));
   }, [setNodes]);
 
+  // Arrow keys walk a page's lines the way an outline reads: up and down
+  // between neighbours, left to the heading above, right into what is under
+  // it. A box of the person's own still moves with them instead.
+  const stepSelection = useCallback(
+    (key: string): boolean => {
+      const picked = nodesRef.current.filter((n) => n.selected);
+      if (picked.length !== 1) return false;
+      const at = views.find((v) => v.node.id === picked[0].id);
+      if (!at || !(isPageLine(at.node.id) || (at.node.parent_id === null && hasPageLines))) return false;
+      const byY = (a: { y: number }, b: { y: number }) => a.y - b.y;
+      let to: string | null | undefined = null;
+      if (key === "ArrowLeft") to = at.node.parent_id;
+      else if (key === "ArrowRight") {
+        const kids = views.filter((v) => v.node.parent_id === at.node.id).sort(byY);
+        const line = lineIdOf(at.node.id);
+        if (!kids.length && line && foldable.has(line) && !branchOpen(line)) {
+          toggleBranch(line);
+          return true;
+        }
+        to = kids[0]?.node.id;
+      } else {
+        const row = views.filter((v) => v.node.parent_id === at.node.parent_id).sort(byY);
+        const i = row.findIndex((v) => v.node.id === at.node.id);
+        to = row[i + (key === "ArrowDown" ? 1 : -1)]?.node.id;
+      }
+      if (to && views.some((v) => v.node.id === to)) {
+        setNodes((ns) => ns.map((n) => (n.selected !== (n.id === to) ? { ...n, selected: n.id === to } : n)));
+      }
+      return true;
+    },
+    [views, foldable, branchOpen, toggleBranch, setNodes, hasPageLines],
+  );
+
   const nudge = useCallback(
     (dx: number, dy: number) => {
       const ids = nodesRef.current
-        .filter((n) => n.selected && n.id !== DRAFT_ID)
+        .filter((n) => n.selected && n.id !== DRAFT_ID && !isPageLine(n.id))
         .map((n) => n.id);
       if (ids.length === 0) return;
       const moving = new Set(ids);
@@ -1156,8 +2118,15 @@ function PageCanvasInner({
   );
 
   const deleteSelection = useCallback(() => {
+    const picked = nodesRef.current.filter((n) => n.selected && n.id !== DRAFT_ID);
+    const line = picked.length === 1 ? lineEditable(picked[0].id) : null;
+    if (line && line.line != null) {
+      // One line of the page: it leaves the page, with everything it holds.
+      editLine({ op: "delete", line: line.line });
+      return;
+    }
     const selected = nodesRef.current
-      .filter((n) => n.selected && n.id !== DRAFT_ID)
+      .filter((n) => n.selected && n.id !== DRAFT_ID && !isPageLine(n.id))
       .map((n) => n.id);
     if (selected.length === 0) return;
     const roots = new Set(
@@ -1173,27 +2142,7 @@ function PageCanvasInner({
     }
     setMenu(null);
     mutateRemove(deletable);
-  }, [views, mutateRemove, t]);
-
-  const localPoint = useCallback((clientX: number, clientY: number) => {
-    const box = surfaceRef.current?.getBoundingClientRect();
-    return { x: clientX - (box?.left ?? 0), y: clientY - (box?.top ?? 0) };
-  }, []);
-
-  const openEmptyIdeaAt = useCallback((x: number, y: number) => {
-    const surface = surfaceRef.current;
-    const width = surface?.clientWidth ?? 320;
-    const height = surface?.clientHeight ?? 240;
-    const formWidth = Math.min(280, Math.max(120, width - 16));
-    const left = Math.min(Math.max(8, x), Math.max(8, width - formWidth - 8));
-    const top = Math.min(Math.max(8, y + 8), Math.max(8, height - 140));
-    setIdeaError(null);
-    setMenu(null);
-    setIdeaEntryAnchor({ x: left, y: top });
-    refocusSurfaceRef.current = false;
-    setIdeaEntryOpen(true);
-    return false;
-  }, []);
+  }, [views, mutateRemove, t, lineEditable, editLine]);
 
   const restoreMenuFocus = useCallback((restore = true) => {
     setMenu(null);
@@ -1250,7 +2199,7 @@ function PageCanvasInner({
       // surface, so a double-click on any of them would otherwise draw a box
       // behind the control the user was aiming at.
       const inert =
-        ".react-flow__node, .page-canvas-actions, .page-canvas-help, .page-canvas-badge, .page-canvas-empty-entry";
+        ".react-flow__node, .page-canvas-actions, .page-canvas-bar, .page-canvas-help, .page-canvas-badge, .page-canvas-empty-entry";
       if ((event.target as HTMLElement).closest(inert)) return;
       addBoxAt(event.clientX, event.clientY);
     },
@@ -1259,11 +2208,17 @@ function PageCanvasInner({
 
   const handleNodeDoubleClick = useCallback(
     (_event: ReactMouseEvent, node: Node) => {
-      if (readOnly || node.id === DRAFT_ID) return;
+      if (node.id === DRAFT_ID) return;
+      if (isPageLine(node.id)) {
+        if (lineEditable(node.id)) void startLineRename(node.id);
+        else openPageLine(node.id);
+        return;
+      }
+      if (readOnly) return;
       setMenu(null);
       setEditingId(node.id);
     },
-    [readOnly],
+    [readOnly, openPageLine, lineEditable, startLineRename],
   );
 
   const menuItems = useMemo<MenuItem[]>(() => {
@@ -1284,18 +2239,37 @@ function PageCanvasInner({
         if (map && map.map_schema >= 1 && map.map_schema <= SUPPORTED_MAP_SCHEMA) {
           items.push({
             key: "generate",
-            label: improveMutation.isPending ? t("pageCanvas.generating") : t("pageCanvas.generate"),
+            label: improveMutation.isPending ? t("pageCanvas.generating") : t("pageCanvas.addRelated"),
             disabled: improveMutation.isPending,
             run: () => { improveMutation.mutate(); },
           });
         }
       }
       items.push({ key: "all", label: t("pageCanvas.menuSelectAll"), run: selectAll });
+      if (hasPageLines) {
+        for (const level of [1, 2, 3]) {
+          items.push({ key: `fold-${level}`, label: t("pageCanvas.menuFoldTo", { count: level }), run: () => foldToLevel(level) });
+        }
+        items.push({ key: "fold-all", label: t("pageCanvas.menuUnfoldAll"), run: () => foldToLevel(null) });
+      }
       return items;
     }
     const view = views.find((v) => v.node.id === menu.nodeId);
     if (!view) return [];
-    const items: MenuItem[] = [];
+    const bigMap: MenuItem[] = view.node.parent_id === null && onShowBigMap
+      ? [{ key: "bigmap", label: t("pageCanvas.menuShowBigMap"), run: () => { onShowBigMap(); return false; } }]
+      : [];
+    if (isPageLine(view.node.id)) {
+      // A line of the page is changed in the page, so the map offers only the
+      // way there.
+      return [
+        ...bigMap,
+        ...(outlineLine(map, view.node.id)
+          ? [{ key: "open", label: t("pageCanvas.menuShowInPage"), run: () => { openPageLine(view.node.id); return false; } }]
+          : []),
+      ];
+    }
+    const items: MenuItem[] = [...bigMap];
     // A section is a heading in the page body — there is nothing behind it to
     // open, so the verb is omitted rather than shown doing nothing.
     if (view.node.ref_kind !== "section" && view.node.ref_kind !== "idea") {
@@ -1359,8 +2333,12 @@ function PageCanvasInner({
     openEmptyIdeaAt,
     selectAll,
     openNode,
+    openPageLine,
     startDraftAt,
     deleteSelection,
+    hasPageLines,
+    foldToLevel,
+    onShowBigMap,
   ]);
 
   useLayoutEffect(() => {
@@ -1400,7 +2378,12 @@ function PageCanvasInner({
       const target = e.target instanceof HTMLElement ? e.target : null;
       // The note and its page menu remain usable beside this nonmodal map.
       // Only keystrokes from the actual map surface belong to its shortcuts.
-      if (!target || !surfaceRef.current?.contains(target) || e.defaultPrevented || e.isComposing) return;
+      // A focused branch also lets go of an Escape that reached no element at
+      // all: a window that is not in front has no focused element, and that
+      // Escape would otherwise leave the page instead.
+      const strayEscape =
+        e.key === "Escape" && focusLine !== null && (target === document.body || target === document.documentElement);
+      if (!target || (!surfaceRef.current?.contains(target) && !strayEscape) || e.defaultPrevented || e.isComposing) return;
       if (menu && target.closest(".page-canvas-menu")) return;
       // Naming a box or using a native field must never mutate the selection.
       if (target.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
@@ -1427,6 +2410,9 @@ function PageCanvasInner({
         else if (draft || editingId) {
           setDraft(null);
           setEditingId(null);
+        } else if (focusLine) {
+          setFocusLine(null);
+          clearSelection();
         } else if (nodesRef.current.some((n) => n.selected)) clearSelection();
         else return; // nothing of ours to close: Escape means "leave the page"
         // Claimed only once something was actually closed: the window handler
@@ -1446,6 +2432,16 @@ function PageCanvasInner({
       // the webview its own Cmd+plus page zoom, so letting that press reach the
       // zoom keys below would resize the app UI and the map at once. Cmd+Tab and
       // Cmd+Arrow are the system's too, and were being swallowed here.
+      // Taking back a change the map made to the page. With nothing of the
+      // map's to take back, the press stays the window's.
+      if (
+        (e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey &&
+        e.key.toLowerCase() === "z" && !readOnly && undoRef.current.length > 0
+      ) {
+        e.preventDefault();
+        void undoLineEdit();
+        return;
+      }
       if (e.metaKey || e.ctrlKey) return;
 
       if (!e.altKey && (e.key === "ContextMenu" || (e.key === "F10" && e.shiftKey))) {
@@ -1525,7 +2521,28 @@ function PageCanvasInner({
         );
         return;
       }
+      // Option 1–9 shows the map down to that level; Option 0 shows all of it.
+      // e.code: Option+digit types a symbol on a Mac keyboard.
+      if (e.altKey && !e.shiftKey && /^Digit[0-9]$/.test(e.code) && hasPageLines) {
+        e.preventDefault();
+        const level = Number(e.code.slice(5));
+        foldToLevel(level === 0 ? null : level);
+        return;
+      }
+      if (e.key === "/" && !e.altKey) {
+        e.preventDefault();
+        setSearch((current) => current ?? { query: "", at: -1 });
+        return;
+      }
       if (readOnly) return;
+      if (e.altKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+        const picked = nodesRef.current.filter((n) => n.selected);
+        if (picked.length === 1 && isPageLine(picked[0].id)) {
+          e.preventDefault();
+          if (!linesPaused()) moveLineStep(picked[0].id, e.key === "ArrowDown" ? 1 : -1);
+          return;
+        }
+      }
       // Every shortcut below moves, renames or removes something the open menu
       // is pointing at, so the menu stops being about anything.
       if (menu) setMenu(null);
@@ -1543,7 +2560,8 @@ function PageCanvasInner({
           break;
         case "F2":
           e.preventDefault();
-          if (selected) setEditingId(selected.id);
+          if (selected && isPageLine(selected.id)) void startLineRename(selected.id);
+          else if (selected) setEditingId(selected.id);
           break;
         case "Delete":
         case "Backspace":
@@ -1552,19 +2570,19 @@ function PageCanvasInner({
           break;
         case "ArrowUp":
           e.preventDefault();
-          nudge(0, -step);
+          if (!stepSelection(e.key)) nudge(0, -step);
           break;
         case "ArrowDown":
           e.preventDefault();
-          nudge(0, step);
+          if (!stepSelection(e.key)) nudge(0, step);
           break;
         case "ArrowLeft":
           e.preventDefault();
-          nudge(-step, 0);
+          if (!stepSelection(e.key)) nudge(-step, 0);
           break;
         case "ArrowRight":
           e.preventDefault();
-          nudge(step, 0);
+          if (!stepSelection(e.key)) nudge(step, 0);
           break;
         default:
           break;
@@ -1581,7 +2599,10 @@ function PageCanvasInner({
       openKeyboardContextMenu,
       startDraft,
       deleteSelection,
+      startLineRename,
+      undoLineEdit,
       nudge,
+      stepSelection,
       selectAll,
       clearSelection,
       fitView,
@@ -1592,6 +2613,11 @@ function PageCanvasInner({
       draft,
       editingId,
       helpOpen,
+      focusLine,
+      hasPageLines,
+      foldToLevel,
+      moveLineStep,
+      linesPaused,
     ],
   );
 
@@ -1602,33 +2628,72 @@ function PageCanvasInner({
     // First frame with data: state is still empty because the sync effect has
     // not run yet, and mounting React Flow on an empty array would make
     // fitView frame nothing.
-    const base = nodes.length === 0 ? serverNodes : nodes;
+    const raw = nodes.length === 0 ? serverNodes : nodes;
+    const base = drop
+      ? raw.map((n) => (n.id === drop.id ? { ...n, className: `is-drop-${drop.place}` } : n))
+      : raw;
     if (!editingId && !draftNode) return base;
     const out = editingId
       ? base.map((n) =>
-          n.id === editingId ? { ...n, data: { ...n.data, editing: true } } : n,
+          n.id === editingId
+            ? {
+                ...n,
+                data: {
+                  ...n.data,
+                  editing: true,
+                  ...(lineRename?.id === n.id
+                    ? { label: lineRename.text, nameInputLabel: t("pageCanvas.nodeNameLabel") }
+                    : {}),
+                },
+              }
+            : n,
         )
       : base.slice();
     if (draftNode) out.push(draftNode);
     return out;
-  }, [nodes, serverNodes, editingId, draftNode]);
+  }, [nodes, serverNodes, editingId, draftNode, lineRename, t, drop]);
 
+  const selectedKey = nodes.filter((n) => n.selected).map((n) => n.id).join("\n");
   const rfEdges = useMemo<Edge[]>(() => {
     const rendered = new Set(views.map((v) => v.node.id));
+    const byId = new Map(views.map((v) => [v.node.id, v]));
     const edges: Edge[] = [];
     for (const v of views) {
       const parent = v.node.parent_id;
       if (!parent || !rendered.has(parent)) continue;
+      const from = byId.get(parent);
       // "tree-" prefix keeps derived spine edges out of the server id space.
       edges.push({
         id: `tree-${v.node.id}`,
         source: parent,
         sourceHandle: "anchor",
         target: v.node.id,
+        data: layoutMode === "indent" && from
+          ? {
+              indent: {
+                fromX: from.x - from.width / 2 + 12,
+                // A parent that is itself a line starts its children's spine
+                // from its own stroke, not from the box edge beneath it.
+                fromY: onStroke(from) ? strokeCenterY(from) : from.y + from.height / 2,
+                toX: onStroke(v) ? strokeStartX(v) : v.x - v.width / 2,
+                // Text on a stroke is met at the start of its stroke, not at
+                // the middle of the words, or the guide line stops short of it.
+                toY: onStroke(v) ? strokeCenterY(v) : v.y,
+              },
+            }
+          : layoutMode === "tree" && from
+            ? { tree: true, ends: treeEnds(from, v) }
+            : { tree: false },
         // The lines are the structure, so they thin out as the structure does:
         // spokes off the page carry weight, the twigs past them recede. Drawn in
         // one flat ink they were the faintest thing on a map they hold together.
-        ...spineLook(v.depth),
+        ...withLineStroke(
+          branchLook(spineLook(v.depth), inkOf(v.node.id), v.depth, isDimmed(v.node.id, false), palette.surface),
+          layoutMode !== "radial" && onStroke(v) ? v : null,
+          inkOf(v.node.id),
+          palette.surface,
+          isDimmed(v.node.id, false),
+        ),
       });
     }
     for (const e of map?.edges ?? []) {
@@ -1647,6 +2712,43 @@ function PageCanvasInner({
         },
       });
     }
+    // The same page written twice: no line crosses the branches until the door
+    // or one of its copies is picked, then a dashed arc says they are one page.
+    const picked = new Set(selectedKey ? selectedKey.split("\n") : []);
+    const linked = new Set<string>();
+    for (const id of picked) {
+      const meta = boxMeta.get(id);
+      if (meta?.kind === "door") linked.add(id);
+      else if (meta?.kind === "dup" && meta.doorId) linked.add(meta.doorId);
+    }
+    for (const [id, meta] of boxMeta) {
+      if (meta.kind !== "dup" || !meta.doorId || !linked.has(meta.doorId)) continue;
+      if (!rendered.has(id) || !rendered.has(meta.doorId)) continue;
+      const a = byId.get(meta.doorId);
+      const b = byId.get(id);
+      if (!a || !b) continue;
+      // Out past the right-most box between the two ends, so the arc never
+      // cuts through the tree it sits beside.
+      const [top, bottom] = a.y <= b.y ? [a.y, b.y] : [b.y, a.y];
+      const outerX =
+        Math.max(...views.filter((v) => v.y >= top && v.y <= bottom).map((v) => v.x + v.width / 2)) + SAME_PAGE_MARGIN;
+      edges.push({
+        id: `same-${id}`,
+        type: "spine",
+        source: meta.doorId,
+        sourceHandle: "anchor",
+        target: id,
+        label: t("pageCanvas.samePage"),
+        data: {
+          outer: {
+            from: { x: a.x + a.width / 2, y: a.y },
+            to: { x: b.x + b.width / 2, y: b.y },
+            x: outerX,
+          },
+        },
+        style: { stroke: palette.bridge, strokeWidth: 1.4, strokeDasharray: "5 4" },
+      });
+    }
     // A box dragged out of a connector is a child of the box it came from, and
     // the connection line vanishes the moment the pointer lifts. Without this,
     // the new box hangs unattached until the daemon's copy arrives, which looks
@@ -1662,7 +2764,7 @@ function PageCanvasInner({
       });
     }
     return edges;
-  }, [views, map?.edges, palette, draft, pending]);
+  }, [views, map?.edges, palette, draft, pending, layoutMode, inkOf, isDimmed, boxMeta, selectedKey, t]);
 
   // Capture keeps the map's layered Escape ahead of parent page handlers.
   // The listener is scoped to surface descendants so neighboring note text,
@@ -1680,6 +2782,95 @@ function PageCanvasInner({
 
   // Rendering nothing here made every slow fetch look like a canvas that had
   // simply failed to arrive, with no way to tell waiting from broken.
+  // How wide the map has to be before the page's lines grow sideways.
+  useEffect(() => {
+    const surface = surfaceRef.current;
+    if (!surface) return;
+    const measure = () => setNarrow(surface.clientWidth < 640);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(surface);
+    return () => observer.disconnect();
+  }, [isLoading, views.length === 0]);
+
+  // A page's lines open where reading starts: the page box at the top left,
+  // at actual size, rather than the whole tree shrunk to fit. Once per page
+  // and shape, so a refetch never moves the view under the reader.
+  const framedRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (layoutMode === "radial" || views.length === 0 || !viewportInitialized) return;
+    const surface = surfaceRef.current;
+    if (!surface) return;
+    const key = `${pageId}:${layoutMode}`;
+    if (framedRef.current === key) return;
+    framedRef.current = key;
+    let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+    for (const v of views) {
+      minX = Math.min(minX, v.x - v.width / 2);
+      maxX = Math.max(maxX, v.x + v.width / 2);
+      minY = Math.min(minY, v.y - v.height / 2);
+      maxY = Math.max(maxY, v.y + v.height / 2);
+    }
+    const pad = 20;
+    const w = surface.clientWidth;
+    const h = surface.clientHeight;
+    const zoom = layoutMode === "indent"
+      ? Math.min(1, Math.max(0.75, (w - pad * 2) / (maxX - minX)))
+      : Math.min(1, Math.max(0.75, (h - pad * 2) / (maxY - minY)));
+    const tall = (maxY - minY) * zoom > h - pad * 2;
+    void setViewport({
+      x: pad - minX * zoom,
+      // Clear of the suggestions button in the top corner.
+      y: layoutMode === "indent" || tall ? pad + 52 - minY * zoom : h / 2 - ((minY + maxY) / 2) * zoom,
+      zoom,
+    });
+  }, [layoutMode, views, pageId, setViewport, viewportInitialized]);
+
+  // AI guesses wait behind one visible button and never show a count: the
+  // page's own lines are the map, these are extras to take or leave.
+  const shownSuggestions = showSuggestions
+    ? (map?.nodes ?? []).filter((n) => countsAsSuggestion(n, map)).length
+    : 0;
+  const noticeView = notice ? (
+    <span role="status" aria-live="polite" className="page-canvas-notice">
+      {notice}
+      {undoOffer && !readOnly && (
+        <button type="button" className="page-canvas-notice-undo" onClick={() => void undoLineEdit()}>
+          {t("pageCanvas.lineUndo")}
+        </button>
+      )}
+    </span>
+  ) : null;
+  const relatedActions = readOnly || !map || map.map_schema < 1 ? null : (
+    <>
+      {!showSuggestions && (
+        <button
+          type="button"
+          className="page-canvas-reveal"
+          disabled={improveMutation.isPending}
+          onClick={() => (hiddenSuggestions > 0 ? setShowSuggestions(true) : improveMutation.mutate())}
+        >
+          {improveMutation.isPending ? t("pageCanvas.generating") : t("pageCanvas.addRelated")}
+        </button>
+      )}
+      {showSuggestions && shownSuggestions > 0 && (
+        <button
+          type="button"
+          className="page-canvas-reveal"
+          disabled={acceptAllMutation.isPending}
+          onClick={() => acceptAllMutation.mutate()}
+        >
+          {t("pageCanvas.acceptAll")}
+        </button>
+      )}
+      {showSuggestions && (
+        <button type="button" className="page-canvas-reveal" onClick={() => setShowSuggestions(false)}>
+          {t("pageCanvas.hideRelated")}
+        </button>
+      )}
+    </>
+  );
+
   if (isLoading) {
     return <CanvasMessage title={t("pageCanvas.loading")} live />;
   }
@@ -1711,7 +2902,16 @@ function PageCanvasInner({
     </>;
   }
 
-  if (!map || map.revision === 0 || views.length === 0) {
+  // After stepping into a linked page, the way back to the page it came from.
+  const backBar = hop ? (
+    <div className="page-canvas-bar">
+      <button type="button" className="page-canvas-back" onClick={goBack}>
+        {t("pageCanvas.backTo", { title: hop.title })}
+      </button>
+    </div>
+  ) : null;
+
+  if (views.length === 0) {
     return (
       <><div className="page-canvas">
       <div
@@ -1736,6 +2936,8 @@ function PageCanvasInner({
             <p className="page-canvas-message-body">{t(readOnly ? "pageCanvas.emptyBody" : "pageCanvas.ideasEmptyBody")}</p>
           </div>
           {ideaEntry}
+          {backBar}
+          <div className="page-canvas-actions">{relatedActions}</div>
           {menu && menuItems.length > 0 && (
             <ContextMenu
               menuRef={menuElementRef}
@@ -1745,7 +2947,7 @@ function PageCanvasInner({
               onClose={restoreMenuFocus}
             />
           )}
-          {notice && <span role="status" aria-live="polite" className="page-canvas-notice">{notice}</span>}
+          {noticeView}
           {!readOnly && <CanvasHelp open={helpOpen} setOpen={setHelpOpen} />}
         </div>
       </div></>
@@ -1782,6 +2984,7 @@ function PageCanvasInner({
           nodeTypes={nodeTypes}
           edgeTypes={edgeTypes}
           onNodesChange={onNodesChange}
+          onNodeDrag={handleNodeDrag}
           onNodeDragStop={handleNodeDragStop}
           onNodeDoubleClick={handleNodeDoubleClick}
           onNodeContextMenu={handleNodeContextMenu}
@@ -1789,6 +2992,7 @@ function PageCanvasInner({
           onPaneClick={() => {
             setMenu(null);
             setNotice(null);
+            setFocusLine(null);
           }}
           onNodeClick={() => setMenu(null)}
           onMoveStart={() => setMenu(null)}
@@ -1812,7 +3016,7 @@ function PageCanvasInner({
           // Flow it would drop the box from the canvas locally and leave the
           // daemon's copy untouched.
           deleteKeyCode={null}
-          fitView
+          fitView={!hasPageLines}
           fitViewOptions={OPENING_VIEW}
           // Below React Flow's default floor of 0.5, because the legibility
           // floor belongs to the opening view above and nowhere else. Left at
@@ -1835,7 +3039,20 @@ function PageCanvasInner({
           {/* React Flow's fit button calls `fitView` with the options passed
               here, not the ones on <ReactFlow>, so the button has to be handed
               the same object as the key or the two disagree. */}
-          <Controls showInteractive={false} fitViewOptions={FIT_ALL_VIEW} />
+          <Controls showInteractive={false} fitViewOptions={FIT_ALL_VIEW}>
+            {hasPageLines && (
+              <ControlButton
+                onClick={() => setSearch((current) => (current ? null : { query: "", at: -1 }))}
+                aria-label={t("pageCanvas.searchButton")}
+                title={t("pageCanvas.searchButton")}
+              >
+                <svg viewBox="0 0 16 16" width="12" height="12" aria-hidden="true">
+                  <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" strokeWidth="1.6" />
+                  <path d="M10.5 10.5 14 14" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
+                </svg>
+              </ControlButton>
+            )}
+          </Controls>
         </ReactFlow>
         {menu && menuItems.length > 0 && (
           <ContextMenu
@@ -1851,27 +3068,78 @@ function PageCanvasInner({
             {t("pageCanvas.readOnlyBadge")}
           </span>
         )}
+        {search && (
+          <MapSearch
+            query={search.query}
+            at={search.at}
+            total={searchMatches.length}
+            onQuery={(query) => setSearch({ query, at: -1 })}
+            onStep={searchStep}
+            onClose={() => {
+              setSearch(null);
+              surfaceRef.current?.focus({ preventScroll: true });
+            }}
+          />
+        )}
+        {backBar}
         <div className="page-canvas-actions">
-          {hiddenSuggestions > 0 && (
-            <button
-              type="button"
-              className="page-canvas-reveal"
-              onClick={() => setShowSuggestions(true)}
-            >
-              <span aria-hidden="true" className="page-canvas-reveal-dot">
-                {"\u25CF"}
-              </span>
-              {t("pageCanvas.showSuggestions", { count: hiddenSuggestions })}
-            </button>
-          )}
-          {notice && (
-            <span role="status" aria-live="polite" className="page-canvas-notice">
-              {notice}
-            </span>
-          )}
+          {relatedActions}
+          {noticeView}
         </div>
         {!readOnly && <CanvasHelp open={helpOpen} setOpen={setHelpOpen} />}
       </div>
+    </div>
+  );
+}
+
+/** Find a line of the page on its map: Enter goes to the next one, Shift Enter back. */
+function MapSearch({
+  query,
+  at,
+  total,
+  onQuery,
+  onStep,
+  onClose,
+}: {
+  query: string;
+  at: number;
+  total: number;
+  onQuery: (query: string) => void;
+  onStep: (direction: 1 | -1) => void;
+  onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => inputRef.current?.focus({ preventScroll: true }), []);
+  const count = query.trim()
+    ? total === 0
+      ? t("pageCanvas.searchNone")
+      : at >= 0
+        ? t("pageCanvas.searchCount", { at: at + 1, total })
+        : String(total)
+    : "";
+  return (
+    <div className="page-canvas-search" role="search">
+      <input
+        ref={inputRef}
+        type="search"
+        value={query}
+        placeholder={t("pageCanvas.searchPlaceholder")}
+        aria-label={t("pageCanvas.searchLabel")}
+        onChange={(e) => onQuery(e.target.value)}
+        // The map's own keys stay out of the field while typing.
+        onKeyDown={(e) => {
+          e.stopPropagation();
+          if (e.key === "Escape") {
+            e.preventDefault();
+            onClose();
+          } else if (e.key === "Enter") {
+            e.preventDefault();
+            onStep(e.shiftKey ? -1 : 1);
+          }
+        }}
+      />
+      {count && <span className="page-canvas-search-count" aria-live="polite">{count}</span>}
     </div>
   );
 }

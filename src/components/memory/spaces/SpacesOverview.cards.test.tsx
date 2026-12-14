@@ -7,12 +7,14 @@ import { createQueryClient, labels, makeSpace, renderOverview } from "./SpacesOv
 const api = vi.hoisted(() => ({
   listSpaces: vi.fn(),
   listPages: vi.fn(),
+  teamLibrarySpaces: vi.fn(),
   createSpace: vi.fn(),
   updateSpace: vi.fn(),
   deleteSpace: vi.fn(),
   confirmSpace: vi.fn(),
   reorderSpace: vi.fn(),
   toggleSpaceStarred: vi.fn(),
+  teamJoinedLibrary: vi.fn(),
 }));
 
 vi.mock("../../../lib/tauri", () => api);
@@ -68,6 +70,30 @@ describe("SpacesOverview cards lens", () => {
     expect(workCard.querySelector("time")).toBeNull();
     expect(screen.queryByRole("button", { name: labels.dragSpace("Work") })).not.toBeInTheDocument();
     expect(cards.querySelector(".spaces-drag-handle")).toBeNull();
+  });
+
+  it("counts a Space's pages by its exact name, so 'work' does not borrow Work's pages", async () => {
+    const lower = makeSpace({ id: "lower", name: "work", sort_order: 2 });
+    api.listSpaces.mockResolvedValue([work, lower]);
+    render(
+      <QueryClientProvider client={createQueryClient()}>
+        <SpacesOverview labels={labels} onSelectSpace={() => undefined} />
+      </QueryClientProvider>,
+    );
+
+    await screen.findByTestId("spaces-cards");
+    await waitFor(() => expect(within(screen.getByTestId("space-card-work")).getByTestId("space-card-pages")).toHaveTextContent("2 pages"));
+    expect(within(screen.getByTestId("space-card-lower")).getByTestId("space-card-pages")).not.toHaveTextContent("2 pages");
+  });
+
+  it("excludes entity shadow pages from Space counts", async () => {
+    api.listPages.mockResolvedValue([
+      { id: "note", title: "Note", space: "Work", creation_kind: "authored" },
+      { id: "shadow", title: "Entity", space: "Work", creation_kind: "entity" },
+    ]);
+    renderOverview({}, undefined, { lens: "cards" });
+    const card = await screen.findByTestId("space-card-work");
+    await waitFor(() => expect(within(card).getByTestId("space-card-pages")).toHaveTextContent("1 page"));
   });
 
   it("opens the space detail from a card", async () => {

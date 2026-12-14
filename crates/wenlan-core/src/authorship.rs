@@ -320,7 +320,7 @@ fn push_gap(
     }
 }
 
-fn lcs_pairs(old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
+pub(crate) fn lcs_pairs(old: &[&str], new: &[&str]) -> Vec<(usize, usize)> {
     if old.is_empty() || new.is_empty() {
         return Vec::new();
     }
@@ -393,7 +393,16 @@ pub fn version_author(edited_by: &str, creation_kind: &str) -> VersionAuthor {
         return match kind {
             crate::shared_space::version::AuthorKind::Person => VersionAuthor::Person,
             crate::shared_space::version::AuthorKind::Ai => VersionAuthor::Ai,
+            crate::shared_space::version::AuthorKind::Unknown => VersionAuthor::Unknown,
         };
+    }
+    match edited_by {
+        // The person, or their AI tool, on another of their own computers
+        // sharing the same folder as the same member.
+        crate::shared_space::OWN_DEVICE_PERSON => return VersionAuthor::Person,
+        crate::shared_space::OWN_DEVICE_AI => return VersionAuthor::Ai,
+        crate::shared_space::OWN_DEVICE_UNKNOWN => return VersionAuthor::Unknown,
+        _ => {}
     }
     match edited_by {
         // A person in the app or the vault, a card or proposal the person
@@ -414,6 +423,8 @@ pub fn version_author(edited_by: &str, creation_kind: &str) -> VersionAuthor {
         "distill" | "re_distill" | "agent_refresh" | "page_growth" | "refinery_merge"
         | "citation_backfill" | "page_merge" => VersionAuthor::Ai,
         crate::post_write::PERSON_ASKED => VersionAuthor::PersonAsked,
+        // A rule the person asked to be saved: their sentence, by their say.
+        crate::skill_grow::RULE_SAVE => VersionAuthor::PersonAsked,
         "link_rename" | "title_rename" | "space_move" | "archive" => VersionAuthor::System,
         // `migration_87` (the seed of every page that predates history),
         // `migration_84`, and any writer this code does not know.

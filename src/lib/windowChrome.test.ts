@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 import * as windowChrome from "./windowChrome";
+import { ICONS_SIDEBAR_WIDTH } from "../components/memory/navigation/navigationPreferences";
 import {
   MACOS_TRAFFIC_LIGHT_INSET,
   NATIVE_TITLE_BAR_INSET,
   dragStripHeight,
   hostPlatform,
+  mainHeaderLeftInset,
   primaryShortcutModifier,
   topBarLeftInset,
 } from "./windowChrome";
@@ -145,6 +147,41 @@ describe("window chrome", () => {
     expect(Object.keys(windowChrome)).not.toContain("cssWindowShadowInset");
     expect(Object.keys(windowChrome)).not.toContain("CSS_WINDOW_SHADOW_INSET");
     expect(Object.keys(windowChrome)).toContain("hostPlatform");
+  });
+});
+
+describe("window chrome in the browser build", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  // A browser tab has no traffic lights and is not dragged by its page, so a
+  // Mac (or unreadable) user agent must not reserve room for either.
+  it("reserves no room for window controls on any platform", () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    for (const ua of [MACOS_WKWEBVIEW, WINDOWS_WEBVIEW2, LINUX_WEBKITGTK, UNRECOGNISED_UA, ""]) {
+      expect(topBarLeftInset(ua)).toBe(NATIVE_TITLE_BAR_INSET);
+      expect(dragStripHeight(ua)).toBe(0);
+    }
+    // The shortcut hint still follows the keyboard, which a browser does have.
+    expect(primaryShortcutModifier(MACOS_WKWEBVIEW)).toBe("⌘");
+  });
+
+  // The sidebar toggle stands in the column of the sidebar icons below it:
+  // the 32px button centres on the rail glyph (32px) or the label glyph (28px).
+  it("lines the sidebar toggle up with the sidebar icons", () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    expect(mainHeaderLeftInset("icons", MACOS_WKWEBVIEW) + 16).toBe(32);
+    // The rail glyph centres in the icon rail, so a new rail width must move the toggle too.
+    expect(mainHeaderLeftInset("icons", MACOS_WKWEBVIEW) + 16).toBe(ICONS_SIDEBAR_WIDTH / 2);
+    expect(mainHeaderLeftInset("labels", MACOS_WKWEBVIEW) + 16).toBe(28);
+  });
+});
+
+describe("mainHeaderLeftInset on the desktop app", () => {
+  it("keeps the toggle after the macOS traffic lights and lines it up elsewhere", () => {
+    expect(mainHeaderLeftInset("icons", MACOS_WKWEBVIEW)).toBe(MACOS_TRAFFIC_LIGHT_INSET);
+    expect(mainHeaderLeftInset("labels", UNRECOGNISED_UA)).toBe(MACOS_TRAFFIC_LIGHT_INSET);
+    expect(mainHeaderLeftInset("icons", WINDOWS_WEBVIEW2)).toBe(16);
+    expect(mainHeaderLeftInset("labels", LINUX_WEBKITGTK)).toBe(12);
   });
 });
 

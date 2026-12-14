@@ -977,6 +977,7 @@ async fn create_page_db_insert_failure_rolls_back_scratch_projection() {
             basis_marks: Vec::new(),
             basis_space_guard: None,
             skip_protected_title_match: false,
+            member_write: false,
             research_write: None,
         },
     )
@@ -1036,6 +1037,7 @@ async fn create_page_db_insert_failure_rolls_back_scratch_projection() {
             basis_marks: Vec::new(),
             basis_space_guard: None,
             skip_protected_title_match: false,
+            member_write: false,
             research_write: None,
         },
     );
@@ -1769,6 +1771,7 @@ async fn create_page_same_title_out_of_scope_creates_in_caller_space() {
             basis_marks: Vec::new(),
             basis_space_guard: Some(crate::read_scope::ReadScope::Space("Home".into())),
             skip_protected_title_match: false,
+            member_write: false,
             research_write: None,
         },
     )
@@ -1778,6 +1781,69 @@ async fn create_page_same_title_out_of_scope_creates_in_caller_space() {
     assert_eq!(result.attached_to, None);
     assert_ne!(result.id, "same-title-hidden-page");
     assert_eq!(db.list_pages("active", 10, 0).await.unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn member_same_title_match_ignores_hidden_pages_and_reuses_visible_page() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page_with_kind(
+        "hidden-same-title",
+        "Confidential Route",
+        None,
+        "Host-only route notes.",
+        None,
+        Some("Team"),
+        &[],
+        &now,
+        "source",
+        "confirmed",
+        Some("Team"),
+        None,
+    )
+    .await
+    .unwrap();
+    let scope = crate::read_scope::ReadScope::Space("Team".into());
+    assert!(crate::page_titles::strict_same_title_note_for(
+        &db,
+        &scope,
+        Some("Team"),
+        "Confidential Route",
+        false,
+        true,
+    )
+    .await
+    .unwrap()
+    .is_none());
+
+    db.insert_page_with_kind(
+        "visible-same-title",
+        "Confidential Route",
+        None,
+        "Shared route notes.",
+        None,
+        Some("Team"),
+        &[],
+        &now,
+        "authored",
+        "confirmed",
+        Some("Team"),
+        None,
+    )
+    .await
+    .unwrap();
+    let match_ = crate::page_titles::strict_same_title_note_for(
+        &db,
+        &scope,
+        Some("Team"),
+        "Confidential Route",
+        false,
+        true,
+    )
+    .await
+    .unwrap()
+    .unwrap();
+    assert_eq!(match_.page_id, "visible-same-title");
 }
 
 #[tokio::test]
@@ -1876,6 +1942,7 @@ async fn automatic_same_title_create_skips_a_review_locked_page_without_a_duplic
             basis_marks: Vec::new(),
             basis_space_guard: None,
             skip_protected_title_match: true,
+            member_write: false,
             research_write: None,
         },
     )
@@ -1926,6 +1993,41 @@ async fn seed_page(db: &MemoryDB, source_id: &str, content: &str) -> String {
         workspace: None,
     };
     create_page(db, req, "test", None).await.unwrap().id
+}
+
+#[tokio::test]
+async fn checked_attach_refuses_a_target_that_changed_space() {
+    let (db, _dir) = test_db().await;
+    seed_memory(&db, "existing", "First source").await;
+    seed_memory(&db, "extra", "Another source").await;
+    let page_id = seed_page(&db, "existing", "First source").await;
+    let ids = ["extra".to_string()];
+    let source = db
+        .citation_sources(&ids, &crate::read_scope::ReadScope::Uncategorized)
+        .await
+        .unwrap()
+        .pop()
+        .unwrap()
+        .unwrap();
+    db.set_page_workspace(&page_id, Some("other"))
+        .await
+        .unwrap();
+
+    let result = page_write_with_citation_snapshot(
+        &db,
+        PageWrite::Attach {
+            page_id: &page_id,
+            source_memory_ids: &ids,
+            link_reason: "topic_overlap",
+            agent: "test",
+        },
+        &[source.snapshot],
+    )
+    .await;
+    assert!(matches!(result, Err(WenlanError::NotFound(_))));
+    let page = db.get_page(&page_id).await.unwrap().unwrap();
+    assert_eq!(page.source_memory_ids, vec!["existing"]);
+    assert!(page.stale_reason.is_none());
 }
 
 #[tokio::test]
@@ -2685,6 +2787,9 @@ async fn page_write_update_user_edited_machine_write_creates_revision_card_witho
             expected_source_revision: None,
             knowledge_path: None,
             citations: None,
+
+            member_scope: None,
+            member_projected_body: false,
         },
     )
     .await
@@ -2709,11 +2814,14 @@ async fn page_write_update_user_edited_machine_write_creates_revision_card_witho
                 caller_id: None,
                 operation_id: None,
             },
-            edited_by: "re_distill",
+            edited_by: "distill",
             require_stale: false,
             expected_source_revision: None,
             knowledge_path: None,
             citations: None,
+
+            member_scope: None,
+            member_projected_body: false,
         },
     )
     .await
@@ -2811,7 +2919,7 @@ async fn page_write_update_user_edited_machine_write_creates_revision_card_witho
     assert_eq!(structured["target_kind"], "page");
     assert_eq!(structured["revises_page"], page_id);
     assert_eq!(structured["page_version"], before.version);
-    assert_eq!(structured["edited_by"], "re_distill");
+    assert_eq!(structured["edited_by"], "distill");
     assert_eq!(structured["source_memory_ids"], serde_json::json!([mem_id]));
 }
 
@@ -2862,6 +2970,9 @@ async fn page_write_update_rejects_reserved_delimiter_before_revision_staging() 
             expected_source_revision: None,
             knowledge_path: None,
             citations: None,
+
+            member_scope: None,
+            member_projected_body: false,
         },
     )
     .await
@@ -2938,7 +3049,7 @@ async fn gated_refresh_does_not_clear_a_newer_source_revision() {
             caller_id: None,
             operation_id: None,
         },
-        "re_distill",
+        "distill",
         true,
         expected_revision,
         None,
@@ -3019,6 +3130,9 @@ async fn page_write_update_with_stale_expected_version_does_not_clobber() {
             knowledge_path: None,
             citations: None,
             expected_source_revision: None,
+
+            member_scope: None,
+            member_projected_body: false,
         },
     )
     .await
@@ -3047,6 +3161,9 @@ async fn page_write_update_with_stale_expected_version_does_not_clobber() {
             knowledge_path: None,
             citations: None,
             expected_source_revision: None,
+
+            member_scope: None,
+            member_projected_body: false,
         },
     )
     .await
@@ -3123,6 +3240,9 @@ async fn page_write_records_one_history_row_per_version() {
                 knowledge_path: None,
                 citations: None,
                 expected_source_revision: None,
+
+                member_scope: None,
+                member_projected_body: false,
             },
         )
         .await
@@ -3181,6 +3301,7 @@ async fn seed_source_page(db: &MemoryDB, page_id: &'static str) -> (&'static str
             basis_marks: Vec::new(),
             basis_space_guard: None,
             skip_protected_title_match: false,
+            member_write: false,
             research_write: None,
         },
     )
@@ -3795,12 +3916,14 @@ async fn page_write_gated_receipt_deduplicates_revision_card_retry() {
             "op-gated",
         )
     };
-    let first = update_page(&db, page_id, gated_req(), "re_distill", false, None, None)
+    // An explicit rebuild ("distill") still waits as one card on a page the
+    // person edited; the automatic refresh goes sentence by sentence instead.
+    let first = update_page(&db, page_id, gated_req(), "distill", false, None, None)
         .await
         .unwrap();
     assert_eq!(first.outcome, WriteOutcome::Gated);
 
-    let replay = update_page(&db, page_id, gated_req(), "re_distill", false, None, None)
+    let replay = update_page(&db, page_id, gated_req(), "distill", false, None, None)
         .await
         .unwrap();
     assert_eq!(
@@ -4176,6 +4299,9 @@ async fn page_write_refused_by_cas_appends_no_history_row() {
             knowledge_path: None,
             citations: None,
             expected_source_revision: None,
+
+            member_scope: None,
+            member_projected_body: false,
         },
     )
     .await
@@ -4246,11 +4372,14 @@ async fn page_write_update_edit_landing_mid_write_is_not_clobbered() {
                 caller_id: None,
                 operation_id: None,
             },
-            edited_by: "re_distill",
+            edited_by: "distill",
             require_stale: false,
             knowledge_path: None,
             citations: None,
             expected_source_revision: None,
+
+            member_scope: None,
+            member_projected_body: false,
         },
     );
 
@@ -4276,6 +4405,9 @@ async fn page_write_update_edit_landing_mid_write_is_not_clobbered() {
                 knowledge_path: None,
                 citations: None,
                 expected_source_revision: None,
+
+                member_scope: None,
+                member_projected_body: false,
             },
         )
         .await
@@ -4396,6 +4528,9 @@ async fn page_write_update_selection_loss_landing_mid_write_stages_review() {
             knowledge_path: None,
             citations: None,
             expected_source_revision: None,
+
+            member_scope: None,
+            member_projected_body: false,
         },
     );
     let lose_selection = async {
@@ -4452,6 +4587,9 @@ async fn page_write_update_selection_loss_landing_mid_write_stages_review() {
             knowledge_path: None,
             citations: None,
             expected_source_revision: None,
+
+            member_scope: None,
+            member_projected_body: false,
         },
     )
     .await
@@ -4532,6 +4670,9 @@ async fn page_write_update_stale_version_on_human_owned_page_is_refused() {
             knowledge_path: None,
             citations: None,
             expected_source_revision: None,
+
+            member_scope: None,
+            member_projected_body: false,
         },
     )
     .await
@@ -4561,6 +4702,9 @@ async fn page_write_update_stale_version_on_human_owned_page_is_refused() {
             knowledge_path: None,
             citations: None,
             expected_source_revision: None,
+
+            member_scope: None,
+            member_projected_body: false,
         },
     )
     .await
@@ -6346,7 +6490,7 @@ async fn a_memory_revision_card_still_previews_its_stored_content() {
 }
 
 /// Proves the source_revision fence is actually wired end-to-end through
-/// the daemon-internal path a machine refresh uses to reach a human-owned
+/// the daemon-internal path an explicit rebuild uses to reach a human-owned
 /// page's gate: `update_page_at_source_revision` (the same wrapper
 /// `synthesis::distill`'s refresh calls) threads `expected_source_revision`
 /// into `stage_page_revision_card`, which must record it on the staged
@@ -6391,7 +6535,7 @@ async fn stage_page_revision_card_via_fenced_update_records_source_revision() {
             caller_id: None,
             operation_id: None,
         },
-        "re_distill",
+        "distill",
         false,
         source_revision,
         None,
@@ -7601,6 +7745,9 @@ async fn ownership_write(
             expected_source_revision: None,
             knowledge_path: None,
             citations: None,
+
+            member_scope: None,
+            member_projected_body: false,
         },
     )
     .await
@@ -7685,7 +7832,8 @@ async fn machine_write_requires_review_matrix() {
         Some(wenlan_types::zotero::ZOTERO_SELECTION_REVIEW_REQUIRED.into());
 
     let agent = Writer::classify("agent_refresh");
-    let pipeline = Writer::classify("re_distill");
+    let pipeline = Writer::classify("distill");
+    let refresh = Writer::classify("re_distill");
     let human = Writer::classify("manual_edit");
 
     // Human writers are never gated, not even by the lock.
@@ -7736,6 +7884,28 @@ async fn machine_write_requires_review_matrix() {
     ));
     assert!(machine_write_requires_review(
         pipeline, &locked, false, true
+    ));
+    // The automatic refresh after a source changed is not held back by the
+    // person's ownership: the sentence gate keeps their sentences instead
+    // (design v5 D5). A forced rebuild over their text, the lock and a
+    // changed selection still gate it.
+    assert!(!machine_write_requires_review(
+        refresh, &edited, false, false
+    ));
+    assert!(!machine_write_requires_review(
+        refresh, &authored, true, false
+    ));
+    assert!(machine_write_requires_review(
+        refresh, &machine, false, true
+    ));
+    assert!(machine_write_requires_review(
+        refresh, &locked, false, false
+    ));
+    assert!(machine_write_requires_review(
+        refresh,
+        &changed_selection,
+        true,
+        false
     ));
     // A changed research selection is a decision, not a text refresh. Even
     // a version-checked agent must use existing Review; the person's lock
@@ -8116,6 +8286,87 @@ async fn machine_refresh_with_empty_sources_is_allowed_only_for_a_sourceless_pag
 }
 
 #[tokio::test]
+async fn a_person_may_clear_a_page_s_text_and_nothing_automatic_may() {
+    let (db, _dir) = test_db().await;
+    let req = CreateConceptRequest {
+        title: "Weekly notes".to_string(),
+        content: OWNERSHIP_SOURCE.to_string(),
+        summary: None,
+        entity_id: None,
+        space: (None).into(),
+        source_memory_ids: vec![],
+        creation_kind: Some("research".to_string()),
+        workspace: None,
+    };
+    let page_id = create_page(&db, req, "test", None).await.unwrap().id;
+    let write = |content: &'static str, edited_by: &'static str, version: i64| {
+        let db = &db;
+        let page_id = page_id.clone();
+        async move {
+            page_write(
+                db,
+                PageWrite::UpdatePreservingSources {
+                    page_id: &page_id,
+                    req: UpdatePageRequest {
+                        content: content.into(),
+                        source_memory_ids: vec![],
+                        expected_version: Some(version),
+                        caller_id: None,
+                        operation_id: None,
+                    },
+                    edited_by,
+                    knowledge_path: None,
+                    basis: crate::db::BasisWrite::default(),
+                },
+            )
+            .await
+        }
+    };
+    let clear = |edited_by: &'static str, version: i64| write("  \n", edited_by, version);
+    let before = db.get_page(&page_id).await.unwrap().unwrap();
+
+    // An automatic write that empties the page is refused.
+    let err = clear("fs_edit", before.version).await.unwrap_err();
+    assert!(
+        matches!(&err, WenlanError::Validation(m) if m.contains("must not be empty")),
+        "got {err:?}"
+    );
+    let err = clear("shared_ai:m2", before.version).await.unwrap_err();
+    assert!(matches!(&err, WenlanError::Validation(_)), "got {err:?}");
+    assert_eq!(
+        db.get_page(&page_id).await.unwrap().unwrap().content,
+        OWNERSHIP_SOURCE
+    );
+
+    // The person, here or on another computer, may.
+    let cleared = clear("manual_edit", before.version).await.unwrap();
+    assert!(cleared.wrote);
+    let after = db.get_page(&page_id).await.unwrap().unwrap();
+    assert!(after.content.trim().is_empty());
+    assert_eq!(after.title, "Weekly notes");
+    assert_eq!(after.version, before.version + 1);
+
+    // A teammate's cleared version, synced in, lands too.
+    assert!(
+        write("Written again", "manual_edit", after.version)
+            .await
+            .unwrap()
+            .wrote
+    );
+    let again = db.get_page(&page_id).await.unwrap().unwrap();
+    let synced = clear("shared_person:m2", again.version).await.unwrap();
+    assert!(synced.wrote);
+    assert!(db
+        .get_page(&page_id)
+        .await
+        .unwrap()
+        .unwrap()
+        .content
+        .trim()
+        .is_empty());
+}
+
+#[tokio::test]
 async fn set_page_review_required_round_trips_without_bumping_version() {
     let (db, _dir) = test_db().await;
     let before = ownership_page(&db, "page_lock_rt", "mem-lock-rt").await;
@@ -8201,6 +8452,9 @@ fn source_fenced_write<'a>(
         expected_source_revision: Some(expected_source_revision),
         knowledge_path: None,
         citations: None,
+
+        member_scope: None,
+        member_projected_body: false,
     }
 }
 
@@ -8291,6 +8545,9 @@ async fn assert_late_lock_stages_a_card(page_id: &str, mem_id: &str, source_fenc
             expected_source_revision: None,
             knowledge_path: None,
             citations: None,
+
+            member_scope: None,
+            member_projected_body: false,
         }
     };
     let machine = page_write(&db, write);
@@ -8836,6 +9093,9 @@ async fn an_update_writes_its_file_before_the_database() {
             knowledge_path: Some(knowledge.path()),
             citations: None,
             expected_source_revision: None,
+
+            member_scope: None,
+            member_projected_body: false,
         },
     );
     let observe = async {

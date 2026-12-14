@@ -6,6 +6,7 @@
 //! limited to serde and serde_json -- no heavy runtime deps.
 
 pub mod activity;
+pub mod ai_memory_import;
 pub mod attachments;
 pub mod authorship;
 pub mod brand;
@@ -17,8 +18,11 @@ pub mod communities;
 pub mod conversations;
 pub mod entities;
 pub mod events;
+pub mod folder_space;
+pub mod held_skills;
 pub mod import;
 pub mod lint;
+pub mod member_view;
 pub mod memory;
 pub mod memory_type;
 pub mod narrative;
@@ -27,9 +31,13 @@ pub mod originals;
 pub mod outbox;
 pub mod page_basis;
 pub mod page_export;
+pub mod page_look;
 pub mod page_map;
 pub mod pages;
 pub mod palace;
+pub mod person_key;
+pub mod personal_rules;
+pub mod remote_link;
 pub mod repair;
 pub mod repair_current;
 pub mod repair_operation;
@@ -41,15 +49,22 @@ pub mod repair_runtime;
 pub mod repo_wiki;
 pub mod requests;
 pub mod responses;
+pub mod rulesync;
+pub mod rulesync_settings;
+pub mod rulesync_skill;
 pub mod session_context;
 pub mod sessions;
 pub mod shared_space;
+pub mod skill_registry;
+pub mod skills;
 pub mod source_annotations;
 pub mod sources;
 pub mod space_context;
 pub mod steep;
 pub mod steep_new;
 pub mod system_info;
+pub mod team;
+pub mod team_library;
 pub mod theme;
 pub mod things;
 pub mod trust_scan;
@@ -59,7 +74,8 @@ pub mod zotero;
 pub use brief::*;
 pub use briefing::{BriefingResponse, ContradictionItem};
 pub use code_basis::{
-    CodeBasisCitedResponse, CodeBasisInput, CodeBasisLocator, CodeBasisRecheckEntry, CodeBasisRef,
+    CodeBasisCitedResponse, CodeBasisInput, CodeBasisLinesRequest, CodeBasisLinesResponse,
+    CodeBasisLocator, CodeBasisRecheckEntry, CodeBasisRef,
 };
 pub use communities::{
     CommunityListResponse, CommunityMember, CommunityMemberCursor, CommunityMembersResponse,
@@ -91,7 +107,7 @@ pub use page_basis::{
     BasisPendingEntry, BasisRef, BasisRemoveResponse, BasisVersionRequest, ConfirmBasisInput,
     LinkedChanged, PAGE_REVISION_BASIS_REFUSED,
 };
-pub use pages::{Page, PageEvidence, PAGE_REVISION_REPLACED};
+pub use pages::{Page, PageEvidence, PageSectionHit, PAGE_REVISION_REPLACED};
 pub use repair::*;
 pub use repair_current::*;
 pub use repair_plan::*;
@@ -115,11 +131,21 @@ pub use sessions::{
     SessionDetailResponse, SessionHandoffEntry, SessionMemoryEntry, SessionPageEntry,
     SessionReadEntry, SessionReadKind, SessionRef, UpsertSessionRequest, SESSION_HEADER,
 };
+pub use skills::{
+    saved_from_label, saved_from_self_named, RemoveRuleRequest, RemoveRuleResponse,
+    RuleToolReached, RulesDeliveryMethod, RulesDeliveryResponse, RulesDeliveryState,
+    SaveRuleRequest, SaveRuleResponse, SavedBy, SavedByKind, SavedRuleStatus, SkillBorrowRecord,
+    SkillLine, SkillLineKind, SkillReportKind, SkillReportRequest, SkillSuggestion,
+    SkillSuggestionActionResponse, SkillsRefreshResponse, SpaceRulesActionResponse,
+    SpaceRulesResponse, SpaceRulesSuggestion, ToolRulesDelivery, RULE_REMOVED_IN_APP,
+    RULE_REMOVED_IN_APP_WORDS, SAVED_FROM_TERMINAL, SAVED_FROM_UNNAMED_TOOL, SAVED_RULES_PER_DAY,
+    SAVED_RULES_PER_TOOL_PER_DAY, SAVED_RULE_MAX_CHARS,
+};
 pub use sources::{MemoryType, RawDocument, SourceType, StabilityTier, SyncStatus};
 pub use space_context::{WriteOutcome, WriteSpaceSource, WriteSpaceTarget};
 pub use steep::{
-    SteepClaimRequest, SteepClaimResponse, SteepCommitRequest, SteepCommitResponse, SteepSource,
-    SteepWorkItem, SteepWorklistResponse,
+    SteepBasis, SteepClaimRequest, SteepClaimResponse, SteepCommitRequest, SteepCommitResponse,
+    SteepSource, SteepWorkItem, SteepWorklistResponse,
 };
 pub use steep_new::{
     steep_short_id, SteepExistingPage, SteepNewClaimRequest, SteepNewClaimResponse,
@@ -161,7 +187,7 @@ pub struct ChangelogEntry {
 
 /// A link between a page and one of its source memories.
 /// (Backed by the `concept_sources` SQL table; rename deferred for back-compat.)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PageSource {
     pub page_id: String,
     pub memory_source_id: String,
@@ -176,6 +202,23 @@ pub struct PageSource {
 pub struct PageSourceWithMemory {
     pub source: PageSource,
     pub memory: Option<crate::memory::MemoryItem>,
+    /// Navigation only. The original is readable elsewhere, outside this page's evidence.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reference: Option<LinkedMemory>,
+    /// A later correction to inspect, never the evidence for the original claim.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub replacement: Option<SourceReplacement>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct LinkedMemory {
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SourceReplacement {
+    pub source_id: String,
+    pub title: String,
 }
 
 /// Crate version.
@@ -227,6 +270,8 @@ mod tests {
     #[test]
     fn search_result_serializes() {
         let sr = SearchResult {
+            on_hold: None,
+            matched_section: None,
             basis: Vec::new(),
             code_basis: Vec::new(),
             id: "1".into(),
@@ -345,6 +390,9 @@ mod retrieval_event_tests {
             title: "Wiki-style prose pages".into(),
             change_kind: PageChangeKind::Revised,
             changed_at_ms: 1_700_000_000_000,
+            edited_by: None,
+            changed_sentences: None,
+            agent: None,
         };
         let s = serde_json::to_string(&c).unwrap();
         assert!(

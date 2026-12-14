@@ -19,6 +19,8 @@ vi.mock("../../lib/tauri", () => ({
   listRefinements: vi.fn().mockResolvedValue({ proposals: [] }),
   listAgentActivity: activityMock,
   listAgents: agentsMock,
+  listSetAsideMaterial: vi.fn().mockResolvedValue({ groups: [] }),
+  releaseSetAsideMaterial: vi.fn().mockResolvedValue({ released: 0 }),
 }));
 
 const agent = (name: string, displayName: string | null): AgentConnection => ({
@@ -65,7 +67,7 @@ describe("ActivityFeed i18n", () => {
       assets: [],
       everyday: { job: "everyday", lane: "none", model: null, mode: "unconfigured", available: false },
       synthesis: { job: "synthesis", lane: "none", model: null, mode: "unconfigured", available: false },
-      refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+      refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
     });
     await i18n.changeLanguage("zh-Hant");
     agentsMock.mockResolvedValue([
@@ -92,7 +94,7 @@ describe("ActivityFeed i18n", () => {
     renderActivityFeed(onOpenReview);
 
     const title = await screen.findByRole("heading", { level: 1, name: "活動" });
-    const review = screen.getByRole("button", { name: /審閱筆記變更/ });
+    const review = screen.getByRole("button", { name: /審閱頁面變更/ });
     const background = screen.getByTestId("activity-now");
     expect(title.compareDocumentPosition(review) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
     expect(review.compareDocumentPosition(background) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
@@ -119,6 +121,15 @@ describe("ActivityFeed i18n", () => {
     expect(screen.queryByText("你的 AI 工具與記憶互動時，會出現在這裡。")).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "重新讀取" }));
     expect(await screen.findByText("你的 AI 工具與記憶互動時，會出現在這裡。")).toBeInTheDocument();
+  });
+
+  it("shows a note's name without the chunker's section label", async () => {
+    activityMock.mockResolvedValue([
+      activity({ id: 7, action: "store", memory_ids: "memory-1", memory_titles: ["Weekly notes (section_h2_part2)"] }),
+    ]);
+    renderActivityFeed();
+    expect(await screen.findAllByText(/Weekly notes/)).not.toHaveLength(0);
+    expect(document.body.textContent).not.toContain("section_h");
   });
 
   it("localizes visible activity chrome and event copy", async () => {
@@ -187,16 +198,61 @@ describe("ActivityFeed i18n", () => {
     expect(screen.queryByText(/detect_contradiction/)).not.toBeInTheDocument();
   });
 
+  it("shows a rule borrow in plain words, never the JSON it is stored as", async () => {
+    const detail = JSON.stringify({
+      space_id: "spc_0f4c2b7e-1111-2222-3333-444455556666",
+      rule_id: "rule_1",
+      page_title: "How I work",
+      self_report: null,
+    });
+    activityMock.mockResolvedValue([
+      activity({ id: 1, action: "skill_read", detail }),
+      activity({ id: 2, action: "unknown_kind", detail: "{\"a\":1}" }),
+    ]);
+
+    renderActivityFeed();
+
+    expect(await screen.findByText("使用了「How I work」中的一條規則")).toBeInTheDocument();
+    expect(screen.queryByText(/spc_|rule_id|skill_read|\{/)).not.toBeInTheDocument();
+  });
+
+  it("lists one tool once in the agent filter, whatever session id its name carries", async () => {
+    activityMock.mockResolvedValue([
+      activity({ id: 1, action: "store", agent_name: "codex" }),
+      activity({ id: 2, action: "search", agent_name: "codex:01a10ab0-1111-4222-8333-444455556666" }),
+      activity({ id: 3, action: "store", agent_name: "claude-code" }),
+    ]);
+
+    renderActivityFeed();
+
+    const select = await screen.findByRole("combobox", { name: "代理" });
+    const labels = Array.from(select.querySelectorAll("option")).map((o) => o.textContent);
+    expect(labels.filter((l) => l === "Codex")).toHaveLength(1);
+  });
+
+  it("names a page attach and any unknown kind in plain words, never the raw key", async () => {
+    activityMock.mockResolvedValue([
+      activity({ id: 1, action: "page_attach" }),
+      activity({ id: 2, action: "some_future_kind" }),
+    ]);
+
+    renderActivityFeed();
+
+    expect((await screen.findAllByText("加入頁面")).length).toBeGreaterThan(0);
+    expect(screen.getAllByText("其他動態").length).toBeGreaterThan(0);
+    expect(screen.queryByText(/page_attach|some_future_kind/i)).not.toBeInTheDocument();
+  });
+
   it.each([
     {
       language: "zh-Hant",
       actionFilter: "動作",
-      labels: ["略過筆記更新", "新增觀察", "新增實體", "新增關聯", "自動取代關聯"],
+      labels: ["略過頁面更新", "新增觀察", "新增實體", "新增關聯", "自動取代關聯"],
     },
     {
       language: "zh-Hans",
       actionFilter: "动作",
-      labels: ["跳过笔记更新", "新增观察", "新增实体", "新增关系", "自动替换关系"],
+      labels: ["跳过页面更新", "新增观察", "新增实体", "新增关系", "自动替换关系"],
     },
   ])("localizes backend action ids in the $language action filter", async ({ language, actionFilter, labels }) => {
     await i18n.changeLanguage(language);

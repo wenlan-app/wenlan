@@ -564,6 +564,34 @@ pub async fn direct_and_child_routes_are_gated() {
     // evidence scope. Keep dangling source metadata without exposing its text.
     assert_eq!(global_sources, sources);
 
+    // A deliberate library link lookup may add a memory title, never
+    // another Space's evidence. A pin still wins over the link request.
+    for pin in [None, Some("work")] {
+        let (status, linked) = json_body(
+            fixture
+                .send(
+                    HttpMethod::GET,
+                    &format!("/api/pages/{work}/sources?links=true"),
+                    None,
+                    pin,
+                )
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        let mut expected = sources.clone();
+        if pin.is_none() {
+            let entry = expected
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|row| row["source"]["memory_source_id"] == "personal-memory")
+                .unwrap();
+            entry["reference"] = json!({"title":"title-personal-memory"});
+        }
+        assert_eq!(linked, expected);
+    }
+
     let (status, orphan) = json_body(
         fixture
             .send(

@@ -48,6 +48,7 @@ fn port_taken_by_mute_listener_errors_instead_of_hanging() {
     let data_dir = tmp.path().join("data");
 
     let mut child = Command::new(daemon_binary::wenlan_server_binary())
+        .env("WENLAN_NO_AUTOSTART", "1")
         .env("WENLAN_PORT", port.to_string())
         .env_remove("WENLAN_BIND_ADDR")
         .env_remove("XPC_SERVICE_NAME")
@@ -87,6 +88,7 @@ fn port_taken_by_healthy_daemon_exits_before_db_init() {
     let data_dir = tmp.path().join("data");
 
     let mut child = Command::new(daemon_binary::wenlan_server_binary())
+        .env("WENLAN_NO_AUTOSTART", "1")
         .env("WENLAN_PORT", port.to_string())
         .env_remove("WENLAN_BIND_ADDR")
         // Non-launchd path: a healthy daemon on the port means clean exit 0.

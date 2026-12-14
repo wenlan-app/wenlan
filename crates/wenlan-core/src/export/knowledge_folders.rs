@@ -209,7 +209,7 @@ pub(super) fn ensure_case_available(
     Ok(())
 }
 
-pub(super) fn collision_key(name: &str) -> String {
+pub fn collision_key(name: &str) -> String {
     name.nfc().flat_map(char::to_uppercase).collect()
 }
 
@@ -246,7 +246,8 @@ pub(super) fn scan_tree(
                 return Err(invalid_path());
             };
             let metadata = directory.symlink_metadata(name)?;
-            if metadata.is_dir() && reserved_directory(name) {
+            if metadata.is_dir() && (reserved_directory(name) || name == super::MEMBER_ARCHIVE_DIR)
+            {
                 continue;
             }
             if !metadata.is_dir() && !name.ends_with(".md") {
@@ -377,6 +378,18 @@ pub fn list_knowledge_folders(path: &Path) -> Result<Vec<KnowledgeFolderEntry>, 
         Err(error) => return Err(error),
     };
     Ok(scan_tree(&root)?.0)
+}
+
+/// Top-level folder names from an already-open projection root. Member sync
+/// uses this while it owns the projection lock, without opening a second
+/// writer session (which would recover unrelated move journals).
+pub(super) fn top_folder_names(root: &Dir) -> Result<Vec<String>, WenlanError> {
+    Ok(scan_tree(root)?
+        .0
+        .into_iter()
+        .filter(|folder| folder.parent_path.is_empty())
+        .map(|folder| folder.name)
+        .collect())
 }
 
 /// Bounded, nofollow discovery shared by daemon watcher and offline CLI reader.
@@ -910,6 +923,20 @@ pub(super) struct FileBefore {
     pub(super) bytes: Option<Vec<u8>>,
 }
 
+/// The file `state.json` records for a page: its file now, or the file it
+/// had when it was archived (where a restore puts it back). `None` when
+/// neither is recorded.
+pub fn recorded_page_file(path: &Path, page_id: &str) -> Result<Option<String>, WenlanError> {
+    KnowledgeProjectionWrite::with_projection_capabilities(path, |capabilities| {
+        let state = read_state_strict(&capabilities.wenlan)?;
+        Ok(state
+            .pages
+            .get(page_id)
+            .map(|entry| entry.file.clone())
+            .or_else(|| state.archived_from.get(page_id).cloned()))
+    })
+}
+
 pub(super) fn capture_page_file(path: &Path, page_id: &str) -> Result<FileBefore, WenlanError> {
     KnowledgeProjectionWrite::with_projection_capabilities(path, |capabilities| {
         let entry = read_state_strict(&capabilities.wenlan)?
@@ -1187,6 +1214,32 @@ pub fn note_missing_pages(
     })
 }
 
+fn ensure_child_folder(parent: &Dir, name: &str) -> Result<Dir, WenlanError> {
+    ensure_case_available(parent, name, true)?;
+    match parent.symlink_metadata(name) {
+        Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
+        Ok(_) => return Err(WenlanError::Conflict("knowledge_path_collision".into())),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            parent.create_dir(name)?;
+        }
+        Err(error) => return Err(error.into()),
+    }
+    // Check the created object too; an external writer may have raced mkdir.
+    let child = parent.open_dir_nofollow(name)?;
+    sync_dir_capability(parent)?;
+    Ok(child)
+}
+
+/// The projection writer already holds the lock and has read strict state.
+pub(super) fn ensure_space_folder(root: &Dir, path: &str) -> Result<(), WenlanError> {
+    validate_knowledge_folder_path(path)?;
+    let mut parent = root.try_clone()?;
+    for name in path.split('/').filter(|part| !part.is_empty()) {
+        parent = ensure_child_folder(&parent, name)?;
+    }
+    Ok(())
+}
+
 pub fn create_knowledge_folder(
     path: &Path,
     parent_path: &str,
@@ -1207,18 +1260,7 @@ pub fn create_knowledge_folder(
     KnowledgeProjectionWrite::with_projection_capabilities(path, |capabilities| {
         read_state_strict(&capabilities.wenlan)?;
         let parent = open_folder(&capabilities.root, parent_path)?;
-        ensure_case_available(&parent, name, true)?;
-        match parent.symlink_metadata(name) {
-            Ok(metadata) if metadata.is_dir() && !metadata.file_type().is_symlink() => {}
-            Ok(_) => return Err(WenlanError::Conflict("knowledge_path_collision".into())),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                parent.create_dir(name)?;
-            }
-            Err(error) => return Err(error.into()),
-        }
-        // Check the created object too; an external writer may have raced mkdir.
-        parent.open_dir_nofollow(name)?;
-        sync_dir_capability(&parent)?;
+        ensure_child_folder(&parent, name)?;
         Ok(created_path)
     })
 }

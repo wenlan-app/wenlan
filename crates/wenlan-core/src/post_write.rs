@@ -28,8 +28,8 @@ pub use self::page_create::resolve_page_creation_kind;
 pub(crate) use self::page_dispatch::update_page_growth_at_versions;
 pub use self::page_dispatch::{
     create_page, create_page_with_floor, create_page_with_tuning, page_write,
-    page_write_with_citation_snapshot, steep_update_page, update_page,
-    update_page_at_source_revision, update_page_preserving_sources, PageWrite,
+    page_write_with_citation_snapshot, steep_update_page, steep_update_page_with_bases,
+    update_page, update_page_at_source_revision, update_page_preserving_sources, PageWrite,
 };
 pub(crate) use self::page_link_rename::LINK_RENAME_WRITER;
 pub use self::page_removal::{
@@ -70,8 +70,29 @@ pub async fn rename_page(
     scope: &crate::read_scope::ReadScope,
     knowledge_path: Option<&Path>,
 ) -> Result<wenlan_types::responses::RenamePageResponse, WenlanError> {
+    rename_page_for(
+        db,
+        id,
+        title,
+        expected_version,
+        scope,
+        knowledge_path,
+        false,
+    )
+    .await
+}
+
+pub async fn rename_page_for(
+    db: &MemoryDB,
+    id: &str,
+    title: &str,
+    expected_version: i64,
+    scope: &crate::read_scope::ReadScope,
+    knowledge_path: Option<&Path>,
+    member: bool,
+) -> Result<wenlan_types::responses::RenamePageResponse, WenlanError> {
     let renamed = db
-        .commit_page_title_rename(id, title, expected_version, scope, knowledge_path)
+        .commit_page_title_rename(id, title, expected_version, scope, knowledge_path, member)
         .await?;
     let mut response = renamed.response;
     let counts = links_to_retitled_page(
@@ -80,6 +101,7 @@ pub async fn rename_page(
         renamed.previous_title.as_deref(),
         scope,
         knowledge_path,
+        member,
     )
     .await;
     response.links_updated = counts.updated;
@@ -105,18 +127,88 @@ pub async fn restore_page(
     scope: &crate::read_scope::ReadScope,
     knowledge_path: Option<&Path>,
 ) -> Result<wenlan_types::responses::RestorePageResponse, crate::db::RestorePageError> {
+    restore_page_for(
+        db,
+        id,
+        title,
+        expected_version,
+        scope,
+        knowledge_path,
+        false,
+    )
+    .await
+}
+
+pub async fn restore_page_for(
+    db: &MemoryDB,
+    id: &str,
+    title: Option<&str>,
+    expected_version: i64,
+    scope: &crate::read_scope::ReadScope,
+    knowledge_path: Option<&Path>,
+    member: bool,
+) -> Result<wenlan_types::responses::RestorePageResponse, crate::db::RestorePageError> {
     let restored = db
-        .commit_page_restore(id, title, expected_version, scope)
+        .commit_page_restore(id, title, expected_version, scope, member)
         .await?;
     let mut response = restored.response;
     if let Some(previous_title) = restored.previous_title.as_deref() {
         let counts =
-            links_to_retitled_page(db, id, Some(previous_title), scope, knowledge_path).await;
+            links_to_retitled_page(db, id, Some(previous_title), scope, knowledge_path, member)
+                .await;
         response.links_updated = counts.updated;
         response.links_pending_review = counts.pending_review;
         response.links_not_updated = counts.not_updated;
     }
     Ok(response)
+}
+
+/// After a person's edit to page `id` changed `before` into `after`: for each
+/// heading the edit renamed, rewrite `[[Page#old heading]]` in the pages that
+/// link to it so the link still lands on that section. Returns how many pages
+/// were updated, staged for review or left. A failure is logged, never turned
+/// into a failed save.
+pub async fn update_links_to_renamed_headings(
+    db: &MemoryDB,
+    id: &str,
+    before: &str,
+    after: &str,
+    scope: &crate::read_scope::ReadScope,
+    knowledge_path: Option<&Path>,
+) -> (u32, u32, u32) {
+    update_links_to_renamed_headings_for(db, id, before, after, scope, knowledge_path, false).await
+}
+
+/// Member-scoped variant for a heading edit. Backlink writes re-check page
+/// eligibility immediately before cleanup or write and carry the Space into
+/// their transaction fence.
+pub async fn update_links_to_renamed_headings_for(
+    db: &MemoryDB,
+    id: &str,
+    before: &str,
+    after: &str,
+    scope: &crate::read_scope::ReadScope,
+    knowledge_path: Option<&Path>,
+    member: bool,
+) -> (u32, u32, u32) {
+    let renames = page_link_rename::renamed_headings(before, after);
+    if renames.is_empty() {
+        return (0, 0, 0);
+    }
+    let counts = page_link_rename::update_links_to_renamed_headings(
+        db,
+        id,
+        &renames,
+        scope,
+        knowledge_path,
+        member,
+    )
+    .await
+    .unwrap_or_else(|error| {
+        log::warn!("[heading_rename] {id} saved; updating links to its headings failed: {error}");
+        page_link_rename::LinkRenameCounts::default()
+    });
+    (counts.updated, counts.pending_review, counts.not_updated)
 }
 
 /// The link step after a committed title change. Its failure is logged and
@@ -127,13 +219,21 @@ async fn links_to_retitled_page(
     previous_title: Option<&str>,
     scope: &crate::read_scope::ReadScope,
     knowledge_path: Option<&Path>,
+    member: bool,
 ) -> page_link_rename::LinkRenameCounts {
-    page_link_rename::update_links_to_renamed_page(db, id, previous_title, scope, knowledge_path)
-        .await
-        .unwrap_or_else(|error| {
-            log::warn!("[page_rename] {id} retitled; updating links to it failed: {error}");
-            page_link_rename::LinkRenameCounts::default()
-        })
+    page_link_rename::update_links_to_renamed_page(
+        db,
+        id,
+        previous_title,
+        scope,
+        knowledge_path,
+        member,
+    )
+    .await
+    .unwrap_or_else(|error| {
+        log::warn!("[page_rename] {id} retitled; updating links to it failed: {error}");
+        page_link_rename::LinkRenameCounts::default()
+    })
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]

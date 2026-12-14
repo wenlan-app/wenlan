@@ -415,26 +415,6 @@ async fn create_page_fixture_forces_review_status_confirmed() {
 }
 
 #[tokio::test]
-async fn distilled_zero_source_page_rejected() {
-    let (db, dir) = make_db().await;
-    let req = CreateConceptRequest {
-        title: "T".into(),
-        content: "body".into(),
-        summary: Some("s".into()),
-        entity_id: None,
-        space: (None).into(),
-        source_memory_ids: vec![],
-        creation_kind: Some("distilled".into()),
-        workspace: None,
-    };
-    let r = wenlan_core::post_write::create_page(&db, req, "test", Some(dir.path())).await;
-    assert!(matches!(
-        r,
-        Err(wenlan_core::error::WenlanError::Validation(_))
-    ));
-}
-
-#[tokio::test]
 async fn authored_zero_source_page_accepted_unconfirmed() {
     let (db, dir) = make_db().await;
     let req = CreateConceptRequest {

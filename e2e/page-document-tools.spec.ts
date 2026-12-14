@@ -278,9 +278,11 @@ test("docked tools resize the complete workspace and keep search usable across t
 
   await page.setViewportSize({ width: 1280, height: 900 });
   await expect(header.getByRole("textbox")).toHaveCount(0);
-  // Wide Wiki navigation is the one 240px sidebar, its page tree inside it
-  // (UX-FIND-4); note-group tools occupy their own header alongside it.
-  await expect.poll(async () => (await header.boundingBox())!.width).toBe(240);
+  // Wide Docs navigation is the 240px sidebar plus the folder tree beside it
+  // (UX-FIND-4); note-group tools occupy their own header alongside them.
+  const tree = page.locator(".wiki-workspace-directory");
+  await expect(tree).toBeVisible();
+  await expect.poll(async () => { const box = (await header.boundingBox())!; const treeBox = (await tree.boundingBox())!; return Math.abs(box.x + box.width - (treeBox.x + treeBox.width)) <= 8 && box.width > 240; }).toBe(true);
   const restoredFrame = (await frame.boundingBox())!;
   expect(restoredFrame.x + restoredFrame.width).toBeLessThanOrEqual(1280);
   expect(errors.pageErrors).toEqual([]);

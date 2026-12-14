@@ -18,20 +18,46 @@ use serde::{Deserialize, Serialize};
 /// `POST /api/pages/{id}/shared/sync`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SharedSyncRequest {
-    /// The shared folder, an absolute path on this computer.
+    /// The shared folder, an absolute path on this computer. Empty when
+    /// `host` is given: the Space then syncs through a team server.
+    #[serde(default)]
     pub folder: String,
+    /// Sync through a team server instead of a folder (see
+    /// [`crate::team`]). The name is the server's, `member_name` is ignored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<SharedHost>,
+    /// Join the folder as this member, one already in it: this person's own
+    /// other computer. Their sentences then stay theirs here. Left out, a
+    /// new member the first time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub member_id: Option<String>,
     /// The name other members see for this person. Left out, the name in
     /// this Wenlan's profile; the call is refused when that is empty too.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub member_name: Option<String>,
 }
 
-/// Whether a folder shares a whole Space or one page.
+/// A team server to sync a Space through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedHost {
+    /// The join code (`<url>#<key>`), or the server's url when `key` is
+    /// given apart.
+    pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The Space's name on the server. Left out, the Space's name here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space: Option<String>,
+}
+
+/// Whether a folder shares a whole Space, one page, or the whole library.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SharedKind {
     Space,
     Page,
+    /// Every page of every Space, between one person's own computers.
+    Library,
 }
 
 /// A member of a shared Space or page, as its folder lists them.
@@ -88,6 +114,27 @@ pub struct SharedSyncCounts {
     /// Files that could not be read yet (still syncing, only in the cloud,
     /// damaged) and pages that could not be written this time.
     pub skipped: u32,
+    /// Pages the folder archives that were left as they are this pass (the
+    /// library only): archiving them would have emptied most of it. Shown
+    /// as [`SharedSyncRun::held_back`].
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub held_back: u32,
+    /// Memory versions this Wenlan wrote into the folder (the library only:
+    /// a Space or a page never shares memories).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub memories_exported: u32,
+    /// Memories made, changed or forgotten here from another computer's
+    /// version (the library only).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub memories_applied: u32,
+    /// Memories the folder forgets that were left as they are this pass:
+    /// forgetting them would have emptied most of the library's memories.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub memories_held_back: u32,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 /// `GET /api/spaces/{space}/shared`: how this Wenlan shares the Space and
@@ -98,8 +145,23 @@ pub struct SharedSyncStatus {
     pub kind: SharedKind,
     /// The Space's name here, or the page's id.
     pub target: String,
-    /// The shared folder on this computer.
+    /// The shared folder on this computer (for a Space synced through a
+    /// team server, Wenlan's own copy of the server's folder).
     pub folder: String,
+    /// The team server's address, when the Space syncs through one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<String>,
+    /// The team the Space belongs to, when it syncs through a team server
+    /// or this Wenlan hosts it; `None` until the server has said.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team: Option<crate::team::TeamInfo>,
+    /// The team server lets this person read the Space only: what they
+    /// change here is not taken, and the server's version is kept.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
+    /// This Wenlan hosts the Space for a team (see [`crate::team`]).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hosted: bool,
     /// This person's member id, to find them in `members`; never shown.
     pub member_id: String,
     /// The name other members see for this person.
@@ -108,6 +170,52 @@ pub struct SharedSyncStatus {
     pub members: Vec<SharedMember>,
     /// The last pass since the daemon started; `None` before the first.
     pub last: Option<SharedSyncRun>,
+    /// The library's computers, as its folder lists them (library only).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<SharedDevice>,
+    /// The id of the computer that writes the phone read copy, takes the
+    /// inbox and runs background AI page writing (library only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub main_device: Option<String>,
+    /// This computer's id in `devices` (library only).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub this_device: Option<String>,
+    /// Why the last reading copy could not be written (library, main
+    /// computer only). The sync itself is not affected.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reading_copy_error: Option<String>,
+    /// How far a pass that is running now has come; `None` between passes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub progress: Option<SharedSyncProgress>,
+    /// The folder's `space.json` did not answer in time (a cloud drive that
+    /// is not reachable now). Members shown are then the ones this computer
+    /// last read there, if it read them in the last few minutes; otherwise
+    /// only this person, and the Space counts as shared until the folder
+    /// answers.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folder_not_reachable: bool,
+}
+
+/// Pages a running pass has gone through, of all it goes through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedSyncProgress {
+    pub done: u32,
+    pub total: u32,
+}
+
+/// One computer of a shared library.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SharedDevice {
+    pub id: String,
+    /// The computer's name.
+    pub name: String,
+}
+
+/// Body of `POST /api/library/shared/main`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SetMainDeviceRequest {
+    /// A computer in the library's `devices`.
+    pub device_id: String,
 }
 
 /// One sync pass of a shared Space or page.
@@ -122,7 +230,14 @@ pub struct SharedSyncRun {
     /// folder carries on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused: Option<String>,
+    /// Proposal versions refused by the host during this pass.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub refused_proposals: Vec<String>,
     /// Why it stopped part way, when something else failed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    /// Why pages the folder archives were left alone this pass (library
+    /// only): archiving them would have emptied most of the library.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub held_back: Option<String>,
 }

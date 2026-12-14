@@ -1,0 +1,609 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wenlan updated</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #fff;
+    --card-bg: #f5f5f5;
+    --border: #e3e7ee;
+    --text: #1a1a2e;
+    --muted: #586174;
+    --accent: #5e58c8;
+    --pending: #b5842e;
+    --red: #b42318;
+    --green: #18733b;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #191c24;
+      --card-bg: #202430;
+      --border: #333a4b;
+      --text: #f1efe8;
+      --muted: #c9c8d1;
+      --accent: #8fb3ea;
+      --pending: #c7aa5c;
+      --red: #ff8b82;
+      --green: #85d9a1;
+    }
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  html, body {
+    margin: 0;
+    max-width: 100%;
+    overflow-x: hidden;
+    background: transparent;
+    color: var(--text);
+    font: 13px/1.5 "Instrument Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  }
+  .card {
+    width: 100%;
+    max-width: 360px;
+    max-height: var(--card-max-height, 400px);
+    overflow-y: auto;
+    background: var(--bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px;
+  }
+  .header, .bottom { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; }
+  .header, .title { font-weight: 600; overflow-wrap: anywhere; }
+  .heading { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 10px; }
+  .heading svg { flex: none; margin-top: 1px; }
+  .header { flex: 1; min-width: 0; font: 600 16px/1.3 "Fraunces", Georgia, serif; }
+  .header .status { display: inline-flex; align-items: center; gap: 6px; font-family: "Instrument Sans", -apple-system, sans-serif; }
+  .status::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--pending); }
+  .status, .from, .kind, .chip { font-size: 12px; color: var(--muted); font-weight: 400; }
+  .item + .item { border-top: 1px solid var(--border); margin-top: 12px; padding-top: 12px; }
+  .item-top, .chips { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+  .diff, .chips, .bottom, .full-label { margin-top: 8px; }
+  .change { display: flex; gap: 8px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .change + .change { margin-top: 4px; }
+  .sample { color: var(--text); margin-top: 4px; font-weight: 400; }
+  .sample > :last-child { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  details[open] .sample { display: none; }
+  .change-sign { flex: none; font-weight: 700; }
+  .change-add .change-sign, .chip-ok { color: var(--green); }
+  .change-remove .change-sign { color: var(--red); }
+  .sr-only { position: absolute; width: 1px; height: 1px; clip-path: inset(50%); overflow: hidden; }
+  .bottom { margin-top: 12px; border-top: 1px solid var(--border); padding-top: 8px; color: var(--muted); font-size: 12px; }
+  .group .bottom { border: 0; margin-top: 4px; padding-top: 0; }
+  .group .item + .item { margin-top: 8px; padding-top: 8px; }
+  .full-view { min-width: 0; }
+  .bottom .full-view:has([aria-expanded="true"]) { width: 100%; }
+  .bottom:empty { display: none; }
+  .from { overflow-wrap: anywhere; }
+  summary { cursor: pointer; color: var(--accent); font-weight: 500; font-size: 12px; }
+  summary:hover { color: var(--text); }
+  summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  .text-button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+  .text-button:hover { color: var(--text); }
+  .text-button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+  details > .full-view { margin-top: 8px; }
+  .unavailable { margin: 4px 0; color: var(--muted); }
+  .full-label { font-weight: 600; margin-bottom: 0; }
+  .full-text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 2px 0 0; font: inherit; color: var(--text); }
+  .question {
+    font-size: 13px;
+    font-weight: 500;
+    color: var(--text);
+    margin: 0 0 4px 0;
+    overflow-wrap: break-word;
+  }
+
+  .note {
+    font-size: 12px;
+    color: var(--muted);
+    margin: 0;
+    overflow-wrap: break-word;
+  }
+
+  .actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-top: 10px;
+  }
+
+  .button {
+    font: inherit;
+    font-size: 13px;
+    font-weight: 600;
+    white-space: nowrap;
+    border-radius: 6px;
+    padding: 6px 12px;
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--card-bg);
+    color: var(--text);
+  }
+
+  .button-primary {
+    background: var(--text);
+    border-color: var(--text);
+    color: var(--bg);
+  }
+
+  .button:disabled {
+    opacity: 0.6;
+    cursor: default;
+  }
+
+  .outcome {
+    font-size: 12px;
+    color: var(--text);
+    margin-top: 10px;
+    overflow-wrap: break-word;
+  }
+</style>
+</head>
+<body>
+<div id="card" class="card" hidden>
+  <div class="heading">
+    <!-- The Wenlan plugin mark, inlined so the card needs no external resources. -->
+    <svg width="18" height="18" aria-hidden="true" focusable="false" viewBox="0 0 512 512" fill="none">
+      <rect width="512" height="512" rx="112" fill="#1A1A2E"/>
+      <circle cx="256" cy="256" r="160" stroke="url(#ring)" stroke-width="76"/>
+      <circle cx="322" cy="160" r="42" fill="url(#orb)"/>
+      <defs>
+        <linearGradient id="ring" x1="96" y1="256" x2="416" y2="256" gradientUnits="userSpaceOnUse">
+          <stop stop-color="#6C63FF"/>
+          <stop offset="0.5" stop-color="#5BA3E6"/>
+          <stop offset="1" stop-color="#4AC8E8"/>
+        </linearGradient>
+        <radialGradient id="orb" cx="0" cy="0" r="1" gradientUnits="userSpaceOnUse" gradientTransform="translate(310 144) rotate(52.125) scale(76.0263)">
+          <stop stop-color="#FFFFFF"/>
+          <stop offset="0.45" stop-color="#A5C4F7"/>
+          <stop offset="1" stop-color="#4AC8E8"/>
+        </radialGradient>
+      </defs>
+    </svg>
+    <div id="header" class="header"></div>
+  </div>
+  <div id="items" class="items"></div>
+</div>
+<script>
+(function () {
+  var initializedSent = false;
+
+  function kindLabel(kind) {
+    switch (kind) {
+      case "rule": return "Rule";
+      case "skill": return "Skill";
+      case "page": return "Page";
+      case "memory": return "Memory";
+      default: return "Item";
+    }
+  }
+
+  function postToParent(payload) {
+    if (window.parent && typeof window.parent.postMessage === "function") {
+      window.parent.postMessage(payload, "*");
+    }
+  }
+
+  function reportSize() {
+    var card = document.getElementById("card");
+    if (!card || card.hidden) return;
+    if (card.scrollHeight > card.clientHeight) card.setAttribute("tabindex", "0");
+    else card.removeAttribute("tabindex");
+    var rect = card.getBoundingClientRect();
+    postToParent({
+      jsonrpc: "2.0",
+      method: "ui/notifications/size-changed",
+      params: {
+        width: Math.ceil(rect.width),
+        height: Math.ceil(rect.height)
+      }
+    });
+  }
+
+  function setMaxHeight(value) {
+    if (typeof value !== "number" || !Number.isFinite(value) || value <= 0) return;
+    var style = document.getElementById("card").style;
+    var height = Math.min(400, value) + "px";
+    if (style.getPropertyValue("--card-max-height") === height) return;
+    style.setProperty("--card-max-height", height);
+    reportSize();
+  }
+
+  // A waiting rule change the person can answer here. The yes goes through
+  // the card-only tool; the host tags the button's call, and Wenlan refuses
+  // the same call from the model.
+  var ONLY_YOU = "Only you can answer this.";
+  var ANSWER_IN_WENLAN = "Please answer it in Wenlan.";
+  var TURNED_ON = "Turned on. Your rules now go to your tools and stay in sync.";
+  var STILL_WAITING = "Still waiting. Please answer it in Wenlan.";
+  var LEFT_WAITING = "Left waiting. Nothing changed, and you can turn it on in Wenlan whenever you like.";
+
+  function clear(el) {
+    while (el.firstChild) el.removeChild(el.firstChild);
+  }
+
+  function paragraph(className, text) {
+    var el = document.createElement("p");
+    el.className = className;
+    el.textContent = text;
+    return el;
+  }
+
+  // Say "Turned on" only when Wenlan's own words came back; an empty or
+  // unfamiliar result may not have turned anything on.
+  function turnedOn(result) {
+    if (!result || result.isError === true || !Array.isArray(result.content)) return false;
+    return result.content.some(function (block) {
+      return block && block.text === TURNED_ON;
+    });
+  }
+
+  function canCallTool() {
+    return !!(window.openai && typeof window.openai.callTool === "function");
+  }
+
+  function renderWaitingPlan(plan, header, itemsEl) {
+    var brand = document.createElement("span");
+    brand.className = "brand";
+    brand.textContent = "Wenlan";
+    header.appendChild(brand);
+
+    var body = document.createElement("div");
+    body.appendChild(paragraph("question", plan.question || ""));
+    body.appendChild(paragraph("note", ONLY_YOU));
+
+    var outcome = paragraph("outcome", "");
+    outcome.hidden = true;
+    function finish(text) {
+      if (actions.parentNode) actions.parentNode.removeChild(actions);
+      outcome.textContent = text;
+      outcome.hidden = false;
+      reportSize();
+    }
+
+    var actions = document.createElement("div");
+    actions.className = "actions";
+    if (canCallTool() && typeof plan.answer_tool === "string") {
+      var turnOn = document.createElement("button");
+      turnOn.type = "button";
+      turnOn.className = "button button-primary";
+      turnOn.textContent = "Turn on";
+      var notNow = document.createElement("button");
+      notNow.type = "button";
+      notNow.className = "button";
+      notNow.textContent = "Not now";
+      turnOn.addEventListener("click", function () {
+        turnOn.disabled = true;
+        notNow.disabled = true;
+        Promise.resolve()
+          .then(function () {
+            return window.openai.callTool(plan.answer_tool, {
+              plan_id: plan.plan_id,
+              fingerprint: plan.fingerprint
+            });
+          })
+          .then(function (result) {
+            finish(turnedOn(result) ? TURNED_ON : STILL_WAITING);
+          }, function () {
+            finish(STILL_WAITING);
+          });
+      });
+      notNow.addEventListener("click", function () {
+        finish(LEFT_WAITING);
+      });
+      actions.appendChild(turnOn);
+      actions.appendChild(notNow);
+      body.appendChild(actions);
+    } else {
+      body.appendChild(paragraph("outcome", ANSWER_IN_WENLAN));
+    }
+    body.appendChild(outcome);
+    itemsEl.appendChild(body);
+  }
+
+  function disclosure(label) {
+    var details = document.createElement("details");
+    var summary = document.createElement("summary");
+    summary.textContent = label;
+    details.appendChild(summary);
+    details.addEventListener("toggle", reportSize);
+    return details;
+  }
+
+  function fullText(details, label, text) {
+    if (!text) return;
+    details.appendChild(paragraph("full-label", label));
+    var block = document.createElement("pre");
+    block.className = "full-text";
+    block.textContent = text;
+    details.appendChild(block);
+  }
+
+  // Switch the contents of a single disclosure, not a second disclosure.
+  function fullView(item, diff) {
+    var view = document.createElement("div");
+    view.className = "full-view";
+    var button = document.createElement("button");
+    button.type = "button";
+    button.className = "text-button";
+    var label = diff ? "Full text" : "Compare full text";
+    button.textContent = label;
+    button.setAttribute("aria-expanded", "false");
+    var content = document.createElement("div");
+    content.hidden = true;
+    fullText(content, "Before", item.before);
+    fullText(content, item.waiting ? "Proposed" : "After", item.after);
+    button.addEventListener("click", function () {
+      var showing = content.hidden;
+      content.hidden = !showing;
+      if (diff) diff.hidden = showing;
+      button.textContent = showing ? (diff ? "Show changes" : "Hide full text") : label;
+      button.setAttribute("aria-expanded", String(showing));
+      reportSize();
+      button.scrollIntoView({ block: "nearest" });
+    });
+    view.appendChild(button);
+    view.appendChild(content);
+    return view;
+  }
+
+  function renderChanges(row, item) {
+    var lines = item.changes;
+    if (!Array.isArray(lines)) {
+      // Older replies only have whole documents. Never print them side by side.
+      if (item.before && item.after && (/\n/.test(item.before) || /\n/.test(item.after))) return;
+      lines = [];
+      if (item.before) lines.push("-" + item.before);
+      if (item.after) lines.push("+" + item.after);
+    }
+    if (!lines.length) return;
+    var bullets = lines.every(function (line) {
+      return typeof line === "string" && /^[+-]- \S/.test(line);
+    });
+    var diff = document.createElement("div");
+    diff.className = "diff";
+    diff.dataset.waiting = String(item.waiting === true);
+    lines.forEach(function (line) {
+      if (typeof line !== "string" || !/^[+-]/.test(line)) return;
+      var added = line[0] === "+";
+      var change = document.createElement("span");
+      change.className = "change " + (added ? "change-add" : "change-remove");
+      var sign = document.createElement("span");
+      sign.className = "change-sign";
+      sign.setAttribute("aria-hidden", "true");
+      sign.textContent = added ? "+" : "−";
+      change.appendChild(sign);
+      var label = document.createElement("span");
+      label.className = "sr-only";
+      label.textContent = item.waiting ? (added ? "Proposed addition: " : "Proposed removal: ") :
+        (added ? "Added: " : "Removed: ");
+      change.appendChild(label);
+      var content = document.createElement("span");
+      // Strip only a shared Markdown marker, never a change to the marker itself.
+      content.textContent = line.slice(bullets ? 3 : 1);
+      change.appendChild(content);
+      diff.appendChild(change);
+    });
+    row.appendChild(diff);
+  }
+
+  var renderedResult;
+  function render(updated) {
+    if (!updated) return;
+    var plan = updated.waiting_plan;
+    if (!plan && !Array.isArray(updated.items)) return;
+    // A resize can echo the same result through either host bridge.
+    // Keep the open disclosure, text selection and focus until data changes.
+    var result = JSON.stringify(updated);
+    if (result === renderedResult) return;
+    renderedResult = result;
+
+    var card = document.getElementById("card");
+    var header = document.getElementById("header");
+    var itemsEl = document.getElementById("items");
+
+    clear(header);
+    clear(itemsEl);
+
+    itemsEl.className = "items";
+    if (plan) {
+      renderWaitingPlan(plan, header, itemsEl);
+      card.hidden = false;
+      reportSize();
+      return;
+    }
+
+    var count = typeof updated.count === "number" ? updated.count : updated.items.length;
+    var allWaiting = updated.items.length > 0 && updated.items.every(function (it) {
+      return it && it.waiting === true;
+    });
+    var pendingRules = allWaiting && updated.items.every(function (it) {
+      return it.kind === "rule" && it.title !== it.after;
+    });
+    var singleRule = pendingRules && updated.items.length === 1;
+    if (pendingRules && !singleRule) itemsEl.classList.add("group");
+    if (pendingRules) {
+      header.textContent = singleRule ? updated.items[0].title : "Rule changes";
+      var status = document.createElement("span");
+      status.className = "status";
+      status.textContent = "Review in Wenlan → Rules";
+      header.appendChild(status);
+    } else {
+      header.textContent = "Wenlan · " + count + (count === 1 ? " thing" : " things") +
+        (allWaiting ? (count === 1 ? " waits for your OK" : " wait for your OK") : " updated");
+    }
+
+    for (var i = 0; i < updated.items.length; i++) {
+      var item = updated.items[i] || {};
+      var row = document.createElement("div");
+      row.className = "item";
+
+      if (!singleRule && !(item.kind === "rule" && item.title === item.after)) {
+        var top = document.createElement("div");
+        top.className = "item-top";
+        var title = document.createElement("span");
+        title.className = "title";
+        title.textContent = item.title || kindLabel(item.kind);
+        top.appendChild(title);
+        if (item.kind !== "rule" && item.title) {
+          var kind = document.createElement("span");
+          kind.className = "kind";
+          kind.textContent = kindLabel(item.kind);
+          top.appendChild(kind);
+        }
+        row.appendChild(top);
+      }
+
+      renderChanges(row, item);
+
+      if (item.waiting === true) {
+        if (!allWaiting) row.appendChild(paragraph("status", "Waits for your OK in Wenlan"));
+      } else if (item.not_for_ai_tools === true) {
+        var heldChips = document.createElement("div");
+        heldChips.className = "chips";
+        var heldChip = document.createElement("span");
+        heldChip.className = "chip chip-warn";
+        heldChip.textContent = "Not sent to AI tools";
+        heldChips.appendChild(heldChip);
+        row.appendChild(heldChips);
+      } else if (Array.isArray(item.sent_to) && item.sent_to.length > 0) {
+        var chips = document.createElement("div");
+        chips.className = "chips";
+        for (var j = 0; j < item.sent_to.length; j++) {
+          var target = item.sent_to[j] || {};
+          var chip = document.createElement("span");
+          if (target.state === "needs_review") {
+            chip.className = "chip chip-warn";
+            chip.textContent = "! " + (target.tool || "") + " needs review";
+          } else {
+            chip.className = "chip chip-ok";
+            chip.textContent = "✓ " + (target.tool || "");
+          }
+          chips.appendChild(chip);
+        }
+        row.appendChild(chips);
+      }
+
+      var bottom = document.createElement("div");
+      bottom.className = "bottom";
+      if (Array.isArray(item.changes) || /\n/.test(item.before || "") || /\n/.test(item.after || "")) {
+        var preview = row.querySelector(".diff");
+        if (!preview) {
+          row.appendChild(paragraph("unavailable", "No line preview is available for this change."));
+        }
+        bottom.appendChild(fullView(item, preview));
+      }
+      if (item.from && (!pendingRules || i === updated.items.length - 1 ||
+          !updated.items.every(function (it) { return it && it.from === item.from; }))) {
+        var from = document.createElement("span");
+        from.className = "from";
+        from.textContent = "From " + item.from;
+        bottom.appendChild(from);
+      }
+      if (bottom.childNodes.length) row.appendChild(bottom);
+      itemsEl.appendChild(row);
+    }
+
+    card.hidden = false;
+    // Include headers and controls in the budget for multi-layer proposals.
+    // A single long rule still fits in a narrow chat, even at 280px wide.
+    // Fold from the end so the first change stays readable whenever it fits.
+    function amount(n) { return n + (n === 1 ? " line" : " lines"); }
+    var diffs = Array.from(itemsEl.querySelectorAll(".diff"));
+    for (var d = diffs.length - 1; d >= 0 && card.scrollHeight > card.clientHeight; d--) {
+      var diff = diffs[d];
+      var added = diff.querySelectorAll(".change-add").length;
+      var removed = diff.querySelectorAll(".change-remove").length;
+      var waiting = diff.dataset.waiting === "true";
+      var counts = [];
+      if (added) counts.push(amount(added) + (waiting ? " to add" : " added"));
+      if (removed) counts.push(amount(removed) + (waiting ? " to remove" : " removed"));
+      var more = disclosure("Review " + counts.join(" · "));
+      // Keep a sample of the first change beside the count, only while folded.
+      var example = diff.querySelector(".change");
+      if (example) {
+        var sample = example.cloneNode(true);
+        sample.classList.add("sample");
+        more.firstChild.appendChild(sample);
+      }
+      diff.replaceWith(more);
+      more.appendChild(diff);
+      var view = more.parentNode.querySelector(".full-view");
+      if (view) more.insertBefore(view, diff);
+    }
+    reportSize();
+    if (typeof window.requestAnimationFrame === "function") {
+      window.requestAnimationFrame(reportSize);
+    }
+  }
+
+  var META_KEY = "wenlan/updated";
+
+  // The card rides in the result's metadata, and in its structured output
+  // when the tool has one.
+  function cardFrom(meta, structured) {
+    if (meta && meta[META_KEY]) return meta[META_KEY];
+    // ChatGPT can hand over the whole MCP result under mcp_tool_result.
+    var inner = meta && meta.mcp_tool_result && meta.mcp_tool_result._meta;
+    if (inner && inner[META_KEY]) return inner[META_KEY];
+    if (structured && structured.updated) return structured.updated;
+    return null;
+  }
+
+  function tryOpenAiToolOutput() {
+    if (!window.openai) return;
+    setMaxHeight(window.openai.maxHeight);
+    var found = cardFrom(window.openai.toolResponseMetadata, window.openai.toolOutput);
+    if (found) render(found);
+  }
+
+  window.addEventListener("message", function (event) {
+    // Only the host that embeds this card may talk to it.
+    if (!event || event.source !== window.parent) return;
+    var msg = event.data;
+    if (!msg || msg.jsonrpc !== "2.0") return;
+    if (msg.id === 1 && Object.prototype.hasOwnProperty.call(msg, "result") && !initializedSent) {
+      var dimensions = msg.result && msg.result.hostContext && msg.result.hostContext.containerDimensions;
+      if (dimensions) setMaxHeight(dimensions.maxHeight);
+      initializedSent = true;
+      postToParent({
+        jsonrpc: "2.0",
+        method: "ui/notifications/initialized"
+      });
+      return;
+    }
+    if (msg.method === "ui/notifications/host-context-changed" && msg.params && msg.params.containerDimensions) {
+      setMaxHeight(msg.params.containerDimensions.maxHeight);
+    }
+    if (msg.method === "ui/notifications/tool-result" && msg.params) {
+      var found = cardFrom(msg.params._meta, msg.params.structuredContent);
+      if (found) render(found);
+    }
+  });
+
+  window.addEventListener("openai:set_globals", tryOpenAiToolOutput);
+
+  function onLoad() {
+    tryOpenAiToolOutput();
+    postToParent({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "ui/initialize",
+      params: {
+        appInfo: { name: "wenlan-updated", version: "1" },
+        appCapabilities: {},
+        protocolVersion: "2026-01-26"
+      }
+    });
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", onLoad);
+  } else {
+    onLoad();
+  }
+})();
+</script>
+</body>
+</html>

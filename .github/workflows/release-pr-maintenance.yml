@@ -1,11 +1,15 @@
 name: Release PR Maintenance
 
+# Sync the Release PR once a day and on demand (before a release:
+# `gh workflow run "Release PR Maintenance" --ref main`), not after every merge,
+# so its heavy checks do not rerun on each main push.
 on:
-  push:
-    branches: [main]
+  schedule:
+    - cron: '0 13 * * *'
+  workflow_dispatch:
 
 # Serialize every release-branch writer without sharing a pending slot with the
-# receipt-gated tag workflow. The successful-CI fallback uses this same group.
+# receipt-gated tag workflow.
 concurrency:
   group: release-pr-maintenance-main
   cancel-in-progress: false
@@ -18,7 +22,7 @@ permissions:
 jobs:
   maintain-release-pr:
     name: Maintain release PR only
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
@@ -28,7 +32,7 @@ jobs:
       - uses: googleapis/release-please-action@0dfd8538845b8e92600d271a895a5372865d4062 # v5
         id: release
         with:
-          # This push-triggered path may propose a Release PR, but only the
+          # This scheduled or manual path may propose a Release PR, but only the
           # successful-main receipt gate in release-please.yml may create a tag.
           skip-github-release: true
           manifest-file: .release-please-manifest.json

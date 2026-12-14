@@ -314,12 +314,106 @@ fn manifest_counts_match_the_spec() {
     // Then 336 after GET `/api/steep/new/set-aside` (the groups Automatic set
     // aside; item titles, not page-bearing) and POST
     // `/api/steep/new/set-aside/release` (gives them back; a count).
+    // Then 337 after GET `/api/brief/plain` (a Space's Brief in plain
+    // lines, rewritten from Brief text; not page-bearing).
+    // Then 344 after the seven `/api/team` routes (the team server's member
+    // list, keys shown once, hosting a Space and joining one; no page text).
+    // Then 347 after GET/POST `/api/import/ai-memory` and POST `/undo`
+    // (following AI tools' memory; a time and counts only), and 348 after
+    // PUT `/api/team` (names the team; its id and name only). Then 352
+    // after starting and stopping a team here and keeping or forgetting a
+    // team joined (statuses and receipts only).
+    // Then 355 after POST `/api/library/shared/sync`, GET and DELETE
+    // `/api/library/shared` (the whole library shared between one person's
+    // own computers; receipts, names and counts, no page text).
+    // Then 356 after POST `/api/library/shared/main` (which computer of the
+    // library is the main one; names and a status, no page text).
+    // Then 362 after the six page look routes (GET/PUT/DELETE
+    // `/api/pages/{id}/look`, POST `/look/restore` and `/look/error`, and GET
+    // `/look/data`, the only page-bearing one), 57 tools with `read_page_look`
+    // and `set_page_look`, then `read_space_rules` and the structured-only
+    // `report_space_rule_use` as the 58th and 59th tools.
+    // Then 363 after GET `/api/team/firewall` (whether Windows Firewall lets
+    // teammates in; a status, no page text).
+    // Then 364 after GET `/api/sources/{id}/unreadable-files` (paths and a
+    // skip reason only).
+    // Then 365 after GET `/api/team/membership` (the teams this computer
+    // joined: addresses, names and ownership; no key, no page text).
+    // Then 377 after the twelve `/api/skills/*` routes (refresh, approved
+    // rules, per-Space suggestions and person actions, existing-skill
+    // suggestions and actions, and Space-filtered borrowing records).
+    // Then 378 after GET `/api/skills/delivery` (how the rules reach each AI
+    // tool: names, file paths, states and a count; no rule or page text).
+    // Then 386 after the eight `/api/skills/registry/*` routes (search,
+    // preview, the held skills, the scan of this computer, and the three
+    // person-only changes: other people's SKILL.md folders, no page text).
+    // Then 387 after saving and removing a rule the person asked for
+    // (UX-SKILL-14): two receipts, with no page text.
+    // Then 388 after POST `/api/person/browser-pass` (a one-time pass for
+    // `wenlan open`; never the person key, no page text).
+    // Personal adoption, settings, checkout and skill routes, and project review/opt-in.
+    // Then 411 after the four hosted team sign-in routes (POST
+    // `/api/team/invites`, `/api/team/members/{id}/invite`, `/approve` and
+    // `/compromised`): invite and account changes, no page text.
+    // Then 415 after a member's AI tools: the owner's list and removal
+    // (`/api/team/members/{id}/keys`) and this person's own on the teams
+    // they joined (`/api/team/my-tools`). Names and dates, never a key.
+    // Then 416 after POST `/api/handoff` (the canonical Brief write contract).
+    // Then 417 after POST `/api/rules/setup/review/preview` (personal command
+    // and subagent review preview; no page text). GET setup status adds one.
+    // Then 419 after POST `/api/team/library/terminal` (the person-key-gated
+    // team publication review, which echoes the supplied draft).
+    // The personal review queue and release-notice dismissal bring this to 421.
+    // Sharing items with every tool and its preview bring it to 423.
+    // POST `/api/pages/{id}/code-basis/lines` (the cited code lines then and
+    // now, no note prose) brings it to 424.
+    // Personal-rule plans and history add seven local routes, and moving
+    // existing page rules adds a preview and a dismissal. Listing and
+    // deciding tool-file team edits add two more. The person-key-gated
+    // team-library draft and Spaces reads (host shares from the app) bring it to 437;
+    // a member's joined-team library and page reads bring it to 439.
+    // The team host's own Rules review (list, propose, decide) brings it to 442.
+    // The read-only list of the rules every tool gets brings it to 443.
+    // Listing and reading the person's held skills brings it to 445.
+    // A web app's rule and skill suggestions bring it to 446.
+    // Where the owner sent a personal page on its team brings it to 447.
+    // One tool using the shared rules again (preview, apply) brings it to 449.
+    // The AI tool's list of waiting page-move offers and its relayed answer
+    // (UX-CHAT-17) bring it to 451. The same pair for a skill an AI tool
+    // proposed (UX-CHAT-20) brings it to 453. Showing and taking an adopted
+    // skill's new version (UX-SKILL-41) bring it to 455. GET
+    // `/api/fs/folder-check` (whether a typed path is a folder; person only,
+    // no page text) brings it to 456, and `/api/person/here`
+    // (whether a tab counts as the person) to 457. Undo of a skill update
+    // Wenlan took by itself (UX-SKILL-43) brings it to 458. The five
+    // person-key Remote Link status, reload, stop, test and notice routes bring it to 463.
+    // The team owner's shared Rules read, share and take back bring it to 466.
+    // The team Rules a teammate's computer received bring it to 467, and
+    // its switch for one team's Everywhere rules to 468.
+    // The skill-removal preflight reader brings it to 469. The list of rule
+    // changes Wenlan made by itself and Undo of one (UX-SKILL-51) bring it
+    // to 471. A teammate's offer to a team's Rules and taking one back bring
+    // it to 473. The team owner's shared skills read, share and stop bring
+    // it to 476. A teammate's skill offer, taking one back and the owner's
+    // decision on one bring it to 479. Undo of what following brought in from one AI
+    // tool, and following that tool again (UX-MEM-9; counts only), bring it to 481.
+    // The owner making a member an admin, or an ordinary member again, brings it to 482.
+    // Three personal skill share/Undo/dismiss receipts and one Bring in rule Undo
+    // bring it to 486. Asking whether this surface is the one to tell the person
+    // that following brought something in (UX-MEM-9; a count and tool names)
+    // brings it to 487. Locking and unlocking a team rule bring it to 489.
     assert_eq!(
         HTTP_READERS.len(),
-        336,
+        489,
         "registered (method, path, handler) triples"
     );
-    assert_eq!(MCP_READERS.len(), 55, "#[tool( declarations");
+    // 61 tools with the read-only `list_skills` and `search_skills`; 63
+    // with `add_rule` and `remove_rule`, 64 with `save_skill`, and 65 with
+    // the canonical `handoff` Brief writer, 67 with personal rule read and propose,
+    // and 68 with `read_skill`; 70 with `ask_to_sync_rules` and the card's
+    // `answer_rule_plan`; 71 with `offer_team_rule_change`; 72 with
+    // `offer_team_skill_change`; 74 with `ai_memory` and `decide_held_memory`.
+    assert_eq!(MCP_READERS.len(), 74, "#[tool( declarations");
     // No hand-bumped CLI count here: `wenlan-cli`'s
     // `catalog_tests::truth_manifest_cli_rows_match_clap_subcommands` derives
     // the expected set from clap's `Commands` enum, which this crate cannot see.
@@ -327,7 +421,7 @@ fn manifest_counts_match_the_spec() {
     let entries: Vec<_> = runtime_entries().collect();
     assert_eq!(
         entries.len(),
-        348,
+        501, // +2: locking and unlocking a team rule; +1: asking to be the surface that tells the person what following brought in; +4: three personal skill share receipts and one Bring in rule Undo; +1: the owner makes a member an admin of the team; +2: undo one AI tool's memories and follow it again; +3: a teammate's skill offer, taking one back and the owner's decision; +3: the team owner's shared skills read, share and stop; +2: a teammate's offer to a team's Rules and taking one back; +2: the changes Wenlan made by itself and Undo of one (UX-SKILL-51); +1: skill removal preflight; +1: one team's Everywhere rules switched on this computer; +1: the team Rules a teammate's computer received; +3: the team owner's shared Rules read, share and take back; +1: undo of a skill update Wenlan took by itself (UX-SKILL-43); +1: whether a tab counts as the person; +1: the person's folder check; +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets; +2: held skills list and read; +1: web app suggestions; +1: where a page was sent; +2: one tool using the shared rules again; +2: AI-tool waiting offers and answer; +2: AI-tool waiting skills and answer; +2: a skill's new version shown and taken; +5: Remote Link status, reload, stop, test and notice
         "(builder, method, path) runtime entries"
     );
     assert_eq!(
@@ -335,7 +429,7 @@ fn manifest_counts_match_the_spec() {
             .iter()
             .filter(|(b, _, _)| *b == Builder::Main)
             .count(),
-        331,
+        484, // +2: locking and unlocking a team rule; +1: asking to be the surface that tells what following brought in; +4: three personal skill share receipts and one Bring in rule Undo; +1: the owner makes a member an admin of the team; +2: undo one AI tool's memories and follow it again; +3: a teammate's skill offer, taking one back and the owner's decision; +3: the team owner's shared skills read, share and stop; +2: a teammate's offer to a team's Rules and taking one back; +2: the changes Wenlan made by itself and Undo of one (UX-SKILL-51); +1: skill removal preflight; +1: one team's Everywhere rules switched on this computer; +1: the team Rules a teammate's computer received; +3: the team owner's shared Rules read, share and take back; +1: undo of a skill update Wenlan took by itself (UX-SKILL-43); +1: whether a tab counts as the person; +1: the person's folder check; +2 a skill's new version shown and taken; +2: team-library draft and Spaces reads; +2: joined-team library and page reads; +3: team host Rules review; +1: rules every tool gets; +2: held skills list and read; +1: web app suggestions; +1: where a page was sent; +2: one tool using the shared rules again; +2: AI-tool waiting offers and answer; +2: AI-tool waiting skills and answer; +2: a skill's new version shown and taken; +5: Remote Link status, reload, stop, test and notice
         "main builder entries"
     );
     assert_eq!(
@@ -354,8 +448,20 @@ fn manifest_counts_match_the_spec() {
     // +2: the in-chat check (two routes). +1: GET `/api/things/{id}` (the
     // titles of its conversations' pages). +1: GET `/api/trust/scan`. +1:
     // POST `/api/pages/{id}/space` (names the page it moves).
-    // +1: POST `/api/pages/{id}/restore-version`.
-    assert_eq!(bearing, 100, "page-bearing HTTP routes");
+    // +7: skill candidate/rule readers and existing-skill suggestions (the
+    // rules, Space suggestions, suggestion list and its three actions, plus
+    // GET `/api/skills/record`).
+    // +1: POST `/api/pages/{id}/restore-version`. +1: GET `/api/pages/{id}/look/data`.
+    // +1: POST `/api/team/library/terminal`. +3: the page rule preview, the
+    // plan lookup and the review queue that can carry that preview.
+    // +1: GET `/api/team/library/draft` (the personal page text under review).
+    // +2: a member's joined-team library (page titles) and page reads.
+    // +1: POST `/api/team/rules/proposals` (the proposed Rules text).
+    // +1: GET `/api/team/rules/shared` (the approved Rules text).
+    // +1: GET `/api/team/rules/received` (the received Rules text).
+    // +1: POST `/api/team/rules/offer` (an out-of-date offer carries the
+    // received Rules text).
+    assert_eq!(bearing, 120, "page-bearing HTTP routes");
 }
 
 #[test]
@@ -375,6 +481,19 @@ fn brief_routes_have_explicit_truth_shapes() {
     assert_eq!(patch.page_bearing, PageBearing::No);
     assert_eq!(patch.class, TruthClass::NotApplicable);
     assert_eq!(patch.marker_shape, MarkerShape::None);
+}
+
+#[test]
+fn skill_rules_readers_are_page_bearing_without_page_markers() {
+    for path in ["/api/skills/rules", "/api/skills/spaces/suggestions"] {
+        let row = HTTP_READERS
+            .iter()
+            .find(|row| row.method == ReaderMethod::Get && row.path == path)
+            .unwrap_or_else(|| panic!("GET {path} manifest row"));
+        assert_eq!(row.page_bearing, PageBearing::Yes, "GET {path}");
+        assert_eq!(row.class, TruthClass::Automatic, "GET {path}");
+        assert_eq!(row.marker_shape, MarkerShape::None, "GET {path}");
+    }
 }
 
 /// No runtime identity may be registered twice. `(method, path)` alone collides
@@ -526,7 +645,7 @@ fn marker_shape_allowlist_is_fail_closed() {
             .iter()
             .filter(|r| r.marker_shape == MarkerShape::None)
             .count(),
-        326 // Existing 273 plus 22 research workflow routes, 7 custom-theme routes, a memory's conversation lines, the nights undo, the memory restore, the two trust scan routes, keeping a session original, the 8 sharing routes, one tidy's undo, the three old-pass routes and the four linked-vault routes, and the two set-aside routes, all with no page markers.
+        479 // +2: locking and unlocking a team rule; +1: asking to be the surface that tells what following brought in (a count and tool names); +4: three personal skill share receipts and one Bring in rule Undo, which carry no page markers; +1: the owner makes a member an admin of the team; +2: undo one AI tool's memories and follow it again (counts only); +3: a teammate's skill offer, taking one back and the owner's decision; +3: the team owner's shared skills read, share and stop; +2: a teammate's offer to a team's Rules and taking one back; +2: the changes Wenlan made by itself and Undo of one (UX-SKILL-51); +1: skill removal preflight; +1: one team's Everywhere rules switched on this computer; +1: the team Rules a teammate's computer received; +3: the team owner's shared Rules read, share and take back; +1: undo of a skill update Wenlan took by itself (UX-SKILL-43); +1 whether a tab counts as the person (a yes or no); +1 the person's folder check. The two page rule move routes and the two shared-edit routes also have no page markers; +2 team-library draft and Spaces reads; +2 joined-team reads; +3 team host Rules review; +1 rules every tool gets; +2 held skills list and read; +1 web app rule and skill suggestions; +1 where a page was sent; +2 one tool using the shared rules again; +2 AI-tool waiting offers and answer; +2 AI-tool waiting skills and answer; +2 a skill's new version shown and taken; +5 Remote Link status, reload, stop, test and notice.
     );
 }
 

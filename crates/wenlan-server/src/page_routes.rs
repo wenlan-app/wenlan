@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::error::ServerError;
 use crate::memory_routes::extract_agent_name;
-use crate::route_registry::{get, post, put, TrackedRouter};
+use crate::route_registry::{get, member_get, member_post, member_put, post, put, TrackedRouter};
 use crate::state::{ServerState, SharedState};
 use crate::telemetry::TelemetryEvent;
 use axum::{
@@ -12,6 +12,10 @@ use axum::{
 use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::RwLock;
+use wenlan_core::member_view::{
+    self, MemberCreate, MemberDraft, MemberManualWrite, MemberMove, MemberPage, MemberPageDetail,
+    MemberPageEntry, MemberPages, MemberRemoval, MemberRestore, MemberRevisions, MemberWrite,
+};
 use wenlan_types::requests::{
     CreatePageDraftRequest, ExportFormat, ExportPagesRequest, MovePageRequest,
     PageDraftVersionRequest, SearchPagesRequest, UpdatePageDraftRequest,
@@ -23,43 +27,51 @@ use wenlan_types::responses::{
 };
 use wenlan_types::{WriteOutcome, WriteSpaceSource, WriteSpaceTarget};
 
+pub use crate::member_view::PageResponse;
+
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
     router
         .route(
             "/api/pages",
-            get(handle_list_pages).post(handle_create_page),
+            member_get(handle_list_pages).member_post(handle_create_page),
         )
-        .route("/api/pages/search", post(handle_search_pages))
-        .route("/api/pages/drafts", post(handle_create_page_draft))
+        .route("/api/pages/search", member_post(handle_search_pages))
+        .route("/api/pages/drafts", member_post(handle_create_page_draft))
         .route(
             "/api/pages/drafts/{id}",
-            put(handle_update_page_draft).delete(handle_discard_page_draft),
+            member_put(handle_update_page_draft).delete(handle_discard_page_draft),
         )
         .route(
             "/api/pages/drafts/{id}/publish",
-            post(handle_publish_page_draft),
+            member_post(handle_publish_page_draft),
         )
         .route("/api/pages/export", post(handle_export_pages))
         .route(
             "/api/pages/recent-changes",
-            get(crate::routes::handle_recent_page_changes),
+            member_get(crate::routes::handle_recent_page_changes),
         )
         .route("/api/pages/orphan-links", get(handle_list_orphan_links))
         .route("/api/pages/{id}/export", post(handle_export_page))
         .route(
             "/api/pages/{id}",
-            get(handle_get_page)
-                .put(handle_refresh_page)
-                .delete(handle_delete_page),
+            member_get(handle_get_page)
+                .member_put(handle_refresh_page)
+                .member_delete(handle_delete_page),
         )
-        .route("/api/pages/{id}/sources", get(handle_get_page_sources))
+        .route(
+            "/api/pages/{id}/sources",
+            member_get(handle_get_page_sources),
+        )
         .route("/api/pages/{id}/links", get(handle_get_page_links))
-        .route("/api/pages/{id}/move", post(handle_move_page))
-        .route("/api/pages/{id}/archive", post(handle_archive_page))
-        .route("/api/pages/{id}/restore", post(handle_restore_page))
-        .route("/api/pages/{id}/rename", post(handle_rename_page))
+        .route("/api/pages/{id}/move", member_post(handle_move_page))
+        .route("/api/pages/{id}/archive", member_post(handle_archive_page))
+        .route("/api/pages/{id}/restore", member_post(handle_restore_page))
+        .route("/api/pages/{id}/rename", member_post(handle_rename_page))
         .route("/api/pages/{id}/space", post(handle_set_page_space))
-        .route("/api/pages/{id}/revisions", get(handle_get_page_revisions))
+        .route(
+            "/api/pages/{id}/revisions",
+            member_get(handle_get_page_revisions),
+        )
         .route(
             "/api/pages/{id}/restore-version",
             post(handle_restore_page_version),
@@ -74,7 +86,10 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
 pub(crate) fn register_manual_edit(
     router: TrackedRouter<SharedState>,
 ) -> TrackedRouter<SharedState> {
-    router.route("/api/memory/{id}/update-page", post(handle_update_page))
+    router.route(
+        "/api/memory/{id}/update-page",
+        member_post(handle_update_page),
+    )
 }
 
 /// One `GET /api/pages` window, with `limit` and `offset` counted in pages this
@@ -89,6 +104,7 @@ pub(crate) fn register_manual_edit(
 /// until it has `limit` of them or the rows run out. Rescanning from the top
 /// costs O(offset) rows per call, which is cheap at library sizes and keeps
 /// the wire unchanged for every client.
+#[allow(clippy::too_many_arguments)]
 async fn list_visible_browse_pages(
     db: &wenlan_core::db::MemoryDB,
     grant: &wenlan_core::truth_contract::TruthGrant,
@@ -96,6 +112,8 @@ async fn list_visible_browse_pages(
     limit: usize,
     offset: usize,
     scope: &wenlan_core::read_scope::ReadScope,
+    private: bool,
+    knowledge_only: bool,
 ) -> Result<Vec<wenlan_core::pages::Page>, wenlan_core::WenlanError> {
     const MIN_SCAN_BATCH: usize = 100;
     let batch = limit.max(MIN_SCAN_BATCH);
@@ -106,12 +124,20 @@ async fn list_visible_browse_pages(
         // Q1 browse surface: `kind='entity'` dual-write shadow pages appear
         // here, so read the unfenced `_browse` twin (export + internal callers
         // keep the fenced `list_pages_scoped`).
-        let rows = db
-            .list_pages_scoped_browse(status, batch as i64, row_offset as i64, scope)
-            .await?;
+        let rows = if private {
+            db.list_pages_scoped_browse(status, batch as i64, row_offset as i64, scope)
+                .await?
+        } else {
+            db.list_shared_pages_scoped(status, batch as i64, row_offset as i64, scope)
+                .await?
+        };
         let read = rows.len();
         row_offset += read;
         for page in wenlan_core::truth_adapter::filter_pages(db, grant, rows).await? {
+            // The Library's rule: entity shadow pages are not notes.
+            if knowledge_only && page.creation_kind == "entity" {
+                continue;
+            }
             if skipped < offset {
                 skipped += 1;
             } else if window.len() < limit {
@@ -128,10 +154,11 @@ async fn list_visible_browse_pages(
 /// GET /api/pages
 pub async fn handle_list_pages(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     view: crate::truth_guard::TruthView,
     axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
-) -> Result<Json<PageInventoryResponse>, ServerError> {
+) -> Result<PageResponse<PageInventoryResponse, MemberPages<MemberPageEntry>>, ServerError> {
     let status = params.get("status").map(|s| s.as_str()).unwrap_or("active");
     let space = params
         .get("space")
@@ -145,6 +172,9 @@ pub async fn handle_list_pages(
         .get("offset")
         .and_then(|o| o.parse().ok())
         .unwrap_or(0);
+    // `knowledge_only=true` leaves out entity shadow pages; the web Atlas
+    // still reads them, so the default keeps them.
+    let knowledge_only = params.get("knowledge_only").is_some_and(|v| v == "true");
 
     let (db, page_root) = {
         let s = state.read().await;
@@ -156,9 +186,19 @@ pub async fn handle_list_pages(
     let scope =
         crate::read_scope::effective_read_scope(&db, space.as_deref(), header_space.as_deref())
             .await?;
-    let pages = list_visible_browse_pages(&db, &view.grant, status, limit, offset, &scope)
-        .await
-        .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
+    let private = crate::team_actor::can_read_private_memories(&headers);
+    let pages = list_visible_browse_pages(
+        &db,
+        &view.grant,
+        status,
+        limit,
+        offset,
+        &scope,
+        private,
+        knowledge_only,
+    )
+    .await
+    .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
     // Enrich only the final scoped, truth-filtered browse result. Entity shadow
     // pages and drafts are browse records, not Markdown projection claims.
     let page_ids: Vec<String> = pages
@@ -168,9 +208,36 @@ pub async fn handle_list_pages(
         .collect();
     // A note whose basis needs a look carries those rows; the quiet majority
     // carry none, so the list stays small.
-    let mut basis_by_page =
-        crate::page_basis_routes::non_ok_basis_by_citer(&db, &view.grant, &scope, &page_ids)
-            .await?;
+    let mut basis_by_page = crate::page_basis_routes::non_ok_basis_by_citer(
+        &db,
+        &view.grant,
+        &scope,
+        &page_ids,
+        private,
+    )
+    .await?;
+    if !private {
+        let mut locations = member_page_locations(
+            &db,
+            page_root.as_deref(),
+            &headers,
+            header_space.as_deref(),
+            &page_ids,
+        )
+        .await;
+        return Ok(PageResponse::Member(MemberPages {
+            pages: pages
+                .into_iter()
+                .map(|page| {
+                    let basis = basis_by_page.remove(&page.id).unwrap_or_default();
+                    let location = locations.remove(&page.id);
+                    let mut entry = member_view::inventory(member_view::page(page), basis);
+                    entry.space_path = location;
+                    entry
+                })
+                .collect(),
+        }));
+    }
     // The states shown are checked against the files as they read now, so a
     // list read without a Brief first does not call a changed note current.
     if !page_ids.is_empty() {
@@ -196,10 +263,11 @@ pub async fn handle_list_pages(
     } else {
         HashMap::new()
     };
-    Ok(Json(PageInventoryResponse {
+    Ok(PageResponse::Local(PageInventoryResponse {
         pages: pages
             .into_iter()
             .map(|page| PageInventoryEntry {
+                detached_memory_ids: Vec::new(),
                 basis: basis_by_page.remove(&page.id).unwrap_or_default(),
                 code_basis: code_basis_by_page.remove(&page.id).unwrap_or_default(),
                 storage_path: filenames.get(&page.id).cloned(),
@@ -218,7 +286,8 @@ pub async fn handle_get_page(
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     view: crate::truth_guard::TruthView,
     Path(id): Path<String>,
-) -> Result<Json<PageReadResponse>, ServerError> {
+) -> Result<PageResponse<PageReadResponse, MemberPageDetail>, ServerError> {
+    let private = crate::team_actor::can_read_private_memories(&headers);
     let (db, page_root) = {
         let s = state.read().await;
         (
@@ -229,27 +298,77 @@ pub async fn handle_get_page(
     // A page saved in Obsidian or another editor is read back first, so an
     // open page shows the edit within seconds. Best effort: the scheduler's
     // pass catches up on anything this misses.
-    let edit_root = page_root
-        .clone()
-        .unwrap_or_else(|| wenlan_core::config::load_config().knowledge_path_or_default());
-    if let Err(error) =
-        wenlan_core::sources::page_watcher::sync_page_file_if_changed(&db, &edit_root, &id).await
-    {
-        tracing::debug!("[pages] reading back {id} from its file failed: {error}");
+    if private {
+        let edit_root = page_root
+            .clone()
+            .unwrap_or_else(|| wenlan_core::config::load_config().knowledge_path_or_default());
+        match wenlan_core::sources::page_watcher::sync_page_file_if_changed(&db, &edit_root, &id)
+            .await
+        {
+            // An edit just taken in from the file may be a rule the person wrote.
+            Ok(true) => drop(crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await),
+            Ok(false) => {}
+            Err(error) => {
+                tracing::debug!("[pages] reading back {id} from its file failed: {error}")
+            }
+        }
     }
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     // Q1 browse surface: a shadow id resolves 200 here, so read the unfenced
     // `_browse` twin (mutation/export by-id reads keep fenced `get_page_scoped`).
-    let impact_fence = db.try_get_page_fence(&id).await?;
-    let page = db
-        .get_page_scoped_browse(&id, &scope)
-        .await
-        .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
+    let impact_fence = if private {
+        db.try_get_page_fence(&id).await?
+    } else {
+        None
+    };
+    let page = if private {
+        db.get_page_scoped_browse(&id, &scope).await
+    } else {
+        db.get_shared_page_scoped(&id, &scope).await
+    }
+    .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
+    let routing_member = if page.is_none()
+        && header_space.is_none()
+        && headers.contains_key(crate::team_actor::DRAFT_SPACE_LOOKUP_HEADER)
+    {
+        crate::team_actor::from_headers(&headers)
+    } else {
+        None
+    };
+    if let Some(member) = routing_member {
+        // The gate probes the Space before forwarding a mutation of the member's own draft.
+        if let Some(draft) = db.get_member_page_draft(&id, &member.id).await? {
+            return Ok(PageResponse::Member(MemberPageDetail::draft_space(draft)));
+        }
+    }
     match wenlan_core::truth_adapter::filter_page(&db, &view.grant, page)
         .await
         .map_err(|e| ServerError::SearchFailed(e.to_string()))?
     {
         Some(page) => {
+            if !private
+                && header_space.is_none()
+                && crate::team_actor::from_headers(&headers).is_some()
+            {
+                return Ok(PageResponse::Member(MemberPageDetail::draft_space(page)));
+            }
+            let (basis, linked_changed) =
+                page_related_notes(&db, &view.grant, &scope, &id, private).await?;
+            if !private {
+                let mut locations = member_page_locations(
+                    &db,
+                    page_root.as_deref(),
+                    &headers,
+                    header_space.as_deref(),
+                    std::slice::from_ref(&id),
+                )
+                .await;
+                let mut detail = member_view::read(member_view::page(page), basis, linked_changed);
+                detail.page.space_path = locations.remove(&id);
+                return Ok(PageResponse::Member(MemberPageDetail::Page(Box::new(
+                    detail,
+                ))));
+            }
             // A note read in full is listed on the session card when the caller
             // names its AI session. Only after scope and truth authorization,
             // so a hidden note is never recorded.
@@ -297,36 +416,6 @@ pub async fn handle_get_page(
                 }),
                 _ => None,
             };
-            // Every basis of this note, in any state, plus (agents only, but
-            // computed for every caller) the notes it links to that changed
-            // after it did.
-            let basis = crate::page_basis_routes::basis_refs(
-                &db,
-                &view.grant,
-                &scope,
-                db.list_page_basis(&id).await?,
-            )
-            .await?;
-            let linked_ids: Vec<(String, String, i64)> = db.linked_changed(&id).await?;
-            let linked_visible = crate::page_basis_routes::visible_ids(
-                &db,
-                &view.grant,
-                &scope,
-                &linked_ids
-                    .iter()
-                    .map(|(page_id, _, _)| page_id.clone())
-                    .collect::<Vec<_>>(),
-            )
-            .await?;
-            let linked_changed = linked_ids
-                .into_iter()
-                .filter(|(page_id, _, _)| linked_visible.contains(page_id))
-                .map(|(page_id, title, version)| wenlan_types::LinkedChanged {
-                    page_id,
-                    title,
-                    version,
-                })
-                .collect();
             let mut selection_impacts = Vec::new();
             // Only a Full page may disclose its source information.
             let full = !wenlan_core::truth_adapter::filter_page_refs(
@@ -337,7 +426,7 @@ pub async fn handle_get_page(
             )
             .await?
             .is_empty();
-            if full && impact_fence.is_some() {
+            if private && full && impact_fence.is_some() {
                 if let Some(space) = page.space.as_deref() {
                     let source_scope = wenlan_core::read_scope::ReadScope::Space(space.to_owned());
                     let pending = db.pending_zotero_scope_impacts(&id, space).await?;
@@ -396,7 +485,7 @@ pub async fn handle_get_page(
                 }
             }
             let body = Some(wenlan_core::page_body::body_parts(&page.content));
-            Ok(Json(PageReadResponse {
+            Ok(PageResponse::Local(PageReadResponse {
                 selection_impacts,
                 code_basis: db.list_page_code_basis(&id).await?,
                 basis,
@@ -405,6 +494,11 @@ pub async fn handle_get_page(
                 // The full list is the top-level `basis`; the entry's own
                 // non-ok list is for inventories.
                 page: PageInventoryEntry {
+                    detached_memory_ids: if full {
+                        db.detached_memory_ids(&page, &scope).await?
+                    } else {
+                        Vec::new()
+                    },
                     basis: Vec::new(),
                     code_basis: Vec::new(),
                     tags: wenlan_core::page_markdown::page_tags(&page.content),
@@ -421,62 +515,137 @@ pub async fn handle_get_page(
     }
 }
 
+async fn member_page_locations(
+    db: &Arc<wenlan_core::db::MemoryDB>,
+    root: Option<&std::path::Path>,
+    headers: &HeaderMap,
+    space: Option<&str>,
+    ids: &[String],
+) -> HashMap<String, String> {
+    let Some(root) = root else {
+        return HashMap::new();
+    };
+    let Some(view) = crate::member_folders::view(
+        db,
+        root,
+        !crate::team_actor::can_read_private_memories(headers),
+        space,
+    )
+    .await
+    else {
+        return HashMap::new();
+    };
+    let db = db.clone();
+    let root = root.to_owned();
+    let ids = ids.to_vec();
+    tokio::task::spawn_blocking(move || {
+        let ids: Vec<_> = ids.iter().map(String::as_str).collect();
+        wenlan_core::export::knowledge::KnowledgeWriter::new(root, &db)
+            .live_page_filenames(&ids)
+            .into_iter()
+            .filter_map(|(id, path)| {
+                let location = view.page_location(&id, &path)?;
+                Some((id, location))
+            })
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
+async fn page_related_notes(
+    db: &wenlan_core::db::MemoryDB,
+    grant: &wenlan_core::truth_contract::TruthGrant,
+    scope: &wenlan_core::read_scope::ReadScope,
+    id: &str,
+    private: bool,
+) -> Result<
+    (
+        Vec<wenlan_types::BasisRef>,
+        Vec<wenlan_types::LinkedChanged>,
+    ),
+    ServerError,
+> {
+    let basis = crate::page_basis_routes::basis_refs(
+        db,
+        grant,
+        scope,
+        db.list_page_basis(id).await?,
+        private,
+    )
+    .await?;
+    let linked = db.linked_changed(id).await?;
+    let linked_ids: Vec<_> = linked
+        .iter()
+        .map(|(page_id, _, _)| page_id.clone())
+        .collect();
+    let visible =
+        crate::page_basis_routes::visible_ids_for(db, grant, scope, &linked_ids, private).await?;
+    let linked_changed = linked
+        .into_iter()
+        .filter(|(page_id, _, _)| visible.contains(page_id))
+        .map(|(page_id, title, version)| wenlan_types::LinkedChanged {
+            page_id,
+            title,
+            version,
+        })
+        .collect();
+    Ok((basis, linked_changed))
+}
+
 /// GET /api/pages/{id}/sources
 ///
 /// Returns all source memories linked to a concept via the concept_sources join table,
 /// enriched with memory metadata for display.
 pub async fn handle_get_page_sources(
     State(state): State<Arc<RwLock<ServerState>>>,
+    axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
+    headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     view: crate::truth_guard::TruthView,
     Path(id): Path<String>,
-) -> Result<Json<Vec<wenlan_types::PageSourceWithMemory>>, ServerError> {
+) -> Result<
+    PageResponse<Vec<wenlan_types::PageSourceWithMemory>, crate::member_view::MemberSources>,
+    ServerError,
+> {
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
 
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
-    let sources = db.get_page_sources_scoped(&id, &scope).await?;
+    if !crate::team_actor::can_read_private_memories(&headers) {
+        let page = db.get_shared_page_scoped(&id, &scope).await?;
+        return match wenlan_core::truth_adapter::filter_page(&db, &view.grant, page).await? {
+            Some(_) => Ok(PageResponse::Member([])),
+            None => Err(ServerError::NotFound("page not found".into())),
+        };
+    }
+    let page = db.page_source_set(&id, &scope).await?;
     // The provenance trail hangs off the page rather than being it, so it has
     // no entry form: `reduce_to_entry` strips `source_memory_ids` precisely
     // because handing them out turns a listing into a retrieval plan, and this
     // route hands out the memories themselves on top. Full or nothing.
-    let sources =
-        wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, sources, |source| {
-            source.page_id.as_str()
-        })
-        .await?;
-
-    let source_id_strings: Vec<String> =
-        sources.iter().map(|s| s.memory_source_id.clone()).collect();
-    let page = db.get_page(&id).await?;
-    let source_scope = page
-        .as_ref()
-        .and_then(|page| page.space.clone())
-        .filter(|space| !wenlan_core::read_scope::ReadScope::Uncategorized.matches(Some(space)))
-        .map(wenlan_core::read_scope::ReadScope::Space)
-        .unwrap_or(wenlan_core::read_scope::ReadScope::Uncategorized);
-    let memories = db
-        .citation_source_metadata(&source_id_strings, &source_scope)
-        .await
-        .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
-
-    let result: Vec<wenlan_types::PageSourceWithMemory> = sources
-        .iter()
-        .map(|s| {
-            let memory = memories
-                .iter()
-                .find(|m| m.source_id == s.memory_source_id)
-                .cloned();
-            wenlan_types::PageSourceWithMemory {
-                source: s.clone(),
-                memory,
-            }
-        })
-        .collect();
-
-    Ok(Json(result))
+    let full = || {
+        wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, vec![id.as_str()], |id| *id)
+    };
+    if page.sources.is_empty() || full().await?.is_empty() {
+        return Ok(PageResponse::Local(Vec::new()));
+    }
+    // The optional link view is for local, whole-library readers. A request
+    // cannot widen a Space pin or a team grant, or change the evidence scope.
+    let links = params.get("links").is_some_and(|v| v == "true")
+        && !params.contains_key("space")
+        && matches!(scope, wenlan_core::read_scope::ReadScope::Global)
+        && matches!(
+            crate::security::bind_scope_from_env(),
+            crate::security::BindScope::Loopback | crate::security::BindScope::Unset
+        );
+    let result = db.enrich_page_sources(&page, links).await?;
+    if links && (db.page_source_set(&id, &scope).await? != page || full().await?.is_empty()) {
+        return Err(ServerError::NotFound("page not found".into()));
+    }
+    Ok(PageResponse::Local(result))
 }
 
 /// Refuse a page mutation that targets an entity's page, naming the entity and
@@ -518,6 +687,7 @@ pub async fn handle_set_page_review_required(
     Path(id): Path<String>,
     Json(req): Json<wenlan_types::requests::SetPageReviewRequiredRequest>,
 ) -> Result<Json<wenlan_types::responses::PageReviewRequiredResponse>, ServerError> {
+    let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
@@ -555,12 +725,17 @@ static PAGE_LIFECYCLE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(()
 /// An AI tool (any request that is not the person's, see
 /// `memory_routes::caller_is_person`) may not archive a page holding the
 /// person's work (UX-WHO-2). Every archive is recorded in `agent_activity`.
+///
+/// A team member the team gate forwards archives in person, recorded as
+/// that member, and only a page filed in the Space the gate checked.
 pub async fn handle_archive_page(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    crate::team_actor::TeamActor(member): crate::team_actor::TeamActor,
     Path(id): Path<String>,
-) -> Result<Json<PageRemovalResponse>, ServerError> {
+) -> Result<PageResponse<PageRemovalResponse, MemberRemoval>, ServerError> {
+    let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
     let (db, page_root) = {
         let s = state.read().await;
         (
@@ -569,17 +744,51 @@ pub async fn handle_archive_page(
         )
     };
     let agent = extract_agent_name(&headers, None);
-    let remover = page_remover(&headers, &agent);
+    let (remover, actor) = match &member {
+        Some(member) => {
+            member_page_in_pinned_space(&db, &id, header_space.as_deref()).await?;
+            (None, member.edited_by())
+        }
+        None => {
+            let remover = page_remover(&headers, &agent);
+            let actor = remover_actor(&remover);
+            (Some(remover), actor)
+        }
+    };
+    // A member's archive is recorded under their name in the activity log
+    // as well as in the page's history.
+    let remover = remover.unwrap_or(wenlan_core::post_write::PageRemover::Member(&actor));
     let session = crate::session_routes::extract_session_ref(&headers);
     archive_page_for(
         &db,
         page_root,
         &id,
         remover,
+        &actor,
         header_space.as_deref(),
         session.as_ref(),
     )
     .await
+    .map(|Json(response)| {
+        PageResponse::for_caller(
+            response,
+            crate::team_actor::can_read_private_memories(&headers),
+        )
+    })
+}
+
+/// Who an archive or restore is recorded as (`page_history.actor`).
+fn remover_actor(remover: &wenlan_core::post_write::PageRemover<'_>) -> String {
+    match remover {
+        wenlan_core::post_write::PageRemover::Person => {
+            wenlan_core::db::page_history_actor::PERSON_ACTOR.to_string()
+        }
+        wenlan_core::post_write::PageRemover::Member(actor) => (*actor).to_string(),
+        wenlan_core::post_write::PageRemover::Ai(agent)
+        | wenlan_core::post_write::PageRemover::MemberAi(agent) => {
+            wenlan_core::db::page_history_actor::ai_actor(agent)
+        }
+    }
 }
 
 /// Who asks to archive or delete a page: the person only when the request
@@ -588,7 +797,9 @@ fn page_remover<'a>(
     headers: &HeaderMap,
     agent: &'a str,
 ) -> wenlan_core::post_write::PageRemover<'a> {
-    if crate::memory_routes::caller_is_person(headers) {
+    if !crate::team_actor::can_read_private_memories(headers) {
+        wenlan_core::post_write::PageRemover::MemberAi(agent)
+    } else if crate::memory_routes::caller_is_person(headers) {
         wenlan_core::post_write::PageRemover::Person
     } else {
         wenlan_core::post_write::PageRemover::Ai(agent)
@@ -616,6 +827,7 @@ async fn archive_page_for(
     page_root: Option<std::path::PathBuf>,
     id: &str,
     remover: wenlan_core::post_write::PageRemover<'_>,
+    actor: &str,
     header_space: Option<&str>,
     session: Option<&wenlan_types::SessionRef>,
 ) -> Result<Json<PageRemovalResponse>, ServerError> {
@@ -628,6 +840,13 @@ async fn archive_page_for(
     let archived_version = wenlan_core::post_write::archive_page_as(db, id, remover, &scope)
         .await
         .map_err(|error| page_removal_error(error, id))?;
+    // Who archived it, on that version's history row. Best effort: the
+    // archive already happened, and a missing name is shown as none.
+    if let Some(version) = archived_version {
+        if let Err(error) = db.stamp_page_history_actor(id, version, actor).await {
+            tracing::warn!("[page] archived {id} but could not record who: {error}");
+        }
+    }
     // The archive's history row names the session that asked for it, as a
     // create or refresh does: that one version, so no other row written in
     // the same second is stamped. Best effort: the archive already happened.
@@ -695,11 +914,15 @@ async fn archive_page_for(
 /// ([`wenlan_types::responses::RestorePageErrorCode`]).
 pub async fn handle_restore_page(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    crate::team_actor::TeamActor(member): crate::team_actor::TeamActor,
     view: crate::truth_guard::TruthView,
     Path(id): Path<String>,
     Json(req): Json<wenlan_types::requests::RestorePageRequest>,
-) -> Result<Json<wenlan_types::responses::RestorePageResponse>, ServerError> {
+) -> Result<PageResponse<wenlan_types::responses::RestorePageResponse, MemberRestore>, ServerError>
+{
+    let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
     let (db, page_root) = {
         let state = state.read().await;
         (
@@ -709,6 +932,18 @@ pub async fn handle_restore_page(
                 .page_root()
                 .map(std::path::Path::to_path_buf),
         )
+    };
+    // A team member restores only a page filed in the Space the gate checked,
+    // and is recorded as that member.
+    let actor = match &member {
+        Some(member) => {
+            member_page_in_pinned_space(&db, &id, header_space.as_deref()).await?;
+            member.edited_by()
+        }
+        None => {
+            let agent = extract_agent_name(&headers, None);
+            remover_actor(&page_remover(&headers, &agent))
+        }
     };
     // Held through the projection below; see `PAGE_LIFECYCLE`.
     let _lifecycle = PAGE_LIFECYCLE.lock().await;
@@ -725,16 +960,28 @@ pub async fn handle_restore_page(
     }
     // Under a new title this also updates other pages' links to the old one,
     // as a rename does; the counts ride the response.
-    let mut response = wenlan_core::post_write::restore_page(
+    let mut response = wenlan_core::post_write::restore_page_for(
         &db,
         &id,
         req.title.as_deref(),
         req.expected_version,
         &scope,
         page_root.as_deref(),
+        member.is_some(),
     )
     .await
     .map_err(restore_error)?;
+    // A replay of a restore that already landed writes nothing and answers
+    // the version it was asked at; naming anyone then would put a name on
+    // an earlier row.
+    if response.version != req.expected_version {
+        if let Err(error) = db
+            .stamp_page_history_actor(&id, response.version, &actor)
+            .await
+        {
+            tracing::warn!("[page] restored {id} but could not record who: {error}");
+        }
+    }
     if let Some(root) = page_root {
         // Use the current durable row rather than request/saved editor text.
         let projection = wenlan_core::export::knowledge::KnowledgeProjectionWrite::new(root, &db);
@@ -757,7 +1004,10 @@ pub async fn handle_restore_page(
             }
         }
     }
-    Ok(Json(response))
+    Ok(PageResponse::for_caller(
+        response,
+        crate::team_actor::can_read_private_memories(&headers),
+    ))
 }
 
 fn restore_error(error: wenlan_core::db::RestorePageError) -> ServerError {
@@ -803,6 +1053,7 @@ pub async fn handle_set_page_space(
     Path(id): Path<String>,
     Json(req): Json<wenlan_types::requests::SetPageSpaceRequest>,
 ) -> Result<Json<wenlan_types::responses::SetPageSpaceResponse>, ServerError> {
+    let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
     let (db, page_root) = {
         let state = state.read().await;
         (
@@ -912,7 +1163,9 @@ pub async fn handle_delete_page(
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Path(id): Path<String>,
     axum::extract::Query(query): axum::extract::Query<DeletePageQuery>,
-) -> Result<Json<PageRemovalResponse>, ServerError> {
+) -> Result<PageResponse<PageRemovalResponse, MemberRemoval>, ServerError> {
+    let private = crate::team_actor::can_read_private_memories(&headers);
+    let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
     let (db, page_root) = {
         let s = state.read().await;
         (
@@ -930,15 +1183,18 @@ pub async fn handle_delete_page(
     let remover = page_remover(&headers, &agent);
     if !query.permanent {
         let session = crate::session_routes::extract_session_ref(&headers);
+        let actor = remover_actor(&remover);
         return archive_page_for(
             &db,
             page_root,
             &id,
             remover,
+            &actor,
             header_space.as_deref(),
             session.as_ref(),
         )
-        .await;
+        .await
+        .map(|Json(response)| PageResponse::for_caller(response, private));
     }
 
     let knowledge_path = wenlan_core::config::load_config().knowledge_path_or_default();
@@ -957,22 +1213,29 @@ pub async fn handle_delete_page(
         );
     }
 
-    Ok(Json(PageRemovalResponse {
-        status: PageRemovalStatus::Deleted,
-        restorable: false,
-        version: None,
-        projection_status: None,
-        projection_error: None,
-    }))
+    Ok(PageResponse::for_caller(
+        PageRemovalResponse {
+            status: PageRemovalStatus::Deleted,
+            restorable: false,
+            version: None,
+            projection_status: None,
+            projection_error: None,
+        },
+        private,
+    ))
 }
 
 /// POST /api/pages/search
 pub async fn handle_search_pages(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     view: crate::truth_guard::TruthView,
     Json(req): Json<SearchPagesRequest>,
-) -> Result<Json<serde_json::Value>, ServerError> {
+) -> Result<
+    PageResponse<wenlan_types::responses::SearchPagesResponse, MemberPages<MemberPage>>,
+    ServerError,
+> {
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
@@ -985,6 +1248,15 @@ pub async fn handle_search_pages(
     // when some pages contain the words, the results are those (UX-FIND-1).
     // A search narrowed to one kind of page keeps the usual path.
     let limit = req.limit.unwrap_or(20);
+    if !crate::team_actor::can_read_private_memories(&headers) {
+        let pages =
+            hosted_page_candidates(&db, &req.query, limit, req.page_type.as_deref(), &scope)
+                .await?;
+        let pages = wenlan_core::truth_adapter::filter_pages(&db, &view.grant, pages).await?;
+        return Ok(PageResponse::Member(MemberPages {
+            pages: pages.into_iter().map(member_view::page).collect(),
+        }));
+    }
     let literal = if req.page_type.is_none() && req.query.chars().any(is_cjk_char) {
         db.pages_containing_text(&req.query, limit, &scope)
             .await
@@ -1003,7 +1275,43 @@ pub async fn handle_search_pages(
     let results = wenlan_core::truth_adapter::filter_pages(&db, &view.grant, results)
         .await
         .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
-    Ok(Json(serde_json::json!({ "pages": results })))
+    Ok(PageResponse::Local(
+        wenlan_types::responses::SearchPagesResponse { pages: results },
+    ))
+}
+
+async fn hosted_page_candidates(
+    db: &wenlan_core::db::MemoryDB,
+    query: &str,
+    limit: usize,
+    page_type: Option<&str>,
+    scope: &wenlan_core::read_scope::ReadScope,
+) -> Result<Vec<wenlan_types::Page>, ServerError> {
+    if page_type.is_none() && (query.chars().any(is_cjk_char) || !db.embedder_ready()) {
+        let pages = db.shared_pages_containing_text(query, limit, scope).await?;
+        if !pages.is_empty() || !db.embedder_ready() {
+            return Ok(pages);
+        }
+    }
+    Ok(db
+        .search_shared_pages_scoped(query, limit, page_type, scope)
+        .await?)
+}
+
+pub(crate) async fn search_hosted_page_hits(
+    db: &wenlan_core::db::MemoryDB,
+    query: &str,
+    limit: usize,
+    scope: &wenlan_core::read_scope::ReadScope,
+    grant: &wenlan_core::truth_contract::TruthGrant,
+) -> Result<Vec<wenlan_types::SearchResult>, ServerError> {
+    let pages = hosted_page_candidates(db, query, limit, None, scope).await?;
+    let pages =
+        wenlan_core::truth_adapter::filter_page_refs(db, grant, pages, |p| p.id.as_str()).await?;
+    Ok(pages
+        .into_iter()
+        .map(wenlan_core::member_view::search_hit)
+        .collect())
 }
 
 fn is_cjk_char(c: char) -> bool {
@@ -1023,7 +1331,17 @@ pub async fn handle_create_page(
     headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Json(wire): Json<wenlan_types::requests::CreatePageWithBasisRequest>,
-) -> Result<Json<CreatePageResponse>, ServerError> {
+) -> Result<PageResponse<CreatePageResponse, MemberCreate>, ServerError> {
+    let private = crate::team_actor::can_read_private_memories(&headers);
+    if !private
+        && (!wire.create.source_memory_ids.is_empty()
+            || wire.create.entity_id.is_some()
+            || !wire.code_basis.is_empty()
+            || !wire.citation_targets.is_empty()
+            || wire.organize_run_id.is_some())
+    {
+        return Err(hosted_page_source_refusal());
+    }
     let req = &wire.create;
     // An omitted creation_kind is resolved by the core writer from the
     // distinct source count against the distillation floor. Classify
@@ -1041,6 +1359,8 @@ pub async fn handle_create_page(
         &req.source_memory_ids,
         page_min_cluster_size,
     ) == "distilled";
+    let mut rules = crate::skill_grow::RulesPageWrite::begin(&state, None).await;
+    let mut slow = crate::slow_save::SlowSaveLog::start("saving a page");
     let result = handle_create_page_inner(
         State(state),
         headers,
@@ -1048,6 +1368,10 @@ pub async fn handle_create_page(
         Json(wire),
     )
     .await;
+    slow.finish(&result);
+    if let Ok(Json(response)) = &result {
+        rules.page(&response.id);
+    }
     if is_distilled {
         match &result {
             Ok(Json(response)) if response.write_outcome == Some(WriteOutcome::Created) => {
@@ -1057,8 +1381,11 @@ pub async fn handle_create_page(
             Err(_) => telemetry.record(TelemetryEvent::WikiError),
         }
     }
-    result
+    result.map(|Json(response)| PageResponse::for_caller(response, private))
 }
+
+/// A wait for the shared write lock longer than this is logged.
+const SLOW_SPACE_LOCK_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
 async fn handle_create_page_inner(
     State(state): State<Arc<RwLock<ServerState>>>,
@@ -1074,6 +1401,7 @@ async fn handle_create_page_inner(
         organize_run_id,
     } = wire;
     let agent = extract_agent_name(&headers, None);
+    let private = crate::team_actor::can_read_private_memories(&headers);
     let (db, page_root, page_min_cluster_size, page_match_threshold) = {
         let s = state.read().await;
         (
@@ -1091,7 +1419,14 @@ async fn handle_create_page_inner(
     crate::agent_presence::note_page_writer(&db, Some(&agent)).await?;
 
     let write_started_at = chrono::Utc::now().timestamp();
+    let asked = std::time::Instant::now();
     let _space_write_guard = db.lock_space_writes().await;
+    if asked.elapsed() >= SLOW_SPACE_LOCK_WAIT {
+        tracing::warn!(
+            "[pages] a page save waited {:.1}s for another write to finish",
+            asked.elapsed().as_secs_f64()
+        );
+    }
     let target = normalize_page_write_target(&req.space, req.workspace.as_deref())?;
     let resolved = db
         .resolve_write_space(&target, header_space.as_deref())
@@ -1110,7 +1445,7 @@ async fn handle_create_page_inner(
         .iter()
         .map(|b| (b.page_id.clone(), b.version))
         .collect();
-    crate::page_basis_routes::require_basis_visible(&db, &scope, &marks).await?;
+    crate::page_basis_routes::require_basis_visible(&db, &scope, &marks, private).await?;
     db.check_basis_candidates(&marks)
         .await
         .map_err(crate::page_basis_routes::basis_error)?;
@@ -1170,16 +1505,24 @@ async fn handle_create_page_inner(
             basis_space_guard: (scope != wenlan_core::read_scope::ReadScope::Global)
                 .then(|| scope.clone()),
             skip_protected_title_match: false,
+            member_write: !private,
             research_write,
         },
         &citation_snapshots,
     )
     .await?;
     let persisted_page_id = result.attached_to.as_deref().unwrap_or(&result.id);
-    let persisted_page = db
-        .get_page(persisted_page_id)
-        .await?
-        .ok_or_else(|| ServerError::Internal("Page disappeared after create".into()))?;
+    let persisted_page = if private {
+        db.get_page(persisted_page_id)
+            .await?
+            .ok_or_else(|| ServerError::Internal("Page disappeared after create".into()))?
+    } else {
+        db.get_shared_page_scoped(persisted_page_id, &scope)
+            .await?
+            .ok_or_else(|| {
+                ServerError::Conflict("This title is unavailable in the Space.".into())
+            })?
+    };
     let persisted_space = persisted_page.space.clone();
     // Attribution is best effort: the page is already written, so a failure
     // here is logged and never fails the write.
@@ -1212,7 +1555,8 @@ async fn handle_create_page_inner(
     let mut warnings = result.warnings;
     if !reused_existing {
         warnings.extend(wenlan_core::diagrams::diagram_warnings(&diagram_content));
-        written_basis = crate::page_basis_routes::written_basis(&db, &scope, &result.id).await?;
+        written_basis =
+            crate::page_basis_routes::written_basis(&db, &scope, &result.id, private).await?;
         if !prepared_code_basis.is_empty() {
             if let Err(error) = db
                 .upsert_page_code_basis(&result.id, &prepared_code_basis, &agent)
@@ -1225,7 +1569,9 @@ async fn handle_create_page_inner(
                 warnings.push(format!("code_basis was not recorded: {error}"));
             }
         }
-        written_code_basis = db.list_page_code_basis(&result.id).await?;
+        if private {
+            written_code_basis = db.list_page_code_basis(&result.id).await?;
+        }
     } else if !prepared_code_basis.is_empty() {
         warnings.push(
             "code_basis was not recorded: this call resolved to an existing note and wrote \
@@ -1233,21 +1579,11 @@ async fn handle_create_page_inner(
                 .to_string(),
         );
     }
-    let link_sources = db
-        .get_memory_contents_by_ids(&persisted_page.source_memory_ids)
-        .await?;
-    let link_targets = wenlan_core::steep_new::unused_link_targets(
-        &db,
-        &scope,
-        persisted_page
-            .workspace
-            .as_deref()
-            .or(persisted_page.space.as_deref()),
-        &link_sources,
-        &persisted_page.id,
-        &persisted_page.content,
-    )
-    .await;
+    let link_targets = if private {
+        link_targets_from_sources(&db, &scope, &persisted_page).await?
+    } else {
+        Vec::new()
+    };
     let next_step = if reused_existing {
         format!(
             "Read page {} before deciding whether its prose needs an update.",
@@ -1308,7 +1644,7 @@ fn page_draft_error(err: wenlan_core::WenlanError) -> ServerError {
     }
 }
 
-fn draft_not_found() -> ServerError {
+pub(crate) fn draft_not_found() -> ServerError {
     ServerError::Structured {
         status: axum::http::StatusCode::NOT_FOUND,
         body: serde_json::json!({
@@ -1348,9 +1684,16 @@ async fn visible_conflict_identity(
     existing_page_id: &str,
     wanted_key: &str,
     expected_scope: &str,
+    shared_only: bool,
 ) -> Option<(String, String)> {
     match db
-        .conflict_identity_snapshot(&view.grant, existing_page_id, wanted_key, expected_scope)
+        .conflict_identity_snapshot(
+            &view.grant,
+            existing_page_id,
+            wanted_key,
+            expected_scope,
+            shared_only,
+        )
         .await
     {
         Ok(identity) => identity,
@@ -1398,10 +1741,14 @@ async fn draft_response(
 pub async fn handle_move_page(
     State(state): State<SharedState>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    headers: HeaderMap,
     view: crate::truth_guard::TruthView,
     Path(id): Path<String>,
-    Json(req): Json<MovePageRequest>,
-) -> Result<Json<MovePageResponse>, ServerError> {
+    Json(mut req): Json<MovePageRequest>,
+) -> Result<PageResponse<MovePageResponse, MemberMove>, ServerError> {
+    let private = crate::team_actor::can_read_private_memories(&headers);
+    let _rules =
+        crate::skill_grow::RulesPageWrite::begin(&state, private.then_some(id.as_str())).await;
     let (db, root) = {
         let s = state.read().await;
         (
@@ -1409,18 +1756,56 @@ pub async fn handle_move_page(
             s.lint_config.page_root().map(std::path::Path::to_path_buf),
         )
     };
+    let member_write = if private {
+        None
+    } else {
+        Some(db.lock_space_writes_owned().await)
+    };
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
-    let page = db.get_page_scoped(&id, &scope).await?;
+    let page = if private {
+        db.get_page_scoped(&id, &scope).await?
+    } else {
+        db.get_shared_page_scoped(&id, &scope).await?
+    };
     let page = wenlan_core::truth_adapter::filter_page(&db, &view.grant, page)
         .await?
         .filter(wenlan_core::pages::is_active_file_page)
         .ok_or_else(|| ServerError::NotFound("page not found".into()))?;
     let root = root
         .ok_or_else(|| ServerError::ValidationError("Wiki projection is not configured".into()))?;
+    // A team member names paths as they see them, inside their Space's own
+    // folder only.
+    let member_view = if private {
+        None
+    } else {
+        Some(crate::member_folders::required_view(&db, &root, header_space.as_deref()).await?)
+    };
+    if let Some(member_view) = &member_view {
+        let current = {
+            let db = db.clone();
+            let root = root.clone();
+            let id = id.clone();
+            tokio::task::spawn_blocking(move || {
+                wenlan_core::export::knowledge::KnowledgeWriter::new(root, &db)
+                    .live_page_filenames(&[&id])
+                    .remove(&id)
+            })
+            .await
+            .map_err(|e| ServerError::Internal(e.to_string()))?
+        }
+        .ok_or_else(|| ServerError::NotFound("page file not found".into()))?;
+        req.expected_storage_path =
+            member_view.file_path(&id, &req.expected_storage_path, &current)?;
+        req.folder_path = member_view.folder_path(&req.folder_path)?;
+    }
     let projection_write = db.begin_page_projection_write();
+    if !private {
+        member_page_in_pinned_space(&db, &id, header_space.as_deref()).await?;
+    }
     let storage_path = tokio::task::spawn_blocking(move || {
         // The blocking mutation may outlive cancellation of the request future.
         let _projection_write = projection_write;
+        let _member_write = member_write;
         wenlan_core::export::knowledge::move_projected_page(
             &root,
             &page.id,
@@ -1431,7 +1816,44 @@ pub async fn handle_move_page(
     })
     .await
     .map_err(|e| ServerError::Internal(e.to_string()))??;
-    Ok(Json(MovePageResponse { storage_path }))
+    if let Some(view) = member_view {
+        let space_path = view
+            .page_location(&id, &storage_path)
+            .ok_or_else(|| ServerError::Internal("page moved outside the Space".into()))?;
+        return Ok(PageResponse::Member(MemberMove { space_path }));
+    }
+    Ok(PageResponse::Local(MovePageResponse { storage_path }))
+}
+
+/// 404 unless page or draft `id` is filed in `pinned`, the Space the team
+/// gate checked for the member acting.
+async fn member_page_in_pinned_space(
+    db: &wenlan_core::db::MemoryDB,
+    id: &str,
+    pinned: Option<&str>,
+) -> Result<(), ServerError> {
+    let scope = wenlan_core::read_scope::ReadScope::Space(
+        crate::team_actor::required_space(pinned)?.into(),
+    );
+    if db
+        .member_can_access_page(id, &scope, wenlan_core::db::MemberPageTarget::Published)
+        .await?
+    {
+        Ok(())
+    } else {
+        Err(ServerError::NotFound("page not found".into()))
+    }
+}
+
+/// The Space a team member's write must still find its page in.
+pub(crate) fn member_space_guard(
+    member: bool,
+    pinned: Option<&str>,
+) -> Option<wenlan_core::read_scope::ReadScope> {
+    member.then(|| match pinned {
+        Some(space) => wenlan_core::read_scope::ReadScope::Space(space.to_string()),
+        None => wenlan_core::read_scope::ReadScope::Uncategorized,
+    })
 }
 
 /// POST /api/pages/drafts
@@ -1441,51 +1863,102 @@ pub async fn handle_move_page(
 pub async fn handle_create_page_draft(
     State(state): State<Arc<RwLock<ServerState>>>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    crate::team_actor::TeamActor(actor): crate::team_actor::TeamActor,
     view: crate::truth_guard::TruthView,
     Json(req): Json<CreatePageDraftRequest>,
-) -> Result<Json<PageDraftResponse>, ServerError> {
+) -> Result<PageResponse<PageDraftResponse, MemberDraft>, ServerError> {
     let db = draft_db(&state).await?;
-    let space = if req.space_was_provided() {
+    // A team member's draft goes only in the Space the team gate checked.
+    let space = if actor.is_some() {
+        if header_space.is_none() || (req.space_was_provided() && req.space != header_space) {
+            return Err(ServerError::NotFound("no such Space".to_string()));
+        }
+        header_space
+    } else if req.space_was_provided() {
         req.space.clone()
     } else {
         header_space
     };
+    let mut folder = req.folder_path.unwrap_or_default();
+    if actor.is_some() && !folder.is_empty() {
+        let root = {
+            state
+                .read()
+                .await
+                .lint_config
+                .page_root()
+                .map(std::path::Path::to_path_buf)
+        };
+        let root = root.ok_or_else(crate::member_folders::unavailable)?;
+        folder = crate::member_folders::required_view(&db, &root, space.as_deref())
+            .await?
+            .folder_path(&folder)?;
+    }
     let page = db
-        .create_page_draft_with_id_in_registered_space_and_folder(
+        .create_registered_page_draft(
             &req.draft_id,
             &req.title,
             &req.content,
             space.as_deref(),
-            req.folder_path.as_deref().unwrap_or(""),
+            &folder,
+            actor.as_ref().map(|member| member.id.as_str()),
         )
         .await
         .map_err(page_draft_error)?;
+    // A repeated create answers with the draft as it is now, which the owner
+    // may since have moved: a member sees it only while it is still in the
+    // Space the team gate checked.
+    if let Some(member) = &actor {
+        let scope = wenlan_core::read_scope::ReadScope::Space(space.ok_or_else(draft_not_found)?);
+        if !db
+            .member_can_access_page(
+                &page.id,
+                &scope,
+                wenlan_core::db::MemberPageTarget::OwnedDraft(&member.id),
+            )
+            .await?
+        {
+            return Err(draft_not_found());
+        }
+    }
     let page = filter_draft_echo(&db, &view, page).await?;
-    Ok(Json(draft_response(&db, page).await?))
+    if actor.is_some() {
+        return Ok(PageResponse::Member(member_view::draft(page)));
+    }
+    Ok(PageResponse::Local(draft_response(&db, page).await?))
 }
 
 /// PUT /api/pages/drafts/{id}
 pub async fn handle_update_page_draft(
     State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    crate::team_actor::TeamActor(actor): crate::team_actor::TeamActor,
     view: crate::truth_guard::TruthView,
     Path(id): Path<String>,
     Json(req): Json<UpdatePageDraftRequest>,
-) -> Result<Json<PageDraftResponse>, ServerError> {
+) -> Result<PageResponse<PageDraftResponse, MemberDraft>, ServerError> {
     let db = draft_db(&state).await?;
+    if actor.is_some() && (header_space.is_none() || req.space != header_space) {
+        return Err(draft_not_found());
+    }
     match db
-        .update_page_draft_in_registered_space(
+        .update_registered_page_draft(
             &id,
             req.expected_version,
             &req.title,
             &req.content,
             req.space.as_deref(),
+            actor.as_ref().map(|member| member.id.as_str()),
         )
         .await
         .map_err(page_draft_error)?
     {
         wenlan_core::pages::PageDraftUpdateOutcome::Updated(page) => {
             let page = filter_draft_echo(&db, &view, page).await?;
-            Ok(Json(draft_response(&db, page).await?))
+            if actor.is_some() {
+                return Ok(PageResponse::Member(member_view::draft(page)));
+            }
+            Ok(PageResponse::Local(draft_response(&db, page).await?))
         }
         wenlan_core::pages::PageDraftUpdateOutcome::VersionConflict { current_version } => {
             Err(draft_version_conflict(current_version))
@@ -1496,10 +1969,16 @@ pub async fn handle_update_page_draft(
 /// POST /api/pages/drafts/{id}/publish
 pub async fn handle_publish_page_draft(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: HeaderMap,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    crate::team_actor::TeamActor(actor): crate::team_actor::TeamActor,
     view: crate::truth_guard::TruthView,
     Path(id): Path<String>,
     Json(req): Json<PageDraftVersionRequest>,
-) -> Result<Json<PageDraftResponse>, ServerError> {
+) -> Result<PageResponse<PageDraftResponse, MemberDraft>, ServerError> {
+    let private = crate::team_actor::can_read_private_memories(&headers);
+    let mut rules =
+        crate::skill_grow::RulesPageWrite::begin(&state, private.then_some(id.as_str())).await;
     let (db, page_root) = {
         let s = state.read().await;
         (
@@ -1508,9 +1987,45 @@ pub async fn handle_publish_page_draft(
         )
     };
     // Resolve response intent before the DB commit; projection failures below remain pending.
+    // A team member publishes only in the Space the team gate checked, and
+    // the page is recorded as theirs (shared as theirs, like a desktop
+    // member's).
+    let (edited_by, member_id) = if private {
+        ("publish".to_string(), None)
+    } else {
+        let member = actor.as_ref().ok_or_else(draft_not_found)?;
+        header_space.as_deref().ok_or_else(draft_not_found)?;
+        (member.edited_by(), Some(member.id.as_str()))
+    };
+    let _member_space_write = if private {
+        None
+    } else {
+        Some(db.lock_space_writes().await)
+    };
+    let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    if !private && !matches!(scope, wenlan_core::read_scope::ReadScope::Space(_)) {
+        return Err(draft_not_found());
+    }
     let folder_path = db.page_initial_folder_path(&id).await?;
+    let member_folder = match (private, page_root.as_deref()) {
+        (false, Some(root)) => {
+            let view =
+                crate::member_folders::required_view(&db, root, header_space.as_deref()).await?;
+            let folder = if folder_path.is_empty() {
+                view.folder_path(&view.space)?
+            } else {
+                view.check_stored_folder(&folder_path)?;
+                folder_path.clone()
+            };
+            Some((folder, view.folder))
+        }
+        (false, None) if !folder_path.is_empty() => {
+            return Err(crate::member_folders::unavailable());
+        }
+        _ => None,
+    };
     let page = match db
-        .publish_page_draft(&id, req.expected_version)
+        .publish_page_draft_scoped(&id, req.expected_version, &edited_by, &scope, member_id)
         .await
         .map_err(page_draft_error)?
     {
@@ -1529,8 +2044,15 @@ pub async fn handle_publish_page_draft(
                 &existing_page_id,
                 &wenlan_core::db::MemoryDB::page_title_key(&existing_page_title),
                 &scope,
+                !private,
             )
             .await;
+            if !private {
+                return Err(ServerError::MemberProblem {
+                    status: axum::http::StatusCode::CONFLICT,
+                    body: crate::member_view::MemberProblem::title_conflict(disclosed),
+                });
+            }
             let mut body = serde_json::json!({
                 "code": "page_title_conflict",
                 "error": "A Page with this title already exists",
@@ -1546,6 +2068,7 @@ pub async fn handle_publish_page_draft(
         }
     };
     let page = filter_draft_echo(&db, &view, page).await?;
+    rules.page(&page.id);
     let mut response = PageDraftResponse {
         page,
         folder_path,
@@ -1554,14 +2077,22 @@ pub async fn handle_publish_page_draft(
         projection_error: None,
     };
     response.projection_status = Some(PageProjectionStatus::NotConfigured);
-    if let Some(page_root) = page_root {
+    if let Some(page_root) = page_root.as_ref() {
         let projection =
             wenlan_core::export::knowledge::KnowledgeProjectionWrite::new(page_root.clone(), &db);
-        match projection.write_page_gated(&db, &response.page).await {
+        let written = match &member_folder {
+            Some((folder, space_root)) => {
+                projection
+                    .write_page_gated_in_folder(&db, &response.page, folder, space_root)
+                    .await
+            }
+            None => projection.write_page_gated(&db, &response.page).await,
+        };
+        match written {
             Ok(Some(path)) => {
                 response.projection_status = Some(PageProjectionStatus::Synced);
                 response.storage_path = std::path::Path::new(&path)
-                    .strip_prefix(&page_root)
+                    .strip_prefix(page_root)
                     .ok()
                     .map(|relative| {
                         relative
@@ -1582,7 +2113,19 @@ pub async fn handle_publish_page_draft(
             }
         }
     }
-    Ok(Json(response))
+    if !private {
+        let mut draft = member_view::draft(response.page);
+        draft.projection_status = response.projection_status;
+        if let (Some(root), Some(path)) = (page_root.as_deref(), response.storage_path.as_deref()) {
+            if let Some(view) =
+                crate::member_folders::view(&db, root, true, header_space.as_deref()).await
+            {
+                draft.space_path = view.page_location(&id, path);
+            }
+        }
+        return Ok(PageResponse::Member(draft));
+    }
+    Ok(PageResponse::Local(response))
 }
 
 /// DELETE /api/pages/drafts/{id}
@@ -1848,10 +2391,20 @@ pub async fn handle_export_page(
 /// capability; no content-refresh or delete/recreate path is involved.
 pub async fn handle_rename_page(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Path(id): Path<String>,
     Json(req): Json<wenlan_types::requests::RenamePageRequest>,
-) -> Result<Json<wenlan_types::responses::RenamePageResponse>, ServerError> {
+) -> Result<
+    PageResponse<
+        wenlan_types::responses::RenamePageResponse,
+        wenlan_types::responses::MemberRenamePageResponse,
+    >,
+    ServerError,
+> {
+    let private = crate::team_actor::can_read_private_memories(&headers);
+    let _rules =
+        crate::skill_grow::RulesPageWrite::begin(&state, private.then_some(id.as_str())).await;
     let (db, page_root) = {
         let state = state.read().await;
         (
@@ -1863,16 +2416,18 @@ pub async fn handle_rename_page(
         )
     };
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
-    Ok(Json(
-        wenlan_core::post_write::rename_page(
+    Ok(PageResponse::for_caller(
+        wenlan_core::post_write::rename_page_for(
             &db,
             &id,
             &req.title,
             req.expected_version,
             &scope,
             page_root.as_deref(),
+            !private,
         )
         .await?,
+        private,
     ))
 }
 
@@ -2040,9 +2595,17 @@ pub async fn handle_list_orphan_links(
 /// server itself loaded, so the write still cannot clobber an interleaved one.
 pub async fn handle_update_page(
     State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    crate::team_actor::TeamActor(actor): crate::team_actor::TeamActor,
     Path(id): Path<String>,
+    headers: HeaderMap,
     Json(wire): Json<wenlan_types::requests::ManualPageEditRequest>,
-) -> Result<Json<wenlan_types::responses::ManualPageWriteResponse>, ServerError> {
+) -> Result<
+    PageResponse<wenlan_types::responses::ManualPageWriteResponse, MemberManualWrite>,
+    ServerError,
+> {
+    let private = actor.is_none();
+    let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
     let wenlan_types::requests::ManualPageEditRequest {
         edit: req,
         minor,
@@ -2058,10 +2621,31 @@ pub async fn handle_update_page(
     // Preserve the route's 404 shape, but do not copy sources from this
     // advisory read. PageWrite derives them again from the exact generation
     // its CAS updates, so a source attached in between cannot be deleted.
-    db.get_page(&id)
+    let before = db
+        .get_page(&id)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?
         .ok_or_else(|| ServerError::NotFound(format!("page {id} not found")))?;
+    // A team member through the team server: only a page of the Space the
+    // team gate checked, recorded as that member's hand edit (the writer a
+    // desktop member's edit has when it syncs). Everything else is the same.
+    let edited_by = match &actor {
+        Some(member) => {
+            member_page_in_pinned_space(&db, &id, header_space.as_deref()).await?;
+            member.edited_by()
+        }
+        None => "manual_edit".to_string(),
+    };
+    // The body this edit was made on, when the write is fenced on it: only
+    // then can a heading whose words changed be read as renamed.
+    let edited_from = (req.expected_version == Some(before.version)).then_some(before.content);
+    let edited_to = req.content.clone();
+    let rule_edit = if private {
+        crate::skill_grow::page_rules::PageEdit::begin(&db, page_root.as_deref(), &id, &headers)
+            .await?
+    } else {
+        None
+    };
 
     // Use captured server state, never global config (which would point an
     // isolated handler at the user's vault). Core commits DB + receipt first.
@@ -2080,11 +2664,13 @@ pub async fn handle_update_page(
                 caller_id: req.caller_id,
                 operation_id: req.operation_id,
             },
-            edited_by: "manual_edit",
+            edited_by: &edited_by,
             knowledge_path: page_root.as_deref(),
             basis: wenlan_core::db::BasisWrite {
+                preserve_source_links: false,
                 research_write: None,
                 citation_snapshots: Vec::new(),
+                steep_sources: None,
                 minor: minor.unwrap_or(false),
                 actor: "human".to_string(),
                 marks: Vec::new(),
@@ -2092,9 +2678,16 @@ pub async fn handle_update_page(
                 confirm_snapshot: Vec::new(),
                 card_marks: Vec::new(),
                 code_basis: Vec::new(),
-                space_guard: None,
+                // A member's save lands only while the page is still in the
+                // Space the team gate checked, checked again in the write's
+                // own transaction: a move in between is not seen above.
+                space_guard: member_space_guard(!private, header_space.as_deref()),
+                member_write: !private,
+                member_projected_body: !private,
                 person_asked: None,
                 restored_from: None,
+                follows: false,
+                summary: None,
             },
         },
     )
@@ -2107,6 +2700,30 @@ pub async fn handle_update_page(
     // no-change path. Branching on `wrote` alone answered that routine save with
     // "somebody else edited this," which is both wrong and unactionable.
     use wenlan_core::post_write::WriteOutcome;
+    let mut skipped_tools = Vec::new();
+    if result.outcome == WriteOutcome::Wrote {
+        if let Some(rule_edit) = rule_edit {
+            skipped_tools = rule_edit
+                .finish(&db, page_root.as_deref(), &id, &headers)
+                .await?;
+        }
+        if let Some(before) = edited_from.as_deref() {
+            // Links to a renamed heading follow it, so `[[Page#heading]]`
+            // still opens that section, here and in Obsidian.
+            let scope =
+                crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+            wenlan_core::post_write::update_links_to_renamed_headings_for(
+                &db,
+                &id,
+                before,
+                &edited_to,
+                &scope,
+                page_root.as_deref(),
+                !private,
+            )
+            .await;
+        }
+    }
     match result.outcome {
         WriteOutcome::Wrote | WriteOutcome::Unchanged => {
             use wenlan_types::responses::{ManualPageWriteResponse, PageProjectionStatus};
@@ -2133,12 +2750,16 @@ pub async fn handle_update_page(
                 }
                 None => (PageProjectionStatus::NotConfigured, None),
             };
-            Ok(Json(ManualPageWriteResponse {
-                basis_confirm: result.basis_confirm,
-                ok: true,
-                projection_status,
-                projection_error,
-            }))
+            Ok(PageResponse::for_caller(
+                ManualPageWriteResponse {
+                    basis_confirm: result.basis_confirm,
+                    ok: true,
+                    projection_status,
+                    projection_error,
+                    skipped_tools,
+                },
+                private,
+            ))
         }
         // The gate's warning says which version the page moved to.
         WriteOutcome::Refused => Err(ServerError::Conflict(match result.warnings.first() {
@@ -2175,7 +2796,17 @@ pub async fn handle_refresh_page(
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     headers: HeaderMap,
     Json(req): Json<wenlan_types::requests::RefreshPageRequest>,
-) -> Result<Json<wenlan_types::responses::PageWriteResponse>, ServerError> {
+) -> Result<PageResponse<wenlan_types::responses::PageWriteResponse, MemberWrite>, ServerError> {
+    let private = crate::team_actor::can_read_private_memories(&headers);
+    if !private
+        && (!req.source_memory_ids.is_empty()
+            || !req.code_basis.is_empty()
+            || !req.citation_targets.is_empty()
+            || req.organize_run_id.is_some())
+    {
+        return Err(hosted_page_source_refusal());
+    }
+    let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
     let telemetry = { state.read().await.telemetry.clone() };
     // The agent named on a staged revision card. Only the header counts: an
     // unattributed write leaves the card unattributed.
@@ -2199,6 +2830,7 @@ pub async fn handle_refresh_page(
         proposer.as_deref(),
         Json(req),
         None,
+        private,
     )
     .await;
     if let (Some(session), Some(db), Ok((wenlan_core::post_write::WriteOutcome::Wrote, _))) =
@@ -2226,7 +2858,30 @@ pub async fn handle_refresh_page(
         Ok(_) => {}
         Err(_) => telemetry.record(TelemetryEvent::WikiError),
     }
-    result.map(|(_, response)| Json(response))
+    result.map(|(_, response)| PageResponse::for_caller(response, private))
+}
+
+fn hosted_page_source_refusal() -> ServerError {
+    ServerError::ValidationError("Use shared pages as bases for team page writes.".into())
+}
+
+async fn link_targets_from_sources(
+    db: &wenlan_core::db::MemoryDB,
+    scope: &wenlan_core::read_scope::ReadScope,
+    page: &wenlan_types::Page,
+) -> Result<Vec<String>, ServerError> {
+    let sources = db
+        .get_memory_contents_by_ids(&page.source_memory_ids)
+        .await?;
+    Ok(wenlan_core::steep_new::unused_link_targets(
+        db,
+        scope,
+        page.workspace.as_deref().or(page.space.as_deref()),
+        &sources,
+        &page.id,
+        &page.content,
+    )
+    .await)
 }
 
 /// An agent write's `[n]` citations, checked against the sources it names:
@@ -2333,6 +2988,7 @@ async fn handle_refresh_page_inner(
     proposer: Option<&str>,
     Json(req): Json<wenlan_types::requests::RefreshPageRequest>,
     restored_from: Option<i64>,
+    private: bool,
 ) -> Result<
     (
         wenlan_core::post_write::WriteOutcome,
@@ -2349,8 +3005,7 @@ async fn handle_refresh_page_inner(
         None => None,
     };
     // Validate the body before touching the filesystem. Empty content would
-    // produce an empty md. An empty source list is checked against the page
-    // below: it is accepted only for a page that has no sources to drop.
+    // produce an empty md.
     if req.content.trim().is_empty() {
         return Err(ServerError::ValidationError(
             "content must not be empty".into(),
@@ -2395,7 +3050,7 @@ async fn handle_refresh_page_inner(
         .iter()
         .map(|b| (b.page_id.clone(), b.version))
         .collect();
-    crate::page_basis_routes::require_basis_visible(&db, &scope, &basis_marks).await?;
+    crate::page_basis_routes::require_basis_visible(&db, &scope, &basis_marks, private).await?;
     // Read the staleness fence before the fields it protects (same
     // fence-first discipline as the refresh/growth path): a source attached
     // between this read and the page read below is then either fully
@@ -2410,11 +3065,13 @@ async fn handle_refresh_page_inner(
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
 
-    let existing = db
-        .get_page(&id)
-        .await
-        .map_err(|e| ServerError::Internal(e.to_string()))?
-        .ok_or_else(|| ServerError::ValidationError(format!("page {} not found", id)))?;
+    let existing = if private {
+        db.get_page(&id).await
+    } else {
+        db.get_shared_page_scoped(&id, &scope).await
+    }
+    .map_err(|e| ServerError::Internal(e.to_string()))?
+    .ok_or_else(|| ServerError::ValidationError(format!("page {} not found", id)))?;
     // A note outside the caller's Space answers exactly as a missing one, so
     // a locked agent learns nothing about it, not even that it exists.
     if !scope.matches(existing.space.as_deref()) {
@@ -2453,7 +3110,7 @@ async fn handle_refresh_page_inner(
     {
         return Err(page_read_required_conflict(&id, existing.version));
     }
-    if req.source_memory_ids.is_empty() && !existing.source_memory_ids.is_empty() {
+    if private && req.source_memory_ids.is_empty() && !existing.source_memory_ids.is_empty() {
         return Err(ServerError::ValidationError(
             "source_memory_ids must not be empty for a page that has sources; \
              refresh keeps the page linked to its sources"
@@ -2534,7 +3191,7 @@ async fn handle_refresh_page_inner(
             &req.content,
         )
         .await?;
-    if requires_review && !lock_proposes {
+    if private && requires_review && !lock_proposes {
         // The notes the write relies on ride the card and are recorded when
         // the human accepts it. Checked now, so a refused mark refuses this
         // request exactly as it would a direct write.
@@ -2546,7 +3203,7 @@ async fn handle_refresh_page_inner(
             &db,
             &existing,
             &req.content,
-            &req.source_memory_ids,
+            private.then_some(req.source_memory_ids.as_slice()),
             source_revision,
             "agent_refresh",
             proposer,
@@ -2567,7 +3224,7 @@ async fn handle_refresh_page_inner(
             wenlan_types::responses::PageWriteResponse {
                 write_outcome: Some(page_refresh_outcome(result.outcome)),
                 code_basis: db.list_page_code_basis(&id).await?,
-                basis: crate::page_basis_routes::written_basis(&db, &scope, &id).await?,
+                basis: crate::page_basis_routes::written_basis(&db, &scope, &id, private).await?,
                 ok: true,
                 revision_card_id: result.revision_card_id,
                 gated: true,
@@ -2594,8 +3251,12 @@ async fn handle_refresh_page_inner(
         &db,
         wenlan_core::post_write::PageWrite::AgentUpdate {
             basis: wenlan_core::db::BasisWrite {
+                preserve_source_links: !private,
+                member_write: !private,
+                member_projected_body: !private,
                 research_write: research_write.clone(),
                 citation_snapshots: Vec::new(),
+                steep_sources: None,
                 minor: req.minor.unwrap_or(false),
                 actor: proposer.unwrap_or("unknown").to_string(),
                 marks: req
@@ -2610,6 +3271,13 @@ async fn handle_refresh_page_inner(
                 space_guard: space_guard.clone(),
                 person_asked: person_asked.clone(),
                 restored_from,
+                follows: false,
+                // A member's summary lands with the body, under its check.
+                summary: if private {
+                    None
+                } else {
+                    summary_update.clone()
+                },
             },
             page_id: &id,
             req: wenlan_types::requests::UpdatePageRequest {
@@ -2642,6 +3310,8 @@ async fn handle_refresh_page_inner(
             .unwrap_or(existing.version);
         return Err(page_moved_conflict(&id, current_version));
     }
+    #[cfg(test)]
+    refresh_seam::reached(&id).await;
     if result.outcome == WriteOutcome::Unchanged {
         if let Some(fence) = &research_write {
             db.bind_research_unchanged(fence, &id, &req.source_memory_ids, existing.version)
@@ -2653,20 +3323,34 @@ async fn handle_refresh_page_inner(
         result.outcome,
         WriteOutcome::Wrote | WriteOutcome::Unchanged
     ) {
-        if let Some(opt) = &summary_update {
-            db.update_page_summary(&id, opt.as_deref()).await?;
+        match &summary_update {
+            Some(opt) if private => db.update_page_summary(&id, opt.as_deref()).await?,
+            // A member's written body already carried it.
+            Some(_) if result.outcome == WriteOutcome::Wrote => {}
+            Some(opt) => {
+                let landed = match space_guard.as_ref() {
+                    Some(scope) => {
+                        db.update_shared_page_summary(&id, opt.as_deref(), scope, existing.version)
+                            .await?
+                    }
+                    None => false,
+                };
+                if !landed {
+                    return Err(ServerError::NotFound("page not found".into()));
+                }
+            }
+            None => {}
         }
-        // Only the staleness this write saw is cleared: a landed write moved
-        // the source revision one past the fence it was checked against, an
-        // unchanged one left it there. A source change or stale mark that
-        // arrived after the write moved it further and stays.
-        let settled_revision = if result.outcome == WriteOutcome::Wrote {
-            source_revision + 1
-        } else {
-            source_revision
-        };
-        db.clear_page_staleness_at_revision(&id, settled_revision)
-            .await?;
+        // A hosted refresh edits the prose without consuming local source updates.
+        if private {
+            let settled_revision = if result.outcome == WriteOutcome::Wrote {
+                source_revision + 1
+            } else {
+                source_revision
+            };
+            db.clear_page_staleness_at_revision(&id, settled_revision)
+                .await?;
+        }
         if let Some(root) = page_root {
             // Re-read so a concurrent human edit cannot be replaced by the
             // original refresh snapshot. Projection failure is post-commit.
@@ -2684,21 +3368,10 @@ async fn handle_refresh_page_inner(
         .get_page(&id)
         .await?
         .ok_or_else(|| ServerError::Internal(format!("page {id} disappeared after refresh")))?;
-    let link_sources = db
-        .get_memory_contents_by_ids(&saved.source_memory_ids)
-        .await?;
-    let link_targets = if result.gated {
+    let link_targets = if !private || result.gated {
         Vec::new()
     } else {
-        wenlan_core::steep_new::unused_link_targets(
-            &db,
-            &scope,
-            saved.workspace.as_deref().or(saved.space.as_deref()),
-            &link_sources,
-            &saved.id,
-            &saved.content,
-        )
-        .await
+        link_targets_from_sources(&db, &scope, &saved).await?
     };
     let not_applied = edits_not_applied_warning(&result.edits_not_applied);
     let next_step = if result.gated {
@@ -2726,8 +3399,12 @@ async fn handle_refresh_page_inner(
         result.outcome,
         wenlan_types::responses::PageWriteResponse {
             write_outcome: Some(page_refresh_outcome(result.outcome)),
-            code_basis: db.list_page_code_basis(&id).await?,
-            basis: crate::page_basis_routes::written_basis(&db, &scope, &id).await?,
+            code_basis: if private {
+                db.list_page_code_basis(&id).await?
+            } else {
+                Vec::new()
+            },
+            basis: crate::page_basis_routes::written_basis(&db, &scope, &id, private).await?,
             ok: true,
             revision_card_id: result.revision_card_id,
             gated: result.gated,
@@ -2769,6 +3446,7 @@ pub async fn handle_restore_page_version(
     headers: HeaderMap,
     Json(req): Json<wenlan_types::requests::RestorePageVersionRequest>,
 ) -> Result<Json<wenlan_types::responses::RestorePageVersionResponse>, ServerError> {
+    let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
     use wenlan_types::responses::RestorePageVersionErrorCode as Code;
     let proposer = headers
         .get("x-agent-name")
@@ -2864,6 +3542,7 @@ pub async fn handle_restore_page_version(
         proposer.as_deref(),
         Json(refresh),
         Some(req.version),
+        true,
     )
     .await?;
     if let (Some(session), wenlan_core::post_write::WriteOutcome::Wrote) = (&session, outcome) {
@@ -3007,13 +3686,17 @@ fn gated_code_basis_warning(
 /// Return the changelog entries for a page, plus envelope metadata.
 pub async fn handle_get_page_revisions(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     view: crate::truth_guard::TruthView,
     Path(id): Path<String>,
     axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
-) -> Result<Json<wenlan_types::responses::ListPageRevisionsResponse>, ServerError> {
-    // `?include=text` (comma list) puts each version's whole text on its
-    // entry, so every change can be opened (UX-HIST-2).
+) -> Result<
+    PageResponse<wenlan_types::responses::ListPageRevisionsResponse, MemberRevisions>,
+    ServerError,
+> {
+    // `?include=text` (comma list) includes the bodies this reader can see.
+    let private = crate::team_actor::can_read_private_memories(&headers);
     let include_text = params
         .get("include")
         .is_some_and(|include| include.split(',').any(|part| part.trim() == "text"));
@@ -3024,7 +3707,11 @@ pub async fn handle_get_page_revisions(
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     // Q1 sub-resource: revisions is a read-only browse surface, so a shadow id
     // resolves 200 (empty changelog) via the unfenced `_browse` twin.
-    let page = db.get_page_scoped_browse(&id, &scope).await?;
+    let page = if private {
+        db.get_page_scoped_browse(&id, &scope).await?
+    } else {
+        db.get_shared_page_scoped(&id, &scope).await?
+    };
     // A hidden page 404s here for the same reason it does at `GET /api/pages/
     // {id}`: for this caller it is not there. An `EntryOnly` verdict arrives
     // already reduced, which is what clears the envelope's own `stale_reason`.
@@ -3046,7 +3733,7 @@ pub async fn handle_get_page_revisions(
     .is_empty();
     let mut entries: Vec<wenlan_types::responses::PageChangelogEntry> = if full {
         let changelog_str = db.get_page_changelog_scoped(&id, &scope).await?;
-        serde_json::from_str(&changelog_str)
+        wenlan_types::responses::PageChangelogEntry::parse_changelog(&changelog_str)
             .map_err(|e| ServerError::Internal(format!("parse changelog: {e}")))?
     } else {
         Vec::new()
@@ -3055,39 +3742,52 @@ pub async fn handle_get_page_revisions(
     // new versions of the pages this one relies on. A relied-on page this
     // caller may not read in full, or outside its Space, is left out.
     let history = if full {
-        if include_text {
-            wenlan_core::page_history::attach_texts(&db, &id, &mut entries).await?;
+        let bases = wenlan_core::page_history::basis_page_ids(&db, &id).await?;
+        let visible =
+            crate::page_basis_routes::visible_ids_for(&db, &view.grant, &scope, &bases, private)
+                .await?;
+        if !private {
+            let history = wenlan_core::page_history::build_member_page_history(
+                &db,
+                &page,
+                entries,
+                &visible,
+                include_text,
+                &scope,
+            )
+            .await?;
+            return Ok(PageResponse::Member(history));
         }
-        let mut bases = Vec::new();
-        for basis_id in wenlan_core::page_history::basis_page_ids(&db, &id).await? {
-            if db
-                .get_page_scoped_browse(&basis_id, &scope)
-                .await?
-                .is_some()
-            {
-                bases.push(basis_id);
-            }
-        }
-        let visible: std::collections::HashSet<String> =
-            wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, bases, |page_id| {
-                page_id.as_str()
-            })
-            .await?
-            .into_iter()
-            .collect();
-        wenlan_core::page_history::build_page_history(&db, &id, &entries, &visible, include_text)
-            .await?
+        wenlan_core::page_history::build_page_history(
+            &db,
+            &page,
+            &mut entries,
+            &visible,
+            include_text,
+            None,
+        )
+        .await?
     } else {
         Vec::new()
     };
-    Ok(Json(wenlan_types::responses::ListPageRevisionsResponse {
-        page_id: id,
-        current_version: page.version,
-        user_edited: page.user_edited,
-        stale_reason: page.stale_reason.clone(),
-        entries,
-        history,
-    }))
+    if !private {
+        return Ok(PageResponse::Member(MemberRevisions::new(
+            &page,
+            entries,
+            history,
+            &Default::default(),
+        )));
+    }
+    Ok(PageResponse::Local(
+        wenlan_types::responses::ListPageRevisionsResponse {
+            page_id: id,
+            current_version: page.version,
+            user_edited: page.user_edited,
+            stale_reason: page.stale_reason,
+            entries,
+            history,
+        },
+    ))
 }
 /// POST /api/pages/{id}/review
 ///
@@ -3154,6 +3854,37 @@ fn refusal_response(refusal: wenlan_core::presence::PresenceRefusal) -> axum::re
         PresenceRefusal::Unavailable => StatusCode::SERVICE_UNAVAILABLE,
     };
     (status, Json(serde_json::json!({ "error": refusal.code() }))).into_response()
+}
+
+/// Test seam: a refresh pauses here, after its body write returned and before
+/// anything else it writes, while a test changes the page underneath it.
+#[cfg(test)]
+pub(crate) mod refresh_seam {
+    use tokio::sync::oneshot;
+
+    type Seam = (String, oneshot::Sender<()>, oneshot::Receiver<()>);
+    static SEAMS: std::sync::Mutex<Vec<Seam>> = std::sync::Mutex::new(Vec::new());
+
+    /// Pauses the next refresh of `id`: `reached` resolves when it gets
+    /// here, and it goes on once `resume` is sent.
+    pub(crate) fn pause(id: &str) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (reached, at_seam) = oneshot::channel();
+        let (resume, resumed) = oneshot::channel();
+        SEAMS.lock().unwrap().push((id.into(), reached, resumed));
+        (at_seam, resume)
+    }
+
+    pub(super) async fn reached(id: &str) {
+        let seam = {
+            let mut seams = SEAMS.lock().unwrap();
+            let at = seams.iter().position(|seam| seam.0 == id);
+            at.map(|at| seams.remove(at))
+        };
+        if let Some((_, reached, resumed)) = seam {
+            let _ = reached.send(());
+            let _ = resumed.await;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -3835,6 +4566,146 @@ mod create_page_endpoint_tests {
         let (state, tmp) = build_state_with_db(3).await;
         let db = { state.read().await.db.as_ref().cloned().unwrap() };
         (db, crate::router::build_router(state), tmp)
+    }
+
+    #[tokio::test]
+    async fn linked_sources_follow_the_readers_scope_and_preserve_replaced_locators() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let (db, app, _tmp) = state_db_app().await;
+        db.create_space("Project", None, false).await.unwrap();
+        let id = seed_distilled_page(
+            &db,
+            "Existing sources",
+            None,
+            REFRESH_BODY,
+            Some("Project"),
+            &["current", "original", "forgotten"],
+        )
+        .await;
+        // An existing cross-Space link, as left by a move or a global refresh.
+        db.link_page_source(&id, "mem-page-floor-a", "steep_attach")
+            .await
+            .unwrap();
+        db.upsert_documents_without_embeddings(vec![wenlan_types::RawDocument {
+            source: "memory".into(),
+            source_id: "newer".into(),
+            space: Some("Project".into()),
+            title: "Correction".into(),
+            content: "This is a later correction, not the original evidence.".into(),
+            supersedes: Some("original".into()),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        // New supersessions normally rebind a page. Older backfilled links
+        // can still point at the original after its correction was stored.
+        db.link_page_source(&id, "original", "backfill")
+            .await
+            .unwrap();
+        db.forget_memory("forgotten", "test", "withdrawn")
+            .await
+            .unwrap();
+        let before = db.get_page(&id).await.unwrap().unwrap();
+        let uri = format!("/api/pages/{id}/sources");
+        for (global, links) in [(true, false), (true, true), (false, true)] {
+            let mut req = Request::builder().uri(if links {
+                format!("{uri}?links=true")
+            } else {
+                uri.clone()
+            });
+            if !global {
+                req = req.header("X-Origin-Space", "Project");
+            }
+            let response = app
+                .clone()
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 1_048_576)
+                .await
+                .unwrap();
+            let rows: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+            let row = |name: &str| {
+                rows.iter()
+                    .find(|r| r["source"]["memory_source_id"] == name)
+                    .unwrap_or_else(|| panic!("expected original link {name}"))
+            };
+            assert_eq!(row("current")["memory"]["source_id"], "current");
+            let linked = row("mem-page-floor-a");
+            assert!(linked["memory"].is_null());
+            if global && links {
+                assert!(linked["reference"]["title"].is_string());
+                assert_eq!(linked["reference"].as_object().unwrap().len(), 1);
+            } else {
+                assert!(linked.get("reference").is_none());
+            }
+            assert!(row("current").get("reference").is_none());
+            assert!(row("forgotten").get("reference").is_none());
+            assert!(row("original").get("reference").is_none());
+            assert!(row("original")["memory"].is_null());
+            assert_eq!(
+                row("original")["replacement"],
+                json!({"source_id":"newer","title":"Correction"})
+            );
+            assert!(row("forgotten")["memory"].is_null());
+            assert!(row("forgotten")["replacement"].is_null());
+        }
+        let after = db.get_page(&id).await.unwrap().unwrap();
+        assert_eq!(before.version, after.version);
+        assert_eq!(before.source_memory_ids, after.source_memory_ids);
+
+        // Historical references have no active edge. Only a currently
+        // readable ordinary memory is a valid navigation target.
+        db.upsert_documents_without_embeddings(vec![wenlan_types::RawDocument {
+            source: "memory".into(),
+            source_id: "detached".into(),
+            space: Some("Project".into()),
+            content: "Former source text.".into(),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        let citations: Vec<_> = ["detached", "mem-page-floor-b", "original", "forgotten"]
+            .iter()
+            .enumerate()
+            .map(|(n, locator)| {
+                json!({
+                    "occurrence": n + 1, "marker": n + 1, "source_kind": "memory",
+                    "locator": locator, "historical": true, "status": "unevaluated", "score": 0.0
+                })
+            })
+            .collect();
+        db.set_page_citations(&id, Some(&json!(citations).to_string()))
+            .await
+            .unwrap();
+        for global in [true, false] {
+            let mut req = Request::builder().uri(format!("/api/pages/{id}"));
+            if !global {
+                req = req.header("X-Origin-Space", "Project");
+            }
+            let response = app
+                .clone()
+                .oneshot(req.body(Body::empty()).unwrap())
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 1_048_576)
+                .await
+                .unwrap();
+            let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            let expected = if global {
+                json!(["detached", "mem-page-floor-b"])
+            } else {
+                json!(["detached"])
+            };
+            assert_eq!(value["page"]["detached_memory_ids"], expected);
+            assert!(!value.to_string().contains("Former source text."));
+        }
     }
 
     #[tokio::test]
@@ -4549,7 +5420,8 @@ mod conflict_identity_tests {
         let page = publish(&db, PAGE, "Secret Plan").await;
         let wanted = MemoryDB::page_title_key("  secret PLAN ");
         let got =
-            visible_conflict_identity(&db, &TruthView::automatic(), PAGE, &wanted, SCOPE).await;
+            visible_conflict_identity(&db, &TruthView::automatic(), PAGE, &wanted, SCOPE, false)
+                .await;
         assert_eq!(got, Some((page.id, page.title)));
     }
 
@@ -4560,7 +5432,8 @@ mod conflict_identity_tests {
         db.delete_page(PAGE).await.unwrap();
         let wanted = MemoryDB::page_title_key("Secret Plan");
         assert_eq!(
-            visible_conflict_identity(&db, &TruthView::automatic(), PAGE, &wanted, SCOPE).await,
+            visible_conflict_identity(&db, &TruthView::automatic(), PAGE, &wanted, SCOPE, false)
+                .await,
             None
         );
     }
@@ -4593,7 +5466,8 @@ mod conflict_identity_tests {
         overwrite_title(&tmp, PAGE, "Innocuous Note").await;
         let wanted = MemoryDB::page_title_key("Secret Plan");
         assert_eq!(
-            visible_conflict_identity(&db, &TruthView::automatic(), PAGE, &wanted, SCOPE).await,
+            visible_conflict_identity(&db, &TruthView::automatic(), PAGE, &wanted, SCOPE, false)
+                .await,
             None
         );
     }
@@ -4605,7 +5479,8 @@ mod conflict_identity_tests {
         overwrite_title(&tmp, PAGE, "SECRET plan").await;
         let wanted = MemoryDB::page_title_key("Secret Plan");
         let got =
-            visible_conflict_identity(&db, &TruthView::automatic(), PAGE, &wanted, SCOPE).await;
+            visible_conflict_identity(&db, &TruthView::automatic(), PAGE, &wanted, SCOPE, false)
+                .await;
         // The identity comes from the reloaded row, never the stale capture.
         assert_eq!(got, Some((page.id, "SECRET plan".to_string())));
     }
@@ -4635,7 +5510,8 @@ mod conflict_identity_tests {
         overwrite_column(&tmp, PAGE, "space", "another-space").await;
         let wanted = MemoryDB::page_title_key("Secret Plan");
         assert_eq!(
-            visible_conflict_identity(&db, &TruthView::automatic(), PAGE, &wanted, SCOPE).await,
+            visible_conflict_identity(&db, &TruthView::automatic(), PAGE, &wanted, SCOPE, false)
+                .await,
             None
         );
     }
@@ -4650,7 +5526,8 @@ mod conflict_identity_tests {
         overwrite_column(&tmp, PAGE, "kind", "entity").await;
         let wanted = MemoryDB::page_title_key("Secret Plan");
         assert_eq!(
-            visible_conflict_identity(&db, &TruthView::automatic(), PAGE, &wanted, SCOPE).await,
+            visible_conflict_identity(&db, &TruthView::automatic(), PAGE, &wanted, SCOPE, false)
+                .await,
             None
         );
     }
@@ -4663,6 +5540,13 @@ mod entity_page_guard_tests;
 #[cfg(test)]
 #[path = "page_routes/real_folder_page_routes_test.rs"]
 mod real_folder_page_route_tests;
+
+#[cfg(test)]
+#[path = "page_routes/team_member_archive_test.rs"]
+mod team_member_archive_tests;
+#[cfg(test)]
+#[path = "page_routes/team_member_edit_test.rs"]
+mod team_member_edit_tests;
 
 #[cfg(test)]
 mod gated_code_basis_warning_tests {

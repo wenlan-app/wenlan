@@ -63,6 +63,10 @@ impl<'a> Writer<'a> {
             // read-only body, the lock); only the sentence gate lets it change
             // the person's sentences, because the person authorized it.
             PERSON_ASKED => Writer::Agent(edited_by),
+            // A rule the person asked to be saved or removed (UX-SKILL-14).
+            // An agent write for every guard, like the one above; it may add
+            // or remove exactly one rule and nothing else.
+            crate::skill_grow::RULE_SAVE => Writer::Agent(edited_by),
             "distill" => Writer::Pipeline(PipelineStage::Distill),
             "re_distill" => Writer::Pipeline(PipelineStage::ReDistill),
             "page_growth" => Writer::Pipeline(PipelineStage::PageGrowth),
@@ -73,6 +77,10 @@ impl<'a> Writer<'a> {
             // Wenlan let land). Taking it here is copying a page someone
             // saved, so it lands as written like a person's save.
             other if crate::shared_space::shared_writer(other).is_some() => Writer::Human(other),
+            // The same, from another of this person's own computers.
+            crate::shared_space::OWN_DEVICE_PERSON | crate::shared_space::OWN_DEVICE_AI => {
+                Writer::Human(edited_by)
+            }
             other => Writer::Pipeline(PipelineStage::Unknown(other)),
         }
     }
@@ -217,6 +225,8 @@ fn selection_review_pending(page: &crate::pages::Page) -> bool {
 /// - The same holds for the link rewrite that follows a rename the person
 ///   made: it is computed from the exact version it fences on and changes
 ///   only link targets. The review lock still gates it, above.
+/// - The automatic refresh after a source changed (`ReDistill`) is not gated
+///   on ownership: the sentence gate protects the person's sentences.
 /// - Every other machine writer is gated on a human-owned page, and on a page
 ///   that holds the person's sentences (`holds_person_text`) even when no
 ///   ownership flag says so. A forced rebuild is such a writer: pressing
@@ -243,6 +253,12 @@ pub fn machine_write_requires_review(
     }
     match writer {
         Writer::Agent(_) | Writer::Pipeline(PipelineStage::LinkRename) if version_checked => false,
+        // A page following a source that changed is not held back as a whole
+        // because the person edited it: the AI's own sentences change in
+        // place and the sentence gate keeps the person's, proposing on them
+        // only when their facts changed. Only the lock, above, makes the
+        // whole page wait (design v5 D5).
+        Writer::Pipeline(PipelineStage::ReDistill) => holds_person_text,
         _ => page_is_human_owned(page) || holds_person_text,
     }
 }
@@ -348,7 +364,7 @@ pub async fn stage_page_revision_card_with_citation_snapshot(
         db,
         page,
         content,
-        source_memory_ids,
+        Some(source_memory_ids),
         source_revision,
         edited_by,
         proposer,
@@ -367,7 +383,7 @@ pub async fn stage_page_revision_card_with_citations(
     db: &MemoryDB,
     page: &crate::pages::Page,
     content: &str,
-    source_memory_ids: &[String],
+    source_memory_ids: Option<&[String]>,
     source_revision: i64,
     edited_by: &str,
     proposer: Option<&str>,
@@ -394,6 +410,8 @@ pub async fn stage_page_revision_card_with_citations(
         citation_snapshots,
         citations_json,
         research_write,
+        None,
+        None,
     )
     .await?
     .ok_or_else(|| match space_guard {
@@ -437,7 +455,7 @@ pub(crate) async fn stage_page_revision_card_at_fence(
         db,
         page,
         content,
-        source_memory_ids,
+        Some(source_memory_ids),
         fence.source_revision,
         Some(fence),
         None,
@@ -447,6 +465,8 @@ pub(crate) async fn stage_page_revision_card_at_fence(
         None,
         basis_marks,
         &[],
+        None,
+        None,
         None,
         None,
     )
@@ -470,7 +490,7 @@ pub(crate) async fn stage_basis_preview_card(
         db,
         page,
         content,
-        source_memory_ids,
+        Some(source_memory_ids),
         fence.source_revision,
         Some(fence),
         None,
@@ -482,6 +502,8 @@ pub(crate) async fn stage_basis_preview_card(
         &[],
         None,
         None,
+        None,
+        None,
     )
     .await
 }
@@ -491,7 +513,7 @@ async fn stage_page_revision_card_inner(
     db: &MemoryDB,
     page: &crate::pages::Page,
     content: &str,
-    source_memory_ids: &[String],
+    source_memory_ids: Option<&[String]>,
     source_revision: i64,
     fence: Option<&PageFence>,
     space_guard: Option<&ReadScope>,
@@ -503,6 +525,8 @@ async fn stage_page_revision_card_inner(
     citation_snapshots: &[crate::db::CitationSourceSnapshot],
     citations_json: Option<&str>,
     research_write: Option<&crate::db::research_write::ResearchWriteFence>,
+    member_basis: Option<&BasisWrite>,
+    steep_sources: Option<&crate::steep::SteepSources>,
 ) -> Result<Option<WriteResult>, WenlanError> {
     let checked_scope = page
         .space
@@ -510,12 +534,26 @@ async fn stage_page_revision_card_inner(
         .filter(|space| space != crate::db::UNFILED_SPACE_ID)
         .map(ReadScope::Space)
         .unwrap_or(ReadScope::Uncategorized);
-    let space_guard = if citation_snapshots.is_empty() {
+    let space_guard = if citation_snapshots.is_empty() && steep_sources.is_none() {
         space_guard
     } else {
         Some(&checked_scope)
     };
     crate::export::provenance::validate_canonical_page_content(content)?;
+    let restored = match member_basis.filter(|basis| basis.member_projected_body) {
+        Some(_) => crate::citations::restore_unchanged_member_sentence_markers(
+            &page.content,
+            content,
+            &page.citations,
+        )?,
+        None => None,
+    };
+    let restored_citations = restored
+        .as_ref()
+        .map(|(_, citations)| serde_json::to_string(citations))
+        .transpose()?;
+    let content = restored.as_ref().map_or(content, |(body, _)| body.as_str());
+    let citations_json = restored_citations.as_deref().or(citations_json);
     // Who the human sees on the card. Never the internal `page_write` kind:
     // the named agent when the caller knows it, Wenlan for its own pipeline
     // lanes, otherwise nothing.
@@ -567,8 +605,19 @@ async fn stage_page_revision_card_inner(
     // review every change. A pipeline write
     // an AI tool made on demand (steep) names that tool, so it is not called
     // background.
+    // A locked note brought in line with a page it follows says which page
+    // changed, rather than only that the note is locked.
+    let follows_title = match basis_marks.iter().find(|mark| mark.follows) {
+        Some(mark) if page.review_required => db
+            .get_page(&mark.basis_page_id)
+            .await?
+            .map(|basis| basis.title),
+        _ => None,
+    };
     let review_reason = if selection_review_pending(page) {
         "source_selection_changed"
+    } else if follows_title.is_some() {
+        "follows"
     } else if page.review_required && page.user_edited {
         "authored"
     } else if page.review_required {
@@ -585,6 +634,7 @@ async fn stage_page_revision_card_inner(
         .await?
         .ok_or_else(|| WenlanError::NotFound("revision target is gone".into()))?
         .incarnation;
+    let stored_content = crate::db::revision_cards::stored_card_body(content, staged_at);
     let mut structured = serde_json::json!({
         "page_incarnation": page_incarnation,
         "revision_kind": "page_write",
@@ -593,18 +643,22 @@ async fn stage_page_revision_card_inner(
         "page_version": page.version,
         "source_revision": source_revision,
         "edited_by": edited_by,
-        "source_memory_ids": source_memory_ids,
+        "source_memory_ids": source_memory_ids.unwrap_or_default(),
         "review_reason": review_reason,
         // The body as stored (PII redacted, dates grounded, as the upsert
         // writes it), so a later proposal can tell an untouched card (safe
         // to replace) from one the person changed.
-        "proposal_digest": crate::provenance::revision_content_digest(
-            &crate::db::revision_cards::stored_card_body(content, staged_at)
-        ),
+        "proposal_digest": crate::provenance::revision_content_digest(&stored_content),
     });
+    if source_memory_ids.is_none() {
+        structured["preserve_source_links"] = serde_json::json!(true);
+    }
     // Only an update-from-sources card carries the notes it was written from.
     if let Some(snapshot) = basis_snapshot {
         structured["basis_snapshot"] = serde_json::to_value(snapshot)?;
+    }
+    if let Some(title) = &follows_title {
+        structured["follows_title"] = serde_json::json!(title);
     }
     // The notes an agent's gated write relied on, recorded when it is accepted.
     if !basis_marks.is_empty() {
@@ -615,8 +669,16 @@ async fn stage_page_revision_card_inner(
     }
     if let Some(json) = citations_json {
         structured["citations"] = serde_json::from_str(json)?;
+        let digest_body = if steep_sources.is_some() {
+            stored_content.as_str()
+        } else {
+            content
+        };
         structured["citation_body_digest"] =
-            serde_json::json!(crate::pdf_citations::body_digest(content));
+            serde_json::json!(crate::pdf_citations::body_digest(digest_body));
+    }
+    if let Some(sources) = steep_sources {
+        structured["steep_sources"] = serde_json::to_value(sources)?;
     }
     if let Some(fence) = research_write {
         let mut adoption = fence.clone();
@@ -698,12 +760,24 @@ async fn stage_page_revision_card_inner(
             db.upsert_documents_in_page_space(
                 vec![row],
                 receipt,
-                &page.id,
-                scope,
-                citation_snapshots,
-                research_write.map(|fence| (fence, source_memory_ids, revision_card_id.as_str())),
+                crate::db::PageSpaceWriteContext {
+                    page_id: &page.id,
+                    scope,
+                    citation_snapshots,
+                    research_stage: research_write.map(|fence| {
+                        (
+                            fence,
+                            source_memory_ids.unwrap_or_default(),
+                            revision_card_id.as_str(),
+                        )
+                    }),
+                    member_version: member_basis.map(|_| page.version),
+                },
             )
             .await
+        }
+        (None, None, _) if member_basis.is_some() => {
+            return Err(page_not_in_space(&page.id));
         }
         (None, None, Some(receipt)) => db
             .upsert_documents_with_operation_receipt(vec![row], receipt)
@@ -733,7 +807,9 @@ async fn stage_page_revision_card_inner(
             )
             .await
         {
-            Ok(true) => {}
+            Ok(true) => {
+                super::page_revision::saved_rule_card_gone(db, old_card_id).await;
+            }
             Ok(false) => log::info!(
                 "[page_revision_card] open card {old_card_id} of page {} changed before it \
                  could be replaced; left it open beside {revision_card_id}",
@@ -1110,6 +1186,16 @@ async fn project_latest_page(db: &MemoryDB, page_id: &str, path: &Path) {
     }
 }
 
+/// Whether `edited_by` is a person whose save may leave a page with no text:
+/// an edit in the app, or a person's version from another computer.
+fn person_may_clear(edited_by: &str) -> bool {
+    edited_by == "manual_edit"
+        || edited_by == crate::shared_space::OWN_DEVICE_PERSON
+        || edited_by
+            .strip_prefix(crate::shared_space::SHARED_PERSON)
+            .is_some_and(|rest| rest.starts_with(':'))
+}
+
 #[allow(clippy::too_many_arguments)]
 async fn update_page_db_impl(
     db: &MemoryDB,
@@ -1128,7 +1214,11 @@ async fn update_page_db_impl(
     basis: &BasisWrite,
 ) -> Result<WriteResult, WenlanError> {
     // ── Pre-write validation ────────────────────────────────────────────────
-    if req.content.trim().is_empty() {
+    // A person may clear a page's text (it keeps its title, and the old text
+    // stays in its history), in the app or on another computer the page
+    // syncs from. Nothing automatic may: an empty body from a pipeline or an
+    // AI tool is a fault, not an intent.
+    if req.content.trim().is_empty() && !person_may_clear(edited_by) {
         return Err(WenlanError::Validation(
             "page content must not be empty".into(),
         ));
@@ -1155,16 +1245,19 @@ async fn update_page_db_impl(
     // UX-WHO-2: a person-asked write is an agent's version-checked write
     // carrying the person's words, and only that write carries them.
     let person_asked_write = edited_by == PERSON_ASKED;
+    // UX-SKILL-14: saving or removing a rule the person asked for carries
+    // their words the same way, and does nothing but that one change.
+    let rule_save_write = edited_by == crate::skill_grow::RULE_SAVE;
     match basis.person_asked.as_deref() {
         Some(quote) => {
-            if !person_asked_write {
+            if !person_asked_write && !rule_save_write {
                 return Err(WenlanError::Validation(format!(
                     "person_asked rides only a write recorded as {PERSON_ASKED}"
                 )));
             }
             validate_person_asked(quote, req.expected_version).map_err(WenlanError::Validation)?;
         }
-        None if person_asked_write => {
+        None if person_asked_write || rule_save_write => {
             return Err(WenlanError::Validation(
                 "a person_asked write must quote the person's words".into(),
             ));
@@ -1176,9 +1269,8 @@ async fn update_page_db_impl(
             "restored_from rides only an agent's version-checked write".into(),
         ));
     }
-    // Preserve mode derives provenance from the Page generation inside the
-    // CAS. It is intentionally human-only: a machine writer must declare the
-    // source set its output was computed from.
+    // Local machine writers declare the sources they used. A hosted agent
+    // edits shared prose and has no access to the page's source set.
     let writer = Writer::classify(edited_by);
     // A user-forced rebuild may replace a `user_edited` body, so it must be a
     // machine rewrite fenced on the page fence (source revision AND
@@ -1204,9 +1296,20 @@ async fn update_page_db_impl(
             "a page incarnation fence is only carried by a user-forced page rebuild".into(),
         ));
     }
-    if preserve_sources && writer.is_machine() {
+    if preserve_sources && writer.is_machine() && !basis.preserve_source_links {
         return Err(WenlanError::Validation(
             "only human Page writes may preserve server-owned sources".into(),
+        ));
+    }
+    if basis.preserve_source_links
+        && (!matches!(writer, Writer::Agent(_))
+            || !req.source_memory_ids.is_empty()
+            || citations.is_some()
+            || !basis.citation_snapshots.is_empty()
+            || basis.research_write.is_some())
+    {
+        return Err(WenlanError::Validation(
+            "a refresh that preserves server-owned links cannot replace sources".into(),
         ));
     }
     // A machine replacement write must carry provenance. A human write need not: an
@@ -1380,6 +1483,8 @@ async fn update_page_db_impl(
 
             let current_version = current.version;
             let new_version = current_version + 1;
+            let projected_unchanged = basis.member_projected_body
+                && crate::citations::strip_member_citation_markers(&current.content) == req.content;
 
             // A caller-supplied `expected_version` is a precondition, not a retry
             // hint: once it stops matching, the write is refused outright rather
@@ -1405,6 +1510,18 @@ async fn update_page_db_impl(
                 }
             }
 
+            // A rule save is the one change it says it is, checked against
+            // the very row this write lands on.
+            if rule_save_write
+                && !crate::skill_grow::is_one_rule_change(&current.content, &req.content)
+            {
+                return Err(WenlanError::Validation(
+                    "a rule save adds or removes exactly one rule and leaves every other line \
+                     of the page as it is"
+                        .into(),
+                ));
+            }
+
             // Ownership gate, re-evaluated on every attempt. Inside the CAS loop
             // it is no longer advisory: whatever it decided is what the write
             // guards on. A user-forced rebuild of a page the person edited or
@@ -1419,8 +1536,12 @@ async fn update_page_db_impl(
             // A forced rebuild and a rename's link rewrite keep the card.
             // A person-asked write to a locked page still waits as a
             // whole-page card: the Lock holds even when the person asked.
+            // So does a write that says which pages it relied on: those
+            // marks ride the card and are recorded when it is accepted.
             let lock_proposes = basis.citation_snapshots.is_empty()
+                && basis.marks.is_empty()
                 && !person_asked_write
+                && !rule_save_write
                 && basis.research_write.is_none()
                 && writer.is_machine()
                 && current.review_required
@@ -1479,7 +1600,10 @@ async fn update_page_db_impl(
                 // The marks this write carried ride the card and land when it
                 // is accepted. They are checked now, so a refused mark refuses
                 // the write here exactly as it would a direct one.
-                let staged_marks = db.prepare_staged_basis_marks(page_id, &basis.marks).await?;
+                let mut staged_marks = db.prepare_staged_basis_marks(page_id, &basis.marks).await?;
+                for mark in &mut staged_marks {
+                    mark.follows = basis.follows;
+                }
                 // A rewrite from sources (steep, on demand or automatic)
                 // cannot know what the person wrote that no source says, so
                 // the card keeps those lines: accepting it must not delete
@@ -1506,7 +1630,7 @@ async fn update_page_db_impl(
                 // acknowledged like any no-op. A card that changes only the
                 // sources, or carries notes, citations or a research write to
                 // record on accept, is still a change, and is staged.
-                let proposes_nothing = card_content == current.content
+                let proposes_nothing = (card_content == current.content || projected_unchanged)
                     && staged_marks.is_empty()
                     && basis.citation_snapshots.is_empty()
                     && basis.research_write.is_none()
@@ -1554,7 +1678,7 @@ async fn update_page_db_impl(
                 // A card is the person's to accept, so a person-asked write
                 // that waits as one is staged as the agent's ordinary write:
                 // accepting it is the person's own decision.
-                let card_edited_by = if person_asked_write {
+                let card_edited_by = if person_asked_write || rule_save_write {
                     "agent_refresh"
                 } else {
                     edited_by
@@ -1585,24 +1709,32 @@ async fn update_page_db_impl(
                             .await;
                         }
                     },
-                    None => {
-                        stage_page_revision_card_with_citations(
-                            db,
-                            &current,
-                            &card_content,
-                            effective_sources,
-                            staged_source_revision,
-                            card_edited_by,
-                            agent,
-                            retry.as_ref(),
-                            &staged_marks,
-                            basis.space_guard.as_ref(),
-                            &basis.citation_snapshots,
-                            citations.as_ref().map(|(json, _)| json.as_str()),
-                            basis.research_write.as_ref(),
-                        )
-                        .await?
-                    }
+                    None => stage_page_revision_card_inner(
+                        db,
+                        &current,
+                        &card_content,
+                        (!basis.preserve_source_links).then_some(effective_sources),
+                        staged_source_revision,
+                        None,
+                        basis.space_guard.as_ref(),
+                        card_edited_by,
+                        agent,
+                        retry.as_ref(),
+                        None,
+                        &staged_marks,
+                        &basis.citation_snapshots,
+                        citations.as_ref().map(|(json, _)| json.as_str()),
+                        basis.research_write.as_ref(),
+                        basis.member_write.then_some(basis),
+                        basis.steep_sources.as_ref(),
+                    )
+                    .await?
+                    .ok_or_else(|| match basis.space_guard {
+                        Some(_) => page_not_in_space(page_id),
+                        None => WenlanError::VectorDb(
+                            "unfenced revision card staging reported a lost page fence".into(),
+                        ),
+                    })?,
                 };
                 // A gated compile still consumed the staleness it was dispatched
                 // for: the work landed as a revision card awaiting review, so the
@@ -1645,8 +1777,15 @@ async fn update_page_db_impl(
             // asked for in the conversation, carrying their words. It lands
             // as sent, and the sentences it changed or added are the
             // person's (see `authorship::VersionAuthor::PersonAsked`).
+            // The other is a note the person set to follow other pages, when
+            // it is not locked: bringing it in line with them is what they
+            // asked for (`BasisWrite::follows`).
+            let follows_unlocked = basis.follows && !current.review_required;
             let (gate, keeps_person_text) = if writer.is_machine()
+                && !projected_unchanged
                 && !person_asked_write
+                && !follows_unlocked
+                && !rule_save_write
                 && !matches!(writer, Writer::Pipeline(PipelineStage::LinkRename))
             {
                 crate::sentences::sentence_gate(db, &current, &req.content).await?
@@ -1668,7 +1807,7 @@ async fn update_page_db_impl(
                     db,
                     &current,
                     &req.content,
-                    effective_sources,
+                    Some(effective_sources),
                     revision,
                     edited_by,
                     agent,
@@ -1681,13 +1820,21 @@ async fn update_page_db_impl(
                 )
                 .await;
             }
-            let landing_content: &str = gate
-                .as_ref()
-                .map_or(req.content.as_str(), |plan| plan.content.as_str());
+            let landing_content: &str = gate.as_ref().map_or_else(
+                || {
+                    if projected_unchanged {
+                        current.content.as_str()
+                    } else {
+                        req.content.as_str()
+                    }
+                },
+                |plan| plan.content.as_str(),
+            );
             // The landing body keeps the person's sentences with their
             // markers, so their citation records come along from the current
             // page and every record is renumbered to its marker's place.
             let citations: Option<(String, String)> = match &gate {
+                _ if basis.preserve_source_links => None,
                 Some(plan) => crate::authorship::merge_gate_citations(
                     citations.as_ref().map(|(json, _)| json.as_str()),
                     &current.citations,
@@ -1700,13 +1847,25 @@ async fn update_page_db_impl(
                         .unwrap_or_else(|| "citations kept on your sentences".to_string());
                     (json, summary)
                 }),
-                None if preserve_sources && matches!(writer, Writer::Human(_)) && citations.is_none() => {
+                None if preserve_sources
+                    && matches!(writer, Writer::Human(_))
+                    && citations.is_none() =>
+                {
                     crate::citations::retain_unchanged_manual_references(
-                        &current.content, &req.content, &current.citations,
-                    ).map(|records| {
-                        let summary = format!("0 verified, {} unevaluated; reference targets retained after manual edit", records.len());
+                        &current.content,
+                        &req.content,
+                        &current.citations,
+                    )
+                    .map(|records| {
+                        let summary = crate::citations::plain_citation_summary(
+                            0,
+                            0,
+                            records.len(),
+                            "Your edit kept the sources these lines point to.",
+                        );
                         serde_json::to_string(&records).map(|json| (json, summary))
-                    }).transpose()?
+                    })
+                    .transpose()?
                 }
                 None => citations.clone(),
             };
@@ -1796,6 +1955,7 @@ async fn update_page_db_impl(
                             plan,
                             edited_by,
                             agent,
+                            basis.space_guard.as_ref().filter(|_| basis.member_write),
                         )
                         .await?;
                         (staged.ids, staged.not_applied)
@@ -1820,13 +1980,14 @@ async fn update_page_db_impl(
                 }
                 if !lock_proposes && (!basis.marks.is_empty() || !basis.code_basis.is_empty()) {
                     match db
-                        .mark_page_bases(
+                        .mark_page_bases_for(
                             page_id,
                             current_version,
                             &basis.marks,
                             &basis.code_basis,
                             &basis.actor,
                             basis.space_guard.as_ref(),
+                            basis.member_write,
                         )
                         .await
                     {
@@ -1959,7 +2120,9 @@ async fn update_page_db_impl(
                 entry["restored_from"] = serde_json::Value::from(version);
             }
             if let Some((_, ref stats_summary)) = citations {
-                entry["citations_summary"] = serde_json::Value::String(stats_summary.clone());
+                if !stats_summary.is_empty() {
+                    entry["citations_summary"] = serde_json::Value::String(stats_summary.clone());
+                }
             }
 
             // Read existing changelog and append the new entry
@@ -2087,7 +2250,9 @@ async fn update_page_db_impl(
                 )
                 .await?
                 .then(BasisWriteOutcome::default)
-            } else if let Some(source_revision) = expected_source_revision {
+            } else if let Some(source_revision) =
+                expected_source_revision.filter(|_| !basis.preserve_source_links)
+            {
                 db.try_update_page_content_with_changelog_at_source_revision_and_basis(
                     page_id,
                     landing_content,
@@ -2238,6 +2403,7 @@ async fn update_page_db_impl(
             plan,
             edited_by,
             agent,
+            basis.space_guard.as_ref().filter(|_| basis.member_write),
         )
         .await
         {

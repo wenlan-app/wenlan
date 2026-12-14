@@ -4,7 +4,7 @@
 //
 // Scope contract (fail closed):
 // - Reads: narrow allowlist of the commands the first-use surfaces mount.
-//   Live reads reuse preview/mocks/live-invoke.ts HANDLERS; a few browser-
+//   Live reads reuse src/web/live-invoke.ts HANDLERS; a few browser-
 //   honest values are local (get_api_key has no keychain here; the browser
 //   cannot mint review capabilities, so page_review_supported is honestly
 //   "platform_unsupported", never a ready claim).
@@ -19,21 +19,21 @@
 //   crates/wenlan-server/src/routes.rs HealthResponse {status,
 //   db_initialized, version}, StatusResponse, ConfigResponse, and
 //   KnowledgePathResponse {path}): WENLAN_PREVIEW_DATA_DIR can only be
-//   enforced at server startup (vite.first-use-live.config.ts refuses to
+//   enforced at server startup (tooling/vite.first-use-live.config.ts refuses to
 //   serve without it) plus whoever launches the daemon pointing it there.
 //   The knowledge path is re-verified per mutation twice: in the vite
 //   middleware before the import is proxied, and in the browser before it
 //   is sent.
 //
 // Data flow: browser fetch("/daemon/...") → vite proxy → WENLAN_PREVIEW_DAEMON.
-import { DEFAULTS, HANDLERS } from "./live-invoke";
+import { DEFAULTS, HANDLERS } from "../../src/web/live-invoke";
 
 export const FIRST_USE_LIVE_DAEMON = "http://127.0.0.1:17878";
 export const FIRST_USE_LIVE_PORT = 1433;
 
 declare const __WENLAN_PREVIEW_KNOWLEDGE_PATH__: string | undefined;
 
-// --- startup gate (also imported by vite.first-use-live.config.ts) ---
+// --- startup gate (also imported by tooling/vite.first-use-live.config.ts) ---
 
 export function isLoopbackHostname(hostname: string): boolean {
   const bare = hostname.trim().toLowerCase().replace(/^\[|\]$/g, "");
@@ -230,7 +230,7 @@ function readExpectedKnowledgePath(opts?: FirstUseLiveInvokeOpts): string {
     ? __WENLAN_PREVIEW_KNOWLEDGE_PATH__
     : undefined;
   if (typeof injected === "string" && injected) return injected;
-  fail("scratch knowledge path is not configured; serve through vite.first-use-live.config.ts.");
+  fail("scratch knowledge path is not configured; serve through tooling/vite.first-use-live.config.ts.");
 }
 
 /**

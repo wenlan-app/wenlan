@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import { resources, supportedAppLocales } from "./resources";
+import { latinGap } from "../components/memory/skills/rulesSetupText";
 
 function flattenKeys(value: unknown, prefix = ""): string[] {
   if (!value || typeof value !== "object") {
@@ -13,21 +14,46 @@ function flattenKeys(value: unknown, prefix = ""): string[] {
 }
 
 describe("translation resources", () => {
+  it("names rule sharing in every locale, with a sentence for each refusal", () => {
+    expect(supportedAppLocales.map(locale => resources[locale].translation.rulesSetup.store.teamShare.action)).toEqual(["Share with team", "分享给团队", "分享給團隊"]);
+    const codes = Object.keys(resources.en.translation.rulesSetup.store.teamShare.refused).sort();
+    expect(codes).toEqual([
+      "already_shared", "changed", "decide_first", "empty_in_your_rules", "locked_rule_removed", "looks_like_key", "no_rules_yet", "not_in_your_rules",
+      "not_shared", "not_team_space", "on_the_host", "only_person", "open_code_in_your_rules", "repeated_in_your_rules",
+      "repeated_there", "rule_changed", "sync_off", "unclean", "unclean_in_your_rules", "unreadable",
+    ]);
+    for (const locale of supportedAppLocales) {
+      expect(Object.keys(resources[locale].translation.rulesSetup.store.teamShare.refused).sort()).toEqual(codes);
+    }
+  });
+
+  it("puts a space only after a Latin Space name, never after Chinese words, on the Spaces card", () => {
+    expect(latinGap("zh-Hans", "writing、Wenlan")).toBe("writing、Wenlan ");
+    expect(latinGap("zh-Hant", "writing、Wenlan 和另外 18 個")).toBe("writing、Wenlan 和另外 18 個");
+    expect(latinGap("en", "writing")).toBe("writing");
+    for (const locale of ["zh-Hans", "zh-Hant"] as const) {
+      const need = resources[locale].translation.rulesSetup.need as unknown as Record<string, string>;
+      for (const key of Object.keys(need).filter(name => name.startsWith("spacesLine_"))) {
+        expect(need[key], `${locale} ${key}`).toMatch(/^\{\{names\}\}[\u4e00-\u9fff]/);
+      }
+    }
+  });
+
   it("defines the supported app locales in a stable order", () => {
     expect(supportedAppLocales).toEqual(["en", "zh-Hans", "zh-Hant"]);
   });
 
   it("names archive and restore the same way in every locale, and tells it apart from delete", () => {
     const copies = supportedAppLocales.map(locale => resources[locale].translation);
-    expect(copies.map(copy => copy.pageDetail.archivePage)).toEqual(["Archive page", "归档笔记", "封存筆記"]);
-    expect(copies.map(copy => copy.pages.archive.title)).toEqual(["Archived pages", "已归档笔记", "已封存筆記"]);
-    expect(copies.map(copy => copy.pages.archive.restore)).toEqual(["Restore page", "恢复笔记", "還原筆記"]);
+    expect(copies.map(copy => copy.pageDetail.archivePage)).toEqual(["Archive page", "归档页面", "封存頁面"]);
+    expect(copies.map(copy => copy.pages.archive.title)).toEqual(["Archived pages", "已归档页面", "已封存頁面"]);
+    expect(copies.map(copy => copy.pages.archive.restore)).toEqual(["Restore page", "恢复页面", "還原頁面"]);
     // The confirmation names the real place to restore from.
     copies.forEach(copy => expect(copy.pageDetail.archiveConfirm).toContain(copy.pages.archive.title));
     expect(copies.map(copy => copy.pageDetail.deleteConfirm)).toEqual([
       "Permanently delete this page? This cannot be undone.",
-      "永久删除此笔记？此操作无法撤销。",
-      "永久刪除此筆記？此操作無法復原。",
+      "永久删除此页面？此操作无法撤销。",
+      "永久刪除此頁面？此操作無法復原。",
     ]);
     const english = JSON.stringify(resources.en.translation.pages.archive);
     expect(english).not.toMatch(/\bnotes?\b/i);
@@ -107,8 +133,8 @@ describe("translation resources", () => {
   it("explains the page-review requirement before rename in every locale", () => {
     expect(supportedAppLocales.map((locale) => resources[locale].translation.pageDetail.renameReviewRequired)).toEqual([
       "Review this page before renaming it.",
-      "请先复核此笔记，再进行重命名。",
-      "請先覆核此筆記，再進行重新命名。",
+      "请先复核此页面，再进行重命名。",
+      "請先覆核此頁面，再進行重新命名。",
     ]);
   });
 
@@ -216,17 +242,21 @@ describe("translation resources", () => {
     ]).toEqual(["Reset test data", "重置测试数据", "重設測試資料"]);
   });
 
-  it("presents the Pages route as Wiki in every locale", () => {
+  it("presents the Pages route as Docs in every locale", () => {
     expect([
       resources.en.translation.sidebar.pages,
       resources["zh-Hans"].translation.sidebar.pages,
       resources["zh-Hant"].translation.sidebar.pages,
-    ]).toEqual(["Wiki", "Wiki", "Wiki"]);
+    ]).toEqual(["Docs", "文档", "文件"]);
     expect([
       resources.en.translation.pages.overview.title,
       resources["zh-Hans"].translation.pages.overview.title,
       resources["zh-Hant"].translation.pages.overview.title,
-    ]).toEqual(["Wiki", "Wiki", "Wiki"]);
+    ]).toEqual(["Docs", "文档", "文件"]);
+    // Skills and Rules are its two fixed siblings on the left side.
+    expect(supportedAppLocales.map((locale) => [resources[locale].translation.sidebar.skills, resources[locale].translation.sidebar.rules])).toEqual([
+      ["Skills", "Rules"], ["技能", "规则"], ["技能", "規則"],
+    ]);
   });
 
   it("lists pages only in the Wiki: no Kind filter, column, or type labels", () => {
@@ -268,8 +298,8 @@ describe("translation resources", () => {
     ]);
     expect(editors.map((editor) => editor.openExisting)).toEqual([
       "Open existing",
-      "打开现有笔记",
-      "開啟現有筆記",
+      "打开现有页面",
+      "開啟現有頁面",
     ]);
   });
 
@@ -444,8 +474,8 @@ describe("translation resources", () => {
     // Then all supported locales provide the approved copy
     expect(overviewResources.map((overview) => overview.pages)).toEqual([
       "Pages",
-      "笔记",
-      "筆記",
+      "页面",
+      "頁面",
     ]);
     expect(overviewResources.map((overview) => overview.memories)).toEqual([
       "Memories",

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import type { SettingsSection } from "./settings/SettingsSidebar";
+import { clearPageSection, headingKey, pendingPageSection, requestPageSection, wikilinkHeading } from "../../lib/pageSection";
 import SourceDocumentPreview from "./sources/SourceDocumentPreview";
 import { SourceDocumentReader } from "./sources/SourceDocumentReader";
 import { SourceLifecycleControl } from "./sources/SourceLifecycleControl";
@@ -14,7 +16,9 @@ import { createPortal } from "react-dom";
 import { toast } from "sonner";
 import { WorkspaceDocumentToolsHostContext, WorkspaceNoteGroupContext } from "./navigation/WorkspacePaneHost";
 import type { NoteInspectorTab } from "./page/NoteInspectorTabs";
-import { usePageInspectorSession } from "./page/usePageInspectorSession";
+import { TeamSentLine } from "./page/TeamSentLine";
+import { openPageMapOnVisit, usePageInspectorSession } from "./page/usePageInspectorSession";
+import { takePendingJump } from "../../lib/pageMap/doorTrail";
 import { preserveReadingPosition } from "./page/readingReflowAnchor";
 import { ArrowLeft, ArrowsIn, ArrowsOut, FilePdf, Info, TreeStructure } from "@phosphor-icons/react";
 import {
@@ -35,6 +39,8 @@ import {
   recordPageEditorDiagnostic,
   deletePage,
   clipboardWrite,
+  removePageLook,
+  restorePageLook,
   getPageSources,
   reviewPage,
   pageReviewSupported,
@@ -74,6 +80,13 @@ import RelatedPages from "./page/RelatedPages";
 import PageInfo from "./page/PageInfo";
 import { PageSessionSources } from "./sessions/SessionSourceSection";
 import { OriginalPageView } from "./page/original/OriginalPageView";
+import { LookView } from "./page/look/LookView";
+import { LookPencil } from "./page/look/LookPencil";
+import { usePageLook } from "./page/look/usePageLook";
+import { setTaskDone } from "./page/look/lookCheck";
+import { pageLooksEnabled } from "./page/look/lookFeature";
+import { pinPage, renamePinnedPage, unpinPage, usePinnedPages } from "./navigation/pinnedPages";
+import { useScope } from "./team/scope";
 import PageInfoDrawer from "./page/PageInfoDrawer";
 import { DetailInfoContent, DetailReadingFrame } from "./DetailLayout";
 import { InfoAction } from "./page/InfoAction";
@@ -81,9 +94,9 @@ import "./page/pageDocumentTools.css";
 import KnowledgeContext from "./context/KnowledgeContext";
 import { pageReviewNotice, type PageReviewNotice } from "./page/pageReviewNotice";
 import { RailPanelTitle } from "./MemoryDetailPrimitives";
-import { PageLockSwitch } from "./page/PageLockSwitch";
+import { PageLockedNotice, PageLockSwitch } from "./page/PageLockSwitch";
 import { AiUpdateLine } from "./page/AiUpdateLine";
-import { ThisSentence } from "./page/ThisSentence";
+import { ThisSentence, sentenceWriterLabel } from "./page/ThisSentence";
 import { processCitations, stripCitationLinks } from "../../lib/pageCitations";
 import { stripLedeLabel } from "../../lib/pageLede";
 import CitationChip from "./page/CitationChip";
@@ -91,6 +104,8 @@ import { PageTour } from "../onboarding/PageTour";
 import { ReferencePreview } from "./links/ReferencePreview";
 import { ReferenceNavigationProvider } from "./links/ReferenceNavigationContext";
 import type { ReferencePreviewRequest, ReferenceTarget } from "./links/referenceTypes";
+import { isWebBuild } from "../../web/runtime";
+import { useTeamAccess } from "../../web/teamAccess";
 import PageCanvas from "./PageCanvas";
 import {
   prepareMarkdownSource,
@@ -118,6 +133,7 @@ import { linkCompletionText, pageTitleKey, trimLikeDaemon } from "./editor/pageT
 import { loadAllLinkCandidates, linkNotesFor } from "./page/linkCandidates";
 import { leadingMarkdownH1, leadingMarkdownH1MatchesTitle, withoutLeadingTitleH1 } from "./editor/pageEditorPresentation";
 import { MovePageDialog } from "./pages/MovePageDialog";
+import { useKnowledgeFolders } from "./pages/useKnowledgeFolders";
 import { PageProjectionNotice } from "./pages/PageProjectionNotice";
 import { finishRenameLinks } from "./pages/renameLinksNotice";
 import { applyTextEdits, renameRewriteExplaining } from "./pages/renameLinkRewrite";
@@ -130,9 +146,13 @@ import { basisCountLabel } from "./page/format";
 import PageExportDialog from "./page/PageExportDialog";
 import { SummaryViewSwitch } from "./page/SummaryViewSwitch";
 import { ShareDialog } from "./sharing/ShareDialog";
+import { useCanShare } from "./sharing/team";
 import { SharedWithLine } from "./sharing/SharedWithLine";
 import { ConcurrentEditLine, markConcurrentEditSeen, unseenConcurrentEdit } from "./sharing/ConcurrentEditLine";
 import { pageShare, sharedWriter, spaceShare, useShares } from "./sharing/sharing";
+import { HowIWorkPage } from "./skills/HowIWorkPage";
+import { RulesFolderPageHead } from "./skills/RulesToolsHeader";
+import { howIWorkHeading, howIWorkPageTitle, isHowIWorkPage } from "./skills/howIWorkModel";
 
 interface PageDetailProps {
   pageId: string;
@@ -155,9 +175,13 @@ interface PageDetailProps {
   onPageClick?: (pageId: string) => void;
   onEntityClick?: (entityId: string) => void;
   onOpenGraph?: (pageId: string) => void;
+  /** Make this tab show another page, instead of opening it in a new tab. */
+  onReplacePage?: (pageId: string) => void;
   onOpenReview?: (itemId?: string) => void;
   onDismissAttachedPageNotice?: () => void;
   onPageLoaded?: (page: Pick<Page, "id" | "status" | "title">) => void;
+  /** The page could not be loaded, so its tab can stop waiting for a name. */
+  onPageLoadFailed?: (pageId: string) => void;
   onSavePendingChange?: (pending: boolean) => void;
   onEditDirtyChange?: (dirty: boolean) => void;
   onRegisterFlush?: (flush: (() => Promise<boolean>) | null) => void;
@@ -165,7 +189,7 @@ interface PageDetailProps {
   /** Someone still getting started: the first page Wenlan writes shows its tips. */
   pageTour?: boolean;
   /** Opens Settings › General, where the name others see is changed. */
-  onOpenSettings?: () => void;
+  onOpenSettings?: (section?: SettingsSection) => void;
 }
 
 /** How often an open page checks for edits made outside Wenlan. */
@@ -217,6 +241,16 @@ function localShortcutModifier(): "Cmd" | "Ctrl" {
 }
 
 const PAGE_LINK_ANCHOR_PREFIX = "#concept:";
+/** Between a link's page id and the heading it opens the page at. */
+const PAGE_LINK_HEADING_MARK = "~section:";
+
+function safeDecode(text: string): string {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
+}
 type MenuInitialFocus = "first" | "last";
 
 type PageEditGate =
@@ -307,9 +341,11 @@ export default function PageDetail({
   onPageClick,
   onEntityClick,
   onOpenGraph,
+  onReplacePage,
   onOpenReview,
   onDismissAttachedPageNotice,
   onPageLoaded,
+  onPageLoadFailed,
   onSavePendingChange,
   onEditDirtyChange,
   onRegisterFlush,
@@ -317,11 +353,18 @@ export default function PageDetail({
   pageTour = false,
   onOpenSettings,
 }: PageDetailProps) {
+  const web = isWebBuild();
+  // A team member on the web: page actions other than editing have no gate
+  // row, and a member with read access changes nothing.
+  const teamAccess = useTeamAccess();
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const [wikiLinkPreview, setWikiLinkPreview] = useState<ReferencePreviewRequest | null>(null);
   const wikiLinkPreviewLeaveTimerRef = useRef<number | null>(null);
   const [moveOpen, setMoveOpen] = useState(false);
+  // A member has folders only while the owner keeps each Space in a folder
+  // of its own; then the list holds each of their Spaces as a top folder.
+  const memberFolders = useKnowledgeFolders({ enabled: teamAccess.member });
   const [editing, setEditing] = useState(false);
   const [restoreOpen, setRestoreOpen] = useState(false);
   useEffect(() => setRestoreOpen(false), [pageId]);
@@ -335,6 +378,8 @@ export default function PageDetail({
   const [renameError, setRenameError] = useState(false);
   const [renameNeedsReview, setRenameNeedsReview] = useState(false);
   const exampleWiki = useExampleWikiActive();
+  const teamScope = useScope();
+  const pagePinned = usePinnedPages().some((pinned) => pinned.id === pageId);
   const readingSessionKey = JSON.stringify([exampleWiki ? "example" : "own", pageId]);
   const { infoOpen, setInfoOpen, canvasOpen, setCanvasOpen, pdfPreview, setPdfPreview, pdfPreviewOpen, setPdfPreviewOpen } = usePageInspectorSession(readingSessionKey);
   const [sourcePreview, setSourcePreview] = useState<IndexedFileInfo | null>(null);
@@ -351,7 +396,31 @@ export default function PageDetail({
   const canvasWorkspaceRestoreRef = useRef<{ pageId: string; element: HTMLElement; scrollTop: number } | null>(null);
   const inspectorId = useId();
   const documentToolsHost = useContext(WorkspaceDocumentToolsHostContext);
+  const [howIWorkActionsHost, setHowIWorkActionsHost] = useState<HTMLElement | null>(null);
   const noteGroup = useContext(WorkspaceNoteGroupContext);
+  // A heading or item clicked on the mind map shows where it is in the page.
+  const showPageLine = useCallback(({ text, heading }: { text: string; heading: string | null }) => {
+    const root = pageDetailRootRef.current;
+    if (!root) return;
+    const norm = (value: string) => value.replace(/\s+/g, " ").trim().toLowerCase();
+    const outsideMap = (el: Element) => !el.closest(".page-canvas, .note-inspector-panel");
+    const find = (selector: string, want: string, prefix: boolean) => {
+      const target = norm(want);
+      if (!target) return null;
+      return Array.from(root.querySelectorAll(selector)).find((el) => {
+        if (!outsideMap(el)) return false;
+        const have = norm(el.textContent ?? "");
+        return prefix ? have.startsWith(target.slice(0, 40)) : have === target;
+      }) ?? null;
+    };
+    const headings = "h1, h2, h3, h4, h5, h6";
+    const hit = text === heading
+      ? find(headings, text, false)
+      : find("li, td, p", text, true) ?? (heading ? find(headings, heading, false) : null);
+    hit?.scrollIntoView({ block: "center", behavior: "smooth" });
+  }, []);
+
+
   const setPageDetailRootRef = useCallback((node: HTMLDivElement | null) => {
     readingPositionCleanupRef.current?.();
     readingPositionCleanupRef.current = node ? preserveReadingPosition(node) : null;
@@ -442,6 +511,7 @@ export default function PageDetail({
   const clearOpenLostVersion = useCallback(() => setOpenLostVersion(null), []);
   const [, setConcurrentSeen] = useState(0);
   const shares = useShares();
+  const canShare = useCanShare();
   const [actionMenuPlacement, setActionMenuPlacement] = useState<{ top: number; right: number } | null>(null);
   const [redistillNotice, setRedistillNotice] = useState<{
     kind: "success" | "warning" | "error";
@@ -531,6 +601,96 @@ export default function PageDetail({
     editing && editorPageRef.current?.id === pageId ? editorPageRef.current : null
   );
   const { cutoverLive } = useTruthStatus();
+  // A page's look (UX-LOOK): the switch appears only when it has one. A kept
+  // original, an archived page, a topic and the example wiki take none.
+  const lookSupported = !!page && page.status === "active" && page.creation_kind !== "original"
+    && !exampleWiki && (page as { kind?: string }).kind !== "entity";
+  const pageLook = usePageLook({
+    pageId,
+    supported: lookSupported,
+    version: page ? `${page.version}:${page.last_modified}` : "",
+  });
+  const askAiToDesignPage = async () => {
+    if (!page) return;
+    try {
+      await clipboardWrite(t("pageLook.askAiPrompt", { title: page.title }));
+      toast.success(t("pageLook.copied"));
+    } catch {
+      toast.error(t("pageLook.copyFailed"));
+    }
+  };
+  // A look ticked a checklist item (UX-LOOK-7): the page's own text changes,
+  // saved as the person's edit, with Undo. Never over unsaved typing.
+  const checkFromLook = async (text: string, occurrence: number, done: boolean) => {
+    if (!page) return;
+    if (editDirtyRef.current) {
+      toast.error(t("pageLook.checkFailed"));
+      return;
+    }
+    const latest = queryClient.getQueryData<Page | null>(["page", page.id]) ?? page;
+    const content = setTaskDone(latest.content, text, occurrence, done);
+    if (content === null) {
+      // Already so is fine; an item the text no longer has is not.
+      if (setTaskDone(latest.content, text, occurrence, !done) === null) toast.error(t("pageLook.checkFailed"));
+      return;
+    }
+    const save = (next: string, expectedVersion: number) => updatePage({
+      id: latest.id, content: next, expectedVersion, callerId: "wenlan-app", operationId: createPageOperationId(),
+    });
+    const outcome = await save(content, latest.version).catch(() => null);
+    if (outcome?.outcome !== "saved") {
+      toast.error(t("pageLook.checkFailed"));
+      return;
+    }
+    const saved = await getPage(latest.id, "explicit").catch(() => null);
+    if (saved) queryClient.setQueryData(["page", saved.id], saved);
+    toast(t(done ? "pageLook.checked" : "pageLook.unchecked"), {
+      action: {
+        label: t("pageLook.undo"),
+        onClick: () => {
+          const current = queryClient.getQueryData<Page | null>(["page", latest.id]);
+          const back = current ? setTaskDone(current.content, text, occurrence, !done) : null;
+          if (!current || back === null) return;
+          void save(back, current.version)
+            .then((undone) => {
+              if (undone.outcome !== "saved") throw new Error("not saved");
+              return getPage(latest.id, "explicit");
+            })
+            .then((page_) => { if (page_) queryClient.setQueryData(["page", page_.id], page_); })
+            .catch(() => toast.error(t("pageLook.checkFailed")));
+        },
+      },
+    });
+  };
+  const removePageLookWithUndo = async () => {
+    if (!page) return;
+    const id = page.id;
+    try {
+      const removedId = await removePageLook(id);
+      await pageLook.refresh();
+      toast(t("pageLook.removed"), {
+        action: {
+          label: t("pageLook.undo"),
+          onClick: () => {
+            void restorePageLook(id, removedId)
+              .then(() => pageLook.refresh())
+              .catch(() => toast.error(t("pageLook.restoreFailed")));
+          },
+        },
+      });
+    } catch {
+      toast.error(t("pageLook.removeFailed"));
+    }
+  };
+  // A heading clicked inside a linked page on the mind map: this page opens at it.
+  const pageLoadedId = page?.id;
+  useEffect(() => {
+    if (!pageLoadedId) return;
+    const jump = takePendingJump(pageLoadedId);
+    if (!jump) return;
+    const timer = setTimeout(() => showPageLine(jump), 250);
+    return () => clearTimeout(timer);
+  }, [pageLoadedId, showPageLine]);
 
   // Fails closed on purpose, exactly like `useDaemonVersion`: an unreachable
   // daemon leaves this undefined, and undefined must read as "not available"
@@ -542,6 +702,7 @@ export default function PageDetail({
     queryFn: pageReviewSupported,
     staleTime: 60_000,
     retry: 1,
+    enabled: !web,
   });
   const reviewSupported = reviewAvailability === "ready";
   const reviewUnavailableReason =
@@ -549,10 +710,44 @@ export default function PageDetail({
       ? t("pageDetail.reviewUnsupportedPlatform")
       : t("pageDetail.reviewUnsupported");
 
+  const reportedPageTitle = page ? howIWorkPageTitle(page, t) : null;
   useEffect(() => {
     if (page == null) return;
-    onPageLoaded?.({ id: page.id, status: page.status, title: page.title });
-  }, [onPageLoaded, page?.id, page?.status, page?.title]);
+    onPageLoaded?.({ id: page.id, status: page.status, title: reportedPageTitle ?? page.title });
+  }, [onPageLoaded, page?.id, page?.status, reportedPageTitle]);
+
+  // A pinned row keeps the page's current name.
+  useEffect(() => {
+    if (page != null && !exampleWiki) renamePinnedPage(page.id, page.title);
+  }, [exampleWiki, page?.id, page?.title]);
+
+  // Opened from `[[this page#Heading]]`: show that heading once the page is
+  // on screen, in the editor or the reading view, whichever is drawn.
+  useEffect(() => {
+    const heading = pendingPageSection(pageId);
+    if (!heading) return;
+    let tries = 0;
+    let timer: number | undefined;
+    const revealInView = () => {
+      const root = pageDetailRootRef.current;
+      if (!root) return false;
+      const want = headingKey(heading);
+      const hit = Array.from(root.querySelectorAll("h1, h2, h3, h4, h5, h6")).find(
+        (el) => !el.closest(".page-canvas, .note-inspector-panel") && headingKey(el.textContent ?? "") === want,
+      );
+      hit?.scrollIntoView({ block: "start" });
+      return Boolean(hit);
+    };
+    const attempt = () => {
+      if (editorRef.current?.revealHeading(heading) || revealInView() || ++tries >= 30) {
+        clearPageSection(pageId);
+        return;
+      }
+      timer = window.setTimeout(attempt, 100);
+    };
+    attempt();
+    return () => window.clearTimeout(timer);
+  }, [pageId, page?.id]);
 
   const { data: pageLinks } = useQuery({
     queryKey: ["page-links", pageId],
@@ -582,7 +777,7 @@ export default function PageDetail({
   const { data: pageRevisions, isFetching: revisionsLoading, isError: revisionsError, refetch: refetchRevisions } = useQuery({
     queryKey: ["page-revisions", pageId],
     queryFn: () => getPageRevisions(pageId),
-    enabled: !!pageId,
+    enabled: !!pageId && !teamAccess.teamLibrary,
     staleTime: 30_000,
     retry: false,
   });
@@ -662,9 +857,12 @@ export default function PageDetail({
   }, [dismissWikiLinkPreview, editing, pageId]);
 
 
-  const { data: pageSources, isPending: pageSourcesLoading } = useQuery({
+  const pageSourcesQuery = {
     queryKey: ["page-sources", pageId],
     queryFn: () => getPageSources(pageId),
+  };
+  const { data: pageSources, isPending: pageSourcesLoading } = useQuery({
+    ...pageSourcesQuery,
     enabled: !!pageId,
   });
 
@@ -676,10 +874,26 @@ export default function PageDetail({
     historicalSourceRequest.current++;
     return () => { historicalSourceRequest.current++; };
   }, [pageId]);
-  const openSourceMemory = (sourceId: string, citation?: PageCitation) => {
+  const openSourceMemory = async (sourceId: string, citation?: PageCitation) => {
     if (canvasSwitchPendingRef.current || titleRenamePendingRef.current) return;
     const requestId = ++historicalSourceRequest.current;
-    if (citation?.historical) {
+    let sources = pageSources;
+    // A click may arrive before the source list. Wait for the same request
+    // before deciding whether this marker needs the historical file resolver.
+    if (citation?.historical && citation.source_kind === "memory" && pageSourcesLoading
+      && !page?.detached_memory_ids?.includes(sourceId)) {
+      sources = await queryClient.ensureQueryData(pageSourcesQuery).catch(() => undefined);
+      if (requestId !== historicalSourceRequest.current || canvasSwitchPendingRef.current || titleRenamePendingRef.current) return;
+    }
+    const source = sources?.find((row) => row.source.memory_source_id === sourceId);
+    const memory = source?.memory;
+    const indexedFile = ["folder", "obsidian", "logseq", "zotero"].includes(memory?.source_agent ?? "");
+    // A retained citation may still resolve to an ordinary memory in the
+    // reader’s library. Only use the historical file resolver for files or
+    // unresolved references. Opening a memory does not recheck the claim.
+    const linkedMemory = citation?.source_kind === "memory" &&
+      (source?.reference || page?.detached_memory_ids?.includes(sourceId));
+    if (citation?.historical && ((!memory && !linkedMemory) || indexedFile)) {
       if (!page?.space) { toast.error(t("sourceLifecycle.referenceUnavailable")); return; }
       void resolveSourceReference(page.space, citation.locator).then(reference => {
         if (requestId !== historicalSourceRequest.current) return;
@@ -693,8 +907,7 @@ export default function PageDetail({
       }).catch(() => { if (requestId === historicalSourceRequest.current) toast.error(t("sourceLifecycle.referenceUnavailable")); });
       return;
     }
-    const memory = pageSources?.find((row) => row.source.memory_source_id === sourceId)?.memory;
-    if (memory && ["folder", "obsidian", "logseq", "zotero"].includes(memory.source_agent ?? "")) {
+    if (memory && indexedFile) {
       if (showCanvas) void requestToggleCanvas();
       changeCanvasWorkspaceExpanded(false);
       const file: IndexedFileInfo = {
@@ -728,7 +941,8 @@ export default function PageDetail({
     labels: { page: t("references.page"), memory: t("citation.kind.memory"), source: t("references.source"),
       authored: t("citation.kind.authored"), unverified: t("citation.unverified"), unevaluated: t("thisSentence.evidence.unevaluated"), missing: t("references.missingPage") },
     selfTitle: page?.title,
-  }), [page?.citations, page?.title, pageSources, pageSourcesLoading, t]);
+    pageTitles: new Map([...outboundTargetByLabel.values()].flatMap((target) => target.title ? [[target.id, target.title] as const] : [])),
+  }), [outboundTargetByLabel, page?.citations, page?.title, pageSources, pageSourcesLoading, t]);
   useEffect(() => {
     // A save can clear or replace the evidence map. Never keep a stale citation open.
     setWikiLinkPreview((current) => current?.target.kind === "citation" ? null : current);
@@ -1043,6 +1257,16 @@ export default function PageDetail({
     () => currentSentences?.find((sentence) => sentence.hash === cursorSentenceHash) ?? null,
     [currentSentences, cursorSentenceHash],
   );
+  // Who wrote the sentence each citation backs, for the citation's card.
+  const writerByOccurrence = useMemo(() => {
+    const writers = new Map<number, string>();
+    for (const sentence of currentSentences ?? []) {
+      if (sentence.author === "original") continue;
+      const label = sentenceWriterLabel(t, sentence, sharedWriter(sentence.shared_by, shares.data, t));
+      for (const citation of sentence.citations ?? []) writers.set(citation.occurrence, label);
+    }
+    return writers;
+  }, [currentSentences, shares.data, t]);
   const editorSentenceAuthorship = useMemo<SentenceAuthorshipSettings | null>(() => {
     if (!currentSentences) return null;
     return {
@@ -1447,6 +1671,7 @@ export default function PageDetail({
   };
 
   const beginEditing = async (automatic = false) => {
+    if (teamAccess.member && !teamAccess.canEdit(page?.space)) return;
     if (!page || page.status !== "active" || renaming || renameMutation.isPending || titleRenamePendingRef.current) return;
     setCanvasOpen(false);
     canvasReturnToEditorRef.current = false;
@@ -1534,7 +1759,7 @@ export default function PageDetail({
       autoEditIntentRef.current = { pageId, mode: "read" };
       return;
     }
-    if (!page || page.id !== pageId || page.status !== "active" || canvasOpen) return;
+    if (!page || page.id !== pageId || page.status !== "active" || canvasOpen || isHowIWorkPage(page)) return;
     // What an AI tool made opens as it was, not as its source text (UX-ART-1).
     if (page.creation_kind === "original") return;
     const attempted = autoEditIntentRef.current;
@@ -1622,11 +1847,11 @@ export default function PageDetail({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [autosave, editing, editGate.kind, canonicalPage, editorStatus.compositionActive]);
 
-  const requestCloseEditor = async () => {
+  // Escape saves what is typed and leaves the page open for writing: a page
+  // has one state, so there is no reading mode to fall back to.
+  const saveOnEscape = async () => {
     if (storedActionRef.current) return;
-    const originPageId = pageId;
-    if (!await flushEditor() || activePageIdRef.current !== originPageId) return;
-    closeEditor();
+    await flushEditor();
   };
 
   const requestToggleCanvas = async () => {
@@ -1738,7 +1963,7 @@ export default function PageDetail({
       }
       event.preventDefault();
       event.stopImmediatePropagation();
-      requestCloseEditor();
+      void saveOnEscape();
     };
     window.addEventListener("keydown", captureUnfocusedEditorEscape, true);
     return () =>
@@ -1747,7 +1972,7 @@ export default function PageDetail({
         captureUnfocusedEditorEscape,
         true,
       );
-  }, [editing, infoOpen, actionMenuOpen, requestCloseEditor, noteGroup]);
+  }, [editing, infoOpen, actionMenuOpen, saveOnEscape, noteGroup]);
 
   const requestBack = async () => {
     // Main owns navigation ordering when the flush handle is registered. Queue
@@ -2035,7 +2260,7 @@ export default function PageDetail({
     }
     e.preventDefault();
     e.stopPropagation();
-    requestCloseEditor();
+    void saveOnEscape();
   };
 
   useEffect(() => {
@@ -2083,6 +2308,8 @@ export default function PageDetail({
     };
   }, [actionMenuOpen]);
 
+  useEffect(() => { if (pageLoadFailed && !page) onPageLoadFailed?.(pageId); }, [pageLoadFailed, page == null, pageId, onPageLoadFailed]);
+
   if (isLoading && !page) return null;
 
   if (pageLoadFailed && !page) {
@@ -2123,6 +2350,9 @@ export default function PageDetail({
     );
   }
 
+  const howIWorkPage = isHowIWorkPage(page);
+  // A "How I work" page is headed plainly; its tab and lists name its Space.
+  const visiblePageTitle = howIWorkHeading(page, t);
   const sourceCount = pageSources?.length ?? page.source_memory_ids.length;
   const basisRefs = page.basis ?? [];
   // A note that relies on other notes is not rebuilt by itself: the daemon says
@@ -2251,7 +2481,11 @@ export default function PageDetail({
     };
   };
   // An entity's own page cannot rely on, or be, a note.
-  const basisEditable = page.creation_kind !== "entity";
+  // A team member's server keeps no basis marks, so the Pages section and its
+  // Add a page link stay with the owner.
+  // A member who can write the page's Space marks what it relies on there;
+  // the gate keeps both pages in that one Space.
+  const basisEditable = page.creation_kind !== "entity" && (!teamAccess.member || teamAccess.canEdit(page.space));
 
   // A page someone wrote reads as written: its own Markdown (tables, a
   // `## Sources` heading of its own, a first H1 that is not the title), with
@@ -2278,7 +2512,10 @@ export default function PageDetail({
       && labelKey.endsWith(`/${normalizeLinkLabel(target.title)}`);
     const currentTitle = cid === page.id ? page.title : namesOtherSpace ? link.targetLabel : target?.title;
     // Self references read as the page's name, not a link back to this page.
-    const href = cid && cid !== page.id ? `${PAGE_LINK_ANCHOR_PREFIX}${cid}` : undefined;
+    const heading = wikilinkHeading(inner);
+    const href = cid && cid !== page.id
+      ? `${PAGE_LINK_ANCHOR_PREFIX}${cid}${heading ? `${PAGE_LINK_HEADING_MARK}${encodeURIComponent(heading)}` : ""}`
+      : undefined;
     return { link, currentTitle, href };
   };
   // Convert [[wikilinks]] to markdown links if they resolve to pages, else plain text
@@ -2362,6 +2599,7 @@ export default function PageDetail({
         sourceMemory={sourceMemoryByLocator.get(c.locator) ?? null}
         sourcesLoading={pageSourcesLoading}
         onOpenMemory={openSourceMemory}
+        writer={writerByOccurrence.get(c.occurrence) ?? null}
       />
     );
   };
@@ -2374,7 +2612,9 @@ export default function PageDetail({
     if (href.startsWith(PAGE_LINK_ANCHOR_PREFIX)) {
       e.preventDefault();
       e.stopPropagation();
-      onPageClick?.(href.replace(PAGE_LINK_ANCHOR_PREFIX, ""));
+      const [targetId, heading] = href.slice(PAGE_LINK_ANCHOR_PREFIX.length).split(PAGE_LINK_HEADING_MARK);
+      requestPageSection(targetId, heading ? safeDecode(heading) : null);
+      onPageClick?.(targetId);
     } else if (href.startsWith("#memory:")) {
       e.preventDefault();
       e.stopPropagation();
@@ -2392,7 +2632,7 @@ export default function PageDetail({
   // not disable this page's toggle.
   const reviewLockPending = reviewRequiredMutation.isPending && reviewRequiredMutation.variables?.id === page.id;
   const hasRail = pageEntities.length > 0 || outboundLinks.length > 0;
-  const canRenamePage = !exampleWiki && page.status === "active" &&
+  const canRenamePage = !howIWorkPage && !exampleWiki && !teamAccess.member && page.status === "active" &&
     page.creation_kind !== "entity" && page.creation_kind !== "source" &&
     page.creation_kind !== "imported";
   const renameDisabled = storedActionPending || canvasSwitchPending || editing || editDirty || saveState.phase !== "idle" ||
@@ -2552,7 +2792,8 @@ export default function PageDetail({
       }}>
       <Info aria-hidden="true" size={18} />
     </button>
-    <button id={`${inspectorId}-canvas`} aria-controls={`${inspectorId}-panel`} ref={canvasToggleRef} type="button" className="mem-icon-action workspace-panel-toggle note-mind-map-toggle"
+    {/* A team member's web page has no mind map: its links are not served there. */}
+    {!teamAccess.member && <button id={`${inspectorId}-canvas`} aria-controls={`${inspectorId}-panel`} ref={canvasToggleRef} type="button" className="mem-icon-action workspace-panel-toggle note-mind-map-toggle"
       aria-label={t("pageCanvas.tabCanvas")} title={t("pageCanvas.tabCanvas")}
       aria-expanded={inspectorOpen} aria-pressed={showCanvas} disabled={canvasSwitchPending}
       onClick={(event) => {
@@ -2561,7 +2802,7 @@ export default function PageDetail({
         else selectInspectorTab("canvas");
       }}>
       <TreeStructure aria-hidden="true" size={18} />
-    </button>
+    </button>}
     {pdfPreview && <button id={`${inspectorId}-pdf`} aria-controls={`${inspectorId}-panel`} ref={pdfToggleRef} type="button"
       className="mem-icon-action workspace-panel-toggle note-pdf-toggle"
       aria-label={t("pdfReader.tab")} title={t("pdfReader.tab")}
@@ -2583,7 +2824,10 @@ export default function PageDetail({
   // The example wiki is for looking at: nothing in it can be moved, renamed or deleted.
   // Page actions sit in the top bar beside the page sidebar toggle, as Obsidian's
   // view header does; the title row keeps only the title.
-  const actionsMenu = exampleWiki ? null : (
+  // A team member who can write the page's Space gets one item, Archive page;
+  // moving, sharing, looks and deleting for good stay the owner's.
+  const memberMayArchive = teamAccess.member && teamAccess.canEdit(page.space) && canArchivePage(page);
+  const actionsMenu = exampleWiki || (teamAccess.member && !memberMayArchive) ? null : (
       <div className="page-detail-actions-anchor" ref={actionMenuRef}>
                 <button
                   ref={actionMenuTriggerRef}
@@ -2613,7 +2857,7 @@ export default function PageDetail({
                   </svg>
                 </button>
                 {moveOpen && <MovePageDialog page={page} onClose={() => setMoveOpen(false)} />}
-                {pageExportOpen && <PageExportDialog pageId={page.id} onClose={() => setPageExportOpen(false)} />}
+                {!web && pageExportOpen && <PageExportDialog pageId={page.id} onClose={() => setPageExportOpen(false)} />}
                 {sharingOpen && (spaceOfPageShare
                   ? <ShareDialog kind="space" target={spaceOfPageShare.target} title={spaceOfPageShare.target} onClose={() => setSharingOpen(false)} onOpenSettings={onOpenSettings} />
                   : <ShareDialog kind="page" target={page.id} title={page.title} onClose={() => setSharingOpen(false)} onOpenSettings={onOpenSettings} />)}
@@ -2636,15 +2880,33 @@ export default function PageDetail({
                     role="menu"
                     tabIndex={-1}
                   >
+                    {/* A member who can edit the page's Space moves it between
+                        that Space's folders; the dialog offers no others. */}
+                    {teamAccess.member && teamAccess.canEdit(page.space) && (memberFolders.data?.folders ?? []).some(folder => folder.path === page.space) && (
                     <button type="button" role="menuitem" disabled={storedActionPending || page.status !== "active" || !inventoryPageFilename(page) || editDirty || saveState.phase !== "idle" || editorStatus?.compositionActive} onClick={() => { closeActionMenu(); setMoveOpen(true); }}>{t("pages.folders.move")}</button>
-                    <button type="button" role="menuitem" disabled={storedActionBlocked || editDirty || saveState.phase !== "idle"} onClick={() => { closeActionMenu(); setPageExportOpen(true); }}>{t("pageExport.menuAction")}</button>
+                    )}
+                    {!teamAccess.member && <>
+                    <button type="button" role="menuitem" disabled={storedActionPending || page.status !== "active" || !inventoryPageFilename(page) || editDirty || saveState.phase !== "idle" || editorStatus?.compositionActive} onClick={() => { closeActionMenu(); setMoveOpen(true); }}>{t("pages.folders.move")}</button>
+                    {!web && <button type="button" role="menuitem" disabled={storedActionBlocked || editDirty || saveState.phase !== "idle"} onClick={() => { closeActionMenu(); setPageExportOpen(true); }}>{t("pageExport.menuAction")}</button>}
+                    {page.status === "active" && !exampleWiki && !teamScope.team ? (
+                      <button type="button" role="menuitem" disabled={storedActionBlocked} onClick={() => { closeActionMenu(); if (pagePinned) unpinPage(page.id); else pinPage({ id: page.id, title: page.title }); }}>
+                        {t(pagePinned ? "sidebar.unpinPage" : "sidebar.pinPage")}
+                      </button>
+                    ) : null}
+                    {pageLooksEnabled() && lookSupported ? (
+                      <button type="button" role="menuitem" disabled={storedActionBlocked} onClick={() => { closeActionMenu(); void askAiToDesignPage(); }}>{t("pageLook.askAi")}</button>
+                    ) : null}
+                    {pageLook.hasLook ? (
+                      <button type="button" role="menuitem" disabled={storedActionBlocked} onClick={() => { closeActionMenu(); void removePageLookWithUndo(); }}>{t("pageLook.remove")}</button>
+                    ) : null}
                     {/* A page of a shared Space is shared with it: the item opens
                         that Space's members rather than sharing the page alone. */}
-                    {page.status === "active" && !exampleWiki ? (
+                    {page.status === "active" && !exampleWiki && (canShare || spaceOfPageShare || ownPageShare) ? (
                       <button type="button" role="menuitem" disabled={storedActionBlocked} onClick={() => { closeActionMenu(); setSharingOpen(true); }}>
                         {t(spaceOfPageShare || ownPageShare ? "sharing.menuMembers" : "sharing.menuShare")}
                       </button>
                     ) : null}
+                    </>}
                     {canArchivePage(page) && (
                       <button
                         className="page-detail-mobile-menu-item"
@@ -2656,7 +2918,7 @@ export default function PageDetail({
                         {t("pageDetail.archivePage")}
                       </button>
                     )}
-                    <button
+                    {!teamAccess.member && <button
                       className="page-detail-menu-danger"
                       disabled={
                         storedActionBlocked || renaming || renameMutation.isPending || deleteMutation.isPending || archiveMutation.isPending
@@ -2666,7 +2928,7 @@ export default function PageDetail({
                       type="button"
                     >
                       {t("pageDetail.deletePage")}
-                    </button>
+                    </button>}
                   </div>
                 ) : null}
               </div>
@@ -2674,7 +2936,8 @@ export default function PageDetail({
 
   // A page opens ready to edit. When it is only shown (opened from Review,
   // or after the editor closed), a click in the text, or Enter on it, edits it.
-  const readModeEditable = page.status === "active" && !editing && !showCanvas && !exampleWiki;
+  const readModeEditable = !howIWorkPage && page.status === "active" && !editing && !showCanvas && !exampleWiki &&
+    (!teamAccess.member || teamAccess.canEdit(page.space));
   const readModeEditDisabled = storedActionPending || renaming || renameMutation.isPending;
   const editFromReading = (event: React.MouseEvent) => {
     if (!readModeEditable || readModeEditDisabled) return;
@@ -2684,6 +2947,18 @@ export default function PageDetail({
     if (globalThis.getSelection?.()?.toString()) return;
     void beginEditing();
   };
+  // The pencil sits beside the page's actions only on a page with a design
+  // (UX-LOOK-2), so the design starts where the text's title does.
+  const lookPencil = pageLook.hasLook
+    ? <LookPencil
+        editing={!pageLook.shown}
+        onChange={(next) => {
+          // Back to the design: save what was just typed so the design shows it.
+          if (next === "look") void flushEditor();
+          pageLook.choose(next);
+        }}
+      />
+    : null;
   const documentTools = (
     <div className="page-document-tools">
       {!documentToolsHost && inspectorToggle}
@@ -2695,6 +2970,7 @@ export default function PageDetail({
         >
           <ArrowLeft aria-hidden="true" size={16} />
         </WorkspaceBackButton>
+      {!documentToolsHost && lookPencil}
       {!documentToolsHost && actionsMenu}
     </div>
   );
@@ -2702,14 +2978,18 @@ export default function PageDetail({
 
   return (
     <div className={`page-detail document-context-host${inspectorOpen ? " document-context-open" : ""}${showCanvas ? " page-document-map-open" : ""}${canvasWorkspaceExpanded && inspectorOpen ? " page-detail--workspace-expanded" : ""}`} onKeyDown={handlePageDetailKeyDown} ref={setPageDetailRootRef}>
-      {documentToolsHost && createPortal(<>{actionsMenu}{inspectorToggle}</>, documentToolsHost)}
+      {documentToolsHost && createPortal(<>{lookPencil}{actionsMenu}{inspectorToggle}</>, documentToolsHost)}
       {restoreOpen && <RestorePageDialog page={page} onClose={() => setRestoreOpen(false)} onRestored={onRestored} />}
       <DetailReadingFrame className="page-detail-document">
         {page.status === "archived" && <div className="wiki-archive-notice" role="status">
           <p>{t("pages.archive.readOnly")}</p>
-          {!exampleWiki && <button type="button" onClick={() => setRestoreOpen(true)}>{t("pages.archive.restore")}</button>}
+          {!exampleWiki && (!teamAccess.member || teamAccess.canEdit(page.space)) && <button type="button" onClick={() => setRestoreOpen(true)}>{t("pages.archive.restore")}</button>}
         </div>}
-        {!hideOuterTitleWhileEditing && (
+        {/* A design draws the page's title itself (UX-LOOK-1); the app's own
+            title stays for screen readers, so the design starts where it would. */}
+        {pageLook.shown && <h1 className="sr-only">{visiblePageTitle}</h1>}
+        {pageLook.shown && !documentToolsHost && <div className="page-document-title-row">{documentTools}</div>}
+        {!pageLook.shown && !hideOuterTitleWhileEditing && (
           <div className="page-document-title-row">
             {renaming ? (
               <form
@@ -2766,7 +3046,7 @@ export default function PageDetail({
                 ) : null}
               </form>
             ) : (
-              <h1 aria-label={page.title} className="page-detail-title">
+              <h1 aria-label={visiblePageTitle} className="page-detail-title">
                 {canRenamePage ? (
                   <button
                     aria-label={t("pageDetail.renamePage")}
@@ -2775,13 +3055,30 @@ export default function PageDetail({
                     onClick={() => void renameFromTitle()}
                     type="button"
                   >
-                    {page.title}
+                    {visiblePageTitle}
                   </button>
-                ) : page.title}
+                ) : visiblePageTitle}
               </h1>
             )}
+            {/* A "How I work" page puts its "…" menu at the end of the title row. */}
+            {howIWorkPage && !renaming && <span className="how-i-work-title-actions" ref={setHowIWorkActionsHost} />}
             {documentTools}
           </div>
+        )}
+
+        {pageLook.failed && !pageLook.shown && pageLook.mode === "look" && (
+          <p className="page-look-failed" role="status">{t("pageLook.failed")}</p>
+        )}
+        {pageLook.shown && pageLook.look && (
+          <LookView
+            pageId={page.id}
+            title={page.title}
+            look={pageLook.look}
+            version={`${page.version}:${page.last_modified}`}
+            onFailed={pageLook.markFailed}
+            onOpenPage={onPageClick}
+            onCheck={(text, occurrence, done) => { void checkFromLook(text, occurrence, done); }}
+          />
         )}
 
 
@@ -2800,7 +3097,7 @@ export default function PageDetail({
         </div>}
 
         {/* An archived page is read only, so its review items wait until it is restored. */}
-        {onOpenReview && page.status !== "archived" && <NoteReviewNotice key={pageId} page={page}
+        {onOpenReview && !teamAccess.member && page.status !== "archived" && <NoteReviewNotice key={pageId} page={page}
           onReview={onOpenReview}
           onShowSources={() => void requestPageInfo()}
           disabled={exampleWiki || storedActionPending || canvasSwitchPending || !!editorStatus?.compositionActive}
@@ -2808,6 +3105,7 @@ export default function PageDetail({
             actions: basisActions,
             onEditToConfirm: startConfirmEdit,
             onUpdateFromSources: () => { void requestStoredPageAction("redistill"); },
+            canUpdateFromSources: canUpdateFromSources && page.status === "active",
             updateFromSourcesDisabled: !canUpdateFromSources || storedActionBlocked || redistillMutation.isPending,
           }}
           codeBasis={{ actions: codeBasisActions, onEditToConfirm: startCodeConfirmEdit }}
@@ -2941,7 +3239,16 @@ export default function PageDetail({
           </div>
         )}
 
-        {editing ? (
+        {/* The text stays mounted behind a look, so an edit in progress is kept. */}
+        <div className="page-look-text" hidden={pageLook.shown}>
+        {/* A page the person keeps in a Rules folder: the same header as a
+            "How I work" page, above their own text. */}
+        {!howIWorkPage && page.status === "active" && (
+          <RulesFolderPageHead page={page} onOpenPage={(id) => onPageClick?.(id)} />
+        )}
+        {howIWorkPage ? (
+          <HowIWorkPage page={page} onOpenPage={(id) => onPageClick?.(id)} titleActionsHost={!pageLook.shown && !hideOuterTitleWhileEditing && !renaming ? howIWorkActionsHost : undefined} />
+        ) : editing ? (
           editGate.kind === "checking" ? (
             <div role="status" className="page-editor-notice">
               {t("pageDetail.editor.checking")}
@@ -3191,15 +3498,16 @@ export default function PageDetail({
                     } else showReferencePreview(target, anchor, false);
                   }}
                   onReferencePreview={showReferencePreview}
-                  onWikiPageActivate={(targetId) => {
+                  onWikiPageActivate={(targetId, anchor) => {
                     dismissWikiLinkPreview();
+                    requestPageSection(targetId, anchor?.dataset.wikiHeading);
                     onPageClick?.(targetId);
                   }}
                   onWikiLinkPreview={showWikiLinkPreview}
                   onWikiLinkPreviewLeave={leaveWikiLinkPreview}
                   onDocumentChange={handleDocumentChange}
                   onSave={saveDocument}
-                  onCancel={requestCloseEditor}
+                  onCancel={() => void saveOnEscape()}
                   onStatusChange={(status) => {
                     if (status.ready) onEditorReady?.();
                     handleEditorStatus(
@@ -3224,6 +3532,9 @@ export default function PageDetail({
                       sourceMemory: editorReferenceContext.sourceMemories.get(wikiLinkPreview.target.citation.locator) ?? null,
                       sourcesLoading: pageSourcesLoading },
                   } : wikiLinkPreview}
+                  citationWriter={wikiLinkPreview?.target.kind === "citation"
+                    ? writerByOccurrence.get(wikiLinkPreview.target.citation.occurrence) ?? null
+                    : null}
                   onDismiss={dismissWikiLinkPreview}
                   onOpenPage={(targetId) => onPageClick?.(targetId)}
                   onOpenMemory={openSourceMemory}
@@ -3293,6 +3604,7 @@ export default function PageDetail({
             </ReferenceNavigationProvider>
           </div>
         )}
+        </div>
       </DetailReadingFrame>
 
       <div aria-hidden={!canvasWorkspaceExpanded} className="page-detail-canvas-workspace-host" ref={setCanvasWorkspaceHost} />
@@ -3320,25 +3632,27 @@ export default function PageDetail({
             <SourceDocumentReader readingSessionKey={readingSessionKey} key={`${pageId}:${pdfPreview.source_id}`} file={pdfPreview} space={page.space ?? undefined} citation={pdfCitation?.pageId === pageId && pdfCitation.sourceId === pdfPreview.source_id ? pdfCitation.citation : undefined} />
           </div>}
           {!pdfPreviewOpen && (showCanvas ? <PageCanvas key={pageId} pageId={pageId} pageTitle={page.title} labelOverrides={labelOverrides}
-            onMemoryClick={onMemoryClick} onPageClick={onPageClick} onEntityClick={onEntityClick} />
+            onMemoryClick={onMemoryClick} onPageClick={onPageClick} onEntityClick={onEntityClick} onSectionClick={showPageLine} pageEditDirty={editDirty}
+            onOpenPageMap={onPageClick ? (id) => { openPageMapOnVisit(queryClient, id, exampleWiki); (onReplacePage ?? onPageClick)(id); } : undefined}
+            onShowBigMap={onOpenGraph ? () => onOpenGraph(pageId) : undefined} />
             : <DetailInfoContent className="note-inspector-info">
           {pageHasTwoLengths && <SummaryViewSwitch
             on={pageLength === "short"}
             onChange={(on) => choosePageLength(on ? "short" : "full")}
           />}
-          <InfoAction
+          {!web && <InfoAction
             label={t("pageDetail.markPageReviewed")}
             description={reviewSupported ? t("infoActions.reviewPageHint") : reviewUnavailableReason}
             active={cutoverLive && Boolean(page.truth?.human_reviewed)}
             disabled={storedActionBlocked || !reviewSupported}
             pending={reviewMutation.isPending}
             onClick={() => { void requestStoredPageAction("review"); }}
-          />
+          />}
           <div className="note-info-summary">
           <h3 className="note-info-section-heading">{t("detailInfo.details")}</h3>
           <p className="document-kind-label">{t("knowledgeContext.noteKind")}</p>
             <div className="note-info-dateline">
-              <span className="page-detail-dateline-item">
+              {Number.isFinite(Date.parse((page.creation_kind === "source" || page.creation_kind === "imported" || page.creation_kind === "authored" || page.user_edited) ? page.last_modified : page.last_compiled)) && <span className="page-detail-dateline-item">
                 {/* "Last distilled" only for a page Wenlan distills from its
                     sources. A page someone wrote (authored, which includes every
                     page created with no sources) or edited by hand was not
@@ -3351,7 +3665,7 @@ export default function PageDetail({
                   : t("pageDetail.dateline.lastDistilled", {
                       time: relativeTimeFromISO(page.last_compiled, t),
                     })}
-              </span>
+              </span>}
               {basisRefs.length > 0 || codeBasisRefs.length > 0
                 ? <span className="page-detail-dateline-item">
                   {basisCountLabel(t, sourceCount, basisRefs.length, codeBasisRefs.length)}
@@ -3360,6 +3674,7 @@ export default function PageDetail({
                   {t("pageDetail.dateline.sourceMemories", { count: sourceCount })}
                 </span>}
             </div>
+            <TeamSentLine pageId={page.id} />
             <AiUpdateLine
               key={page.id}
               pageId={page.id}
@@ -3397,7 +3712,10 @@ export default function PageDetail({
           </div>
           {/* The daemon refuses to lock an entity shadow page. The switch is
               the page's review lock (UX-WHO-2). */}
-          {page.creation_kind !== "entity" && <PageLockSwitch
+          {/* The lock is the owner's: a member sees that the page is locked,
+              with no switch. */}
+          {page.creation_kind !== "entity" && teamAccess.member && page.review_required === true && <PageLockedNotice />}
+          {page.creation_kind !== "entity" && !teamAccess.member && <PageLockSwitch
             locked={page.review_required === true}
             pending={reviewLockPending}
             disabled={storedActionBlocked}
@@ -3407,12 +3725,12 @@ export default function PageDetail({
             }}
           />}
           <div className="note-info-sections">
-            <KnowledgeContext standaloneGraph diagramOnly key={pageId} kind="page" id={pageId} title={page.title}
+            {!teamAccess.teamLibrary && <KnowledgeContext standaloneGraph diagramOnly key={pageId} kind="page" id={pageId} title={page.title}
               onOpenGraph={onOpenGraph ? () => onOpenGraph(pageId) : undefined}
               onNavigateMemory={(id) => { setInfoOpen(false); onMemoryClick(id); }}
               onNavigatePage={onPageClick}
               onNavigateEntity={onEntityClick ? (id) => { setInfoOpen(false); onEntityClick(id); } : undefined}
-            />
+            />}
             {hasRail && (
               <div className="flex flex-col gap-4">
                 {pageEntities.length > 0 && (
@@ -3449,10 +3767,10 @@ export default function PageDetail({
               selectionImpacts={page.selection_impacts}
               sources={pageSources}
               inbound={inboundLinks}
-              revisions={pageRevisionEntries}
-              history={pageRevisions?.history}
+              revisions={teamAccess.member && revisionsError ? [] : pageRevisionEntries}
+              history={teamAccess.member && revisionsError ? undefined : pageRevisions?.history}
               revisionsLoading={revisionsLoading}
-              revisionsError={revisionsError}
+              revisionsError={revisionsError && !teamAccess.member}
               onRetryRevisions={() => void refetchRevisions()}
               citations={page.citations}
               citationState={processed.state}
@@ -3464,11 +3782,11 @@ export default function PageDetail({
               onMarkBasis={basisEditable ? markBasis : undefined}
               onUnmarkBasis={basisEditable ? unmarkBasis : undefined}
               codeBasis={codeBasisRefs}
-              onUnmarkCodeBasis={unmarkCodeBasis}
+              onUnmarkCodeBasis={teamAccess.member ? undefined : unmarkCodeBasis}
               shares={shares.data}
               openVersion={openLostVersion}
               onOpenedVersion={clearOpenLostVersion}
-              sourcesAction={page.status === "active" && canUpdateFromSources ? <button
+              sourcesAction={page.status === "active" && canUpdateFromSources && !teamAccess.member ? <button
                 className="note-info-sources-action"
                 disabled={storedActionBlocked || redistillMutation.isPending}
                 aria-busy={redistillMutation.isPending}

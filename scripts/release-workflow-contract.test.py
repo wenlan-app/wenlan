@@ -143,9 +143,22 @@ def contract_violations(
     ]:
         if marker not in release_please:
             violations.append(f"release-please concurrency omits {marker!r}")
-    for job in ["route-main", "maintain-release-pr", "create-validated-tag"]:
+    for job in ["route-main", "create-validated-tag"]:
         if not job_body(release_please, job):
             violations.append(f"release-please omits hybrid route job {job!r}")
+    release_please_jobs = release_please.partition("\njobs:\n")[2]
+    if job_body(release_please, "maintain-release-pr") or len(
+        re.findall(r"^  [A-Za-z0-9_-]+:\n", release_please_jobs, re.MULTILINE)
+    ) != 2:
+        violations.append(
+            "release-please job inventory is not exactly route plus validated tag"
+            " (the Release PR syncs nightly and on demand, not after every merge)"
+        )
+    if "googleapis/release-please-action" in release_please:
+        violations.append(
+            "release-please.yml runs release-please-action"
+            " (Release PR sync belongs only in release-pr-maintenance.yml)"
+        )
     route = job_body(release_please, "route-main")
     for marker in [
         "github.event.workflow_run.event == 'push'",
@@ -157,21 +170,8 @@ def contract_violations(
     ]:
         if marker not in route:
             violations.append(f"release-please main route omits {marker!r}")
-    maintain = job_body(release_please, "maintain-release-pr")
-    for marker in [
-        "needs.route-main.outputs.state == 'ordinary'",
-        "group: release-pr-maintenance-main",
-        "cancel-in-progress: false",
-        "queue: max",
-        "skip-github-release: true",
-        "contents: write",
-        "pull-requests: write",
-    ]:
-        if marker not in maintain:
-            violations.append(f"ordinary release-please path omits PR-only contract {marker!r}")
     for workflow, label, trusted_ref in [
         (fast_maintenance, "fast", "${{ github.sha }}"),
-        (release_please, "fallback", "${{ github.sha }}"),
     ]:
         maintenance_job = job_body(workflow, "maintain-release-pr")
         trusted_checkout = named_step_body(
@@ -254,8 +254,14 @@ def contract_violations(
             if line and not line.startswith("#")
         ]
     )
-    if trigger_lines != ["  push:", "    branches: [main]"]:
-        violations.append("fast release maintenance trigger is not exact main push")
+    if trigger_lines != [
+        "  schedule:",
+        "    - cron: '0 13 * * *'",
+        "  workflow_dispatch:",
+    ]:
+        violations.append(
+            "fast release maintenance trigger is not exact daily schedule plus manual run"
+        )
     fast_job = job_body(fast_maintenance, "maintain-release-pr")
     fast_jobs = fast_maintenance.partition("\njobs:\n")[2]
     if not fast_job or len(re.findall(r"^  [A-Za-z0-9_-]+:\n", fast_jobs, re.MULTILINE)) != 1:
@@ -264,7 +270,8 @@ def contract_violations(
         "group: release-pr-maintenance-main",
         "cancel-in-progress: false",
         "queue: max",
-        "github.event_name == 'push' && github.ref == 'refs/heads/main'",
+        "(github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')"
+        " && github.ref == 'refs/heads/main'",
         "timeout-minutes: 5",
         "contents: read",
         "pull-requests: read",
@@ -282,7 +289,6 @@ def contract_violations(
             violations.append(f"fast release maintenance omits {marker!r}")
     for forbidden in [
         "workflow_run:",
-        "workflow_dispatch:",
         "pull_request:",
         "create-validated-tag",
         "release-promotion.py",
@@ -484,6 +490,9 @@ def contract_violations(
         # replace/re-sign/stage/verify, and 20 of margin. Raise the action's
         # wait and this moves with it.
         "app-bundle-windows": 165,
+        # A cold compile of the app and its three sidecars, both packages and
+        # the launch smoke, with room for a slow runner; no human wait in it.
+        "app-bundle-linux": 90,
     }.items():
         if not re.search(
             rf"^    timeout-minutes: {timeout}\s*$",
@@ -499,6 +508,7 @@ def contract_violations(
         "prepare-release",
         "app-bundle",
         "app-bundle-windows",
+        "app-bundle-linux",
         "promote-assets",
         "promote-app-assets",
         "docker",
@@ -511,6 +521,8 @@ def contract_violations(
         violations.append("release preparation can start before receipt-derived tag binding")
     if "    needs: [resolve-promotion, bind-release-tag]" not in job_body(release, "app-bundle-windows"):
         violations.append("Windows app bundling can start before receipt-derived tag binding")
+    if "    needs: [resolve-promotion, bind-release-tag]" not in job_body(release, "app-bundle-linux"):
+        violations.append("Linux app bundling can start before receipt-derived tag binding")
     # The CLI wrappers and the desktop app are promoted by two jobs on
     # purpose. Only the app job waits on the desktop builds, so a failed
     # Windows bundle no longer skips Docker, npm, crates and Homebrew with it.
@@ -525,12 +537,12 @@ def contract_violations(
             "CLI asset publication waits on a desktop app build again; a failed "
             "Windows bundle would take the whole release down with it"
         )
-    if "    needs: [resolve-promotion, bind-release-tag, prepare-release, app-bundle, app-bundle-windows]" not in job_body(
+    if "    needs: [resolve-promotion, bind-release-tag, prepare-release, app-bundle, app-bundle-windows, app-bundle-linux]" not in job_body(
         release, "promote-app-assets"
     ):
         violations.append(
             "desktop app promotion bypasses receipt resolution, tag binding, "
-            "the prerelease gate, or one of the two app bundles"
+            "the prerelease gate, or one of the three app bundles"
         )
     resolve = job_body(release, "resolve-promotion")
     for marker in [
@@ -553,6 +565,7 @@ def contract_violations(
         "bind-release-tag",
         "app-bundle",
         "app-bundle-windows",
+        "app-bundle-linux",
         "promote-assets",
         "promote-app-assets",
         "docker",
@@ -602,7 +615,10 @@ def contract_violations(
     ]
     for marker in [
         'url "https://github.com/wenlan-app/wenlan/releases/download/vVERSION_PLACEHOLDER/wenlan-darwin-arm64.tar.gz"',
-        'bin.install "wenlan", "wenlan-server"',
+        'bin.install "wenlan", "wenlan-tray"',
+        'libexec.install "wenlan-server", "wenlan-mcp"',
+        'bin.install_symlink libexec/"wenlan-server"',
+        'assert_match "wenlan-mcp", shell_output("#{libexec}/wenlan-mcp --help")',
         'assert_match "wenlan-server", shell_output("#{bin}/wenlan-server --help")',
     ]:
         if marker not in active_formula:
@@ -618,11 +634,13 @@ def contract_violations(
 
     app_bundle = job_body(release, "app-bundle")
     app_bundle_windows = job_body(release, "app-bundle-windows")
+    app_bundle_linux = job_body(release, "app-bundle-linux")
     if "tauri-action" in release:
         violations.append("app bundling must build directly, never via tauri-action")
     for job_name, job in [
         ("app-bundle", app_bundle),
         ("app-bundle-windows", app_bundle_windows),
+        ("app-bundle-linux", app_bundle_linux),
     ]:
         if "contents: read" not in job:
             violations.append(
@@ -630,12 +648,14 @@ def contract_violations(
             )
         if "TAURI_SIGNING_PRIVATE_KEY" not in job:
             violations.append(f"{job_name} job omits the Tauri updater signing key")
-    # The signing key belongs to the two jobs that build a signed bundle and
+    # The signing key belongs to the three jobs that build a signed bundle and
     # nowhere else. Counting occurrences catches a leak into a job that has no
     # business holding it, which a containment check on one job would miss.
     if release.count("TAURI_SIGNING_PRIVATE_KEY") != app_bundle.count(
         "TAURI_SIGNING_PRIVATE_KEY"
-    ) + app_bundle_windows.count("TAURI_SIGNING_PRIVATE_KEY"):
+    ) + app_bundle_windows.count("TAURI_SIGNING_PRIVATE_KEY") + app_bundle_linux.count(
+        "TAURI_SIGNING_PRIVATE_KEY"
+    ):
         violations.append("Tauri signing key leaks outside the app bundling jobs")
     # An installer that omits what the daemon dynamically loads installs fine
     # and then fails on first use, so the release path proves the payload
@@ -649,14 +669,32 @@ def contract_violations(
             violations.append(
                 f"Windows app bundling does not prove its installer payload: {marker!r}"
             )
+    # Same for Linux: both packages must carry the sidecars and the AppImage
+    # must actually open and start its daemon before anything is staged.
+    verify_idx = app_bundle_linux.find("scripts/verify-linux-app-bundle.sh")
+    stage_idx = app_bundle_linux.find("Stage Linux app bundle assets and checksums")
+    if verify_idx == -1 or stage_idx == -1 or verify_idx > stage_idx:
+        violations.append(
+            "Linux app bundling does not prove its packages open and start the daemon before staging"
+        )
     promote_app = job_body(release, "promote-app-assets")
-    for marker in ["latest.json", "darwin-aarch64-app", "windows-x86_64"]:
+    for marker in [
+        "latest.json",
+        "darwin-aarch64-app",
+        "windows-x86_64",
+        "linux-x86_64-appimage",
+        "linux-x86_64-deb",
+    ]:
         if marker not in promote_app:
             violations.append(f"desktop app promotion omits updater manifest {marker!r}")
     for marker in [
         "needs.app-bundle.outputs.dmg_sha256",
         "needs.app-bundle-windows.outputs.setup_sha256",
         "needs.app-bundle-windows.outputs.sig_sha256",
+        "needs.app-bundle-linux.outputs.appimage_sha256",
+        "needs.app-bundle-linux.outputs.appimage_sig_sha256",
+        "needs.app-bundle-linux.outputs.deb_sha256",
+        "needs.app-bundle-linux.outputs.deb_sig_sha256",
     ]:
         if marker not in promote_app:
             violations.append(
@@ -845,7 +883,8 @@ def fastembed_artifact_demand_violations(ci: str) -> list[str]:
         "(steps.test-plan.outputs.rust-ci-required == 'true' || "
         "((github.event_name == 'workflow_dispatch' || "
         f"startsWith(github.head_ref, '{branch_prefix}') || "
-        "steps.filter.outputs.release-preflight == 'true') && "
+        "(github.event_name != 'pull_request' && "
+        "steps.filter.outputs.release-preflight == 'true')) && "
         "contains(steps.release-preflight-targets.outputs.release-preflight-targets, "
         "'x86_64-pc-windows-msvc')))"
     )
@@ -863,6 +902,8 @@ def fastembed_artifact_demand_violations(ci: str) -> list[str]:
             # label, promoted, Rust, filter, event, head, Windows matrix, expected
             ("app-only main push", False, False, True, "push", "", True, True),
             ("ordinary app PR", False, False, True, "pull_request", "codex/app", False, False),
+            ("release-sensitive ordinary PR (preflight waits for the queue)", False, False, True, "pull_request", "codex/release", True, False),
+            ("release-sensitive merge queue", False, False, True, "merge_group", "", True, True),
             ("docs-only main (job disabled)", False, False, False, "push", "", True, False),
             ("Rust test partitions", False, True, False, "pull_request", "codex/core", False, True),
             ("manual Windows preflight", False, False, False, "workflow_dispatch", "", True, True),
@@ -1560,6 +1601,15 @@ def candidate_observer_contract_violations(
     indices = [producer.find(f"- name: {name}") for name in producer_steps]
     if any(index < 0 for index in indices) or indices != sorted(indices):
         violations.append("candidate producer does not package, smoke, manifest, then upload in order")
+    rehearsal = named_step_body(producer, "Rehearse release archive packaging")
+    if (
+        f'if: "!({exact_gate})"' not in rehearsal
+        or "scripts/package-release-artifacts.py" not in rehearsal
+        or "--output-dir dist" not in rehearsal
+        or "upload-artifact" in rehearsal
+        or producer.find("- name: Rehearse release archive packaging") > indices[0]
+    ):
+        violations.append("non-release preflight does not rehearse release packaging before the candidate producer")
     checkout = re.search(
         r"uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6\n"
         r"\s+with:\n(?P<body>.*?)(?=\n\s+- uses:|\n\s+- name:)",
@@ -1871,6 +1921,7 @@ def trusted_candidate_gate_violations(
         "test",
         "mcp-platform",
         "canonical-acceptance",
+        "linux-integration",
         "contract-integration",
     ]:
         body = job_body(ci, job)
@@ -2678,6 +2729,145 @@ def desktop_link_behaviour_violations(release: str) -> list[str]:
     return violations
 
 
+RELEASE_BODY_STEP = "Compose release body"
+RELEASE_BODY_CHANGELOG = """# Changelog
+
+## [9.9.9](https://example.invalid/compare/v9.9.8...v9.9.9) (2026-12-11)
+
+### Bug Fixes
+
+* **app:** something
+
+## [9.9.8](https://example.invalid) (2026-12-01)
+
+* older
+"""
+RELEASE_BODY_GIT_STUB = """
+git() {
+  if [[ "$1" == "tag" ]]; then printf 'v9.9.9\nv9.9.8\n'; return 0; fi
+  echo "git stub: unexpected $*" >&2
+  return 9
+}
+"""
+
+
+class ReleaseBodyCase(NamedTuple):
+    description: str
+    highlights: str | None
+    status: int
+    ordered: tuple[str, ...] = ()
+    forbid: tuple[str, ...] = ()
+    expect_output: str = ""
+
+
+RELEASE_BODY_TRUTH_TABLE: tuple[ReleaseBodyCase, ...] = (
+    ReleaseBodyCase(
+        "puts reviewed highlights above the changelog and the install steps",
+        "## Highlights\r\n\r\n- **Teams.** Rules reach teammates.\r\n",
+        0,
+        ordered=("## Highlights", "**Teams.**", "## What's Changed", "* **app:** something", "## Install"),
+        forbid=("\r",),
+    ),
+    ReleaseBodyCase(
+        "keeps the generated changelog alone when there are no highlights",
+        None,
+        0,
+        ordered=("## What's Changed", "* **app:** something", "## Install"),
+        forbid=("## Highlights", "* older"),
+        expect_output="changelog only",
+    ),
+    ReleaseBodyCase(
+        "refuses highlights that carry their own Install heading",
+        "## Highlights\n\n## Install\n\nnpx something\n",
+        1,
+        expect_output="exactly one of each",
+    ),
+    ReleaseBodyCase(
+        "refuses highlights that carry their own What's Changed heading",
+        "## Highlights\n\n## What's Changed\n\n* more\n",
+        1,
+        expect_output="exactly one of each",
+    ),
+    ReleaseBodyCase(
+        "refuses a CRLF Install heading with trailing spaces too",
+        "## Highlights\r\n\r\n## Install  \r\n",
+        1,
+        expect_output="exactly one of each",
+    ),
+    ReleaseBodyCase(
+        "leaves a blank line after highlights with no final newline",
+        "## Highlights\n\n- last line",
+        0,
+        ordered=("- last line\n\n## What's Changed",),
+    ),
+)
+
+
+def release_body_script(release: str) -> str:
+    job = job_body(release, "prepare-release")
+    if not job:
+        raise AssertionError("release.yml has no prepare-release job")
+    step = named_step_body(job, RELEASE_BODY_STEP)
+    match = re.search(r"^[ ]*run: \|\n(?P<body>.*)\Z", step, re.MULTILINE | re.DOTALL)
+    if not match:
+        raise AssertionError(f"{RELEASE_BODY_STEP!r} has no `run: |` block")
+    body = match.group("body").split("\n")
+    indent = len(body[0]) - len(body[0].lstrip())
+    return "\n".join(line[indent:] if len(line) >= indent else line for line in body)
+
+
+def release_body_behaviour_violations(release: str) -> list[str]:
+    """Run the shipped compose step with and without reviewed highlights."""
+    script = release_body_script(release)
+    violations: list[str] = []
+    for case in RELEASE_BODY_TRUTH_TABLE:
+        with tempfile.TemporaryDirectory() as work:
+            Path(work, "CHANGELOG.md").write_bytes(RELEASE_BODY_CHANGELOG.encode("utf-8"))
+            if case.highlights is not None:
+                os.makedirs(os.path.join(work, "docs", "release-notes"))
+                Path(work, "docs", "release-notes", "9.9.9.md").write_bytes(
+                    case.highlights.encode("utf-8")
+                )
+            result = subprocess.run(
+                [posix_bash(), "-e", "-c", RELEASE_BODY_GIT_STUB + script],
+                cwd=work,
+                env={
+                    "PATH": os.environ.get("PATH", ""),
+                    "TMPDIR": work.replace("\\", "/"),
+                    "RELEASE_TAG": "v9.9.9",
+                },
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                check=False,
+            )
+            output = (result.stdout or "") + (result.stderr or "")
+            body_path = Path(work, "release-body.md")
+            written = body_path.read_bytes().decode("utf-8") if body_path.exists() else ""
+        label = f"release body: {case.description}"
+        if result.returncode != case.status:
+            violations.append(
+                f"{label}: expected exit {case.status}, got {result.returncode}; "
+                f"output={output.strip()[:600]!r}"
+            )
+            continue
+        if case.expect_output and case.expect_output not in output:
+            violations.append(f"{label}: never said {case.expect_output!r}; output={output.strip()[:600]!r}")
+        for needle in case.forbid:
+            if needle in written:
+                violations.append(f"{label}: the notes should not contain {needle!r}")
+        cursor = -1
+        for needle in case.ordered:
+            found = written.find(needle, cursor + 1)
+            if found < 0:
+                violations.append(f"{label}: no {needle!r} after the text that must precede it")
+                break
+            cursor = found
+        if case.status == 0 and written.count("## Install") != 1:
+            violations.append(f"{label}: expected exactly one '## Install' heading")
+    return violations
+
+
 def awk_compares_crlf_lines_intact() -> bool:
     """Whether this machine's awk sees the CR at the end of a CRLF line.
 
@@ -3426,6 +3616,7 @@ SIGNPATH_STATUS_MUTATIONS: tuple[tuple[str, str, frozenset[str], str], ...] = (
         '                    elif type == "object" then\n'
         '                      if (.values | type) == "array" then (.values | length)\n'
         '                      elif (.items | type) == "array" then (.items | length)\n'
+        '                      elif (.signingRequests | type) == "array" then (.signingRequests | length)\n'
         '                      else empty end\n'
         '                    else empty end',
         '                    if type == "object" then (.values // .items // [])\n'
@@ -4953,6 +5144,18 @@ def apple_stapler_retry_contract_violations(release: str) -> list[str]:
                 violations.append(f"Apple ticket proof missing or reordered in {step_name}: {marker}")
                 break
             position = found + len(marker)
+    precheck = named_step_body(job, "Check Apple notary account before building")
+    if not precheck:
+        violations.append("Apple notary account precheck step missing")
+    else:
+        if "if: env.APPLE_NOTARIZATION_CONFIGURED == 'true'" not in precheck:
+            violations.append("Apple notary precheck is not gated by notarization configuration")
+        if "xcrun notarytool history" not in precheck or "exit 1" not in precheck:
+            violations.append("Apple notary precheck does not fail on a refused account")
+        if job.find("- name: Check Apple notary account before building") > job.find(
+            "- name: Build macOS desktop app bundle"
+        ):
+            violations.append("Apple notary precheck runs after the build")
     notarize = named_step_body(job, "Notarize and staple the DMG")
     for marker in ["xcrun notarytool submit", "status: Accepted"]:
         if marker not in notarize:
@@ -5115,6 +5318,67 @@ fi
     return violations
 
 
+PREBUILT_SIDECAR_JOBS = (
+    ("app-bundle", "Build macOS desktop app bundle", "aarch64-apple-darwin"),
+    ("app-bundle-windows", "Build Windows desktop app bundle", "x86_64-pc-windows-msvc"),
+    ("app-bundle-linux", "Build Linux desktop app bundle", "x86_64-unknown-linux-gnu"),
+)
+STAGE_SIDECARS_STEP = "Stage the tested release binaries as sidecars"
+
+
+def prebuilt_sidecar_contract_violations(release: str, tauri_conf: str) -> list[str]:
+    """Each desktop bundle ships the tested release binaries as its sidecars.
+
+    The build step must forbid the hook from compiling them, the staging step
+    must run first and put them where the hook looks (the build's own
+    TARGET_TRIPLE), and the staging scripts must come from this run's control
+    checkout without credentials.
+    """
+
+    violations: list[str] = []
+    for job_name, build_step, triple in PREBUILT_SIDECAR_JOBS:
+        job = job_body(release, job_name)
+        build = named_step_body(job, build_step)
+        stage = named_step_body(job, STAGE_SIDECARS_STEP)
+        if not build or not stage:
+            violations.append(f"{job_name} lacks its sidecar staging or build step")
+            continue
+        if 'WENLAN_SIDECARS_PREBUILT: "1"' not in build:
+            violations.append(f"{job_name} build may compile the sidecars again")
+        if f"TARGET_TRIPLE: {triple}" not in build:
+            violations.append(f"{job_name} build does not set TARGET_TRIPLE {triple}")
+        if job.find(f"- name: {STAGE_SIDECARS_STEP}") > job.find(f"- name: {build_step}"):
+            violations.append(f"{job_name} stages its sidecars after the build")
+        if f"--target {triple}" not in stage or f'--dest "target/{triple}/release"' not in stage:
+            violations.append(f"{job_name} stages sidecars for another target or directory")
+        if ".release-control/scripts/release-promotion.py download-assets" not in stage:
+            violations.append(f"{job_name} stages sidecars without the receipt-checked download")
+        checkout = re.search(
+            r"- name: Check out release control scripts\n(?P<body>.*?)(?=\n      - )",
+            job,
+            re.DOTALL,
+        )
+        if (
+            checkout is None
+            or "ref: ${{ github.sha }}" not in checkout.group("body")
+            or "persist-credentials: false" not in checkout.group("body")
+            or "path: .release-control" not in checkout.group("body")
+        ):
+            violations.append(f"{job_name} control checkout is not this run's SHA without credentials")
+        permissions = job.split("    steps:", 1)[0]
+        if "actions: read" not in permissions:
+            violations.append(f"{job_name} cannot read the validated release archives")
+    stage_script = Path(__file__).with_name("stage-validated-sidecars.py").read_text(encoding="utf-8")
+    sidecars = re.search(r"^SIDECARS = \((?P<names>[^)]*)\)", stage_script, re.MULTILINE)
+    external = json.loads(tauri_conf).get("bundle", {}).get("externalBin", [])
+    staged = sorted(re.findall(r'"([^"]+)"', sidecars.group("names"))) if sidecars else []
+    if staged != sorted(Path(entry).name for entry in external):
+        violations.append(
+            f"staged sidecars {staged} differ from Tauri externalBin {external}"
+        )
+    return violations
+
+
 def main() -> None:
     publish_helper_tests = subprocess.run(
         [sys.executable, str(PUBLISH_CRATE_TEST_PATH)],
@@ -5144,10 +5408,24 @@ def main() -> None:
     )
     violations.extend(windows_recipe_drift_violations(ci, release))
     violations.extend(desktop_link_order_violations(release))
+    violations.extend(release_body_behaviour_violations(release))
     violations.extend(apple_stapler_retry_contract_violations(release))
     violations.extend(candidate_observer_contract_violations(ci, observer, validator, archive))
     violations.extend(trusted_candidate_gate_violations(ci, classifier, validator))
     violations.extend(signpath_status_violations())
+    tauri_conf = (Path(__file__).resolve().parents[1] / "app/tauri.conf.json").read_text(encoding="utf-8")
+    violations.extend(prebuilt_sidecar_contract_violations(release, tauri_conf))
+    for needle, mutant, label in [
+        ('          WENLAN_SIDECARS_PREBUILT: "1"\n', "", "build may compile the sidecars again"),
+        ("--target x86_64-pc-windows-msvc \\\n", "--target x86_64-unknown-linux-gnu \\\n", "another target"),
+        ("      # actions: read downloads the validated release archives.\n      actions: read\n", "", "cannot read the validated"),
+    ]:
+        if needle not in release:
+            violations.append(f"prebuilt sidecar mutation anchor missing: {needle!r}")
+            continue
+        caught = prebuilt_sidecar_contract_violations(release.replace(needle, mutant, 1), tauri_conf)
+        if not any(label in v for v in caught):
+            violations.append(f"prebuilt sidecar contract misses mutation: {label}")
     if violations:
         raise AssertionError("release workflow contract drift:\n" + "\n".join(violations))
 
@@ -5207,9 +5485,16 @@ def main() -> None:
             "ci",
         ),
         (
-            "skip-github-release: true",
-            "skip-github-release: false",
-            "PR-only contract",
+            "  create-validated-tag:\n",
+            "  maintain-release-pr:\n    if: false\n\n  create-validated-tag:\n",
+            "release-please job inventory is not exactly route plus validated tag",
+            "release_please",
+        ),
+        (
+            "      - name: Verify observed main CI identity\n",
+            "      - uses: googleapis/release-please-action@0dfd8538845b8e92600d271a895a5372865d4062 # v5\n"
+            "      - name: Verify observed main CI identity\n",
+            "release-please.yml runs release-please-action",
             "release_please",
         ),
         (
@@ -5225,9 +5510,33 @@ def main() -> None:
             "release_please_config",
         ),
         (
-            "  push:\n    branches: [main]",
-            "  workflow_dispatch:\n    branches: [main]",
-            "exact main push",
+            "  schedule:\n    - cron: '0 13 * * *'\n  workflow_dispatch:\n",
+            "  push:\n    branches: [main]\n",
+            "exact daily schedule plus manual run",
+            "fast_maintenance",
+        ),
+        (
+            "    - cron: '0 13 * * *'\n",
+            "    - cron: '*/5 * * * *'\n",
+            "exact daily schedule plus manual run",
+            "fast_maintenance",
+        ),
+        (
+            "  workflow_dispatch:\n",
+            "  workflow_dispatch:\n  push:\n    branches: [main]\n",
+            "exact daily schedule plus manual run",
+            "fast_maintenance",
+        ),
+        (
+            "&& github.ref == 'refs/heads/main'",
+            "&& github.ref != ''",
+            "fast release maintenance omits",
+            "fast_maintenance",
+        ),
+        (
+            "          ref: ${{ github.sha }}\n",
+            "          ref: refs/heads/main\n",
+            "fast maintenance trusted checkout omits",
             "fast_maintenance",
         ),
         (
@@ -5306,21 +5615,6 @@ def main() -> None:
             "github.event.workflow_run.conclusion == 'success'",
             "github.event.workflow_run.conclusion != 'success'",
             "release-please main route omits",
-            "release_please",
-        ),
-        (
-            "      - name: Checkout trusted release PR synchronizer\n"
-            "        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6\n"
-            "        with:\n"
-            "          # workflow_run's github.sha is the immutable default-branch commit\n"
-            "          # that owns this privileged workflow. The observed CI head may be an\n"
-            "          # older main commit that predates the synchronizer itself.\n"
-            "          ref: ${{ github.sha }}",
-            "      - name: Checkout trusted release PR synchronizer\n"
-            "        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6\n"
-            "        with:\n"
-            "          ref: ${{ github.event.workflow_run.head_sha }}",
-            "fallback maintenance trusted checkout omits",
             "release_please",
         ),
         (
@@ -5419,8 +5713,14 @@ def main() -> None:
         # into a comment, or only the URL pointing back at the CLI-only
         # archive, must each be caught on its own.
         (
-            '              bin.install "wenlan", "wenlan-server"',
-            '              # bin.install "wenlan", "wenlan-server"\n              bin.install "wenlan"',
+            '              libexec.install "wenlan-server", "wenlan-mcp"',
+            '              # libexec.install "wenlan-server", "wenlan-mcp"',
+            "Homebrew wenlan formula omits 'libexec.install",
+            "release",
+        ),
+        (
+            '              bin.install "wenlan", "wenlan-tray"',
+            '              # bin.install "wenlan", "wenlan-tray"\n              bin.install "wenlan"',
             "Homebrew wenlan formula omits 'bin.install",
             "release",
         ),

@@ -1,0 +1,94 @@
+name: Main red alert
+
+# A red main used to go unnoticed: on 2026-12-10 the first failure showed
+# 15 minutes after the merge and main stayed red for 18 hours while about 21
+# more PRs landed on top. After every finished CI run on main, this keeps one
+# "Main is red" issue in step with main: opened (or updated when different
+# jobs fail) on a failed run, closed on the next green run. Only the newest
+# finished run on main counts. Cancelled runs say
+# nothing about main and are ignored. Opening this issue is by design
+# (AGENTS.md, "Git and release").
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: read
+  issues: write
+
+concurrency:
+  group: main-red-alert
+  cancel-in-progress: false
+
+jobs:
+  alert:
+    name: keep the main-is-red issue current
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_branch == 'main' &&
+      (github.event.workflow_run.conclusion == 'failure' ||
+       github.event.workflow_run.conclusion == 'success')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Update the issue
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_ATTEMPT: ${{ github.event.workflow_run.run_attempt }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          CONCLUSION: ${{ github.event.workflow_run.conclusion }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_CREATED: ${{ github.event.workflow_run.created_at }}
+        run: |
+          set -euo pipefail
+          title="Main is red"
+          bot="github-actions[bot]"
+          # Only this workflow's own issue counts; a same-titled issue anyone
+          # else opens is ignored.
+          number="$(gh api --method GET "repos/$GITHUB_REPOSITORY/issues" -f state=open -f creator="$bot" -f per_page=100 \
+            --jq "[.[] | select(.title == \"$title\" and (.pull_request | not))][0].number // empty")"
+          # Only the newest finished main run speaks for main: an older run (or
+          # a rerun of one) finishing late must not reopen or close the issue.
+          newer="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs" \
+            -f branch=main -f event=push -f status=completed -f per_page=50 \
+            --jq "[.workflow_runs[] | select((.conclusion == \"success\" or .conclusion == \"failure\") and .created_at > \"$RUN_CREATED\")] | max_by(.created_at) | .id // empty")"
+          if [ -n "$newer" ]; then
+            echo "A newer finished main run ($newer) already speaks for main; nothing to do."
+            exit 0
+          fi
+          if [ "$CONCLUSION" = "success" ]; then
+            if [ -z "$number" ]; then exit 0; fi
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" \
+              -f body="Main is green again at ${HEAD_SHA:0:8} ($RUN_URL), so this closes." --jq .html_url
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/issues/$number" \
+              -f state=closed -f state_reason=completed --jq .html_url
+            exit 0
+          fi
+          failed="$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT/jobs?per_page=100" \
+            --jq '[.jobs[] | select((.conclusion | IN("success", "skipped", "neutral") | not) and .name != "conclusion") | .name] | sort | join(", ")')"
+          if [ -z "$failed" ]; then failed="conclusion"; fi
+          subject="$(gh api "repos/$GITHUB_REPOSITORY/commits/$HEAD_SHA" --jq '.commit.message | split("\n")[0]')"
+          marker="<!-- failing: $failed -->"
+          body="$(printf '%s\n\nFailing on main at %s (`%s`): %s\n\n%s\n\nFix forward or revert before more PRs land on top; a red main also blocks the Release PR from reusing main'"'"'s checks.' \
+            "$marker" "${HEAD_SHA:0:8}" "$subject" "$failed" "$RUN_URL")"
+          if [ -z "$number" ]; then
+            gh api --method POST "repos/$GITHUB_REPOSITORY/issues" -f title="$title" -f body="$body" --jq .html_url
+            exit 0
+          fi
+          # One comment per change in what fails, not one per merge on top.
+          # Compare with this workflow's newest report, not with a human reply.
+          last="$(gh api "repos/$GITHUB_REPOSITORY/issues/$number/comments?per_page=100" \
+            --jq "[.[] | select(.user.login == \"$bot\" and (.body | contains(\"<!-- failing: \")))] | last | .body // empty")"
+          if [ -z "$last" ]; then
+            last="$(gh api "repos/$GITHUB_REPOSITORY/issues/$number" --jq .body)"
+          fi
+          if [[ "$last" == *"$marker"* ]]; then
+            echo "Same jobs still failing ($failed); issue #$number already says so."
+            exit 0
+          fi
+          gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$number/comments" -f body="$body" --jq .html_url

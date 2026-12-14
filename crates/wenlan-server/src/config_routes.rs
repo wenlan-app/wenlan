@@ -41,6 +41,7 @@ fn config_to_response(cfg: &config::Config) -> ConfigResponse {
         clipboard_enabled: cfg.clipboard_enabled,
         screen_capture_enabled: cfg.screen_capture_enabled,
         remote_access_enabled: cfg.remote_access_enabled,
+        open_in: cfg.open_in().map(|choice| choice.as_str().to_string()),
         routine_model: cfg.routine_model.clone(),
         synthesis_model: cfg.synthesis_model.clone(),
         external_llm_endpoint: cfg.external_llm_endpoint.clone(),
@@ -56,6 +57,9 @@ fn config_to_response(cfg: &config::Config) -> ConfigResponse {
         ui_language: cfg.ui_language.clone(),
         page_map_auto_suggest: cfg.page_map_auto_suggest,
         chat_check_enabled: cfg.chat_check_enabled,
+        skills_from_library: cfg.skills_from_library,
+        weekly_rules_enabled: cfg.weekly_rules_enabled,
+        space_folders: cfg.space_folders,
     }
 }
 
@@ -70,6 +74,7 @@ pub async fn handle_update_config(
     State(state): State<SharedState>,
     Json(req): Json<UpdateConfigRequest>,
 ) -> Result<Json<ConfigResponse>, ServerError> {
+    let rules_setting_touched = req.skills_from_library.is_some();
     let external_touched = req.external_llm_endpoint.is_some()
         || req.external_llm_model.is_some()
         || req.external_llm_api_key.is_some();
@@ -84,6 +89,7 @@ pub async fn handle_update_config(
         .as_deref()
         .map(validate_synthesis_source)
         .transpose()?;
+    let open_in = req.open_in.as_deref().map(validate_open_in).transpose()?;
     // Everything from the read to the save runs under the config file lock, so
     // a concurrent PUT, source add or sync cannot land between them and be
     // undone by this save. Nothing inside awaits.
@@ -108,6 +114,9 @@ pub async fn handle_update_config(
         }
         if let Some(v) = req.remote_access_enabled {
             cfg.remote_access_enabled = v;
+        }
+        if let Some(value) = open_in {
+            cfg.open_in = value;
         }
         if let Some(v) = req.routine_model {
             cfg.routine_model = Some(v);
@@ -160,6 +169,16 @@ pub async fn handle_update_config(
         if let Some(v) = req.chat_check_enabled {
             cfg.chat_check_enabled = v;
         }
+        if let Some(v) = req.skills_from_library {
+            cfg.skills_from_library = v;
+        }
+        if let Some(v) = req.weekly_rules_enabled {
+            cfg.weekly_rules_enabled = v;
+        }
+        if let Some(v) = req.space_folders {
+            // Once on, pages have moved; turning it off only stops moving more.
+            cfg.space_folders = Some(v);
+        }
         if let Some(enabled) = req.background_ai_enabled {
             cfg.background_ai_enabled = Some(enabled);
         }
@@ -173,6 +192,19 @@ pub async fn handle_update_config(
     if external_touched {
         let mut s = state.write().await;
         apply_external_provider(&mut s, &cfg);
+    }
+    if rules_setting_touched {
+        // Off removes the rules files Wenlan wrote; on writes them again.
+        let (db, page_root) = {
+            let s = state.read().await;
+            (
+                s.db.clone(),
+                s.lint_config.page_root().map(std::path::Path::to_path_buf),
+            )
+        };
+        if let Some(db) = db {
+            crate::skill_grow::sync_rules_files_quietly(&db, page_root.as_deref()).await;
+        }
     }
     Ok(Json(config_to_response(&cfg)))
 }
@@ -263,6 +295,18 @@ fn validate_synthesis_source(v: &str) -> Result<Option<String>, ServerError> {
         "anthropic" | "external" | "on_device" => Ok(Some(v.to_string())),
         other => Err(ServerError::ValidationError(format!(
             "invalid synthesis_source '{other}' (expected anthropic | external | on_device)"
+        ))),
+    }
+}
+
+/// Validate a link-opening preference. `""` and `"auto"` clear it; invalid
+/// values are a bad request because the request's string is not a supported choice.
+fn validate_open_in(v: &str) -> Result<Option<String>, ServerError> {
+    match v {
+        "" | "auto" => Ok(None),
+        "app" | "web" => Ok(Some(v.to_string())),
+        other => Err(ServerError::BadRequest(format!(
+            "invalid open_in '{other}' (expected app | web)"
         ))),
     }
 }
@@ -1843,6 +1887,58 @@ mod external_llm_lifecycle_tests {
         let (status, _) = put_config(&app, serde_json::json!({"everyday_source": "gpt4"})).await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
         assert!(config::load_config().everyday_source.is_none());
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn open_in_config_accepts_app_web_clears_and_rejects_unknown() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let state = std::sync::Arc::new(RwLock::new(ServerState::default()));
+        let app = crate::router::build_router(state);
+
+        let (status, body) = put_config(&app, serde_json::json!({"open_in": "app"})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(config::load_config().open_in(), Some(config::OpenIn::App));
+        assert_eq!(body["open_in"], "app");
+        assert_eq!(get_config(&app).await["open_in"], "app");
+
+        let (status, body) = put_config(&app, serde_json::json!({"open_in": "web"})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(config::load_config().open_in(), Some(config::OpenIn::Web));
+        assert_eq!(body["open_in"], "web");
+
+        // Omission preserves the stored choice.
+        let (status, _) = put_config(&app, serde_json::json!({"clipboard_enabled": true})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(config::load_config().open_in(), Some(config::OpenIn::Web));
+
+        let (status, body) = put_config(&app, serde_json::json!({"open_in": ""})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(config::load_config().open_in.is_none());
+        assert!(body["open_in"].is_null());
+
+        let (status, _) = put_config(&app, serde_json::json!({"open_in": "web"})).await;
+        assert_eq!(status, StatusCode::OK);
+        let (status, body) = put_config(&app, serde_json::json!({"open_in": "auto"})).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(config::load_config().open_in.is_none());
+        assert!(body["open_in"].is_null());
+
+        let (status, _) = put_config(&app, serde_json::json!({"open_in": "unsupported"})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert!(config::load_config().open_in.is_none());
+
+        // Values written by an older or hand-edited config file fail closed to
+        // "unset" for both GET and the UPDATE response.
+        config::update_config(|cfg| {
+            cfg.open_in = Some("unsupported".into());
+            Ok(())
+        })
+        .unwrap();
+        assert!(get_config(&app).await["open_in"].is_null());
     }
 
     #[tokio::test(flavor = "current_thread")]

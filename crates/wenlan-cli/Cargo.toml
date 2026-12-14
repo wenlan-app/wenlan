@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 repository.workspace = true
-description = "Wenlan CLI for setup, service management, and your living wiki."
+description = "Wenlan CLI: set up Wenlan, keep it running, and work with your pages from the terminal."
 default-run = "wenlan"
 publish = false
 
@@ -17,6 +17,7 @@ name = "wenlan"
 path = "src/main.rs"
 
 [dependencies]
+fs2.workspace = true
 wenlan-core = { workspace = true }
 wenlan-types = { workspace = true }
 clap = { version = "4", features = ["derive"] }
@@ -26,7 +27,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 service-manager = { workspace = true }
 sysinfo = { workspace = true }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync"] }
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
 anyhow = "1"
 chrono = { workspace = true }
 uuid = { workspace = true }
@@ -38,6 +39,7 @@ console = "0.15"
 sha2 = { workspace = true }
 tempfile = { workspace = true }
 shlex = "1.3"
+toml_edit = "=0.22.27"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # `background on` reads the existing LaunchAgent plist so it can keep the

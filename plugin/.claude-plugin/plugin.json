@@ -1,8 +1,8 @@
 {
   "name": "wenlan",
   "displayName": "Wenlan",
-  "description": "A living wiki your AI tools write, keep current, and cite. Pages link to their sources and update when those change.",
-  "version": "0.21.4",
+  "description": "Docs, skills and rules your AI tools keep current and work from. Each page links to its sources. Open source, and works with your existing Obsidian vault.",
+  "version": "0.23.3",
   "author": {
     "name": "Qi-Xuan Lu",
     "url": "https://github.com/7xuanlu"

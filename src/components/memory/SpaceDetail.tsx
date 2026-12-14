@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import type { SettingsSection } from "./settings/SettingsSidebar";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
@@ -8,8 +9,8 @@ import {
   listPages,
   updateSpace,
   type Space,
-  type IndexedFileInfo,
 } from "../../lib/tauri";
+import { SpaceBrief } from "./space-detail/SpaceBrief";
 import { SpaceProjectContent } from "./space-detail/SpaceProjectContent";
 import { SpaceDossierHeader } from "./space-detail/SpaceDossierHeader";
 import { RepoWikiButton } from "./space-detail/RepoWikiButton";
@@ -19,11 +20,19 @@ import {
 } from "./space-detail/model";
 import { useUnobstructedContentWidth } from "./useUnobstructedContentWidth";
 import { ShareDialog } from "./sharing/ShareDialog";
+import { useCanShare } from "./sharing/team";
 import { SharedWithLine } from "./sharing/SharedWithLine";
+import { SpaceRecentChanges } from "./space-detail/SpaceRecentChanges";
 import { spaceShare, useShares } from "./sharing/sharing";
+import { SpaceRulesAsk } from "./skills/SpaceRulesAsk";
+import { SpaceAppliesHere } from "./skills/SpaceAppliesHere";
+import { RepoMark } from "./spaces/RepoMark";
 import "./space-detail/space-detail-header.css";
 import "./space-detail/space-detail.css";
 import "./pages/pageActions.css";
+import { isWebBuild } from "../../web/runtime";
+import { isTeamMemberMode } from "../../web/team";
+import { useTeamAccess } from "../../web/teamAccess";
 
 export type SpaceDetailProps = {
   readonly copy?: SpaceDetailCopy;
@@ -32,12 +41,16 @@ export type SpaceDetailProps = {
   readonly onSpaceLoaded?: (space: Space) => void;
   readonly onSpaceRenamed?: (space: Pick<Space, "id" | "name">) => void;
   readonly onReviewAll?: () => void;
+  /** Opens the big map on this Space alone, with its regions drawn. */
+  readonly onOpenGraph?: (space: string) => void;
   readonly onCreatePage?: (space: string) => void;
   readonly onSelectPage: (pageId: string) => void;
-  readonly onOpenSource?: (file: IndexedFileInfo) => void;
   readonly onRegisterFlush?: (flush: (() => Promise<boolean>) | null) => void;
   /** Opens Settings, where the name people see is changed. */
-  readonly onOpenSettings?: () => void;
+  readonly onOpenSettings?: (section?: SettingsSection) => void;
+  /** Opens the Rules or the Skills page; without it the Space page leaves "Applies here" out. */
+  readonly onOpenSection?: (section: "rules" | "skills") => void;
+  readonly onOpenSkill?: (name: string) => void;
   readonly spaceName: string;
 };
 
@@ -53,13 +66,18 @@ export default function SpaceDetail({
   onSpaceLoaded,
   onSpaceRenamed,
   onReviewAll,
+  onOpenGraph,
   onCreatePage,
   onSelectPage,
-  onOpenSource,
   onRegisterFlush,
   onOpenSettings,
+  onOpenSection,
+  onOpenSkill,
   spaceName,
 }: SpaceDetailProps) {
+  const web = isWebBuild();
+  const teamAccess = useTeamAccess();
+  const canShare = useCanShare();
   const queryClient = useQueryClient();
   const shares = useShares();
   const [sharing, setSharing] = useState(false);
@@ -75,12 +93,9 @@ export default function SpaceDetail({
   });
   const reportedSpaceIdRef = useRef<string | null>(null);
   const identityFlushRef = useRef<(() => Promise<boolean>) | null>(null);
-  const previewFlushRef = useRef<(() => Promise<boolean>) | null>(null);
   const registerIdentityFlush = useCallback((flush: (() => Promise<boolean>) | null) => { identityFlushRef.current = flush; }, []);
-  const registerPreviewFlush = useCallback((flush: (() => Promise<boolean>) | null) => { previewFlushRef.current = flush; }, []);
   const flushSpace = useCallback(async () => {
     if (identityFlushRef.current && !await identityFlushRef.current()) return false;
-    if (previewFlushRef.current && !await previewFlushRef.current()) return false;
     return true;
   }, []);
 
@@ -156,49 +171,43 @@ export default function SpaceDetail({
     <SpaceDossierFrame>
       <SpaceDossierHeader
         key={space.id}
-        leadingAction={<RepoWikiButton space={space.name} />}
-        shared={share !== undefined}
-        sharedLine={share && <SharedWithLine share={share} onOpen={() => setSharing(true)} />}
+        leadingAction={web ? undefined : <RepoWikiButton space={space.name} />}
+        shared={!web && share !== undefined}
+        sharedLine={<>{!web && share ? <SharedWithLine share={share} onOpen={() => setSharing(true)} /> : null}<span className="space-dossier-repo"><RepoMark space={space.name} named /></span></>}
         onRegisterFlush={registerIdentityFlush}
         actions={{
           onBack,
-          onDelete: async () => {
-            const flushPreview = previewFlushRef.current;
-            try {
-              if (flushPreview && !await flushPreview()) return;
-            } catch {
-              return;
-            }
+          onDelete: () => {
             deleteMutation.mutate();
           },
           onKeep: () => confirmMutation.mutate(),
           onReviewAll,
-          onShare: () => setSharing(true),
+          onOpenGraph: onOpenGraph ? () => onOpenGraph(space.name) : undefined,
+          onShare: canShare || share ? () => setSharing(true) : undefined,
           onCreatePage: () => onCreatePage?.(space.name),
           onSaveIdentity: async ({ name, description }) => {
-            if (name !== space.name && previewFlushRef.current && !await previewFlushRef.current()) {
-              throw new Error("The source description could not be saved.");
-            }
             await renameMutation.mutateAsync({ newName: name, description });
           },
         }}
         copy={copy}
         mutationError={mutationError}
         space={space}
+        hostedForTeam={share?.hosted === true}
       />
 
+      <SpaceRulesAsk space={space} onOpenPage={onSelectPage} />
+      <SpaceBrief spaceName={space.name} />
+      {onOpenSection && <SpaceAppliesHere space={space.name} pages={pages} onOpenPage={onSelectPage} onOpenSection={onOpenSection} onOpenSkill={onOpenSkill ?? (() => onOpenSection("skills"))} />}
+      {((!web && share) || (isTeamMemberMode() && !teamAccess.teamLibrary)) && <SpaceRecentChanges space={space.name} shares={shares.data} />}
       <SpaceProjectContent
         key={`${space.id}:${space.name}`}
         copy={copy}
         spaceId={space.id}
-        spaceName={space.name}
         pages={pages}
         pagesPending={pagesQuery.isPending}
         pagesError={pagesQuery.isError}
         onRetryPages={() => void pagesQuery.refetch()}
         onSelectPage={onSelectPage}
-        onOpenSource={onOpenSource}
-        onRegisterPreviewFlush={registerPreviewFlush}
         shares={shares.data}
       />
       {sharing && (

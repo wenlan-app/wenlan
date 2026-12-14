@@ -6,6 +6,18 @@ use crate::read_scope::ReadScope;
 use crate::WenlanError;
 use std::collections::{HashMap, HashSet};
 
+/// Read the owner and its active edges together so a move, recreation or
+/// changed link set can be detected before presenting navigation targets.
+#[derive(Debug, PartialEq, Eq)]
+pub struct PageSourceSet {
+    pub scope: ReadScope,
+    pub sources: Vec<wenlan_types::PageSource>,
+    incarnation: String,
+    version: i64,
+}
+
+const SHARED_PAGE_DELETION_PREFIX: &str = "shared_space.deleted:";
+
 fn numbered_conditions(conditions: &[String], start: usize) -> String {
     let mut parameter = start;
     conditions
@@ -91,6 +103,56 @@ fn page_link_label_key(label: &str) -> String {
     label.to_lowercase()
 }
 
+/// The page set a Space shares, applied before filtering, ranking or paging.
+pub(super) fn shared_page_predicate(alias: &str) -> String {
+    member_page_predicate(alias, MemberPageTarget::Published)
+}
+
+#[derive(Clone, Copy)]
+pub enum MemberPageTarget<'a> {
+    Published,
+    OwnedDraft(&'a str),
+    PublishedOrOwnedDraft(&'a str),
+}
+
+fn member_page_predicate(alias: &str, target: MemberPageTarget<'_>) -> String {
+    let personal_rules = super::skill_grow::personal_rule_pages_sql();
+    let master_prefix = crate::rulesync_team::ID_PREFIX;
+    let published = format!("{alias}status IN ('active', 'archived')");
+    let draft = || {
+        format!(
+            "({alias}status = 'draft' AND EXISTS (SELECT 1 FROM page_draft_create_requests r
+           WHERE r.page_id = {alias}id AND r.owner_member_id = ?2))"
+        )
+    };
+    let status = match target {
+        MemberPageTarget::Published => published,
+        MemberPageTarget::OwnedDraft(_) => draft(),
+        MemberPageTarget::PublishedOrOwnedDraft(_) => format!("({published} OR {})", draft()),
+    };
+    format!(
+        "{status} AND {alias}workspace IS NOT NULL AND {alias}workspace != '{unfiled}'
+           AND COALESCE({alias}kind, 'concept') != 'entity'
+           AND COALESCE({alias}creation_kind, 'distilled') NOT IN ('source', 'imported', 'entity')
+           AND NOT (LENGTH({alias}id) = 20 AND {alias}id GLOB 'src_*'
+                    AND SUBSTR({alias}id, 5) NOT GLOB '*[^0-9a-f]*')
+           AND NOT (LENGTH({alias}id) = {master_length} AND SUBSTR({alias}id, 1, {prefix_length}) = '{master_prefix}'
+                    AND SUBSTR({alias}id, {digest_start}) NOT GLOB '*[^0-9a-f]*')
+           AND {alias}id NOT IN (SELECT page_id FROM ({personal_rules}) WHERE page_id IS NOT NULL)",
+        unfiled = super::UNFILED_SPACE_ID,
+        master_length = master_prefix.len() + 64,
+        prefix_length = master_prefix.len(),
+        digest_start = master_prefix.len() + 1,
+    )
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PageReader {
+    Browse,
+    Internal,
+    Shared,
+}
+
 /// One unresolved wikilink, still attached to the page whose body it came from.
 ///
 /// This is the row `list_orphan_link_labels_scoped` throws away:
@@ -107,6 +169,70 @@ pub struct OrphanLinkRow {
 }
 
 impl MemoryDB {
+    /// A member may introduce a new page, or upload to an existing published
+    /// page in their Space. A retired ID remains governed by sync's tombstone.
+    pub async fn member_may_upload_page_version(
+        &self,
+        id: &str,
+        scope: &ReadScope,
+    ) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        let error = |e: libsql::Error| WenlanError::VectorDb(e.to_string());
+        let mut rows = conn
+            .query("SELECT 1 FROM pages WHERE id=?1", [id])
+            .await
+            .map_err(error)?;
+        let exists = rows.next().await.map_err(error)?.is_some();
+        drop(rows);
+        if !exists {
+            return Ok(true);
+        }
+        Self::member_page_access_on(&conn, id, scope, MemberPageTarget::Published).await
+    }
+
+    pub async fn member_can_access_page(
+        &self,
+        id: &str,
+        scope: &ReadScope,
+        target: MemberPageTarget<'_>,
+    ) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        Self::member_page_access_on(&conn, id, scope, target).await
+    }
+
+    /// Run the same predicate as shared reads, inside the write transaction
+    /// when authorizing a mutation. Unscoped use is only for Space discovery.
+    pub(super) async fn member_page_access_on(
+        conn: &libsql::Connection,
+        id: &str,
+        scope: &ReadScope,
+        target: MemberPageTarget<'_>,
+    ) -> Result<bool, WenlanError> {
+        let mut params = vec![libsql::Value::Text(id.to_owned())];
+        match target {
+            MemberPageTarget::OwnedDraft(member)
+            | MemberPageTarget::PublishedOrOwnedDraft(member) => {
+                params.push(libsql::Value::Text(member.to_owned()))
+            }
+            MemberPageTarget::Published => {}
+        }
+        let (binding, value) = page_scope_clause(scope, "p.workspace", params.len() + 1);
+        params.extend(value);
+        let predicate = member_page_predicate("p.", target);
+        let mut rows = conn
+            .query(
+                &format!("SELECT 1 FROM pages p WHERE p.id=?1{binding} AND {predicate}"),
+                params,
+            )
+            .await
+            .map_err(|error| WenlanError::VectorDb(error.to_string()))?;
+        Ok(rows
+            .next()
+            .await
+            .map_err(|error| WenlanError::VectorDb(error.to_string()))?
+            .is_some())
+    }
+
     /// Route-facing Page search. Selected scopes use a workspace predicate in
     /// the same query that ranks and limits candidates; Global preserves the
     /// existing indexed search path.
@@ -122,7 +248,7 @@ impl MemoryDB {
         page_type: Option<&str>,
         scope: &ReadScope,
     ) -> Result<Vec<Page>, WenlanError> {
-        self.search_pages_scoped_inner(query, limit, page_type, scope, true)
+        self.search_pages_scoped_inner(query, limit, page_type, scope, PageReader::Internal)
             .await
     }
 
@@ -138,7 +264,18 @@ impl MemoryDB {
         page_type: Option<&str>,
         scope: &ReadScope,
     ) -> Result<Vec<Page>, WenlanError> {
-        self.search_pages_scoped_inner(query, limit, page_type, scope, false)
+        self.search_pages_scoped_inner(query, limit, page_type, scope, PageReader::Browse)
+            .await
+    }
+
+    pub async fn search_shared_pages_scoped(
+        &self,
+        query: &str,
+        limit: usize,
+        page_type: Option<&str>,
+        scope: &ReadScope,
+    ) -> Result<Vec<Page>, WenlanError> {
+        self.search_pages_scoped_inner(query, limit, page_type, scope, PageReader::Shared)
             .await
     }
 
@@ -148,10 +285,10 @@ impl MemoryDB {
         limit: usize,
         page_type: Option<&str>,
         scope: &ReadScope,
-        fence_entity: bool,
+        reader: PageReader,
     ) -> Result<Vec<Page>, WenlanError> {
-        if matches!(scope, ReadScope::Global) {
-            return if fence_entity {
+        if matches!(scope, ReadScope::Global) && reader != PageReader::Shared {
+            return if reader == PageReader::Internal {
                 self.search_pages(query, limit, page_type).await
             } else {
                 self.search_pages_browse(query, limit, page_type).await
@@ -187,10 +324,10 @@ impl MemoryDB {
         // rows and drops detected and archived ones, matching the Wiki list.
         // In SQL rather than a post-fusion Rust filter so the fence lands
         // before `LIMIT`.
-        conditions.push(if fence_entity {
-            "COALESCE(c.kind, 'concept') != 'entity'".to_string()
-        } else {
-            super::entity_row_browse_predicate("c.")
+        conditions.push(match reader {
+            PageReader::Internal => "COALESCE(c.kind, 'concept') != 'entity'".to_string(),
+            PageReader::Browse => super::entity_row_browse_predicate("c."),
+            PageReader::Shared => shared_page_predicate("c."),
         });
         let mut values = Vec::new();
         super::push_read_scope_filter_folded(scope, "c.workspace", &mut conditions, &mut values);
@@ -207,7 +344,7 @@ impl MemoryDB {
              ORDER BY dist ASC LIMIT ?2"
         );
         let mut vector_params = vec![
-            libsql::Value::Text(vec_str),
+            libsql::Value::Text(vec_str.clone()),
             libsql::Value::Integer(fetch_limit),
         ];
         vector_params.extend(values.clone());
@@ -237,15 +374,28 @@ impl MemoryDB {
             }
         }
 
+        // A page is also found by its closest section (db/page_chunks.rs).
+        if vector_succeeded && super::page_chunks::page_chunk_vectors_enabled() {
+            let chunk_sql = super::page_chunks::page_chunk_vector_sql(&select, &where_clause);
+            let mut chunk_params = vec![
+                libsql::Value::Text(vec_str.clone()),
+                libsql::Value::Integer(fetch_limit),
+            ];
+            chunk_params.extend(values.clone());
+            let chunk_hits =
+                super::page_chunks::page_chunk_vector_hits(&conn, &chunk_sql, chunk_params).await;
+            super::page_chunks::merge_page_chunk_hits(
+                &mut vector_results,
+                chunk_hits,
+                fetch_limit as usize,
+            );
+        }
+
         use crate::retrieval::fts_query::{
-            fts_length_exceeded, fts_recall_hardening_enabled, sanitize_fts_query,
+            fts_recall_hardening_enabled, hardened_page_fts_queries,
         };
         let fts_queries = if fts_recall_hardening_enabled() {
-            if fts_length_exceeded(query, 128) {
-                Vec::new()
-            } else {
-                vec![sanitize_fts_query(query)]
-            }
+            hardened_page_fts_queries(query)
         } else {
             vec![query.to_string(), Self::fts_or_query(query)]
         };
@@ -340,7 +490,28 @@ impl MemoryDB {
         since_ms: Option<i64>,
         scope: &ReadScope,
     ) -> Result<Vec<wenlan_types::RecentActivityItem>, WenlanError> {
-        if matches!(scope, ReadScope::Global) {
+        self.list_recent_page_activity(limit, since_ms, scope, true)
+            .await
+    }
+
+    pub async fn list_recent_shared_pages(
+        &self,
+        limit: i64,
+        since_ms: Option<i64>,
+        scope: &ReadScope,
+    ) -> Result<Vec<wenlan_types::RecentActivityItem>, WenlanError> {
+        self.list_recent_page_activity(limit, since_ms, scope, false)
+            .await
+    }
+
+    async fn list_recent_page_activity(
+        &self,
+        limit: i64,
+        since_ms: Option<i64>,
+        scope: &ReadScope,
+        private: bool,
+    ) -> Result<Vec<wenlan_types::RecentActivityItem>, WenlanError> {
+        if private && matches!(scope, ReadScope::Global) {
             return self.list_recent_pages_with_badges(limit, since_ms).await;
         }
 
@@ -349,22 +520,31 @@ impl MemoryDB {
         // Q1 (stage c): `kind='entity'` dual-write shadow pages appear in this
         // recent-activity listing -- a browse surface, so it reads the unfenced
         // `list_pages_scoped_browse` twin.
-        let pages: Vec<Page> = self
-            .list_pages_scoped_browse("active", limit, 0, scope)
-            .await?;
-        let all_source_ids = pages
-            .iter()
-            .flat_map(|page| page.source_memory_ids.iter().cloned())
-            .collect::<Vec<_>>();
-        let visible_source_ids = self
-            .get_memories_by_source_ids_scoped(&all_source_ids, scope)
-            .await?
-            .into_iter()
-            .map(|memory| memory.source_id)
-            .collect::<HashSet<_>>();
-        let flagged = self
-            .pending_review_memory_ids(&visible_source_ids.iter().cloned().collect::<Vec<String>>())
-            .await?;
+        let pages = if private {
+            self.list_pages_scoped_browse("active", limit, 0, scope)
+                .await?
+        } else {
+            self.list_shared_pages_scoped("active", limit, 0, scope)
+                .await?
+        };
+        let (visible_source_ids, flagged) = if private {
+            let all_source_ids = pages
+                .iter()
+                .flat_map(|page| page.source_memory_ids.iter().cloned())
+                .collect::<Vec<_>>();
+            let visible = self
+                .get_memories_by_source_ids_scoped(&all_source_ids, scope)
+                .await?
+                .into_iter()
+                .map(|memory| memory.source_id)
+                .collect::<HashSet<_>>();
+            let flagged = self
+                .pending_review_memory_ids(&visible.iter().cloned().collect::<Vec<_>>())
+                .await?;
+            (visible, flagged)
+        } else {
+            (HashSet::new(), HashSet::new())
+        };
         let since_rfc = since_ms.and_then(|ms| {
             chrono::DateTime::from_timestamp(ms / 1000, 0).map(|dt| dt.to_rfc3339())
         });
@@ -379,7 +559,24 @@ impl MemoryDB {
                 .cloned()
                 .collect::<Vec<_>>();
             let needs_review = visible_members.iter().any(|id| flagged.contains(id));
-            let badge = if needs_review {
+            let badge = if !private {
+                if since_rfc
+                    .as_ref()
+                    .is_some_and(|since| page.last_modified >= *since)
+                {
+                    let rows = self.list_shared_page_history(&page.id, scope, 2).await?;
+                    if rows
+                        .get(1)
+                        .is_some_and(|previous| previous.version == page.version - 1)
+                    {
+                        ActivityBadge::Revised
+                    } else {
+                        ActivityBadge::New
+                    }
+                } else {
+                    ActivityBadge::None
+                }
+            } else if needs_review {
                 ActivityBadge::NeedsReview
             } else if let Some(ref since) = since_rfc {
                 if page.created_at >= *since {
@@ -450,13 +647,40 @@ impl MemoryDB {
         limit: i64,
         scope: &ReadScope,
     ) -> Result<Vec<wenlan_types::PageChange>, WenlanError> {
-        if matches!(scope, ReadScope::Global) {
+        self.list_recent_page_changes(limit, scope, true).await
+    }
+
+    pub async fn list_recent_shared_page_changes(
+        &self,
+        limit: i64,
+        scope: &ReadScope,
+    ) -> Result<Vec<crate::member_view::MemberChange>, WenlanError> {
+        Ok(self
+            .list_recent_page_changes(limit, scope, false)
+            .await?
+            .into_iter()
+            .map(crate::member_view::MemberChange::new)
+            .collect())
+    }
+
+    async fn list_recent_page_changes(
+        &self,
+        limit: i64,
+        scope: &ReadScope,
+        include_entities: bool,
+    ) -> Result<Vec<wenlan_types::PageChange>, WenlanError> {
+        if include_entities && matches!(scope, ReadScope::Global) {
             return self.list_recent_changes(limit).await;
         }
         let (scope_sql, scope_value) = page_scope_clause(scope, "c.workspace", 2);
+        let shared_fence = if include_entities {
+            String::new()
+        } else {
+            format!("AND {}", shared_page_predicate("c."))
+        };
         let sql = format!(
-            "SELECT c.id, c.title, c.version, c.created_at, c.last_modified \
-             FROM pages c WHERE c.status = 'active'{scope_sql} \
+            "SELECT c.id, c.title, c.version, c.created_at, c.last_modified, c.status \
+             FROM pages c WHERE c.status IN ('active', 'archived'){scope_sql} {shared_fence} \
              ORDER BY c.last_modified DESC LIMIT ?1"
         );
         let mut params = vec![libsql::Value::Integer(limit)];
@@ -468,6 +692,7 @@ impl MemoryDB {
             WenlanError::VectorDb(format!("list_recent_changes_scoped: {error}"))
         })?;
         let mut changes = Vec::new();
+        let mut versions = Vec::new();
         while let Some(row) = rows
             .next()
             .await
@@ -476,7 +701,9 @@ impl MemoryDB {
             let version = row.get::<i64>(2).unwrap_or(1);
             let created_at = row.get::<String>(3).unwrap_or_default();
             let last_modified = row.get::<String>(4).unwrap_or_default();
-            let change_kind = if version > 1 || created_at != last_modified {
+            let change_kind = if row.get::<String>(5).unwrap_or_default() == "archived" {
+                wenlan_types::PageChangeKind::Archived
+            } else if include_entities && (version > 1 || created_at != last_modified) {
                 wenlan_types::PageChangeKind::Revised
             } else {
                 wenlan_types::PageChangeKind::Created
@@ -488,7 +715,46 @@ impl MemoryDB {
                 changed_at_ms: chrono::DateTime::parse_from_rfc3339(&last_modified)
                     .map(|dt| dt.timestamp_millis())
                     .unwrap_or(0),
+                edited_by: None,
+                changed_sentences: None,
+                agent: None,
             });
+            versions.push(version);
+        }
+        drop(rows);
+        drop(conn);
+        if include_entities {
+            self.annotate_page_changes(&mut changes, &versions).await;
+        } else {
+            for (change, version) in changes.iter_mut().zip(versions) {
+                let rows = self
+                    .list_shared_page_history(&change.page_id, scope, 2)
+                    .await?;
+                let Some(current) = rows.first().filter(|row| row.version == version) else {
+                    continue;
+                };
+                use wenlan_types::PageChangeKind;
+                if let Some((marker, actor)) =
+                    self.page_lifecycle_at(&change.page_id, version).await
+                {
+                    change.change_kind = if marker == "archive" {
+                        PageChangeKind::Archived
+                    } else {
+                        PageChangeKind::Restored
+                    };
+                    change.edited_by = actor;
+                } else {
+                    change.change_kind = PageChangeKind::Created;
+                    change.edited_by = Some(current.edited_by.clone());
+                    if let Some(previous) = rows.get(1).filter(|row| row.version == version - 1) {
+                        change.change_kind = PageChangeKind::Revised;
+                        change.changed_sentences = Some(crate::authorship::changed_sentence_count(
+                            &previous.content,
+                            &current.content,
+                        ));
+                    }
+                }
+            }
         }
         Ok(changes)
     }
@@ -506,7 +772,7 @@ impl MemoryDB {
         offset: i64,
         scope: &ReadScope,
     ) -> Result<Vec<Page>, WenlanError> {
-        self.list_pages_scoped_inner(status, limit, offset, scope, true)
+        self.list_pages_scoped_inner(status, limit, offset, scope, PageReader::Internal)
             .await
     }
 
@@ -522,7 +788,18 @@ impl MemoryDB {
         offset: i64,
         scope: &ReadScope,
     ) -> Result<Vec<Page>, WenlanError> {
-        self.list_pages_scoped_inner(status, limit, offset, scope, false)
+        self.list_pages_scoped_inner(status, limit, offset, scope, PageReader::Browse)
+            .await
+    }
+
+    pub async fn list_shared_pages_scoped(
+        &self,
+        status: &str,
+        limit: i64,
+        offset: i64,
+        scope: &ReadScope,
+    ) -> Result<Vec<Page>, WenlanError> {
+        self.list_pages_scoped_inner(status, limit, offset, scope, PageReader::Shared)
             .await
     }
 
@@ -532,10 +809,10 @@ impl MemoryDB {
         limit: i64,
         offset: i64,
         scope: &ReadScope,
-        fence_entity: bool,
+        reader: PageReader,
     ) -> Result<Vec<Page>, WenlanError> {
-        if matches!(scope, ReadScope::Global) {
-            return if fence_entity {
+        if matches!(scope, ReadScope::Global) && reader != PageReader::Shared {
+            return if reader == PageReader::Internal {
                 self.list_pages(status, limit, offset).await
             } else {
                 self.list_pages_browse(status, limit, offset).await
@@ -562,10 +839,10 @@ impl MemoryDB {
         // entity row as before. Both land in SQL before `LIMIT`, so a burst
         // of fresh detected entities can never crowd real pages out of a
         // bounded window.
-        let fence_sql = if fence_entity {
-            " AND COALESCE(c.kind, 'concept') != 'entity'".to_string()
-        } else {
-            super::entity_row_browse_fence("c.")
+        let fence_sql = match reader {
+            PageReader::Internal => " AND COALESCE(c.kind, 'concept') != 'entity'".to_string(),
+            PageReader::Browse => super::entity_row_browse_fence("c."),
+            PageReader::Shared => format!(" AND {}", shared_page_predicate("c.")),
         };
         let (sql, params) = match scope {
             ReadScope::Space(workspace) => (
@@ -593,7 +870,17 @@ impl MemoryDB {
                     libsql::Value::Integer(offset),
                 ],
             ),
-            ReadScope::Global => unreachable!(),
+            ReadScope::Global => (
+                format!(
+                    "SELECT {select} FROM pages c WHERE c.status = ?1{fence_sql}
+                     ORDER BY c.last_modified DESC LIMIT ?2 OFFSET ?3"
+                ),
+                vec![
+                    libsql::Value::Text(status.to_string()),
+                    libsql::Value::Integer(limit),
+                    libsql::Value::Integer(offset),
+                ],
+            ),
         };
         let conn = self.conn.lock().await;
         let mut rows = conn
@@ -685,7 +972,8 @@ impl MemoryDB {
     /// it nameable outside `db`'s private module tree.
     pub fn fold_orphan_labels(rows: Vec<OrphanLinkRow>, min_count: i64) -> Vec<(String, i64)> {
         let mut groups: HashMap<String, (String, HashSet<String>)> = HashMap::new();
-        for row in rows {
+        // Rows stay stored; only labels that are not topics are left out of the fold.
+        for row in rows.into_iter().filter(|row| is_topic_label(&row.label)) {
             let group = groups
                 .entry(row.label_key)
                 .or_insert_with(|| (row.label.clone(), HashSet::new()));
@@ -752,7 +1040,8 @@ impl MemoryDB {
         id: &str,
         scope: &ReadScope,
     ) -> Result<Option<Page>, WenlanError> {
-        self.get_page_scoped_inner(id, scope, true).await
+        self.get_page_scoped_inner(id, scope, PageReader::Internal)
+            .await
     }
 
     /// Browse-facing twin of `get_page_scoped`: backs `GET /api/pages/{id}` and
@@ -764,17 +1053,457 @@ impl MemoryDB {
         id: &str,
         scope: &ReadScope,
     ) -> Result<Option<Page>, WenlanError> {
-        self.get_page_scoped_inner(id, scope, false).await
+        self.get_page_scoped_inner(id, scope, PageReader::Browse)
+            .await
+    }
+
+    /// Eligibility for the Space's shared folder, including archive delivery
+    /// for pages verified as shared when the host permanently deleted them.
+    pub async fn shared_folder_pages(
+        &self,
+        space: &str,
+    ) -> Result<crate::team::SharedFolderPages, WenlanError> {
+        let shared = shared_page_predicate("p.");
+        let id_start = SHARED_PAGE_DELETION_PREFIX.len() + 1;
+        let sql = format!(
+            "SELECT p.id, p.title, 0, p.incarnation, s.id,
+                    COALESCE((SELECT MAX(h.version) FROM page_history h
+                               WHERE h.page_id=p.id AND h.edited_by='space_move'), 0),
+                    p.version,
+                    CASE WHEN p.status = 'active'
+                          AND COALESCE(p.stale_reason, '') NOT IN ('source_updated', 'source_removed')
+                    THEN COALESCE(p.source_revision, 0) END,
+                    NULL, NULL, NULL
+               FROM pages p JOIN spaces s ON s.name=p.workspace
+              WHERE p.workspace = ?1 AND {shared}
+             UNION ALL
+             SELECT substr(m.key, {id_start}), '', 1,
+                    CASE WHEN json_valid(m.value) THEN json_extract(m.value, '$.stay') END,
+                    NULL, NULL, NULL, NULL,
+                    CASE WHEN json_valid(m.value) THEN json_extract(m.value, '$.event_id') END,
+                    CASE WHEN json_valid(m.value) THEN json_extract(m.value, '$.parent_hash') END,
+                    CASE WHEN json_valid(m.value) THEN json_extract(m.value, '$.archive_hash') END
+               FROM app_metadata m JOIN spaces s ON s.id =
+                    CASE WHEN json_valid(m.value) THEN json_extract(m.value, '$.space')
+                         ELSE m.value END
+              WHERE s.name = ?1 AND m.key GLOB '{SHARED_PAGE_DELETION_PREFIX}*'
+                AND NOT EXISTS (SELECT 1 FROM pages p WHERE p.id = substr(m.key, {id_start}))"
+        );
+        let error = |e| WenlanError::VectorDb(format!("shared folder pages: {e}"));
+        let conn = self.conn.lock().await;
+        let receipts_key = format!("shared_space.member_view_receipts:{space}");
+        let mut stored_receipts = conn
+            .query(
+                "SELECT value FROM app_metadata WHERE key=?1",
+                [receipts_key.as_str()],
+            )
+            .await
+            .map_err(error)?;
+        let receipts = match stored_receipts.next().await.map_err(error)? {
+            Some(row) => row
+                .get::<String>(0)
+                .ok()
+                .and_then(|value| {
+                    serde_json::from_str::<
+                        std::collections::HashMap<String, crate::shared_space::MemberViewReceipt>,
+                    >(&value)
+                    .ok()
+                })
+                .unwrap_or_default(),
+            None => std::collections::HashMap::new(),
+        };
+        drop(stored_receipts);
+        let mut rows = conn.query(&sql, [space]).await.map_err(error)?;
+        let mut pages = crate::team::SharedFolderPages::default();
+        while let Some(row) = rows.next().await.map_err(error)? {
+            let id = row.get::<String>(0).map_err(error)?;
+            if row.get::<i64>(2).map_err(error)? == 1 {
+                pages.deleted.insert(id.clone());
+                let event_id = row.get::<Option<String>>(8).map_err(error)?;
+                let parent_hash = row.get::<Option<String>>(9).map_err(error)?;
+                let archive_hash = row.get::<Option<String>>(10).map_err(error)?;
+                if let Some(event_id) = event_id.filter(|event_id| !event_id.is_empty()) {
+                    pages.deletions.insert(
+                        id.clone(),
+                        crate::team::SharedDeletion {
+                            event_id,
+                            parent_hash,
+                            archive_hash,
+                        },
+                    );
+                }
+                if let Some(stay) = row.get::<Option<String>>(3).map_err(error)? {
+                    if let Some(receipt) = receipts.get(&id).filter(|receipt| receipt.stay == stay)
+                    {
+                        pages.authorized.insert(id.clone(), receipt.hashes.clone());
+                        if let Some(archive) = pages
+                            .deletions
+                            .get(&id)
+                            .and_then(|deletion| deletion.archive_hash.as_ref())
+                            .filter(|archive| receipt.hashes.contains(*archive))
+                        {
+                            pages.final_archives.insert(id.clone(), archive.clone());
+                        }
+                    }
+                    pages.stays.insert(id, stay);
+                }
+            } else {
+                let incarnation = row.get::<String>(3).map_err(error)?;
+                let space_id = row.get::<String>(4).map_err(error)?;
+                let stay_start = row.get::<i64>(5).map_err(error)?;
+                let stay =
+                    crate::shared_space::version::stay_token(&incarnation, &space_id, stay_start);
+                pages.stays.insert(id.clone(), stay.clone());
+                if let Some(receipt) = receipts.get(&id).filter(|receipt| receipt.stay == stay) {
+                    pages.authorized.insert(id.clone(), receipt.hashes.clone());
+                }
+                // Forget and permanent source deletion invalidate dependent
+                // prose in the source transaction. It cannot back a migrated head.
+                if let Some(source_revision) = row.get::<Option<i64>>(7).map_err(error)? {
+                    pages.legacy_active_heads.insert(
+                        id.clone(),
+                        crate::team::LegacyHeadProof {
+                            stay,
+                            revision: row.get(6).map_err(error)?,
+                            source_revision,
+                        },
+                    );
+                }
+                pages.shared.insert(id, row.get(1).map_err(error)?);
+            }
+        }
+        pages.receipts = receipts;
+        Ok(pages)
+    }
+
+    /// Current incarnation and continuous Space-stay witness for a shared
+    /// page. Snapshot exports use this token to break lineage across moves.
+    pub(crate) async fn shared_page_stay_token(
+        &self,
+        page: &Page,
+        space: &str,
+    ) -> Result<Option<String>, WenlanError> {
+        let shared = shared_page_predicate("p.");
+        let error = |e| WenlanError::VectorDb(format!("shared page stay: {e}"));
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                &format!(
+                    "SELECT p.incarnation, s.id,
+                            COALESCE((SELECT MAX(h.version) FROM page_history h
+                                       WHERE h.page_id=p.id AND h.edited_by='space_move'), 0)
+                       FROM pages p JOIN spaces s ON s.name=p.workspace
+                      WHERE p.id=?1 AND p.workspace=?2 AND p.version=?3
+                            AND p.title=?4 AND p.content=?5 AND {shared}"
+                ),
+                libsql::params![
+                    page.id.as_str(),
+                    space,
+                    page.version,
+                    page.title.as_str(),
+                    page.content.as_str()
+                ],
+            )
+            .await
+            .map_err(error)?;
+        let Some(row) = rows.next().await.map_err(error)? else {
+            return Ok(None);
+        };
+        Ok(Some(crate::shared_space::version::stay_token(
+            &row.get::<String>(0).map_err(error)?,
+            &row.get::<String>(1).map_err(error)?,
+            row.get::<i64>(2).map_err(error)?,
+        )))
+    }
+
+    pub(super) async fn record_shared_page_deletion_on(
+        conn: &libsql::Connection,
+        id: &str,
+    ) -> Result<(), WenlanError> {
+        let key = format!("{SHARED_PAGE_DELETION_PREFIX}{id}");
+        let error = |e| WenlanError::VectorDb(format!("shared page deletion: {e}"));
+        let shared = shared_page_predicate("p.");
+        let mut rows = conn.query(
+            &format!(
+                "SELECT p.version, p.incarnation, s.id,
+                        COALESCE((SELECT MAX(v.version) FROM page_history v
+                                  WHERE v.page_id=p.id AND v.edited_by='space_move'), 0),
+                        h.value
+                   FROM pages p
+                   JOIN spaces s ON s.name = p.workspace
+                   JOIN app_metadata h ON h.key = 'shared_space.held:' || s.name
+                  WHERE p.id = ?1 AND {shared}
+                    AND EXISTS (
+                        SELECT 1 FROM json_each(CASE WHEN json_valid(h.value) THEN h.value ELSE '{{}}' END)
+                         WHERE key = p.id
+                    )"
+            ),
+            libsql::params![id],
+        )
+        .await
+        .map_err(error)?;
+        let mut shared_record = None;
+        if let Some(row) = rows.next().await.map_err(error)? {
+            let page_version: i64 = row.get(0).map_err(error)?;
+            let incarnation: String = row.get(1).map_err(error)?;
+            let space_id: String = row.get(2).map_err(error)?;
+            let start: i64 = row.get(3).map_err(error)?;
+            let held_json: String = row.get(4).map_err(error)?;
+            let stay = crate::shared_space::version::stay_token(&incarnation, &space_id, start);
+            let held = serde_json::from_str::<serde_json::Value>(&held_json).ok();
+            let held_page = held.as_ref().and_then(|held| held.get(id));
+            let parent_hash = held_page
+                .filter(|held| {
+                    held.get("version").and_then(serde_json::Value::as_i64) == Some(page_version)
+                })
+                .and_then(|held| held.get("sha"))
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_owned);
+            shared_record = Some((space_id, stay, parent_hash));
+        }
+        drop(rows);
+        // This private tombstone is written for every deletion, including IDs
+        // that were never shared. Only the optional space/stay fields make it
+        // visible to a member's shared-folder projection.
+        let event_id = uuid::Uuid::new_v4().simple().to_string();
+        let mut record = serde_json::json!({"event_id": event_id});
+        if let Some((space, stay, parent_hash)) = shared_record {
+            record["space"] = serde_json::Value::String(space);
+            record["stay"] = serde_json::Value::String(stay);
+            if let Some(parent_hash) = parent_hash {
+                record["parent_hash"] = serde_json::Value::String(parent_hash);
+            }
+        }
+        let value = record.to_string();
+        conn.execute(
+            "INSERT OR REPLACE INTO app_metadata(key, value) VALUES (?1, ?2)",
+            libsql::params![key, value],
+        )
+        .await
+        .map_err(error)?;
+        Ok(())
+    }
+
+    /// Bind the first verified archive to this exact durable deletion event.
+    /// A later folder winner or restored page cannot reassign the binding.
+    pub async fn bind_shared_deletion_archive(
+        &self,
+        id: &str,
+        deletion_id: &str,
+        archive_hash: &str,
+    ) -> Result<bool, WenlanError> {
+        if archive_hash.len() != 64
+            || !archive_hash
+                .bytes()
+                .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+        {
+            return Ok(false);
+        }
+        let key = format!("{SHARED_PAGE_DELETION_PREFIX}{id}");
+        let conn = self.conn.lock().await;
+        let error = |e| WenlanError::VectorDb(format!("bind shared deletion archive: {e}"));
+        let mut rows = conn
+            .query(
+                "SELECT value FROM app_metadata WHERE key = ?1",
+                [key.as_str()],
+            )
+            .await
+            .map_err(error)?;
+        let Some(row) = rows.next().await.map_err(error)? else {
+            return Ok(false);
+        };
+        let old_value: String = row.get(0).map_err(error)?;
+        drop(rows);
+        let Ok(mut record) = serde_json::from_str::<serde_json::Value>(&old_value) else {
+            return Ok(false);
+        };
+        let pinned_parent = record
+            .get("parent_hash")
+            .and_then(serde_json::Value::as_str);
+        if record.get("event_id").and_then(serde_json::Value::as_str) != Some(deletion_id)
+            || record
+                .get("space")
+                .and_then(serde_json::Value::as_str)
+                .is_none_or(str::is_empty)
+            || record
+                .get("stay")
+                .and_then(serde_json::Value::as_str)
+                .is_none_or(str::is_empty)
+            || pinned_parent.is_none_or(|hash| {
+                hash.len() != 64
+                    || !hash
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte))
+            })
+            || record
+                .get("archive_hash")
+                .is_some_and(|value| !value.is_null())
+        {
+            return Ok(false);
+        }
+        record["archive_hash"] = serde_json::Value::String(archive_hash.to_owned());
+        let changed = conn
+            .execute(
+                "UPDATE app_metadata SET value = ?2 WHERE key = ?1 AND value = ?3",
+                libsql::params![key, record.to_string(), old_value],
+            )
+            .await
+            .map_err(error)?;
+        Ok(changed == 1)
+    }
+
+    /// Whether a page ID has any durable deletion event, regardless of its
+    /// member visibility. Used to refuse a stale sync resurrection.
+    pub(super) async fn shared_page_was_deleted_on(
+        conn: &libsql::Connection,
+        id: &str,
+    ) -> Result<bool, WenlanError> {
+        let key = format!("{SHARED_PAGE_DELETION_PREFIX}{id}");
+        let mut rows = conn
+            .query("SELECT 1 FROM app_metadata WHERE key = ?1", [key.as_str()])
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("shared page deletion lookup: {e}")))?;
+        Ok(rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("shared page deletion lookup: {e}")))?
+            .is_some())
+    }
+
+    pub async fn get_shared_page_scoped(
+        &self,
+        id: &str,
+        scope: &ReadScope,
+    ) -> Result<Option<Page>, WenlanError> {
+        self.get_page_scoped_inner(id, scope, PageReader::Shared)
+            .await
+    }
+
+    /// History text the Space could read. A saved export records the stable Space
+    /// and page incarnation at the time that version was active or archived.
+    /// A current page also proves its own body. Older snapshots without either
+    /// witness may date from a draft or another Space.
+    pub(crate) async fn list_shared_page_history(
+        &self,
+        id: &str,
+        scope: &ReadScope,
+        limit: i64,
+    ) -> Result<Vec<super::PageHistoryEntry>, WenlanError> {
+        let ReadScope::Space(space) = scope else {
+            return Ok(Vec::new());
+        };
+        let conn = self.conn.lock().await;
+        let shared = shared_page_predicate("p.");
+        let error = |e| WenlanError::VectorDb(format!("shared page history: {e}"));
+        let mut page = conn
+            .query(
+                &format!(
+                    "SELECT p.incarnation, s.id, p.version, p.content, p.citations
+                       FROM pages p JOIN spaces s ON s.name=p.workspace
+                      WHERE p.id=?1 AND p.workspace=?2 AND {shared}"
+                ),
+                libsql::params![id, space.as_str()],
+            )
+            .await
+            .map_err(error)?;
+        let Some(row) = page.next().await.map_err(error)? else {
+            return Ok(Vec::new());
+        };
+        let incarnation = row.get::<String>(0).map_err(error)?;
+        let space_id = row.get::<String>(1).map_err(error)?;
+        let version = row.get::<i64>(2).map_err(error)?;
+        let content = row.get::<String>(3).map_err(error)?;
+        let citations = row.get::<Option<String>>(4).map_err(error)?;
+        drop(page);
+        let prefix = super::page_export::bundle_prefix(id, &incarnation);
+        let mut rows = conn
+            .query(
+                "WITH saved AS (
+                SELECT json_extract(value, '$.version') AS version,
+                       json_extract(value, '$.title') AS title,
+                       json_extract(value, '$.content') AS content,
+                       json_extract(value, '$.citations') AS citations
+                FROM app_metadata WHERE key GLOB ?2 AND json_valid(value)
+                  AND json_extract(value, '$.kind') = 'saved'
+                  AND json_extract(value, '$.space_id') = ?3
+             )
+             SELECT h.version, h.title, h.content, h.edited_by, h.created_at,
+                    CASE WHEN h.version=?4 THEN ?7 ELSE (
+                        SELECT citations FROM saved WHERE version=h.version AND title=h.title AND content=h.content
+                        ORDER BY citations IS NULL LIMIT 1
+                    ) END
+               FROM page_history h
+              WHERE h.page_id=?1 AND h.version >= COALESCE((
+                  SELECT MAX(m.version) FROM page_history m
+                   WHERE m.page_id=?1 AND m.edited_by='space_move'
+              ), 1)
+              AND (EXISTS (SELECT 1 FROM saved WHERE version=h.version AND title=h.title AND content=h.content)
+                   OR (h.version=?4 AND h.content=?5))
+              ORDER BY h.version DESC LIMIT ?6",
+                libsql::params![
+                    id,
+                    format!("{prefix}*"),
+                    space_id,
+                    version,
+                    content,
+                    limit,
+                    citations
+                ],
+            )
+            .await
+            .map_err(error)?;
+        let mut history = Vec::new();
+        while let Some(row) = rows.next().await.map_err(error)? {
+            let content = row.get::<String>(2).map_err(error)?;
+            let citations = row
+                .get::<Option<String>>(5)
+                .map_err(error)?
+                .and_then(|json| {
+                    serde_json::from_str::<Vec<wenlan_types::pages::PageCitation>>(&json).ok()
+                })
+                .unwrap_or_default();
+            history.push(super::PageHistoryEntry {
+                version: row.get(0).map_err(error)?,
+                title: row.get(1).map_err(error)?,
+                content: crate::member_view::published_body(&content, &citations),
+                source_memory_ids: Vec::new(),
+                edited_by: row.get(3).map_err(error)?,
+                created_at: row.get(4).map_err(error)?,
+            });
+        }
+        Ok(history)
+    }
+
+    /// A shared basis reference can name the current row or a version this
+    /// Space witnessed after the note most recently entered it.
+    pub async fn member_can_read_page_version(
+        &self,
+        id: &str,
+        scope: &ReadScope,
+        version: i64,
+    ) -> Result<bool, WenlanError> {
+        if self
+            .get_shared_page_scoped(id, scope)
+            .await?
+            .is_some_and(|page| page.version == version)
+        {
+            return Ok(true);
+        }
+        Ok(self
+            .list_shared_page_history(id, scope, 200)
+            .await?
+            .iter()
+            .any(|row| row.version == version))
     }
 
     async fn get_page_scoped_inner(
         &self,
         id: &str,
         scope: &ReadScope,
-        fence_entity: bool,
+        reader: PageReader,
     ) -> Result<Option<Page>, WenlanError> {
-        if matches!(scope, ReadScope::Global) {
-            return if fence_entity {
+        if matches!(scope, ReadScope::Global) && reader != PageReader::Shared {
+            return if reader == PageReader::Internal {
                 self.get_page(id).await
             } else {
                 self.get_page_browse(id).await
@@ -799,10 +1528,10 @@ impl MemoryDB {
         // twins as before; column 22 carries the review lock so list_pages and
         // read_page can report it.
         let (scope_sql, scope_value) = page_scope_clause(scope, "c.workspace", 2);
-        let fence_sql = if fence_entity {
-            " AND COALESCE(c.kind, 'concept') != 'entity'"
-        } else {
-            ""
+        let fence_sql = match reader {
+            PageReader::Internal => " AND COALESCE(c.kind, 'concept') != 'entity'".to_string(),
+            PageReader::Browse => String::new(),
+            PageReader::Shared => format!(" AND {}", shared_page_predicate("c.")),
         };
         let sql = format!("SELECT {select} FROM pages c WHERE c.id = ?1{fence_sql}{scope_sql}");
         let mut params = vec![libsql::Value::Text(id.to_string())];
@@ -821,7 +1550,11 @@ impl MemoryDB {
         {
             Some(row) => {
                 let mut page = Self::row_to_page(&row)?;
-                super::citation_provenance::apply_on(&conn, &mut page).await?;
+                // Hosted readers don't disclose source evidence. Resolving
+                // each locator here would still touch the host's memories.
+                if reader != PageReader::Shared {
+                    super::citation_provenance::apply_on(&conn, &mut page).await?;
+                }
                 Ok(Some(page))
             }
             None => Ok(None),
@@ -839,11 +1572,19 @@ impl MemoryDB {
         page_id: &str,
         scope: &ReadScope,
     ) -> Result<Vec<wenlan_types::PageSource>, WenlanError> {
+        Ok(self.page_source_set(page_id, scope).await?.sources)
+    }
+
+    pub async fn page_source_set(
+        &self,
+        page_id: &str,
+        scope: &ReadScope,
+    ) -> Result<PageSourceSet, WenlanError> {
         let (scope_sql, scope_value) = page_scope_clause(scope, "c.workspace", 2);
         let sql = format!(
             "SELECT c.id, ps.src_id, ps.dst_id, \
                     COALESCE(json_extract(ps.payload,'$.linked_at'), ps.created_at), \
-                    json_extract(ps.payload,'$.link_reason') \
+                    json_extract(ps.payload,'$.link_reason'), c.space, c.incarnation, c.version \
              FROM pages c LEFT JOIN edges ps ON ps.src_id = c.id AND ps.edge_type = 'cites' \
                     AND ps.valid_until IS NULL \
              WHERE c.id = ?1{scope_sql} \
@@ -858,14 +1599,32 @@ impl MemoryDB {
             .query(&sql, params)
             .await
             .map_err(|error| WenlanError::VectorDb(format!("get_page_sources_scoped: {error}")))?;
-        let mut found = false;
+        let mut owner = None;
         let mut sources = Vec::new();
         while let Some(row) = rows
             .next()
             .await
             .map_err(|error| WenlanError::VectorDb(error.to_string()))?
         {
-            found = true;
+            if owner.is_none() {
+                let space: Option<String> = row
+                    .get(5)
+                    .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+                if !scope.matches(space.as_deref()) {
+                    return Err(page_not_found());
+                }
+                let binding = space
+                    .filter(|s| s != super::UNFILED_SPACE_ID)
+                    .map(ReadScope::Space)
+                    .unwrap_or(ReadScope::Uncategorized);
+                owner = Some((
+                    binding,
+                    row.get::<String>(6)
+                        .map_err(|e| WenlanError::VectorDb(e.to_string()))?,
+                    row.get::<i64>(7)
+                        .map_err(|e| WenlanError::VectorDb(e.to_string()))?,
+                ));
+            }
             let Some(source_page_id) = row.get::<Option<String>>(1).unwrap_or(None) else {
                 continue;
             };
@@ -876,10 +1635,13 @@ impl MemoryDB {
                 link_reason: row.get::<Option<String>>(4).unwrap_or(None),
             });
         }
-        if !found {
-            return Err(page_not_found());
-        }
-        Ok(sources)
+        let (scope, incarnation, version) = owner.ok_or_else(page_not_found)?;
+        Ok(PageSourceSet {
+            scope,
+            sources,
+            incarnation,
+            version,
+        })
     }
 
     pub async fn get_page_outbound_links_scoped(
@@ -1108,6 +1870,27 @@ impl MemoryDB {
         limit: usize,
         scope: &ReadScope,
     ) -> Result<Vec<Page>, WenlanError> {
+        self.pages_containing_text_inner(query, limit, scope, true)
+            .await
+    }
+
+    pub async fn shared_pages_containing_text(
+        &self,
+        query: &str,
+        limit: usize,
+        scope: &ReadScope,
+    ) -> Result<Vec<Page>, WenlanError> {
+        self.pages_containing_text_inner(query, limit, scope, false)
+            .await
+    }
+
+    async fn pages_containing_text_inner(
+        &self,
+        query: &str,
+        limit: usize,
+        scope: &ReadScope,
+        include_entities: bool,
+    ) -> Result<Vec<Page>, WenlanError> {
         let words: Vec<String> = query
             .split_whitespace()
             .map(str::to_lowercase)
@@ -1128,10 +1911,12 @@ impl MemoryDB {
              COALESCE(c.review_status, 'confirmed'), c.workspace, c.citations, COALESCE(c.kind, 'concept'), \
              NULL, COALESCE(c.review_required, 0)"
         );
-        let mut conditions = vec![
-            "c.status = 'active'".to_string(),
-            super::entity_row_browse_predicate("c."),
-        ];
+        let entity_fence = if include_entities {
+            super::entity_row_browse_predicate("c.")
+        } else {
+            shared_page_predicate("c.")
+        };
+        let mut conditions = vec!["c.status = 'active'".to_string(), entity_fence];
         let mut values = Vec::new();
         for word in &words {
             conditions.push(
@@ -1177,4 +1962,61 @@ impl MemoryDB {
         }
         Ok(pages)
     }
+}
+
+/// True when an unresolved `[[label]]` reads as a topic a person could write a
+/// page on. Citations (`[[1]]`), source chunk ids (`vault::/a.md::0`), file
+/// names, tag codes (`P0`, `Q4`), UUIDs and the copied prompt placeholder
+/// ("Topic Name") are not.
+pub fn is_topic_label(label: &str) -> bool {
+    let label = label.trim();
+    if label.is_empty()
+        || label.chars().all(|c| c.is_ascii_digit())
+        || label.contains("::")
+        || label.eq_ignore_ascii_case("topic name")
+    {
+        return false;
+    }
+    // Tag codes: P0, Q4 (priority/quarter) and version numbers (v2, v1.2.3).
+    // Product names such as S3, EC2, M1 or H1 stay topics.
+    let mut chars = label.chars();
+    let first = chars.next().unwrap_or(' ');
+    let digits = &label[first.len_utf8()..];
+    if matches!(first, 'P' | 'p' | 'Q' | 'q')
+        && (1..=2).contains(&digits.len())
+        && digits.chars().all(|c| c.is_ascii_digit())
+    {
+        return false;
+    }
+    if first == 'v' && !digits.is_empty() {
+        let mut parts = digits.split('.');
+        if parts.all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_digit())) {
+            return false;
+        }
+    }
+    let bytes = label.as_bytes();
+    let uuid = bytes.len() == 36
+        && bytes.iter().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => *b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        });
+    if uuid {
+        return false;
+    }
+    // Ends in a known document extension (so Node.js, Next.js, ASP.NET and
+    // Socket.IO stay topics).
+    if let Some((stem, ext)) = label.rsplit_once('.') {
+        const DOCUMENT_EXTENSIONS: [&str; 15] = [
+            "md", "markdown", "pdf", "txt", "doc", "docx", "pptx", "xlsx", "csv", "html", "json",
+            "png", "jpg", "jpeg", "gif",
+        ];
+        if !stem.is_empty()
+            && DOCUMENT_EXTENSIONS
+                .iter()
+                .any(|e| ext.eq_ignore_ascii_case(e))
+        {
+            return false;
+        }
+    }
+    true
 }

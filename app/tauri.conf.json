@@ -1,13 +1,13 @@
 {
   "$schema": "https://raw.githubusercontent.com/nicegui/nicegui/tauri/tauri-v2-schema.json",
   "productName": "Wenlan",
-  "version": "0.21.4",
+  "version": "0.23.3",
   "identifier": "com.wenlan.desktop",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:1420",
     "beforeDevCommand": "pnpm prepare:sidecars && pnpm dev",
-    "beforeBuildCommand": "pnpm prepare:sidecars:tauri-build && pnpm build"
+    "beforeBuildCommand": "pnpm build:web && pnpm prepare:sidecars:tauri-build && pnpm build"
   },
   "app": {
     "windows": [
@@ -44,10 +44,6 @@
           ]
         }
       }
-    },
-    "trayIcon": {
-      "iconPath": "icons/tray-icon.png",
-      "iconAsTemplate": true
     }
   },
   "bundle": {
@@ -69,7 +65,8 @@
     "externalBin": [
       "binaries/wenlan",
       "binaries/wenlan-server",
-      "binaries/wenlan-mcp"
+      "binaries/wenlan-mcp",
+      "binaries/wenlan-tray"
     ],
     "windows": {
       "nsis": {

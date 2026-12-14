@@ -7,7 +7,8 @@
 #   1. WENLAN_MCP_DEV_BIN env var, for local development — the same first slot
 #      the Wenlan app's own resolver gives it (app/src/mcp_config.rs).
 #   2. Sibling file `bin/wenlan-mcp.local` next to this script.
-#   3. An installed binary, in this order (mirrors the order the Wenlan app
+#   3. A managed dev-channel pair, when both installed links match the active build.
+#   4. An installed binary, in this order (mirrors the order the Wenlan app
 #      uses when it writes its own MCP entry, app/src/mcp_config.rs):
 #        a. The Wenlan desktop app's bundled copy: first the path the app
 #           records for itself on every launch (~/.wenlan/bin/wenlan-mcp.path),
@@ -19,7 +20,7 @@
 #        d. `wenlan-mcp` on PATH, for example from a package manager.
 #      Preferred over npx: already on disk (instant MCP handshake) and it
 #      avoids npx's cache-permission failures.
-#   4. npx -y wenlan-mcp@^<.codex-plugin/plugin.json version>, LAST-resort
+#   5. npx -y wenlan-mcp@^<.codex-plugin/plugin.json version>, LAST-resort
 #      package fallback (downloads on first use). The version is derived from
 #      the sibling plugin.json (the single source of truth kept on the release
 #      train) rather than a hardcoded pin that silently drifts — same approach
@@ -33,13 +34,45 @@ here="$(cd -- "$(dirname -- "${BASH_SOURCE[0]:-$0}")" 2>/dev/null && pwd -P)"
 local_bin="${here}/wenlan-mcp.local"
 agent_name="${WENLAN_MCP_AGENT_NAME:-codex}"
 
+# The `plugin` tool profile lists the everyday tools plus exactly the ones the
+# plugin skills name. Only a wenlan-mcp that knows the profile gets the flag
+# (an older binary rejects an unknown value and would not start), so ask its
+# --help. The npx fallback below is a pinned release that predates the profile
+# and runs without it (every tool listed) until the pin reaches a release that
+# has it. A caller-supplied --tool-profile wins.
+launch() {
+  local bin="$1"
+  shift
+  local arg
+  for arg in "$@"; do
+    case "${arg}" in --tool-profile|--tool-profile=*) exec "${bin}" --agent-name "${agent_name}" "$@" ;; esac
+  done
+  if "${bin}" --help 2>/dev/null | grep -Eq 'possible values:.*[ ,]plugin([],]|$)|^[[:space:]]*-[[:space:]]+plugin:|^[[:space:]]+plugin[[:space:]]'; then
+    exec "${bin}" --agent-name "${agent_name}" --tool-profile plugin "$@"
+  fi
+  exec "${bin}" --agent-name "${agent_name}" "$@"
+}
+
 dev_bin="${WENLAN_MCP_DEV_BIN:-${ORIGIN_MCP_DEV_BIN:-}}"
 if [ -n "${dev_bin}" ] && [ -f "${dev_bin}" ] && [ -x "${dev_bin}" ]; then
-  exec "${dev_bin}" --agent-name "${agent_name}" "$@"
+  launch "${dev_bin}" "$@"
 fi
 
 if [ -f "${local_bin}" ] && [ -x "${local_bin}" ]; then
-  exec "${local_bin}" --agent-name "${agent_name}" "$@"
+  launch "${local_bin}" "$@"
+fi
+
+# The app may re-record an older bundle after the dev channel installs its
+# links. Prefer the dev MCP only when both links identify the active build.
+installed_mcp="${HOME}/.wenlan/bin/wenlan-mcp"
+installed_server="${HOME}/.wenlan/bin/wenlan-server"
+active_build="${WENLAN_DEV_ROOT:-${HOME}/.wenlan-dev}/builds/current"
+if [ -L "${installed_mcp}" ] && [ -L "${installed_server}" ] &&
+   [ -f "${installed_mcp}" ] && [ -x "${installed_mcp}" ] &&
+   [ -f "${installed_server}" ] && [ -x "${installed_server}" ] &&
+   [ "${installed_mcp}" -ef "${active_build}/wenlan-mcp" ] &&
+   [ "${installed_server}" -ef "${active_build}/wenlan-server" ]; then
+  launch "${installed_mcp}" "$@"
 fi
 
 # Installed binaries. `-f` as well as `-x`: a directory is "executable" too.
@@ -82,7 +115,7 @@ candidates+=("${HOME}/.wenlan/bin/wenlan-mcp" "${HOME}/.wenlan/bin/wenlan-mcp.ex
 candidates+=("${HOME}/.cargo/bin/wenlan-mcp" "${HOME}/.cargo/bin/wenlan-mcp.exe")
 for candidate in "${candidates[@]}"; do
   if [ -f "${candidate}" ] && [ -x "${candidate}" ]; then
-    exec "${candidate}" --agent-name "${agent_name}" "$@"
+    launch "${candidate}" "$@"
   fi
 done
 
@@ -92,7 +125,7 @@ path_bin="$(command -v wenlan-mcp 2>/dev/null || true)"
 case "${path_bin}" in
   /*)
     if [ -f "${path_bin}" ] && [ -x "${path_bin}" ]; then
-      exec "${path_bin}" --agent-name "${agent_name}" "$@"
+      launch "${path_bin}" "$@"
     fi
     ;;
 esac

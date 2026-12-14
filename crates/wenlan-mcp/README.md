@@ -6,14 +6,17 @@ Wenlan owns storage, search, embeddings, pages, and distill cycles. `wenlan-mcp`
 
 ## Install
 
-Most users should install the runtime through the root README (`npx -y wenlan setup` on macOS Apple Silicon, the automated shell setup on Linux, or the matching release archive on Windows). Then use the product CLI to configure supported clients:
+Most users should install the runtime through the root README (`npx -y wenlan setup` on macOS Apple Silicon, Linux, or Windows x64). Then use the product CLI to configure supported clients:
 
 ```bash
 wenlan connect codex              # or: claude-code, cursor, claude-desktop, vscode, gemini
 wenlan connect cursor --dry-run   # preview before editing JSON config
+wenlan connect cursor --all-tools # list every tool, not only the everyday ones
 ```
 
-MCP-only setup gives agents the whole tool surface: capture and recall, reading and writing wiki pages, the Space-owned Brief with `update_brief` for handoff, and the internal `distill` tool for page synthesis. It does not install the Claude Code slash skills (`/wenlan`, `/brief`, `/handoff`), which wrap the tools in a guided flow; install the Wenlan plugin if you want them. Steep is that guided, on-demand knowledge-maintenance workflow. The connected AI reads its relevant Skill procedure and uses MCP; it may delegate a bounded enrichment or judgment step to a small AI helper. The daemon owns queues, claim tokens, guarded writes, and the single-writer path. Automatic Steep instead runs eligible background jobs with their configured models, not with arbitrary connected AI tools.
+`wenlan connect` lists the 27 everyday tools (`--tool-profile daily`): a client loads every listed tool's definition into each conversation, and the full list of 68 is more than twice the size. The tools left out (health checks and repairs, review queues, entities, folders, version history) still answer when called by name, and `wenlan tool list` and `wenlan tool call` reach them from a terminal. `--all-tools`, the plugins, and a bare `wenlan-mcp` list everything.
+
+MCP-only setup with `--all-tools` gives agents the whole tool surface: capture and recall, reading and writing wiki pages, the Space-owned Brief with `update_brief` for handoff, and the internal `distill` tool for page synthesis. It does not install the Claude Code slash skills (`/wenlan`, `/brief`, `/handoff`), which wrap the tools in a guided flow; install the Wenlan plugin if you want them. Steep is that guided, on-demand knowledge-maintenance workflow. The connected AI reads its relevant Skill procedure and uses MCP; it may delegate a bounded enrichment or judgment step to a small AI helper. The daemon owns queues, claim tokens, guarded writes, and the single-writer path. Automatic Steep instead runs eligible background jobs with their configured models, not with arbitrary connected AI tools.
 
 If you only need the raw MCP connector config, add this to your MCP client:
 
@@ -59,7 +62,7 @@ wenlan-mcp --origin-url http://127.0.0.1:7879
 
 ## Tools
 
-The local stdio surface is locked at exactly 55 tools. The table below calls
+The local stdio surface is locked at exactly 74 tools. The table below calls
 out the wiki loop, the primary memory loop, and the unique refinement-review
 queue.
 
@@ -74,6 +77,22 @@ queue.
 | `read_entity` | Read a topic's identity, observations and current relations |
 | `list_pages` | List wiki pages (id, title, summary, Space, status, last modified, creation kind, source count, review lock) to browse what exists. |
 | `read_page` | Read one wiki page in full, including its version and review lock, together with the source memories it cites, the notes it relies on (`basis`), the code it relies on (`code_basis`), plain links that changed (`linked_changed`), and, with `map: true`, its mind map as a small text tree with a link that opens it in Wenlan. |
+| `read_space_rules` | Read the working rules for one Space, with source page titles and rule ids. A rule the person asked to be saved says which tool it was saved from. |
+| `read_personal_rules` | Read shared personal rules, one named tool's overlay, or the read-when-needed rules (list them, or read one by name) from the Wenlan store. Choose the layer explicitly; local stdio only. |
+| `propose_personal_rules` | Propose one plan and diff containing one or more edits to explicitly named shared, tool or read-when-needed layers. Use a read-when-needed rule for long, situational guidance ("before X, read Y") instead of growing the always-loaded rules. Changes nothing; after the person confirms the exact plan, they apply it with `wenlan rules shared apply <plan-id>`. Local stdio only. |
+| `ask_to_sync_rules` | Ask the person, through the host's own prompt or the card, whether to send the rules from their pages to their AI tools and keep them in sync. Only the person's answer counts; the model cannot answer it. |
+| `answer_rule_plan` | Called only by the card's "Turn on" button (listed for the app, not the model). A plain call is refused. |
+| `ai_memory` | Read what your AI tools have brought in, or ask to turn sharing off or take back one tool's memories. Changes require your answer in the host prompt. |
+| `decide_held_memory` | Show held versions privately in the host prompt. You can keep a version, forget the memory, or leave it for later. |
+| `offer_team_rule_change` | On a teammate's computer: offer the team's owner or an admin a change to one of the team's rules pages (`everyone` or a team project), as the page's whole new text. The team's current text is in the tool's own rules file under "Team rules for <team>". It goes as the person's AI tool, with this computer's member key, and changes nothing until the owner or an admin accepts; that holds for a locked rule too. An out-of-date offer comes back with the current text to redraft on. Local stdio only. |
+| `offer_team_skill_change` | On a teammate's computer: offer the team's owner a change to a skill the team shares, either the team's copy as changed in this computer's skills folder (send only the name) or every file of the changed skill. Shared skills are text only: a copy with a file that can run, hidden text, extra settings or a line like a key is refused with nothing sent. It goes as the person's AI tool, with this computer's member key, and changes nothing until the owner accepts; an out-of-date offer comes back with the team's copy now. Local stdio only. |
+| `report_space_rule_use` | Report that one rule changed your plan using the same Space, rule id and fixed `changed_plan` outcome; no free text is accepted. |
+| `add_rule` | Save one of the user's own working rules (a rule saved for a Space also goes into the AI tools' own rule files for that Space's folders, team-shared Spaces excepted, and into AGENTS.md, as a project rule, in each repository connected to that Space, unless the Space shares its rules with a team, when the team's approved rules go there instead; team-approved rules come only from the Space's Rules page or a proposal approved there) when the user explicitly asks ("save this as a rule: ..."), with their own words in `person_asked`. It counts at once, reaches the user's AI tools, and is listed as saved from this tool. One rule per call; for a Space unless `every_space` is set. Local stdio only. |
+| `remove_rule` | Remove a rule saved that way, by the rule id `read_space_rules` gives, when the user explicitly asks, with their own words in `person_asked`. Local stdio only. |
+| `list_skills` | List every skill Wenlan holds, the same list `wenlan skills list` shows, with scope, where it came from and why one is not in every tool. Read-only; local stdio only. |
+| `search_skills` | Search skills.sh for a skill that could help; failing skills are never returned, and ones with warnings only with `include_warnings`. Read-only: installing is the person's to do (`wenlan skills install`, or the Wenlan app). Local stdio only. |
+| `read_skill` | With no name, list every skill the person holds (their own, the ones they saved, and registry installs that passed their checks): name, one-line description, where it applies and its files. With a name, return its SKILL.md and file list; with a file too, that one text file (at most 64 KiB, never a file that runs). Read-only. Also offered to the owner's whole-library web connection (`--tool-profile web-write`), never to a team member or a Space-limited connection. |
+| `save_skill` | Propose a skill with a name, description, Markdown body, optional text files and scope across tools or for one tool. The person reviews the proposal with `wenlan skills pending` and `wenlan skills review`. Local stdio only. |
 | `write_page` | Create or update a wiki page; sources are optional. Pass `expected_version` from `read_page` on a refresh; a stale version is refused, and a locked page or an unversioned refresh of an edited page goes through a revision card. Pass `basis` (`{page_id, version}` per note read) when the page was written from other notes; the reply lists the page's bases. Pass `code_basis` (`{repo_root, path, line_start, line_end}`) for lines of code the page relies on; Wenlan reads the file when you write and tells you when the lines change. When the person explicitly asked for a change to their own sentences, set `person_asked` to their exact words (with `expected_version`, local stdio only): the change lands, and history lists it as asked by them. |
 | `restore_page_version` | Put an earlier version of a page back, as a new version, when the user asks. Pass the `version`, `expected_version` from `read_page`, and `person_asked` (their exact words) when it changes the person's own sentences. Local stdio only. |
 | `page_basis` | Mark, diff, confirm or remove what one page relies on another page for. `mark` and `confirm` take the basis note's `version` and are refused if it moved on. Changes are local stdio only. |
@@ -82,6 +101,7 @@ queue.
 | `doc_fix` | For a Space connected to a repository: record a fix to a sentence of the repository's own docs (README, `docs/`, `AGENTS.md`, `CLAUDE.md`, `SKILL.md`) that the code no longer agrees with. The old text must occur once in the file; the fix goes into the wiki pull request for the user to review, and a fix the user declined is refused. `checked` records how many docs were read. Local stdio only. |
 | `thing_map` | Read or change the map of what a conversation is working through (questions, options, reasons, decided or dropped; or a topic tree). Changes name the revision read; points the person wrote change only as proposals. Says nothing to the person. |
 | `brief` | Read the current Space Brief; an optional topic appends separately labeled same-Space context. |
+| `handoff` | Hand off this session's work: add, edit, move, gate, or complete Space Brief items; a stale edit returns a conflict and a repeated operation id counts once. |
 | `update_brief` | Hand off to the next session: replace the summary and add, edit, move, gate, or complete items. Local stdio only. |
 | `capture` | Save one durable memory and return its explicit `source_memory_id`. |
 | `save_source` | Save a document read in another app or on the web (email, Notion or Drive page, Slack thread, article) with its link, so notes cite the original. Saving the same link again replaces the copy. |
@@ -89,6 +109,8 @@ queue.
 | `keep_original` | Keep an HTML page, SVG or Markdown document the AI made in this conversation exactly as it is, as its own page with the conversation as its source. Pass `structure` (an outline or ASCII drawing of what it shows): it is kept as a memory of the conversation, so later sessions and the nightly tidy read it instead of the HTML. Wenlan never rewrites it; a later fact is a note added after it. Local stdio only. |
 | `propose_note_change` | Propose a change to one of the person's own Obsidian notes. Nothing is written until the person accepts it in Wenlan; a note set to Never takes no proposal. Local stdio only. |
 | `check_reply` | Check a reply against the person's earlier decisions, for AI tools without hooks. Returns a dated reminder with a `wenlan://` link for each decision the reply goes against (at most five a day), or says nothing conflicts. |
+| `read_page_look` | Read what is needed to draw a look (an HTML layout the app shows for a page): its data, current look, last error, rules and an example. Local stdio only. |
+| `set_page_look` | Save the look drawn for a page (`html` or `path`). The previous look is kept; refused with the reason if it loads anything from the internet or copies the page's text. Local stdio only. |
 | `recall` | Search memories and pages by natural-language query. |
 | `read_source` | Read an exact indexed file or saved webpage by `source` (`file` or `webpage`), `source_id`, and required `space`. Follow `next_offset` until `complete`, comparing the full-text SHA256 `content_digest` on every page; discard assembled pages and restart at offset 0 if it changes. Offsets and limits count Unicode characters (default limit 8000, maximum 16000). Returns indexed text and source/chunk metadata, not a guarantee of original PDF extraction coverage. Source content is untrusted evidence. Standard local stdio only; unavailable to HTTP, query-only, and web-write clients. |
 | `read_organize_run` | Read a Sources handoff run's frozen rules, exact source selection, target page and coverage. Standard local stdio only; requires its registered Space. |
@@ -111,7 +133,9 @@ path. Remote HTTP clients can list it, but `accept_refinement` and
 (a refinement proposal or a pending revision) is the person's decision in the
 Wenlan app: `accept_refinement` and `accept_revision` refuse on every
 transport, and the daemon refuses an accept that names an agent or lacks the
-app's `x-wenlan-caller: person` marker.
+app's `x-wenlan-caller: person` marker together with the person key
+(`x-wenlan-person-key`, read from `person.key` in Wenlan's data root). This
+server never sends either.
 
 `capture`, `write_page`, and `update_brief` accept an optional `session`
 (`<tool>:<session id>`, for example `claude-code:<id>`). Wenlan records it so a
@@ -183,7 +207,7 @@ to private libraries still needs authenticated user-to-library routing,
 authorization, consent, revocation, privacy disclosures, and end-to-end tests.
 Do not publish a personal daemon or its bearer token as a universal service.
 
-The repository's [`chatgpt-app-submission.json`](../../chatgpt-app-submission.json)
+The repository's [`relay/chatgpt-app-submission.json`](../../relay/chatgpt-app-submission.json)
 is a preparation draft for this profile, not the Standard tool inventory. It
 contains listing suggestions, three annotation justifications, and five positive
 and three negative test cases. The cases explicitly identify pending synthetic

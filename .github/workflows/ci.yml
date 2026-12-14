@@ -53,8 +53,10 @@ jobs:
       relay:   ${{ steps.filter.outputs.relay }}
       release-contract: ${{ steps.filter.outputs.release-contract }}
       app:     ${{ steps.filter.outputs.app }}
+      app-rust: ${{ steps.filter.outputs.app-rust }}
       macos:   ${{ steps.filter.outputs.macos }}
       windows: ${{ steps.filter.outputs.windows }}
+      tray-native: ${{ steps.filter.outputs.tray-native }}
       native-contracts: ${{ steps.filter.outputs.native-contracts }}
       windows-lint: ${{ steps.filter.outputs.windows-lint }}
       macos-m4: ${{ steps.filter.outputs.macos-m4 }}
@@ -66,6 +68,7 @@ jobs:
       workspace-platform: ${{ steps.filter.outputs.workspace-platform }}
       macos-archive-contract: ${{ steps.filter.outputs.macos-archive-contract }}
       runtime-image: ${{ steps.filter.outputs.runtime-image }}
+      rulesync-real: ${{ steps.filter.outputs.rulesync-real }}
       trusted-release-candidate: ${{ steps.release-candidate-trust.outputs.trusted-release-candidate }}
       # Compatibility routing output: both proofs bind the immutable release
       # tree. Only release-proof may produce a main promotion receipt below.
@@ -75,6 +78,7 @@ jobs:
       workspace-lib-required: ${{ steps.test-plan.outputs.workspace-lib-required }}
       cli-server-integration-required: ${{ steps.test-plan.outputs.cli-server-integration-required }}
       core-integration-required: ${{ steps.test-plan.outputs.core-integration-required }}
+      linux-integration-required: ${{ steps.test-plan.outputs.linux-integration-required }}
       contract-integration-required: ${{ steps.test-plan.outputs.contract-integration-required }}
       canonical-smokes-required: ${{ steps.test-plan.outputs.canonical-smokes-required }}
       canonical-acceptance-required: ${{ steps.test-plan.outputs.canonical-acceptance-required }}
@@ -89,11 +93,23 @@ jobs:
       # Linux runs from one compile-once archive below. This dynamic matrix is
       # only for platform-owned macOS and Windows behavior.
       test-matrix: ${{ steps.matrix.outputs.json }}
-      # Hosted macOS runs at most five jobs at once. Ordinary PR pushes skip
-      # macOS work; the merge queue runs it in full on the commit main will
-      # become, and `conclusion` there still requires it before anything lands.
-      # Release-please and manual runs keep macOS on the PR.
+      # Hosted macOS runs at most five jobs at once and its arm64 pool is
+      # often short. Ordinary PR pushes and the merge queue never run macOS:
+      # the main push after merge runs every macOS job, and a break found
+      # there is fixed forward before the release. PR pushes and the queue run
+      # Windows only when a file that woke its filters is native code
+      # (scripts/ci_native_lane.py). `conclusion` requires every lane that is
+      # allowed. Release-please, main push and manual runs keep both.
       macos-allowed: ${{ steps.macos-lane.outputs.allowed }}
+      windows-allowed: ${{ steps.windows-lane.outputs.allowed }}
+      mcp-platform-os: ${{ steps.native-os.outputs.mcp-platform-os }}
+      native-contracts-os: ${{ steps.native-os.outputs.native-contracts-os }}
+      test-matrix-has-legs: ${{ steps.matrix.outputs.has-legs }}
+      # Main push only: the Linux lanes the merge queue already passed on this
+      # exact commit (scripts/ci_queue_tested.py). Each listed lane is skipped
+      # here; macOS and Windows lanes never read it. Empty on every other event.
+      queue-tested: ${{ steps.queue-tested.outputs.queue-tested }}
+      queue-passed-jobs: ${{ steps.queue-tested.outputs.queue-passed-jobs }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       # This is a semantic proof, not a branch-name shortcut. The shared
@@ -211,8 +227,7 @@ jobs:
             # so `conclusion` reports green with zero jobs run (silent-green).
             native-contracts:
               - 'scripts/platform-contracts/**'
-              - 'app/src/process_identity.rs'
-              - 'app/src/remote_access_platform*.rs'
+              - 'crates/wenlan-remote-link/src/remote_relay/shutdown.rs'
               - 'app/src/source_paths.rs'
               - 'app/src/search.rs'
               - 'app/src/remote_access.rs'
@@ -228,7 +243,12 @@ jobs:
               - 'crates/wenlan-cli/src/commands/service_binding.rs'
               - 'crates/wenlan-core/src/config.rs'
               - 'crates/wenlan-core/src/home_bin.rs'
+              # The person key file is `0600` on Unix (`cfg(unix)`).
+              - 'crates/wenlan-core/src/person_key.rs'
+              - 'crates/wenlan-core/src/repo_wiki_test.rs'
               - 'crates/wenlan-cli/src/commands/pages.rs'
+              # `wenlan open` hands the browser pass over in a 0600 launcher file on Unix (`cfg(unix)`).
+              - 'crates/wenlan-cli/src/commands/web.rs'
               - 'crates/wenlan-cli/src/commands/setup.rs'
               - 'crates/wenlan-cli/src/commands/secret_input.rs'
               - 'crates/wenlan-cli/src/commands/open_document.rs'
@@ -236,6 +256,11 @@ jobs:
               - 'crates/wenlan-server/src/source_routes.rs'
               - 'crates/wenlan-server/src/main/**'
               - 'crates/wenlan-server/src/main.rs'
+              - 'crates/wenlan-server/src/web_static.rs'
+              - 'src/web/**'
+              - 'tooling/vite.web.config.ts'
+              - 'package.json'
+              - 'pnpm-lock.yaml'
               - 'crates/wenlan-server/src/routes.rs'
               - 'crates/wenlan-types/**'
               - 'scripts/resolve-backend-dir*'
@@ -265,11 +290,9 @@ jobs:
               - 'tsconfig.json'
               - 'tsconfig.tools.json'
               - 'vite.config.ts'
-              - 'vite.preview.config.ts'
-              - 'vite.review.config.ts'
+              - 'tooling/**'
               - 'vitest.config.ts'
               - 'playwright.config.ts'
-              - 'playwright.review.config.ts'
               - 'scripts/prepare-sidecars.sh'
               - 'scripts/prepare-tauri-build-sidecars.sh'
               # The macOS app installer and its harness need a macOS runner;
@@ -321,6 +344,23 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'crates/wenlan-types/**'
+            # The desktop app's Rust and every workspace crate it compiles
+            # against. app-linux-compile builds the app and its tests on
+            # Linux from these, so a change to a shared type or to core that
+            # breaks the app fails the PR, not the macOS main push after it.
+            app-rust:
+              - 'app/**'
+              - 'vendor/tauri-plugin-updater/**'
+              - 'crates/wenlan-types/**'
+              - 'crates/wenlan-core/**'
+              - 'crates/wenlan-remote-link/**'
+              # app/src/agent_skills_bundle.rs include_str!s these skill files.
+              - 'plugin-agents/skills/**'
+              - 'scripts/setup-linux-app-deps.sh'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - 'rust-toolchain.toml'
+              - '.github/workflows/ci.yml'
             rust:
               # Positive-only globs. With dorny/paths-filter's default
               # `some` quantifier, a negative glob like `!crates/*/npm/**`
@@ -425,6 +465,8 @@ jobs:
               - 'scripts/test-grok-mcp-example.py'
               - 'scripts/validate-versions.sh'
               - 'scripts/validate-versions.test.sh'
+              - 'scripts/check-agents-budget.py'
+              - 'scripts/check-agents-budget.test.py'
               - 'scripts/bump-version.sh'
               - 'scripts/bump-version.test.sh'
               # validate-versions.test.sh runs the release contract suite, and
@@ -459,10 +501,52 @@ jobs:
             relay:
               - 'relay/**'
               - 'app/icons/128x128.png'
-              - 'chatgpt-app-submission.json'
               - '.github/workflows/ci.yml'
               - 'scripts/ci_test_plan.test.py'
             macos:
+              # The offline preview uses Unix mode 0700 for its private notes and rollback.
+              - 'crates/wenlan-core/examples/preview-page-files.rs'
+              # The rulesync writer has per-platform sandbox, settings path, link and file-swap checks.
+              - 'crates/wenlan-cli/tests/rules_cli.rs'
+              - 'crates/wenlan-core/src/repo_wiki_project_rules_test.rs'
+              - 'crates/wenlan-core/src/skill_registry.rs'
+              - 'crates/wenlan-server/src/rulesync_registry.rs'
+              - 'crates/wenlan-server/src/rulesync_routes.rs'
+              - 'crates/wenlan-server/src/rulesync_settings_routes.rs'
+              - 'crates/wenlan-server/src/rulesync_skill_routes.rs'
+              - 'crates/wenlan-server/src/rulesync_skill_sent.rs'
+              - 'crates/wenlan-core/src/rulesync_adopt.rs'
+              - 'crates/wenlan-core/src/rulesync_personal.rs'
+              - 'crates/wenlan-core/src/rulesync_personal_files.rs'
+              - 'crates/wenlan-core/src/rulesync_pointed_files.rs'
+              - 'crates/wenlan-core/src/rulesync_settings.rs'
+              - 'crates/wenlan-core/src/rulesync_settings/**'
+              - 'crates/wenlan-server/src/rulesync_routes/displaced.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/personal_settings.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/personal_rules/tests.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/personal_rules/applied.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/personal_rules/tests/real_shapes.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/real_setup_home.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/real_setup_tests.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/read_when_needed_import_tests.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/skill_ai_tool_tests.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/skill_asks_tests.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/personal_rules/tests/stuck_tool.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/skill_update.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/skill_remove.rs'
+              - 'crates/wenlan-core/src/browser_open.rs'
+              - 'crates/wenlan-core/src/folder_read.rs'
+              - 'crates/wenlan-core/src/shared_space/shared_space_test.rs'
+              - 'crates/wenlan-server/src/things_intake_test.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/share.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/watch.rs'
+              - 'crates/wenlan-core/src/rulesync_renderer.rs'
+              - 'crates/wenlan-server/src/rulesync_apply.rs'
+              - 'crates/wenlan-core/src/rulesync_skill_origin.rs'
+              - 'crates/wenlan-server/src/rulesync_checkout.rs'
+              - 'crates/wenlan-server/src/rulesync_checkout_skills.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/team_skills_test.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/team_skill_share_test.rs'
               - 'scripts/setup-macos-openssl.sh'
               - 'scripts/setup-macos-openssl.test.sh'
               # macOS owns launchd/host-activity behavior and native code.
@@ -478,14 +562,44 @@ jobs:
               - 'scripts/first-run/macos-app.sh'
               - 'crates/wenlan-cli/src/commands/mcp.rs'
               - 'crates/wenlan-cli/src/commands/pages.rs'
+              # `wenlan open` hands the browser pass over in a 0600 launcher file on Unix (`cfg(unix)`).
+              - 'crates/wenlan-cli/src/commands/web.rs'
+              # `wenlan login` keeps AI tool keys in a 0600 file on Unix (`cfg(unix)`).
+              - 'crates/wenlan-cli/src/commands/login.rs'
+              # `wenlan handoff` import tests symlink refusal on Unix only (`cfg(unix)`).
+              - 'crates/wenlan-cli/src/commands/handoff.rs'
+              # Tray registration and lifecycle code has platform-specific branches.
+              - 'crates/wenlan-cli/src/commands/icon.rs'
+              - 'crates/wenlan-tray/**'
+              # The daemon runs the icon helper in its own process group and asks launchctl for the desktop session (`cfg(unix)`, `cfg(target_os)`).
+              - 'crates/wenlan-server/src/icon_supervisor.rs'
+              # The icon rules choose the desktop-session check and helper lock handling per platform (`cfg(target_os)`).
+              - 'crates/wenlan-core/src/menubar.rs'
               - 'crates/wenlan-cli/src/commands/service.rs'
               - 'crates/wenlan-cli/src/commands/service_binding.rs'
               - 'crates/wenlan-cli/src/commands/setup.rs'
               - 'crates/wenlan-cli/tests/cli_integration.rs'
+              # The saved-default test names the icon per platform (`cfg!(target_os)`).
+              - 'crates/wenlan-cli/tests/open_default_cli.rs'
               # The refresh test drives a shell-script stand-in AI tool, so it is `cfg(unix)`.
               - 'crates/wenlan-cli/tests/wiki_refresh_cli.rs'
+              # The tool tests drive a shell-script stand-in `wenlan-mcp`, so they are `cfg(unix)`.
+              - 'crates/wenlan-cli/tests/tool_cli.rs'
+              # The small-stack checks run the debug binaries under `ulimit -s`, so they are `cfg(unix)`.
+              - 'crates/wenlan-cli/tests/stack_limit.rs'
               - 'crates/wenlan-core/src/config.rs'
               - 'crates/wenlan-core/src/home_bin.rs'
+              # The person key file is `0600` on Unix (`cfg(unix)`).
+              - 'crates/wenlan-core/src/person_key.rs'
+              # The shared-edits answers test sets the data folder to `0700` on Unix (`cfg(unix)`).
+              - 'crates/wenlan-server/src/person_key_test.rs'
+              # Remote-link storage, process control, and relay transport use
+              # Unix permissions, sockets, and platform-specific path handling.
+              - 'crates/wenlan-remote-link/src/**'
+              - 'crates/wenlan-server/src/remote_link_routes.rs'
+              # The real-renderer guard parses `#[cfg(target_os = "macos")]` test attributes.
+              - 'crates/wenlan-core/src/drift_guard/rulesync_real_renderer_test.rs'
+              - 'crates/wenlan-core/src/repo_wiki_test.rs'
               - 'crates/wenlan-core/src/community_grouping.rs'
               - 'crates/wenlan-core/src/community_partition.rs'
               - 'crates/wenlan-core/src/edge_grounding.rs'
@@ -501,6 +615,9 @@ jobs:
               - 'crates/wenlan-core/src/export/knowledge.rs'
               - 'crates/wenlan-core/src/export/knowledge_folders.rs'
               - 'crates/wenlan-core/src/export/knowledge_folders_test.rs'
+              # The refusal to write through a linked folder is proved
+              # against a real symlink, which is `cfg(unix)`.
+              - 'crates/wenlan-core/src/reading_copy_test.rs'
               # The embed lookup's no-symlink case is `cfg(unix)`.
               - 'crates/wenlan-core/src/page_markdown.rs'
               - 'crates/wenlan-core/src/pages_folder.rs'
@@ -568,6 +685,12 @@ jobs:
               - 'crates/wenlan-server/src/repair_prepare_operation_routes.rs'
               - 'crates/wenlan-server/src/scheduler.rs'
               - 'crates/wenlan-server/src/scheduler/scheduler_tests.rs'
+              # Skill reads open files without following links per platform (O_NOFOLLOW /
+              # reparse point), and the tests build real symlinks on each side.
+              - 'crates/wenlan-server/src/skill_grow.rs'
+              - 'crates/wenlan-server/src/skill_grow_test.rs'
+              # The sign-in config file warns when others can read it (`cfg(unix)`).
+              - 'crates/wenlan-server/src/team_auth.rs'
               # The OKF overlap refusal is proved against a symlinked spelling
               # too, and that case is `cfg(unix)`, so the file carries a
               # platform route and must schedule both sides of the gate.
@@ -575,6 +698,7 @@ jobs:
               - 'crates/wenlan-server/src/telemetry.rs'
               - 'crates/wenlan-server/tests/ambient_live_daemon.rs'
               - 'crates/wenlan-server/tests/graceful_shutdown.rs'
+              - 'crates/wenlan-server/tests/stack_limit.rs'
               - 'scripts/install-macos-app.sh'
               - 'scripts/test-install-macos-app.sh'
               - 'scripts/test-install-macos-app-stub.test.ts'
@@ -589,6 +713,50 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
             windows:
+              # Exercise the non-Unix path of the private page-file preview.
+              - 'crates/wenlan-core/examples/preview-page-files.rs'
+              # The rulesync writer has per-platform sandbox, settings path, link and file-swap checks.
+              - 'crates/wenlan-cli/tests/rules_cli.rs'
+              - 'crates/wenlan-core/src/repo_wiki_project_rules_test.rs'
+              - 'crates/wenlan-core/src/skill_registry.rs'
+              - 'crates/wenlan-server/src/rulesync_registry.rs'
+              - 'crates/wenlan-server/src/rulesync_routes.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/storage.rs'
+              - 'crates/wenlan-server/src/rulesync_settings_routes.rs'
+              - 'crates/wenlan-server/src/rulesync_skill_routes.rs'
+              - 'crates/wenlan-server/src/rulesync_skill_sent.rs'
+              - 'crates/wenlan-core/src/rulesync_adopt.rs'
+              - 'crates/wenlan-core/src/rulesync_personal.rs'
+              - 'crates/wenlan-core/src/rulesync_personal_files.rs'
+              - 'crates/wenlan-core/src/rulesync_pointed_files.rs'
+              - 'crates/wenlan-core/src/rulesync_settings.rs'
+              - 'crates/wenlan-core/src/rulesync_settings/**'
+              - 'crates/wenlan-server/src/rulesync_routes/displaced.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/personal_settings.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/personal_rules/tests.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/personal_rules/applied.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/personal_rules/tests/real_shapes.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/real_setup_home.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/real_setup_tests.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/read_when_needed_import_tests.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/skill_ai_tool_tests.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/skill_asks_tests.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/personal_rules/tests/stuck_tool.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/skill_update.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/skill_remove.rs'
+              - 'crates/wenlan-core/src/browser_open.rs'
+              - 'crates/wenlan-core/src/folder_read.rs'
+              - 'crates/wenlan-core/src/shared_space/shared_space_test.rs'
+              - 'crates/wenlan-server/src/things_intake_test.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/share.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/watch.rs'
+              - 'crates/wenlan-core/src/rulesync_renderer.rs'
+              - 'crates/wenlan-server/src/rulesync_apply.rs'
+              - 'crates/wenlan-core/src/rulesync_skill_origin.rs'
+              - 'crates/wenlan-server/src/rulesync_checkout.rs'
+              - 'crates/wenlan-server/src/rulesync_checkout_skills.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/team_skills_test.rs'
+              - 'crates/wenlan-server/src/rulesync_routes/team_skill_share_test.rs'
               # Windows owns cfg-bearing CLI/server paths, native ORT/Vulkan,
               # and packaging. Shared Rust stays on Ubuntu; MCP's Unix/non-Unix
               # branches compile in the focused mcp-platform job.
@@ -599,28 +767,65 @@ jobs:
               - 'crates/wenlan-cli/src/commands/mcp.rs'
               - 'crates/wenlan-cli/src/commands/mod.rs'
               - 'crates/wenlan-cli/src/commands/pages.rs'
+              # `wenlan open` hands the browser pass over in a 0600 launcher file on Unix (`cfg(unix)`).
+              - 'crates/wenlan-cli/src/commands/web.rs'
+              # `wenlan login` keeps AI tool keys in a 0600 file on Unix (`cfg(unix)`).
+              - 'crates/wenlan-cli/src/commands/login.rs'
+              # `wenlan handoff` import tests symlink refusal on Unix only (`cfg(unix)`).
+              - 'crates/wenlan-cli/src/commands/handoff.rs'
+              # Tray registration and lifecycle code has platform-specific branches.
+              - 'crates/wenlan-cli/src/commands/icon.rs'
+              - 'crates/wenlan-tray/**'
+              # The daemon starts the icon helper detached from the console on Windows (`cfg(windows)`).
+              - 'crates/wenlan-server/src/icon_supervisor.rs'
+              # The icon rules choose the desktop-session check and helper lock handling per platform (`cfg(target_os)`).
+              - 'crates/wenlan-core/src/menubar.rs'
               - 'crates/wenlan-cli/src/commands/windows_task.rs'
               - 'scripts/resolve-backend-dir.test.ps1'
+              # The CLI runs on an 8 MiB thread because the Windows main thread is 1 MiB.
+              - 'crates/wenlan-cli/src/main.rs'
               - 'crates/wenlan-cli/src/commands/service.rs'
               - 'crates/wenlan-cli/src/commands/service_binding.rs'
               - 'crates/wenlan-cli/tests/cli_integration.rs'
+              # The saved-default test names the icon per platform (`cfg!(target_os)`).
+              - 'crates/wenlan-cli/tests/open_default_cli.rs'
               # The refresh test drives a shell-script stand-in AI tool, so it is `cfg(unix)`.
               - 'crates/wenlan-cli/tests/wiki_refresh_cli.rs'
+              # The tool tests drive a shell-script stand-in `wenlan-mcp`, so they are `cfg(unix)`.
+              - 'crates/wenlan-cli/tests/tool_cli.rs'
+              # The small-stack checks run the debug binaries under `ulimit -s`, so they are `cfg(unix)`.
+              - 'crates/wenlan-cli/tests/stack_limit.rs'
               - 'crates/wenlan-server/src/bind_addr_tests.rs'
               - 'crates/wenlan-server/src/cmd_backfill.rs'
               - 'crates/wenlan-server/src/main.rs'
               - 'crates/wenlan-server/src/main/startup.rs'
               - 'crates/wenlan-server/src/presence_review_test.rs'
+              # Route remote-link changes through the existing Windows compile and contract checks.
+              - 'crates/wenlan-remote-link/src/**'
+              - 'crates/wenlan-server/src/remote_link_routes.rs'
               - 'crates/wenlan-server/src/repair_runtime_routes.rs'
               - 'crates/wenlan-server/src/repair_operation_routes.rs'
               - 'crates/wenlan-server/src/repair_prepare_operation_routes.rs'
               # `cfg(unix)` symlink case; Windows proves the other side.
               - 'crates/wenlan-server/src/source_routes/okf_registration_tests.rs'
               - 'crates/wenlan-server/src/telemetry.rs'
+              # No-follow skill reads and symlink tests have a Windows branch.
+              - 'crates/wenlan-server/src/skill_grow.rs'
+              - 'crates/wenlan-server/src/skill_grow_test.rs'
+              # The sign-in config file warns when others can read it (`cfg(unix)`).
+              - 'crates/wenlan-server/src/team_auth.rs'
+              # The team's Windows Firewall probe runs PowerShell only on Windows.
+              - 'crates/wenlan-server/src/team_firewall.rs'
               - 'crates/wenlan-server/tests/graceful_shutdown.rs'
+              - 'crates/wenlan-server/tests/stack_limit.rs'
               - 'crates/wenlan-mcp/npm/install.js'
               - 'crates/wenlan-core/src/config.rs'
               - 'crates/wenlan-core/src/home_bin.rs'
+              # The person key file is `0600` on Unix (`cfg(unix)`).
+              - 'crates/wenlan-core/src/person_key.rs'
+              # The shared-edits answers test sets the data folder to `0700` on Unix (`cfg(unix)`).
+              - 'crates/wenlan-server/src/person_key_test.rs'
+              - 'crates/wenlan-core/src/repo_wiki_test.rs'
               - 'crates/wenlan-core/src/db/m5_page_size_snapshot.rs'
               # A code basis may not follow a symlink out of its repository;
               # that case is proved against a real symlink, which is `cfg(unix)`.
@@ -629,6 +834,9 @@ jobs:
               - 'crates/wenlan-core/src/export/knowledge.rs'
               - 'crates/wenlan-core/src/export/knowledge_folders.rs'
               - 'crates/wenlan-core/src/export/knowledge_folders_test.rs'
+              # The refusal to write through a linked folder is proved
+              # against a real symlink, which is `cfg(unix)`.
+              - 'crates/wenlan-core/src/reading_copy_test.rs'
               # The embed lookup's no-symlink case is `cfg(unix)`.
               - 'crates/wenlan-core/src/page_markdown.rs'
               - 'crates/wenlan-core/src/pages_folder.rs'
@@ -648,6 +856,9 @@ jobs:
               - 'crates/wenlan-core/src/export/vault_fs.rs'
               - 'crates/wenlan-core/src/presence.rs'
               - 'crates/wenlan-core/src/presence_test.rs'
+              # The library folder suggestion looks for Google Drive on the
+              # D: to Z: drive roots only on Windows.
+              - 'crates/wenlan-core/src/shared_space/library.rs'
               - 'crates/wenlan-core/src/repair.rs'
               - 'crates/wenlan-core/src/repair/**'
               - 'crates/wenlan-core/src/repair_plan/**'
@@ -808,6 +1019,9 @@ jobs:
               - 'crates/wenlan-core/src/bin/model_probe.rs'
               - 'crates/wenlan-server/src/main.rs'
               - 'crates/wenlan-server/src/telemetry.rs'
+              - 'crates/wenlan-remote-link/src/remote_relay/reverse_socket.rs'
+              - 'crates/wenlan-remote-link/src/remote_relay/store.rs'
+              - 'crates/wenlan-remote-link/src/supervisor.rs'
               - 'crates/wenlan-mcp/npm/install.js'
               - 'crates/wenlan-cli/src/commands/home_bin.rs'
               - 'install.sh'
@@ -826,6 +1040,8 @@ jobs:
               - 'scripts/setup-msvc-ninja-windows.test.ps1'
               - 'scripts/release_targets.py'
               - 'scripts/release_targets.test.py'
+              - 'scripts/package-release-artifacts.py'
+              - 'scripts/release_archive.py'
               - 'scripts/build-release-binaries.sh'
               - 'scripts/build-release-binaries.test.sh'
               - '.github/workflows/ci.yml'
@@ -873,6 +1089,10 @@ jobs:
               - 'crates/wenlan-server/tests/port_discovery.rs'
               - 'crates/wenlan-server/tests/port_taken_no_db_init.rs'
 
+            tray-native:
+              - 'crates/wenlan-cli/src/commands/icon.rs'
+              - 'crates/wenlan-tray/**'
+
             runtime-image:
               # The release runtime image is assembled and smoked only by
               # release.yml, so every packaging defect in it used to surface
@@ -882,6 +1102,17 @@ jobs:
               - 'scripts/verify-release-runtime-image.py'
               - 'scripts/verify-release-runtime-image.test.py'
               - 'scripts/release_archive.py'
+
+            rulesync-real:
+              # The ordinary suites render rules with a fixture renderer. These
+              # files decide what the pinned rulesync binary is fed and what is
+              # kept from its output, so run the real-renderer tests on them.
+              - 'crates/wenlan-core/src/rulesync_*.rs'
+              - 'crates/wenlan-core/src/rulesync_*/**'
+              - 'crates/wenlan-server/src/rulesync_*.rs'
+              - 'crates/wenlan-server/src/rulesync_*/**'
+              - 'scripts/rulesync-real-renderer-tests.sh'
+              - 'crates/wenlan-core/src/drift_guard/rulesync_real_renderer_test.rs'
 
       - name: Test release merge proof
         run: |
@@ -918,16 +1149,109 @@ jobs:
           retention-days: 30
           if-no-files-found: error
           overwrite: false
+      - name: Test native lane routing
+        run: |
+          python3 scripts/ci_native_lane.test.py
+          python3 scripts/ci_runner_retry.test.py
+          python3 scripts/ci_queue_tested.test.py
+      # Main is fast-forwarded to the commit the merge queue just tested. Fail
+      # closed: no passing queue run built on the previous main, or any API
+      # error, lists no lane and the push runs every lane.
+      - name: Find Linux lanes the merge queue already passed
+        id: queue-tested
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BEFORE_SHA: ${{ github.event.before }}
+        run: |
+          python3 scripts/ci_queue_tested.py \
+            --repository "$GITHUB_REPOSITORY" \
+            --sha "$GITHUB_SHA" \
+            --before "$BEFORE_SHA" \
+            --github-output "$GITHUB_OUTPUT"
+      # Each lane reads the union of every filter that can wake a macOS or
+      # Windows job. A lane is a necessary condition only; each job still
+      # requires its own filter.
       - id: macos-lane
         env:
           EVENT_NAME: ${{ github.event_name }}
           HEAD_REF: ${{ github.head_ref }}
+          FILES_MACOS: ${{ steps.filter.outputs.macos_files }}
+          FILES_WINDOWS: ${{ steps.filter.outputs.windows_files }}
+          FILES_APP: ${{ steps.filter.outputs.app_files }}
+          FILES_NATIVE_CONTRACTS: ${{ steps.filter.outputs['native-contracts_files'] }}
+          FILES_MACOS_M4: ${{ steps.filter.outputs['macos-m4_files'] }}
+          FILES_M5_PLATFORM: ${{ steps.filter.outputs['m5-platform_files'] }}
+          FILES_NEXTEST_CONFIG: ${{ steps.filter.outputs['nextest-config_files'] }}
+          FILES_RELEASE_PREFLIGHT: ${{ steps.filter.outputs['release-preflight_files'] }}
+          FILES_RELEASE_CONTRACT: ${{ steps.filter.outputs['release-contract_files'] }}
+          FILES_MCP_PLATFORM: ${{ steps.filter.outputs['mcp-platform_files'] }}
+          FILES_WORKSPACE_PLATFORM: ${{ steps.filter.outputs['workspace-platform_files'] }}
+          FILES_MACOS_ARCHIVE_CONTRACT: ${{ steps.filter.outputs['macos-archive-contract_files'] }}
         run: |
-          if [ "$EVENT_NAME" = "pull_request" ] && [[ "$HEAD_REF" != release-please--branches--* ]]; then
-            echo "allowed=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "allowed=true" >> "$GITHUB_OUTPUT"
+          python3 scripts/ci_native_lane.py --platform macos \
+            --event-name "$EVENT_NAME" --head-ref "$HEAD_REF" \
+            --files-json "$FILES_MACOS" --files-json "$FILES_WINDOWS" --files-json "$FILES_APP" --files-json "$FILES_NATIVE_CONTRACTS" --files-json "$FILES_MACOS_M4" --files-json "$FILES_M5_PLATFORM" --files-json "$FILES_NEXTEST_CONFIG" --files-json "$FILES_RELEASE_PREFLIGHT" --files-json "$FILES_RELEASE_CONTRACT" --files-json "$FILES_MCP_PLATFORM" --files-json "$FILES_WORKSPACE_PLATFORM" --files-json "$FILES_MACOS_ARCHIVE_CONTRACT" \
+            --github-output "$GITHUB_OUTPUT"
+      - id: windows-lane
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          FILES_MACOS: ${{ steps.filter.outputs.macos_files }}
+          FILES_WINDOWS: ${{ steps.filter.outputs.windows_files }}
+          FILES_APP: ${{ steps.filter.outputs.app_files }}
+          FILES_NATIVE_CONTRACTS: ${{ steps.filter.outputs['native-contracts_files'] }}
+          FILES_MACOS_M4: ${{ steps.filter.outputs['macos-m4_files'] }}
+          FILES_M5_PLATFORM: ${{ steps.filter.outputs['m5-platform_files'] }}
+          FILES_NEXTEST_CONFIG: ${{ steps.filter.outputs['nextest-config_files'] }}
+          FILES_RELEASE_PREFLIGHT: ${{ steps.filter.outputs['release-preflight_files'] }}
+          FILES_RELEASE_CONTRACT: ${{ steps.filter.outputs['release-contract_files'] }}
+          FILES_MCP_PLATFORM: ${{ steps.filter.outputs['mcp-platform_files'] }}
+          FILES_WORKSPACE_PLATFORM: ${{ steps.filter.outputs['workspace-platform_files'] }}
+          FILES_MACOS_ARCHIVE_CONTRACT: ${{ steps.filter.outputs['macos-archive-contract_files'] }}
+        run: |
+          python3 scripts/ci_native_lane.py --platform windows \
+            --event-name "$EVENT_NAME" --head-ref "$HEAD_REF" \
+            --files-json "$FILES_MACOS" --files-json "$FILES_WINDOWS" --files-json "$FILES_APP" --files-json "$FILES_NATIVE_CONTRACTS" --files-json "$FILES_MACOS_M4" --files-json "$FILES_M5_PLATFORM" --files-json "$FILES_NEXTEST_CONFIG" --files-json "$FILES_RELEASE_PREFLIGHT" --files-json "$FILES_RELEASE_CONTRACT" --files-json "$FILES_MCP_PLATFORM" --files-json "$FILES_WORKSPACE_PLATFORM" --files-json "$FILES_MACOS_ARCHIVE_CONTRACT" \
+            --github-output "$GITHUB_OUTPUT"
+      - id: darwin-preflight-lane
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REF: ${{ github.head_ref }}
+          FILES_MACOS: ${{ steps.filter.outputs.macos_files }}
+          FILES_WINDOWS: ${{ steps.filter.outputs.windows_files }}
+          FILES_APP: ${{ steps.filter.outputs.app_files }}
+          FILES_NATIVE_CONTRACTS: ${{ steps.filter.outputs['native-contracts_files'] }}
+          FILES_MACOS_M4: ${{ steps.filter.outputs['macos-m4_files'] }}
+          FILES_M5_PLATFORM: ${{ steps.filter.outputs['m5-platform_files'] }}
+          FILES_NEXTEST_CONFIG: ${{ steps.filter.outputs['nextest-config_files'] }}
+          FILES_RELEASE_PREFLIGHT: ${{ steps.filter.outputs['release-preflight_files'] }}
+          FILES_RELEASE_CONTRACT: ${{ steps.filter.outputs['release-contract_files'] }}
+          FILES_MCP_PLATFORM: ${{ steps.filter.outputs['mcp-platform_files'] }}
+          FILES_WORKSPACE_PLATFORM: ${{ steps.filter.outputs['workspace-platform_files'] }}
+          FILES_MACOS_ARCHIVE_CONTRACT: ${{ steps.filter.outputs['macos-archive-contract_files'] }}
+        run: |
+          python3 scripts/ci_native_lane.py --platform darwin-preflight \
+            --event-name "$EVENT_NAME" --head-ref "$HEAD_REF" \
+            --files-json "$FILES_MACOS" --files-json "$FILES_WINDOWS" --files-json "$FILES_APP" --files-json "$FILES_NATIVE_CONTRACTS" --files-json "$FILES_MACOS_M4" --files-json "$FILES_M5_PLATFORM" --files-json "$FILES_NEXTEST_CONFIG" --files-json "$FILES_RELEASE_PREFLIGHT" --files-json "$FILES_RELEASE_CONTRACT" --files-json "$FILES_MCP_PLATFORM" --files-json "$FILES_WORKSPACE_PLATFORM" --files-json "$FILES_MACOS_ARCHIVE_CONTRACT" \
+            --github-output "$GITHUB_OUTPUT"
+      - id: native-os
+        env:
+          MACOS: ${{ steps.macos-lane.outputs.allowed }}
+          WINDOWS: ${{ steps.windows-lane.outputs.allowed }}
+        run: |
+          mcp='[]'
+          contracts='["ubuntu-24.04"]'
+          if [ "$MACOS" = "true" ]; then
+            mcp="$(jq -c '. + ["macos-15"]' <<<"$mcp")"
+            contracts="$(jq -c '. + ["macos-15"]' <<<"$contracts")"
           fi
+          if [ "$WINDOWS" = "true" ]; then
+            mcp="$(jq -c '. + ["windows-2022"]' <<<"$mcp")"
+            contracts="$(jq -c '. + ["windows-2022"]' <<<"$contracts")"
+          fi
+          echo "mcp-platform-os=$mcp" >> "$GITHUB_OUTPUT"
+          echo "native-contracts-os=$contracts" >> "$GITHUB_OUTPUT"
       - id: matrix
         run: |
           macos='{"os":"macos-15","label":"macos-15"}'
@@ -962,11 +1286,21 @@ jobs:
             include=""
           fi
           if [ "${{ steps.macos-lane.outputs.allowed }}" != "true" ]; then
-            # Ordinary PRs: the merge queue owns macOS (see macos-allowed).
+            # PR pushes and the merge queue: the main push owns macOS (see macos-allowed).
             include="${include//${macos},/}"
             include="${include//${macos}/}"
           fi
+          if [ "${{ steps.windows-lane.outputs.allowed }}" != "true" ]; then
+            # PR pushes and queue entries without native code (see windows-allowed).
+            include="${include//,${windows}/}"
+            include="${include//${windows}/}"
+          fi
           echo "json={\"include\":[${include}]}" >> "$GITHUB_OUTPUT"
+          if [ -n "$include" ]; then
+            echo "has-legs=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "has-legs=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: Verify CI observer and ORT contracts
         run: |
           python3 scripts/ci-cache-maintenance.test.py
@@ -976,6 +1310,12 @@ jobs:
           python3 scripts/verify-ort-source-pin.py
       - name: Verify local hook routing contracts
         run: bash scripts/git-hooks.test.sh
+      # Every job needs a line in .github/ci-time-budget.txt, so a check
+      # cannot be added without a time limit (AGENTS.md, "CI time budget").
+      - name: Verify CI time budget
+        run: |
+          python3 scripts/ci_time_budget.test.py
+          python3 scripts/ci_time_budget.py jobs
       - name: Set up Rust for affected-test planning
         if: steps.release-proof.outputs.verified-release-merge != 'true' && steps.queue-proof.outputs.verified-release-merge != 'true'
         uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master 2026-05-13
@@ -1036,6 +1376,7 @@ jobs:
           bash scripts/release_preflight_matrix.test.sh
           python3 scripts/release_archive.test.py
           python3 scripts/package-release-artifacts.test.py
+          python3 scripts/stage-validated-sidecars.test.py
           python3 scripts/smoke-release-archive.test.py
           python3 scripts/release-candidate-manifest.test.py
           python3 scripts/validate-release-candidate.test.py
@@ -1050,6 +1391,7 @@ jobs:
           --event-name "$GITHUB_EVENT_NAME"
           --ref "$GITHUB_REF"
           --head-ref "$GITHUB_HEAD_REF"
+          --macos-allowed "${{ steps.darwin-preflight-lane.outputs.allowed }}"
           --github-output "$GITHUB_OUTPUT"
       - name: Test artifact download retry
         run: bash scripts/download-run-artifact.test.sh
@@ -1060,7 +1402,7 @@ jobs:
       # latter while rust-ci-required is false; do not leave its artifact out.
       - name: Mark FastEmbed model demand
         id: fastembed-demand
-        if: "steps.release-proof.outputs.verified-release-merge != 'true' && steps.queue-proof.outputs.verified-release-merge != 'true' && (steps.test-plan.outputs.rust-ci-required == 'true' || ((github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || steps.filter.outputs.release-preflight == 'true') && contains(steps.release-preflight-targets.outputs.release-preflight-targets, 'x86_64-pc-windows-msvc')))"
+        if: "steps.release-proof.outputs.verified-release-merge != 'true' && steps.queue-proof.outputs.verified-release-merge != 'true' && (steps.test-plan.outputs.rust-ci-required == 'true' || ((github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || (github.event_name != 'pull_request' && steps.filter.outputs.release-preflight == 'true')) && contains(steps.release-preflight-targets.outputs.release-preflight-targets, 'x86_64-pc-windows-msvc')))"
         run: echo "required=true" >> "$GITHUB_OUTPUT"
       - name: Restore portable FastEmbed model
         id: fastembed-portable-restore
@@ -1105,13 +1447,15 @@ jobs:
   # A semantic Release PR may omit the base tree's duplicate debug/test lanes
   # only when the exact current-main base has its own successful push CI. The
   # immutable base owns this control-plane check; candidate code is not run.
+  # The classifier already requires that success (no waiting); a pending or red
+  # base makes the candidate untrusted, so it runs the complete matrix itself.
   release-base-proof:
     name: release base main CI proof
     needs: [detect-changes]
     if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate == 'true'
     runs-on: ubuntu-24.04
-    # The release branch is pushed seconds after the main merge, so this proof
-    # starts while the base's own push CI is still running. Include concurrency
+    # The release branch can be synced seconds after a main merge, so this proof
+    # may start while the base's own push CI is still running. Include concurrency
     # waiting as well as execution: Oct 26-28 main p90 was 51 minutes, and the
     # old 40-minute budget failed a healthy main. Keep a finite 90-minute wait
     # plus teardown margin; pending is never accepted as successful evidence.
@@ -1144,7 +1488,7 @@ jobs:
   fmt:
     name: fmt
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"fmt"')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -1193,7 +1537,7 @@ jobs:
           [[ "$SOURCE" == "PATH" ]] || { echo "ERROR: wenlan-mcp must use path dep for wenlan-types"; exit 1; }
 
   # Compile the affected Linux workspace-lib inventory once, then fan the
-  # self-contained nextest archive out to three runners. Filterset test-name
+  # self-contained nextest archive out to five runners. Filterset test-name
   # predicates are applied only by the consumers because nextest archives do
   # not accept test predicates at build time.
   linux-nextest-build:
@@ -1243,13 +1587,57 @@ jobs:
         if: steps.nextest-install.outcome == 'failure'
         shell: bash
         run: bash scripts/ci-install-nextest.sh
+      # This build takes 5 to 9 minutes. Now and then it takes its runner down
+      # instead: the job sits until GitHub gives up (about 50 minutes in the
+      # merge queue and on main, the 30-minute job limit on a PR) and leaves
+      # no log. Seen on PR #1439's queue run (2026-11-30), two PR runs on
+      # 2026-12-01, and on 2026-12-02 PR #1466's queue runs twice, PR #1467's
+      # once and a main push. The 20-minute step stop below did not fire on
+      # the later ones, so the runner is gone before then. ci-runner-retry
+      # re-runs or re-queues such a run. The cause is not known: record
+      # memory, disk and load on every run (scripts/ci-vitals.sh) so the runs
+      # that survive show how close the machine comes.
+      # Measured 2026-12-02 on a passing run (46860733063): free memory fell
+      # to 1.2 GB and free swap to 4 MB, with one rustc at 8.5 GB and two more
+      # above 3 GB. The runner has 16 GB and about 4 GB of swap, so a slightly
+      # worse moment takes the machine down. The disk has about 80 GB free:
+      # add 12 GB of swap there. A slow minute is better than a dead run.
+      - name: Add swap for the archive build
+        continue-on-error: true
+        run: |
+          swap=/mnt/ci-archive-swap
+          [ -d /mnt ] || swap="$RUNNER_TEMP/ci-archive-swap"
+          sudo fallocate -l 12G "$swap"
+          sudo chmod 600 "$swap"
+          sudo mkswap "$swap"
+          sudo swapon "$swap"
+          swapon --show
+          free -m
       - name: Build workspace-lib nextest archive
+        timeout-minutes: 20
         env:
           CI_TEST_PLAN: ${{ needs.detect-changes.outputs.test-plan }}
         run: |
+          # Machine vitals go into this step's own log: when the runner dies
+          # mid-build no later step runs, but these lines survive.
+          bash scripts/ci-vitals.sh watch &
+          vitals=$!
+          trap 'kill "$vitals" 2>/dev/null || true' EXIT
           python3 scripts/ci_test_plan.py archive \
             --plan-json "$CI_TEST_PLAN" \
             --archive-file "$RUNNER_TEMP/wenlan-workspace-lib-${GITHUB_RUN_ID}.tar.zst"
+      - name: Report machine state after a failed archive build
+        if: failure()
+        shell: bash
+        run: |
+          free -m || true
+          df -h || true
+          ps -eo pid,etimes,rss,comm --sort=-rss | head -15 || true
+          sccache --show-stats || true
+      - name: Report machine vitals
+        if: always()
+        continue-on-error: true
+        run: bash scripts/ci-vitals.sh report
       - name: Publish workspace-lib nextest archive
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -1263,13 +1651,13 @@ jobs:
   linux-nextest:
     name: linux-nextest (${{ matrix.partition }})
     needs: [detect-changes, linux-nextest-build]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.workspace-lib-required == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.workspace-lib-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"linux-nextest"')
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 60 }}
     strategy:
       fail-fast: true
       matrix:
-        partition: [slice:1/3, slice:2/3, slice:3/3]
+        partition: ["slice:1/5", "slice:2/5", "slice:3/5", "slice:4/5", "slice:5/5"]
     env:
       FASTEMBED_CACHE_DIR: ${{ github.workspace }}/.fastembed_cache
     steps:
@@ -1329,7 +1717,10 @@ jobs:
     needs: [detect-changes]
     if: "needs.detect-changes.outputs.macos-allowed == 'true' && needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (needs.detect-changes.outputs.workspace-platform == 'true' || needs.detect-changes.outputs.macos-archive-contract == 'true' || (needs.detect-changes.outputs.macos == 'true' && (needs.detect-changes.outputs.platform-workspace-lib-required == 'true' || needs.detect-changes.outputs.platform-cli-server-integration-required == 'true' || needs.detect-changes.outputs.macos-m4 == 'true')) || github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--'))"
     runs-on: macos-15
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 25 || 60 }}
+    # Main and queue runs can build the whole graph without a warm cache (a
+    # timed-out run saves none). That cold build took 49 minutes for the first
+    # archive alone on 2026-11-27, so 60 minutes cancelled two main runs in a row.
+    timeout-minutes: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--branches--') && 25 || 100 }}
     env:
       CARGO_PROFILE_DEV_DEBUG: "0"
       CARGO_PROFILE_TEST_DEBUG: "0"
@@ -1349,10 +1740,17 @@ jobs:
           # Cargo does not track llama's CMake root hint. Isolate both exact
           # and fallback target caches when this native dependency changes.
           env-vars: OPENSSL_ROOT_DIR
-          shared-key: test
+          # Its own key: with the shared `test` key, the 5-minute
+          # test (macos-15) job saved first, this 55-minute build then failed
+          # to save ("Unable to reserve cache"), and every next run restored
+          # that small cache and rebuilt nearly everything (2026-12-10 logs).
+          shared-key: macos-nextest
           cache-all-crates: "true"
           cache-targets: "true"
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test tray GUI binary on macOS
+        if: needs.detect-changes.outputs.tray-native == 'true'
+        run: cargo test -p wenlan-tray --bin wenlan-tray
       - name: Install cargo-nextest
         id: nextest-install
         continue-on-error: true
@@ -1396,7 +1794,7 @@ jobs:
     # A slice that draws the slow server and legacy-copy tests runs about 21
     # minutes of tests after a download that can take 4; 25 cut it off with
     # every test passed.
-    timeout-minutes: ${{ github.event_name == 'pull_request' && 35 || 60 }}
+    timeout-minutes: ${{ github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--branches--') && 35 || 60 }}
     strategy:
       fail-fast: true
       matrix:
@@ -1454,7 +1852,7 @@ jobs:
   test:
     name: test (${{ matrix.label }})
     needs: [detect-changes]
-    if: "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rust-ci-required == 'true' && (needs.detect-changes.outputs.macos-allowed == 'true' || needs.detect-changes.outputs.windows == 'true') && (needs.detect-changes.outputs.windows == 'true' || (github.event_name != 'pull_request' && needs.detect-changes.outputs.macos == 'true') || needs.detect-changes.outputs.m5-platform == 'true' || needs.detect-changes.outputs.nextest-config == 'true' || startsWith(github.head_ref, 'release-please--branches--') || github.event_name == 'workflow_dispatch')"
+    if: "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rust-ci-required == 'true' && needs.detect-changes.outputs.test-matrix-has-legs == 'true' && (needs.detect-changes.outputs.windows == 'true' || (github.event_name != 'pull_request' && needs.detect-changes.outputs.macos == 'true') || needs.detect-changes.outputs.m5-platform == 'true' || needs.detect-changes.outputs.nextest-config == 'true' || startsWith(github.head_ref, 'release-please--branches--') || github.event_name == 'workflow_dispatch')"
     runs-on: ${{ matrix.os }}
     # Pull requests keep a hard wall-clock budget. Windows needs the full
     # backstop because its Vulkan/native bootstrap plus integration suite can
@@ -1517,6 +1915,9 @@ jobs:
           cache-all-crates: "true"
           cache-targets: "true"
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Test tray GUI binary on Windows
+        if: matrix.os == 'windows-2022' && needs.detect-changes.outputs.tray-native == 'true'
+        run: cargo test -p wenlan-tray --bin wenlan-tray
       # Windows needs sqlite3.lib for libsql linking (libsql does not bundle
       # SQLite on Windows). vcpkg ships sqlite3 prebuilt; one-shot install
       # before any cargo step.
@@ -1810,7 +2211,7 @@ jobs:
   mcp-platform:
     name: platform-compile (${{ matrix.os }})
     needs: [detect-changes]
-    if: "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (needs.detect-changes.outputs.workspace-platform == 'true' || needs.detect-changes.outputs.mcp-platform == 'true' || startsWith(github.head_ref, 'release-please--branches--') || github.event_name == 'workflow_dispatch')"
+    if: "needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.mcp-platform-os != '[]' && (needs.detect-changes.outputs.workspace-platform == 'true' || needs.detect-changes.outputs.mcp-platform == 'true' || startsWith(github.head_ref, 'release-please--branches--') || github.event_name == 'workflow_dispatch')"
     runs-on: ${{ matrix.os }}
     # Windows cache post-job cleanup can exceed the compile time budget.
     timeout-minutes: ${{ matrix.os == 'windows-2022' && 30 || 20 }}
@@ -1825,8 +2226,8 @@ jobs:
     strategy:
       fail-fast: true
       matrix:
-        # Ordinary PRs leave macOS to the merge queue (see macos-allowed).
-        os: ${{ fromJSON(needs.detect-changes.outputs.macos-allowed == 'true' && '["macos-15","windows-2022"]' || '["windows-2022"]') }}
+        # Native lanes follow macos-allowed and windows-allowed.
+        os: ${{ fromJSON(needs.detect-changes.outputs.mcp-platform-os) }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master 2026-05-13
@@ -1916,14 +2317,14 @@ jobs:
         if: needs.detect-changes.outputs.workspace-platform == 'true' && env.TEST_OWNS_PLATFORM != 'true'
         run: cargo build -p wenlan -p wenlan-server -p wenlan-mcp --bins
 
-  # Canonical acceptance runs beside the long workspace-lib lane. On PR #384,
-  # these steps occupied ~9 minutes after workspace lib tests had already
-  # finished; keeping them independent removes that serialization without
-  # transferring a target directory or making correctness depend on cache hits.
+  # Canonical acceptance and Linux integration run beside the long workspace-lib
+  # lane. Keeping their independent targets separate removes serialization
+  # without transferring a target directory or making correctness depend on
+  # cache hits.
   canonical-acceptance:
     name: canonical-acceptance (ubuntu)
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.canonical-acceptance-required == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.canonical-smokes-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"canonical-acceptance"')
     runs-on: ubuntu-24.04
     timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 60 }}
     env:
@@ -2004,24 +2405,6 @@ jobs:
           path: ${{ runner.temp }}/task-19-memory-lint-debugger-linux.txt
           retention-days: 30
           if-no-files-found: error
-      - name: Integration tests wenlan-cli + wenlan-server (Linux)
-        if: needs.detect-changes.outputs.cli-server-integration-required == 'true'
-        env:
-          CI_TEST_PLAN: ${{ needs.detect-changes.outputs.test-plan }}
-        run: python3 scripts/ci_test_plan.py run --suite cli-server-integration --plan-json "$CI_TEST_PLAN"
-      - name: Run integration tests (core) (Linux)
-        if: needs.detect-changes.outputs.core-integration-required == 'true'
-        # --features eval-harness: selected eval_* targets compile to zero
-        # tests without it. eval_harness.rs itself remains manual-only because
-        # it requires external data or API credentials.
-        env:
-          CI_TEST_PLAN: ${{ needs.detect-changes.outputs.test-plan }}
-        run: python3 scripts/ci_test_plan.py run --suite core-integration --plan-json "$CI_TEST_PLAN"
-      - name: Check eval_harness compiles (Linux)
-        if: needs.detect-changes.outputs.core-integration-required == 'true'
-        # Check-only: the target is manual-only to run, but it must keep
-        # building or the eval scripts that invoke it rot silently.
-        run: cargo check -p wenlan-core --features eval-harness --test eval_harness
       - name: E2E wenlan background on/off (Linux user-systemd)
         if: needs.detect-changes.outputs.canonical-smokes-required == 'true'
         run: |
@@ -2167,13 +2550,94 @@ jobs:
       # Surface smokes ride the non-PR backstop only: each boots its own
       # daemon (~3-4 min like folder-ingest above), and the ordinary PR lane
       # holds the sub-20-minute budget from #393. /prove runs them locally
-      # when a PR actually touches the CLI/MCP surface.
+      # when a PR actually touches the CLI/MCP surface. The Release PR runs
+      # them too, so its canonical-acceptance can stand in for a red main's.
       - name: E2E CLI surface smoke (Linux)
-        if: needs.detect-changes.outputs.canonical-smokes-required == 'true' && github.event_name != 'pull_request'
+        if: needs.detect-changes.outputs.canonical-smokes-required == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--'))
         run: bash scripts/smoke-cli.sh
       - name: E2E MCP stdio surface smoke (Linux)
-        if: needs.detect-changes.outputs.canonical-smokes-required == 'true' && github.event_name != 'pull_request'
+        if: needs.detect-changes.outputs.canonical-smokes-required == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--'))
         run: bash scripts/smoke-mcp.sh
+
+  linux-integration:
+    name: linux integration tests
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.linux-integration-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"linux-integration"')
+    runs-on: ubuntu-24.04
+    timeout-minutes: ${{ github.event_name == 'pull_request' && 30 || 60 }}
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      SCCACHE_GHA_ENABLED: "true"
+      SCCACHE_GHA_RW_MODE: READ_ONLY
+      RUSTC_WRAPPER: sccache
+      FASTEMBED_CACHE_DIR: ${{ github.workspace }}/.fastembed_cache
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master 2026-05-13
+        with:
+          toolchain: 1.95.0
+      - name: Set up sccache
+        id: sccache
+        continue-on-error: true
+        uses: mozilla-actions/sccache-action@1583d6b38d7be47f593cb472781bbb21cab4321e # v0.0.10
+      # A failed sccache download only costs the compiler cache: build
+      # uncached instead of failing the run (an empty RUSTC_WRAPPER turns
+      # Cargo's wrapper off).
+      - name: Build without sccache if it could not be set up
+        if: steps.sccache.outcome == 'failure'
+        shell: bash
+        run: echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
+      - name: Restore compiler inputs
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          shared-key: test
+          cache-all-crates: "true"
+          cache-targets: "false"
+          save-if: "false"
+      - name: Install cargo-nextest
+        id: nextest-install
+        continue-on-error: true
+        uses: taiki-e/install-action@3235f8901fd37ffed0052b276cec25a362fb82e9 # v2
+        with:
+          tool: cargo-nextest
+      # A failed download retries from nextest's own release; a second
+      # failure still fails the job.
+      - name: Install cargo-nextest (retry)
+        if: steps.nextest-install.outcome == 'failure'
+        shell: bash
+        run: bash scripts/ci-install-nextest.sh
+      - name: Download portable FastEmbed model
+        id: fastembed-download
+        continue-on-error: true
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7
+        with:
+          name: fastembed-bge-base-en-v1.5-q-v3-portable-${{ github.run_id }}
+          path: .fastembed_cache
+      - name: Retry portable FastEmbed model download
+        if: steps.fastembed-download.outcome == 'failure'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/download-run-artifact.sh "$GITHUB_RUN_ID" "fastembed-bge-base-en-v1.5-q-v3-portable-${GITHUB_RUN_ID}" .fastembed_cache
+      - name: Integration tests wenlan-cli + wenlan-server (Linux)
+        if: needs.detect-changes.outputs.cli-server-integration-required == 'true'
+        env:
+          CI_TEST_PLAN: ${{ needs.detect-changes.outputs.test-plan }}
+        run: python3 scripts/ci_test_plan.py run --suite cli-server-integration --plan-json "$CI_TEST_PLAN"
+      - name: Run integration tests (core) (Linux)
+        if: needs.detect-changes.outputs.core-integration-required == 'true'
+        # --features eval-harness: selected eval_* targets compile to zero
+        # tests without it. eval_harness.rs itself remains manual-only because
+        # it requires external data or API credentials.
+        env:
+          CI_TEST_PLAN: ${{ needs.detect-changes.outputs.test-plan }}
+        run: python3 scripts/ci_test_plan.py run --suite core-integration --plan-json "$CI_TEST_PLAN"
+      - name: Check eval_harness compiles (Linux)
+        if: needs.detect-changes.outputs.core-integration-required == 'true'
+        # Check-only: the target is manual-only to run, but it must keep
+        # building or the eval scripts that invoke it rot silently.
+        run: cargo check -p wenlan-core --features eval-harness --test eval_harness
 
   # Build/smoke preflight for shipped release targets. Release-sensitive
   # ordinary PRs and main pushes prove the event-bounded matrix; CI-only main
@@ -2185,7 +2649,7 @@ jobs:
   release-preflight:
     name: release-preflight (${{ matrix.target }})
     needs: [detect-changes]
-    if: "needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || needs.detect-changes.outputs.release-preflight == 'true')"
+    if: "needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || (github.event_name != 'pull_request' && needs.detect-changes.outputs.release-preflight == 'true'))"
     runs-on: ${{ matrix.os }}
     # 30 minutes is the performance target, not a correctness timeout. Keep
     # non-Windows PR targets at 45 minutes and non-PR backstops at 60. Hosted
@@ -2214,6 +2678,14 @@ jobs:
         with:
           toolchain: 1.95.0
           targets: ${{ matrix.target }}
+      - uses: pnpm/action-setup@0977fd99725f1db4007ccb2928dbb4e90d06cc86 # v6.0.10
+        with:
+          version: 10.28.2
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
       - name: Stabilize Windows Rust cache toolchain inputs
         if: matrix.target == 'x86_64-pc-windows-msvc'
         shell: bash
@@ -2457,6 +2929,12 @@ jobs:
           v="$(jq -er '.["."]' .release-please-manifest.json)"
           echo "WENLAN_RELEASE_VERSION=$v" >> "$GITHUB_ENV"
           echo "release candidate $v"
+      - name: Install Linux tray build dependencies
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libayatana-appindicator3-dev
       - name: Build and smoke shipped release binaries
         shell: bash
         run: bash scripts/build-release-binaries.sh "${{ matrix.target }}"
@@ -2490,10 +2968,30 @@ jobs:
             throw "incomplete Windows cache layout: host=$hostCount target=$targetCount"
           }
           Write-Host "Windows cache layout receipt: marker=present host_deps=$hostCount target_deps=$targetCount"
+      - name: Rehearse release archive packaging
+        # Same packaging and size budget as the release PR, on every other
+        # preflight run, so a build change that breaks packaging or outgrows
+        # the release bundle cap fails on its own PR. Nothing is uploaded.
+        if: "!(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'release-please--branches--main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu')"
+        shell: bash
+        run: |
+          rm -rf dist
+          source_date_epoch="$(git show -s --format=%ct HEAD)"
+          if command -v python3 >/dev/null 2>&1; then py=python3; else py=python; fi
+          "$py" scripts/package-release-artifacts.py \
+            --target "${{ matrix.target }}" \
+            --binary-dir "target/${{ matrix.target }}/release" \
+            --output-dir dist \
+            --source-date-epoch "$source_date_epoch"
+          rm -rf dist
       - name: Package canonical release candidate archives
         if: github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.head.ref == 'release-please--branches--main' && github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.repo.fork == false && github.event.pull_request.draft == false && github.event.pull_request.user.login == '7xuanlu'
         shell: bash
         run: |
+          # The release build runs `pnpm build:web`, which writes dist/web; the
+          # wenlan-server build script has already embedded it in the binary.
+          # Packaging needs an empty dist/, and dist/* is the uploaded artifact.
+          rm -rf dist
           source_date_epoch="$(git show -s --format=%ct HEAD)"
           if command -v python3 >/dev/null 2>&1; then py=python3; else py=python; fi
           "$py" scripts/package-release-artifacts.py \
@@ -2547,7 +3045,7 @@ jobs:
   contract-integration:
     name: contract integration
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.contract-integration-required == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.contract-integration-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"contract-integration"')
     runs-on: ubuntu-24.04
     env:
       CARGO_PROFILE_TEST_DEBUG: "0"
@@ -2611,13 +3109,58 @@ jobs:
           CI_TEST_PLAN: ${{ needs.detect-changes.outputs.test-plan }}
         run: python3 scripts/ci_test_plan.py run --suite contract-integration --plan-json "$CI_TEST_PLAN"
 
+  # Runs the #[ignore]d tests that call the real pinned rulesync binary,
+  # which ordinary lanes replace with a fixture renderer. The script reads the
+  # pin from rulesync_renderer.rs, downloads that exact release asset, refuses
+  # it unless its sha256 matches, and fails unless every listed test passed.
+  rulesync-real-renderer:
+    name: rulesync real renderer
+    needs: [detect-changes]
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rulesync-real == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"rulesync-real-renderer"')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
+      SCCACHE_GHA_ENABLED: "true"
+      SCCACHE_GHA_RW_MODE: READ_ONLY
+      RUSTC_WRAPPER: "sccache"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master 2026-05-13
+        with:
+          toolchain: 1.95.0
+      - name: Set up sccache
+        id: sccache
+        continue-on-error: true
+        uses: mozilla-actions/sccache-action@1583d6b38d7be47f593cb472781bbb21cab4321e # v0.0.10
+      # A failed sccache download only costs the compiler cache: build
+      # uncached instead of failing the run (an empty RUSTC_WRAPPER turns
+      # Cargo's wrapper off).
+      - name: Build without sccache if it could not be set up
+        if: steps.sccache.outcome == 'failure'
+        shell: bash
+        run: echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          shared-key: test
+          cache-all-crates: "true"
+          cache-targets: "false"
+          save-if: "false"
+      - name: Real-renderer rulesync tests
+        run: bash scripts/rulesync-real-renderer-tests.sh
+
   # Plugin artifacts have Rust-side consumers that are invisible to Cargo path
   # ownership. Keep their exact contract tests required without routing a
   # plugin-only PR through the full Rust workspace and canonical smokes.
   plugin-rust-contract:
     name: plugin Rust contracts
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin-rust-contract == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin-rust-contract == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"plugin-rust-contract"')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -2674,7 +3217,7 @@ jobs:
   docs:
     name: docs provenance
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.docs == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.docs == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"docs"')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -2686,6 +3229,13 @@ jobs:
           python3 scripts/update-readme-eval.test.py
           python3 scripts/test-grok-mcp-example.py
           bash scripts/validate-versions.test.sh
+      # A docs-only PR runs no Rust tests, so the drift guard's AGENTS.md size
+      # limit is checked here too; otherwise such a PR can land over the limit
+      # and turn main red.
+      - name: AGENTS.md chains fit the Codex limit
+        run: |
+          python3 scripts/check-agents-budget.test.py
+          python3 scripts/check-agents-budget.py
 
   # The Authenticode half of scripts/release-workflow-contract.test.py needs a
   # Windows host. No CI job ran that suite before this one; on an Ubuntu lane
@@ -2703,7 +3253,7 @@ jobs:
   windows-release-contract:
     name: windows release contract
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.release-contract == 'true'
+    if: needs.detect-changes.outputs.windows-allowed == 'true' && needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.release-contract == 'true'
     runs-on: windows-2022
     timeout-minutes: 20
     permissions:
@@ -2726,7 +3276,7 @@ jobs:
   runtime-image:
     name: runtime image smoke
     needs: [detect-changes]
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.runtime-image == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.runtime-image == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"runtime-image"')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
@@ -2858,8 +3408,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # Ordinary PRs leave macOS to the merge queue (see macos-allowed).
-        os: ${{ fromJSON(needs.detect-changes.outputs.macos-allowed == 'true' && '["ubuntu-24.04","macos-15","windows-2022"]' || '["ubuntu-24.04","windows-2022"]') }}
+        # Linux always runs; native lanes follow macos-allowed and windows-allowed.
+        os: ${{ fromJSON(needs.detect-changes.outputs.native-contracts-os) }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -2880,7 +3430,7 @@ jobs:
 
   conclusion:
     name: conclusion
-    needs: [detect-changes, release-base-proof, fmt, lint, linux-nextest-build, linux-nextest, macos-nextest-build, macos-nextest, test, mcp-platform, canonical-acceptance, contract-integration, release-preflight, docs, windows-release-contract, plugin, plugin-rust-contract, npm, relay-check, runtime-image, app-check, app-frontend, app-e2e, native-platform-contracts]
+    needs: [detect-changes, release-base-proof, fmt, lint, linux-nextest-build, linux-nextest, macos-nextest-build, macos-nextest, test, mcp-platform, canonical-acceptance, linux-integration, contract-integration, rulesync-real-renderer, release-preflight, docs, windows-release-contract, plugin, plugin-rust-contract, npm, relay-check, runtime-image, app-check, app-linux-compile, app-frontend, app-e2e, native-platform-contracts]
     # merge_group: still run after fail-fast cancels the run so the queue gets the failure; a PR run superseded by a newer push stays cancelled.
     if: always() && (github.event_name == 'merge_group' || !cancelled())
     runs-on: ubuntu-24.04
@@ -2911,35 +3461,40 @@ jobs:
             exit 1
           fi
 
-          run_fmt='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true' }}'
+          run_fmt='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.fmt-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"fmt"') }}'
           run_clippy='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.clippy-required == 'true' }}'
           run_macos_archive='${{ needs.detect-changes.outputs.macos-allowed == 'true' && needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (needs.detect-changes.outputs.workspace-platform == 'true' || needs.detect-changes.outputs.macos-archive-contract == 'true' || (needs.detect-changes.outputs.macos == 'true' && (needs.detect-changes.outputs.platform-workspace-lib-required == 'true' || needs.detect-changes.outputs.platform-cli-server-integration-required == 'true' || needs.detect-changes.outputs.macos-m4 == 'true')) || github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--')) }}'
-          run_platform='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rust-ci-required == 'true' && (needs.detect-changes.outputs.macos-allowed == 'true' || needs.detect-changes.outputs.windows == 'true') && (needs.detect-changes.outputs.windows == 'true' || (github.event_name != 'pull_request' && needs.detect-changes.outputs.macos == 'true') || needs.detect-changes.outputs.m5-platform == 'true' || needs.detect-changes.outputs.nextest-config == 'true' || startsWith(github.head_ref, 'release-please--branches--') || github.event_name == 'workflow_dispatch') }}'
+          run_platform='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rust-ci-required == 'true' && needs.detect-changes.outputs.test-matrix-has-legs == 'true' && (needs.detect-changes.outputs.windows == 'true' || (github.event_name != 'pull_request' && needs.detect-changes.outputs.macos == 'true') || needs.detect-changes.outputs.m5-platform == 'true' || needs.detect-changes.outputs.nextest-config == 'true' || startsWith(github.head_ref, 'release-please--branches--') || github.event_name == 'workflow_dispatch') }}'
           run_workspace_lib='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.workspace-lib-required == 'true' }}'
-          run_canonical='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.canonical-acceptance-required == 'true' }}'
-          run_contract='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.contract-integration-required == 'true' }}'
+          run_nextest_slices='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.workspace-lib-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"linux-nextest"') }}'
+          run_canonical='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.canonical-smokes-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"canonical-acceptance"') }}'
+          run_integration='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.linux-integration-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"linux-integration"') }}'
+          run_contract='${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.contract-integration-required == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"contract-integration"') }}'
           expect_job release-base-proof '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate == 'true' }}' '${{ needs.release-base-proof.result }}'
           expect_job fmt "$run_fmt" '${{ needs.fmt.result }}'
           expect_job lint "$run_clippy" '${{ needs.lint.result }}'
           expect_job linux-nextest-build "$run_workspace_lib" '${{ needs.linux-nextest-build.result }}'
-          expect_job linux-nextest "$run_workspace_lib" '${{ needs.linux-nextest.result }}'
+          expect_job linux-nextest "$run_nextest_slices" '${{ needs.linux-nextest.result }}'
           expect_job macos-nextest-build "$run_macos_archive" '${{ needs.macos-nextest-build.result }}'
           expect_job macos-nextest "$run_macos_archive" '${{ needs.macos-nextest.result }}'
           expect_job test "$run_platform" '${{ needs.test.result }}'
-          expect_job mcp-platform '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (needs.detect-changes.outputs.workspace-platform == 'true' || needs.detect-changes.outputs.mcp-platform == 'true' || startsWith(github.head_ref, 'release-please--branches--') || github.event_name == 'workflow_dispatch') }}' '${{ needs.mcp-platform.result }}'
+          expect_job mcp-platform '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.mcp-platform-os != '[]' && (needs.detect-changes.outputs.workspace-platform == 'true' || needs.detect-changes.outputs.mcp-platform == 'true' || startsWith(github.head_ref, 'release-please--branches--') || github.event_name == 'workflow_dispatch') }}' '${{ needs.mcp-platform.result }}'
           expect_job canonical-acceptance "$run_canonical" '${{ needs.canonical-acceptance.result }}'
+          expect_job linux-integration "$run_integration" '${{ needs.linux-integration.result }}'
           expect_job contract-integration "$run_contract" '${{ needs.contract-integration.result }}'
-          expect_job release-preflight '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || needs.detect-changes.outputs.release-preflight == 'true') }}' '${{ needs.release-preflight.result }}'
-          expect_job docs '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.docs == 'true' }}' '${{ needs.docs.result }}'
-          expect_job windows-release-contract '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.release-contract == 'true' }}' '${{ needs.windows-release-contract.result }}'
-          expect_job plugin '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin == 'true' }}' '${{ needs.plugin.result }}'
-          expect_job plugin-rust-contract '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin-rust-contract == 'true' }}' '${{ needs.plugin-rust-contract.result }}'
-          expect_job npm '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.npm == 'true' }}' '${{ needs.npm.result }}'
-          expect_job relay-check '${{ needs.detect-changes.outputs.relay == 'true' || github.event_name == 'workflow_dispatch' }}' '${{ needs.relay-check.result }}'
-          expect_job runtime-image '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.runtime-image == 'true' }}' '${{ needs.runtime-image.result }}'
+          expect_job rulesync-real-renderer '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.rulesync-real == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"rulesync-real-renderer"') }}' '${{ needs.rulesync-real-renderer.result }}'
+          expect_job release-preflight '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && (github.event_name == 'workflow_dispatch' || startsWith(github.head_ref, 'release-please--branches--') || (github.event_name != 'pull_request' && needs.detect-changes.outputs.release-preflight == 'true')) }}' '${{ needs.release-preflight.result }}'
+          expect_job docs '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.docs == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"docs"') }}' '${{ needs.docs.result }}'
+          expect_job windows-release-contract '${{ needs.detect-changes.outputs.windows-allowed == 'true' && needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.release-contract == 'true' }}' '${{ needs.windows-release-contract.result }}'
+          expect_job plugin '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"plugin"') }}' '${{ needs.plugin.result }}'
+          expect_job plugin-rust-contract '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin-rust-contract == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"plugin-rust-contract"') }}' '${{ needs.plugin-rust-contract.result }}'
+          expect_job npm '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.npm == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"npm"') }}' '${{ needs.npm.result }}'
+          expect_job relay-check '${{ (needs.detect-changes.outputs.relay == 'true' || github.event_name == 'workflow_dispatch') && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"relay-check"') }}' '${{ needs.relay-check.result }}'
+          expect_job runtime-image '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.runtime-image == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"runtime-image"') }}' '${{ needs.runtime-image.result }}'
           expect_job app-check '${{ needs.detect-changes.outputs.macos-allowed == 'true' && needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app == 'true' }}' '${{ needs.app-check.result }}'
-          expect_job app-frontend '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app == 'true' }}' '${{ needs.app-frontend.result }}'
-          expect_job app-e2e '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app == 'true' }}' '${{ needs.app-e2e.result }}'
+          expect_job app-linux-compile '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app-rust == 'true' }}' '${{ needs.app-linux-compile.result }}'
+          expect_job app-frontend '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"app-frontend"') }}' '${{ needs.app-frontend.result }}'
+          expect_job app-e2e '${{ needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (github.event_name == 'workflow_dispatch' || (needs.detect-changes.outputs.app == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--')))) && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"app-e2e"') }}' '${{ needs.app-e2e.result }}'
           expect_job native-platform-contracts '${{ needs.detect-changes.outputs.native-contracts == 'true' || github.event_name == 'workflow_dispatch' }}' '${{ needs.native-platform-contracts.result }}'
 
           if [ "$failed" -ne 0 ]; then
@@ -2948,7 +3503,7 @@ jobs:
 
   plugin:
     needs: detect-changes
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.plugin == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"plugin"')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -2967,6 +3522,9 @@ jobs:
           bash plugin/hooks/test-session-context.sh
           bash plugin/hooks/test-stop-check.sh
           bash plugin/hooks/test-prompt-context.sh
+          bash plugin/hooks/test-session-pages.sh
+          bash plugin/hooks/test-brief-context.sh
+          bash plugin/hooks/test-handoff-reminder.sh
       - name: Run the shared plugin script tests
         run: |
           bash plugin/scripts/test/test-resolve-space.sh
@@ -3001,7 +3559,7 @@ jobs:
 
   npm:
     needs: detect-changes
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.npm == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.npm == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"npm"')
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
@@ -3019,12 +3577,13 @@ jobs:
         run: |
           npm pack --dry-run
           node -c run.js
+          node --test run.test.js
 
   # Relay tests are local Worker simulations, never deployment or client login.
   # Release proof does not replace this new lane's own execution evidence.
   relay-check:
     needs: detect-changes
-    if: needs.detect-changes.outputs.relay == 'true' || github.event_name == 'workflow_dispatch'
+    if: (needs.detect-changes.outputs.relay == 'true' || github.event_name == 'workflow_dispatch') && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"relay-check"')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -3091,6 +3650,7 @@ jobs:
           touch app/binaries/wenlan-aarch64-apple-darwin
           touch app/binaries/wenlan-server-aarch64-apple-darwin
           touch app/binaries/wenlan-mcp-aarch64-apple-darwin
+          touch app/binaries/wenlan-tray-aarch64-apple-darwin
       - name: Rust format (app)
         run: cargo fmt --check -p wenlan-app
       - name: Clippy (app)
@@ -3108,12 +3668,50 @@ jobs:
       - name: Build + verify fixture-only Review app
         run: pnpm review:build && pnpm review:verify
 
+  # The macOS app-check runs only on the main push, so until 2026-12-10 a
+  # change to a crate the app compiles against could pass the PR and the
+  # merge queue and break main for a day (#1563 -> #1597). This compiles the
+  # app and its tests on Linux in every run (Linux code paths only; macOS and
+  # Windows cfg code still compiles only in app-check after merge). On main it also keeps the cache
+  # warm that PR and queue runs restore.
+  app-linux-compile:
+    name: app-linux-compile
+    needs: detect-changes
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app-rust == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Install Linux desktop build dependencies
+        run: bash scripts/setup-linux-app-deps.sh
+      - uses: dtolnay/rust-toolchain@3c5f7ea28cd621ae0bf5283f0e981fb97b8a7af9 # master 2026-05-13
+        with:
+          toolchain: 1.95.0
+          components: clippy
+      - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          shared-key: app-linux-compile
+          cache-all-crates: "true"
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # Tauri's build script resolves the externalBin sidecars at compile
+      # time; empty placeholders satisfy it (same as app-check).
+      - name: Create sidecar placeholders for Tauri build script
+        run: |
+          mkdir -p app/binaries
+          for bin in wenlan wenlan-server wenlan-mcp wenlan-tray; do
+            touch "app/binaries/$bin-x86_64-unknown-linux-gnu"
+          done
+      # Clippy compiles everything `cargo check` does and also holds the
+      # Linux code paths to app-check's lint bar.
+      - name: Compile and lint the app and its tests
+        run: cargo clippy -p wenlan-app --all-targets --locked -- -D warnings
+
   # Browser/TypeScript checks need no native app. Run them beside the macOS
   # compile; the genuine .app build and verification remain in app-check.
   app-frontend:
     name: app-frontend
     needs: detect-changes
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app == 'true'
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app == 'true' && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"app-frontend"')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -3144,6 +3742,17 @@ jobs:
         run: pnpm build && pnpm vitest run src/__tests__/firstPaint.test.ts
         env:
           WENLAN_REQUIRE_DIST: "1"
+      # The daemon embeds dist/web (crates/wenlan-server/build.rs) and the
+      # Tauri build hook runs this build, but the merge queue skips the native
+      # jobs for frontend-only entries (scripts/ci_native_lane.py). Prove the
+      # web bundle on Linux so a src/web break cannot wait for main.
+      - name: Web bundle builds
+        run: pnpm build:web
+      # A timed-out install attempt can leave its apt-get running (a slow
+      # Ubuntu mirror) and holding the dpkg lock; apt then waits for it
+      # instead of failing the next attempt at once.
+      - name: Let apt wait for a held lock
+        run: echo 'DPkg::Lock::Timeout "300";' | sudo tee /etc/apt/apt.conf.d/99wenlan-lock-timeout
       - name: Install Playwright Chromium
         run: bash scripts/ci-retry.sh 3 300 pnpm exec playwright install --with-deps chromium
       - name: Review e2e
@@ -3161,7 +3770,10 @@ jobs:
   app-e2e:
     name: app-e2e (shard ${{ matrix.shard }}/4)
     needs: detect-changes
-    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && needs.detect-changes.outputs.app == 'true'
+    # Browser e2e runs once, in the merge queue (and on main, manual runs and the
+    # Release PR), not on every PR push. `gh workflow run ci.yml --ref <branch>`
+    # runs it on a branch before queueing.
+    if: needs.detect-changes.outputs.verified-release-merge != 'true' && needs.detect-changes.outputs.trusted-release-candidate != 'true' && (github.event_name == 'workflow_dispatch' || (needs.detect-changes.outputs.app == 'true' && (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release-please--branches--')))) && !contains(needs.detect-changes.outputs.queue-passed-jobs, '"app-e2e"')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     strategy:
@@ -3179,6 +3791,11 @@ jobs:
         run: pnpm install
       # --with-deps adds the system libraries and fonts (CJK included) that a
       # bare Ubuntu image lacks.
+      # A timed-out install attempt can leave its apt-get running (a slow
+      # Ubuntu mirror) and holding the dpkg lock; apt then waits for it
+      # instead of failing the next attempt at once.
+      - name: Let apt wait for a held lock
+        run: echo 'DPkg::Lock::Timeout "300";' | sudo tee /etc/apt/apt.conf.d/99wenlan-lock-timeout
       - name: Install Playwright Chromium
         run: bash scripts/ci-retry.sh 3 300 pnpm exec playwright install --with-deps chromium
       - name: Frontend e2e

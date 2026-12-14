@@ -21,25 +21,25 @@ Detect the host before choosing the runtime install path:
 | Host | Install path |
 |---|---|
 | macOS Apple Silicon | Run `npx -y wenlan setup` (requires Node.js). Without Node.js, run `curl -fsSL https://raw.githubusercontent.com/wenlan-app/wenlan/main/install.sh \| bash` then `wenlan setup --basic`. |
-| Linux x64 or ARM64 | Run the shell installer below. |
-| Windows x64 | Download `wenlan-windows-x64.zip` from [Releases](https://github.com/wenlan-app/wenlan/releases/latest). |
+| Linux x64 or ARM64 | Run `npx -y wenlan setup` (requires Node.js). Without Node.js, run the shell installer below. |
+| Windows x64 | Run `npx -y wenlan setup` (requires Node.js). Without Node.js, download `wenlan-windows-x64.zip` from [Releases](https://github.com/wenlan-app/wenlan/releases/latest). |
 | macOS Intel | No supported complete-runtime install; see the [platform note](../crates/wenlan-cli/README.md#macos-intel). |
 
-On Linux:
+On Linux without Node.js:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/wenlan-app/wenlan/main/install.sh | bash
 export PATH="$HOME/.wenlan/bin:$PATH"
 wenlan setup --basic
-wenlan background on
+wenlan start
 wenlan status
 ```
 
-On Windows, extract the archive as a unit into a user-owned directory on `PATH`. Keep `onnxruntime.dll` beside `wenlan.exe`, `wenlan-server.exe`, and `wenlan-mcp.exe`, then run:
+On Windows without Node.js, extract the archive as a unit into a user-owned directory on `PATH`. Keep `onnxruntime.dll` beside `wenlan.exe`, `wenlan-server.exe`, and `wenlan-mcp.exe`, then run:
 
 ```bash
 wenlan setup --basic
-wenlan background on
+wenlan start
 wenlan status
 ```
 
@@ -196,7 +196,7 @@ Replace `<id>` with the id `capture` printed. The `wenlan` CLI has no forget com
 
 ## MCP-only setup and other clients
 
-Install the runtime using the host-specific path above, then configure only the client the user named:
+`wenlan setup` connects every AI tool it finds on the computer (Claude Code, Codex, Gemini CLI, Cursor) and leaves a tool that has the Wenlan plugin as it is. To connect only the client the user named, install the runtime with `wenlan setup --basic --config-only`, which connects nothing, then run:
 
 ```bash
 wenlan connect <client>

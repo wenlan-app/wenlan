@@ -7,12 +7,14 @@ import { labels, makeSpace, renderOverview } from "./SpacesOverview.testUtils";
 const api = vi.hoisted(() => ({
   listSpaces: vi.fn(),
   listPages: vi.fn(),
+  teamLibrarySpaces: vi.fn(),
   createSpace: vi.fn(),
   updateSpace: vi.fn(),
   deleteSpace: vi.fn(),
   confirmSpace: vi.fn(),
   reorderSpace: vi.fn(),
   toggleSpaceStarred: vi.fn(),
+  teamJoinedLibrary: vi.fn(),
 }));
 
 vi.mock("../../../lib/tauri", () => api);
@@ -32,6 +34,13 @@ describe("SpacesOverview layout contract", () => {
     vi.clearAllMocks();
     api.listSpaces.mockResolvedValue([confirmed, suggested]);
     api.listPages.mockResolvedValue([]);
+  });
+
+  it("shows no page count while the pages are still loading, never a wrong 0", async () => {
+    api.listPages.mockReturnValue(new Promise(() => {}));
+    renderOverview();
+    await screen.findByTestId("space-row-work");
+    expect(screen.queryByTestId("space-pages")).not.toBeInTheDocument();
   });
 
   it("keeps a compact self-labelled row with no visible column header", async () => {

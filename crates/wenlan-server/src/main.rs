@@ -88,8 +88,9 @@ impl DaemonDataLock {
             .open(&lock_path)
             .map_err(|error| {
                 anyhow::anyhow!(
-                    "open Wenlan data-root lock {}: {error}",
-                    lock_path.display()
+                    "open Wenlan data-root lock {}: {error}{}",
+                    lock_path.display(),
+                    folder_permission_hint(&error, &lock_path)
                 )
             })?;
         fs2::FileExt::try_lock_exclusive(&file).map_err(|error| {
@@ -100,6 +101,26 @@ impl DaemonDataLock {
         })?;
         Ok(Self { _file: file })
     }
+}
+
+/// In a container, a data folder mounted from the host (as NAS setups do)
+/// often belongs to a user the image does not run as. Say how to fix it.
+fn folder_permission_hint(error: &std::io::Error, lock_path: &std::path::Path) -> String {
+    let in_container = std::path::Path::new("/.dockerenv").exists()
+        || std::path::Path::new("/run/.containerenv").exists();
+    if error.kind() != std::io::ErrorKind::PermissionDenied || !in_container {
+        return String::new();
+    }
+    let folder = lock_path
+        .parent()
+        .map(|parent| parent.display().to_string())
+        .unwrap_or_default();
+    format!(
+        ". This container cannot write {folder}, which is mounted from the host: \
+         give the host folder to the user the image runs as \
+         (`chown -R 65532:65532 <host folder>`), or start the container as the \
+         folder's owner (`--user <uid>:<gid>`, from `ls -n`; `user:` in compose)"
+    )
 }
 
 /// Resolve the bind address. Honors the `WENLAN_BIND_ADDR` env var when set
@@ -316,6 +337,7 @@ fn init_logging(wenlan_root: &std::path::Path) -> anyhow::Result<()> {
             .with_filter(new_server_log_rate_limit());
         tracing_subscriber::registry()
             .with(filter)
+            .with(wenlan_remote_link::remote_relay::reverse_socket::transport_log_filter())
             .with(fmt)
             .try_init()
             .map_err(|error| anyhow::anyhow!("initialize rotating file logging: {error}"))
@@ -326,6 +348,7 @@ fn init_logging(wenlan_root: &std::path::Path) -> anyhow::Result<()> {
         let fmt = tracing_subscriber::fmt::layer().with_filter(new_server_log_rate_limit());
         tracing_subscriber::registry()
             .with(filter)
+            .with(wenlan_remote_link::remote_relay::reverse_socket::transport_log_filter())
             .with(fmt)
             .try_init()
             .map_err(|error| anyhow::anyhow!("initialize console logging: {error}"))
@@ -430,7 +453,14 @@ fn select_startup_repair_fence(
 }
 
 fn optional_runtime_workers_allowed(startup_repair_claimed: bool) -> bool {
-    !startup_repair_claimed
+    !startup_repair_claimed && !cloud_tenant(|name| std::env::var_os(name))
+}
+
+/// One person's Wenlan in the personal cloud only keeps pages, syncs and
+/// searches: no background work (sorting memory, models, the scheduler,
+/// telemetry), so each person costs little while they are connected.
+fn cloud_tenant(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    env(wenlan_server::cloud_pass::ACCOUNT_ENV).is_some_and(|value| !value.is_empty())
 }
 
 fn on_device_model_working_set_bytes(model: &wenlan_core::on_device_models::OnDeviceModel) -> u64 {
@@ -467,7 +497,8 @@ mod bind_addr_tests;
 // All other modules live in the library target (src/lib.rs) so that
 // integration tests in tests/ can reference them as wenlan_server::<mod>.
 use wenlan_server::{
-    brief_files, files_mirror, ingest_batcher, lifecycle, repo_wiki_daily, router, scheduler,
+    brief_files, files_mirror, icon_supervisor, ingest_batcher, lifecycle, repo_wiki_daily, router,
+    scheduler,
     state::{ServerState, SharedState},
     things_intake,
 };
@@ -485,6 +516,9 @@ unsafe extern "C" {
 }
 
 fn exit_daemon(code: i32) -> ! {
+    // The menu bar icon is this daemon's child; `_exit` below can come before
+    // its supervisor task has stopped it.
+    icon_supervisor::stop_child();
     let _ = std::io::stdout().flush();
     let _ = std::io::stderr().flush();
     #[cfg(unix)]
@@ -616,8 +650,54 @@ struct Cli {
     repair_manifest_digest: Option<String>,
 }
 
+/// The address `wenlan-server team <address>` was given, for invite links.
+/// An invite link (`…#wlt_…`) is refused: a key on a command line is seen by
+/// everyone on that machine, so the owner's goes in `--owner` as its SHA-256.
+fn team_address(given: Option<&str>) -> anyhow::Result<Option<String>> {
+    let Some(given) = given.map(str::trim).filter(|given| !given.is_empty()) else {
+        return Ok(None);
+    };
+    if let Some((address, _key)) = given.split_once('#') {
+        // Never echo what follows `#`: it may be a real key.
+        anyhow::bail!(
+            "give the server's address only ({}), not an invite link: a key on the command line is seen by everyone on this machine",
+            address.trim_end_matches('/')
+        );
+    }
+    Ok(Some(given.trim_end_matches('/').to_string()))
+}
+
+/// `--owner`: the SHA-256 of the owner's key, 64 lowercase hex digits.
+fn owner_sha256(given: Option<&str>) -> anyhow::Result<Option<String>> {
+    let Some(given) = given.map(str::trim).filter(|given| !given.is_empty()) else {
+        return Ok(None);
+    };
+    anyhow::ensure!(
+        wenlan_core::team::is_key_sha256(given),
+        "--owner takes the SHA-256 of the owner's key: 64 lowercase hex digits"
+    );
+    Ok(Some(given.to_string()))
+}
+
 #[derive(Subcommand)]
 enum Command {
+    /// Run as a team server on a machine nobody sits at (Docker, a small
+    /// cloud machine): the team listener on every network, and on first
+    /// start the owner's invite link in the output. Same as setting
+    /// `WENLAN_TEAM_ADDR` (and `WENLAN_TEAM_URL`).
+    Team {
+        /// The address people reach this server at, put in every invite
+        /// link: `https://wenlan.example.com`, or its Tailscale address.
+        url: Option<String>,
+        /// The SHA-256 of the owner's key, as Settings › Team › Run it on a
+        /// server puts it: that Wenlan keeps the key and joins by itself,
+        /// so no link is printed. Without it the first start prints one.
+        #[arg(long, value_name = "SHA256")]
+        owner: Option<String>,
+        /// Where the team listener listens.
+        #[arg(long, default_value = "0.0.0.0:7879")]
+        listen: std::net::SocketAddr,
+    },
     /// Internal maintenance: delete archived stale pages. Daemon must be stopped first.
     #[command(name = "backfill-stale-pages", hide = true)]
     BackfillStalePages {
@@ -687,6 +767,37 @@ enum Command {
         /// the report. Must not exist, or be empty.
         #[arg(long)]
         work: std::path::PathBuf,
+    },
+    /// Run the personal cloud's entrance: people sign in here and reach
+    /// their own Wenlan, which this starts for each of them in their own
+    /// folder under `--root` and stops when idle. Sign-in uses the team
+    /// server's Google and GitHub settings.
+    #[command(hide = true)]
+    Gateway {
+        /// The `https://` address people reach the personal cloud at.
+        url: String,
+        /// Where the entrance listens.
+        #[arg(long, default_value = "0.0.0.0:8443")]
+        listen: std::net::SocketAddr,
+        /// The folder that holds the account table, the key and everyone's
+        /// folders.
+        #[arg(long)]
+        root: std::path::PathBuf,
+        /// At most this many people's Wenlan running at once.
+        #[arg(long, default_value_t = 20)]
+        max_running: usize,
+        /// Minutes without a request before a person's Wenlan is stopped.
+        #[arg(long, default_value_t = 15)]
+        idle_minutes: u64,
+    },
+    /// Make a personal cloud account for the person with this email. Their
+    /// first sign-in whose provider vouches for the email attaches to it.
+    #[command(name = "cloud-add-account", hide = true)]
+    CloudAddAccount {
+        /// The entrance's `--root`.
+        #[arg(long)]
+        root: std::path::PathBuf,
+        email: String,
     },
 }
 
@@ -787,6 +898,19 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
     // The file name mirrors `MemoryDB` in wenlan-core (`db.rs`).
     tracing::info!("{}", data_root_log_line(&wenlan_root, &data_dir));
     let _data_root_lock = DaemonDataLock::acquire(&wenlan_root, startup_repair_claimed)?;
+    // Who counts as the person: the key the app and the `wenlan` command
+    // read from this data root. Made on the first start; never logged.
+    wenlan_server::person_key::install_from(&wenlan_root);
+
+    // Clean up any key-bearing rules temporary left by an interrupted write
+    // before the rules watcher or request handlers can inspect that state.
+    match tokio::task::spawn_blocking(wenlan_server::recover_rulesync_on_startup).await {
+        Ok(Ok(())) => (),
+        Ok(Err(error)) => {
+            tracing::warn!(%error, "rules setup recovery needs attention before rules can continue");
+        }
+        Err(error) => tracing::warn!(%error, "rules setup recovery worker failed"),
+    }
 
     let startup::PreparedStartupState {
         mut server_state,
@@ -803,6 +927,54 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
         startup_repair_claimed,
     )
     .await?;
+
+    let daemon_origin_url =
+        wenlan_server::remote_link_routes::loopback_origin_for_listener(listener.local_addr()?);
+    server_state
+        .remote_link_control
+        .lock()
+        .await
+        .daemon_origin_url = daemon_origin_url.clone();
+
+    if !startup_repair_claimed {
+        match wenlan_server::remote_link_routes::supervisor_config_from_environment(
+            daemon_origin_url,
+        ) {
+            Ok(Some(config)) => {
+                let supervisor = std::sync::Arc::new(
+                    wenlan_remote_link::supervisor::RemoteLinkSupervisor::new(config),
+                );
+                if let Err(_error) = supervisor.start_from_saved_profile().await {
+                    tracing::warn!("remote link did not resume from its saved profile");
+                }
+                server_state.remote_link = Some(supervisor);
+            }
+            Ok(None) => {
+                tracing::debug!("remote link is disabled for an explicit scratch data directory");
+                server_state.remote_link_startup_status =
+                    Some(wenlan_types::remote_link::RemoteLinkStatus::Off {
+                        reason: Some(
+                            wenlan_types::remote_link::RemoteLinkOffReason::ScratchDataDirectory,
+                        ),
+                    });
+            }
+            Err(error) => {
+                tracing::warn!("remote link is unavailable: {error}");
+                server_state.remote_link_startup_status = Some(match error {
+                    wenlan_server::remote_link_routes::RemoteLinkInitError::MissingSidecar => {
+                        wenlan_types::remote_link::RemoteLinkStatus::Off {
+                            reason: Some(
+                                wenlan_types::remote_link::RemoteLinkOffReason::SidecarMissing,
+                            ),
+                        }
+                    }
+                    _ => wenlan_types::remote_link::RemoteLinkStatus::Error {
+                        error: wenlan_types::remote_link::RemoteLinkError::SupervisorUnavailable,
+                    },
+                });
+            }
+        }
+    }
 
     server_state.bound_port = listener.local_addr()?.port();
     let telemetry = server_state.telemetry.clone();
@@ -849,6 +1021,11 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
         repo_wiki_daily::start(shared.clone(), shutdown.subscribe());
         things_intake::start(shared.clone(), shutdown.subscribe());
         files_mirror::start(shared.clone(), shutdown.subscribe());
+        icon_supervisor::start(
+            &resolve_wenlan_root(),
+            wenlan_server::remote_link_routes::loopback_origin_for_listener(listener.local_addr()?),
+            shutdown.subscribe(),
+        );
     }
 
     runtime::serve_and_drain(
@@ -990,8 +1167,25 @@ async fn ingest_batch_process(
         .collect()
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<()> {
+fn main() -> anyhow::Result<()> {
+    // Debug builds of the daemon need ~0.96 MiB of main-thread stack for a
+    // fresh start (measured 2026-11 on macOS: clap's Command builder 214 KB,
+    // MemoryDB::run_migrations_up_to 475 KB). The Windows main thread has only
+    // 1 MiB, so run on an 8 MiB thread, the macOS/Linux default. This is the
+    // same runtime `#[tokio::main]` builds.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()?
+                .block_on(Box::pin(daemon_main()))
+        })?
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+async fn daemon_main() -> anyhow::Result<()> {
     let cli = Cli::parse();
     if let Some(bind) = cli.bind_addr {
         anyhow::ensure!(
@@ -1011,6 +1205,34 @@ async fn main() -> anyhow::Result<()> {
     if let Some(port) = cli.port {
         std::env::set_var("WENLAN_PORT", port.to_string());
     }
+    if let Some(Command::Team { url, owner, listen }) = &cli.command {
+        if std::env::var_os(wenlan_server::team_routes::TEAM_ADDR_ENV).is_none() {
+            std::env::set_var(
+                wenlan_server::team_routes::TEAM_ADDR_ENV,
+                listen.to_string(),
+            );
+        }
+        if let Some(url) = team_address(url.as_deref())? {
+            std::env::set_var(wenlan_server::team_routes::TEAM_URL_ENV, url);
+        }
+        if let Some(hash) = owner_sha256(owner.as_deref())? {
+            std::env::set_var(wenlan_server::team_routes::OWNER_SHA256_ENV, hash);
+        }
+    }
+    // The daemon's own API has no sign-in: on a team server, however it was
+    // started (`team`, or `WENLAN_TEAM_ADDR` alone), only this machine
+    // reaches it (the team listener does, at 127.0.0.1), never another
+    // container or the host's network, whatever the image says. (An explicit
+    // `--bind-addr` still wins.)
+    let team_server = std::env::var(wenlan_server::team_routes::TEAM_ADDR_ENV)
+        .is_ok_and(|addr| !addr.trim().is_empty());
+    if team_server && cli.bind_addr.is_none() {
+        let port = std::env::var("WENLAN_PORT")
+            .ok()
+            .and_then(|port| port.trim().parse::<u16>().ok())
+            .unwrap_or(7878);
+        std::env::set_var("WENLAN_BIND_ADDR", format!("127.0.0.1:{port}"));
+    }
 
     // Resolving the path is read-only. Before rotating tracing is available,
     // a bounded bootstrap file keeps launchd failures and panics observable;
@@ -1025,7 +1247,8 @@ async fn main() -> anyhow::Result<()> {
             cli.repair_manifest_digest.clone(),
         )?;
 
-        if cli.command.is_some() && startup_repair_claim.is_some() {
+        let daemon = matches!(cli.command, None | Some(Command::Team { .. }));
+        if !daemon && startup_repair_claim.is_some() {
             anyhow::bail!("startup repair claim is only valid when running the daemon");
         }
 
@@ -1051,7 +1274,29 @@ async fn main() -> anyhow::Result<()> {
                 refresh,
             }) => cmd_export::run(out, pages, refresh).await,
             Some(Command::RebuildCheck { export, work }) => cmd_export::check(export, work).await,
-            None => run_daemon(startup_repair_claim).await,
+            Some(Command::Gateway {
+                url,
+                listen,
+                root,
+                max_running,
+                idle_minutes,
+            }) => {
+                let _ = tracing_subscriber::fmt().try_init();
+                wenlan_server::cloud_gateway::run(
+                    url,
+                    listen,
+                    root,
+                    max_running,
+                    std::time::Duration::from_secs(idle_minutes * 60),
+                )
+                .await
+            }
+            Some(Command::CloudAddAccount { root, email }) => {
+                let id = wenlan_server::cloud_gateway::add_account(&root, &email)?;
+                println!("{id}");
+                Ok(())
+            }
+            None | Some(Command::Team { .. }) => run_daemon(startup_repair_claim).await,
         }
     }
     .await;

@@ -235,6 +235,11 @@ async fn run_lint_with_context(
         .with_runtime_observation(observation)
         .with_semantic_external_egress_enabled(external_egress)
         .with_semantic_provider(semantic_provider);
+    let runner = if config.page_root_is_default() {
+        runner.with_default_page_root()
+    } else {
+        runner
+    };
     let runner = match submission {
         Some(submission) => runner.with_semantic_agent_submission(submission),
         None if agent_assist => runner.with_semantic_agent_assist(),

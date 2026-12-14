@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { setExperiment } from "../../../lib/experiments";
 import {
   distillReview,
@@ -10,6 +10,7 @@ import {
   listRegisteredSources,
   listWorkingOn,
   listSpaces,
+  listRecentChanges,
   listThings,
   listSetAsideMaterial,
   type Space,
@@ -18,6 +19,9 @@ import {
   type Page,
 } from "../../../lib/tauri";
 import { PagesOverview } from "./PagesOverview";
+import { teamJoinedLibrary } from "../../../lib/tauri";
+import { ScopeProvider, type ScopeState } from "../team/scope";
+import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
 import { setStartIntent, takeStartIntent } from "../../onboarding/startIntent";
 import { setDaemonStartupPhase } from "../../../lib/daemonStartup";
 import { DISTILL_REVIEW_SESSION_QUERY_KEY } from "./pageReviewSignals";
@@ -34,9 +38,11 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
   getTruthStatus: vi.fn().mockResolvedValue(null),
   listWorkingOn: vi.fn().mockResolvedValue([]),
   listSpaces: vi.fn().mockResolvedValue([]),
+  listRecentChanges: vi.fn().mockResolvedValue([]),
   listThings: vi.fn().mockResolvedValue([]),
   listSetAsideMaterial: vi.fn().mockResolvedValue({ groups: [] }),
   setUiLanguage: vi.fn().mockResolvedValue(undefined),
+  teamJoinedLibrary: vi.fn().mockResolvedValue({ teams: [] }),
 }));
 
 function page(overrides: Partial<Page> = {}): Page {
@@ -70,9 +76,10 @@ function renderOverview({
   onConnectTool = undefined as (() => void) | undefined,
   onReplayNight = vi.fn(),
   queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+  scope = undefined as ScopeState | undefined,
+  memberAccess = undefined as ReturnType<typeof teamAccessFor> | undefined,
 } = {}) {
-  const overview = (
-    <QueryClientProvider client={queryClient}>
+  const home = (
       <PagesOverview
         inventoryScope={inventoryScope}
         onBrowseAll={onBrowseAll}
@@ -85,6 +92,10 @@ function renderOverview({
         onConnectTool={onConnectTool ?? (checklist ? vi.fn() : undefined)}
         onSeeExample={checklist ? vi.fn() : undefined}
       />
+  );
+  const overview = (
+    <QueryClientProvider client={queryClient}>
+      {memberAccess ? <TeamAccessProvider value={memberAccess}>{home}</TeamAccessProvider> : scope ? <ScopeProvider value={scope}>{home}</ScopeProvider> : home}
     </QueryClientProvider>
   );
   return {
@@ -97,6 +108,13 @@ function renderOverview({
     ...render(overview),
   };
 }
+
+// One fixed midday clock: these tests seed "last night" with now - 60 and the
+// app asks whether that was today. With the real clock, a run in the first
+// minute after midnight saw the fixtures' night as yesterday.
+vi.useFakeTimers({ toFake: ["Date"] });
+vi.setSystemTime(new Date(2026, 10, 9, 12, 0, 0));
+afterAll(() => vi.useRealTimers());
 
 describe("PagesOverview reading workspace", () => {
   afterEach(() => setExperiment("things", false));
@@ -139,6 +157,50 @@ describe("PagesOverview reading workspace", () => {
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
     expect(distillReview).not.toHaveBeenCalled();
     expect(listRefinements).not.toHaveBeenCalled();
+  });
+
+  it("shows read-only guidance for a team browser reader", async () => {
+    const memberAccess = { ...teamAccessFor({ member_id: "m", name: "A", spaces: [] }), canWriteAnywhere: false, teamLibrary: true };
+    renderOverview({ memberAccess });
+    expect(await screen.findByText("Use Search to find a page.")).toBeInTheDocument();
+    expect(screen.queryByText("Use Search to find a page, or select + to start writing.")).toBeNull();
+  });
+
+  it("shows read-only guidance when a library writer has no create control", async () => {
+    const memberAccess = teamAccessFor({ member_id: "w", name: "W", spaces: [], library_access: "write", library_spaces: [{ space: "Product", access: "write" }] });
+    renderOverview({ memberAccess });
+    expect(await screen.findByText("Use Search to find a page.")).toBeInTheDocument();
+  });
+
+  it.each(["read", "write"] as const)("does not ask for recent changes for a library Space member with %s access", async access => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    window.history.pushState({}, "", "/app");
+    vi.mocked(listRecentChanges).mockClear();
+    vi.mocked(listPagesExplicitBrowse).mockResolvedValue([page({ space: "Product" })]);
+    const memberAccess = { ...teamAccessFor({ member_id: "b", name: "B", spaces: [{ space: "Product", access }] }), teamLibrary: true };
+    try {
+      const { queryClient } = renderOverview({ memberAccess });
+      await waitFor(() => expect(queryClient.getQueryState(["pages", "active"])?.status).toBe("success"));
+      await act(async () => {});
+      expect(listRecentChanges).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      window.history.pushState({}, "", "/");
+    }
+  });
+
+  it("still asks for recent changes for a hosted team Space", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    window.history.pushState({}, "", "/app");
+    vi.mocked(listRecentChanges).mockClear();
+    vi.mocked(listPagesExplicitBrowse).mockResolvedValue([page({ space: "Product" })]);
+    try {
+      renderOverview({ memberAccess: teamAccessFor({ member_id: "b", name: "B", spaces: [{ space: "Product", access: "write" }] }) });
+      await waitFor(() => expect(listRecentChanges).toHaveBeenCalledWith(5, "Product"));
+    } finally {
+      vi.unstubAllGlobals();
+      window.history.pushState({}, "", "/");
+    }
   });
 
   it("says in place why pages cannot load when the service never answers", async () => {
@@ -204,7 +266,7 @@ describe("PagesOverview reading workspace", () => {
 
     fireEvent.click(screen.getByRole("button", { name: /v2 launch plan/ }));
     expect(onSelectPage).toHaveBeenCalledWith("new");
-    fireEvent.click(screen.getByRole("button", { name: "See all pages" }));
+    fireEvent.click(screen.getByRole("button", { name: "All pages" }));
     expect(onBrowseAll).toHaveBeenCalled();
   });
 
@@ -294,20 +356,18 @@ describe("PagesOverview reading workspace", () => {
       expect(onSelectSpace).toHaveBeenCalledWith("wenlan-site");
     });
 
-    it("UX-HOME-7 keeps the not-written-yet line above it, leaving the steeped line to its own header", async () => {
+    it("UX-HOME-7 shows no not-written-yet line above it, leaving the steeped line to its own header", async () => {
       vi.mocked(listWorkingOn).mockResolvedValueOnce([
         { space: "wenlan", id: "b1", text: "Storage: files become the source of truth", added_at: now },
       ]);
-      vi.mocked(listSetAsideMaterial).mockResolvedValueOnce({
+      vi.mocked(listSetAsideMaterial).mockResolvedValue({
         groups: [{ name: "Driftwood", reason: "too_short", items: [{ item_id: "itm_1", title: "Driftwood", kind: "note" }], set_aside_at: now }],
       });
       const { container } = renderOverview();
-      const unwritten = await screen.findByTestId("home-unwritten");
-      const night = screen.getByTestId("home-night");
       const section = await screen.findByTestId("wiki-working-on");
-      expect(container.querySelector(".wiki-overview .home-columns")?.firstElementChild).toBe(night);
-      expect(night.nextElementSibling).toBe(section);
-      expect(unwritten).toHaveTextContent("Driftwood");
+      expect(container.querySelector(".wiki-overview .home-columns")?.firstElementChild).toBe(section);
+      expect(screen.queryByTestId("home-night")).toBeNull();
+      expect(container).not.toHaveTextContent("Driftwood");
       expect(screen.queryByTestId("home-steeped")).toBeNull();
     });
 
@@ -369,6 +429,58 @@ describe("PagesOverview reading workspace", () => {
       fireEvent.click(screen.getByRole("button", { name: "Hide getting started" }));
       expect(section).not.toHaveAttribute("data-onboarding");
       expect(screen.getByRole("button", { name: "Show getting started" })).toBeInTheDocument();
+    });
+
+    it("shows no Spaces above the getting-started card while it is open", async () => {
+      vi.mocked(listSpaces).mockResolvedValue([{ id: "s1", name: "Reading", description: null, suggested: false, starred: false, sort_order: 0, memory_count: 0, entity_count: 0, created_at: 1, updated_at: 1 }]);
+      renderOverview({ checklist: true });
+      await screen.findByTestId("getting-started");
+      expect(screen.queryByTestId("home-spaces")).not.toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: "Hide getting started" }));
+      expect(await screen.findByTestId("home-spaces")).toBeInTheDocument();
+      vi.mocked(listSpaces).mockResolvedValue([]);
+    });
+
+    it("is the same home on a team's side: that team's Spaces, and none of the person's own getting started", async () => {
+      const space = (id: string, name: string) => ({ id, name, description: null, suggested: false, starred: false, sort_order: 0, memory_count: 0, entity_count: 0, created_at: 1, updated_at: 1 });
+      vi.mocked(listSpaces).mockResolvedValue([space("s1", "Reading"), space("s2", "Product")]);
+      const group = { key: "team:t1", team: { id: "t1", name: "Acme" }, hosted: false, owner: false, host: "https://team.example.com", shares: [] };
+      const scope: ScopeState = {
+        teams: [group], team: group, setScope: () => undefined, teamSpaces: new Set(["Product"]),
+        inScope: (name) => name === "Product", teamWritable: ["Product"],
+      };
+      renderOverview({ checklist: true, scope });
+      const spaces = await screen.findByTestId("home-spaces");
+      expect(spaces).toHaveTextContent("Product");
+      expect(spaces).not.toHaveTextContent("Reading");
+      expect(screen.queryByTestId("getting-started")).not.toBeInTheDocument();
+      vi.mocked(listSpaces).mockResolvedValue([]);
+    });
+
+    it("does not point a reader to + on a team side where they write in no Space", async () => {
+      const group = { key: "team:t1", team: { id: "t1", name: "Acme" }, hosted: false, owner: false, host: "https://team.example.com", shares: [] };
+      const scope: ScopeState = {
+        teams: [group], team: group, setScope: () => undefined, teamSpaces: new Set(["Product"]),
+        inScope: (name) => name === "Product", teamWritable: [],
+      };
+      renderOverview({ scope });
+      expect(await screen.findByText("Use Search to find a page.")).toBeInTheDocument();
+      expect(screen.queryByText("Use Search to find a page, or select + to start writing.")).toBeNull();
+    });
+
+    it("UX-TEAM-MEMBER-6 lists a joined team's pages on its home in place of the open-a-page panel", async () => {
+      vi.mocked(teamJoinedLibrary).mockResolvedValueOnce({ teams: [{
+        team: { id: "t1", name: "Acme" },
+        library: { state: "ready", team_pages: [{ id: "p1", title: "Release process", space: null, published_by: null, published_at: null }], spaces: [] },
+      }] });
+      const group = { key: "team:t1", team: { id: "t1", name: "Acme" }, hosted: false, owner: false, host: "https://team.example.com", shares: [] };
+      const scope: ScopeState = {
+        teams: [group], team: group, setScope: () => undefined, teamSpaces: new Set(["Product"]),
+        inScope: (name) => name === "Product", teamWritable: [],
+      };
+      const { container } = renderOverview({ scope });
+      expect(await screen.findByText("Release process")).toBeInTheDocument();
+      await waitFor(() => expect(container.querySelector(".wiki-reading-start")).toHaveAttribute("data-lists-pages", "true"));
     });
 
     it("leaves the panel alone when the checklist is not wired", async () => {

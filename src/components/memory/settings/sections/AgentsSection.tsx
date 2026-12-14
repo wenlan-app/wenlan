@@ -6,7 +6,7 @@ import {
   clipboardWrite,
   deleteAgent,
   detectMcpClients,
-  removeRawMcpEntry,
+  disconnectClient,
   updateAgent,
   type AgentConnection,
   type McpClient,
@@ -22,7 +22,11 @@ import {
   toolFamilyOf,
 } from "../../../../lib/agents";
 import { RemoteAccessPanel } from "../../RemoteAccessPanel";
-import { Button, Card, ConfirmActionButton, SectionHeader, Select, Toggle } from "../primitives";
+import { WebRemoteAccess } from "../../WebRemoteAccess";
+import { HowIWorkSetting } from "../../skills/HowIWorkSetting";
+import { WeeklyRulesSetting } from "../../skills/WeeklyRulesSetting";
+import { WebCommandNote, Button, Card, ConfirmActionButton, SectionHeader, Select, Toggle } from "../primitives";
+import { isWebBuild } from "../../../../web/runtime";
 import ClientSetupList from "../../../connect/ClientSetupList";
 import { connectClient, needsSkillsOnly } from "../../../connect/connectClient";
 import { repairReasonOf } from "../../../connect/clientHealth";
@@ -69,11 +73,16 @@ export default function AgentsSection({
   const [repairedClientTypes, setRepairedClientTypes] = useState<Set<string>>(() => new Set());
   const [busyFamily, setBusyFamily] = useState<string | null>(null);
   const [rowErrors, setRowErrors] = useState<Record<string, RowError | null>>({});
+  // The owner's web build lists the tools the daemon knows and changes their
+  // trust; finding and writing AI tools' config files on this computer, and
+  // remote access, stay in the app for now.
+  const web = isWebBuild();
 
   const { data: agents = [] } = useLiveAgents();
   const { data: mcpClients = [] } = useQuery({
     queryKey: ["mcp-clients"],
     queryFn: detectMcpClients,
+    enabled: !web,
     refetchOnWindowFocus: true,
     staleTime: 15_000,
   });
@@ -207,7 +216,7 @@ export default function AgentsSection({
     setBusyFamily(row.family);
     setRowErrors((previous) => ({ ...previous, [row.family]: null }));
     try {
-      await removeRawMcpEntry(row.client.client_type);
+      await disconnectClient(row.client.client_type);
       setDisconnectedClientTypes((previous) => new Set(previous).add(row.client!.client_type));
       void queryClient.invalidateQueries({ queryKey: ["mcp-clients"] });
     } catch (error) {
@@ -272,17 +281,39 @@ export default function AgentsSection({
         </Card>
       </section>
 
-      <ClientSetupList
-        connectedFamilies={connectedFamilyKeys}
-        disconnectedClientTypes={disconnectedClientTypes}
-        onAddedChange={setLocallyAdded}
-        onClientConnected={onClientConnected}
-      />
+      <HowIWorkSetting />
+      <WeeklyRulesSetting />
 
-      <section className="mem-fade-up" style={{ animationDelay: "60ms" }}>
-        <RemoteAccessPanel currentSpace={currentSpace} />
-      </section>
+      {web ? (
+        <WebCommandSection label={t("connectMatrix.notConnectedTitle")} i18nKey="settings.web.connect" command="wenlan setup" />
+      ) : (
+        <ClientSetupList
+          connectedFamilies={connectedFamilyKeys}
+          disconnectedClientTypes={disconnectedClientTypes}
+          onAddedChange={setLocallyAdded}
+          onClientConnected={onClientConnected}
+        />
+      )}
+
+      {/* Pairing is done by the app on this computer; the browser shows the
+          state and can stop Web access. */}
+      {(
+        <section className="mem-fade-up" style={{ animationDelay: "60ms" }}>
+          {web ? <WebRemoteAccess /> : <RemoteAccessPanel currentSpace={currentSpace} />}
+        </section>
+      )}
     </>
+  );
+}
+
+function WebCommandSection({ label, i18nKey, command }: { label: string; i18nKey: string; command: string }) {
+  return (
+    <section className="mem-fade-up" style={{ animationDelay: "30ms" }}>
+      <SectionHeader label={label} />
+      <Card padding="card">
+        <WebCommandNote i18nKey={i18nKey} command={command} />
+      </Card>
+    </section>
   );
 }
 

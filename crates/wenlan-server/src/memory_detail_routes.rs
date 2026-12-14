@@ -50,8 +50,13 @@ pub async fn handle_get_memory_detail(
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?
         .ok_or_else(|| ServerError::NotFound("memory not found".to_string()))?;
+    let also_from = db
+        .ai_memory_also_from(&id)
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?;
     Ok(Json(wenlan_types::responses::MemoryDetailResponse {
         memory: Some(memory),
+        also_from,
     }))
 }
 

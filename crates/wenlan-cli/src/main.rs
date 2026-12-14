@@ -14,7 +14,7 @@ use wenlan_types::lint::LintProfile;
 #[command(
     name = "wenlan",
     version,
-    about = "Wenlan: a personal wiki your AI tools keep up to date. Capture, recall, and hand off across sessions."
+    about = "Wenlan: docs, skills and rules your AI tools keep current and work from. Capture, recall, and hand off across sessions."
 )]
 struct Cli {
     #[command(subcommand)]
@@ -48,9 +48,18 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Check whether Wenlan is running.
+    /// Check whether Wenlan is running, and which Space this folder uses.
     Status,
-    /// Guided setup: get Wenlan running, optionally with a local model or an Anthropic key.
+    /// Start Wenlan if it is off, then open it.
+    Open {
+        /// Open a specific page, review, search, or capture.
+        #[arg(long, value_name = "TARGET")]
+        target: Option<wenlan_core::browser_open::OpenTarget>,
+        /// Choose where the menu bar icon opens Wenlan: auto, app or web.
+        #[arg(long, value_name = "WHERE", conflicts_with = "target")]
+        default: Option<commands::web::OpenInTarget>,
+    },
+    /// Set Wenlan up and connect the AI tools on this computer; optionally a local model or an Anthropic key.
     Setup {
         /// Set up without a model or API key.
         #[arg(long)]
@@ -64,11 +73,45 @@ enum Commands {
         /// Skip confirmation prompts where possible.
         #[arg(short = 'y', long)]
         yes: bool,
+        /// Show the full Codex hooks preview and share details.
+        #[arg(long)]
+        details: bool,
+        /// Keep numbered rule lines in their own tools during sharing.
+        #[arg(
+            long,
+            value_delimiter = ',',
+            value_name = "N[,N]",
+            conflicts_with = "config_only"
+        )]
+        keep_rule: Vec<usize>,
+        /// Write the settings only: connect no AI tool and ask nothing.
+        #[arg(long)]
+        config_only: bool,
+        /// Only what follows the settings; the installer runs it once Wenlan has started.
+        #[arg(long, hide = true, conflicts_with_all = ["basic", "model", "anthropic_api_key_env", "config_only"])]
+        finish: bool,
     },
-    /// Control whether Wenlan keeps running in the background.
+    /// Set this repository up: a Space named after it, tied to it, and your AI tools connected.
+    Init,
+    /// Keep Wenlan running without opening anything (servers, login).
+    Start {
+        /// Start without the menu bar icon. It stays hidden until a plain `wenlan start`.
+        #[arg(long)]
+        no_menubar: bool,
+    },
+    /// Stop Wenlan and its menu bar icon.
+    Stop,
+    /// The earlier spelling of `start` (`background on`) and `stop` (`background off`).
+    #[command(hide = true)]
     Background {
         #[command(subcommand)]
         command: commands::service::BackgroundCommand,
+    },
+    /// Remove the Windows login task an older version made for the icon.
+    #[command(hide = true)]
+    Icon {
+        #[command(subcommand)]
+        command: commands::icon::IconCommand,
     },
     /// Restart the Wenlan background process. Required after an update.
     Restart,
@@ -109,23 +152,37 @@ enum Commands {
     },
     /// Connect Wenlan to a supported agent or editor.
     Connect(commands::mcp::ConnectArgs),
-    /// Recall scored memories for a query, plus the compiled pages that match it.
+    /// Find the memories and pages that match a query.
+    #[command(visible_alias = "search")]
     Recall {
         /// Query to recall memories for.
-        query: String,
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
         /// Max memories to return.
         #[arg(short, long, default_value_t = 10)]
         limit: usize,
     },
+    /// Read and save working rules for a Space, or manage your personal AI-tool setup.
+    Rules {
+        #[command(subcommand)]
+        command: Option<commands::skills::RulesCmd>,
+    },
+    /// Find, save, review and install skills your AI tools can use.
+    Skills {
+        #[command(subcommand)]
+        command: Option<commands::skills::SkillsCmd>,
+    },
     /// Read the current Space Brief, optionally with related context.
     Brief(commands::brief::BriefArgs),
-    /// Browse distilled pages, open one in your editor by title query, or
-    /// lock a page so machine updates wait for your review.
+    /// Hand off work through the Space Brief; keeps a project file if Wenlan is down.
+    Handoff(commands::handoff::HandoffArgs),
+    /// List pages or open one by title; read, write, rename, move, delete or restore one (read, write, rename, delete, move, history, restore, links, lock, unlock).
     #[command(args_conflicts_with_subcommands = true)]
     Pages {
         #[command(subcommand)]
         action: Option<commands::pages::PagesAction>,
-        /// Title/filename substring. Omit to list pages newest-first.
+        /// Title/filename substring. Omit (or say `list`) to list pages newest-first. For a page
+        /// titled "list", add --print or --resolve-id.
         query: Option<String>,
         /// Max pages to list (newest-first). 0 = all. Ignored when a query opens a page.
         #[arg(short, long, default_value_t = 20)]
@@ -137,7 +194,7 @@ enum Commands {
         #[arg(long, requires = "query", conflicts_with = "resolve_id")]
         print: bool,
     },
-    /// Manage folders and files Wenlan should learn from.
+    /// Manage folders and files Wenlan should learn from (add, save, read, remove), and what your AI tools remember (ai-memory).
     Sources {
         #[command(subcommand)]
         command: commands::ingest::SourcesCommand,
@@ -154,8 +211,11 @@ enum Commands {
         #[arg(short = 't', long = "type")]
         memory_type: Option<String>,
     },
-    /// List recent memories.
+    /// List recent memories, or confirm, forget and review them (pending, confirm, forget, history).
+    #[command(args_conflicts_with_subcommands = true)]
     Memories {
+        #[command(subcommand)]
+        action: Option<commands::page_tools::MemoryAction>,
         /// Max results.
         #[arg(short, long, default_value_t = 20)]
         limit: usize,
@@ -165,8 +225,11 @@ enum Commands {
         /// Only pending captures (not yet confirmed; what the MCP list_pending tool returns).
         #[arg(long)]
         pending: bool,
+        /// Only memories on hold: an AI tool's note disagrees with them, so no AI tool is given them until you decide.
+        #[arg(long)]
+        held: bool,
     },
-    /// Walk pending revisions (conflicts / merges) awaiting your accept or dismiss.
+    /// List changes waiting for review, or dismiss one. Accepting is done in the Wenlan app.
     Curate {
         #[command(subcommand)]
         action: Option<commands::curate::CurateAction>,
@@ -177,12 +240,22 @@ enum Commands {
         #[command(subcommand)]
         cmd: commands::agents::AgentsCmd,
     },
-    /// Manage Spaces, the separate wikis Wenlan keeps (list, add, default, move, show, share-sync).
+    /// Manage Spaces, the separate sets of pages Wenlan keeps (list, add, default, show, delete).
     Spaces {
         #[command(subcommand)]
         cmd: commands::space::SpaceCmd,
     },
-    /// Inspect or sync notes saved locally while Wenlan was not running.
+    /// Connect an AI tool on this computer to a team with a short code you allow in a browser.
+    Login(commands::login::LoginArgs),
+    /// Work with a team: start one here, invite people, or join with an invite link.
+    #[command(
+        long_about = "Work with a team: start one here, invite people, or join with an invite link.\n\nPublication commands:\n  draft         Prepare a private publication draft.\n  publish       Review and publish a personal item.\n  withdraw      Withdraw a team item and its revisions.\n  create-space  Create a team Space for published pages.\n  grant         Set a member's team-library access."
+    )]
+    Team {
+        #[command(subcommand)]
+        cmd: commands::team::TeamCmd,
+    },
+    /// Show or send what was saved locally while Wenlan was not running.
     Outbox {
         #[command(subcommand)]
         command: commands::outbox::OutboxCommand,
@@ -198,9 +271,21 @@ enum Commands {
         command: commands::export::ExportCommand,
     },
     /// Put this Space's code pages into its git repository as a pull request.
+    #[command(name = "repo", alias = "wiki")]
     Wiki {
         #[command(subcommand)]
         command: commands::wiki::WikiCommand,
+    },
+    /// Make a page or a repo file follow a page, so it keeps up when that page changes.
+    Follow(commands::follow::FollowArgs),
+    /// Stop a page or a repo file following a page.
+    Unfollow(commands::follow::UnfollowArgs),
+    /// Show what follows which page, and what is waiting to catch up.
+    Follows(commands::follow::FollowsArgs),
+    /// Call any Wenlan tool an AI tool can call, by the same name (list, show, call).
+    Tool {
+        #[command(subcommand)]
+        cmd: commands::tool::ToolCmd,
     },
     /// Force one bounded pass over every due ambient job now, instead of
     /// waiting for a quiet turn.
@@ -210,35 +295,51 @@ enum Commands {
 
 /// Help groups for `wenlan --help`, in display order. Only names live here;
 /// each description stays on its `Commands` doc comment. Hidden subcommands
-/// (`sweep`, `agents`) are deliberately absent.
+/// (`sweep`, `agents`) are deliberately absent. The first `FIRST_PAGE_GROUPS`
+/// groups are the short help; `wenlan help all` writes out every group.
 const HELP_GROUPS: &[(&str, &[&str])] = &[
     (
         "Daily",
         &[
-            "brief", "capture", "recall", "pages", "memories", "curate", "lint", "spaces", "wiki",
+            "open", "capture", "recall", "brief", "handoff", "rules", "pages",
         ],
     ),
+    ("Start", &["setup", "init", "status"]),
+    ("Team", &["team", "login"]),
+    ("Running", &["connect", "doctor"]),
+    ("Background", &["start", "stop", "restart"]),
     (
-        "Setup",
+        "More",
         &[
-            "setup",
-            "status",
-            "doctor",
-            "background",
-            "restart",
-            "connect",
-            "models",
-            "keys",
-            "steep",
+            "skills", "memories", "sources", "follow", "unfollow", "follows", "spaces", "repo",
+            "curate", "lint", "models", "keys", "steep", "outbox", "export", "entities", "tool",
         ],
     ),
-    ("Maintenance", &["sources", "outbox", "export", "entities"]),
+];
+
+/// How many of `HELP_GROUPS` the short `wenlan --help` shows.
+const FIRST_PAGE_GROUPS: usize = 3;
+
+/// One short line per command on the short help, so the first page reads at a
+/// glance. `wenlan help all` and `wenlan <command> --help` keep the full text.
+const FIRST_PAGE_LINES: &[(&str, &str)] = &[
+    ("open", "Start Wenlan if it is off, then open it"),
+    ("capture", "Save something"),
+    ("recall", "Find memories and pages"),
+    ("brief", "Read the Space Brief"),
+    ("handoff", "Hand off work to the next session"),
+    ("rules", "Read the working rules"),
+    ("pages", "List, read or write pages"),
+    ("setup", "Set Wenlan up (once per computer)"),
+    ("init", "Set this repository up (once per repo)"),
+    ("status", "Is Wenlan running, and which Space is this"),
+    ("team", "Start, invite, or join a team"),
 ];
 
 /// Build a clap help template that lists the subcommands by `HELP_GROUPS`
 /// instead of one flat `Commands:` block. Every line keeps clap's two-space
 /// indent so help parsers that read the first word of indented lines still work.
-fn grouped_help_template(cmd: &clap::Command) -> String {
+fn grouped_help_template(cmd: &clap::Command, all: bool) -> String {
     let abouts: std::collections::BTreeMap<&str, String> = cmd
         .get_subcommands()
         .map(|sub| {
@@ -248,7 +349,12 @@ fn grouped_help_template(cmd: &clap::Command) -> String {
             )
         })
         .collect();
-    let width = HELP_GROUPS
+    let groups = if all {
+        HELP_GROUPS
+    } else {
+        &HELP_GROUPS[..FIRST_PAGE_GROUPS]
+    };
+    let width = groups
         .iter()
         .flat_map(|(_, names)| names.iter())
         .map(|name| name.len())
@@ -256,25 +362,120 @@ fn grouped_help_template(cmd: &clap::Command) -> String {
         .unwrap_or(0);
     let mut template =
         String::from("{before-help}{about-with-newline}\n{usage-heading} {usage}\n\n");
-    for (heading, names) in HELP_GROUPS {
+    for (heading, names) in groups {
         template.push_str(heading);
         template.push_str(":\n");
         for name in names.iter() {
-            let about = abouts.get(name).map(String::as_str).unwrap_or("");
-            template.push_str(&format!("  {name:<width$}  {about}\n"));
+            let short = FIRST_PAGE_LINES
+                .iter()
+                .find(|(command, _)| command == name)
+                .map(|(_, line)| *line);
+            let about = match short {
+                Some(line) if !all => line,
+                _ => abouts.get(name).map(String::as_str).unwrap_or(""),
+            };
+            template.push_str(&format!("  {name:<width$}  {about}"));
+            if let Some(sub) = cmd.find_subcommand(name) {
+                for alias in sub.get_visible_aliases() {
+                    template.push_str(&format!(" [alias: {alias}]"));
+                }
+            }
+            template.push('\n');
         }
         template.push('\n');
     }
-    template.push_str("Options:\n{options}{after-help}");
+    if all {
+        template.push_str("Options:\n{options}{after-help}");
+    } else {
+        // Not indented: tools that read the first word of indented lines as a
+        // command must not see this one.
+        template.push_str("Everything else: wenlan help all\n{after-help}");
+    }
     template
 }
 
-#[tokio::main]
-async fn main() -> anyhow::Result<ExitCode> {
+/// The "did you mean" tip never names a command that `--help` does not list.
+fn without_hidden_tips(mut error: clap::Error, hidden: &[String]) -> clap::Error {
+    use clap::error::{ContextKind, ContextValue};
+    if let Some(ContextValue::Strings(names)) = error.get(ContextKind::SuggestedSubcommand) {
+        let shown: Vec<String> = names
+            .iter()
+            .filter(|name| !hidden.contains(name))
+            .cloned()
+            .collect();
+        if shown.is_empty() {
+            error.remove(ContextKind::SuggestedSubcommand);
+        } else {
+            error.insert(
+                ContextKind::SuggestedSubcommand,
+                ContextValue::Strings(shown),
+            );
+        }
+    }
+    error
+}
+
+// Keep Clap parsing off the stack frame used to poll command dispatch.
+fn parse_cli() -> anyhow::Result<Option<Cli>> {
     let cmd = Cli::command();
-    let template = grouped_help_template(&cmd);
-    let matches = cmd.help_template(template).get_matches();
-    let cli = Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit());
+    // `wenlan help all`: every group, full descriptions and the options.
+    let wants_all = std::env::args()
+        .skip(1)
+        .eq(["help", "all"].map(String::from));
+    if wants_all {
+        let template = grouped_help_template(&cmd, true);
+        cmd.help_template(template).print_help()?;
+        return Ok(None);
+    }
+    let template = grouped_help_template(&cmd, false);
+    let hidden: Vec<String> = cmd
+        .get_subcommands()
+        .filter(|sub| sub.is_hide_set())
+        .flat_map(|sub| std::iter::once(sub.get_name()).chain(sub.get_all_aliases()))
+        .map(str::to_owned)
+        .collect();
+    let matches = cmd
+        .help_template(template)
+        .try_get_matches()
+        .unwrap_or_else(|error| without_hidden_tips(error, &hidden).exit());
+    Ok(Some(
+        Cli::from_arg_matches(&matches).unwrap_or_else(|error| error.exit()),
+    ))
+}
+
+fn main() -> anyhow::Result<ExitCode> {
+    // Debug clap derive builders nest and grow with every subcommand
+    // (measured 2026-11 on macOS debug: Commands::augment_subcommands 446 KB,
+    // TeamCmd 315 KB, Cli::augment_args 61 KB; `--version` alone ~0.9 MiB).
+    // The Windows main thread has only 1 MiB, so run on an 8 MiB thread.
+    std::thread::Builder::new()
+        .stack_size(8 * 1024 * 1024)
+        .spawn(|| {
+            tokio::runtime::Builder::new_multi_thread()
+                .enable_all()
+                .build()?
+                .block_on(async {
+                    match parse_cli()? {
+                        Some(cli) => Box::pin(dispatch(cli)).await,
+                        None => Ok(ExitCode::SUCCESS),
+                    }
+                })
+                .or_else(|error| {
+                    match client::connect_failure_line(&error, &client::origin_host_from_env()) {
+                        // Not running: one plain line, never the transport error.
+                        Some(line) => {
+                            eprintln!("Error: {line}");
+                            Ok(ExitCode::FAILURE)
+                        }
+                        None => Err(error),
+                    }
+                })
+        })?
+        .join()
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+}
+
+async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
     if cli.all_spaces && matches!(&cli.command, Commands::Brief(_)) {
         anyhow::bail!("Brief is owned by one Space; --all-spaces is not supported");
     }
@@ -302,40 +503,335 @@ async fn main() -> anyhow::Result<ExitCode> {
     }
     let environment_agent = std::env::var("WENLAN_AGENT_NAME").ok();
     let agent_name = resolve_agent_name(cli.agent_name.as_deref(), environment_agent.as_deref());
+    if let Commands::Rules {
+        command: Some(commands::skills::RulesCmd::Personal(command)),
+    } = &cli.command
+    {
+        if cli.space.is_some() || cli.all_spaces {
+            anyhow::bail!("Personal rules do not take --space or --all-spaces");
+        }
+        commands::rulesync::run_personal_rules(
+            command,
+            agent_name.as_deref(),
+            cli.session.as_deref(),
+        )
+        .await?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    // A personal adoption preview reads only the tool files. It does not look
+    // up a Space, build a daemon client or recover a stopped daemon.
+    if let Commands::Rules {
+        command: Some(commands::skills::RulesCmd::Setup(command)),
+    } = &cli.command
+    {
+        if cli.space.is_some() || cli.all_spaces {
+            anyhow::bail!("Personal rules setup does not take --space or --all-spaces");
+        }
+        if std::env::var_os("WENLAN_SPACE")
+            .is_some_and(|space| !space.to_string_lossy().trim().is_empty())
+        {
+            anyhow::bail!("WENLAN_SPACE limits this terminal to one Space. Run personal rules setup without WENLAN_SPACE.");
+        }
+        commands::rulesync::run(
+            command,
+            cli.format.resolve(),
+            cli.quiet,
+            agent_name.as_deref(),
+            cli.session.as_deref(),
+        )
+        .await?;
+        return Ok(ExitCode::SUCCESS);
+    }
+    // The person's own `wenlan memories confirm` in their terminal is their
+    // yes, as on the memory's card in the Wenlan app. Through the
+    // `confirm_memory` tool it would be an AI tool's confirm and be refused.
+    // With no AI tool named and the Wenlan on this computer, the only thing
+    // missing can be the terminal; a refusal then says so.
+    let mut confirm_found_no_terminal = false;
+    if let Commands::Memories {
+        action: Some(commands::page_tools::MemoryAction::Confirm { id }),
+        ..
+    } = &cli.command
+    {
+        use std::io::IsTerminal;
+        let session =
+            wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref());
+        let has_ai_identity = agent_name.is_some() || session.session.is_some();
+        // A daemon on another computer has no person key to check, so the
+        // command stays an AI tool's confirm there.
+        let local = client::WenlanClient::for_local_rules_with_identity(None, None).ok();
+        if let Some(client) = local.filter(|_| !has_ai_identity) {
+            if commands::page_tools::confirm_is_the_persons(
+                has_ai_identity,
+                std::io::stdin().is_terminal(),
+                std::io::stdout().is_terminal(),
+            ) {
+                let result = commands::page_tools::confirm_memory_as_person(
+                    &client,
+                    id,
+                    &mut std::io::stdin().lock(),
+                    &mut std::io::stdout(),
+                )
+                .await?;
+                commands::page_tools::show_person_confirm(
+                    cli.format.resolve(),
+                    cli.quiet,
+                    id,
+                    &result,
+                )?;
+                return Ok(if result.confirmed {
+                    ExitCode::SUCCESS
+                } else {
+                    ExitCode::FAILURE
+                });
+            }
+            confirm_found_no_terminal = true;
+        }
+    }
+    // Forgetting a memory the daemon does not know is said before any question.
+    if let Commands::Memories {
+        action: Some(commands::page_tools::MemoryAction::Forget { id, .. }),
+        ..
+    } = &cli.command
+    {
+        let has_ai_identity = agent_name.is_some();
+        if let Some(client) = client::WenlanClient::for_local_rules_with_identity(None, None)
+            .ok()
+            .filter(|_| !has_ai_identity)
+        {
+            if !commands::page_tools::memory_is_known(&client, id).await {
+                eprintln!("Memory {id} not found. `wenlan memories` lists the ids.");
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+    }
+    // Commands that are an MCP tool under a CLI name go through `wenlan-mcp`,
+    // not the daemon client below, so they behave as they do in an AI tool.
+    let tool_backed = matches!(
+        &cli.command,
+        Commands::Tool { .. }
+            | Commands::Follow(_)
+            | Commands::Unfollow(_)
+            | Commands::Follows(_)
+            | Commands::Pages {
+                action: Some(commands::pages::PagesAction::Tool(_)),
+                ..
+            }
+            | Commands::Memories {
+                action: Some(_),
+                ..
+            }
+            | Commands::Sources {
+                command: commands::ingest::SourcesCommand::Read(_)
+            }
+    );
+    if tool_backed
+        && !matches!(
+            &cli.command,
+            Commands::Memories {
+                action: Some(commands::page_tools::MemoryAction::Decide),
+                ..
+            }
+        )
+    {
+        if cli.all_spaces {
+            anyhow::bail!(
+                "--all-spaces is not supported by this command; name one Space with --space"
+            );
+        }
+        let caller = commands::tool::Caller {
+            host: std::env::var("WENLAN_HOST")
+                .ok()
+                .filter(|host| !host.is_empty()),
+            agent_name,
+            space: cli.space.clone(),
+        };
+        let (format, quiet) = (cli.format.resolve(), cli.quiet);
+        let ok = match cli.command {
+            Commands::Tool { cmd } => commands::tool::run(cmd, &caller, format, quiet)?,
+            Commands::Follow(args) => {
+                commands::follow::run_follow(args, &caller, format, quiet)?;
+                true
+            }
+            Commands::Unfollow(args) => {
+                commands::follow::run_unfollow(args, &caller, format, quiet)?;
+                true
+            }
+            Commands::Follows(args) => {
+                commands::follow::run_follows(args, &caller, format, quiet)?;
+                true
+            }
+            Commands::Pages {
+                action: Some(commands::pages::PagesAction::Tool(action)),
+                ..
+            } => {
+                commands::page_tools::run_pages(action, &caller, format, quiet)?;
+                true
+            }
+            Commands::Memories {
+                action: Some(action),
+                ..
+            } => {
+                commands::page_tools::run_memories(action, &caller, format, quiet).map_err(
+                    |error| {
+                        if confirm_found_no_terminal {
+                            commands::page_tools::no_terminal_note(error)
+                        } else {
+                            error
+                        }
+                    },
+                )?;
+                true
+            }
+            Commands::Sources {
+                command: commands::ingest::SourcesCommand::Read(args),
+            } => {
+                commands::page_tools::run_read_source(args, &caller, format, quiet)?;
+                true
+            }
+            _ => unreachable!("matched above"),
+        };
+        return Ok(if ok {
+            ExitCode::SUCCESS
+        } else {
+            ExitCode::FAILURE
+        });
+    }
     let recovery_enabled = !matches!(
         &cli.command,
-        Commands::Status | Commands::Background { .. } | Commands::Restart | Commands::Connect(_)
+        Commands::Status
+            | Commands::Start { .. }
+            | Commands::Stop
+            | Commands::Open { .. }
+            | Commands::Background { .. }
+            | Commands::Icon { .. }
+            | Commands::Restart
+            | Commands::Connect(_)
+            | Commands::Login(_)
     );
     let resolved_session =
         wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref());
     for warning in &resolved_session.warnings {
         eprintln!("wenlan: {warning}");
     }
+    let project_rules = match &cli.command {
+        Commands::Wiki { command } if command.is_project_rules() => Some(command),
+        _ => None,
+    };
     let session = resolved_session.session;
-    let base_client = client::WenlanClient::from_env_with_context(agent_name.as_deref(), None)?
-        .with_session(session.clone())?
-        .with_recovery(recovery_enabled);
+    let rules_checkout = project_rules.is_some_and(commands::wiki::WikiCommand::is_rules_checkout);
+    let base_client = if let Some(command) = project_rules {
+        if cli.all_spaces {
+            anyhow::bail!("Repository rule proposals belong to one Space. Use --space <Space>.");
+        }
+        if rules_checkout
+            && (cli.space.is_some()
+                || std::env::var_os("WENLAN_SPACE")
+                    .is_some_and(|space| !space.to_string_lossy().trim().is_empty()))
+        {
+            anyhow::bail!("The checkout selects its own readable project layers. Run without --space or WENLAN_SPACE.");
+        }
+        command.require_project_rules_caller(agent_name.is_some() || session.is_some())?;
+        client::WenlanClient::for_local_rules()?
+    } else if let Commands::Team {
+        cmd: commands::team::TeamCmd::Rules { command },
+    } = &cli.command
+    {
+        // `propose`, `share`, `unshare` and `offer --space` name the Rules
+        // page itself; no other team Rules command reads or writes one Space.
+        if cli.all_spaces || (cli.space.is_some() && !command.names_a_space()) {
+            anyhow::bail!("--space/--all-spaces are not supported by this command");
+        }
+        if std::env::var_os("WENLAN_SPACE")
+            .is_some_and(|space| !space.to_string_lossy().trim().is_empty())
+        {
+            anyhow::bail!(
+                "The team's Rules are reviewed outside one Space. Run without WENLAN_SPACE."
+            );
+        }
+        command.require_person(agent_name.is_some() || session.is_some())?;
+        if command.open_to_ai_tools() {
+            // An AI tool's offer goes as their AI tool, never as the person.
+            client::WenlanClient::for_local_rules_with_identity(
+                agent_name.as_deref(),
+                session.as_ref(),
+            )?
+        } else {
+            client::WenlanClient::for_local_rules()?
+        }
+    } else if let Commands::Team {
+        cmd: commands::team::TeamCmd::Skills { command },
+    } = &cli.command
+    {
+        // Only `share --space NAME` names a team Space.
+        let names_a_space = matches!(
+            command,
+            commands::team::skills::TeamSkillsCmd::Share { space: Some(_), .. }
+        );
+        if cli.all_spaces || (cli.space.is_some() && !names_a_space) {
+            anyhow::bail!("--space/--all-spaces are not supported by this command");
+        }
+        if std::env::var_os("WENLAN_SPACE")
+            .is_some_and(|space| !space.to_string_lossy().trim().is_empty())
+        {
+            anyhow::bail!(
+                "The team's skills are shared outside one Space. Run without WENLAN_SPACE."
+            );
+        }
+        command.require_person(agent_name.is_some() || session.is_some())?;
+        if command.open_to_ai_tools() {
+            // An AI tool's offer goes as their AI tool, never as the person.
+            client::WenlanClient::for_local_rules_with_identity(
+                agent_name.as_deref(),
+                session.as_ref(),
+            )?
+        } else {
+            client::WenlanClient::for_local_rules()?
+        }
+    } else {
+        client::WenlanClient::from_env_with_context(agent_name.as_deref(), None)?
+            .with_session(session.clone())?
+            .with_recovery(recovery_enabled)
+    };
     let is_brief_update = matches!(
         &cli.command,
         Commands::Brief(args) if args.is_update()
-    );
+    ) || matches!(&cli.command, Commands::Handoff(_));
     let is_outbox = matches!(&cli.command, Commands::Outbox { .. });
+    // A rule for every Space, and the removal of a rule by its id, are not
+    // for the Space this folder or the default points at: they carry a
+    // Space only when `WENLAN_SPACE` limits this terminal to one, and then
+    // the daemon holds them to it (UX-SKILL-14).
+    let is_rule_beyond_one_space = matches!(
+        &cli.command,
+        Commands::Rules {
+            command: Some(
+                commands::skills::RulesCmd::Add {
+                    every_space: true,
+                    ..
+                } | commands::skills::RulesCmd::Remove { .. }
+            ),
+        }
+    );
     let operation = match &cli.command {
-        Commands::Recall { .. } | Commands::Memories { .. } => Some(CliSpaceOperation::Read),
+        Commands::Wiki { .. } if rules_checkout => None,
+        Commands::Rules { .. } if is_rule_beyond_one_space => None,
+        Commands::Recall { .. } | Commands::Memories { .. } | Commands::Rules { .. } => {
+            Some(CliSpaceOperation::Read)
+        }
         Commands::Brief(args) if !args.is_update() => Some(CliSpaceOperation::Read),
         Commands::Capture { .. } | Commands::Wiki { .. } => Some(CliSpaceOperation::Write),
         _ => None,
     };
     let is_lint = matches!(&cli.command, Commands::Lint { .. });
     let is_export = matches!(&cli.command, Commands::Export { .. });
-    // An OKF import and `sources save` each write into one Space.
-    let is_okf_import = matches!(
+    // `sources add` (a folder, a file or an OKF bundle) and `sources save`
+    // each write into one Space.
+    let writes_one_space = matches!(
         &cli.command,
         Commands::Sources {
-            command: commands::ingest::SourcesCommand::Add {
-                source_type: commands::ingest::SourceKind::Okf,
-                ..
-            } | commands::ingest::SourcesCommand::Save { .. }
+            command: commands::ingest::SourcesCommand::Add { .. }
+                | commands::ingest::SourcesCommand::Save { .. }
         }
     );
     let mut effective_cli_space = cli.space.clone();
@@ -345,15 +841,54 @@ async fn main() -> anyhow::Result<ExitCode> {
         }
         effective_cli_space = None;
         base_client
+    } else if is_rule_beyond_one_space {
+        let strict_space = std::env::var("WENLAN_SPACE")
+            .ok()
+            .map(|space| space.trim().to_string())
+            .filter(|space| !space.is_empty());
+        let every_space = matches!(
+            &cli.command,
+            Commands::Rules {
+                command: Some(commands::skills::RulesCmd::Add { .. })
+            }
+        );
+        commands::skills::refuse_rule_beyond_one_space(
+            every_space,
+            strict_space.as_deref(),
+            cli.space.as_deref(),
+            cli.all_spaces,
+        )?;
+        effective_cli_space = strict_space;
+        client::WenlanClient::from_env_with_context(
+            agent_name.as_deref(),
+            effective_cli_space.as_deref(),
+        )?
+        .with_session(session.clone())?
+        .with_recovery(recovery_enabled)
     } else if let Some(operation) = operation {
         let context = match base_client.list_spaces().await {
-            Ok(spaces) => resolve_cli_space(
-                cli.space.clone(),
-                cli.all_spaces,
-                std::env::current_dir().ok(),
-                operation,
-                &spaces.into_iter().map(|space| space.name).collect(),
-            )?,
+            Ok(spaces) => {
+                let registered = spaces.into_iter().map(|space| space.name).collect();
+                let cwd = std::env::current_dir().ok();
+                let context = resolve_cli_space(
+                    cli.space.clone(),
+                    cli.all_spaces,
+                    cwd.clone(),
+                    operation,
+                    &registered,
+                )?;
+                // In a repository Wenlan does not know, a person is told once
+                // about `wenlan init`. `repo` commands say their own.
+                let wants_hint = context.space.is_none()
+                    && !cli.all_spaces
+                    && !cli.quiet
+                    && matches!(cli.format.resolve(), output::ResolvedFormat::Table)
+                    && !matches!(&cli.command, Commands::Wiki { .. });
+                if let (true, Some(cwd)) = (wants_hint, cwd.as_deref()) {
+                    commands::init::say_once_not_set_up(cwd, &registered);
+                }
+                context
+            }
             Err(error)
                 if matches!(&cli.command, Commands::Capture { .. })
                     && base_client.is_local()
@@ -378,12 +913,18 @@ async fn main() -> anyhow::Result<ExitCode> {
             Err(error) => return Err(error),
         };
         effective_cli_space = context.space.clone();
-        client::WenlanClient::from_env_with_context(
-            agent_name.as_deref(),
-            context.space.as_deref(),
-        )?
-        .with_session(session.clone())?
-        .with_recovery(recovery_enabled)
+        if project_rules.is_some() {
+            // These person-only requests identify the Space in the path. Keep
+            // the direct local connection and leave daemon recovery disabled.
+            base_client
+        } else {
+            client::WenlanClient::from_env_with_context(
+                agent_name.as_deref(),
+                context.space.as_deref(),
+            )?
+            .with_session(session.clone())?
+            .with_recovery(recovery_enabled)
+        }
     } else if is_brief_update {
         let strict_space = std::env::var("WENLAN_SPACE").ok();
         effective_cli_space =
@@ -394,10 +935,9 @@ async fn main() -> anyhow::Result<ExitCode> {
         )?
         .with_session(session.clone())?
         .with_recovery(recovery_enabled)
-    } else if is_export {
-        // Export is a native read: no flag means every Space, `--space X`
-        // scopes the bundle to X, and a strict `WENLAN_SPACE` pin wins
-        // (the resolver refuses `--all-spaces` under a pin).
+    } else if is_export || matches!(&cli.command, Commands::Pages { action: None, .. }) {
+        // Native file reads default to the whole library. A strict pin wins
+        // over any flag, including on the page and source requests for --print.
         let strict_space = std::env::var("WENLAN_SPACE").ok();
         effective_cli_space = resolve_native_read_space(
             strict_space.as_deref(),
@@ -410,10 +950,11 @@ async fn main() -> anyhow::Result<ExitCode> {
         )?
         .with_session(session.clone())?
         .with_recovery(recovery_enabled)
-    } else if is_okf_import {
-        // An OKF import or a saved source writes into one Space: `--space X`
-        // or a strict `WENLAN_SPACE` pin picks it, otherwise the daemon's
-        // default Space.
+    } else if writes_one_space {
+        // An added or saved source writes into one Space: `--space X` or a
+        // strict `WENLAN_SPACE` pin picks it. Otherwise an OKF bundle or a
+        // saved document goes to the daemon's default Space and a folder's
+        // pages stay unfiled.
         if cli.all_spaces {
             anyhow::bail!("--all-spaces is valid only for read commands");
         }
@@ -435,31 +976,110 @@ async fn main() -> anyhow::Result<ExitCode> {
         )?;
         base_client
     } else {
-        if cli.space.is_some() || cli.all_spaces {
+        let team_rules = matches!(
+            &cli.command,
+            Commands::Team {
+                cmd: commands::team::TeamCmd::Rules { .. } | commands::team::TeamCmd::Skills { .. }
+            }
+        );
+        if !team_rules && (cli.space.is_some() || cli.all_spaces) {
             anyhow::bail!("--space/--all-spaces are not supported by this command");
         }
         base_client
     };
+    if matches!(
+        &cli.command,
+        Commands::Memories {
+            action: Some(commands::page_tools::MemoryAction::Decide),
+            ..
+        }
+    ) {
+        use std::io::IsTerminal;
+        let person = commands::page_tools::confirm_is_the_persons(
+            agent_name.is_some() || session.is_some(),
+            std::io::stdin().is_terminal(),
+            std::io::stdout().is_terminal(),
+        );
+        if person && !client.is_local() {
+            anyhow::bail!("Decide from your own terminal on this computer.");
+        }
+        commands::page_tools::decide_memories(
+            &client,
+            person,
+            &mut std::io::stdin().lock(),
+            &mut std::io::stdout(),
+        )
+        .await?;
+        return Ok(ExitCode::SUCCESS);
+    }
     // Resolve Auto once based on stdout TTY state. Subcommands receive Json or Table only.
     let format = cli.format.resolve();
     match cli.command {
-        Commands::Status => commands::status::run(&client, format, cli.quiet).await?,
+        Commands::Status => return commands::status::run(&client, format, cli.quiet).await,
+        Commands::Open {
+            target,
+            default: Some(default),
+        } => {
+            debug_assert!(target.is_none(), "clap keeps --default and --target apart");
+            commands::web::run_default(&client, default, format, cli.quiet).await?
+        }
+        Commands::Open {
+            target,
+            default: None,
+        } => commands::web::run(&client, target.as_ref()).await?,
         Commands::Setup {
             basic,
             model,
             anthropic_api_key_env,
             yes,
+            details,
+            keep_rule,
+            config_only,
+            finish,
         } => {
-            commands::setup::run_setup(commands::setup::SetupArgs {
-                basic,
-                model,
-                anthropic_api_key_env,
-                yes,
-            })
+            commands::setup::run_setup(
+                &client,
+                commands::setup::SetupArgs {
+                    basic,
+                    model,
+                    anthropic_api_key_env,
+                    yes,
+                    details,
+                    keep_rule,
+                    person: agent_name.is_none() && session.is_none(),
+                    config_only,
+                    finish,
+                    quiet: cli.quiet,
+                    agent_name: agent_name.clone(),
+                    explicit_session: cli.session.clone(),
+                    format,
+                },
+            )
             .await?
         }
+        Commands::Init => {
+            commands::init::run(
+                &client,
+                format,
+                cli.quiet,
+                agent_name.as_deref(),
+                cli.session.as_deref(),
+            )
+            .await?
+        }
+        Commands::Start { no_menubar } => commands::service::start(no_menubar).await?,
+        Commands::Stop => {
+            commands::service::run_background(commands::service::BackgroundCommand::Off).await?
+        }
         Commands::Background { command } => commands::service::run_background(command).await?,
+        Commands::Icon { command } => commands::icon::run_icon(command)?,
         Commands::Restart => commands::service::restart().await?,
+        Commands::Tool { .. }
+        | Commands::Follow(_)
+        | Commands::Unfollow(_)
+        | Commands::Follows(_) => {
+            unreachable!("tool commands return before a daemon client is made")
+        }
         Commands::Doctor { repair } => commands::setup::run_doctor(repair).await?,
         Commands::Lint {
             profile,
@@ -481,10 +1101,36 @@ async fn main() -> anyhow::Result<ExitCode> {
         }
         Commands::Models { command } => commands::setup::run_model(command).await?,
         Commands::Keys { command } => commands::setup::run_key(command).await?,
-        Commands::Steep { command } => commands::setup::run_enrichment(command).await?,
-        Commands::Connect(args) => commands::mcp::run_connect(&client, args, cli.quiet).await?,
+        Commands::Steep { command } => {
+            commands::setup::run_enrichment(&client, command, format).await?
+        }
+        Commands::Connect(args) => {
+            if let Err(error) = commands::mcp::run_connect(
+                &client,
+                args,
+                cli.quiet,
+                !cli.quiet,
+                agent_name.as_deref(),
+                cli.session.as_deref(),
+            )
+            .await
+            {
+                // A missing tool is one plain line, not an error chain.
+                if let Some(missing) = error.downcast_ref::<commands::mcp::ToolNotFound>() {
+                    eprintln!("wenlan: {missing}");
+                    return Ok(ExitCode::FAILURE);
+                }
+                return Err(error);
+            }
+        }
         Commands::Recall { query, limit } => {
-            commands::recall::run(&client, format, cli.quiet, query, limit).await?
+            commands::recall::run(&client, format, cli.quiet, query.join(" "), limit).await?
+        }
+        Commands::Rules { command } => {
+            commands::skills::run_rules(&client, format, cli.quiet, command).await?
+        }
+        Commands::Skills { command } => {
+            commands::skills::run_skills(&client, format, cli.quiet, command).await?
         }
         Commands::Brief(args) => {
             commands::brief::run(
@@ -494,6 +1140,16 @@ async fn main() -> anyhow::Result<ExitCode> {
                 args,
                 effective_cli_space,
                 agent_name.as_deref(),
+            )
+            .await?
+        }
+        Commands::Handoff(args) => {
+            commands::handoff::run(
+                &client,
+                format,
+                cli.quiet,
+                args,
+                effective_cli_space.as_deref(),
             )
             .await?
         }
@@ -512,7 +1168,14 @@ async fn main() -> anyhow::Result<ExitCode> {
                 .await?
         }
         Commands::Sources { command } => {
-            commands::ingest::run_sources(&client, format, cli.quiet, command).await?
+            commands::ingest::run_sources(
+                &client,
+                format,
+                cli.quiet,
+                command,
+                effective_cli_space.as_deref(),
+            )
+            .await?
         }
         Commands::Capture {
             text,
@@ -532,15 +1195,30 @@ async fn main() -> anyhow::Result<ExitCode> {
             .await?
         }
         Commands::Memories {
+            action: _,
             limit,
             memory_type,
             pending,
-        } => commands::list::run(&client, format, cli.quiet, limit, memory_type, pending).await?,
+            held,
+        } => {
+            commands::list::run(
+                &client,
+                format,
+                cli.quiet,
+                limit,
+                memory_type,
+                pending,
+                held,
+            )
+            .await?
+        }
         Commands::Curate { action } => {
             commands::curate::run(&client, format, cli.quiet, action).await?
         }
         Commands::Agents { cmd } => commands::agents::run(&client, format, cli.quiet, cmd).await?,
         Commands::Spaces { cmd } => commands::space::run(&client, format, cli.quiet, cmd).await?,
+        Commands::Team { cmd } => commands::team::run(&client, format, cli.quiet, cmd).await?,
+        Commands::Login(args) => commands::login::run(args, cli.quiet).await?,
         Commands::Outbox { command } => {
             commands::outbox::run(&client, format, cli.quiet, command).await?
         }
@@ -553,6 +1231,8 @@ async fn main() -> anyhow::Result<ExitCode> {
                 format,
                 cli.quiet,
                 effective_cli_space.as_deref(),
+                agent_name.as_deref(),
+                cli.session.as_deref(),
                 command,
             )
             .await?
@@ -574,6 +1254,295 @@ mod catalog_tests {
     use clap::CommandFactory;
     use std::collections::BTreeSet;
 
+    #[test]
+    fn open_target_is_validated_by_clap() {
+        use crate::Commands;
+        use clap::Parser;
+        use wenlan_core::browser_open::OpenTarget;
+        let cli = Cli::try_parse_from(["wenlan", "open", "--target", "page/abc-1"]).unwrap();
+        assert!(
+            matches!(cli.command, Commands::Open { target: Some(OpenTarget::Page(ref id)), default: None } if id == "abc-1")
+        );
+        for invalid in ["page/", "page/a/b", "unknown"] {
+            assert!(Cli::try_parse_from(["wenlan", "open", "--target", invalid]).is_err());
+        }
+        assert!(matches!(
+            Cli::try_parse_from(["wenlan", "open"]).unwrap().command,
+            Commands::Open {
+                target: None,
+                default: None
+            }
+        ));
+    }
+
+    /// `wenlan open --default <where>` only saves the setting, so it cannot be
+    /// combined with a page to open.
+    #[test]
+    fn open_default_takes_a_place_and_refuses_a_target() {
+        use crate::commands::web::OpenInTarget;
+        use crate::Commands;
+        use clap::Parser;
+        for (word, want) in [
+            ("web", OpenInTarget::Web),
+            ("app", OpenInTarget::App),
+            ("auto", OpenInTarget::Auto),
+        ] {
+            let cli = Cli::try_parse_from(["wenlan", "open", "--default", word]).unwrap();
+            assert!(
+                matches!(cli.command, Commands::Open { target: None, default: Some(got) } if got == want)
+            );
+        }
+        assert!(Cli::try_parse_from(["wenlan", "open", "--default", "elsewhere"]).is_err());
+        assert!(
+            Cli::try_parse_from(["wenlan", "open", "--default", "web", "--target", "review"])
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn windows_uninstaller_cleanup_arguments_match_the_real_cli() {
+        use clap::Parser;
+
+        let hook = include_str!("../../../app/windows/installer-hooks.nsh");
+        assert!(hook.contains(
+            r#"ExecWait '"$INSTDIR\wenlan.exe" icon cleanup "$INSTDIR\wenlan-tray.exe"' $0"#
+        ));
+
+        let cli = Cli::try_parse_from([
+            "wenlan.exe",
+            "icon",
+            "cleanup",
+            r"C:\Program Files\Wenlan\wenlan-tray.exe",
+        ])
+        .expect("the installer command's quoted executable must parse as cleanup's path");
+        assert!(matches!(
+            cli.command,
+            super::Commands::Icon {
+                command: super::commands::icon::IconCommand::Cleanup { executable }
+            } if executable == std::path::Path::new(r"C:\Program Files\Wenlan\wenlan-tray.exe")
+        ));
+
+        assert!(Cli::try_parse_from([
+            "wenlan.exe",
+            "icon",
+            "cleanup",
+            "--executable",
+            r"C:\Program Files\Wenlan\wenlan-tray.exe",
+        ])
+        .is_err());
+    }
+
+    #[test]
+    fn ux_skill_25_rulesync_action_hints_parse_with_the_real_cli() {
+        use super::commands::{
+            rulesync::{ReviewAction, RulesSetupCmd},
+            skills::RulesCmd,
+        };
+        use clap::Parser;
+        use wenlan_types::rulesync::{
+            BRING_IN_COMMAND, RESTORE_COMMAND, STATUS_COMMAND, SYNC_COMMAND, TO_REVIEW_COMMAND,
+        };
+        use wenlan_types::rulesync_skill::PENDING_SKILLS_COMMAND;
+
+        let parse = |hint: &str| {
+            let cli = Cli::try_parse_from(hint.split_ascii_whitespace()).unwrap();
+            let super::Commands::Rules {
+                command: Some(RulesCmd::Setup(action)),
+            } = cli.command
+            else {
+                panic!("invalid setup hint {hint}");
+            };
+            action
+        };
+        assert!(matches!(
+            parse(BRING_IN_COMMAND),
+            RulesSetupCmd::Adopt { dry_run: false, .. }
+        ));
+        assert!(matches!(
+            parse("wenlan rules adopt --dry-run"),
+            RulesSetupCmd::Adopt { dry_run: true, .. }
+        ));
+        assert!(matches!(
+            parse("wenlan rules share --dry-run"),
+            RulesSetupCmd::Share { dry_run: true, .. }
+        ));
+        assert!(matches!(
+            parse("wenlan rules share --confirm 0123456789ab"),
+            RulesSetupCmd::Share {
+                confirm: Some(_),
+                ..
+            }
+        ));
+        assert!(matches!(
+            parse(STATUS_COMMAND),
+            RulesSetupCmd::Status { sync: false }
+        ));
+        assert!(matches!(
+            parse(SYNC_COMMAND),
+            RulesSetupCmd::Status { sync: true }
+        ));
+        assert!(matches!(parse(RESTORE_COMMAND), RulesSetupCmd::Restore));
+        // The command a kept tool's status row names.
+        assert!(matches!(
+            parse("wenlan rules use-shared-again claude-code --dry-run"),
+            RulesSetupCmd::UseSharedAgain { dry_run: true, ref tool } if tool == "claude-code"
+        ));
+        for hint in [TO_REVIEW_COMMAND, PENDING_SKILLS_COMMAND] {
+            assert!(matches!(
+                parse(hint),
+                RulesSetupCmd::Review { id: None, .. }
+            ));
+        }
+        for answer in ["tool-only", "all-tools", "revert"] {
+            assert!(matches!(
+                parse(&format!("{TO_REVIEW_COMMAND} card {answer} --file example")),
+                RulesSetupCmd::Review {
+                    id: Some(_),
+                    answer: Some(_),
+                    file: Some(_)
+                },
+            ));
+        }
+        assert!(matches!(
+            parse("wenlan rules review card dismiss"),
+            RulesSetupCmd::Review {
+                answer: Some(ReviewAction::Dismiss),
+                ..
+            }
+        ));
+        assert!(matches!(parse("wenlan rules sync"), RulesSetupCmd::Sync));
+        assert!(matches!(
+            parse("wenlan rules skill-updates"),
+            RulesSetupCmd::SkillUpdates
+        ));
+        assert!(matches!(
+            parse("wenlan rules settings source --dry-run"),
+            RulesSetupCmd::Settings { dry_run: true, .. }
+        ));
+        let command = Cli::command();
+        let rules = command.find_subcommand("rules").unwrap();
+        for alias in ["sync", "skill-updates", "settings"] {
+            assert!(rules.find_subcommand(alias).unwrap().is_hide_set());
+        }
+        let skills = command.find_subcommand("skills").unwrap();
+        assert!(skills.find_subcommand("pending").unwrap().is_hide_set());
+        assert!(!skills.find_subcommand("review").unwrap().is_hide_set());
+    }
+
+    #[test]
+    fn personal_rules_cli_exposes_shared_tool_and_history_and_requires_named_edits() {
+        use super::commands;
+        use super::commands::skills::RulesCmd;
+        use clap::Parser;
+
+        let shared = Cli::try_parse_from([
+            "wenlan",
+            "rules",
+            "shared",
+            "propose",
+            "--edit",
+            "shared=shared.md",
+            "--edit",
+            "tool:claude=claude.md",
+        ])
+        .unwrap();
+        assert!(matches!(
+            shared.command,
+            super::Commands::Rules {
+                command: Some(RulesCmd::Personal(
+                    commands::rulesync::PersonalRulesCmd::Shared {
+                        command: commands::rulesync::PersonalRulesAction::Propose { edits }
+                    }
+                ))
+            } if edits.len() == 2
+        ));
+
+        assert!(Cli::try_parse_from(["wenlan", "rules", "shared", "propose"]).is_err());
+        assert!(Cli::try_parse_from(["wenlan", "rules", "shared", "source", "off"]).is_err());
+        assert!(Cli::try_parse_from(["wenlan", "rules", "tool", "claude", "show"]).is_ok());
+        assert!(Cli::try_parse_from(["wenlan", "rules", "tool", "codex", "show"]).is_ok());
+        assert!(Cli::try_parse_from(["wenlan", "rules", "history", "list"]).is_ok());
+        assert!(Cli::try_parse_from(["wenlan", "rules", "read-when-needed", "list"]).is_ok());
+        assert!(Cli::try_parse_from([
+            "wenlan",
+            "rules",
+            "read-when-needed",
+            "item",
+            "pr-proof",
+            "propose",
+            "--file",
+            "x.md"
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "wenlan",
+            "rules",
+            "read-when-needed",
+            "item",
+            "pr-proof",
+            "remove"
+        ])
+        .is_ok());
+        assert!(Cli::try_parse_from([
+            "wenlan",
+            "rules",
+            "read-when-needed",
+            "item",
+            "pr-proof",
+            "propose"
+        ])
+        .is_err());
+        assert!(Cli::try_parse_from(["wenlan", "rules", "merge-pages"]).is_ok());
+        assert!(Cli::try_parse_from(["wenlan", "rules", "merge-pages", "--yes"]).is_err());
+    }
+
+    #[test]
+    fn project_rule_commands_take_one_space_and_no_yes_flag() {
+        use super::commands::wiki::{ProjectRulesAction, WikiCommand};
+        use super::Commands;
+        use clap::Parser;
+
+        let list = Cli::try_parse_from(["wenlan", "--space", "Clinic", "wiki", "rules-proposals"])
+            .unwrap();
+        assert_eq!(list.space.as_deref(), Some("Clinic"));
+        assert!(matches!(
+            list.command,
+            Commands::Wiki {
+                command: WikiCommand::RulesProposals
+            }
+        ));
+
+        let review = Cli::try_parse_from([
+            "wenlan",
+            "wiki",
+            "rules-review",
+            "card",
+            "accept",
+            "--space",
+            "Clinic",
+        ])
+        .unwrap();
+        assert_eq!(review.space.as_deref(), Some("Clinic"));
+        assert!(matches!(
+            review.command,
+            Commands::Wiki {
+                command: WikiCommand::RulesReview {
+                    action: ProjectRulesAction::Accept,
+                    ..
+                }
+            }
+        ));
+        assert!(Cli::try_parse_from([
+            "wenlan",
+            "wiki",
+            "rules-review",
+            "card",
+            "dismiss",
+            "--yes"
+        ])
+        .is_err());
+    }
+
     /// Every top-level clap subcommand must have a row in the M5 truth
     /// manifest, and the manifest must not list a command that no longer
     /// exists. Clap is the source of truth; the manifest is the catalog.
@@ -582,7 +1551,8 @@ mod catalog_tests {
         let clap_names: BTreeSet<String> = Cli::command()
             .get_subcommands()
             .map(|c| format!("wenlan {}", c.get_name()))
-            .filter(|name| name != "wenlan help")
+            // `icon cleanup` is the Windows uninstaller's hook, not a reader.
+            .filter(|name| name != "wenlan help" && name != "wenlan icon")
             .collect();
         let manifest: BTreeSet<String> = wenlan_core::truth_manifest::CLI_READERS
             .iter()
@@ -621,8 +1591,59 @@ mod catalog_tests {
         );
     }
 
+    /// UX-CLI-3: turning Wenlan on and off uses the plain words, each one
+    /// listed in the short help, and the earlier `background on|off` still
+    /// parses.
+    #[test]
+    fn ux_cli_3_start_stop_and_restart_are_plain_top_level_words() {
+        use super::Commands;
+        use clap::Parser;
+
+        let start = Cli::try_parse_from(["wenlan", "start"]).expect("start");
+        assert!(matches!(
+            start.command,
+            Commands::Start { no_menubar: false }
+        ));
+        let hidden = Cli::try_parse_from(["wenlan", "start", "--no-menubar"]).expect("start");
+        assert!(matches!(
+            hidden.command,
+            Commands::Start { no_menubar: true }
+        ));
+        let stop = Cli::try_parse_from(["wenlan", "stop"]).expect("stop");
+        assert!(matches!(stop.command, Commands::Stop));
+        let restart = Cli::try_parse_from(["wenlan", "restart"]).expect("restart");
+        assert!(matches!(restart.command, Commands::Restart));
+
+        let listed: BTreeSet<&str> = super::HELP_GROUPS
+            .iter()
+            .flat_map(|(_, names)| names.iter().copied())
+            .collect();
+        for word in ["start", "stop", "restart"] {
+            assert!(listed.contains(word), "{word} left the short help");
+        }
+
+        Cli::try_parse_from(["wenlan", "background", "on"]).expect("background on");
+        Cli::try_parse_from(["wenlan", "background", "off"]).expect("background off");
+    }
+
     /// `wenlan pages lock|unlock <id>` parse as the review-lock actions, and
     /// a plain query (or no argument) still browses pages as before.
+    #[test]
+    fn a_typo_tip_never_names_a_hidden_command() {
+        let hidden: Vec<String> = Cli::command()
+            .get_subcommands()
+            .filter(|sub| sub.is_hide_set())
+            .map(|sub| sub.get_name().to_owned())
+            .collect();
+        assert!(hidden.iter().any(|name| name == "agents"));
+        let error = Cli::command()
+            .try_get_matches_from(["wenlan", "agent"])
+            .unwrap_err();
+        let text = super::without_hidden_tips(error, &hidden).to_string();
+        assert!(text.contains("'pages'"), "{text}");
+        assert!(!text.contains("'agents'"), "{text}");
+    }
+
     #[test]
     fn pages_lock_unlock_and_query_parse() {
         use super::commands::pages::PagesAction;

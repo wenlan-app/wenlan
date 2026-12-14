@@ -131,6 +131,8 @@ export interface SearchResult {
   is_recap?: boolean;
   structured_fields?: string | null;  // JSON string from Rust
   retrieval_cue?: string | null;
+  /** Why a memory is on hold; only the person's own search returns one. */
+  on_hold?: string | null;
 }
 
 export interface IndexStatus {
@@ -256,6 +258,8 @@ export interface RegisteredSource {
   queued_files?: number;
   /** okf sources: files not yet handed to the queue after the last sync. */
   waiting_files?: number;
+  /** A `directory` source that is one file, not a folder. */
+  is_file?: boolean;
 }
 
 export interface SyncStats {
@@ -308,6 +312,11 @@ export async function removeSource(id: string, expectedZoteroPreview?: ZoteroDis
 
 export async function syncRegisteredSource(id: string): Promise<SyncStats> {
   return invoke("sync_registered_source", { id });
+}
+
+/** Files in a source that Wenlan could not read (no text, corrupt), by full path. */
+export async function listUnreadableFiles(id: string): Promise<string[]> {
+  return invoke("list_unreadable_files", { id });
 }
 
 export interface ZoteroCollection {
@@ -390,14 +399,36 @@ export async function restartDaemon(): Promise<string> {
   return invoke("restart_daemon");
 }
 
-/** Stage a loose file into the managed dir and ensure it is a daemon source. */
-export async function uploadSourceFile(path: string): Promise<RegisteredSource> {
-  return invoke("upload_source_file", { path });
+export type UploadSkipReason = "format" | "tooBig" | "noText";
+export interface UploadOutcome {
+  added: string[];
+  already: string[];
+  skipped: { name: string; reason: UploadSkipReason }[];
+  chatExports: string[];
+}
+
+/** Stage every picked file (documents and zips) and register the uploads
+ *  folder once; the outcome says what came in and what did not, and why. */
+export async function uploadSourceFiles(paths: string[]): Promise<UploadOutcome> {
+  return invoke("upload_source_files", { paths });
+}
+
+/** The folder that files added with "Add your material" are copied into. */
+export async function uploadsFolder(): Promise<string> {
+  return invoke("uploads_folder");
+}
+
+/** Delete one uploaded file and let its text leave the library. Refused for
+ *  any file outside the uploads folder. */
+export async function deleteUploadedFile(path: string): Promise<void> {
+  return invoke("delete_uploaded_file", { path });
 }
 
 export interface IndexedFileInfo {
   source: string;
   source_id: string;
+  /** Set when a note kept as several stored sections is shown as one row: the stored ids, in reading order. */
+  section_ids?: string[];
   title: string;
   url?: string | null;
   summary?: string;
@@ -701,6 +732,15 @@ export async function setBackgroundAiEnabled(enabled: boolean): Promise<void> {
   return invoke("set_background_ai_enabled", { enabled });
 }
 
+/** Each Space's pages in a folder of its own. `null` = not asked yet. */
+export async function getSpaceFolders(): Promise<boolean | null> {
+  return invoke("get_space_folders");
+}
+
+export async function setSpaceFolders(on: boolean): Promise<void> {
+  return invoke("set_space_folders", { on });
+}
+
 /** The app's language; what Wenlan writes about conversations follows it. */
 export async function setUiLanguage(language: string): Promise<void> {
   return invoke("set_ui_language", { language });
@@ -901,6 +941,8 @@ export interface ActivityRefinementGroup {
 export interface ActivityRefinement {
   ready_for_review: number;
   not_ready: number;
+  /** Housekeeping found and not applied; Activity lists it, Review does not. */
+  found_not_applied: number;
   groups: ActivityRefinementGroup[];
 }
 
@@ -915,7 +957,7 @@ export interface ActivityResponse {
 
 /** `/api/activity` as sent: a daemon from before `refinement` omits it. */
 type ActivityWire = Omit<ActivityResponse, "refinement"> & {
-  refinement?: ActivityRefinement;
+  refinement?: Omit<ActivityRefinement, "found_not_applied"> & { found_not_applied?: number };
 };
 
 export async function getActivity(): Promise<ActivityResponse> {
@@ -927,7 +969,11 @@ export async function getActivity(): Promise<ActivityResponse> {
   // fills zeros through its serde default.
   return {
     ...response,
-    refinement: response.refinement ?? { ready_for_review: 0, not_ready: 0, groups: [] },
+    refinement: {
+      ...(response.refinement ?? { ready_for_review: 0, not_ready: 0, groups: [] }),
+      // A daemon from before housekeeping moved out of Review omits it.
+      found_not_applied: response.refinement?.found_not_applied ?? 0,
+    },
   };
 }
 
@@ -993,9 +1039,707 @@ export async function listSpaces(): Promise<Space[]> {
   return invoke("list_spaces");
 }
 
+// ── AI tools follow how you work ─────────────────────────────────────
+
+export type SkillLineKind = "rule" | "decision" | "pitfall";
+
+export interface SkillLine {
+  id: string;
+  kind: SkillLineKind;
+  text: string;
+  source_page_id: string;
+  source_page_title: string;
+  source_revision: number;
+  source_revision_at: number;
+  source_quote: string;
+  person_edited?: boolean;
+  /** Holds for any project: AI tools read it in every Space (UX-SKILL-5). */
+  general?: boolean;
+  /** The person wrote this line themselves; it counts at once (UX-SKILL-10). */
+  hand_written?: boolean;
+  /** The person asked for this rule to be saved (UX-SKILL-14): the name of
+   *  the AI tool it was saved from, or `SAVED_FROM_TERMINAL`. Never shown as
+   *  written by the person. */
+  saved_from?: string | null;
+  /** `saved_from` as its parts, so it can be said in the app's language:
+   *  the terminal, an AI tool by name, an AI tool whose own name reads as
+   *  the terminal, the person or Wenlan (shown in quotes), or an AI tool
+   *  with no usable name. Absent from an older daemon. */
+  saved_by?: { kind: SavedByKind; name?: string | null } | null;
+}
+
+export type SavedByKind = "terminal" | "tool" | "self_named" | "unnamed";
+
+/** `SkillLine.saved_from` for a rule saved with the `wenlan` command. */
+export const SAVED_FROM_TERMINAL = "terminal";
+/** The writer a page's history names when the person pressed Remove on a
+ *  saved rule in the app (`wenlan_types::RULE_REMOVED_IN_APP`). */
+export const RULE_REMOVED_IN_APP = "wenlan-app";
+
+/** `waiting`: the page is locked, so the removal waits as a card. */
+export interface RemoveSavedRuleResponse {
+  status: "saved" | "removed" | "waiting";
+  id: string;
+  page_id: string;
+  page_title: string;
+  revision_card_id?: string | null;
+  message: string;
+}
+
+/** `file`: Wenlan keeps the rules in a file the tool always reads. `mcp`:
+ *  the tool gets them only when it asks Wenlan. */
+export type RulesDeliveryMethod = "file" | "mcp";
+export type RulesDeliveryState =
+  | "delivered" | "covered_by_another_file" | "folder_missing" | "over_limit"
+  | "setting_off" | "isolated_run" | "not_connected" | "no_rules" | "out_of_date"
+  | "blocked" | "on_request";
+
+/** Where one AI tool stands with the rules used in every Space
+ *  (UX-SKILL-8). It says what Wenlan wrote, never whether the AI follows it. */
+export interface ToolRulesDelivery {
+  id: string;
+  display_name: string;
+  connected: boolean;
+  method: RulesDeliveryMethod;
+  state: RulesDeliveryState;
+  blocked_reason?: string | null;
+  /** When Wenlan last wrote its part, unix seconds; only when delivered. */
+  delivered_at?: number | null;
+  rule_count: number;
+}
+
+export interface SpaceRulesSuggestion {
+  space_id: string;
+  space_name: string;
+  lines: SkillLine[];
+}
+
+export interface SpaceRulesActionResponse {
+  space_id: string;
+  status: string;
+  rules_page_id?: string | null;
+  undo_available: boolean;
+}
+
+export interface SkillsRefreshResponse {
+  spaces_considered: number;
+  spaces_unchanged: number;
+  spaces_updated: number;
+  suggestions: number;
+  failures: number;
+  model_calls: number;
+}
+
+export interface SkillSuggestion {
+  id: string;
+  skill: string;
+  old_line: string;
+  new_line: string;
+  reason: string;
+  source_rule_id: string;
+  source_page: string;
+}
+
+export interface SkillSuggestionActionResponse {
+  suggestion: SkillSuggestion;
+  applied: boolean;
+  undo_available: boolean;
+}
+
+export interface SkillBorrowRecord {
+  at: number;
+  tool: string;
+  space_id: string;
+  page_title: string;
+  rule_id: string;
+  self_report?: "changed_plan" | null;
+}
+
+/** The one Settings switch for how-I-work rules (UX-SKILL-1). */
+export async function setSkillsFromLibraryEnabled(on: boolean): Promise<void> {
+  return invoke("set_skills_from_library", { on });
+}
+
+export async function skillsFromLibraryEnabled(): Promise<boolean> {
+  return invoke("get_skills_from_library_enabled");
+}
+
+/** The Settings switch "Learn from the week" (UX-SKILL-54). On by default. */
+export async function setWeeklyRulesEnabled(on: boolean): Promise<void> {
+  return invoke("set_weekly_rules", { on });
+}
+
+export async function weeklyRulesEnabled(): Promise<boolean> {
+  return invoke("get_weekly_rules_enabled");
+}
+
+export async function listSpaceRulesSuggestions(): Promise<SpaceRulesSuggestion[]> {
+  return invoke("list_space_rules_suggestions");
+}
+
+/** `thisSpaceOnly` = the "other Spaces too" box was cleared (UX-SKILL-1). */
+export async function acceptSpaceRules(spaceId: string, thisSpaceOnly = false): Promise<SpaceRulesActionResponse> {
+  return invoke("accept_space_rules", { spaceId, thisSpaceOnly });
+}
+
+/** `thisSpaceOnly` = the "other Spaces too" box was cleared (UX-SKILL-1). */
+export async function declineSpaceRules(spaceId: string, thisSpaceOnly = false): Promise<SpaceRulesActionResponse> {
+  return invoke("decline_space_rules", { spaceId, thisSpaceOnly });
+}
+
+export async function refreshSkills(): Promise<SkillsRefreshResponse> {
+  return invoke("refresh_skills");
+}
+
+export async function undoSpaceRules(spaceId: string): Promise<SpaceRulesActionResponse> {
+  return invoke("undo_space_rules", { spaceId });
+}
+
+/** Tool by tool, whether the rules used in every Space reached it. */
+/** The rules AI tools are told in one Space (or, with no Space, in every
+ *  Space), as the daemon decides them: each line says the page it is on,
+ *  whether the person wrote it, and whether it holds for every Space. */
+export interface SpaceRulesResponse {
+  space_id: string;
+  space_name: string;
+  rules_page_id?: string | null;
+  lines: SkillLine[];
+  /** The pages that keep the rules the person asked to be saved, by id,
+   *  whatever they are titled now (UX-SKILL-14). The daemon's ledger says
+   *  which they are; a page's title never does. */
+  saved_rules_page_ids?: string[];
+}
+
+/** Read as the person: the daemon records only an AI tool's read. */
+export async function getSpaceRules(space: string | null): Promise<SpaceRulesResponse> {
+  const response = await invoke<Partial<SpaceRulesResponse> | null>("get_space_rules", { space: space?.trim() || null });
+  return { space_id: response?.space_id ?? "", space_name: response?.space_name ?? "", rules_page_id: response?.rules_page_id ?? null, lines: response?.lines ?? [], saved_rules_page_ids: response?.saved_rules_page_ids ?? [] };
+}
+
+/** The person presses Remove on a rule they had asked to be saved
+ *  (UX-SKILL-14). Sent as the person, with no quoted words: the press is
+ *  the ask. AI tools are no longer told the rule; the page's history keeps it. */
+export async function removeSavedRule(id: string): Promise<RemoveSavedRuleResponse> {
+  return invoke("remove_saved_rule", { id });
+}
+
+export async function getRulesDelivery(): Promise<ToolRulesDelivery[]> {
+  const response = await invoke<{ tools?: ToolRulesDelivery[] } | null>("get_rules_delivery");
+  return response?.tools ?? [];
+}
+
+export type PullbackAction = "tool_only" | "all_tools" | "dismiss" | "revert";
+
+export interface RulesSetupNotice {
+  // The daemon can add codes before the app learns their localized copy.
+  code: string;
+  tools?: string[];
+  /** The folder the notice is about, when the person has to find it. */
+  path?: string;
+}
+
+export interface PullbackCard {
+  id: string;
+  kind: "scope" | "conflict";
+  files: string[];
+  diff: string;
+  reason: string;
+  reason_code?: string;
+  diff_codes?: string[];
+  /** Files that leave Wenlan's care if the change is kept in their tool: they
+   *  no longer hold the shared rules (UX-SKILL-37). */
+  leaves_shared?: string[];
+  /** Files whose change, used in all tools, would remove every shared rule. */
+  empties_shared?: string[];
+  /** Files whose change edits a shared rule and the tool's own lines at once;
+   *  their card offers no "Use in all tools". */
+  changes_own_lines?: string[];
+  /** Files on this card that their tool deleted: gone, not emptied or cut. */
+  removed?: string[];
+  /** Files whose command or subagent no other tool holds or would get: the
+   *  card offers only keeping the deletion or putting it back. */
+  only_in_its_tool?: string[];
+}
+
+export interface PullbackDecision {
+  id: string;
+  action: PullbackAction;
+  file?: string;
+}
+
+export interface PullbackPreview {
+  diff: string;
+  plan: string;
+  plan_codes?: RulesSetupNotice[];
+  diff_codes?: string[];
+}
+
+export interface RulesSetupTool {
+  id: string;
+  name: string;
+}
+
+export interface RulesSetupStatus {
+  enabled: boolean;
+  adopted: boolean;
+  bring_in_undo_id?: string;
+  can_adopt: boolean;
+  can_restore: boolean;
+  in_sync: boolean;
+  /** A sync would change something for a reason other than a held or blocked
+   *  file. `in_sync` is also false while any file is held; this is not. */
+  sync_needed?: boolean;
+  proposals: PullbackCard[];
+  review_tools: Record<string, RulesSetupTool>;
+  last_checked_at?: number;
+  tools?: RulesToolStatus[];
+  mcp_key_notices?: string[];
+  rule_import_finished?: boolean;
+  /** Whole-setup states, such as saved rules that can't be read. */
+  notice_codes?: RulesSetupNotice[];
+}
+
+export interface RulesToolStatus extends RulesSetupTool {
+  state: "up_to_date" | "needs_review" | "not_managed";
+  counts: Record<"rules" | "skills" | "commands" | "subagents" | "mcp", number>;
+  /** Why the tool needs review, such as `rule_file_linked` (UX-SKILL-30), or
+   *  `rule_file_own_version` for a tool that keeps its own file (UX-SKILL-37). */
+  reason_code?: string;
+}
+
+export interface RulesSetupChange {
+  path: string;
+  added: number;
+  removed: number;
+  diff: string;
+  tool?: RulesSetupTool;
+  notice_codes?: string[];
+  text_diff?: { kind: "file_text" } | { kind: "extracted"; diff: string };
+}
+
+export interface RulesSettingsPlan {
+  token: string;
+  files: RulesSetupChange[];
+  notice?: string;
+}
+
+export interface RulesAdoptionPlan {
+  token: string;
+  files: RulesSetupChange[];
+  rule_sources?: string[];
+  settings?: RulesSettingsPlan;
+  notes?: string[];
+  note_codes?: RulesSetupNotice[];
+  tools?: { name: string; rule_files: number; skills: number; other_files: number }[];
+  skipped_files?: string[];
+  skipped_tools?: string[];
+  skipped_tool_codes?: RulesSetupNotice[];
+  /** Pointed files brought in as rules read when needed; `path` is their `files` row. */
+  read_when_needed?: { name: string; when: string; text: string; path: string }[];
+  skills: ({
+    path: string;
+    tool?: RulesSetupTool;
+    reason_code?: string;
+    byte_copy_reason?: string;
+    byte_copy_reason_code?: string;
+  } & (
+    | { outcome: "tracked_upstream"; upstream: SkillUpstream }
+    | { outcome: "plain_copy" }
+    | { outcome: "skipped"; reason: string }
+  ))[];
+}
+
+type SkillUpstream =
+  | { kind: "github"; repository: string; directory: string; revision?: string; checkout?: string }
+  | { kind: "npm"; package: string; version: string; directory: string };
+
+export interface AdoptedSkillUpdate {
+  name: string;
+  upstream: SkillUpstream;
+  status: { state: "current" } | { state: "available"; revision: string } | { state: "unavailable"; reason: string };
+}
+
+export type SavedSkillScope = { kind: "shared" } | { kind: "tool"; tool: string };
+export interface RulesSkillProposal {
+  id: string;
+  name: string;
+  origin: { kind: "agent"; agent: string } | { kind: "tool" | "delivery"; tool: string };
+  scope: SavedSkillScope;
+  /** `diff`: the whole change against Wenlan's current file; absent for a new file. */
+  files: { path: string; text: string | null; cut?: boolean; diff?: string | null }[];
+  changes?: { removed: string[]; oversized?: unknown[]; permissions?: unknown[] };
+  /** Wenlan's own copy changed after the suggesting app last read it. */
+  base_changed?: boolean;
+  /** Wenlan's newer lines and the app's edit touch the same lines: the change replaces Wenlan's newer lines. */
+  base_conflict?: boolean;
+  /** The AI tools the skill reaches once accepted. */
+  reaches_tools?: string[];
+  /** Other AI tools that saved a different version while this one waits (UX-SKILL-50). */
+  also_saved_by?: string[];
+  /** Other tools whose own copy holds exactly this change: one card covers them (UX-SKILL-53). */
+  same_in?: string[];
+  /** Those other versions, each as its own change; leaving the card out brings the newest up. */
+  other_versions?: RulesSkillProposal[];
+  /** A web AI app suggested it, not a tool on this computer. */
+  from_web?: boolean;
+  /** Why an AI tool's save asks instead of going on by itself: the check that stopped it (UX-SKILL-50). */
+  hold?: RulesSkillHold;
+  /** Several tools keep their own, different copy of this new skill: one card, the newest copy as its text (UX-SKILL-53). */
+  twin?: { newer: string; older: string[] };
+}
+
+export type RulesSkillHold = "runs_command" | "looks_like_key" | "hidden_text" | "file_added_or_removed" | "other_version"
+  | "undone_before" | "left_out_other" | "no_save_time" | "skill_changed"
+  | "under_review" | "from_author" | "tool_has_own_version" | "tool_never_had_it";
+
+/** A tool a rule change leaves as it is until the person reviews it (UX-SKILL-39). */
+export interface SkippedTool {
+  tool: string;
+  /** Why, with the one step, in the daemon's words. */
+  reason: string;
+  /** The same reason as the app localizes it, when it has one. */
+  reason_code?: string;
+}
+
+export interface PersonalRulePlan {
+  id: string;
+  proposer: string | null;
+  /** Wenlan's rules changed after the suggesting app last read them. */
+  base_changed?: boolean;
+  /** Wenlan's newer lines and the app's edit touch the same lines: the change replaces Wenlan's newer lines. */
+  base_conflict?: boolean;
+  changes: {
+    diff: string;
+    layer?: { kind: "shared" } | { kind: "tool"; tool: string } | { kind: "read_when_needed"; name: string };
+    before?: string;
+    after?: string;
+    affected_tools?: string[];
+  }[];
+  blocked_tools: string[];
+  /** Tools that need review first: the plan leaves them as they are and reaches the others. Each reason names the step. */
+  skipped_tools?: SkippedTool[];
+  /** Tools that keep their own version of their rule file: the plan doesn't change them (UX-SKILL-37). */
+  kept_tools?: string[];
+  page_merge?: {
+    rule_count: number;
+    excludes_space_only: boolean;
+    excluded: { page_id: string | null; line: number }[];
+  };
+  /** The plan only takes out the older "How I work" heading (UX-SKILL-31). */
+  removes_heading?: boolean;
+  /** Steps Apply also takes so a tool that needs review gets the change too (UX-SKILL-40). */
+  also_does?: AlsoStep[];
+  /** The change can't be made without its "Also does" steps: Apply is the only yes. */
+  needs_steps?: boolean;
+}
+
+/** One step Apply takes besides the rule change itself (UX-SKILL-40). */
+export interface AlsoStep {
+  /** The tool's rules id, as in `affected_tools`. */
+  tool: string;
+  kind: string;
+  /** The line the daemon writes for it, in English. */
+  line: string;
+  reason?: string;
+  reason_code?: string;
+}
+
+export type RulesReviewItem = { id: string; answers: PullbackAction[] } & (
+  | { kind: "tool_edit"; card: PullbackCard }
+  | { kind: "skill_proposal"; proposal: RulesSkillProposal }
+  /** `can_update`: Wenlan can download this version, so it can be taken
+   *  through its update plan; otherwise it can only be skipped. */
+  | { kind: "skill_update"; update: AdoptedSkillUpdate; can_update?: boolean }
+  | { kind: "settings"; plan: RulesSettingsPlan }
+  | { kind: "personal_plan"; plan: PersonalRulePlan }
+);
+
+export interface RulesReviewList {
+  items: RulesReviewItem[];
+  review_tools: Record<string, RulesSetupTool>;
+  /** Skills Wenlan moved to their author's new version by itself: nothing to answer, each can be undone. */
+  updated?: SkillUpdatedLine[];
+  /** Edits made in one tool that Wenlan sent to the other tools by itself: nothing to answer, each can be undone. */
+  sent?: ToolChangeSentLine[];
+  /** Rules Wenlan added or took out by itself (UX-SKILL-51): one quiet line each with Undo, never a row. */
+  applied?: AppliedChangeLine[];
+  /** Skills the person removed lately: each can be undone. */
+  removed?: SkillRemovedLine[];
+  /** Rule lines added in one tool that Wenlan shared with every tool by itself: nothing to answer, each can be undone. */
+  shared_lines?: RuleLinesSharedLine[];
+}
+/** `<name> removed from <tools>`, with Undo (undo-update takes the id). */
+export interface SkillRemovedLine {
+  id: string;
+  name: string;
+  /** The tools whose copy was taken away, by display name. */
+  tools: string[];
+  /** Exact source folders taken away, for the row and Undo. */
+  folders?: string[];
+  at: number;
+  /** The removal stopped before Wenlan could prove recovery is complete. */
+  recovery_pending?: boolean;
+}
+export interface AppliedChangeLine {
+  /** Names this change for Undo. */
+  id: string;
+  kind: "added" | "taken_out" | "changed";
+  /** For `changed`: the AI app or tool that changed the rules, by its own name. */
+  by?: string;
+  /** Where the change came from. The weekly kinds are said without a number (UX-SKILL-54). */
+  from?: "weekly_preferences" | "weekly_lessons";
+  count: number;
+  /** Seconds since 1970. */
+  at: number;
+  /** Held back until a tool's file is reviewed. */
+  waiting?: boolean;
+  /** The rules the change touched, in the person's words. */
+  texts?: string[];
+}
+export interface RuleLinesSharedLine {
+  /** Names this line for Undo. */
+  id: string;
+  /** The tool the line was added in, by display name. */
+  tool: string;
+  /** The other tools that got it, by display name. */
+  tools: string[];
+  /** Tools that did not get it yet: their rules file has an edit waiting for review. */
+  waiting?: string[];
+  /** The rule lines as written, each a list item. */
+  lines: string[];
+  at: number;
+}
+export interface ToolChangeSentLine {
+  /** Names this line for Undo. */
+  id: string;
+  /** The command or subagent. */
+  name: string;
+  /** The tool the edit was made in, by display name. */
+  tool: string;
+  /** The tools that got it, by display name. */
+  tools: string[];
+  /** An AI tool's save Wenlan sent on by itself (UX-SKILL-50): `tool` is empty. */
+  from_ai_tool?: boolean;
+  at: number;
+}
+export interface SkillUpdatedLine {
+  /** Names this update for Undo. */
+  id: string;
+  name: string;
+  from?: string;
+  to: string;
+  /** The tools whose copy changed, by display name. */
+  tools: string[];
+  at: number;
+}
+
+export interface RulesSkillReviewRequest {
+  id: string;
+  action: "preview" | "accept" | "dismiss";
+  scope?: SavedSkillScope;
+  token?: string;
+}
+
+export type RulesSkillReviewResult =
+  | { status: "review_preview"; proposal: RulesSkillProposal; delivery: {
+      token: string; blocked: string[];
+      /** The blocked paths where the tool keeps its own copy of the skill. */
+      blocked_own_copy?: string[];
+      /** `path`: home-relative, including the tool's folder. */
+      files: { path?: string; before?: { permissions: string } | null; after?: { permissions: string } | null }[];
+      /** The tools (as saved-skill tool ids, such as `cursor`) whose own version the shared one replaces. */
+      cleared_overrides?: string[];
+    } }
+  | { status: "saved"; delivery?: RulesSyncReport }
+  | { status: "dismissed" };
+
+export interface RulesSyncReport {
+  written: string[];
+  blocked: string[];
+  blocked_codes?: RulesSetupNotice[];
+  notice_codes?: RulesSetupNotice[];
+  proposals: PullbackCard[];
+  message: string;
+  bring_in_undo_id?: string;
+}
+
+export const getRulesSetupStatus = () => invoke<RulesSetupStatus>("rules_setup_status");
+export const getRulesSetupReview = () => invoke<RulesReviewList>("rules_setup_review_list");
+/** The rules every tool gets, and each tool's own lines (read-only). */
+export interface PersonalRulesOverview {
+  shared: string;
+  tools: { tool: string; text: string; origin?: PersonalRuleOrigin }[];
+  /** Rules whose full text is read only when they apply; absent from older daemons. */
+  read_when_needed?: { name: string; when: string; only: string[]; path: string; body: string; origin?: PersonalRuleOrigin }[];
+  /** Who set each group of the shared rules: its newest known line, by `##` heading (null before the first). */
+  shared_origins?: { heading: string | null; origin: PersonalRuleOrigin }[];
+}
+/** Who set a rule line, when Wenlan still has the evidence. `time` is Unix seconds. */
+export interface PersonalRuleOrigin {
+  author: string | null;
+  proposer: string | null;
+  confirmer: string | null;
+  time: number | null;
+  pages?: { location: { page_id: string | null; line: number }; rule_id: string }[];
+}
+export const getPersonalRulesOverview = () => invoke<PersonalRulesOverview>("rules_setup_personal_overview");
+
+/** Where a held skill is used: every tool, some tools (Wenlan's tool ids), or one Space. */
+export type HeldSkillScope = { kind: "every" } | { kind: "tools"; tools: string[] } | { kind: "space"; name: string };
+
+/** A skill the person holds: taken in, saved, installed, or shipped with Wenlan. */
+export interface HeldSkill {
+  name: string;
+  description: string | null;
+  store: "personal" | "saved" | "registry" | "builtin";
+  scope: HeldSkillScope;
+  /** Whether the daemon read back this skill in every tool that can receive it. */
+  shared?: boolean;
+  /** Why this skill remains in only its named tool or tools. */
+  reason?: string;
+  /** An installed skill no tool gets (its safety check did not pass, or its
+   *  stored files cannot be read whole): listed by name with `reason`. */
+  withheld?: boolean;
+  /** The source tool for an explicit Keep-only choice. */
+  onlyToolId?: string;
+  onlyTool?: string;
+  /** Every enabled tool (Wenlan's tool ids) that lacks this skill, when the
+   *  person removed it from some tool by hand or left it out there; Use in
+   *  all tools puts it in all of them. */
+  leftOut?: string[];
+  /** Who put it in the person's set; absent when that is not known. */
+  setBy?: { kind: "person_in_tool"; tool: string } | { kind: "saved" } | { kind: "installed"; source: string } | { kind: "wenlan" };
+  /** The managed tools whose skills folder holds it on disk now; absent for
+   *  a Space's skill and without a setup. */
+  delivered?: string[];
+  /** Where the Skills page lists it: the daemon's `shared` flag wins; older
+   *  responses infer it from `delivered` and managed tools. Set by `listHeldSkills`. */
+  placed?: HeldSkillScope;
+}
+
+export interface HeldSkillList extends Array<HeldSkill> {
+  /** Number of held skills the daemon confirms shared across tools that can receive them. */
+  sharedCount?: number;
+  tools?: string[];
+  /** One-shot receipts for skills the daemon shared while assembling this response. */
+  autoShared?: SkillAutoShareReceipt[];
+}
+
+/** Every skill the person holds, merged by name (adopted setup, saved, installed).
+ *  The daemon's held list carries only what it will send to the tools; an
+ *  installed skill whose safety check said "warn" is still the person's, so it
+ *  is listed from the installed list too. */
+export async function listHeldSkills(): Promise<HeldSkillList> {
+  const [list, installed] = await Promise.all([
+    invoke<{ skills?: HeldSkill[]; tools?: string[]; sharedCount?: number; autoShared?: SkillAutoShareReceipt[] } | undefined>("rules_setup_held_skills"),
+    invoke<InstalledSkill[] | undefined>("skills_installed"),
+  ]);
+  const managed = new Set(list?.tools ?? []);
+  const held = (list?.skills ?? []).map((skill): HeldSkill => {
+    const delivered = skill.delivered ? [...new Set(skill.delivered)] : undefined;
+    if (skill.scope.kind === "space") return skill;
+    if (skill.shared === true) return { ...skill, ...(delivered ? { delivered } : {}), placed: { kind: "every" } };
+    if (skill.shared === false) return delivered ? { ...skill, delivered, placed: { kind: "tools", tools: delivered } } : skill;
+    if (!delivered || !managed.size) return skill;
+    const every = [...managed].every((tool) => delivered.includes(tool));
+    return { ...skill, placed: every ? { kind: "every" } : { kind: "tools", tools: delivered } };
+  });
+  const names = new Set(held.map((skill) => skill.name));
+  for (const skill of installed ?? []) {
+    if (names.has(skill.name)) continue;
+    names.add(skill.name);
+    held.push({
+      name: skill.name,
+      description: skill.description,
+      store: "registry",
+      shared: false,
+      scope: skill.scope.kind === "space" ? { kind: "space", name: skill.scope.name } : { kind: "every" },
+    });
+  }
+  return Object.assign(held.sort((a, b) => a.name.localeCompare(b.name)), { sharedCount: list?.sharedCount, tools: list?.tools, autoShared: list?.autoShared });
+}
+/** Applies a plan only if the daemon still holds the plan the person saw. */
+/** `withAlso`: the person saw the plan's "Also does" steps, so Apply takes them too (UX-SKILL-40). */
+/** The applied version; `team` (on a team's host) says, one daemon sentence
+ *  each, what the change did to the team's copies of the person's shared rules. */
+export const applyPersonalRulePlan = (plan: PersonalRulePlan, withAlso = true) =>
+  invoke<{ team?: string[] } | null | undefined>("rules_setup_apply_personal_plan", { planId: plan.id, expectedPlan: plan, withAlso });
+export const declinePageRuleMerge = (planId: string) => invoke<void>("rules_setup_decline_page_merge", { planId });
+export const reviewRulesSkill = (request: RulesSkillReviewRequest) => invoke<RulesSkillReviewResult>("rules_setup_skill_review", { request });
+export const applyRulesSettings = (token: string) => invoke<RulesSyncReport>("rules_setup_settings_apply", { token });
+export const dismissRulesSkillUpdate = (id: string) => invoke<void>("rules_setup_dismiss_update", { id });
+
+/** What taking an adopted skill's new version does (UX-SKILL-41): the tools
+ *  whose copy changes, and each of the skill's files that changes. */
+export interface SkillUpdatePlan {
+  id: string;
+  /** Names exactly this plan; the yes carries it. */
+  token: string;
+  name: string;
+  /** The version in use now, when the source names one. */
+  from?: string;
+  to: string;
+  /** The tools whose copy changes, by display name. */
+  tools: string[];
+  files: { path: string; change: "added" | "changed" | "removed"; runs?: boolean; diff?: string }[];
+}
+export interface SkillUpdateTaken { name: string; to: string; tools: string[]; waiting?: string[] }
+/** Downloads the new version, so it is asked only when the person presses Update or See changes. */
+export const planRulesSkillUpdate = (id: string) => invoke<SkillUpdatePlan>("rules_setup_update_plan", { id });
+export const takeRulesSkillUpdate = (id: string, token: string) => invoke<SkillUpdateTaken>("rules_setup_take_update", { id, token });
+/** Puts back the version an update Wenlan took by itself replaced, and leaves that update out. */
+/** Takes back rules Wenlan added or took out by itself, and remembers it so it does not do the same again. */
+/** `count` lines were taken out or put back; `kept` stayed because they are the person's now. */
+export interface AppliedUndone { id: string; kind: AppliedChangeLine["kind"]; count: number; kept?: number }
+export const undoRulesApplied = (id: string) => invoke<AppliedUndone>("rules_applied_undo", { id });
+export const undoRulesSkillUpdate = (id: string) => invoke<SkillUpdateTaken>("rules_setup_undo_update", { id });
+
+/** One held skill's text (its SKILL.md unless `file` names another). */
+export interface HeldSkillRead {
+  name: string;
+  description: string | null;
+  store: HeldSkill["store"];
+  scope: HeldSkillScope;
+  file: string;
+  text: string;
+  files: { path: string; readable: boolean }[];
+}
+export const readHeldSkill = (name: string, file?: string) =>
+  invoke<HeldSkillRead>("rules_setup_read_held_skill", { name, ...(file ? { file } : {}) });
+export const previewRulesAdoption = () => invoke<RulesAdoptionPlan>("rules_setup_adopt_preview");
+export const adoptRulesSetup = (token: string) => invoke<RulesSyncReport>("rules_setup_adopt", { token });
+export const undoBringInRules = (previousVersion: string) => invoke<unknown>("rules_setup_undo_bring_in", { previousVersion });
+export const previewUseSharedAgain = (tool: string) => invoke<RulesAdoptionPlan>("rules_setup_use_shared_again_preview", { tool });
+export const applySharedRulesAgain = (tool: string, token: string) => invoke<RulesSyncReport>("rules_setup_use_shared_again", { tool, token });
+export const restoreRulesSetup = () => invoke<RulesSyncReport>("rules_setup_restore");
+export const syncRulesSetup = () => invoke<RulesSyncReport>("rules_setup_sync");
+export const getRulesSkillUpdates = () => invoke<AdoptedSkillUpdate[]>("rules_setup_skill_updates");
+export const previewRulesReview = (decision: PullbackDecision) => invoke<PullbackPreview>("rules_setup_review_preview", { decision });
+export const applyRulesReview = (decision: PullbackDecision) => invoke<RulesSyncReport>("rules_setup_review", { decision });
+
+export async function listSkillSuggestions(): Promise<SkillSuggestion[]> {
+  return invoke("list_skill_suggestions");
+}
+
+export async function applySkillSuggestion(suggestionId: string): Promise<SkillSuggestionActionResponse> {
+  return invoke("apply_skill_suggestion", { suggestionId });
+}
+
+export async function dismissSkillSuggestion(suggestionId: string): Promise<SkillSuggestionActionResponse> {
+  return invoke("dismiss_skill_suggestion", { suggestionId });
+}
+
+export async function undoSkillSuggestion(suggestionId: string): Promise<SkillSuggestionActionResponse> {
+  return invoke("undo_skill_suggestion", { suggestionId });
+}
+
+export async function listSkillBorrowRecords(space: string): Promise<SkillBorrowRecord[]> {
+  return invoke("list_skill_borrow_records", { space });
+}
+
 // ── Sharing a Space or one page with people ───────────────────────────
 
-export type SharedKind = "space" | "page";
+export type SharedKind = "space" | "page" | "library";
 
 /** A member of a shared Space or page. `id` only tells members apart. */
 export interface SharedMember {
@@ -1008,6 +1752,7 @@ export interface SharedSyncCounts {
   applied: number;
   conflicts: number;
   skipped: number;
+  held_back?: number;
 }
 
 export interface SharedSyncRun {
@@ -1016,6 +1761,14 @@ export interface SharedSyncRun {
   /** Why nothing was read or written: the folder is missing. */
   paused?: string | null;
   error?: string | null;
+  /** Library only: why pages the folder archives were left alone. */
+  held_back?: string | null;
+}
+
+/** One computer of a synced library. */
+export interface SharedDevice {
+  id: string;
+  name: string;
 }
 
 /** How this Wenlan shares a Space (`target` = its name) or a page (`target`
@@ -1024,10 +1777,26 @@ export interface SharedStatus {
   kind: SharedKind;
   target: string;
   folder: string;
+  /** The team server this Space syncs through (its address), or null for a
+   *  cloud-folder share. */
+  host?: string | null;
+  /** The team the Space belongs to, once its server has said. */
+  team?: TeamInfo | null;
+  /** This person may read the Space but not change it on the server. */
+  read_only?: boolean;
+  /** This computer hosts the Space for a team. */
+  hosted?: boolean;
   member_id: string;
   member_name: string;
   members: SharedMember[];
   last?: SharedSyncRun | null;
+  /** Library only: the library's computers, the main one and this one. */
+  devices?: SharedDevice[];
+  main_device?: string | null;
+  this_device?: string | null;
+  reading_copy_error?: string | null;
+  /** Pages a pass running now has gone through, of all it goes through. */
+  progress?: { done: number; total: number } | null;
 }
 
 /** What a folder shares, before joining it. */
@@ -1047,6 +1816,695 @@ export async function shareSpace(space: string, folder: string): Promise<SharedS
   return invoke("share_space", { space, folder });
 }
 
+// ── Team server ───────────────────────────────────────────────────────
+
+export type TeamAccess = "write" | "read";
+
+export interface TeamSpaceAccess {
+  space: string;
+  access: TeamAccess;
+  /** A hosted Space's id on the server, kept when it is renamed; never shown. */
+  id?: string;
+}
+
+/** A person on the team server. `id` only tells people apart; never show it. */
+export interface TeamMember {
+  id: string;
+  name: string;
+  spaces: TeamSpaceAccess[];
+  added_at: string;
+  removed_at?: string | null;
+  /** "owner" for the person who manages the team from their own computer
+   *  (a server nobody sits at); left out for everyone else. */
+  role?: TeamRole;
+  /** The owner made them an admin: they decide the changes teammates offer
+   *  to the team's rules. Left out when not, and by an older server. */
+  admin?: boolean;
+  /** How they sign in. Left out for someone who has only a key, and by an
+   *  older server. */
+  sign_in?: TeamMemberSignIn | null;
+}
+
+/** How a member signs in, as the owner sees it: never a whole email. */
+export interface TeamMemberSignIn {
+  /** Providers with an account linked ("google", "github"). */
+  providers?: string[];
+  /** An invite is open and nobody has used it yet. */
+  invited?: boolean;
+  /** An account used the invite and waits for the owner: its email, already
+   *  masked by the server (`e***@studio.io`). */
+  waiting_email?: string | null;
+  /** How many AI tools they have connected. Left out when none. */
+  tools?: number;
+}
+
+/** One of a member's AI tools: its name and when it was added, never the key. */
+export interface TeamToolKey {
+  id: string;
+  name: string;
+  created_at: string;
+}
+
+/** The team a server is for: the same id and name for everyone on it.
+ *  `name` is missing until the owner names the team. */
+export interface TeamInfo {
+  id: string;
+  name?: string | null;
+}
+
+export type TeamRole = "owner" | "member";
+
+export interface TeamStatus {
+  /** The team this computer hosts; missing before it hosts anything. */
+  team?: TeamInfo | null;
+  members: TeamMember[];
+  /** Spaces this computer hosts for the team. */
+  spaces: string[];
+  /** Hosted Spaces every member has, now and when added later. */
+  everyone?: TeamSpaceAccess[];
+  /** Where the team listener listens; null when it is off. */
+  listening?: string | null;
+  /** The address put in invite links. */
+  url?: string | null;
+  /** Addresses others can likely reach this computer at (Tailscale first). */
+  suggested_urls?: string[];
+  /** Set when this is the team server elsewhere that this person owns and
+   *  manages from here: that server's address. This computer hosts nothing. */
+  remote?: string | null;
+  /** This server signs people in with Google or GitHub. Left out by an older
+   *  server. */
+  sign_in?: boolean;
+}
+
+/** One team this computer has joined, even when no legacy Space is synced. */
+export interface TeamMembershipInfo {
+  url: string;
+  team?: TeamInfo | null;
+  owner?: boolean;
+  /** The team's owner made this person an admin, as the server last said. */
+  admin?: boolean;
+  library_spaces?: TeamSpaceAccess[];
+}
+
+/** A member and the key shown this once: show only `join_code`. */
+export interface TeamMemberKey {
+  member: TeamMember;
+  key: string;
+  join_code?: string | null;
+}
+
+export interface TeamJoinResponse {
+  url: string;
+  me: {
+    member_id: string;
+    name: string;
+    spaces: TeamSpaceAccess[];
+    /** Team-only library Spaces open to them: read through the team
+     *  server, not synced to this computer. Left out when none. */
+    library_spaces?: TeamSpaceAccess[];
+    team?: TeamInfo | null;
+    role?: TeamRole;
+  };
+}
+
+export type TeamItemKind = "page" | "memory";
+export type TeamAuthorship = "human" | "ai";
+
+export interface TeamText {
+  title: string;
+  body: string;
+}
+
+export interface TeamOriginal {
+  kind: TeamItemKind;
+  id: string;
+  revision: number;
+}
+
+export interface TeamDraftOriginal {
+  original: TeamOriginal;
+  text: TeamText;
+}
+
+export interface TeamDraft {
+  item: TeamDraftOriginal;
+  sources: TeamDraftOriginal[];
+  omitted_sources: boolean;
+  authorship: TeamAuthorship | null;
+  /** Whether this computer's team takes cited memories; absent means no. */
+  memories_shareable?: boolean;
+}
+
+export interface TeamPublication {
+  kind: TeamItemKind;
+  title: string;
+  body: string;
+  authorship: TeamAuthorship | null;
+  space_id: string | null;
+  item_id: string | null;
+  expected_revision: number | null;
+  memories: TeamText[];
+  private_source: boolean;
+  brief: boolean;
+}
+
+export interface TeamGroup {
+  id: string;
+  name: string;
+  restricted: boolean;
+}
+
+export interface TeamPerson {
+  id: string;
+  name: string;
+  owner: boolean;
+}
+
+export interface TeamAudience {
+  now: TeamPerson[];
+  later: string;
+}
+
+export interface TeamPublicationPreview {
+  id: string;
+  team: TeamInfo;
+  space: TeamGroup | null;
+  audience: TeamAudience;
+  draft: TeamPublication;
+  /** The team already has exactly this text here; publishing sends nothing. */
+  unchanged?: boolean;
+}
+
+export interface TeamPublicationReceipt {
+  team_id: string;
+  item_id: string;
+  revision: number;
+  memory_ids: string[];
+}
+
+export type TeamTerminalReply =
+  | { result: "preview"; preview: TeamPublicationPreview }
+  | { result: "published"; receipt: TeamPublicationReceipt }
+  | { result: "space"; space: TeamGroup; rules_note?: string }
+  | { result: "done" };
+
+export async function teamLibraryDraft(kind: TeamItemKind, id: string): Promise<TeamDraft> {
+  return invoke("team_library_draft", { kind, id });
+}
+
+export interface TeamSentPlace {
+  item_id: string;
+  team: TeamInfo;
+  space: TeamGroup | null;
+  published_at: string | null;
+}
+
+export interface TeamSent {
+  places: TeamSentPlace[];
+}
+
+/** Where this computer's owner sent one personal page or memory on its team. */
+export async function teamLibrarySent(kind: TeamItemKind, id: string): Promise<TeamSent> {
+  return invoke("team_library_sent", { kind, id });
+}
+
+export async function teamLibrarySpaces(): Promise<TeamGroup[]> {
+  return invoke("team_library_spaces");
+}
+
+export async function teamLibraryPreview(draft: TeamPublication, originals: TeamOriginal[]): Promise<TeamTerminalReply> {
+  return invoke("team_library_preview", { draft, originals });
+}
+
+export async function teamLibraryPublish(previewId: string): Promise<TeamTerminalReply> {
+  return invoke("team_library_publish", { previewId });
+}
+
+export async function teamLibraryCreateSpace(name: string, restricted: boolean): Promise<TeamTerminalReply> {
+  return invoke("team_library_create_space", { name, restricted });
+}
+
+export interface TeamItem {
+  team_id: string;
+  item_id: string;
+  kind: TeamItemKind;
+  revision: number;
+  space_id: string | null;
+  title: string;
+  body: string;
+  contributor: TeamPerson | null;
+  authorship: "human" | "ai" | null;
+  publisher: TeamPerson | null;
+  last_editor: TeamPerson | null;
+  published_at: string | null;
+}
+
+export interface TeamPageSummary {
+  id: string;
+  title: string;
+  space: string | null;
+  published_by: TeamPerson | null;
+  published_at: string | null;
+}
+
+export interface TeamPageRead {
+  id: string;
+  title: string;
+  body: string;
+  space: string | null;
+  published_by: TeamPerson | null;
+  published_at: string | null;
+  read_only: boolean;
+}
+
+export interface TeamLibrarySpace {
+  space: TeamGroup;
+  pages: TeamPageSummary[];
+}
+
+export type JoinedTeamLibraryState =
+  | { state: "ready"; spaces: TeamLibrarySpace[]; team_pages?: TeamPageSummary[]; truncated?: boolean }
+  | { state: "unreachable"; reason: string };
+
+export interface JoinedTeamLibrary {
+  team: TeamInfo | null;
+  library: JoinedTeamLibraryState;
+}
+
+export interface JoinedTeamLibraries {
+  teams: JoinedTeamLibrary[];
+}
+
+export interface TeamPageMemoryCitation {
+  kind: "memory";
+  memory: TeamItem;
+}
+
+export interface TeamPrivateCitation {
+  kind: "private_source";
+  label: string;
+}
+
+export interface TeamPageSources {
+  page_id: string;
+  sources: Array<TeamPageMemoryCitation | TeamPrivateCitation>;
+}
+
+export type JoinedTeamPage =
+  | { state: "ready"; page: TeamPageRead; sources: TeamPageSources }
+  | { state: "unreachable"; reason: string };
+
+/** Lists every joined team's read-only library for the member app. */
+export async function teamJoinedLibrary(): Promise<JoinedTeamLibraries> {
+  return invoke("team_joined_library");
+}
+
+/** Reads one joined team page and its privacy-filtered citations. */
+export async function teamJoinedPage(teamId: string, pageId: string): Promise<JoinedTeamPage> {
+  return invoke("team_joined_page", { teamId, pageId });
+}
+
+/** The team-wide Rules page's name on the team host (`rulesync_team::SPACE`). */
+export const TEAM_RULES_EVERYONE = "everyone";
+
+/** `GET /api/team/rules/shared`: the approved text of each Rules page this
+ *  team host keeps, the team-wide page first. Never a change still waiting. */
+/** What sharing one of the person's own rules again would replace in the
+ *  team's copy there (`wenlan_types::team::TeamRuleReplace`): `text` is the
+ *  person's rule as read, `diff` the change from the team's copy to it, and
+ *  `undoes` the teammates' accepted changes it would drop, oldest first. */
+export interface TeamRuleReplace { heading: string; text: string; diff: string; undoes?: { author_name?: string | null; accepted_at: string }[] }
+export interface TeamRulesShared { team: string; scopes: { space: string; markdown: string; head: string | null; /** A version there is not on this computer yet; a change there is refused. */ unreadable?: boolean;
+  /** The person's own rules this page has with other text: what sharing each again replaces. */ replacing?: TeamRuleReplace[];
+  /** The rules on this page the owner or an admin locked (UX-RULE-SHARE-8); a rule the team's list of locks holds twice is here once per copy. */ locked?: TeamRuleLock[];
+  /** Locks the team still keeps on this page that do not hold: teammates receive those rules as ordinary ones. */ inactive?: TeamRuleLock[] }[];
+  /** The team's list of locked rules could not be read: no lock is shown, and Lock and Unlock are refused. */ locks_unreadable?: boolean }
+/** `replaced`: a share put the person's text in place of the team's rule of
+ *  that name ("Updated"), so taking it back is not its Undo. */
+export interface TeamRulesDecision { space: string; accepted: boolean; note?: string | null; replaced?: boolean }
+
+/** A share or take-back the daemon refused. `code` names the case (for
+ *  example `already_shared` or `decide_first`) so the screen can say it in
+ *  the person's language; `message` is the daemon's own sentence. */
+export class TeamRulesShareError extends Error {
+  readonly code: string | null;
+  constructor(message: string, code: string | null) {
+    super(message);
+    this.name = "TeamRulesShareError";
+    this.code = code;
+  }
+}
+
+/** The daemon's `{ "error", "code" }` answer, wherever the app or the web
+ *  build put it in the thrown text. */
+function teamRulesShareError(error: unknown): unknown {
+  const text = error instanceof Error ? error.message : typeof error === "string" ? error : "";
+  const start = text.indexOf("{");
+  if (start < 0) return error;
+  try {
+    const body = JSON.parse(text.slice(start)) as { error?: unknown; code?: unknown };
+    if (typeof body.error !== "string") return error;
+    return new TeamRulesShareError(body.error, typeof body.code === "string" ? body.code : null);
+  } catch {
+    return error;
+  }
+}
+
+async function teamRulesCall<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (error) {
+    throw teamRulesShareError(error);
+  }
+}
+
+export async function teamRulesShared(): Promise<TeamRulesShared> { return teamRulesCall("team_rules_shared"); }
+/** Shares one `##` group of the person's own rules onto the team's Rules:
+ *  proposed and accepted at once, on their one yes. `head` is the page's
+ *  version from the read the person decided on; the daemon refuses
+ *  (`changed`) once the page moved on. `text` is the rule's text as the
+ *  tile the person shared from showed it; the daemon refuses
+ *  (`rule_changed`) when the rule no longer reads so. */
+export async function teamRulesShare(space: string, heading: string, head: string | null, text: string): Promise<TeamRulesDecision> { return teamRulesCall("team_rules_share", { space, heading, head, text }); }
+/** Takes a shared group back off the team's Rules; `head` as for sharing. */
+export async function teamRulesUnshare(space: string, heading: string, head: string | null): Promise<TeamRulesDecision> { return teamRulesCall("team_rules_unshare", { space, heading, head }); }
+
+/** Why a team rule is locked: only for safety or for permissions. */
+export type TeamLockReason = TeamRuleLock["reason"];
+/** What a lock or an unlock did (`wenlan_types::team::TeamRuleLockAnswer`). */
+export interface TeamRuleLockAnswer { space: string; heading: string; locked: boolean; reason?: TeamLockReason | null; unchanged?: boolean; note?: string | null; team?: string | null; at?: string | null;
+  /** Why it was locked just before this change; left out when it was not. */ was?: TeamLockReason | null }
+/** Locks one `##` rule on a team's Rules page, for safety or permissions,
+ *  as the person: on the team this computer hosts (no `team`), or, as its
+ *  owner or an admin, on a team hosted elsewhere (`team` is its name or
+ *  address). `head` is the page's approved version the person read; the
+ *  daemon refuses (`stale`) once the page moved on. `seen` is the lock the
+ *  person saw: when it was set, or `""` for none; the team server refuses
+ *  (`changed_since`) when the lock is no longer like that (UX-RULE-SHARE-8). */
+export async function teamRulesLock(space: string, heading: string, reason: TeamLockReason, head: string, team: string | null, seen: string): Promise<TeamRuleLockAnswer> { return teamRulesCall("team_rules_lock", { space, heading, reason, head, team, undo: seen }); }
+/** Takes the lock off one team rule, as the person; `team` and `seen` as
+ *  for locking. `copies`, only on the team's host: when each copy was set
+ *  of a rule the team's list of locks holds more than once. */
+export async function teamRulesUnlock(space: string, heading: string, team: string | null, seen: string, copies?: readonly string[]): Promise<TeamRuleLockAnswer> { return teamRulesCall("team_rules_unlock", { space, heading, team, undo: seen, copies: copies ?? [] }); }
+
+/** One group of rules a change to a team Rules page changes
+ *  (`wenlan_types::team::TeamRuleGroupChange`): before and after, `""` for a
+ *  group it adds or takes away. */
+export interface TeamRuleGroupChange { heading?: string | null; before: string; after: string }
+/** A change waiting on one of the Rules pages this team host keeps
+ *  (`wenlan_types::team::TeamRulesHostProposal`): a teammate's offer, or the
+ *  owner's own change made on this computer (`by_owner`). */
+export interface TeamRulesHostProposal {
+  id: string;
+  /** `everyone` for the team-wide page, else the team Space's name. */
+  space: string;
+  author: string;
+  /** The member's recorded name; absent when no person is recorded. */
+  author_name?: string | null;
+  /** The member's AI tool sent it (the member says so). */
+  by_ai_tool?: boolean;
+  /** The person deciding wrote it: the host owner's own change, or an
+   *  admin's own offer; still theirs to accept. */
+  by_owner?: boolean;
+  /** The page's Rules changed after it was offered: it can only be set aside. */
+  stale?: boolean;
+  changes?: TeamRuleGroupChange[];
+  /** The team's name, on a computer that decides for a team hosted
+   *  elsewhere (an admin's, or the owner's own). */
+  team?: string | null;
+  markdown: string;
+  base: string;
+  proposed_at: string;
+}
+/** The changes waiting on this team host's Rules pages, and on those of a
+ *  team hosted elsewhere whose owner or admin this person is. Person only. */
+export async function teamRulesProposals(): Promise<TeamRulesHostProposal[]> { return teamRulesCall("team_rules_proposals"); }
+/** Accepts (`accept`) or sets aside one waiting change, as the person.
+ *  The daemon answers `wenlan_types::team::TeamRulesHostDecision`, which has
+ *  the same fields as `TeamRulesDecision`; `note` says when an accepted
+ *  change did not reach the tool files it goes to. */
+export async function teamRulesDecide(id: string, accept: boolean): Promise<TeamRulesDecision> { return teamRulesCall("team_rules_decide", { id, accept }); }
+
+/** `GET /api/team/skills/shared` on the computer that hosts a team: the
+ *  skills its owner shares with the team, and where (UX-SKILL-SHARE-1). */
+export interface TeamSkillsShared {
+  team: string;
+  skills: TeamSkillsSharedRow[];
+  /** Changes teammates (or the owner) offer to a shared skill, waiting for
+   *  the owner's answer (UX-SKILL-SHARE-4). */
+  offers?: TeamSkillHostOffer[];
+}
+/** One file a skill offer changes (`wenlan_types::team::TeamSkillFileChange`):
+ *  `""` before for a file it adds, `""` after for one it takes away. */
+export interface TeamSkillFileChange { path: string; before: string; after: string }
+/** A change waiting on a skill this team host shares
+ *  (`wenlan_types::team::TeamSkillHostOffer`). */
+export interface TeamSkillHostOffer {
+  id: string;
+  name: string;
+  /** `everyone` (Everywhere) or the team Space's name. */
+  space: string;
+  author_name?: string | null;
+  /** The member's AI tool sent it (the member says so). */
+  by_ai_tool?: boolean;
+  /** The owner's own change, still the owner's to accept. */
+  by_owner?: boolean;
+  /** The team's copy changed after it was offered: it can only be set aside. */
+  stale?: boolean;
+  /** The skill is no longer shared: no files to compare, only Not now. */
+  not_shared?: boolean;
+  offered_at: string;
+  changes: TeamSkillFileChange[];
+}
+/** What the owner's answer to a skill offer did. */
+export interface TeamSkillOfferDecision { name: string; space: string; accepted: boolean }
+/** Accepts (`accept`) or sets aside one offered skill change, as the person. */
+export async function teamSkillsDecide(id: string, accept: boolean): Promise<TeamSkillOfferDecision> { return teamRulesCall("team_skills_decide", { id, accept }); }
+export interface TeamSkillsSharedRow {
+  name: string;
+  /** `everyone` (Everywhere) or the team Space's name. */
+  space: string;
+  revision: string;
+  approved_at?: string | null;
+  /** The owner's own copy changed outside Wenlan since it was shared. */
+  changed_since_shared?: boolean;
+  /** The owner no longer holds a skill of this name. */
+  not_held?: boolean;
+  /** The team's copy is a teammate's change the owner accepted and has not
+   *  replaced since: it differs from the owner's own skill, and sharing
+   *  again replaces it only with `replace`. */
+  teammate_change?: TeamSkillTeammateChange | null;
+}
+/** Whose accepted change the team's copy holds (`wenlan_types::team::TeamSkillTeammateChange`). */
+export interface TeamSkillTeammateChange { author_name?: string | null; by_ai_tool?: boolean; accepted_at: string }
+/** What a skill share or stop did: `shared`, `updated`, `unchanged` or `stopped`. */
+export interface TeamSkillShareAnswer { name: string; space: string; outcome: string }
+/** Person only; a refusal is a `TeamRulesShareError` with its code. */
+export async function teamSkillsShared(): Promise<TeamSkillsShared> { return teamRulesCall("team_skills_shared"); }
+/** Shares one of the person's own skills with the team, Everywhere
+ *  (`everyone`) or in one team Space; again, it sends their current copy.
+ *  `replace`: the person said yes to replacing a team's copy that holds a
+ *  teammate's accepted change (refused as `teammate_change` without it). */
+export async function teamSkillsShare(name: string, space: string, replace = false): Promise<TeamSkillShareAnswer> { return teamRulesCall("team_skills_share", replace ? { name, space, replace } : { name, space }); }
+/** Stops sharing one skill with the team. */
+export async function teamSkillsUnshare(name: string): Promise<TeamSkillShareAnswer> { return teamRulesCall("team_skills_unshare", { name }); }
+
+/** Where a team's received Rules page applies (`wenlan_types::team::TeamRulesPlace`). */
+export type TeamRulesPlace =
+  | { kind: "everywhere" }
+  | { kind: "project"; space: string; repository: "not_linked" | "here" | "not_here" };
+
+/** `GET /api/team/rules/received` on a teammate's computer: the team Rules
+ *  it last received from each team it is on. Person only. */
+export interface TeamRulesReceived {
+  teams: TeamRulesReceivedTeam[];
+  /** This computer hosts a team: it receives nothing from its own team. */
+  hosts_team?: boolean;
+  /** Tool sync is off here, so no team rules reach the AI tools. */
+  tool_sync_off?: boolean;
+}
+export interface TeamRulesReceivedTeam {
+  /** The team's name; absent until the server named it. */
+  team?: string | null;
+  /** The team server's address, which names the team to the switch. */
+  url: string;
+  fetched_at?: string | null;
+  reachable: boolean;
+  /** `locked`: the rule groups the team locked on that page (UX-RULE-SHARE-9). */
+  scopes: { place: TeamRulesPlace; markdown: string; approved_at?: string | null; locked?: TeamRuleLock[];
+    /** The approved version received: the owner or an admin locks on it from here (UX-RULE-SHARE-8). */ revision?: string | null;
+    /** Locks that do not hold on this page, listed only for the team's owner or an admin. */ inactive?: TeamRuleLock[] }[];
+  refused?: { place: TeamRulesPlace; reason: "key_like" | "too_large" }[];
+  /** The person switched this team's Everywhere rules off on this computer. */
+  everywhere_off?: boolean;
+  /** The skills the team's owner shared (UX-SKILL-SHARE-2). */
+  skills?: TeamRulesReceivedSkill[];
+  /** Shared skills this computer did not keep, never by name. */
+  refused_skills?: { place: TeamRulesPlace; reason: TeamSkillRefusal }[];
+}
+/** Why a received team skill is not put where it applies
+ *  (`wenlan_types::team::TeamSkillHeld`). */
+export type TeamSkillHeld = "yours_used" | "same_name" | "folder_unreadable";
+/** Why a received team skill was not kept (`wenlan_types::team::TeamSkillRefusal`). */
+export type TeamSkillRefusal = "key_like" | "not_text" | "place_full";
+/** One skill a team's owner shared that this computer received
+ *  (`wenlan_types::team::TeamRulesReceivedSkill`). */
+export interface TeamRulesReceivedSkill {
+  name: string;
+  place: TeamRulesPlace;
+  /** Absent when nothing holds it back. */
+  held?: TeamSkillHeld | null;
+  description?: string | null;
+  /** Its SKILL.md text. */
+  text?: string | null;
+  approved_at?: string | null;
+}
+/** What `PUT /api/team/rules/everywhere` changed. */
+/** A rule group a team locked, by its `##` heading: why, who and when
+ *  (UX-RULE-SHARE-9). It is written last in the AI tools' files, wins over
+ *  the person's own rules and stays on with the team's rules off. */
+export interface TeamRuleLock { heading: string; reason: "safety" | "permissions"; by?: string | null; at: string }
+
+/** `locked_stay`: how many of the team's Everywhere rules are locked and stay on either way. */
+export interface TeamRulesEverywhereAnswer { team?: string | null; url: string; on: boolean; tool_sync_off?: boolean; locked_stay?: number }
+
+export async function teamRulesReceived(): Promise<TeamRulesReceived> { return invoke("team_rules_received"); }
+/** Keeps one team's Everywhere rules in this computer's AI tools (`on`) or
+ *  out of them; person only. `team` is the team's name or address. The next
+ *  sync adds or takes out the team's part. */
+export async function teamRulesEverywhere(team: string, on: boolean): Promise<TeamRulesEverywhereAnswer> { return invoke("team_rules_everywhere", { team, on }); }
+
+export async function teamStatus(): Promise<TeamStatus> {
+  return invoke("team_status");
+}
+
+/** Lists the team memberships remembered on this computer. */
+export async function teamMemberships(): Promise<TeamMembershipInfo[]> {
+  return invoke("team_memberships");
+}
+
+export async function teamRename(name: string): Promise<TeamInfo> {
+  return invoke("team_rename", { name });
+}
+
+export async function teamAddMember(name: string, spaces: TeamSpaceAccess[], url?: string): Promise<TeamMemberKey> {
+  return invoke("team_add_member", { name, spaces, url: url ?? null });
+}
+
+export async function teamUpdateMember(id: string, update: { name?: string; spaces?: TeamSpaceAccess[] }): Promise<TeamMember> {
+  return invoke("team_update_member", { id, name: update.name ?? null, spaces: update.spaces ?? null });
+}
+
+/** Makes a member an admin of the team, or an ordinary member again; the
+ *  daemon takes it only from the person. */
+export async function teamSetAdmin(id: string, admin: boolean): Promise<TeamMember> {
+  return invoke("team_set_admin", { id, admin });
+}
+
+export async function teamRemoveMember(id: string): Promise<TeamMember> {
+  return invoke("team_remove_member", { id });
+}
+
+export async function teamNewMemberKey(id: string, url?: string): Promise<TeamMemberKey> {
+  return invoke("team_new_member_key", { id, url: url ?? null });
+}
+
+/** A member made by an invite, and the link to give them, shown this once. */
+export interface TeamInviteLink {
+  member: TeamMember;
+  link: string;
+}
+
+/** Invites someone who signs in with their own Google or GitHub account.
+ *  With an `email`, only an account with that address may use the link. */
+export async function teamInvite(name: string, email?: string, spaces: TeamSpaceAccess[] = []): Promise<TeamInviteLink> {
+  return invoke("team_invite", { name, email: email ?? null, spaces });
+}
+
+/** A new sign-in invite link for a member; the old one stops working. */
+export async function teamNewInviteLink(id: string): Promise<TeamInviteLink> {
+  return invoke("team_new_invite_link", { id });
+}
+
+/** Lets in the account that is waiting on a member's invite. */
+export async function teamApproveMember(id: string): Promise<TeamMember> {
+  return invoke("team_approve_member", { id });
+}
+
+/** A member's account was taken over: every sign-in, AI tool key and linked
+ *  account ends, and a new key is made (in the answer, shown once). */
+export async function teamMemberCompromised(id: string, url?: string): Promise<TeamMemberKey> {
+  return invoke("team_member_compromised", { id, url: url ?? null });
+}
+
+/** A member's AI tools, for the owner. */
+export async function teamMemberTools(id: string): Promise<TeamToolKey[]> {
+  return invoke("team_member_tools", { id });
+}
+
+/** Removes one of a member's AI tools; it stops at its next request.
+ *  Resolves to the tools left. */
+export async function teamRemoveMemberTool(id: string, key: string): Promise<TeamToolKey[]> {
+  return invoke("team_remove_member_tool", { id, key });
+}
+
+/** Who has a hosted Space without being added one by one: every member
+ *  ("read" or "write"), or only those added ("nobody"). */
+export async function teamSetEveryone(space: string, everyone: TeamAccess | "nobody"): Promise<void> {
+  await invoke("team_host_space", { space, everyone });
+}
+
+export async function teamJoin(code: string, key?: string): Promise<TeamJoinResponse> {
+  return invoke("team_join", { code, key: key ?? null });
+}
+
+/** Makes this computer the team's server: names the team and its owner
+ *  (the person here) and turns the team listener on, now and after every
+ *  restart. `url` is the address put in invite links. */
+export async function teamStart(name: string, person: string, url?: string): Promise<TeamStatus> {
+  return invoke("team_start", { name, person, url: url ?? null });
+}
+
+/** On Windows, whether other computers get through Windows Firewall to
+ *  this computer's team listener; `null` elsewhere (nothing in the way). */
+export interface TeamFirewall {
+  program: string;
+  open: boolean;
+  public_network: boolean;
+}
+
+export async function teamFirewall(): Promise<TeamFirewall | null> {
+  return invoke("team_firewall");
+}
+
+/** Lets teammates through Windows Firewall: Windows asks its administrator
+ *  once. Rejects with "declined" when the person says no. */
+export async function teamFirewallAllow(wall: TeamFirewall): Promise<void> {
+  await invoke("team_firewall_allow", { program: wall.program, publicNetwork: wall.public_network });
+}
+
+/** Turns the team listener off; the team, its people and Spaces stay. */
+export async function teamStop(): Promise<TeamStatus> {
+  return invoke("team_stop");
+}
+
+/** Keeps the team an invite link is for on this computer, even before any
+ *  Space is open to this person. */
+export async function teamRememberMembership(code: string): Promise<TeamJoinResponse["me"]> {
+  return invoke("team_remember_membership", { code });
+}
+
+/** Forgets the team whose server is at `url` (this person left it). */
+export async function teamForgetMembership(url: string): Promise<void> {
+  await invoke("team_forget_membership", { url });
+}
+
+/** Join one of the team server's Spaces into the local Space `localSpace`
+ *  (made when it is missing). */
+export async function joinTeamSpace(localSpace: string, code: string, serverSpace: string): Promise<SharedSyncCounts> {
+  return invoke("join_team_space", { localSpace, code, serverSpace });
+}
+
 export async function sharePage(id: string, folder: string): Promise<SharedSyncCounts> {
   return invoke("share_page", { id, folder });
 }
@@ -1059,9 +2517,49 @@ export async function stopSharingPage(id: string): Promise<void> {
   await invoke("stop_sharing_page", { id });
 }
 
+/** Syncs the whole library with `folder`; `memberId` joins the library the
+ *  folder already holds as this person's other computer. */
+export async function shareLibrary(folder: string, memberId?: string | null): Promise<SharedSyncCounts> {
+  return invoke("share_library", { folder, memberId: memberId ?? null });
+}
+
+export async function stopSharingLibrary(): Promise<void> {
+  await invoke("stop_sharing_library");
+}
+
+export async function setLibraryMainDevice(deviceId: string): Promise<SharedStatus> {
+  return invoke("set_library_main_device", { deviceId });
+}
+
+/** Where syncing goes when the person turns it on: this computer's Google
+ *  Drive (else iCloud Drive), with a library already there taken first.
+ *  `folder` is null when the computer has neither. */
+export interface SuggestedLibraryFolder {
+  folder: string | null;
+  cloud: "google_drive" | "icloud" | null;
+}
+
+export async function suggestLibraryFolder(): Promise<SuggestedLibraryFolder> {
+  return invoke("suggest_library_folder");
+}
+
 export async function lookInSharedFolder(folder: string): Promise<SharedFolder | null> {
   const response = await invoke<{ shared: SharedFolder | null }>("look_in_shared_folder", { folder });
   return response.shared;
+}
+
+/** What is at a folder path typed on the owner's web build (no folder dialog
+ *  there). The daemon answers the person only; `path` is the full path with
+ *  `~` expanded, or null when nothing is there. */
+export interface FolderCheck {
+  exists: boolean;
+  is_dir: boolean;
+  path: string | null;
+  readable: boolean;
+}
+
+export function checkFolder(path: string): Promise<FolderCheck> {
+  return invoke<FolderCheck>("check_folder", { path });
 }
 
 export async function revealSharedFolder(folder: string): Promise<void> {
@@ -1081,6 +2579,21 @@ export interface WorkingOnItem {
 /** Active Brief items across the Spaces the person kept, newest first. */
 export async function listWorkingOn(): Promise<WorkingOnItem[]> {
   return invoke("list_working_on");
+}
+
+/** One Space's Brief as its page shows it (docs/ux/spec.md, UX-SPACE-1):
+ *  where the work stands and what is in progress, newest first, each in the
+ *  night's plain line, or the first sentence the AI wrote (`raw`) until the
+ *  night writes one. `handed_off_at` is in seconds. */
+export interface SpaceBriefView {
+  summary: string | null;
+  handed_off_at: number | null;
+  active: { id: string; line: string; raw: boolean; filled_by_wenlan: boolean }[];
+}
+
+/** Null when the Space has no Brief, or nothing in it to show. */
+export async function getSpaceBrief(name: string): Promise<SpaceBriefView | null> {
+  return invoke("get_space_brief", { name });
 }
 
 /** One thing (一件事): a line of work that conversations are sorted into
@@ -1154,8 +2667,14 @@ export interface ThingDetail extends ThingSummary {
   };
   /** Points steeped from it that are still open. */
   open_points?: string[];
-  /** Its conversations that went on but could not be read overnight. */
+  /** Its conversations a night cannot read: the transcript was gone, or the
+   *  AI tool keeps none Wenlan can read. */
   unread?: number;
+  /** The tools those came from, each once. */
+  unread_tools?: string[];
+  /** Its conversations due for reading that wait because the latest night
+   *  had no AI model. */
+  waiting?: number;
 }
 
 /** Where a point on a thing's map stands; apart from its kind, since an
@@ -1385,6 +2904,99 @@ export async function undoOldMemoryPass(): Promise<OldMemoryPass | null> {
   return invoke("undo_old_memory_pass");
 }
 
+/** Where one pass over AI tools' memory put each memory it read. */
+export interface AiMemoryCounts {
+  read: number;
+  sensitive: number;
+  not_knowledge: number;
+  already: number;
+  added: number;
+  conflicts: number;
+  undecided: number;
+  updated: number;
+  removed: number;
+  waiting: number;
+}
+
+/** Following AI tools' memory, while it is on. */
+export interface AiMemoryFollow {
+  /** When the person turned it on, unix seconds. */
+  at: number;
+  last_at: number;
+  counts: AiMemoryCounts;
+  by_tool: { tool: string; memories: number }[];
+  /** For each tool, what the last read left waiting for a model: not read yet. */
+  waiting_by_tool?: { tool: string; memories: number }[];
+  /** For each tool, what following brought in that Undo for it takes back. */
+  brought_in?: { tool: string; memories: number }[];
+  /** Tools the person stopped following; the others still are. */
+  stopped?: string[];
+}
+
+export interface AiMemoryStatus {
+  /** Memories on hold until the person decides. */
+  held?: number;
+  /** Memories each AI tool keeps on this computer. */
+  found: { tool: string; memories: number }[];
+  /** A model to read them with is set up. */
+  ready: boolean;
+  import: AiMemoryFollow | null;
+  /** Why following, though on, cannot read the tools now, and what to do. */
+  problem?: string;
+  /** The tools are being read now (or right after the read already running). */
+  reading?: boolean;
+  /** The person turned it off: it stays off until they turn it on again.
+   *  With `import` null and this unset nobody decided, and it starts by
+   *  itself once background AI is ready and a tool keeps memories here. */
+  off?: boolean;
+  /** What the person has not been told yet about what came in by itself. */
+  notice?: AiMemoryNotice | null;
+}
+
+/** What the person is told once after following brought something in. */
+export interface AiMemoryNotice {
+  memories: number;
+  /** The tools they came from, as named to the person. */
+  tools: string[];
+  /** More are waiting to be read, or being read now. */
+  more?: boolean;
+  text: string;
+  how: string;
+}
+
+/** What AI tools remember on this computer, and following, if it is on. */
+export async function getAiMemoryImport(): Promise<AiMemoryStatus> {
+  return invoke("get_ai_memory_import");
+}
+
+/** Asks whether this window is the one that tells the person, once, what
+ *  came in by itself: the notice comes back to one asker only. */
+export async function tellAiMemoryImport(): Promise<{ notice: AiMemoryNotice | null }> {
+  return invoke("tell_ai_memory_import");
+}
+
+/** Turn following AI tools' memory on again (it is on by itself until the
+ *  person turns it off); a pass runs now. */
+export async function startAiMemoryImport(): Promise<AiMemoryFollow> {
+  return invoke("start_ai_memory_import");
+}
+
+/** Turn following off: what it brought in and nobody edited is taken back. */
+export async function stopAiMemoryImport(): Promise<{ undone: AiMemoryFollow | null }> {
+  return invoke("stop_ai_memory_import");
+}
+
+/** Undo for one tool: what following brought in from it is taken back, and
+ *  that tool is no longer followed; the others still are. */
+export async function undoAiMemoryTool(tool: string): Promise<{ tool: string; taken_back: number; import: AiMemoryFollow | null }> {
+  return invoke("undo_ai_memory_tool", { tool });
+}
+
+/** Follow a tool the person stopped following again; it is read in the background, now or right after a pass already running. */
+export async function followAiMemoryTool(tool: string): Promise<AiMemoryFollow> {
+  return invoke("follow_ai_memory_tool", { tool });
+}
+
 /** Take back the whole night on the big map (UX-GRAPH-5): every thing whose
  *  newest night ran at or after `since` (Unix seconds, local midnight). */
 export async function undoNights(since: number): Promise<{ things: number; points: number }> {
@@ -1491,6 +3103,8 @@ export interface RepoDocFix {
   new_text: string;
   reason: string;
   code?: RepoDocCode[];
+  /** For a fix from a page the doc follows: the page's line it rests on. */
+  page?: { page_id: string; version: number; quote: string } | null;
   state: RepoDocFixState;
   /** Unix seconds. */
   found_at: number;
@@ -1769,12 +3383,19 @@ export interface PendingRevisionItem {
   /** Why a page revision card needs review: "authored", "locked",
    * "background" or "owned". Absent when the daemon cannot say (memory revisions, old cards). */
   review_reason?: string | null;
+  /** With review_reason "follows": the title of the page this locked page follows. */
+  follows_title?: string | null;
+  /** The shared Space member whose change this card is ("shared_ai:<id>" or
+   * "shared_person:<id>"). Absent for cards made on this computer. */
+  edited_by?: string | null;
 }
 
 export interface RevisionAcceptResponse {
   target_source_id: string;
   revision_source_id: string;
   wrote: boolean;
+  /** Tools whose rule file this accept left as it is: each needs review first (UX-SKILL-39). */
+  skipped_tools?: SkippedTool[];
 }
 
 export interface RevisionDismissResponse {
@@ -1835,9 +3456,11 @@ export interface PageChangelogEntry {
   person_asked?: string | null;
   /** The earlier version this one put back. */
   restored_from?: number | null;
+  /** The whole page text at this version, with `includeText` (UX-HIST-2). */
+  text?: string | null;
 }
 
-export type PageHistoryKind = "person_edit" | "ai_edit" | "source_update";
+export type PageHistoryKind = "person_edit" | "ai_edit" | "source_update" | "archived" | "restored";
 
 /** The page a `source_update` history item is about. */
 export interface PageHistorySource {
@@ -2055,6 +3678,7 @@ export interface KnowledgeGraph {
 }
 
 export interface MemoryItem {
+  on_hold?: string | null;
   source_id: string;
   title: string;
   content: string;
@@ -2211,6 +3835,8 @@ export interface Page {
    */
   refresh_blocked_reason?: string | null;
   selection_impacts?: { reason: "selection_removed" | "disconnected" | "unknown"; titles: string[]; unavailable: boolean }[];
+  /** Readable historical memories on a detail read. Never page inputs. */
+  detached_memory_ids?: string[];
   user_edited?: boolean;
   /** Who wrote the page's last version (`page_history.edited_by`), such as
    *  `shared_person:<member>` for another member of a shared Space. */
@@ -2435,6 +4061,17 @@ function pageDraftErrorText(error: unknown): string {
  * transport failures.
  */
 export function daemonErrorMessage(error: unknown): string | null {
+  const message = daemonErrorField(error, "error");
+  return message !== null && message.trim() !== "" ? message : null;
+}
+
+/** The stable `code` a daemon refusal carries beside its English `error`
+ * text, for a screen to word in the person's own language. */
+export function daemonErrorCode(error: unknown): string | null {
+  return daemonErrorField(error, "code");
+}
+
+function daemonErrorField(error: unknown, field: "error" | "code"): string | null {
   const text = pageDraftErrorText(error);
   const objectStart = text.indexOf("{");
   if (objectStart < 0) return null;
@@ -2445,8 +4082,18 @@ export function daemonErrorMessage(error: unknown): string | null {
     return null;
   }
   if (typeof payload !== "object" || payload === null) return null;
-  const message = Reflect.get(payload, "error");
-  return typeof message === "string" && message.trim() !== "" ? message : null;
+  const value = Reflect.get(payload, field);
+  return typeof value === "string" ? value : null;
+}
+
+/** The daemon's refusal of a Bring in Undo because the rules changed after
+ * Bring in (`perform_bring_in_undo`). Nothing was undone. */
+export const BRING_IN_UNDO_STALE = "Rules changed since Bring in.";
+
+/** True when the daemon refused a Bring in Undo because the rules changed
+ * since Bring in, and only then; any other failure is a general one. */
+export function isBringInUndoStale(error: unknown): boolean {
+  return daemonErrorMessage(error)?.startsWith(BRING_IN_UNDO_STALE) ?? false;
 }
 
 /** True when the daemon refused a page revision card because the page moved
@@ -2556,6 +4203,8 @@ export type ConceptSource = PageSource;
 export interface PageSourceWithMemory {
   source: PageSource;
   memory: MemoryItem | null;
+  replacement?: { source_id: string; title: string } | null;
+  reference?: { title: string } | null;
 }
 
 /** @deprecated Use {@link PageSourceWithMemory} instead. Kept for gradual migration. */
@@ -2596,6 +4245,8 @@ export interface DistillReviewResponse {
   pending: DistillPendingCluster[];
   stale_pages: DistillStalePage[];
   stale_truncated: boolean;
+  /** True number of out-of-date pages; `stale_pages` may list fewer when the daemon bounds the list. */
+  stale_total?: number | null;
   orphan_topics: DistillOrphanTopic[];
 }
 
@@ -2713,6 +4364,8 @@ export interface PageSentence {
   /** Another member of a shared Space wrote it: `shared_person:<member>` or
    *  `shared_ai:<member>`. */
   shared_by?: string;
+  /** The AI tool that wrote it (`claude-code`), where its name was kept. */
+  writer_tool?: string;
 }
 
 /** The page's newest AI write, for "AI updated N sentences" and its Undo. */
@@ -2937,7 +4590,9 @@ export type CodeBasisUnavailableReason =
   | "outside_repo"
   | "unreadable"
   | "too_large"
-  | "lines_not_found";
+  | "lines_not_found"
+  /** Pending: lines were added inside a stretch the page relies on. */
+  | "lines_added";
 
 export interface CodeBasisRef {
   /** Absolute. */
@@ -2987,16 +4642,17 @@ export interface CodeBasisPendingEntry {
   pending: CodeBasisRef[];
 }
 
-export interface CodeBasisCited {
+/** A code basis' lines as cited and as they read now, read by the daemon. */
+export interface CodeBasisLines {
   /**
-   * The git blob id (40 hex characters) of the whole file as it was when the
-   * note last cited or confirmed the lines; null for rows written before the
-   * id was kept.
+   * The row's own lines in the file as it was when the note last cited or
+   * confirmed them; null when that version is not in git.
    */
-  cited_blob: string | null;
-  /** Unix seconds. */
-  confirmed_at: number;
-  state: string;
+  cited: string[] | null;
+  /** The line number `cited` starts at in that version. */
+  cited_start?: number | null;
+  /** The file now, from the row's first line to its last plus `extra`; null when it cannot be read. */
+  now: string[] | null;
 }
 
 /** Notes whose code changed or went missing; `space` narrows it. */
@@ -3021,38 +4677,17 @@ export async function removePageCodeBasis(
   return invoke("remove_page_code_basis", { pageId, locator: codeBasisLocator(locator) });
 }
 
-export async function getPageCodeBasisCited(
+/**
+ * A code basis' lines then and now, for the before and after view. The daemon
+ * reads them, so a browser sees the same view as the app; `extra` lines past
+ * the row's end come along on the "now" side.
+ */
+export async function getPageCodeBasisLines(
   pageId: string,
   locator: CodeBasisLocator,
-): Promise<CodeBasisCited> {
-  return invoke("get_page_code_basis_cited", { pageId, locator: codeBasisLocator(locator) });
-}
-
-/**
- * The requested lines (1-based, inclusive) of a code file as it reads now.
- * Read in Rust like `readSourceText`: the webview cannot reach a repository.
- * Rejects when the file cannot be read.
- */
-export async function readCodeLines(
-  path: string,
-  lineStart: number,
-  lineEnd: number,
-): Promise<string[]> {
-  return invoke("read_code_lines", { path, lineStart, lineEnd });
-}
-
-/**
- * The requested lines (1-based, inclusive) of a file as git stored it: the
- * blob `blob` of the repository at `repoRoot`. Rejects when git is missing,
- * the object is gone or the repository moved.
- */
-export async function readGitBlobLines(
-  repoRoot: string,
-  blob: string,
-  lineStart: number,
-  lineEnd: number,
-): Promise<string[]> {
-  return invoke("read_git_blob_lines", { repoRoot, blob, lineStart, lineEnd });
+  extra: number,
+): Promise<CodeBasisLines> {
+  return invoke("get_page_code_basis_lines", { pageId, locator: codeBasisLocator(locator), extra });
 }
 
 export async function listOrphanLinks(minCount?: number): Promise<OrphanLinksResponse> {
@@ -3114,6 +4749,8 @@ export interface SetAsideGroup {
   items: SetAsideItem[];
   /** Unix seconds. */
   set_aside_at: number;
+  /** Carried over from the first record, which kept no reason: one "from before" line. */
+  from_before?: boolean;
 }
 
 export interface SetAsideList {
@@ -3315,12 +4952,14 @@ export async function listMemoriesRich(
   memoryType?: string,
   confirmed?: boolean,
   limit?: number,
+  held?: boolean,
 ): Promise<MemoryItem[]> {
   const memories = await invoke<MemoryItem[]>("list_memories_cmd", {
     domain: domain ?? null,
     memoryType: memoryType ?? null,
     confirmed: confirmed ?? null,
     limit: limit ?? null,
+    held: held ?? null,
   });
   return withDomainArray(memories);
 }
@@ -3463,7 +5102,7 @@ export interface SessionHandoffEntry {
 }
 
 /** `recall`: a memory search (label is the query). `brief`: a Space Brief read (label is the Space). `read_page`: a note read in full (label is the note id). */
-export type SessionReadKind = "recall" | "brief" | "read_page";
+export type SessionReadKind = "recall" | "brief" | "read_page" | "recall_page";
 
 export interface SessionReadEntry {
   kind: SessionReadKind;
@@ -3542,6 +5181,97 @@ export async function getPageOriginal(pageId: string): Promise<PageOriginal | nu
   return (await invoke<PageOriginal | null>("get_page_original", { pageId })) ?? null;
 }
 
+/** A page's look: an HTML layout an AI tool drew for it (UX-LOOK-1..6). */
+export interface PageLook {
+  id: number;
+  html: string;
+  api: number;
+  /** Unix seconds. */
+  kept_at: number;
+  session?: string;
+  /** The last error the app saw showing it, so the AI can fix it. */
+  last_error?: string;
+}
+
+export interface PageLookVersion {
+  id: number;
+  kept_at: number;
+  session?: string;
+  active: boolean;
+  bytes: number;
+}
+
+export interface PageLookResponse {
+  look: PageLook | null;
+  versions: PageLookVersion[];
+}
+
+/** `window.wenlan` for a look, without its two functions. */
+export interface LookData {
+  api: number;
+  page: {
+    id: string;
+    title: string;
+    space: string;
+    created: string;
+    modified: string;
+    text: string;
+    html: string;
+    sections: LookSection[];
+    links: { title: string; id: string | null }[];
+    /** Pictures in the pages folder; `url` is filled in by the app (UX-LOOK-8). */
+    images?: { src: string; alt: string; url?: string }[];
+  };
+  space: {
+    name: string;
+    pages: { id: string; title: string; created: string; modified: string; summary: string }[];
+    more: boolean;
+  };
+  theme: { mode: string };
+  /** Only in the home screen's look (UX-LOOK-10). */
+  home?: LookHomeData;
+}
+
+/** `window.wenlan.home`: the person's Spaces and pages, changed last first. */
+export interface LookHomeData {
+  spaces: { name: string; description: string; starred: boolean; modified: string }[];
+  pages: { id: string; title: string; space: string; created: string; modified: string; summary: string }[];
+  more: boolean;
+}
+
+export interface LookSection {
+  heading: string;
+  level: number;
+  text: string;
+  html: string;
+  items: { text: string; done: boolean | null }[];
+  tables: { columns: string[]; rows: string[][] }[];
+}
+
+export async function getPageLook(pageId: string): Promise<PageLookResponse> {
+  return (await invoke<PageLookResponse | null>("get_page_look", { pageId })) ?? { look: null, versions: [] };
+}
+
+export async function getPageLookData(pageId: string): Promise<LookData> {
+  return invoke("get_page_look_data", { pageId });
+}
+
+/** Takes the look off; every version stays. Resolves to the version that was active. */
+export async function removePageLook(pageId: string): Promise<number | null> {
+  const response = await invoke<{ removed_id?: number | null }>("remove_page_look", { pageId });
+  return response?.removed_id ?? null;
+}
+
+/** Puts a version back; without `version`, the newest one that is not active. */
+export async function restorePageLook(pageId: string, version?: number | null): Promise<void> {
+  await invoke("restore_page_look", { pageId, version: version ?? null });
+}
+
+/** Tells the AI-facing record what went wrong while showing the look. */
+export async function reportPageLookError(pageId: string, message: string): Promise<void> {
+  await invoke("report_page_look_error", { pageId, message });
+}
+
 export async function getPageSessions(pageId: string): Promise<PageSessionEntry[]> {
   const response = await invoke<{ sessions?: PageSessionEntry[] }>("get_page_sessions", { pageId });
   return response?.sessions ?? [];
@@ -3586,9 +5316,13 @@ export async function confirmMemory(sourceId: string, confirmed: boolean = true)
   return invoke("confirm_memory", { sourceId, confirmed });
 }
 
-/** Permanently deletes the memory — the "forget" half of the curate flow. */
-export async function deleteMemory(sourceId: string): Promise<void> {
-  return invoke("delete_memory", { sourceId });
+/** Delete permanently by default. A held decision can instead forget the memory. */
+export async function deleteMemory(sourceId: string, permanent?: boolean): Promise<void> {
+  return invoke("delete_memory", { sourceId, ...(permanent === undefined ? {} : { permanent }) });
+}
+
+export async function restoreMemory(sourceId: string): Promise<void> {
+  return invoke("restore_memory", { sourceId });
 }
 
 export async function getPendingRevision(sourceId: string): Promise<PendingRevision | null> {
@@ -3635,6 +5369,9 @@ export type RefinementPayload =
       action: "page_merge";
       left_page_id: string;
       right_page_id: string;
+      /** Page names, filled in by the daemon so a card needs no per-page fetch. */
+      left_title?: string | null;
+      right_title?: string | null;
       source_overlap: number;
       source_overlap_ratio: number;
     }
@@ -3646,6 +5383,7 @@ export type RefinementPayload =
   | {
       action: "page_keep_or_archive";
       page_id: string;
+      page_title?: string | null;
       source_count: number;
       allowed_actions?: Array<"accept" | "dismiss" | "pick_space">;
     }
@@ -3682,8 +5420,11 @@ export interface RejectRefinementResponse {
   id: string;
 }
 
-export async function listRefinements(limit?: number): Promise<ListRefinementsResponse> {
-  return invoke("list_refinements", { limit: limit ?? null });
+/** The queue lists what a person decides. `includeFound` adds the housekeeping
+ * Wenlan found and did not apply (duplicate merges, new terms, source repair),
+ * which Activity shows. */
+export async function listRefinements(limit?: number, includeFound = false): Promise<ListRefinementsResponse> {
+  return invoke("list_refinements", { limit: limit ?? null, includeFound });
 }
 
 export async function acceptRefinement(id: string, space?: string): Promise<AcceptRefinementResponse> {
@@ -3862,7 +5603,7 @@ export type UpdatePageFailureKind =
 export type BasisConfirmOutcome = "confirmed" | "moved_on" | "not_saved";
 
 export type UpdatePageOutcome =
-  | { outcome: "saved"; basisConfirm?: BasisConfirmOutcome }
+  | { outcome: "saved"; basisConfirm?: BasisConfirmOutcome; skippedTools?: SkippedTool[] }
   | {
       outcome: "upgrade_required";
       reportedVersion: string;
@@ -3987,7 +5728,7 @@ export interface RetrievalEvent {
   memory_snippets: string[];
 }
 
-export type PageChangeKind = "created" | "revised" | "merged";
+export type PageChangeKind = "created" | "revised" | "merged" | "archived" | "restored";
 
 /** @deprecated Use {@link PageChangeKind} instead. */
 export type ConceptChangeKind = PageChangeKind;
@@ -3997,6 +5738,12 @@ export interface PageChange {
   title: string;
   change_kind: PageChangeKind;
   changed_at_ms: number;
+  /** Who wrote the change: `human`, an agent, `shared_person:<member>`, ... */
+  edited_by?: string | null;
+  /** Sentences that change added, changed or removed. Absent for a new page. */
+  changed_sentences?: number | null;
+  /** The AI tool behind an `agent_refresh` change. */
+  agent?: string | null;
 }
 
 /** @deprecated Use {@link PageChange} instead. */
@@ -4006,8 +5753,9 @@ export async function listRecentRetrievals(limit?: number): Promise<RetrievalEve
   return invoke<RetrievalEvent[]>("list_recent_retrievals", { limit: limit ?? 10 });
 }
 
-export async function listRecentChanges(limit?: number): Promise<PageChange[]> {
-  return invoke<PageChange[]>("list_recent_changes", { limit: limit ?? 10 });
+/** The newest page changes, newest first. With `space`, only that Space's pages. */
+export async function listRecentChanges(limit?: number, space?: string): Promise<PageChange[]> {
+  return invoke<PageChange[]>("list_recent_changes", { limit: limit ?? 10, space: space ?? null });
 }
 
 export type ActivityKind = "concept" | "memory";
@@ -4603,6 +6351,12 @@ export async function writeMcpConfig(clientType: string): Promise<UndeterminedIn
  *  config file — the Diagnostics fix for a double registration (a plugin plus
  *  a raw entry). Leaves sibling servers and unrelated config intact. Rejects
  *  with a plain error if the file is missing or has no such entry. */
+/** Turns Wenlan off for one AI tool: a plugin tool loses its plugin, any
+ *  tool loses a raw entry it has; something already off is not an error. */
+export async function disconnectClient(clientType: string): Promise<void> {
+  return invoke("disconnect_client", { clientType });
+}
+
 export async function removeRawMcpEntry(clientType: string): Promise<void> {
   return invoke("remove_raw_mcp_entry", { clientType });
 }
@@ -4936,10 +6690,10 @@ export async function listAgentActivity(
 // ── Remote Access ──────────────────────────────────────────────────
 
 export type RemoteAccessStatus =
-  | { status: "off" }
-  | { status: "starting" }
+  | { status: "off"; reason?: "sidecar_missing" | "scratch_data_directory" }
+  | { status: "starting"; retry_reason?: "authorization_rejected" }
   | { status: "connected"; tunnel_url: string | null; relay_url: string | null }
-  | { status: "error"; error: string };
+  | { status: "error"; error: string; pending_stop?: true };
 
 export async function toggleRemoteAccess(
   enabled: boolean,
@@ -5146,6 +6900,17 @@ export async function setTelemetryEnabled(enabled: boolean): Promise<TelemetrySt
   return invoke<TelemetryStatus>("set_telemetry_enabled", { enabled });
 }
 
+export type OpenIn = "auto" | "app" | "web";
+
+/** Where the menu bar panel opens; null means Automatic on older configs. */
+export async function getOpenIn(): Promise<OpenIn | null> {
+  return invoke<OpenIn | null>("get_open_in");
+}
+
+export async function setOpenIn(openIn: OpenIn): Promise<void> {
+  return invoke("set_open_in", { openIn });
+}
+
 export async function quitWenlanFull(): Promise<void> {
   return invoke("quit_wenlan_full");
 }
@@ -5171,7 +6936,9 @@ export async function cancelGuardedQuitRequest(
 // sent (see the note in app/src/api.rs), which makes these interfaces the only
 // typing the UI gets — keep them in step with that file field for field.
 
-export type PageMapRefKind = "memory" | "entity" | "page" | "section" | "idea";
+// "outline" never reaches the daemon: it marks an item the app drew from the
+// page body (see lib/pageMap/pageLines.ts).
+export type PageMapRefKind = "memory" | "entity" | "page" | "section" | "idea" | "outline";
 export type PageMapStatus = "suggested" | "active" | "dismissed";
 
 export interface PageMapNode {
@@ -5216,6 +6983,38 @@ export interface PageMap {
   viewport?: PageMapViewport | null; // omitted by the daemon when unset
   nodes: PageMapNode[];
   edges: PageMapEdge[];
+  /** The page's own headings and items, read live. Older daemons omit it. */
+  outline?: PageOutlineNode[];
+  /** The page version `outline` was read from; an edit on the map lands on it. */
+  page_version?: number;
+}
+
+/** One line of the page drawn on its map: a heading, or an item under one. */
+export interface PageOutlineNode {
+  id: string;
+  parent_id: string | null; // null = directly under the page
+  kind: "heading" | "item";
+  label: string;
+  text: string;
+  anchor?: string;
+  /** Zero-based line of the page body behind this node, when one line is. */
+  line?: number;
+  /** `[[links]]` written in this node, resolved by the daemon. */
+  links?: PageOutlineLink[];
+}
+
+/** A `[[link]]` of the page body, as the daemon resolved it. */
+export interface PageOutlineLink {
+  /** The link as written (no alias, no heading): the key the daemon resolved. */
+  target: string;
+  /** The title to show. */
+  title: string;
+  /** The page it reaches; absent when it reaches no page the reader can see. */
+  page_id?: string;
+  /** The target's Space name, only when it is not this page's Space. */
+  space?: string;
+  /** The item's whole text is this one link. */
+  whole_line?: boolean;
 }
 
 export interface PageMapNodeMutation {
@@ -5565,3 +7364,179 @@ export interface ResearchDisputeDecisionEvent { decision: ResearchDisputeDecisio
 export interface ResearchDisputeView { space: string; id: string; status: string; dispute: ResearchDispute; payload_digest: string; source_states: ResearchDisputeSourceState[]; decisions: ResearchDisputeDecisionEvent[] }
 export async function getResearchDispute(space: string,id: string): Promise<ResearchDisputeView> { return invoke("get_research_dispute",{space,id}); }
 export async function decideResearchDispute(space: string,id: string,expectedPayloadDigest: string,decision: ResearchDisputeDecision,reason: string): Promise<ResearchDisputeView> { return invoke("decide_research_dispute",{space,id,expectedPayloadDigest,decision,reason}); }
+
+// ── Skills from skills.sh ───────────────────────────────────────────────
+// Search, safety checks and installs of other people's skills
+// (`app/src/skill_registry_commands.rs`). Failing skills never come back.
+
+export type SkillVerdict = "pass" | "warn" | "fail";
+export type SkillScope = { kind: "all" } | { kind: "space"; name: string };
+
+export interface SkillSearchRow {
+  source: string;
+  skillId: string;
+  name: string;
+  installs: number;
+  verdict: SkillVerdict;
+}
+
+export interface SkillSearchResponse {
+  via: "skills.sh" | "wenlan.app";
+  rows: SkillSearchRow[];
+}
+
+export interface SkillAuditLine {
+  provider: string;
+  status: string;
+  summary: string;
+}
+
+export interface SkillPreview {
+  source: string;
+  skillId: string;
+  commit: string;
+  repoPath: string;
+  name: string | null;
+  description: string | null;
+  /** `cut`: the file is longer than `text`, so not all of it is shown.
+   *  `marked`: how many characters of the file would not show on a screen;
+   *  each is written out in `text` as `<U+XXXX>`. */
+  files: { path: string; text: string | null; cut?: boolean; marked?: number }[];
+  runnable: string[];
+  safety: { verdict: SkillVerdict; audits: SkillAuditLine[] };
+  sourceUrl: string;
+  skillsShUrl: string;
+  installedAs: string | null;
+  /** Why Wenlan will refuse to install this skill: it holds text that
+   *  cannot be shown as it is. Absent only from an older daemon's answer;
+   *  the daemon and the desktop app both refuse such an install themselves. */
+  cannotInstall?: string | null;
+}
+
+export interface InstalledSkill {
+  name: string;
+  source: string;
+  skillId: string;
+  repoPath: string;
+  commit: string;
+  hash: string;
+  verdict: SkillVerdict;
+  scope: SkillScope;
+  description: string | null;
+  installedAt: number;
+  updatedAt: number;
+  additions: string;
+}
+
+export interface SkillInstallResult {
+  skill: Omit<InstalledSkill, "additions">;
+  tools: string[];
+  skipped: string[];
+}
+
+export interface SkillUpdateOutcome {
+  name: string;
+  outcome: "updated" | "needs_look" | "unchanged";
+}
+
+export async function searchSkillRegistry(query: string): Promise<SkillSearchResponse> {
+  return invoke("skills_search", { query });
+}
+
+export async function previewSkill(source: string, skillId: string): Promise<SkillPreview> {
+  return invoke("skills_preview", { source, skillId });
+}
+
+export async function installSkill(preview: Pick<SkillPreview, "source" | "skillId" | "commit" | "repoPath">, scope: SkillScope): Promise<SkillInstallResult> {
+  return invoke("skills_install", { source: preview.source, skillId: preview.skillId, commit: preview.commit, repoPath: preview.repoPath, scope });
+}
+
+export async function listInstalledSkills(): Promise<InstalledSkill[]> {
+  return invoke("skills_installed");
+}
+
+export async function setSkillAdditions(name: string, text: string): Promise<SkillInstallResult> {
+  return invoke("skills_set_additions", { name, text });
+}
+
+export async function setSkillScope(name: string, scope: SkillScope): Promise<SkillInstallResult> {
+  return invoke("skills_set_scope", { name, scope });
+}
+
+/** What removing a skill did (UX-SKILL-42). */
+export interface SkillRemoveResult {
+  removed: string;
+  /** Names the Undo; a skill Wenlan keeps no copy of has none. */
+  undoId?: string;
+  /** The tools whose changed copy stayed, by display name. */
+  kept?: string[];
+  /** Exact source folders set aside for Undo. */
+  folders?: string[];
+}
+
+export interface SkillRemovePreview {
+  /** Every exact source folder the matching removal will take. */
+  folders: string[];
+  /** At least one folder is the shared `.agents/skills` source. */
+  shared: boolean;
+}
+
+/** Read the exact folders before asking someone to remove a skill. */
+export async function previewSkillRemoval(name: string, tool?: string): Promise<SkillRemovePreview> {
+  return invoke("skills_remove_preview", tool ? { name, tool } : { name });
+}
+
+/** Remove only the exact folders shown by `previewSkillRemoval`. */
+export async function removeSkill(name: string, tool: string | undefined, shared: boolean, expectedFolders?: string[]): Promise<SkillRemoveResult> {
+  return invoke("skills_remove", { name, ...(tool ? { tool } : {}), shared, ...(expectedFolders !== undefined ? { expectedFolders } : {}) });
+}
+
+export async function refreshInstalledSkills(): Promise<SkillUpdateOutcome[]> {
+  return invoke("skills_refresh");
+}
+
+/** `source` of a skill taken in from an AI tool folder on this computer. */
+export const LOCAL_SKILL_SOURCE = "local";
+
+export interface LocalSkill {
+  name: string;
+  path: string;
+  description: string | null;
+  /** The AI tool whose folder holds it, by its rules target id, when known. */
+  tool?: string | null;
+  /** It has more files or bytes than Wenlan takes in, so it stays in its tool. */
+  tooLarge?: boolean;
+}
+
+export interface LocalSkillImport {
+  imported: string[];
+  /** [name, reason] for each skill that could not be taken in. */
+  failed: [string, string][];
+  /** For each skill taken in, the tools whose folder holds it now. */
+  nowIn?: Record<string, string[]>;
+}
+
+/** Skills already in this computer's AI tool folders that Wenlan does not hold yet. */
+export async function scanLocalSkills(): Promise<LocalSkill[]> {
+  return invoke("skills_scan_local");
+}
+
+/** Copy these skills into Wenlan; the originals are left as they are. */
+export async function importLocalSkills(names: string[]): Promise<LocalSkillImport> {
+  return invoke("skills_import_local", { names });
+}
+
+/** Copy a held skill to the other managed tools and report only verified deliveries. */
+export interface SkillShareResult { name: string; tools: string[]; onlyTool?: string }
+export interface SkillAutoShareReceipt extends SkillShareResult {
+  onlyToolId: string;
+  onlyTool: string;
+  complete: boolean;
+  reason?: string;
+}
+export const shareSkillAcrossTools = (name: string) => invoke<SkillShareResult>("rules_setup_share_skill", { name });
+
+/** Undo a held-skill share and remember the source tool as Keep-only. */
+export interface SkillShareUndoResult { name: string; keptOnlyToolId: string; keptOnlyTool: string }
+export const undoSkillShare = (name: string) => invoke<SkillShareUndoResult>("rules_setup_undo_share_skill", { name });
+export const dismissSkillShare = (name: string) => invoke<void>("rules_setup_dismiss_share_skill", { name });

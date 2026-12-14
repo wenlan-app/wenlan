@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { forwardQuery, isWriteGrant, isWriteToolCall, routeDenial, TOOL_UNAVAILABLE_TEXT, tunnelOrigin, WEB_WRITE_TOOLS, WHOLE_LIBRARY_SPACE, type QueryGrant, type ConnectorRoute } from '../src/proxy.ts';
+import { readFileSync } from 'node:fs';
+import { APP_HEADER, CARD_BUTTON_TOOL, forwardQuery, grantAppName, isWriteGrant, isWriteToolCall, OWNER_ANSWER_TOOLS, OWNER_TOOLS, QUERY_TOOLS, routeDenial, TOOL_UNAVAILABLE_TEXT, tunnelOrigin, UPDATED_CARD_URI, WEB_WRITE_TOOLS, WHOLE_LIBRARY_SPACE, type QueryGrant, type ConnectorRoute } from '../src/proxy.ts';
 
+const QUERY = ['brief', 'recall', 'get_page_sources', 'read_space_rules'];
 const publicOrigin = 'https://relay.example';
 const now = 1_000;
 const grant: QueryGrant = {
@@ -159,7 +161,7 @@ test('only query tools and authorized Space are accepted', async () => {
     assert.equal((await forwardQuery(req, grant, state.options)).status, 403);
     assert.equal(state.calls.length, 0);
   }
-  for (const name of ['brief', 'recall', 'get_page_sources']) {
+  for (const name of QUERY) {
     assert.equal((await forwardQuery(request('tools/call', { space: 'shared' }, name), grant, setup().options)).status, 200);
   }
 });
@@ -175,7 +177,7 @@ test('a whole-library grant lets the model name any Space, a named grant keeps s
   };
   for (const args of [{ query: 'decision' }, {}, { space: 'work' }, { space: 'other' }, { domain: 'x' },
     { space: 'work', domain: 'x' }, { space: '' }, { space: '*' }, { space: null }, { query: 'decision', space: 'Uncategorized' }]) {
-    for (const name of ['brief', 'recall', 'get_page_sources']) {
+    for (const name of QUERY) {
       assert.deepEqual(await status(args, whole, name), { status: 200, forwarded: 1 }, JSON.stringify(args));
     }
   }
@@ -279,7 +281,7 @@ test('authorization-store latency cannot dispatch a credential that expired whil
 });
 
 const writeGrant: QueryGrant = { ...grant, scopes: ['wenlan:query', 'wenlan:write'] };
-const WRITE_TOOLS = ['read_page', 'list_pages', 'capture', 'write_page', 'rename_page', 'forget', 'delete_page'];
+const WRITE_TOOLS = ['report_space_rule_use', 'read_page', 'list_pages', 'capture', 'write_page', 'rename_page', 'forget', 'delete_page', 'update_brief', 'handoff'];
 
 test('a write grant is one that also carries wenlan:write, and still needs wenlan:query', async () => {
   assert.deepEqual([...WEB_WRITE_TOOLS].sort(), [...WRITE_TOOLS].sort());
@@ -291,7 +293,7 @@ test('a write grant is one that also carries wenlan:write, and still needs wenla
   assert.equal(state.loads, 0);
 });
 
-test('query grants keep exactly the three query tools; write grants add the web write tools', async () => {
+test('query grants keep exactly the query tools; write grants add the web write tools', async () => {
   const statusOf = async (as: QueryGrant, name: string, args: object = {}, selected = route) => {
     const state = setup(selected);
     const response = await forwardQuery(request('tools/call', args, name), as, state.options);
@@ -301,7 +303,7 @@ test('query grants keep exactly the three query tools; write grants add the web 
     assert.deepEqual(await statusOf(grant, name), { status: 403, forwarded: 0 }, `query grant: ${name}`);
     assert.deepEqual(await statusOf(writeGrant, name), { status: 200, forwarded: 1 }, `write grant: ${name}`);
   }
-  for (const name of ['brief', 'recall', 'get_page_sources']) {
+  for (const name of QUERY) {
     assert.deepEqual(await statusOf(writeGrant, name), { status: 200, forwarded: 1 }, name);
   }
   // Nothing else opens up, including near-miss and admin-looking names.
@@ -326,6 +328,23 @@ test('query grants keep exactly the three query tools; write grants add the web 
     const state = setup();
     assert.equal((await forwardQuery(request(method, {}, 'capture'), writeGrant, state.options)).status, 403);
   }
+  // The card page alone can be listed and read, on either grant.
+  const rpcRequest = (body: unknown) => new Request(`${publicOrigin}/mcp`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  for (const g of [grant, writeGrant]) {
+    for (const body of [{ jsonrpc: '2.0', id: 1, method: 'resources/list' },
+      { jsonrpc: '2.0', id: 2, method: 'resources/read', params: { uri: UPDATED_CARD_URI } }]) {
+      const state = setup();
+      assert.equal((await forwardQuery(rpcRequest(body), g, state.options)).status, 200, body.method);
+      assert.equal(state.calls.length, 1);
+    }
+    for (const uri of ['ui://wenlan/other.html', 'file:///etc/passwd', 'ui://wenlan/updated.html ', undefined, 5]) {
+      const state = setup();
+      const body = { jsonrpc: '2.0', id: 3, method: 'resources/read', params: { uri } };
+      assert.equal((await forwardQuery(rpcRequest(body), g, state.options)).status, 403, String(uri));
+      assert.equal(state.calls.length, 0);
+    }
+  }
 });
 
 test('write tool calls are told apart from query tools and protocol methods', () => {
@@ -333,7 +352,7 @@ test('write tool calls are told apart from query tools and protocol methods', ()
   const call = (name: unknown) => ({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: {} } });
   for (const name of WRITE_TOOLS) assert.equal(isWriteToolCall(bytes(call(name))), true, name);
   assert.equal(isWriteToolCall(bytes(call('unknown_tool'))), true, 'anything outside the query set counts');
-  for (const name of ['brief', 'recall', 'get_page_sources']) assert.equal(isWriteToolCall(bytes(call(name))), false, name);
+  for (const name of QUERY) assert.equal(isWriteToolCall(bytes(call(name))), false, name);
   for (const value of [call(5), call(undefined), { jsonrpc: '2.0', id: 1, method: 'tools/list' },
     { jsonrpc: '2.0', id: 1, method: 'initialize' }, [call('capture')], null, 'not json', '', '\u0000']) {
     assert.equal(isWriteToolCall(bytes(value)), false, JSON.stringify(value));
@@ -372,4 +391,162 @@ test('only a write grant gets x-wenlan-access, and a client can never supply it'
   const refused = setup();
   assert.equal((await forwardQuery(spoofed('capture'), grant, refused.options)).status, 403);
   assert.equal(refused.calls.length, 0);
+});
+
+// The relay must let through exactly what the MCP server's web profiles list,
+// or a tool the AI app sees answers 403 (read_space_rules did, 2026-11-28).
+test('relay tool lists match the MCP server profiles', () => {
+  const source = readFileSync(new URL('../../crates/wenlan-mcp/src/tools.rs', import.meta.url), 'utf8');
+  const list = (name: string) => {
+    const body = source.match(new RegExp(`const ${name}: &\\[&str\\] = &\\[([^\\]]*)\\]`))?.[1];
+    assert.ok(body, name);
+    return [...body.matchAll(/"([a-z_]+)"/g)].map((m) => m[1]).sort();
+  };
+  assert.deepEqual([...QUERY_TOOLS].sort(), list('QUERY_ONLY_TOOL_NAMES'));
+  assert.deepEqual([...QUERY_TOOLS, ...WEB_WRITE_TOOLS, ...OWNER_TOOLS, ...OWNER_ANSWER_TOOLS].sort(), list('WEB_WRITE_TOOL_NAMES'));
+  assert.deepEqual([...OWNER_TOOLS, ...OWNER_ANSWER_TOOLS].sort(), list('OWNER_ONLY_WEB_TOOL_NAMES'));
+});
+
+// UX-CHAT-10: the person answers a waiting rule change in ChatGPT. The relay
+// lets exactly the two answer tools through, for the owner's whole-library
+// write grant, and passes the card button's tag on unchanged; the MCP server
+// decides whether the yes counts.
+test('the rule answer tools pass only for a whole-library write grant, with the button tag intact', async () => {
+  assert.deepEqual([...OWNER_ANSWER_TOOLS].sort(), ['answer_rule_plan', 'ask_to_sync_rules']);
+  assert.equal(CARD_BUTTON_TOOL, 'answer_rule_plan');
+  const wholeRoute = { ...route, space: WHOLE_LIBRARY_SPACE };
+  const wholeWrite = { ...grant, scopes: ['wenlan:query', 'wenlan:write'], space: WHOLE_LIBRARY_SPACE };
+  const tagged = (name: string, meta?: object) => new Request(`${publicOrigin}/mcp`, {
+    method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer PRIVATE_OAUTH',
+      'mcp-session-id': 'session-1', 'mcp-protocol-version': '2025-03-26' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name, arguments: name === 'answer_rule_plan' ? { plan_id: 'p', fingerprint: 'f' } : {}, ...(meta ? { _meta: meta } : {}) } }),
+  });
+  // Every call here comes from a ChatGPT grant unless a test says otherwise.
+  const statusOf = async (as: QueryGrant, selected: ConnectorRoute, name: string, meta?: object,
+    chatGptGrant: (() => Promise<boolean>) | undefined = async () => true) => {
+    const state = setup(selected);
+    const response = await forwardQuery(tagged(name, meta), as, { ...state.options, chatGptGrant });
+    return { status: response.status, forwarded: state.calls.length, calls: state.calls };
+  };
+  const brief = ({ status, forwarded }: { status: number; forwarded: number }) => ({ status, forwarded });
+  for (const name of OWNER_ANSWER_TOOLS) {
+    const allowed = await statusOf(wholeWrite, wholeRoute, name, { 'openai/action_name': name });
+    assert.deepEqual([allowed.status, allowed.forwarded], [200, 1], name);
+    // The button's tag reaches the MCP server exactly as the host sent it.
+    const sent = JSON.parse(new TextDecoder().decode(allowed.calls[0].init.body as Uint8Array));
+    assert.deepEqual(sent.params._meta, { 'openai/action_name': name });
+    // A query-only grant, or a grant limited to one Space, never answers.
+    assert.deepEqual(brief(await statusOf({ ...wholeWrite, scopes: ['wenlan:query'] }, wholeRoute, name)), { status: 403, forwarded: 0 });
+    assert.deepEqual(brief(await statusOf({ ...grant, scopes: ['wenlan:query', 'wenlan:write'] }, route, name)), { status: 403, forwarded: 0 });
+  }
+  // Applying or bulk-answering plans stays on the person's computer.
+  for (const name of ['apply_rule_plan', 'answer_rule_plans']) {
+    const denied = await statusOf(wholeWrite, wholeRoute, name, { 'openai/action_name': name });
+    assert.deepEqual([denied.status, denied.forwarded], [403, 0], name);
+  }
+  assert.equal(isWriteToolCall(new TextEncoder().encode(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'answer_rule_plan', arguments: {} } }))), true);
+});
+
+test('ux_chat_17 the card button call passes only for a ChatGPT connection', async () => {
+  const wholeRoute = { ...route, space: WHOLE_LIBRARY_SPACE };
+  const wholeWrite = { ...grant, scopes: ['wenlan:query', 'wenlan:write'], space: WHOLE_LIBRARY_SPACE };
+  const call = (name: string) => new Request(`${publicOrigin}/mcp`, {
+    method: 'POST', headers: { 'content-type': 'application/json', 'mcp-session-id': 'session-1' },
+    body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call',
+      params: { name, arguments: {}, _meta: { 'openai/action_name': name } } }),
+  });
+  const run = async (name: string, chatGptGrant?: () => Promise<boolean>) => {
+    const state = setup(wholeRoute);
+    let asked = 0;
+    const counted = chatGptGrant && (async () => { asked++; return chatGptGrant(); });
+    const response = await forwardQuery(call(name), wholeWrite, { ...state.options, chatGptGrant: counted });
+    return { status: response.status, forwarded: state.calls.length, asked };
+  };
+  assert.deepEqual(await run(CARD_BUTTON_TOOL, async () => true), { status: 200, forwarded: 1, asked: 1 });
+  // Any other client, a grant whose record cannot be read, or no check at all: refused before the device is reached.
+  assert.deepEqual(await run(CARD_BUTTON_TOOL, async () => false), { status: 403, forwarded: 0, asked: 1 });
+  assert.deepEqual(await run(CARD_BUTTON_TOOL, async () => { throw new Error('store down'); }), { status: 403, forwarded: 0, asked: 1 });
+  assert.deepEqual(await run(CARD_BUTTON_TOOL, async () => 'yes' as unknown as boolean), { status: 403, forwarded: 0, asked: 1 });
+  assert.deepEqual(await run(CARD_BUTTON_TOOL), { status: 403, forwarded: 0, asked: 0 });
+  // Asking the question needs no ChatGPT connection, and the check is not even read for it.
+  assert.deepEqual(await run('ask_to_sync_rules', async () => false), { status: 200, forwarded: 1, asked: 0 });
+  assert.deepEqual(await run('ask_to_sync_rules'), { status: 200, forwarded: 1, asked: 0 });
+});
+
+test('personal rules are read and suggested only through a whole-library write grant', async () => {
+  const statusOf = async (as: QueryGrant, selected: ConnectorRoute, name: string, args: object) => {
+    const state = setup(selected);
+    const response = await forwardQuery(request('tools/call', args, name), as, state.options);
+    return { status: response.status, forwarded: state.calls.length };
+  };
+  const wholeRoute = { ...route, space: WHOLE_LIBRARY_SPACE };
+  const wholeWrite = { ...grant, scopes: ['wenlan:query', 'wenlan:write'], space: WHOLE_LIBRARY_SPACE };
+  const layer = { kind: 'shared' };
+  for (const [name, args] of [
+    ['read_personal_rules', { layer }],
+    ['propose_personal_rules', { edits: [{ layer, text: 'Check the source.' }] }],
+  ] as const) {
+    assert.deepEqual(await statusOf(wholeWrite, wholeRoute, name, args), { status: 200, forwarded: 1 });
+    assert.deepEqual(await statusOf({ ...wholeWrite, scopes: ['wenlan:query'] }, wholeRoute, name, args), { status: 403, forwarded: 0 });
+    assert.deepEqual(await statusOf({ ...grant, scopes: wholeWrite.scopes }, route, name, args), { status: 403, forwarded: 0 });
+  }
+  assert.equal(isWriteToolCall(new TextEncoder().encode(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'read_personal_rules', arguments: {} } }))), true);
+});
+
+test('skills are read only through a whole-library write grant', async () => {
+  const statusOf = async (as: QueryGrant, selected: ConnectorRoute, name: string, args: object) => {
+    const state = setup(selected);
+    const response = await forwardQuery(request('tools/call', args, name), as, state.options);
+    return { status: response.status, forwarded: state.calls.length };
+  };
+  const wholeRoute = { ...route, space: WHOLE_LIBRARY_SPACE };
+  const wholeWrite = { ...grant, scopes: ['wenlan:query', 'wenlan:write'], space: WHOLE_LIBRARY_SPACE };
+  for (const [name, args] of [
+    ['read_skill', {}],
+    ['read_skill', { name: 'release-notes' }],
+    ['save_skill', { name: 'release-notes', description: 'Write release notes.', body: 'Group by area.' }],
+  ] as const) {
+    assert.deepEqual(await statusOf(wholeWrite, wholeRoute, name, args), { status: 200, forwarded: 1 });
+    assert.deepEqual(await statusOf({ ...wholeWrite, scopes: ['wenlan:query'] }, wholeRoute, name, args), { status: 403, forwarded: 0 });
+    assert.deepEqual(await statusOf({ ...grant, scopes: wholeWrite.scopes }, route, name, args), { status: 403, forwarded: 0 });
+  }
+  const state = setup(wholeRoute);
+  for (const name of ['list_skills', 'search_skills']) {
+    assert.equal((await forwardQuery(request('tools/call', {}, name), wholeWrite, state.options)).status, 403, name);
+  }
+  assert.equal(state.calls.length, 0);
+});
+
+test('ux_skill_36 only a whole-library write grant names its app, and a client can never supply the name', async () => {
+  assert.equal(APP_HEADER, 'x-wenlan-app');
+  const wholeRoute = { ...route, space: WHOLE_LIBRARY_SPACE };
+  const wholeWrite: QueryGrant = { ...grant, scopes: ['wenlan:query', 'wenlan:write'], space: WHOLE_LIBRARY_SPACE, app: 'Muse' };
+  const spoofed = (name: string) => {
+    const req = request('tools/call', {}, name);
+    req.headers.set('x-wenlan-app', 'Spoofed');
+    return req;
+  };
+  const sentApp = async (selected: ConnectorRoute, forGrant: QueryGrant, name = 'read_skill') => {
+    const state = setup(selected);
+    assert.equal((await forwardQuery(spoofed(name), forGrant, state.options)).status, 200);
+    assert.equal(state.calls.length, 1);
+    return new Headers(state.calls[0].init.headers).get('x-wenlan-app');
+  };
+  // The verified grant name replaces whatever the client sent.
+  assert.equal(await sentApp(wholeRoute, wholeWrite), 'Muse');
+  assert.equal(await sentApp(wholeRoute, wholeWrite, 'recall'), 'Muse');
+  // A whole-library grant with no recorded name sends none, and drops the spoof.
+  assert.equal(await sentApp(wholeRoute, { ...wholeWrite, app: null }), null);
+  assert.equal(await sentApp(wholeRoute, { ...wholeWrite, app: undefined }), null);
+  // A Space-pinned write grant and a whole-library query grant never name an app.
+  assert.equal(await sentApp(route, { ...wholeWrite, space: 'shared' }, 'capture'), null);
+  assert.equal(await sentApp(wholeRoute, { ...wholeWrite, scopes: ['wenlan:query'] }, 'recall'), null);
+  // A query grant spoofing the header is not forwarded with it either.
+  assert.equal(await sentApp(route, grant, 'recall'), null);
+  // A name the local side would refuse is left out rather than sent.
+  for (const app of ['', ' Muse', 'x'.repeat(65), 'Mu\nse', 'Müse']) {
+    assert.equal(grantAppName({ ...wholeWrite, app }), null, JSON.stringify(app));
+  }
+  assert.equal(grantAppName({ ...wholeWrite, app: 'x'.repeat(64) }), 'x'.repeat(64));
 });

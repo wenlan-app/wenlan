@@ -77,6 +77,7 @@ pub const FILE_TABLE_HOMES: &[(&str, &str)] = &[
     ("profiles", "settings"),
     ("agent_connections", "settings"),
     ("onboarding_milestones", "settings"),
+    ("page_looks", "settings"),
     ("app_metadata", "settings"),
     ("source_annotations", "records"),
     ("okf_concepts", "records"),
@@ -136,6 +137,8 @@ pub const FILE_COLUMNS: &[(&str, &[&str])] = &[
             "space",
             "source_agent",
             "confirmed",
+            "held_reason",
+            "held_at",
             "pinned",
             "supersedes",
             "supersede_mode",
@@ -152,6 +155,7 @@ pub const FILE_COLUMNS: &[(&str, &[&str])] = &[
             "authored_content",
             "entity_id",
             "is_recap",
+            "is_open_question",
             "last_modified",
             "retrieval_cue",
             // What enrichment wrote; a model would have to write it again.
@@ -261,7 +265,11 @@ pub const DEFERRED_COLUMNS: &[(&str, &str, &[&str])] = &[
             "semantic_unit",
         ],
     ),
-    ("brief_items", "history", &["updated_at"]),
+    (
+        "brief_items",
+        "history",
+        &["updated_at", "details", "confirmed", "filled_by_wenlan"],
+    ),
 ];
 
 /// [`DEFERRED_COLUMNS`] as the manifest lists them.

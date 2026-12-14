@@ -35,6 +35,8 @@
  * new that needs the platform asks `hostPlatform()` and handles all three
  * states, or calls a function below that has already decided.
  */
+import { isWebBuild } from "../web/runtime";
+
 export type HostPlatform = "macos" | "other" | "unknown";
 
 export function hostPlatform(
@@ -87,8 +89,16 @@ export const NATIVE_TITLE_BAR_INSET = 20;
  */
 const UNKNOWN_PLATFORM_TOP_BAR_INSET = MACOS_TRAFFIC_LIGHT_INSET;
 
-/** Left padding for a top bar that shares its row with the window controls. */
+/**
+ * Left padding for a top bar that shares its row with the window controls.
+ *
+ * The daemon-served browser build has no window controls on any platform: the
+ * page lives inside a browser tab, so a Mac user agent there says nothing about
+ * traffic lights. That is a build-time fact, not a guess about the platform, so
+ * it is answered before the user agent is read.
+ */
 export function topBarLeftInset(ua?: string): number {
+  if (isWebBuild()) return NATIVE_TITLE_BAR_INSET;
   const platform = hostPlatform(ua);
   if (platform === "unknown") return UNKNOWN_PLATFORM_TOP_BAR_INSET;
   return platform === "macos" ? MACOS_TRAFFIC_LIGHT_INSET : NATIVE_TITLE_BAR_INSET;
@@ -125,9 +135,11 @@ const UNKNOWN_PLATFORM_DRAG_STRIP_HEIGHT = MACOS_DRAG_STRIP_HEIGHT;
 /**
  * Height of the drag strip above content that has no top bar of its own, such
  * as the setup wizard. Off macOS the native title bar already provides both the
- * drag target and the clearance.
+ * drag target and the clearance. A browser tab is never dragged by its page, so
+ * the browser build needs none either.
  */
 export function dragStripHeight(ua?: string): number {
+  if (isWebBuild()) return NATIVE_DRAG_STRIP_HEIGHT;
   const platform = hostPlatform(ua);
   if (platform === "unknown") return UNKNOWN_PLATFORM_DRAG_STRIP_HEIGHT;
   return platform === "macos" ? MACOS_DRAG_STRIP_HEIGHT : NATIVE_DRAG_STRIP_HEIGHT;
@@ -146,4 +158,26 @@ export function primaryShortcutModifier(ua?: string): string {
     case "unknown":
       return "Ctrl/⌘";
   }
+}
+
+/**
+ * Where the sidebar's glyphs sit when the header shares no row with window
+ * controls (the browser build, Windows, Linux): the centre of the first rail
+ * glyph, measured from the window's left edge. Icons: the 44px rail button
+ * starts at 10px, so its 22px glyph centres at 32px. Labels: the link starts
+ * at 5px with 12px of padding, so its glyph centres at 28px.
+ */
+const SIDEBAR_GLYPH_CENTER = { icons: 32, labels: 28 } as const;
+/** Half the header's 32px icon button. */
+const HEADER_ICON_HALF = 16;
+
+/**
+ * Left padding for the main header, so the sidebar toggle stands in the same
+ * column as the sidebar's own icons below it. On macOS the traffic lights own
+ * that corner, so the toggle stays after them.
+ */
+export function mainHeaderLeftInset(mode: "icons" | "labels", ua?: string): number {
+  const inset = topBarLeftInset(ua);
+  if (inset !== NATIVE_TITLE_BAR_INSET) return inset;
+  return SIDEBAR_GLYPH_CENTER[mode] - HEADER_ICON_HALF;
 }

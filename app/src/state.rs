@@ -7,7 +7,6 @@
 //! HTTP client that proxies data requests to the daemon.
 
 use crate::api::WenlanClient;
-use crate::remote_access::RemoteAccessState;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -51,8 +50,15 @@ pub struct AppState {
     pub current_activity: Option<Activity>,
     pub completed_activities: Vec<Activity>,
     pub app_handle: Option<tauri::AppHandle>,
-    /// Remote access tunnel state.
-    pub remote_access: std::sync::Arc<tokio::sync::Mutex<RemoteAccessState>>,
+    /// Serializes app profile changes with updater stop/install/reload.
+    pub remote_link_transition: std::sync::Arc<tokio::sync::Mutex<()>>,
+    /// One-shot daemon notice waiting for the webview's localized notifier.
+    pub remote_access_notice:
+        std::sync::Arc<tokio::sync::Mutex<Option<crate::remote_access::RemoteAccessNotice>>>,
+    /// Keeps a failed disable visible when the daemon still reports its live
+    /// transport status as Off. This is app-session state; disk failure means
+    /// it cannot be made durable across process restart.
+    pub remote_access_pending_stop_warning: std::sync::Arc<tokio::sync::Mutex<Option<String>>>,
 }
 
 impl Default for AppState {
@@ -75,9 +81,9 @@ impl Default for AppState {
             current_activity: None,
             completed_activities: vec![],
             app_handle: None,
-            remote_access: std::sync::Arc::new(tokio::sync::Mutex::new(
-                RemoteAccessState::default(),
-            )),
+            remote_link_transition: std::sync::Arc::new(tokio::sync::Mutex::new(())),
+            remote_access_notice: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
+            remote_access_pending_stop_warning: std::sync::Arc::new(tokio::sync::Mutex::new(None)),
         }
     }
 }

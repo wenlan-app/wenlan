@@ -8,8 +8,9 @@
 //! success), then POST /api/sources/{id}/sync, then render the returned stats
 //! and, when the import left material no page uses yet (GET /api/steep/new),
 //! one line naming the next step for the mode Wenlan is in.
-//! An OKF bundle lands in the Space sent by the client's Space header, else
-//! the default Space. No DB access, no new endpoints (per AGENTS.md crate
+//! The pages land in the Space sent by the client's Space header (`--space`).
+//! Without one, an OKF bundle lands in the default Space and a folder's pages
+//! stay unfiled. No DB access, no new endpoints (per AGENTS.md crate
 //! boundaries).
 
 use anyhow::{Context, Result};
@@ -18,20 +19,32 @@ use std::path::PathBuf;
 
 use crate::client::{SyncStats, WenlanClient};
 use crate::output::{print_json, ResolvedFormat};
+use wenlan_types::sources::Source;
 
 #[derive(clap::Subcommand)]
 pub enum SourcesCommand {
+    /// Print the text of one saved file or webpage (the read_source tool). Needs --space.
+    Read(super::page_tools::ReadSourceArgs),
     /// Add a folder or file source and sync it now.
     Add {
         /// Path to a directory or file to add as a source.
         path: PathBuf,
         /// Kind of source. `okf` imports an OKF bundle (for example an
-        /// OpenWiki folder) into one Space; pass --space to choose it.
+        /// OpenWiki folder). Pass --space to put the pages in one Space.
         #[arg(long = "type", value_enum, default_value_t = SourceKind::Directory)]
         source_type: SourceKind,
     },
+    /// Stop reading a folder or file source (what it already brought in stays),
+    /// or delete Wenlan's saved copy of a link. Asks first.
+    Remove {
+        /// The source's folder or file path, or its name; or a saved link.
+        source: String,
+        /// Do not ask.
+        #[arg(short = 'y', long)]
+        yes: bool,
+    },
     /// Save one document read elsewhere (an email, a Notion or Drive page, a
-    /// Slack thread, an article) with its link, so notes cite the original.
+    /// Slack thread, an article) with its link, so pages cite the original.
     /// Text comes from --file or stdin. Saving the same link again replaces
     /// the saved copy; Wenlan does not re-fetch the original.
     Save {
@@ -50,6 +63,14 @@ pub enum SourcesCommand {
         /// Refuse if this link is already saved instead of replacing it.
         #[arg(long)]
         create_only: bool,
+    },
+    /// What your AI tools remember: what Claude Code and Codex keep on this
+    /// computer, brought into Wenlan (start, stop, undo, follow). Without a
+    /// command, says what came in.
+    #[command(name = "ai-memory")]
+    AiMemory {
+        #[command(subcommand)]
+        action: Option<super::ai_memory::AiMemoryAction>,
     },
 }
 
@@ -71,15 +92,121 @@ impl SourceKind {
     }
 }
 
+/// The registered source `wanted` names: by its path, its folder name or its
+/// id. A name two sources share is refused, never guessed.
+fn find_source<'a>(sources: &'a [Source], wanted: &str) -> Result<&'a Source, String> {
+    let wanted_path = wanted.trim_end_matches(['/', '\\']);
+    let matches: Vec<&Source> = sources
+        .iter()
+        .filter(|s| {
+            let path = s.path.to_string_lossy();
+            let path = path.trim_end_matches(['/', '\\']);
+            s.id == wanted
+                || path == wanted_path
+                || s.path
+                    .file_name()
+                    .is_some_and(|n| n.to_string_lossy() == wanted)
+        })
+        .collect();
+    match matches.as_slice() {
+        [one] => Ok(one),
+        [] => {
+            let known: Vec<String> = sources
+                .iter()
+                .map(|s| s.path.display().to_string())
+                .collect();
+            Err(if known.is_empty() {
+                format!("No source matches '{wanted}', and none is registered. `wenlan sources add <path>` adds one.")
+            } else {
+                format!(
+                    "No source matches '{wanted}'. Name one of: {}.",
+                    known.join(", ")
+                )
+            })
+        }
+        many => Err(format!(
+            "'{wanted}' names {} sources. Give the full path of one of: {}.",
+            many.len(),
+            many.iter()
+                .map(|s| s.path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )),
+    }
+}
+
+/// The saved copy of a link: a saved link is a `webpage` keyed by its link.
+async fn remove_saved_link(
+    client: &WenlanClient,
+    quiet: bool,
+    wanted: &str,
+    yes: bool,
+) -> Result<()> {
+    let files = client.list_indexed_files().await?;
+    let same = |link: &str| link.trim_end_matches('/') == wanted.trim_end_matches('/');
+    let Some(saved) = files.iter().find(|file| {
+        file.source == "webpage" && (same(&file.source_id) || file.url.as_deref().is_some_and(same))
+    }) else {
+        anyhow::bail!(
+            "No saved link matches '{wanted}'. Give the link as it was saved (`wenlan sources save` saves one)."
+        );
+    };
+    let question = format!(
+        "Delete Wenlan's saved copy of {wanted}? The link itself is not touched, and the copy cannot be brought back."
+    );
+    if !super::page_tools::confirm(&question, yes, "delete")? {
+        if !quiet {
+            println!("Nothing deleted.");
+        }
+        return Ok(());
+    }
+    client.delete_document("webpage", &saved.source_id).await?;
+    if !quiet {
+        println!("Deleted Wenlan's saved copy of {wanted}.");
+    }
+    Ok(())
+}
+
+async fn remove_source(client: &WenlanClient, quiet: bool, wanted: &str, yes: bool) -> Result<()> {
+    if wanted.starts_with("http://") || wanted.starts_with("https://") {
+        return remove_saved_link(client, quiet, wanted, yes).await;
+    }
+    let sources = client.list_sources().await?;
+    let source = find_source(&sources, wanted).map_err(anyhow::Error::msg)?;
+    let shown = source.path.display();
+    let question = format!(
+        "Stop reading {shown}? Files already taken in stay in Wenlan; this source stops syncing."
+    );
+    if !super::page_tools::confirm(&question, yes, "remove")? {
+        if !quiet {
+            println!("Nothing removed.");
+        }
+        return Ok(());
+    }
+    client.remove_source(&source.id).await?;
+    if !quiet {
+        println!("Stopped reading {shown}. Files already taken in stay in Wenlan.");
+    }
+    Ok(())
+}
+
 pub async fn run_sources(
     client: &WenlanClient,
     format: ResolvedFormat,
     quiet: bool,
     command: SourcesCommand,
+    space: Option<&str>,
 ) -> Result<()> {
     match command {
+        SourcesCommand::Read(_) => {
+            unreachable!("sources read returns before a daemon client is made")
+        }
         SourcesCommand::Add { path, source_type } => {
-            run(client, format, quiet, path, source_type).await
+            run_in_space(client, format, quiet, path, source_type, space).await
+        }
+        SourcesCommand::Remove { source, yes } => remove_source(client, quiet, &source, yes).await,
+        SourcesCommand::AiMemory { action } => {
+            super::ai_memory::run(client, format, quiet, action).await
         }
         SourcesCommand::Save {
             url,
@@ -133,7 +260,7 @@ pub async fn run_sources(
 }
 
 /// Validate `sources save` input. The link becomes the document's identity,
-/// and only an http(s) link lets a note's citation open the original.
+/// and only an http(s) link lets a page's citation open the original.
 fn save_request(
     url: String,
     title: String,
@@ -174,12 +301,7 @@ fn save_request(
 }
 
 fn is_conflict(error: &anyhow::Error) -> bool {
-    error.chain().any(|cause| {
-        cause
-            .downcast_ref::<reqwest::Error>()
-            .and_then(reqwest::Error::status)
-            == Some(reqwest::StatusCode::CONFLICT)
-    })
+    crate::client::refusal_status(error) == Some(reqwest::StatusCode::CONFLICT)
 }
 
 pub async fn run(
@@ -189,13 +311,31 @@ pub async fn run(
     path: PathBuf,
     source_type: SourceKind,
 ) -> Result<()> {
+    run_in_space(client, format, quiet, path, source_type, None).await
+}
+
+/// [`run`] for a client that sends `space` as its Space header, so a
+/// source added before under another Space gets one line saying where its
+/// pages stay.
+async fn run_in_space(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    quiet: bool,
+    path: PathBuf,
+    source_type: SourceKind,
+    space: Option<&str>,
+) -> Result<()> {
     // Resolve to an absolute, canonical path so the daemon stores a stable key
     // and an idempotent re-run matches the existing registration.
     let abs = std::fs::canonicalize(&path)
         .with_context(|| format!("resolving path: {}", path.display()))?;
     let abs_str = abs.to_string_lossy().to_string();
 
-    let id = register_source(client, source_type, &abs_str).await?;
+    let source = register_source(client, source_type, &abs_str).await?;
+    if let Some(line) = earlier_space_line(space, source.space.as_deref()) {
+        eprintln!("wenlan: {line}");
+    }
+    let id = source.id;
     let stats = client.sync_source(&id).await?;
 
     if quiet {
@@ -232,8 +372,24 @@ fn next_step_line(background: bool, waiting: Option<u32>) -> Option<&'static str
     })
 }
 
+/// One line when `--space` named a Space but the source was added before
+/// with another one (or none): its pages stay where they are.
+fn earlier_space_line(requested: Option<&str>, registered: Option<&str>) -> Option<String> {
+    let requested = requested.map(str::trim).filter(|space| !space.is_empty())?;
+    if registered == Some(requested) {
+        return None;
+    }
+    Some(match registered {
+        Some(earlier) => {
+            format!("this source was added before to Space \"{earlier}\"; its pages stay there")
+        }
+        None => "this source was added before without a Space; its pages stay in Uncategorized"
+            .to_string(),
+    })
+}
+
 /// Register `abs_path` as a source of `source_type`, idempotently, returning
-/// its id.
+/// it.
 ///
 /// The happy path is a single POST /api/sources. If the path is already
 /// registered the POST fails (the daemon rejects a duplicate), so we recover
@@ -244,9 +400,9 @@ async fn register_source(
     client: &WenlanClient,
     source_type: SourceKind,
     abs_path: &str,
-) -> Result<String> {
+) -> Result<Source> {
     match client.add_source(source_type.as_str(), abs_path).await {
-        Ok(source) => Ok(source.id),
+        Ok(source) => Ok(source),
         Err(add_err) => {
             let existing = client.list_sources().await.ok().and_then(|sources| {
                 sources
@@ -254,7 +410,7 @@ async fn register_source(
                     .find(|s| s.path.to_string_lossy() == abs_path)
             });
             match existing {
-                Some(s) => Ok(s.id),
+                Some(s) => Ok(s),
                 None => Err(add_err),
             }
         }
@@ -313,6 +469,20 @@ mod tests {
             queued_files: None,
             waiting_files: None,
         }
+    }
+
+    #[test]
+    fn re_adding_under_another_space_says_where_the_pages_stay() {
+        assert_eq!(earlier_space_line(None, Some("work")), None);
+        assert_eq!(earlier_space_line(Some("work"), Some("work")), None);
+        assert_eq!(
+            earlier_space_line(Some("work"), Some("home")).as_deref(),
+            Some("this source was added before to Space \"home\"; its pages stay there")
+        );
+        assert_eq!(
+            earlier_space_line(Some("work"), None).as_deref(),
+            Some("this source was added before without a Space; its pages stay in Uncategorized")
+        );
     }
 
     #[test]

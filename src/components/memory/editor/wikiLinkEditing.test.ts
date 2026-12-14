@@ -2,9 +2,9 @@
 import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ensureSyntaxTree, forceParsing, syntaxTree, syntaxTreeAvailable } from "@codemirror/language";
 import { markdown } from "@codemirror/lang-markdown";
-import { EditorState } from "@codemirror/state";
+import { EditorState, StateEffect } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { setWritingCompositionActive } from "./writingPresentation";
+import { setWritingCompositionActive, writingPresentation } from "./writingPresentation";
 import { createWikiLinkEditing, parseMemoryIdReferences, parseResolvedWikiLinks, setResolvedWikiLinkTargets, setEditorReferenceContext, type EditorReferenceContext } from "./wikiLinkEditing";
 import { installCodeMirrorDomPolyfills } from "./editorTestUtils";
 
@@ -31,6 +31,17 @@ function make(source: string, initialTargets: ReadonlyMap<string, string> = targ
 }
 
 describe("wiki link editing", () => {
+  it("keeps the heading a link opens its page at", () => {
+    const targets = new Map([["book", "p-book"]]);
+    const [withHeading, plain, aliased] = parseResolvedWikiLinks(
+      "[[Book#Third chapter]] [[Book]] [[Book# Part two |there]]",
+      targets,
+    );
+    expect(withHeading).toMatchObject({ targetLabel: "Book", displayText: "Book", heading: "Third chapter" });
+    expect(plain.heading).toBeUndefined();
+    expect(aliased).toMatchObject({ displayText: "there", heading: "Part two" });
+  });
+
   it("waits for a complete Markdown tree before exposing wiki links", () => {
     const codeLinks = Array.from({ length: 400 }, () => "[[Target]]").join("\n");
     const source = ["[[Target]]", "", "```md", codeLinks, "```"].join("\n");
@@ -101,7 +112,7 @@ describe("wiki link editing", () => {
 
   it("parses target, alias and heading while requiring an exact resolved map entry", () => {
     expect(parseResolvedWikiLinks("[[ Target #walk | Read this ]] [[Target]] [[Missing]]", targets)).toEqual([
-      { from: 18, to: 27, tokenFrom: 0, tokenTo: 30, targetLabel: "Target", displayText: "Read this" },
+      { from: 18, to: 27, tokenFrom: 0, tokenTo: 30, targetLabel: "Target", displayText: "Read this", heading: "walk" },
       { from: 33, to: 39, tokenFrom: 31, tokenTo: 41, targetLabel: "Target", displayText: "Target" },
     ]);
   });
@@ -159,6 +170,15 @@ describe("wiki link editing", () => {
     expect(missing.textContent).toBe("the retro");
     expect(missing.getAttribute("title")).toBe("No page yet");
     expect(view.contentDOM.querySelectorAll("a")).toHaveLength(0);
+    expect(view.state.doc.toString()).toBe(source);
+  });
+
+  it("reads a plain link to a renamed page as its new name, leaving aliases and the stored text alone", () => {
+    const source = "Read [[Target]] or [[Target|my shorthand]].";
+    const { view } = make(source, targets, { pageTitles: new Map([["page-target", "Renamed target"]]) });
+    const anchors = [...view.contentDOM.querySelectorAll<HTMLAnchorElement>("a[data-wiki-page-id]")];
+    expect(anchors.map((anchor) => anchor.textContent)).toEqual(["Renamed target", "my shorthand"]);
+    expect(anchors[0].getAttribute("aria-label")).toBe("Renamed target");
     expect(view.state.doc.toString()).toBe(source);
   });
 
@@ -239,6 +259,37 @@ describe("wiki link editing", () => {
     expect(onActivate).toHaveBeenCalledWith("page-target", anchor);
     expect(view.state.doc.toString()).toBe(source);
     expect(view.contentDOM.textContent).toContain(source);
+  });
+
+  it("holds a shortened path still while clicking a citation on the same line", () => {
+    const source = "Check `docs/release/notes.md` for the details [1].";
+    const citation = { occurrence: 1, marker: 1, source_kind: "memory" as const, locator: "m", score: 0, status: "unevaluated" as const, scope: "sentence" as const, historical: true };
+    const { view, onReferenceActivate } = make(source, targets, { citations: [citation] });
+    view.dispatch({ effects: StateEffect.appendConfig.of(writingPresentation()) });
+    const anchor = view.contentDOM.querySelector<HTMLAnchorElement>("a.cm-citation-link")!;
+    const path = () => view.contentDOM.querySelector(".cm-writing-file-path");
+    expect(path()).toHaveTextContent("notes.md");
+    anchor.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    view.focus();
+    view.dispatch({ effects: setEditorReferenceContext({ citations: [citation], sourcesLoading: false }) });
+    view.dispatch({ selection: { anchor: source.indexOf("[1]") } });
+    expect(path()).toHaveTextContent("notes.md");
+    anchor.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
+    anchor.click();
+    expect(onReferenceActivate).toHaveBeenCalledOnce();
+    expect(path()).toBeNull();
+    expect(view.state.doc.toString()).toBe(source);
+  });
+
+  it("does not follow a reference retargeted during a press", () => {
+    const { view, onActivate } = make("See [[Target]]");
+    const anchor = view.contentDOM.querySelector<HTMLAnchorElement>("a[data-wiki-page-id]")!;
+    anchor.dispatchEvent(new MouseEvent("pointerdown", { bubbles: true, button: 0 }));
+    view.dispatch({ effects: setResolvedWikiLinkTargets(new Map([["target", "other"]])) });
+    anchor.dispatchEvent(new MouseEvent("pointerup", { bubbles: true, button: 0 }));
+    anchor.click();
+    expect(onActivate).not.toHaveBeenCalled();
+    expect(view.contentDOM.querySelector("a[data-wiki-page-id]")).toHaveAttribute("data-wiki-page-id", "other");
   });
 
   it("preserves a drag selection and removes document pointer listeners when the editor is destroyed", () => {
@@ -394,6 +445,15 @@ describe("canonical references share editor behavior", () => {
     view.dispatch({ effects: setEditorReferenceContext({ citations: [] }) });
     expect(view.contentDOM.querySelector("a[data-inline-reference-key]")).toBeNull();
     expect(view.state.doc.toString()).toBe(source);
+  });
+
+  it("UX-WHO-11 gives no unconfirmed mark to a historical citation", () => {
+    const source = "content [1].";
+    const citations = [{ occurrence: 1, marker: 1, source_kind: "memory" as const, locator: "m-1", score: 0.1, status: "unverified" as const, scope: "sentence" as const, historical: true }];
+    const { view } = make(source, targets, { citations });
+    const link = view.contentDOM.querySelector<HTMLAnchorElement>("a[data-inline-reference-key]");
+    expect(link).not.toBeNull();
+    expect(link).not.toHaveClass("reference-link--unverified");
   });
 
   it("keeps unchecked citation links actionable and labels them as unchecked", () => {

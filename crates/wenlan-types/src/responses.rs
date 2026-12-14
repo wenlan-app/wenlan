@@ -125,6 +125,11 @@ pub struct ConfirmResponse {
     /// `true` so a newer client reads an older daemon's 200 as a real update.
     #[serde(default = "crate::requests::default_true")]
     pub updated: bool,
+    /// After the one-time rule move, an AI tool's confirm of a preference
+    /// leaves the memory unconfirmed and proposes it as a rule instead: the
+    /// id of that plan, which the person confirms in the Wenlan app.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rule_plan: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -428,6 +433,9 @@ pub struct FilesMirrorStatus {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct SearchResponse {
+    /// At most `limit` results. The person's own memory search adds up to
+    /// `limit` held memories after them, each with `on_hold` set and scored
+    /// below every other result (UX-MEM-7); no other caller gets those.
     pub results: Vec<SearchResult>,
     pub took_ms: f64,
     /// Distilled pages surfaced by the shared visibility gate on `/api/search`.
@@ -615,6 +623,33 @@ pub struct RenamePageResponse {
     /// does not edit, or a page that changed while its links were updated.
     #[serde(default)]
     pub links_not_updated: u32,
+}
+
+/// The member's view of [`RenamePageResponse`]: the same fields, read back
+/// with unknown fields refused, so the team server and the hosted MCP tool
+/// share one closed shape.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MemberRenamePageResponse {
+    pub id: String,
+    pub title: String,
+    pub version: i64,
+    pub links_updated: u32,
+    pub links_pending_review: u32,
+    pub links_not_updated: u32,
+}
+
+impl From<RenamePageResponse> for MemberRenamePageResponse {
+    fn from(result: RenamePageResponse) -> Self {
+        Self {
+            id: result.id,
+            title: result.title,
+            version: result.version,
+            links_updated: result.links_updated,
+            links_pending_review: result.links_pending_review,
+            links_not_updated: result.links_not_updated,
+        }
+    }
 }
 
 /// Result of restoring the original archived page, without returning prose.
@@ -845,6 +880,10 @@ pub struct SearchPagesResponse {
 pub struct PageInventoryEntry {
     #[serde(flatten)]
     pub page: Page,
+    /// Verified navigation targets for historical citations outside the
+    /// live source list. Only a full detail read can populate this field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub detached_memory_ids: Vec<String>,
     /// Live Markdown path relative to the configured Wiki root, never an absolute
     /// path. `None` means no matching live file was verified. Older daemons omit
     /// this field; neither a page title nor a projection-state entry proves it.
@@ -1011,6 +1050,9 @@ pub struct ConfigResponse {
     pub clipboard_enabled: bool,
     pub screen_capture_enabled: bool,
     pub remote_access_enabled: bool,
+    /// Surface preference (`app` or `web`); unknown stored values are unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_in: Option<String>,
     /// Anthropic model used for fast/routine tasks (e.g. classification, tagging).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub routine_model: Option<String>,
@@ -1049,6 +1091,15 @@ pub struct ConfigResponse {
     /// reads false.
     #[serde(default)]
     pub chat_check_enabled: bool,
+    /// Whether the opt-in Space working-rules experiment is enabled.
+    #[serde(default)]
+    pub skills_from_library: bool,
+    /// Whether the weekly pass that turns repeats into rules is on.
+    #[serde(default)]
+    pub weekly_rules_enabled: bool,
+    /// Each Space's pages in a folder of its own: `None` = not asked yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_folders: Option<bool>,
 }
 
 // ===== On-device model =====
@@ -1102,6 +1153,12 @@ pub struct IndexedFilesResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct DeleteCountResponse {
     pub deleted: usize,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub kept_on_hold: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 // ===== Entity / Observation =====
@@ -1258,6 +1315,10 @@ pub struct ManualPageWriteResponse {
     /// was confirmed with the save.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub basis_confirm: Option<crate::page_basis::BasisConfirmOutcome>,
+    /// AI tools whose rule file this save left as it is, because each needs
+    /// review first; every other tool got the rule change (UX-SKILL-39).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_tools: Vec<crate::personal_rules::SkippedTool>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -1288,6 +1349,8 @@ pub struct PageDraftResponse {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MemoryDetailResponse {
     pub memory: Option<MemoryItem>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub also_from: Vec<String>,
 }
 
 /// Detailed chunk-level view of a stored memory, returned by `/api/chunks/{source_id}`.
@@ -1569,6 +1632,41 @@ pub struct PageChangelogEntry {
     pub restored_from: Option<i64>,
 }
 
+impl PageChangelogEntry {
+    /// Every reader of a page's stored changelog parses it here, so one old
+    /// entry never takes the whole history down. The nightly "How I work"
+    /// write once stored `{"timestamp","edited_by","summary"}` with no
+    /// `version` or `at`: `timestamp` stands in for `at` and `summary` for
+    /// `delta_summary`. An entry that names no version is left out, since
+    /// which version it describes cannot be known from the entry alone.
+    /// Only a changelog that is not a JSON array at all is an error.
+    pub fn parse_changelog(raw: &str) -> Result<Vec<Self>, serde_json::Error> {
+        let raw = raw.trim();
+        if raw.is_empty() {
+            return Ok(Vec::new());
+        }
+        let values: Vec<serde_json::Value> = serde_json::from_str(raw)?;
+        Ok(values
+            .into_iter()
+            .filter_map(|mut value| {
+                if let Some(entry) = value.as_object_mut() {
+                    if !entry.contains_key("at") {
+                        if let Some(at) = entry.get("timestamp").cloned() {
+                            entry.insert("at".into(), at);
+                        }
+                    }
+                    if !entry.contains_key("delta_summary") {
+                        if let Some(summary) = entry.get("summary").cloned() {
+                            entry.insert("delta_summary".into(), summary);
+                        }
+                    }
+                }
+                serde_json::from_value(value).ok()
+            })
+            .collect())
+    }
+}
+
 /// Response envelope for `/api/pages/{id}/revisions`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ListPageRevisionsResponse {
@@ -1596,6 +1694,11 @@ pub enum PageHistoryKind {
     /// A page this one relies on (its basis) got a new version. Derived from
     /// that page's own writes; this page did not change.
     SourceUpdate,
+    /// The page was archived. `edited_by` names who did it, in the writer
+    /// vocabulary; absent when it was not recorded.
+    Archived,
+    /// The page was put back from the archive. `edited_by` as for `Archived`.
+    Restored,
 }
 
 /// The page a [`PageHistoryKind::SourceUpdate`] is about.
@@ -1724,6 +1827,26 @@ pub enum ProposalAction {
     Unknown,
 }
 
+/// Whether a queue action is the person's own decision. Everything else
+/// Wenlan finds (fuzzy duplicate merges, new vocabulary terms, entity and
+/// memory-duplicate suggestions, cross-space links, source repair) is found,
+/// not applied: no decision, no safe Undo today. The one rule behind the
+/// daemon's review queue, Activity's "ready for review" and the AI-tool
+/// listing. (A Source repair review a pending repair is bound to is a decision
+/// too; the daemon adds it, as only it can see the repair store.) The app's
+/// `reviewDisposition.ts` pins its own copy of this list to this one.
+pub fn is_review_decision(action: &str) -> bool {
+    matches!(
+        action,
+        "detect_contradiction"
+            | "relation_conflict"
+            | "page_merge"
+            | "page_keep_or_archive"
+            | "source_classification"
+            | "research_dispute"
+    )
+}
+
 #[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum RefinementCardAction {
@@ -1774,6 +1897,12 @@ pub enum RefinementPayload {
     PageMerge {
         left_page_id: String,
         right_page_id: String,
+        /// Page names, added by the daemon when the queue is listed so a card
+        /// can name its pages without fetching each one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        left_title: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        right_title: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         similarity: Option<f64>,
         source_overlap: usize,
@@ -1786,6 +1915,9 @@ pub enum RefinementPayload {
     },
     PageKeepOrArchive {
         page_id: String,
+        /// Page name, added by the daemon when the queue is listed.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        page_title: Option<String>,
         source_count: usize,
         allowed_actions: Vec<RefinementCardAction>,
     },
@@ -1951,6 +2083,7 @@ mod refinement_wire_tests {
         match parsed {
             RefinementPayload::PageKeepOrArchive {
                 ref page_id,
+                page_title: _,
                 source_count,
                 ref allowed_actions,
             } => {
@@ -2185,6 +2318,15 @@ pub struct PendingRevisionItem {
     /// memory-target revisions.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub review_reason: Option<String>,
+    /// With `review_reason` `follows`: the title of the page this locked
+    /// page follows, whose change the card brings in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub follows_title: Option<String>,
+    /// The member of a shared Space whose change this card is
+    /// (`shared_ai:<member>` or `shared_person:<member>`), so the card can
+    /// name them. None for every card made on this computer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_by: Option<String>,
 }
 
 /// Response returned by `POST /api/memory/revision/{id}/accept`.
@@ -2195,6 +2337,10 @@ pub struct RevisionAcceptResponse {
     pub target_source_id: String,
     pub revision_source_id: String,
     pub wrote: bool,
+    /// AI tools whose rule file this change left as it is, because each
+    /// needs review first; every other tool got the rule change (UX-SKILL-39).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_tools: Vec<crate::personal_rules::SkippedTool>,
 }
 
 /// Response returned by `POST /api/memory/revision/{id}/dismiss`.
@@ -2229,11 +2375,34 @@ mod mutation_response_tests {
             target_source_id: "mem_target".into(),
             revision_source_id: "mem_rev".into(),
             wrote: true,
+            skipped_tools: Vec::new(),
         };
         assert_eq!(
             serde_json::to_string(&r).unwrap(),
             r#"{"target_source_id":"mem_target","revision_source_id":"mem_rev","wrote":true}"#
         );
+    }
+
+    /// A rule change that left a tool as it is names that tool (UX-SKILL-39).
+    #[test]
+    fn revision_accept_response_names_a_skipped_tool() {
+        let r = RevisionAcceptResponse {
+            target_source_id: "mem_target".into(),
+            revision_source_id: "mem_rev".into(),
+            wrote: true,
+            skipped_tools: vec![crate::personal_rules::SkippedTool {
+                tool: "codex".into(),
+                reason: "Review Codex first.".into(),
+                reason_code: None,
+            }],
+        };
+        let json = serde_json::to_string(&r).unwrap();
+        assert!(
+            json.ends_with(r#""skipped_tools":[{"tool":"codex","reason":"Review Codex first."}]}"#),
+            "{json}"
+        );
+        let back: RevisionAcceptResponse = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.skipped_tools.len(), 1);
     }
 
     #[test]
@@ -2549,6 +2718,8 @@ mod tests {
             target_kind: RevisionTargetKind::Memory,
             grounded_in: None,
             review_reason: None,
+            follows_title: None,
+            edited_by: None,
         };
         let json = serde_json::to_value(&item).unwrap();
         assert_eq!(json["target_source_id"], "mem_target");
@@ -2573,6 +2744,8 @@ mod tests {
             target_kind: RevisionTargetKind::Page,
             grounded_in: None,
             review_reason: None,
+            follows_title: None,
+            edited_by: None,
         };
         let json = serde_json::to_value(&page_item).unwrap();
         assert_eq!(json["target_kind"], "page");
@@ -2628,6 +2801,44 @@ mod tests {
             (new.char_delta, new.sources_added, new.sources_removed),
             (Some(-4), Some(1), Some(0))
         );
+    }
+
+    /// UX-HIST-1: a changelog holding the old nightly "How I work" entry
+    /// (`timestamp`, `summary`, no `version` or `at`) still parses; the
+    /// entries around it are kept whole.
+    #[test]
+    fn ux_hist_1_a_legacy_nightly_rules_entry_does_not_break_the_changelog() {
+        let raw = r#"[
+            {"version":2,"at":10,"edited_by":"agent_refresh","delta_summary":"accepted"},
+            {"timestamp":20,"edited_by":"agent_refresh","summary":"Wenlan maintained approved working rules"},
+            {"version":3,"timestamp":30,"edited_by":"agent_refresh","summary":"kept"},
+            {"version":4,"at":40,"edited_by":"manual_edit"}
+        ]"#;
+        let entries = PageChangelogEntry::parse_changelog(raw).unwrap();
+        let shape: Vec<_> = entries
+            .iter()
+            .map(|e| {
+                (
+                    e.version,
+                    e.at,
+                    e.edited_by.as_str(),
+                    e.delta_summary.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            shape,
+            [
+                (2, 10, "agent_refresh", Some("accepted")),
+                (3, 30, "agent_refresh", Some("kept")),
+                (4, 40, "manual_edit", None),
+            ]
+        );
+        assert!(PageChangelogEntry::parse_changelog("").unwrap().is_empty());
+        assert!(PageChangelogEntry::parse_changelog("[]")
+            .unwrap()
+            .is_empty());
+        assert!(PageChangelogEntry::parse_changelog("{not json").is_err());
     }
 }
 
@@ -2935,6 +3146,7 @@ mod manual_page_projection_compatibility_tests {
             ok: true,
             projection_status: PageProjectionStatus::Pending,
             projection_error: Some("external edit preserved".into()),
+            skipped_tools: Vec::new(),
         };
         let json = serde_json::to_value(response).unwrap();
         let old: PageWriteResponse = serde_json::from_value(json.clone()).unwrap();
@@ -2988,6 +3200,18 @@ mod page_write_response_warnings_tests {
         let value = serde_json::to_value(&warned).unwrap();
         assert_eq!(value["warnings"][0], "code_basis was not recorded");
     }
+}
+
+/// `GET /api/fs/folder-check?path=…`: what is at a path the person typed on
+/// the owner's web build, which has no folder dialog. `path` is the absolute,
+/// resolved path (a leading `~` expanded, links followed) when something is
+/// there, and `null` when nothing is.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct FolderCheckResponse {
+    pub exists: bool,
+    pub is_dir: bool,
+    pub path: Option<String>,
+    pub readable: bool,
 }
 
 #[cfg(test)]

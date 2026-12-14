@@ -7,28 +7,34 @@ use crate::{
 };
 use axum::{
     extract::{Path, Query, State},
-    http::HeaderMap,
-    response::Json,
+    http::{HeaderMap, HeaderValue},
+    response::{IntoResponse, Json, Response},
 };
 use std::{future::Future, sync::Arc};
-use wenlan_core::{db::MemoryDB, read_scope::ReadScope};
+use wenlan_core::{
+    db::{BriefUpdateOutcome, MemoryDB},
+    read_scope::ReadScope,
+};
 use wenlan_types::{
     BriefHistoryResponse, BriefReadRequest, BriefReadResponse, BriefReadState, BriefRelatedContext,
-    BriefUpdateReceipt, BriefUpdateRequest, BriefVersionResponse, SearchResult,
+    BriefUpdateRequest, BriefVersionResponse, SearchResult,
 };
 
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
     router
         .route(
             "/api/brief",
-            post(handle_read_brief).patch(handle_update_brief),
+            crate::route_registry::member_post(handle_read_brief).patch(handle_update_brief),
         )
         .route("/api/brief/history", get(handle_brief_history))
+        .route("/api/brief/plain", get(handle_brief_plain))
         .route("/api/brief/history/{version}", get(handle_brief_version))
+        .route("/api/handoff", post(handle_handoff))
 }
 
 const HISTORY_DEFAULT_LIMIT: usize = 20;
 const HISTORY_MAX_LIMIT: usize = 200;
+pub(crate) const OPERATION_OUTCOME_HEADER: &str = "x-wenlan-operation-outcome";
 
 #[derive(Debug, serde::Deserialize)]
 pub struct BriefHistoryQuery {
@@ -52,9 +58,9 @@ async fn resolve_space(
 
     if let Some(name) = selected {
         return db
-            .get_space(name)
+            .brief_space_name(name)
             .await?
-            .map(|space| Some(space.name))
+            .map(Some)
             .ok_or_else(|| ServerError::ValidationError(format!("unknown Space: {name}")));
     }
 
@@ -97,7 +103,11 @@ pub async fn handle_read_brief(
     SpaceHeader(header_space): SpaceHeader,
     view: crate::truth_guard::TruthView,
     Json(request): Json<BriefReadRequest>,
-) -> Result<Json<BriefReadResponse>, ServerError> {
+) -> Result<
+    crate::member_view::PageResponse<BriefReadResponse, crate::member_view::MemberBrief>,
+    ServerError,
+> {
+    use crate::member_view::{MemberBrief, MemberBriefContext, PageResponse};
     // A topic turns the Brief read into one authoritative related-context
     // search. The legacy `/api/context` adapter delegates here, so recording
     // at this shared boundary covers both APIs exactly once.
@@ -111,8 +121,46 @@ pub async fn handle_read_brief(
         let state = state.read().await;
         state.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    // Counts only, no page content, so every answer below carries it, the
-    // unresolved one included: a new user's folder is rarely a project.
+    if !crate::team_actor::can_read_private_memories(&headers) {
+        // The host's handoff and backlog live in its local Brief. Only the
+        // optional topic search has a published page source for members.
+        let pinned = crate::team_actor::required_space(header_space.as_deref())?;
+        let space = resolve_space(&db, Some(pinned), Some(pinned)).await?;
+        let related_context = match space.as_ref() {
+            Some(space) => {
+                let scope = ReadScope::Space(space.clone());
+                related_context_if_requested(request.topic.as_deref(), |query| async move {
+                    crate::page_routes::search_hosted_page_hits(
+                        &db,
+                        &query,
+                        RELATED_CONTEXT_LIMIT,
+                        &scope,
+                        &view.grant,
+                    )
+                    .await
+                })
+                .await?
+                .map(|context| MemberBriefContext {
+                    query: context.query,
+                    results: context
+                        .results
+                        .into_iter()
+                        .map(wenlan_types::member_view::MemberSearchHit::from_page_hit)
+                        .collect(),
+                })
+            }
+            None => None,
+        };
+        return Ok(PageResponse::Member(MemberBrief {
+            state: if space.is_some() {
+                BriefReadState::BriefNotCreated
+            } else {
+                BriefReadState::SpaceNotResolved
+            },
+            space,
+            related_context,
+        }));
+    }
     let getting_started = match wenlan_core::steep_new::getting_started(&db).await {
         Ok(getting_started) => getting_started,
         Err(error) => {
@@ -120,9 +168,9 @@ pub async fn handle_read_brief(
             None
         }
     };
-    let Some(space) = resolve_space(&db, request.space.as_deref(), header_space.as_deref()).await?
-    else {
-        return Ok(Json(BriefReadResponse {
+    let selected = request.space.as_deref();
+    let Some(space) = resolve_space(&db, selected, header_space.as_deref()).await? else {
+        return Ok(PageResponse::Local(BriefReadResponse {
             state: BriefReadState::SpaceNotResolved,
             space: None,
             brief: None,
@@ -132,10 +180,10 @@ pub async fn handle_read_brief(
             getting_started,
         }));
     };
-    let Some(brief) = db.get_brief_by_space_name(&space).await? else {
+    let Some(mut brief) = db.get_brief_by_space_name(&space).await? else {
         let (code_basis_pending, code_basis_pending_explained) =
             code_basis_pending_for(&db, &space).await;
-        return Ok(Json(BriefReadResponse {
+        return Ok(PageResponse::Local(BriefReadResponse {
             state: BriefReadState::BriefNotCreated,
             space: Some(space),
             brief: None,
@@ -145,6 +193,17 @@ pub async fn handle_read_brief(
             getting_started,
         }));
     };
+
+    let requested_item = request
+        .item
+        .as_deref()
+        .map(str::trim)
+        .filter(|item| !item.is_empty());
+    for item in brief.active.iter_mut().chain(brief.backlog.iter_mut()) {
+        if requested_item != Some(item.id.as_str()) {
+            item.details = None;
+        }
+    }
 
     let legacy_context_limit = request
         .legacy_context_limit
@@ -167,6 +226,7 @@ pub async fn handle_read_brief(
                 )
                 .await
                 .map_err(|error| ServerError::SearchFailed(error.to_string()))?;
+            let results = crate::memory_routes::current_only(results);
             // Only the page-channel rows are page-bearing. Handing the whole
             // batch to the adapter would key memory rows by a memory id, which
             // no page grant covers, and drop legitimate results.
@@ -237,7 +297,17 @@ pub async fn handle_read_brief(
         wenlan_core::db::sessions::session_read_space_of(Some(&space)).into(),
     );
 
-    Ok(Json(BriefReadResponse {
+    if let Some(related) = &related_context {
+        let ids = related
+            .results
+            .iter()
+            .filter(|r| r.source == "memory")
+            .map(|r| r.source_id.clone())
+            .collect::<Vec<_>>();
+        crate::memory_routes::record_served_points(&db, &headers, None, &ids).await;
+    }
+
+    Ok(PageResponse::Local(BriefReadResponse {
         state: BriefReadState::Ready,
         space: Some(space),
         brief: Some(brief),
@@ -283,7 +353,7 @@ pub async fn handle_update_brief(
     State(state): State<SharedState>,
     headers: HeaderMap,
     Json(request): Json<BriefUpdateRequest>,
-) -> Result<Json<BriefUpdateReceipt>, ServerError> {
+) -> Result<Response, ServerError> {
     let (db, status_root, projection_lock) = {
         let state = state.read().await;
         (
@@ -293,9 +363,20 @@ pub async fn handle_update_brief(
         )
     };
     let session = crate::session_routes::extract_session_ref(&headers);
-    let mut receipt = db
-        .apply_brief_update_in_session(&request, session.as_ref())
+    let outcome = db
+        .apply_brief_update_in_session_outcome(&request, session.as_ref())
         .await?;
+    let mut receipt = match outcome {
+        BriefUpdateOutcome::Applied(receipt) => receipt,
+        BriefUpdateOutcome::Duplicate(receipt) => {
+            let mut response = Json(receipt).into_response();
+            response.headers_mut().insert(
+                OPERATION_OUTCOME_HEADER,
+                HeaderValue::from_static("duplicate"),
+            );
+            return Ok(response);
+        }
+    };
     let _projection_guard = projection_lock.lock().await;
 
     match (
@@ -318,7 +399,17 @@ pub async fn handle_update_brief(
         ),
     }
 
-    Ok(Json(receipt))
+    Ok(Json(receipt).into_response())
+}
+
+/// POST /api/handoff — the canonical Brief write verb. `PATCH /api/brief`
+/// remains a compatibility route and calls the same implementation.
+pub async fn handle_handoff(
+    state: State<SharedState>,
+    headers: HeaderMap,
+    request: Json<wenlan_types::HandoffRequest>,
+) -> Result<Response, ServerError> {
+    handle_update_brief(state, headers, request).await
 }
 
 /// GET /api/brief/history — successful Brief updates for the resolved Space,
@@ -373,9 +464,161 @@ pub async fn handle_brief_version(
         })
 }
 
+/// The plain lines that still describe the Brief as it is now. A line is kept
+/// while its item has not changed since the night wrote it (the Brief version
+/// moving on for other items does not matter); an item changed or added after
+/// that is left out, so the page shows the Brief's own words for it. The
+/// summary is kept unless a handoff has been written since.
+fn fresh_plain(
+    plain: wenlan_core::brief_plain::BriefPlain,
+    brief: &wenlan_types::Brief,
+) -> (Option<String>, std::collections::BTreeMap<String, String>) {
+    let written_at = plain.written_at;
+    let lines = plain
+        .lines
+        .into_iter()
+        .filter(|(id, _)| {
+            brief
+                .active
+                .iter()
+                .chain(brief.backlog.iter())
+                .find(|item| &item.id == id)
+                .is_some_and(|item| item.updated_at.max(item.added_at) <= written_at)
+        })
+        .collect();
+    let summary_current = plain.brief_version == brief.version
+        || brief.last_handoff_at.is_none_or(|at| at <= written_at);
+    (plain.summary.filter(|_| summary_current), lines)
+}
+
+/// The person-facing words for active items that have no plain line.
+fn fallback_lines(
+    brief: &wenlan_types::Brief,
+    lines: &std::collections::BTreeMap<String, String>,
+) -> std::collections::BTreeMap<String, String> {
+    brief
+        .active
+        .iter()
+        .filter(|item| !lines.contains_key(&item.id))
+        .map(|item| {
+            (
+                item.id.clone(),
+                wenlan_core::brief_text::plain_fallback(&item.text, 80),
+            )
+        })
+        .filter(|(_, line)| !line.is_empty())
+        .collect()
+}
+
+/// GET /api/brief/plain — the plain lines the night wrote for the resolved
+/// Space's Brief (UX-SPACE-2), for the Space's page. Each line is served while
+/// its item is unchanged since the night wrote it, even when the Brief's
+/// version has moved on; changed or new items fall back to the Brief's words.
+pub async fn handle_brief_plain(
+    State(state): State<SharedState>,
+    SpaceHeader(header_space): SpaceHeader,
+    Query(query): Query<BriefHistoryQuery>,
+) -> Result<Json<wenlan_types::BriefPlainView>, ServerError> {
+    let db = {
+        let state = state.read().await;
+        state.db.clone().ok_or(ServerError::DbNotInitialized)?
+    };
+    let Some(space) = resolve_space(&db, query.space.as_deref(), header_space.as_deref()).await?
+    else {
+        return Ok(Json(wenlan_types::BriefPlainView::default()));
+    };
+    let Some(record) = db.get_space(&space).await? else {
+        return Ok(Json(wenlan_types::BriefPlainView::default()));
+    };
+    let brief = db.get_brief_by_space_name(&space).await?;
+    let plain = crate::brief_plain_night::load(&db, &record.id).await;
+    Ok(Json(match (plain, brief) {
+        (Some(plain), Some(brief)) => {
+            let brief_version = plain.brief_version;
+            let (summary, lines) = fresh_plain(plain, &brief);
+            // One cleaning, here: every shown line reads the same on the
+            // page and in the CLI, and no one cleans it a second time.
+            let summary = summary
+                .map(|s| wenlan_core::brief_text::clean(&s))
+                .filter(|s| !s.is_empty());
+            // A line cleaned to nothing is left out, so the fallback covers it.
+            let lines = lines
+                .into_iter()
+                .map(|(id, line)| (id, wenlan_core::brief_text::clean(&line)))
+                .filter(|(_, l)| !l.is_empty())
+                .collect();
+            let fallback = fallback_lines(&brief, &lines);
+            wenlan_types::BriefPlainView {
+                space: Some(space),
+                brief_version: Some(brief_version),
+                summary,
+                lines,
+                fallback,
+            }
+        }
+        (None, Some(brief)) => wenlan_types::BriefPlainView {
+            space: Some(space),
+            fallback: fallback_lines(&brief, &Default::default()),
+            ..Default::default()
+        },
+        _ => wenlan_types::BriefPlainView {
+            space: Some(space),
+            ..Default::default()
+        },
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn item(id: &str, added_at: i64, updated_at: i64) -> wenlan_types::BriefItem {
+        wenlan_types::BriefItem {
+            id: id.into(),
+            text: "raw".into(),
+            details: None,
+            state: wenlan_types::BriefItemState::Active,
+            added_at,
+            updated_at,
+            gate: None,
+            version: 1,
+            confirmed: true,
+            filled_by_wenlan: false,
+        }
+    }
+
+    #[test]
+    fn plain_lines_survive_a_version_bump_unless_their_item_changed() {
+        let brief = wenlan_types::Brief {
+            space_id: "s".into(),
+            space: "work".into(),
+            last_session_summary: String::new(),
+            last_handoff_at: Some(500),
+            version: 433,
+            active: vec![
+                item("same", 10, 0),
+                item("edited", 10, 200),
+                item("new", 150, 0),
+            ],
+            backlog: vec![],
+        };
+        let plain = wenlan_core::brief_plain::BriefPlain {
+            brief_version: 363,
+            language: "English".into(),
+            summary: Some("old summary".into()),
+            lines: ["same", "edited", "new", "gone"]
+                .into_iter()
+                .map(|id| (id.to_string(), format!("plain {id}")))
+                .collect(),
+            written_at: 100,
+        };
+        let (summary, lines) = fresh_plain(plain.clone(), &brief);
+        assert_eq!(lines.keys().collect::<Vec<_>>(), vec!["same"]);
+        assert_eq!(summary, None, "a handoff came after the summary");
+        let mut quiet = brief;
+        quiet.last_handoff_at = Some(50);
+        assert_eq!(fresh_plain(plain, &quiet).0.as_deref(), Some("old summary"));
+    }
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[tokio::test]

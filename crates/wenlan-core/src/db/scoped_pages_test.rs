@@ -29,6 +29,7 @@ fn memory_doc(source_id: &str, space: &str) -> RawDocument {
 
 fn page(id: &str, workspace: Option<&str>) -> Page {
     Page {
+        matched_section: None,
         id: id.to_string(),
         title: id.to_string(),
         summary: None,
@@ -60,6 +61,102 @@ fn page(id: &str, workspace: Option<&str>) -> Page {
         kind: "concept".to_string(),
         truth: None,
     }
+}
+
+#[tokio::test]
+async fn delete_records_never_shared_page_durably() {
+    let (db, _tmp) = test_db().await;
+    let id = "never-shared-delete";
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page(
+        id,
+        "Private page",
+        None,
+        "Private content",
+        None,
+        None,
+        &["private-memory"],
+        &now,
+    )
+    .await
+    .unwrap();
+
+    let conn = db.conn.lock().await;
+    super::MemoryDB::record_shared_page_deletion_on(&conn, id)
+        .await
+        .unwrap();
+    let key = format!("shared_space.deleted:{id}");
+    let mut rows = conn
+        .query(
+            "SELECT value FROM app_metadata WHERE key = ?1",
+            [key.as_str()],
+        )
+        .await
+        .unwrap();
+    assert!(
+        rows.next().await.unwrap().is_some(),
+        "every deletion needs a private durable tombstone even when the page was never shared"
+    );
+}
+
+#[tokio::test]
+async fn shared_deletion_archive_binding_is_single_assignment_per_event() {
+    let (db, _tmp) = test_db().await;
+    let id = "page-delete-cas";
+    let key = format!("shared_space.deleted:{id}");
+    let value = serde_json::json!({
+        "event_id": "deletion-event-a",
+        "space": "project",
+        "stay": "stay-a",
+        "parent_hash": "a".repeat(64),
+    })
+    .to_string();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "INSERT INTO app_metadata(key, value) VALUES (?1, ?2)",
+            libsql::params![key.as_str(), value],
+        )
+        .await
+        .unwrap();
+        assert!(super::MemoryDB::shared_page_was_deleted_on(&conn, id)
+            .await
+            .unwrap());
+    }
+
+    let archive = "b".repeat(64);
+    assert!(db
+        .bind_shared_deletion_archive(id, "deletion-event-a", &archive)
+        .await
+        .unwrap());
+    assert!(!db
+        .bind_shared_deletion_archive(id, "deletion-event-a", &"c".repeat(64))
+        .await
+        .unwrap());
+    assert!(!db
+        .bind_shared_deletion_archive(id, "stale-event", &"d".repeat(64))
+        .await
+        .unwrap());
+
+    let conn = db.conn.lock().await;
+    let mut rows = conn
+        .query(
+            "SELECT value FROM app_metadata WHERE key = ?1",
+            [key.as_str()],
+        )
+        .await
+        .unwrap();
+    let record: serde_json::Value = serde_json::from_str(
+        &rows
+            .next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get::<String>(0)
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(record["archive_hash"], archive);
 }
 
 #[tokio::test]
@@ -592,6 +689,49 @@ async fn page_links_scoped_gate_parent_and_filter_source_pages() {
         db.get_page_sources_scoped("personal-parent", &scope).await,
         Err(crate::WenlanError::NotFound(message)) if message == "page not found"
     ));
+}
+
+#[tokio::test]
+async fn orphan_sweep_skips_old_literal_links_and_keeps_real_ones() {
+    let (db, _dir) = test_db().await;
+    let body =
+        r#"An example `[[Table]]` and \[[Skip]]. `[[Next]]` then [[NEXT|real]]. `[[Import]]`"#;
+    let now = chrono::Utc::now().to_rfc3339();
+    for (id, title, content) in [
+        ("source", "Source", body),
+        ("table", "Table", "A target with the example's title"),
+        ("next", "Next", "Real target"),
+    ] {
+        db.insert_page(id, title, None, content, None, Some("work"), &[], &now)
+            .await
+            .unwrap();
+    }
+    // Reproduce an older index, including one independently imported link.
+    db.conn
+        .lock()
+        .await
+        .execute_batch(
+            "INSERT INTO page_links (source_page_id,label_key,label) VALUES
+          ('source','table','Table'), ('source','skip','Skip'), ('source','import','Import');
+         INSERT INTO okf_concept_links VALUES ('source','Import','import');",
+        )
+        .await
+        .unwrap();
+    assert_eq!(db.resolve_orphan_page_links().await.unwrap(), 1);
+    assert_eq!(db.resolve_orphan_page_links().await.unwrap(), 0);
+    let links = db
+        .get_page_outbound_links_scoped("source", &ReadScope::Global)
+        .await
+        .unwrap();
+    assert_eq!(
+        links
+            .iter()
+            .map(|l| (l.label.as_str(), l.target_page_id.as_deref()))
+            .collect::<Vec<_>>(),
+        vec![("Import", None), ("NEXT", Some("next"))]
+    );
+    let source = db.get_page("source").await.unwrap().unwrap();
+    assert_eq!((source.content.as_str(), source.version), (body, 1));
 }
 
 #[tokio::test]
@@ -1373,4 +1513,189 @@ async fn ux_find_1_pages_containing_text_finds_a_word_inside_chinese_text() {
         .await
         .unwrap()
         .is_empty());
+}
+
+/// A natural question almost never has every one of its words on a page.
+/// Page search must still let a rare word late on a page count, through the
+/// any-word fallback, on both the global and the Space-scoped path.
+#[tokio::test]
+async fn search_pages_any_word_fallback_lifts_late_rare_word() {
+    let (db, _tmp) = test_db().await;
+    let now = chrono::Utc::now().to_rfc3339();
+    let opening = "Release notes and the routine checklist for each week. ".repeat(40);
+    for (id, tail) in [
+        (
+            "with-word",
+            "The zirconium ledger lives in the shared drive.",
+        ),
+        ("without-word", "The archive lives in the shared drive."),
+    ] {
+        db.insert_page_with_kind(
+            id,
+            "Weekly release routine",
+            None,
+            &format!("{opening}\n\n{tail}"),
+            None,
+            None,
+            &[],
+            &now,
+            "distilled",
+            "confirmed",
+            Some("work"),
+            None,
+        )
+        .await
+        .unwrap();
+    }
+    // Same vector for both, so only the keyword channel can tell them apart.
+    let same = super::MemoryDB::vec_to_sql(&db.get_or_compute_embedding("weekly release").unwrap());
+    let conn = db.conn.lock().await;
+    conn.execute(
+        "UPDATE pages SET embedding = vector32(?1)",
+        libsql::params![same],
+    )
+    .await
+    .unwrap();
+    drop(conn);
+
+    // Not every word of the question is on either page.
+    let question = "where do we keep the zirconium ledger";
+    for scope in [ReadScope::Global, ReadScope::Space("work".to_string())] {
+        let results = db
+            .search_pages_scoped(question, 10, None, &scope)
+            .await
+            .unwrap();
+        let score = |id: &str| {
+            results
+                .iter()
+                .find(|page| page.id == id)
+                .map(|page| page.relevance_score)
+                .unwrap_or_else(|| panic!("{id} missing for {scope:?}: {results:?}"))
+        };
+        assert_eq!(results[0].id, "with-word", "{scope:?}");
+        assert!(
+            score("with-word") > score("without-word") + 0.1,
+            "{scope:?}: {} vs {}",
+            score("with-word"),
+            score("without-word")
+        );
+    }
+}
+
+#[test]
+fn fold_orphan_labels_keeps_only_real_topics() {
+    let labels = [
+        "1",
+        "2",
+        "3",
+        "10",
+        "42",
+        "2026",
+        "P0",
+        "Topic Name",
+        "vault::/Users/a/2026-03-19-0755-origin.md::0",
+        "obsidian::/Users/a/notes/b.md::1",
+        "Packing",
+        "Kyoto trip",
+        "CI/CD",
+        "Rust",
+        "Zig",
+        "Release process",
+        "Sleep",
+        "Node.js",
+        "Next.js",
+        "ASP.NET",
+        "Socket.IO",
+        "S3",
+        "EC2",
+        "M1",
+        "H1",
+    ];
+    let mut rows = Vec::new();
+    for label in labels {
+        for page in ["page_a", "page_b"] {
+            rows.push(orphan_row(&label.to_lowercase(), label, page));
+        }
+    }
+    let kept: Vec<String> = MemoryDB::fold_orphan_labels(rows, 2)
+        .into_iter()
+        .map(|(label, _)| label)
+        .collect();
+    assert_eq!(kept.len(), 15, "{kept:?}");
+    for real in [
+        "Packing",
+        "Kyoto trip",
+        "CI/CD",
+        "Rust",
+        "Zig",
+        "Release process",
+        "Sleep",
+        "Node.js",
+        "Next.js",
+        "ASP.NET",
+        "Socket.IO",
+        "S3",
+        "EC2",
+        "M1",
+        "H1",
+    ] {
+        assert!(kept.iter().any(|k| k == real), "{real} missing");
+    }
+    for bad in [
+        "notes.md",
+        "report.pdf",
+        "Q4",
+        "p12",
+        "v2",
+        "v1.2.3",
+        "0f4c2b7e-9d3a-4c1e-8b5f-2a6d7e8f9a0b",
+    ] {
+        let rows = vec![orphan_row("k", bad, "a"), orphan_row("k", bad, "b")];
+        assert!(MemoryDB::fold_orphan_labels(rows, 2).is_empty(), "{bad}");
+    }
+}
+
+#[tokio::test]
+async fn page_titles_by_id_stays_in_scope_and_skips_entity_and_archived_pages() {
+    let (db, _tmp) = test_db().await;
+    let now = chrono::Utc::now().to_rfc3339();
+    for (id, workspace) in [("work-p", Some("work")), ("personal-p", Some("personal"))] {
+        db.insert_page_with_kind(
+            id,
+            id,
+            None,
+            "body",
+            None,
+            None,
+            &[],
+            &now,
+            "authored",
+            "confirmed",
+            workspace,
+            None,
+        )
+        .await
+        .unwrap();
+    }
+    db.test_seed_entity_shadow_page(crate::db::TestEntity::new("ent-1", "Shadow", "concept"))
+        .await
+        .unwrap();
+    let ids: Vec<String> = ["work-p", "personal-p", "ent-1"]
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    let work = db
+        .page_titles_by_id(&ids, &ReadScope::Space("work".to_string()))
+        .await
+        .unwrap();
+    assert_eq!(work.keys().collect::<Vec<_>>(), vec!["work-p"], "{work:?}");
+    let all = db
+        .page_titles_by_id(&ids, &ReadScope::Global)
+        .await
+        .unwrap();
+    assert!(all.contains_key("work-p") && all.contains_key("personal-p"));
+    assert!(
+        !all.contains_key("ent-1"),
+        "entity shadow page leaked: {all:?}"
+    );
 }

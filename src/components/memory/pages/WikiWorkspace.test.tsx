@@ -7,6 +7,7 @@ import { useEffect, useState } from "react";
 import { WikiWorkspace } from "./WikiWorkspace";
 import { WikiDirectory } from "./WikiDirectory";
 import { useWikiFolderCreation } from "./WikiFolderCreationContext";
+import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
 
 // Panels read through react-query, so every render needs a query client.
 // Each render gets its own.
@@ -21,6 +22,12 @@ vi.mock("./PageInventoryPanel", () => ({
     return <div data-testid="wiki-directory" />;
   },
 }));
+
+const pageLists = vi.hoisted(() => ({ active: vi.fn().mockResolvedValue([]), drafts: vi.fn().mockResolvedValue([]) }));
+vi.mock("./listAllPages", () => ({ EXPLICIT_BROWSE_QUERY_POLICY: {}, listAllActivePages: pageLists.active, listAllDraftPages: pageLists.drafts, listAllActivePagesExplicitBrowse: pageLists.active, listAllDraftPagesExplicitBrowse: pageLists.drafts }));
+
+const joined = vi.hoisted(() => ({ count: vi.fn(() => 0) }));
+vi.mock("../team/joinedLibrary", async (original) => ({ ...await original<typeof import("../team/joinedLibrary")>(), useShownJoinedPageCount: joined.count }));
 
 vi.mock("./ArchivedNotesPanel", () => ({ ArchivedNotesPanel: ({ onOpenPage }: { onOpenPage: (page: { id: string }) => void }) => <div data-testid="archived-notes"><button type="button" onClick={() => onOpenPage({ id: "archived-one" })}>Open archived note</button></div> }));
 
@@ -72,7 +79,7 @@ describe("WikiWorkspace", () => {
   it("shows the folder tree with no browse-mode menu (UX-FIND-4)", () => {
     render(<WikiWorkspace onBrowse={vi.fn()} onCreatePage={vi.fn()} onOpenDraft={vi.fn()} onOpenPage={vi.fn()}><textarea /></WikiWorkspace>);
     expect(screen.queryByRole("combobox")).not.toBeInTheDocument();
-    expect(screen.getByRole("heading", { name: "Folders" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Pages" })).toBeInTheDocument();
     expect(screen.getByTestId("wiki-directory")).toBeInTheDocument();
   });
 
@@ -100,12 +107,63 @@ describe("WikiWorkspace", () => {
     expect(screen.queryByRole("button", { name: "New page or folder" })).not.toBeInTheDocument();
   });
 
-  it("shows the page count as a number beside the Folders title", () => {
+  it("a team member's New menu has New page but no New folder, since folders stay on the owner's computer", () => {
+    const props = { onBrowse: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn() };
+    const access = teamAccessFor({ member_id: "m", name: "Amy", spaces: [{ space: "Field Notes", access: "write" }] });
+    render(<TeamAccessProvider value={access}><WikiWorkspace {...props}><textarea /></WikiWorkspace></TeamAccessProvider>);
+    fireEvent.click(screen.getByRole("button", { name: "New page or folder" }));
+    const menu = screen.getByRole("menu", { name: "New page or folder" });
+    expect(Array.from(menu.querySelectorAll("[role='menuitem']")).map(item => item.textContent)).toEqual(["New page"]);
+  });
+
+  it("UX-SKILL-12: the browser build offers Find skills as the desktop app does; a team member is offered none", () => {
+    const props = { onBrowse: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn(), onFindSkills: vi.fn() };
+    const items = () => Array.from(screen.getByRole("menu", { name: "New page or folder" }).querySelectorAll("[role='menuitem']")).map(item => item.textContent);
+    const member = teamAccessFor({ member_id: "m", name: "Amy", spaces: [{ space: "Field Notes", access: "write" }] });
+    const app = render(<WikiDirectory {...props} />);
+    fireEvent.click(screen.getByRole("button", { name: "New page or folder" }));
+    expect(items()).toContain("Find skills");
+    app.unmount();
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    try {
+      // The person's own Wenlan in a browser: the daemon has the routes.
+      const web = render(<WikiDirectory {...props} />);
+      fireEvent.click(screen.getByRole("button", { name: "New page or folder" }));
+      expect(items()).toContain("Find skills");
+      web.unmount();
+      // A team member, given the very same way to open it: the entry is not
+      // offered, since their browser has no skills of its own to hold.
+      render(<TeamAccessProvider value={member}><WikiDirectory {...props} /></TeamAccessProvider>);
+      fireEvent.click(screen.getByRole("button", { name: "New page or folder" }));
+      expect(items()).toEqual(["New page"]);
+      expect(screen.queryByRole("menuitem", { name: "Find skills" })).not.toBeInTheDocument();
+      expect(props.onFindSkills).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("UX-FIND-4: the number beside Pages counts Docs, leaving rules and skills pages out", async () => {
+    const at = "2026-07-16T00:00:00Z";
+    const page = (id: string, storage_path: string) => ({ id, title: id, summary: null, content: "", entity_id: null, domain: null, source_memory_ids: [], version: 1, status: "active", created_at: at, last_modified: at, last_compiled: at, storage_path });
+    pageLists.active.mockResolvedValueOnce([page("a", "a.md"), page("b", "Work/b.md"), page("git", "Rules/git.md"), page("release", "Skills/release.md")]);
     render(<WikiWorkspace onBrowse={vi.fn()} onCreatePage={vi.fn()} onOpenDraft={vi.fn()} onOpenPage={vi.fn()}><textarea /></WikiWorkspace>);
-    const count = screen.getByTitle("145 pages");
-    expect(count).toHaveTextContent("145");
-    expect(count.previousElementSibling).toBe(screen.getByRole("heading", { name: "Folders" }));
-    expect(screen.getByText("145 pages")).toHaveClass("sr-only");
+    // The tree itself reported 145 pages of every kind; only the two Docs pages are counted here.
+    const count = await screen.findByTitle("2 pages");
+    expect(count).toHaveTextContent("2");
+    expect(count.previousElementSibling).toBe(screen.getByRole("heading", { name: "Pages" }));
+    expect(screen.getByText("2 pages")).toHaveClass("sr-only");
+    expect(screen.queryByTitle("145 pages")).toBeNull();
+  });
+
+  it("UX-FIND-4: the number beside Pages includes a joined team's Docs", async () => {
+    joined.count.mockReturnValue(3);
+    try {
+      render(<WikiWorkspace onBrowse={vi.fn()} onCreatePage={vi.fn()} onOpenDraft={vi.fn()} onOpenPage={vi.fn()}><textarea /></WikiWorkspace>);
+      expect(await screen.findByTitle("3 pages")).toHaveTextContent("3");
+    } finally {
+      joined.count.mockReturnValue(0);
+    }
   });
 
   it("registers one stable reading root and a shared right-toolbar host", () => {

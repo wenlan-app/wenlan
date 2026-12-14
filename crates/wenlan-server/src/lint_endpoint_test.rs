@@ -367,6 +367,7 @@ async fn lint_finding_response_stays_complete_and_typed() {
         space: None,
         queued_files: 0,
         waiting_files: 0,
+        is_file: false,
     };
     let fixture = Fixture::new(vec![source], None).await;
 
@@ -393,6 +394,21 @@ async fn lint_check_failure_stays_inside_incomplete_report() {
     assert_eq!(status, StatusCode::OK);
     assert!(!decoded.complete());
     assert!(decoded.totals().incomplete() > 0);
+}
+
+#[tokio::test]
+async fn lint_missing_default_pages_root_is_a_complete_empty_report() {
+    let root = tempfile::tempdir().expect("scratch root");
+    let missing = root.path().join("default-pages");
+    let fixture = Fixture::new_default_page_root(missing.clone()).await;
+
+    let (status, _, decoded) = report(&fixture, "/api/lint").await;
+
+    let decoded = decoded.expect("shared LintReport");
+    assert_eq!(status, StatusCode::OK);
+    assert!(decoded.complete());
+    assert_eq!(decoded.totals().incomplete(), 0);
+    assert!(!missing.exists(), "lint must not create the pages folder");
 }
 
 #[tokio::test]
@@ -501,6 +517,7 @@ async fn lint_endpoint_uses_configured_process_clock_for_age_buckets() {
         space: None,
         queued_files: 0,
         waiting_files: 0,
+        is_file: false,
     };
     let fixture = Fixture::new_at(vec![source], None, Some(1_900_000_000)).await;
     fixture

@@ -17,7 +17,7 @@ function activity(fields: Partial<ActivityResponse> = {}): ActivityResponse {
     assets: [],
     everyday: { job: "everyday", lane: "none", model: null, mode: "unconfigured", available: false },
     synthesis: { job: "synthesis", lane: "none", model: null, mode: "unconfigured", available: false },
-    refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+    refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
     ...fields,
   };
 }
@@ -45,10 +45,43 @@ describe("ActivityNow", () => {
       synthesis: { job: "synthesis", lane: "none", model: null, mode: "unconfigured", available: false },
     }));
 
-    expect(await screen.findByTestId("activity-now-blocked")).toHaveTextContent(/paused|unavailable/i);
-    expect(screen.getByText(/no model is set up/i)).toBeInTheDocument();
-    expect(screen.getByText(/no writing model is set up/i)).toBeInTheDocument();
+    const line = await screen.findByTestId("activity-now-blocked");
+    expect(line).toHaveTextContent(/Pages wait for an AI model/);
+    expect(line).toHaveTextContent(/Settings → Intelligence/);
+    expect(line).toHaveTextContent("wenlan models install");
+    expect(line).not.toHaveTextContent("`");
+    expect([...line.querySelectorAll("code")].map((node) => node.textContent)).toEqual(["wenlan models install", "wenlan keys set anthropic"]);
+    expect(screen.queryByText(/no model is set up|no writing model/i)).toBeNull();
+    expect(screen.queryByText("Blocked")).toBeNull();
     expect(screen.queryByTestId("activity-now-idle")).toBeNull();
+  });
+
+  it("says no model quietly when steeping is waiting or up to date, and not when on demand", async () => {
+    const { unmount } = renderNow(activity({ state: "up_to_date" }));
+    const line = await screen.findByTestId("activity-now-no-model");
+    expect(line.querySelectorAll("code")).toHaveLength(2);
+    unmount();
+    const waiting = renderNow(activity({ state: "waiting_for_idle" }));
+    expect(await screen.findByTestId("activity-now-no-model")).toBeInTheDocument();
+    waiting.unmount();
+    renderNow(activity({ state: "off" }));
+    await screen.findByTestId("activity-now-off");
+    expect(screen.queryByTestId("activity-now-no-model")).toBeNull();
+  });
+
+  it("shows no no-model line when a model works", async () => {
+    renderNow(activity({ state: "up_to_date", everyday: { job: "everyday", lane: "on_device", model: "m", mode: "default", available: true } }));
+    await screen.findByTestId("activity-now-idle");
+    expect(screen.queryByTestId("activity-now-no-model")).toBeNull();
+  });
+
+  it("renders the commands as code in every language", () => {
+    for (const lng of ["zh-Hans", "zh-Hant"] as const) {
+      const copy = i18n.getFixedT(lng)("activityStatus.nowNoModel");
+      expect(copy).toContain("<cmd>wenlan models install</cmd>");
+      expect(copy).toContain("<key>wenlan keys set anthropic</key>");
+      expect(copy).not.toContain("`");
+    }
   });
 
   it("shows only real running steps", async () => {
@@ -93,7 +126,7 @@ describe("ActivityNow", () => {
     expect(open).toHaveBeenCalledTimes(1);
   });
 
-  it("reports the actual failed count with the unit counted by that step", async () => {
+  it("leaves given-up items to the calm row sentence, with no separate failure line", async () => {
     renderNow(activity({
       state: "blocked",
       assets: [{
@@ -106,9 +139,9 @@ describe("ActivityNow", () => {
       }],
     }));
 
-    expect(await screen.findByTestId("activity-now-failed")).toHaveTextContent(
-      "2 pages could not be updated.",
-    );
+    expect(await screen.findByTestId("activity-now")).toBeInTheDocument();
+    expect(screen.queryByTestId("activity-now-failed")).toBeNull();
+    expect(screen.queryByText(/could not be/i)).toBeNull();
     expect(screen.queryByTestId("activity-now-idle")).toBeNull();
   });
 
@@ -133,8 +166,8 @@ describe("ActivityNow", () => {
 
   it.each([
     { language: "en", notes: "Pages", idle: "Idle" },
-    { language: "zh-Hans", notes: "笔记", idle: "待机" },
-    { language: "zh-Hant", notes: "筆記", idle: "待機" },
+    { language: "zh-Hans", notes: "页面", idle: "待机" },
+    { language: "zh-Hant", notes: "頁面", idle: "待機" },
   ])("localizes the always-visible Pages row in $language", async ({ language, notes, idle }) => {
     await i18n.changeLanguage(language);
     renderNow(activity({
@@ -161,8 +194,8 @@ describe("ActivityNow", () => {
       state: "blocked",
       everyday: { job: "everyday", lane: "external", model: "chosen", mode: "pinned_unavailable", available: false },
     }));
-    expect(await screen.findByTestId("activity-now-blocked")).toHaveTextContent(/paused|unavailable/i);
-    expect(screen.getByText(/its model is unavailable/i)).toBeInTheDocument();
+    expect(await screen.findByTestId("activity-now-blocked")).toHaveTextContent(/the AI model you chose is available again/i);
+    expect(screen.queryByText(/its model is unavailable/i)).toBeNull();
     expect(screen.queryByText(/no .* model|choose a model|turn on/i)).toBeNull();
   });
 
@@ -182,7 +215,7 @@ describe("ActivityNow", () => {
     }));
 
     expect(await screen.findByTestId("activity-now-running")).toBeInTheDocument();
-    expect(screen.getByTestId("activity-now-failed")).toHaveTextContent("1 memory could not be linked.");
+    expect(screen.queryByTestId("activity-now-failed")).toBeNull();
     expect(screen.getByRole("heading", { name: "Memories" })).toBeInTheDocument();
     expect(screen.getByText("Summarize")).toBeInTheDocument();
     expect(screen.getByText("Link")).toBeInTheDocument();

@@ -9,6 +9,8 @@ import { i18n } from "../../i18n";
 import { clearPendingPairingCode, setPendingPairingCode } from "../../lib/pairingLink";
 
 const archiveHarness = vi.hoisted(() => ({ enabled: true, action: vi.fn<(id:string)=>Promise<boolean>>(), handled: vi.fn() }));
+// These walk the Home row of a library that keeps its home (UX-HOME-8).
+vi.mock("./pages/homeRetired", async original => ({ ...await original<typeof import("./pages/homeRetired")>(), useHomeRetired: () => false }));
 vi.mock("sonner", async original => {
   const actual = await original<typeof import("sonner")>();
   return { ...actual, toast: Object.assign(vi.fn(), actual.toast) };
@@ -76,6 +78,7 @@ vi.mock("./PageDetail", async () => {
     onRegisterFlush?: (flush: (() => Promise<boolean>) | null) => void;
     onBack?: () => void;
     onDeleted?: (pageId: string) => void;
+    onPageLoadFailed?: (pageId: string) => void;
     onEditDirtyChange?: (dirty: boolean) => void;
     onSavePendingChange?: (pending: boolean) => void;
     pageId: string;
@@ -94,6 +97,9 @@ vi.mock("./PageDetail", async () => {
     return (
     <section data-testid="page-detail" data-editor-intent={props.initialMode}>
       <h1>{props.pageId === "page-two" ? "Second page" : "Pending page"}</h1>
+      <button type="button" onClick={() => props.onPageLoadFailed?.(props.pageId)}>
+        Fail page load
+      </button>
       <button type="button" onClick={() => props.onEditDirtyChange?.(true)}>
         Make page dirty
       </button>
@@ -196,7 +202,6 @@ vi.mock("./pages/WikiWorkspace", () => ({
   ),
 }));
 vi.mock("./pages/PagesOverview", () => ({
-  WikiStart: () => <div data-testid="wiki-start" />,
   PagesOverview: ({ onSelectPage, onBrowseArchived }: { onSelectPage: (id: string) => void; onBrowseArchived?: () => void }) => (
     <div data-testid="pages-overview">
       <button type="button" onClick={onBrowseArchived}>Browse archived notes</button>
@@ -449,7 +454,7 @@ describe("Main published PageDetail navigation guards", () => {
 
     await user.click(screen.getByRole("button", { name: i18n.t("main.back") }));
     fireEvent.keyDown(window, { key: "Escape" });
-    await user.click(screen.getByRole("button", { name: "Close New page" }));
+    await user.click(screen.getByRole("button", { name: "Close Loading page…" }));
     expect(flushHarness.flush).toHaveBeenCalledOnce();
     await act(async () => settle(true));
 
@@ -489,6 +494,14 @@ describe("Main published PageDetail navigation guards", () => {
     rerenderMain({ initialView, initialMemoryId: "memory-two" });
     await waitFor(() => expect(flushHarness.flush).toHaveBeenCalledTimes(2));
     expect(await screen.findByTestId("memory-detail")).toHaveTextContent("memory-two");
+  });
+
+  it("names a tab whose page failed to load 'couldn't be loaded', not 'no longer exists'", async () => {
+    const { user } = renderMain();
+    const tabs = screen.getByRole("tablist", { name: "Open pages" });
+    await user.click(screen.getByRole("button", { name: "Fail page load" }));
+    expect(await within(tabs).findByRole("tab", { name: "Page couldn't be loaded." })).toBeInTheDocument();
+    expect(within(tabs).queryByRole("tab", { name: "This page no longer exists." })).toBeNull();
   });
 
   it("removes a deleted primary page from tabs and does not restore it with Forward", async () => {

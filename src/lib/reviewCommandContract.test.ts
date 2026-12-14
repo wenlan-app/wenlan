@@ -35,16 +35,101 @@ const INVOKE_LITERAL = /invoke[A-Za-z]*(?:<[^>]*>)?\(\s*"([a-z0-9_]+)"/g;
  * Adding to it is a deliberate act, and reviewable as one.
  */
 const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
+  // The fixture answers the Space-folders question as already answered no,
+  // so the prompt that sets it never shows.
+  "set_space_folders",
+  // No fixture page has a look, so nothing reads its data, takes it off, puts
+  // it back or reports an error from it; only the quiet `get_page_look` is answered.
+  "get_page_look_data",
+  "remove_page_look",
+  "restore_page_look",
+  "report_page_look_error",
+  // "Open in" decides where the menu-bar icon opens Wenlan; Review has no
+  // icon, and the setting row shows its unavailable state there.
+  "get_open_in",
+  "set_open_in",
   // The fixture sets nothing aside, so home never offers "Try again".
   "release_set_aside_material",
+  // The fixture holds no memory on hold, so nothing is forgotten from a
+  // decision and Undo never shows.
+  "restore_memory",
   // Sharing needs a real cloud folder and a second Wenlan; the fixture lists
   // no shares and must not pretend a folder was shared or joined.
   "share_space",
+  // Team server commands need a real team server; the fixture has none.
+  "team_status",
+  "team_memberships",
+  "team_joined_page",
+  // Team rules a teammate's computer received, and its per-team switch.
+  "team_rules_received",
+  "team_rules_everywhere",
+  // Personal tool setup requires a local daemon. Review has its own fixtures.
+  "rules_setup_status",
+  "rules_setup_adopt_preview",
+  "rules_setup_adopt",
+  "rules_setup_undo_bring_in",
+  "rules_setup_use_shared_again_preview",
+  "rules_setup_use_shared_again",
+  "rules_setup_sync",
+  "rules_setup_restore",
+  "rules_setup_skill_updates",
+  "rules_setup_share_skill",
+  "rules_setup_undo_share_skill",
+  "rules_setup_dismiss_share_skill",
+  "rules_setup_review_list",
+  "rules_setup_personal_overview",
+  "rules_setup_apply_personal_plan",
+  "rules_setup_decline_page_merge",
+  "rules_setup_skill_review",
+  "rules_setup_settings_apply",
+  "rules_setup_dismiss_update",
+  "rules_setup_update_plan",
+  "rules_setup_take_update",
+  "rules_setup_undo_update",
+  "rules_applied_undo",
+  "rules_setup_read_held_skill",
+  "rules_setup_review_preview",
+  "rules_setup_review",
+  "team_rename",
+  "team_add_member",
+  "team_update_member",
+  "team_remove_member",
+  "team_set_admin",
+  "team_new_member_key",
+  "team_invite",
+  "team_new_invite_link",
+  "team_approve_member",
+  "team_member_compromised",
+  "team_member_tools",
+  "team_remove_member_tool",
+  "team_host_space",
+  "team_join",
+  "team_start",
+  "team_stop",
+  "team_firewall",
+  "team_firewall_allow",
+  "team_remember_membership",
+  "team_forget_membership",
+  // Sharing to the team library needs a real team server too, and must
+  // never pretend a page was published.
+  "team_library_draft",
+  "team_library_spaces",
+  "team_library_preview",
+  "team_library_publish",
+  "team_library_create_space",
+  "join_team_space",
   "share_page",
+  "share_library",
+  "stop_sharing_library",
+  "set_library_main_device",
   "stop_sharing_space",
   "stop_sharing_page",
   "look_in_shared_folder",
+  "suggest_library_folder",
   "reveal_shared_folder",
+  // The owner's web build checks a typed folder path on the real disk; the
+  // Review fixtures never pick a folder.
+  "check_folder",
   "active_theme_image",
   "check_theme_draft",
   "get_theme",
@@ -142,6 +227,7 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "list_pending_imports",
   "list_pinned_memories",
   "list_sources",
+  "list_unreadable_files",
   "list_watch_paths",
   "move_space",
   "on_device_model_download_bytes",
@@ -216,7 +302,10 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "update_agent",
   "update_chunk",
   "update_profile",
-  "upload_source_file",
+  "delete_uploaded_file",
+  "disconnect_client",
+  "upload_source_files",
+  "uploads_folder",
   "wire_state",
   "write_mcp_config",
 ];

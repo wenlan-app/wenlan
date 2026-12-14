@@ -2102,14 +2102,7 @@ pub(crate) async fn generate_short_title(
             // Reject if empty, too many words, too long (CJK content has no
             // whitespace so word_count alone misses runaway CJK strings),
             // multiline, or truncated mid-sentence.
-            let truncated = title.ends_with(',')
-                || title.ends_with("including")
-                || title.ends_with("with")
-                || title.ends_with("the")
-                || title.ends_with("and")
-                || title.ends_with("for")
-                || title.ends_with("of")
-                || title.ends_with("in");
+            let truncated = title_looks_cut_off(title);
             if title.is_empty()
                 || word_count > 8
                 || char_count > 80
@@ -2139,6 +2132,20 @@ pub(crate) async fn generate_short_title(
     }
 }
 
+/// A title cut off mid-phrase: it ends in a comma or in one of a few joining
+/// words. The last WHOLE word is compared, so "Build Command" (ends in the
+/// letters "and") or "Dark Mode Reduces Eye Strain" (ends in "in") is kept.
+pub(crate) fn title_looks_cut_off(title: &str) -> bool {
+    if title.ends_with(',') {
+        return true;
+    }
+    let last = title.split_whitespace().last().unwrap_or("").to_lowercase();
+    matches!(
+        last.as_str(),
+        "including" | "with" | "the" | "and" | "for" | "of" | "in"
+    )
+}
+
 #[derive(Debug, Serialize)]
 pub struct SteepResult {
     pub memories_decayed: u64,
@@ -2151,6 +2158,28 @@ pub struct SteepResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn title_cut_off_compares_the_last_whole_word() {
+        for kept in [
+            "Rerun Timeout Build Command",
+            "Arscontexta Primary Plugin",
+            "Dark Mode Reduces Eye Strain",
+            "Release Gate Thread",
+            "Rust Workspace Proof",
+        ] {
+            assert!(!title_looks_cut_off(kept), "{kept}");
+        }
+        for cut in [
+            "Daemon restart steps for",
+            "Notes on the",
+            "Rules synced with",
+            "Sync, ",
+            "Plan for Search And",
+        ] {
+            assert!(title_looks_cut_off(cut.trim_end()), "{cut}");
+        }
+    }
     use crate::db::tests::{test_db, EVICT_ENV_LOCK};
 
     #[tokio::test]
@@ -4792,10 +4821,20 @@ mod tests {
     #[test]
     fn rejects_more_ugly_titles() {
         assert!(looks_like_path("[obs/unix/2026-03-17"));
-        assert!(looks_like_path("/Users/lucian/second-brain/inbox/"));
+        assert!(looks_like_path("/Users/someone/notes/inbox/"));
         assert!(looks_like_path(
-            "[obsidian-main::/Users/lucian/second-brain/inbox/note.md::1]"
+            "[vault-main::/Users/someone/notes/inbox/note.md::1]"
         ));
+        // Any user's layout, any platform, any year.
+        assert!(looks_like_path("vault/home/alex/projects/plan"));
+        assert!(looks_like_path("journal/2027-01-05 standup"));
+        assert!(looks_like_path("[daily/2031-04-02"));
+        assert!(looks_like_path(r"C:\Users\ann\Documents\plan.md"));
+        assert!(looks_like_path("d:/notes/plan"));
+        assert!(looks_like_path(r"\\server\share\notes"));
+        assert!(!looks_like_path("A/B testing results"));
+        assert!(!looks_like_path("Roadmap 2027-2028"));
+        assert!(!looks_like_path("[Draft] Pricing plan"));
         assert!(looks_like_commit_message(
             "feat: add pin/unpin action to MemoryCard menu"
         ));
@@ -4859,8 +4898,8 @@ mod tests {
             let conn = db.test_primary_session().await;
             conn.execute(
                 "INSERT INTO memories (id, source_id, title, content, chunk_index, chunk_type, memory_type, space, source_agent, created_at, last_modified, confirmed, stability, source) \
-                 VALUES (?1, ?1, ?1, 'refreshed body reference material', 0, 'text', 'fact', 'test', 'claude-code', ?2, ?2, 1, 'confirmed', 'memory')",
-                libsql::params!["mem_seed".to_string(), now_ts],
+                 VALUES (?1, ?1, ?1, 'refreshed body reference material', 0, 'text', 'fact', ?3, 'claude-code', ?2, ?2, 1, 'confirmed', 'memory')",
+                libsql::params!["mem_seed".to_string(), now_ts, crate::db::UNFILED_SPACE_ID],
             )
             .await
             .unwrap();
@@ -4911,13 +4950,13 @@ mod tests {
         );
     }
 
-    /// Spec §5.1/§5.2/§6.3: a human-owned page must always get a revision
-    /// card, never an in-place write, for EVERY machine write path -- the
-    /// daemon staleness sweep included. Pins the gate at the sweep's own
-    /// boundary so a future edit to the sweep can't silently reintroduce a
-    /// bypass around `refresh_page`'s ownership check.
+    /// A page the person edited is never overwritten by the staleness sweep:
+    /// it goes sentence by sentence (UX-WHO-2), so the person's sentence stays
+    /// and a rewording of it is neither written nor proposed. Staleness is
+    /// released through the write outcome, never escalated to a dead-end
+    /// `source_conflict` state.
     #[tokio::test]
-    async fn re_distill_stale_pages_user_edited_stages_revision_card_not_source_conflict() {
+    async fn re_distill_stale_pages_user_edited_keeps_the_persons_sentence_not_source_conflict() {
         use crate::llm_provider::MockProvider;
 
         let (db, _db_dir) = test_db().await;
@@ -4985,13 +5024,10 @@ mod tests {
         );
 
         let revisions = db.list_pending_revisions(10).await.unwrap();
-        assert_eq!(
-            revisions.len(),
-            1,
-            "the staleness sweep must stage a revision card for a human-owned page \
-             instead of silently escalating to source_conflict"
+        assert!(
+            revisions.is_empty(),
+            "an edited page is not held back as one whole-page card"
         );
-        assert_eq!(revisions[0].target_source_id, "page_owned");
     }
 
     #[tokio::test]
@@ -5167,8 +5203,8 @@ mod tests {
             let conn = db.test_primary_session().await;
             conn.execute(
                 "INSERT INTO memories (id, source_id, title, content, chunk_index, chunk_type, memory_type, space, source_agent, created_at, last_modified, confirmed, stability, source) \
-                 VALUES (?1, ?1, ?1, 'Tokio is an async runtime for Rust', 0, 'text', 'fact', 'test', 'claude-code', ?2, ?2, 1, 'confirmed', 'memory')",
-                libsql::params!["mem_seed".to_string(), now_ts],
+                 VALUES (?1, ?1, ?1, 'Tokio is an async runtime for Rust', 0, 'text', 'fact', ?3, 'claude-code', ?2, ?2, 1, 'confirmed', 'memory')",
+                libsql::params!["mem_seed".to_string(), now_ts, crate::db::UNFILED_SPACE_ID],
             )
             .await
             .unwrap();
@@ -5209,6 +5245,8 @@ mod tests {
             !page.citations.is_empty(),
             "re-distill must persist the per-claim citation map, not leave it empty"
         );
+        assert_eq!(page.citations[0].status, "verified");
+        assert!(!page.citations[0].historical);
 
         let changelog_raw = db.get_page_changelog("page_stale").await.unwrap();
         let changelog: Vec<serde_json::Value> = serde_json::from_str(&changelog_raw).unwrap();

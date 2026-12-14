@@ -73,6 +73,9 @@ async fn page_with_my_line(db: &MemoryDB, id: &str) -> Page {
             expected_source_revision: None,
             knowledge_path: None,
             citations: None,
+
+            member_scope: None,
+            member_projected_body: false,
         },
     )
     .await
@@ -152,6 +155,12 @@ async fn ux_who_2_a_person_asked_write_lands_on_their_sentence_and_history_keeps
         .expect("the asked-for sentence is on the page");
     assert_eq!(changed.author, SentenceAuthor::Person);
     assert!(changed.accepted);
+    assert!(
+        !crate::rule_evidence::line_evidence(&db, "p", &changed.text)
+            .await
+            .unwrap()
+            .passes()
+    );
     assert_eq!(view.sentences[0].author, SentenceAuthor::Ai);
 
     // History: changed by the agent at the person's request, with their words.
@@ -161,10 +170,11 @@ async fn ux_who_2_a_person_asked_write_lands_on_their_sentence_and_history_keeps
     assert_eq!(entry.person_asked.as_deref(), Some(QUOTE));
     let history = crate::page_history::build_page_history(
         &db,
-        "p",
-        &changelog(&db, "p").await,
+        &after,
+        &mut changelog(&db, "p").await,
         &Default::default(),
         false,
+        None,
     )
     .await
     .unwrap();
@@ -174,6 +184,30 @@ async fn ux_who_2_a_person_asked_write_lands_on_their_sentence_and_history_keeps
         .unwrap();
     assert_eq!(item.kind, PageHistoryKind::AiEdit);
     assert_eq!(item.person_asked.as_deref(), Some(QUOTE));
+
+    let exact = "I prefer the single-thread runtime now.";
+    let result = agent_write(
+        &db,
+        "p",
+        &format!("{AI_BODY} {exact}"),
+        Some(after.version),
+        Some(exact),
+    )
+    .await
+    .unwrap();
+    assert!(result.wrote);
+    db.execute_batch_for_test(
+        r#"UPDATE pages SET changelog = json_insert(changelog, '$[#]',
+           json('{"timestamp":1,"edited_by":"agent_refresh","summary":"legacy"}'))
+           WHERE id = 'p'"#,
+    )
+    .await;
+    assert!(
+        crate::rule_evidence::line_evidence(&db, "p", exact)
+            .await
+            .unwrap()
+            .own_words
+    );
 
     // A person-asked write is not an AI edit to undo one by one; restoring
     // an earlier version is how it is undone.

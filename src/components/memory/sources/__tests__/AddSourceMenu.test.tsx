@@ -5,7 +5,7 @@ import AddSourceMenu from "../AddSourceMenu";
 
 const mocks = vi.hoisted(() => ({
   getDaemonVersion: vi.fn(),
-  uploadSourceFile: vi.fn(),
+  uploadSourceFiles: vi.fn(),
   openFile: vi.fn(),
   openDialog: vi.fn(),
   addSource: vi.fn(),
@@ -15,12 +15,14 @@ const mocks = vi.hoisted(() => ({
   listSpaces: vi.fn(),
   detectObsidianVaults: vi.fn(),
   linkObsidianVault: vi.fn(),
+  web: { on: false },
 }));
+vi.mock("../../../../web/runtime", () => ({ isWebBuild: () => mocks.web.on }));
 
 vi.mock("../../../../lib/tauri", () => ({
   getDaemonVersion: mocks.getDaemonVersion,
   daemonMeetsFloor: (v: string) => v.split(".").map(Number)[1] >= 10,
-  uploadSourceFile: mocks.uploadSourceFile,
+  uploadSourceFiles: mocks.uploadSourceFiles,
   openFile: mocks.openFile,
   addSource: mocks.addSource,
   syncRegisteredSource: mocks.syncRegisteredSource,
@@ -40,6 +42,7 @@ function wrap(ui: React.ReactNode) {
 describe("AddSourceMenu", () => {
   beforeEach(() => {
     vi.resetAllMocks();
+    mocks.web.on = false;
     mocks.getDaemonVersion.mockResolvedValue("0.11.0");
     mocks.detectVault.mockResolvedValue({ isVault: false, sourceType: "directory", unreadable: false });
     mocks.addSource.mockResolvedValue({ id: "connected", path: "/Users/me/research", source_type: "directory" });
@@ -48,13 +51,29 @@ describe("AddSourceMenu", () => {
     mocks.linkObsidianVault.mockResolvedValue({ vaults: [{ path: "/Users/me/vault", folder: "vault" }], notes_added: 2 });
   });
 
-  it("shows file, folder and web excerpt entry points on a current daemon", async () => {
+  it("offers four ways in by what you have, with saving a link as a small link under them", async () => {
     mocks.getDaemonVersion.mockResolvedValue("0.11.0");
     render(wrap(<AddSourceMenu onClose={() => {}} />));
     await screen.findByText("Folder");
-    expect(screen.getByText("Files")).toBeInTheDocument();
-    expect(screen.getByText("Link and text")).toBeInTheDocument();
+    const options = screen.getAllByRole("button").filter((button) => button.classList.contains("source-add-option"));
+    expect(options.map((option) => option.querySelector("strong")?.textContent)).toEqual(["Past AI chats", "Folder", "Files", "Zotero"]);
+    expect(screen.queryByText("Obsidian vault")).toBeNull();
+    expect(screen.queryByText("Logseq graph")).toBeNull();
+    fireEvent.click(screen.getByTestId("source-add-link"));
+    expect(await screen.findByRole("dialog", { name: "Add a link with text" })).toBeInTheDocument();
     expect(screen.queryByText("Your daemon needs an update to index files.")).toBeNull();
+  });
+
+  it("in the browser shows a plain pointer instead of folder and file choices that cannot work", async () => {
+    mocks.web.on = true;
+    render(wrap(<AddSourceMenu onClose={() => {}} />));
+    const pointer = await screen.findByTestId("source-add-web-pointer");
+    expect(pointer).toHaveTextContent("Add folders and files from the Wenlan app, or with wenlan sources add in a terminal.");
+    expect(pointer.textContent).not.toContain("`");
+    expect(pointer.querySelector("code")?.textContent).toBe("wenlan sources add");
+    const options = screen.getAllByRole("button").filter((button) => button.classList.contains("source-add-option"));
+    expect(options.map((option) => option.querySelector("strong")?.textContent)).toEqual(["Past AI chats", "Zotero"]);
+    expect(mocks.openDialog).not.toHaveBeenCalled();
   });
 
   it("offers Zotero next to the other sources and opens its import in place", async () => {
@@ -67,32 +86,40 @@ describe("AddSourceMenu", () => {
   });
 
   it("offers past AI chats and opens the chat export import in place", async () => {
-    render(wrap(<AddSourceMenu onClose={() => {}} />));
+    render(wrap(<AddSourceMenu onQuickChats={vi.fn()} onClose={() => {}} />));
     fireEvent.click(await screen.findByText("Past AI chats"));
     expect(await screen.findByRole("dialog", { name: "Past AI chats" })).toBeInTheDocument();
-    expect(screen.getByTestId("chat-import-drop-zone")).toBeInTheDocument();
-  });
-
-  it("offers the quick and the full way for past AI chats side by side where both exist", async () => {
-    const onClose = vi.fn();
-    const onQuickChats = vi.fn();
-    render(wrap(<AddSourceMenu start="chats" onQuickChats={onQuickChats} onClose={onClose} />));
-    expect(await screen.findByRole("dialog", { name: "Past AI chats" })).toBeInTheDocument();
-    expect(screen.getByTestId("source-chats-quick")).toHaveTextContent("Quick, about a minute");
-    expect(screen.getByTestId("source-chats-full")).toHaveTextContent("Full chat history");
-    expect(screen.queryByTestId("chat-import-drop-zone")).toBeNull();
-
     fireEvent.click(screen.getByTestId("source-chats-full"));
     expect(screen.getByTestId("chat-import-drop-zone")).toBeInTheDocument();
   });
 
-  it("hands the quick way to the paste-back import and closes", async () => {
+  it("puts the quick paste first, with the full export (which can take a day) as a link under it", async () => {
     const onClose = vi.fn();
     const onQuickChats = vi.fn();
     render(wrap(<AddSourceMenu start="chats" onQuickChats={onQuickChats} onClose={onClose} />));
-    fireEvent.click(await screen.findByTestId("source-chats-quick"));
+    expect(await screen.findByRole("dialog", { name: "Past AI chats" })).toBeInTheDocument();
+    expect(screen.getByTestId("source-chats-quick")).toHaveTextContent("Paste what your AI remembers about you");
+    expect(screen.queryByTestId("chat-import-drop-zone")).toBeNull();
+    fireEvent.click(screen.getByTestId("source-chats-quick"));
     expect(onClose).toHaveBeenCalledTimes(1);
     expect(onQuickChats).toHaveBeenCalledTimes(1);
+  });
+
+  it("UX-MEM-9 does not offer what your AI tools remember: it has its own row on Settings → Sources", async () => {
+    render(wrap(<AddSourceMenu start="chats" onQuickChats={vi.fn()} onClose={() => {}} />));
+    expect(await screen.findByRole("dialog", { name: "Past AI chats" })).toBeInTheDocument();
+    expect(screen.queryByText(/What AI remembers|What your AI tools remember/)).toBeNull();
+    expect(screen.queryByTestId("ai-memory-here")).toBeNull();
+    fireEvent.click(screen.getByTestId("source-chats-full"));
+    expect(screen.getByTestId("chat-import-drop-zone")).toBeInTheDocument();
+    expect(screen.queryByTestId("source-chats-quick")).toBeNull();
+  });
+
+  it("opens past AI chats straight at the export where there is no quick paste", async () => {
+    render(wrap(<AddSourceMenu start="chats" onClose={() => {}} />));
+    expect(await screen.findByRole("dialog", { name: "Past AI chats" })).toBeInTheDocument();
+    expect(screen.getByTestId("chat-import-drop-zone")).toBeInTheDocument();
+    expect(screen.queryByTestId("source-chats-quick")).toBeNull();
   });
 
   it("shows the update-daemon notice on an old daemon", async () => {
@@ -101,18 +128,39 @@ describe("AddSourceMenu", () => {
     await screen.findByText("Your daemon needs an update to index files.");
   });
 
-  it("picking Add files stages the chosen file", async () => {
+  it("picks several files at once, Word and zip included, and says it once", async () => {
+    const { toast } = await import("sonner");
+    const onClose = vi.fn();
     mocks.getDaemonVersion.mockResolvedValue("0.11.0");
-    mocks.openDialog.mockResolvedValue("/Users/me/paper.pdf");
-    mocks.uploadSourceFile.mockResolvedValue({ id: "directory-sources" });
-    render(wrap(<AddSourceMenu onClose={() => {}} />));
+    mocks.openDialog.mockResolvedValue(["/Users/me/a.pdf", "/Users/me/b.docx", "/Users/me/notes.zip"]);
+    mocks.uploadSourceFiles.mockResolvedValue({ added: ["a.pdf", "b.docx", "notes.zip/x.md"], already: [], skipped: [], chatExports: [] });
+    render(wrap(<AddSourceMenu onClose={onClose} />));
     fireEvent.click(await screen.findByText("Files"));
-    await waitFor(() => expect(mocks.uploadSourceFile).toHaveBeenCalledWith("/Users/me/paper.pdf"));
+    await waitFor(() => expect(mocks.uploadSourceFiles).toHaveBeenCalledWith(["/Users/me/a.pdf", "/Users/me/b.docx", "/Users/me/notes.zip"]));
+    expect(mocks.openDialog).toHaveBeenCalledWith(expect.objectContaining({ multiple: true, filters: [expect.objectContaining({ extensions: ["pdf", "docx", "md", "txt", "zip"] })] }));
+    await waitFor(() => expect(onClose).toHaveBeenCalled());
+    expect(toast).toHaveBeenCalledTimes(1);
+    expect(toast).toHaveBeenCalledWith("Added 3 files", expect.anything());
   });
+
+  it("names each file that did not come in, and why, instead of losing it", async () => {
+    const onClose = vi.fn();
+    mocks.getDaemonVersion.mockResolvedValue("0.11.0");
+    mocks.openDialog.mockResolvedValue(["/Users/me/a.pdf", "/Users/me/scan.pdf", "/Users/me/huge.pdf"]);
+    mocks.uploadSourceFiles.mockResolvedValue({ added: ["a.pdf"], already: [], skipped: [{ name: "scan.pdf", reason: "noText" }, { name: "huge.pdf", reason: "tooBig" }], chatExports: [] });
+    render(wrap(<AddSourceMenu onClose={onClose} />));
+    fireEvent.click(await screen.findByText("Files"));
+    const report = await screen.findByTestId("source-upload-report");
+    expect(report).toHaveTextContent("2 files not added:");
+    expect(report).toHaveTextContent("scan.pdf · no text to read; it may be a scan");
+    expect(report).toHaveTextContent("huge.pdf · too big");
+    expect(onClose).not.toHaveBeenCalled();
+  });
+
   it("opened from the welcome's folder row, goes straight to the folder picker once", async () => {
     mocks.openDialog.mockResolvedValue("/Users/me/vault");
     render(wrap(<AddSourceMenu start="folder" onClose={() => {}} />));
-    expect(await screen.findByRole("dialog", { name: "Sync or import once?" })).toBeInTheDocument();
+    await waitFor(() => expect(mocks.addSource).toHaveBeenCalledWith("directory", "/Users/me/vault", true));
     expect(mocks.openDialog).toHaveBeenCalledOnce();
     expect(mocks.openDialog).toHaveBeenCalledWith({ title: "Folder", directory: true, multiple: false });
   });
@@ -124,35 +172,17 @@ describe("AddSourceMenu", () => {
     expect(await screen.findByText("Past AI chats")).toBeInTheDocument();
   });
 
-  it("opens the system folder picker directly and connects the selected folder", async () => {
+  it("opens the system folder picker directly and keeps the folder in sync without asking", async () => {
     mocks.openDialog.mockResolvedValue("/Users/me/research");
     const close = vi.fn();
     render(wrap(<AddSourceMenu onClose={close} />));
     fireEvent.click(await screen.findByText("Folder"));
-    expect(await screen.findByRole("dialog", { name: "Sync or import once?" })).toBeInTheDocument();
-    expect(screen.getByText("/Users/me/research")).toBeInTheDocument();
-    expect(mocks.addSource).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText("Keep in sync"));
+    expect(screen.queryByRole("dialog", { name: "Sync or import once?" })).toBeNull();
     await waitFor(() => expect(mocks.addSource).toHaveBeenCalledWith("directory", "/Users/me/research", true));
     expect(mocks.openDialog).toHaveBeenCalledWith({ title: "Folder", directory: true, multiple: false });
     expect(mocks.detectVault).toHaveBeenCalledWith("/Users/me/research");
     await waitFor(() => expect(close).toHaveBeenCalledTimes(1));
     expect(mocks.syncRegisteredSource).toHaveBeenCalledWith("connected");
-  });
-
-  it("lists past AI chats first, then Obsidian, and links a vault into the Wiki instead of reading it as a source (UX-ADD-3)", async () => {
-    mocks.detectObsidianVaults.mockResolvedValue([{ name: "vault", path: "/Users/me/vault" }]);
-    render(wrap(<AddSourceMenu onClose={() => {}} />));
-    const vault = await screen.findByText("Obsidian vault");
-    const options = screen.getAllByRole("button").filter((button) => button.classList.contains("source-add-option"));
-    expect(options[0]).toHaveTextContent("Past AI chats");
-    expect(options[1]).toBe(vault.closest("button"));
-    fireEvent.click(vault);
-    expect(await screen.findByRole("dialog", { name: "Link an Obsidian vault" })).toBeInTheDocument();
-    fireEvent.click(await screen.findByRole("button", { name: "vault" }));
-    fireEvent.click(screen.getByRole("button", { name: "Link" }));
-    await waitFor(() => expect(mocks.linkObsidianVault).toHaveBeenCalledWith("/Users/me/vault"));
-    expect(mocks.addSource).not.toHaveBeenCalled();
   });
 
   it("does not register a source when the native folder picker is cancelled", async () => {
@@ -166,7 +196,7 @@ describe("AddSourceMenu", () => {
     expect(close).not.toHaveBeenCalled();
   });
 
-  it("a vault picked from the ordinary folder entry is linked, with that vault already chosen", async () => {
+  it("a vault picked from the folder entry is linked into the Wiki, with that vault already chosen (UX-ADD-3)", async () => {
     mocks.openDialog.mockResolvedValue("/Users/me/vault");
     mocks.detectVault.mockResolvedValue({ isVault: true, sourceType: "obsidian", unreadable: false });
     render(wrap(<AddSourceMenu onClose={() => {}} />));
@@ -177,49 +207,22 @@ describe("AddSourceMenu", () => {
     expect(mocks.addSource).not.toHaveBeenCalled();
   });
 
-  it("imports a folder once: registers it without following changes and still reads it now", async () => {
-    mocks.openDialog.mockResolvedValue("/Users/me/research");
-    mocks.addSource.mockResolvedValue({ id: "research", path: "/Users/me/research", source_type: "directory", status: "Paused" });
-    const close = vi.fn();
-    render(wrap(<AddSourceMenu onClose={close} />));
-    fireEvent.click(await screen.findByText("Folder"));
-    fireEvent.click(await screen.findByText("Import once"));
-    await waitFor(() => expect(mocks.addSource).toHaveBeenCalledWith("directory", "/Users/me/research", false));
-    await waitFor(() => expect(mocks.syncRegisteredSource).toHaveBeenCalledWith("research"));
-    expect(close).toHaveBeenCalledTimes(1);
-  });
-
-  it("closing the sync choice registers nothing", async () => {
-    mocks.openDialog.mockResolvedValue("/Users/me/research");
-    const close = vi.fn();
-    render(wrap(<AddSourceMenu onClose={close} />));
-    fireEvent.click(await screen.findByText("Folder"));
-    await screen.findByRole("dialog", { name: "Sync or import once?" });
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    expect(close).toHaveBeenCalledTimes(1);
-    expect(mocks.addSource).not.toHaveBeenCalled();
-  });
-
-  it("connects a Logseq graph with its own source type, even one Obsidian also opens", async () => {
+  it("recognises a Logseq graph picked from the folder entry and connects it with its own source type", async () => {
     mocks.openDialog.mockResolvedValue("/Users/me/graph");
-    mocks.detectVault.mockResolvedValue({ isVault: true, isLogseqGraph: true, sourceType: "obsidian", unreadable: false });
+    mocks.detectVault.mockResolvedValue({ isVault: false, isLogseqGraph: true, sourceType: "directory", unreadable: false });
     mocks.addSource.mockResolvedValue({ id: "logseq-graph", path: "/Users/me/graph", source_type: "logseq" });
     render(wrap(<AddSourceMenu onClose={() => {}} />));
-    fireEvent.click(await screen.findByText("Logseq graph"));
-    fireEvent.click(await screen.findByText("Keep in sync"));
+    fireEvent.click(await screen.findByText("Folder"));
     await waitFor(() => expect(mocks.addSource).toHaveBeenCalledWith("logseq", "/Users/me/graph", true));
-    expect(mocks.openDialog).toHaveBeenCalledWith({ title: "Logseq graph", directory: true, multiple: false });
     await waitFor(() => expect(mocks.syncRegisteredSource).toHaveBeenCalledWith("logseq-graph"));
   });
 
-  it("does not label a normal folder as a Logseq graph", async () => {
-    mocks.openDialog.mockResolvedValue("/Users/me/research");
+  it("links a folder that is both a Logseq graph and an Obsidian vault as the vault", async () => {
+    mocks.openDialog.mockResolvedValue("/Users/me/graph");
+    mocks.detectVault.mockResolvedValue({ isVault: true, isLogseqGraph: true, sourceType: "obsidian", unreadable: false });
     render(wrap(<AddSourceMenu onClose={() => {}} />));
-    fireEvent.click(await screen.findByText("Logseq graph"));
-    // Shown in the dialog, next to the choice that failed.
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent("Could not add the source");
-    expect(alert).toHaveTextContent("Choose the root folder of a Logseq graph.");
+    fireEvent.click(await screen.findByText("Folder"));
+    expect(await screen.findByRole("dialog", { name: "Link an Obsidian vault" })).toBeInTheDocument();
     expect(mocks.addSource).not.toHaveBeenCalled();
   });
 
@@ -229,7 +232,6 @@ describe("AddSourceMenu", () => {
     mocks.syncRegisteredSource.mockRejectedValue(new Error("offline"));
     render(wrap(<AddSourceMenu onClose={() => {}} />));
     fireEvent.click(await screen.findByText("Folder"));
-    fireEvent.click(await screen.findByText("Import once"));
     await waitFor(() => expect(toast).toHaveBeenLastCalledWith("Source connected", {
       id: expect.stringMatching(/^source-connected-/),
       description: "First update failed. Try Refresh in Info.",

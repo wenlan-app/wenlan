@@ -1,17 +1,28 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { forwardRef, useEffect, useRef } from "react";
-import { SidebarSimple } from "@phosphor-icons/react";
+import { forwardRef, useEffect, useMemo, useRef } from "react";
+import { GearSix, SidebarSimple } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
+import { useQuery } from "@tanstack/react-query";
 import IdentityCard from "./IdentityCard";
-import { PrimaryNavigation } from "./navigation/PrimaryNavigation";
+import { PrimaryNavigation, SIDEBAR_RECENT_LISTED, type RecentNavigationPage } from "./navigation/PrimaryNavigation";
+import { useRecentPlaces, useRecentSectionPages, useSectionPages } from "./pages/useSectionPages";
+import { howIWorkPageTitle } from "./skills/howIWorkModel";
+import { rulePreview, rulesStoreReadable, storeRuleTiles, useRulesOverview } from "./skills/RulesStoreList";
+import { useRulesSetup } from "./skills/useRulesSetup";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import { SearchEntry } from "./SearchEntry";
 import ActivityStatus from "./activity/ActivityStatus";
-import type { RegisteredSource } from "../../lib/tauri";
+import { listHeldSkills, listSpaces, type RegisteredSource } from "../../lib/tauri";
+import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
+import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
 import ServiceStatus from "./ServiceStatus";
 import type { GlobalNavigation } from "./navigation/viewState";
+import { movePinnedPage, unpinPage, usePinnedPages } from "./navigation/pinnedPages";
 import { ICONS_SIDEBAR_WIDTH, type SidebarMode } from "./navigation/navigationPreferences";
 import "./navigation/notes-sidebar.css";
+import { isWebBuild } from "../../web/runtime";
+import { isTeamMemberMode } from "../../web/team";
+import { TeamAccountMenu } from "../../web/TeamAccountMenu";
 
 interface SidebarProps {
   readonly activeNavigation?: GlobalNavigation | null;
@@ -24,12 +35,21 @@ interface SidebarProps {
  /** Opens a source Activity reports as unreachable. */
  onOpenSource?: (source: RegisteredSource | null) => void;
   readonly activityCurrent?: boolean;
+  /** Something on Activity waits for the person (UX-HOME-8). */
+  readonly activityNeedsYou?: boolean;
   /** Opens the connect flow from "What your AI can do" when no tool is connected. */
   readonly onConnectTool?: () => void;
   readonly onNavigateHome?: () => void;
   readonly onNavigatePages?: () => void;
+  readonly onNavigateSkills?: () => void;
+  readonly onNavigateRules?: () => void;
+  /** Recent opens a skill or a rules tile as a tab, as it opens a page. */
+  readonly onOpenSkill?: (name: string) => void;
+  readonly onOpenRule?: (key: string, title: string) => void;
   readonly onNavigateSettings?: () => void;
   readonly onNavigateSpaces?: (create: boolean) => void;
+  /** The Private / team switch, above everything; only for someone on a team. */
+  readonly switcher?: (compact: boolean) => React.ReactNode;
   readonly onOpenAbout?: () => void;
   readonly onOpenSearch?: (trigger: HTMLButtonElement) => void;
   readonly searchOpen?: boolean;
@@ -37,8 +57,12 @@ interface SidebarProps {
   readonly onRequestClose?: () => void;
   readonly open?: boolean;
   readonly presentation?: "desktop" | "overlay";
-  /** Where the shell renders the Wiki and its pages, below the destinations. */
-  readonly onWikiSectionHost?: (host: HTMLDivElement | null) => void;
+  /** Opens a pinned or recently opened page; without it neither list shows. */
+  readonly onOpenPinnedPage?: (pageId: string) => void;
+  /** Opens a Space listed under Recent. */
+  readonly onOpenSpace?: (spaceId: string, spaceName: string) => void;
+  readonly activePageId?: string | null;
+  readonly activeRecentTile?: { readonly kind: "skill" | "rule"; readonly id: string } | null;
 }
 
 function closeAfterNavigation<Arguments extends readonly unknown[]>(
@@ -70,11 +94,17 @@ export default function Sidebar({
   onNavigateActivity,
   onOpenSource,
   activityCurrent = false,
+  activityNeedsYou = false,
   onConnectTool,
   onNavigateHome,
   onNavigatePages,
+  onNavigateSkills,
+  onNavigateRules,
+  onOpenSkill,
+  onOpenRule,
   onNavigateSettings,
   onNavigateSpaces = () => {},
+  switcher,
   onOpenAbout,
   onOpenSearch,
   searchOpen = false,
@@ -82,9 +112,42 @@ export default function Sidebar({
   onRequestClose,
   open = !hidden,
   presentation = "desktop",
-  onWikiSectionHost,
+  onOpenPinnedPage,
+  onOpenSpace,
+  activePageId = null,
+  activeRecentTile = null,
 }: SidebarProps) {
+  const web = isWebBuild();
+  const teamMember = isTeamMemberMode();
   const { t } = useTranslation();
+  // A pinned "How I work" page reads as it does in Recent: with its Space.
+  const storedPins = usePinnedPages();
+  const pinnedPages = useMemo(() => storedPins.map((pinned) => ({ ...pinned, title: howIWorkPageTitle(pinned, t) })), [storedPins, t]);
+  const sections = useSectionPages();
+  const rulesQuery = useRulesOverview(!teamMember);
+  const rulesSetup = useRulesSetup(!teamMember, { quiet: true });
+  const rulesOverview = rulesStoreReadable(rulesSetup) ? rulesQuery.data : undefined;
+  const exampleWiki = useExampleWikiActive();
+  const held = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, enabled: !teamMember && !exampleWiki, retry: false });
+  // Recent is what was opened lately anywhere: pages, Spaces, and the skills
+  // and rules that live on their lists without a page of their own.
+  const skillNames = useMemo(() => held.data ? new Set(held.data.map((skill) => skill.name)) : null, [held.data]);
+  const ruleTiles = useMemo(() => rulesOverview && !exampleWiki
+    ? new Map([...storeRuleTiles(rulesOverview)].map(([key, heading]) => [key, rulePreview(heading ?? t("rulesSetup.store.general"))] as const))
+    : null, [rulesOverview, exampleWiki, t]);
+  const spaces = useQuery({ queryKey: ["spaces"], queryFn: listSpaces, enabled: !teamMember }).data ?? null;
+  const recentPlaces = useRecentPlaces({ spaces, skills: skillNames, rules: ruleTiles, limit: SIDEBAR_RECENT_LISTED });
+  const recentPageRows = useRecentSectionPages(sections.pages, SIDEBAR_RECENT_LISTED, sections.sectionOf);
+  const recentPages: RecentNavigationPage[] = [
+    ...recentPageRows.map((recent) => ({ id: recent.id, title: howIWorkPageTitle(recent.page, t), section: recent.section, kind: "page" as const, visitedAt: recent.visitedAt })),
+    ...recentPlaces,
+  ].sort((left, right) => right.visitedAt - left.visitedAt).slice(0, SIDEBAR_RECENT_LISTED)
+    .map(({ visitedAt: _visitedAt, ...item }) => item);
+  const openRecent = (item: RecentNavigationPage) => {
+    if (item.kind === "space") onOpenSpace?.(item.id, item.title);
+    else if (item.kind === "skill") onOpenSkill?.(item.id);
+    else if (item.kind === "rule") onOpenRule?.(item.id, item.title);
+  };
   const asideRef = useRef<HTMLElement>(null);
   const overlay = presentation === "overlay";
   const compact = !overlay && mode === "icons";
@@ -148,6 +211,7 @@ export default function Sidebar({
           zIndex: overlay ? 40 : 2,
         }}
       >
+        {!web && switcher?.(compact)}
         {onOpenSearch && (
           <div className={`notes-sidebar-search${compact ? " notes-sidebar-search--compact" : ""}`}>
             <SearchEntry compact={compact} disabled={searchDisabled} expanded={searchOpen} onOpen={onOpenSearch} />
@@ -163,38 +227,83 @@ export default function Sidebar({
               home: t("sidebar.home"),
               navigation: t("sidebar.navigation"),
               pages: t("sidebar.pages"),
+              skills: t("sidebar.skills"),
+              rules: t("sidebar.rules"),
               spaces: t("sidebar.spaces"),
+              pinned: t("sidebar.pinnedPages"),
+              recent: t("sidebar.recentPages"),
+              unpin: (title) => t("sidebar.unpinNamed", { title }),
             }}
-            onNavigateEntities={closeAfterNavigation(onNavigateEntities, closeOverlay)}
-            onNavigateGraph={closeAfterNavigation(onNavigateGraph, closeOverlay)}
+            recentPages={recentPages}
+            onOpenRecent={closeAfterNavigation(openRecent, closeOverlay)}
+            pinnedPages={pinnedPages}
+            activePinnedPageId={activePageId}
+            activeRecentTile={activeRecentTile}
+            onOpenPinnedPage={closeAfterNavigation(onOpenPinnedPage, closeOverlay)}
+            onUnpinPage={unpinPage}
+            onMovePinnedPage={movePinnedPage}
+            onNavigateEntities={teamMember ? undefined : closeAfterNavigation(onNavigateEntities, closeOverlay)}
+            onNavigateGraph={teamMember ? undefined : closeAfterNavigation(onNavigateGraph, closeOverlay)}
             onNavigateHome={closeAfterNavigation(onNavigateHome, closeOverlay)}
             onNavigatePages={closeAfterNavigation(onNavigatePages, closeOverlay)}
+            onNavigateSkills={closeAfterNavigation(onNavigateSkills, closeOverlay)}
+            onNavigateRules={closeAfterNavigation(onNavigateRules, closeOverlay)}
             onNavigateSpaces={closeAfterNavigation(onNavigateSpaces, closeOverlay)}
-            onWikiSectionHost={overlay ? undefined : onWikiSectionHost}
           />
         </div>
         <div className={`notes-rail-utilities${compact ? " notes-rail-utilities--icons" : ""}`}>
           {/* The service speaks in Activity's place, so the footer keeps its rows. */}
-          {sidebarVisible && (
+          {sidebarVisible && !web && (
             <ServiceStatus compact={compact}>
               {onNavigateActivity && (
                 <ActivityStatus
                   compact={compact}
                   current={activityCurrent}
+                  needsYou={activityNeedsYou}
                   onOpenActivity={closeAfterNavigation(onNavigateActivity, closeOverlay)}
                   onOpenSource={closeAfterNavigation(onOpenSource, closeOverlay)}
                 />
               )}
             </ServiceStatus>
           )}
+          {/* With no home (UX-HOME-8) what home held is on Activity, so the
+              browser gets its row too; it has no service to speak for it. */}
+          {sidebarVisible && web && !onNavigateHome && onNavigateActivity && (
+            <ActivityStatus
+              compact={compact}
+              current={activityCurrent}
+              needsYou={activityNeedsYou}
+              onOpenActivity={closeAfterNavigation(onNavigateActivity, closeOverlay)}
+              onOpenSource={closeAfterNavigation(onOpenSource, closeOverlay)}
+            />
+          )}
           <ReviewEnvironmentBadge compact />
-          <IdentityCard
+          {web && onNavigateSettings && (
+            <button
+              aria-label={t("identityCard.settings")}
+              className={compact ? "notes-rail-button" : "notes-primary-link"}
+              onClick={closeAfterNavigation(onNavigateSettings, closeOverlay)}
+              title={compact ? t("identityCard.settings") : undefined}
+              type="button"
+            >
+              <span aria-hidden="true" className="notes-navigation-glyph"><GearSix /></span>
+              {!compact && <span>{t("identityCard.settings")}</span>}
+            </button>
+          )}
+          {teamMember && (
+            <TeamAccountMenu
+              className={compact ? "notes-rail-button" : "notes-primary-link"}
+              compact={compact}
+              glyphClassName="notes-navigation-glyph"
+            />
+          )}
+          {!web && <IdentityCard
             compact={compact}
             onOpenDetail={closeAfterNavigation(onEntityClick, closeOverlay)}
             onOpenSettings={closeAfterNavigation(onNavigateSettings, closeOverlay)}
             onOpenAbout={closeAfterNavigation(onOpenAbout, closeOverlay)}
             onConnectTool={closeAfterNavigation(onConnectTool, closeOverlay)}
-          />
+          />}
         </div>
       </aside>
     </>

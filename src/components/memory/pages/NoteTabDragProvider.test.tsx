@@ -12,7 +12,7 @@ function giveRect(element: Element, bounds: DOMRect) {
   vi.spyOn(element, "getClientRects").mockReturnValue({ 0: bounds, length: 1, item: (index: number) => index === 0 ? bounds : null, [Symbol.iterator]: function* () { yield bounds; } } as DOMRectList);
 }
 
-function renderSharedDrop(width: number, surface: "tools" | "docked" | "expanded" | "menu" | "dialog", secondary: boolean | "hidden" = false) {
+function renderSharedDrop(width: number, surface: "tools" | "docked" | "expanded" | "menu" | "dialog", secondary: boolean | "hidden" = false, firstKey = "note:one") {
   const onDrop = vi.fn();
   const targetGroupLeft = secondary ? width / 2 : 0;
   const targetGroupWidth = secondary ? width / 2 : width;
@@ -22,7 +22,7 @@ function renderSharedDrop(width: number, surface: "tools" | "docked" | "expanded
     <div className="memory-shell">
       <div className="wiki-workspace-reading">
         <section data-note-group-id="primary">
-          <div className="note-tabs" data-note-tab-group="primary"><div className="note-tabs-list"><div className="note-tab" data-note-tab-key="note:one"><button role="tab">First note</button></div></div></div>
+          <div className="note-tabs" data-note-tab-group="primary"><div className="note-tabs-list"><div className="note-tab" data-note-tab-key={firstKey}><button role="tab">First note</button></div></div></div>
         </section>
         {secondary === "hidden" ? <div hidden><section data-note-group-id="secondary"><div className="note-tabs" data-note-tab-group="secondary"><div className="note-tabs-list"><div className="note-tab" data-note-tab-key="note:two"><button role="tab">Second note</button></div></div></div></section></div>
           : secondary && <section data-note-group-id="secondary"><div className="note-tabs" data-note-tab-group="secondary"><div className="note-tabs-list"><div className="note-tab" data-note-tab-key="note:two"><button role="tab">Second note</button></div></div></div></section>}
@@ -141,6 +141,15 @@ describe("NoteTabDragProvider", () => {
     const { onDrop, preview } = renderSharedDrop(375, "docked");
     expect(onDrop).toHaveBeenCalledWith({ sourceGroup: "primary", targetGroup: "secondary", tabKey: "note:one", beforeKey: null });
     expect(preview).toEqual({ left: "8px", top: "308px", width: "359px", height: "284px" });
+  });
+
+  it.each(["skill:Review code", "rule:shared"])("UX-SKILL-42: a %s tab is never offered the second group, no preview and no drop", key => {
+    const { onDrop, preview } = renderSharedDrop(800, "docked", false, key);
+    expect(preview).toBeNull();
+    expect(onDrop).not.toHaveBeenCalled();
+    const open = renderSharedDrop(800, "docked", true, key);
+    expect(open.preview).toBeNull();
+    expect(open.onDrop).not.toHaveBeenCalled();
   });
 
   it.each(["menu", "dialog"] as const)("keeps %s drops in the shared pane excluded", surface => {

@@ -6,6 +6,8 @@ members = [
     "crates/wenlan-core",
     "crates/wenlan-server",
     "crates/wenlan-mcp",
+    "crates/wenlan-tray",
+    "crates/wenlan-remote-link",
     "app",
 ]
 # default-members keeps `cargo build`/`test`/`clippy` (no -p/--workspace) on the
@@ -18,18 +20,20 @@ default-members = [
     "crates/wenlan-core",
     "crates/wenlan-server",
     "crates/wenlan-mcp",
+    "crates/wenlan-remote-link",
 ]
 
 [workspace.package]
-version = "0.21.4"   # x-release-please-version
+version = "0.23.3"   # x-release-please-version
 edition = "2021"
 license = "Apache-2.0"
 repository = "https://github.com/wenlan-app/wenlan"
 
 [workspace.dependencies]
 # Internal crates — both path AND version required for cargo publish
-wenlan-types = { path = "crates/wenlan-types", version = "0.21.4" }
-wenlan-core  = { path = "crates/wenlan-core",  version = "0.21.4" }
+wenlan-types = { path = "crates/wenlan-types", version = "0.23.3" }
+wenlan-core  = { path = "crates/wenlan-core",  version = "0.23.3" }
+wenlan-remote-link = { path = "crates/wenlan-remote-link" } # unpublished; version follows the workspace
 
 # Serialization
 serde = { version = "1", features = ["derive"] }
@@ -92,6 +96,7 @@ openssl-sys = { version = "0.9", features = ["vendored"] }
 # Utilities
 regex = "1"
 sha2 = "0.10"
+subtle = "2.6"
 sha1 = "0.10"
 hmac = "0.12"
 hex = "0.4"
@@ -102,7 +107,7 @@ lru = "0.18.2"
 futures = "0.3"
 tempfile = "3"
 pdf-extract = "0.12.1"
-zip = { version = "2.2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 service-manager = "0.11"
 serde_yaml = "0.9"
 sysinfo = { version = "=0.38.3", default-features = false, features = ["system"] }

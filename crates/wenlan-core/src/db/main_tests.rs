@@ -440,13 +440,23 @@ fn shared_embedder() -> Arc<std::sync::Mutex<TextEmbedding>> {
         .clone()
 }
 
-/// Helper: create a MemoryDB backed by a temp directory, reusing
-/// the shared embedder so tests can run in parallel safely.
-pub async fn test_db() -> (MemoryDB, tempfile::TempDir) {
+// The image belongs to this test process only. It is created from a fully
+// migrated, never-used database and copied into a separate directory per test.
+static EMPTY_DB_IMAGE: tokio::sync::OnceCell<Vec<u8>> = tokio::sync::OnceCell::const_new();
+
+/// Shared fixture setup. Historical ceilings always pass no image.
+async fn test_db_fixture(
+    image: Option<&[u8]>,
+    ceiling: Option<i64>,
+) -> (MemoryDB, tempfile::TempDir) {
     let dir = tempdir().expect("failed to create temp dir");
     let db_path = dir.path();
     std::fs::create_dir_all(db_path).unwrap();
     let db_file = db_path.join("origin_memory.db");
+
+    if let Some(image) = image {
+        std::fs::write(&db_file, image).expect("write cached database image");
+    }
 
     let db = libsql::Builder::new_local(db_file.to_str().unwrap())
         .build()
@@ -456,30 +466,31 @@ pub async fn test_db() -> (MemoryDB, tempfile::TempDir) {
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
         .await
         .unwrap();
-    conn.execute_batch(SCHEMA).await.unwrap();
-    let _ = conn.execute_batch(FTS_SCHEMA).await;
-    let _ = conn.execute_batch(FTS_TRIGGERS).await;
+    if image.is_none() {
+        conn.execute_batch(SCHEMA).await.unwrap();
+        let _ = conn.execute_batch(FTS_SCHEMA).await;
+        let _ = conn.execute_batch(FTS_TRIGGERS).await;
 
-    // Create vector indexes (same as MemoryDB::new does)
-    let _ = conn
-        .execute(
-            "CREATE INDEX IF NOT EXISTS memories_vec_idx ON memories (
-                libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8', 'max_neighbors=32')
-            )",
-            (),
-        )
-        .await;
-    // G6 Stage 3: no `entities_vec_idx` -- migration 123 drops `entities`, and
-    // `run_migrations` below runs it on this fresh database.
-    // T15a: child-vector index (migration 58 also creates it IF NOT EXISTS).
-    let _ = conn
-        .execute(
-            "CREATE INDEX IF NOT EXISTS child_vectors_vec_idx ON child_vectors (
-                libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8', 'max_neighbors=32')
-            )",
-            (),
-        )
-        .await;
+        // Create vector indexes (same as MemoryDB::new does)
+        let _ = conn
+            .execute(
+                "CREATE INDEX IF NOT EXISTS memories_vec_idx ON memories (
+                    libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8', 'max_neighbors=32')
+                )",
+                (),
+            )
+            .await;
+        // G6 Stage 3: migration 123 drops `entities`.
+        // T15a: child-vector index (migration 58 also creates it IF NOT EXISTS).
+        let _ = conn
+            .execute(
+                "CREATE INDEX IF NOT EXISTS child_vectors_vec_idx ON child_vectors (
+                    libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8', 'max_neighbors=32')
+                )",
+                (),
+            )
+            .await;
+    }
 
     let lint_freshness = Arc::new(
         crate::lint::snapshot::LintFreshnessClock::new(&db).expect("lint freshness observer"),
@@ -488,7 +499,7 @@ pub async fn test_db() -> (MemoryDB, tempfile::TempDir) {
         _db: db,
         conn: Arc::new(tokio::sync::Mutex::new(conn)),
         entity_resolution_lock: tokio::sync::Mutex::new(()),
-        space_write_lock: tokio::sync::Mutex::new(()),
+        space_write_lock: tokio::sync::Mutex::new(()).into(),
         lint_freshness,
         page_projection_tracker: crate::page_projection_tracker::PageProjectionTracker::new(),
         derived_artifact_state: crate::derived_artifact_state::DerivedArtifactState::new(),
@@ -502,90 +513,144 @@ pub async fn test_db() -> (MemoryDB, tempfile::TempDir) {
         community_grouping_runtime: std::sync::Mutex::new(
             crate::community_grouping::CommunityGroupingRuntime::default(),
         ),
-        // The fixture created the file just above, so the first chain is a
-        // fresh-store chain exactly as `MemoryDB::new` would decide it.
+        // Each fixture represents a fresh store, even when seeded from the image.
         opened_fresh_file: std::sync::atomic::AtomicBool::new(true),
         skip_migration_backups: std::sync::atomic::AtomicBool::new(false),
         migration_backups_this_chain: std::sync::atomic::AtomicUsize::new(0),
         steep_leases: crate::steep::SteepLeases::default(),
     };
-    memory_db
-        .run_migrations(&crate::events::NoopEmitter)
-        .await
-        .unwrap();
+    match ceiling {
+        Some(ceiling) => {
+            memory_db
+                .run_migrations_up_to(&crate::events::NoopEmitter, ceiling)
+                .await
+        }
+        None => memory_db.run_migrations(&crate::events::NoopEmitter).await,
+    }
+    .unwrap();
+    if image.is_some() {
+        // Match the post-chain state of a database migrated from version zero.
+        memory_db
+            .skip_migration_backups
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     (memory_db, dir)
 }
 
-/// [`test_db`] stopped at a historical schema state: the migration chain
-/// runs only up to `ceiling` (see `run_migrations_up_to` for the exact
-/// checkpoints), so a test gets the GENUINE `pages`/`edges` shape of that
-/// version instead of a fully migrated schema with columns dropped by
-/// hand. Everything else -- embedder, chunker, caches -- is `test_db`'s.
+async fn test_db_uncached() -> (MemoryDB, tempfile::TempDir) {
+    test_db_fixture(None, None).await
+}
+
+/// Create an isolated database using the shared embedder and a clean migrated image.
+pub async fn test_db() -> (MemoryDB, tempfile::TempDir) {
+    // Give the initializer its own original DB. Single-test processes
+    // (nextest) should not have to create and open a second one.
+    let mut original = None;
+    let image = EMPTY_DB_IMAGE
+        .get_or_init(|| async {
+            let (db, dir) = test_db_uncached().await;
+            let conn = db.conn.lock().await;
+            {
+                let mut rows = conn
+                    .query("PRAGMA wal_checkpoint(TRUNCATE)", ())
+                    .await
+                    .unwrap();
+                let row = rows.next().await.unwrap().expect("checkpoint result");
+                assert_eq!(row.get::<i64>(0).unwrap(), 0, "fixture checkpoint busy");
+            }
+            // No test has received this DB, and the connection stays locked
+            // while the checkpointed main file is read.
+            let bytes = std::fs::read(dir.path().join("origin_memory.db"))
+                .expect("read migrated database image");
+            drop(conn);
+            original = Some((db, dir));
+            bytes
+        })
+        .await;
+    match original {
+        Some(fixture) => fixture,
+        None => test_db_fixture(Some(image), None).await,
+    }
+}
+
+/// Build the genuine historical schema without using the image cache.
 pub async fn test_db_at(ceiling: i64) -> (MemoryDB, tempfile::TempDir) {
-    let dir = tempdir().expect("failed to create temp dir");
-    let db_path = dir.path();
-    std::fs::create_dir_all(db_path).unwrap();
-    let db_file = db_path.join("origin_memory.db");
+    test_db_fixture(None, Some(ceiling)).await
+}
 
-    let db = libsql::Builder::new_local(db_file.to_str().unwrap())
-        .build()
-        .await
-        .expect("libsql open");
-    let conn = db.connect().expect("libsql connect");
-    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
-        .await
-        .unwrap();
-    conn.execute_batch(SCHEMA).await.unwrap();
-    let _ = conn.execute_batch(FTS_SCHEMA).await;
-    let _ = conn.execute_batch(FTS_TRIGGERS).await;
-    let _ = conn
-        .execute(
-            "CREATE INDEX IF NOT EXISTS memories_vec_idx ON memories (
-                libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8', 'max_neighbors=32')
-            )",
+async fn schema_of(db: &MemoryDB) -> Vec<(String, String)> {
+    let conn = db.conn.lock().await;
+    let mut rows = conn
+        .query(
+            "SELECT name, COALESCE(sql, '') FROM sqlite_master \
+                 WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
             (),
         )
-        .await;
-    let _ = conn
-        .execute(
-            "CREATE INDEX IF NOT EXISTS child_vectors_vec_idx ON child_vectors (
-                libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8', 'max_neighbors=32')
-            )",
-            (),
-        )
-        .await;
-
-    let lint_freshness = Arc::new(
-        crate::lint::snapshot::LintFreshnessClock::new(&db).expect("lint freshness observer"),
-    );
-    let memory_db = MemoryDB {
-        _db: db,
-        conn: Arc::new(tokio::sync::Mutex::new(conn)),
-        entity_resolution_lock: tokio::sync::Mutex::new(()),
-        space_write_lock: tokio::sync::Mutex::new(()),
-        lint_freshness,
-        page_projection_tracker: crate::page_projection_tracker::PageProjectionTracker::new(),
-        derived_artifact_state: crate::derived_artifact_state::DerivedArtifactState::new(),
-        embedder: std::sync::OnceLock::from(shared_embedder()),
-        embedder_load_error: std::sync::Mutex::new(None),
-        chunker: build_chunker(std::path::Path::new(".nonexistent")),
-        embedding_cache: std::sync::Mutex::new(EmbeddingCache::new(200)),
-        community_dirty_nodes: std::sync::Mutex::new(BTreeMap::new()),
-        community_grouping_runtime: std::sync::Mutex::new(
-            crate::community_grouping::CommunityGroupingRuntime::default(),
-        ),
-        // The fixture created the file just above, so the first chain is a
-        // fresh-store chain exactly as `MemoryDB::new` would decide it.
-        opened_fresh_file: std::sync::atomic::AtomicBool::new(true),
-        skip_migration_backups: std::sync::atomic::AtomicBool::new(false),
-        migration_backups_this_chain: std::sync::atomic::AtomicUsize::new(0),
-        steep_leases: crate::steep::SteepLeases::default(),
-    };
-    memory_db
-        .run_migrations_up_to(&crate::events::NoopEmitter, ceiling)
         .await
         .unwrap();
-    (memory_db, dir)
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.unwrap() {
+        out.push((row.get::<String>(0).unwrap(), row.get::<String>(1).unwrap()));
+    }
+    out
+}
+
+#[tokio::test]
+async fn cached_fixture_matches_cold_and_is_isolated() {
+    let (cold, _cold_dir) = test_db_uncached().await;
+    // The first call may initialize the cache. The second always uses a copy.
+    let (other, other_dir) = test_db().await;
+    let (copy, copy_dir) = test_db().await;
+    assert_ne!(other_dir.path(), copy_dir.path());
+    assert_eq!(schema_of(&cold).await, schema_of(&copy).await);
+    for db in [&cold, &copy] {
+        assert!(!db
+            .opened_fresh_file
+            .load(std::sync::atomic::Ordering::Relaxed));
+        assert!(db
+            .skip_migration_backups
+            .load(std::sync::atomic::Ordering::Relaxed));
+        let conn = db.conn.lock().await;
+        for (pragma, expected) in [
+            ("PRAGMA user_version", i64::from(SCHEMA_VERSION)),
+            ("PRAGMA foreign_keys", 1),
+        ] {
+            let mut rows = conn.query(pragma, ()).await.unwrap();
+            assert_eq!(
+                rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+                expected
+            );
+        }
+    }
+
+    let vector = format!("[{}]", vec!["0.05"; 768].join(","));
+    {
+        let conn = copy.conn.lock().await;
+        conn.execute(
+            "INSERT INTO memories (id, content, source, source_id, title, chunk_index, last_modified, chunk_type, space, confidence, confirmed, memory_type, pending_revision, embedding)
+             VALUES ('fixture_probe', 'fixtureisolationtoken', 'memory', 'fixture_probe', 'probe', 0, 1712707200, 'text', 'space_a', 1.0, 0, 'fact', 0, vector32(?1))",
+            libsql::params![vector.clone()],
+        ).await.unwrap();
+        let mut fts = conn.query("SELECT count(*) FROM memories_fts WHERE memories_fts MATCH 'fixtureisolationtoken'", ()).await.unwrap();
+        assert_eq!(fts.next().await.unwrap().unwrap().get::<i64>(0).unwrap(), 1);
+        let mut vectors = conn.query(
+            "SELECT count(*) FROM vector_top_k('memories_vec_idx', vector32(?1), 5) AS vt JOIN memories m ON m.rowid = vt.id WHERE m.id = 'fixture_probe'",
+            libsql::params![vector],
+        ).await.unwrap();
+        assert_eq!(
+            vectors
+                .next()
+                .await
+                .unwrap()
+                .unwrap()
+                .get::<i64>(0)
+                .unwrap(),
+            1
+        );
+    }
+    assert_eq!(count_rows(&other).await, 0);
+    let (later, _dir) = test_db().await;
+    assert_eq!(count_rows(&later).await, 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1633,7 +1698,7 @@ async fn migration_95_complete_shape_does_not_repeat_grounded_bootstrap_scan() {
 
 #[tokio::test]
 async fn migration_96_bootstraps_cutover_control_plane_and_first_entity_space() {
-    let (db, _dir) = test_db().await;
+    let (db, _dir) = test_db_uncached().await;
     let conn = db.conn.lock().await;
 
     let mut version_rows = conn.query("PRAGMA user_version", ()).await.unwrap();
@@ -1745,7 +1810,7 @@ async fn migration_96_repairs_stamped_partial_cutover_ddl() {
 /// proved under a contract nobody recorded.
 #[tokio::test]
 async fn migration_96_requires_the_contract_version_column_on_the_watermark() {
-    let (db, _dir) = test_db().await;
+    let (db, _dir) = test_db_uncached().await;
     {
         let conn = db.conn.lock().await;
         let mut rows = conn
@@ -6144,6 +6209,7 @@ async fn max_source_tier_returns_most_sensitive_source_tier() {
 /// given workspace + source memory ids.
 fn confirmed_page(id: &str, workspace: Option<&str>, sources: &[&str]) -> Page {
     Page {
+        matched_section: None,
         id: id.to_string(),
         title: id.to_string(),
         summary: None,
@@ -6939,6 +7005,85 @@ async fn test_get_memory_contents_by_ids_excludes_superseded_hide() {
 }
 
 #[tokio::test]
+async fn page_grounding_excludes_held_source_and_row_ids() {
+    let (db, _dir) = test_db().await;
+    db.upsert_documents(vec![make_memory_doc(
+        "grounding_hold",
+        "Hidden source text",
+        "fact",
+        "personal",
+        "claude",
+    )])
+    .await
+    .unwrap();
+    db.hold_memory("grounding_hold", "contradicted", 100)
+        .await
+        .unwrap();
+    let row_id = {
+        let conn = db.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT id FROM memories WHERE source_id = 'grounding_hold' LIMIT 1",
+                (),
+            )
+            .await
+            .unwrap();
+        rows.next()
+            .await
+            .unwrap()
+            .unwrap()
+            .get::<String>(0)
+            .unwrap()
+    };
+    assert!(db
+        .get_memory_contents_by_ids(&["grounding_hold".into(), row_id])
+        .await
+        .unwrap()
+        .is_empty());
+}
+
+#[tokio::test]
+async fn page_grounding_does_not_recover_withdrawn_content_by_chunk_id() {
+    let (db, _dir) = test_db().await;
+    insert_doc_chunk(&db, "first", "doc", 0, "First chunk").await;
+    insert_doc_chunk(&db, "part", "doc", 1, "Previously cited text").await;
+    let ids = ["doc".to_string(), "first".to_string(), "part".to_string()];
+    for (mode, pending) in [("evicted", 0), ("archive", 0), ("hide", 1)] {
+        db.conn
+            .lock()
+            .await
+            .execute(
+                "UPDATE memories SET supersede_mode=?1, pending_revision=?2 WHERE id='part'",
+                libsql::params![mode, pending],
+            )
+            .await
+            .unwrap();
+        assert!(
+            db.get_memory_contents_by_ids(&ids)
+                .await
+                .unwrap()
+                .is_empty(),
+            "{mode}"
+        );
+        assert!(
+            db.get_refresh_source_contents_by_ids(&ids)
+                .await
+                .unwrap()
+                .is_empty(),
+            "{mode}"
+        );
+        assert!(
+            db.citation_sources(&ids, &ReadScope::Global)
+                .await
+                .unwrap()
+                .iter()
+                .all(Option::is_none),
+            "{mode}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn test_get_memory_contents_by_ids_includes_superseded_archive() {
     let (db, _dir) = test_db().await;
 
@@ -7382,7 +7527,7 @@ async fn test_quality_multiplier_in_search() {
 
 #[tokio::test]
 async fn migration_55_adds_importance_column() {
-    let (db, _dir) = test_db().await;
+    let (db, _dir) = test_db_uncached().await;
     let conn = db.conn.lock().await;
     // importance column present.
     let mut rows = conn
@@ -8087,6 +8232,107 @@ async fn delete_memory_marks_every_dependent_page_stale_before_removing_the_sour
             .await
             .unwrap(),
         1
+    );
+}
+
+#[tokio::test]
+async fn conflict_hold_and_ledger_commit_together_and_invalidate_pages() {
+    use crate::db::ai_memory_import::Decided;
+    let (db, _dir) = test_db().await;
+    db.upsert_documents(vec![make_memory_doc(
+        "hold-atomic",
+        "A point to hold",
+        "fact",
+        "work",
+        "agent",
+    )])
+    .await
+    .unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page(
+        "hold-page",
+        "Hold page",
+        None,
+        "body",
+        None,
+        None,
+        &[],
+        &now,
+    )
+    .await
+    .unwrap();
+    db.link_page_source("hold-page", "hold-atomic", "test")
+        .await
+        .unwrap();
+    db.clear_page_staleness("hold-page").await.unwrap();
+    let revision = db.get_page_source_revision("hold-page").await.unwrap();
+    for (trigger, table, action) in [
+        ("fail_hold", "memories", "UPDATE"),
+        ("fail_ledger", "source_sync_state", "INSERT"),
+    ] {
+        {
+            let conn = db.conn.lock().await;
+            conn.execute_batch(&format!("CREATE TRIGGER {trigger} BEFORE {action} ON {table} BEGIN SELECT RAISE(ABORT, 'injected failure'); END;")).await.unwrap();
+        }
+        assert!(db
+            .hold_ai_memory_conflict("key", "note.md", "hold-atomic", "different", 100)
+            .await
+            .is_err());
+        assert!(db.ai_memory_ledger().await.unwrap().is_empty());
+        assert!(db
+            .get_memory_detail("hold-atomic")
+            .await
+            .unwrap()
+            .unwrap()
+            .on_hold
+            .is_none());
+        assert_eq!(
+            db.get_page_source_revision("hold-page").await.unwrap(),
+            revision
+        );
+        let conn = db.conn.lock().await;
+        conn.execute_batch(&format!("DROP TRIGGER {trigger}"))
+            .await
+            .unwrap();
+    }
+    db.hold_ai_memory_conflict("key", "note.md", "hold-atomic", "different", 100)
+        .await
+        .unwrap();
+    assert!(
+        matches!(&db.ai_memory_ledger().await.unwrap()[0].decided, Decided::Conflict { held: Some(id) } if id == "hold-atomic")
+    );
+    assert_eq!(
+        db.get_page_source_revision("hold-page").await.unwrap(),
+        revision + 1
+    );
+    assert_eq!(
+        db.get_page("hold-page")
+            .await
+            .unwrap()
+            .unwrap()
+            .stale_reason
+            .as_deref(),
+        Some("source_updated")
+    );
+    // Another import can record the same hold without rewriting the point.
+    db.hold_ai_memory_conflict("second", "other.md", "hold-atomic", "different", 101)
+        .await
+        .unwrap();
+    assert_eq!(db.ai_memory_ledger().await.unwrap().len(), 2);
+    db.clear_page_staleness("hold-page").await.unwrap();
+    db.release_hold("hold-atomic").await.unwrap();
+    assert_eq!(
+        db.get_page_source_revision("hold-page").await.unwrap(),
+        revision + 2
+    );
+    assert_eq!(
+        db.get_page("hold-page")
+            .await
+            .unwrap()
+            .unwrap()
+            .stale_reason
+            .as_deref(),
+        Some("source_updated")
     );
 }
 
@@ -9351,7 +9597,7 @@ async fn test_delete_by_time_range() {
 
     db.upsert_documents(vec![doc1, doc2, doc3]).await.unwrap();
 
-    let deleted = db.delete_by_time_range(1500, 2500).await.unwrap();
+    let deleted = db.delete_by_time_range(1500, 2500, true).await.unwrap().0;
     assert!(
         deleted >= 1,
         "should delete at least the doc at timestamp 2000"
@@ -9416,7 +9662,7 @@ async fn delete_by_time_range_uses_canonical_dependency_cleanup() {
         .await
         .unwrap();
 
-    assert!(db.delete_by_time_range(1_500, 2_500).await.unwrap() >= 1);
+    assert!(db.delete_by_time_range(1_500, 2_500, true).await.unwrap().0 >= 1);
 
     assert!(db
         .get_enrichment_steps("mem_time_dependency_cleanup")
@@ -9464,7 +9710,7 @@ async fn delete_by_time_range_invalidates_all_page_locator_forms_once() {
     )
     .await;
 
-    db.delete_by_time_range(1_500, 2_500).await.unwrap();
+    db.delete_by_time_range(1_500, 2_500, true).await.unwrap();
 
     assert!(db
         .get_memories_by_source_id("memory", "time-range-page-source")
@@ -13100,8 +13346,18 @@ async fn test_accept_pending_revision() {
     };
     db.upsert_documents(vec![revision]).await.unwrap();
 
+    db.hold_memory("accept_target", "contradicted", 100)
+        .await
+        .unwrap();
     // Accept the revision
     db.accept_pending_revision("accept_target").await.unwrap();
+    assert!(db
+        .get_memory_detail("accept_target")
+        .await
+        .unwrap()
+        .unwrap()
+        .on_hold
+        .is_none());
 
     // Revision should now be visible and confirmed
     let mems = db.list_memories(None, None, None, None, 100).await.unwrap();
@@ -13118,6 +13374,140 @@ async fn test_accept_pending_revision() {
     // No more pending revision
     let pr = db.get_pending_revision_for("accept_target").await.unwrap();
     assert!(pr.is_none());
+}
+
+#[tokio::test]
+async fn direct_supersede_rebinds_and_invalidates_citing_pages() {
+    // A memory that replaces another without review (a night's points, a
+    // trusted AI tool) must move the pages that cited the old one onto it and
+    // mark them to be rewritten, the same as accepting a revision.
+    let (db, _dir) = test_db().await;
+    let mut old = RawDocument {
+        source: "memory".to_string(),
+        source_id: "direct_sup_old".to_string(),
+        title: "Old decision".to_string(),
+        content: "Releases ship on Fridays".to_string(),
+        confirmed: Some(true),
+        ..Default::default()
+    };
+    old.memory_type = Some("decision".to_string());
+    db.upsert_documents(vec![old]).await.unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page_with_kind(
+        "page_direct_sup",
+        "Release page",
+        None,
+        "Releases ship on Fridays [1]",
+        None,
+        None,
+        &["direct_sup_old"],
+        &now,
+        "distilled",
+        "confirmed",
+        None,
+        Some("[]"),
+    )
+    .await
+    .unwrap();
+
+    let mut new = RawDocument {
+        source: "memory".to_string(),
+        source_id: "direct_sup_new".to_string(),
+        title: "New decision".to_string(),
+        content: "Releases ship on Tuesdays".to_string(),
+        confirmed: Some(true),
+        supersedes: Some("direct_sup_old".to_string()),
+        ..Default::default()
+    };
+    new.memory_type = Some("decision".to_string());
+    db.upsert_documents(vec![new]).await.unwrap();
+
+    let page = db.get_page("page_direct_sup").await.unwrap().unwrap();
+    assert_eq!(page.source_memory_ids, vec!["direct_sup_new"]);
+    assert_eq!(page.stale_reason.as_deref(), Some("source_updated"));
+}
+
+#[tokio::test]
+async fn deleting_a_replacing_memory_hands_pages_back_and_keeps_other_sources() {
+    // Undoing a night (or taking a decision back) deletes the memory that
+    // replaced another. Its pages go back to the one it replaced, and a
+    // source the page named only in its JSON mirror is never dropped.
+    let (db, _dir) = test_db().await;
+    let mut docs = Vec::new();
+    for (id, text) in [
+        ("undo_sup_old", "Releases ship on Fridays"),
+        ("undo_sup_other", "Release notes go to the changelog"),
+    ] {
+        let mut doc = RawDocument {
+            source: "memory".to_string(),
+            source_id: id.to_string(),
+            title: text.to_string(),
+            content: text.to_string(),
+            confirmed: Some(true),
+            ..Default::default()
+        };
+        doc.memory_type = Some("decision".to_string());
+        docs.push(doc);
+    }
+    db.upsert_documents(docs).await.unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page_with_kind(
+        "page_undo_sup",
+        "Release page",
+        None,
+        "Releases ship on Fridays [1]",
+        None,
+        None,
+        &["undo_sup_old"],
+        &now,
+        "distilled",
+        "confirmed",
+        None,
+        Some("[]"),
+    )
+    .await
+    .unwrap();
+    {
+        // A pre-edge page: the second source is named only in the mirror.
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE pages SET source_memory_ids = '[\"undo_sup_old\",\"undo_sup_other\"]'
+              WHERE id = 'page_undo_sup'",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+
+    let mut new = RawDocument {
+        source: "memory".to_string(),
+        source_id: "undo_sup_new".to_string(),
+        title: "New decision".to_string(),
+        content: "Releases ship on Tuesdays".to_string(),
+        confirmed: Some(true),
+        supersedes: Some("undo_sup_old".to_string()),
+        ..Default::default()
+    };
+    new.memory_type = Some("decision".to_string());
+    db.upsert_documents(vec![new]).await.unwrap();
+    let page = db.get_page("page_undo_sup").await.unwrap().unwrap();
+    assert_eq!(
+        page.source_memory_ids,
+        vec!["undo_sup_new", "undo_sup_other"]
+    );
+
+    db.delete_by_source_id("memory", "undo_sup_new")
+        .await
+        .unwrap();
+    let page = db.get_page("page_undo_sup").await.unwrap().unwrap();
+    assert_eq!(
+        page.source_memory_ids,
+        vec!["undo_sup_old", "undo_sup_other"]
+    );
+    assert!(
+        page.stale_reason.is_some(),
+        "the page is marked to be rewritten"
+    );
 }
 
 #[tokio::test]
@@ -18667,6 +19057,8 @@ async fn test_augment_with_graph_merges_observations() {
 /// Minimal base SearchResult for graph-stream tests (source="memory").
 fn mk_result(source_id: &str, content: &str, score: f32) -> SearchResult {
     SearchResult {
+        on_hold: None,
+        matched_section: None,
         basis: Vec::new(),
         code_basis: Vec::new(),
         id: format!("id_{source_id}"),
@@ -24419,8 +24811,44 @@ async fn list_recent_changes_classifies_created_vs_revised() {
     assert_eq!(by_id.get("c_rev"), Some(&PageChangeKind::Revised));
 }
 
+/// A change an AI tool made through a refresh names that tool, read from the
+/// page's changelog; a person's change carries no tool.
 #[tokio::test]
-async fn list_recent_changes_excludes_non_active() {
+async fn list_recent_changes_names_the_ai_tool_behind_a_refresh() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().to_rfc3339();
+    for id in ["by_ai", "by_hand"] {
+        db.insert_page(id, id, None, "content", None, None, &[], &now)
+            .await
+            .unwrap();
+    }
+    {
+        let conn = db.conn.lock().await;
+        conn.execute_batch(
+            "UPDATE pages SET version = 2, changelog = '[{\"version\":2,\"at\":1,\"edited_by\":\"agent_refresh\",\"agent\":\"claude-code@team.m-ben\"}]' WHERE id = 'by_ai';
+             UPDATE pages SET version = 2 WHERE id = 'by_hand';
+             INSERT INTO page_history (page_id, version, content, source_memory_ids, edited_by, created_at)
+             VALUES ('by_ai', 2, 'content', '[]', 'agent_refresh', 1),
+                    ('by_hand', 2, 'content', '[]', 'shared_person:m-amy', 1);",
+        )
+        .await
+        .unwrap();
+    }
+    let changes = db.list_recent_changes(10).await.unwrap();
+    let agent = |id: &str| {
+        changes
+            .iter()
+            .find(|change| change.page_id == id)
+            .unwrap()
+            .agent
+            .clone()
+    };
+    assert_eq!(agent("by_ai").as_deref(), Some("claude-code@team.m-ben"));
+    assert_eq!(agent("by_hand"), None);
+}
+
+#[tokio::test]
+async fn list_recent_changes_lists_an_archive_as_archived() {
     let (db, _dir) = test_db().await;
     let now = chrono::Utc::now().to_rfc3339();
     db.insert_page(
@@ -24444,7 +24872,16 @@ async fn list_recent_changes_excludes_non_active() {
     let ids: std::collections::HashSet<String> =
         changes.iter().map(|c| c.page_id.clone()).collect();
     assert!(ids.contains("c_active"));
-    assert!(!ids.contains("c_gone"));
+    // An archive is a change too; who did it is unknown here, so no name.
+    let gone = changes.iter().find(|c| c.page_id == "c_gone").unwrap();
+    assert_eq!(gone.change_kind, wenlan_types::PageChangeKind::Archived);
+    assert_eq!(gone.edited_by, None);
+    db.stamp_page_history_actor("c_gone", 2, "shared_person:m-amy")
+        .await
+        .unwrap();
+    let changes = db.list_recent_changes(10).await.unwrap();
+    let gone = changes.iter().find(|c| c.page_id == "c_gone").unwrap();
+    assert_eq!(gone.edited_by.as_deref(), Some("shared_person:m-amy"));
 }
 
 #[tokio::test]
@@ -25398,118 +25835,6 @@ async fn test_migration_41_kg_quality_tables() {
     drop(_rows);
 
     drop(conn);
-}
-
-// Migration 44 backfilled `concept_sources` from a legacy `concepts.source_memory_ids`
-// JSON column. Migration 46 dropped both `concepts` and `concept_sources` tables in
-// favor of `pages` / `page_sources`, so re-firing migration 44 against a freshly
-// migrated DB has nothing to read from. The legacy backfill logic remains in
-// migration 44's source for any DB still at user_version < 44, but the test no
-// longer has a way to construct the pre-44 state on a live schema. Frozen as history.
-#[ignore = "Legacy: concepts table dropped by migration 46; pre-44 state is no longer constructable. Migration 44 logic is preserved unchanged in source."]
-#[tokio::test]
-async fn test_migration_44_backfills_concept_sources_from_json() {
-    let (db, _dir) = test_db().await;
-
-    // 1. Simulate the pre-fix bug: write the pages row directly, with
-    //    `source_memory_ids` JSON populated but no matching `page_sources`
-    //    rows. This mirrors the state of any page that was written by
-    //    insert_page before the source-side dual-write fix landed.
-    //    (insert_page now dual-writes; using raw SQL here is the only way
-    //    to reach the legacy state migration 44 is meant to backfill.)
-    let now = chrono::Utc::now().to_rfc3339();
-    {
-        let conn = db.conn.lock().await;
-        for (id, json) in [
-            ("concept_test_a", r#"["mem-1","mem-2","mem-3"]"#),
-            ("concept_test_b", r#"["mem-2","mem-4"]"#),
-        ] {
-            conn.execute(
-                "INSERT INTO pages (id, title, summary, content, source_memory_ids, version, status, created_at, last_compiled, last_modified)
-                 VALUES (?1, ?2, ?3, ?4, ?5, 1, 'active', ?6, ?6, ?6)",
-                libsql::params![id, "Test", Option::<&str>::None, "content", json, now.as_str()],
-            )
-            .await
-            .unwrap();
-        }
-    }
-
-    // 2. Verify the simulated legacy state: JSON populated, join empty.
-    {
-        let conn = db.conn.lock().await;
-        let mut rows = conn
-            .query(
-                "SELECT count(*) FROM page_sources WHERE page_id IN ('concept_test_a','concept_test_b')",
-                (),
-            )
-            .await
-            .unwrap();
-        let row = rows.next().await.unwrap().unwrap();
-        let count: i64 = row.get(0).unwrap();
-        assert_eq!(
-            count, 0,
-            "raw INSERT into pages must not produce page_sources rows"
-        );
-    }
-
-    // 3. Roll back user_version below 44 and re-run migrations to fire backfill.
-    {
-        let conn = db.conn.lock().await;
-        conn.execute("PRAGMA user_version = 43", ()).await.unwrap();
-    }
-    db.run_migrations(&crate::events::NoopEmitter)
-        .await
-        .unwrap();
-
-    // 4. Backfill ran: every JSON id is now a join row.
-    {
-        let conn = db.conn.lock().await;
-        let mut rows = conn
-            .query(
-                "SELECT page_id, memory_source_id FROM page_sources \
-                 WHERE page_id IN ('concept_test_a','concept_test_b') \
-                 ORDER BY page_id, memory_source_id",
-                (),
-            )
-            .await
-            .unwrap();
-        let mut got: Vec<(String, String)> = Vec::new();
-        while let Some(row) = rows.next().await.unwrap() {
-            got.push((row.get(0).unwrap(), row.get(1).unwrap()));
-        }
-        assert_eq!(
-            got,
-            vec![
-                ("concept_test_a".into(), "mem-1".into()),
-                ("concept_test_a".into(), "mem-2".into()),
-                ("concept_test_a".into(), "mem-3".into()),
-                ("concept_test_b".into(), "mem-2".into()),
-                ("concept_test_b".into(), "mem-4".into()),
-            ]
-        );
-    }
-
-    // 5. Idempotent: rolling back + re-running again must not duplicate or error.
-    {
-        let conn = db.conn.lock().await;
-        conn.execute("PRAGMA user_version = 43", ()).await.unwrap();
-    }
-    db.run_migrations(&crate::events::NoopEmitter)
-        .await
-        .unwrap();
-    {
-        let conn = db.conn.lock().await;
-        let mut rows = conn
-            .query(
-                "SELECT count(*) FROM page_sources WHERE page_id IN ('concept_test_a','concept_test_b')",
-                (),
-            )
-            .await
-            .unwrap();
-        let row = rows.next().await.unwrap().unwrap();
-        let count: i64 = row.get(0).unwrap();
-        assert_eq!(count, 5, "INSERT OR IGNORE preserves existing rows");
-    }
 }
 
 #[tokio::test]
@@ -27799,6 +28124,45 @@ async fn list_stale_pages_scoped_filters_by_entity_and_domain() {
         .unwrap();
     assert_eq!(both.len(), 1);
     assert_eq!(both[0].id, "page_origin");
+}
+
+#[tokio::test]
+async fn count_stale_pages_scoped_counts_past_the_list_cap() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().to_rfc3339();
+    for i in 0..13 {
+        let id = format!("page_stale_{i}");
+        let space = if i < 11 { "origin" } else { "other" };
+        db.insert_page(&id, "Stale", None, "content", None, Some(space), &[], &now)
+            .await
+            .unwrap();
+        db.set_page_stale(&id, "source_updated").await.unwrap();
+    }
+    // Review lists every out-of-date page it counts (a real library had 49);
+    // the count is the true total under the same scope.
+    let listed = db
+        .list_stale_pages_scoped("source_updated", None, None)
+        .await
+        .unwrap();
+    assert_eq!(listed.len(), 13);
+    assert_eq!(
+        db.count_stale_pages_scoped("source_updated", None, None)
+            .await
+            .unwrap(),
+        13
+    );
+    assert_eq!(
+        db.count_stale_pages_scoped("source_updated", None, Some("origin"))
+            .await
+            .unwrap(),
+        11
+    );
+    assert_eq!(
+        db.count_stale_pages_scoped("source_conflict", None, None)
+            .await
+            .unwrap(),
+        0
+    );
 }
 
 #[tokio::test]
@@ -30118,6 +30482,17 @@ fn changelog_user_edits_never_trimmed() {
         })
         .count();
     assert_eq!(protected_count, 5);
+}
+
+#[test]
+fn changelog_keeps_person_requests_only_with_words() {
+    let existing = serde_json::json!([
+        { "edited_by": crate::post_write::PERSON_ASKED, "person_asked": "Use plain English." },
+        { "edited_by": crate::post_write::PERSON_ASKED, "person_asked": " " },
+    ]);
+    let out = append_changelog_entry(&existing.to_string(), make_entry("new"), 2).unwrap();
+    let kept: Vec<serde_json::Value> = serde_json::from_str(&out).unwrap();
+    assert_eq!(kept, vec![existing[0].clone(), make_entry("new")]);
 }
 
 #[test]
@@ -32966,8 +33341,8 @@ async fn test_migration_54_memory_entities_table() {
     // memory_entities.entity_id's FK into entities(id) -- a shadow-only
     // entity id (no `entities` row) must be linkable by design (acceptance
     // criterion b). Pre-m122 this insert FK-failed against a bogus entity
-    // id; test_db()/MemoryDB::new() both run the full migration chain, so
-    // by the time this test runs the relaxed FK is already in effect.
+    // id; the fixture carries the schema produced by the full migration chain,
+    // so by the time this test runs the relaxed FK is already in effect.
     let res = conn
         .execute(
             "INSERT INTO memory_entities (memory_id, entity_id) VALUES ('mem_y', 'ent_bogus')",
@@ -36729,7 +37104,7 @@ async fn migration_120_idempotent_on_rerun() {
 /// the fresh and upgraded paths converge on identical schemas overall.
 #[tokio::test]
 async fn migration_120_fresh_db_has_no_retired_tables() {
-    let (db, _dir) = test_db().await;
+    let (db, _dir) = test_db_uncached().await;
     let conn = db.conn.lock().await;
     for table in [
         "edges_parity_watermark",
@@ -38908,6 +39283,7 @@ async fn test_entity_enrichment_slice_abandons_after_attempt_cap() {
 #[test]
 fn from_page_tags_source_and_zeroes_score() {
     let page = Page {
+        matched_section: None,
         id: "page_x".into(),
         title: "T".into(),
         summary: Some("s".into()),
@@ -43203,25 +43579,8 @@ async fn opening_a_newer_schema_database_is_refused() {
 /// added, rewind the version, and re-migrate.
 #[tokio::test]
 async fn fresh_and_upgraded_schemas_agree() {
-    async fn schema_of(db: &MemoryDB) -> Vec<(String, String)> {
-        let conn = db.conn.lock().await;
-        let mut rows = conn
-            .query(
-                "SELECT name, COALESCE(sql, '') FROM sqlite_master \
-                 WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
-                (),
-            )
-            .await
-            .unwrap();
-        let mut out = Vec::new();
-        while let Some(row) = rows.next().await.unwrap() {
-            out.push((row.get::<String>(0).unwrap(), row.get::<String>(1).unwrap()));
-        }
-        out
-    }
-
-    let (fresh, _fresh_dir) = test_db().await;
-    let (upgraded, _up_dir) = test_db().await;
+    let (fresh, _fresh_dir) = test_db_uncached().await;
+    let (upgraded, _up_dir) = test_db_uncached().await;
 
     // Rewind `upgraded` to a genuine pre-M0 database.
     {
@@ -45524,14 +45883,15 @@ async fn lint_review_enqueue_rejects_invalid_contracts_and_non_equivalent_collis
         .insert_lint_review_if_absent(&review_id, &source_ids, &payload)
         .await
         .unwrap());
-    assert!(db
+    // A reworded sentence is the same review.
+    assert!(!db
         .insert_lint_review_if_absent(
             &review_id,
             &source_ids,
             &payload_for("different issue", &source_ids),
         )
         .await
-        .is_err());
+        .unwrap());
 
     db.conn
         .lock()
@@ -45845,7 +46205,7 @@ async fn startup_reconciles_v79_observations_without_source_memory_id() {
         _db: raw_db,
         conn: Arc::new(tokio::sync::Mutex::new(conn)),
         entity_resolution_lock: tokio::sync::Mutex::new(()),
-        space_write_lock: tokio::sync::Mutex::new(()),
+        space_write_lock: tokio::sync::Mutex::new(()).into(),
         lint_freshness,
         page_projection_tracker: crate::page_projection_tracker::PageProjectionTracker::new(),
         derived_artifact_state: crate::derived_artifact_state::DerivedArtifactState::new(),
@@ -46265,7 +46625,7 @@ async fn insert_raw_page_for_m80_test(
 #[tokio::test]
 async fn migration_80_fresh_and_upgraded_schema_agree() {
     // Fresh: nothing seeded, migration 80 runs over an empty pages table.
-    let (fresh_db, _fresh_dir) = test_db().await;
+    let (fresh_db, _fresh_dir) = test_db_uncached().await;
     let fresh_sql: String = {
         let conn = fresh_db.conn.lock().await;
         let mut rows = conn
@@ -47053,8 +47413,8 @@ async fn seed_page_evidence(
 // it asserted `edges_reader_cutover`/`edges_parity_watermark` exist after
 // a full migration replay to `SCHEMA_VERSION`, which stopped being true
 // once m120 drops both tables in the same replay. Migration 82's own
-// creation of the tables is still exercised in passing by every test in
-// this file that runs a fresh `test_db()` (it fires on the way to 120);
+// creation of the tables is still exercised by uncached fresh migration
+// fixtures (it fires on the way to 120);
 // what retired is only the now-false "and they're still there at the
 // end" assertion.
 
@@ -52725,7 +53085,7 @@ async fn migration_81_fence_trigger_rejects_cites_external_with_mismatched_sourc
 
 #[tokio::test]
 async fn migration_81_fresh_and_upgraded_schema_agree() {
-    let (fresh_db, _fresh_dir) = test_db().await;
+    let (fresh_db, _fresh_dir) = test_db_uncached().await;
     let fresh_sql: String = {
         let conn = fresh_db.conn.lock().await;
         let mut rows = conn
@@ -60268,4 +60628,286 @@ async fn unfiled_memories_get_a_shown_main_topic() {
         0,
         "the repair runs once"
     );
+}
+
+#[tokio::test]
+async fn recent_changes_name_the_writer_and_count_changed_sentences() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page(
+        "page_who",
+        "Roadmap",
+        None,
+        "Alpha is first. Beta is second.",
+        None,
+        None,
+        &[],
+        &now,
+    )
+    .await
+    .unwrap();
+    db.update_page_content(
+        "page_who",
+        "Alpha is first. Beta was rewritten. Gamma is new.",
+        &[],
+        "shared_person:amy",
+    )
+    .await
+    .unwrap();
+    let changes = db.list_recent_changes(10).await.unwrap();
+    let change = changes.iter().find(|c| c.page_id == "page_who").unwrap();
+    assert_eq!(change.edited_by.as_deref(), Some("shared_person:amy"));
+    assert_eq!(change.changed_sentences, Some(2));
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE pages SET space = 'Product', workspace = 'Product' WHERE id = 'page_who'",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    let scoped = db
+        .list_recent_changes_scoped(10, &ReadScope::Space("Product".to_string()))
+        .await
+        .unwrap();
+    assert_eq!(scoped.len(), 1);
+    assert_eq!(scoped[0].edited_by.as_deref(), Some("shared_person:amy"));
+    assert_eq!(scoped[0].changed_sentences, Some(2));
+}
+
+#[tokio::test]
+async fn an_unreadable_document_is_finished_with_its_reason_and_listed() {
+    let (db, _dir) = test_db().await;
+    db.enqueue_document("folder-notes", "/notes/scan.pdf", Some("scan-hash"))
+        .await
+        .unwrap();
+    db.enqueue_document("folder-notes", "/notes/fine.md", Some("fine-hash"))
+        .await
+        .unwrap();
+    let first = db.claim_next_pending().await.unwrap().unwrap();
+    let second = db.claim_next_pending().await.unwrap().unwrap();
+    for entry in [first, second] {
+        if entry.file_path == "/notes/scan.pdf" {
+            db.complete_unreadable_document(
+                "folder-notes",
+                "/notes/scan.pdf",
+                1,
+                "scan-hash",
+                "pdf parse failed: no text",
+            )
+            .await
+            .unwrap();
+        } else {
+            db.complete_document_enrichment("folder-notes", "/notes/fine.md", 1, "fine-hash")
+                .await
+                .unwrap();
+        }
+    }
+    assert_eq!(
+        db.list_unreadable_documents_for_source("folder-notes")
+            .await
+            .unwrap(),
+        vec![(
+            "/notes/scan.pdf".to_string(),
+            "pdf parse failed: no text".to_string()
+        )]
+    );
+    // It is done, so nothing waits on it.
+    assert_eq!(
+        db.count_unprepared_documents_for_source("folder-notes")
+            .await
+            .unwrap(),
+        0
+    );
+}
+
+#[tokio::test]
+async fn held_point_excludes_its_episode_from_search() {
+    let (db, _dir) = test_db().await;
+    db.upsert_documents(vec![RawDocument {
+        source: "memory".into(),
+        source_id: "held_episode_parent".into(),
+        title: "Release".into(),
+        content: "The release uses a queue".into(),
+        last_modified: 1,
+        memory_type: Some("fact".into()),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute("INSERT INTO memories (id,content,source,source_id,title,chunk_index,last_modified,chunk_type,episode_of) VALUES ('held-episode-row','quartz release details','episode','held_episode_parent','Release',0,1,'text','held_episode_parent')", ()).await.unwrap();
+    }
+    assert!(!db.search_episodes("quartz", 10).await.unwrap().is_empty());
+    db.hold_memory("held_episode_parent", "A tool disagrees", 100)
+        .await
+        .unwrap();
+    assert!(db.search_episodes("quartz", 10).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn person_preferences_skip_a_confirmed_preference_an_ai_wrote() {
+    let (db, _dir) = test_db().await;
+    let mut ai = make_memory_doc("ai_pref", "Use AI words", "preference", "", "claude-code");
+    let mut person = make_memory_doc("person_pref", "Use my words", "preference", "", "");
+    let mut unsaid = make_memory_doc("unsaid_pref", "Use no words", "preference", "", "");
+    ai.space = None;
+    person.space = None;
+    person.source_agent = None;
+    unsaid.space = None;
+    unsaid.source_agent = None;
+    db.upsert_documents(vec![ai, person, unsaid]).await.unwrap();
+    for id in ["ai_pref", "person_pref", "unsaid_pref"] {
+        db.set_stability(id, "confirmed").await.unwrap();
+    }
+    {
+        let conn = db.conn.lock().await;
+        conn.execute("UPDATE memories SET said_line = 'I said: Use my words' WHERE source_id = 'person_pref'", ()).await.unwrap();
+        conn.execute(
+            "UPDATE memories SET said_line = 'Never deploy on Fridays' WHERE source_id = 'ai_pref'",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    assert!(!db
+        .memory_in_own_words("ai_pref", "deploy on Fridays")
+        .await
+        .unwrap());
+    assert!(db
+        .memory_in_own_words("ai_pref", "Never deploy on Fridays")
+        .await
+        .unwrap());
+    let preferences = db.person_preferences(10).await.unwrap();
+    assert!(!preferences.iter().any(|(id, _)| id == "ai_pref"));
+    assert!(!preferences.iter().any(|(id, _)| id == "unsaid_pref"));
+    assert!(preferences.iter().any(|(id, _)| id == "person_pref"));
+}
+
+#[tokio::test]
+async fn a_held_point_is_not_given_to_page_writing_or_to_rule_files() {
+    let (db, _dir) = test_db().await;
+    let mut pref = make_memory_doc(
+        "held_pref",
+        "Use pnpm for every install in this repository.",
+        "preference",
+        "",
+        "person",
+    );
+    pref.space = None;
+    pref.source_agent = None;
+    db.upsert_documents(vec![
+        make_memory_doc(
+            "held_fact",
+            "Releases go out only through the merge queue.",
+            "fact",
+            "personal",
+            "claude",
+        ),
+        pref,
+    ])
+    .await
+    .unwrap();
+    db.set_stability("held_pref", "confirmed").await.unwrap();
+    db.conn
+        .lock()
+        .await
+        .execute(
+            "UPDATE memories SET said_line = content WHERE source_id = 'held_pref'",
+            (),
+        )
+        .await
+        .unwrap();
+    let ids = ["held_fact".to_string(), "held_pref".to_string()];
+    assert_eq!(
+        db.unpaged_texts(&ids, &ReadScope::Global)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    let unfiled = db
+        .unpaged_texts(&ids, &ReadScope::Uncategorized)
+        .await
+        .unwrap();
+    assert_eq!(unfiled.len(), 1);
+    assert_eq!(unfiled[0].0, "held_pref");
+    assert!(db
+        .person_preferences(10)
+        .await
+        .unwrap()
+        .iter()
+        .any(|(id, _)| id == "held_pref"));
+    for id in &ids {
+        db.hold_memory(id, "Codex remembers it differently", 100)
+            .await
+            .unwrap();
+    }
+    // Page writing (Steep, distill) hands its pool to AI tools.
+    assert!(db
+        .unpaged_texts(&ids, &ReadScope::Global)
+        .await
+        .unwrap()
+        .is_empty());
+    // A held preference is not written into any tool's rule file.
+    assert!(!db
+        .person_preferences(10)
+        .await
+        .unwrap()
+        .iter()
+        .any(|(id, _)| id == "held_pref"));
+}
+
+#[tokio::test]
+async fn legacy_dream_questions_exclude_only_nights_not_undone() {
+    let (db, _dir) = test_db().await;
+    for id in [
+        "legacy_open",
+        "legacy_open_2",
+        "legacy_undone",
+        "legacy_future_undo",
+        "legacy_fact",
+    ] {
+        db.upsert_documents(vec![make_memory_doc(
+            id,
+            "A distinct point for the night.",
+            "fact",
+            "personal",
+            "claude",
+        )])
+        .await
+        .unwrap();
+    }
+    {
+        let conn = db.test_primary_session().await;
+        conn.execute("INSERT INTO thing_history (seq, ts, actor, op, thing_id, data) VALUES (9001, 1, 'ai', 'thing.dream', 'thing', '{\"open\":[\"legacy_open\",17,null,\"legacy_open_2\"]}'), (9002, 2, 'ai', 'thing.dream', 'thing', '{\"open\":[\"legacy_undone\"]}'), (9003, 3, 'person', 'thing.dream_undo', 'thing', '{\"seq\":9002}'), (9004, 4, 'ai', 'thing.dream', 'thing', 'bad json'), (9005, 5, 'person', 'thing.dream_undo', 'thing', '{\"seq\":9006}'), (9006, 6, 'ai', 'thing.dream', 'thing', '{\"open\":[\"legacy_future_undo\"]}'), (9007, 7, 'ai', 'thing.dream', 'thing', CAST(x'80' AS BLOB)), (9009, 9, 'ai', 'thing.dream', 'thing', CAST(x'80' AS TEXT))", ()).await.unwrap();
+    }
+    let ids = vec![
+        "legacy_open".into(),
+        "legacy_open_2".into(),
+        "legacy_undone".into(),
+        "legacy_future_undo".into(),
+        "legacy_fact".into(),
+    ];
+    let texts = db.unpaged_texts(&ids, &ReadScope::Global).await.unwrap();
+    assert_eq!(
+        texts.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(),
+        vec!["legacy_fact", "legacy_undone"]
+    );
+    // The legacy exclusion is read once for each call, so a newly recorded
+    // night is visible to the next selection without becoming a stale cache.
+    {
+        let conn = db.test_primary_session().await;
+        conn.execute("INSERT INTO thing_history (seq, ts, actor, op, thing_id, data) VALUES (9008, 8, 'ai', 'thing.dream', 'thing', '{\"open\":[\"legacy_fact\"]}')", ()).await.unwrap();
+    }
+    let listed = db.unpaged_memory_rows_of(100, &ids).await.unwrap();
+    assert!(!listed.iter().any(|row| row.source_id == "legacy_open"));
+    assert!(!listed.iter().any(|row| row.source_id == "legacy_open_2"));
+    assert!(listed.iter().any(|row| row.source_id == "legacy_undone"));
+    assert!(!listed
+        .iter()
+        .any(|row| row.source_id == "legacy_future_undo"));
+    assert!(!listed.iter().any(|row| row.source_id == "legacy_fact"));
 }

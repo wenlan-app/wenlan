@@ -38,19 +38,22 @@ class RuntimeImageTests(unittest.TestCase):
     def setUp(self) -> None:
         self.module = load_script()
 
-    def make_linux_asset(self, root: Path) -> tuple[Path, dict]:
+    def make_linux_asset(
+        self, root: Path, members: list[str] | None = None
+    ) -> tuple[Path, dict]:
         inputs = root / "inputs"
         inputs.mkdir()
-        members = []
-        for name in self.module.ARCHIVE_MEMBERS:
+        names = self.module.ARCHIVE_MEMBERS if members is None else members
+        sources = []
+        for name in names:
             path = inputs / name
             path.write_bytes(f"exact-{name}-bytes".encode())
             path.chmod(0o755)
-            members.append((path, name))
+            sources.append((path, name))
         assets = root / "assets"
         assets.mkdir()
         archive = assets / "wenlan-linux-x64.tar.gz"
-        release_archive.create_tar_gz(archive, members, 1_700_000_000)
+        release_archive.create_tar_gz(archive, sources, 1_700_000_000)
         receipt = {
             "assets": [
                 {
@@ -83,6 +86,23 @@ class RuntimeImageTests(unittest.TestCase):
             # nonroot account owns, rather than at the filesystem root.
             self.assertTrue((context / "data" / "wenlan" / ".volume-seed").is_file())
             self.assertTrue(os.access(context / "wenlan-server", os.X_OK))
+
+    def test_prepare_context_accepts_exact_legacy_linux_archive(self) -> None:
+        with tempfile.TemporaryDirectory() as raw:
+            root = Path(raw)
+            assets, receipt = self.make_linux_asset(
+                root, self.module.LEGACY_ARCHIVE_MEMBERS
+            )
+            work = root / "work"
+            work.mkdir()
+
+            evidence = self.module.prepare_context(
+                receipt, assets, "x86_64-unknown-linux-gnu", work
+            )
+
+            self.assertTrue(
+                (Path(str(evidence["build_context"])) / "wenlan-server").is_file()
+            )
 
     def test_prepare_context_rejects_archive_digest_mismatch(self) -> None:
         with tempfile.TemporaryDirectory() as raw:

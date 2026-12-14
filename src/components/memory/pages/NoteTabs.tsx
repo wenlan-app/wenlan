@@ -3,17 +3,19 @@ import { useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { House, Plus, X } from "@phosphor-icons/react";
 import { createPortal } from "react-dom";
 import { useTranslation } from "react-i18next";
-import type { NoteTab } from "./noteTabState";
+import { isTileView, type NoteTab } from "./noteTabState";
 import "./noteTabs.css";
-type NoteTabsProps = {
-  readonly tabs: readonly NoteTab[];
+type NoteTabsProps<T extends NoteTab> = {
+  readonly tabs: readonly T[];
   readonly activeKey?: string;
-  readonly onSelect: (tab: NoteTab) => void;
-  readonly onClose: (tab: NoteTab) => void;
+  readonly onSelect: (tab: T) => void;
+  readonly onClose: (tab: T) => void;
+  /** A double-click keeps a preview tab. */
+  readonly onKeep?: (tab: T) => void;
   /** Omitted where no page can be created, such as the read-only example wiki. */
   readonly onCreate?: () => void;
   readonly contentId?: string;
-  readonly onMoveToOtherGroup?: (tab: NoteTab) => void;
+  readonly onMoveToOtherGroup?: (tab: T) => void;
   readonly moveLabel?: string;
   readonly groupId?: "primary" | "secondary";
   readonly tabListLabel?: string;
@@ -22,9 +24,9 @@ type NoteTabsProps = {
   readonly homeActive?: boolean;
 };
 
-type TabContextMenu = { readonly tab: NoteTab; readonly invoker: HTMLButtonElement; readonly x: number; readonly y: number };
+type TabContextMenu<T extends NoteTab> = { readonly tab: T; readonly invoker: HTMLButtonElement; readonly x: number; readonly y: number };
 
-export function NoteTabs({ tabs, activeKey, onSelect, onClose, onCreate, contentId = "wiki-note-content", onMoveToOtherGroup, moveLabel, groupId = "primary", tabListLabel, onHome, homeActive = false }: NoteTabsProps) {
+export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelect, onClose, onKeep, onCreate, contentId = "wiki-note-content", onMoveToOtherGroup, moveLabel, groupId = "primary", tabListLabel, onHome, homeActive = false }: NoteTabsProps<T>) {
   const { t } = useTranslation();
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -32,8 +34,12 @@ export function NoteTabs({ tabs, activeKey, onSelect, onClose, onCreate, content
   const closing = useRef<{ key: string; index: number } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuItemRef = useRef<HTMLButtonElement>(null);
-  const [contextMenu, setContextMenu] = useState<TabContextMenu | null>(null);
+  const [contextMenu, setContextMenu] = useState<TabContextMenu<T> | null>(null);
   const canMove = Boolean(onMoveToOtherGroup && moveLabel);
+  // A skill or Rules tab is not a page: only pages go to the other group. Only a preview tab can be kept.
+  const canMoveTab = (tab: T) => canMove && !isTileView(tab.view);
+  const canKeepTab = (tab: T) => Boolean(onKeep && tab.preview);
+  const hasMenu = (tab: T) => canMoveTab(tab) || canKeepTab(tab);
   useEffect(() => {
     const pending = closing.current;
     if (!pending || tabs.some(tab => tab.key === pending.key)) return;
@@ -92,10 +98,11 @@ export function NoteTabs({ tabs, activeKey, onSelect, onClose, onCreate, content
       window.removeEventListener("scroll", onViewportChange, true);
     };
   }, [contextMenu]);
-  const openContextMenu = (tab: NoteTab, invoker: HTMLButtonElement, x: number, y: number) => {
-    if (!canMove) return;
+  const openContextMenu = (tab: T, invoker: HTMLButtonElement, x: number, y: number) => {
+    if (!hasMenu(tab)) return;
     setContextMenu({ tab, invoker, x, y });
   };
+  const contextMenuTitle = contextMenu ? contextMenu.tab.title.trim() : "";
   const dismissContextMenu = (restoreFocus: boolean) => {
     const invoker = contextMenu?.invoker;
     setContextMenu(null);
@@ -110,11 +117,12 @@ export function NoteTabs({ tabs, activeKey, onSelect, onClose, onCreate, content
     </button>}
     {tabs.length > 0 && <div className="note-tabs-list" role="tablist" aria-label={tabListLabel ?? t("pages.tabs.label")} ref={list} data-tauri-drag-region>
       {tabs.map((tab, index) => {
-        const title = tab.title.trim() || t("pages.overview.untitledDraft");
-        return <div className="note-tab" data-note-tab-key={tab.key} data-active={tab.key === activeKey} key={tab.key}>
+        // A page not yet loaded shows no name rather than "New page"; only a draft is called that.
+        const title = tab.title.trim() || (tab.view.kind === "page" ? "" : t("pages.overview.untitledDraft"));
+        return <div className="note-tab" data-note-tab-key={tab.key} data-active={tab.key === activeKey} data-preview={tab.preview ? "true" : undefined} key={tab.key}>
           <button type="button" role="tab" id={`${id}-${index}`} aria-selected={tab.key === activeKey}
             aria-controls={contentId} tabIndex={tab.key === activeKey || (!activeKey && index === 0) ? 0 : -1}
-            title={title}
+            title={title || undefined} aria-label={title ? undefined : t("pages.editor.loading")} onDoubleClick={() => onKeep?.(tab)}
             onClick={event => {
               if (event.currentTarget.dataset.noteDragSwallowClick === "true") {
                 delete event.currentTarget.dataset.noteDragSwallowClick;
@@ -124,7 +132,7 @@ export function NoteTabs({ tabs, activeKey, onSelect, onClose, onCreate, content
               }
               onSelect(tab);
             }} onKeyDown={event => {
-              if (canMove && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))) {
+              if (hasMenu(tab) && (event.key === "ContextMenu" || (event.key === "F10" && event.shiftKey))) {
                 event.preventDefault();
                 event.stopPropagation();
                 const bounds = event.currentTarget.getBoundingClientRect();
@@ -138,26 +146,41 @@ export function NoteTabs({ tabs, activeKey, onSelect, onClose, onCreate, content
                 list.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]')[target]?.focus();
               }
             }} onContextMenu={event => {
-              if (!canMove) return;
+              if (!hasMenu(tab)) return;
               event.preventDefault();
               openContextMenu(tab, event.currentTarget, event.clientX, event.clientY);
             }}><span>{title}</span></button>
-          <button type="button" className="note-tab-close" aria-label={t("pages.tabs.close", { title })}
+          <button type="button" className="note-tab-close" aria-label={t("pages.tabs.close", { title: title || t("pages.editor.loading") })}
             onClick={() => { closing.current = { key: tab.key, index }; onClose(tab); }}><X size={14} aria-hidden="true" /></button>
         </div>;
       })}
     </div>}
-    {contextMenu && moveLabel && onMoveToOtherGroup && createPortal(<div className="mem-popover-surface note-tab-context-menu" role="menu" aria-label={moveLabel} ref={menuRef} style={{ left: contextMenu.x, top: contextMenu.y }} onKeyDown={event => {
+    {contextMenu && createPortal(<div className="mem-popover-surface note-tab-context-menu" role="menu" aria-label={contextMenuTitle || t("pages.tabs.label")} ref={menuRef} style={{ left: contextMenu.x, top: contextMenu.y }} onKeyDown={event => {
       if (event.key === "Escape") {
         event.preventDefault(); event.stopPropagation(); dismissContextMenu(true);
       } else if (event.key === "Tab") dismissContextMenu(false);
+      else if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
+        const items = [...(menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])];
+        if (items.length === 0) return;
+        event.preventDefault();
+        const current = items.indexOf(document.activeElement as HTMLButtonElement);
+        const next = event.key === "Home" ? 0 : event.key === "End" ? items.length - 1
+          : event.key === "ArrowDown" ? (current + 1) % items.length : (current - 1 + items.length) % items.length;
+        items[next]?.focus();
+      }
     }}>
-      <button type="button" role="menuitem" ref={menuItemRef} onClick={() => {
+      {canKeepTab(contextMenu.tab) && <button type="button" role="menuitem" ref={menuItemRef} onClick={() => {
+        const { tab: target, invoker } = contextMenu;
+        setContextMenu(null);
+        invoker.focus();
+        onKeep?.(target);
+      }}>{t("pages.tabs.keep")}</button>}
+      {canMoveTab(contextMenu.tab) && onMoveToOtherGroup && <button type="button" role="menuitem" ref={canKeepTab(contextMenu.tab) ? undefined : menuItemRef} onClick={() => {
         const { tab: target, invoker } = contextMenu;
         setContextMenu(null);
         invoker.focus();
         onMoveToOtherGroup(target);
-      }}>{moveLabel}</button>
+      }}>{moveLabel}</button>}
     </div>, document.body)}
     {onCreate && <button type="button" className="note-tab-create" aria-label={t("pages.overview.newPage")} title={t("pages.overview.newPage")} onClick={onCreate} ref={createButton}>
       <Plus size={18} aria-hidden="true" />

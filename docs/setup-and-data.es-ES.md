@@ -17,7 +17,7 @@ Contenido: [Instalación](#installation) · [Modelos y privacidad](#models) · [
 
 - **macOS (Apple Silicon):** abre el `.dmg` y arrastra Wenlan a Aplicaciones. La aplicación está firmada y notarizada.
 - **Windows x64:** ejecuta el `-setup.exe`. Todavía no está firmado. Si SmartScreen muestra un aviso, confirma que lo has descargado de la página oficial de Releases antes de elegir "Más información" → "Ejecutar de todas formas".
-- **Linux:** todavía no tiene versión de escritorio; sigue la [guía de configuración](setup-with-ai.md#install-the-runtime) para usar Wenlan con tus herramientas de IA sin la aplicación.
+- **Linux x64 (desde v0.22):** descarga el `.AppImage`, hazlo ejecutable (`chmod +x Wenlan_*.AppImage`) y ábrelo, o instala el `.deb` en Debian y Ubuntu (`sudo apt install ./Wenlan_*_amd64.deb`). Requiere Ubuntu 24.04, Debian 13, Fedora 40 u otra distribución con glibc 2.39 o posterior y WebKitGTK 4.1. La aplicación no está firmada por un proveedor del sistema; se actualiza sola como en las demás plataformas. Linux ARM64 todavía no tiene versión de escritorio; sigue la [guía de configuración](setup-with-ai.md#install-the-runtime) para usar Wenlan con tus herramientas de IA sin la aplicación.
 
 Al iniciar por primera vez, Wenlan descarga un modelo para la búsqueda local. Mantén la conexión a internet hasta terminar la configuración. [Detalles de descarga y privacidad](PRIVACY.md#when-wenlan-reaches-the-network).
 
@@ -89,7 +89,7 @@ Tus páginas y notas de sesión son archivos Markdown; las memorias y el grafo s
 
 ### Copia de seguridad de tus conocimientos
 
-Cierra la app y detén el servicio en segundo plano antes de copiar estas carpetas. Incluye cualquier carpeta de páginas o datos que hayas configurado aparte. Exportar la wiki no equivale a una copia completa de la base de datos.
+Cierra la app y detén el servicio en segundo plano antes de copiar estas carpetas. Incluye cualquier carpeta de páginas o datos que hayas configurado aparte. Exportar las páginas no equivale a una copia completa de la base de datos.
 
 Si actualizaste desde Origin, comprueba también `~/.origin/` y la carpeta hermana de datos `origin` de tu plataforma. Inclúyelas al respaldar material antiguo o elimínalas solo si quieres borrarlo.
 

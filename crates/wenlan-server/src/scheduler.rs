@@ -411,6 +411,14 @@ fn light_background_block_reason(
 /// route comes from the saved everyday-model setting.
 pub(crate) fn light_background_may_run_now() -> bool {
     let config = wenlan_core::config::load_config();
+    light_background_may_run_now_for(wenlan_core::refinery::EverydaySource::parse(
+        config.everyday_source.as_deref(),
+    ))
+}
+
+pub(crate) fn light_background_may_run_now_for(
+    everyday_pin: Option<wenlan_core::refinery::EverydaySource>,
+) -> bool {
     let mut system = sysinfo::System::new_with_specifics(
         sysinfo::RefreshKind::nothing()
             .with_memory(sysinfo::MemoryRefreshKind::nothing().with_ram()),
@@ -424,7 +432,7 @@ pub(crate) fn light_background_may_run_now() -> bool {
     light_background_block_reason(
         sample_host_activity(),
         sample_low_battery(),
-        wenlan_core::refinery::EverydaySource::parse(config.everyday_source.as_deref()),
+        everyday_pin,
         Some(memory),
     )
     .is_none()
@@ -1688,8 +1696,20 @@ pub fn spawn_scheduler(
                     )
                 })
                 .flatten();
+            // The library's main computer alone writes page text in the
+            // background (see `wenlan_core::shared_space::library`). The
+            // page writer pin carries the steep new-page and synthesis work,
+            // the import window and the page-writer arrival; page growth is
+            // gated at `AmbientAvailability::with_page_writing`.
+            let page_writing_allowed = tokio::task::spawn_blocking(|| {
+                wenlan_core::shared_space::library::page_writing_allowed_at(
+                    &wenlan_core::shared_space::settings_path(),
+                )
+            })
+            .await
+            .unwrap_or(true);
             let synthesis_pin = automatic_synthesis_pin(
-                background_ai_enabled,
+                background_ai_enabled && page_writing_allowed,
                 runtime_config.synthesis_source.as_deref(),
             );
             if crate::lifecycle::shutdown_requested(&shutdown) {
@@ -1754,10 +1774,12 @@ pub fn spawn_scheduler(
             // origin_version frontmatter trails the DB (daemon wrote
             // last). Runs every poll so freshness ≈ POLL_INTERVAL.
             let knowledge_path = runtime_config.knowledge_path_or_default();
+            let mut pages_edited = false;
             match wenlan_core::sources::page_watcher::sync_filesystem_edits(&db, &knowledge_path)
                 .await
             {
                 Ok(stats) if stats.applied > 0 => {
+                    pages_edited = true;
                     tracing::info!(
                         "[scheduler] page-watcher applied {} fs_edit(s)",
                         stats.applied
@@ -1766,6 +1788,15 @@ pub fn spawn_scheduler(
                 Ok(_) => {}
                 Err(e) => tracing::warn!("[scheduler] page-watcher error: {e}"),
             }
+            // A rule the person wrote in a file counts at once (UX-SKILL-10):
+            // no model, so this runs on every pass. It writes only when a
+            // file was edited or a rules page joined, left or moved.
+            crate::skill_grow::sync_rules_files_after_file_changes(
+                &db,
+                &knowledge_path,
+                pages_edited,
+            )
+            .await;
             if crate::lifecycle::shutdown_requested(&shutdown) {
                 break;
             }
@@ -1830,13 +1861,46 @@ pub fn spawn_scheduler(
                 let person_name = wenlan_core::shared_space::person_name(&db)
                     .await
                     .unwrap_or_default();
-                wenlan_core::shared_space::sync_shared_spaces(
+                let rules_edit_proposals = if wenlan_core::rulesync_personal::enabled() {
+                    crate::rulesync_routes::sent_edit_proposal_ids().unwrap_or_else(|error| {
+                        tracing::warn!("[rulesync] could not inspect confirmed edits: {error:#}");
+                        Vec::new()
+                    })
+                } else {
+                    Vec::new()
+                };
+                let runs = wenlan_core::shared_space::sync_shared_spaces(
                     &db,
                     &wenlan_core::shared_space::settings_path(),
                     Some(knowledge_path.as_path()),
                     person_name.as_deref(),
+                    &rules_edit_proposals,
                 )
                 .await;
+                for (_, run) in &runs {
+                    if !run.refused_proposals.is_empty() {
+                        if let Err(error) =
+                            crate::rulesync_routes::reopen_edits_after_old_host_refusal(
+                                &run.refused_proposals,
+                            )
+                        {
+                            tracing::warn!("[rulesync] could not keep the refused shared edit waiting: {error:#}");
+                        }
+                    }
+                }
+                // Memories taken from another computer wait for a vector.
+                crate::spaces_routes::wake_embedding_for_memories(
+                    runs.iter()
+                        .map(|(_, run)| run.counts.memories_applied)
+                        .sum(),
+                );
+                if wenlan_core::rulesync_personal::enabled() {
+                    crate::skill_grow::sync_rules_files_quietly(
+                        &db,
+                        Some(knowledge_path.as_path()),
+                    )
+                    .await;
+                }
             }
             if crate::lifecycle::shutdown_requested(&shutdown) {
                 break;
@@ -2767,7 +2831,8 @@ pub fn spawn_scheduler(
                         )
                         .is_some();
                         let availability =
-                            AmbientAvailability::for_provider(ambient_provider_available);
+                            AmbientAvailability::for_provider(ambient_provider_available)
+                                .with_page_writing(page_writing_allowed);
                         // Post-lap thermal accounting: the cooldown must
                         // reflect the FULL lap's wall time, not just the last
                         // job run. `note_thermal_work_completion` used to be

@@ -2,6 +2,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { open } from "@tauri-apps/plugin-dialog";
+import { pickFolder } from "../../../../lib/pickFolder";
 import { useTranslation } from "react-i18next";
 import {
   getProfile,
@@ -13,11 +14,15 @@ import {
   setRunAtLogin,
   getTelemetryStatus,
   setTelemetryEnabled,
+  getOpenIn,
+  setOpenIn,
   exportPagesAsOkf,
   getKnowledgePath,
   openFile,
   daemonErrorMessage,
   isOkfExportDaemonTooOld,
+  setUiLanguage,
+  clipboardWrite,
 } from "../../../../lib/tauri";
 import {
   readStoredLocalePreference,
@@ -25,6 +30,7 @@ import {
   type StoredLocale,
 } from "../../../../i18n";
 import {
+  WebCommandNote,
   Button,
   ConfirmActionButton,
   Input,
@@ -35,6 +41,8 @@ import { SettingsGroup } from "../SettingsView";
 import ProfileAvatar from "../../ProfileAvatar";
 import { replayPageTour, usePageTourState } from "../../../onboarding/PageTour";
 import { resetTabIntros } from "../../../onboarding/TabIntro";
+import { isWebBuild } from "../../../../web/runtime";
+import { isTeamMemberMode } from "../../../../web/team";
 
 interface ProfileUpdateFields {
   name?: string;
@@ -100,6 +108,10 @@ function ProfileSettingsBlock() {
 
   return (
     <SettingsGroup heading={t("settings.profile.label")} className="mem-fade-up" style={{ animationDelay: "0ms" }}>
+        {/* The photo is a file on this computer: a browser has no picker that
+            can give the daemon its path, and the daemon has no upload route,
+            so the owner's web build leaves the row out. */}
+        {!isWebBuild() && (
         <div className="settings-profile-row px-5 py-4">
           <div className="settings-profile-row-content flex items-start justify-between gap-4">
             <div className="min-w-0">
@@ -125,6 +137,7 @@ function ProfileSettingsBlock() {
             </div>
           </div>
         </div>
+        )}
         <div className="settings-profile-row px-5 py-4">
           <div className="settings-profile-row-content flex items-start justify-between gap-4">
             <div className="min-w-0">
@@ -172,17 +185,67 @@ function errorMessage(error: unknown): string | null {
   return null;
 }
 
-export default function GeneralSection() {
+function LanguageSettingRow() {
   const { t } = useTranslation();
-  const queryClient = useQueryClient();
   const [languagePreference, setLanguagePreference] = useState<StoredLocale>(
     () => readStoredLocalePreference(),
   );
+  return (
+    <SettingRow
+      title={t("settings.language.label")}
+      description=""
+      control={
+        <div className="w-fit shrink-0">
+          <Select
+            size="sm"
+            aria-label={t("settings.language.label")}
+            value={languagePreference}
+            onChange={(event) => {
+              const nextPreference = event.currentTarget.value as StoredLocale;
+              setLanguagePreference(nextPreference);
+              void setLocalePreference(nextPreference).then((language) => {
+                if (isWebBuild()) return setUiLanguage(language);
+              }).catch(() => {});
+            }}
+          >
+            <option value="system">{t("settings.language.system")}</option>
+            <option value="en">{t("settings.language.english")}</option>
+            <option value="zh-Hans">{t("settings.language.simplifiedChinese")}</option>
+            <option value="zh-Hant">{t("settings.language.traditionalChinese")}</option>
+          </Select>
+        </div>
+      }
+    />
+  );
+}
+
+/** A team member's General: only the language row (their own browser). */
+function TeamMemberGeneralSection() {
+  const { t } = useTranslation();
+  return (
+    <SettingsGroup heading={t("settings.general.appSection")} className="mem-fade-up" style={{ animationDelay: "0ms" }}>
+      <LanguageSettingRow />
+    </SettingsGroup>
+  );
+}
+
+export default function GeneralSection() {
+  return isTeamMemberMode() ? <TeamMemberGeneralSection /> : <OwnerGeneralSection />;
+}
+
+/** The owner's General, in the app and in the owner's web build. Rows that
+ *  need this computer's OS (login items, a file picker) say to use the app
+ *  there instead of offering a control that cannot work. */
+function OwnerGeneralSection() {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const web = isWebBuild();
 
   // ── Run at login ───────────────────────────────────────────────────
   const runAtLoginQuery = useQuery({
     queryKey: ["runAtLogin"],
     queryFn: isRunAtLoginEnabled,
+    enabled: !web,
   });
   // `is_run_at_login_enabled` errors when launchctl could not be read, rather
   // than answering `false`. Rendering that as an off toggle would tell the
@@ -265,59 +328,85 @@ export default function GeneralSection() {
         })
       : null;
 
+  const openInQuery = useQuery({
+    queryKey: ["openIn"],
+    queryFn: getOpenIn,
+  });
+  const openInState = openInQuery.isSuccess ? openInQuery.data ?? "auto" : undefined;
+  const openInMutation = useMutation({
+    mutationFn: (openIn: "auto" | "app" | "web") => setOpenIn(openIn),
+    onSettled: () => openInQuery.refetch(),
+  });
+
   return (
     <>
       <ProfileSettingsBlock />
       <SettingsGroup heading={t("settings.general.appSection")} className="mem-fade-up" style={{ animationDelay: "0ms" }}>
+          <LanguageSettingRow />
           <SettingRow
-            title={t("settings.language.label")}
+            title={t("settings.general.openInTitle")}
             description=""
-            control={
+            details={t("settings.general.openInDescription")}
+            error={openInQuery.isError
+              ? t("settings.general.openInReadFailed")
+              : openInMutation.isError
+                ? t("settings.general.openInSaveFailed")
+                : null}
+            control={openInState === undefined ? (
+              <span role="status" aria-label={t("settings.general.openInTitle")}>
+                {openInQuery.isError ? t("settings.general.openInUnavailable") : t("settings.general.openInLoading")}
+              </span>
+            ) : (
               <div className="w-fit shrink-0">
                 <Select
                   size="sm"
-                  aria-label={t("settings.language.label")}
-                  value={languagePreference}
-                  onChange={(event) => {
-                    const nextPreference = event.currentTarget.value as StoredLocale;
-                    setLanguagePreference(nextPreference);
-                    void setLocalePreference(nextPreference);
-                  }}
+                  aria-label={t("settings.general.openInTitle")}
+                  value={openInState}
+                  disabled={openInMutation.isPending}
+                  onChange={(event) => openInMutation.mutate(event.currentTarget.value as "auto" | "app" | "web")}
                 >
-                  <option value="system">{t("settings.language.system")}</option>
-                  <option value="en">{t("settings.language.english")}</option>
-                  <option value="zh-Hans">{t("settings.language.simplifiedChinese")}</option>
-                  <option value="zh-Hant">{t("settings.language.traditionalChinese")}</option>
+                  <option value="auto">{t("settings.general.openInAuto")}</option>
+                  <option value="app">{t("settings.general.openInApp")}</option>
+                  <option value="web">{t("settings.general.openInWeb")}</option>
                 </Select>
               </div>
-            }
+            )}
           />
-          <SettingRow
-            title={t("settings.general.runAtLoginTitle")}
-            description=""
-            details={t("settings.general.runAtLoginDescription")}
-            enabled={runAtLoginState ?? false}
-            // Not measured is not `false`, and a value left over from a read
-            // that has since FAILED is not measured either. Without this the
-            // row paints the switch off -- a claim about launchd nobody read,
-            // or read at some earlier instant -- and the click below computes
-            // its new value from that same fiction.
-            valueUnknown={runAtLoginState === undefined}
-            unknownState={runAtLoginUnreadable ? "unavailable" : "loading"}
-            onToggle={() => {
-              // `!(undefined ?? false)` is `true` whatever launchd actually
-              // holds, so an unread state must not reach `mutate` even if the
-              // disabled control were somehow activated. The measurement, not
-              // the widget, is what makes this action safe.
-              if (runAtLoginState === undefined) return;
-              runAtLoginMutation.mutate(!runAtLoginState);
-            }}
-            // Both sentences, when there are both. These are independent
-            // failures -- the state became unreadable AND one attempt to
-            // change it was refused -- and showing only the first drops the
-            // one that names what to actually do about it.
-            error={runAtLoginProblem}
-          />
+          {web ? (
+            <SettingRow
+              title={t("settings.general.runAtLoginTitle")}
+              description=""
+              details={t("settings.general.runAtLoginDescription")}
+              control={<WebCommandNote i18nKey="settings.web.runAtLogin" command="wenlan start" />}
+            />
+          ) : (
+            <SettingRow
+              title={t("settings.general.runAtLoginTitle")}
+              description=""
+              details={t("settings.general.runAtLoginDescription")}
+              enabled={runAtLoginState ?? false}
+              // Not measured is not `false`, and a value left over from a read
+              // that has since FAILED is not measured either. Without this the
+              // row paints the switch off -- a claim about launchd nobody read,
+              // or read at some earlier instant -- and the click below computes
+              // its new value from that same fiction.
+              valueUnknown={runAtLoginState === undefined}
+              unknownState={runAtLoginUnreadable ? "unavailable" : "loading"}
+              onToggle={() => {
+                // `!(undefined ?? false)` is `true` whatever launchd actually
+                // holds, so an unread state must not reach `mutate` even if the
+                // disabled control were somehow activated. The measurement, not
+                // the widget, is what makes this action safe.
+                if (runAtLoginState === undefined) return;
+                runAtLoginMutation.mutate(!runAtLoginState);
+              }}
+              // Both sentences, when there are both. These are independent
+              // failures -- the state became unreadable AND one attempt to
+              // change it was refused -- and showing only the first drops the
+              // one that names what to actually do about it.
+              error={runAtLoginProblem}
+            />
+          )}
           <SettingRow
             title={t("settings.general.telemetryTitle")}
             description=""
@@ -348,7 +437,7 @@ export default function GeneralSection() {
             title={t("settings.general.rerunSetup")}
             description=""
             details={t("settings.general.rerunSetupConfirm")}
-            control={
+            control={web ? <WebCommandNote i18nKey="settings.web.setup" command="wenlan setup" /> : (
               <ConfirmActionButton
                 variant="secondary"
                 size="sm"
@@ -361,7 +450,7 @@ export default function GeneralSection() {
               >
                 {t("settings.general.rerunSetupGo")}
               </ConfirmActionButton>
-            }
+            )}
           />
           <PageTipsRow />
       </SettingsGroup>
@@ -405,6 +494,8 @@ function LocalDataSettingsBlock() {
     queryKey: ["knowledgePath"],
     queryFn: getKnowledgePath,
   });
+  const web = isWebBuild();
+  const [copied, setCopied] = useState(false);
   const openFolderMutation = useMutation({ mutationFn: (path: string) => openFile(path) });
   const knowledgePath = typeof knowledgePathQuery.data === "string" && knowledgePathQuery.data.trim()
     ? knowledgePathQuery.data
@@ -429,15 +520,27 @@ function LocalDataSettingsBlock() {
             {knowledgePath ? (
               <>
                 <span className="settings-page-local-data-path">{knowledgePath}</span>
-                <Button
-                  variant="secondary"
-                  size="sm"
-                  loading={openFolderMutation.isPending}
-                  aria-busy={openFolderMutation.isPending}
-                  onClick={() => openFolderMutation.mutate(knowledgePath)}
-                >
-                  {t("settings.general.openFolder")}
-                </Button>
+                {web ? (
+                  // A browser cannot open a folder on this computer; the path
+                  // is what it can hand over.
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    onClick={() => void clipboardWrite(knowledgePath).then(() => setCopied(true), () => setCopied(false))}
+                  >
+                    {copied ? t("settings.general.copiedPath") : t("settings.general.copyPath")}
+                  </Button>
+                ) : (
+                  <Button
+                    variant="secondary"
+                    size="sm"
+                    loading={openFolderMutation.isPending}
+                    aria-busy={openFolderMutation.isPending}
+                    onClick={() => openFolderMutation.mutate(knowledgePath)}
+                  >
+                    {t("settings.general.openFolder")}
+                  </Button>
+                )}
               </>
             ) : knowledgePathQuery.isPending ? (
               <span role="status" aria-label={t("settings.general.pageStorageLoading")}>
@@ -469,14 +572,10 @@ function ExportSettingsBlock() {
   });
 
   const handleChooseFolder = async () => {
-    const selected = await open({
-      title: t("settings.general.exportOkfDialogTitle"),
-      directory: true,
-      multiple: false,
-    });
+    const selected = await pickFolder({ title: t("settings.general.exportOkfDialogTitle") });
     // `null` is a cancelled picker: nothing to export, and no reason to clear
     // the last result the row is showing.
-    if (typeof selected !== "string") return;
+    if (selected === null) return;
     exportMutation.mutate(selected);
   };
 

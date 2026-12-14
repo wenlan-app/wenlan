@@ -37,6 +37,7 @@ use wenlan_types::authorship::{
 };
 use wenlan_types::authorship::{LastAiUpdate, SentenceRevertResponse};
 use wenlan_types::pages::PageCitation;
+use wenlan_types::responses::PageChangelogEntry;
 
 use crate::authorship::{self, GatePlan, SentenceUnit, VersionText};
 use crate::db::sentence_history::NewHistoryEntry;
@@ -393,6 +394,20 @@ fn proposals_from(entries: &[HistoryEntry], page_id: &str) -> Vec<SentencePropos
         .collect()
 }
 
+/// The proposal already waiting for this sentence with exactly this text, if
+/// any: filing it again would only repeat it.
+fn pending_same<'a>(
+    existing: &'a [SentenceProposal],
+    sentence_hash: &str,
+    after: &str,
+) -> Option<&'a SentenceProposal> {
+    existing.iter().find(|p| {
+        p.status == SentenceProposalStatus::Pending
+            && p.sentence_hash == sentence_hash
+            && p.after == after
+    })
+}
+
 /// What staging a gate plan did: the proposals it added, and every change the
 /// write wanted that did not land, for the caller to report.
 pub(crate) struct StagedGate {
@@ -434,13 +449,9 @@ pub(crate) async fn stage_gate_proposals(
     plan: &GatePlan,
     edited_by: &str,
     agent: Option<&str>,
+    member_scope: Option<&crate::read_scope::ReadScope>,
 ) -> Result<StagedGate, WenlanError> {
     let existing = proposals_from(&db.list_sentence_history("page", page_id).await?, page_id);
-    let pending: HashMap<(&str, &str), &str> = existing
-        .iter()
-        .filter(|p| p.status == SentenceProposalStatus::Pending)
-        .map(|p| ((p.sentence_hash.as_str(), p.after.as_str()), p.id.as_str()))
-        .collect();
     let actor = HistoryActor {
         kind: ActorKind::Ai,
         name: edited_by.to_string(),
@@ -451,10 +462,8 @@ pub(crate) async fn stage_gate_proposals(
     let mut ids = Vec::new();
     let mut report = Vec::new();
     for proposal in &plan.proposals {
-        if let Some(waiting) =
-            pending.get(&(proposal.sentence_hash.as_str(), proposal.after.as_str()))
-        {
-            report.push(not_applied(proposal, Some((*waiting).to_string())));
+        if let Some(waiting) = pending_same(&existing, &proposal.sentence_hash, &proposal.after) {
+            report.push(not_applied(proposal, Some(waiting.id.clone())));
             continue;
         }
         let id = format!("sp_{}", uuid::Uuid::new_v4().simple());
@@ -470,6 +479,8 @@ pub(crate) async fn stage_gate_proposals(
             &proposal.after,
             Some("the facts behind a sentence that is yours changed, so it is a proposal"),
             proposal.reason,
+            member_scope,
+            None,
         )
         .await?;
         report.push(not_applied(proposal, Some(id.clone())));
@@ -499,30 +510,38 @@ async fn append_proposal(
     after: &str,
     why: Option<&str>,
     reason: Option<WeakReason>,
+    member_scope: Option<&crate::read_scope::ReadScope>,
+    contradicted_by: Option<&str>,
 ) -> Result<i64, WenlanError> {
     let mut data = serde_json::json!({
         "proposal_id": id,
         "sentence_hash": sentence_hash,
         "before": before,
     });
+    if let Some(memory_id) = contradicted_by {
+        data["contradicted_by"] = serde_json::json!(memory_id);
+    }
     if let Some(reason) = reason {
         data["reason"] = serde_json::to_value(reason)?;
     }
     let after_hash = (!after.is_empty())
         .then(|| authorship::sentence_hash(&authorship::normalize_sentence(after)));
-    db.append_sentence_history(NewHistoryEntry {
-        ts: chrono::Utc::now().timestamp(),
-        tx,
-        actor,
-        op: OP_SENTENCE_PROPOSE,
-        target: &page_target(page_id),
-        version: Some(version),
-        why,
-        text: Some(after),
-        digest_before: Some(sentence_hash),
-        digest_after: after_hash.as_deref(),
-        data: &data,
-    })
+    db.append_sentence_history_for(
+        NewHistoryEntry {
+            ts: chrono::Utc::now().timestamp(),
+            tx,
+            actor,
+            op: OP_SENTENCE_PROPOSE,
+            target: &page_target(page_id),
+            version: Some(version),
+            why,
+            text: Some(after),
+            digest_before: Some(sentence_hash),
+            digest_after: after_hash.as_deref(),
+            data: &data,
+        },
+        member_scope,
+    )
     .await
 }
 
@@ -556,7 +575,7 @@ fn flagged_since(entries: &[HistoryEntry], hash: &str, since_version: i64) -> bo
 }
 
 /// What lets a proposal reach a protected sentence.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 enum ProposalGrant {
     /// The default: only when its facts changed (a current `reason`).
     FactsChanged,
@@ -564,6 +583,117 @@ enum ProposalGrant {
     /// flag stands, the fix may reach the sentence without a reason. Only
     /// [`ask_ai_to_fix`] uses this; the HTTP propose route never does.
     PersonFlagged,
+    /// A newer memory (its id) says the opposite of the sentence. Only
+    /// [`propose_contradicted_sentence`] uses this, from the night's reading
+    /// of a note a conversation read; the HTTP propose route never does. The
+    /// memory must exist and stand now, and the proposal's `why` names it.
+    ContradictedBy(String),
+}
+
+/// What the night files when a memory it just kept clearly contradicts one
+/// sentence of a note a conversation read but did not cite. For a sentence
+/// that only the person may change, this is the one way past `reason_required`
+/// for a sentence whose own sources did not change: the grant is the
+/// contradicting memory, which must exist, stand now and be in the page's own
+/// Space, and the proposal says which one it came from so the person can judge
+/// it. The page is not touched; the person decides.
+///
+/// `None` when nothing was filed because a proposal already waits on this
+/// sentence, or the person already rejected a night's proposal for it.
+///
+/// Only the night (`wenlan-server`'s `things_read_pages`) may call this. It is
+/// `pub` because that caller lives in another crate; no route reaches it, and
+/// the HTTP propose route keeps using [`propose_sentence`].
+pub async fn propose_contradicted_sentence(
+    db: &MemoryDB,
+    page_id: &str,
+    req: &wenlan_types::authorship::SentenceProposeRequest,
+    agent: &str,
+    memory_id: &str,
+) -> Result<Option<SentenceProposal>, WenlanError> {
+    let actor = HistoryActor {
+        kind: ActorKind::Ai,
+        name: agent.to_string(),
+        agent: Some(agent.to_string()),
+        session: None,
+    };
+    let memory = match db.get_memory_detail(memory_id).await? {
+        Some(memory) if db.memory_stands(memory_id).await? => memory,
+        _ => {
+            return Err(WenlanError::Validation(format!(
+                "contradicting_memory_not_current: memory {memory_id} does not stand now"
+            )))
+        }
+    };
+    let page = load_page(db, page_id).await?;
+    if !same_space(db, memory.space.as_deref(), page.space.as_deref()).await {
+        return Err(WenlanError::Validation(format!(
+            "contradicting_memory_other_space: memory {memory_id} is not in the page's Space"
+        )));
+    }
+    // One suggestion per sentence at a time, whatever memory or wording it
+    // comes from; and once the person has said no to a night's suggestion on
+    // a sentence, none comes back for it. A changed sentence has a new hash,
+    // so it starts afresh.
+    let entries = db.list_sentence_history("page", page_id).await?;
+    let existing = proposals_from(&entries, page_id);
+    if existing.iter().any(|p| {
+        p.sentence_hash == req.sentence_hash && p.status == SentenceProposalStatus::Pending
+    }) {
+        return Ok(None);
+    }
+    let rejected: HashSet<&str> = existing
+        .iter()
+        .filter(|p| p.status == SentenceProposalStatus::Rejected)
+        .map(|p| p.id.as_str())
+        .collect();
+    let refused_before = entries.iter().any(|entry| {
+        entry.op == OP_SENTENCE_PROPOSE
+            && str_field(entry, "sentence_hash") == Some(req.sentence_hash.as_str())
+            && str_field(entry, "contradicted_by").is_some()
+            && str_field(entry, "proposal_id").is_some_and(|id| rejected.contains(id))
+    });
+    if refused_before {
+        return Ok(None);
+    }
+    // The person reads the new point beside the sentence it would replace.
+    let mut req = req.clone();
+    req.why = Some(match req.why.as_deref().map(str::trim) {
+        Some(why) if !why.is_empty() => {
+            format!("{why} (new point {memory_id}: {})", memory.content)
+        }
+        _ => format!(
+            "A new point says otherwise ({memory_id}): {}",
+            memory.content
+        ),
+    });
+    propose_as(
+        db,
+        page_id,
+        &req,
+        &actor,
+        ProposalGrant::ContradictedBy(memory_id.to_string()),
+    )
+    .await
+    .map(Some)
+}
+
+/// Whether two Space references (a name or an id, either may be absent) name
+/// the same Space. Absent on either side is never the same.
+pub async fn same_space(db: &MemoryDB, a: Option<&str>, b: Option<&str>) -> bool {
+    let (Some(a), Some(b)) = (a, b) else {
+        return false;
+    };
+    if a == b {
+        return true;
+    }
+    async fn id_of(db: &MemoryDB, space: &str) -> String {
+        match db.get_space_without_private_counts(space).await {
+            Ok(Some(found)) => found.id,
+            _ => space.to_string(),
+        }
+    }
+    id_of(db, a).await == id_of(db, b).await
 }
 
 /// An AI's proposal for one sentence, made by name instead of by rewriting
@@ -639,6 +769,7 @@ async fn propose_as(
                 }
             }
             None if asked => {}
+            None if matches!(grant, ProposalGrant::ContradictedBy(_)) => {}
             None => {
                 return Err(WenlanError::Validation(
                     "reason_required: this sentence is protected; propose a change only when \
@@ -662,9 +793,64 @@ async fn propose_as(
         after,
         req.why.as_deref(),
         req.reason,
+        None,
+        match &grant {
+            ProposalGrant::ContradictedBy(memory_id) => Some(memory_id.as_str()),
+            _ => None,
+        },
     )
     .await?;
     find_proposal(db, page_id, &id).await
+}
+
+/// The page body and citation records after one sentence (found by `hash`)
+/// is replaced by `after`, or removed when `after` is empty. Every other byte
+/// of the body is kept, and the citation records of the sentences that stay
+/// are renumbered to their markers' new places, so a machine write can carry
+/// the change as it is. `after` carries no citation marker of its own: what
+/// it says is not backed by the sources the old sentence cited.
+pub fn body_with_replaced_sentence(
+    page: &Page,
+    hash: &str,
+    after: &str,
+) -> Result<(String, Option<(String, String)>), WenlanError> {
+    let units = authorship::sentence_units(&page.content);
+    let idx = units
+        .iter()
+        .position(|u| u.hash == hash)
+        .ok_or_else(|| WenlanError::Conflict(format!("sentence_changed: no sentence {hash}")))?;
+    let after = after.trim();
+    if !crate::citations::marker_spans(after).is_empty() {
+        return Err(WenlanError::Validation(
+            "a replacement sentence carries no citation marker".into(),
+        ));
+    }
+    let content = body_with(&page.content, &units[idx], after);
+    if page.citations.is_empty() {
+        return Ok((content, None));
+    }
+    let by_occurrence: HashMap<u32, &PageCitation> =
+        page.citations.iter().map(|c| (c.occurrence, c)).collect();
+    let kept: Vec<PageCitation> = occurrence_units(&page.content, &units)
+        .into_iter()
+        .enumerate()
+        .filter(|(_, at)| *at != Some(idx))
+        .filter_map(|(k, _)| by_occurrence.get(&u32::try_from(k + 1).unwrap_or(u32::MAX)))
+        .enumerate()
+        .map(|(i, record)| {
+            let mut record = (*record).clone();
+            record.occurrence = u32::try_from(i + 1).unwrap_or(u32::MAX);
+            record
+        })
+        .collect();
+    let json = serde_json::to_string(&kept)?;
+    Ok((
+        content,
+        Some((
+            json,
+            "citations kept on the sentences left as they were".to_string(),
+        )),
+    ))
 }
 
 async fn find_proposal(
@@ -791,6 +977,7 @@ pub async fn accept_sentence_proposal(
     Ok(SentenceAcceptResponse {
         proposal: find_proposal(db, page_id, proposal_id).await?,
         version,
+        skipped_tools: Vec::new(),
     })
 }
 
@@ -880,6 +1067,7 @@ async fn source_states(
     (
         HashMap<String, Option<(i64, String, String)>>,
         Vec<crate::db::CitationSourceSnapshot>,
+        crate::citations::MemoryChunks,
     ),
     WenlanError,
 > {
@@ -893,7 +1081,8 @@ async fn source_states(
         .iter()
         .map(|citation| citation.locator.clone())
         .collect::<Vec<_>>();
-    let sources = db.citation_sources(&locators, &scope).await?;
+    let mut sources = db.citation_sources(&locators, &scope).await?;
+    let chunks = crate::citations::take_memory_chunks(&mut sources);
     let mut states = HashMap::new();
     let mut snapshots = Vec::new();
     for (locator, source) in locators.into_iter().zip(sources) {
@@ -912,7 +1101,7 @@ async fn source_states(
         });
         states.insert(locator, state);
     }
-    Ok((states, snapshots))
+    Ok((states, snapshots, chunks))
 }
 
 fn is_stale(citation: &PageCitation, current: Option<&(i64, String, String)>) -> bool {
@@ -970,6 +1159,7 @@ pub async fn page_sentences(
     } else {
         HashMap::new()
     };
+    let tools = ai_writer_tools(db, &page.id, &rows).await?;
     let sentences = units
         .iter()
         .zip(&rows)
@@ -1013,6 +1203,9 @@ pub async fn page_sentences(
                     .shared
                     .then(|| writers.get(&row.since_version).cloned())
                     .flatten(),
+                writer_tool: (row.author == SentenceAuthor::Ai && !row.shared)
+                    .then(|| tools.get(&row.since_version).cloned())
+                    .flatten(),
             }
         })
         .collect();
@@ -1025,6 +1218,47 @@ pub async fn page_sentences(
         proposals: pending,
         last_ai_update,
     })
+}
+
+/// Which AI tool wrote each version that last changed an AI sentence here,
+/// where the tool's name was kept: the name an AI write gave
+/// (`x-agent-name`, in the page's changelog), or for the page's first
+/// version the tool that made it. A version whose writer named no tool is
+/// left out, so the sentence says only that an AI wrote it.
+async fn ai_writer_tools(
+    db: &MemoryDB,
+    page_id: &str,
+    rows: &[SentenceAuthorship],
+) -> Result<HashMap<i64, String>, WenlanError> {
+    let wanted: HashSet<i64> = rows
+        .iter()
+        .filter(|row| row.author == SentenceAuthor::Ai && !row.shared)
+        .map(|row| row.since_version)
+        .collect();
+    let mut tools = HashMap::new();
+    if wanted.is_empty() {
+        return Ok(tools);
+    }
+    let changelog = db.get_page_changelog(page_id).await?;
+    // An unreadable changelog names no tool; it never fails the page.
+    for entry in PageChangelogEntry::parse_changelog(&changelog).unwrap_or_default() {
+        if !wanted.contains(&entry.version) {
+            continue;
+        }
+        if let Some(agent) = entry
+            .agent
+            .map(|agent| agent.trim().to_string())
+            .filter(|agent| !agent.is_empty())
+        {
+            tools.insert(entry.version, agent);
+        }
+    }
+    if wanted.contains(&1) && !tools.contains_key(&1) {
+        if let Some(agent) = db.page_birth_agent(page_id).await? {
+            tools.insert(1, agent);
+        }
+    }
+    Ok(tools)
 }
 
 /// Is this history version an AI write (not the person's, not a mechanical
@@ -1433,7 +1667,7 @@ pub async fn recheck_sentence(
         .map(|(i, _)| i)
         .collect();
     if !targets.is_empty() {
-        let (states, snapshots) = source_states(db, &citations, &page).await?;
+        let (states, snapshots, chunks) = source_states(db, &citations, &page).await?;
         if targets.iter().any(|&index| {
             states
                 .get(&citations[index].locator)
@@ -1477,7 +1711,7 @@ pub async fn recheck_sentence(
         let sentence = crate::citations::strip_markers(&unit.text);
         let paragraph = crate::citations::strip_markers(paragraph_at(&page.content, unit.start));
         let (_, scope, scores, supported) =
-            crate::citations::claim_support(&sentence, &paragraph, &texts);
+            crate::citations::claim_support(&sentence, &paragraph, &texts, &chunks);
         for (k, &i) in targets.iter().enumerate() {
             let state = states.get(&citations[i].locator).and_then(Option::as_ref);
             let citation = &mut citations[i];

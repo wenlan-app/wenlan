@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { i18n } from "../../../i18n";
 import {
-  clipboardWrite,
+  getAiMemoryImport,
+  stopAiMemoryImport,
+  tellAiMemoryImport,
   listAgents,
   listSetAsideMaterial,
   listThings,
-  openToolWithPrompt,
-  releaseSetAsideMaterial,
-  type AgentConnection,
   type SetAsideGroup,
   type ThingSummary,
 } from "../../../lib/tauri";
@@ -25,16 +24,19 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
   openToolWithPrompt: vi.fn(),
   clipboardWrite: vi.fn(),
   setUiLanguage: vi.fn(() => Promise.resolve()),
+  getAiMemoryImport: vi.fn(() => Promise.resolve({ found: [], ready: false, import: null })),
+  stopAiMemoryImport: vi.fn(() => Promise.resolve({ undone: null })),
+  tellAiMemoryImport: vi.fn(() => Promise.resolve({ notice: null })),
 }));
 
-const now = Math.floor(Date.now() / 1000);
+// One fixed midday clock: these tests seed "last night" with now - 60 and the
+// app asks whether that was today. With the real clock, a run in the first
+// minute after midnight saw the fixtures' night as yesterday.
+vi.useFakeTimers({ toFake: ["Date"] });
+vi.setSystemTime(new Date(2026, 10, 9, 12, 0, 0));
+afterAll(() => vi.useRealTimers());
 
-function agent(name: string): AgentConnection {
-  return {
-    id: `agent-${name}`, name, display_name: null, agent_type: name, description: null, enabled: true,
-    trust_level: "full", last_seen_at: now, memory_count: 0, created_at: 1, updated_at: 1,
-  };
-}
+const now = Math.floor(Date.now() / 1000);
 
 function group(name: string, ids: string[], space = "reading"): SetAsideGroup {
   return {
@@ -59,99 +61,107 @@ describe("HomeNightLines: not written yet", () => {
     vi.mocked(listThings).mockReset().mockResolvedValue([]);
     vi.mocked(listAgents).mockReset().mockResolvedValue([]);
     vi.mocked(listSetAsideMaterial).mockReset().mockResolvedValue({ groups: [] });
-    vi.mocked(releaseSetAsideMaterial).mockReset().mockResolvedValue({ released: 3 });
-    vi.mocked(openToolWithPrompt).mockReset().mockResolvedValue(undefined);
-    vi.mocked(clipboardWrite).mockReset().mockResolvedValue(undefined);
-    await i18n.changeLanguage("en");
-  });
-  afterEach(async () => {
     await i18n.changeLanguage("en");
   });
 
-  it("UX-HOME-7 shows the block when only set-aside material exists", async () => {
+  it("UX-HOME-7 home says nothing about set-aside material; it lives on Activity", async () => {
     vi.mocked(listSetAsideMaterial).mockResolvedValue({ groups: [group("Driftwood", ["itm_1"])] });
     renderLines();
-    const line = await screen.findByTestId("home-unwritten");
-    expect(line).toHaveTextContent("Not written yet:");
-    expect(line).toHaveTextContent("Driftwood");
-    expect(screen.getByTestId("home-night")).toBeInTheDocument();
-    expect(screen.queryByTestId("home-steeped")).toBeNull();
-  });
-
-  it("UX-HOME-7 is absent when nothing was set aside and nothing steeped", async () => {
-    renderLines();
-    await waitFor(() => expect(listSetAsideMaterial).toHaveBeenCalled());
     await waitFor(() => expect(listThings).toHaveBeenCalled());
     expect(screen.queryByTestId("home-night")).toBeNull();
-    expect(screen.queryByTestId("home-unwritten")).toBeNull();
+    expect(screen.queryByText(/Not written yet/)).toBeNull();
+    expect(listSetAsideMaterial).not.toHaveBeenCalled();
   });
 
-  it("UX-HOME-7 sits under the steeped line in the same block", async () => {
+  it("UX-HOME-7 leaves the steeped line alone on home", async () => {
     vi.mocked(listThings).mockResolvedValue([
       { id: "t1", title: "Home redesign", title_by: "ai", status_line: null, spaces: [], last_activity_at: now, quiet: false, dreamed_at: now - 60 } as ThingSummary,
     ]);
     vi.mocked(listSetAsideMaterial).mockResolvedValue({ groups: [group("Driftwood", ["itm_1"])] });
     renderLines();
-    const unwritten = await screen.findByTestId("home-unwritten");
-    const steeped = screen.getByTestId("home-steeped");
-    expect(steeped.nextElementSibling).toBe(unwritten);
-    expect(unwritten).toHaveClass("home-night-line");
+    const steeped = await screen.findByTestId("home-steeped");
+    expect(steeped.nextElementSibling).toBeNull();
+    expect(screen.getByTestId("home-night")).not.toHaveTextContent("Driftwood");
+  });
+});
+
+describe("HomeNightLines: told once what your AI tools' memory brought in", () => {
+  const notice = {
+    memories: 14,
+    tools: ["Claude Code", "Codex"],
+    more: true,
+    text: "Wenlan now shares what your AI tools remember. 14 memories came in from Claude Code and Codex, and more are being read. Every AI tool you use can now use them. Passwords stay out. Nothing is shared with a team.",
+    how: "To take them back or turn this off, run `wenlan sources ai-memory`.",
+  };
+  const on = { at: now - 60, last_at: now - 60, counts: {} as never, by_tool: [] };
+
+  beforeEach(async () => {
+    vi.mocked(listThings).mockResolvedValue([]);
+    vi.mocked(listSetAsideMaterial).mockResolvedValue({ groups: [] });
+    vi.mocked(listAgents).mockResolvedValue([]);
+    vi.mocked(tellAiMemoryImport).mockReset().mockResolvedValue({ notice: null });
+    vi.mocked(stopAiMemoryImport).mockClear();
+    await i18n.changeLanguage("en");
   });
 
-  it("UX-HOME-2 UX-HOME-7 names at most two groups, then 'and more', never a count", async () => {
-    vi.mocked(listSetAsideMaterial).mockResolvedValue({
-      groups: [group("Driftwood", ["a"]), group("The Design of Everyday Things", ["b", "c"]), group("Kyoto", ["d"])],
-    });
+  it("UX-MEM-9 tells once what came in, naming the tools with no count (UX-HOME-2), and Turn off turns it off", async () => {
+    vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [{ tool: "codex", memories: 4 }], ready: true, import: on, notice });
+    vi.mocked(tellAiMemoryImport).mockResolvedValue({ notice });
     renderLines();
-    const line = await screen.findByTestId("home-unwritten");
-    expect(line.querySelector(".home-night-names")?.textContent).toBe("Driftwood, The Design of Everyday Things and more");
-    expect(line).not.toHaveTextContent("Kyoto");
+    const line = await screen.findByTestId("home-ai-memory");
+    expect(line).toHaveTextContent("Wenlan now shares what your AI tools remember. Memories came in from Claude Code and Codex, and more are being read. Every AI tool you use can now use them. Passwords stay out. Nothing is shared with a team.");
     expect(line.textContent).not.toMatch(/\d/);
+    expect(tellAiMemoryImport).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole("button", { name: "Take back" })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Turn off" }));
+    await waitFor(() => expect(stopAiMemoryImport).toHaveBeenCalledTimes(1));
+    await waitFor(() => expect(screen.queryByTestId("home-ai-memory")).toBeNull());
   });
 
-  it("UX-HOME-7 hands the connected tool its steep command for exactly these groups, named for that tool", async () => {
-    vi.mocked(listAgents).mockResolvedValue([agent("codex")]);
-    vi.mocked(listSetAsideMaterial).mockResolvedValue({
-      groups: [group("Driftwood", ["itm_1", "itm_2"]), group("The Design of Everyday Things", ["itm_3"], "books")],
-    });
+  it("UX-MEM-9 leaves out \"more are being read\" when nothing more is", async () => {
+    const done = { ...notice, more: false };
+    vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [], ready: true, import: on, notice: done });
+    vi.mocked(tellAiMemoryImport).mockResolvedValue({ notice: done });
     renderLines();
-    const action = await screen.findByTestId("home-unwritten-action");
-    await waitFor(() => expect(action).toHaveTextContent("Ask Codex"));
-    expect(action).not.toHaveTextContent("Claude");
-    fireEvent.click(action);
-    await waitFor(() => expect(openToolWithPrompt).toHaveBeenCalled());
-    const [family, text] = vi.mocked(openToolWithPrompt).mock.calls[0];
-    expect(family).toBe("codex");
-    expect(text).toBe(
-      "$wenlan write my pages — only the groups Wenlan set aside: "
-      + "claim_new item_ids [\"itm_1\",\"itm_2\"] titled «Driftwood» in Space «reading»; "
-      + "claim_new item_ids [\"itm_3\"] titled «The Design of Everyday Things» in Space «books». "
-      + "Claim exactly these items and leave other waiting material alone.",
-    );
-    expect(releaseSetAsideMaterial).not.toHaveBeenCalled();
+    const line = await screen.findByTestId("home-ai-memory");
+    expect(line).toHaveTextContent("Memories came in from Claude Code and Codex. Every AI tool you use can now use them.");
+    expect(line).not.toHaveTextContent("more are being read");
   });
 
-  it("UX-HOME-7 words the button in Chinese with the tool's own name", async () => {
+  it("UX-MEM-9 Take back opens the dialog, and closing it ends the notice", async () => {
+    vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [{ tool: "codex", memories: 4 }], ready: true, import: on, notice });
+    vi.mocked(tellAiMemoryImport).mockResolvedValue({ notice });
+    renderLines();
+    await screen.findByTestId("home-ai-memory");
+    fireEvent.click(screen.getByRole("button", { name: "Take back" }));
+    expect(await screen.findByTestId("ai-memory-here")).toBeInTheDocument();
+  });
+
+  it("UX-MEM-9 stays quiet when another surface already told the person", async () => {
+    // The status still showed a notice, but the terminal or an AI tool asked first.
+    vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [], ready: true, import: on, notice });
+    renderLines();
+    await waitFor(() => expect(tellAiMemoryImport).toHaveBeenCalledTimes(1));
+    expect(screen.queryByTestId("home-ai-memory")).toBeNull();
+  });
+
+  it("UX-MEM-9 says nothing, and asks nothing, when nothing came in", async () => {
+    vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [], ready: true, import: on });
+    renderLines();
+    await waitFor(() => expect(getAiMemoryImport).toHaveBeenCalled());
+    expect(screen.queryByTestId("home-ai-memory")).toBeNull();
+    expect(tellAiMemoryImport).not.toHaveBeenCalled();
+  });
+
+  it("UX-MEM-9 says the notice in Chinese too", async () => {
     await i18n.changeLanguage("zh-Hant");
-    vi.mocked(listAgents).mockResolvedValue([agent("claude-code")]);
-    vi.mocked(listSetAsideMaterial).mockResolvedValue({ groups: [group("Driftwood", ["a"]), group("設計的心理學", ["b"])] });
+    vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [], ready: true, import: on, notice });
+    vi.mocked(tellAiMemoryImport).mockResolvedValue({ notice });
     renderLines();
-    const line = await screen.findByTestId("home-unwritten");
-    await waitFor(() => expect(screen.getByTestId("home-unwritten-action")).toHaveTextContent("交給 Claude Code"));
-    expect(line).toHaveTextContent("還沒寫成頁");
-    expect(line.querySelector(".home-night-names")?.textContent).toBe("Driftwood、設計的心理學");
-  });
-
-  it("UX-HOME-7 with no AI tool connected, Try again gives every listed item back and reads the list again", async () => {
-    vi.mocked(listSetAsideMaterial)
-      .mockResolvedValueOnce({ groups: [group("Driftwood", ["itm_1", "itm_2"]), group("Kyoto", ["itm_3"])] })
-      .mockResolvedValue({ groups: [] });
-    renderLines();
-    const action = await screen.findByTestId("home-unwritten-action");
-    await waitFor(() => expect(action).toHaveTextContent("Try again"));
-    fireEvent.click(action);
-    await waitFor(() => expect(releaseSetAsideMaterial).toHaveBeenCalledWith(["itm_1", "itm_2", "itm_3"]));
-    await waitFor(() => expect(screen.queryByTestId("home-unwritten")).toBeNull());
-    expect(openToolWithPrompt).not.toHaveBeenCalled();
+    const line = await screen.findByTestId("home-ai-memory");
+    expect(line).toHaveTextContent("文瀾現在會共用你的 AI 工具記得的事。");
+    expect(line).toHaveTextContent("還有一些正在讀");
+    expect(screen.getByRole("button", { name: "收回" })).toBeInTheDocument();
+    await i18n.changeLanguage("en");
   });
 });

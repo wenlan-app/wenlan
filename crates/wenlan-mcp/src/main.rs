@@ -1,5 +1,6 @@
 use std::net::IpAddr;
 use std::path::PathBuf;
+use tokio::sync::oneshot;
 
 use clap::{Parser, Subcommand};
 use rmcp::ServiceExt;
@@ -11,7 +12,7 @@ use wenlan_mcp::{serve, token};
 #[derive(Parser)]
 #[command(
     name = "wenlan-mcp",
-    about = "MCP server for Wenlan, the personal wiki your AI tools keep up to date",
+    about = "MCP server for Wenlan: docs, skills and rules your AI tools keep current and work from",
     version
 )]
 struct Cli {
@@ -25,6 +26,12 @@ struct Cli {
     /// Agent name for source_agent on writes.
     #[arg(long, global = true)]
     agent_name: Option<String>,
+
+    /// Which tools the stdio server lists: `standard` is all of them,
+    /// `daily` the everyday ones, `plugin` those plus what the Wenlan plugin skills
+    /// name. `serve` takes its own `--tool-profile`.
+    #[arg(long = "tool-profile", value_enum, default_value_t = ToolProfile::Standard)]
+    stdio_tool_profile: ToolProfile,
 }
 
 #[derive(Subcommand)]
@@ -77,6 +84,10 @@ struct ServeArgs {
     /// Uncategorized) instead of one pinned Space
     #[arg(long)]
     whole_library: bool,
+
+    /// Internal lifecycle pipe used by Wenlan's managed HTTP sidecars.
+    #[arg(long, hide = true)]
+    watch_parent_stdin: bool,
 }
 
 #[derive(Parser)]
@@ -135,7 +146,14 @@ async fn main() -> anyhow::Result<()> {
     }
 
     match cli.command {
-        None => run_stdio(cli.origin_url, effective_agent_name(cli.agent_name, None)).await,
+        None => {
+            run_stdio(
+                cli.origin_url,
+                effective_agent_name(cli.agent_name, None),
+                cli.stdio_tool_profile,
+            )
+            .await
+        }
         Some(Commands::Serve(args)) => {
             let agent_name = effective_agent_name(cli.agent_name, Some(&args));
             run_serve(args, cli.origin_url, agent_name).await
@@ -179,6 +197,7 @@ fn effective_agent_name(
 async fn run_stdio(
     origin_url: Option<String>,
     agent_name: EffectiveAgentName,
+    tool_profile: ToolProfile,
 ) -> anyhow::Result<()> {
     let base_url = discover_origin_url(origin_url);
     tracing::info!("Connecting to Wenlan at {}", base_url);
@@ -197,12 +216,25 @@ async fn run_stdio(
         }
     });
 
+    // The folder this server was started in picks the Space when a call
+    // names none, as it does for the terminal. `git` runs here, once.
+    let folder = tokio::task::spawn_blocking(|| match std::env::current_dir() {
+        Ok(cwd) => wenlan_mcp::folder_space::hint_for(&cwd, dirs::home_dir().as_deref()),
+        Err(_) => Default::default(),
+    })
+    .await
+    .unwrap_or_default();
+
     let server = WenlanMcpServer::new_with_identity(
         client,
         TransportMode::Stdio,
         agent_name.into_identity(),
         None,
-    );
+    )
+    .with_tool_profile(tool_profile)
+    .with_folder_space(folder)
+    .with_startup_rules()
+    .await;
     let service = server
         .serve(stdio())
         .await
@@ -227,6 +259,14 @@ async fn run_serve_with_token_resolver(
     agent_name: EffectiveAgentName,
     resolve_token: impl FnOnce(&ServeArgs) -> anyhow::Result<Option<String>>,
 ) -> anyhow::Result<()> {
+    // Start watching the supervisor's pipe before doing startup work. The
+    // retained writer lives only in the supervisor; EOF means it has exited.
+    let parent_shutdown = if args.watch_parent_stdin {
+        Some(start_parent_stdin_watcher()?)
+    } else {
+        None
+    };
+
     let connector_profile = serve::is_connector_profile(args.tool_profile);
     if connector_profile && args.no_auth {
         anyhow::bail!("{}", serve::connector_auth_error(args.tool_profile));
@@ -304,7 +344,37 @@ async fn run_serve_with_token_resolver(
         whole_library: args.whole_library,
     };
 
-    serve::run_serve_with_profile(config, args.tool_profile).await
+    serve::run_serve_with_profile_and_parent_shutdown(config, args.tool_profile, parent_shutdown)
+        .await
+}
+
+const PARENT_SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
+
+fn start_parent_stdin_watcher() -> std::io::Result<oneshot::Receiver<()>> {
+    let (shutdown_tx, shutdown_rx) = oneshot::channel();
+    std::thread::Builder::new()
+        .name("wenlan-mcp-parent-watch".into())
+        .spawn(move || {
+            let stdin = std::io::stdin();
+            read_until_parent_stdin_eof(&mut stdin.lock());
+            let _ = shutdown_tx.send(());
+            // Axum's graceful shutdown can wait forever on an open MCP stream.
+            // Keep a process-level deadline so a dead supervisor cannot leave
+            // the helper alive indefinitely.
+            std::thread::sleep(PARENT_SHUTDOWN_GRACE);
+            std::process::exit(0);
+        })?;
+    Ok(shutdown_rx)
+}
+
+fn read_until_parent_stdin_eof(stdin: &mut impl std::io::Read) {
+    let mut buffer = [0_u8; 1024];
+    loop {
+        match stdin.read(&mut buffer) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => {}
+        }
+    }
 }
 
 fn resolve_token(args: &ServeArgs) -> anyhow::Result<Option<String>> {
@@ -383,6 +453,13 @@ mod tests {
     use super::*;
     use clap::Parser;
 
+    #[test]
+    fn parent_stdin_watcher_consumes_data_until_eof() {
+        let mut stdin = std::io::Cursor::new(b"parent remains alive".to_vec());
+        read_until_parent_stdin_eof(&mut stdin);
+        assert_eq!(stdin.position(), 20);
+    }
+
     fn explicit_agent(name: &str) -> EffectiveAgentName {
         EffectiveAgentName {
             name: name.to_string(),
@@ -447,6 +524,31 @@ mod tests {
             effective_agent_name(cli.agent_name, Some(&args)),
             explicit_agent("chatgpt")
         );
+    }
+
+    #[test]
+    fn stdio_lists_every_tool_unless_asked_for_the_daily_list() {
+        let plain = Cli::try_parse_from(["wenlan-mcp", "--agent-name", "cursor"]).unwrap();
+        assert_eq!(plain.stdio_tool_profile, ToolProfile::Standard);
+        let daily = Cli::try_parse_from([
+            "wenlan-mcp",
+            "--agent-name",
+            "cursor",
+            "--tool-profile",
+            "daily",
+        ])
+        .unwrap();
+        assert_eq!(daily.stdio_tool_profile, ToolProfile::Daily);
+        let plugin = Cli::try_parse_from([
+            "wenlan-mcp",
+            "--agent-name",
+            "claude-code",
+            "--tool-profile",
+            "plugin",
+        ])
+        .unwrap();
+        assert_eq!(plugin.stdio_tool_profile, ToolProfile::Plugin);
+        assert!(daily.command.is_none());
     }
 
     #[test]
@@ -525,6 +627,7 @@ mod tests {
             user_id: None,
             allowed_origins: "*".into(),
             whole_library: false,
+            watch_parent_stdin: false,
         };
 
         let error = run_serve(
@@ -551,6 +654,7 @@ mod tests {
                 user_id: None,
                 allowed_origins: "*".into(),
                 whole_library: false,
+                watch_parent_stdin: false,
             };
 
             let error = run_serve_with_token_resolver(
@@ -578,6 +682,7 @@ mod tests {
             user_id: None,
             allowed_origins: "*".into(),
             whole_library: false,
+            watch_parent_stdin: false,
         };
 
         let error = run_serve(
@@ -603,6 +708,7 @@ mod tests {
             user_id: None,
             allowed_origins: "*".into(),
             whole_library: false,
+            watch_parent_stdin: false,
         };
 
         let error = run_serve(

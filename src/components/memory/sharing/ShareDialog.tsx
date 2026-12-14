@@ -17,12 +17,17 @@ import {
   type SharedStatus,
 } from "../../../lib/tauri";
 import { ConfirmDialog } from "../../ConfirmDialog";
+import type { SettingsSection } from "../settings/SettingsSidebar";
+import { TEAM_KEY, useTeamStatus } from "./team";
+import { TeamSpaceAccess } from "./TeamMembers";
 import { relativeMs } from "../page/format";
-import { SHARES_KEY, cloudName, others, pageShare, revealFolderLabel, shortFolder, spaceShare, useShares } from "./sharing";
+import { SHARES_KEY, cloudName, others, pageShare, revealFolderLabel, shortFolder, spaceShare, teamLabel, teamPausedText, useShares } from "./sharing";
+import { TeamReviewWindow, TeamSpaceShareFlow } from "./TeamReviewWindow";
+import { isWebBuild } from "../../../web/runtime";
 import "./sharing.css";
 
 export type ShareTarget = {
-  readonly kind: SharedKind;
+  readonly kind: Exclude<SharedKind, "library">;
   /** The Space's name, or the page's id. */
   readonly target: string;
   /** What the box calls it: the Space's name or the page's title. */
@@ -31,7 +36,7 @@ export type ShareTarget = {
 
 type ShareDialogProps = ShareTarget & {
   readonly onClose: () => void;
-  readonly onOpenSettings?: () => void;
+  readonly onOpenSettings?: (section?: SettingsSection) => void;
 };
 
 function errorText(error: unknown): string {
@@ -42,6 +47,7 @@ export function ShareDialog({ kind, target, title, onClose, onOpenSettings }: Sh
   const { t } = useTranslation();
   const shares = useShares();
   const share = kind === "space" ? spaceShare(shares.data, target) : pageShare(shares.data, target);
+  const [teamFlow, setTeamFlow] = useState<"page" | "space" | null>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -57,22 +63,34 @@ export function ShareDialog({ kind, target, title, onClose, onOpenSettings }: Sh
     >
       {shares.isPending ? (
         <p role="status">{t("sharing.syncing")}</p>
+      ) : share && share.kind === "space" && (share.host || share.hosted) ? (
+        <TeamSpaceBox share={share} shares={shares.data ?? []} onClose={onClose} />
       ) : share ? (
         <MembersBox share={share} onClose={onClose} onOpenSettings={onOpenSettings} />
       ) : (
-        <ShareBox kind={kind} target={target} title={title} onClose={onClose} />
+        teamFlow === "page" ? <TeamReviewWindow pageId={target} team={undefined} onClose={onClose} />
+          : teamFlow === "space" ? <TeamSpaceShareFlow spaceName={target} onClose={onClose} />
+            : <ShareBox kind={kind} target={target} title={title} onClose={onClose} onTeam={() => setTeamFlow(kind)} />
       )}
     </dialog>
   );
 }
 
-function ShareBox({ kind, target, title, onClose }: ShareTarget & { readonly onClose: () => void }) {
+function ShareBox({ kind, target, title, onClose, onTeam }: ShareTarget & { readonly onClose: () => void; readonly onTeam: () => void }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [folder, setFolder] = useState<string | null>(null);
   const [taken, setTaken] = useState(false);
-  const [pending, setPending] = useState(false);
+  const [pending, setPending] = useState<"team" | "folder" | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // Only a computer that runs a team server can publish from the app. On the
+  // web build, this is the only available sharing path.
+  const teamStatus = useTeamStatus();
+  const web = isWebBuild();
+  const allowFolder = !web;
+  const canHost = Boolean(teamStatus.data?.listening);
+  const [step, setStep] = useState<"choose" | "folder">("choose");
+  const choosing = (canHost || !allowFolder) && step === "choose";
   const choose = async () => {
     const chosen = await openDialog({ directory: true, multiple: false });
     if (typeof chosen !== "string") return;
@@ -87,8 +105,8 @@ function ShareBox({ kind, target, title, onClose }: ShareTarget & { readonly onC
   };
   const share = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!folder || taken || pending) return;
-    setPending(true);
+    if (pending || choosing || !folder || taken) return;
+    setPending("folder");
     setError(null);
     try {
       if (kind === "space") await shareSpace(target, folder);
@@ -97,31 +115,63 @@ function ShareBox({ kind, target, title, onClose }: ShareTarget & { readonly onC
     } catch (caught) {
       setError(errorText(caught));
     } finally {
-      setPending(false);
+      setPending(null);
     }
   };
   const outsideCloud = folder !== null && cloudName(folder, t) === null;
   return (
     <form onSubmit={share}>
       <h2 id="share-dialog-title">{t("sharing.shareTitle", { name: title })}</h2>
-      <div className="share-field">
-        <span className="share-label">{t("sharing.folder")}</span>
-        <div className="share-folder-row">
-          <span className="share-folder" data-empty={folder === null}>
-            <FolderIcon />
-            <span>{folder ? shortFolder(folder, t) : t("sharing.noFolder")}</span>
-          </span>
-          <button type="button" className="share-secondary" onClick={() => void choose()} disabled={pending}>{t("sharing.choose")}</button>
-        </div>
-        <p className="share-hint">{t(kind === "space" ? "sharing.folderHintSpace" : "sharing.folderHintPage")}</p>
-        {taken && <p className="share-warning" role="alert">{t("sharing.alreadyShared")}</p>}
-        {!taken && outsideCloud && <p className="share-warning">{t("sharing.notCloud")}</p>}
-        {error && <p className="share-warning" role="alert">{t("sharing.failed", { message: error })}</p>}
-      </div>
-      <div className="share-actions">
-        <button type="button" className="share-secondary" onClick={onClose} disabled={pending}>{t("sharing.cancel")}</button>
-        <button type="submit" className="share-primary" disabled={!folder || taken || pending}>{t(pending ? "sharing.sharing" : "sharing.share")}</button>
-      </div>
+      {choosing ? (
+        <>
+          <ul className="share-ways">
+            {canHost && <li>
+              <button type="button" className="share-way" disabled={pending !== null} onClick={onTeam}>
+                <span className="share-way-text">
+                  <span className="share-way-title">{t("team.shareChoiceTeam", { team: teamLabel(t, teamStatus.data?.team) })}</span>
+                  <span className="share-way-hint">{t("team.shareTeamHint")}</span>
+                </span>
+                <span aria-hidden="true" className="share-way-chevron">›</span>
+              </button>
+            </li>}
+            {allowFolder && <li>
+              <button type="button" className="share-way" disabled={pending !== null} onClick={() => { setStep("folder"); setError(null); }}>
+                <span className="share-way-text">
+                  <span className="share-way-title">{t("team.shareChoiceFolder")}</span>
+                  <span className="share-way-hint">{t("team.shareFolderHint")}</span>
+                </span>
+                <span aria-hidden="true" className="share-way-chevron">›</span>
+              </button>
+            </li>}
+          </ul>
+          {error && <p className="share-warning" role="alert">{t("sharing.failed", { message: error })}</p>}
+          <div className="share-actions">
+            <button type="button" className="share-secondary" onClick={onClose} disabled={pending !== null}>{t("sharing.cancel")}</button>
+          </div>
+        </>
+      ) : (
+        <>
+          {canHost && allowFolder && <button type="button" className="share-link share-back" onClick={() => { setStep("choose"); setError(null); }}>{t("team.shareBack")}</button>}
+          <div className="share-field">
+            <span className="share-label">{t("sharing.folder")}</span>
+            <div className="share-folder-row">
+              <span className="share-folder" data-empty={folder === null}>
+                <FolderIcon />
+                <span>{folder ? shortFolder(folder, t) : t("sharing.noFolder")}</span>
+              </span>
+              <button type="button" className="share-secondary" onClick={() => void choose()} disabled={pending !== null}>{t("sharing.choose")}</button>
+            </div>
+            <p className="share-hint">{t(kind === "space" ? "sharing.folderHintSpace" : "sharing.folderHintPage")}</p>
+            {taken && <p className="share-warning" role="alert">{t("sharing.alreadyShared")}</p>}
+            {!taken && outsideCloud && <p className="share-warning">{t("sharing.notCloud")}</p>}
+            {error && <p className="share-warning" role="alert">{t("sharing.failed", { message: error })}</p>}
+          </div>
+          <div className="share-actions">
+            <button type="button" className="share-secondary" onClick={onClose} disabled={pending !== null}>{t("sharing.cancel")}</button>
+            <button type="submit" className="share-primary" disabled={!folder || taken || pending !== null}>{t(pending ? "sharing.sharing" : "sharing.share")}</button>
+          </div>
+        </>
+      )}
     </form>
   );
 }
@@ -129,16 +179,79 @@ function ShareBox({ kind, target, title, onClose }: ShareTarget & { readonly onC
 function syncLine(share: SharedStatus, t: TFunction, locale: string): string {
   const last = share.last;
   if (!last) return t("sharing.syncing");
-  if (last.paused) return t("sharing.paused");
+  if (last.paused) return share.host ? teamPausedText(t, share) : t("sharing.paused");
   const when = relativeMs(Date.parse(last.at), locale);
   if (last.counts.skipped > 0) return t("sharing.waiting", { count: last.counts.skipped });
   return t("sharing.upToDate", { when });
 }
 
+/** A Space of a team: who can use it. The owner picks everyone or some
+ *  people; a member reads the same thing. A member leaves the whole team,
+ *  never one Space, so there is no "stop" here for them. */
+function TeamSpaceBox({ share, shares, onClose }: {
+  readonly share: SharedStatus;
+  readonly shares: readonly SharedStatus[];
+  readonly onClose: () => void;
+}) {
+  const { t } = useTranslation();
+  const queryClient = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const [confirmingStop, setConfirmingStop] = useState(false);
+  const status = useTeamStatus();
+  const team = teamLabel(t, share.team ?? shares.find((other) => other.hosted && other.team)?.team);
+  // The team's owner decides who has a Space, on its server or from their own
+  // computer when the server is somewhere nobody sits.
+  const owns = share.hosted || (Boolean(status.data?.remote) && Boolean(share.team) && share.team?.id === status.data?.team?.id);
+  const me = share.members.find((member) => member.id === share.member_id) ?? { id: share.member_id, name: share.member_name };
+  const rest = others(share);
+  const broken = share.last?.paused || share.last?.error;
+  const stop = async (confirmed: boolean) => {
+    setConfirmingStop(false);
+    if (!confirmed) return;
+    try {
+      await stopSharingSpace(share.target);
+      await Promise.all([
+        queryClient.invalidateQueries({ queryKey: SHARES_KEY }),
+        queryClient.invalidateQueries({ queryKey: TEAM_KEY }),
+      ]);
+      onClose();
+    } catch (caught) {
+      setError(errorText(caught));
+    }
+  };
+  return (
+    <div className="share-members">
+      <h2 id="share-dialog-title">{t("team.access.title", { space: share.target, team })}</h2>
+      {owns ? (
+        <TeamSpaceAccess space={share.target} team={team} onError={setError} />
+      ) : (
+        <ul className="share-member-list">
+          <li><span>{t(share.read_only ? "team.youReadOnly" : "team.access.youCanEdit", { name: me.name })}</span></li>
+          {rest.map((member) => <li key={member.id}><span>{member.name}</span></li>)}
+        </ul>
+      )}
+      {broken && <p className="share-warning" role="status">{share.last?.paused ? teamPausedText(t, share) : share.last?.error}</p>}
+      {error && <p className="share-warning" role="alert">{t("sharing.failed", { message: error })}</p>}
+      <div className={share.hosted ? "share-actions share-actions-split" : "share-actions"}>
+        {share.hosted && <button type="button" className="share-link" onClick={() => setConfirmingStop(true)}>{t("team.access.takeOff")}</button>}
+        <button type="button" className="share-primary" onClick={onClose}>{t("sharing.done")}</button>
+      </div>
+      {confirmingStop && (
+        <ConfirmDialog
+          message={t("team.access.takeOffConfirm", { space: share.target, team })}
+          confirmLabel={t("team.access.takeOff")}
+          cancelLabel={t("sharing.cancel")}
+          onAnswer={(confirmed) => void stop(confirmed)}
+        />
+      )}
+    </div>
+  );
+}
+
 function MembersBox({ share, onClose, onOpenSettings }: {
   readonly share: SharedStatus;
   readonly onClose: () => void;
-  readonly onOpenSettings?: () => void;
+  readonly onOpenSettings?: (section?: SettingsSection) => void;
 }) {
   const { t, i18n } = useTranslation();
   const locale = i18n.resolvedLanguage ?? i18n.language;
@@ -147,6 +260,7 @@ function MembersBox({ share, onClose, onOpenSettings }: {
   const [changing, setChanging] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const cloud = cloudName(share.folder, t);
+  const team = Boolean(share.host) || Boolean(share.hosted);
   const me = share.members.find((member) => member.id === share.member_id) ?? { id: share.member_id, name: share.member_name };
   const rest = others(share);
   const change = async () => {
@@ -178,27 +292,33 @@ function MembersBox({ share, onClose, onOpenSettings }: {
   };
   return (
     <div className="share-members">
-      <h2 id="share-dialog-title">{t("sharing.membersTitle")}</h2>
-      <p className="share-hint">{t("sharing.inviteHow", { cloud: cloud ?? t("sharing.yourCloud") })}</p>
-      <div>
-        <button type="button" className="share-secondary" onClick={() => void revealSharedFolder(share.folder).catch(() => undefined)}>{revealFolderLabel(t)}</button>
-      </div>
+      <h2 id="share-dialog-title">{share.hosted && share.kind === "space" ? t("team.hostedMembersTitle", { space: share.target }) : t("sharing.membersTitle")}</h2>
+      {team ? (
+        <p className="share-hint">{teamLabel(t, share.team)}</p>
+      ) : (
+        <>
+          <p className="share-hint">{t("sharing.inviteHow", { cloud: cloud ?? t("sharing.yourCloud") })}</p>
+          <div>
+            <button type="button" className="share-secondary" onClick={() => void revealSharedFolder(share.folder).catch(() => undefined)}>{revealFolderLabel(t)}</button>
+          </div>
+        </>
+      )}
       <ul className="share-member-list">
         <li>
-          <span>{t("sharing.you", { name: me.name })}</span>
-          {onOpenSettings && <button type="button" className="share-link" onClick={() => { onClose(); onOpenSettings(); }}>{t("sharing.changeInSettings")}</button>}
+          <span>{share.host && share.read_only ? t("team.youReadOnly", { name: me.name }) : t("sharing.you", { name: me.name })}</span>
+          {onOpenSettings && !share.host && <button type="button" className="share-link" onClick={() => { onClose(); onOpenSettings(); }}>{t("sharing.changeInSettings")}</button>}
         </li>
-        {rest.map((member) => <li key={member.id}><span>{member.name}</span></li>)}
-        {rest.length === 0 && <li className="share-muted">{t("sharing.noOthers")}</li>}
+        {!share.hosted && rest.map((member) => <li key={member.id}><span>{member.name}</span></li>)}
+        {!share.hosted && rest.length === 0 && <li className="share-muted">{t("sharing.noOthers")}</li>}
       </ul>
       <dl className="share-facts">
-        <div>
+        {!team && <div>
           <dt>{t("sharing.folder")}</dt>
           <dd>
             <span className="share-folder-text">{shortFolder(share.folder, t)}</span>
             <button type="button" className="share-link" disabled={changing} onClick={() => void change()}>{t("sharing.change")}</button>
           </dd>
-        </div>
+        </div>}
         <div>
           <dt>{t("sharing.sync")}</dt>
           <dd className={share.last?.paused ? "share-warning-text" : undefined}>{changing ? t("sharing.syncing") : syncLine(share, t, locale)}</dd>
@@ -211,7 +331,9 @@ function MembersBox({ share, onClose, onOpenSettings }: {
       </div>
       {confirmingStop && (
         <ConfirmDialog
-          message={share.kind === "space"
+          message={team
+            ? t("team.stopConfirm", { name: share.target })
+            : share.kind === "space"
             ? t("sharing.stopConfirmSpace", { name: share.target, cloud: cloud ?? t("sharing.yourCloud") })
             : t("sharing.stopConfirmPage", { cloud: cloud ?? t("sharing.yourCloud") })}
           confirmLabel={t("sharing.stop")}

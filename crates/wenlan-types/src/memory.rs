@@ -4,7 +4,7 @@
 use serde::{Deserialize, Serialize};
 
 /// A search result from hybrid (vector + FTS) search.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct SearchResult {
     pub id: String,
     pub content: String,
@@ -84,6 +84,13 @@ pub struct SearchResult {
     /// For a note hit: its code bases that are not `ok`. Empty otherwise.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub code_basis: Vec<crate::code_basis::CodeBasisRef>,
+    /// For a page hit: the section of the page that matched best.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub matched_section: Option<crate::pages::PageSectionHit>,
+    /// Why a memory is on hold (UX-MEM-7). Only the person's own search
+    /// returns held memories; AI tools are never given them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_hold: Option<String>,
 }
 
 /// A full memory item with all metadata.
@@ -144,6 +151,8 @@ pub struct MemoryItem {
     /// or confirm it (UX-ADD-4).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub conversation_text: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_hold: Option<String>,
 }
 
 fn default_version() -> i64 {
@@ -255,6 +264,8 @@ pub struct IndexedFileInfo {
     /// older daemons.
     #[serde(default)]
     pub conversation_text: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_hold: Option<String>,
 }
 
 /// Home dashboard statistics.
@@ -442,6 +453,10 @@ pub enum PageChangeKind {
     Created,
     Revised,
     Merged,
+    /// The page was archived; `edited_by` names who, when recorded.
+    Archived,
+    /// The page was put back from the archive; `edited_by` as for `Archived`.
+    Restored,
 }
 
 /// A change event for a page — feeds the home page delta zones.
@@ -454,6 +469,20 @@ pub struct PageChange {
     pub title: String,
     pub change_kind: PageChangeKind,
     pub changed_at_ms: i64,
+    /// Who wrote the version that made this change (`page_history.edited_by`:
+    /// `human`, an agent name, `shared_person:<member>`, ...). Absent when the
+    /// page keeps no history row for its current version.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_by: Option<String>,
+    /// How many sentences that version changed against the one before it: the
+    /// larger of sentences added and sentences removed. Absent for a new page
+    /// or when either version is missing from history.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changed_sentences: Option<u32>,
+    /// The AI tool behind an `agent_refresh` change, as its changelog entry
+    /// names it. Absent for any other writer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
 }
 
 /// The kind of item in a recent-activity feed entry.
@@ -513,6 +542,7 @@ mod indexed_file_info_created_at_test {
             content: String::new(),
             is_archived: false,
             conversation_text: false,
+            on_hold: None,
         }
     }
 
@@ -630,5 +660,187 @@ mod tests {
         };
         let s = serde_json::to_string(&evt).unwrap();
         assert!(s.contains("memory_snippets"));
+    }
+}
+
+/// What the person runs in their own terminal to settle a memory on hold.
+pub const HELD_DECIDE_COMMAND: &str = "wenlan memories decide";
+
+/// Extract the tool and its exact note from the reason written by the importer.
+pub fn tool_disagreement(reason: &str) -> Option<(&str, Option<&str>)> {
+    let (tool, note) = disagreement_parts(reason)?;
+    // The importer keeps at most 200 characters without marking the cut.
+    Some((
+        tool,
+        note.filter(|text| !text.trim().is_empty() && text.chars().count() < 200),
+    ))
+}
+
+fn disagreement_parts(reason: &str) -> Option<(&str, Option<&str>)> {
+    let (tool, rest) = reason.split_once(" remembers it differently")?;
+    if tool.is_empty() {
+        return None;
+    }
+    match rest {
+        "." | "" => Some((tool, None)),
+        _ => Some((tool, Some(rest.strip_prefix(": ")?))),
+    }
+}
+
+/// The line every text interface (AI tools, the CLI) shows for a memory on
+/// hold: both versions (what Wenlan has, `held`, and what the tool now
+/// says), that no AI tool gets it, and how you settle it in your own
+/// terminal. Spoken to you, with no internal id: an AI tool relays it and
+/// never takes the decision as its own (UX-MEM-7).
+pub fn on_hold_line(reason: &str, held: Option<&str>) -> String {
+    format!(
+        "{} No AI tool gets it until you decide: run `wenlan memories decide` in your own terminal.",
+        hold_versions(reason, held)
+    )
+}
+
+/// The same line under a memory `wenlan memories --held` lists: the title and
+/// what Wenlan has are already at the start of its entry, so the line points
+/// there instead of repeating them. `held` is what Wenlan has when that
+/// entry shows it cut short.
+pub fn on_hold_line_listed(reason: &str, held: Option<&str>) -> String {
+    let held = held.map_or(Held::Above, Held::Text);
+    format!(
+        "{} No AI tool gets it until you decide: run `wenlan memories decide` in your own terminal.",
+        versions(reason, held)
+    )
+}
+
+/// What Wenlan has, as a hold line can name it.
+enum Held<'a> {
+    /// Not known here.
+    Unknown,
+    /// Its text.
+    Text(&'a str),
+    /// Shown just above the line.
+    Above,
+}
+
+/// Why a memory is on hold, with both versions where they are known. A
+/// reason reads "<Tool> remembers it differently: <its note>" (or without
+/// the note), as `MemoryTool::conflict_reason` in wenlan-core writes it.
+/// Ends with a full stop; the caller adds what to do next.
+pub fn hold_versions(reason: &str, held: Option<&str>) -> String {
+    versions(reason, held.map_or(Held::Unknown, Held::Text))
+}
+
+fn versions(reason: &str, held: Held) -> String {
+    let sentence = |text: &str| text.trim().trim_end_matches(['.', '。']).to_string();
+    // What Wenlan has: the memory's first line, cut short when long.
+    let held_text = match held {
+        Held::Text(text) => text.lines().map(str::trim).find(|line| !line.is_empty()),
+        _ => None,
+    }
+    .map(|line| {
+        let line = sentence(line);
+        if line.chars().count() > 200 {
+            format!("{}…", line.chars().take(199).collect::<String>())
+        } else {
+            line
+        }
+    });
+    let wenlan_has = held_text
+        .as_ref()
+        .map(|held| format!(" Wenlan has: {held}."))
+        .unwrap_or_default();
+    let reason = reason.trim();
+    match disagreement_parts(reason) {
+        Some((tool, note)) => {
+            let note = sentence(note.unwrap_or_default());
+            let says = match (note.is_empty(), held) {
+                (true, _) => String::new(),
+                (false, Held::Above) => {
+                    format!(" Wenlan has the memory above; {tool} now says: {note}.")
+                }
+                (false, _) => format!(" {tool} now says: {note}."),
+            };
+            format!("On hold: {tool} remembers it differently.{wenlan_has}{says}")
+        }
+        _ => format!("On hold: {}.{wenlan_has}", sentence(reason)),
+    }
+}
+
+#[cfg(test)]
+mod hold_line_tests {
+    use super::{on_hold_line, on_hold_line_listed, tool_disagreement};
+
+    #[test]
+    fn ux_mem_7_disagreement_preserves_the_exact_newer_note() {
+        assert_eq!(
+            tool_disagreement("Codex remembers it differently:  first\nsecond. "),
+            Some(("Codex", Some(" first\nsecond. ")))
+        );
+        assert_eq!(
+            tool_disagreement("Claude Code remembers it differently."),
+            Some(("Claude Code", None))
+        );
+        assert_eq!(tool_disagreement("A different reason"), None);
+        assert_eq!(
+            tool_disagreement("Codex remembers it differently, perhaps"),
+            None
+        );
+        assert_eq!(
+            tool_disagreement(&format!(
+                "Codex remembers it differently: {}",
+                "x".repeat(200)
+            )),
+            Some(("Codex", None))
+        );
+    }
+
+    /// UX-MEM-7: a hold line speaks to you, names both versions and carries
+    /// no internal id.
+    #[test]
+    fn ux_mem_7_a_hold_line_names_both_versions_and_no_id() {
+        let line = on_hold_line(
+            "Codex remembers it differently: Disk pressure no longer regrows; a shared target folder is set.",
+            Some("Disk pressure regrows: no shared Cargo target folder.\nMore detail."),
+        );
+        assert_eq!(
+            line,
+            "On hold: Codex remembers it differently. Wenlan has: Disk pressure regrows: no shared Cargo target folder. Codex now says: Disk pressure no longer regrows; a shared target folder is set. No AI tool gets it until you decide: run `wenlan memories decide` in your own terminal."
+        );
+        for word in ["mem_", "the person", "<id>", "their"] {
+            assert!(!line.contains(word), "{word}: {line}");
+        }
+    }
+
+    #[test]
+    fn ux_mem_7_a_listed_hold_points_to_decide() {
+        let line = on_hold_line_listed("Codex remembers it differently: use npm", Some("Use pnpm"));
+        assert_eq!(
+            line,
+            "On hold: Codex remembers it differently. Wenlan has: Use pnpm. Codex now says: use npm. No AI tool gets it until you decide: run `wenlan memories decide` in your own terminal."
+        );
+        // The entry above shows what Wenlan has in full: the line says so
+        // instead of repeating it.
+        assert_eq!(
+            on_hold_line_listed("Codex remembers it differently: use npm", None),
+            "On hold: Codex remembers it differently. Wenlan has the memory above; Codex now says: use npm. No AI tool gets it until you decide: run `wenlan memories decide` in your own terminal."
+        );
+    }
+
+    #[test]
+    fn ux_mem_7_a_hold_without_the_tools_words_or_wenlans_says_what_it_knows() {
+        let bare = on_hold_line("Claude Code remembers it differently.", None);
+        assert!(
+            bare.starts_with("On hold: Claude Code remembers it differently. No AI tool gets it until you decide"),
+            "{bare}"
+        );
+        let other = on_hold_line("A source corrected it.", Some(""));
+        assert!(
+            other.starts_with("On hold: A source corrected it. No AI tool"),
+            "{other}"
+        );
+        let long = on_hold_line("Codex remembers it differently: x", Some(&"a".repeat(300)));
+        assert!(
+            long.contains(&format!("Wenlan has: {}….", "a".repeat(199))),
+            "{long}"
+        );
     }
 }

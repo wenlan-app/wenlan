@@ -37,6 +37,16 @@ class FakeApi:
         return self.responses[key]
 
 
+def candidate_jobs(proof: str, archive: str = "skipped") -> dict:
+    jobs = [
+        {"name": "detect-changes", "conclusion": "success"},
+        {"name": PROMOTION.BASE_PROOF_JOB, "conclusion": proof},
+        {"name": PROMOTION.FULL_MATRIX_EVIDENCE_JOB, "conclusion": archive},
+        {"name": "conclusion", "conclusion": "success"},
+    ]
+    return {"total_count": len(jobs), "jobs": jobs}
+
+
 class ReleasePromotionTests(unittest.TestCase):
     ASSET_NAME = "wenlan-test.zip"
     ASSET_BYTES = b"exact validated release asset"
@@ -59,6 +69,8 @@ class ReleasePromotionTests(unittest.TestCase):
             (f"/repos/{REPOSITORY}", ()): {"id": 2, "full_name": REPOSITORY},
             (f"/repos/{REPOSITORY}/git/ref/heads/main", ()): {
                 "object": {"type": "commit", "sha": base_sha}},
+            (f"/repos/{REPOSITORY}/actions/runs/100/attempts/1/jobs",
+             (("page", 1), ("per_page", 100))): candidate_jobs("success"),
         })
         return api, event, pr
 
@@ -87,6 +99,86 @@ class ReleasePromotionTests(unittest.TestCase):
         main.assert_called_once_with(api, REPOSITORY, event["merge_group"]["base_sha"])
         self.assertEqual(receipt.call_args.args[4:7], (1020, HEAD_SHA, "4" * 40))
         self.assertIsNone(result.main_run_id)  # A queue result is never a main promotion plan.
+
+    def _full_matrix_queue(self, base_run, base_jobs=None, extra_candidate=()):
+        api, event, pr = self._queue_fixture()
+        key = (f"/repos/{REPOSITORY}/actions/runs/100/attempts/1/jobs",
+               (("page", 1), ("per_page", 100)))
+        jobs = candidate_jobs("skipped", archive="success")
+        jobs["jobs"] += list(extra_candidate)
+        jobs["total_count"] = len(jobs["jobs"])
+        api.responses[key] = jobs
+        if base_jobs is not None:
+            api.responses[(f"/repos/{REPOSITORY}/actions/runs/200/attempts/1/jobs",
+                           (("page", 1), ("per_page", 100)))] = {
+                "total_count": len(base_jobs), "jobs": base_jobs}
+        with mock.patch.object(PROMOTION, "_main_ci_run_for_sha", return_value=base_run):
+            return self._queue_proof(api, event)
+
+    def test_release_queue_accepts_a_full_matrix_candidate_on_a_green_base(self):
+        result, candidate, main, receipt = self._full_matrix_queue(
+            {"id": 200, "run_attempt": 1, "status": "completed", "conclusion": "success"})
+        self.assertEqual(result.state, "validated", result.reason)
+        main.assert_not_called()
+
+    def test_release_queue_full_matrix_waits_for_a_pending_base(self):
+        result, *_ = self._full_matrix_queue(
+            {"id": 200, "run_attempt": 1, "status": "in_progress", "conclusion": None})
+        self.assertEqual(result.state, "blocked")
+        self.assertIn("still in_progress", result.reason)
+
+    def test_release_queue_full_matrix_never_lands_on_a_red_base(self):
+        for conclusion in ("failure", "cancelled", "timed_out", None):
+            with self.subTest(conclusion=conclusion):
+                result, *_ = self._full_matrix_queue(
+                    {"id": 200, "run_attempt": 1, "status": "completed", "conclusion": conclusion},
+                    extra_candidate=[{"name": "app-check", "conclusion": "success"}])
+                self.assertEqual(result.state, "blocked")
+                self.assertIn("fix main before releasing", result.reason)
+
+    def test_release_queue_full_matrix_blocks_while_base_run_is_not_visible(self):
+        api, event, pr = self._queue_fixture()
+        key = (f"/repos/{REPOSITORY}/actions/runs/100/attempts/1/jobs",
+               (("page", 1), ("per_page", 100)))
+        api.responses[key] = candidate_jobs("skipped", archive="success")
+        with mock.patch.object(PROMOTION, "_main_ci_run_for_sha",
+                               side_effect=PROMOTION.PendingEvidence("main CI workflow run is not visible yet")):
+            result, *_ = self._queue_proof(api, event)
+        self.assertEqual(result.state, "blocked")
+
+    def test_evidence_job_names_match_ci_workflow(self):
+        ci = (Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8")
+        for name in (PROMOTION.BASE_PROOF_JOB, PROMOTION.FULL_MATRIX_EVIDENCE_JOB):
+            self.assertIn(f"\n    name: {name}\n", ci)
+
+    def test_release_queue_rejects_a_skipped_proof_without_the_full_matrix(self):
+        for proof, archive, reason in (
+            ("skipped", "skipped", "did not run the complete matrix"),
+            ("skipped", "failure", "did not run the complete matrix"),
+            ("failure", "success", "base proof concluded 'failure'"),
+            ("cancelled", "success", "base proof concluded 'cancelled'"),
+        ):
+            with self.subTest(proof=proof, archive=archive):
+                api, event, pr = self._queue_fixture()
+                key = (f"/repos/{REPOSITORY}/actions/runs/100/attempts/1/jobs",
+                       (("page", 1), ("per_page", 100)))
+                api.responses[key] = candidate_jobs(proof, archive=archive)
+                result, candidate, main, receipt = self._queue_proof(api, event)
+                self.assertEqual(result.state, "blocked")
+                self.assertIn(reason, result.reason)
+                main.assert_not_called()
+
+    def test_release_queue_rejects_an_incomplete_job_inventory(self):
+        api, event, pr = self._queue_fixture()
+        key = (f"/repos/{REPOSITORY}/actions/runs/100/attempts/1/jobs",
+               (("page", 1), ("per_page", 100)))
+        jobs = candidate_jobs("success")
+        jobs["total_count"] = 250
+        api.responses[key] = jobs
+        api.responses[(key[0], (("page", 2), ("per_page", 100)))] = {"total_count": 250, "jobs": []}
+        result, candidate, main, receipt = self._queue_proof(api, event)
+        self.assertEqual(result.state, "blocked")
+        self.assertIn("inventory is incomplete", result.reason)
 
     def test_ordinary_queue_keeps_matrix_without_reading_release_evidence(self):
         api, event, pr = self._queue_fixture()
@@ -168,6 +260,8 @@ class ReleasePromotionTests(unittest.TestCase):
             def get_json(self, path, *, params=None):
                 if path.endswith(f"/git/commits/{queue_sha}"):
                     return {"tree": {"sha": fixtures.HEAD_TREE_SHA}}
+                if path.endswith("/actions/runs/100/attempts/1/jobs"):
+                    return candidate_jobs("success")
                 return base_api.get_json(path, params=params)
         with tempfile.TemporaryDirectory() as raw, mock.patch.object(
             PROMOTION, "_conclusion_check_suite", return_value=11,
@@ -287,6 +381,8 @@ class ReleasePromotionTests(unittest.TestCase):
                         }]}
                     if route == f"{prefix}/actions/workflows/ci.yml/runs":
                         return {"total_count": 1, "workflow_runs": [source if params["event"] == "pull_request" else main]}
+                    if route == f"{prefix}/actions/runs/100/attempts/1/jobs":
+                        return candidate_jobs("success")
                     if route == f"{prefix}/actions/runs/200":
                         return main
                     if route in [f"{prefix}/actions/workflows/9", f"{prefix}/actions/workflows/10"]:
@@ -1514,6 +1610,84 @@ class ReleasePromotionTests(unittest.TestCase):
         self.assertEqual(resolved["id"], 100)
         self.assertEqual(resolved["run_attempt"], 2)
         self.assertEqual(sleeps, [15, 15])
+
+    def test_main_ci_proof_accepts_linux_lanes_skipped_after_a_passed_queue_run(self) -> None:
+        # On a main push whose commit already passed the merge queue, the
+        # Linux lanes are skipped (scripts/ci_queue_tested.py) and
+        # `conclusion` expects them skipped, so the run is still a success.
+        # Neither the release base proof nor the promotion receipt may demand
+        # that those lanes ran on main.
+        main_sha = "3" * 40
+        run = {
+            "id": 100,
+            "run_attempt": 1,
+            "workflow_id": 9,
+            "path": PROMOTION.CI_WORKFLOW_PATH,
+            "event": "push",
+            "status": "completed",
+            "conclusion": "success",
+            "head_branch": "main",
+            "head_sha": main_sha,
+            "repository": {"id": 2, "full_name": REPOSITORY},
+            "head_repository": {"id": 2, "full_name": REPOSITORY, "fork": False},
+        }
+        jobs_path = f"/repos/{REPOSITORY}/actions/runs/100/attempts/1/jobs"
+        skipped = [
+            "fmt", "lint", "linux-nextest archive", "linux-nextest", "linux integration tests",
+            "contract integration", "canonical-acceptance (ubuntu)", "docs provenance",
+            "app-frontend", "app-e2e", "relay-check",
+        ]
+        jobs = [
+            {
+                "id": 70 + index,
+                "name": name,
+                "run_id": 100,
+                "run_attempt": 1,
+                "head_sha": main_sha,
+                "status": "completed",
+                "conclusion": "skipped",
+            }
+            for index, name in enumerate(skipped)
+        ]
+        jobs += [
+            {
+                "id": 90 + index,
+                "name": name,
+                "run_id": 100,
+                "run_attempt": 1,
+                "head_sha": main_sha,
+                "status": "completed",
+                "conclusion": "success",
+            }
+            for index, name in enumerate(
+                ("detect-changes", "macos-nextest archive", "test (windows-2022)", "conclusion")
+            )
+        ]
+        api = FakeApi(
+            {
+                (f"/repos/{REPOSITORY}", ()): {"id": 2, "full_name": REPOSITORY},
+                (
+                    f"/repos/{REPOSITORY}/actions/workflows/{PROMOTION.CI_WORKFLOW_FILE}/runs",
+                    (("event", "push"), ("head_sha", main_sha), ("per_page", 100)),
+                ): {"total_count": 1, "workflow_runs": [{"id": 100}]},
+                (f"/repos/{REPOSITORY}/actions/runs/100", ()): run,
+                (f"/repos/{REPOSITORY}/actions/workflows/9", ()): {
+                    "id": 9,
+                    "path": PROMOTION.CI_WORKFLOW_PATH,
+                    "state": "active",
+                },
+                (jobs_path, (("page", 1), ("per_page", 100))): {
+                    "total_count": len(jobs),
+                    "jobs": jobs,
+                },
+            }
+        )
+
+        self.assertEqual(PROMOTION.verify_main_ci(api, REPOSITORY, main_sha)["id"], 100)
+        self.assertFalse(any("/jobs" in path for path, _ in api.calls))
+        detect = PROMOTION._detect_changes_job(api, REPOSITORY, 100, 1, main_sha)
+        self.assertEqual(detect["name"], "detect-changes")
+        self.assertEqual(detect["conclusion"], "success")
 
     def test_verify_main_ci_rejects_ambiguity_and_terminal_failure(self) -> None:
         main_sha = "3" * 40

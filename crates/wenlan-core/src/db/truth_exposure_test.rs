@@ -421,6 +421,7 @@ async fn a_negative_generation_still_hides_an_unsupported_conflict_identity() {
             "p2",
             &MemoryDB::page_title_key("p2"),
             scope,
+            false,
         )
         .await
         .unwrap();
@@ -434,6 +435,7 @@ async fn a_negative_generation_still_hides_an_unsupported_conflict_identity() {
             "p1",
             &MemoryDB::page_title_key("p1"),
             scope,
+            false,
         )
         .await
         .unwrap();
@@ -891,8 +893,11 @@ fn no_production_code_projects_a_page_without_a_permit() {
     // `write_page_*` variant is now flagged until someone adds it below, so
     // widening the writer surface cannot silently widen the hole.
     const PREFIX: &str = ".write_page";
-    const PERMITTED: [&str; 4] = [
+    const PERMITTED: [&str; 5] = [
         ".write_page_gated(",
+        // Asks for the permit itself, like `write_page_gated`, then writes
+        // into the member's Space folder.
+        ".write_page_gated_in_folder(",
         // Projects through `write_page_gated`.
         ".write_page_first(",
         ".write_page_permitted(",

@@ -1,6 +1,7 @@
 import type { WikiInventoryScope, PageProjectionIssue } from "../pages/pageInventory";
 import type { IndexedFileInfo } from "../../../lib/tauri";
 import type { SettingsSection } from "../settings/SettingsSidebar";
+import type { PageSection } from "../pages/pageSections";
 
 export type View =
   | { readonly kind: "activity" }
@@ -8,12 +9,13 @@ export type View =
   | { readonly kind: "distill-review"; readonly reviewItemId?: string }
   | { readonly kind: "entities" }
   | { readonly kind: "entity"; readonly entityId: string }
-  | { readonly kind: "graph"; readonly focusPageId?: string; readonly focusThingId?: string; /** Set by home's "Replay": the press it answers, so going back to this map never plays again (UX-GRAPH-6). */ readonly replay?: number }
+  | { readonly kind: "graph"; readonly focusPageId?: string; readonly focusThingId?: string; /** Opens the map on one Space with its regions drawn (the Space page's "Show on the big map"). */ readonly focusSpace?: string; /** Set by home's "Replay": the press it answers, so going back to this map never plays again (UX-GRAPH-6). */ readonly replay?: number }
   | { readonly kind: "home" }
   | { readonly kind: "first-use"; readonly showKnowledge?: boolean; readonly batchId?: string }
   | { readonly kind: "import"; readonly fromFirstUse?: boolean; readonly fromHome?: boolean }
   | { readonly kind: "memory"; readonly sourceId: string }
   | { readonly kind: "page"; readonly pageId: string; readonly mode?: "read" | "edit"; readonly inventoryScope?: WikiInventoryScope; readonly projectionIssue?: PageProjectionIssue }
+  | { readonly kind: "team-page"; readonly teamId: string; readonly pageId: string }
   | {
     readonly kind: "page-draft";
     readonly draftId?: string;
@@ -23,9 +25,17 @@ export type View =
     /** Stable across autosaves and history; distinct for each new draft intent. */
     readonly sessionKey?: number;
   }
-  | { readonly kind: "pages"; readonly inventoryScope?: WikiInventoryScope }
+  /** A held skill opened as a tab, like a doc (UX-SKILL-42). */
+  | { readonly kind: "skill-tile"; readonly name: string }
+  /** A Rules tile that is not a page, opened as a tab (UX-SKILL-19). `title` is what the tab says. */
+  | { readonly kind: "rule-tile"; readonly key: string; readonly title: string }
+  /** The list page of one section (Docs when none is named); with a folder
+   *  scope, that folder inside Docs. */
+  | { readonly kind: "pages"; readonly section?: PageSection; readonly inventoryScope?: WikiInventoryScope }
   | { readonly kind: "recaps" }
   | { readonly kind: "settings"; readonly section?: SettingsSection }
+  /** Skills › Find skills: find and install other people's skills (skills.sh). */
+  | { readonly kind: "skills" }
   | { readonly kind: "sources" }
   | { readonly kind: "source-document"; readonly file: IndexedFileInfo }
   | { readonly kind: "space"; readonly spaceId: string | null; readonly spaceName: string }
@@ -33,7 +43,12 @@ export type View =
   | { readonly kind: "stream" }
   | { readonly kind: "thing"; readonly thingId: string };
 
-export type GlobalNavigation = "home" | "memories" | "pages" | "entities" | "spaces" | "graph" | "sources";
+/** `pages` is the Docs section; Skills and Rules are its two siblings. */
+export type GlobalNavigation = "home" | "memories" | "pages" | "skills" | "rules" | "entities" | "spaces" | "graph" | "sources";
+
+export function navigationForSection(section: PageSection | undefined): GlobalNavigation {
+  return section === "skills" ? "skills" : section === "rules" ? "rules" : "pages";
+}
 
 function assertNever(value: never): never {
   throw new TypeError(`Unsupported view: ${String(value)}`);
@@ -51,16 +66,26 @@ export function activeNavigationForView(view: View): GlobalNavigation | null {
     case "recaps":
     case "stream":
       return "memories";
+    // An open page lights its own section once the shell knows the page
+    // (see Main); until then it counts as Docs.
     case "distill-review":
     case "page":
     case "page-draft":
-    case "pages":
       return "pages";
+    case "pages":
+      return navigationForSection(view.section);
+    case "skills":
+    case "skill-tile":
+      return "skills";
+    case "rule-tile":
+      return "rules";
     // The topic list opens from the graph, so the graph stays lit there.
     case "entities":
       return "graph";
     case "entity":
       return "entities";
+    // A joined team's pages are listed under Spaces and open from there.
+    case "team-page":
     case "space":
     case "spaces":
       return "spaces";

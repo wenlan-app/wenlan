@@ -1,20 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
 import { SteepMoon } from "../things/ThingSteeped";
 import { ranOvernight, steepedToday } from "../../../lib/graph/lastNight";
-import { listSetAsideMaterial, listThings, releaseSetAsideMaterial, type SetAsideGroup } from "../../../lib/tauri";
-import { useLiveAgents } from "../../connect/connectionState";
-import { AskInToolButton } from "../askAi/askInTool";
-import { useAskAiCommand } from "../askAi/AskAiHint";
-import { connectedTools, pickedWritePagesTool } from "../askAi/WritePages";
+import { getAiMemoryImport, listThings, stopAiMemoryImport, tellAiMemoryImport, type AiMemoryNotice } from "../../../lib/tauri";
+import AiMemoryDialog from "../sources/AiMemoryDialog";
 import { THINGS_QUERY_KEY } from "./WorkingOn";
 
 /** Most names a night line writes out; the rest are "and more". */
 const STEEPED_NAMED = 2;
-
-export const SET_ASIDE_QUERY_KEY = ["steep", "setAside"] as const;
 
 /** Names written out, then "and more" when there are others (UX-HOME-2:
  *  names, never a count). */
@@ -23,97 +19,73 @@ function namesLine(t: TFunction, names: readonly string[]): string {
   return names.length > STEEPED_NAMED ? `${shown} ${t("pages.overview.steepedMore")}` : shown;
 }
 
-/** The words handed to the user's AI tool: its own steep command, then each
- *  set-aside group as the exact claim to make, so the skill claims these
- *  items and nothing else. */
-export function unwrittenPrompt(t: TFunction, command: string, groups: readonly SetAsideGroup[]): string {
-  const claims = groups
-    .filter((group) => group.items.length > 0)
-    .map((group) => {
-      const spaces = [...new Set(group.items.map((item) => item.space).filter((space): space is string => !!space))];
-      const where = spaces.length === 1 ? ` in Space «${spaces[0]}»` : "";
-      return `claim_new item_ids ${JSON.stringify(group.items.map((item) => item.item_id))} titled «${group.name}»${where}`;
-    })
-    .join("; ");
-  return t("pages.overview.unwrittenPrompt", { command, groups: claims, interpolation: { escapeValue: false } });
-}
-
-/** Groups Automatic tried to write as a page and set aside. An older daemon
- *  without the route reads as none. */
-export function useSetAside() {
-  return useQuery({ queryKey: SET_ASIDE_QUERY_KEY, queryFn: listSetAsideMaterial, refetchInterval: 60_000, retry: false });
+/** The tools' names as one phrase in the person's language ("A and B"). */
+function toolsPhrase(tools: readonly string[], language: string): string {
+  try {
+    return new Intl.ListFormat(language, { style: "long", type: "conjunction" }).format(tools);
+  } catch {
+    return tools.join(", ");
+  }
 }
 
 /**
- * "Not written yet": the material Automatic set aside instead of writing a
- * page from it, by name. With an AI tool connected, one button hands that
- * tool its steep command for exactly these groups; with none, "Try again"
- * gives them back to Automatic.
+ * Told once (UX-MEM-9): Wenlan began sharing what the AI tools remember and
+ * something came in. The daemon gives the notice to one surface only, so it
+ * is here only when the person met Home first; it stays for this visit,
+ * until they take it back or turn it off. It names the tools, never a count
+ * (UX-HOME-2).
  */
-function UnwrittenLine({ groups }: { readonly groups: readonly SetAsideGroup[] }) {
-  const { t } = useTranslation();
+function AiMemoryLine({ notice, onDone }: { readonly notice: AiMemoryNotice; readonly onDone: () => void }) {
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
-  const agents = useLiveAgents();
-  const tools = agents.isSuccess ? connectedTools(agents.data) : [];
-  const picked = pickedWritePagesTool();
-  const tool = tools.find((candidate) => candidate.family === picked) ?? tools[0] ?? null;
-  const command = useAskAiCommand("steep", tool?.family);
-  const release = useMutation({
-    mutationFn: () => releaseSetAsideMaterial(groups.flatMap((group) => group.items.map((item) => item.item_id))),
+  const [looking, setLooking] = useState(false);
+  const stop = useMutation({
+    mutationFn: stopAiMemoryImport,
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: SET_ASIDE_QUERY_KEY });
-      void queryClient.invalidateQueries({ queryKey: ["newMaterial"] });
+      void queryClient.invalidateQueries({ queryKey: ["aiMemoryImport"] });
+      onDone();
     },
   });
   return (
-    <p className="home-night-line" data-testid="home-unwritten">
-      <span className="home-night-label">{t("pages.overview.unwritten")}</span>
-      <span className="home-night-names">{namesLine(t, groups.map((group) => group.name))}</span>
-      {/* Until the connected tools are known, no button: offering "Try
-          again" and swapping it for the tool a moment later would be worse. */}
-      {!agents.isSuccess ? null : tool && command ? (
-        <AskInToolButton
-          family={tool.family}
-          tool={tool.name}
-          text={unwrittenPrompt(t, command, groups)}
-          label={t("pages.overview.unwrittenAsk", { tool: tool.name })}
-          className="home-night-action"
-          testId="home-unwritten-action"
-        />
-      ) : (
-        <button
-          type="button"
-          className="home-night-action"
-          data-testid="home-unwritten-action"
-          title={t("pages.overview.unwrittenRetryTitle")}
-          disabled={release.isPending}
-          onClick={() => release.mutate()}
-        >
-          {t("pages.overview.unwrittenRetry")}
-        </button>
-      )}
+    <p className="home-night-line" data-testid="home-ai-memory">
+      <span className="home-night-label home-night-notice">
+        {t(notice.more ? "pages.overview.aiMemoryCameInMore" : "pages.overview.aiMemoryCameIn", { tools: toolsPhrase(notice.tools, i18n.language) })}
+      </span>
+      <button type="button" className="home-night-action" onClick={() => setLooking(true)}>{t("pages.overview.aiMemoryTakeBack")}</button>
+      <button type="button" className="home-night-action" disabled={stop.isPending} onClick={() => stop.mutate()}>{t("pages.overview.aiMemoryStop")}</button>
+      {looking ? <AiMemoryDialog onClose={() => { setLooking(false); onDone(); }} /> : null}
     </p>
   );
 }
 
 /**
  * Home's first lines (UX-HOME-1): what last night steeped, across every Space
- * and the Wiki, so it sits above them rather than beside one heading, and
- * what Automatic set aside unwritten (UX-HOME-7). Each names, never counts
- * (UX-HOME-2), and is absent when it has nothing. Replay is a visible word,
- * not a hidden moon. Other quiet lines about the background belong in this
+ * and the Wiki, so it sits above them rather than beside one heading. It
+ * names, never counts (UX-HOME-2), and is absent when it has nothing.
+ * Replay is a visible word, not a hidden moon. What Automatic set aside
+ * unwritten is on Activity, not here (UX-HOME-7). Other quiet lines about the background belong in this
  * same block, one per line. `steeped={false}` leaves the steeped line to
  * "What you're working on", which carries its own.
  */
 export function HomeNightLines({ onReplayNight, steeped: withSteeped = true }: { readonly onReplayNight?: () => void; readonly steeped?: boolean }) {
   const { t } = useTranslation();
   const things = useQuery({ queryKey: THINGS_QUERY_KEY, queryFn: listThings, refetchInterval: 60_000, enabled: withSteeped });
-  const setAside = useSetAside();
   const steepedAll = withSteeped
     ? (things.data ?? []).filter((thing) => thing.title?.trim() && thing.dreamed_at && steepedToday(thing.dreamed_at))
     : [];
-  const unwritten = (setAside.data?.groups ?? []).filter((group) => group.name.trim() && group.items.length > 0);
-  if (steepedAll.length === 0 && unwritten.length === 0) return null;
+  const aiMemory = useQuery({ queryKey: ["aiMemoryImport"], queryFn: getAiMemoryImport, retry: false });
+  // The status says whether there is something the person was not told yet;
+  // asking the daemon marks it told, and only the one asker gets it. So this
+  // asks once, and shows the notice only when Home is that asker.
+  const [notice, setNotice] = useState<AiMemoryNotice | null>(null);
+  const asked = useRef(false);
+  const untold = aiMemory.data?.notice != null;
+  useEffect(() => {
+    if (!untold || asked.current) return;
+    asked.current = true;
+    tellAiMemoryImport().then((told) => setNotice(told.notice ?? null)).catch(() => undefined);
+  }, [untold]);
+  if (steepedAll.length === 0 && !notice) return null;
   const overnight = ranOvernight(steepedAll.map((thing) => thing.dreamed_at ?? 0));
   return (
     <div className="home-night" data-testid="home-night">
@@ -129,7 +101,7 @@ export function HomeNightLines({ onReplayNight, steeped: withSteeped = true }: {
           ) : null}
         </p>
       ) : null}
-      {unwritten.length > 0 ? <UnwrittenLine groups={unwritten} /> : null}
+      {notice ? <AiMemoryLine notice={notice} onDone={() => setNotice(null)} /> : null}
     </div>
   );
 }

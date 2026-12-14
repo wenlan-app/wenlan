@@ -1,6 +1,6 @@
 [package]
 name = "wenlan-app"
-version = "0.21.4" # x-release-please-version
+version = "0.23.3" # x-release-please-version
 edition = "2021"
 license = "AGPL-3.0-only"
 default-run = "wenlan-app"
@@ -32,10 +32,6 @@ tauri-plugin-notification = "2"
 # `deep-link` forwards a wenlan:// link from a second launch (Windows, Linux).
 tauri-plugin-single-instance = { version = "2", features = ["deep-link"] }
 tauri-plugin-deep-link = "2"
-
-# Dev-only: gives Claude Code / MCP clients control over the running app
-# (screenshots, DOM, click/type). Excluded from release builds via debug_assertions.
-tauri-plugin-mcp = { git = "https://github.com/P3GLEG/tauri-plugin-mcp" }
 
 # Async
 tokio = { version = "1", features = ["full"] }
@@ -77,20 +73,37 @@ dirs = "6"
 async-trait = "0.1"
 tempfile = "3"
 fs2 = { workspace = true }
+libc = "0.2"
 open = "5"
 
 # Workspace crates
 wenlan-types = { workspace = true }
+wenlan-remote-link = { workspace = true }
 wenlan-core = { workspace = true }
 # Workspace-pinned (=0.38.3): the scheduler tooth requires exactly one sysinfo in Cargo.lock
 sysinfo = { workspace = true }
-zip = { version = "2.2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 # Keep the target tables LAST. A TOML table runs until the next header, so any
 # dependency written below one silently becomes platform-specific. That is how
 # wenlan-types, sysinfo, pdf-extract, and zip stopped existing off macOS and
 # left the app crate uncompilable on Windows (15 unresolved-import errors,
 # unnoticed because app-check only runs on macOS).
+
+# Dev-only: gives Claude Code / MCP clients control over the running app
+# (screenshots, DOM, click/type). Excluded from release builds via
+# debug_assertions. Not on Linux: its screen capture pulls in PipeWire and
+# X11 capture libraries the shipped app never uses, and a Linux build host
+# would need their development headers just to compile code it strips.
+[target.'cfg(not(target_os = "linux"))'.dependencies]
+tauri-plugin-mcp = { git = "https://github.com/P3GLEG/tauri-plugin-mcp" }
+
+# Already in the tree through Tauri; named here so the app can realize a
+# hidden window's GDK surface before changing its input shape (see the toast
+# window in src/lib.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.18"
+
 [target.'cfg(target_os = "macos")'.dependencies]
 cocoa = "0.26"
 objc = "0.2"

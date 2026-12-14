@@ -301,6 +301,97 @@ def _source_run(
     return matches[0]
 
 
+BASE_PROOF_JOB = "release base main CI proof"
+# A lane only the complete matrix runs on a Release PR: present and green means
+# the candidate ran its own platform tests instead of omitting them.
+FULL_MATRIX_EVIDENCE_JOB = "macos-nextest archive"
+MAX_JOB_PAGES = 5
+
+
+def _source_run_jobs(api: PromotionApi, repository: str, source_run: dict) -> list[dict]:
+    run_id = _positive_int(source_run.get("id"), "candidate CI run id")
+    attempt = _positive_int(source_run.get("run_attempt"), "candidate CI run attempt")
+    jobs: list[dict] = []
+    expected: int | None = None
+    for page in range(1, MAX_JOB_PAGES + 1):
+        payload = _mapping(
+            api.get_json(
+                f"/repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs",
+                params={"per_page": 100, "page": page},
+            ),
+            f"candidate CI jobs page {page}",
+        )
+        values = _array(payload.get("jobs"), f"candidate CI jobs page {page}")
+        total = payload.get("total_count")
+        if not isinstance(total, int) or isinstance(total, bool) or total < 0:
+            raise PromotionError("candidate CI job total_count is invalid")
+        if expected is None:
+            expected = total
+        elif total != expected:
+            raise PromotionError("candidate CI job total_count changed during pagination")
+        jobs.extend(_mapping(job, "candidate CI job") for job in values)
+        if len(jobs) >= expected or not values:
+            break
+    if expected is None or len(jobs) != expected:
+        raise PromotionError("candidate CI job inventory is incomplete")
+    return jobs
+
+
+def _require_base_proof_or_full_matrix(
+    api: PromotionApi, repository: str, source_run: dict, base_sha: str
+) -> str:
+    """Return which evidence covers the omitted lanes, or raise.
+
+    "main-ci": the candidate's base proof passed, and base main CI is
+    revalidated now. "full-matrix": the candidate was classified untrusted
+    (base main pending or red when its CI started), skipped the proof and ran
+    every lane itself; base main CI must still be green by now. Either way the
+    release lands only on a green base.
+    """
+    jobs = _source_run_jobs(api, repository, source_run)
+    proofs = [job for job in jobs if job.get("name") == BASE_PROOF_JOB]
+    if len(proofs) != 1:
+        raise PromotionError(f"candidate CI has {len(proofs)} base proof jobs")
+    conclusion = proofs[0].get("conclusion")
+    if conclusion == "success":
+        verify_main_ci(api, repository, base_sha)
+        return "main-ci"
+    if conclusion != "skipped":
+        raise PromotionError(f"candidate base proof concluded {conclusion!r}")
+    evidence = [job for job in jobs if job.get("name") == FULL_MATRIX_EVIDENCE_JOB]
+    if len(evidence) != 1 or evidence[0].get("conclusion") != "success":
+        raise PromotionError(
+            "candidate skipped the base proof but did not run the complete matrix"
+        )
+    _require_green_base(api, repository, base_sha)
+    return "full-matrix"
+
+
+def _require_green_base(api: PromotionApi, repository: str, base_sha: str) -> None:
+    """A full-matrix candidate still lands only on a green base.
+
+    It ran its own lanes so its PR CI did not have to wait for main, but main
+    also runs lanes (and steps) a Release PR never selects, so a red base is
+    never cleared by the candidate's run. By queue time main has usually
+    finished; while it is pending the queue entry blocks and is queued again.
+    """
+    repository_info = _mapping(api.get_json(f"/repos/{repository}"), "repository metadata")
+    repository_id = _positive_int(repository_info.get("id"), "repository id")
+    run = _main_ci_run_for_sha(api, repository, repository_id, base_sha)
+    status = run.get("status")
+    if status in MAIN_CI_PENDING_STATUSES:
+        raise PromotionError(
+            f"base main CI run {run['id']} is still {status}; queue the release again after it finishes"
+        )
+    if status != "completed":
+        raise PromotionError(f"base main CI run has unknown status {status!r}")
+    if run.get("conclusion") != "success":
+        raise PromotionError(
+            f"base main CI run {run['id']} concluded {run.get('conclusion')!r}; "
+            "fix main before releasing"
+        )
+
+
 def _artifact_pages(api: PromotionApi, repository: str, name: str) -> list[dict]:
     artifacts: list[dict] = []
     expected_total: int | None = None
@@ -703,9 +794,9 @@ def verify_queue(
         source_run = _source_run(
             api, repository, repository_id, head_sha, check_suite_id
         )
-        # Revalidate the base too: a prior successful candidate alone is not a
-        # substitute for the independent successful main backstop it relied on.
-        verify_main_ci(api, repository, base_sha)
+        # Either path lands only on a base whose main CI succeeded; a candidate
+        # that ran the complete matrix just did not have to wait for it.
+        _require_base_proof_or_full_matrix(api, repository, source_run, base_sha)
         receipt, artifact = _find_receipt(
             api, repository, repository_id, source_run, number,
             head_sha, tree_sha, temp_root,
@@ -864,6 +955,30 @@ def _verify_main_ci_once(
     repository_id: int,
     main_sha: str,
 ) -> dict:
+    run = _main_ci_run_for_sha(api, repository, repository_id, main_sha)
+    run_id = run["id"]
+    status = run.get("status")
+    conclusion = run.get("conclusion")
+    if status in MAIN_CI_PENDING_STATUSES:
+        if conclusion is not None:
+            raise PromotionError("pending main CI run has a terminal conclusion")
+        raise PendingEvidence(f"main CI run {run_id} is {status}")
+    if status != "completed":
+        raise PromotionError(f"main CI run has unknown status {status!r}")
+    if conclusion != "success":
+        raise PromotionError(
+            f"main CI run {run_id} completed with conclusion {conclusion!r}"
+        )
+    return run
+
+
+def _main_ci_run_for_sha(
+    api: PromotionApi,
+    repository: str,
+    repository_id: int,
+    main_sha: str,
+) -> dict:
+    """The one identity-checked main push CI run for a SHA, in any state."""
     path = f"/repos/{repository}/actions/workflows/{CI_WORKFLOW_FILE}/runs"
     params = {"event": "push", "head_sha": main_sha, "per_page": 100}
     payload = _mapping(
@@ -915,19 +1030,6 @@ def _verify_main_ci_once(
     ):
         raise PromotionError("main CI control-plane identity mismatch")
     _positive_int(run.get("run_attempt"), "main CI run attempt")
-
-    status = run.get("status")
-    conclusion = run.get("conclusion")
-    if status in MAIN_CI_PENDING_STATUSES:
-        if conclusion is not None:
-            raise PromotionError("pending main CI run has a terminal conclusion")
-        raise PendingEvidence(f"main CI run {run_id} is {status}")
-    if status != "completed":
-        raise PromotionError(f"main CI run has unknown status {status!r}")
-    if conclusion != "success":
-        raise PromotionError(
-            f"main CI run {run_id} completed with conclusion {conclusion!r}"
-        )
     return run
 
 

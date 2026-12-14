@@ -23,7 +23,6 @@ import { useRemoteAccess } from "./useRemoteAccess";
 const EXPIRY_WARNING_MS = 14 * 24 * 60 * 60 * 1000;
 
 type Confirming =
-  | { kind: "off" }
   | { kind: "renew" }
   | { kind: "choose" }
   | { kind: "change"; scope: RemoteScope };
@@ -72,6 +71,15 @@ export function RemoteAccessPanel({ currentSpace }: { currentSpace?: string }) {
   const ended = expiresAt !== null && expiresAt !== undefined && expiresAt <= now;
   const expiringSoon = expiresAt !== null && expiresAt !== undefined && !ended && expiresAt - now <= EXPIRY_WARNING_MS;
   const stuck = status?.status === "error" && !profile?.enabled;
+  const pendingStop = status?.status === "error" && status.pending_stop === true;
+  const offReasonMessage = status?.status === "off" && status.reason === "sidecar_missing"
+    ? t("remoteAccess.offSidecarMissing")
+    : status?.status === "off" && status.reason === "scratch_data_directory"
+      ? t("remoteAccess.offScratchDataDirectory")
+      : null;
+  const retryReasonMessage = status?.status === "starting" && status.retry_reason === "authorization_rejected"
+    ? t("remoteAccess.authorizationRejected")
+    : null;
   const spacesFailed = !nativeReadFailed && Boolean(queryError);
   const revision = profile?.revision;
 
@@ -94,7 +102,7 @@ export function RemoteAccessPanel({ currentSpace }: { currentSpace?: string }) {
   const run = (operation: () => Promise<void>) => { action.reset(); action.mutate(operation); };
 
   const turnOn = (target: RemoteScope) => run(async () => {
-    if (!ready || pendingDisconnect || !spaceExists(target)) return;
+    if (!ready || pendingDisconnect || pendingStop || !spaceExists(target)) return;
     await remote.switchOn(target);
   });
   const turnOff = () => run(async () => { await remote.stop(); setConfirming(null); });
@@ -144,6 +152,13 @@ export function RemoteAccessPanel({ currentSpace }: { currentSpace?: string }) {
         </Button>
       </div>
     );
+  } else if (pendingStop) {
+    body = (
+      <div role="status" className="space-y-2">
+        <p className={secondaryText}>{t("remoteAccess.stopPending")}</p>
+        {stopButton}
+      </div>
+    );
   } else if (stuck && status?.status === "error") {
     body = <div className="space-y-2"><RemoteErrorMessage error={status.error} />{stopButton}</div>;
   } else if (!isOn) {
@@ -151,7 +166,7 @@ export function RemoteAccessPanel({ currentSpace }: { currentSpace?: string }) {
       ? spacesFailed
         ? <RemoteErrorMessage error={queryError} />
         : <RemoteScopeChooser spaces={spaces} defaultSpace={remote.defaultSpace} busy={busy} disabled={!ready} onChoose={turnOn} />
-      : null;
+      : offReasonMessage ? <p role="status" className={secondaryText}>{offReasonMessage}</p> : null;
   } else if (ended) {
     body = (
       <div className="min-w-0 space-y-3">
@@ -195,6 +210,8 @@ export function RemoteAccessPanel({ currentSpace }: { currentSpace?: string }) {
             </div>
           </div>
 
+          {offReasonMessage && <p role="status" className={secondaryText}>{offReasonMessage}</p>}
+          {retryReasonMessage && <p role="status" className={secondaryText}>{retryReasonMessage}</p>}
           {failed && <RemoteErrorMessage error={status.error} />}
 
           {expiringSoon && (
@@ -261,27 +278,24 @@ export function RemoteAccessPanel({ currentSpace }: { currentSpace?: string }) {
   // disconnect is unfinished or an error is stuck: those only offer Stop.
   // Turning on needs the Spaces, so the switch waits for them instead of ignoring a click.
   const loading = nativeLoading || (!isOn && !ready && !nativeReadFailed && !spacesFailed);
-  const cannotTurnOn = nativeReadFailed || (!isOn && (pendingDisconnect || stuck));
+  const cannotTurnOn = nativeReadFailed || (!isOn && (pendingDisconnect || pendingStop || stuck));
   const onToggle = () => {
+    // Off is one click: a switch that asks again is a switch that feels stuck.
     if (isOn) {
-      setConfirming({ kind: "off" });
+      turnOff();
     } else if (choosing) {
       setChoosing(false);
     } else if (spacesFailed) {
       setChoosing(true);
-    } else if (ready && !pendingDisconnect) {
+    } else if (ready && !pendingDisconnect && !pendingStop) {
       // With no Space to pick, the whole library is the only choice.
       if (spaces.length === 0) turnOn(wholeLibrary);
       else setChoosing(true);
     }
   };
-  const showCodeEntry = !nativeLoading && !nativeReadFailed && !pendingDisconnect && !stuck && !ended;
-  const offConfirm = confirming?.kind === "off" && isOn && !nativeReadFailed
-    ? <InlineConfirm message={t("remoteAccess.offConfirm")} confirmLabel={t("remoteAccess.turnOff")} busy={busy}
-        onConfirm={turnOff} onCancel={() => setConfirming(null)} />
-    : null;
+  const showCodeEntry = !nativeLoading && !nativeReadFailed && !pendingDisconnect && !pendingStop && !stuck && !ended;
   const actionError = action.error ? <RemoteErrorMessage error={action.error} /> : null;
-  const hasContent = Boolean(body || offConfirm || actionError || showCodeEntry);
+  const hasContent = Boolean(body || actionError || showCodeEntry);
 
   return (
     <div className="min-w-0 space-y-4" style={{ fontFamily: "var(--mem-font-body)", color: "var(--mem-text)" }}>
@@ -298,7 +312,6 @@ export function RemoteAccessPanel({ currentSpace }: { currentSpace?: string }) {
         />
         {hasContent && (
           <div className="min-w-0 px-5 py-4 space-y-6">
-            {offConfirm}
             {body}
             {actionError}
             {showCodeEntry && <CodeEntry />}

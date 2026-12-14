@@ -32,8 +32,26 @@ import { setDaemonStartupPhase, type DaemonStartupPhase } from "./lib/daemonStar
 import { setServiceFallback } from "./lib/serviceNotices";
 import { commitInputComposition, isInputCompositionActive } from "./lib/inputComposition";
 import { useInputCompositionGuard } from "./lib/useInputCompositionGuard";
+import { isWebBuild } from "./web/runtime";
+import { isTeamMemberMode } from "./web/team";
+import { TeamMemberApp } from "./web/TeamMemberApp";
+import { WebFrame } from "./web/NotConnectedNote";
 
 export default function App() {
+  if (isWebBuild()) {
+    const app = (
+      <>
+        <WebFrame><Main /></WebFrame>
+        <ThemeDecor />
+        <AppToaster />
+      </>
+    );
+    return isTeamMemberMode() ? <TeamMemberApp>{app}</TeamMemberApp> : app;
+  }
+  return <DesktopApp />;
+}
+
+function DesktopApp() {
   useInputCompositionGuard();
   const { t } = useTranslation();
   const queryClient = useQueryClient();

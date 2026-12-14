@@ -155,8 +155,8 @@ describe("ReviewDialog page-target revision card", () => {
 
   it.each([
     ["en", "page", "page_write", "Page update"],
-    ["zh-Hant", "page", "page_write", "筆記更新"],
-    ["zh-Hans", "page", "page_write", "笔记更新"],
+    ["zh-Hant", "page", "page_write", "頁面更新"],
+    ["zh-Hans", "page", "page_write", "页面更新"],
     ["en", "page", "claude-code", "proposed by claude-code"],
     ["zh-Hant", "page", "claude-code", "由 claude-code 提議"],
     ["zh-Hans", "page", "claude-code", "由 claude-code 提议"],
@@ -244,16 +244,27 @@ describe("ReviewDialog page-target revision card", () => {
 
   it.each([
     ["authored", "en", "Reason: you wrote this page, so AI edits wait for your review"],
-    ["authored", "zh-Hant", "原因：你寫過這篇筆記，AI 的修改要等你審核"],
+    ["authored", "zh-Hant", "原因：你寫過這個頁面，AI 的修改要等你審核"],
     ["locked", "en", "Reason: this page is set to Ask me first"],
     ["background", "en", "Reason: Wenlan steeped this automatically"],
     ["owned", "en", "Reason: the page has your edits"],
-    ["locked", "zh-Hant", "原因：這篇設成了先問我"],
+    ["locked", "zh-Hant", "原因：這一頁設成了先問我"],
     ["background", "zh-Hans", "原因：文澜自动沉淀"],
-    ["owned", "zh-Hant", "原因：筆記有你的修改"],
+    ["owned", "zh-Hant", "原因：頁面有你的修改"],
   ])("says why a %s card needs review (%s)", async (reviewReason, language, text) => {
     await i18n.changeLanguage(language);
     const dialog = await openDialog({ ...pageItem, reviewReason });
+    await within(dialog).findByRole("heading", { name: PAGE_TITLE });
+    expect(within(dialog).getByTestId("review-reason")).toHaveTextContent(text);
+  });
+
+  it.each([
+    ["en", "Positioning", "Reason: \u201cPositioning\u201d changed, and this page follows it"],
+    ["zh-Hant", "Positioning", "原因：『Positioning』改了，這一頁跟著它"],
+    ["en", null, "Reason: a page this one follows changed"],
+  ])("names the page a locked page follows (%s, %s)", async (language, followsTitle, text) => {
+    await i18n.changeLanguage(language);
+    const dialog = await openDialog({ ...pageItem, reviewReason: "follows", followsTitle });
     await within(dialog).findByRole("heading", { name: PAGE_TITLE });
     expect(within(dialog).getByTestId("review-reason")).toHaveTextContent(text);
   });
@@ -308,7 +319,7 @@ describe("ReviewDialog page-target revision card", () => {
 
   it("explains and moves on when a page the card relied on is gone", async () => {
     const onResolve = vi.fn().mockRejectedValue(
-      new Error('HTTP 409: {"error":"page_revision_basis_refused: the change relied on note y, and it was archived"}'),
+      new Error('HTTP 409: {"error":"page_revision_basis_refused: the change relied on page y, and it was archived"}'),
     );
     const dialog = await openDialog(pageItem, { onResolve });
     await within(dialog).findByRole("heading", { name: PAGE_TITLE });
@@ -404,3 +415,56 @@ describe("ReviewDialog proposer label", () => {
     await i18n.changeLanguage("en");
   });
 });
+
+describe("ReviewDialog page cleanup pane label", () => {
+  const cleanup: ReviewItem = {
+    kind: "refinement",
+    id: "cleanup-1",
+    action: "page_keep_or_archive",
+    sourceIds: [PAGE_ID],
+    payload: { action: "page_keep_or_archive", page_id: PAGE_ID, source_count: 1 },
+    confidence: 1,
+    timestampMs: 0,
+  };
+
+  beforeEach(async () => {
+    await i18n.changeLanguage("en");
+    vi.mocked(getPage).mockReset();
+  });
+
+  it("never shows the raw id while the page is still loading", async () => {
+    vi.mocked(getPage).mockReturnValue(new Promise(() => {}) as never);
+    const dialog = await openDialog(cleanup);
+    expect(within(dialog).queryByText(PAGE_ID, { exact: false })).toBeNull();
+    expect(dialog.textContent).not.toContain(PAGE_ID);
+  });
+
+  it("never shows the raw id when the page is gone", async () => {
+    vi.mocked(getPage).mockResolvedValue(null as never);
+    const dialog = await openDialog(cleanup);
+    await waitFor(() => expect(getPage).toHaveBeenCalled());
+    expect(dialog.textContent).not.toContain(PAGE_ID);
+    expect(within(dialog).getAllByText("Page cleanup").length).toBeGreaterThan(0);
+  });
+
+  it("names a card from the queue payload with no page fetch, and waits with a plain placeholder", async () => {
+    const named: ReviewItem = {
+      ...cleanup,
+      payload: { action: "page_keep_or_archive", page_id: PAGE_ID, page_title: "Weekly notes (section_h2)", source_count: 1 },
+    };
+    const { result } = renderHook(() => useReviewItemSummary(named), { wrapper: wrapper() });
+    expect(result.current.title).toBe("Weekly notes");
+    expect(getPage).not.toHaveBeenCalled();
+
+    vi.mocked(getPage).mockReturnValue(new Promise(() => {}) as never);
+    const waiting = renderHook(() => useReviewItemSummary(cleanup), { wrapper: wrapper() });
+    expect(waiting.result.current.title).toBe("Loading name…");
+  });
+});
+
+function wrapper() {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return ({ children }: { children: React.ReactNode }) => (
+    <QueryClientProvider client={client}>{children}</QueryClientProvider>
+  );
+}

@@ -1,6 +1,6 @@
 use super::{
     page_create::{
-        attach_page_sources_impl, create_page_impl, replace_source_page_impl,
+        attach_page_sources_checked, create_page_impl, replace_source_page_impl,
         write_document_source_page_impl, CreatePageInput,
     },
     page_update::update_page_impl,
@@ -39,6 +39,8 @@ pub enum PageWrite<'a> {
         /// Automatic lanes must not attach new sources to a page a person
         /// edited or locked for review.
         skip_protected_title_match: bool,
+        /// A member create may only reuse a title match the member can read.
+        member_write: bool,
         research_write: Option<crate::db::research_write::ResearchWriteFence>,
     },
     Update {
@@ -49,6 +51,13 @@ pub enum PageWrite<'a> {
         expected_source_revision: Option<i64>,
         knowledge_path: Option<&'a Path>,
         citations: Option<(String, String)>,
+        /// Space scope for a member-caused secondary rewrite. The transaction
+        /// checks the same page eligibility predicate as shared reads.
+        member_scope: Option<crate::read_scope::ReadScope>,
+        /// True only when `req.content` is the member's projected page body.
+        /// Secondary rewrites operate on the full stored body and leave this
+        /// false while still using the member authorization fence.
+        member_projected_body: bool,
     },
     /// An agent's `agent_refresh` of a Page it names (`agent`, from the
     /// `x-agent-name` header), under a source-revision fence. Identical to
@@ -68,6 +77,21 @@ pub enum PageWrite<'a> {
         /// sources and the daemon checked them; `None` clears the page's
         /// citations, as for every write that carries none.
         citations: Option<(String, String)>,
+    },
+    /// UX-SKILL-14: save or remove one rule the person explicitly asked for,
+    /// on a "Rules I saved" page. Recorded as `skill_grow::RULE_SAVE`, the
+    /// literal no other write can carry, with the tool and the person's
+    /// words in the history entry. The write is refused unless `content` is
+    /// the page at `expected_version` with exactly one rule added or taken
+    /// out. A locked page takes a card instead.
+    RuleSave {
+        page_id: &'a str,
+        content: String,
+        source_memory_ids: Vec<String>,
+        expected_version: i64,
+        agent: &'a str,
+        person_asked: String,
+        knowledge_path: Option<&'a Path>,
     },
     /// Explicit user-forced rebuild of a Page body (Re-distill). Like `Update`
     /// under a source-revision fence with no stale requirement, except a
@@ -145,7 +169,17 @@ pub async fn page_write_with_citation_snapshot(
             source_memory_ids,
             link_reason,
             agent,
-        } => attach_page_sources_impl(db, page_id, source_memory_ids, link_reason, agent).await,
+        } => {
+            attach_page_sources_checked(
+                db,
+                page_id,
+                source_memory_ids,
+                link_reason,
+                agent,
+                snapshots,
+            )
+            .await
+        }
         PageWrite::Create {
             page_id,
             req,
@@ -157,6 +191,7 @@ pub async fn page_write_with_citation_snapshot(
             basis_marks,
             basis_space_guard,
             skip_protected_title_match,
+            member_write,
             research_write,
         } => {
             create_page_impl(
@@ -173,6 +208,7 @@ pub async fn page_write_with_citation_snapshot(
                     basis_marks: &basis_marks,
                     basis_space_guard: basis_space_guard.as_ref(),
                     skip_protected_title_match,
+                    member_write,
                     research_write,
                 },
             )
@@ -186,7 +222,15 @@ pub async fn page_write_with_citation_snapshot(
             expected_source_revision,
             knowledge_path,
             citations,
+            member_scope,
+            member_projected_body,
         } => {
+            let basis = BasisWrite {
+                member_write: member_scope.is_some(),
+                member_projected_body,
+                space_guard: member_scope,
+                ..BasisWrite::default()
+            };
             update_page_impl(
                 db,
                 page_id,
@@ -201,7 +245,7 @@ pub async fn page_write_with_citation_snapshot(
                 false,
                 None,
                 None,
-                &BasisWrite::default(),
+                &basis,
             )
             .await
         }
@@ -232,10 +276,48 @@ pub async fn page_write_with_citation_snapshot(
                 knowledge_path,
                 citations,
                 None,
-                false,
+                basis.preserve_source_links,
                 false,
                 None,
                 agent,
+                &basis,
+            )
+            .await
+        }
+        PageWrite::RuleSave {
+            page_id,
+            content,
+            source_memory_ids,
+            expected_version,
+            agent,
+            person_asked,
+            knowledge_path,
+        } => {
+            let basis = BasisWrite {
+                actor: agent.to_string(),
+                person_asked: Some(person_asked),
+                ..BasisWrite::default()
+            };
+            update_page_impl(
+                db,
+                page_id,
+                UpdatePageRequest {
+                    content,
+                    source_memory_ids,
+                    expected_version: Some(expected_version),
+                    caller_id: None,
+                    operation_id: None,
+                },
+                crate::skill_grow::RULE_SAVE,
+                false,
+                None,
+                knowledge_path,
+                None,
+                None,
+                false,
+                false,
+                None,
+                Some(agent),
                 &basis,
             )
             .await
@@ -401,6 +483,7 @@ pub async fn create_page_with_tuning(
             basis_marks: Vec::new(),
             basis_space_guard: None,
             skip_protected_title_match: false,
+            member_write: false,
             research_write: None,
         },
     )
@@ -450,6 +533,8 @@ pub async fn update_page(
             expected_source_revision: None,
             knowledge_path,
             citations,
+            member_scope: None,
+            member_projected_body: false,
         },
     )
     .await
@@ -505,6 +590,8 @@ pub async fn update_page_at_source_revision(
             expected_source_revision: Some(expected_source_revision),
             knowledge_path,
             citations,
+            member_scope: None,
+            member_projected_body: false,
         },
     )
     .await
@@ -536,9 +623,58 @@ pub async fn steep_update_page(
     knowledge_path: Option<&Path>,
     citations: Option<(String, String)>,
 ) -> Result<WriteResult, WenlanError> {
+    steep_update_page_with_bases(
+        db,
+        page_id,
+        req,
+        agent,
+        space_guard,
+        expected_source_revision,
+        code_rewrite,
+        knowledge_path,
+        citations,
+        Vec::new(),
+        None,
+    )
+    .await
+}
+
+/// [`steep_update_page`] for a note that relies on other pages: `marks` are
+/// those pages as `(page id, version)` the rewrite read. A direct write
+/// confirms each one still at that version in the write's own transaction; a
+/// revision card carries them and confirms them when it is accepted. Marks
+/// ride only an agent's edit (`code_rewrite` is `Some(false)`).
+#[allow(clippy::too_many_arguments)]
+pub async fn steep_update_page_with_bases(
+    db: &MemoryDB,
+    page_id: &str,
+    req: UpdatePageRequest,
+    agent: Option<&str>,
+    space_guard: Option<crate::read_scope::ReadScope>,
+    expected_source_revision: i64,
+    code_rewrite: Option<bool>,
+    knowledge_path: Option<&Path>,
+    citations: Option<(String, String)>,
+    marks: Vec<(String, i64)>,
+    steep_sources: Option<crate::steep::SteepSources>,
+) -> Result<WriteResult, WenlanError> {
+    // Steep still sends its rewrite of a page a person wrote or edited to
+    // them as a card, so that rewrite uses the explicit rebuild's writer,
+    // which a person's ownership gates. The background refresh's writer
+    // (`re_distill`) now changes such a page sentence by sentence (design v5
+    // D5); steep moves to that rule in its own change.
+    let human_owned = match code_rewrite {
+        None => db
+            .get_page(page_id)
+            .await?
+            .is_some_and(|page| super::page_is_human_owned(&page)),
+        Some(_) => false,
+    };
     let edited_by = match code_rewrite {
         Some(false) => "agent_refresh",
-        _ => "re_distill",
+        Some(true) => "distill",
+        None if human_owned => "distill",
+        None => "re_distill",
     };
     update_page_impl(
         db,
@@ -557,6 +693,9 @@ pub async fn steep_update_page(
         &BasisWrite {
             actor: agent.unwrap_or("unknown").to_string(),
             space_guard,
+            follows: !marks.is_empty(),
+            marks,
+            steep_sources,
             ..BasisWrite::default()
         },
     )

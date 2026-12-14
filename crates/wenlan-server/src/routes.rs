@@ -20,14 +20,20 @@ use wenlan_types::responses::{
 
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
     router
-        .route("/api/health", get(handle_health))
+        .route(
+            "/api/health",
+            crate::route_registry::member_get(handle_health),
+        )
         .route("/api/status", get(handle_status))
         .route("/api/search", post(handle_search))
         .route("/api/context", post(handle_context))
         .route("/api/llm/test", post(handle_test_llm))
         .route("/api/shutdown", post(handle_shutdown))
         .route("/api/retrievals/recent", get(handle_recent_retrievals))
-        .route("/api/pages/recent", get(handle_recent_pages))
+        .route(
+            "/api/pages/recent",
+            crate::route_registry::member_get(handle_recent_pages),
+        )
         .route("/api/steep", post(handle_steep))
         .route("/api/distill", post(handle_distill))
         .route("/api/distill/{page_id}", post(handle_redistill))
@@ -67,16 +73,31 @@ pub use wenlan_types::responses::HealthResponse;
 /// GET /api/health - Health check endpoint
 pub async fn handle_health(
     State(state): State<Arc<RwLock<ServerState>>>,
-) -> Result<Json<HealthResponse>, ServerError> {
+    headers: HeaderMap,
+) -> Result<
+    crate::page_routes::PageResponse<HealthResponse, wenlan_core::member_view::MemberHealth>,
+    ServerError,
+> {
+    use crate::page_routes::PageResponse;
     let s = state.read().await;
     let db_initialized = s.db.is_some();
     let root = s.presence_root.clone();
     drop(s);
 
-    Ok(Json(HealthResponse {
+    let version = wenlan_core::version().to_string();
+    if !crate::team_actor::can_read_private_memories(&headers) {
+        return Ok(PageResponse::Member(
+            wenlan_core::member_view::MemberHealth {
+                status: "ok".into(),
+                db_initialized,
+                version,
+            },
+        ));
+    }
+    Ok(PageResponse::Local(HealthResponse {
         status: "ok".to_string(),
         db_initialized,
-        version: wenlan_core::version().to_string(),
+        version,
         data_root: root
             .as_ref()
             .map(|path| path.to_string_lossy().into_owned()),
@@ -287,6 +308,7 @@ async fn handle_search_inner(
             .await
             .map_err(|e| ServerError::SearchFailed(e.to_string()))?
     };
+    let results = with_held_for_person(&db, &headers, &req, &scope, results).await?;
 
     // Mark the caller seen (throttled, off the response path, never writes
     // trust or memory counts), so the Connections list shows a tool that only
@@ -369,6 +391,64 @@ async fn handle_search_inner(
     }))
 }
 
+/// The person's own search also finds memories on hold, each marked with
+/// why (UX-MEM-7), so they can find and decide them; every other caller,
+/// AI tools included, never gets a held memory. Held matches come after the
+/// page, in addition to it: searches have no score cutoff, so a full page
+/// would otherwise never leave room for one. They are bounded by the same
+/// `limit` (at most `limit` normal plus `limit` held results) and score below
+/// every normal result: their keyword rank is not comparable with the normal
+/// scores, so a held memory never pushes out or sorts above one Wenlan hands
+/// out.
+async fn with_held_for_person(
+    db: &wenlan_core::db::MemoryDB,
+    headers: &HeaderMap,
+    req: &SearchRequest,
+    scope: &wenlan_core::read_scope::ReadScope,
+    mut results: Vec<wenlan_types::memory::SearchResult>,
+) -> Result<Vec<wenlan_types::memory::SearchResult>, ServerError> {
+    let memories_asked = matches!(req.source_filter.as_deref(), None | Some("memory"));
+    if !memories_asked || !crate::memory_routes::caller_is_person(headers) {
+        return Ok(results);
+    }
+    // A held lookup that fails leaves the normal results as they are: the
+    // person's search never fails for the memories on hold.
+    let held = match db.search_held_memories(&req.query, req.limit, scope).await {
+        Ok(held) => held,
+        Err(error) => {
+            tracing::warn!("[search] held lookup failed, normal results only: {error}");
+            return Ok(results);
+        }
+    };
+    let lowest = results
+        .iter()
+        .map(|r| r.score)
+        .filter(|s| s.is_finite())
+        .fold(None, |low: Option<f32>, s| {
+            Some(low.map_or(s, |l| l.min(s)))
+        });
+    let held: Vec<_> = held
+        .into_iter()
+        .filter(|h| !results.iter().any(|r| r.source_id == h.source_id))
+        .enumerate()
+        .map(|(rank, mut hit)| {
+            if let Some(lowest) = lowest {
+                // Below the last normal result, still in keyword order.
+                let step = 1.0 / (rank as f32 + 2.0);
+                hit.score = if lowest > 0.0 {
+                    lowest * step
+                } else {
+                    lowest - 1.0 + step
+                };
+                hit.raw_score = hit.score;
+            }
+            hit
+        })
+        .collect();
+    results.extend(held);
+    Ok(results)
+}
+
 // ===== Context Endpoints =====
 
 fn render_brief_for_legacy(response: &wenlan_types::BriefReadResponse) -> String {
@@ -430,19 +510,24 @@ pub async fn handle_context(
     let request = wenlan_types::BriefReadRequest {
         topic,
         space: req.space,
+        item: None,
         legacy_context_limit: Some(req.max_chunks),
     };
     // `/api/context` reaches every page it serves through the Brief handler, so
     // the grant this route resolved travels with the call rather than being
     // re-derived there.
-    let Json(brief_response) = crate::brief_routes::handle_read_brief(
-        State(state),
-        headers,
-        crate::space_header::SpaceHeader(header_space),
-        view,
-        Json(request),
-    )
-    .await?;
+    let crate::page_routes::PageResponse::Local(brief_response) =
+        crate::brief_routes::handle_read_brief(
+            State(state),
+            headers,
+            crate::space_header::SpaceHeader(header_space),
+            view,
+            Json(request),
+        )
+        .await?
+    else {
+        return Err(ServerError::NotFound("Space not found".into()));
+    };
 
     let brief_context = render_brief_for_legacy(&brief_response);
     let relevant_memories = brief_response
@@ -664,6 +749,12 @@ fn distill_response_generated(response: &serde_json::Value) -> bool {
             .get("updated")
             .and_then(serde_json::Value::as_bool)
             .unwrap_or(false)
+}
+
+/// True only when more stale pages exist than the capped list returned, so a
+/// list that is exactly full (10 of 10) is not reported as cut short.
+fn stale_list_truncated(total: usize, listed: usize) -> bool {
+    total > listed
 }
 
 async fn handle_distill_inner(
@@ -917,11 +1008,20 @@ async fn handle_distill_inner(
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
 
-    // 10 is the LIMIT inside list_stale_pages_scoped. Surface a hint so the
-    // skill can tell the user to re-run instead of silently dropping rows.
-    // Read PRE-filter on purpose: the flag means "the query hit its cap", not
-    // "you were shown ten", so the adapter below must not move it.
-    let stale_truncated = stale_pages_list.len() == 10;
+    // The list is capped (STALE_PAGES_LIST_CAP) inside list_stale_pages_scoped; the true total
+    // comes from a COUNT under the same scope. `stale_truncated` is set only
+    // when more exist than were listed (a full list is not truncated). Read
+    // PRE-filter on purpose: the adapter below must not move either number.
+    let stale_total = db
+        .count_stale_pages_scoped(
+            "source_updated",
+            stale_entity_filter.as_deref(),
+            stale_space_filter.as_deref(),
+        )
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?
+        .max(stale_pages_list.len());
+    let stale_truncated = stale_list_truncated(stale_total, stale_pages_list.len());
 
     // The payload quotes page prose -- title, summary, and `stale_reason`, which
     // names why the page changed -- and hands out `source_memory_ids` on top, so
@@ -1002,6 +1102,7 @@ async fn handle_distill_inner(
         "pending": filtered_pending,
         "stale_pages": stale_pages_payload,
         "stale_truncated": stale_truncated,
+        "stale_total": stale_total,
         "orphan_topics": orphan_topics,
         "clusters_found": result.pending.len(),
     });
@@ -1186,10 +1287,17 @@ pub async fn handle_recent_retrievals(
 /// GET /api/pages/recent-changes - Recent page created/revised events.
 pub async fn handle_recent_page_changes(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     view: crate::truth_guard::TruthView,
     axum::extract::Query(q): axum::extract::Query<RecentLimitQuery>,
-) -> Result<Json<Vec<wenlan_types::PageChange>>, ServerError> {
+) -> Result<
+    crate::page_routes::PageResponse<
+        Vec<wenlan_types::PageChange>,
+        Vec<wenlan_core::member_view::MemberChange>,
+    >,
+    ServerError,
+> {
     let limit = q.limit.unwrap_or(10).clamp(1, 100);
     let db = {
         let s = state.read().await;
@@ -1197,6 +1305,15 @@ pub async fn handle_recent_page_changes(
     };
     let db = db.ok_or(ServerError::DbNotInitialized)?;
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    if !crate::team_actor::can_read_private_memories(&headers) {
+        let changes = db.list_recent_shared_page_changes(limit, &scope).await?;
+        let changes =
+            wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, changes, |change| {
+                change.page_id.as_str()
+            })
+            .await?;
+        return Ok(crate::page_routes::PageResponse::Member(changes));
+    }
     let changes = db
         .list_recent_changes_scoped(limit, &scope)
         .await
@@ -1210,27 +1327,39 @@ pub async fn handle_recent_page_changes(
         })
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
-    Ok(Json(changes))
+    Ok(crate::page_routes::PageResponse::Local(changes))
 }
 
 /// GET /api/pages/recent — top-N page activity with badge deltas.
 /// `since_ms` scopes badge derivation only; the feed is always top-N by recency.
 pub async fn handle_recent_pages(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     view: crate::truth_guard::TruthView,
     axum::extract::Query(q): axum::extract::Query<crate::memory_routes::RecentActivityQuery>,
-) -> Result<Json<Vec<wenlan_types::RecentActivityItem>>, ServerError> {
+) -> Result<
+    crate::page_routes::PageResponse<
+        Vec<wenlan_types::RecentActivityItem>,
+        Vec<wenlan_core::member_view::MemberActivity>,
+    >,
+    ServerError,
+> {
     let db = {
         let s = state.read().await;
         s.db.as_ref().cloned()
     };
     let db = db.ok_or(ServerError::DbNotInitialized)?;
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
-    let mut items = db
-        .list_recent_pages_with_badges_scoped(q.limit.unwrap_or(10), q.since_ms, &scope)
-        .await
-        .map_err(|e| ServerError::Internal(e.to_string()))?;
+    let limit = q.limit.unwrap_or(10);
+    let private = crate::team_actor::can_read_private_memories(&headers);
+    let mut items = if private {
+        db.list_recent_pages_with_badges_scoped(limit, q.since_ms, &scope)
+            .await
+    } else {
+        db.list_recent_shared_pages(limit, q.since_ms, &scope).await
+    }
+    .map_err(|e| ServerError::Internal(e.to_string()))?;
     // The feed interleaves pages and memories under one `id` field, so only the
     // page rows may be keyed on it -- a memory source_id carries no truth state
     // and would read as unsupported, dropping memories that this contract says
@@ -1250,7 +1379,16 @@ pub async fn handle_recent_pages(
     items.retain(|item| {
         item.kind != wenlan_types::memory::ActivityKind::Page || visible.contains(&item.id)
     });
-    Ok(Json(items))
+    if private {
+        Ok(crate::page_routes::PageResponse::Local(items))
+    } else {
+        Ok(crate::page_routes::PageResponse::Member(
+            items
+                .into_iter()
+                .map(wenlan_core::member_view::MemberActivity::new)
+                .collect(),
+        ))
+    }
 }
 
 /// POST /api/llm/test — probe an OpenAI-compatible LLM endpoint with a 1-shot prompt.
@@ -1903,7 +2041,14 @@ mod chat_context_tests {
 
 #[cfg(test)]
 mod distill_request_tests {
-    use super::DistillRequest;
+    use super::{stale_list_truncated, DistillRequest};
+
+    #[test]
+    fn stale_list_is_truncated_only_when_more_exist_than_listed() {
+        assert!(!stale_list_truncated(10, 10), "exactly 10 is not cut short");
+        assert!(!stale_list_truncated(3, 3));
+        assert!(stale_list_truncated(49, 10));
+    }
 
     #[test]
     fn distill_request_deserializes_force() {
@@ -3097,6 +3242,7 @@ mod context_page_selection_tests {
 
     fn make_page(id: &str, source_ids: &[&str], relevance_score: f32, review_status: &str) -> Page {
         Page {
+            matched_section: None,
             id: id.to_string(),
             title: id.to_string(),
             summary: None,

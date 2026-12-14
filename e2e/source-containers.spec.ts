@@ -43,6 +43,8 @@ for (const cfg of [
         if (failDirectory && args.path === "/fixture/Research") throw new Error("Folder temporarily unavailable");
         return directories[args.path] ?? [];
       }
+      // Like the real reader: a folder is not a text file.
+      if (command === "read_text_file" && args.path in directories) throw new Error("Is a directory");
       if (command === "read_text_file") return "# Slow reading\n\nFull local-file text, including the final paragraph beyond indexed passages.\n\n> Read with a question.\n\n- Keep the context\n- Revisit the source\n\n## Next step\n\nThe final paragraph remains readable.";
       if (command === "sync_registered_source") return { files_found: 2, ingested: 0, skipped: 2, errors: 0 };
       if (command === "plugin:dialog|open") return null;
@@ -103,7 +105,7 @@ for (const cfg of [
     await expect(root.locator(".source-library-row")).toContainText("Slow reading.md");
     await root.getByRole("searchbox", { name: t.sourceLibrary.search, exact: true }).fill("");
     await root.getByRole("searchbox", { name: t.sourceLibrary.search, exact: true }).fill("Reading Vault");
-    await root.getByRole("button", { name: /Reading Vault/ }).click();
+    await root.getByRole("button", { name: /^(?!More for)(?!.*的更多操作).*Reading Vault/ }).click();
     const container = page.locator(".source-container-workspace").first();
     await expect(container.locator(".source-library-row")).toHaveCount(2);
     await expect(page.locator(".source-folder-tree")).toHaveCount(0);
@@ -178,14 +180,12 @@ for (const cfg of [
     await container.locator(".source-collection-breadcrumbs").getByRole("button", { name: t.sourceContainer.root, exact: true }).click();
     await page.getByRole("button", { name: t.sourceLibrary.add, exact: true }).click();
     const addMenu = page.getByRole("dialog", { name: t.sourceAccess.addTitle, exact: true });
-    await expect(addMenu.locator(".source-add-option").filter({ hasText: t.sourceAccess.obsidian })).toHaveCount(1);
+    // Four ways in; an Obsidian vault or Logseq graph comes in as a folder.
+    await expect(addMenu.locator(".source-add-option")).toHaveCount(4);
+    await expect(addMenu.locator(".source-add-option").filter({ hasText: t.sourceAccess.folder })).toContainText("Obsidian");
     await capture("add-source-menu.png");
-    await addMenu.getByRole("button", { name: new RegExp(t.sourceAccess.obsidian) }).click();
-    const linkVault = page.getByRole("dialog", { name: t.sourceAccess.linkTitle, exact: true });
-    await expect(linkVault).toBeVisible();
-    await linkVault.getByRole("button", { name: t.sourceAccess.linkOther, exact: true }).click();
+    await addMenu.getByRole("button", { name: new RegExp(`^${t.sourceAccess.folder}`) }).click();
     await expect.poll(() => calls.filter(c => c.command === "plugin:dialog|open").at(-1)?.args.options).toMatchObject({ directory: true, multiple: false });
-    await expect(linkVault).toBeVisible();
     await page.keyboard.press("Escape");
     expect(errors.pageErrors).toEqual([]);
     expect(errors.consoleErrors).toEqual([]);

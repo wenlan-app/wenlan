@@ -18,6 +18,7 @@ import {
   Funnel,
   Plus,
   SlidersHorizontal,
+  X,
 } from "@phosphor-icons/react";
 import {
   ATLAS_CONTROL_INSETS,
@@ -39,7 +40,7 @@ import AtlasInspector from "./AtlasInspector";
 import AtlasSelect from "./AtlasSelect";
 import AtlasTooltip from "./AtlasTooltip";
 import { entityTypeHidden, filterGraphEntityTypes } from "../../lib/graph/typeFilter";
-import { getKnowledgeGraph, getOldMemoryPass, listThingNightPoints, undoNights, undoOldMemoryPass } from "../../lib/tauri";
+import { getKnowledgeGraph, getOldMemoryPass, listSpaces, listThingNightPoints, undoNights, undoOldMemoryPass } from "../../lib/tauri";
 import { SteepMoon } from "./things/ThingSteeped";
 import {
   growMs,
@@ -349,6 +350,8 @@ function targetForNode(nodeId: string): AtlasNodeTarget {
 
 interface AtlasViewProps {
   onNodeClick?: (target: AtlasNodeTarget) => void;
+  /** Open a page with its mind map showing. */
+  onOpenMindMap?: (pageId: string) => void;
   // Initial framing: center this entity with its neighborhood emphasized
   // (EntityDetail's overlay "Atlas" mode). Applied instantly on mount — a
   // starting frame, not a transition — so no camera animation.
@@ -357,6 +360,9 @@ interface AtlasViewProps {
   focusPageId?: string;
   /** Open at this thing's 這件事 stop (from its page's 「在大图上看」). */
   focusThingId?: string;
+  /** Opens on this Space alone with its regions drawn (the Space page's
+   *  "Show on the big map"). Both stay changeable in Display. */
+  focusSpace?: string;
   /** Home's "Replay" (UX-GRAPH-6): the press it answers. The map plays last
    *  night once for it, 300 ms after its first paint. */
   replay?: number;
@@ -411,7 +417,7 @@ const measureLabel = (text: string): number => {
 };
 const GHOST_FALLBACK_RADIUS = 5;
 
-export default function AtlasView({ onNodeClick, focusEntityId, focusPageId, focusThingId, replay: replayPress, onBack, onOpenTopics }: AtlasViewProps) {
+export default function AtlasView({ onNodeClick, onOpenMindMap, focusEntityId, focusPageId, focusThingId, focusSpace, replay: replayPress, onBack, onOpenTopics }: AtlasViewProps) {
   const { t } = useTranslation();
   const effectiveFocusId = focusPageId ? pageNodeId(focusPageId) : focusEntityId;
   const palette = useGraphPalette();
@@ -466,6 +472,8 @@ export default function AtlasView({ onNodeClick, focusEntityId, focusPageId, foc
   const thingArrivalDoneRef = useRef(false);
   const overviewRef = useRef<AtlasViewpoint | null>(null);
   const openingRatioRef = useRef(1);
+  /** The handed-off page this view has already centred on and picked. */
+  const focusAppliedRef = useRef<string | null>(null);
   const focusNodeRef = useRef<(id: string) => void>(() => {});
   const returnToMapRef = useRef<() => void>(() => {});
   // A picked thing's zoom stop (UX-CHAT-5), and where the last paint put each
@@ -542,7 +550,7 @@ export default function AtlasView({ onNodeClick, focusEntityId, focusPageId, foc
   const [excludedTypes, setExcludedTypes] = useState<Set<string>>(() => new Set());
   const excludedTypesRef = useRef<ReadonlySet<string>>(excludedTypes);
   excludedTypesRef.current = excludedTypes;
-  const [spaceFilter, setSpaceFilter] = useState<string | null>(null);
+  const [spaceFilter, setSpaceFilter] = useState<string | null>(focusSpace ?? null);
 
   // Which node kinds are drawn. Wiki pages and entities on, memories off by
   // default: memories outnumber everything else and bury the map. Persisted
@@ -587,10 +595,19 @@ export default function AtlasView({ onNodeClick, focusEntityId, focusPageId, foc
   // a partial read. Keyed on ALL known spaces regardless of spaceFilter, so
   // one space's trouble stays visible while another is being viewed; the
   // unscoped half of the badge is read off the filtered model instead (below).
+  // Only Spaces that still exist have a map to read: an entity can keep the
+  // name of a Space that was since removed or renamed, and asking for that
+  // name is refused ("unknown Space") on every refresh.
+  const registeredSpaces = useQuery({ queryKey: ["spaces"], queryFn: listSpaces });
+  const mappedSpaces = useMemo(() => {
+    if (!registeredSpaces.data) return [];
+    const known = new Set(registeredSpaces.data.map((space) => space.name));
+    return spaces.filter((space) => known.has(space));
+  }, [registeredSpaces.data, spaces]);
   const { data: cartographyBySpace = EMPTY_CARTOGRAPHY } = useQuery({
-    queryKey: ["constellation-cartography", spaces],
-    queryFn: () => fetchCartographyForSpaces(spaces),
-    enabled: spaces.length > 0,
+    queryKey: ["constellation-cartography", mappedSpaces],
+    queryFn: () => fetchCartographyForSpaces(mappedSpaces),
+    enabled: mappedSpaces.length > 0,
     refetchInterval: 120_000,
   });
   // Scoping filters the model INPUTS: the space's own entities and memories,
@@ -791,8 +808,8 @@ export default function AtlasView({ onNodeClick, focusEntityId, focusPageId, foc
   // The count line keeps reporting regions either way.
   // Ref mirror so the sigma mount effect (which recreates the overlay per
   // model) can apply the current choice without re-running on toggle.
-  const [showRegions, setShowRegions] = useState(false);
-  const showRegionsRef = useRef(false);
+  const [showRegions, setShowRegions] = useState(!!focusSpace);
+  const showRegionsRef = useRef(!!focusSpace);
   // "Working on": every active thing with its steeped points, not only the
   // picked one. Off by default so the map opens clean; the choice is kept.
   const [showWorking, setShowWorking] = useState<boolean>(() => {
@@ -2416,8 +2433,31 @@ export default function AtlasView({ onNodeClick, focusEntityId, focusPageId, foc
     camera.on("updated", onCameraUpdated);
     // Entry framing is instantaneous. Entity overlays retain neighborhood
     // emphasis; page handoffs only move the camera in the whole graph.
-    if (!restored && effectiveFocusId && graph.hasNode(effectiveFocusId)) {
+    // A page handoff lands once per page, even on a rebuild that restored a
+    // saved view (a later fetch rebuilds the map; the restored camera then
+    // looked at wherever the first build left it, not at the page). The page
+    // is also picked, so its name shows and its links light, as a click does.
+    const handoff = !!focusPageId && !!effectiveFocusId && focusAppliedRef.current !== effectiveFocusId;
+    if (effectiveFocusId && graph.hasNode(effectiveFocusId) && (!restored || handoff)) {
       if (!focusPageId) hoverStateRef.current = hoverStateFor(graph, effectiveFocusId);
+      else if (handoff) {
+        focusAppliedRef.current = effectiveFocusId;
+        // Where the inspector docks beside the map it can be open at once. On
+        // a narrow window it would cover the whole map and the search, so the
+        // page is only centred and named there.
+        if (window.innerWidth > 980) {
+          if (!selectedRef.current) overviewRef.current = captureAtlasViewpoint(renderer, graph);
+          selectedRef.current = effectiveFocusId;
+          setSelectedId(effectiveFocusId);
+          setSelectedThing(null);
+        }
+      }
+      // Every setSetting above only schedules a refresh, but it already
+      // re-indexes the nodes at once, so until sigma next renders their display
+      // data holds the raw layout coordinates, not the framed ones the camera
+      // speaks. Render now, or the camera is sent to a raw coordinate far off
+      // the map and nothing is drawn.
+      renderer.refresh();
       const display = renderer.getNodeDisplayData(effectiveFocusId);
       // Page handoffs use the same camera zoom as a filter result. Other
       // nodes and connections stay in the graph, including distant groups.
@@ -2832,6 +2872,8 @@ export default function AtlasView({ onNodeClick, focusEntityId, focusPageId, foc
   // Entities are the exception and always report, zero included — the round-1
   // line did, and "0 entities" is the honest answer to an empty entity layer.
   const countLine = [
+    // A map scoped to one Space says which, so it does not read as everything.
+    ...(spaceFilter ? [spaceFilter] : []),
     ...(layers.page && pageCount > 0 ? [t("atlas.countPages", { count: pageCount })] : []),
     ...(layers.entity ? [t("atlas.countEntities", { count: entityCount })] : []),
     ...(layers.memory && memoryCount > 0
@@ -2864,7 +2906,7 @@ export default function AtlasView({ onNodeClick, focusEntityId, focusPageId, foc
     <div className="atlas-canvas-shell">
       <div ref={containerRef} data-testid="atlas-view" className="atlas-canvas" />
 
-      <div className="atlas-top-controls">
+      <div className={`atlas-top-controls${spaceFilter ? " has-space" : ""}`}>
         {onBack && (
           <WorkspaceBackButton
             type="button"
@@ -2878,6 +2920,22 @@ export default function AtlasView({ onNodeClick, focusEntityId, focusPageId, foc
         <div className="atlas-search-control">
           <div className={`collection-search atlas-search-field${searchFocused ? " is-focused" : ""}`}>
             <Funnel size={18} aria-hidden="true" />
+            {/* A map scoped to one Space names it inside the filter, so the
+                filter reads as "within this Space"; the cross goes back to all. */}
+            {spaceFilter && (
+              <div className="atlas-space-chip" data-testid="atlas-space-chip">
+                <span className="atlas-space-chip-name" title={spaceFilter}>{spaceFilter}</span>
+                <button
+                  type="button"
+                  className="atlas-space-chip-clear"
+                  aria-label={t("atlas.spaceShowAll")}
+                  title={t("atlas.spaceShowAll")}
+                  onClick={() => setSpaceFilter(null)}
+                >
+                  <X size={12} weight="bold" aria-hidden="true" />
+                </button>
+              </div>
+            )}
             <input
               className="collection-search-input"
               ref={searchInputRef}
@@ -3117,7 +3175,8 @@ export default function AtlasView({ onNodeClick, focusEntityId, focusPageId, foc
       {selectedNode && <AtlasInspector key={selectedNode.id} node={selectedNode} neighbors={selectedNeighbors}
         edges={filteredModel.edges.filter((edge) => edge.source === selectedNode.id || edge.target === selectedNode.id)}
         onSelect={focusEntity} onClose={returnToMap}
-        onOpen={onNodeClick ? () => onNodeClick(targetForNode(selectedNode.id)) : undefined} />}
+        onOpen={onNodeClick ? () => onNodeClick(targetForNode(selectedNode.id)) : undefined}
+        onOpenMindMap={onOpenMindMap && pageIdOf(selectedNode.id) !== null ? () => onOpenMindMap(pageIdOf(selectedNode.id)!) : undefined} />}
 
       <div className="atlas-camera-controls" role="group" aria-label={t("atlas.cameraControls")}>
         <AtlasTooltip content={t("atlas.zoomOut")}>

@@ -22,9 +22,13 @@
 //!     agent: <AI tool, when kind is ai and it is known>
 //!   ts: <when it was written; for display, and to pick between two
 //!        versions written at the same time>
+//!   device: <the library: the computer that wrote it>
 //!   archived: true   (only on a version that archives the page)
 //! ---
 //! ```
+//!
+//! A version of the whole library (`Scope::Library`) also carries the page's
+//! Space in a `space` key beside `shared`, left out for an Unfiled page.
 //!
 //! A version's content is its title (the page's own `title` key), its body
 //! and whether it archives the page ([`State`]): a rename is a new version
@@ -47,14 +51,39 @@ use crate::store::format::page::{self, PageFile};
 /// The frontmatter key that holds a version's sharing facts.
 const SHARED_KEY: &str = "shared";
 
+/// The frontmatter key of a library version's Space (see `Scope::Library`).
+pub const SPACE_KEY: &str = "space";
+
 /// `members/<member_id>/pages/<page_id>/<sha256>.md`.
 pub const MEMBERS_DIR: &str = "members";
 pub const PAGES_DIR: &str = "pages";
+/// `members/<member_id>/memories/<memory_id>/<sha256>.wlv` (the library only).
+pub const MEMORIES_DIR: &str = "memories";
+/// `members/<member_id>/proposals/<page_id>/<sha256>.wlv`: an AI tool's change
+/// to a locked page, waiting for a member to take it. A version file with
+/// `proposal: true`; it never takes part in picking a page's head.
+pub const PROPOSALS_DIR: &str = "proposals";
+/// `members/<member_id>/decisions/<page_id>/<sha256>.wlv`: that member took
+/// or turned down a proposal. A version file with `decides` and `decision`
+/// and an empty body.
+pub const DECISIONS_DIR: &str = "decisions";
+/// Every folder a member writes files in, as `members/<id>/<kind>/<page>/`.
+pub const KIND_DIRS: [&str; 3] = [PAGES_DIR, PROPOSALS_DIR, DECISIONS_DIR];
+
+/// A member's answer to a proposal.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Decides {
+    /// The proposal's sha.
+    pub proposal: String,
+    /// Taken (`accepted`) or turned down (`rejected`).
+    pub accepted: bool,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AuthorKind {
     Person,
     Ai,
+    Unknown,
 }
 
 impl AuthorKind {
@@ -62,6 +91,7 @@ impl AuthorKind {
         match self {
             AuthorKind::Person => "person",
             AuthorKind::Ai => "ai",
+            AuthorKind::Unknown => "unknown",
         }
     }
 
@@ -69,6 +99,7 @@ impl AuthorKind {
         match text {
             "person" => Some(AuthorKind::Person),
             "ai" => Some(AuthorKind::Ai),
+            "unknown" => Some(AuthorKind::Unknown),
             _ => None,
         }
     }
@@ -91,6 +122,19 @@ pub struct VersionMeta {
     pub ts: String,
     /// The version archives the page.
     pub archived: bool,
+    /// The page is locked for review: an AI tool's change to it waits for a
+    /// member to take it. Old versions without the key read as unlocked.
+    pub locked: bool,
+    /// The file is a proposal, not a version (see [`PROPOSALS_DIR`]).
+    pub proposal: bool,
+    /// The file is a decision on a proposal (see [`DECISIONS_DIR`]).
+    pub decides: Option<Decides>,
+    /// The library: the computer that wrote the version (its id in
+    /// `space.json`). Older versions have none.
+    pub device: Option<String>,
+    /// Host-issued witness for the page's current continuous stay in a
+    /// shared Space. Member edits inherit it from their parent version.
+    pub stay: Option<String>,
 }
 
 /// What two versions, or a version and the page here, are compared by.
@@ -99,6 +143,10 @@ pub struct State {
     pub title: String,
     pub body_digest: String,
     pub archived: bool,
+    /// The page's Space, for the library only: [`PageVersion::state`] and a
+    /// Space or page share leave it `None`.
+    pub space: Option<String>,
+    pub locked: bool,
 }
 
 /// A version read from the folder.
@@ -117,6 +165,17 @@ impl PageVersion {
             title: self.page.title.clone(),
             body_digest: self.meta.body_digest.clone(),
             archived: self.meta.archived,
+            locked: self.meta.locked,
+            space: None,
+        }
+    }
+
+    /// The Space a library version names (its frontmatter `space`; none for
+    /// a page that was Unfiled).
+    pub fn space(&self) -> Option<&str> {
+        match self.page.other.get(SPACE_KEY) {
+            Some(serde_yaml::Value::String(space)) => Some(space.as_str()),
+            _ => None,
         }
     }
 }
@@ -125,19 +184,58 @@ pub fn sha256_hex(bytes: &[u8]) -> String {
     format!("{:x}", Sha256::digest(bytes))
 }
 
+/// Stable for one page incarnation's continuous membership in one Space.
+pub fn stay_token(incarnation: &str, space_id: &str, stay_start_version: i64) -> String {
+    sha256_hex(
+        format!("wenlan-space-stay-v1\0{incarnation}\0{space_id}\0{stay_start_version}").as_bytes(),
+    )
+}
+
 /// The digest two versions are compared by: the page's text.
 pub fn body_digest(body: &str) -> String {
     sha256_hex(body.as_bytes())
 }
 
-/// A version file's name, `<sha256>.md`, when `name` is one.
+/// The extension version files are written with. Not `.md`, so an AI tool
+/// browsing a shared folder (a Drive connector) does not take the history
+/// of a page for notes and answer from an old version.
+pub const VERSION_EXT: &str = "wlv";
+/// The extension older Wenlans wrote; still read.
+const OLD_VERSION_EXT: &str = "md";
+
+/// A version file's name, `<sha256>.wlv` (or `<sha256>.md` as older
+/// Wenlans wrote), when `name` is one.
 pub fn version_sha(name: &str) -> Option<&str> {
-    let sha = name.strip_suffix(".md")?;
+    let (sha, ext) = name.rsplit_once('.')?;
+    if ext != VERSION_EXT && ext != OLD_VERSION_EXT {
+        return None;
+    }
     (sha.len() == 64
         && sha
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
     .then_some(sha)
+}
+
+/// The file name a version with `sha` is written under.
+pub fn version_file_name(sha: &str) -> String {
+    format!("{sha}.{VERSION_EXT}")
+}
+
+/// Whether the version file at `path`, under either extension, is there.
+pub fn version_file_exists(path: &Path) -> bool {
+    path.exists()
+        || [VERSION_EXT, OLD_VERSION_EXT]
+            .iter()
+            .any(|ext| path.with_extension(ext).exists())
+}
+
+/// A version file's path with no extension, so the same version under the
+/// old and new name compares equal.
+pub fn version_key(path: &str) -> &str {
+    path.strip_suffix(&format!(".{VERSION_EXT}"))
+        .or_else(|| path.strip_suffix(&format!(".{OLD_VERSION_EXT}")))
+        .unwrap_or(path)
 }
 
 /// A name that is safe as one folder name on every platform: a page or
@@ -179,8 +277,31 @@ pub fn render(page: &PageFile, meta: &VersionMeta) -> String {
     shared.insert(key("body_digest"), text(&meta.body_digest));
     shared.insert(key("author"), serde_yaml::Value::Mapping(author));
     shared.insert(key("ts"), text(&meta.ts));
+    if let Some(device) = &meta.device {
+        shared.insert(key("device"), text(device));
+    }
+    if let Some(stay) = &meta.stay {
+        shared.insert(key("stay"), text(stay));
+    }
     if meta.archived {
         shared.insert(key("archived"), serde_yaml::Value::Bool(true));
+    }
+    if meta.locked {
+        shared.insert(key("locked"), serde_yaml::Value::Bool(true));
+    }
+    if meta.proposal {
+        shared.insert(key("proposal"), serde_yaml::Value::Bool(true));
+    }
+    if let Some(decides) = &meta.decides {
+        shared.insert(key("decides"), text(&decides.proposal));
+        shared.insert(
+            key("decision"),
+            text(if decides.accepted {
+                "accepted"
+            } else {
+                "rejected"
+            }),
+        );
     }
 
     let mut page = page.clone();
@@ -190,7 +311,7 @@ pub fn render(page: &PageFile, meta: &VersionMeta) -> String {
     page::render(&page)
 }
 
-fn invalid(why: impl Into<String>) -> WenlanError {
+pub(super) fn invalid(why: impl Into<String>) -> WenlanError {
     WenlanError::Validation(why.into())
 }
 
@@ -225,7 +346,11 @@ pub fn parse(name: &str, bytes: &[u8]) -> Result<PageVersion, WenlanError> {
         kind: scalar(author, "kind")
             .as_deref()
             .and_then(AuthorKind::parse)
-            .ok_or_else(|| invalid(format!("{name}: author kind is not person or ai")))?,
+            .ok_or_else(|| {
+                invalid(format!(
+                    "{name}: author kind must be person, ai, or unknown"
+                ))
+            })?,
         agent: scalar(author, "agent"),
     };
     let merged = match shared.get("merged") {
@@ -244,10 +369,37 @@ pub fn parse(name: &str, bytes: &[u8]) -> Result<PageVersion, WenlanError> {
             .ok_or_else(|| invalid(format!("{name}: no body_digest")))?,
         author,
         ts: scalar(&shared, "ts").unwrap_or_default(),
+        device: scalar(&shared, "device"),
+        stay: scalar(&shared, "stay"),
         archived: match shared.get("archived") {
             None => false,
             Some(serde_yaml::Value::Bool(archived)) => *archived,
             Some(_) => return Err(invalid(format!("{name}: archived is not true or false"))),
+        },
+        locked: match shared.get("locked") {
+            None => false,
+            Some(serde_yaml::Value::Bool(locked)) => *locked,
+            Some(_) => return Err(invalid(format!("{name}: locked is not true or false"))),
+        },
+        proposal: match shared.get("proposal") {
+            None => false,
+            Some(serde_yaml::Value::Bool(proposal)) => *proposal,
+            Some(_) => return Err(invalid(format!("{name}: proposal is not true or false"))),
+        },
+        decides: match scalar(&shared, "decides") {
+            None => None,
+            Some(proposal) => Some(Decides {
+                proposal,
+                accepted: match scalar(&shared, "decision").as_deref() {
+                    Some("accepted") => true,
+                    Some("rejected") => false,
+                    _ => {
+                        return Err(invalid(format!(
+                            "{name}: decision is not accepted or rejected"
+                        )))
+                    }
+                },
+            }),
         },
     };
     if meta.body_digest != body_digest(&page.body) {
@@ -264,43 +416,73 @@ pub fn parse(name: &str, bytes: &[u8]) -> Result<PageVersion, WenlanError> {
 /// other version was written over), and the one every member picks among
 /// them.
 #[derive(Debug)]
-pub struct Head<'a> {
-    pub winner: &'a PageVersion,
-    pub leaves: Vec<&'a PageVersion>,
+pub struct Head<'a, T = PageVersion> {
+    pub winner: &'a T,
+    pub leaves: Vec<&'a T>,
 }
 
-fn ts_key(ts: &str) -> Option<chrono::DateTime<chrono::Utc>> {
+/// What [`head_of`] needs of a version: a page version, or a memory
+/// version (`memories`), which share the parent graph and the pick.
+pub trait Versioned {
+    fn sha(&self) -> &str;
+    fn parents(&self) -> Vec<&str>;
+    fn ts(&self) -> &str;
+    /// A person made this version (not an AI tool). Between edits made at
+    /// the same time, a person's wins over an AI's.
+    fn by_person(&self) -> bool;
+}
+
+impl Versioned for PageVersion {
+    fn sha(&self) -> &str {
+        &self.sha
+    }
+    fn parents(&self) -> Vec<&str> {
+        self.meta
+            .parent
+            .iter()
+            .chain(self.meta.merged.iter())
+            .map(String::as_str)
+            .collect()
+    }
+    fn ts(&self) -> &str {
+        &self.meta.ts
+    }
+    fn by_person(&self) -> bool {
+        self.meta.author.kind == AuthorKind::Person
+    }
+}
+
+pub(crate) fn ts_key(ts: &str) -> Option<chrono::DateTime<chrono::Utc>> {
     chrono::DateTime::parse_from_rfc3339(ts)
         .ok()
         .map(|at| at.with_timezone(&chrono::Utc))
 }
 
 /// The head of `versions` (one page's versions from every member). Two or
-/// more leaves are edits made at the same time: the later `ts` wins, and the
-/// larger sha when they tie, so every member picks the same one.
+/// more leaves are edits made at the same time: a person's wins over an AI
+/// tool's, then the later `ts`, then the larger sha, so every member picks
+/// the same one.
 pub fn head(versions: &[PageVersion]) -> Option<Head<'_>> {
+    head_of(versions)
+}
+
+/// [`head`] for any kind of version.
+pub fn head_of<T: Versioned>(versions: &[T]) -> Option<Head<'_, T>> {
     let replaced: HashSet<&str> = versions
         .iter()
-        .flat_map(|version| {
-            version
-                .meta
-                .parent
-                .iter()
-                .chain(version.meta.merged.iter())
-                .map(String::as_str)
-        })
+        .flat_map(|version| version.parents())
         .collect();
-    let mut leaves: Vec<&PageVersion> = versions
+    let mut leaves: Vec<&T> = versions
         .iter()
-        .filter(|version| !replaced.contains(version.sha.as_str()))
+        .filter(|version| !replaced.contains(version.sha()))
         .collect();
     if leaves.is_empty() {
         // Only a forged cycle has no leaf; still pick one the same way.
         leaves = versions.iter().collect();
     }
     leaves.sort_by(|a, b| {
-        (ts_key(&a.meta.ts), &a.sha)
-            .cmp(&(ts_key(&b.meta.ts), &b.sha))
+        (a.by_person(), ts_key(a.ts()), a.sha())
+            .cmp(&(b.by_person(), ts_key(b.ts()), b.sha()))
             .reverse()
     });
     Some(Head {
@@ -313,12 +495,26 @@ pub fn head(versions: &[PageVersion]) -> Option<Head<'_>> {
 #[derive(Debug, Default)]
 pub struct FolderRead {
     pub pages: HashMap<String, Vec<PageVersion>>,
+    /// Proposals by page (see [`PROPOSALS_DIR`]).
+    pub proposals: HashMap<String, Vec<PageVersion>>,
+    /// Decisions by page (see [`DECISIONS_DIR`]).
+    pub decisions: HashMap<String, Vec<PageVersion>>,
     /// Files that are not whole versions yet: a cloud placeholder
     /// (`.<name>.icloud`), a file still arriving, or a damaged one.
     pub skipped: u32,
 }
 
-fn sub_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
+/// `<name>` when `name` is `<name> (N)`: the second folder Google Drive
+/// keeps when two computers made the same new folder before seeing each
+/// other's. Its versions are read as the folder's own (their names are
+/// their sha, so the two never hold different files under one name).
+fn drive_copy_of(name: &str) -> Option<&str> {
+    let (base, rest) = name.rsplit_once(" (")?;
+    let number = rest.strip_suffix(')')?;
+    (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit())).then_some(base)
+}
+
+pub(crate) fn sub_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
     let Ok(entries) = std::fs::read_dir(dir) else {
         return Vec::new();
     };
@@ -326,6 +522,7 @@ fn sub_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
         .flatten()
         .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
         .filter_map(|entry| Some((entry.file_name().into_string().ok()?, entry.path())))
+        .map(|(name, path)| (drive_copy_of(&name).unwrap_or(&name).to_string(), path))
         .filter(|(name, _)| is_safe_id(name))
         .collect();
     out.sort();
@@ -334,13 +531,46 @@ fn sub_dirs(dir: &Path) -> Vec<(String, PathBuf)> {
 
 /// Reads every member's versions. A file that cannot be read is skipped and
 /// counted; reading goes on.
+/// Proposals and decisions that cannot be read yet are not counted: only
+/// a version not read yet holds back writing over a page.
 pub fn read_folder(folder: &Path) -> FolderRead {
+    read_folder_pages(folder, None)
+}
+
+/// The versions, proposals and decisions of a single page in the folder.
+pub(crate) fn read_page(folder: &Path, page_id: &str) -> FolderRead {
+    read_folder_pages(folder, Some(page_id))
+}
+
+fn read_folder_pages(folder: &Path, page_id: Option<&str>) -> FolderRead {
     let mut read = FolderRead::default();
     let mut seen = HashSet::new();
     for (member, member_dir) in sub_dirs(&folder.join(MEMBERS_DIR)) {
-        for (page_id, page_dir) in sub_dirs(&member_dir.join(PAGES_DIR)) {
+        for kind in KIND_DIRS {
+            read_kind(&mut read, &mut seen, &member, &member_dir, kind, page_id);
+        }
+    }
+    read
+}
+
+/// A file read from `kind` is taken only when it is that kind of file: a
+/// proposal or decision filed under `pages/` must never become a page's head.
+fn read_kind(
+    read: &mut FolderRead,
+    seen: &mut HashSet<String>,
+    member: &str,
+    member_dir: &Path,
+    kind: &str,
+    target: Option<&str>,
+) {
+    let counts = kind == PAGES_DIR;
+    {
+        for (page_id, page_dir) in sub_dirs(&member_dir.join(kind)) {
+            if target.is_some_and(|target| target != page_id) {
+                continue;
+            }
             let Ok(entries) = std::fs::read_dir(&page_dir) else {
-                read.skipped += 1;
+                read.skipped += u32::from(counts);
                 continue;
             };
             for entry in entries.flatten() {
@@ -348,7 +578,7 @@ pub fn read_folder(folder: &Path) -> FolderRead {
                     continue;
                 };
                 if name.ends_with(".icloud") {
-                    read.skipped += 1;
+                    read.skipped += u32::from(counts);
                     continue;
                 }
                 if version_sha(&name).is_none() {
@@ -361,25 +591,43 @@ pub fn read_folder(folder: &Path) -> FolderRead {
                 match version {
                     Ok(version)
                         if version.page.id.as_deref() == Some(page_id.as_str())
-                            && version.meta.author.member == member =>
+                            && version.meta.author.member == member
+                            && file_kind(&version.meta) == kind =>
                     {
                         if seen.insert(version.sha.clone()) {
-                            read.pages.entry(page_id.clone()).or_default().push(version);
+                            let into = match kind {
+                                PROPOSALS_DIR => &mut read.proposals,
+                                DECISIONS_DIR => &mut read.decisions,
+                                _ => &mut read.pages,
+                            };
+                            into.entry(page_id.clone()).or_default().push(version);
                         }
                     }
                     Ok(_) => {
-                        log::warn!("[shared_space] {name} is filed under another page or member");
-                        read.skipped += 1;
+                        log::warn!(
+                            "[shared_space] {name} is filed under another page, member or kind"
+                        );
+                        read.skipped += u32::from(counts);
                     }
                     Err(error) => {
                         log::debug!("[shared_space] skipping {name}: {error}");
-                        read.skipped += 1;
+                        read.skipped += u32::from(counts);
                     }
                 }
             }
         }
     }
-    read
+}
+
+/// The folder a file with `meta` belongs in.
+pub fn file_kind(meta: &VersionMeta) -> &'static str {
+    if meta.decides.is_some() {
+        DECISIONS_DIR
+    } else if meta.proposal {
+        PROPOSALS_DIR
+    } else {
+        PAGES_DIR
+    }
 }
 
 /// Writes one version under `members/<member>/pages/<page_id>/`. Written to
@@ -392,21 +640,43 @@ pub fn write_version(
     page_id: &str,
     text: &str,
 ) -> Result<(String, bool), WenlanError> {
+    write_file(folder, member, PAGES_DIR, page_id, text)
+}
+
+/// [`write_version`] for the versions of `kind` (`pages`, `memories`).
+pub(super) fn write_version_under(
+    folder: &Path,
+    kind: &str,
+    member: &str,
+    id: &str,
+    text: &str,
+) -> Result<(String, bool), WenlanError> {
+    write_file(folder, member, kind, id, text)
+}
+
+/// [`write_version`] into `kind` (one of [`KIND_DIRS`], or the library's
+/// [`MEMORIES_DIR`]).
+pub fn write_file(
+    folder: &Path,
+    member: &str,
+    kind: &str,
+    id: &str,
+    text: &str,
+) -> Result<(String, bool), WenlanError> {
     use std::io::Write;
-    if !is_safe_id(member) || !is_safe_id(page_id) {
+    if !KIND_DIRS.contains(&kind) && kind != MEMORIES_DIR {
+        return Err(invalid(format!("{kind} is not a shared folder kind")));
+    }
+    if !is_safe_id(member) || !is_safe_id(id) {
         return Err(invalid(format!(
-            "{member}/{page_id} is not a folder name a version can go in"
+            "{member}/{id} is not a folder name a version can go in"
         )));
     }
     let sha = sha256_hex(text.as_bytes());
-    let dir = folder
-        .join(MEMBERS_DIR)
-        .join(member)
-        .join(PAGES_DIR)
-        .join(page_id);
+    let dir = folder.join(MEMBERS_DIR).join(member).join(kind).join(id);
     std::fs::create_dir_all(&dir)?;
-    let path = dir.join(format!("{sha}.md"));
-    if path.exists() {
+    let path = dir.join(version_file_name(&sha));
+    if version_file_exists(&path) {
         return Ok((sha, false));
     }
     let mut tmp = tempfile::Builder::new()

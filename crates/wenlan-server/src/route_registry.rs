@@ -34,6 +34,7 @@ pub(crate) struct TrackedRouter<S = ()> {
     /// the truth and scope manifests: those classify response behavior, while
     /// this catches a valid route being wired to the wrong function.
     handlers: BTreeMap<(ReaderMethod, &'static str, &'static str), usize>,
+    forwarded: BTreeSet<(&'static str, &'static str)>,
     check_handlers: bool,
 }
 
@@ -56,6 +57,16 @@ enum RegisteredMethod {
 }
 
 impl RegisteredMethod {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Get => "GET",
+            Self::Post => "POST",
+            Self::Put => "PUT",
+            Self::Delete => "DELETE",
+            Self::Patch => "PATCH",
+        }
+    }
+
     const fn sensitive(self) -> Option<Method> {
         match self {
             Self::Get => Some(Method::Get),
@@ -82,6 +93,7 @@ impl RegisteredMethod {
 struct RegisteredHandler {
     method: RegisteredMethod,
     handler: &'static str,
+    forwarded: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -106,6 +118,7 @@ macro_rules! top_level_method {
                 handlers: vec![RegisteredHandler {
                     method: RegisteredMethod::$method,
                     handler: handler_name,
+                    forwarded: false,
                 }],
             }
         }
@@ -118,10 +131,56 @@ top_level_method!(put, Put);
 top_level_method!(delete, Delete);
 top_level_method!(patch, Patch);
 
+macro_rules! forwarded_route {
+    ($name:ident, $method:ident, $axum:ident) => {
+        pub(crate) fn $name<H, T, S>(handler: H) -> TrackedMethodRouter<S>
+        where
+            crate::member_view::Forwarded<H>: Handler<T, S>,
+            T: 'static,
+            S: Clone + Send + Sync + 'static,
+        {
+            TrackedMethodRouter {
+                inner: axum::routing::$axum(crate::member_view::Forwarded(handler)),
+                handlers: vec![RegisteredHandler {
+                    method: RegisteredMethod::$method,
+                    handler: type_name::<H>(),
+                    forwarded: true,
+                }],
+            }
+        }
+    };
+}
+
+forwarded_route!(member_get, Get, get);
+forwarded_route!(member_post, Post, post);
+forwarded_route!(member_put, Put, put);
+
+macro_rules! add_forwarded_route {
+    ($name:ident, $method:ident, $axum:ident) => {
+        pub(crate) fn $name<H, T>(mut self, handler: H) -> Self
+        where
+            crate::member_view::Forwarded<H>: Handler<T, S>,
+            T: 'static,
+        {
+            self.inner = self.inner.$axum(crate::member_view::Forwarded(handler));
+            self.handlers.push(RegisteredHandler {
+                method: RegisteredMethod::$method,
+                handler: type_name::<H>(),
+                forwarded: true,
+            });
+            self
+        }
+    };
+}
+
 impl<S> TrackedMethodRouter<S>
 where
     S: Clone + Send + Sync + 'static,
 {
+    add_forwarded_route!(member_post, Post, post);
+    add_forwarded_route!(member_put, Put, put);
+    add_forwarded_route!(member_delete, Delete, delete);
+
     pub(crate) fn post<H, T>(mut self, handler: H) -> Self
     where
         H: Handler<T, S>,
@@ -132,6 +191,7 @@ where
         self.handlers.push(RegisteredHandler {
             method: RegisteredMethod::Post,
             handler: handler_name,
+            forwarded: false,
         });
         self
     }
@@ -146,6 +206,7 @@ where
         self.handlers.push(RegisteredHandler {
             method: RegisteredMethod::Put,
             handler: handler_name,
+            forwarded: false,
         });
         self
     }
@@ -160,6 +221,7 @@ where
         self.handlers.push(RegisteredHandler {
             method: RegisteredMethod::Delete,
             handler: handler_name,
+            forwarded: false,
         });
         self
     }
@@ -174,6 +236,7 @@ where
         self.handlers.push(RegisteredHandler {
             method: RegisteredMethod::Patch,
             handler: handler_name,
+            forwarded: false,
         });
         self
     }
@@ -190,6 +253,7 @@ where
             builder,
             truth: BTreeSet::new(),
             handlers: BTreeMap::new(),
+            forwarded: BTreeSet::new(),
             check_handlers: true,
         }
     }
@@ -248,6 +312,9 @@ where
                 self.builder
             );
             self.truth.insert((method, path));
+            if registered.forwarded {
+                self.forwarded.insert((registered.method.name(), path));
+            }
             *self
                 .handlers
                 .entry((method, path, registered.handler))
@@ -307,6 +374,13 @@ where
         assert_eq!(self.reads, expected, "sensitive route registration drift");
         self.assert_truth_coverage();
         self.assert_handler_coverage();
+        if self.check_handlers && self.builder == Builder::Main {
+            assert_eq!(
+                self.forwarded,
+                crate::team_actor::member_routes().collect(),
+                "member routes must use the typed member registration",
+            );
+        }
         FinalizedRouter { inner: self.inner }
     }
 
@@ -334,6 +408,16 @@ impl<S> FinalizedRouter<S>
 where
     S: Clone + Send + Sync + 'static,
 {
+    pub(crate) fn fallback<H, T>(self, handler: H) -> Self
+    where
+        H: Handler<T, S>,
+        T: 'static,
+    {
+        Self {
+            inner: self.inner.fallback(handler),
+        }
+    }
+
     pub(crate) fn layer<L>(self, layer: L) -> Self
     where
         L: Layer<Route> + Clone + Send + Sync + 'static,
@@ -378,6 +462,27 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     "/api/repairs/prepare-operation", "/api/repairs/prepare-operation/status", "/api/repairs/prepare-operation/cancel",
     "/api/health", "/api/status", "/api/lint", "/api/repairs/plan", "/api/repairs/plan-current", "/api/repairs/plan/entries", "/api/repairs/prepare", "/api/repairs/prepare-current", "/api/repairs/recovery/{review_id}", "/api/repairs/apply", "/api/repairs/verify", "/api/llm/test", "/api/shutdown", "/api/telemetry", "/api/themes", "/api/themes/active", "/api/themes/check", "/api/themes/{id}",
     "/api/ambient/status", "/api/ambient/sweep",
+    // Skill refresh and person decisions return counts or receipts only. The
+    // rules and suggestion readers stay in the read catalog.
+    "/api/skills/refresh", "/api/skills/spaces/{id}/accept", "/api/skills/spaces/{id}/decline", "/api/skills/spaces/{id}/undo",
+    // Other people's skills: skills.sh results, and SKILL.md folders in
+    // Wenlan's own folder and the AI tools' folders. Never library text.
+    "/api/skills/registry/search", "/api/skills/registry/preview", "/api/skills/registry/installed", "/api/skills/registry/local",
+    "/api/skills/registry/import", "/api/skills/registry/share", "/api/skills/registry/share/undo", "/api/skills/registry/share/dismiss", "/api/skills/registry/install", "/api/skills/registry/remove",
+    "/api/skills/registry/remove/preview",
+    // Taking off a rule the person asked to be saved: a receipt with the
+    // rule's id and its page's title, never its text.
+    "/api/skills/rules/{id}/remove",
+    // A one-time browser pass for `wenlan open`: no user data, never the key.
+    "/api/person/browser-pass",
+    // Whether the asking tab counts as the person: a yes or no only.
+    "/api/person/here",
+    // Remote-link lifecycle status and commands return fixed status values only.
+    "/api/remote-link/status", "/api/remote-link/reload", "/api/remote-link/stop",
+    "/api/remote-link/test", "/api/remote-link/notice/take",
+    // Whether a path the person typed is a folder (the web build has no
+    // folder dialog): booleans and the full path, person only. No user data.
+    "/api/fs/folder-check",
     "/api/steep", "/api/distill", "/api/distill/{page_id}",
     "/api/ingest/text", "/api/ingest/webpage", "/api/ingest/webpage/create", "/api/ingest/memory", "/api/documents/{source}/{source_id}",
     // Fetches external public text, never reads the user's source store.
@@ -421,7 +526,15 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     // The person runs the one-time pass over old memories, takes it back, or
     // reads whether it stands (UX-GRAPH-7); counts only.
     "/api/things/old-pass", "/api/things/old-pass/undo",
-    "/api/refinery/queue/{id}/reject", "/api/refinery/queue/{id}/accept", "/api/sources/{id}", "/api/sources/{id}/sync",
+    // The person brings in what Claude Code and Codex remember on this
+    // computer once, takes it back (all of it, or one tool's), follows a
+    // stopped tool again, or reads whether it stands; counts only.
+    "/api/import/ai-memory", "/api/import/ai-memory/undo",
+    "/api/import/ai-memory/undo-tool", "/api/import/ai-memory/follow-tool",
+    // A surface asks whether it is the one to tell the person, once, that
+    // following brought something in; counts and tool names only.
+    "/api/import/ai-memory/told",
+    "/api/refinery/queue/{id}/reject", "/api/refinery/queue/{id}/accept", "/api/sources/{id}", "/api/sources/{id}/sync", "/api/sources/{id}/unreadable-files",
     "/api/config", "/api/config/routing", "/api/setup/status", "/api/setup/anthropic-key", "/api/on-device-model",
     "/api/on-device-model/download", "/api/outbox/drain", "/api/outbox/status", "/api/chunks/{id}/update", "/api/chunks/time-range", "/api/chunks/delete-bulk",
     // These six id-addressed entity writes stay here (not GET/POST reads):
@@ -452,6 +565,10 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     "/api/attachments/resolve",
     // Keeps one session original as its own page; returns its id and title only.
     "/api/originals",
+    // A page's look is saved, put back or given an error note by id; each
+    // answers with ids only, and the handler holds the page to the caller's
+    // Space and truth grant. The two reads are in the sensitive catalog.
+    "/api/pages/{id}/look/restore", "/api/pages/{id}/look/error",
     "/api/onboarding/milestones/{id}/acknowledge", "/api/onboarding/reset", "/ws/updates",
     "/api/palace/layout/revert", "/api/pages/{id}/map/layout", "/api/pages/{id}/map/nodes", "/api/pages/{id}/map/edges",
     "/api/pages/{id}/map/nodes/{node_id}", "/api/pages/{id}/map/edges/{edge_id}",
@@ -507,10 +624,38 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     // The same for one page shared alone; the sync pass takes or writes
     // that page only and returns counts.
     "/api/pages/{id}/shared/sync", "/api/pages/{id}/shared",
+    // The same for the whole library, between one person's own computers:
+    // counts and status only, no page text.
+    "/api/library/shared/sync", "/api/library/shared/main", "/api/library/shared",
     // Everything shared from here (folders, member names, last passes) and
     // what a folder shares before joining it (a name and member names).
     // No page text.
     "/api/shared", "/api/shared/folder",
+    // The team server's member list (names, Spaces, never a key except
+    // the one just made, shown once to the person on this computer),
+    // hosting a Space for the team, and reading a join code on a member's
+    // computer; starting or stopping a team here and keeping or forgetting
+    // a team joined. No page text.
+    "/api/team", "/api/team/members", "/api/team/members/{id}",
+    "/api/team/members/{id}/key", "/api/team/spaces", "/api/team/join",
+    "/api/team/start", "/api/team/stop", "/api/team/membership",
+    "/api/team/firewall",
+    // Switching one team's Everywhere rules in or out of this computer's
+    // AI tools' files: answers the team's name and address. No rule text.
+    "/api/team/rules/everywhere",
+    // Sign-in invites and what the owner does about a member's sign-in:
+    // a link shown once, letting in an account that waits, and ending every
+    // credential of a member whose account was taken over. Names and
+    // masked emails only. No page text.
+    "/api/team/invites", "/api/team/members/{id}/invite",
+    "/api/team/members/{id}/approve", "/api/team/members/{id}/compromised",
+    // Making a member an admin of the team, or an ordinary member again:
+    // answers the member's name, Spaces and role. Never a key, no page text.
+    "/api/team/members/{id}/admin",
+    // A member's AI tools, by name and date, for the owner and for this
+    // person on the teams they joined; removing one. Never a key.
+    "/api/team/members/{id}/keys", "/api/team/members/{id}/keys/{key}",
+    "/api/team/my-tools", "/api/team/my-tools/{id}",
     // Setting up a daily update on GitHub: which settings the repository
     // has, as booleans, and the last run's links. A token goes to GitHub
     // and is never returned.
@@ -518,12 +663,22 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
 ];
 
 const NON_SENSITIVE_MIXED_ROUTES: &[(RegisteredMethod, &str)] = &[
+    // Saving or removing a page's look; its read is the catalog's GET row.
+    (RegisteredMethod::Put, "/api/pages/{id}/look"),
+    (RegisteredMethod::Delete, "/api/pages/{id}/look"),
     // The palace layout write; its read is the catalog's global row.
     (RegisteredMethod::Put, "/api/palace/layout"),
+    // GET returns the page-title borrowing record; POST only acknowledges an
+    // AI self-report and returns no library text.
+    (RegisteredMethod::Post, "/api/skills/record"),
+    // GET returns the rules; POST saves one rule the caller sends and
+    // answers with a receipt for it, not with library text.
+    (RegisteredMethod::Post, "/api/skills/rules"),
     (RegisteredMethod::Put, "/api/sources/{id}/ai-changes"),
     (RegisteredMethod::Post, "/api/notes/proposals"),
     (RegisteredMethod::Delete, "/api/notes/proposals/{id}"),
     (RegisteredMethod::Patch, "/api/brief"),
+    (RegisteredMethod::Post, "/api/handoff"),
     // Renaming a thing; its read is the sensitive GET row.
     (RegisteredMethod::Patch, "/api/things/{id}"),
     (RegisteredMethod::Put, "/api/profile"),

@@ -32,7 +32,14 @@ fn cli_with_isolated_runtime(runtime: &IsolatedRuntime) -> Command {
         .env("WENLAN_DATA_DIR", runtime.data.path())
         .env("WENLAN_HOST", "http://127.0.0.1:9")
         .env("WENLAN_NO_AUTOSTART", "1")
+        .env_remove("WENLAN_AGENT_NAME")
+        .env_remove("WENLAN_SESSION")
+        .env_remove("CODEX_THREAD_ID")
         .env("WENLAN_BIND_ADDR", "127.0.0.1:9")
+        .env(
+            "WENLAN_TEST_TRAY_EXECUTABLE",
+            runtime.fake_bin.path().join("wenlan-tray-fake"),
+        )
         // Per-OS config roots (`connect claude-desktop` reads them): pin both
         // inside the isolated home so a developer's real APPDATA or
         // XDG_CONFIG_HOME can never receive a test write.
@@ -94,6 +101,70 @@ fn background_off_rejects_another_instance_without_sending_shutdown() {
     assert!(!runtime.data.path().join("autostart.off").exists());
 }
 
+/// The daemon runs the icon itself now, so `stop` never touches the login item
+/// an older version registered. It asks that version's helper to quit and
+/// reports a clean stop even when the registration was edited by hand.
+#[cfg(target_os = "linux")]
+#[test]
+fn stop_leaves_an_old_icon_registration_alone_and_asks_its_helper_to_quit() {
+    use std::io::{Read, Write};
+
+    let runtime = IsolatedRuntime::new();
+    let root = std::fs::canonicalize(runtime.data.path()).unwrap();
+    let config = runtime.home.path().join(".config/autostart");
+    fs::create_dir_all(&config).unwrap();
+    let name = format!("{}.desktop", icon_registration_name_for_test(&root));
+    let registration = config.join(name);
+    fs::write(&registration, b"[Desktop Entry]\nName=modified\n").unwrap();
+    fs::write(
+        root.join("tray-registration.sha256"),
+        b"receipt-for-original\nold desired\n",
+    )
+    .unwrap();
+
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let address = listener.local_addr().unwrap();
+    let body = wenlan_core::config::data_root_identity(&root).unwrap();
+    let server = std::thread::spawn(move || {
+        for (expected, response_body, headers) in [
+            ("GET /api/health ", format!("{{\"status\":\"ok\",\"db_initialized\":true,\"version\":\"test\",\"data_root_identity\":\"{body}\"}}"), "Content-Type: application/json\r\n"),
+            ("POST /api/shutdown ", String::new(), "x-wenlan-process-id: 4294967295\r\n"),
+        ] {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut request = [0u8; 8192];
+            let size = stream.read(&mut request).unwrap();
+            assert!(String::from_utf8_lossy(&request[..size]).starts_with(expected));
+            write!(stream, "HTTP/1.1 200 OK\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{response_body}", response_body.len()).unwrap();
+        }
+    });
+
+    cli_with_isolated_runtime(&runtime)
+        .env("WENLAN_HOST", format!("http://{address}"))
+        .env("WENLAN_BIND_ADDR", address.to_string())
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .args(["stop"])
+        .assert()
+        .success()
+        .stdout("Wenlan is stopped. It starts again with `wenlan open`.\nThere is no tray icon in this session.\n");
+    server.join().unwrap();
+    assert_eq!(
+        fs::read(&registration).unwrap(),
+        b"[Desktop Entry]\nName=modified\n"
+    );
+    assert!(root.join("tray.stop").is_file());
+    assert!(root.join("autostart.off").is_file());
+}
+
+#[cfg(target_os = "linux")]
+fn icon_registration_name_for_test(root: &Path) -> String {
+    use sha2::{Digest, Sha256};
+    format!(
+        "wenlan-tray-{:x}",
+        Sha256::digest(root.to_string_lossy().as_bytes())
+    )
+}
+
 struct IsolatedRuntime {
     root: TempDir,
     home: TempDir,
@@ -109,6 +180,8 @@ impl IsolatedRuntime {
         let fake_bin = tempfile::tempdir_in(root.path()).expect("temp fake bin");
         #[cfg(target_os = "macos")]
         write_fake_launchctl(fake_bin.path());
+        #[cfg(unix)]
+        write_fake_tray_launcher(fake_bin.path());
         ensure_sibling_origin_server();
         ensure_sibling_origin_mcp();
         Self {
@@ -134,6 +207,136 @@ impl IsolatedRuntime {
     #[cfg(target_os = "macos")]
     fn root_exists(&self) -> bool {
         self.root.path().exists()
+    }
+}
+
+#[cfg(unix)]
+fn write_fake_tray_launcher(fake_bin: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = fake_bin.join("wenlan-tray-fake");
+    fs::write(&path, "#!/bin/sh\nexit 0\n").expect("write fake tray launcher");
+    let mut permissions = fs::metadata(&path).unwrap().permissions();
+    permissions.set_mode(0o755);
+    fs::set_permissions(path, permissions).unwrap();
+}
+
+/// `wenlan open` brings Wenlan up first. With autostart off it must not start
+/// anything, open nothing and say why in one line.
+#[test]
+fn open_with_autostart_off_and_no_daemon_prints_one_hint_and_opens_nothing() {
+    let runtime = IsolatedRuntime::new();
+
+    let output = cli_with_isolated_runtime(&runtime)
+        .arg("open")
+        .assert()
+        .failure()
+        .stdout("")
+        .get_output()
+        .stderr
+        .clone();
+    let stderr = String::from_utf8(output).unwrap();
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert!(
+        stderr.contains("`wenlan start` starts it")
+            && stderr.contains("WENLAN_NO_AUTOSTART is set"),
+        "{stderr}"
+    );
+    for forbidden in ["os error", "/api/", "reqwest", "Connection refused"] {
+        assert!(!stderr.contains(forbidden), "{stderr}");
+    }
+    assert!(
+        !runtime.data.path().join("autostart.off").exists(),
+        "a refused open changes nothing in the data root"
+    );
+}
+
+#[test]
+fn connect_errors_are_one_plain_line_across_cli_commands() {
+    let runtime = IsolatedRuntime::new();
+    fs::write(runtime.data.path().join("person.key"), "a".repeat(64)).unwrap();
+    let harmless_source = runtime.root.path().join("harmless-source");
+    fs::create_dir_all(&harmless_source).unwrap();
+    fs::write(harmless_source.join("note.txt"), "harmless").unwrap();
+    let table: Vec<(Vec<std::ffi::OsString>, bool, bool)> = vec![
+        (vec!["brief".into()], false, true),
+        (vec!["recall".into(), "x".into()], false, true),
+        // Saved locally instead: its own sentence, still no transport error.
+        (vec!["capture".into(), "x".into()], true, false),
+        (vec!["pages".into()], false, true),
+        (vec!["memories".into()], false, true),
+        (
+            vec!["rules".into(), "adopt".into(), "--dry-run".into()],
+            true,
+            false,
+        ),
+        (vec!["rules".into(), "status".into()], false, true),
+        (vec!["skills".into(), "list".into()], false, true),
+        (vec!["lint".into()], false, true),
+        (vec!["spaces".into(), "list".into()], false, true),
+        (
+            vec![
+                "sources".into(),
+                "add".into(),
+                harmless_source.as_os_str().into(),
+            ],
+            false,
+            true,
+        ),
+        (vec!["status".into(), "--quiet".into()], false, true),
+        (
+            vec!["connect".into(), "claude-code".into(), "--dry-run".into()],
+            true,
+            false,
+        ),
+    ];
+    let forbidden = [
+        "os error",
+        "/api/",
+        " failed",
+        "starting it in the background",
+        "Caused by:",
+        "error sending request",
+        "tcp connect error",
+        "connection refused",
+        "Connection refused",
+    ];
+
+    for (args, should_succeed_offline, should_print_hint) in table {
+        let printable_args = args
+            .iter()
+            .map(|arg| arg.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        let output = cli_with_isolated_runtime(&runtime)
+            .args(&args)
+            .env("WENLAN_RULESYNC", "1")
+            .output()
+            .expect("run CLI command");
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert_eq!(
+            output.status.success(),
+            should_succeed_offline,
+            "unexpected exit for {printable_args:?}; stdout={stdout:?}; stderr={stderr:?}"
+        );
+        if should_print_hint {
+            assert!(
+                stderr.contains("Wenlan is not running") && stderr.contains("wenlan start"),
+                "expected the start hint for {printable_args:?}; stderr={stderr:?}"
+            );
+        }
+        if !should_succeed_offline {
+            assert_eq!(
+                stderr.lines().count(),
+                1,
+                "connect failure should be one line for {printable_args:?}: {stderr:?}"
+            );
+        }
+        for text in forbidden {
+            assert!(
+                !stdout.contains(text) && !stderr.contains(text),
+                "raw transport detail {text:?} leaked for {printable_args:?}; stdout={stdout:?}; stderr={stderr:?}"
+            );
+        }
     }
 }
 
@@ -178,14 +381,22 @@ fn ownership_refusal_never_reaches_any_supervisor_control() {
         cli_with_isolated_runtime(&runtime)
             .env("WENLAN_BIND_ADDR", address.to_string())
             .env("WENLAN_TEST_LAUNCHCTL_LOG", &log)
-            .args(arguments)
+            .args(&arguments)
             .assert()
             .failure()
             .stderr(predicate::str::contains(
                 "does not prove the selected data root",
             ));
         server.join().unwrap();
-        assert!(fs::read_to_string(&log).unwrap_or_default().is_empty());
+        // `background on` reads launchd's job state (`launchctl print`)
+        // before the shutdown that refuses here, so a refused install never
+        // leaves the service down. Reading is not control: no bootstrap,
+        // bootout, kickstart or other launchctl verb may run.
+        let calls = fs::read_to_string(&log).unwrap_or_default();
+        assert!(
+            calls.lines().all(|call| call.starts_with("print ")),
+            "{arguments:?} reached launchctl control: {calls}"
+        );
         assert!(!runtime.data.path().join("autostart.off").exists());
     }
 }
@@ -217,6 +428,206 @@ fn legacy_or_foreign_registration_refuses_control_even_without_a_listener() {
 }
 
 #[cfg(target_os = "macos")]
+#[test]
+fn a_refused_start_leaves_the_icon_choice_as_it_was() {
+    for already_hidden in [false, true] {
+        let runtime = IsolatedRuntime::new();
+        let other = tempfile::tempdir().unwrap();
+        write_owned_launch_agent(&runtime, other.path());
+        let marker = runtime.data.path().join("icon.off");
+        if already_hidden {
+            fs::write(&marker, "").unwrap();
+        }
+        for arguments in [vec!["start", "--no-menubar"], vec!["start"]] {
+            cli_with_isolated_runtime(&runtime)
+                .args(&arguments)
+                .assert()
+                .failure()
+                .stderr(predicate::str::contains("Refusing lifecycle control"));
+            assert_eq!(marker.exists(), already_hidden, "{arguments:?}");
+        }
+    }
+}
+
+/// A daemon that answers every health probe for `root`, for as long as the
+/// test runs. Returns its base URL.
+#[cfg(target_os = "macos")]
+fn spawn_health_daemon(root: &Path) -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind health daemon");
+    let address = listener.local_addr().expect("health daemon address");
+    serve_health(root, listener);
+    format!("http://{address}")
+}
+
+/// A daemon that is not there until `launchctl kickstart` shows in `log`: a
+/// start that finds it already answering would be wrong to kickstart anything.
+#[cfg(target_os = "macos")]
+fn spawn_health_daemon_after_kickstart(root: &Path, log: &Path) -> String {
+    let port = std::net::TcpListener::bind("127.0.0.1:0")
+        .expect("reserve a port")
+        .local_addr()
+        .expect("reserved address")
+        .port();
+    let (root, log) = (root.to_path_buf(), log.to_path_buf());
+    std::thread::spawn(move || {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(120);
+        while !fs::read_to_string(&log)
+            .unwrap_or_default()
+            .lines()
+            .any(|line| line.starts_with("kickstart gui/"))
+        {
+            if std::time::Instant::now() > deadline {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        if let Ok(listener) = std::net::TcpListener::bind(("127.0.0.1", port)) {
+            serve_health(&root, listener);
+        }
+    });
+    format!("http://127.0.0.1:{port}")
+}
+
+#[cfg(target_os = "macos")]
+fn serve_health(root: &Path, listener: std::net::TcpListener) {
+    use std::io::{BufRead, BufReader, Write};
+    let body = lifecycle_health_body(root);
+    std::thread::spawn(move || {
+        while let Ok((stream, _)) = listener.accept() {
+            let mut reader = BufReader::new(stream);
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).is_err() || line == "\r\n" || line.is_empty() {
+                    break;
+                }
+            }
+            let _ = reader.get_mut().write_all(
+                format!("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()).as_bytes(),
+            );
+        }
+    });
+}
+
+/// `stop` leaves the macOS job loaded and not running, and installing refuses
+/// to replace a loaded job. So the next start (the one `wenlan open` runs too)
+/// kickstarts that job the way `restart` does, and clears the stop marker.
+#[cfg(target_os = "macos")]
+#[test]
+fn start_after_stop_kickstarts_the_loaded_job_instead_of_replacing_it() {
+    let runtime = IsolatedRuntime::new();
+    write_owned_launch_agent(&runtime, runtime.data.path());
+    fs::write(runtime.data.path().join("autostart.off"), b"").unwrap();
+    let log = runtime.data.path().join("start_launchctl.log");
+    let base_url = spawn_health_daemon_after_kickstart(runtime.data.path(), &log);
+
+    cli_with_isolated_runtime(&runtime)
+        .env("WENLAN_HOST", &base_url)
+        .env("WENLAN_BIND_ADDR", bind_addr_from_stub_host(&base_url))
+        .env("WENLAN_TEST_LAUNCHCTL_LOG", &log)
+        .env("WENLAN_TEST_LAUNCHCTL_LOADED_ROOT", runtime.data.path())
+        .arg("start")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(format!(
+            "Wenlan is running at {base_url}"
+        )));
+
+    let calls = fs::read_to_string(&log).unwrap_or_default();
+    assert!(
+        calls.lines().any(|line| line.starts_with("kickstart gui/")),
+        "a loaded job is kickstarted; launchctl calls were:\n{calls}"
+    );
+    for replaced in ["bootstrap ", "bootout ", "unload ", "load "] {
+        assert!(
+            !calls.lines().any(|line| line.starts_with(replaced)),
+            "a loaded job is never replaced ({replaced}); launchctl calls were:\n{calls}"
+        );
+    }
+    assert!(
+        !runtime.data.path().join("autostart.off").exists(),
+        "an explicit start clears the stop marker"
+    );
+}
+
+/// `wenlan start` while Wenlan already runs: the registered daemon answers, so
+/// it is reported as running at once. Nothing is kickstarted or replaced (a
+/// loaded job that runs would fail the wait for it to stop), and the icon the
+/// daemon shows is not asked to quit: the test holds the helper lock the way
+/// the daemon's own helper does, and a stop request would wait on it.
+#[cfg(target_os = "macos")]
+#[test]
+fn start_while_wenlan_runs_reports_it_at_once_and_leaves_the_icon_alone() {
+    let runtime = IsolatedRuntime::new();
+    write_owned_launch_agent(&runtime, runtime.data.path());
+    let log = runtime.data.path().join("running_launchctl.log");
+    let base_url = spawn_health_daemon(runtime.data.path());
+    let _helper = hold_icon_lock(&runtime, "tray-helper.lock");
+
+    let output = cli_with_isolated_runtime(&runtime)
+        .timeout(std::time::Duration::from_secs(12))
+        .env("WENLAN_HOST", &base_url)
+        .env("WENLAN_BIND_ADDR", bind_addr_from_stub_host(&base_url))
+        .env("WENLAN_TEST_LAUNCHCTL_LOG", &log)
+        .env("WENLAN_TEST_LAUNCHCTL_LOADED_ROOT", runtime.data.path())
+        .env("WENLAN_TEST_LAUNCHCTL_STATE", "running")
+        .env("WENLAN_TEST_LAUNCHCTL_PID", "12345")
+        .arg("start")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(format!(
+            "Wenlan is running at {base_url}"
+        )))
+        .get_output()
+        .stderr
+        .clone();
+    assert_eq!(String::from_utf8(output).unwrap(), "");
+
+    let calls = fs::read_to_string(&log).unwrap_or_default();
+    for changed in ["kickstart ", "bootstrap ", "bootout ", "unload ", "load "] {
+        assert!(
+            !calls.lines().any(|line| line.starts_with(changed)),
+            "a running daemon is left as it is ({changed}); launchctl calls were:\n{calls}"
+        );
+    }
+    assert!(!runtime.data.path().join("tray.stop").exists());
+}
+
+/// `wenlan open` starts the service, not whatever `WENLAN_HOST` points at: an
+/// address other than the configured one gets the connect hint and nothing
+/// else, even with autostart allowed.
+#[cfg(target_os = "macos")]
+#[test]
+fn open_does_not_start_the_service_for_a_daemon_on_another_port() {
+    let runtime = IsolatedRuntime::new();
+    let log = runtime.data.path().join("open_launchctl.log");
+
+    let output = cli_with_isolated_runtime(&runtime)
+        .env_remove("WENLAN_NO_AUTOSTART")
+        .env("WENLAN_HOST", "http://127.0.0.1:9")
+        .env("WENLAN_BIND_ADDR", "127.0.0.1:10")
+        .env("WENLAN_TEST_LAUNCHCTL_LOG", &log)
+        .arg("open")
+        .assert()
+        .failure()
+        .stdout("")
+        .get_output()
+        .stderr
+        .clone();
+    let stderr = String::from_utf8(output).unwrap();
+    assert_eq!(stderr.lines().count(), 1, "{stderr}");
+    assert!(
+        stderr.contains("Wenlan is not running at http://127.0.0.1:9")
+            && stderr.contains("`wenlan start` starts it"),
+        "{stderr}"
+    );
+    assert!(
+        fs::read_to_string(&log).unwrap_or_default().is_empty(),
+        "nothing was asked of launchd"
+    );
+    assert!(!runtime.service_unit_path().exists());
+}
+
+#[cfg(target_os = "macos")]
 fn write_fake_launchctl(fake_bin: &Path) {
     let path = fake_bin.join("launchctl");
     fs::write(&path, r#"#!/bin/sh
@@ -228,6 +639,7 @@ case "$1" in
     printf '%s\n' 'service = {' "state = ${WENLAN_TEST_LAUNCHCTL_STATE:-not running}" 'arguments = {' '/test/wenlan-server' '}' 'environment = {' "WENLAN_DATA_DIR => $WENLAN_TEST_LAUNCHCTL_LOADED_ROOT" '}' '}'
     if [ -n "$WENLAN_TEST_LAUNCHCTL_PID" ]; then printf 'pid = %s\n' "$WENLAN_TEST_LAUNCHCTL_PID"; fi
     ;;
+  managername) printf '%s\n' "${WENLAN_TEST_LAUNCHCTL_MANAGER:-Background}" ;;
   *) exit 0 ;;
 esac
 "#).expect("write fake launchctl");
@@ -728,15 +1140,40 @@ fn top_level_help() {
         .assert()
         .success()
         .stdout(predicate::str::contains(
-            "a personal wiki your AI tools keep up to date",
+            "docs, skills and rules your AI tools keep current and work from",
         ))
+        .stdout(predicate::str::contains("\nStart:\n"))
         .stdout(predicate::str::contains("\nDaily:\n"))
-        .stdout(predicate::str::contains("\nSetup:\n"))
-        .stdout(predicate::str::contains("\nMaintenance:\n"))
-        .stdout(predicate::str::contains("\n  steep "))
+        .stdout(predicate::str::contains("\nTeam:\n"))
+        .stdout(predicate::str::contains(
+            "\nEverything else: wenlan help all\n",
+        ))
+        .stdout(predicate::str::contains("\n  setup "))
+        .stdout(predicate::str::contains("\n  init "))
+        .stdout(predicate::str::contains("\n  start ").not())
+        .stdout(predicate::str::contains("\nOptions:").not())
+        .stdout(predicate::str::contains("\n  steep ").not())
         .stdout(predicate::str::contains("\n  search ").not())
         .stdout(predicate::str::contains("\n  sweep ").not())
         .stdout(predicate::str::contains("\n  agents ").not());
+}
+
+/// UX-CLI-14: `open` is the first command `wenlan --help` lists.
+#[test]
+fn ux_cli_14_open_is_the_first_command_in_the_short_help() {
+    let out = cli()
+        .arg("--help")
+        .assert()
+        .success()
+        .get_output()
+        .stdout
+        .clone();
+    let help = String::from_utf8(out).unwrap();
+    let first = help
+        .lines()
+        .find(|line| line.starts_with("  ") && !line.trim().is_empty())
+        .expect("the short help lists commands");
+    assert_eq!(first.split_whitespace().next(), Some("open"), "{help}");
 }
 
 #[test]
@@ -758,6 +1195,9 @@ fn each_subcommand_has_help() {
         "memories",
         "agents",
         "setup",
+        "tool",
+        "start",
+        "stop",
         "background",
         "restart",
         "doctor",
@@ -959,15 +1399,17 @@ fn connect_claude_code_dry_run_explains_tools_only() {
         .assert()
         .success()
         .stdout(predicate::str::contains(format!(
-            "claude mcp add -s user wenlan -- {} --agent-name claude-code",
+            "claude mcp add -s user wenlan -- {} --agent-name claude-code --tool-profile daily",
             origin_mcp_sibling_arg()
         )))
         .stdout(predicate::str::contains("claude mcp remove -s user origin"))
         .stdout(predicate::str::contains("MCP tools only"))
         .stdout(predicate::str::contains("/brief"))
         .stdout(predicate::str::contains("/handoff"))
-        .stdout(predicate::str::contains("/distill"))
-        .stdout(predicate::str::contains("/setup"));
+        .stdout(predicate::str::contains("/wenlan"))
+        // `/distill` was folded into `/wenlan steep`; the note names no
+        // command that no longer exists.
+        .stdout(predicate::str::contains("/distill").not());
 }
 
 /// Each native client gets `wenlan` added with its own `--agent-name`, and
@@ -982,7 +1424,7 @@ fn connect_native_clients_add_named_entry_then_retire_legacy_origin() {
             "claude-code",
             "claude",
             format!(
-                "claude\tmcp\tadd\t-s\tuser\twenlan\t--\t{wenlan_mcp}\t--agent-name\tclaude-code\n\
+                "claude\tmcp\tadd\t-s\tuser\twenlan\t--\t{wenlan_mcp}\t--agent-name\tclaude-code\t--tool-profile\tdaily\n\
                  claude\tmcp\tremove\t-s\tuser\torigin\n"
             ),
         ),
@@ -990,7 +1432,7 @@ fn connect_native_clients_add_named_entry_then_retire_legacy_origin() {
             "codex",
             "codex",
             format!(
-                "codex\tmcp\tadd\twenlan\t--\t{wenlan_mcp}\t--agent-name\tcodex\n\
+                "codex\tmcp\tadd\twenlan\t--\t{wenlan_mcp}\t--agent-name\tcodex\t--tool-profile\tdaily\n\
                  codex\tmcp\tremove\torigin\n"
             ),
         ),
@@ -998,7 +1440,7 @@ fn connect_native_clients_add_named_entry_then_retire_legacy_origin() {
             "gemini",
             "gemini",
             format!(
-                "gemini\tmcp\tadd\t-s\tuser\twenlan\t{wenlan_mcp}\t--agent-name\tgemini-cli\n\
+                "gemini\tmcp\tadd\t-s\tuser\twenlan\t{wenlan_mcp}\t--agent-name\tgemini-cli\t--tool-profile\tdaily\n\
                  gemini\tmcp\tremove\t-s\tuser\torigin\n"
             ),
         ),
@@ -1023,6 +1465,240 @@ fn connect_native_clients_add_named_entry_then_retire_legacy_origin() {
             .replace("\r\n", "\n");
         assert_eq!(actual, expected_log.as_str());
     }
+}
+
+/// A fake AI tool whose `mcp add` says the entry is already there, as
+/// `claude mcp add` does the second time.
+#[cfg(unix)]
+fn write_fake_command_that_already_has_it(fake_bin: &Path, name: &str) {
+    use std::os::unix::fs::PermissionsExt;
+    let path = fake_bin.join(name);
+    fs::write(
+        &path,
+        "#!/bin/sh\nif [ \"$2\" = add ]; then echo 'MCP server wenlan already exists in user config' >&2; exit 1; fi\nexit 0\n",
+    )
+    .expect("write fake command");
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod fake command");
+}
+
+#[cfg(unix)]
+#[test]
+fn connecting_a_tool_that_already_has_wenlan_is_not_an_error() {
+    let runtime = IsolatedRuntime::new();
+    write_fake_command_that_already_has_it(runtime.fake_bin.path(), "claude");
+
+    cli_with_isolated_runtime(&runtime)
+        .args(["connect", "claude-code"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Wenlan MCP already configured for claude-code.",
+        ));
+}
+
+#[cfg(unix)]
+#[test]
+fn quiet_setup_preserves_explicit_session_for_nested_connect() {
+    let runtime = IsolatedRuntime::new();
+    write_fake_command(runtime.fake_bin.path(), "claude");
+    let log = runtime.root.path().join("setup-connect.log");
+    fs::write(runtime.data.path().join("person.key"), "a".repeat(64)).unwrap();
+    let agent = serde_json::json!({
+        "id":"claude-code", "name":"claude-code", "agent_type":"other", "description":null,
+        "enabled":true, "trust_level":"trusted", "last_seen_at":null,
+        "memory_count":0, "created_at":0, "updated_at":0
+    });
+    // A whole status answer: with a short one the connect step could not
+    // read it and would skip the sync for any caller.
+    let status = serde_json::json!({
+        "enabled":true, "adopted":true, "can_adopt":false, "can_restore":true,
+        "in_sync":false, "proposals":[], "review_tools":{}
+    });
+    let health = serde_json::json!({"status":"ok","db_initialized":true,"version":"test"});
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/agents", "[]".into()),
+        ("POST /api/agents", agent.to_string()),
+        ("GET /api/rules/setup/status", status.to_string()),
+        ("GET /api/health", health.to_string()),
+        ("GET /api/health", health.to_string()),
+        ("GET /api/health", health.to_string()),
+    ]);
+
+    cli_with_isolated_runtime(&runtime)
+        .env("PATH", only_fake_tools_on_path(&runtime))
+        .env("WENLAN_TEST_CLI_LOG", log)
+        .env("WENLAN_RULESYNC", "1")
+        .env("WENLAN_HOST", host)
+        .args(["--quiet", "--session", "codex:fixture", "setup", "--finish"])
+        .assert()
+        .success();
+
+    let requests: Vec<_> = requests.try_iter().collect();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(route, _)| route == "POST /api/rules/setup/sync")
+            .count(),
+        0,
+        "the explicit session must reach the nested quiet connect",
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(route, _)| route == "GET /api/rules/setup/status")
+            .count(),
+        1,
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_cli_12_ai_run_setup_names_rules_sync_for_a_newly_connected_tool() {
+    let runtime = IsolatedRuntime::new();
+    write_fake_command(runtime.fake_bin.path(), "claude");
+    let log = runtime.root.path().join("setup-connect.log");
+    fs::write(runtime.data.path().join("person.key"), "a".repeat(64)).unwrap();
+    let agent = serde_json::json!({
+        "id":"claude-code", "name":"claude-code", "agent_type":"other", "description":null,
+        "enabled":true, "trust_level":"trusted", "last_seen_at":null,
+        "memory_count":0, "created_at":0, "updated_at":0
+    });
+    // A whole status answer: with a short one the connect step could not
+    // read it and would skip the sync for any caller.
+    let status = serde_json::json!({
+        "enabled":true, "adopted":true, "can_adopt":false, "can_restore":true,
+        "in_sync":false, "proposals":[], "review_tools":{}
+    });
+    let health = serde_json::json!({"status":"ok","db_initialized":true,"version":"test"});
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/agents", "[]".into()),
+        ("POST /api/agents", agent.to_string()),
+        ("GET /api/rules/setup/status", status.to_string()),
+        ("GET /api/health", health.to_string()),
+        ("GET /api/health", health.to_string()),
+        ("GET /api/health", health.to_string()),
+    ]);
+
+    cli_with_isolated_runtime(&runtime)
+        .env("PATH", only_fake_tools_on_path(&runtime))
+        .env("WENLAN_TEST_CLI_LOG", log)
+        .env("WENLAN_RULESYNC", "1")
+        .env("WENLAN_HOST", host)
+        .args(["--session", "codex:fixture", "setup", "--finish"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "If your rules are not in Claude Code yet, run `wenlan rules sync` from your own terminal.",
+        ));
+
+    let requests: Vec<_> = requests.try_iter().collect();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(route, _)| route == "POST /api/rules/setup/sync")
+            .count(),
+        0,
+        "an AI session never syncs the person's tools",
+    );
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|(route, _)| route == "GET /api/rules/setup/status")
+            .count(),
+        1,
+    );
+}
+
+/// PATH with only the fake tools, so a developer's real `claude` or `codex`
+/// is never found, plus the folders the shell scripts themselves need.
+#[cfg(unix)]
+fn only_fake_tools_on_path(runtime: &IsolatedRuntime) -> std::ffi::OsString {
+    std::env::join_paths([
+        runtime.fake_bin.path(),
+        Path::new("/usr/bin"),
+        Path::new("/bin"),
+    ])
+    .expect("join PATH entries")
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_cli_6_setup_connects_every_ai_tool_it_finds_and_says_what_to_try() {
+    let runtime = IsolatedRuntime::new();
+    write_fake_command(runtime.fake_bin.path(), "claude");
+    write_fake_command(runtime.fake_bin.path(), "codex");
+    let log = runtime.root.path().join("setup.log");
+    let outside = tempfile::tempdir().expect("a folder outside any repository");
+
+    cli_with_isolated_runtime(&runtime)
+        .env("PATH", only_fake_tools_on_path(&runtime))
+        .env("WENLAN_TEST_CLI_LOG", &log)
+        .current_dir(outside.path())
+        .args(["setup", "--basic"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Connected AI tools: Claude Code, Codex.",
+        ))
+        .stdout(predicate::str::contains("Restart them to pick Wenlan up."))
+        // Nobody to ask and Wenlan not running: the folder is named, not asked.
+        .stdout(predicate::str::contains(
+            "`wenlan sources add <folder>` brings a folder of notes or docs in.",
+        ))
+        .stdout(predicate::str::contains(
+            "Try it: open a new session in Claude Code",
+        ))
+        .stdout(predicate::str::contains("wenlan init").not());
+
+    let calls = fs::read_to_string(log).expect("fake tool log");
+    assert!(
+        calls.contains("claude\tmcp\tadd\t-s\tuser\twenlan"),
+        "{calls}"
+    );
+    assert!(calls.contains("codex\tmcp\tadd\twenlan"), "{calls}");
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_cli_6_setup_leaves_a_tool_that_has_the_wenlan_plugin_alone() {
+    let runtime = IsolatedRuntime::new();
+    write_fake_command(runtime.fake_bin.path(), "claude");
+    let log = runtime.root.path().join("setup.log");
+    let settings = runtime.home.path().join(".claude/settings.json");
+    fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    fs::write(&settings, r#"{"enabledPlugins":{"wenlan@7xuanlu":true}}"#).unwrap();
+
+    cli_with_isolated_runtime(&runtime)
+        .env("PATH", only_fake_tools_on_path(&runtime))
+        .env("WENLAN_TEST_CLI_LOG", &log)
+        .args(["setup", "--basic"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Connected AI tools: Claude Code."))
+        .stdout(predicate::str::contains("Restart them").not());
+
+    assert!(
+        !log.exists(),
+        "the plugin's tool was connected a second time"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn setup_config_only_connects_nothing() {
+    let runtime = IsolatedRuntime::new();
+    write_fake_command(runtime.fake_bin.path(), "claude");
+    let log = runtime.root.path().join("setup.log");
+
+    cli_with_isolated_runtime(&runtime)
+        .env("PATH", only_fake_tools_on_path(&runtime))
+        .env("WENLAN_TEST_CLI_LOG", &log)
+        .args(["setup", "--basic", "--config-only"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Connected AI tools").not());
+
+    assert!(!log.exists(), "config-only ran an AI tool");
 }
 
 #[test]
@@ -1144,7 +1820,7 @@ fn connect_json_clients_name_the_client() {
     ] {
         assert_eq!(
             wenlan_entry_args(&path, section),
-            ["--agent-name", name],
+            ["--agent-name", name, "--tool-profile", "daily"],
             "{}",
             path.display()
         );
@@ -1189,7 +1865,7 @@ fn connect_json_client_replaces_the_legacy_origin_entry() {
     assert_eq!(config["mcpServers"]["other"]["command"], "other-cmd");
     assert_eq!(
         wenlan_entry_args(&config_path, "mcpServers"),
-        ["--agent-name", "cursor"]
+        ["--agent-name", "cursor", "--tool-profile", "daily"]
     );
 
     // Once replaced, a second connect has nothing to do.
@@ -1487,21 +2163,12 @@ fn status_json_prints_unreachable_but_exits_non_zero_when_daemon_is_unreachable(
         .args(["status", "--format", "json"])
         .assert()
         .failure()
-        .stdout(predicate::str::contains("\"status\": \"unreachable\""));
-}
-
-#[test]
-fn memories_reports_existing_connection_error_without_autostart() {
-    cli()
-        .env("WENLAN_HOST", "http://127.0.0.1:9")
-        .env("WENLAN_NO_AUTOSTART", "1")
-        .args(["memories"])
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains(
-            "GET http://127.0.0.1:9/api/spaces failed",
-        ))
-        .stderr(predicate::str::contains("starting it in the background").not());
+        .stdout(predicate::str::contains("\"status\": \"unreachable\""))
+        .stdout(predicate::str::contains("\"host\": \"http://127.0.0.1:9\""))
+        .stdout(predicate::str::contains("Wenlan is not running"))
+        .stdout(predicate::str::contains("wenlan start"))
+        .stdout(predicate::str::contains("os error").not())
+        .stderr("");
 }
 
 #[cfg(unix)]
@@ -1560,7 +2227,7 @@ fn autostart_honours_background_off_marker_without_starting_it() {
         .assert()
         .failure()
         .stderr(predicate::str::contains(
-            "Wenlan was switched off with `wenlan background off` — run `wenlan background on` to turn it back on",
+            "Wenlan was switched off with `wenlan stop` — run `wenlan open` to turn it back on",
         ))
         .stderr(predicate::str::contains("starting it in the background").not());
 }
@@ -1841,11 +2508,32 @@ fn background_off_keeps_inactive_job_without_force_stop() {
 
 #[cfg(target_os = "macos")]
 #[test]
+fn rules_switch_survives_a_service_reinstall() {
+    let runtime = IsolatedRuntime::new();
+    let rules = |args: &[&str]| {
+        cli_with_isolated_runtime(&runtime)
+            .env_remove("WENLAN_RULESYNC")
+            .env_remove("WENLAN_SESSION")
+            .env_remove("CODEX_THREAD_ID")
+            .args(args)
+            .assert()
+            .success();
+    };
+    rules(&["rules", "on"]);
+    rules(&["background", "on"]);
+    rules(&["background", "on"]);
+    let plist = fs::read_to_string(runtime.service_unit_path()).expect("plist written");
+    assert!(!plist.contains("RULESYNC"), "{plist}");
+    assert!(runtime.data.path().join("rulesync.on").is_file());
+}
+
+#[cfg(target_os = "macos")]
+#[test]
 fn setup_background_status_roundtrip_isolated() {
     let runtime = IsolatedRuntime::new();
 
     cli_with_isolated_runtime(&runtime)
-        .args(["setup", "--basic"])
+        .args(["setup", "--basic", "--config-only"])
         .assert()
         .success()
         .stdout(predicate::str::contains(
@@ -1865,11 +2553,10 @@ fn setup_background_status_roundtrip_isolated() {
         .args(["background", "on"])
         .assert()
         .success()
-        .stdout(predicate::str::contains(
-            "Installed com.wenlan.server; the daemon is still starting.",
-        ))
+        .stdout(predicate::str::contains("Wenlan is still starting."))
         .stdout(predicate::str::contains("Daemon not answering yet at"))
-        .stdout(predicate::str::contains("Installed and started").not());
+        .stdout(predicate::str::contains("Wenlan is running at").not())
+        .stdout(predicate::str::contains("Menu bar icon").not());
     assert!(!runtime.data.path().join("autostart.off").exists());
 
     let plist = fs::read_to_string(runtime.service_unit_path()).expect("plist written");
@@ -1928,9 +2615,7 @@ fn setup_background_status_roundtrip_isolated() {
         .args(["background", "off"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Stopped com.wenlan.server"))
-        .stdout(predicate::str::contains("autostart.off"))
-        .stdout(predicate::str::contains("Uninstalled").not());
+        .stdout("Wenlan is stopped. It starts again with `wenlan open` or at your next login.\nThere is no menu bar icon in this session.\n");
 
     assert!(runtime.data.path().join("autostart.off").is_file());
     assert!(
@@ -1954,6 +2639,97 @@ fn setup_background_status_roundtrip_isolated() {
     );
 }
 
+/// `start --no-menubar` hides the icon until a plain `start`, and either way
+/// the start itself does not need the icon helper to exist.
+#[cfg(target_os = "macos")]
+#[test]
+fn start_no_menubar_writes_the_hide_marker_and_plain_start_clears_it() {
+    let runtime = IsolatedRuntime::new();
+
+    cli_with_isolated_runtime(&runtime)
+        .args(["start", "--no-menubar"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Menu bar icon is hidden. `wenlan start` shows it again.",
+        ));
+    assert!(runtime.data.path().join("icon.off").is_file());
+
+    cli_with_isolated_runtime(&runtime)
+        .arg("start")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("hidden").not());
+    assert!(!runtime.data.path().join("icon.off").exists());
+}
+
+/// While the desktop app shows its own icon, hiding the helper's says so.
+#[cfg(target_os = "macos")]
+#[test]
+fn start_no_menubar_says_the_app_still_shows_its_own_icon() {
+    let runtime = IsolatedRuntime::new();
+    let _app = hold_icon_lock(&runtime, "tray-app.lock");
+
+    cli_with_isolated_runtime(&runtime)
+        .args(["start", "--no-menubar"])
+        .assert()
+        .success()
+        .stdout(predicate::str::contains(
+            "Menu bar icon is hidden. The Wenlan app still shows its own while it is open.",
+        ));
+    assert!(runtime.data.path().join("icon.off").is_file());
+}
+
+/// Hold a coordination lock in the data root the way the helper or the app
+/// does, until the returned file is dropped.
+#[cfg(unix)]
+fn hold_icon_lock(runtime: &IsolatedRuntime, name: &str) -> fs::File {
+    use fs2::FileExt;
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(runtime.data.path().join(name))
+        .unwrap();
+    file.lock_exclusive().unwrap();
+    file
+}
+
+/// `wenlan status` names who shows the icon, from the locks the helper and the
+/// app hold, whether or not a daemon answers. ("Not installed" is covered by
+/// the pure unit test: the harness always points at a stand-in helper.)
+#[cfg(unix)]
+#[test]
+fn status_reports_who_shows_the_icon() {
+    let runtime = IsolatedRuntime::new();
+    let noun = if cfg!(target_os = "macos") {
+        "Menu bar icon"
+    } else {
+        "Tray icon"
+    };
+    let status = |runtime: &IsolatedRuntime, word: &str| {
+        cli_with_isolated_runtime(runtime)
+            .args(["status", "--format", "table"])
+            .assert()
+            .stdout(predicate::str::contains(format!("{noun}: {word}")));
+    };
+
+    // Nothing holds a lock and nothing hid the icon: Wenlan is not showing one.
+    status(&runtime, "off");
+
+    let visible = hold_icon_lock(&runtime, "tray-visible.lock");
+    status(&runtime, "on");
+    drop(visible);
+
+    let app = hold_icon_lock(&runtime, "tray-app.lock");
+    status(&runtime, "shown by the Wenlan app");
+    drop(app);
+
+    fs::write(runtime.data.path().join("icon.off"), b"").unwrap();
+    status(&runtime, "hidden");
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn background_off_without_registration_is_a_successful_noop() {
@@ -1963,12 +2739,42 @@ fn background_off_without_registration_is_a_successful_noop() {
         .args(["background", "off"])
         .assert()
         .success()
-        .stdout(predicate::str::contains(
-            "already stopped; no registration found",
-        ))
-        .stdout(predicate::str::contains("Uninstalled").not());
+        .stdout(
+            "Wenlan was already stopped. It starts again with `wenlan open`.\nThere is no menu bar icon in this session.\n",
+        );
 
     assert!(!runtime.service_unit_path().exists());
+}
+
+/// The icon line of `wenlan stop` comes from what is true, not a fixed
+/// sentence: a desktop session with the icon gone, and the app still showing
+/// its own.
+#[cfg(target_os = "macos")]
+#[test]
+fn stop_says_what_is_true_of_the_icon() {
+    let runtime = IsolatedRuntime::new();
+    let stop = |runtime: &IsolatedRuntime| {
+        let output = cli_with_isolated_runtime(runtime)
+            .env("WENLAN_TEST_LAUNCHCTL_MANAGER", "Aqua")
+            .args(["background", "off"])
+            .assert()
+            .success()
+            .get_output()
+            .stdout
+            .clone();
+        String::from_utf8(output).unwrap()
+    };
+
+    assert_eq!(
+        stop(&runtime),
+        "Wenlan was already stopped. It starts again with `wenlan open`.\nMenu bar icon is off.\n"
+    );
+
+    let _app = hold_icon_lock(&runtime, "tray-app.lock");
+    assert_eq!(
+        stop(&runtime),
+        "Wenlan was already stopped. It starts again with `wenlan open`.\nThe Wenlan app still shows its own menu bar icon while it is open.\n"
+    );
 }
 
 #[cfg(target_os = "macos")]
@@ -1994,8 +2800,8 @@ fn background_off_with_inactive_registration_preserves_it_without_force_stop() {
         .args(["background", "off"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Stopped com.wenlan.server"))
-        .stdout(predicate::str::contains("Uninstalled").not());
+        .stdout(predicate::str::contains("Wenlan was already stopped."))
+        .stdout(predicate::str::contains("com.wenlan.server").not());
 
     let calls = fs::read_to_string(&launchctl_log).unwrap_or_default();
     assert!(
@@ -2019,8 +2825,8 @@ fn background_off_without_registration_stops_reachable_daemon() {
         .args(["background", "off"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Stopped com.wenlan.server"))
-        .stdout(predicate::str::contains("No background registration found"));
+        .stdout(predicate::str::contains("Wenlan is stopped."))
+        .stdout(predicate::str::contains("No background registration").not());
 
     assert_eq!(
         requests
@@ -2029,6 +2835,58 @@ fn background_off_without_registration_stops_reachable_daemon() {
         "POST /api/shutdown HTTP/1.1\r\n"
     );
     assert!(!runtime.service_unit_path().exists());
+}
+
+/// The icon's Quit item runs `wenlan stop` from inside the daemon's own
+/// process group, which can end as soon as the daemon exits. The "stays off"
+/// marker is therefore on disk before the shutdown is asked for.
+#[cfg(target_os = "macos")]
+#[test]
+fn stop_writes_the_stays_off_marker_before_it_asks_the_daemon_to_shut_down() {
+    use std::io::{BufRead, BufReader, Write};
+
+    let runtime = IsolatedRuntime::new();
+    let marker = runtime.data.path().join("autostart.off");
+    let identity_body = lifecycle_health_body(runtime.data.path());
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind shutdown stub");
+    let address = listener.local_addr().expect("shutdown stub address");
+    let (seen, marker_seen) = std::sync::mpsc::channel();
+    let stub_marker = marker.clone();
+    std::thread::spawn(move || {
+        answer_identity_probe(&listener, &identity_body);
+        let (stream, _) = listener.accept().expect("accept shutdown request");
+        let mut reader = BufReader::new(stream);
+        loop {
+            let mut line = String::new();
+            reader.read_line(&mut line).expect("read shutdown header");
+            if line == "\r\n" || line.is_empty() {
+                break;
+            }
+        }
+        seen.send(stub_marker.exists())
+            .expect("record marker state");
+        reader
+            .get_mut()
+            .write_all(
+                b"HTTP/1.1 200 OK\r\nContent-Length: 13\r\nConnection: close\r\n\r\nshutting down",
+            )
+            .expect("write shutdown response");
+    });
+
+    cli_with_isolated_runtime(&runtime)
+        .env("WENLAN_BIND_ADDR", address.to_string())
+        .arg("stop")
+        .assert()
+        .success()
+        .stdout(predicate::str::contains("Wenlan is stopped."));
+
+    assert!(
+        marker_seen
+            .recv_timeout(std::time::Duration::from_secs(2))
+            .expect("CLI must request daemon shutdown"),
+        "the marker must exist when the daemon is asked to shut down"
+    );
+    assert!(marker.is_file());
 }
 
 #[cfg(target_os = "macos")]
@@ -2056,9 +2914,7 @@ fn background_off_tolerates_transient_probe_timeout_before_socket_closes() {
         .args(["background", "off"])
         .assert()
         .success()
-        .stdout(predicate::str::contains(
-            "Stopped com.wenlan.server. No background registration found.",
-        ));
+        .stdout(predicate::str::contains("Wenlan is stopped."));
 }
 
 #[cfg(unix)]
@@ -2077,9 +2933,9 @@ fn background_off_does_not_keep_graceful_shutdown_connection_alive() {
             .expect("shutdown stub must report the request header"),
         "shutdown POST must request connection close"
     );
-    assertion.success().stdout(predicate::str::contains(
-        "Stopped com.wenlan.server. No background registration found.",
-    ));
+    assertion
+        .success()
+        .stdout(predicate::str::contains("Wenlan is stopped."));
 }
 
 #[cfg(target_os = "macos")]
@@ -2095,7 +2951,7 @@ fn background_off_ignores_remote_wenlan_host_for_local_lifecycle() {
         .args(["background", "off"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Stopped com.wenlan.server"));
+        .stdout(predicate::str::contains("Wenlan is stopped."));
 
     assert_eq!(
         local_requests

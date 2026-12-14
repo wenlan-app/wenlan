@@ -8,7 +8,7 @@
 use crate::config_routes::{resolve_job_routes, JobRoute};
 use crate::error::ServerError;
 use crate::import_routes::DEFAULT_ACTIVE_IMPORT_BATCH_LIMIT;
-use crate::refinery_routes::parse_action;
+use crate::refinery_routes::{bound_repair_review_ids, is_review_decision, parse_action};
 use crate::route_registry::{get, TrackedRouter};
 use crate::scheduler::AmbientGateSnapshot;
 use crate::state::SharedState;
@@ -51,6 +51,7 @@ pub async fn handle_activity(
         .active_import_batches(DEFAULT_ACTIVE_IMPORT_BATCH_LIMIT)
         .await?;
     let mut response = compose_activity(counts, &batches, &everyday, &synthesis);
+    add_review_waiting(&mut response, &db, &state).await?;
     response.state = final_state(
         &response,
         &batches,
@@ -181,8 +182,13 @@ fn backlog(counts: &ActivityCounts, step_name: &str) -> u64 {
 
 /// Per-step liveness from its backlog and its lane: failed work blocks even
 /// when the lane is healthy; waiting work blocks only when no lane serves it.
-fn step_state(pending: u64, failed: u64, lane_available: bool) -> ActivityStepState {
-    if failed > 0 || (pending > 0 && !lane_available) {
+/// Blocked means the person can unblock it: work is waiting on a model that
+/// is not set up or not serving. Items a step gave up on are not Blocked:
+/// nobody can act on them (a memory keeps its title and stays searchable, a
+/// page keeps its last version and retries when its sources change), so they
+/// stay in the step's `failed` count and never flip the library's state.
+fn step_state(pending: u64, lane_available: bool) -> ActivityStepState {
+    if pending > 0 && !lane_available {
         ActivityStepState::Blocked
     } else if pending > 0 {
         ActivityStepState::Running
@@ -254,34 +260,74 @@ fn route_of(job: ActivityJob, route: &JobRoute) -> ActivityRoute {
     }
 }
 
-/// Split the open refinement rows by whether the review queue lists them.
+/// Split the open refinement rows by whether they are the person's decisions.
 ///
-/// Ready for review is an `awaiting_review` row whose action
-/// `refinery_routes::parse_action` knows, the same filter
-/// `GET /api/refinery/queue` applies. Every other open row is not ready: a
-/// `pending` row the refinery has not processed yet, or an `awaiting_review`
-/// row in an action the queue cannot show (`community_split`, say), which no
-/// list reaches. Known gap: the queue also skips a `lint_repair_review` row
-/// whose payload does not parse, and this count cannot see payloads, so such
-/// a row counts as ready although the list leaves it out.
+/// Ready for review is an `awaiting_review` row in a decision action
+/// (`refinery_routes::is_review_decision`), the same rule `GET
+/// /api/refinery/queue` applies. Every other `awaiting_review` row the queue
+/// knows is found, not applied (duplicate merges, new terms, source repair,
+/// cross-space links): no decision, no safe Undo. Every other open row is not
+/// ready: a `pending` row the refinery has not processed yet, or an
+/// `awaiting_review` row in an action the queue cannot show (`community_split`,
+/// say). A Source repair review a pending repair is bound to is a decision;
+/// `add_review_waiting` moves it over, as it needs the repair store.
 ///
 /// Reported only. It never feeds `ActivityResponse.state`: some open rows
 /// never move on their own and would pin the state to Blocked.
 fn refinement_of(counts: &ActivityCounts) -> ActivityRefinement {
     let mut refinement = ActivityRefinement::default();
     for row in &counts.refinement_open {
-        if row.status == "awaiting_review" && parse_action(&row.action).is_some() {
+        if row.status == "awaiting_review" && is_review_decision(&row.action) {
             refinement.ready_for_review += row.count;
+        } else if row.status == "awaiting_review" && parse_action(&row.action).is_some() {
+            refinement.found_not_applied += row.count;
         } else {
             refinement.not_ready += row.count;
         }
-        refinement.groups.push(ActivityRefinementGroup {
+    }
+    refinement.groups = counts
+        .refinement_open
+        .iter()
+        .map(|row| ActivityRefinementGroup {
             action: row.action.clone(),
             status: row.status.clone(),
             count: row.count,
-        });
-    }
+        })
+        .collect();
     refinement
+}
+
+/// Make "ready for review" the number the Review screen shows as "to decide":
+/// the decision rows, the Source repair review a pending repair is bound to,
+/// pending memory and note revisions, and notes whose source note changed.
+/// (Pages to refresh and changed code stay Review-only: they are not read here.)
+async fn add_review_waiting(
+    response: &mut ActivityResponse,
+    db: &wenlan_core::db::MemoryDB,
+    state: &SharedState,
+) -> Result<(), ServerError> {
+    use wenlan_core::read_scope::ReadScope;
+    let bound = bound_repair_review_ids(state).await;
+    for id in &bound {
+        let row = db.get_refinement_proposal(id).await?;
+        if row.is_some_and(|r| r.action == "lint_repair_review" && r.status == "awaiting_review") {
+            response.refinement.ready_for_review += 1;
+            response.refinement.found_not_applied =
+                response.refinement.found_not_applied.saturating_sub(1);
+        }
+    }
+    let revisions = db
+        .list_pending_revisions_scoped(500, &ReadScope::Global)
+        .await?
+        .len() as u64;
+    let notes = db
+        .list_basis_pending_in_scope(&ReadScope::Global)
+        .await?
+        .iter()
+        .filter(|g| g.state == wenlan_core::db::BASIS_STATE_PENDING && !g.citers.is_empty())
+        .count() as u64;
+    response.refinement.ready_for_review += revisions + notes;
+    Ok(())
 }
 
 /// Assemble an `ActivityResponse` from raw counts. Pure: unit-testable without
@@ -310,11 +356,7 @@ pub(crate) fn compose_activity(
     let summarize_pending = summarize_tally.pending + backlog(&counts, "title_enrich");
     let summarize = ActivityStep {
         name: ActivityStepName::Summarize,
-        state: step_state(
-            summarize_pending,
-            summarize_tally.failed,
-            everyday_route.available,
-        ),
+        state: step_state(summarize_pending, everyday_route.available),
         done: summarize_tally.done,
         total: summarize_tally.done + summarize_tally.failed + summarize_pending,
         failed: summarize_tally.failed,
@@ -327,7 +369,7 @@ pub(crate) fn compose_activity(
     let link_pending = link_tally.pending + backlog(&counts, "page_growth");
     let link = ActivityStep {
         name: ActivityStepName::Link,
-        state: step_state(link_pending, link_tally.failed, everyday_route.available),
+        state: step_state(link_pending, everyday_route.available),
         done: link_tally.done,
         total: link_tally.done + link_tally.failed + link_pending,
         failed: link_tally.failed,
@@ -366,11 +408,7 @@ pub(crate) fn compose_activity(
         .saturating_sub(counts.detect.done + counts.detect.failed);
     let detect = ActivityStep {
         name: ActivityStepName::Detect,
-        state: step_state(
-            detect_pending,
-            counts.detect.failed,
-            everyday_route.available,
-        ),
+        state: step_state(detect_pending, everyday_route.available),
         done: counts.detect.done,
         total: counts.memories_total,
         failed: counts.detect.failed,
@@ -407,11 +445,7 @@ pub(crate) fn compose_activity(
         .saturating_sub(counts.pages_stale + counts.pages_refresh_blocked);
     let write = ActivityStep {
         name: ActivityStepName::Write,
-        state: step_state(
-            counts.pages_stale,
-            counts.pages_refresh_blocked,
-            synthesis_route.available,
-        ),
+        state: step_state(counts.pages_stale, synthesis_route.available),
         done: write_done,
         total: counts.pages_total,
         failed: counts.pages_refresh_blocked,
@@ -657,7 +691,8 @@ mod tests {
         };
         let response = compose_activity(counts, &[], &everyday, &synthesis);
         let memories = memories_asset(&response);
-        assert_eq!(memories.state, ActivityStepState::Blocked);
+        // Given up, not waiting on the person: counted, never Blocked.
+        assert_ne!(memories.state, ActivityStepState::Blocked);
         assert_eq!(memories.blocked, 10);
     }
 
@@ -738,7 +773,7 @@ mod tests {
     }
 
     #[test]
-    fn failed_enrichment_with_lane_is_blocked() {
+    fn failed_enrichment_with_lane_is_not_blocked() {
         let (everyday, synthesis) = pinned_local();
         let counts = ActivityCounts {
             memories_total: 10,
@@ -754,9 +789,11 @@ mod tests {
             ..empty_counts()
         };
         let response = compose_activity(counts, &[], &everyday, &synthesis);
-        assert_eq!(response.state, ActivityState::Blocked);
+        // Given-up items need no one: the library is not Blocked, and the
+        // count stays for the Activity page.
+        assert_ne!(response.state, ActivityState::Blocked);
         let memories = memories_asset(&response);
-        assert_eq!(memories.state, ActivityStepState::Blocked);
+        assert_ne!(memories.state, ActivityStepState::Blocked);
         assert_eq!(memories.blocked, 2);
     }
 
@@ -810,10 +847,10 @@ mod tests {
         };
         let response = compose_activity(counts, &[], &everyday, &synthesis);
         let pages = pages_asset(&response);
-        // One refresh-blocked page is a failed step, so Write is Blocked even
-        // though the synthesis lane is available. The point of this test is
-        // the arithmetic: 10 pages, not 13, and 6 current, not 10.
-        assert_eq!(pages.state, ActivityStepState::Blocked);
+        // One refresh-blocked page is a failed step; with the lane available
+        // the three waiting pages keep Write Running. The point of this test
+        // is the arithmetic: 10 pages, not 13, and 6 current, not 10.
+        assert_eq!(pages.state, ActivityStepState::Running);
         assert_eq!((pages.done, pages.total), (6, 10));
         assert_eq!(pages.blocked, 1);
     }
@@ -952,11 +989,15 @@ mod tests {
                 open_row("entity_merge", "awaiting_review", 3),
                 open_row("entity_merge", "pending", 4),
                 open_row("page_merge", "awaiting_review", 5),
+                open_row("vocab_promote", "awaiting_review", 6),
+                open_row("cross_space_discovery", "awaiting_review", 7),
+                open_row("lint_repair_review", "awaiting_review", 8),
             ],
             ..empty_counts()
         };
         let response = compose_activity(counts, &[], &everyday, &synthesis);
-        assert_eq!(response.refinement.ready_for_review, 3 + 5);
+        assert_eq!(response.refinement.ready_for_review, 5);
+        assert_eq!(response.refinement.found_not_applied, 3 + 6 + 7 + 8);
         assert_eq!(response.refinement.not_ready, 2 + 4);
         assert_eq!(
             response
@@ -970,6 +1011,9 @@ mod tests {
                 ("entity_merge", "awaiting_review", 3),
                 ("entity_merge", "pending", 4),
                 ("page_merge", "awaiting_review", 5),
+                ("vocab_promote", "awaiting_review", 6),
+                ("cross_space_discovery", "awaiting_review", 7),
+                ("lint_repair_review", "awaiting_review", 8),
             ]
         );
     }

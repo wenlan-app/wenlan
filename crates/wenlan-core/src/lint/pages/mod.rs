@@ -7,6 +7,7 @@ pub(crate) mod state;
 pub(crate) mod state_checks;
 pub(crate) mod traversal;
 
+pub mod file_preview;
 pub mod fs;
 
 #[cfg(test)]

@@ -935,6 +935,7 @@ async fn distill_one_cluster_with_tuning(
                     basis_marks: Vec::new(),
                     basis_space_guard: None,
                     skip_protected_title_match: true,
+                    member_write: false,
                     research_write: None,
                 },
             )
@@ -1474,8 +1475,9 @@ pub(crate) const CANDIDATE_MEM_SNIPPET_CAP: usize = 800;
 /// block of an update-from-sources prompt.
 const BASIS_CONTEXT_CHAR_CAP: usize = 2000;
 
-/// `pages.refresh_blocked_reason` value for a note the automatic refresh skips
-/// because it relies on other notes. Only "Update from sources" rebuilds it.
+/// `pages.refresh_blocked_reason` value older versions set on a note the
+/// automatic refresh skipped because it relies on other notes. Nothing sets it
+/// any more; it is still read and cleared on rows that carry it.
 pub const REFRESH_BLOCKED_HAS_BASIS: &str = "has_basis";
 
 /// The "notes this note relies on" block of an update-from-sources prompt.
@@ -1898,7 +1900,7 @@ pub(crate) async fn synthesize_candidate_body(
     // A note built only from other notes has no memory citations to check, so
     // the body-length and no-change rules downstream are its only gates.
     let basis_only = numbered.is_empty();
-    if !basis_only && (stats.verified == 0 || stats.unverified > stats.verified) {
+    if !basis_only && stats.insufficient_support() {
         log::warn!(
             "[refresh] page '{title}' synthesis failed the citation verification gate ({}); discarding",
             stats.summary()
@@ -1946,6 +1948,29 @@ pub(crate) async fn refresh_page_with_prompt(
         None,
     )
     .await
+}
+
+/// A changed source or a successful write clears the marker and re-arms
+/// automatic refresh. Ignore failures for an obsolete page or source set.
+async fn record_refresh_discard(
+    db: &MemoryDB,
+    page_id: &str,
+    page_fence: &crate::db::PageFence,
+    discard_reason: String,
+) -> Result<RefreshOutcome, WenlanError> {
+    if !db
+        .set_page_refresh_blocked_reason_at_fence(page_id, &discard_reason, page_fence)
+        .await?
+    {
+        log::info!(
+            "[refresh] page {page_id} changed during generation; dropping its obsolete discard"
+        );
+        return Ok(RefreshOutcome::default());
+    }
+    Ok(RefreshOutcome {
+        discard_reason: Some(discard_reason),
+        ..RefreshOutcome::default()
+    })
 }
 
 /// Propose evidence without invalidating the saved page before verification.
@@ -2011,24 +2036,13 @@ pub(crate) async fn refresh_page_with_candidate_sources(
         )));
     }
 
-    // A note that relies on other notes is rebuilt only by an explicit "Update
-    // from sources": the automatic refresh would write over text a person
-    // confirmed against those notes. It is skipped, and the skip is recorded on
-    // the page so it reads as "update blocked" and not as an endless update.
-    // A run that lands or previews a new body clears the marker.
+    // A note that relies on other notes follows its sources like any other
+    // note: when one changes, the automatic refresh rewrites it in place (the
+    // old version stays in its history; the sentence gate keeps the person's
+    // sentences) and confirms the bases it read. Only a note the person
+    // locked gets the preview card an explicit "Update from sources" stages
+    // (below).
     let has_basis = db.page_has_basis(page_id).await?;
-    if has_basis && reason == RefreshReason::SourceChanged {
-        log::info!(
-            "[refresh] page {page_id} relies on other notes; leaving it to Update from sources"
-        );
-        db.set_page_refresh_blocked_reason_at_fence(
-            page_id,
-            REFRESH_BLOCKED_HAS_BASIS,
-            &page_fence,
-        )
-        .await?;
-        return Ok(RefreshOutcome::default());
-    }
     let bases = if has_basis {
         db.list_basis_context(page_id).await?
     } else {
@@ -2065,32 +2079,7 @@ pub(crate) async fn refresh_page_with_candidate_sources(
     {
         CandidateOutcome::Unavailable => return Ok(RefreshOutcome::default()),
         CandidateOutcome::Discarded { discard_reason } => {
-            // Surface the discard instead of leaving the page silently
-            // "updating..." forever: persist WHY on the page row so reads can
-            // show it, and hand it back on the outcome so the re-distill routes
-            // can put it in their responses. The marker is cleared by every
-            // successful canonical page write and by every mark-stale site (a
-            // real source change re-arms the automatic retry).
-            //
-            // The marker rides the page fence read before generation. An
-            // edit or source change that landed meanwhile already cleared it,
-            // and a page recreated under the same id is a different row;
-            // pinning the discard on either would pause the retry of a state
-            // this generation never saw, so it is dropped and not attributed
-            // to the current page.
-            if !db
-                .set_page_refresh_blocked_reason_at_fence(page_id, &discard_reason, &page_fence)
-                .await?
-            {
-                log::info!(
-                    "[refresh] page {page_id} changed during generation; dropping its obsolete discard"
-                );
-                return Ok(RefreshOutcome::default());
-            }
-            return Ok(RefreshOutcome {
-                discard_reason: Some(discard_reason),
-                ..RefreshOutcome::default()
-            });
+            return record_refresh_discard(db, page_id, &page_fence, discard_reason).await;
         }
         CandidateOutcome::Verified(candidate) => candidate,
     };
@@ -2110,12 +2099,25 @@ pub(crate) async fn refresh_page_with_candidate_sources(
     let summary = candidate.summary.clone();
     let user_forced_write = reason == RefreshReason::UserForced && candidate_sources.is_none();
 
-    // "Update from sources" on a note that relies on other notes is a preview:
-    // the run stages a revision card, whatever the note's ownership, and the
-    // card remembers which version of each basis it read. Accepting it
-    // confirms the ones that still match. A note without a basis never takes
-    // this branch.
-    if user_forced_write && has_basis {
+    // "Update from sources" on a note that relies on other notes, and the
+    // automatic refresh of one after a source changed, are a preview: the run
+    // stages a revision card, whatever the note's ownership, and the card
+    // remembers which version of each basis it read. Accepting it confirms the
+    // ones that still match. A note without a basis never takes this branch.
+    let automatic_basis_refresh =
+        has_basis && reason == RefreshReason::SourceChanged && candidate_sources.is_none();
+    let basis_preview = has_basis
+        && (user_forced_write
+            || (automatic_basis_refresh
+                && crate::post_write::machine_write_requires_review(
+                    crate::post_write::Writer::Pipeline(
+                        crate::post_write::PipelineStage::ReDistill,
+                    ),
+                    &page,
+                    false,
+                    false,
+                )));
+    if basis_preview {
         let old_sources: std::collections::HashSet<&str> =
             page.source_memory_ids.iter().map(String::as_str).collect();
         let new_sources: std::collections::HashSet<&str> =
@@ -2183,7 +2185,7 @@ pub(crate) async fn refresh_page_with_candidate_sources(
                 citations,
             },
         )
-        .await?
+        .await
     } else {
         crate::post_write::update_page_at_source_revision(
             db,
@@ -2195,7 +2197,14 @@ pub(crate) async fn refresh_page_with_candidate_sources(
             knowledge_path,
             citations,
         )
-        .await?
+        .await
+    };
+
+    let result = match result {
+        Err(WenlanError::Validation(reason)) if reason.starts_with("source_read_refused:") => {
+            return record_refresh_discard(db, page_id, &page_fence, reason).await;
+        }
+        other => other?,
     };
 
     if user_forced_write && result.gated {
@@ -2212,6 +2221,13 @@ pub(crate) async fn refresh_page_with_candidate_sources(
     // A user-forced write is fenced on the incarnation it just wrote, so a
     // page recreated under the same id right after that write keeps its own
     // summary.
+    if result.wrote && automatic_basis_refresh {
+        let snapshot: Vec<crate::db::BasisSnapshotEntry> =
+            bases.iter().map(|b| b.snapshot.clone()).collect();
+        db.confirm_basis_snapshot(page_id, &snapshot, reason.edited_by())
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("confirm basis after refresh: {e}")))?;
+    }
     if result.wrote && user_forced_write {
         db.update_page_summary_at_incarnation(page_id, summary.as_deref(), &page_fence.incarnation)
             .await?;
@@ -2219,10 +2235,24 @@ pub(crate) async fn refresh_page_with_candidate_sources(
         db.update_page_summary(page_id, summary.as_deref()).await?;
     }
 
+    // The write kept every sentence of the person's and the AI's own had
+    // nothing to change (a rewording of the person's sentence is dropped,
+    // a facts change is filed as a sentence proposal): this source change is
+    // settled. Without this the page stays stale and every pass pays the
+    // model again for the same answer (UX-WHO-2).
+    let settled = !result.acknowledged
+        && !user_forced_write
+        && !result.wrote
+        && !result.gated
+        && result.outcome == crate::post_write::WriteOutcome::Unchanged
+        && db
+            .clear_page_staleness_at_fence(page_id, page.version, &page_fence)
+            .await?;
+
     Ok(RefreshOutcome {
         wrote: result.wrote,
         gated: result.gated,
-        acknowledged: result.acknowledged,
+        acknowledged: result.acknowledged || settled,
         revision_card_id: result.revision_card_id,
         discard_reason: None,
     })
@@ -2792,6 +2822,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
                 .to_string(),
                 last_modified: chrono::Utc::now().timestamp(),
                 memory_type: Some("fact".to_string()),
+                space: Some("work".to_string()),
                 source_agent: Some("test".to_string()),
                 confirmed: Some(true),
                 ..Default::default()
@@ -2844,8 +2875,8 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             let conn = db.test_primary_session().await;
             conn.execute(
                 "INSERT INTO memories (id, source_id, title, content, chunk_index, chunk_type, memory_type, space, source_agent, created_at, last_modified, confirmed, stability, source) \
-                 VALUES (?1, ?1, ?1, 'recompiled body reference material', 0, 'text', 'fact', 'test', 'claude-code', ?2, ?2, 1, 'confirmed', 'memory')",
-                libsql::params!["mem_seed".to_string(), now_ts],
+                 VALUES (?1, ?1, ?1, 'recompiled body reference material', 0, 'text', 'fact', ?3, 'claude-code', ?2, ?2, 1, 'confirmed', 'memory')",
+                libsql::params!["mem_seed".to_string(), now_ts, crate::db::UNFILED_SPACE_ID],
             )
             .await
             .unwrap();
@@ -3163,7 +3194,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             None,
             "original body",
             None,
-            None,
+            Some("test"),
             &["mem_seed"],
             &now,
         )
@@ -3240,7 +3271,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             Some("Does Tokio scale past one core?"),
             "original body\n\n## Open Questions\n- Does Tokio scale past one core?",
             None,
-            None,
+            Some("test"),
             &["mem_seed"],
             &now,
         )
@@ -3497,7 +3528,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             None,
             "original body",
             None,
-            None,
+            Some("test"),
             &["mem_seed", "folder-notes::rust/tokio.md"],
             &now,
         )
@@ -4276,16 +4307,12 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let prompts = PromptRegistry::default();
 
         let before = db.get_page("page_h").await.unwrap().unwrap();
-        let outcome = refresh_page(
-            &db,
-            &llm,
-            &prompts,
-            "page_h",
-            RefreshReason::SourceChanged,
-            None,
-        )
-        .await
-        .unwrap();
+        // An explicit rebuild waits as one card on a page the person edited.
+        // The automatic refresh after a source change goes sentence by
+        // sentence instead (UX-WHO-2; see the refinery sweep test).
+        let outcome = refresh_page(&db, &llm, &prompts, "page_h", RefreshReason::Explicit, None)
+            .await
+            .unwrap();
         assert!(
             !outcome.wrote,
             "human-owned page must not be overwritten in place"
@@ -4342,7 +4369,7 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             None,
             "original body",
             None,
-            None,
+            Some("test"),
             &["mem_seed"],
             &now,
         )
@@ -4403,6 +4430,34 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
         let faithful: Arc<dyn LlmProvider> = Arc::new(MockProvider::new(
             "Tokio is an async runtime for Rust programs [1]",
         ));
+        // A matching excerpt still cannot support the page in a different
+        // Space. The maintenance loop must wait for an input change.
+        db.set_page_workspace("page_c", Some("other"))
+            .await
+            .unwrap();
+        let refused = refresh_page(
+            &db,
+            &faithful,
+            &prompts,
+            "page_c",
+            RefreshReason::SourceChanged,
+            None,
+        )
+        .await
+        .unwrap();
+        let blocked = db.get_page("page_c").await.unwrap().unwrap();
+        assert!(!refused.wrote && !refused.gated);
+        assert_eq!(blocked.content, before.content);
+        assert_eq!(blocked.version, before.version);
+        assert_eq!(blocked.stale_reason, before.stale_reason);
+        let why = refused.discard_reason.unwrap();
+        assert!(why.contains("source_read_refused"));
+        assert_eq!(
+            blocked.refresh_blocked_reason.as_deref(),
+            Some(why.as_str())
+        );
+
+        db.set_page_workspace("page_c", Some("test")).await.unwrap();
         let outcome = refresh_page(
             &db,
             &faithful,

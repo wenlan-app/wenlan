@@ -4,6 +4,7 @@
 // newer version it did not write. This module lets that editor recognise the
 // change as the rename's own link rewrite, so it can carry the same rewrite
 // into its draft instead of stopping on a conflict.
+import { parser } from "@lezer/markdown";
 import { pageTitleKey, trimLikeDaemon } from "../editor/pageTitleKey";
 
 export interface TextEdit {
@@ -18,9 +19,6 @@ export interface TextEdit {
 const WIKILINK = /(!?)\[\[([^\]|#]+)(?:#([^\]|]+))?(?:\|([^\]]+))?\]\]/g;
 /** Characters that end or split a wikilink target (`WIKILINK_TARGET_BREAKERS`). */
 const TARGET_BREAKERS = /[[\]|#]/;
-
-/** A blank line starting here: LF or CRLF line endings. */
-const BLANK_LINE = /^(?:\n\n|\r\n\r\n)/;
 
 type Range = readonly [start: number, end: number];
 
@@ -48,31 +46,15 @@ function fencedRanges(content: string): Range[] {
 const inside = (ranges: readonly Range[], at: number) =>
   ranges.find(([start, end]) => at >= start && at < end);
 
-/** Inline code spans outside fences (`wikilinks::inline_code_ranges`). */
-function inlineCodeRanges(content: string, fenced: readonly Range[]): Range[] {
+/** Inline code spans from the same Markdown parser used by the editor. */
+function inlineCodeRanges(content: string): Range[] {
+  if (!content.includes("`")) return [];
   const ranges: Range[] = [];
-  let at = 0;
-  while (at < content.length) {
-    const fence = inside(fenced, at);
-    if (fence) { at = Math.max(fence[1], at + 1); continue; }
-    if (content[at] === "\\") { at += 2; continue; }
-    if (content[at] !== "`") { at += 1; continue; }
-    const start = at;
-    while (at < content.length && content[at] === "`") at += 1;
-    const run = at - start;
-    let scan = at;
-    let close: number | null = null;
-    while (scan < content.length) {
-      // A blank line ends a span, whether the text uses LF or CRLF, so the
-      // stored source and the editor's LF document read the same spans.
-      if (inside(fenced, scan) || BLANK_LINE.test(content.slice(scan, scan + 4))) break;
-      if (content[scan] !== "`") { scan += 1; continue; }
-      const runStart = scan;
-      while (scan < content.length && content[scan] === "`") scan += 1;
-      if (scan - runStart === run) { close = scan; break; }
-    }
-    if (close !== null) { ranges.push([start, close]); at = close; }
-  }
+  parser.parse(content).iterate({
+    enter(node) {
+      if (node.name === "InlineCode") ranges.push([node.from, node.to]);
+    },
+  });
   return ranges;
 }
 
@@ -88,13 +70,15 @@ export function renamedLinkEdits(content: string, oldTitle: string, newTitle: st
   const target = trimLikeDaemon(newTitle);
   if (!oldKey || !target || TARGET_BREAKERS.test(target)) return [];
   const fenced = fencedRanges(content);
-  const inline = inlineCodeRanges(content, fenced);
+  const inline = inlineCodeRanges(content);
   const edits: TextEdit[] = [];
   for (const match of content.matchAll(WIKILINK)) {
     const start = match.index;
     if (inside(fenced, start)) continue;
     const open = start + match[1].length;
-    if (open > 0 && content[open - 1] === "\\") continue;
+    let escapes = 0;
+    while (open > escapes && content[open - escapes - 1] === "\\") escapes += 1;
+    if (escapes % 2 === 1) continue;
     if (inside(inline, open)) continue;
     const raw = match[2];
     const trimmed = trimLikeDaemon(raw);

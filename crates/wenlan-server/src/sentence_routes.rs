@@ -158,6 +158,8 @@ pub async fn handle_accept_sentence_proposal(
     body: Option<Json<SentenceDecisionRequest>>,
 ) -> Result<Json<SentenceAcceptResponse>, ServerError> {
     require_person(&headers)?;
+    // On a rules page the accepted sentence changes what counts as a rule.
+    let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
     let (db, page_root) = {
         let s = state.read().await;
         (
@@ -173,16 +175,24 @@ pub async fn handle_accept_sentence_proposal(
     )
     .await?;
     let why = body.and_then(|Json(b)| b.why);
-    Ok(Json(
-        wenlan_core::sentences::accept_sentence_proposal(
-            &db,
-            &id,
-            &proposal_id,
-            why.as_deref(),
-            page_root.as_deref(),
-        )
-        .await?,
-    ))
+    let rule_edit =
+        crate::skill_grow::page_rules::PageEdit::begin(&db, page_root.as_deref(), &id, &headers)
+            .await?;
+    let mut response = wenlan_core::sentences::accept_sentence_proposal(
+        &db,
+        &id,
+        &proposal_id,
+        why.as_deref(),
+        page_root.as_deref(),
+    )
+    .await?;
+    if let Some(rule_edit) = rule_edit {
+        // The tools this rule change left as they are (UX-SKILL-39).
+        response.skipped_tools = rule_edit
+            .finish(&db, page_root.as_deref(), &id, &headers)
+            .await?;
+    }
+    Ok(Json(response))
 }
 
 /// POST /api/pages/{id}/sentences/proposals/{proposal_id}/reject

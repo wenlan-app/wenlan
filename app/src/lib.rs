@@ -18,6 +18,7 @@ mod ask_tool;
 pub mod config;
 mod daemon_start;
 mod desktop_codex;
+mod dock_quit;
 pub mod error;
 pub mod events;
 pub mod global_shortcuts;
@@ -45,13 +46,13 @@ mod presence;
 mod problem_report;
 mod quick_capture;
 pub mod remote_access;
-mod remote_access_platform;
-pub mod remote_relay;
+pub use wenlan_remote_link::remote_relay;
 mod repair;
 mod repo_wiki;
 mod research;
 mod research_disputes;
 mod search;
+mod skill_registry_commands;
 mod skills_install;
 mod source_lifecycle;
 pub mod sources;
@@ -62,6 +63,7 @@ pub mod telemetry;
 mod test_env;
 pub mod themes;
 // Public surface consumed by tray_menu (Task 15); suppress dead_code until then.
+mod team_firewall;
 #[allow(dead_code)]
 pub(crate) mod tray_health;
 #[cfg(not(feature = "review-fixtures"))]
@@ -72,6 +74,10 @@ pub mod wire_state;
 use state::AppState;
 use std::sync::Arc;
 use tokio::sync::RwLock;
+
+// Tauri owns this guard for the lifetime of the app.
+#[cfg(not(feature = "review-fixtures"))]
+struct AppTrayLock(#[allow(dead_code)] std::fs::File);
 
 #[cfg(target_os = "macos")]
 fn activation_policy_for_main_window_visible(_visible: bool) -> tauri::ActivationPolicy {
@@ -399,6 +405,7 @@ fn validate_debug_runtime_isolation() -> Result<(), String> {
 }
 
 #[cfg(debug_assertions)]
+#[cfg_attr(target_os = "linux", allow(dead_code))]
 fn resolve_tauri_mcp_socket_path(override_path: Option<&std::ffi::OsStr>) -> std::path::PathBuf {
     override_path
         .map(std::path::PathBuf::from)
@@ -628,9 +635,6 @@ fn force_full_quit(app: tauri::AppHandle) {
     tauri::async_runtime::spawn(async move {
         if let Err(e) = crate::lifecycle::quit_origin(&app).await {
             log::error!("[app] forced quit failed: {e}");
-            if let Err(error) = crate::remote_access::shutdown_for_exit(&app).await {
-                log::error!("[app] forced remote access cleanup did not finish: {error}");
-            }
             crate::lifecycle::exit_after_quit(&app, 1);
         }
     });
@@ -739,6 +743,61 @@ fn quit_from_tray(app: &tauri::AppHandle) {
 }
 
 #[cfg(not(feature = "review-fixtures"))]
+fn install_tray_icon(app: &tauri::AppHandle) -> tauri::Result<()> {
+    use tauri::{tray::TrayIconEvent, Manager};
+
+    let icon = tauri::image::Image::from_bytes(include_bytes!("../icons/tray-icon.png"))?;
+    let tray = tauri::tray::TrayIconBuilder::with_id("main")
+        .icon(icon)
+        .icon_as_template(true)
+        .build(app)?;
+
+    let signal = crate::tray_health::spawn_poller(app.clone());
+    app.manage(signal);
+
+    #[cfg(target_os = "linux")]
+    {
+        use tauri::menu::{MenuBuilder, MenuItemBuilder};
+        let show_item = MenuItemBuilder::with_id(tray_menu_ids::SHOW, "Show Wenlan").build(app)?;
+        let quit_item = MenuItemBuilder::with_id(tray_menu_ids::QUIT, "Quit Wenlan").build(app)?;
+        let tray_menu = MenuBuilder::new(app)
+            .item(&show_item)
+            .item(&quit_item)
+            .build()?;
+        let _ = tray.set_menu(Some(tray_menu));
+        let handle_for_menu = app.clone();
+        tray.on_menu_event(move |_tray, event| match event.id().as_ref() {
+            id if id == tray_menu_ids::SHOW => {
+                let app = handle_for_menu.clone();
+                tauri::async_runtime::spawn(async move {
+                    if let Err(e) =
+                        tray_panel::open_main(app, tray_panel::TrayPanelTarget::Home).await
+                    {
+                        log::warn!("[tray] could not show Wenlan: {e}");
+                    }
+                });
+            }
+            id if id == tray_menu_ids::QUIT => quit_from_tray(&handle_for_menu),
+            _ => {}
+        });
+    }
+
+    let handle_for_tray = app.clone();
+    tray.on_tray_icon_event(move |_tray, event| {
+        if let TrayIconEvent::Click {
+            rect, button_state, ..
+        } = event
+        {
+            if button_state == tauri::tray::MouseButtonState::Up {
+                let icon = tray_panel::icon_rect(&handle_for_tray, &rect);
+                tray_panel::toggle(&handle_for_tray, Some(icon));
+            }
+        }
+    });
+    Ok(())
+}
+
+#[cfg(not(feature = "review-fixtures"))]
 #[tauri::command]
 fn tray_panel_quit(app: tauri::AppHandle) {
     if let Some(win) = tauri::Manager::get_webview_window(&app, tray_panel::LABEL) {
@@ -755,6 +814,23 @@ fn startup_reveal_fallback_delay() -> std::time::Duration {
 #[cfg(target_os = "macos")]
 fn startup_reveal_fallback_needed(ready: bool, visible: bool) -> bool {
     !ready || !visible
+}
+
+#[cfg(not(feature = "review-fixtures"))]
+/// The file log's background writer; dropping it flushes queued lines.
+static LOG_FILE_GUARD: std::sync::Mutex<Option<tracing_appender::non_blocking::WorkerGuard>> =
+    std::sync::Mutex::new(None);
+
+#[cfg(not(feature = "review-fixtures"))]
+/// Flush the file log before the process ends. Lines logged after this still
+/// reach stderr but not the file.
+fn flush_log_file() {
+    drop(
+        LOG_FILE_GUARD
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take(),
+    );
 }
 
 #[cfg(not(feature = "review-fixtures"))]
@@ -778,10 +854,12 @@ pub fn run() {
     let _ = std::fs::create_dir_all(&log_dir);
     let file_appender = tracing_appender::rolling::never(&log_dir, app_log_file_name());
     let (file_writer, guard) = tracing_appender::non_blocking(file_appender);
-    // The guard flushes the background worker on drop. The app lives for
-    // the full process, so leaking it is correct — we never want the
-    // writer to stop flushing before exit.
-    std::mem::forget(guard);
+    // The guard flushes the background worker on drop. It lives for the whole
+    // process; `RunEvent::Exit` drops it after the last line, so the exit line
+    // reaches the file before the process ends.
+    *LOG_FILE_GUARD
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(guard);
 
     let env_filter = || {
         tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
@@ -793,7 +871,6 @@ pub fn run() {
     };
 
     tracing_subscriber::registry()
-        .with(remote_relay::reverse_socket::transport_log_filter())
         .with(
             tracing_subscriber::fmt::layer()
                 .with_target(true)
@@ -815,6 +892,16 @@ pub fn run() {
         "wenlan app starting; logs tee'd to file"
     );
 
+    // A panic's message goes to stderr, which a Finder or Dock launch sends
+    // nowhere. Put it in the log file too, so an exit by panic says why.
+    let default_panic_hook = std::panic::take_hook();
+    // Written straight to the file: the logger's worker may never run again.
+    lifecycle::set_log_file_path(log_dir.join(app_log_file_name()));
+    std::panic::set_hook(Box::new(move |info| {
+        lifecycle::write_log_line_now(&format!("ERROR [app] panic: {info}"));
+        default_panic_hook(info);
+    }));
+
     let app_state = AppState::new();
 
     let builder =
@@ -825,7 +912,7 @@ pub fn run() {
             {
                 let running = app.package_info().version.clone();
                 if let Some(newer) = handover::newer_bundle_from_launch(&argv, &running) {
-                    log::info!(
+                    log::warn!(
                         "[handover] Wenlan {} was launched while {running} is running; quitting so {} can take over",
                         newer.version,
                         newer.bundle.display()
@@ -848,7 +935,8 @@ pub fn run() {
             reveal_main_window(app);
         }));
 
-    #[cfg(debug_assertions)]
+    // Not on Linux: see the tauri-plugin-mcp entry in app/Cargo.toml.
+    #[cfg(all(debug_assertions, not(target_os = "linux")))]
     let builder = {
         let socket_override = std::env::var_os("WENLAN_DEV_TAURI_MCP_SOCKET");
         let socket_path = resolve_tauri_mcp_socket_path(socket_override.as_deref());
@@ -881,10 +969,91 @@ pub fn run() {
         ))
         .manage(tray_panel::TrayPanelState::default())
         .setup(|app| {
+            // Held until the app exits, so the standalone tray can yield to it.
+            // Never unlink the lock: another process may already have it open.
+            let root = wenlan_core::config::data_root();
+            std::fs::create_dir_all(&root)?;
+            // Remove a stale handoff request before publishing our app lock.
+            // A helper that observes the lock after this point can safely
+            // signal the guarded tray quit below.
+            let _ = std::fs::remove_file(root.join("tray.quit"));
+            let lock = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(root.join("tray-app.lock"))?;
+            fs2::FileExt::try_lock_exclusive(&lock)?;
+            app.manage(AppTrayLock(lock));
+            // The helper owns visibility until it has destroyed its tray icon.
+            // Retry in the background so this handoff cannot stall app startup
+            // or create two visible icons when the helper is slow to exit.
+            let visible_lock = std::fs::OpenOptions::new()
+                .create(true)
+                .truncate(false)
+                .read(true)
+                .write(true)
+                .open(root.join("tray-visible.lock"))?;
+            let tray_app = app.handle().clone();
+            std::thread::Builder::new()
+                .name("tray-visibility-handoff".into())
+                .spawn(move || loop {
+                    match fs2::FileExt::try_lock_exclusive(&visible_lock) {
+                        Ok(()) => {
+                            let app_for_main = tray_app.clone();
+                            if let Err(error) = tray_app.run_on_main_thread(move || {
+                                if let Err(error) = install_tray_icon(&app_for_main) {
+                                    log::error!("[tray] could not install tray icon after handoff: {error}");
+                                }
+                                let _ = fs2::FileExt::unlock(&visible_lock);
+                            }) {
+                                log::error!("[tray] could not schedule tray installation: {error}");
+                            }
+                            break;
+                        }
+                        Err(error)
+                            if error.kind() == std::io::ErrorKind::WouldBlock
+                                || fs2::lock_contended_error()
+                                    .raw_os_error()
+                                    .is_some_and(|raw| error.raw_os_error() == Some(raw)) =>
+                        {
+                            std::thread::sleep(std::time::Duration::from_millis(25));
+                        }
+                        Err(error) => {
+                            log::error!("[tray] visibility handoff failed: {error}");
+                            break;
+                        }
+                    }
+                })?;
             let handle = app.handle().clone();
+
+            #[cfg(not(feature = "review-fixtures"))]
+            {
+                let quit_root = root.clone();
+                let quit_handle = handle.clone();
+                tauri::async_runtime::spawn(async move {
+                    loop {
+                        if quit_root.join("tray.quit").exists() {
+                            match std::fs::remove_file(quit_root.join("tray.quit")) {
+                                Ok(()) => quit_from_tray(&quit_handle),
+                                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                                    log::warn!("[tray] could not consume forwarded Quit: {error}");
+                                }
+                                Err(_) => {}
+                            }
+                        }
+                        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                    }
+                });
+            }
 
             #[cfg(target_os = "macos")]
             native_edit_history::install(&handle)?;
+
+            // Dock Quit and Cmd+Q close the windows; the menu bar icon and
+            // the background service stay. The tray panel's Quit exits.
+            #[cfg(target_os = "macos")]
+            dock_quit::install(&handle);
 
             build_main_window(&handle)?;
 
@@ -892,8 +1061,9 @@ pub fn run() {
             // wenlan-mcp is, and point ~/.wenlan/bin at those same binaries
             // when an older copy is what PATH and MCP configs still run.
             tauri::async_runtime::spawn_blocking(|| {
-                mcp_config::record_app_wenlan_mcp_path();
+                // Copy first: from an AppImage the recorded path is the copy.
                 home_bin::sync_bundled_home_bin();
+                mcp_config::record_app_wenlan_mcp_path();
             });
 
             // Keep the app LaunchServices-friendly: the UI process is a normal
@@ -941,6 +1111,14 @@ pub fn run() {
                             api.prevent_close();
                             let _ = win.hide();
                             set_main_window_dock_visibility(&app_for_close, false);
+                        }
+
+                        // A Dock or Cmd+Q quit drops the Dock icon
+                        // (`dock_quit`). Any path that brings the main window
+                        // back, including the frontend's own `show()`, gets
+                        // it back here.
+                        if let WindowEvent::Focused(true) = event {
+                            set_main_window_dock_visibility(&app_for_close, true);
                         }
 
                         #[cfg(target_os = "macos")]
@@ -1128,6 +1306,19 @@ pub fn run() {
                 .visible(false)
                 .build()?;
 
+                // GTK only gives a window its GDK surface when it is first
+                // shown, and tao unwraps that surface to make the window
+                // click-through. On a hidden window that unwrap panics inside
+                // the event loop and aborts the app at startup, so realize it
+                // first: that creates the surface without putting anything on
+                // screen.
+                #[cfg(target_os = "linux")]
+                {
+                    use gtk::prelude::WidgetExt;
+                    if let Ok(gtk_window) = toast_win.gtk_window() {
+                        gtk_window.realize();
+                    }
+                }
                 toast_win.set_ignore_cursor_events(true)?;
 
                 #[cfg(target_os = "macos")]
@@ -1365,65 +1556,8 @@ pub fn run() {
             // Read it with the `global_shortcut_status` command.
             app.manage(shortcut_status);
 
-            // Tray icon. On macOS and Windows a click on it, either button,
-            // opens the small panel (`tray_panel`), which carries the one
-            // Quit. Linux trays send no clicks, so there the icon keeps a
-            // short menu: Show Wenlan and Quit Wenlan.
-            {
-                use tauri::tray::TrayIconEvent;
-                use tauri::Manager;
-
-                let tray = app
-                    .tray_by_id("main")
-                    .or_else(|| app.tray_by_id("default"));
-                if let Some(tray) = tray {
-                    // Health poller: it updates the icon as the daemon comes
-                    // and goes, and the panel reads the same signal.
-                    let signal = crate::tray_health::spawn_poller(handle.clone());
-                    app.manage(signal);
-
-                    #[cfg(target_os = "linux")]
-                    {
-                        use tauri::menu::{MenuBuilder, MenuItemBuilder};
-
-                        let show_item =
-                            MenuItemBuilder::with_id(tray_menu_ids::SHOW, "Show Wenlan")
-                                .build(app)?;
-                        let quit_item =
-                            MenuItemBuilder::with_id(tray_menu_ids::QUIT, "Quit Wenlan")
-                                .build(app)?;
-                        let tray_menu = MenuBuilder::new(app)
-                            .item(&show_item)
-                            .item(&quit_item)
-                            .build()?;
-                        let _ = tray.set_menu(Some(tray_menu));
-
-                        let handle_for_menu = handle.clone();
-                        tray.on_menu_event(move |_tray, event| match event.id().as_ref() {
-                            id if id == tray_menu_ids::SHOW => {
-                                reveal_main_window(&handle_for_menu);
-                            }
-                            id if id == tray_menu_ids::QUIT => {
-                                quit_from_tray(&handle_for_menu);
-                            }
-                            _ => {}
-                        });
-                    }
-
-                    let handle_for_tray = handle.clone();
-                    tray.on_tray_icon_event(move |_tray, event| {
-                        if let TrayIconEvent::Click {
-                            rect, button_state, ..
-                        } = event
-                        {
-                            if button_state == tauri::tray::MouseButtonState::Up {
-                                let icon = tray_panel::icon_rect(&handle_for_tray, &rect);
-                                tray_panel::toggle(&handle_for_tray, Some(icon));
-                            }
-                        }
-                    });
-                }
-            }
+            // Tray icon and its handlers are installed by the background
+            // visibility handoff once the helper has released its icon.
 
             // Launch wenlan-server daemon as a sidecar process where no
             // LaunchAgent exists (Windows, Linux). If a daemon is already
@@ -1440,9 +1574,8 @@ pub fn run() {
             }
 
             // SIGTERM (`kill`, logout, a supervisor) ends the process without any
-            // Tauri exit event, so stop the app-owned remote transport and sidecar
-            // explicitly. LaunchAgents and a launchd-owned daemon are not ours to
-            // remove on a signal.
+            // Tauri exit event, so stop the app-owned daemon sidecar explicitly.
+            // The daemon-owned Remote Link is left to the daemon lifecycle.
             #[cfg(unix)]
             {
                 let handle = app.handle().clone();
@@ -1455,32 +1588,23 @@ pub fn run() {
                     match signal(SignalKind::terminate()) {
                         Ok(mut sigterm) => {
                             sigterm.recv().await;
-                            log::info!("[app] SIGTERM received; stopping the sidecar and exiting");
+                            crate::lifecycle::record_exit_reason("SIGTERM");
+                            log::warn!("[app] SIGTERM received; stopping the sidecar and exiting");
                             tauri::async_runtime::spawn(async move {
                                 sigterm.recv().await;
                                 log::warn!(
                                     "[app] second SIGTERM; exiting without waiting for the sidecar"
                                 );
+                                crate::flush_log_file();
                                 std::process::exit(1);
                             });
                             // Three-way, not fire-and-forget: a SIGTERM'd app
-                            // that leaves its daemon or remote MCP behind is the
-                            // shape the next launch meets as a held port, and the
-                            // only place that fact can still be written down is
-                            // this log line.
+                            // that leaves its owned daemon sidecar behind is the
+                            // shape the next launch meets as a held port.
                             use crate::daemon_start::SidecarStopOutcome;
                             match tokio::time::timeout(
                                 SIGTERM_STOP_LIMIT,
-                                async {
-                                    if let Err(error) =
-                                        crate::remote_access::shutdown_for_exit(&handle).await
-                                    {
-                                        log::error!(
-                                            "[app] remote access cleanup did not finish: {error}"
-                                        );
-                                    }
-                                    crate::daemon_start::stop_sidecar().await
-                                },
+                                crate::daemon_start::stop_sidecar(),
                             )
                             .await
                             {
@@ -1506,10 +1630,6 @@ pub fn run() {
                     }
                 });
             }
-
-            let remote_prepare = tauri::async_runtime::spawn(
-                crate::remote_access::prepare_startup(handle.clone()),
-            );
 
             // Wait for daemon health, then initialize local state + file watcher
             if !daemon_startup_preflight_ok {
@@ -1578,13 +1698,11 @@ pub fn run() {
                     }
                 }
 
-                // Resume only the startup snapshot after daemon health. Pending
-                // disconnect cleanup already runs independently of this task.
-                if let Ok(Some(ticket)) = remote_prepare.await {
-                    tauri::async_runtime::spawn(
-                        crate::remote_access::resume_startup(remote_handle, ticket),
-                    );
-                }
+                // The daemon starts the supervisor from the saved profile.
+                // Mirror status changes into the existing Tauri event consumed
+                // by the settings UI without restarting a live connection.
+                crate::remote_access::recover_interrupted_update(remote_handle.clone());
+                crate::remote_access::watch_status(remote_handle);
 
                 // Initialize local state (activities, config, file sources)
                 let paths = {
@@ -1656,10 +1774,13 @@ pub fn run() {
             search::read_zotero_pdf,
             search::add_zotero_source,
             search::sync_registered_source,
+            search::list_unreadable_files,
             search::set_source_follow_changes,
             search::daemon_version,
             problem_report::problem_report,
-            search::upload_source_file,
+            search::upload_source_files,
+            search::uploads_folder,
+            search::delete_uploaded_file,
             search::list_watch_paths,
             search::list_indexed_files,
             search::delete_file_chunks,
@@ -1671,8 +1792,6 @@ pub fn run() {
             search::read_source_dir,
             search::detect_obsidian_vaults,
             search::read_text_file,
-            search::read_code_lines,
-            search::read_git_blob_lines,
             search::get_source_annotation,
             search::update_source_annotation,
             search::quick_capture,
@@ -1708,7 +1827,50 @@ pub fn run() {
             search::get_snapshot_captures_with_content,
             search::delete_snapshot,
             search::list_spaces,
+            search::get_skills_from_library_enabled,
+            search::get_weekly_rules_enabled,
+            search::list_space_rules_suggestions,
+            search::accept_space_rules,
+            search::decline_space_rules,
+            search::refresh_skills,
+            search::undo_space_rules,
+            search::get_rules_delivery,
+            search::rules_setup_status,
+            search::rules_setup_adopt_preview,
+            search::rules_setup_adopt,
+            search::rules_setup_undo_bring_in,
+            search::rules_setup_use_shared_again_preview,
+            search::rules_setup_use_shared_again,
+            search::rules_setup_restore,
+            search::rules_setup_sync,
+            search::rules_setup_skill_updates,
+            search::rules_setup_review_list,
+            search::rules_setup_personal_overview,
+            search::rules_setup_held_skills,
+            search::rules_setup_share_skill,
+            search::rules_setup_undo_share_skill,
+            search::rules_setup_dismiss_share_skill,
+            search::rules_setup_apply_personal_plan,
+            search::rules_setup_decline_page_merge,
+            search::rules_setup_skill_review,
+            search::rules_setup_settings_apply,
+            search::rules_setup_dismiss_update,
+            search::rules_setup_update_plan,
+            search::rules_setup_take_update,
+            search::rules_setup_undo_update,
+            search::rules_applied_undo,
+            search::rules_setup_read_held_skill,
+            search::rules_setup_review_preview,
+            search::rules_setup_review,
+            search::get_space_rules,
+            search::remove_saved_rule,
+            search::list_skill_suggestions,
+            search::apply_skill_suggestion,
+            search::dismiss_skill_suggestion,
+            search::undo_skill_suggestion,
+            search::list_skill_borrow_records,
             search::list_working_on,
+            search::get_space_brief,
             search::get_space,
             search::create_space,
             search::update_space,
@@ -1724,9 +1886,57 @@ pub fn run() {
             search::list_shares,
             search::share_space,
             search::share_page,
+            search::team_status,
+            search::team_memberships,
+            search::team_rename,
+            search::team_add_member,
+            search::team_update_member,
+            search::team_remove_member,
+            search::team_set_admin,
+            search::team_new_member_key,
+            search::team_invite,
+            search::team_new_invite_link,
+            search::team_approve_member,
+            search::team_member_compromised,
+            search::team_member_tools,
+            search::team_remove_member_tool,
+            search::team_host_space,
+            search::team_joined_library,
+            search::team_joined_page,
+            search::team_library_draft,
+            search::team_library_spaces,
+            search::team_rules_shared,
+            search::team_rules_share,
+            search::team_rules_unshare,
+            search::team_rules_lock,
+            search::team_rules_unlock,
+            search::team_rules_received,
+            search::team_rules_everywhere,
+            search::team_rules_proposals,
+            search::team_rules_decide,
+            search::team_skills_shared,
+            search::team_skills_decide,
+            search::team_skills_share,
+            search::team_skills_unshare,
+            search::team_library_sent,
+            search::team_library_preview,
+            search::team_library_publish,
+            search::team_library_create_space,
+            search::team_join,
+            search::team_start,
+            search::team_stop,
+            search::team_firewall,
+            search::team_firewall_allow,
+            search::team_remember_membership,
+            search::team_forget_membership,
+            search::join_team_space,
             search::stop_sharing_space,
             search::stop_sharing_page,
+            search::share_library,
+            search::stop_sharing_library,
+            search::set_library_main_device,
             search::look_in_shared_folder,
+            search::suggest_library_folder,
             search::reveal_shared_folder,
             search::move_space,
             search::confirm_space,
@@ -1748,6 +1958,7 @@ pub fn run() {
             search::confirm_memory,
             search::set_stability_cmd,
             search::delete_memory,
+            search::restore_memory,
             search::create_entity_cmd,
             search::list_entities_cmd,
             search::query_entities_cmd,
@@ -1827,8 +2038,14 @@ pub fn run() {
             // Setup wizard commands
             search::get_setup_completed,
             search::set_setup_completed,
+            search::get_open_in,
+            search::set_open_in,
             search::get_background_ai_enabled,
+            search::get_space_folders,
+            search::set_space_folders,
             search::set_background_ai_enabled,
+            search::set_skills_from_library,
+            search::set_weekly_rules,
             search::set_ui_language,
             search::should_show_wizard,
             search::local_setup_completed,
@@ -1836,10 +2053,22 @@ pub fn run() {
             search::detect_mcp_clients_cmd,
             search::write_mcp_config,
             search::remove_raw_mcp_entry,
+            search::disconnect_client,
             search::remove_legacy_mcp_entry,
             search::get_wenlan_mcp_entry,
             search::install_client_plugin,
             search::install_client_skills,
+            skill_registry_commands::skills_search,
+            skill_registry_commands::skills_preview,
+            skill_registry_commands::skills_install,
+            skill_registry_commands::skills_installed,
+            skill_registry_commands::skills_set_additions,
+            skill_registry_commands::skills_set_scope,
+            skill_registry_commands::skills_remove,
+            skill_registry_commands::skills_remove_preview,
+            skill_registry_commands::skills_refresh,
+            skill_registry_commands::skills_scan_local,
+            skill_registry_commands::skills_import_local,
             search::register_connected_agent,
             search::wire_state,
             // Remote access commands
@@ -1909,10 +2138,21 @@ pub fn run() {
             search::undo_nights,
             search::get_old_memory_pass,
             search::undo_old_memory_pass,
+            search::get_ai_memory_import,
+            search::start_ai_memory_import,
+            search::stop_ai_memory_import,
+            search::undo_ai_memory_tool,
+            search::follow_ai_memory_tool,
+            search::tell_ai_memory_import,
             search::answer_thing_map_proposal,
             search::move_session_thing,
             search::get_page_sessions,
             search::get_page_original,
+            search::get_page_look,
+            search::get_page_look_data,
+            search::remove_page_look,
+            search::restore_page_look,
+            search::report_page_look_error,
             search::set_page_review_required,
             search::get_page_sentences,
             search::accept_sentence_proposal,
@@ -1928,7 +2168,7 @@ pub fn run() {
             search::list_code_basis_pending,
             search::confirm_page_code_basis,
             search::remove_page_code_basis,
-            search::get_page_code_basis_cited,
+            search::get_page_code_basis_lines,
             search::get_page_revisions,
             search::list_orphan_links,
             search::update_page,
@@ -2045,6 +2285,14 @@ pub fn run() {
                         force_full_quit(app.clone());
                     }
                 }
+            }
+            // Orderly exits end here: tray Quit, AppKit `terminate:` (logout,
+            // an installer's quit), SIGTERM, the macOS update handover. Paths
+            // that end the process directly (`app.restart()`, a second
+            // SIGTERM) write their own line before exiting.
+            tauri::RunEvent::Exit => {
+                lifecycle::log_process_exit();
+                flush_log_file();
             }
             tauri::RunEvent::WindowEvent {
                 label,

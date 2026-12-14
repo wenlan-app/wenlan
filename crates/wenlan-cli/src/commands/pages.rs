@@ -36,6 +36,8 @@ pub enum PagesAction {
         /// The page's id (see `wenlan pages <query> --resolve-id`).
         page_id: String,
     },
+    #[command(flatten)]
+    Tool(super::page_tools::PageToolAction),
 }
 
 /// Page ids are opaque ASCII tokens; refuse anything that could change the
@@ -62,6 +64,9 @@ pub async fn run_action(
     let (page_id, required) = match action {
         PagesAction::Lock { page_id } => (page_id, true),
         PagesAction::Unlock { page_id } => (page_id, false),
+        PagesAction::Tool(_) => {
+            unreachable!("tool-backed page commands return before a daemon client is made")
+        }
     };
     validate_page_id(&page_id)?;
     let receipt = client.set_page_review_required(&page_id, required).await?;
@@ -178,10 +183,11 @@ fn match_query<'a>(pages: &'a [PageEntry], query: &str) -> QueryMatch<'a> {
 /// Read every visible projected `*.md` under `dir` into a newest-first list. A missing
 /// dir yields an empty list (no pages distilled yet). The `.wenlan/` state dir
 /// holds no `*.md`, so it's skipped by the extension filter.
-fn read_pages(dir: &Path) -> Vec<PageEntry> {
+fn read_pages(dir: &Path, allowed: Option<&HashMap<String, String>>) -> Vec<PageEntry> {
     let mut entries = Vec::new();
-    let Ok(paths) = wenlan_core::export::knowledge::knowledge_markdown_paths(dir) else {
-        return entries;
+    let paths = match allowed {
+        Some(files) => files.keys().cloned().collect(),
+        None => wenlan_core::export::knowledge::knowledge_markdown_paths(dir).unwrap_or_default(),
     };
     for relative in paths {
         let path = dir.join(&relative);
@@ -207,6 +213,10 @@ fn read_pages(dir: &Path) -> Vec<PageEntry> {
             .to_string();
         let title = extract_title(&content, &stem);
         let page_id = extract_frontmatter_value(&content, "origin_id:");
+        // The file may have been replaced since the inventory was read.
+        if allowed.is_some_and(|files| files.get(&relative) != page_id.as_ref()) {
+            continue;
+        }
         entries.push(PageEntry {
             path,
             title,
@@ -255,6 +265,12 @@ fn is_connect_failure(error: &anyhow::Error) -> bool {
     })
 }
 
+/// `wenlan pages list` lists pages, as people type it. A page titled "list"
+/// is still reached with `--print` or `--resolve-id`, which name one page.
+fn query_or_list(query: Option<String>, resolve_id: bool, print: bool) -> Option<String> {
+    query.filter(|q| resolve_id || print || !q.trim().eq_ignore_ascii_case("list"))
+}
+
 pub async fn run(
     client: &WenlanClient,
     format: ResolvedFormat,
@@ -266,6 +282,7 @@ pub async fn run(
 ) -> Result<()> {
     // An empty/whitespace query (e.g. a skill passing "" for no-arg) means "list".
     let query = query.filter(|q| !q.trim().is_empty());
+    let query = query_or_list(query, resolve_id, print);
     let dir = match client.knowledge_path().await {
         Ok(response) => PathBuf::from(response.path),
         // The default daemon keeps its pages where the local config says, so
@@ -282,7 +299,14 @@ pub async fn run(
             dir.display()
         );
     }
-    let pages = read_pages(&dir);
+    // A Space pin must cover title matching and --resolve-id too. Never
+    // fall back to the unfiltered folder if the scoped lookup fails.
+    let allowed = if client.is_space_scoped() {
+        Some(client.page_files_in_scope().await?)
+    } else {
+        None
+    };
+    let pages = read_pages(&dir, allowed.as_ref());
 
     match query {
         // No arg -> list distinct topics (same-title revisions collapsed),
@@ -306,19 +330,14 @@ pub async fn run(
                         .map(|(title, count)| serde_json::json!({ "title": title, "count": count }))
                         .collect();
                     print_json(&serde_json::json!({
+                        "host": client.base_url(),
+                        "pages_path": dir,
                         "pages": items,
                         "total_pages": total_pages,
                         "total_titles": total_titles,
                     }))?;
                 }
-                ResolvedFormat::Table => {
-                    // The default daemon's folder is the familiar one; name it
-                    // whenever WENLAN_HOST selects another daemon.
-                    if !client.is_default_host() {
-                        eprintln!("pages of {}: {}", client.base_url(), dir.display());
-                    }
-                    print_list(shown, total_titles, total_pages, &dir)
-                }
+                ResolvedFormat::Table => print_list(shown, total_titles),
             }
         }
         // Query -> open the match.
@@ -417,6 +436,29 @@ fn many_matches_message(query: &str, hits: &[&PageEntry]) -> String {
     out
 }
 
+pub(super) fn source_link_label(
+    reference: Option<&wenlan_types::LinkedMemory>,
+    replacement: Option<&wenlan_types::SourceReplacement>,
+) -> String {
+    if let Some(link) = reference {
+        let title = link.title.lines().next().unwrap_or_default().trim();
+        return if title.is_empty() || title.starts_with("mem_") {
+            "Link outside this Space".into()
+        } else {
+            format!("Outside this Space · {title}")
+        };
+    }
+    let Some(next) = replacement else {
+        return "(source unavailable)".to_string();
+    };
+    let title = next.title.lines().next().unwrap_or_default().trim();
+    if title.is_empty() || title == next.source_id || title.starts_with("mem_") {
+        "Source replaced".to_string()
+    } else {
+        format!("Source replaced · {title}")
+    }
+}
+
 /// One "Sources" line: the short memory id, then the first line of the
 /// memory's content (title when the content is blank), cut to 100 characters.
 fn source_line(source: &wenlan_types::PageSourceWithMemory) -> String {
@@ -428,7 +470,9 @@ fn source_line(source: &wenlan_types::PageSourceWithMemory) -> String {
             let first = m.content.lines().find(|l| !l.trim().is_empty());
             first.unwrap_or(m.title.as_str()).trim().to_string()
         })
-        .unwrap_or_else(|| "(memory no longer available)".to_string());
+        .unwrap_or_else(|| {
+            source_link_label(source.reference.as_ref(), source.replacement.as_ref())
+        });
     let text = if text.chars().count() > 100 {
         let cut: String = text.chars().take(99).collect();
         format!("{cut}…")
@@ -446,8 +490,15 @@ async fn print_page(
     quiet: bool,
     page_id: &str,
 ) -> Result<()> {
-    let read = client.read_page(page_id).await?;
-    let sources = client.get_page_sources(page_id).await?;
+    let mut read = client.read_page(page_id).await?;
+    let mut sources = client.get_page_sources(page_id).await?;
+    if client.is_space_scoped() {
+        // Match the scoped MCP view. Do not print another Space's locators.
+        sources.retain(|row| row.memory.is_some());
+        read.page
+            .page
+            .retain_readable_source_refs(&sources, &read.page.detached_memory_ids);
+    }
     if quiet {
         return Ok(());
     }
@@ -474,23 +525,18 @@ async fn print_page(
     Ok(())
 }
 
-fn print_list(shown: &[(String, usize)], total_titles: usize, total_pages: usize, dir: &Path) {
-    if total_pages == 0 {
-        println!("(no pages in {})", dir.display());
+fn print_list(shown: &[(String, usize)], total_titles: usize) {
+    if total_titles == 0 {
+        println!("(no pages)");
         println!(
-            "  Pages come from the distill tool (/distill in the Claude Code or Codex plugin, or any MCP client) once a few related memories exist, or from the page editor in the Wenlan app."
+            "  Ask your AI tool to write pages from what you saved (/wenlan steep in Claude Code, $wenlan steep in Codex), or write one in the Wenlan app."
         );
         return;
     }
     if shown.len() < total_titles {
         println!(
-            "{total_pages} pages, {total_titles} topics (newest {} shown — `--limit 0` for all):",
+            "Showing the newest {} of {total_titles} pages. `--limit 0` shows all.",
             shown.len()
-        );
-    } else {
-        println!(
-            "{total_pages} pages, {total_titles} topic{}:",
-            if total_titles == 1 { "" } else { "s" }
         );
     }
     for (title, count) in shown {
@@ -505,6 +551,25 @@ fn print_list(shown: &[(String, usize)], total_titles: usize, total_pages: usize
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn pages_list_lists_and_a_page_titled_list_stays_reachable() {
+        use super::query_or_list;
+        assert_eq!(query_or_list(Some("list".into()), false, false), None);
+        assert_eq!(query_or_list(Some("List".into()), false, false), None);
+        assert_eq!(
+            query_or_list(Some("list".into()), false, true),
+            Some("list".into())
+        );
+        assert_eq!(
+            query_or_list(Some("list".into()), true, false),
+            Some("list".into())
+        );
+        assert_eq!(
+            query_or_list(Some("daemon".into()), false, false),
+            Some("daemon".into())
+        );
+    }
+
     use super::*;
     use std::time::{Duration, UNIX_EPOCH};
 
@@ -663,6 +728,24 @@ mod tests {
         assert_eq!(source_line(&s), "  mem_0123  First line");
         let blank = source_with("mem_abc", "  \n ", "Only a title");
         assert_eq!(source_line(&blank), "  mem_abc  Only a title");
+        let mut old = blank;
+        old.memory = None;
+        old.reference = Some(wenlan_types::LinkedMemory {
+            title: "Meeting notes".into(),
+        });
+        assert_eq!(
+            source_line(&old),
+            "  mem_abc  Outside this Space · Meeting notes"
+        );
+        old.reference = None;
+        old.replacement = Some(wenlan_types::SourceReplacement {
+            source_id: "mem_current".into(),
+            title: "Policy update".into(),
+        });
+        assert_eq!(
+            source_line(&old),
+            "  mem_abc  Source replaced · Policy update"
+        );
         let long = source_with("mem_abc", &"x".repeat(150), "t");
         assert_eq!(source_line(&long).chars().count(), 2 + 7 + 2 + 100);
     }
@@ -740,7 +823,7 @@ mod tests {
         std::fs::create_dir_all(tmp.path().join(".wenlan")).unwrap();
         std::fs::write(tmp.path().join(".wenlan/state.json"), "{}").unwrap();
 
-        let pages = read_pages(tmp.path());
+        let pages = read_pages(tmp.path(), None);
         assert_eq!(
             pages.len(),
             2,
@@ -751,7 +834,7 @@ mod tests {
         assert_eq!(titles, ["One", "Two"]);
 
         // missing dir -> empty, no panic
-        let empty = read_pages(&tmp.path().join("does-not-exist"));
+        let empty = read_pages(&tmp.path().join("does-not-exist"), None);
         assert!(empty.is_empty());
     }
 
@@ -770,7 +853,7 @@ mod tests {
         for control in ["archive/old.md", "_sources/mem_1.md", ".wenlan/private.md"] {
             std::fs::write(dir.path().join(control), "private control").unwrap();
         }
-        let pages = read_pages(dir.path());
+        let pages = read_pages(dir.path(), None);
         assert_eq!(pages.len(), 1);
         assert_eq!(pages[0].title, "Ownership");
         assert_eq!(pages[0].page_id.as_deref(), Some("page_nested"));

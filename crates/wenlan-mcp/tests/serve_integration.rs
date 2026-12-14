@@ -373,8 +373,8 @@ fn web_write_shares_the_connector_scope_rules_with_query_only() {
 }
 
 /// The web-write profile over a real HTTP listener: bearer-gated, pinned to a
-/// Space, exposing exactly the ten tools, with deletes reaching the daemon for
-/// an item in the pinned Space and refused for one outside it.
+/// Space, exposing exactly the thirteen tools, with deletes reaching the daemon
+/// for an item in the pinned Space and refused for one outside it.
 #[tokio::test]
 async fn web_write_serves_the_write_tools_inside_the_pinned_space_only() {
     struct ChildGuard(std::process::Child);
@@ -386,7 +386,7 @@ async fn web_write_serves_the_write_tools_inside_the_pinned_space_only() {
     }
 
     use wiremock::{
-        matchers::{method, path},
+        matchers::{body_partial_json, header, method, path},
         Mock, MockServer, ResponseTemplate,
     };
 
@@ -413,6 +413,18 @@ async fn web_write_serves_the_write_tools_inside_the_pinned_space_only() {
         .respond_with(
             ResponseTemplate::new(200).set_body_json(serde_json::json!({"deleted": true})),
         )
+        .mount(&daemon)
+        .await;
+    Mock::given(method("PATCH"))
+        .and(path("/api/brief"))
+        .and(header("x-wenlan-space", "synthetic-review"))
+        .and(body_partial_json(
+            serde_json::json!({"space": "synthetic-review"}),
+        ))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "space": "synthetic-review", "brief_version": 1,
+            "applied": [], "conflicts": [], "projection_path": null, "warnings": []
+        })))
         .mount(&daemon)
         .await;
 
@@ -546,10 +558,14 @@ async fn web_write_serves_the_write_tools_inside_the_pinned_space_only() {
             "delete_page",
             "forget",
             "get_page_sources",
+            "handoff",
             "list_pages",
             "read_page",
+            "read_space_rules",
             "recall",
             "rename_page",
+            "report_space_rule_use",
+            "update_brief",
             "write_page"
         ]
     );
@@ -573,8 +589,60 @@ async fn web_write_serves_the_write_tools_inside_the_pinned_space_only() {
     assert_eq!(hint("delete_page", "destructiveHint"), true);
     assert_eq!(hint("write_page", "readOnlyHint"), false);
 
-    let refused = rpc(
+    let brief_update = rpc(
         3,
+        "tools/call",
+        serde_json::json!({"name": "update_brief", "arguments": {
+            "operation_id": "op-http-brief",
+            "summary": {"text": "Current status", "expected_version": 0}
+        }}),
+    )
+    .await;
+    assert_ne!(brief_update["result"]["isError"], true, "{brief_update}");
+
+    let other_space = rpc(
+        4,
+        "tools/call",
+        serde_json::json!({"name": "update_brief", "arguments": {
+            "space": "personal", "operation_id": "op-other-space",
+            "summary": {"text": "Wrong Space", "expected_version": 0}
+        }}),
+    )
+    .await;
+    assert_eq!(other_space["result"]["isError"], true, "{other_space}");
+    assert!(other_space["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("not found in the Space this connection is limited to"));
+
+    let handoff_other_space = rpc(
+        50,
+        "tools/call",
+        serde_json::json!({"name": "handoff", "arguments": {
+            "space": "personal", "operation_id": "op-handoff-other-space",
+            "summary": {"text": "Wrong Space", "expected_version": 1}
+        }}),
+    )
+    .await;
+    assert_eq!(
+        handoff_other_space["result"]["isError"], true,
+        "{handoff_other_space}"
+    );
+    assert!(handoff_other_space["result"]["content"][0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("not found in the Space this connection is limited to"));
+    let patches: Vec<_> = daemon
+        .received_requests()
+        .await
+        .unwrap()
+        .into_iter()
+        .filter(|request| request.method == "PATCH")
+        .collect();
+    assert_eq!(patches.len(), 1, "another Space must not reach the daemon");
+
+    let refused = rpc(
+        5,
         "tools/call",
         serde_json::json!({"name": "lint", "arguments": {}}),
     )
@@ -586,7 +654,7 @@ async fn web_write_serves_the_write_tools_inside_the_pinned_space_only() {
         .contains("not available in the web-write profile"));
 
     let outside = rpc(
-        4,
+        6,
         "tools/call",
         serde_json::json!({"name": "forget", "arguments": {"memory_id": "mem_out"}}),
     )
@@ -607,7 +675,7 @@ async fn web_write_serves_the_write_tools_inside_the_pinned_space_only() {
     );
 
     let inside = rpc(
-        5,
+        7,
         "tools/call",
         serde_json::json!({"name": "forget", "arguments": {"memory_id": "mem_in"}}),
     )
@@ -812,19 +880,47 @@ async fn whole_library_reports_star_and_keeps_the_space_argument() {
 
     use wiremock::{matchers::path, Mock, MockServer, ResponseTemplate};
 
-    // (scope flag, WENLAN_SPACE, connector-info space, recall keeps `space`,
-    //  daemon-side space for a recall without and with `space: "work"`)
-    for (whole_library, pin, expected_space, keeps_space, sent) in [
-        (true, None, "*", true, [None, Some("work")]),
+    // (tool profile, scope flag, WENLAN_SPACE, connector-info space, recall
+    //  keeps `space`, daemon-side space for a recall without and with
+    //  `space: "work"`, whether the owner's rules ride in `initialize`)
+    for (profile, whole_library, pin, expected_space, keeps_space, sent, rules_ride) in [
         (
+            "query-only",
+            true,
+            None,
+            "*",
+            true,
+            [None, Some("work")],
+            false,
+        ),
+        (
+            "query-only",
             false,
             Some("synthetic-review"),
             "synthetic-review",
             false,
             [Some("synthetic-review"), Some("synthetic-review")],
+            false,
+        ),
+        // The owner's whole-library web-write connection carries the rules.
+        (
+            "web-write",
+            true,
+            None,
+            "*",
+            true,
+            [None, Some("work")],
+            true,
         ),
     ] {
         let daemon = MockServer::start().await;
+        Mock::given(path("/api/rules/personal/show"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "layer": {"kind": "shared"}, "text": "Zebra-rule: keep answers short.",
+                "origins": [], "affected_tools": []
+            })))
+            .mount(&daemon)
+            .await;
         Mock::given(path("/api/memory/search"))
             .respond_with(
                 ResponseTemplate::new(200)
@@ -843,7 +939,7 @@ async fn whole_library_reports_star_and_keeps_the_space_argument() {
                 &daemon.uri(),
                 "serve",
                 "--tool-profile",
-                "query-only",
+                profile,
                 "--token",
                 "synthetic-connector-token",
                 "--port",
@@ -908,7 +1004,31 @@ async fn whole_library_reports_star_and_keeps_the_space_argument() {
             .to_str()
             .unwrap()
             .to_owned();
-        initialized.text().await.unwrap();
+        // The real `initialize` handler decides whether the person's rules ride
+        // along: only the owner's whole-library web-write connection gets them.
+        let instructions = rpc_result(initialized).await["result"]["instructions"]
+            .as_str()
+            .expect("initialize carries instructions")
+            .to_owned();
+        assert_eq!(
+            instructions.contains("Zebra-rule: keep answers short."),
+            rules_ride,
+            "{profile}: {instructions}"
+        );
+        assert_eq!(
+            instructions.contains("wrote or approved every line"),
+            rules_ride
+        );
+        if rules_ride {
+            let first = instructions.lines().next().unwrap_or_default();
+            assert!(
+                first.contains("Follow the person's own working rules"),
+                "{first}"
+            );
+            assert!(first.contains("read_personal_rules"), "{first}");
+            assert!(first.chars().count() <= 170, "{first}");
+            assert!(instructions.contains("wrote or approved every line"));
+        }
         let notified = client
             .post(format!("{base}/mcp"))
             .header("Accept", "application/json, text/event-stream")
@@ -934,7 +1054,7 @@ async fn whole_library_reports_star_and_keeps_the_space_argument() {
             .unwrap()
             .iter()
             .find(|tool| tool["name"] == "recall")
-            .expect("query-only lists recall");
+            .expect("the profile lists recall");
         assert_eq!(
             recall["inputSchema"]["properties"].get("space").is_some(),
             keeps_space,

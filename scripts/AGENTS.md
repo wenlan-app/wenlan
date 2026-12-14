@@ -9,16 +9,18 @@ part of packaging behavior, not generic local helpers.
 
 | Task | Location | Notes |
 | --- | --- | --- |
-| Stage sidecars | `prepare-sidecars.sh` | tree-build only; compiles from the checked-out backend |
+| Stage sidecars | `prepare-sidecars.sh` | compiles from the checked-out backend; release bundles set `WENLAN_SIDECARS_PREBUILT=1` to use the tested binaries instead |
 | Tauri build hook | `prepare-tauri-build-sidecars.sh` | picks debug vs release based on `TAURI_ENV_DEBUG` |
 | Resolve backend checkout | `resolve-backend-dir.sh` | validates the current checkout, or `WENLAN_BACKEND_DIR`; a sibling checkout is only a legacy fallback |
 | Isolated dev runtime | `dev-runtime.sh`, `dev-all.sh` | worktree-owned daemon/UI ports, data dir, debug MCP socket, PID, and teardown |
 | Host process primitives | `lib/host-process.sh` | sourced by `dev-runtime.sh` and both smokes; tri-state port/liveness/image probes, path spelling, identity-checked kill |
 | Evidence wrapper | `attest.sh` | portable replacement for the personal `~/.claude/bin/attest.sh`; appends to `.claude/attest.jsonl` and fails when it cannot |
 | Negative controls | `negative-controls/` | each reverts one half of a shipped remedy and FAILS if the defending suite stays green; see its README |
+| Real-setup copy | `real-data-copy.sh`, `real-data-daemon.sh` | read-only copy of the person's real Wenlan data and AI tool files, plus a scratch daemon refused unless its data root and pages are inside the copy |
+| Real-setup shapes | `real-setup-shapes.py` | structure-only inventory of a copied AI-tool home |
 | Surface smokes | `smoke-cli.sh`, `smoke-mcp.sh` | isolated port + data dir + pages dir; asserted teardown; exact ledger multiset |
 | Version lockstep | `release-version-sync.test.ts` | app, Cargo, Tauri versions must match |
-| Sidecar tests | `prepare-sidecars.test.ts` | locks target paths and the three Wenlan sidecars |
+| Sidecar tests | `prepare-sidecars.test.ts` | locks target paths and the four Wenlan sidecars |
 | API route inventory | `refactor/api-route-diff.mjs` | route coverage signal, not a product requirement |
 
 ## CONVENTIONS
@@ -26,10 +28,10 @@ part of packaging behavior, not generic local helpers.
 - Sidecars always come from a backend checkout, found by
   `resolve-backend-dir.sh` (the current checkout by default, or
   `WENLAN_BACKEND_DIR`; a sibling checkout is only a legacy fallback). See
-  `HISTORY.md` for the retired pinned-download mode.
+  `docs/history.md` for the retired pinned-download mode.
 - `prepare-tauri-build-sidecars.sh` is the Tauri hook; keep it aligned with
   `app/tauri.conf.json` `beforeBuildCommand`.
-- Stage only the three Wenlan executables declared by Tauri `externalBin`.
+- Stage only the four Wenlan executables declared by Tauri `externalBin`.
   Native reverse transport must not reintroduce a `cloudflared` dependency.
 - Update scripts, tests, and workflows together when release or sidecar behavior
   changes. The workflow comments are part of the operational contract.
@@ -66,16 +68,8 @@ part of packaging behavior, not generic local helpers.
   invisible: absent and unreadable are both the empty string unless the `sed`
   status is checked.
 
-- `lock_owner_file_appeared` is the one probe here with FOUR statuses, and the
-  fourth is not decoration: `0` an owner appeared, `1` the lock DIRECTORY went
-  away while waiting, `2` the directory could not be read, `3` the lock is still
-  there and still names nobody. 1 and 3 were one status, and the caller refused
-  on both — while the source comment promised 1 would go round again and let
-  `mkdir` arbitrate. A lock that was released mid-wait is not an unattributable
-  lock; a lock that is still standing with no owner in it is, and recovering
-  THAT is how two commands come to share a lock directory. When a fourth answer
-  exists, spell it; folding it into a neighbour is the same defect as folding
-  "could not measure" into "no".
+- `lock_owner_file_appeared` has FOUR statuses (0 owner appeared, 1 lock gone, 2 unreadable,
+  3 still standing with no owner); 1 retries and lets `mkdir` decide, never fold one into another. Why: `scripts/REFERENCE.md`.
 
 - `dev-runtime.sh`'s LAST line on stderr is `DEV_RUNTIME_RESULT: <kind>`, with
   `<kind>` one of `ok`, `safety-refusal`, `build-failure`, `staging-failure`,
@@ -111,27 +105,9 @@ part of packaging behavior, not generic local helpers.
   exits non-zero. Command status wins when non-zero; the ledger's status
   otherwise.
 
-- A tri-state is only tri-state as far as its result travels, and a witness only
-  counts if it CO-VARIES with the claim it ratifies. Two rules for the first-run
-  Windows probes, and both were found by review after the tri-state landed:
-  `Stop-Daemon` computed three states, printed them and returned success, so
-  every caller saw one; it returns the state now and both call sites record a
-  row. And `Get-ProcessTableWitness` checked "is this a process table" (pid 4,
-  ten rows) to ratify "wenlan-server is not in it" — so a targeted read could
-  throw its absence error while the whole-table read CONTAINED the process, and
-  the negative was ratified anyway. The witness is told what it is covering; the
-  listener probe cross-checks its table-derived negative with a targeted read
-  for the same reason, which closes the truncated-table residual on the
-  PowerShell side that `netstat` still has on the POSIX side. Disagreement
-  between two reads is "could not measure", never the negative.
-
-- Where a probe's negative depends on a timing constant, the constant is a
-  measurement and the control must observe it. A refused loopback connect takes
-  ~2.05 s on Windows (the SYN is retried), so `-TimeoutSec 2` turned every
-  genuine refusal into a Timeout and the negative became unreachable in
-  principle. `GAUNTLET_HEALTH_TIMEOUT_SEC` raises the 5 s default for a slower
-  runner and is floored at it; below the floor the probe cannot return its own
-  negative, which is the defect, not a tuning choice.
+- Windows first-run probes: a tri-state result must travel to every caller, a
+  witness must co-vary with the claim it ratifies, and a timing constant is a
+  measurement. Read `scripts/REFERENCE.md` before changing those probes.
 
 ## ANTI-PATTERNS
 
@@ -211,19 +187,8 @@ pnpm vitest run scripts/prepare-sidecars.test.ts scripts/release-version-sync.te
 # exit status, and prints one verdict. ~50 min; the posix harness is ~26 of it.
 bash scripts/negative-controls/run-all.sh
 
-# Individual harnesses, for iterating on one control. A green here is evidence
-# about that harness only -- it is not a sweep, and must not be reported as one.
-python3 scripts/negative-controls/posix-probes-negative-controls.py
-bash    scripts/negative-controls/lib-ps1-negative-controls.sh
-python3 scripts/negative-controls/authenticode-step-receipt.py
-python3 scripts/negative-controls/a-drift-guard-inventory.py
-python3 scripts/negative-controls/a-drift-guard-replica.py
-bash    scripts/negative-controls/port-precheck-controls.sh
-bash    scripts/negative-controls/dev-runtime-scan-controls.sh
-bash    scripts/negative-controls/dev-runtime-record-controls.sh
-bash    scripts/negative-controls/dev-runtime-stage-controls.sh
-bash    scripts/negative-controls/dev-runtime-lock-race-controls.sh
-python3 scripts/negative-controls/windows-probes-negative-controls.py
+# One harness at a time: scripts/REFERENCE.md ("Individual harnesses"); a green
+# there is not a sweep.
 ```
 
 - Creating and destroying need different evidence. A name being free beforehand

@@ -15,6 +15,16 @@ const MAX_ERROR_RESPONSE_BYTES: usize = 64 * 1024;
 /// HTTP normalises to lowercase.
 const SPACE_HEADER: &str = "x-wenlan-space";
 
+#[cfg(feature = "in-process-test")]
+type InProcessTransport = Arc<
+    dyn Fn(
+            reqwest::Request,
+        ) -> std::pin::Pin<
+            Box<dyn std::future::Future<Output = Result<reqwest::Response, WenlanError>> + Send>,
+        > + Send
+        + Sync,
+>;
+
 /// The MCP connection's resolved caller identity, shared by provenance and
 /// every daemon request header. An explicitly configured name is immutable;
 /// an implicit fallback may be replaced by the MCP initialize handshake.
@@ -22,6 +32,11 @@ const SPACE_HEADER: &str = "x-wenlan-space";
 pub struct AgentIdentity {
     name: Arc<Mutex<String>>,
     explicit: bool,
+    /// The team member this connection writes for, on a team server: the
+    /// name sent is then `<tool>@team.<member>`
+    /// (`wenlan_types::team::team_agent_name`), so the server files the
+    /// tool's edits under that member.
+    member: Option<String>,
 }
 
 impl AgentIdentity {
@@ -29,14 +44,26 @@ impl AgentIdentity {
         Self {
             name: Arc::new(Mutex::new(name)),
             explicit,
+            member: None,
         }
     }
 
+    /// The same identity, writing for team member `member`.
+    pub fn for_team_member(mut self, member: String) -> Self {
+        self.member = Some(member);
+        self
+    }
+
     pub fn current(&self) -> String {
-        self.name
+        let name = self
+            .name
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+            .clone();
+        match &self.member {
+            Some(member) => wenlan_types::team::team_agent_name(&name, member),
+            None => name,
+        }
     }
 
     /// Apply a name learned from MCP initialize only when configuration did
@@ -54,6 +81,11 @@ impl AgentIdentity {
         }
         *current = name.to_string();
         true
+    }
+
+    /// The team member this connection writes for, if any.
+    pub fn team_member(&self) -> Option<&str> {
+        self.member.as_deref()
     }
 
     pub fn is_explicit(&self) -> bool {
@@ -83,6 +115,8 @@ pub fn discover_origin_url(cli_url: Option<String>) -> String {
 #[derive(Clone)]
 pub struct WenlanClient {
     client: Client,
+    #[cfg(feature = "in-process-test")]
+    in_process: Option<InProcessTransport>,
     base_url: String,
     agent_identity: Option<AgentIdentity>,
     /// The AI session this clone writes for, sent as `x-wenlan-session`.
@@ -96,6 +130,8 @@ const MAX_RETRIES: u32 = 3;
 /// Backoff per retry: attempt 1 = 1s, attempt 2 = 2s, attempt 3 = 3s.
 /// Total worst-case wait: ~6s, covering a typical daemon restart.
 const BACKOFF_BASE: Duration = Duration::from_secs(1);
+/// How long a session start waits for the person's working rules.
+const STARTUP_RULES_TIMEOUT: Duration = Duration::from_secs(5);
 
 impl WenlanClient {
     /// The AI session this clone writes for, if one resolved.
@@ -104,13 +140,32 @@ impl WenlanClient {
     }
 
     pub fn new(base_url: String) -> Self {
+        Self::with_http_client(base_url, Client::new())
+    }
+
+    /// Build a client for a daemon transport configured by the caller.
+    pub fn with_http_client(base_url: String, client: Client) -> Self {
         Self {
-            client: Client::new(),
+            client,
+            #[cfg(feature = "in-process-test")]
+            in_process: None,
             base_url,
             agent_identity: None,
             session: None,
             announced: Arc::default(),
         }
+    }
+
+    /// Let the daemon's listener tests exercise real MCP requests through an
+    /// in-process router on hosts where binding a loopback socket is denied.
+    #[cfg(feature = "in-process-test")]
+    pub fn with_in_process_transport<F, Fut>(mut self, send: F) -> Self
+    where
+        F: Fn(reqwest::Request) -> Fut + Send + Sync + 'static,
+        Fut: std::future::Future<Output = Result<reqwest::Response, WenlanError>> + Send + 'static,
+    {
+        self.in_process = Some(Arc::new(move |request| Box::pin(send(request))));
+        self
     }
 
     /// A clone whose requests carry the caller's session, or `self` unchanged
@@ -178,6 +233,51 @@ impl WenlanClient {
         }
     }
 
+    /// The names of the registered Spaces, asked once with a short timeout
+    /// and no retry. `None` when the daemon did not answer: the caller keeps
+    /// what it knew.
+    pub async fn space_names(&self) -> Option<HashSet<String>> {
+        let response = self
+            .attach_common_headers(self.client.get(format!("{}/api/spaces", self.base_url)))
+            .timeout(Duration::from_secs(3))
+            .send()
+            .await
+            .ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        let spaces: Vec<wenlan_types::Space> = response.json().await.ok()?;
+        Some(spaces.into_iter().map(|space| space.name).collect())
+    }
+
+    /// The working rules for `space` (or the every-Space ones), asked once
+    /// at start with no retry, so a stopped daemon delays nothing: a closed
+    /// loopback port is refused at once. A running daemon with a large library
+    /// can take most of a second to answer, and a one-second limit dropped the
+    /// rules from about one start in eight, so it gets
+    /// [`STARTUP_RULES_TIMEOUT`]. `None` when the daemon did not answer.
+    pub async fn startup_rules(
+        &self,
+        space: Option<&str>,
+    ) -> Option<wenlan_types::skills::SpaceRulesResponse> {
+        let mut request = self
+            .client
+            .get(format!("{}/api/skills/rules", self.base_url));
+        if let Some(space) = space {
+            request = request.query(&[("space", space)]);
+        }
+        let response = self
+            .attach_common_headers(request)
+            .timeout(STARTUP_RULES_TIMEOUT)
+            .send()
+            .await
+            .ok()?;
+        if !response.status().is_success() {
+            return None;
+        }
+        response.json().await.ok()
+    }
+
     /// Set the agent name to be sent as `x-agent-name` header on every request.
     pub fn with_agent_name(mut self, name: String) -> Self {
         self.agent_identity = Some(AgentIdentity::from(name));
@@ -198,8 +298,24 @@ impl WenlanClient {
         &self,
         build: impl Fn() -> reqwest::RequestBuilder,
     ) -> Result<reqwest::Response, WenlanError> {
+        self.send_attempts(MAX_RETRIES, build).await
+    }
+
+    /// [`Self::send_with_retry`] with a chosen number of attempts.
+    async fn send_attempts(
+        &self,
+        attempts: u32,
+        build: impl Fn() -> reqwest::RequestBuilder,
+    ) -> Result<reqwest::Response, WenlanError> {
+        #[cfg(feature = "in-process-test")]
+        if let Some(send) = &self.in_process {
+            let request = build()
+                .build()
+                .map_err(|e| WenlanError::Unreachable(e.to_string()))?;
+            return send(request).await;
+        }
         let mut last_err = None;
-        for attempt in 0..MAX_RETRIES {
+        for attempt in 0..attempts {
             if attempt > 0 {
                 tokio::time::sleep(BACKOFF_BASE * attempt).await;
             }
@@ -209,13 +325,20 @@ impl WenlanClient {
                     tracing::debug!(attempt, "daemon unreachable, retrying");
                     last_err = Some(e);
                 }
-                Err(e) => return Err(WenlanError::Unreachable(e.to_string())),
+                Err(e) => {
+                    // Connected, then no answer (timeout, reset): the daemon is
+                    // running and the request may have landed.
+                    tracing::debug!(error = %e, "daemon request failed");
+                    return Err(WenlanError::NoAnswer);
+                }
             }
         }
-        Err(WenlanError::Unreachable(last_err.map_or_else(
-            || "connection failed".into(),
-            |e| e.to_string(),
-        )))
+        if let Some(error) = last_err {
+            tracing::debug!(error = %error, "daemon unreachable");
+        }
+        // The address tried, not the transport's wording: it is what a person
+        // compares with `wenlan status`.
+        Err(WenlanError::Unreachable(self.base_url.clone()))
     }
 
     /// Parse a successful response body as JSON.
@@ -350,6 +473,86 @@ impl WenlanClient {
             .await?;
         let bytes = Self::read_body(resp).await?;
         Self::parse_response(&bytes)
+    }
+
+    /// [`Self::get`] with one extra request header, for a value that belongs
+    /// to this one call (the AI-tool caller marker).
+    pub async fn get_with_header<R: DeserializeOwned>(
+        &self,
+        path: &str,
+        name: &'static str,
+        value: &str,
+    ) -> Result<R, WenlanError> {
+        let url = format!("{}{}", self.base_url, path);
+        let resp = self
+            .send_with_retry(|| {
+                let req = self.client.get(&url);
+                self.attach_common_headers(req).header(name, value)
+            })
+            .await?;
+        let bytes = Self::read_body(resp).await?;
+        Self::parse_response(&bytes)
+    }
+
+    /// [`Self::post`] with a single attempt: an unreachable daemon fails at
+    /// once instead of waiting through the restart backoff. For a caller that
+    /// must never make a person wait (the connection handshake).
+    pub async fn post_once<B: Serialize, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<R, WenlanError> {
+        let url = format!("{}{}", self.base_url, path);
+        let resp = self
+            .send_attempts(1, || {
+                let req = self.client.post(&url).json(body);
+                self.attach_common_headers(req)
+            })
+            .await?;
+        let bytes = Self::read_body(resp).await?;
+        Self::parse_response(&bytes)
+    }
+
+    /// [`Self::post`] with one extra request header, for a value that belongs
+    /// to this one call (the verified web app name of a suggestion, or the
+    /// AI-tool caller marker).
+    pub async fn post_with_header<B: Serialize, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+        name: &'static str,
+        value: &str,
+    ) -> Result<R, WenlanError> {
+        let url = format!("{}{}", self.base_url, path);
+        let resp = self
+            .send_with_retry(|| {
+                let req = self.client.post(&url).json(body);
+                self.attach_common_headers(req).header(name, value)
+            })
+            .await?;
+        let bytes = Self::read_body(resp).await?;
+        Self::parse_response(&bytes)
+    }
+
+    pub async fn post_save<B: Serialize, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<R, WenlanError> {
+        tokio::time::timeout(SAVE_DEADLINE, self.post(path, body))
+            .await
+            .unwrap_or(Err(WenlanError::Busy))
+    }
+
+    /// [`Self::put`] for a save, with [`SAVE_DEADLINE`].
+    pub async fn put_save<B: Serialize, R: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &B,
+    ) -> Result<R, WenlanError> {
+        tokio::time::timeout(SAVE_DEADLINE, self.put(path, body))
+            .await
+            .unwrap_or(Err(WenlanError::Busy))
     }
 
     pub async fn post_with_query<Q: Serialize, B: Serialize, R: DeserializeOwned>(
@@ -490,6 +693,10 @@ fn handshake_message(mcp_version: &str, daemon_version: &str) -> Option<String> 
     }
 }
 
+/// Longest a save waits for the daemon. ChatGPT gives up on a tool call at
+/// about five minutes; answering first lets the save say what happened.
+pub const SAVE_DEADLINE: std::time::Duration = std::time::Duration::from_secs(240);
+
 #[derive(Debug, thiserror::Error)]
 pub enum WenlanError {
     #[error("Wenlan is not reachable: {0}")]
@@ -506,9 +713,16 @@ pub enum WenlanError {
 
     #[error("Wenlan response exceeds the size limit")]
     ResponseTooLarge,
+
+    /// A save got no answer within [`SAVE_DEADLINE`]. It may still land.
+    #[error("Wenlan did not answer the save in time")]
+    Busy,
+
+    #[error("Wenlan did not answer in time")]
+    NoAnswer,
 }
 
-fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
+pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
     #[derive(serde::Deserialize)]
     struct ApiErrorBody {
         error: Option<String>,
@@ -517,6 +731,26 @@ fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
 
     let body: ApiErrorBody = serde_json::from_slice(bytes).ok()?;
     let reason = body.error.or(body.reason)?;
+    // Fixed personal-rule waits, and the fixed refusals of choosing a team,
+    // hold no submitted text or paths.
+    if wenlan_types::personal_rules::refusal::is_fixed(&reason)
+        || wenlan_types::team::team_choice::is_fixed(&reason)
+    {
+        return Some(reason);
+    }
+    // The fixed refusals of deciding a held memory hold no submitted text.
+    if matches!(
+        reason.as_str(),
+        "This memory changed. Ask again to see the current versions."
+            | "A tool's rule file needs review first. Review it in Rules, then confirm this preference again."
+    ) {
+        return Some(reason);
+    }
+    // A "needs review first" refusal keeps only its opening: tool names and
+    // fixed words. The file and reason after it stay behind.
+    if let Some(opening) = wenlan_types::personal_rules::refusal::needs_review_first(&reason) {
+        return Some(opening.to_owned());
+    }
     let code = reason
         .split_once(':')
         .map_or(reason.as_str(), |(code, _)| code);
@@ -556,6 +790,14 @@ fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
             | "attachment_not_found"
             | "attachment_too_large"
             | "attachment_empty"
+            | "page_is_the_persons"
+            | "permanent_delete_needs_person"
+            | "confirm_needs_person"
+            | "personal_rule_credential"
+            | "held_skill_unknown"
+            | "held_skill_file_unknown"
+            | "held_skill_file_unreadable"
+            | "held_skill_withheld"
             | "attachment_not_a_file"
             | "attachment_path_not_absolute"
             | "attachment_name_taken"
@@ -578,10 +820,38 @@ fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
             | "page_space_title_taken"
             | "page_space_not_movable"
             | "page_space_unknown"
+            | "unknown Space"
             | "page_space_needs_global_scope"
+            | "look_refused"
+            | "rule_save_refused"
+            | "web_suggestion_refused"
     );
     if !safe {
         return None;
+    }
+    if code == "personal_rule_credential" {
+        let detail = reason.split_once(':')?.1.trim();
+        let (layer, line) = detail.strip_prefix("layer=")?.split_once(" line=")?;
+        if !matches!(
+            layer,
+            "shared"
+                | "shared-source"
+                | "claudecode"
+                | "codexcli"
+                | "geminicli"
+                | "antigravity-ide"
+                | "copilotcli"
+                | "cursor"
+                | "opencode"
+                | "musecode"
+        ) {
+            return None;
+        }
+        let line: usize = line.parse().ok()?;
+        if line == 0 {
+            return None;
+        }
+        return Some(format!("{code}: layer={layer} line={line}"));
     }
     // A refused `code_basis` entry is explained in words built only from the
     // caller's own entry (its path) and a fixed problem phrase, so the agent
@@ -610,6 +880,16 @@ fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
         || code == "citations_unsupported"
         || code == "note_change_needs_proposal"
         || code == "doc_fix_refused"
+        || code == "look_refused"
+        // Saving or removing a rule: a fixed sentence from the daemon that
+        // holds no page text, and tells the agent what to ask the person.
+        || code == "rule_save_refused"
+        // A confirm only the person can give: a fixed sentence saying where
+        // they give it, so the tool can tell them.
+        || code == "confirm_needs_person"
+        // A web app's rule or skill suggestion: a fixed sentence from the
+        // daemon saying why it was not filed for the person.
+        || code == "web_suggestion_refused"
     {
         if let Some((_, detail)) = reason.split_once(':') {
             let detail: String = detail
@@ -647,8 +927,8 @@ fn source_read_detail(detail: &str) -> Option<String> {
     Some(format!("positions={} target={target}", positions.join(",")))
 }
 
-/// Longest `code_basis_invalid`, steep or `citations_unsupported`
-/// explanation kept for the agent.
+/// Longest `code_basis_invalid`, steep, `citations_unsupported` or
+/// `look_refused` explanation kept for the agent.
 const DETAIL_MAX_CHARS: usize = 500;
 
 #[cfg(test)]

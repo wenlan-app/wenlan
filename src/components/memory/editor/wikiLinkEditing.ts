@@ -6,7 +6,7 @@ import { processCitations } from "../../../lib/pageCitations";
 import type { MemoryItem, PageCitation } from "../../../lib/tauri";
 import { referenceTargetFromHref, type ReferenceTarget } from "../links/referenceTypes";
 import { getSourceKind } from "../sources/sourcePresentation";
-import { setWritingCompositionActive } from "./writingPresentation";
+import { setReferenceGesture, setWritingCompositionActive } from "./writingPresentation";
 
 export interface ParsedWikiLink {
   from: number;
@@ -15,6 +15,8 @@ export interface ParsedWikiLink {
   tokenTo: number;
   targetLabel: string;
   displayText: string;
+  /** The `#heading` the link opens the page at, when it names one. */
+  heading?: string;
 }
 
 export interface EditorReferenceContext {
@@ -24,6 +26,8 @@ export interface EditorReferenceContext {
   labels?: { page: string; memory: string; source: string; authored: string; unverified: string; unevaluated?: string; missing?: string };
   /** The open page's own title: `[[it]]` reads as plain text, not a link. */
   selfTitle?: string;
+  /** Linked pages' current titles by page id: a plain `[[old name]]` reads as the new one. */
+  pageTitles?: ReadonlyMap<string, string>;
 }
 interface ResolvedReferenceRange extends ParsedWikiLink {
   target: ReferenceTarget;
@@ -137,18 +141,19 @@ export function parseMemoryIdReferences(source: string, firstNumber = 1): Memory
 }
 
 class MemoryNumberWidget extends WidgetType {
-  constructor(readonly label: string, readonly className: string, readonly attributes: Record<string, string>) {
+  constructor(readonly label: string, readonly className: string, readonly attributes: Record<string, string>,
+    readonly numbered = true) {
     super();
   }
 
   eq(other: MemoryNumberWidget): boolean {
-    return other.label === this.label && other.className === this.className
+    return other.label === this.label && other.className === this.className && other.numbered === this.numbered
       && JSON.stringify(other.attributes) === JSON.stringify(this.attributes);
   }
 
   toDOM(): HTMLElement {
     const anchor = document.createElement("a");
-    anchor.className = `${this.className} cm-memory-number`;
+    anchor.className = this.numbered ? `${this.className} cm-memory-number` : this.className;
     for (const [name, value] of Object.entries(this.attributes)) anchor.setAttribute(name, value);
     anchor.textContent = this.label;
     return anchor;
@@ -204,6 +209,9 @@ function parseWikiLinks(source: string, targets: ReadonlyMap<string, string>, ba
       tokenTo: baseOffset + from + match[0].length,
       targetLabel,
       displayText,
+      ...(hash >= 0 && !wholeTitle && rawTarget.slice(hash + 1).trim()
+        ? { heading: rawTarget.slice(hash + 1).trim() }
+        : {}),
     });
   }
   return matches;
@@ -211,6 +219,14 @@ function parseWikiLinks(source: string, targets: ReadonlyMap<string, string>, ba
 
 function overlap(a: { from: number; to: number }, b: { from: number; to: number }): boolean {
   return a.from < b.to && b.from < a.to;
+}
+
+function sameDestination(a: ReferenceTarget, b: ReferenceTarget): boolean {
+  if (a.kind === "citation" || b.kind === "citation") {
+    return a.kind === "citation" && b.kind === "citation"
+      && a.citation.source_kind === b.citation.source_kind && a.citation.locator === b.citation.locator;
+  }
+  return a.kind === b.kind && a.id === b.id;
 }
 
 export function createWikiLinkEditing(
@@ -250,9 +266,9 @@ export function createWikiLinkEditing(
         this.pendingTouchKey = null;
         this.keyboardAnchor = null;
       }
-      if (this.pointerGestureActive && invalidated) this.endPointerGesture(false);
-      if (this.pointerGestureActive) return;
-      if (invalidated || update.viewportChanged || update.state.field(links) !== update.startState.field(links)
+      if (this.pointerGestureActive && update.docChanged) this.endPointerGesture(false);
+      if (this.pointerGestureActive && !invalidated) return;
+      if (invalidated || update.viewportChanged
         || update.selectionSet || update.state.field(wikiPresentationRevision) !== update.startState.field(wikiPresentationRevision)
         || update.state.field(wikiCompositionState) !== update.startState.field(wikiCompositionState)
         || syntaxTree(update.state) !== syntaxTree(update.startState)) this.rebuild();
@@ -260,6 +276,7 @@ export function createWikiLinkEditing(
     beginPointerGesture(anchor: HTMLAnchorElement, pointerType = ""): void {
       if (this.pointerGestureActive) this.endPointerGesture(false);
       this.pointerGestureActive = true;
+      setReferenceGesture(this.view, true);
       this.pointerType = pointerType;
       this.pendingTouchKey = pointerType === "touch" ? anchor.dataset.inlineReferenceKey ?? null : null;
       this.pointerAnchor = anchor;
@@ -281,6 +298,7 @@ export function createWikiLinkEditing(
       this.pointerListenersActive = false;
       const wasActive = this.pointerGestureActive;
       this.pointerGestureActive = false;
+      setReferenceGesture(this.view, false);
       this.pointerType = "";
       this.pointerAnchor = null;
       if (refresh && wasActive) this.view.dispatch({ effects: refreshWikiLinkPresentation.of(null) });
@@ -319,6 +337,7 @@ export function createWikiLinkEditing(
       const tree = ensureSyntaxTree(state, visibleTo, 20);
       if (!tree) {
         this.references = new Map();
+        if (this.pointerGestureActive) return;
         this.decorations = Decoration.none;
         this.atomic = Decoration.none;
         return;
@@ -377,6 +396,16 @@ export function createWikiLinkEditing(
         this.view.visibleRanges.some((visible) => overlap(range, visible))
         && !excluded.some((blocked) => overlap({ from: range.tokenFrom, to: range.tokenTo }, blocked)))
         .filter((range) => !lineHasHtml(this.view.state.doc.lineAt(range.from), excluded));
+      if (this.pointerAnchor) {
+        // Metadata may finish loading mid-click. Keep the layout still, but
+        // never follow a destination that changed while the button was down.
+        const key = this.pointerAnchor.dataset.inlineReferenceKey!;
+        const old = this.references.get(key)?.target;
+        const next = visibleLinks.find((link) => link.key === key);
+        if (old && next && sameDestination(old, next.target)) this.references.set(key, next);
+        else this.references.delete(key);
+        return;
+      }
       this.references = new Map(visibleLinks.map((range) => [range.key, range]));
       const decorations: Array<Range<Decoration>> = [];
       const atomic: Array<Range<Decoration>> = [];
@@ -389,7 +418,7 @@ export function createWikiLinkEditing(
           : selection.from < range.tokenTo && selection.to > range.tokenFrom);
         const target = range.target;
         const kind = target.kind === "citation" ? (target.citation.source_kind === "memory" ? "memory" : "source") : target.kind;
-        const unverified = target.kind === "citation" && target.citation.status === "unverified";
+        const unverified = target.kind === "citation" && target.citation.status === "unverified" && !target.citation.historical;
         const unevaluated = target.kind === "citation" && target.citation.status === "unevaluated";
         const typeLabel = currentContext.labels?.[kind] ?? kind;
         const href = target.kind === "page" ? `#concept:${target.id}` : target.kind === "memory" ? `#memory:${target.id}` : `#citation:${target.citation.occurrence}`;
@@ -405,12 +434,27 @@ export function createWikiLinkEditing(
               : kind,
             ...(target.kind === "page" ? { "data-wiki-page-id": target.id } : {}),
             "data-wiki-target-label": range.targetLabel,
+            ...(range.heading ? { "data-wiki-heading": range.heading } : {}),
         };
         if (range.memoryNumber !== undefined) {
           // The id never shows: the whole token reads as its number until
           // the caret enters it to edit the source.
           if (compositionActive || editingToken) continue;
           const replaced = Decoration.replace({ widget: new MemoryNumberWidget(range.displayText, linkClass, linkAttributes) }).range(range.tokenFrom, range.tokenTo);
+          decorations.push(replaced);
+          atomic.push(replaced);
+          continue;
+        }
+        // A page renamed since this link was written reads as its new name;
+        // the stored `[[old name]]` stays as written until the caret enters it.
+        const currentTitle = target.kind === "page" && range.wiki
+          && source.slice(range.tokenFrom + 2, range.tokenTo - 2) === range.targetLabel
+          ? currentContext.pageTitles?.get(target.id) : undefined;
+        // `[[Space/Title]]` keeps naming the other Space, as written.
+        if (currentTitle && currentTitle !== range.displayText && !compositionActive && !editingToken
+          && !normalized(range.targetLabel).endsWith(`/${normalized(currentTitle)}`)) {
+          const replaced = Decoration.replace({ widget: new MemoryNumberWidget(currentTitle, linkClass,
+            { ...linkAttributes, "aria-label": currentTitle }, false) }).range(range.tokenFrom, range.tokenTo);
           decorations.push(replaced);
           atomic.push(replaced);
           continue;

@@ -319,6 +319,8 @@ async fn memory_decisions(
         put("space", some(&head.space));
         put("source_agent", some(&head.source_agent));
         put("confirmed", json!(head.confirmed));
+        put("held_reason", json!(head.held_reason));
+        put("held_at", json!(head.held_at));
         put("pinned", json!(head.pinned));
         put("pending_revision", json!(head.pending_revision));
         put("supersedes", some(&head.supersedes));
@@ -349,6 +351,7 @@ async fn memory_decisions(
         put("session_id", some(&head.session_id));
         put("entity_id", some(&head.entity_id));
         put("is_recap", json!(head.is_recap));
+        put("is_open_question", json!(head.is_open_question));
         put("last_modified", json!(head.last_modified.unwrap_or(0)));
         put("retrieval_cue", some(&head.retrieval_cue));
         put("space_rejected", json!(head.space_rejected));

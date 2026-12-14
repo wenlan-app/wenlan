@@ -2,6 +2,7 @@ import type { ReactElement } from "react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import type { Space } from "../../../lib/tauri";
+import { TeamAccessProvider, type TeamAccess } from "../../../web/teamAccess";
 import { SpacesOverview } from "./SpacesOverview";
 import type { SpacesOverviewLabels, SpacesOverviewProps } from "./spacesTypes";
 
@@ -28,6 +29,7 @@ export const labels: SpacesOverviewLabels = {
   rename: "Rename",
   delete: "Delete",
   deleteQuestion: (name) => `Delete “${name}”? The pages in it stay.`,
+  deleteHostedQuestion: (name) => `Delete “${name}”? The pages in it stay. Your teammates lose access to the Space.`,
   actionsFor: (name) => `Actions for ${name}`,
   dragSpace: (name) => `Drag ${name}`,
   loading: "Loading spaces",
@@ -69,7 +71,7 @@ export function createQueryClient(): QueryClient {
 export function renderOverview(
   overrides: Partial<SpacesOverviewProps> = {},
   queryClient = createQueryClient(),
-  options?: { readonly lens?: "rows" | "cards" },
+  options?: { readonly lens?: "rows" | "cards"; readonly teamAccess?: TeamAccess },
 ): ReturnType<typeof render> & { readonly queryClient: QueryClient } {
   // Existing suites test the Rows lens; pin it unconditionally so a stale
   // value from an earlier render in the same file cannot leak in.
@@ -81,7 +83,9 @@ export function renderOverview(
   };
   const ui: ReactElement = (
     <QueryClientProvider client={queryClient}>
-      <SpacesOverview {...props} />
+      <TeamAccessProvider value={options?.teamAccess ?? { member: false, canEdit: () => true, writable: [], canWriteAnywhere: true, teamLibrary: false }}>
+        <SpacesOverview {...props} />
+      </TeamAccessProvider>
     </QueryClientProvider>
   );
   return { ...render(ui), queryClient };

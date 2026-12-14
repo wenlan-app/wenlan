@@ -1,7 +1,7 @@
 {
   "name": "wenlan-app",
   "private": true,
-  "version": "0.21.4",
+  "version": "0.23.3",
   "type": "module",
   "license": "AGPL-3.0-only",
   "packageManager": "pnpm@10.28.2",
@@ -9,11 +9,13 @@
     "dev": "vite",
     "dev:daemon": "node scripts/run-bash.mjs scripts/dev-runtime.sh start",
     "dev:all": "node scripts/run-bash.mjs scripts/dev-all.sh",
+    "dev:team": "node scripts/dev-team.mjs",
     "build": "tsc -b && vite build",
-    "dev:review:web": "vite --mode review --config vite.review.config.ts",
-    "dev:live:web": "vite --config vite.dev-live.config.ts",
+    "build:web": "vite build --config tooling/vite.web.config.ts",
+    "dev:review:web": "vite --mode review --config tooling/vite.review.config.ts",
+    "dev:live:web": "vite --config tooling/vite.dev-live.config.ts",
     "dev:live:build": "pnpm tauri build --debug --bundles app --features review-fixtures --config app/tauri.review.conf.json --config app/tauri.dev-live.conf.json --no-sign",
-    "build:review:web": "vite build --mode review --config vite.review.config.ts",
+    "build:review:web": "vite build --mode review --config tooling/vite.review.config.ts",
     "review:build": "pnpm tauri build --debug --bundles app --features review-fixtures --config app/tauri.review.conf.json --no-sign",
     "review:verify": "node scripts/verify-review-bundle.mjs",
     "review:open": "node scripts/open-review-app.mjs",
@@ -24,7 +26,7 @@
     "build:all": "pnpm build:daemon && pnpm build",
     "build:app:local": "pnpm tauri build --bundles app --config app/tauri.local-bundle.conf.json",
     "refactor:api-routes": "node scripts/refactor/api-route-diff.mjs",
-    "release:daemon": "node scripts/run-bash.mjs scripts/prepare-sidecars.sh --release --force-build",
+    "release:daemon": "pnpm build:web && node scripts/run-bash.mjs scripts/prepare-sidecars.sh --release --force-build",
     "release": "pnpm clean:release && pnpm release:daemon && CXXFLAGS='-std=c++17' pnpm tauri build",
     "release:dmg": "rm -f target/release/bundle/macos/rw.*.dmg && mkdir -p target/release/bundle/dmg && node -e \"const v=require('./package.json').version; const f='target/release/bundle/dmg/Wenlan_'+v+'_aarch64.dmg'; require('fs').rmSync(f,{force:true}); const {execSync}=require('child_process'); execSync('hdiutil create -volname Wenlan -srcfolder target/release/bundle/macos -ov -format UDZO '+f,{stdio:'inherit'}); console.log('Created',f);\"",
     "clean:dev": "node scripts/run-bash.mjs scripts/dev-runtime.sh stop",
@@ -35,11 +37,13 @@
     "postinstall": "node scripts/install-git-hooks.mjs",
     "test": "vitest run",
     "test:e2e": "playwright test",
-    "test:e2e:review": "playwright test --config playwright.review.config.ts",
+    "test:e2e:review": "playwright test --config tooling/playwright.review.config.ts",
     "test:i18n": "vitest run src/i18n/locales.test.ts src/i18n/resources.test.ts src/i18n/index.test.ts src/i18n/hardcodedCopyGuard.test.ts",
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:all": "pnpm test && cd app && cargo test",
+    "test:rust": "cargo test --workspace --exclude wenlan-app",
+    "check": "cargo fmt --check --all && cargo clippy --workspace --exclude wenlan-app --all-targets -- -D warnings && tsc -b",
     "test:coverage:all": "pnpm test:coverage && cd app && cargo llvm-cov --html"
   },
   "dependencies": {
@@ -51,6 +55,7 @@
     "@codemirror/state": "6.7.1",
     "@codemirror/view": "6.43.6",
     "@lezer/highlight": "1.2.3",
+    "@lezer/markdown": "1.7.2",
     "@phosphor-icons/react": "2.1.10",
     "@tanstack/react-query": "^5.0.0",
     "@tauri-apps/api": "^2.0.0",
@@ -59,6 +64,7 @@
     "@tauri-apps/plugin-notification": "^2.3.3",
     "@tauri-apps/plugin-shell": "^2.0.0",
     "@xyflow/react": "12.11.2",
+    "acorn": "8.17.0",
     "d3-force": "3.0.0",
     "d3-hierarchy": "3.1.2",
     "graphology": "0.26.0",
@@ -92,15 +98,15 @@
     "@types/react-dom": "^19.0.0",
     "@types/semver": "7.7.1",
     "@vitejs/plugin-react": "^4.0.0",
-    "@vitest/coverage-v8": "^4.1.11",
+    "@vitest/coverage-v8": "^4.1.12",
     "jsdom": "^28.1.0",
     "react-grab": "^0.1.48",
     "react-scan": "^0.5.7",
     "tailwindcss": "^4.0.0",
     "typescript": "^5.7.0",
-    "vite": "^6.0.0",
+    "vite": "^6.4.4",
     "vite-plugin-static-copy": "^4.1.1",
-    "vitest": "^4.1.11"
+    "vitest": "^4.1.12"
   },
   "pnpm": {
     "onlyBuiltDependencies": [
@@ -110,11 +116,14 @@
     "overrides": {
       "brace-expansion@>=4.0.0 <5.0.12": "^5.0.12",
       "browserslist@<4.28.7": "^4.28.7",
-      "fast-uri@>=3.0.0 <3.1.7": "^3.1.7",
+      "fast-uri@>=3.0.0 <3.1.9": "^3.1.9",
       "katex@>=0.11.0 <0.18.2": "^0.18.2",
+      "minimatch@>=10.0.0 <11.0.1": "^11.0.1",
       "nanoid@<3.3.18": "^3.3.18",
       "postcss@<=8.5.22": "^8.5.23",
-      "undici@>=7.0.0 <7.29.1": "^7.29.1"
+      "source-map-js@>=1.0.0 <1.2.2": "^1.2.2",
+      "undici@>=7.0.0 <7.30.1": "^7.30.1",
+      "zod@>=4.0.0 <4.6.6": "^4.6.6"
     }
   },
   "repository": {

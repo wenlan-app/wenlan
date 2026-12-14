@@ -75,7 +75,7 @@ impl MemoryDB {
         scope: &ReadScope,
         knowledge_path: Option<&Path>,
     ) -> Result<RenamePageResponse, WenlanError> {
-        self.commit_page_title_rename(id, title, expected_version, scope, knowledge_path)
+        self.commit_page_title_rename(id, title, expected_version, scope, knowledge_path, false)
             .await
             .map(|renamed| renamed.response)
     }
@@ -194,16 +194,30 @@ impl MemoryDB {
     /// write path's redaction, so it is what an accept would write). A later
     /// rename uses both to tell its own untouched card from a card the person
     /// changed. Merged into the card's existing structured fields.
-    pub(crate) async fn tag_link_rename_card(
+    pub(crate) async fn tag_link_rename_card_for(
         &self,
         card_id: &str,
+        source_page_id: &str,
         renamed_page_id: &str,
+        member_scope: Option<&ReadScope>,
     ) -> Result<(), WenlanError> {
         let conn = self.conn.lock().await;
         conn.execute("BEGIN IMMEDIATE", ())
             .await
             .map_err(|error| WenlanError::VectorDb(format!("tag link card begin: {error}")))?;
         let result = async {
+            if let Some(scope) = member_scope {
+                if !Self::member_page_access_on(
+                    &conn,
+                    source_page_id,
+                    scope,
+                    super::MemberPageTarget::Published,
+                )
+                .await?
+                {
+                    return Err(WenlanError::NotFound("page not found".into()));
+                }
+            }
             let Some(body) = staged_card_body_on(&conn, card_id).await? else {
                 return Ok(());
             };
@@ -240,16 +254,40 @@ impl MemoryDB {
     /// Delete a pending page card only if the body it would write still has
     /// `expected_digest`, checked and deleted in one write transaction, so an
     /// edit that lands first keeps the card. Returns whether it was deleted.
+    #[cfg(test)]
     pub(crate) async fn delete_page_card_if_unchanged(
         &self,
         card_id: &str,
         expected_digest: &str,
+    ) -> Result<bool, WenlanError> {
+        self.delete_page_card_if_unchanged_for(card_id, "", expected_digest, None)
+            .await
+    }
+
+    pub(crate) async fn delete_page_card_if_unchanged_for(
+        &self,
+        card_id: &str,
+        source_page_id: &str,
+        expected_digest: &str,
+        member_scope: Option<&ReadScope>,
     ) -> Result<bool, WenlanError> {
         let conn = self.conn.lock().await;
         conn.execute("BEGIN IMMEDIATE", ())
             .await
             .map_err(|error| WenlanError::VectorDb(format!("delete link card begin: {error}")))?;
         let result = async {
+            if let Some(scope) = member_scope {
+                if !Self::member_page_access_on(
+                    &conn,
+                    source_page_id,
+                    scope,
+                    super::MemberPageTarget::Published,
+                )
+                .await?
+                {
+                    return Err(WenlanError::NotFound("page not found".into()));
+                }
+            }
             let unchanged = staged_card_body_on(&conn, card_id)
                 .await?
                 .is_some_and(|body| {
@@ -272,6 +310,7 @@ impl MemoryDB {
         expected_version: i64,
         scope: &ReadScope,
         knowledge_path: Option<&Path>,
+        member: bool,
     ) -> Result<PageTitleRename, WenlanError> {
         let title = validate_page_title(title)?;
         if expected_version < 1 {
@@ -283,10 +322,12 @@ impl MemoryDB {
         // Resolve through the same workspace scope as the public Page read so
         // an inaccessible id is indistinguishable from a missing one. The
         // transaction below repeats the binding/version checks before write.
-        let visible = self
-            .get_page_scoped(id, scope)
-            .await?
-            .ok_or_else(|| WenlanError::NotFound("page not found".to_string()))?;
+        let visible = if member {
+            self.get_shared_page_scoped(id, scope).await?
+        } else {
+            self.get_page_scoped(id, scope).await?
+        }
+        .ok_or_else(|| WenlanError::NotFound("page not found".to_string()))?;
         if visible.version != expected_version {
             return Err(WenlanError::Conflict("page version conflict".to_string()));
         }
@@ -374,6 +415,9 @@ impl MemoryDB {
         )> = None;
         let mut projection_written = false;
         let result = async {
+            if member && !Self::member_page_access_on(&conn, id, scope, super::MemberPageTarget::Published).await? {
+                return Err(WenlanError::NotFound("page not found".into()));
+            }
             let mut rows = conn
                 .query(
                     "SELECT id,title,version,status,space,COALESCE(kind,'concept'),

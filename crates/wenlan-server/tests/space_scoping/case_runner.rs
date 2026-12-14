@@ -66,6 +66,7 @@ pub const WAVE_2_RECORDS: &[ExpectedContract] = &[
         "/api/brief/history/{version}",
         SelectionGate::SingleId404,
     ),
+    query(Method::Get, "/api/brief/plain"),
     header(Method::Get, "/api/memory/pending-revisions"),
     header_gate(
         Method::Get,
@@ -281,7 +282,7 @@ pub fn assert_wave_2_records_catalog_contract() {
         .iter()
         .map(|case| (case.method, case.path))
         .collect::<BTreeSet<_>>();
-    assert_eq!(keys.len(), 13, "Wave 2 records must contain 13 unique keys");
+    assert_eq!(keys.len(), 14, "Wave 2 records must contain 14 unique keys");
 
     for expected in WAVE_2_RECORDS {
         let actual = route(expected.method, expected.path).expect("cataloged Wave 2 route");
@@ -414,19 +415,58 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // into a Space adds one PageWorkspace-scoped single-id route.
     // Restoring an earlier page version adds one PageWorkspace-scoped
     // single-id route. The list of note groups Automatic set aside adds one
-    // more scoped reader.
-    assert_eq!(rows.len(), 136);
+    // more scoped reader. A Space's plain Brief lines add one more. A page's
+    // look and the data it is drawn from add two more scoped readers.
+    // A source's unreadable files add one Global reader. Existing-skill
+    // suggestions (list, apply, dismiss, undo) stay Global; approved Space
+    // rules and their borrowing record add two Space-scoped readers. How the
+    // rules reach each AI tool adds one Global reader. The personal rules and
+    // skills setup (adopt, preview, restore, skill updates, sync, review,
+    // settings preview and apply, checkout, skill save, proposals, review,
+    // review preview and status) adds fourteen Global routes; project and team rule proposals add seven
+    // Space-scoped routes. Draft publish adds one PageWorkspace-scoped
+    // single-id route. Reading the setup review list and dismissing a
+    // skill-update card add two more Global routes. The person-key-gated team
+    // publication review adds one more Global route. Sharing what a person
+    // already has across tools (share and its preview) adds two more Global
+    // routes. A code basis' lines then and now add one PageWorkspace-scoped
+    // single-id route. Personal-rule plans and history add seven Global routes.
+    // Previewing and declining the one-time page-rule move add two more.
+    // Listing and deciding tool-file team edits add two more Global routes;
+    // the person-key-gated team-library draft and Spaces reads add two more;
+    // a member's person-only joined-team library and page reads add two more;
+    // the team host's own Rules review (list, propose, decide) adds three more;
+    // the read-only personal rules overview for the Rules page adds one more;
+    // listing and reading the person's held skills add two more Global routes;
+    // a web app's rule and skill suggestions add one more;
+    // where the owner sent a personal page on its team adds one more;
+    // one tool using the shared rules again (preview, apply) adds two more;
+    // answering a waiting personal-rule offer inside the AI tool (waiting and
+    // answer) adds two more Global routes; answering an AI tool's saved
+    // skill there (waiting and answer) adds two more; showing and taking an
+    // adopted skill's new version adds two more; undoing one Wenlan took adds one more;
+    // the changes Wenlan made by itself and Undo of one (UX-SKILL-51) add two more;
+    // the daemon-owned Remote Link status and control routes add two more;
+    // the team owner's shared Rules read, share and take back add three more;
+    // the team Rules a teammate's computer received adds one more;
+    // previewing what removing a skill would take adds one more;
+    // a teammate's offer to a team's Rules and taking one back add two more;
+    // the team owner's shared skills read, share and stop add three more;
+    // a teammate's skill offer, taking one back and the owner's decision
+    // add three more. Sharing a skill across tools adds three Global
+    // routes, and Undo of a Bring in adds one more; locking and unlocking a team rule add two.
+    assert_eq!(rows.len(), 231);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
             .count(),
-        27
+        108
     );
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding != ScopeBinding::Global)
             .count(),
-        109
+        123
     );
     assert_eq!(
         rows.iter()
@@ -464,7 +504,7 @@ pub fn assert_global_executed_keys(executed: impl IntoIterator<Item = (Method, &
     let executed = executed.into_iter().collect::<Vec<_>>();
     let unique = executed.iter().copied().collect::<BTreeSet<_>>();
 
-    assert_eq!(expected.len(), 27, "Global route catalog count drifted");
+    assert_eq!(expected.len(), 108, "Global route catalog count drifted");
     assert_eq!(
         unique.len(),
         executed.len(),

@@ -16,6 +16,52 @@ export function pendingReverseDevice(device: DeviceRecord | undefined, now: numb
     && validConnectorContract(pending);
 }
 
+/** A disabled, secret-free record retained for an offline daemon to confirm expiry. */
+export function expiredPendingReverseDevice(device: DeviceRecord | undefined, now: number): boolean {
+  return !!device && device.enabled === false && device.expiredPendingReverse === true
+    && Number.isFinite(device.expiresAt) && device.expiresAt > now;
+}
+
+/** Convert a pending enrollment to its minimal recovery receipt after expiry. */
+export function pendingReverseNeedsRecoveryReceipt(device: DeviceRecord | undefined, now: number): boolean {
+  const pending = device?.pendingReverse;
+  return !!device && device.enabled === false && !!pending
+    && Number.isFinite(device.expiresAt) && device.expiresAt > now
+    && Number.isFinite(pending.expiresAt) && pending.expiresAt <= now
+    && validConnectorContract(pending);
+}
+
+export type ReverseEnrollmentStatus = 'pending' | 'active' | 'expired';
+
+/**
+ * Inspect a reverse credential without granting access to an expired pending
+ * enrollment. `expired` is returned only when the credential still matches a
+ * never-activated pending record whose five-minute window has elapsed.
+ */
+export async function reverseEnrollmentStatus(
+  store: PairingStore, id: string, managementToken: string, clock = Date.now,
+): Promise<ReverseEnrollmentStatus | null> {
+  if (!validSecret(id) || !validSecret(managementToken)) return null;
+  const digest = await hashSecret(managementToken);
+  return store.transaction(async tx => {
+    const now = clock();
+    const state = await ownedState(tx, id, digest, now);
+    if (state) return state.device.pendingReverse ? 'pending' : 'active';
+
+    const device = await tx.get<DeviceRecord>(deviceKey(id));
+    const route = await tx.get<ConnectorRoute>(connectorKey(id));
+    const pending = device?.pendingReverse;
+    if (!device || device.id !== id || !device.subject || device.enabled !== false || route
+      || !Number.isFinite(device.expiresAt) || device.expiresAt <= now
+      || !Number.isSafeInteger(device.revision) || device.revision < 0
+      || typeof device.credentialHash !== 'string' || !sameHash(device.credentialHash, digest)) return null;
+    if (device.expiredPendingReverse === true) return 'expired';
+    if (!pending || !Number.isFinite(pending.expiresAt) || pending.expiresAt > now
+      || !validConnectorContract(pending)) return null;
+    return 'expired';
+  });
+}
+
 export async function prepareReverseDevice(
   store: PairingStore, candidate: ConnectorContract, clock = Date.now,
 ): Promise<(DeviceCredential & { pendingUntil: number }) | null> {

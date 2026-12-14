@@ -17,7 +17,7 @@
 
 - **macOS（Apple Silicon）：** 打開 `.dmg`，把 Wenlan 拖進「應用程式」。App 已簽署並通過公證。
 - **Windows x64：** 執行 `-setup.exe`。安裝包尚未簽署。如果 SmartScreen 顯示警告，請先確認檔案來自官方 Releases 頁面，再點選「其他資訊」→「仍要執行」。
-- **Linux：** 暫時沒有桌面版；可依照[設定指南](setup-with-ai.md#install-the-runtime)，不透過桌面 app，直接搭配 AI 工具使用。
+- **Linux x64（v0.22 起）：** 下載 `.AppImage`，設為可執行（`chmod +x Wenlan_*.AppImage`）後打開；或在 Debian、Ubuntu 上安裝 `.deb`（`sudo apt install ./Wenlan_*_amd64.deb`）。需要 Ubuntu 24.04、Debian 13、Fedora 40，或其他 glibc 2.39 以上且內含 WebKitGTK 4.1 的發行版。安裝檔沒有系統廠商簽章；之後會和其他平台一樣自動更新。ARM64 Linux 暫時沒有桌面版；可依照[設定指南](setup-with-ai.md#install-the-runtime)，不透過桌面 app，直接搭配 AI 工具使用。
 
 首次啟動會下載本地搜尋模型，設定完成前請保持連網。[下載與隱私說明](PRIVACY.md#when-wenlan-reaches-the-network)。
 
@@ -89,7 +89,7 @@ npx -y wenlan setup
 
 ### 備份知識資料
 
-複製資料夾前，先結束 app 並停止背景服務。自訂的頁面或資料位置也要備份。只匯出 wiki 不等於完整的資料庫備份。
+複製資料夾前，先結束 app 並停止背景服務。自訂的頁面或資料位置也要備份。只匯出頁面不等於完整的資料庫備份。
 
 若曾從 Origin 升級，請另外檢查 `~/.origin/` 與同層的 `origin` 平台資料夾是否留有舊資料。備份舊資料時一併保留；只有打算刪除時才移除。
 

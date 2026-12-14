@@ -270,6 +270,17 @@ describe("sources, page export, and knowledge wrappers", () => {
     expect(invoke).toHaveBeenCalledWith("get_knowledge_path");
   });
 
+  it("reads and sets the menu bar panel destination", async () => {
+    const { invoke } = await import("@tauri-apps/api/core");
+    const { getOpenIn, setOpenIn } = await import("../tauri");
+    (invoke as ReturnType<typeof vi.fn>).mockResolvedValue(null);
+
+    await expect(getOpenIn()).resolves.toBeNull();
+    expect(invoke).toHaveBeenLastCalledWith("get_open_in");
+    await setOpenIn("web");
+    expect(invoke).toHaveBeenLastCalledWith("set_open_in", { openIn: "web" });
+  });
+
   it("countKnowledgeFiles calls count_knowledge_files", async () => {
     const { invoke } = await import("@tauri-apps/api/core");
     const { countKnowledgeFiles } = await import("../tauri");

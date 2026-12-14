@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { CaretLeft, FolderPlus, NotePencil, Plus } from "@phosphor-icons/react";
+import { CaretLeft, FolderPlus, NotePencil, Plus, PuzzlePiece } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import type { Page } from "../../../lib/tauri";
@@ -8,6 +8,9 @@ import { ArchivedNotesPanel } from "./ArchivedNotesPanel";
 import { PageInventoryPanel } from "./PageInventoryPanel";
 import { WikiFolderCreationContext } from "./WikiFolderCreationContext";
 import type { WikiInventoryScope } from "./pageInventory";
+import { useSectionPages } from "./useSectionPages";
+import { useShownJoinedPageCount } from "../team/joinedLibrary";
+import { useTeamAccess } from "../../../web/teamAccess";
 
 /** The id of the one directory the shell renders (see Main). */
 export const WIKI_DIRECTORY_ID = "wiki-directory";
@@ -34,6 +37,8 @@ export interface WikiDirectoryProps {
   readonly onFilterChange?: (filter: string) => void;
   readonly onBrowse: (scope: WikiInventoryScope) => void;
   readonly onCreatePage: (folderPath?: string) => void;
+  /** Opens Library › Skills (find and install skills from skills.sh). */
+  readonly onFindSkills?: () => void;
   readonly onCreationFolderPathChange?: (path: string | null) => void;
   readonly onOpenDraft: (draftId: string, space: string | null) => void;
   readonly onOpenPage: (page: Page) => void;
@@ -63,6 +68,7 @@ export function WikiDirectory({
   onFilterChange,
   onBrowse,
   onCreatePage,
+  onFindSkills,
   onCreationFolderPathChange,
   onOpenDraft,
   onOpenPage,
@@ -83,6 +89,11 @@ export function WikiDirectory({
   }, [creationFolderPath, inventoryMode, onCreationFolderPathChange]);
   const [canCreateFolder, setCanCreateFolder] = useState(false);
   const [noteCount, setNoteCount] = useState<number | null>(null);
+  // The number beside "Pages" counts Docs, including a joined team's pages
+  // and excluding rules and skills pages.
+  const sections = useSectionPages(true);
+  const joinedPages = useShownJoinedPageCount();
+  const docsCount = noteCount !== null && sections.settled && joinedPages !== null ? sections.bySection.docs.length + joinedPages : null;
   const createFormRef = useRef<(() => void) | null>(null);
   const reportCanCreateFolder = useCallback((available: boolean) => {
     setCanCreateFolder(current => current === available ? current : available);
@@ -130,12 +141,12 @@ export function WikiDirectory({
             <span>{t("pages.archive.back")}</span>
           </button>
         )}
-        {!heading && inventoryMode === "folders" && <h2 className="wiki-workspace-mode wiki-workspace-title">{t("pages.folders.title")}</h2>}
+        {!heading && inventoryMode === "folders" && <h2 className="wiki-workspace-mode wiki-workspace-title">{t("sidebar.notes")}</h2>}
         {/* The sidebar is narrow: its header keeps only what you act on. */}
-        {!inSidebar && inventoryMode === "folders" && noteCount !== null && (
-          <span className="wiki-workspace-note-count" title={t("pages.folders.noteCount", { count: noteCount })}>
-            <span aria-hidden="true">{noteCount}</span>
-            <span className="sr-only">{t("pages.folders.noteCount", { count: noteCount })}</span>
+        {!inSidebar && inventoryMode === "folders" && docsCount !== null && (
+          <span className="wiki-workspace-note-count" title={t("pages.folders.noteCount", { count: docsCount })}>
+            <span aria-hidden="true">{docsCount}</span>
+            <span className="sr-only">{t("pages.folders.noteCount", { count: docsCount })}</span>
           </span>
         )}
         {/* One New button at the top of the list, as in Notion's sidebar: a page
@@ -147,6 +158,7 @@ export function WikiDirectory({
             onNewPage={() => closeForNavigation(onCreatePage)(creationFolderPath ?? currentFolderPath ?? undefined)}
             // The New button has focus again, so the folder form returns it there.
             onNewFolder={() => { requestCreateFolder(); }}
+            onFindSkills={onFindSkills ? () => closeForNavigation(onFindSkills)() : undefined}
           />
         )}
       </div>
@@ -177,13 +189,15 @@ export function WikiDirectory({
 }
 
 /** The directory's one New button: a small menu with New page and New folder. */
-function NewMenu({ exampleWiki, canCreateFolder, onNewPage, onNewFolder }: {
+function NewMenu({ exampleWiki, canCreateFolder, onNewPage, onNewFolder, onFindSkills }: {
   readonly exampleWiki: boolean;
   readonly canCreateFolder: boolean;
   readonly onNewPage: () => void;
   readonly onNewFolder: () => void;
+  readonly onFindSkills?: () => void;
 }) {
   const { t } = useTranslation();
+  const teamAccess = useTeamAccess();
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -202,6 +216,8 @@ function NewMenu({ exampleWiki, canCreateFolder, onNewPage, onNewFolder }: {
     if (refocus) buttonRef.current?.focus();
   };
   const folderDisabled = !canCreateFolder;
+  // A member who may only read gets no New button.
+  if (teamAccess.member && teamAccess.writable.length === 0) return null;
   return (
     <div className="wiki-workspace-new-menu" ref={rootRef}>
       <button
@@ -239,10 +255,21 @@ function NewMenu({ exampleWiki, canCreateFolder, onNewPage, onNewFolder }: {
               <span>{t("pages.overview.newPage")}</span>
             </button>
           )}
-          <button type="button" role="menuitem" aria-disabled={folderDisabled} onClick={() => { if (folderDisabled) return; close(true); onNewFolder(); }}>
-            <FolderPlus aria-hidden="true" size={16} />
-            <span>{t("pages.folders.newFolder")}</span>
-          </button>
+          {/* A member gets New folder only where they can make one: the
+              owner keeps each Space in a folder and they can edit one. */}
+          {(!teamAccess.member || canCreateFolder) && (
+            <button type="button" role="menuitem" aria-disabled={folderDisabled} onClick={() => { if (folderDisabled) return; close(true); onNewFolder(); }}>
+              <FolderPlus aria-hidden="true" size={16} />
+              <span>{t("pages.folders.newFolder")}</span>
+            </button>
+          )}
+          {/* A team member's browser has no skills of its own to hold. */}
+          {onFindSkills && !exampleWiki && !teamAccess.member && (
+            <button type="button" role="menuitem" onClick={() => { close(false); onFindSkills(); }}>
+              <PuzzlePiece aria-hidden="true" size={16} />
+              <span>{t("findSkills.entry")}</span>
+            </button>
+          )}
         </div>
       )}
     </div>

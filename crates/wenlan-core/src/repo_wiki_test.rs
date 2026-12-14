@@ -4,6 +4,7 @@ use wenlan_types::repo_wiki::RepoWikiAgent;
 
 fn page(id: &str, title: &str, content: &str) -> Page {
     Page {
+        matched_section: None,
         id: id.to_string(),
         title: title.to_string(),
         summary: None,
@@ -183,6 +184,30 @@ fn generated_attributes_are_added_once_beside_other_lines() {
 }
 
 #[test]
+fn ux_skill_7_agents_block_carries_the_project_rules_and_drops_them_again() {
+    let rules = vec![
+        "Run the affected\ntests before a push.".to_string(),
+        "  ".to_string(),
+        format!("sneaky {AGENTS_END}"),
+    ];
+    let with = upsert_agents_block_with_rules("# Agents\n\nUse pnpm.\n", "wiki", &rules);
+    assert!(with.starts_with("# Agents\n\nUse pnpm.\n\n<!-- WENLAN:START -->"));
+    assert!(with.contains(
+        "## Project rules\n\n- Run the affected tests before a push.\n\nFor a rule's source or reason, use `read_space_rules` if Wenlan is connected to this project's Space.\n<!-- WENLAN:END -->"
+    ));
+    assert_eq!(with.matches(AGENTS_END).count(), 1);
+    let many = (0..AGENTS_BLOCK_MAX_RULES + 5)
+        .map(|n| format!("Rule {n}."))
+        .collect::<Vec<_>>();
+    let capped = upsert_agents_block_with_rules(&with, "wiki", &many);
+    assert_eq!(capped.matches("\n- Rule ").count(), AGENTS_BLOCK_MAX_RULES);
+    assert!(!capped.contains("affected tests"));
+    let without = upsert_agents_block(&capped, "wiki");
+    assert!(!without.contains("## Project rules"));
+    assert!(without.contains("Use pnpm."));
+}
+
+#[test]
 fn agents_block_is_appended_then_replaced_in_place() {
     let first = upsert_agents_block("# Rules\n\nBe kind.\n", "wiki");
     assert!(first.starts_with("# Rules\n\nBe kind.\n\n<!-- WENLAN:START -->"));
@@ -196,7 +221,7 @@ fn agents_block_is_appended_then_replaced_in_place() {
     assert_eq!(second.matches(AGENTS_START).count(), 1);
     assert_eq!(
         upsert_agents_block("", "wiki"),
-        format!("{}\n", agents_block("wiki"))
+        format!("{}\n", agents_block(Some("wiki"), &[], None))
     );
 }
 
@@ -306,7 +331,7 @@ fn bind_stores_the_top_level_and_keeps_daily_when_not_named() {
     )
     .unwrap();
     assert_eq!(bound.repo_root, clone.to_string_lossy());
-    assert_eq!(bound.folder, "wiki");
+    assert_eq!(bound.folder, "wenlan");
     assert!(bound.remote_url.is_some());
     let again = bind_at(&store, "site", &clone, Some("docs/wiki"), None).unwrap();
     assert_eq!(again.folder, "docs/wiki");
@@ -333,7 +358,7 @@ fn publish_pushes_the_wiki_branch_without_touching_the_working_copy() {
     // citing it waits: its lines may not match the remote's default branch.
     std::fs::write(clone.join("src/main.rs"), "fn main() { run() }\n").unwrap();
     let store = dir.path().join("data/repo-wiki.json");
-    let binding = bind_at(&store, "site", &clone, None, None).unwrap();
+    let binding = bind_at(&store, "site", &clone, Some("wiki"), None).unwrap();
     let root = binding.repo_root.clone();
     let code_bases = HashMap::from([
         ("p1".to_string(), vec![locator(&root, "src/lib.rs", 1, 2)]),
@@ -359,6 +384,8 @@ fn publish_pushes_the_wiki_branch_without_touching_the_working_copy() {
     let worktree = dir.path().join("data/repo-wiki/site");
     let publish_once = |pages: Vec<Page>| {
         publish(PublishInput {
+            rules: Some(Vec::new()),
+            publisher: "me".to_string(),
             binding: &binding,
             pages,
             left_out,
@@ -531,12 +558,14 @@ fn publish_refuses_a_folder_holding_files_wenlan_did_not_write() {
     sh(&clone, &["commit", "--quiet", "-m", "own wiki"]);
     sh(&clone, &["push", "--quiet", "origin", "main"]);
     let store = dir.path().join("data/repo-wiki.json");
-    let binding = bind_at(&store, "site", &clone, None, None).unwrap();
+    let binding = bind_at(&store, "site", &clone, Some("wiki"), None).unwrap();
     let code_bases = HashMap::from([(
         "p1".to_string(),
         vec![locator(&binding.repo_root, "src/lib.rs", 1, 2)],
     )]);
     let error = publish(PublishInput {
+        rules: Some(Vec::new()),
+        publisher: "me".to_string(),
         binding: &binding,
         pages: vec![page("p1", "Module map", "x")],
         left_out: 0,
@@ -574,8 +603,12 @@ fn publish_with_no_selected_pages_does_nothing() {
         doc_fixes: Vec::new(),
         doc_check: None,
         kept_edits: Vec::new(),
+        follows: Vec::new(),
+        take_over: false,
     };
     let result = publish(PublishInput {
+        rules: Some(Vec::new()),
+        publisher: "me".to_string(),
         binding: &binding,
         pages: vec![],
         left_out: 4,
@@ -615,6 +648,8 @@ fn daily_is_due_once_a_day_after_its_hour() {
         doc_fixes: Vec::new(),
         doc_check: None,
         kept_edits: Vec::new(),
+        follows: Vec::new(),
+        take_over: false,
     };
     let before = chrono::Local
         .with_ymd_and_hms(2026, 10, 24, 8, 59, 0)
@@ -704,7 +739,213 @@ fn readme_fix(old: &str, new: &str) -> DocFixRequest {
             line_start: 5,
             line_end: 5,
         }],
+        page: None,
     }
+}
+
+/// A fix to README.md from the followed page `page_positioning`.
+fn page_fix(old: &str, new: &str, quote: &str) -> DocFixRequest {
+    DocFixRequest {
+        path: "README.md".into(),
+        old_text: old.into(),
+        new_text: new.into(),
+        reason: "The positioning page now says Node 20.".into(),
+        code: Vec::new(),
+        page: Some(RepoDocPageLine {
+            page_id: "page_positioning".into(),
+            version: 3,
+            quote: quote.into(),
+        }),
+    }
+}
+
+#[test]
+fn docs_follow_a_page_only_when_told_and_take_fixes_from_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, clone) = repo_with_readme(dir.path());
+    let store = dir.path().join("data/repo-wiki.json");
+    bind_at(&store, "site", &clone, None, None).unwrap();
+
+    // Not followed yet: a fix from the page is refused.
+    let refused = suggest_doc_fix_at(
+        &store,
+        "site",
+        page_fix(
+            "Node 18 or later",
+            "Node 20 or later",
+            "  We support Node 20. ",
+        ),
+        1,
+    )
+    .unwrap_err()
+    .to_string();
+    assert!(refused.contains("does not follow page"), "{refused}");
+
+    // Only the repository's own docs, present in the working copy, can follow.
+    let follow = |files: &[&str]| {
+        follow_page_at(
+            &store,
+            "site",
+            "page_positioning",
+            files.iter().map(|file| (*file).to_owned()).collect(),
+            4,
+        )
+    };
+    for (files, says) in [
+        (&["CHANGELOG.md"][..], "not one of the repository's docs"),
+        (&["wenlan/index.md"][..], "not one of the repository's docs"),
+        (&["docs/missing.md"][..], "is not in"),
+        (&["../README.md"][..], "leaves the repository"),
+        (&[][..], "name 1 to"),
+    ] {
+        let error = follow(files).unwrap_err().to_string();
+        assert!(error.contains(says), "{files:?}: {error}");
+    }
+    let made = follow(&["README.md", "./README.md"]).unwrap();
+    assert_eq!(made.files, ["README.md"]);
+    assert_eq!(made.followed_version, None);
+    assert!(follow_page_at(
+        &store,
+        "nope",
+        "page_positioning",
+        vec!["README.md".into()],
+        4
+    )
+    .unwrap_err()
+    .to_string()
+    .contains("not connected"));
+
+    // Code and a page together, or an empty quote, are refused.
+    let mut both = page_fix(
+        "Node 18 or later",
+        "Node 20 or later",
+        "We support Node 20.",
+    );
+    both.code = readme_fix("x", "y").code;
+    assert!(suggest_doc_fix_at(&store, "site", both, 1)
+        .unwrap_err()
+        .to_string()
+        .contains("not both"));
+    assert!(suggest_doc_fix_at(
+        &store,
+        "site",
+        page_fix("Node 18 or later", "Node 20 or later", "   "),
+        1
+    )
+    .unwrap_err()
+    .to_string()
+    .contains("page.quote"));
+
+    let (fix, open) = suggest_doc_fix_at(
+        &store,
+        "site",
+        page_fix(
+            "Node 18 or later",
+            "Node 20 or later",
+            "  We support Node 20. ",
+        ),
+        5,
+    )
+    .unwrap();
+    assert_eq!(open, 1);
+    let line = fix.page.clone().unwrap();
+    assert_eq!(line.quote, "We support Node 20.", "quote is trimmed");
+    assert!(fix.code.is_empty());
+
+    // The followed version moves only when an AI tool says it caught up.
+    assert_eq!(
+        mark_followed_at(&store, "site", "page_positioning", 3)
+            .unwrap()
+            .followed_version,
+        Some(3)
+    );
+    // Following again changes the files but keeps the version.
+    assert_eq!(follow(&["README.md"]).unwrap().followed_version, Some(3));
+    assert!(mark_followed_at(&store, "site", "page_other", 1)
+        .unwrap_err()
+        .to_string()
+        .contains("no docs follow"));
+
+    // The pull request names the page's line the fix rests on.
+    let worktree = dir.path().join("data/repo-wiki/site");
+    let binding = binding_at(&store, "site").unwrap().unwrap();
+    let code_bases = HashMap::new();
+    let anchors = CodeAnchors::new();
+    let concept_paths = ConceptPathMap::new();
+    let published = publish(publish_input(
+        &binding,
+        vec![],
+        &code_bases,
+        &anchors,
+        &concept_paths,
+        &worktree,
+    ))
+    .unwrap();
+    assert_eq!(published.result.doc_fixes, 1);
+    let readme = sh(&origin, &["show", &format!("{REPO_WIKI_BRANCH}:README.md")]);
+    assert!(readme.contains("Requires Node 20 or later."), "{readme}");
+
+    // Unfollowing keeps the fix already found; the binding forgets the page.
+    assert!(unfollow_page_at(&store, "site", "page_positioning").unwrap());
+    assert!(!unfollow_page_at(&store, "site", "page_positioning").unwrap());
+    let binding = binding_at(&store, "site").unwrap().unwrap();
+    assert!(binding.follows.is_empty());
+    assert_eq!(binding.doc_fixes.len(), 1);
+}
+
+#[test]
+fn a_pull_request_names_the_line_of_the_page_a_fix_follows() {
+    let binding = RepoWikiBinding {
+        space: "site".into(),
+        repo_root: "/r".into(),
+        folder: "wiki".into(),
+        remote_url: None,
+        daily: None,
+        last_publish: None,
+        last_daily_run: None,
+        doc_fixes: Vec::new(),
+        doc_check: None,
+        kept_edits: Vec::new(),
+        follows: Vec::new(),
+        take_over: false,
+    };
+    let fix = RepoDocFix {
+        id: "fix_1".into(),
+        path: "README.md".into(),
+        old_text: "a".into(),
+        new_text: "b".into(),
+        reason: "The page now calls it a studio.".into(),
+        code: Vec::new(),
+        page: Some(RepoDocPageLine {
+            page_id: "page_positioning".into(),
+            version: 2,
+            quote: "A studio for \"everything\"\n you think".into(),
+        }),
+        state: RepoDocFixState::Pending,
+        found_at: 1,
+    };
+    let body = pr_body_for_test(&binding, vec![&fix]);
+    assert!(
+        body.contains("no longer matches the page the doc follows"),
+        "{body}"
+    );
+    assert!(
+        body.contains("(the page it follows says: \"A studio for 'everything' you think\")"),
+        "{body}"
+    );
+    assert!(
+        !body.contains("page_positioning"),
+        "no page id in public text: {body}"
+    );
+}
+
+#[test]
+fn a_quote_counts_when_only_white_space_differs() {
+    let page = "# Positioning\n\n- Banner:   A studio for everything\n  you think.\n";
+    assert!(page_has_quote(page, "A studio for everything you think."));
+    assert!(page_has_quote(page, "  Banner: A studio "));
+    assert!(!page_has_quote(page, "A studio for nothing"));
+    assert!(!page_has_quote(page, "   "));
 }
 
 /// `repo_with_origin` plus a README pushed to `main`.
@@ -731,6 +972,8 @@ fn publish_input<'a>(
     worktree: &Path,
 ) -> PublishInput<'a> {
     PublishInput {
+        rules: Some(Vec::new()),
+        publisher: "me".to_string(),
         binding,
         pages,
         left_out: 0,
@@ -751,7 +994,7 @@ fn doc_fixes_are_checked_against_the_file_before_they_are_kept() {
     let dir = tempfile::tempdir().unwrap();
     let (_, clone) = repo_with_readme(dir.path());
     let store = dir.path().join("data/repo-wiki.json");
-    bind_at(&store, "site", &clone, None, None).unwrap();
+    bind_at(&store, "site", &clone, Some("wiki"), None).unwrap();
 
     let refused = |request: DocFixRequest| {
         suggest_doc_fix_at(&store, "site", request, 1)
@@ -818,7 +1061,7 @@ fn wenlans_own_block_takes_no_doc_fix() {
     )
     .unwrap();
     let store = dir.path().join("data/repo-wiki.json");
-    bind_at(&store, "site", &clone, None, None).unwrap();
+    bind_at(&store, "site", &clone, Some("wiki"), None).unwrap();
     let mut inside = readme_fix("Start at `wiki/index.md`", "Start anywhere");
     inside.path = "AGENTS.md".into();
     assert!(suggest_doc_fix_at(&store, "site", inside, 1)
@@ -835,7 +1078,7 @@ fn doc_fixes_go_into_the_wiki_pull_request_and_leave_once_merged() {
     let dir = tempfile::tempdir().unwrap();
     let (origin, clone) = repo_with_readme(dir.path());
     let store = dir.path().join("data/repo-wiki.json");
-    bind_at(&store, "site", &clone, None, None).unwrap();
+    bind_at(&store, "site", &clone, Some("wiki"), None).unwrap();
     suggest_doc_fix_at(
         &store,
         "site",
@@ -918,7 +1161,7 @@ fn a_page_file_edited_in_the_repository_is_found_and_kept() {
     let dir = tempfile::tempdir().unwrap();
     let (origin, clone) = repo_with_origin(dir.path());
     let store = dir.path().join("data/repo-wiki.json");
-    let binding = bind_at(&store, "site", &clone, None, None).unwrap();
+    let binding = bind_at(&store, "site", &clone, Some("wiki"), None).unwrap();
     let root = binding.repo_root.clone();
     let code_bases = HashMap::from([(
         "page_map".to_string(),
@@ -983,6 +1226,8 @@ fn a_page_file_edited_in_the_repository_is_found_and_kept() {
 
     // Not taken back: the edit stays and nothing is offered.
     let kept = publish(PublishInput {
+        rules: Some(Vec::new()),
+        publisher: "me".to_string(),
         prepared: Some(prepared),
         ..publish_input(
             &binding,
@@ -1002,6 +1247,8 @@ fn a_page_file_edited_in_the_repository_is_found_and_kept() {
     let mut seen = binding.clone();
     seen.kept_edits = kept.kept_edits.clone().unwrap();
     let again = publish(PublishInput {
+        rules: Some(Vec::new()),
+        publisher: "me".to_string(),
         prepared: Some(prepare(&seen, &worktree).unwrap()),
         ..publish_input(
             &seen,
@@ -1023,6 +1270,8 @@ fn a_page_file_edited_in_the_repository_is_found_and_kept() {
     taken[0].content = prepared.edits[0].body.clone();
     taken[0].version = 2;
     let back = publish(PublishInput {
+        rules: Some(Vec::new()),
+        publisher: "me".to_string(),
         taken_back: BTreeSet::from([page_file.clone()]),
         took_back: 1,
         prepared: Some(prepared),
@@ -1055,7 +1304,7 @@ fn a_merged_refresh_is_told_apart_from_a_persons_edit() {
     sh(&clone, &["config", "user.name", "Test"]);
     sh(&clone, &["config", "user.email", "test@example.com"]);
     let store = dir.path().join("data/repo-wiki.json");
-    let binding = bind_at(&store, "site", &clone, None, None).unwrap();
+    let binding = bind_at(&store, "site", &clone, Some("wiki"), None).unwrap();
     let root = binding.repo_root.clone();
     let code_bases = HashMap::from([
         ("p1".to_string(), vec![locator(&root, "src/lib.rs", 1, 2)]),
@@ -1143,7 +1392,7 @@ fn edits_people_push_to_the_wiki_branch_survive_the_next_publish() {
     let dir = tempfile::tempdir().unwrap();
     let (origin, clone) = repo_with_readme(dir.path());
     let store = dir.path().join("data/repo-wiki.json");
-    let binding = bind_at(&store, "site", &clone, None, None).unwrap();
+    let binding = bind_at(&store, "site", &clone, Some("wiki"), None).unwrap();
     let root = binding.repo_root.clone();
     suggest_doc_fix_at(
         &store,
@@ -1219,6 +1468,8 @@ fn edits_people_push_to_the_wiki_branch_survive_the_next_publish() {
     let mut changed = pages.clone();
     changed[0].title = "Module map".into();
     let next = publish(PublishInput {
+        rules: Some(Vec::new()),
+        publisher: "me".to_string(),
         prepared: Some(prepared),
         ..publish_input(
             &binding,
@@ -1271,7 +1522,7 @@ fn publish_refuses_an_origin_that_changed_since_bind() {
     let dir = tempfile::tempdir().unwrap();
     let (origin, clone) = repo_with_origin(dir.path());
     let store = dir.path().join("data/repo-wiki.json");
-    let binding = bind_at(&store, "site", &clone, None, None).unwrap();
+    let binding = bind_at(&store, "site", &clone, Some("wiki"), None).unwrap();
     let root = binding.repo_root.clone();
     let code_bases = HashMap::from([("p1".to_string(), vec![locator(&root, "src/lib.rs", 1, 2)])]);
     let (pages, _) = select_pages(
@@ -1365,4 +1616,1002 @@ fn publish_target_names_the_repository_and_its_owner() {
     };
     assert!(!signed_in("lucian").owned());
     assert!(signed_in("Pallets").owned());
+    assert!(
+        !signed_in("lucian").ours(),
+        "a project only cloned is not ours"
+    );
+    assert!(signed_in("Pallets").ours());
+    // A teammate's account may push to the organization's repository.
+    let teammate = PublishTarget {
+        can_push: true,
+        ..signed_in("lucian")
+    };
+    assert!(!teammate.owned());
+    assert!(teammate.ours());
+}
+
+#[test]
+fn a_repository_that_already_holds_pages_under_wiki_keeps_that_folder() {
+    let dir = tempfile::tempdir().unwrap();
+    let top = dir.path();
+    assert_eq!(default_folder(top), "wenlan");
+    // A hand-written `wiki/` folder is not Wenlan's.
+    std::fs::create_dir_all(top.join("wiki")).unwrap();
+    assert_eq!(default_folder(top), "wenlan");
+    std::fs::write(top.join("wiki").join(crate::repo_wiki_ci::CODE_FILE), "{}").unwrap();
+    assert_eq!(default_folder(top), "wiki");
+    // Once pages are under `wenlan/`, that is the folder.
+    std::fs::create_dir_all(top.join("wenlan")).unwrap();
+    std::fs::write(
+        top.join("wenlan").join(crate::repo_wiki_ci::CODE_FILE),
+        "{}",
+    )
+    .unwrap();
+    assert_eq!(default_folder(top), "wenlan");
+}
+
+#[test]
+fn ux_skill_7_project_rules_reach_agents_md_without_any_wiki_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, clone) = repo_with_origin(dir.path());
+    let store = dir.path().join("data/repo-wiki.json");
+    let binding = bind_at(&store, "site", &clone, None, None).unwrap();
+    let published = publish(PublishInput {
+        rules: Some(vec!["Run the affected tests before a push.".to_string()]),
+        publisher: "me".to_string(),
+        binding: &binding,
+        pages: vec![],
+        left_out: 0,
+        code_bases: &HashMap::new(),
+        anchors: &CodeAnchors::new(),
+        concept_paths: &ConceptPathMap::new(),
+        worktree: dir.path().join("data/repo-wiki/site"),
+        gh: None,
+        now: 1,
+        prepared: None,
+        taken_back: BTreeSet::new(),
+        took_back: 0,
+    })
+    .unwrap();
+    assert_eq!(published.result.status, RepoWikiPublishStatus::Pushed);
+    assert_eq!(published.result.pages, 0);
+    let agents = sh(&origin, &["show", &format!("{REPO_WIKI_BRANCH}:AGENTS.md")]);
+    assert!(
+        agents.contains(
+            "<!-- WENLAN:START -->\n<!-- wenlan-publisher: me -->\n## Project rules\n\n- Run the affected tests before a push.\n\nFor a rule's source or reason, use `read_space_rules` if Wenlan is connected to this project's Space.\n<!-- WENLAN:END -->"
+        ),
+        "{agents}"
+    );
+    // No folder of pages, and nothing that points at one.
+    assert!(!agents.contains("## Wiki"), "{agents}");
+    let files = sh(&origin, &["ls-tree", "-r", "--name-only", REPO_WIKI_BRANCH]);
+    assert!(!files.contains("wenlan/"), "{files}");
+    assert!(!files.contains(".gitattributes"), "{files}");
+}
+
+/// A rule taken away in Wenlan leaves the repository's `AGENTS.md` at the
+/// next wiki pull request, the last one too: the block is taken out rather
+/// than "nothing to publish" leaving the old rules on the default branch.
+#[test]
+fn ux_skill_7_a_removed_rule_leaves_agents_md_even_the_last_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, clone) = repo_with_origin(dir.path());
+    let store = dir.path().join("data/repo-wiki.json");
+    bind_at(&store, "site", &clone, None, None).unwrap();
+    let publish_rules = |rules: &[&str]| {
+        let binding = binding_at(&store, "site").unwrap().unwrap();
+        let published = publish(PublishInput {
+            rules: Some(rules.iter().map(|rule| rule.to_string()).collect()),
+            publisher: "me".to_string(),
+            binding: &binding,
+            pages: vec![],
+            left_out: 0,
+            code_bases: &HashMap::new(),
+            anchors: &CodeAnchors::new(),
+            concept_paths: &ConceptPathMap::new(),
+            worktree: dir.path().join("data/repo-wiki/site"),
+            gh: None,
+            now: 1,
+            prepared: None,
+            taken_back: BTreeSet::new(),
+            took_back: 0,
+        })
+        .unwrap();
+        record_publish_at(&store, "site", &published).unwrap();
+        published.result.status
+    };
+    let merge = || {
+        sh(&clone, &["fetch", "--quiet", "origin"]);
+        sh(
+            &clone,
+            &[
+                "merge",
+                "--quiet",
+                "--ff-only",
+                &format!("origin/{REPO_WIKI_BRANCH}"),
+            ],
+        );
+        sh(&clone, &["push", "--quiet", "origin", "main"]);
+    };
+    let on_branch = |file: &str| sh(&origin, &["show", &format!("{REPO_WIKI_BRANCH}:{file}")]);
+
+    assert_eq!(
+        publish_rules(&["Rule A.", "Rule B."]),
+        RepoWikiPublishStatus::Pushed
+    );
+    merge();
+
+    // One of two taken away: only the other one is left.
+    assert_eq!(publish_rules(&["Rule B."]), RepoWikiPublishStatus::Pushed);
+    let agents = on_branch("AGENTS.md");
+    assert!(!agents.contains("Rule A."), "{agents}");
+    assert!(agents.contains("- Rule B."), "{agents}");
+    merge();
+
+    // The last one taken away: the pull request takes the block out.
+    assert_eq!(publish_rules(&[]), RepoWikiPublishStatus::Pushed);
+    let files = sh(&origin, &["ls-tree", "-r", "--name-only", REPO_WIKI_BRANCH]);
+    assert!(!files.lines().any(|f| f == "AGENTS.md"), "{files}");
+    let claude = on_branch("CLAUDE.md");
+    assert_eq!(claude, "# Notes\n\nKeep it small.");
+    merge();
+
+    // Nothing of Wenlan's left in the repository: nothing to publish again.
+    assert_eq!(publish_rules(&[]), RepoWikiPublishStatus::NothingToPublish);
+}
+
+/// Publish `rules` (and a page resting on `src/lib.rs`, when `with_page`)
+/// for the Space "site", recording the publish as the server does.
+fn publish_site(
+    dir: &Path,
+    store: &Path,
+    rules: Option<&[&str]>,
+    with_page: bool,
+) -> RepoWikiPublishStatus {
+    publish_site_with(dir, store, rules, with_page, None).status
+}
+
+fn publish_site_with(
+    dir: &Path,
+    store: &Path,
+    rules: Option<&[&str]>,
+    with_page: bool,
+    gh: Option<PathBuf>,
+) -> RepoWikiPublishResult {
+    let binding = binding_at(store, "site").unwrap().unwrap();
+    let code_bases = if with_page {
+        HashMap::from([(
+            "p1".to_string(),
+            vec![locator(&binding.repo_root, "src/lib.rs", 1, 2)],
+        )])
+    } else {
+        HashMap::new()
+    };
+    let anchors = anchors_for(
+        &code_bases,
+        &[("src/lib.rs", "fn a() {}\nfn b() {}\nfn c() {}\n")],
+    );
+    let published = publish(PublishInput {
+        rules: rules.map(|rules| rules.iter().map(|rule| rule.to_string()).collect()),
+        publisher: "me".to_string(),
+        binding: &binding,
+        pages: if with_page {
+            vec![page("p1", "Page one", "Body.")]
+        } else {
+            vec![]
+        },
+        left_out: 0,
+        code_bases: &code_bases,
+        anchors: &anchors,
+        concept_paths: &ConceptPathMap::new(),
+        worktree: dir.join("data/repo-wiki/site"),
+        gh,
+        now: 1,
+        prepared: None,
+        taken_back: BTreeSet::new(),
+        took_back: 0,
+    })
+    .unwrap();
+    record_publish_at(store, "site", &published).unwrap();
+    published.result
+}
+
+fn merge_wiki_branch(clone: &Path) {
+    sh(clone, &["fetch", "--quiet", "origin"]);
+    sh(
+        clone,
+        &[
+            "merge",
+            "--quiet",
+            "--ff-only",
+            &format!("origin/{REPO_WIKI_BRANCH}"),
+        ],
+    );
+    sh(clone, &["push", "--quiet", "origin", "main"]);
+}
+
+/// Rules that could not be read are not "no rules": the repository keeps
+/// the ones it has, with and without pages.
+#[test]
+fn ux_skill_7_rules_that_could_not_be_read_stay_in_agents_md() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, clone) = repo_with_origin(dir.path());
+    let store = dir.path().join("data/repo-wiki.json");
+    bind_at(&store, "site", &clone, None, None).unwrap();
+    assert_eq!(
+        publish_site(dir.path(), &store, Some(&["Rule A.", "Rule B."]), false),
+        RepoWikiPublishStatus::Pushed
+    );
+    merge_wiki_branch(&clone);
+
+    // No pages: nothing to publish, and the rules stay where they are.
+    assert_eq!(
+        publish_site(dir.path(), &store, None, false),
+        RepoWikiPublishStatus::NothingToPublish
+    );
+    let main = sh(&origin, &["show", "main:AGENTS.md"]);
+    assert!(main.contains("- Rule A.\n- Rule B.\n"), "{main}");
+
+    // With a page: the block gains the wiki pointer and keeps the rules.
+    assert_eq!(
+        publish_site(dir.path(), &store, None, true),
+        RepoWikiPublishStatus::Pushed
+    );
+    let agents = sh(&origin, &["show", &format!("{REPO_WIKI_BRANCH}:AGENTS.md")]);
+    assert!(agents.contains("## Wiki"), "{agents}");
+    assert!(
+        agents.contains("## Project rules\n\n- Rule A.\n- Rule B.\n\nFor a rule's source or reason, use `read_space_rules` if Wenlan is connected to this project's Space.\n<!-- WENLAN:END -->"),
+        "{agents}"
+    );
+}
+
+/// The last rule taken away while the wiki pull request that added it is
+/// still open: the pull request no longer carries it.
+#[test]
+fn ux_skill_7_a_removed_last_rule_leaves_the_open_pull_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, clone) = repo_with_origin(dir.path());
+    let store = dir.path().join("data/repo-wiki.json");
+    bind_at(&store, "site", &clone, None, None).unwrap();
+    assert_eq!(
+        publish_site(dir.path(), &store, Some(&["Rule A."]), false),
+        RepoWikiPublishStatus::Pushed
+    );
+    let files = sh(&origin, &["ls-tree", "-r", "--name-only", REPO_WIKI_BRANCH]);
+    assert!(files.lines().any(|f| f == "AGENTS.md"), "{files}");
+
+    assert_eq!(
+        publish_site(dir.path(), &store, Some(&[]), false),
+        RepoWikiPublishStatus::Pushed
+    );
+    let files = sh(&origin, &["ls-tree", "-r", "--name-only", REPO_WIKI_BRANCH]);
+    assert!(!files.lines().any(|f| f == "AGENTS.md"), "{files}");
+    let claude = sh(&origin, &["show", &format!("{REPO_WIKI_BRANCH}:CLAUDE.md")]);
+    assert_eq!(claude, "# Notes\n\nKeep it small.");
+    let diff = sh(&origin, &["diff", "--stat", "main", REPO_WIKI_BRANCH]);
+    assert!(diff.is_empty(), "{diff}");
+
+    // Settled: nothing more to send.
+    assert_eq!(
+        publish_site(dir.path(), &store, Some(&[]), false),
+        RepoWikiPublishStatus::NothingToPublish
+    );
+}
+
+/// Make `clone`'s `origin` look like `github.com/o/r` while fetches and
+/// pushes still reach the bare `origin` on disk.
+fn github_like(root: &Path, clone: &Path, origin: &Path) {
+    let ssh = root.join("fake-ssh");
+    std::fs::write(
+        &ssh,
+        format!(
+            "#!/bin/sh\nfor a; do cmd=$a; done\n\
+             cmd=$(printf %s \"$cmd\" | sed -e \"s|'/*o/r.git'|'{}'|\" -e 's|^git-|git |')\n\
+             exec sh -c \"$cmd\"\n",
+            origin.display()
+        ),
+    )
+    .unwrap();
+    make_executable(&ssh);
+    sh(clone, &["config", "core.sshCommand", ssh.to_str().unwrap()]);
+    sh(
+        clone,
+        &[
+            "remote",
+            "set-url",
+            "origin",
+            "ssh://git@github.com/o/r.git",
+        ],
+    );
+    // A host may rewrite GitHub's ssh addresses to https; this longer match
+    // wins and keeps the address as it is.
+    sh(
+        clone,
+        &[
+            "config",
+            "url.ssh://git@github.com/o/r.git.insteadOf",
+            "ssh://git@github.com/o/r.git",
+        ],
+    );
+}
+
+#[cfg(unix)]
+fn make_executable(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+}
+
+#[cfg(not(unix))]
+fn make_executable(_: &Path) {}
+
+/// A stand-in `gh`: it logs each call, lists the URL in `state` as the open
+/// pull request, `pr create` opens one and `pr close` closes it.
+fn fake_gh(root: &Path) -> (PathBuf, PathBuf, PathBuf) {
+    let gh = root.join("fake-gh");
+    let log = root.join("gh.log");
+    let state = root.join("gh.state");
+    std::fs::write(&state, "").unwrap();
+    std::fs::write(
+        &gh,
+        format!(
+            "#!/bin/sh\nprintf '%s\\n' --- \"$@\" >> '{log}'\n\
+             case \"$1 $2\" in\n\
+             'pr list') cat '{state}' ;;\n\
+             'pr create') echo https://github.com/o/r/pull/7; \
+             echo https://github.com/o/r/pull/7 > '{state}' ;;\n\
+             'pr close') : > '{state}' ;;\n\
+             esac\n",
+            log = log.display(),
+            state = state.display()
+        ),
+    )
+    .unwrap();
+    make_executable(&gh);
+    (gh, log, state)
+}
+
+fn remote_sha(origin: &Path, branch: &str) -> String {
+    sh(origin, &["rev-parse", branch])
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_skill_7_a_removed_last_rule_closes_the_open_pull_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, clone) = repo_with_origin(dir.path());
+    github_like(dir.path(), &clone, &origin);
+    let (gh, log, _) = fake_gh(dir.path());
+    let store = dir.path().join("data/repo-wiki.json");
+    bind_at(&store, "site", &clone, None, None).unwrap();
+    let opened = publish_site_with(
+        dir.path(),
+        &store,
+        Some(&["Rule A."]),
+        false,
+        Some(gh.clone()),
+    );
+    assert_eq!(opened.status, RepoWikiPublishStatus::PrOpened);
+    let before = remote_sha(&origin, REPO_WIKI_BRANCH);
+
+    let closed = publish_site_with(dir.path(), &store, Some(&[]), false, Some(gh));
+    assert_eq!(closed.status, RepoWikiPublishStatus::NoChanges);
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        calls.contains(
+            "---\npr\nclose\nhttps://github.com/o/r/pull/7\n--repo\no/r\n--comment\n\
+             Wenlan: every rule was removed, nothing left to change.\n--delete-branch\n"
+        ),
+        "{calls}"
+    );
+    assert_eq!(calls.matches("\ncreate\n").count(), 1, "{calls}");
+    // Closed, not pushed to.
+    assert_eq!(remote_sha(&origin, REPO_WIKI_BRANCH), before);
+}
+
+#[cfg(unix)]
+#[test]
+fn ux_skill_7_the_pull_request_taking_rules_out_says_so() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, clone) = repo_with_origin(dir.path());
+    github_like(dir.path(), &clone, &origin);
+    let (gh, log, state) = fake_gh(dir.path());
+    let store = dir.path().join("data/repo-wiki.json");
+    bind_at(&store, "site", &clone, None, None).unwrap();
+    let opened = publish_site_with(
+        dir.path(),
+        &store,
+        Some(&["Rule A."]),
+        false,
+        Some(gh.clone()),
+    );
+    assert_eq!(opened.status, RepoWikiPublishStatus::PrOpened);
+    merge_wiki_branch(&clone);
+    std::fs::write(&state, "").unwrap();
+
+    let removal = publish_site_with(dir.path(), &store, Some(&[]), false, Some(gh.clone()));
+    assert_eq!(removal.status, RepoWikiPublishStatus::PrOpened);
+    let calls = std::fs::read_to_string(&log).unwrap();
+    let body = calls.rsplit("--body\n").next().unwrap();
+    assert!(
+        body.contains("Every project rule was removed in Wenlan, so this takes them out"),
+        "{body}"
+    );
+
+    // Asked again while that pull request is open: nothing new to push.
+    std::fs::write(&state, "https://github.com/o/r/pull/7\n").unwrap();
+    assert_eq!(
+        publish_site_with(dir.path(), &store, Some(&[]), false, Some(gh)).status,
+        RepoWikiPublishStatus::NoChanges
+    );
+}
+
+/// A wiki branch left behind after its pull request was closed is not an
+/// open pull request: nothing is pushed to it and none is opened.
+#[cfg(unix)]
+#[test]
+fn ux_skill_7_a_stale_wiki_branch_gets_no_new_pull_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, clone) = repo_with_origin(dir.path());
+    github_like(dir.path(), &clone, &origin);
+    let (gh, log, state) = fake_gh(dir.path());
+    let store = dir.path().join("data/repo-wiki.json");
+    bind_at(&store, "site", &clone, None, None).unwrap();
+    let opened = publish_site_with(
+        dir.path(),
+        &store,
+        Some(&["Rule A."]),
+        false,
+        Some(gh.clone()),
+    );
+    assert_eq!(opened.status, RepoWikiPublishStatus::PrOpened);
+    // The person closed it and kept the branch.
+    std::fs::write(&state, "").unwrap();
+    let before = remote_sha(&origin, REPO_WIKI_BRANCH);
+
+    let again = publish_site_with(dir.path(), &store, Some(&[]), false, Some(gh));
+    assert_eq!(again.status, RepoWikiPublishStatus::NothingToPublish);
+    let calls = std::fs::read_to_string(&log).unwrap();
+    assert_eq!(calls.matches("\ncreate\n").count(), 1, "{calls}");
+    assert!(!calls.contains("\nclose\n"), "{calls}");
+    assert_eq!(remote_sha(&origin, REPO_WIKI_BRANCH), before);
+}
+
+#[test]
+fn ux_skill_7_taking_rules_out_keeps_the_persons_own_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, clone) = repo_with_origin(dir.path());
+    std::fs::write(clone.join("AGENTS.md"), "# Team\n\nOur own line.\n").unwrap();
+    sh(&clone, &["add", "AGENTS.md"]);
+    sh(&clone, &["commit", "--quiet", "-m", "agents"]);
+    sh(&clone, &["push", "--quiet", "origin", "main"]);
+    let store = dir.path().join("data/repo-wiki.json");
+    bind_at(&store, "site", &clone, None, None).unwrap();
+    assert_eq!(
+        publish_site(dir.path(), &store, Some(&["Rule A."]), false),
+        RepoWikiPublishStatus::Pushed
+    );
+    merge_wiki_branch(&clone);
+    assert_eq!(
+        publish_site(dir.path(), &store, Some(&[]), false),
+        RepoWikiPublishStatus::Pushed
+    );
+    let agents = sh(&origin, &["show", &format!("{REPO_WIKI_BRANCH}:AGENTS.md")]);
+    assert_eq!(agents, "# Team\n\nOur own line.");
+}
+
+/// With nothing new, a block another Wenlan wrote, or one from before
+/// publishers were named that this Wenlan never pushed, is left alone.
+#[test]
+fn ux_skill_7_nothing_new_leaves_another_wenlans_rules_alone() {
+    for (block, pushed_before) in [
+        ("<!-- WENLAN:START -->\n<!-- wenlan-publisher: someone-else -->\n## Rules for this project\n\n- Theirs.\n<!-- WENLAN:END -->\n", true),
+        ("<!-- WENLAN:START -->\n## Rules for this project\n\n- Old.\n<!-- WENLAN:END -->\n", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let (origin, clone) = repo_with_origin(dir.path());
+        let store = dir.path().join("data/repo-wiki.json");
+        bind_at(&store, "site", &clone, None, None).unwrap();
+        if pushed_before {
+            // This Wenlan pushed once; its branch is gone since, and another
+            // Wenlan keeps the repository now.
+            assert_eq!(
+                publish_site(dir.path(), &store, Some(&["Mine."]), false),
+                RepoWikiPublishStatus::Pushed
+            );
+            sh(&origin, &["branch", "-D", REPO_WIKI_BRANCH]);
+        }
+        std::fs::write(clone.join("AGENTS.md"), block).unwrap();
+        sh(&clone, &["add", "AGENTS.md"]);
+        sh(&clone, &["commit", "--quiet", "-m", "agents"]);
+        sh(&clone, &["push", "--quiet", "origin", "main"]);
+        for _ in 0..2 {
+            assert_eq!(
+                publish_site(dir.path(), &store, Some(&[]), false),
+                RepoWikiPublishStatus::NothingToPublish
+            );
+        }
+        let branches = sh(&origin, &["branch", "--list"]);
+        assert!(!branches.contains(REPO_WIKI_BRANCH), "{branches}");
+    }
+}
+
+/// Unread rules in an open pull request that is not merged yet stay in it.
+#[test]
+fn ux_skill_7_unread_rules_stay_in_the_open_pull_request() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, clone) = repo_with_origin(dir.path());
+    let store = dir.path().join("data/repo-wiki.json");
+    bind_at(&store, "site", &clone, None, None).unwrap();
+    assert_eq!(
+        publish_site(dir.path(), &store, Some(&["Rule A."]), false),
+        RepoWikiPublishStatus::Pushed
+    );
+    assert_eq!(
+        publish_site(dir.path(), &store, None, true),
+        RepoWikiPublishStatus::Pushed
+    );
+    let agents = sh(&origin, &["show", &format!("{REPO_WIKI_BRANCH}:AGENTS.md")]);
+    assert!(agents.contains("## Wiki"), "{agents}");
+    assert!(
+        agents.contains("- Rule A.\n\nFor a rule's source or reason, use `read_space_rules` if Wenlan is connected to this project's Space.\n<!-- WENLAN:END -->"),
+        "{agents}"
+    );
+}
+
+/// A checkout that turns line endings into CRLF (Git for Windows) neither
+/// hides the rules nor loses them.
+#[test]
+fn ux_skill_7_rules_survive_a_crlf_checkout() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, clone) = repo_with_origin(dir.path());
+    std::fs::write(clone.join("AGENTS.md"), "# Team\n\nOur own line.\n").unwrap();
+    sh(&clone, &["add", "AGENTS.md"]);
+    sh(&clone, &["commit", "--quiet", "-m", "agents"]);
+    sh(&clone, &["push", "--quiet", "origin", "main"]);
+    sh(&clone, &["config", "core.autocrlf", "true"]);
+    let store = dir.path().join("data/repo-wiki.json");
+    bind_at(&store, "site", &clone, None, None).unwrap();
+    assert_eq!(
+        publish_site(dir.path(), &store, Some(&["Rule A.", "Rule B."]), false),
+        RepoWikiPublishStatus::Pushed
+    );
+    merge_wiki_branch(&clone);
+    let checkout = std::fs::read_to_string(dir.path().join("data/repo-wiki/site/AGENTS.md"));
+    assert!(checkout.unwrap().contains("\r\n"), "the checkout is CRLF");
+
+    // Unread, with a page: both rules stay.
+    assert_eq!(
+        publish_site(dir.path(), &store, None, true),
+        RepoWikiPublishStatus::Pushed
+    );
+    let agents = sh(&origin, &["show", &format!("{REPO_WIKI_BRANCH}:AGENTS.md")]);
+    assert!(
+        agents.contains("- Rule A.\n- Rule B.\n\nFor a rule's source or reason, use `read_space_rules` if Wenlan is connected to this project's Space.\n<!-- WENLAN:END -->"),
+        "{agents}"
+    );
+    assert!(!agents.contains('\r'), "{agents:?}");
+    merge_wiki_branch(&clone);
+
+    // Every rule removed: they leave, the pointer and the person's text stay.
+    assert_eq!(
+        publish_site(dir.path(), &store, Some(&[]), false),
+        RepoWikiPublishStatus::Pushed
+    );
+    let agents = sh(&origin, &["show", &format!("{REPO_WIKI_BRANCH}:AGENTS.md")]);
+    assert!(
+        agents.starts_with("# Team\n\nOur own line.\n\n"),
+        "{agents}"
+    );
+    assert!(agents.contains("## Wiki"), "{agents}");
+    assert!(!agents.contains("Rule A."), "{agents}");
+}
+
+#[test]
+fn the_block_is_read_and_written_in_the_files_own_line_endings() {
+    let crlf = "# Team\r\n\r\n<!-- WENLAN:START -->\r\n## Rules for this project\r\n\r\n- One.\r\n- Two.\r\n<!-- WENLAN:END -->\r\n\r\nAfter.\r\n";
+    assert!(block_holds_rules(crlf));
+    assert_eq!(block_rule_lines(crlf), vec!["One.", "Two."]);
+    assert_eq!(remove_block(crlf), "# Team\r\n\r\nAfter.\r\n");
+    let upserted = upsert_agents_rules_block("# Team\r\n", &["Three.".to_string()]);
+    assert_eq!(
+        upserted,
+        "# Team\r\n\r\n<!-- WENLAN:START -->\r\n## Project rules\r\n\r\n- Three.\r\n\r\nFor a rule's source or reason, use `read_space_rules` if Wenlan is connected to this project's Space.\r\n<!-- WENLAN:END -->\r\n"
+    );
+    // A heading without the blank line after it still gives every rule.
+    let tight =
+        "<!-- WENLAN:START -->\n## Rules for this project\n- One.\n- Two.\n<!-- WENLAN:END -->";
+    assert_eq!(block_rule_lines(tight), vec!["One.", "Two."]);
+}
+
+#[test]
+fn ux_skill_7_rules_hint_sits_under_the_rules_only_when_there_are_rules() {
+    let with = upsert_agents_block_with_rules("", "wiki", &["Use pnpm.".to_string()]);
+    assert!(
+        with.contains(&format!("- Use pnpm.\n\n{RULES_HINT}\n<!-- WENLAN:END -->")),
+        "{with}"
+    );
+    assert_eq!(with.matches(RULES_HINT).count(), 1);
+    // No rules: no heading and no hint, the wiki pointer alone.
+    let without = upsert_agents_block("", "wiki");
+    assert!(!without.contains(RULES_HINT), "{without}");
+    assert!(!without.contains(RULES_HEADING), "{without}");
+    assert!(!upsert_agents_rules_block("", &[]).contains(RULES_HINT));
+}
+
+#[test]
+fn ux_skill_7_rules_hint_is_not_read_back_as_a_rule() {
+    let rules = vec!["One.".to_string(), "Two.".to_string()];
+    for text in [
+        upsert_agents_rules_block("# Team\n", &rules),
+        upsert_agents_rules_block("# Team\r\n", &rules),
+        upsert_agents_block_with_rules("# Team\r\n", "wiki", &rules),
+    ] {
+        assert!(block_holds_rules(&text), "{text:?}");
+        assert_eq!(block_rule_lines(&text), rules, "{text:?}");
+        let removed = remove_block(&text);
+        assert!(!removed.contains(RULES_HINT), "{removed:?}");
+        assert_eq!(removed.trim_end(), "# Team");
+    }
+}
+
+#[test]
+fn ux_skill_7_pull_request_description_names_no_space() {
+    let dir = tempfile::tempdir().unwrap();
+    let binding = RepoWikiBinding {
+        space: "Secret Client Project".into(),
+        repo_root: dir.path().to_string_lossy().into_owned(),
+        folder: "wiki".into(),
+        remote_url: None,
+        daily: None,
+        last_publish: None,
+        last_daily_run: None,
+        doc_fixes: Vec::new(),
+        doc_check: None,
+        kept_edits: Vec::new(),
+        follows: Vec::new(),
+        take_over: false,
+    };
+    for (pages, rules, rules_removed) in [(2, 3, false), (0, 1, false), (0, 0, true)] {
+        let body = pr_body(PrBody {
+            binding: &binding,
+            pages,
+            left_out: 1,
+            waiting: 1,
+            kept: 0,
+            rules,
+            rules_removed,
+            agents_linked: false,
+            project_paths: &[],
+            project_adoptions: &[],
+            team_rules: false,
+            fixes: Vec::new(),
+            slug: None,
+            base: "main",
+        });
+        assert!(!body.contains("Secret Client Project"), "{body}");
+        assert!(
+            body.starts_with("Written by [Wenlan](https://wenlan.app)."),
+            "{body}"
+        );
+        if rules > 0 {
+            assert!(body.contains("from notes approved in Wenlan"), "{body}");
+            assert!(body.contains("under \"Project rules\""), "{body}");
+            assert!(
+                body.contains("Check their wording before merging"),
+                "{body}"
+            );
+        }
+        if pages > 0 {
+            assert!(body.contains("in `wiki/`"), "{body}");
+        }
+    }
+}
+
+#[test]
+fn the_rules_block_stands_alone_or_after_the_wiki_pointer() {
+    let rules = vec!["Use pnpm.".to_string()];
+    let alone = upsert_agents_rules_block("# Agents\n", &rules);
+    assert_eq!(
+        alone,
+        "# Agents\n\n<!-- WENLAN:START -->\n## Project rules\n\n- Use pnpm.\n\nFor a rule's source or reason, use `read_space_rules` if Wenlan is connected to this project's Space.\n<!-- WENLAN:END -->\n"
+    );
+    // Pages arrive later: the same block gains the pointer above the rules.
+    let both = upsert_agents_block_with_rules(&alone, "wenlan", &rules);
+    assert!(both.contains("`wenlan/index.md`"));
+    assert!(both.contains("wins.\n\n## Project rules\n\n- Use pnpm.\n\nFor a rule's source or reason, use `read_space_rules` if Wenlan is connected to this project's Space.\n<!-- WENLAN:END -->"));
+    assert_eq!(both.matches(AGENTS_START).count(), 1);
+}
+
+/// Two people, each with their own Wenlan, tied to one repository.
+#[test]
+fn a_second_wenlan_does_not_replace_what_another_keeps_in_the_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, clone_a) = repo_with_origin(dir.path());
+    let clone_b = dir.path().join("work-b");
+    let output = Command::new("git")
+        .args(["clone", "--quiet"])
+        .arg(&origin)
+        .arg(&clone_b)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    sh(&clone_b, &["config", "user.name", "B"]);
+    sh(&clone_b, &["config", "user.email", "b@example.com"]);
+    sh(&clone_b, &["config", "commit.gpgsign", "false"]);
+    let clone_b = std::fs::canonicalize(clone_b).unwrap();
+
+    let lib = "fn a() {}\nfn b() {}\nfn c() {}\n";
+    let run = |who: &str, clone: &Path, id: &str, title: &str, rule: &str| {
+        let store = dir.path().join(format!("data-{who}/repo-wiki.json"));
+        let binding = match binding_at(&store, "site").unwrap() {
+            Some(binding) => binding,
+            None => bind_at(&store, "site", clone, None, None).unwrap(),
+        };
+        let code_bases = HashMap::from([(
+            id.to_string(),
+            vec![locator(&binding.repo_root, "src/lib.rs", 1, 2)],
+        )]);
+        let published = publish(PublishInput {
+            rules: Some(vec![rule.to_string()]),
+            publisher: publisher_id_at(&store).unwrap(),
+            binding: &binding,
+            pages: vec![page(id, title, "Body.")],
+            left_out: 0,
+            code_bases: &code_bases,
+            anchors: &anchors_for(&code_bases, &[("src/lib.rs", lib)]),
+            concept_paths: &ConceptPathMap::new(),
+            worktree: dir.path().join(format!("data-{who}/repo-wiki/site")),
+            gh: None,
+            now: 1,
+            prepared: None,
+            taken_back: BTreeSet::new(),
+            took_back: 0,
+        })?;
+        record_publish_at(&store, "site", &published).unwrap();
+        Ok::<_, WenlanError>(published.result.status)
+    };
+    let holds = |tree: &str| {
+        let files = sh(&origin, &["ls-tree", "-r", "--name-only", tree]);
+        let agents = sh(&origin, &["show", &format!("{tree}:AGENTS.md")]);
+        (
+            files.contains("wenlan/pages/page-from-a.md"),
+            files.contains("wenlan/pages/page-from-b.md"),
+            agents.contains("- Rule from A."),
+            agents.contains("- Rule from B."),
+        )
+    };
+    let only_a = (true, false, true, false);
+
+    // A's pull request is open: B's publish stops, and the branch is A's.
+    assert_eq!(
+        run("a", &clone_a, "pa", "Page from A", "Rule from A.").unwrap(),
+        RepoWikiPublishStatus::Pushed
+    );
+    let refused = run("b", &clone_b, "pb", "Page from B", "Rule from B.").unwrap_err();
+    assert!(matches!(refused, WenlanError::Conflict(_)), "{refused}");
+    let message = refused.to_string();
+    assert!(
+        message.contains("already kept by another Wenlan"),
+        "{message}"
+    );
+    assert!(
+        message.contains("`wenlan repo bind --take-over`"),
+        "{message}"
+    );
+    assert_eq!(holds(REPO_WIKI_BRANCH), only_a);
+    // A keeps publishing its own.
+    assert!(run("a", &clone_a, "pa", "Page from A", "Rule from A.").is_ok());
+
+    // A's pull request is merged: B still stops, and nothing of A's goes.
+    sh(&clone_a, &["fetch", "--quiet", "origin"]);
+    sh(
+        &clone_a,
+        &[
+            "merge",
+            "--quiet",
+            "--ff-only",
+            &format!("origin/{REPO_WIKI_BRANCH}"),
+        ],
+    );
+    sh(&clone_a, &["push", "--quiet", "origin", "main"]);
+    sh(&origin, &["branch", "-D", REPO_WIKI_BRANCH]);
+    assert!(run("b", &clone_b, "pb", "Page from B", "Rule from B.").is_err());
+    assert_eq!(holds("main"), only_a);
+    // A's next publish works though the merged branch is gone from the remote.
+    assert!(run("a", &clone_a, "pa", "Page from A", "Rule from A.").is_ok());
+    // B sees it in the working copy too, before any publish, once pulled.
+    sh(&clone_b, &["pull", "--quiet", "origin", "main"]);
+    let b_store = dir.path().join("data-b/repo-wiki.json");
+    let b_id = publisher_id_at(&b_store).unwrap();
+    assert!(working_copy_kept_by_another(&clone_b, &b_id));
+    let a_id = publisher_id_at(&dir.path().join("data-a/repo-wiki.json")).unwrap();
+    assert!(!working_copy_kept_by_another(&clone_a, &a_id));
+
+    // B takes the repository over on purpose: one publish, then the mark is gone.
+    set_take_over_at(&b_store, "site", true).unwrap();
+    assert_eq!(
+        run("b", &clone_b, "pb", "Page from B", "Rule from B.").unwrap(),
+        RepoWikiPublishStatus::Pushed
+    );
+    assert_eq!(holds(REPO_WIKI_BRANCH), (false, true, false, true));
+    assert!(!binding_at(&b_store, "site").unwrap().unwrap().take_over);
+    // Now it is A who is told.
+    assert!(run("a", &clone_a, "pa", "Page from A", "Rule from A.").is_err());
+}
+
+#[test]
+fn a_block_from_before_publishers_were_named_is_ours_only_after_we_published() {
+    assert_eq!(keeper(None, "me"), Keeper::Nobody);
+    assert_eq!(keeper(Some("# Agents\n"), "me"), Keeper::Nobody);
+    let old = upsert_agents_block("", "wiki");
+    assert_eq!(keeper(Some(&old), "me"), Keeper::Unnamed);
+    let mine = upsert_block("", &agents_block(None, &[], Some("me")));
+    assert_eq!(block_publisher(&mine).as_deref(), Some("me"));
+    assert_eq!(keeper(Some(&mine), "me"), Keeper::Ours);
+    assert_eq!(keeper(Some(&mine), "you"), Keeper::Another);
+}
+
+/// UX-SKILL-7: what `CLAUDE.md` holds next to Wenlan's block in `AGENTS.md`.
+#[test]
+fn ux_skill_7_claude_md_reads_agents_md_and_never_holds_the_block_alone() {
+    let block = agents_block(None, &["Use pnpm.".to_string()], Some("me"));
+    // Missing: the import alone.
+    assert_eq!(
+        claude_file_for(None, &block).as_deref(),
+        Some("@AGENTS.md\n")
+    );
+    // Empty or block-only: the import, in the file's own line ending.
+    assert_eq!(
+        claude_file_for(Some(""), &block).as_deref(),
+        Some("@AGENTS.md\n")
+    );
+    let only = upsert_block("", &block).replace('\n', "\r\n");
+    assert_eq!(
+        claude_file_for(Some(&only), &block).as_deref(),
+        Some("@AGENTS.md\r\n")
+    );
+    // Already imports AGENTS.md: left alone, and an old copy is taken out.
+    assert_eq!(claude_file_for(Some("# Mine\n@AGENTS.md\n"), &block), None);
+    let with_copy = upsert_block("# Mine\n@AGENTS.md\n", &block);
+    assert_eq!(
+        claude_file_for(Some(&with_copy), &block).as_deref(),
+        Some("# Mine\n@AGENTS.md\n")
+    );
+    // The person's own text and no import: the block stays beside it.
+    let hand = claude_file_for(Some("# Mine\n"), &block).unwrap();
+    assert!(hand.starts_with("# Mine\n"), "{hand}");
+    assert!(hand.contains("## Project rules\n\n- Use pnpm."), "{hand}");
+}
+
+/// UX-SKILL-7: a published repository with no `CLAUDE.md` gets one that
+/// holds only `@AGENTS.md`, and the rules go into `AGENTS.md`.
+#[test]
+fn ux_skill_7_publish_adds_an_import_only_claude_md() {
+    let dir = tempfile::tempdir().unwrap();
+    let (origin, clone) = repo_with_origin(dir.path());
+    sh(&clone, &["rm", "--quiet", "CLAUDE.md"]);
+    sh(&clone, &["commit", "--quiet", "-m", "no CLAUDE.md"]);
+    sh(&clone, &["push", "--quiet", "origin", "main"]);
+    let store = dir.path().join("data/repo-wiki.json");
+    bind_at(&store, "site", &clone, None, None).unwrap();
+    assert_eq!(
+        publish_site(dir.path(), &store, Some(&["Rule A."]), false),
+        RepoWikiPublishStatus::Pushed
+    );
+    let claude = sh(&origin, &["show", &format!("{REPO_WIKI_BRANCH}:CLAUDE.md")]);
+    assert_eq!(claude.trim_end(), "@AGENTS.md");
+    let agents = sh(&origin, &["show", &format!("{REPO_WIKI_BRANCH}:AGENTS.md")]);
+    assert!(
+        agents.contains("## Project rules\n\n- Rule A.\n"),
+        "{agents}"
+    );
+}
+
+/// UX-SKILL-7: a `CLAUDE.md` linked to `AGENTS.md` already reads the block,
+/// so it is left alone and the rules in `AGENTS.md` survive.
+#[cfg(unix)]
+#[test]
+fn ux_skill_7_linked_claude_md_keeps_the_agents_md_block() {
+    let dir = tempfile::tempdir().unwrap();
+    std::os::unix::fs::symlink("AGENTS.md", dir.path().join("CLAUDE.md")).unwrap();
+    let touched = maintain_agent_files(dir.path(), None, &["Use pnpm.".to_string()], "me").unwrap();
+    assert_eq!(touched, vec!["AGENTS.md"]);
+    let agents = std::fs::read_to_string(dir.path().join("AGENTS.md")).unwrap();
+    assert!(agents.contains("- Use pnpm."), "{agents}");
+    assert!(std::fs::symlink_metadata(dir.path().join("CLAUDE.md"))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+}
+
+/// UX-SKILL-7: the project heading names no Space (the repository may be
+/// public), and the headings of earlier blocks are still read back.
+#[test]
+fn ux_skill_7_project_heading_names_no_space_and_old_headings_still_read() {
+    let block = agents_block(None, &["Use pnpm.".to_string()], Some("me"));
+    assert!(
+        block.contains("## Project rules\n\n- Use pnpm.\n"),
+        "{block}"
+    );
+    for old in ["## Rules for this project", "## Project rules for Clinic"] {
+        let text = block.replace("## Project rules\n", &format!("{old}\n"));
+        assert!(block_holds_rules(&text), "{old}");
+        assert_eq!(block_rule_lines(&text), ["Use pnpm."], "{old}");
+    }
+}
+
+/// UX-SKILL-7: a linked `AGENTS.md` is left alone, with `CLAUDE.md`, so the
+/// rules are never lost through a link to `CLAUDE.md` and no file outside
+/// the repository is written.
+#[cfg(unix)]
+#[test]
+fn ux_skill_7_linked_agents_md_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    std::fs::create_dir(&repo).unwrap();
+    // Linked to an empty CLAUDE.md in the repository.
+    std::fs::write(repo.join("CLAUDE.md"), "").unwrap();
+    std::os::unix::fs::symlink("CLAUDE.md", repo.join("AGENTS.md")).unwrap();
+    let rules = ["Use pnpm.".to_string()];
+    assert!(maintain_agent_files(&repo, None, &rules, "me")
+        .unwrap()
+        .is_empty());
+    assert_eq!(std::fs::read_to_string(repo.join("CLAUDE.md")).unwrap(), "");
+    // Linked to a file outside the repository, also when taking rules out.
+    let outside = dir.path().join("outside.md");
+    let kept = format!("# Mine\n\n{}\n", agents_block(None, &rules, Some("me")));
+    std::fs::write(&outside, &kept).unwrap();
+    std::fs::remove_file(repo.join("AGENTS.md")).unwrap();
+    std::os::unix::fs::symlink(&outside, repo.join("AGENTS.md")).unwrap();
+    for rules in [&rules[..], &[]] {
+        assert!(maintain_agent_files(&repo, None, rules, "me")
+            .unwrap()
+            .is_empty());
+        assert_eq!(std::fs::read_to_string(&outside).unwrap(), kept);
+    }
+    assert!(std::fs::symlink_metadata(repo.join("AGENTS.md"))
+        .unwrap()
+        .file_type()
+        .is_symlink());
+}
+
+#[test]
+fn ux_skill_7_pull_request_description_says_a_linked_agents_md_was_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let binding = RepoWikiBinding {
+        space: "Space".into(),
+        repo_root: dir.path().to_string_lossy().into_owned(),
+        folder: "wiki".into(),
+        remote_url: None,
+        daily: None,
+        last_publish: None,
+        last_daily_run: None,
+        doc_fixes: Vec::new(),
+        doc_check: None,
+        kept_edits: Vec::new(),
+        follows: Vec::new(),
+        take_over: false,
+    };
+    let body = pr_body(PrBody {
+        binding: &binding,
+        pages: 2,
+        left_out: 0,
+        waiting: 0,
+        kept: 0,
+        rules: 0,
+        rules_removed: false,
+        agents_linked: true,
+        project_paths: &[],
+        project_adoptions: &[],
+        team_rules: false,
+        fixes: Vec::new(),
+        slug: None,
+        base: "main",
+    });
+    assert!(
+        body.contains("`AGENTS.md` is a link, so Wenlan left it and `CLAUDE.md` unchanged."),
+        "{body}"
+    );
+    assert!(!body.contains("points coding agents at it"), "{body}");
+    assert!(!body.contains("project rule"), "{body}");
 }

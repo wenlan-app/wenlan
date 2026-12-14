@@ -358,6 +358,7 @@ test("real tree: the output includes each declared shared and nested supporting 
     "wenlan-brief/SKILL.md",
     "wenlan-capture/SKILL.md",
     "wenlan-handoff/SKILL.md",
+    "wenlan-how-i-work/SKILL.md",
     "wenlan-recall/SKILL.md",
     "wenlan/SKILL.md",
     "wenlan/scripts/resolve-space.sh",
@@ -372,6 +373,20 @@ test("real tree: the output includes each declared shared and nested supporting 
   ].sort();
   assert.deepEqual(treeFiles(), expected);
   assert.equal(hidden.length, 8);
+});
+
+test("the fixed how-i-work skill reads approved rules and reports only changed plans", () => {
+  const skill = read(`${SKILLS}/wenlan-how-i-work/SKILL.md`);
+  assert.match(skill, /read_space_rules/);
+  assert.match(skill, /at the start of work[\s\S]*before choosing an\s+approach/i);
+  assert.match(skill, /skills_from_library` is off or nothing has been accepted/);
+  assert.match(skill, /without a Space: it returns only the general rules/);
+  assert.match(skill, /disagree, follow the Space's rule/);
+  assert.match(skill, /Never\s+read another Space's own rules/);
+  assert.match(skill, /report_space_rule_use/);
+  assert.match(skill, /`changed_plan`/);
+  assert.match(skill, /Do not\s+include prose, conversation excerpts, or other free-text/);
+  assert.doesNotMatch(skill, /npx\s+-y\s+wenlan/);
 });
 
 test("real tree: every SKILL.md is valid Agent Skills with name equal to its folder", () => {
@@ -518,5 +533,25 @@ test("real tree: steep keeps common rules brief and loads only relevant operatio
   assert.match(rebuild, /User-authored\s+lines remain protected/);
   for (const text of [steep, newMaterial, refresh, reshape, rebuild]) {
     assert.ok(!/Claude Code|AskUserQuestion|mcp__plugin_wenlan_wenlan__/.test(text), "shared references are host-neutral");
+  }
+});
+
+test("wenlan front doors route rules commands and reserve answers for the person", () => {
+  for (const file of ["plugin/skills/wenlan/SKILL.md", "plugin-codex/skills/wenlan/SKILL.md", "plugin-agents/skills/wenlan/SKILL.md"]) {
+    const content = read(file);
+    for (const phrase of ["同步我的規則", "同步規則", "同步我的规则", "同步规则", "sync my rules", "規則狀態", "规则状态", "rules status", "有什麼要確認", "有什么要确认", "what needs review", "wenlan rules status --sync", "wenlan rules status", "wenlan rules review", "AI never answers a card"]) {
+      assert.ok(content.includes(phrase), `${file} missing ${phrase}`);
+    }
+    assert.match(content, /sync my rules[^\n]*rules sync below/);
+    assert.match(content, /rules status[^\n]*rules status below/);
+    assert.match(content, /what needs review[^\n]*rules review below/);
+    const rulesRow = content.split("\n").find((line) => line.includes("rules review below"));
+    for (const phrase of ["待確認", "待确认", "看待確認的", "review what's waiting"]) {
+      assert.ok(!rulesRow.includes(phrase), `${file} rules row overlaps curate: ${phrase}`);
+    }
+    assert.match(content, /prefer `curate` unless the person says/);
+    assert.match(content, /Rules sync: run `wenlan rules status --sync`/);
+    assert.match(content, /Rules status: run `wenlan rules status`/);
+    assert.match(content, /Rules review: run `wenlan rules review`/);
   }
 });

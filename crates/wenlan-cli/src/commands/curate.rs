@@ -47,6 +47,7 @@ pub enum CurateAction {
     },
     /// Not available here: only the person accepts a revision, in the Wenlan
     /// app. Prints where to accept it and exits with an error.
+    #[command(hide = true)]
     Accept {
         /// `revision_source_id` of the revision (from the list output).
         revision_source_id: String,
@@ -257,6 +258,8 @@ mod tests {
             target_kind: wenlan_types::responses::RevisionTargetKind::Memory,
             grounded_in: None,
             review_reason: None,
+            follows_title: None,
+            edited_by: None,
         }
     }
 

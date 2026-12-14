@@ -25,6 +25,11 @@ function renderTabs(overrides: Partial<React.ComponentProps<typeof NoteTabs>> = 
 }
 
 describe("NoteTabs", () => {
+  it("names a page tab that has no title yet, instead of leaving it unnamed", () => {
+    renderTabs({ tabs: [{ key: "note:one", view: { kind: "page", pageId: "one" }, title: "" }] });
+    expect(screen.getByRole("tab", { name: "Loading page…" })).toBeInTheDocument();
+  });
+
   it("renders no home button unless the strip is given a home action", () => {
     renderTabs();
 
@@ -56,6 +61,16 @@ describe("NoteTabs", () => {
     const activeRule = css.match(/\.note-tab-home\[data-active="true"\]\s*\{(?<body>[^}]*)\}/)?.groups?.body ?? "";
     expect(activeRule).toContain("background: var(--mem-hover)");
     expect(css).not.toMatch(/\.note-tab-home\[data-active="true"\][^{]*\{[^}]*(visibility:\s*hidden|display:\s*none)/);
+  });
+
+  it("caps a long title with a fixed width, so the list reserves no room past the tab", () => {
+    const css = readFileSync(resolve("src/components/memory/pages/noteTabs.css"), "utf8");
+    const title = css.match(/\n\.note-tab > \[role="tab"\] > span\s*\{(?<body>[^}]*)\}/)?.groups?.body ?? "";
+    const cap = title.match(/max-width:\s*(?<value>[^;]+);/)?.groups?.value ?? "";
+    expect(cap).toContain("var(--note-tab-max)");
+    // A percentage here is ignored when the list measures itself, which is the bug.
+    expect(cap).not.toContain("%");
+    expect(css).toMatch(/\.note-tab\s*\{[^}]*--note-tab-max:\s*220px;[^}]*max-width:\s*min\(var\(--note-tab-max\), 100%\);/s);
   });
 
   it("keeps the home button when no page is open and out of the tab arrow-key order", async () => {
@@ -99,6 +114,31 @@ describe("NoteTabs", () => {
     expect(props.onMoveToOtherGroup).not.toHaveBeenCalled();
   });
 
+  it("reaches every action on a preview tab's menu from the keyboard, named after the tab", async () => {
+    const user = userEvent.setup();
+    const onKeep = vi.fn();
+    const onMoveToOtherGroup = vi.fn();
+    const preview = [{ ...tabs[0], preview: true }, tabs[1]];
+    renderTabs({ tabs: preview, onKeep, onMoveToOtherGroup, moveLabel: "Move to other group" });
+    screen.getByRole("tab", { name: "First page" }).focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+
+    expect(await screen.findByRole("menu", { name: "First page" })).toBeInTheDocument();
+    expect(screen.getByRole("menuitem", { name: "Keep open" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitem", { name: "Move to other group" })).toHaveFocus();
+    await user.keyboard("{ArrowDown}");
+    expect(screen.getByRole("menuitem", { name: "Keep open" })).toHaveFocus();
+    await user.keyboard("{End}");
+    expect(screen.getByRole("menuitem", { name: "Move to other group" })).toHaveFocus();
+    await user.keyboard("{Home}");
+    expect(screen.getByRole("menuitem", { name: "Keep open" })).toHaveFocus();
+    await user.keyboard("{ArrowUp}{Enter}");
+
+    expect(onMoveToOtherGroup).toHaveBeenCalledWith(preview[0]);
+    expect(onKeep).not.toHaveBeenCalled();
+  });
+
   it("opens from the pointer context menu and moves the tab that was invoked", async () => {
     const user = userEvent.setup();
     const onMoveToOtherGroup = vi.fn();
@@ -111,6 +151,26 @@ describe("NoteTabs", () => {
     expect(onMoveToOtherGroup).toHaveBeenCalledOnce();
     expect(onMoveToOtherGroup).toHaveBeenCalledWith(tabs[1]);
     expect(props.onSelect).not.toHaveBeenCalled();
+  });
+
+  it("offers Keep open on a preview tab from the keyboard, and not on a kept tab", async () => {
+    const user = userEvent.setup();
+    const onKeep = vi.fn();
+    const preview = [{ ...tabs[0], preview: true }, tabs[1]];
+    const { props } = renderTabs({ tabs: preview, onKeep });
+    const first = screen.getByRole("tab", { name: "First page" });
+    first.focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    const keep = await screen.findByRole("menuitem", { name: "Keep open" });
+    expect(keep).toHaveFocus();
+    await user.keyboard("{Enter}");
+    expect(onKeep).toHaveBeenCalledWith(preview[0]);
+    expect(props.onSelect).not.toHaveBeenCalled();
+
+    const second = screen.getByRole("tab", { name: "Second page" });
+    second.focus();
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    expect(screen.queryByRole("menuitem", { name: "Keep open" })).not.toBeInTheDocument();
   });
 
   it("uses a unique content target and supplied tab list label", () => {
@@ -147,5 +207,22 @@ describe("NoteTabs window dragging", () => {
     expect(screen.getByRole("tablist")).toHaveAttribute("data-tauri-drag-region");
     expect(screen.getByRole("tab", { name: "First page" })).not.toHaveAttribute("data-tauri-drag-region");
     expect(screen.getByRole("button", { name: "Home" })).not.toHaveAttribute("data-tauri-drag-region");
+  });
+});
+
+describe("NoteTabs skill and rules tabs", () => {
+  it("UX-SKILL-42: a skill tab shows its name and closes like a page tab, but is not offered to the other group", async () => {
+    const user = userEvent.setup();
+    const mixed: NoteTab[] = [...tabs, { key: "skill:ship", view: { kind: "skill-tile", name: "ship" }, title: "ship" }];
+    const { props } = renderTabs({ tabs: mixed, activeKey: "skill:ship", onMoveToOtherGroup: vi.fn(), moveLabel: "Move to the right" });
+    expect(screen.getByRole("tab", { name: "ship", selected: true })).toBeInTheDocument();
+    // A page tab offers the move; the skill tab does not.
+    await user.pointer({ keys: "[MouseRight]", target: screen.getByRole("tab", { name: "ship" }) });
+    expect(screen.queryByRole("menu")).toBeNull();
+    await user.pointer({ keys: "[MouseRight]", target: screen.getByRole("tab", { name: "First page" }) });
+    expect(screen.getByRole("menuitem", { name: "Move to the right" })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await user.click(screen.getByRole("button", { name: "Close ship" }));
+    expect(props.onClose).toHaveBeenCalledWith(mixed[2]);
   });
 });

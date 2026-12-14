@@ -12,6 +12,7 @@ import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
   listMemoriesRich,
+  getSpaceFolders,
   listSpaces,
   listThings,
   openSearchResult as openSearchResultTarget,
@@ -29,7 +30,7 @@ import { reloadWindow } from "../../lib/reloadWindow";
 import { useExperiment } from "../../lib/experiments";
 import { setPendingPairingCode } from "../../lib/pairingLink";
 import { confirmAction } from "../../lib/confirmAction";
-import { MAIN_HEADER_HEIGHT, topBarLeftInset } from "../../lib/windowChrome";
+import { MAIN_HEADER_HEIGHT, mainHeaderLeftInset } from "../../lib/windowChrome";
 import ActivityFeed from "./ActivityFeed";
 import { useSearch } from "../../hooks/useSearch";
 import EntityDetail from "./EntityDetail";
@@ -42,7 +43,6 @@ import { ExampleWikiBanner, useExampleWikiSwitch } from "../onboarding/ExampleWi
 import { exampleWikiActive, useExampleWikiActive } from "../../lib/exampleWiki/mode";
 import { showExampleWikiReadOnly } from "../../lib/exampleWiki/invoke";
 import { setStartIntent } from "../onboarding/startIntent";
-import { readRememberedDirectoryHidden, rememberDirectoryHidden } from "../../lib/wikiLayoutMemory";
 import AtlasView from "./AtlasView";
 import { SearchResults, matchesAllWords, matchingThings } from "./SearchResults";
 import { ARCHIVED_PAGES_QUERY_KEY, EXPLICIT_BROWSE_QUERY_POLICY, isKnowledgePage, listAllArchivedPagesExplicitBrowse } from "./pages/listAllPages";
@@ -59,14 +59,26 @@ import SettingsSidebar from "./settings/SettingsSidebar";
 import SpaceDetail from "./SpaceDetail";
 import { ThingDetail } from "./things/ThingDetail";
 import { SpacesOverview } from "./spaces";
-import { PagesOverview, WikiStart } from "./pages/PagesOverview";
+import { ScopeProvider, useShownScope } from "./team/scope";
+import { ScopeSwitcher } from "./team/ScopeSwitcher";
+import { TeamJoinedPage } from "./team/TeamJoinedPage";
+import { PagesOverview } from "./pages/PagesOverview";
+import { SectionListPage } from "./pages/SectionListPage";
+import { RuleTabView, SkillTabView } from "./skills/TileTabView";
+import { TileListMemoryContext, type TileListMemory } from "./skills/tileListMemory";
+import { useHomeRetired } from "./pages/homeRetired";
+import { pruneStalePages, readCurrentView, readOpenTabs, rememberCurrentView, rememberOpenTabs } from "../../lib/currentView";
+import { ActivityAsks, useActivityNeedsYou } from "./activity/ActivityAsks";
+import { folderSection, pageSection, spaceLayout, type PageSection } from "./pages/pageSections";
+import { SPACE_FOLDERS_QUERY_KEY } from "./pages/SpaceFoldersPrompt";
+import { listAllActivePages } from "./pages/listAllPages";
+import { openPageMapOnVisit } from "./page/usePageInspectorSession";
 import { WikiWorkspace } from "./pages/WikiWorkspace";
 import { WIKI_DIRECTORY_ID, WikiDirectory, type WikiInventoryMode } from "./pages/WikiDirectory";
-import { Stack } from "@phosphor-icons/react";
 import { useLibraryInventory } from "./pages/useLibraryInventory";
 import { SecondaryNoteGroup, type SecondaryNoteGroupHandle } from "./pages/SecondaryNoteGroup";
 import { NoteTabs } from "./pages/NoteTabs";
-import { isNoteView, matchesNote, noteId, noteReadingKey, noteReadingPositionsFor, promoteNoteTab, reorderNoteTab, upsertNoteTab, type NoteTab, type NoteView } from "./pages/noteTabState";
+import { isNoteView, isTabView, isTileView, matchesNote, noteId, noteReadingKey, keepNoteTab, noteReadingPositionsFor, openPreviewNoteTab, promoteNoteTab, reorderNoteTab, tileTabKey, upsertNoteTab, type NoteTab, type NoteView, type PageTab, type TabView, type TileView } from "./pages/noteTabState";
 import { EntitiesView } from "./entities/EntitiesView";
 import {
   PageDraftEditor,
@@ -83,9 +95,11 @@ import { searchResultTarget } from "../../lib/searchResultTarget";
 import { forgetRecentPage, readRecentPageHistory, recordRecentPageVisit } from "../../lib/recentPages";
 import { deleteRecentSpace, readRecentSpaceHistory, recordRecentSpaceVisit, renameRecentSpace } from "../../lib/recentSpaces";
 import { createSpaceDetailCopy, createSpacesOverviewLabels } from "./navigation/copy";
-import { activeNavigationForView, type View } from "./navigation/viewState";
+import { activeNavigationForView, navigationForSection, type View } from "./navigation/viewState";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import QuickCaptureScrim from "./QuickCaptureScrim";
+import QuickCapture from "../QuickCapture";
+import { parseOpenTarget } from "../../web/openTarget";
 import { useResponsiveSidebar } from "./navigation/useResponsiveSidebar";
 import { SidebarResizeHandle } from "./navigation/SidebarResizeHandle";
 import { useAutoCompactSidebar } from "./navigation/useAutoCompactSidebar";
@@ -106,7 +120,11 @@ import { WorkspacePaneHostContext, WorkspaceDocumentToolsHostContext, SharedWiki
 import { ReferenceNavigationProvider } from "./links/ReferenceNavigationContext";
 import "./navigation/navigation-shell.css";
 import "./assets/collectionToolbar.css";
-import { inventoryFolderPath } from "./pages/pageInventory";
+import { folderScope, inventoryFolderPath, pageFolderPath } from "./pages/pageInventory";
+import { FindSkillsView } from "./skills/FindSkillsView";
+import { useSavedRulesPageIds } from "./skills/useSavedRulesPages";
+import { isWebBuild } from "../../web/runtime";
+import { useTeamAccess } from "../../web/teamAccess";
 
 interface MainProps {
   initialView?: View;
@@ -118,7 +136,7 @@ interface MainProps {
 function scrollDestinationKey(view: View): string {
   switch (view.kind) {
     case "graph":
-      return `graph:${view.focusPageId ?? (view.focusThingId ? `thing:${view.focusThingId}` : view.replay ? `replay:${view.replay}` : "all")}`;
+      return `graph:${view.focusPageId ?? (view.focusThingId ? `thing:${view.focusThingId}` : view.focusSpace ? `space:${view.focusSpace}` : view.replay ? `replay:${view.replay}` : "all")}`;
     case "source-document":
       return JSON.stringify(["source-document", view.file.source, view.file.source_id, view.file.space ?? null]);
     case "entity":
@@ -127,6 +145,14 @@ function scrollDestinationKey(view: View): string {
       return `memory:${view.sourceId}`;
     case "page":
       return `page:${view.pageId}`;
+    case "skill-tile":
+      return `skill:${view.name}`;
+    case "rule-tile":
+      return `rule:${view.key}`;
+    case "pages":
+      return view.section && view.section !== "docs" ? `pages:${view.section}` : "pages";
+    case "team-page":
+      return `team-page:${view.teamId}:${view.pageId}`;
     case "page-draft":
       return noteReadingKey(view);
     case "settings":
@@ -144,13 +170,17 @@ function scrollDestinationKey(view: View): string {
 // always a new intent; persisted drafts retain their session through history.
 function sameDestination(current: View, next: View): boolean {
   if (current.kind === "pages" && next.kind === "pages") {
-    return (current.inventoryScope ?? "all") === (next.inventoryScope ?? "all");
+    return (current.section ?? "docs") === (next.section ?? "docs")
+      && (current.inventoryScope ?? "all") === (next.inventoryScope ?? "all");
   }
   if (current.kind !== next.kind) return false;
   switch (current.kind) {
     case "page": return next.kind === "page" && current.pageId === next.pageId
       && (current.mode ?? "edit") === (next.mode ?? "edit");
-    case "graph": return next.kind === "graph" && current.focusPageId === next.focusPageId && current.focusThingId === next.focusThingId && current.replay === next.replay;
+    case "skill-tile": return next.kind === "skill-tile" && current.name === next.name;
+    case "rule-tile": return next.kind === "rule-tile" && current.key === next.key;
+    case "team-page": return next.kind === "team-page" && current.teamId === next.teamId && current.pageId === next.pageId;
+    case "graph": return next.kind === "graph" && current.focusPageId === next.focusPageId && current.focusThingId === next.focusThingId && current.focusSpace === next.focusSpace && current.replay === next.replay;
     case "source-document": return next.kind === "source-document" && current.file.source === next.file.source && current.file.source_id === next.file.source_id && (current.file.space ?? null) === (next.file.space ?? null);
     case "memory": return next.kind === "memory" && current.sourceId === next.sourceId;
     case "entity": return next.kind === "entity" && current.entityId === next.entityId;
@@ -209,6 +239,8 @@ export default function Main({
   onBackFromDetail,
   onRegisterQuitGuard,
 }: MainProps) {
+  const teamAccess = useTeamAccess();
+  const web = isWebBuild();
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   // Give the unpinned routing jobs a source once per launch. Main is the first
@@ -299,29 +331,64 @@ export default function Main({
   }, []);
   const pageSavePendingRef = useRef(false);
   const pageEditDirtyRef = useRef(false);
+  // A refresh opens exactly what this browser tab showed: the screen and the
+  // tabs open beside it (UX-HOME-8). A link to a page or memory still wins.
+  // The example wiki is a wiki to browse, so it opens on its pages.
+  const [restoredView] = useState<View | null>(() =>
+    initialMemoryId || initialPageId || initialView || exampleWikiActive() ? null : readCurrentView());
   const [view, setView] = useState<View>(
     initialMemoryId ? { kind: "memory", sourceId: initialMemoryId }
     : initialPageId ? { kind: "page", pageId: initialPageId }
-    // The example wiki is a wiki to browse, so it opens on its pages.
-    : initialView ?? (exampleWikiActive() ? { kind: "pages" } : { kind: "home" }),
+    : initialView
+    ?? (exampleWikiActive() ? { kind: "pages" } : restoredView ?? { kind: "home" }),
   );
-  const [noteTabs, setNoteTabs] = useState<NoteTab[]>(() => isNoteView(view) ? upsertNoteTab([], view) : []);
+  const [noteTabs, setNoteTabs] = useState<NoteTab[]>(() => {
+    let kept: NoteTab[] = [];
+    if (!exampleWikiActive()) {
+      for (const tab of readOpenTabs()) {
+        kept = upsertNoteTab(kept, tab.view).map(open => matchesNote(open, tab.view) ? { ...open, title: tab.title, preview: tab.preview } : open);
+      }
+    }
+    return isTabView(view) ? upsertNoteTab(kept, view) : kept;
+  });
   const noteTabsRef = useRef(noteTabs);
   const primaryDraftIdentityByTab = useRef(new Map<string, string>());
+  // Written on every change of screen or tabs, and when a new page gets its
+  // saved identity, so no screen leaves the refresh to fall back elsewhere.
+  const keepTabState = () => {
+    if (exampleWikiActive()) return;
+    const savedDraftId = (tab: NoteTab | undefined) => tab ? primaryDraftIdentityByTab.current.get(tab.key) : undefined;
+    const withDraftId = (tab: NoteTab): NoteTab => {
+      const draftId = tab.view.kind === "page-draft" && !tab.view.draftId ? savedDraftId(tab) : undefined;
+      return draftId && tab.view.kind === "page-draft" ? { ...tab, view: { ...tab.view, draftId } } : tab;
+    };
+    const current = viewRef.current;
+    const currentTab = isTabView(current) ? noteTabsRef.current.find(tab => matchesNote(tab, current)) : undefined;
+    rememberCurrentView(current, undefined, savedDraftId(currentTab));
+    rememberOpenTabs(noteTabsRef.current.map(withDraftId));
+  };
+  const keepTabStateRef = useRef(keepTabState);
+  keepTabStateRef.current = keepTabState;
+  useEffect(() => { keepTabStateRef.current(); }, [view, noteTabs]);
   const [wikiCreationFolderPath, setWikiCreationFolderPath] = useState<string | null>(null);
   const [wikiInventoryMode, setWikiInventoryMode] = useState<WikiInventoryMode>("folders");
   const [wikiDirectoryOpenRequest, setWikiDirectoryOpenRequest] = useState(0);
   const [wikiDirectoryCloseRequest, setWikiDirectoryCloseRequest] = useState(0);
   // The one Wiki directory renders into the left sidebar, or into the Wiki
   // workspace's own column when the sidebar has no room for it.
-  const [sidebarWikiHost, setSidebarWikiHost] = useState<HTMLDivElement | null>(null);
   const [workspaceDirectoryHost, setWorkspaceDirectoryHost] = useState<HTMLDivElement | null>(null);
   const updateNoteTabs = (next: NoteTab[]) => { noteTabsRef.current = next; setNoteTabs(next); };
-  const findPrimaryNoteTab = (next: NoteView) => noteTabsRef.current.find(tab =>
+  const keepTab = (key: string) => updateNoteTabs(keepNoteTab(noteTabsRef.current, key));
+  const findPrimaryNoteTab = (next: TabView) => noteTabsRef.current.find(tab =>
     matchesNote(tab, next)
     || (next.kind === "page-draft" && !!next.draftId && primaryDraftIdentityByTab.current.get(tab.key) === next.draftId)
   );
   const viewRef = useRef(view);
+  // Home has no job here, so it has no row or tab button (UX-HOME-8).
+  // Not yet known counts as no home, so a big library's first start never
+  // shows a Home row that is about to go; the team side answers at once.
+  const noHome = useHomeRetired() !== false;
+  const activityNeedsYou = useActivityNeedsYou(noHome);
   viewRef.current = view;
   const primaryDraftTabKey = view.kind === "page-draft"
     ? noteTabsRef.current.find(item => matchesNote(item, view))?.key
@@ -329,6 +396,7 @@ export default function Main({
   const reportPrimaryDraftIdentity = useCallback((draftId: string) => {
     if (primaryDraftTabKey && noteTabsRef.current.some(item => item.key === primaryDraftTabKey)) {
       primaryDraftIdentityByTab.current.set(primaryDraftTabKey, draftId);
+      keepTabStateRef.current();
     }
   }, [primaryDraftTabKey]);
   const exampleWiki = useExampleWikiActive();
@@ -367,19 +435,26 @@ export default function Main({
   };
   const openSearchRef = useRef(openSearch);
   openSearchRef.current = openSearch;
-  const showView = (next: View, dismissSearchOverlay = true) => {
+  // `preview`: a page opened by one click (the tree, a list, Back) takes the preview tab's place instead of adding a tab.
+  const showView = (next: View, dismissSearchOverlay = true, preview?: { title?: string }) => {
     // The example wiki is read-only: no draft opens inside it.
     if (exampleWikiActive() && next.kind === "page-draft") { showExampleWikiReadOnly(); return; }
+    // A team member writes a new page only in a Space they may write in.
+    if (teamAccess.member && next.kind === "page-draft") {
+      if (teamAccess.writable.length === 0) return;
+      if (!teamAccess.canEdit(next.space)) next = { ...next, space: teamAccess.writable[0] };
+    }
     setOwnershipNotice(null);
     if (dismissSearchOverlay) dismissSearch();
     if (isNoteView(next) && secondaryGroupRef.current?.contains(next)) {
       void secondaryGroupRef.current.open(next);
-      if (isNoteView(viewRef.current) || viewRef.current.kind === "pages" || viewRef.current.kind === "home") return;
+      if (isTabView(viewRef.current) || viewRef.current.kind === "pages" || viewRef.current.kind === "home") return;
       next = { kind: "pages" };
     }
-    if (isNoteView(next)) {
+    if (isTabView(next)) {
       const existing = findPrimaryNoteTab(next);
       if (existing) next = existing.view;
+      else if (next.kind === "page" && preview) updateNoteTabs(openPreviewNoteTab(noteTabsRef.current, next, preview.title));
       else updateNoteTabs(upsertNoteTab(noteTabsRef.current, next));
     }
     const currentView = viewRef.current;
@@ -402,10 +477,10 @@ export default function Main({
     updateHistory(viewHistoryRef.current, []);
     showView(next);
   };
-  const lastNoteViewRef = useRef<View | null>(null);
-  if (view.kind === "page" || view.kind === "page-draft") lastNoteViewRef.current = view;
   const pageSelectionsRef = useRef(new Map<string, MarkdownEditorSelection>());
   const readingPositions = noteReadingPositionsFor(pageSelectionsRef.current);
+  // The Skills and Rules lists keep their filters and search while a tile is open as a tab.
+  const [tileListMemory] = useState<TileListMemory>(() => new Map());
   const [readyEditorView, setReadyEditorView] = useState<View | null>(null);
   const [readySourceView, setReadySourceView] = useState<View | null>(null);
   const [sourceLibraryState, setSourceLibraryState] = useState<SourceLibraryState>({ search: "", filter: "all" });
@@ -416,9 +491,18 @@ export default function Main({
   const [aboutOpen, setAboutOpen] = useState(false);
   const [pageSavePending, setPageSavePending] = useState(false);
   const [pageEditDirty, setPageEditDirty] = useState(false);
-  const reportPageDirty = useCallback((value: boolean) => { pageEditDirtyRef.current = value; setPageEditDirty(value); }, []);
+  const reportPageDirty = useCallback((value: boolean) => {
+    pageEditDirtyRef.current = value; setPageEditDirty(value);
+    // An edited page is kept: the next click no longer replaces its tab.
+    const current = viewRef.current;
+    if (value && current.kind === "page") {
+      const open = noteTabsRef.current.find(tab => matchesNote(tab, current));
+      if (open?.preview) updateNoteTabs(keepNoteTab(noteTabsRef.current, open.key));
+    }
+  }, []);
   const reportPageSaving = useCallback((value: boolean) => { pageSavePendingRef.current = value; setPageSavePending(value); }, []);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [webCaptureOpen, setWebCaptureOpen] = useState(false);
   const searchDialogOpenRef = useRef(mobileSearchOpen);
   searchDialogOpenRef.current = mobileSearchOpen;
   const [recentSearchItems, setRecentSearchItems] = useState<RecentSearchItem[]>([]);
@@ -486,7 +570,6 @@ export default function Main({
       if (identity.publishedPage) {
         const next: View = { kind: "page", pageId: identity.publishedPage.id, inventoryScope: source.inventoryScope, projectionIssue: identity.projectionIssue };
         updateNoteTabs(promoteNoteTab(noteTabsRef.current, source, next).map(tab => matchesNote(tab, next) ? { ...tab, title: identity.publishedPage!.title } : tab));
-        lastNoteViewRef.current = next;
         showView(next, false);
       }
     }
@@ -546,8 +629,6 @@ export default function Main({
             }
           }
           // The intermediate setView may be batched away by navigation.
-          // Remember the saved identity before leaving so Notes reopens it.
-          lastNoteViewRef.current = sourceView;
           if (sourceView.kind === "page") showView(sourceView, false);
           pending?.action(sourceView);
         } else pending?.refuse();
@@ -712,12 +793,27 @@ export default function Main({
   }, [initialMemoryId, activeTab, pageSavePending, movingNote]);
 
   // New destinations branch from the current entry only after saving succeeds.
-  const navigateTo = (next: View, onRefused?: () => void) => {
+  // Private or one team, picked at the top left; none of it shows for
+  // someone on no team.
+  const scope = useShownScope();
+  const teamSide = scope.team;
+  // A page started on a team's side belongs to that team: it goes in the
+  // Space being looked at, else the team's first Space the person can edit.
+  // Never in Private, where the team's side would lose it.
+  const onSide = (next: View): View => {
+    if (next.kind !== "page-draft" || next.space || next.draftId || !teamSide) return next;
+    const current = viewRef.current;
+    const here = current.kind === "space" ? current.spaceName : null;
+    const space = here && scope.teamWritable.includes(here) ? here : scope.teamWritable[0];
+    return space ? { ...next, space } : next;
+  };
+  const navigateTo = (requested: View, onRefused?: () => void, preview?: { title?: string }) => {
+    let next = onSide(requested);
     if (movingNoteRef.current) return;
     if (exampleWikiActive() && next.kind === "page-draft") { showExampleWikiReadOnly(); onRefused?.(); return; }
     if (isNoteView(next) && secondaryGroupRef.current?.contains(next)) {
       const ownedNote = next;
-      if (isNoteView(viewRef.current) || viewRef.current.kind === "pages" || viewRef.current.kind === "home") {
+      if (isTabView(viewRef.current) || viewRef.current.kind === "pages" || viewRef.current.kind === "home") {
         setOwnershipNotice({ side: "secondary", note: ownedNote });
       }
       else afterNavigationGuards(() => { showView({ kind: "home" }); void secondaryGroupRef.current?.open(ownedNote); }, onRefused, true);
@@ -734,22 +830,35 @@ export default function Main({
       return;
     }
     const destination = next;
-    const existingTab = isNoteView(destination) ? findPrimaryNoteTab(destination) : undefined;
+    const existingTab = isTabView(destination) ? findPrimaryNoteTab(destination) : undefined;
     afterNavigationGuards((sourceView) => {
       // A tab may be closed while the current editor's asynchronous save runs.
       // Completion must not resurrect that explicitly closed destination.
       if (existingTab && !noteTabsRef.current.some(tab => tab.key === existingTab.key)) return;
-      updateHistory([...viewHistoryRef.current, sourceView], []);
+      // A skill or rule tab that was closed (it is gone) is not a place to come back to.
+      const sourceGone = isTileView(sourceView) && !noteTabsRef.current.some(tab => tab.key === tileTabKey(sourceView));
+      updateHistory(sourceGone ? viewHistoryRef.current : [...viewHistoryRef.current, sourceView], []);
       // Allocate only after the current editor's save guard succeeds.
       showView(existingTab?.view ?? (next.kind === "page-draft" && next.sessionKey == null
         ? { ...next, sessionKey: ++nextDraftSessionRef.current }
-        : next));
-    }, onRefused, !isNoteView(next) && next.kind !== "pages" && next.kind !== "home");
+        : next), true, preview);
+    }, onRefused, !isTabView(next) && next.kind !== "pages" && next.kind !== "home");
   };
 
+  // The map re-centres in place: the current tab becomes the target page
+  // instead of a new tab opening beside it.
+  const replacePageInTab = (pageId: string) => {
+    const next: View = { kind: "page", pageId };
+    if (movingNoteRef.current || sameDestination(viewRef.current, next)) return;
+    afterNavigationGuards((source) => {
+      if (isNoteView(source) && isNoteView(next)) updateNoteTabs(promoteNoteTab(noteTabsRef.current, source, next));
+      updateHistory([...viewHistoryRef.current, source], []);
+      showView(next);
+    });
+  };
   const closeNoteTab = (tab: NoteTab) => {
     if (movingNoteRef.current) return;
-    const active = isNoteView(viewRef.current) && matchesNote(tab, viewRef.current);
+    const active = isTabView(viewRef.current) && matchesNote(tab, viewRef.current);
     const close = () => {
       const before = noteTabsRef.current;
       const index = before.findIndex(current => current.key === tab.key);
@@ -759,35 +868,34 @@ export default function Main({
       updateNoteTabs(remaining);
       if (active) {
         const next = remaining[Math.min(index, remaining.length - 1)]?.view ?? { kind: "home" } as View;
-        lastNoteViewRef.current = isNoteView(next) ? next : null;
         showView(next);
-      } else if (lastNoteViewRef.current && isNoteView(lastNoteViewRef.current) && matchesNote(tab, lastNoteViewRef.current)) {
-        lastNoteViewRef.current = remaining[remaining.length - 1]?.view ?? null;
       }
     };
     if (active) afterNavigationGuards(close);
     else close();
   };
-  const openWikiNote = (next: NoteView) => {
+  const openWikiNote = (next: NoteView, preview?: { title?: string }) => {
     if (movingNoteRef.current) return;
     if (findPrimaryNoteTab(next)) {
       if (secondaryOpen && focusedGroup.current === "secondary") {
         setOwnershipNotice({ side: "primary", note: next });
-      } else { focusPrimaryGroup(); navigateTo(next); }
+      } else { focusPrimaryGroup(); navigateTo(next, undefined, preview); }
     }
     else if (secondaryOpen && focusedGroup.current === "secondary") void secondaryGroupRef.current?.open(next);
-    else navigateTo(next);
+    else navigateTo(next, undefined, preview);
   };
   const moveToSecondary = (tab: NoteTab, beforeKey?: string | null) => {
-    if (movingNoteRef.current) return;
+    // A skill or Rules tab is not a page: the second group holds pages only.
+    if (movingNoteRef.current || isTileView(tab.view)) return;
     // Block editing only during the save-and-transfer transaction. Neither
     // group gives up its tab until both current documents have been saved.
     movingNoteRef.current = true; setMovingNote(true);
     const finish = () => { movingNoteRef.current = false; setMovingNote(false); };
     const source = viewRef.current;
     afterPrimaryNavigationGuards(() => {
-      const current = noteTabsRef.current.find(item => item.key === tab.key);
-      if (!current || !secondaryGroupRef.current) { finish(); return; }
+      const found = noteTabsRef.current.find(item => item.key === tab.key);
+      if (!found || !isNoteView(found.view) || !secondaryGroupRef.current) { finish(); return; }
+      const current = found as PageTab;
       const draftId = primaryDraftIdentityByTab.current.get(current.key);
       const outgoing = draftId && current.view.kind === "page-draft"
         ? { ...current, view: { ...current.view, draftId } }
@@ -803,10 +911,8 @@ export default function Main({
         updateNoteTabs(remaining);
         const retained = (entry: View) => !isNoteView(entry) || !matchesNote(current, entry);
         updateHistory(viewHistoryRef.current.filter(retained), viewForwardRef.current.filter(retained));
-        if (lastNoteViewRef.current && isNoteView(lastNoteViewRef.current) && matchesNote(current, lastNoteViewRef.current)) lastNoteViewRef.current = null;
         if (active) {
           const next = remaining[Math.min(index, remaining.length - 1)]?.view ?? { kind: "home" } as View;
-          lastNoteViewRef.current = isNoteView(next) ? next : null;
           showView(next);
         }
         return true;
@@ -841,14 +947,14 @@ export default function Main({
     } else void secondaryGroupRef.current?.move(tabKey, beforeKey);
   };
   const noteTabStrip = <NoteTabs tabs={noteTabs}
-    activeKey={isNoteView(view) ? noteTabs.find(tab => matchesNote(tab, view))?.key : undefined}
-    onSelect={tab => { focusPrimaryGroup(); navigateTo(tab.view); }} onClose={closeNoteTab}
-    onHome={() => { focusPrimaryGroup(); navigateHome(); }} homeActive={view.kind === "home"}
+    activeKey={isTabView(view) ? noteTabs.find(tab => matchesNote(tab, view))?.key : undefined}
+    onSelect={tab => { focusPrimaryGroup(); navigateTo(tab.view); }} onClose={closeNoteTab} onKeep={tab => keepTab(tab.key)}
+    onHome={noHome ? undefined : () => { focusPrimaryGroup(); navigateHome(); }} homeActive={view.kind === "home"}
     onMoveToOtherGroup={moveToSecondary} moveLabel={t("pages.groups.moveToRight")}
-    onCreate={exampleWiki ? undefined : () => navigateTo({
+    onCreate={exampleWiki || (teamAccess.member && teamAccess.writable.length === 0) ? undefined : () => navigateTo({
       kind: "page-draft",
       space: null,
-      folderPath: wikiInventoryMode === "folders" ? wikiCreationFolderPath ?? undefined : undefined,
+      folderPath: wikiInventoryMode === "folders" ? creationFolderPath ?? undefined : undefined,
       inventoryScope: wikiInventoryMode === "folders" && (view.kind === "pages" || view.kind === "page" || view.kind === "page-draft")
         ? view.inventoryScope : undefined,
     })} />;
@@ -868,16 +974,32 @@ export default function Main({
     onSelectPage: (pageId) => navigateToRef.current({ kind: "page", pageId }),
   }), []);
   const navigateSettingsHome = () => {
-    navigateHome();
+    if (noHome) {
+      setWikiInventoryMode("folders");
+      navigateTo({ kind: "pages" });
+    }
+    else navigateHome();
     if (responsiveSidebar.presentation === "overlay") responsiveSidebar.close();
   };
-  const navigateNotes = () => {
-    if (activeNavigationForView(view) !== "pages" && lastNoteViewRef.current) {
-      navigateTo(lastNoteViewRef.current);
-    } else {
-      navigatePages();
-    }
+  // A section's row always opens that section's list (UX-FIND-4).
+  // A skill or Rules tile opens as a tab, as a doc does.
+  // The tab's title follows the live skill or rule once it has loaded.
+  const handleTileTitle = (key: string, title: string) => {
+    const next = noteTabsRef.current.map(tab => tab.key === key && tab.title !== title ? { ...tab, title } : tab);
+    if (next.some((tab, index) => tab !== noteTabsRef.current[index])) updateNoteTabs(next);
   };
+  const openSkillTile = (name: string) => navigateTo({ kind: "skill-tile", name });
+  const openRuleTile = (key: string, title: string) => navigateTo({ kind: "rule-tile", key, title });
+  // A tab whose skill or rule has gone: close it and show the list it came from.
+  const leaveTile = (tile: TileView) => {
+    const key = tileTabKey(tile);
+    updateNoteTabs(noteTabsRef.current.filter(tab => tab.key !== key));
+    // Back must not re-show the tile that is gone, as with a deleted page.
+    const isTile = (candidate: View) => isTileView(candidate) && tileTabKey(candidate) === key;
+    updateHistory(viewHistoryRef.current.filter(candidate => !isTile(candidate)), viewForwardRef.current.filter(candidate => !isTile(candidate)));
+    navigateSection(tile.kind === "skill-tile" ? "skills" : "rules");
+  };
+  const navigateSection = (section: PageSection) => navigateTo(section === "docs" ? { kind: "pages" } : { kind: "pages", section });
 
   const externalDetailExit = view.kind === "memory" && !!initialMemoryId
     && !!onBackFromDetail && viewHistory.length === 0;
@@ -898,12 +1020,13 @@ export default function Main({
       return;
     }
     updateHistory(past.slice(0, -1), sourceStillExists ? [...viewForwardRef.current, sourceView] : viewForwardRef.current);
-    showView(past[past.length - 1]);
+    const back = past[past.length - 1];
+    showView(back, true, back.kind === "page" ? {} : undefined);
   };
   const navigateBack = () => {
     if (movingNoteRef.current) return;
     const destination = viewHistoryRef.current[viewHistoryRef.current.length - 1] ?? fallbackView;
-    const leavingNotes = !isNoteView(destination) && destination.kind !== "pages" && destination.kind !== "home";
+    const leavingNotes = !isTabView(destination) && destination.kind !== "pages" && destination.kind !== "home";
     afterNavigationGuards(applyBackNavigation, undefined, leavingNotes);
   };
   const navigateForward = () => {
@@ -913,8 +1036,9 @@ export default function Main({
       const forward = viewForwardRef.current;
       if (!forward.length) return;
       updateHistory([...viewHistoryRef.current, sourceView], forward.slice(0, -1));
-      showView(forward[forward.length - 1]);
-    }, undefined, (() => { const next = viewForwardRef.current[viewForwardRef.current.length - 1]; return !!next && !isNoteView(next) && next.kind !== "pages" && next.kind !== "home"; })());
+      const ahead = forward[forward.length - 1];
+      showView(ahead, true, ahead.kind === "page" ? {} : undefined);
+    }, undefined, (() => { const next = viewForwardRef.current[viewForwardRef.current.length - 1]; return !!next && !isTabView(next) && next.kind !== "pages" && next.kind !== "home"; })());
   };
 
   // Legacy standalone PageDetail confirms before calling this callback.
@@ -937,7 +1061,7 @@ export default function Main({
   const shownSidebarPreferences: SidebarPreferences = autoSidebar.compact ? { ...sidebarPreferences, mode: "icons" } : sidebarPreferences;
   const effectiveSidebar = sidebarPreview ?? shownSidebarPreferences;
   const { query, setQuery, debouncedQuery, results, isLoading: memorySearchLoading, error: memorySearchError } = useSearch();
-  const isWikiWorkspaceView = view.kind === "pages" || view.kind === "home" || view.kind === "page" || view.kind === "page-draft";
+  const isWikiWorkspaceView = view.kind === "pages" || view.kind === "home" || view.kind === "page" || view.kind === "page-draft" || isTileView(view);
 
   useViewScroll(mainContentRef, viewScrollDestination,
     view.kind === "source-document" ? readySourceView === view : view.kind !== "page" || view.mode === "read" || readyEditorView === view,
@@ -974,7 +1098,12 @@ export default function Main({
   const displayedSearchQuery = pendingDraftSearchQuery ?? query;
   // Memories are the AI's notes, not what was said: search shows the
   // conversation's own words instead (UX-FIND-1), and source passages with them.
-  const sourceResults = results.filter((result) => searchResultTarget(result).kind === "file");
+  const { pages: pagesOnSide } = useLibraryInventory();
+  // Search follows the side shown. A team's side finds only the team's
+  // pages: conversations, sources, topics and things are the person's own.
+  const split = scope.teams.length > 0;
+  const onTeamSide = Boolean(teamSide);
+  const sourceResults = onTeamSide || web ? [] : results.filter((result) => searchResultTarget(result).kind === "file");
 
   useEffect(() => {
     if (view.kind !== "page-draft" && view.kind !== "page") setPendingDraftSearchQuery(null);
@@ -1006,7 +1135,7 @@ export default function Main({
     queryFn: listThings,
     enabled: thingsOn && debouncedQuery.trim().length > 0,
   });
-  const thingResults = thingsOn ? matchingThings(allThings, debouncedQuery) : [];
+  const thingResults = thingsOn && !onTeamSide ? matchingThings(allThings, debouncedQuery) : [];
   // Archived pages are out of the folder tree (as in Obsidian), so search is
   // where you find one: matched by title, opened read only with Restore.
   const { data: archivedPages = [] } = useQuery({
@@ -1016,8 +1145,13 @@ export default function Main({
     enabled: debouncedQuery.trim().length > 0,
   });
   const archivedResults = archivedPages
-    .filter(page => isKnowledgePage(page) && matchesAllWords(page.title, debouncedQuery))
+    .filter(page => isKnowledgePage(page) && scope.inScope(page.space) && matchesAllWords(page.title, debouncedQuery))
     .slice(0, 3);
+  const pageResultsOnSide = conceptResults.filter((page) => scope.inScope(page.space));
+  const pageIdsOnSide = new Set(pagesOnSide.map((page) => page.id));
+  const recentOnSide = split
+    ? recentSearchItems.filter((item) => item.kind === "space" ? scope.inScope(item.title) : pageIdsOnSide.has(item.id))
+    : recentSearchItems;
 
   const searchLoading = !!displayedSearchQuery.trim() && (
     displayedSearchQuery !== debouncedQuery || memorySearchLoading || entitySearchLoading || conceptSearchLoading
@@ -1035,7 +1169,31 @@ export default function Main({
     }
     setSidebarPreferences((current) => ({ ...current, visible: !current.visible }));
   };
-  const activeNavigation = activeNavigationForView(view);
+  // The pages already loaded for Recent tell which section an open page
+  // lights, and which folder a new page beside it lands in.
+  const { data: shellPages, isSuccess: shellPagesLoaded } = useQuery({ queryKey: ["pages", "inventory", "passive", "active"], queryFn: listAllActivePages, staleTime: 30_000 });
+  // Once, on the first good page list: a page deleted since the refresh leaves no tab behind.
+  const restoredPageIds = useRef<Set<string> | null>(null);
+  restoredPageIds.current ??= new Set([...noteTabs, ...(restoredView ? [{ view }] : [])].flatMap(item => item.view.kind === "page" ? [item.view.pageId] : []));
+  const prunedRestored = useRef(false);
+  useEffect(() => {
+    if (prunedRestored.current || !shellPagesLoaded || !shellPages) return;
+    prunedRestored.current = true;
+    const pruned = pruneStalePages(noteTabsRef.current, viewRef.current, restoredPageIds.current!, new Set(shellPages.map(page => page.id)));
+    if (pruned.tabs.length !== noteTabsRef.current.length) updateNoteTabs(pruned.tabs);
+    if (pruned.view !== viewRef.current) setView(pruned.view);
+  }, [shellPages, shellPagesLoaded]);
+  const openPage = view.kind === "page" ? shellPages?.find((page) => page.id === view.pageId) : undefined;
+  const savedRulesPages = useSavedRulesPageIds();
+  // Only a page whose folders carry a section's name needs the daemon's
+  // setting, to tell a Space's own folder from one the person named.
+  const { data: spaceFoldersOn } = useQuery({ queryKey: SPACE_FOLDERS_QUERY_KEY, queryFn: () => getSpaceFolders(), enabled: !!openPage && pageSection(openPage, undefined, savedRulesPages) !== "docs", retry: false, staleTime: Infinity });
+  const shellLayout = useMemo(() => spaceLayout(shellPages ?? [], spaceFoldersOn === true, scope.teamSpaces), [shellPages, spaceFoldersOn, scope.teamSpaces]);
+  const activeNavigation = openPage ? navigationForSection(pageSection(openPage, shellLayout, savedRulesPages)) : activeNavigationForView(view);
+  const creationFolderPath = view.kind === "pages"
+    ? wikiCreationFolderPath
+    : openPage ? pageFolderPath(openPage) || null
+      : view.kind === "page-draft" ? view.folderPath ?? null : null;
   const wikiInventoryScope = view.kind === "pages" || view.kind === "page" || view.kind === "page-draft"
     ? view.inventoryScope ?? "all"
     : "all";
@@ -1043,10 +1201,33 @@ export default function Main({
   const openWikiDraft = (draftId: string, space: string | null) => openWikiNote({
     kind: "page-draft", draftId, space, inventoryScope: retainWikiScope ? view.inventoryScope : undefined,
   });
+  // There is no home here (UX-HOME-8). The first time this run arrives at
+  // it, the app opens the page read last; later (Back, the last tab closed)
+  // it goes to Docs, never reopening a page the person just left.
+  // A start that already opened a screen (a refresh, even of home) counts as having arrived.
+  const openedWhereLeftOffRef = useRef(view.kind !== "home" || restoredView !== null);
+  const leaveHome = (pages: readonly Page[]) => {
+    if (viewRef.current.kind !== "home") return;
+    const first = !openedWhereLeftOffRef.current;
+    openedWhereLeftOffRef.current = true;
+    // Before a big library has listed, the last start's answer sends us here
+    // with no pages yet: take the history as written, not as filtered by none.
+    const last = first ? readRecentPageHistory(pages.length > 0 ? { pages } : undefined).entries[0] : undefined;
+    // Docs, not an archived list a moment ago's Back would have kept.
+    setWikiInventoryMode("folders");
+    replaceView(last ? { kind: "page", pageId: last.id } : { kind: "pages" });
+    // A page the right-hand group holds opens there and leaves this group on
+    // home, which shows nothing now: show Docs here instead.
+    if (viewRef.current.kind === "home") replaceView({ kind: "pages" });
+    // The tab is named at once, not "New page" until the page has loaded.
+    if (last?.title) {
+      updateNoteTabs(noteTabsRef.current.map(tab => tab.key === `note:${last.id}` && !tab.title ? { ...tab, title: last.title } : tab));
+    }
+  };
   const openWikiPage = (page: Page) => openWikiNote({
     kind: "page", pageId: page.id, mode: page.status === "archived" ? "read" : undefined,
     inventoryScope: retainWikiScope ? view.inventoryScope : undefined,
-  });
+  }, { title: page.title });
   // The menu bar panel hands over here once it has shown this window: a page
   // from its recent list, or the review list for an AI edit waiting on the
   // user. "Open Wenlan" sends Home, which keeps whatever was open.
@@ -1073,15 +1254,13 @@ export default function Main({
       ? "zero"
       : effectiveSidebar.mode;
   const headerSidebarBackdropClass = `is-sidebar-backdrop-${sidebarLayout}`;
-  // With labels, the sidebar is the one navigation column and holds every page.
-  const directoryInSidebar = sidebarLayout === "labels" && view.kind !== "settings";
+  // The toggle lines up with the sidebar icons under it (or, hidden, with where they return).
+  const headerLeftInset = mainHeaderLeftInset(sidebarLayout === "overlay" ? "labels" : effectiveSidebar.mode);
+  // The left side never lists pages: a section opens its list in the main
+  // area (UX-FIND-4), so no directory sits in the sidebar or beside it.
   const spacesOverviewLabels = createSpacesOverviewLabels(t);
   const spaceDetailCopy = createSpaceDetailCopy(t);
   const { data: spaces } = useQuery({ queryKey: ["spaces"], queryFn: listSpaces });
-  // The directory has nothing to say to a brand-new library, and it reads as a
-  // second sidebar next to the open getting-started checklist, so both give the
-  // Wiki a single column; see WikiWorkspace `directoryHidden`.
-  const { empty: libraryEmpty } = useLibraryInventory();
   const gettingStarted = useGettingStartedState();
   const exampleWikiSwitch = useExampleWikiSwitch();
   // Opening or leaving the example changes which wiki every read answers
@@ -1104,9 +1283,9 @@ export default function Main({
       updateNoteTabs([]);
       primaryDraftIdentityByTab.current.clear();
       updateHistory([], []);
-      lastNoteViewRef.current = null;
       pageSelectionsRef.current.clear();
       readingPositions.clear();
+      tileListMemory.clear();
       setOwnershipNotice(null);
       setSecondaryOpen(false);
       setExampleWorkspaceEpoch(value => value + 1);
@@ -1122,17 +1301,6 @@ export default function Main({
       settled();
     }, settled, true);
   };
-  const liveDirectoryHidden = libraryEmpty
-    || (gettingStarted.visible && !gettingStarted.dismissed);
-  // Until both reads answer (they wait on the daemon at launch), keep the
-  // layout of last time so the Wiki does not collapse under the user.
-  const layoutKnown = gettingStarted.loaded || libraryEmpty;
-  const [rememberedDirectoryHidden] = useState(readRememberedDirectoryHidden);
-  const directoryHidden = layoutKnown ? liveDirectoryHidden : rememberedDirectoryHidden;
-  useEffect(() => {
-    if (layoutKnown) rememberDirectoryHidden(liveDirectoryHidden);
-  }, [layoutKnown, liveDirectoryHidden]);
-
   useEffect(() => {
     if (!mobileSearchOpen) return;
     const pages = readRecentPageHistory().entries.map((entry) => ({
@@ -1159,13 +1327,17 @@ export default function Main({
     const next = noteTabsRef.current.map(tab => noteId(tab.view) === page.id ? { ...tab, title: page.title } : tab);
     if (next.some((tab, index) => tab.title !== noteTabsRef.current[index].title)) updateNoteTabs(next);
   }, []);
+  // A page that never loads names its tab "couldn't be loaded" (the failure may be a stopped daemon, not a deleted page) instead of staying blank.
+  const handlePageLoadFailed = useCallback((pageId: string) => {
+    const next = noteTabsRef.current.map(tab => noteId(tab.view) === pageId && !tab.title ? { ...tab, title: t("pages.editor.loadError") } : tab);
+    if (next.some((tab, index) => tab !== noteTabsRef.current[index])) updateNoteTabs(next);
+  }, [t]);
   const handlePageDeleted = useCallback((pageId: string) => {
     deletedPageIdsRef.current.add(pageId);
     forgetRecentPage(pageId);
     const isPage = (candidate: View) => candidate.kind === "page" && candidate.pageId === pageId;
     updateNoteTabs(noteTabsRef.current.filter(tab => !isPage(tab.view)));
     updateHistory(viewHistoryRef.current.filter(candidate => !isPage(candidate)), viewForwardRef.current.filter(candidate => !isPage(candidate)));
-    if (lastNoteViewRef.current && isPage(lastNoteViewRef.current)) lastNoteViewRef.current = null;
     pageSelectionsRef.current.delete(pageId);
     secondaryGroupRef.current?.removePage(pageId);
     if (isPage(viewRef.current)) {
@@ -1215,11 +1387,9 @@ export default function Main({
       updateNoteTabs(noteTabsRef.current.filter(tab => !goneTabs.some(gone => gone.key === tab.key)));
     }
     updateHistory(viewHistoryRef.current.filter(entry => !isGone(entry)), viewForwardRef.current.filter(entry => !isGone(entry)));
-    if (lastNoteViewRef.current && isGone(lastNoteViewRef.current)) lastNoteViewRef.current = null;
     if (!wasOnScreen) return;
     const remaining = noteTabsRef.current;
     const next: View = remaining[Math.min(Math.max(firstIndex, 0), remaining.length - 1)]?.view ?? { kind: "home" };
-    lastNoteViewRef.current = isNoteView(next) ? next : null;
     showView(next);
   };
   const handleDraftTitleChange = useCallback((title: string) => {
@@ -1279,6 +1449,7 @@ export default function Main({
   // native side holds the code until asked, so a link that launched the app is
   // not lost before this listener exists. The approval dialog takes it from here.
   useEffect(() => {
+    if (web) return;
     const pull = () => {
       takeRemotePairingLink()
         .then((code) => { if (code) setPendingPairingCode(code); })
@@ -1287,7 +1458,7 @@ export default function Main({
     pull();
     const unlisten = listen("remote-pairing-link", pull);
     return () => { unlisten.then((f) => f()); };
-  }, []);
+  }, [web]);
 
   // wenlan://page/{id}, wenlan://memory/{id} and wenlan://thing/{id} links (an
   // AI tool prints them next to an in-chat reminder, or where a conversation
@@ -1300,6 +1471,7 @@ export default function Main({
     else if (target.kind === "thing") navigateTo({ kind: "thing", thingId: target.thingId });
   };
   useEffect(() => {
+    if (web) return;
     const pull = () => {
       takeOpenLink()
         .then((target) => { if (target) openLinkNavigateRef.current(target); })
@@ -1308,11 +1480,11 @@ export default function Main({
     pull();
     const unlisten = listen("wenlan-open-link", pull);
     return () => { unlisten.then((f) => f()); };
-  }, []);
+  }, [web]);
 
   // Cmd/Ctrl+K is delivered by App.tsx and opens the shared search dialog.
   useEffect(() => {
-    const unlisten = listen("focus-search", () => {
+    const focusSearch = () => {
       if (pageSavePending || isInputCompositionActive()) return;
       if (searchDialogOpenRef.current) {
         searchInputRef.current?.focus();
@@ -1321,9 +1493,26 @@ export default function Main({
       }
       selectSearchOnOpenRef.current = true;
       openSearchRef.current();
+    };
+    const unlisten = listen("focus-search", focusSearch);
+    const unlistenMemory = web && listen<{ sourceId: string }>("navigate-to-memory", ({ payload }) => {
+      navigateToRef.current({ kind: "memory", sourceId: payload.sourceId });
     });
-    return () => { unlisten.then((f) => f()); };
-  }, [pageSavePending]);
+    if (web) {
+      const target = parseOpenTarget(window.location.hash);
+      if (target) {
+        window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+        if (target.kind === "page") navigateToRef.current({ kind: "page", pageId: target.pageId });
+        else if (target.kind === "review") navigateToRef.current({ kind: "distill-review" });
+        else if (target.kind === "search") focusSearch();
+        else setWebCaptureOpen(true);
+      }
+    }
+    return () => {
+      unlisten.then((f) => f());
+      if (unlistenMemory) unlistenMemory.then((f) => f());
+    };
+  }, [pageSavePending, web]);
 
   useEffect(() => {
     if (!mobileSearchOpen || !selectSearchOnOpenRef.current) return;
@@ -1373,7 +1562,7 @@ export default function Main({
         } else if (view.kind === "page-draft") {
           // PageDraftEditor owns Escape so it can await the same flush gate as Back.
           return;
-        } else if (view.kind === "source-document" || view.kind === "entity" || view.kind === "memory" || view.kind === "settings" || view.kind === "import" || view.kind === "graph" || view.kind === "page" || view.kind === "space" || view.kind === "thing" || view.kind === "distill-review") {
+        } else if (view.kind === "source-document" || view.kind === "entity" || view.kind === "memory" || view.kind === "settings" || view.kind === "import" || view.kind === "graph" || view.kind === "page" || view.kind === "team-page" || view.kind === "space" || view.kind === "thing" || view.kind === "distill-review") {
           navigateBack();
         }
       }
@@ -1414,13 +1603,13 @@ export default function Main({
 
   const isSettingsView = view.kind === "settings";
   const keyboardShortcutModifier = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
-  const searchActionLabel = t(isSettingsView ? "settings.home" : "main.searchButton");
+  const searchActionLabel = t(isSettingsView ? (noHome ? "settings.backToDocs" : "settings.home") : "main.searchButton");
   const searchActionTitle = isSettingsView
     ? searchActionLabel
     : `${searchActionLabel} (${t("main.searchShortcut", { modifier: keyboardShortcutModifier })})`;
   const globalActions = (
           <div className="workspace-header-actions relative z-[1] flex items-center gap-1 shrink-0">
-            {(view.kind === "connect-agent" || sidebarLayout === "zero" || (responsiveSidebar.presentation === "overlay" && !responsiveSidebar.open)) && (
+            {!(isSettingsView && noHome) && (view.kind === "connect-agent" || sidebarLayout === "zero" || (responsiveSidebar.presentation === "overlay" && !responsiveSidebar.open)) && (
               <button
                 aria-expanded={isSettingsView ? undefined : mobileSearchOpen}
                 aria-label={searchActionLabel}
@@ -1442,36 +1631,21 @@ export default function Main({
           </div>
   );
 
-  // The Wiki as the last section of the sidebar: its heading is the Wiki
-  // destination, and every page follows it in the same column.
-  const wikiDirectoryTarget = directoryInSidebar
-    ? sidebarWikiHost
-    : isWikiWorkspaceView ? workspaceDirectoryHost : null;
-  const wikiHeading = directoryInSidebar ? (
-    <button
-      type="button"
-      className="notes-primary-link notes-wiki-heading"
-      aria-label={t("sidebar.pages")}
-      aria-current={activeNavigation === "pages" ? "page" : undefined}
-      data-active={view.kind === "pages" ? "true" : undefined}
-      onClick={navigateNotes}
-    >
-      <span aria-hidden="true" className="notes-navigation-glyph">
-        <Stack aria-hidden="true" data-navigation-icon="wiki-stack" focusable="false" size={16} style={{ color: "currentColor" }} weight="regular" />
-      </span>
-      <span>{t("sidebar.pages")}</span>
-    </button>
-  ) : undefined;
+  // Archived pages are a short detour beside the reading column, opened
+  // from Home; nothing else lists pages outside the main area.
+  // Docs keeps its folder tree beside the page, as in Obsidian: shown on the
+  // Docs list and on a Docs page, never on Home, Rules or Skills (UX-FIND-4).
+  const docsTreeShown = (view.kind === "pages" && (view.section ?? "docs") === "docs")
+    || (view.kind === "page" && (!openPage || pageSection(openPage, shellLayout, savedRulesPages) === "docs"))
+    || (view.kind === "page-draft" && folderSection(view.folderPath ?? null, shellLayout) === "docs");
+  const wikiDirectoryTarget = isWikiWorkspaceView && (wikiInventoryMode === "archived" || docsTreeShown) ? workspaceDirectoryHost : null;
   const wikiDirectory = (
     <WikiDirectory
-      key={`${exampleWiki ? "example" : "own"}-${directoryInSidebar ? "sidebar" : "workspace"}`}
+      key={exampleWiki ? "example" : "own"}
       id={WIKI_DIRECTORY_ID}
-      placement={directoryInSidebar ? "sidebar" : "workspace"}
-      heading={wikiHeading}
       inventoryMode={wikiInventoryMode}
       onInventoryModeChange={setWikiInventoryMode}
       inventoryScope={wikiInventoryScope}
-      onCreationFolderPathChange={setWikiCreationFolderPath}
       currentPageId={view.kind === "page" ? view.pageId : view.kind === "page-draft" ? view.draftId ?? null : null}
       currentFolderPath={view.kind === "page-draft" ? view.folderPath : undefined}
       browsing={view.kind === "pages" || view.kind === "home"}
@@ -1490,6 +1664,8 @@ export default function Main({
   );
 
   return (
+    <ScopeProvider value={scope}>
+    <TileListMemoryContext.Provider value={tileListMemory}>
     <ReferenceNavigationProvider
       onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })}
       onOpenMemory={(sourceId) => navigateTo({ kind: "memory", sourceId })}
@@ -1507,14 +1683,14 @@ export default function Main({
       data-sidebar-auto-transition={autoSidebar.transitioning || undefined}
       data-note-workspace={isWikiWorkspaceView || undefined}
       inert={mobileSearchOpen || movingNote}
-      style={{ backgroundColor: "var(--mem-bg)", color: "var(--mem-text)", "--workspace-labels-width": `${effectiveSidebar.width ?? 240}px`, "--workspace-header-tools-end": `${topBarLeftInset() + HEADER_TOOLS_WIDTH}px` } as CSSProperties}
+      style={{ backgroundColor: "var(--mem-bg)", color: "var(--mem-text)", "--workspace-labels-width": `${effectiveSidebar.width ?? 240}px`, "--workspace-header-tools-end": `${headerLeftInset + HEADER_TOOLS_WIDTH}px` } as CSSProperties}
     >
       {/* Header follows the width of the primary workspace. */}
       <header
         className="memory-workspace-header workspace-header-container relative flex items-center gap-3 shrink-0"
         style={{
           height: MAIN_HEADER_HEIGHT,
-          paddingLeft: topBarLeftInset(),
+          paddingLeft: headerLeftInset,
           paddingRight: "var(--workspace-header-right-padding, 20px)",
           background: "transparent",
         }}
@@ -1578,6 +1754,7 @@ export default function Main({
             presentation={responsiveSidebar.presentation}
             onRequestClose={responsiveSidebar.close}
             onNavigateHome={navigateSettingsHome}
+            noHome={noHome}
             navigationDisabled={pageSavePending}
             onSelect={(section) => {
               navigateTo({ kind: "settings", section });
@@ -1596,26 +1773,43 @@ export default function Main({
               navigateTo({ kind: "sources" });
             }}
             activityCurrent={view.kind === "activity"}
+            activityNeedsYou={activityNeedsYou}
             onConnectTool={() => navigateTo({ kind: "connect-agent" })}
-            onNavigateHome={navigateHome}
-            onNavigatePages={navigateNotes}
-            onNavigateEntities={() => navigateTo({ kind: "entities" })}
-            onNavigateGraph={() => navigateTo({ kind: "graph" })}
+            onNavigateHome={noHome ? undefined : navigateHome}
+            onNavigatePages={() => navigateSection("docs")}
+            onNavigateSkills={() => navigateSection("skills")}
+            onNavigateRules={() => navigateSection("rules")}
+            onOpenSkill={openSkillTile}
+            onOpenRule={openRuleTile}
+            onOpenPinnedPage={teamSide ? undefined : (pageId) => navigateTo({ kind: "page", pageId })}
+            onOpenSpace={(spaceId, spaceName) => navigateTo({ kind: "space", spaceId, spaceName })}
+            activePageId={view.kind === "page" ? view.pageId : null}
+            activeRecentTile={view.kind === "skill-tile" ? { kind: "skill", id: view.name } : view.kind === "rule-tile" ? { kind: "rule", id: view.key } : null}
+            // The graph and topics read the whole library, so a team's side
+            // leaves them out.
+            onNavigateEntities={teamSide ? undefined : () => navigateTo({ kind: "entities" })}
+            onNavigateGraph={teamSide ? undefined : () => navigateTo({ kind: "graph" })}
             onNavigateSpaces={navigateSpaces}
+            switcher={web ? undefined : (compact) => (
+              <ScopeSwitcher
+                compact={compact}
+                onSwitched={() => navigateTo({ kind: "home" })}
+                onJoined={(teamKey) => { scope.setScope(teamKey); navigateTo({ kind: "home" }); }}
+              />
+            )}
             onNavigateSettings={() => navigateTo({ kind: "settings", section: "general" })}
             onOpenSearch={openSearch}
-            onOpenAbout={() => setAboutOpen(true)}
+            onOpenAbout={web ? undefined : () => setAboutOpen(true)}
             searchOpen={mobileSearchOpen}
             searchDisabled={pageSavePending}
             onRequestClose={responsiveSidebar.close}
             open={sidebarOpen}
             presentation={responsiveSidebar.presentation}
-            onWikiSectionHost={directoryInSidebar ? setSidebarWikiHost : undefined}
           />
         )}
 
         {/* Main content */}
-        <main ref={mainContentRef} className={`flex-1 ${view.kind === "graph" || view.kind === "sources" || view.kind === "connect-agent" ? "min-w-0 overflow-hidden p-0" : isWikiWorkspaceView ? "memory-main-content memory-main-content--wiki overflow-hidden" : `memory-main-content overflow-y-auto${view.kind === "memory" || view.kind === "source-document" || view.kind === "entity" || view.kind === "thing" ? " memory-main-content--page" : ["spaces", "entities", "stream"].includes(view.kind) ? " memory-main-content--collection" : ""}`}`}>
+        <main ref={mainContentRef} className={`flex-1 ${view.kind === "graph" || view.kind === "sources" || view.kind === "connect-agent" ? "min-w-0 overflow-hidden p-0" : isWikiWorkspaceView ? "memory-main-content memory-main-content--wiki overflow-hidden" : `memory-main-content overflow-y-auto${view.kind === "memory" || view.kind === "source-document" || view.kind === "entity" || view.kind === "thing" ? " memory-main-content--page" : ["spaces", "entities", "stream", "team"].includes(view.kind) ? " memory-main-content--collection" : ""}`}`}>
           <TabIntro tab={INTRO_TABS[view.kind] ?? null} newUser={gettingStarted.newLibrary} areaRef={mainContentRef} />
           {view.kind === "import" ? (
             <ImportView
@@ -1655,7 +1849,7 @@ export default function Main({
             <WikiWorkspace key={exampleWiki ? "example" : "own"}
               // Home holds what is in motion; the directory of every page
               // belongs to the Wiki.
-              directoryHidden={view.kind === "home" || directoryHidden}
+              directoryHidden={!docsTreeShown}
               tabs={noteTabStrip} onGroupFocus={focusPrimaryGroup} onGlobalToolsHost={setGroupToolsHost}
               onSharedReadingHost={setSharedReadingHost} onSharedToolsHost={setSharedToolsHost}
               secondaryOpen={secondaryOpen} onSecondaryHost={setSecondaryHost}
@@ -1663,11 +1857,9 @@ export default function Main({
               directoryOpenRequest={wikiDirectoryOpenRequest}
               directoryCloseRequest={wikiDirectoryCloseRequest}
               externalDirectory
-              directoryInSidebar={directoryInSidebar}
               onDirectoryHost={setWorkspaceDirectoryHost}
               onInventoryModeChange={setWikiInventoryMode}
               inventoryScope={wikiInventoryScope}
-              onCreationFolderPathChange={setWikiCreationFolderPath}
               browsing
               filter={pageInventoryFilter}
               onFilterChange={setPageInventoryFilter}
@@ -1679,7 +1871,31 @@ export default function Main({
               onArchiveOpenPage={archiveOpenPage}
               onRestorePage={handlePageRestored}
             >
-              {view.kind === "pages" ? <WikiStart /> : <PagesOverview
+              {view.kind === "pages" ? <SectionListPage
+                key={`${view.section ?? "docs"}:${view.inventoryScope ?? "all"}`}
+                section={view.section ?? "docs"}
+                folderPath={inventoryFolderPath(view.inventoryScope ?? "all")}
+                onBrowseFolder={(path) => navigateTo(path === null ? { kind: "pages" } : { kind: "pages", inventoryScope: folderScope(path) })}
+                onCreatePage={(folderPath) => navigateTo({ kind: "page-draft", space: null, folderPath, inventoryScope: view.inventoryScope })}
+                onOpenDraft={openWikiDraft}
+                onOpenPage={openWikiPage}
+                onOpenPageId={(pageId) => navigateTo({ kind: "page", pageId })}
+                onDeletePage={handleDirectoryNoteDeleted}
+                onArchiveOpenPage={archiveOpenPage}
+                onFindSkills={() => navigateTo({ kind: "skills" })}
+                onOpenSkills={() => navigateSection("skills")}
+                onOpenSkill={openSkillTile}
+                onOpenRule={openRuleTile}
+                onCreationFolderPathChange={setWikiCreationFolderPath}
+                onOpenTeamPage={(teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId })}
+                onAddSource={() => navigateTo({ kind: "sources" })}
+                onBrowseArchived={noHome ? () => {
+                  setWikiInventoryMode("archived");
+                  setWikiDirectoryOpenRequest(request => request + 1);
+                } : undefined}
+              /> : <PagesOverview
+                onNoHome={leaveHome}
+                onOpenTeamPage={(teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId })}
                 onBrowseArchived={() => {
                   // A browse mode for now only: the app never reopens in it.
                   setWikiInventoryMode("archived");
@@ -1699,11 +1915,11 @@ export default function Main({
                 onSelectSpace={(spaceName) => navigateTo({ kind: "space", spaceId: null, spaceName })}
                 onOpenThing={(thingId) => navigateTo({ kind: "thing", thingId })}
                 onReplayNight={() => navigateTo({ kind: "graph", replay: Date.now() })}
-                onConnectTool={() => navigateTo({ kind: "connect-agent" })}
+                onConnectTool={web ? undefined : () => navigateTo({ kind: "connect-agent" })}
                 onSeeExample={() => switchExampleWiki(true)}
-                onImportChatsQuick={() => navigateTo({ kind: "import", fromHome: true })}
-                onOpenIntelligence={() => navigateTo({ kind: "settings", section: "intelligence" })}
-                onOpenNoteSuggestion={(container) => {
+                onImportChatsQuick={web ? undefined : () => navigateTo({ kind: "import", fromHome: true })}
+                onOpenIntelligence={web ? undefined : () => navigateTo({ kind: "settings", section: "intelligence" })}
+                onOpenNoteSuggestion={web ? undefined : (container) => {
                   setSourceLibraryState({ search: "", filter: "all", container });
                   navigateTo({ kind: "sources" });
                 }}
@@ -1719,9 +1935,12 @@ export default function Main({
               labels={spacesOverviewLabels}
               onCreateIntentHandled={() => replaceView({ kind: "spaces" })}
               onSelectSpace={(spaceName) => navigateTo({ kind: "space", spaceId: null, spaceName })}
-              onSharedJoined={(kind, target) => navigateTo(kind === "space"
+              onSharedJoined={(kind, target) => navigateTo(kind === "team"
+                ? { kind: "home" }
+                : kind === "space"
                 ? { kind: "space", spaceId: null, spaceName: target }
                 : { kind: "page", pageId: target })}
+              onOpenTeamPage={(teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId })}
               onSpaceDeleted={handleSpaceDeleted}
               onSpaceRenamed={handleSpaceRenamed}
             />
@@ -1732,8 +1951,8 @@ export default function Main({
               onBack={leaveSpaceToParent}
               onCreatePage={(space) => navigateTo({ kind: "page-draft", space })}
               onReviewAll={() => navigateTo({ kind: "distill-review" })}
+              onOpenGraph={(space) => navigateTo({ kind: "graph", focusSpace: space })}
               onSelectPage={(id) => navigateTo({ kind: "page", pageId: id })}
-              onOpenSource={(file) => navigateTo({ kind: "source-document", file })}
               onSpaceDeleted={(spaceId) => {
                 handleSpaceDeleted(spaceId);
                 replaceView({ kind: "spaces" });
@@ -1741,8 +1960,12 @@ export default function Main({
               onSpaceLoaded={handleSpaceLoaded}
               onSpaceRenamed={handleSpaceRenamed}
               onRegisterFlush={registerSpaceIdentityFlush}
-              onOpenSettings={() => navigateTo({ kind: "settings", section: "general" })}
+              onOpenSettings={(section) => navigateTo({ kind: "settings", section: section ?? "general" })}
+              onOpenSection={navigateSection}
+              onOpenSkill={openSkillTile}
             />
+          ) : view.kind === "team-page" ? (
+            <TeamJoinedPage teamId={view.teamId} pageId={view.pageId} onBack={navigateBack} />
           ) : view.kind === "memory" ? (
             <MemoryDetail
               key={view.sourceId}
@@ -1787,11 +2010,10 @@ export default function Main({
               directoryOpenRequest={wikiDirectoryOpenRequest}
               directoryCloseRequest={wikiDirectoryCloseRequest}
               externalDirectory
-              directoryInSidebar={directoryInSidebar}
               onDirectoryHost={setWorkspaceDirectoryHost}
               onInventoryModeChange={setWikiInventoryMode}
               inventoryScope={wikiInventoryScope}
-              onCreationFolderPathChange={setWikiCreationFolderPath}
+              directoryHidden={!docsTreeShown}
               currentPageId={view.draftId ?? null}
               currentFolderPath={view.folderPath}
               filter={pageInventoryFilter}
@@ -1845,11 +2067,10 @@ export default function Main({
               directoryOpenRequest={wikiDirectoryOpenRequest}
               directoryCloseRequest={wikiDirectoryCloseRequest}
               externalDirectory
-              directoryInSidebar={directoryInSidebar}
               onDirectoryHost={setWorkspaceDirectoryHost}
               onInventoryModeChange={setWikiInventoryMode}
               inventoryScope={wikiInventoryScope}
-              onCreationFolderPathChange={setWikiCreationFolderPath}
+              directoryHidden={!docsTreeShown}
               currentPageId={view.pageId}
               filter={pageInventoryFilter}
               onFilterChange={setPageInventoryFilter}
@@ -1880,12 +2101,40 @@ export default function Main({
               onMemoryClick={(sid) => navigateTo({ kind: "memory", sourceId: sid })}
               onOpenGraph={(pageId) => navigateTo({ kind: "graph", focusPageId: pageId })}
               onPageLoaded={handlePageLoaded}
+              onPageLoadFailed={handlePageLoadFailed}
               onPageClick={(id) => navigateTo({ kind: "page", pageId: id })}
+              onReplacePage={replacePageInTab}
               onEntityClick={handleEntityClick}
               onSavePendingChange={reportPageSaving}
-              onOpenSettings={() => navigateTo({ kind: "settings", section: "general" })}
+              onOpenSettings={(section) => navigateTo({ kind: "settings", section: section ?? "general" })}
               pageTour={gettingStarted.visible || exampleWiki}
             />
+            </WikiWorkspace>
+          ) : isTileView(view) ? (
+            <WikiWorkspace key={exampleWiki ? "example" : "own"}
+              tabs={noteTabStrip} onGroupFocus={focusPrimaryGroup} onGlobalToolsHost={setGroupToolsHost}
+              onSharedReadingHost={setSharedReadingHost} onSharedToolsHost={setSharedToolsHost}
+              secondaryOpen={secondaryOpen} onSecondaryHost={setSecondaryHost}
+              inventoryMode={wikiInventoryMode}
+              directoryOpenRequest={wikiDirectoryOpenRequest}
+              directoryCloseRequest={wikiDirectoryCloseRequest}
+              externalDirectory
+              onDirectoryHost={setWorkspaceDirectoryHost}
+              onInventoryModeChange={setWikiInventoryMode}
+              directoryHidden={!docsTreeShown}
+              filter={pageInventoryFilter}
+              onFilterChange={setPageInventoryFilter}
+              onBrowse={(scope) => navigateTo({ kind: "pages", inventoryScope: scope })}
+              onCreatePage={(folderPath) => navigateTo({ kind: "page-draft", space: null, folderPath })}
+              onOpenDraft={openWikiDraft}
+              onOpenPage={openWikiPage}
+              onDeletePage={handleDirectoryNoteDeleted}
+              onArchiveOpenPage={archiveOpenPage}
+              onRestorePage={handlePageRestored}
+            >
+              {view.kind === "skill-tile"
+                ? <SkillTabView key={view.name} name={view.name} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} />
+                : <RuleTabView key={view.key} tileKey={view.key} title={view.title} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} onOpenTile={openRuleTile} />}
             </WikiWorkspace>
           ) : view.kind === "distill-review" ? (
             <DistillReviewPanel
@@ -1917,9 +2166,23 @@ export default function Main({
               onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })}
               onNavigateMemory={(sid) => navigateTo({ kind: "memory", sourceId: sid })}
               onOpenIntelligence={() => navigateTo({ kind: "settings", section: "intelligence" })}
+              lead={noHome ? (
+                <ActivityAsks
+                  onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })}
+                  onReplayNight={() => navigateTo({ kind: "graph", replay: Date.now() })}
+                  onConnectTool={web ? undefined : () => navigateTo({ kind: "connect-agent" })}
+                  onOpenIntelligence={web ? undefined : () => navigateTo({ kind: "settings", section: "intelligence" })}
+                  onOpenNoteSuggestion={web ? undefined : (container) => {
+                    setSourceLibraryState({ search: "", filter: "all", container });
+                    navigateTo({ kind: "sources" });
+                  }}
+                />
+              ) : undefined}
             />
           ) : view.kind === "source-document" ? (
-            <SourceDocumentPage key={JSON.stringify([view.file.source, view.file.source_id, view.file.space ?? null])} file={view.file} onReady={() => setReadySourceView(view)} onRegisterFlush={registerSourceDescriptionFlush} onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })} />
+            <SourceDocumentPage key={JSON.stringify([view.file.source, view.file.source_id, view.file.space ?? null])} file={view.file} onReady={() => setReadySourceView(view)} onRegisterFlush={registerSourceDescriptionFlush} onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })} onDeleted={navigateBack} />
+          ) : view.kind === "skills" ? (
+            <FindSkillsView />
           ) : view.kind === "sources" ? (
             <SourcesView
               libraryState={sourceLibraryState}
@@ -1931,8 +2194,9 @@ export default function Main({
           ) : view.kind === "graph" ? (
             <div style={{ position: "relative", width: "100%", height: "100%" }}>
               <AtlasView
-                key={view.focusPageId ?? (view.focusThingId ? `thing:${view.focusThingId}` : view.replay ? `replay:${view.replay}` : "all")}
+                key={view.focusPageId ?? (view.focusThingId ? `thing:${view.focusThingId}` : view.focusSpace ? `space:${view.focusSpace}` : view.replay ? `replay:${view.replay}` : "all")}
                 focusPageId={view.focusPageId}
+                focusSpace={view.focusSpace}
                 focusThingId={view.focusThingId}
                 replay={view.replay}
                 onNodeClick={(target) =>
@@ -1944,6 +2208,10 @@ export default function Main({
                         ? navigateTo({ kind: "thing", thingId: target.id })
                         : handleEntityClick(target.id)
                 }
+                onOpenMindMap={(pageId) => {
+                  openPageMapOnVisit(queryClient, pageId, exampleWiki);
+                  navigateTo({ kind: "page", pageId });
+                }}
                 onBack={navigateBack}
                 onOpenTopics={() => navigateTo({ kind: "entities" })}
               />
@@ -1996,11 +2264,12 @@ export default function Main({
       <div className="workspace-pane-host" ref={setWorkspacePaneHostRef} />
       {wikiDirectoryTarget && createPortal(wikiDirectory, wikiDirectoryTarget)}
 
-      <AboutWenlanDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />
+      {!web && <AboutWenlanDialog open={aboutOpen} onClose={() => setAboutOpen(false)} />}
       {/* The approval dialog opens over whatever screen is showing; it never navigates. */}
-      <PairingApprovalDialog currentSpace={contextSpace?.spaceName} />
-      <RemoteAccessNotifier />
-      <QuickCaptureScrim />
+      {!web && <PairingApprovalDialog currentSpace={contextSpace?.spaceName} />}
+      {!web && <RemoteAccessNotifier />}
+      {!web && <QuickCaptureScrim />}
+      {web && <QuickCapture isOpen={webCaptureOpen} onClose={() => setWebCaptureOpen(false)} />}
       <SearchModal
         open={mobileSearchOpen}
         query={displayedSearchQuery}
@@ -2015,7 +2284,7 @@ export default function Main({
       >
         <RecentlyOpened
           query={displayedSearchQuery}
-          items={recentSearchItems}
+          items={recentOnSide}
           onSelect={(item) => {
             dismissSearch();
             navigateTo(item.kind === "page"
@@ -2026,12 +2295,12 @@ export default function Main({
         <SearchResults
           query={displayedSearchQuery}
           thingResults={thingResults}
-          conceptResults={conceptResults}
+          conceptResults={pageResultsOnSide}
           archivedResults={archivedResults}
-          conversationHits={conversationHits}
-          conversationsLoading={conversationSearchLoading}
+          conversationHits={onTeamSide ? [] : conversationHits}
+          conversationsLoading={!onTeamSide && conversationSearchLoading}
           sourceResults={sourceResults}
-          entityResults={entityResults}
+          entityResults={onTeamSide ? [] : entityResults}
           loading={searchLoading}
           error={searchError}
           ready={!searchLoading && !searchError}
@@ -2051,5 +2320,7 @@ export default function Main({
     </WorkspaceReadingHostContext.Provider>
     </WorkspaceNavigationProvider>
     </ReferenceNavigationProvider>
+    </TileListMemoryContext.Provider>
+    </ScopeProvider>
   );
 }

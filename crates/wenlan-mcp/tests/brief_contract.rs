@@ -3,7 +3,10 @@
 use rmcp::model::{CallToolResult, ContentBlock};
 use wenlan_mcp::{
     client::WenlanClient,
-    tools::{BriefParams, TransportMode, WenlanMcpServer},
+    tools::{
+        BriefItemStateParam, BriefMutationParam, BriefParams, TransportMode, UpdateBriefParams,
+        WenlanMcpServer,
+    },
 };
 use wenlan_types::{
     Brief, BriefItem, BriefItemState, BriefReadResponse, BriefReadState, BriefRelatedContext,
@@ -50,10 +53,14 @@ fn ready_response(topic: Option<&str>) -> BriefReadResponse {
             active: vec![BriefItem {
                 id: "item-1".into(),
                 text: "Replace the public context tool.".into(),
+                details: None,
                 state: BriefItemState::Active,
                 added_at: 1_785_110_400,
                 gate: Some("MCP tests pass".into()),
                 version: 3,
+                confirmed: true,
+                filled_by_wenlan: false,
+                updated_at: 0,
             }],
             backlog: Vec::new(),
         }),
@@ -65,6 +72,47 @@ fn ready_response(topic: Option<&str>) -> BriefReadResponse {
         code_basis_pending_explained: false,
         getting_started: None,
     }
+}
+
+#[tokio::test]
+async fn handoff_tool_posts_the_shared_write_shape() {
+    let mock = MockServer::start().await;
+    Mock::given(method("POST"))
+        .and(path("/api/handoff"))
+        .and(body_json(serde_json::json!({
+            "space": "wenlan",
+            "caller_id": "test-agent",
+            "operation_id": "handoff-op",
+            "mutations": [{"kind": "add", "text": "Ship it", "state": "active"}]
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "space": "wenlan",
+            "brief_version": 1,
+            "applied": [{"mutation_index": 0, "kind": "add", "item_id": "item-1", "version": 1}],
+            "conflicts": [],
+            "warnings": []
+        })))
+        .expect(1)
+        .mount(&mock)
+        .await;
+
+    let result = make_server(&mock)
+        .handoff_impl(UpdateBriefParams {
+            space: Some("wenlan".into()),
+            operation_id: Some("handoff-op".into()),
+            summary: None,
+            mutations: vec![BriefMutationParam::Add {
+                text: "Ship it".into(),
+                details: None,
+                state: BriefItemStateParam::Active,
+                gate: None,
+            }],
+            session: None,
+        })
+        .await
+        .expect("handoff succeeds");
+
+    assert_eq!(result.structured_content.unwrap()["brief_version"], 1);
 }
 
 #[tokio::test]
@@ -82,8 +130,10 @@ async fn no_topic_reads_only_the_complete_brief_and_preserves_versions() {
 
     let result = make_server(&mock)
         .brief_impl(BriefParams {
+            offset: None,
             session: None,
             topic: None,
+            item: None,
             space: Some("wenlan".into()),
         })
         .await
@@ -117,8 +167,10 @@ async fn topic_appends_separately_labeled_same_space_context() {
 
     let result = make_server(&mock)
         .brief_impl(BriefParams {
+            offset: None,
             session: None,
             topic: Some("release readiness".into()),
+            item: None,
             space: Some("wenlan".into()),
         })
         .await
@@ -130,15 +182,45 @@ async fn topic_appends_separately_labeled_same_space_context() {
 }
 
 #[tokio::test]
+async fn brief_item_parameter_returns_that_items_details() {
+    let mock = MockServer::start().await;
+    let mut response = ready_response(None);
+    response.brief.as_mut().unwrap().active[0].details =
+        Some("Decision: use the shared wire shape.".into());
+    Mock::given(method("POST"))
+        .and(path("/api/brief"))
+        .and(body_json(serde_json::json!({
+            "topic": null,
+            "space": "wenlan",
+            "item": "item-1"
+        })))
+        .respond_with(ResponseTemplate::new(200).set_body_json(response))
+        .mount(&mock)
+        .await;
+
+    let result = make_server(&mock)
+        .brief_impl(BriefParams {
+            offset: None,
+            session: None,
+            topic: None,
+            item: Some("item-1".into()),
+            space: Some("wenlan".into()),
+        })
+        .await
+        .expect("brief item read succeeds");
+    assert!(text_of(&result).contains("Details: Decision: use the shared wire shape."));
+}
+
+#[tokio::test]
 async fn brief_says_how_many_notes_rely_on_code_that_changed() {
     for (pending, expected) in [
         (
             Some(3_u32),
-            Some("3 notes rely on code that changed; /wenlan steep brings them up to date (Codex: $wenlan steep)"),
+            Some("3 pages rely on code that changed; /wenlan steep brings them up to date (Codex: $wenlan steep)"),
         ),
         (
             Some(1),
-            Some("1 note relies on code that changed; /wenlan steep brings them up to date (Codex: $wenlan steep)"),
+            Some("1 page relies on code that changed; /wenlan steep brings them up to date (Codex: $wenlan steep)"),
         ),
         (Some(0), None),
         (None, None),
@@ -153,8 +235,10 @@ async fn brief_says_how_many_notes_rely_on_code_that_changed() {
             .await;
         let result = make_server(&mock)
             .brief_impl(BriefParams {
+                offset: None,
                 session: None,
                 topic: None,
+                item: None,
                 space: Some("wenlan".into()),
             })
             .await
@@ -174,7 +258,7 @@ async fn brief_says_how_many_notes_rely_on_code_that_changed() {
         (
             Some(2_u32),
             Some(
-                "2 notes rely on code that changed; /wenlan steep brings them up to date (Codex: $wenlan steep)",
+                "2 pages rely on code that changed; /wenlan steep brings them up to date (Codex: $wenlan steep)",
             ),
         ),
         (Some(0), None),
@@ -196,7 +280,9 @@ async fn brief_says_how_many_notes_rely_on_code_that_changed() {
             .await;
         let result = make_server(&mock)
             .brief_impl(BriefParams {
+                offset: None,
                 topic: None,
+                item: None,
                 space: Some("wenlan".into()),
                 session: None,
             })
@@ -228,14 +314,16 @@ async fn brief_says_when_the_model_has_already_looked_at_every_changed_note() {
             .await;
         let result = make_server(&mock)
             .brief_impl(BriefParams {
+                offset: None,
                 session: None,
                 topic: None,
+                item: None,
                 space: Some("wenlan".into()),
             })
             .await
             .expect("brief read succeeds");
         let text = text_of(&result);
-        assert!(text.contains("2 notes rely on code that changed"), "{text}");
+        assert!(text.contains("2 pages rely on code that changed"), "{text}");
         assert_eq!(
             text.contains("AI has looked at them; /wenlan steep fixes the obvious ones and the rest need a person (Codex: $wenlan steep)."),
             expect_suffix,
@@ -255,8 +343,10 @@ async fn brief_says_when_the_model_has_already_looked_at_every_changed_note() {
         .await;
     let result = make_server(&mock)
         .brief_impl(BriefParams {
+            offset: None,
             session: None,
             topic: None,
+            item: None,
             space: Some("wenlan".into()),
         })
         .await
@@ -287,8 +377,10 @@ async fn missing_brief_explains_that_reads_do_not_create_it() {
 
     let result = make_server(&mock)
         .brief_impl(BriefParams {
+            offset: None,
             session: None,
             topic: None,
+            item: None,
             space: Some("wenlan".into()),
         })
         .await
@@ -337,14 +429,20 @@ async fn brief_tells_a_new_user_the_next_step_even_without_a_project() {
             .await;
         let result = make_server(&mock)
             .brief_impl(BriefParams {
+                offset: None,
                 session: None,
                 topic: None,
+                item: None,
                 space: None,
             })
             .await
             .expect("unresolved Space is a successful read state");
         let text = text_of(&result);
-        assert!(text.starts_with("Space not resolved."), "{text}");
+        assert!(
+            text.starts_with("No Brief to show: this folder has no Space yet. Nothing is wrong."),
+            "{text}"
+        );
+        assert!(text.contains("`wenlan init`"), "{text}");
         assert!(text.contains(counts), "{text}");
         assert!(text.contains("Next step for the user: "), "{text}");
         assert!(text.contains(next), "{text}");

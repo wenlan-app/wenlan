@@ -440,6 +440,8 @@ html[data-theme="dark"] {
   --mem-control-border: #70788C;
   --mem-hover: rgba(143, 179, 234, 0.09);
   --mem-hover-strong: rgba(143, 179, 234, 0.15);
+  --mem-linked-band: rgba(111, 143, 214, 0.32);
+  --mem-linked-band-edge: rgba(143, 168, 224, 0.75);
   --mem-confirm-bg: rgba(189, 137, 103, 0.14);
   --mem-indigo-bg: rgba(169, 174, 242, 0.13);
   --mem-distilled-border: rgba(169, 174, 242, 0.36);
@@ -565,6 +567,8 @@ html[data-theme="light"] {
   --mem-control-border: #858D9C;
   --mem-hover: rgba(101, 116, 139, 0.08);
   --mem-hover-strong: rgba(101, 116, 139, 0.14);
+  --mem-linked-band: rgba(75, 111, 214, 0.16);
+  --mem-linked-band-edge: rgba(75, 111, 214, 0.6);
   --mem-confirm-bg: rgba(180, 106, 58, 0.09);
   --mem-indigo-bg: rgba(94, 88, 200, 0.08);
   --mem-distilled-border: rgba(94, 88, 200, 0.28);
@@ -942,6 +946,37 @@ html[data-theme="light"] {
 .memory-detail-reading {
   min-width: 0;
   max-width: 720px;
+}
+
+.memory-detail-on-hold {
+  margin: 0 0 12px;
+  color: var(--mem-text-secondary);
+  font-family: var(--mem-font-body);
+  font-size: var(--mem-text-description);
+  line-height: 1.5;
+}
+
+.memory-detail-on-hold > p {
+  margin: 0 0 8px;
+}
+
+.memory-detail-on-hold > .memory-detail-hold-heading {
+  color: var(--mem-text);
+}
+
+.memory-detail-hold-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* Inline code in the hold reason, as the memory's own text shows it. */
+.memory-detail-inline-code {
+  font-family: var(--mem-font-mono);
+  font-size: var(--content-code-size, 12px);
+  background-color: var(--mem-hover);
+  padding: 0.15em 0.4em;
+  border-radius: var(--mem-r-3);
 }
 
 .memory-detail-editing-label {
@@ -3447,12 +3482,55 @@ p.entity-error {
   line-height: 1.45;
 }
 
+.page-canvas-notice-undo {
+  margin-left: 8px;
+  padding: 0;
+  border: none;
+  background: none;
+  color: var(--mem-text-primary);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
 .page-canvas-banner {
   margin: 0;
   color: var(--mem-text-tertiary);
   font-family: var(--mem-font-body);
   font-size: var(--mem-text-description);
   line-height: 1.5;
+}
+
+/* The map's own bar: the way back after stepping into a linked page. It floats
+   at the pane's top-left with the same 10px inset as the actions at the top
+   right, so both sit on one row instead of the bar pushing the pane down. The
+   room it leaves the actions is their widest label. */
+.page-canvas-bar {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  z-index: 5;
+  max-width: calc(100% - 210px);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.page-canvas-back {
+  max-width: 100%;
+  overflow: hidden;
+  padding: 2px 10px;
+  border: 1px solid var(--mem-border);
+  border-radius: var(--mem-r-8);
+  background: var(--mem-hover);
+  color: var(--mem-text-primary);
+  font-family: var(--mem-font-body);
+  font-size: var(--mem-text-description);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
 }
 
 .page-canvas-surface {
@@ -3973,6 +4051,13 @@ p.entity-error {
    work gently fades; waiting remains still. Real blocked work uses a distinct
    warning shape as well as amber, without extra badges. */
 .mem-activity-status-icon { flex-shrink: 0; transition: color 150ms ease; }
+/* What home held, at the top of Activity where there is no home (UX-HOME-8). */
+.mem-activity-asks { display: flex; flex-direction: column; gap: 12px; margin: 4px 0 8px; }
+.mem-activity-asks:empty { display: none; }
+/* Something on Activity waits for the person (UX-HOME-8). */
+.mem-activity-needs-dot { flex: none; width: 7px; height: 7px; margin-left: auto; border-radius: 50%; background: var(--mem-accent-amber); }
+.mem-activity-status--compact { position: relative; }
+.mem-activity-status--compact .mem-activity-needs-dot { position: absolute; top: 9px; right: 9px; margin: 0; }
 .mem-activity-status-icon[data-icon-state="organizing"],
 .mem-activity-status-icon[data-icon-state="waiting_for_idle"] { color: var(--mem-accent-indigo); }
 .mem-activity-status-icon[data-icon-state="blocked"] { color: var(--mem-accent-amber); }
@@ -4153,7 +4238,11 @@ p.entity-error {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.mem-toast-icon { display: flex; flex-shrink: 0; margin-top: 2px; color: var(--mem-danger); }
+.mem-toast-icon { display: flex; flex-shrink: 0; margin-top: 2px; color: var(--mem-text-secondary); }
+/* The icon carries the toast's kind: only a failure is red. */
+[data-sonner-toast][data-type="success"] .mem-toast-icon { color: var(--mem-status-success-text); }
+[data-sonner-toast][data-type="warning"] .mem-toast-icon { color: var(--mem-status-warning-text); }
+[data-sonner-toast][data-type="error"] .mem-toast-icon { color: var(--mem-danger); }
 .mem-toast-icon svg { width: 14px; height: 14px; }
 
 /* Quick Capture: the Markdown editor scrolls inside the fixed window; state
@@ -4208,3 +4297,55 @@ html[data-theme-bg="window"] body::after {
   content: "";
   pointer-events: none;
 }
+
+/* Find on the page map: a small field beside the zoom buttons, clear of the
+   buttons and notices along the top. */
+.page-canvas-search {
+  position: absolute;
+  bottom: 10px;
+  left: 52px;
+  z-index: 6;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 8px;
+  border: 1px solid var(--mem-border);
+  border-radius: var(--mem-r-7);
+  background-color: var(--mem-surface);
+}
+
+.page-canvas-search input {
+  width: 160px;
+  border: none;
+  outline: none;
+  background: none;
+  color: var(--mem-text-primary);
+  font-family: var(--mem-font-body);
+  font-size: var(--mem-text-description);
+}
+
+.page-canvas-search-count {
+  color: var(--mem-text-tertiary);
+  font-family: var(--mem-font-body);
+  font-size: var(--mem-text-label);
+  white-space: nowrap;
+}
+
+/* Where a dragged line of the page would land. */
+.react-flow__node.is-drop-before {
+  box-shadow: 0 -2px 0 0 var(--mem-text-primary);
+}
+
+.react-flow__node.is-drop-after {
+  box-shadow: 0 2px 0 0 var(--mem-text-primary);
+}
+
+.react-flow__node.is-drop-under {
+  outline: 2px solid var(--mem-text-primary);
+  outline-offset: 2px;
+  border-radius: var(--mem-r-8);
+}
+/* Home's night lines and its "how I work" line pull the next block up; on
+   Activity they sit in the flow, where that pull would overlap what follows. */
+.mem-activity-asks .home-night,
+.mem-activity-asks .skill-home-line { margin-bottom: 0; }

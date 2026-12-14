@@ -39,11 +39,33 @@ ISOLATED_UNIT_MODULES = {
 }
 
 ISOLATED_UNIT_TESTS = {
+    "scripts/rulesync-real-renderer-tests.sh": (
+        "wenlan-core",
+        "drift_guard::rulesync_real_renderer_test::ci_runs_every_portable_real_renderer_test",
+    ),
     "scripts/m5-reader-sweep.py": (
         "wenlan-core",
         "drift_guard::m5_reader_inventory_matches_current_tree",
     ),
 }
+
+# wenlan-core's drift guard reads workflow routing and source text across the
+# whole workspace (a `cfg!` in a server file, a path in ci.yml). Package
+# closure cannot see that edge: a server-only change never selects
+# wenlan-core, so the guard would first fail on an unrelated later PR. Every
+# canonical plan for a Rust source or workflow change therefore runs it. It is
+# a text guard, so it rides in the Linux workspace-lib archive already built.
+REPOSITORY_GUARD = ("wenlan-core", "drift_guard")
+REPOSITORY_GUARD_EXPRESSION = (
+    f"package({REPOSITORY_GUARD[0]}) & test(/^{REPOSITORY_GUARD[1]}::/)"
+)
+
+
+def _repository_guard_input(path: str) -> bool:
+    return path.startswith(".github/workflows/") or (
+        path.startswith("crates/") and path.endswith(".rs")
+    )
+
 
 SHARED_TEST_HELPERS = {
     "crates/wenlan-core/src/lint/test_support.rs",
@@ -79,6 +101,19 @@ DETECT_CONTRACT_INPUTS = {
     ".githooks/pre-commit",
     ".githooks/pre-push",
     "scripts/git-hooks.test.sh",
+    # Out-of-band runner-shortage retry; its tests run in detect-changes.
+    ".github/workflows/ci-runner-retry.yml",
+    "scripts/ci_runner_retry.py",
+    "scripts/ci_runner_retry.test.py",
+    # Main-push skip of Linux lanes the merge queue passed; its tests run in
+    # detect-changes.
+    "scripts/ci_queue_tested.py",
+    "scripts/ci_queue_tested.test.py",
+    # CI time budget; its tests and the job check run in detect-changes.
+    ".github/ci-time-budget.txt",
+    ".github/workflows/ci-time-budget.yml",
+    "scripts/ci_time_budget.py",
+    "scripts/ci_time_budget.test.py",
 }
 
 # Repository contracts are executable Rust tests, but they do not exercise
@@ -135,6 +170,8 @@ DOCS_JOB_FILES = {
     "scripts/update-readme-eval.test.py",
     "scripts/validate-versions.sh",
     "scripts/validate-versions.test.sh",
+    "scripts/check-agents-budget.py",
+    "scripts/check-agents-budget.test.py",
 }
 
 # Markdown that a Rust test owns. `crates/wenlan-cli/README.md` carries the
@@ -160,7 +197,7 @@ def _bin_test_args(names) -> list[str]:
 # The Tauri desktop app crate plus the root-level frontend dirs it shares a
 # release pipeline with. Native checks run in app-check (macos-15), with
 # portable frontend checks beside them; never select the Rust app here.
-APP_JOB_PREFIXES = ("app", "src", "e2e", "preview", "review", "public")
+APP_JOB_PREFIXES = ("app", "src", "e2e", "preview", "review", "public", "tooling")
 APP_JOB_FILES = {
     "package.json",
     "pnpm-lock.yaml",
@@ -169,11 +206,8 @@ APP_JOB_FILES = {
     "tsconfig.json",
     "tsconfig.tools.json",
     "vite.config.ts",
-    "vite.preview.config.ts",
-    "vite.review.config.ts",
     "vitest.config.ts",
     "playwright.config.ts",
-    "playwright.review.config.ts",
     "scripts/prepare-sidecars.sh",
     "scripts/prepare-tauri-build-sidecars.sh",
     # The app jobs install the package and run postinstall/dev-launcher
@@ -503,6 +537,7 @@ def _build_test_plan(
     *,
     event_name: str,
     existing_paths: set[str] | None = None,
+    repository_guard: bool = True,
 ) -> dict:
     """Return the suite portion of a deterministic test plan."""
 
@@ -658,6 +693,13 @@ def _build_test_plan(
 
         return _full_plan(f"unclassified crate input changed: {path}")
 
+    if repository_guard and any(_repository_guard_input(path) for path in paths):
+        guard_package, guard_prefix = REPOSITORY_GUARD
+        if guard_package not in packages:
+            raise PlanError(f"repository guard maps to unknown package {guard_package!r}")
+        isolated_filters[guard_package].add(guard_prefix)
+        reasons.append("Rust source or workflow change runs the repository drift guard")
+
     for package_name in cli_server_packages:
         cli_server_targets.pop(package_name, None)
     for package_name in contract_packages:
@@ -722,6 +764,7 @@ def build_plan(
     *,
     event_name: str,
     existing_paths: set[str] | None = None,
+    repository_guard: bool = True,
 ) -> dict:
     """Return a deterministic test and daily-gate plan or raise PlanError."""
 
@@ -731,6 +774,7 @@ def build_plan(
         cargo_metadata,
         event_name=event_name,
         existing_paths=existing_paths,
+        repository_guard=repository_guard,
     )
     paths = [_normalize_path(path) for path in raw_paths]
     if event_name not in DIFFERENTIAL_EVENTS:
@@ -802,11 +846,14 @@ def build_platform_plan(
     if existing_paths is not None:
         normalized_existing = {_normalize_path(path) for path in existing_paths}
         relevant_existing = set(relevant) & normalized_existing
+    # The repository drift guard is a Linux-owned contract (see
+    # PLATFORM_CONTRACT_ONLY_PATHS); native lanes never run it.
     plan = build_plan(
         relevant,
         cargo_metadata,
         event_name=event_name,
         existing_paths=relevant_existing,
+        repository_guard=False,
     )
 
     # Cross-platform MCP/type compile contracts have dedicated Linux and
@@ -817,7 +864,13 @@ def build_platform_plan(
         "packages",
         "filterset",
     }:
-        behavioral_packages = {"wenlan-core", "wenlan-server", "wenlan"}
+        behavioral_packages = {
+            "wenlan-core",
+            "wenlan-server",
+            "wenlan-remote-link",
+            "wenlan",
+            "wenlan-tray",
+        }
         packages = [
             package
             for package in workspace["packages"]
@@ -874,6 +927,10 @@ def required_suite_outputs(plan: object) -> dict[str, bool]:
             "canonical-smokes-required",
         )
     )
+    required["linux-integration-required"] = (
+        required["cli-server-integration-required"]
+        or required["core-integration-required"]
+    )
     required["rust-ci-required"] = (
         required["workspace-lib-required"]
         or required["canonical-acceptance-required"]
@@ -922,6 +979,59 @@ def _validated_path_argument(raw_path: object, *, name: str) -> str:
     return raw_path
 
 
+def _without_repository_guard(plan: object) -> object:
+    # The guard is a Linux-owned contract. macOS lanes that reuse the
+    # canonical plan (workspace-platform, macos-archive-contract) drop it, so
+    # a server integration-test change does not compile wenlan-core's lib
+    # tests on the macOS runner.
+    if not isinstance(plan, dict):
+        return plan
+    workspace = plan.get("workspace_lib")
+    if not isinstance(workspace, dict) or workspace.get("mode") != "filterset":
+        return plan
+    filterset = workspace.get("filterset")
+    if not isinstance(filterset, str):
+        return plan
+    expressions = filterset.split(" | ")
+    if REPOSITORY_GUARD_EXPRESSION not in expressions:
+        return plan
+    remaining = [e for e in expressions if e != REPOSITORY_GUARD_EXPRESSION]
+    stripped = dict(plan)
+    if not remaining:
+        stripped["workspace_lib"] = {"mode": "skip"}
+        return stripped
+    owners = {
+        package
+        for package in workspace.get("packages", [])
+        if any(e.startswith(f"package({package})") for e in remaining)
+    }
+    stripped["workspace_lib"] = {
+        "mode": "filterset",
+        "packages": sorted(owners),
+        "filterset": " | ".join(remaining),
+    }
+    return stripped
+
+
+def _repository_guard_only_packages(filterset: object) -> set[str]:
+    # The repository drift guard is a text check that rides in the
+    # workspace-lib archive. It must not widen compile-only lanes (Clippy)
+    # for a package that nothing else in the plan selected.
+    if not isinstance(filterset, str):
+        return set()
+    expressions = filterset.split(" | ")
+    if REPOSITORY_GUARD_EXPRESSION not in expressions:
+        return set()
+    guard_package = REPOSITORY_GUARD[0]
+    others = [
+        expression
+        for expression in expressions
+        if expression != REPOSITORY_GUARD_EXPRESSION
+        and expression.startswith(f"package({guard_package})")
+    ]
+    return set() if others else {guard_package}
+
+
 def affected_package_names(plan: object, cargo_metadata: object) -> list[str]:
     """Return the package closure that owns local/CI compilation checks."""
 
@@ -941,11 +1051,14 @@ def affected_package_names(plan: object, cargo_metadata: object) -> list[str]:
         if mode == "full":
             selected.update(packages if owners is None else owners)
         elif mode in {"packages", "filterset"}:
-            selected.update(
+            names = set(
                 _validated_package_names(
                     suite.get("packages"), packages, allowed=owners
                 )
             )
+            if mode == "filterset" and suite_name == "workspace_lib":
+                names -= _repository_guard_only_packages(suite.get("filterset"))
+            selected.update(names)
         elif mode == "targets":
             targets = suite.get("targets")
             if not isinstance(targets, dict) or not targets:
@@ -1000,7 +1113,16 @@ def clippy_command_for(plan: object, cargo_metadata: object) -> list[str]:
     # selected test lanes. Lint lib/bin targets here so local push and PR lint
     # do not compile every integration target a second time. A directly edited
     # integration target keeps all-targets lint for its owning package.
-    target_scope = ["--all-targets"] if direct_test_change else ["--lib", "--bins"]
+    # `--profile test` compiles the lib and bins in test mode, so the unit
+    # tests inside them (`#[cfg(test)]`) are linted too. Without it a narrow
+    # plan never lints them, and a Clippy error in a unit test reaches main and
+    # fails the next full plan (#1474, 2026-12-02). A lib's ordinary code is
+    # still linted, because a selected bin or dependent builds the lib the
+    # normal way; `#[cfg(not(test))]` code inside a bin's own tree would not be
+    # (none exists today), and the full plan's --all-targets covers both.
+    target_scope = (
+        ["--all-targets"] if direct_test_change else ["--lib", "--bins", "--profile", "test"]
+    )
     return [
         "cargo",
         "clippy",
@@ -1176,6 +1298,7 @@ def macos_archive_commands_for(
 ) -> list[list[str]]:
     """Build the exact no-feature macOS inventory into reusable archives."""
 
+    plan = _without_repository_guard(plan)
     packages, _directories = _workspace(cargo_metadata)
     directory = Path(
         _validated_path_argument(archive_dir, name="archive-dir")
@@ -1242,6 +1365,7 @@ def macos_archive_run_commands_for(
 ) -> list[list[str]]:
     """Run each archived macOS suite once across the shared partition set."""
 
+    plan = _without_repository_guard(plan)
     packages, _directories = _workspace(cargo_metadata)
     match = re.fullmatch(r"slice:([1-9][0-9]*)/([1-9][0-9]*)", partition)
     if match is None or int(match.group(1)) > int(match.group(2)):
@@ -1762,6 +1886,19 @@ def _report_flaky(flaky: list[str]) -> None:
 
 
 def _require_filterset_match(command: list[str]) -> None:
+    # The repository guard always matches, so it would hide an isolated owner
+    # whose module path drifted. Prove the other owners select tests alone.
+    if "-E" in command:
+        index = command.index("-E")
+        if index + 1 >= len(command):
+            raise PlanError("nextest filterset has no value")
+        expressions = command[index + 1].split(" | ")
+        others = [e for e in expressions if e != REPOSITORY_GUARD_EXPRESSION]
+        if others and len(others) != len(expressions):
+            _require_nextest_match(
+                [*command[: index + 1], " | ".join(others), *command[index + 2 :]],
+                label="workspace-lib filterset without the repository guard",
+            )
     _require_nextest_match(command, label="workspace-lib filterset")
 
 

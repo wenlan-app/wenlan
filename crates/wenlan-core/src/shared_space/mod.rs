@@ -7,7 +7,7 @@
 //!
 //! ```text
 //! <folder>/space.json                                  {"format":1,"space":…,"page":…,"members":[{"id":…,"name":…}]}
-//! <folder>/members/<member_id>/pages/<page_id>/<sha256>.md   one file per page version
+//! <folder>/members/<member_id>/pages/<page_id>/<sha256>.wlv  one file per page version (`.md` from older Wenlans is still read)
 //! ```
 //!
 //! `page` is there only when the folder shares one page: its id. `space` is
@@ -64,10 +64,53 @@
 //! an AI here can only propose a change to them. The person here can still
 //! edit them, and that line is then theirs.
 //!
+//! A third scope, [`Scope::Library`], shares the whole library between one
+//! person's own computers: one folder holding every page of every Space here
+//! (Unfiled and archived too), except the pages of a Space that has its own
+//! share here and pages that have their own share here: those stay in their
+//! own folder, so other people's sentences are never filed under this
+//! person's id. Each version then carries the page's Space name in its
+//! frontmatter (`space`; none for Unfiled), and the Space is part of what is
+//! compared: moving a page to another Space is a change that reaches the
+//! other computer, and a Space that is not there yet is made. The folder's
+//! `space.json` says `"library": true`. The second computer joins with the
+//! member id found there (one person, one id).
+//!
+//! Only the library also carries the person's memories (`memories`): one
+//! `members/<member>/memories/<memory_id>/<sha256>.wlv` per version, picked
+//! and applied by the same rules after the pages. A Space or a page share
+//! never does, and the team server's reader walks `pages/` only.
+//!
 //! This Wenlan's member id, name and folder for each shared Space and page
 //! are kept in `shared-spaces.json` under the data root, outside the
 //! database, so a rebuilt database stays the same member.
 
+mod follow;
+pub mod library;
+mod member_import;
+mod memories;
+pub mod merge;
+mod received_rules;
+pub mod remote;
+mod team_offer;
+mod team_skill_offer;
+#[cfg(any(test, feature = "scratch-config"))]
+pub use received_rules::keep_received_for_test;
+pub(crate) use received_rules::project_layers as received_project_layers;
+pub use received_rules::{
+    everywhere_layers, everywhere_on, everywhere_skills, locked_everywhere_count,
+    locked_everywhere_layers, project_skills, received_rules_at, set_everywhere, EverywhereSwitch,
+    ReceivedSkill, EVERYWHERE_OFF,
+};
+pub use team_offer::{
+    decide_governed, decides_elsewhere, governed_proposals, lock_elsewhere, lock_place,
+    offer_team_rules, withdraw_team_offer, LockChange, LockPlace, OFFER_ON_THE_HOST,
+};
+pub use team_skill_offer::{offer_team_skill, team_skill_offer_team, withdraw_team_skill_offer};
+
+pub const OUTDATED_HOST_EDIT_MESSAGE: &str =
+    "The team's Wenlan couldn't take this edit; it may need updating.";
+mod review;
 pub mod rewrite;
 pub mod version;
 
@@ -82,6 +125,7 @@ use crate::db::{MemoryDB, UNFILED_SPACE_ID};
 use crate::error::WenlanError;
 use crate::pages::Page;
 use crate::read_scope::ReadScope;
+use crate::rulesync_team::{self, TeamRuleLayer};
 use crate::store::format::page::{Basis, Citation, PageFile, PageKind};
 use version::{Author, AuthorKind, PageVersion, VersionMeta};
 
@@ -96,6 +140,19 @@ pub const SETTINGS_FILE: &str = "shared-spaces.json";
 /// then `:` and their member id.
 pub const SHARED_PERSON: &str = "shared_person";
 pub const SHARED_AI: &str = "shared_ai";
+pub const SHARED_UNKNOWN: &str = "shared_unknown";
+
+/// `page_history.edited_by` of a version this person wrote on another of
+/// their own computers (the same member id): their own sentences, and
+/// their own AI tool's, never another member's.
+pub const OWN_DEVICE_PERSON: &str = "own_device";
+pub const OWN_DEVICE_AI: &str = "own_device_ai";
+pub const OWN_DEVICE_UNKNOWN: &str = "own_device_unknown";
+
+/// The key the library's pass and what it last held are kept under.
+pub const LIBRARY_KEY: &str = "library:";
+/// `space.json`'s name for a library folder, for showing only.
+pub const LIBRARY_NAME: &str = "Wenlan library";
 
 /// What a folder shares.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -104,6 +161,9 @@ pub enum Scope {
     Space(String),
     /// One page, by id, in whichever Space it is here.
     Page(String),
+    /// Every page of every Space here, between one person's own computers
+    /// (not the pages of a Space or a page shared on its own).
+    Library,
 }
 
 impl Scope {
@@ -113,6 +173,7 @@ impl Scope {
         match self {
             Scope::Space(name) => name.clone(),
             Scope::Page(id) => format!("page:{id}"),
+            Scope::Library => LIBRARY_KEY.to_string(),
         }
     }
 }
@@ -125,9 +186,25 @@ pub fn shared_writer(edited_by: &str) -> Option<(AuthorKind, &str)> {
     let kind = match kind {
         SHARED_PERSON => AuthorKind::Person,
         SHARED_AI => AuthorKind::Ai,
+        SHARED_UNKNOWN => AuthorKind::Unknown,
         _ => return None,
     };
     version::is_safe_id(member).then_some((kind, member))
+}
+
+/// The `edited_by` that records, here, a version `author` wrote, when this
+/// Wenlan is member `me`: the person's own (`OWN_DEVICE_*`) when they wrote
+/// it on another of their computers, else that member's.
+pub fn writer_edited_by(author: &Author, me: &str) -> String {
+    if author.member == me {
+        return match author.kind {
+            AuthorKind::Person => OWN_DEVICE_PERSON,
+            AuthorKind::Ai => OWN_DEVICE_AI,
+            AuthorKind::Unknown => OWN_DEVICE_UNKNOWN,
+        }
+        .to_string();
+    }
+    shared_edited_by(author)
 }
 
 /// The `edited_by` that records a version `author` wrote.
@@ -135,6 +212,7 @@ pub fn shared_edited_by(author: &Author) -> String {
     let kind = match author.kind {
         AuthorKind::Person => SHARED_PERSON,
         AuthorKind::Ai => SHARED_AI,
+        AuthorKind::Unknown => SHARED_UNKNOWN,
     };
     format!("{kind}:{}", author.member)
 }
@@ -142,11 +220,51 @@ pub fn shared_edited_by(author: &Author) -> String {
 // ===== This Wenlan's settings =====
 
 /// This Wenlan's part in one shared Space.
+///
+/// `member_id` is the person, not the computer: every Wenlan of one person
+/// that joins the folder as the same member writes under the same
+/// `members/<member_id>/`, and takes the versions found there as the
+/// person's own (`OWN_DEVICE_*`). A team server gives the id; a folder
+/// shared between people takes the one picked on joining (the person's
+/// other computer), else a new one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ShareSettings {
     pub member_id: String,
     pub member_name: String,
     pub folder: String,
+    /// The team server this Space syncs through; `folder` is then this
+    /// Wenlan's copy of the server's folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub host: Option<HostLink>,
+    /// The team server lets this person read only: edits made here are not
+    /// written as versions, and the server's version is taken over them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub read_only: bool,
+    /// This Wenlan hosts the Space for a team (`crate::team`): it writes
+    /// the folder for every member, and a team member's AI tool's edit
+    /// made here through the team listener is filed under that member.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub hosted: bool,
+    /// This computer's id in the library's `space.json` `devices`: made once
+    /// when it first shares the library, never for a Space or a page.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub device_id: String,
+}
+
+/// A team server a Space syncs through.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostLink {
+    /// The server's address, such as `https://wenlan.example.com`.
+    pub url: String,
+    /// This person's member key.
+    pub key: String,
+    /// The Space's name on the server.
+    pub space: String,
+    /// The Space's id on the server, which a rename there keeps: the Space
+    /// is followed by it when its name changes. Unknown until the server
+    /// first sends it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub space_id: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -156,16 +274,539 @@ struct SettingsStore {
     /// Pages shared alone, by page id.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pages: BTreeMap<String, ShareSettings>,
+    /// The whole library, shared between this person's own computers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    library: Option<ShareSettings>,
+    /// Team Spaces this person stopped syncing here ([`left_key`]): they
+    /// are not followed again until joined by hand.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    left: BTreeSet<String>,
+    /// The team each server this Wenlan syncs through is for, by the
+    /// server's url, as the server last said ([`follow::follow_teams`]).
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    teams: BTreeMap<String, wenlan_types::team::TeamInfo>,
+    /// The teams this person is on, by the server's url, with their key:
+    /// kept from the invite link, so a team with no Space open to them yet
+    /// is still followed, and its owner can manage it from here.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    memberships: BTreeMap<String, Membership>,
+    /// The last approved Rules version pulled for each Space on each server.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    team_rules: BTreeMap<String, BTreeMap<String, TeamRuleLayer>>,
+}
+
+/// This person on one team server ([`SettingsStore::memberships`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Membership {
+    /// This person's member key.
+    pub key: String,
+    pub member_id: String,
+    /// They own the team: they manage it from this computer.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub owner: bool,
+    /// The owner made them an admin of the team, as the server last said
+    /// (`TeamMe::admin`). Only for showing: the server checks it again on
+    /// every admin call.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub admin: bool,
+    /// Per-Space grants from the last authenticated response. A refused
+    /// grant also fences any earlier pull that hasn't completed yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rule_grants: Option<BTreeMap<String, Option<String>>>,
+    /// Team-only library Spaces open to them, as the server last said.
+    /// Only for showing: they are not synced here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub library_spaces: Vec<wenlan_types::team::TeamSpaceAccess>,
+}
+
+/// Keeps that this person is on the team at `url` as `me` says, with
+/// `key`.
+pub fn remember_membership(
+    path: &Path,
+    url: &str,
+    key: &str,
+    me: &wenlan_types::team::TeamMe,
+) -> Result<(), WenlanError> {
+    keep_membership(path, url, key, me, false).map(|_| ())
+}
+
+/// As [`remember_membership`]. With `only_current`, nothing is written
+/// unless this computer is still on the team at `url` with `key`, checked
+/// under the settings lock: an answer that arrives after the person left
+/// does not put the team back. Says whether the membership was kept.
+pub(crate) fn keep_membership(
+    path: &Path,
+    url: &str,
+    key: &str,
+    me: &wenlan_types::team::TeamMe,
+    only_current: bool,
+) -> Result<bool, WenlanError> {
+    let grants: BTreeMap<_, _> = me
+        .spaces
+        .iter()
+        .map(|entry| (entry.space.clone(), entry.id.clone()))
+        .collect();
+    let membership = Membership {
+        key: key.to_string(),
+        member_id: me.member_id.clone(),
+        owner: me.role == wenlan_types::team::TeamRole::Owner,
+        admin: me.admin && me.role != wenlan_types::team::TeamRole::Owner,
+        rule_grants: Some(grants.clone()),
+        library_spaces: me.library_spaces.clone(),
+    };
+    change_settings(path, |store| {
+        if only_current
+            && store
+                .memberships
+                .get(url)
+                .is_none_or(|before| before.key != key)
+        {
+            return (false, Ok(false));
+        }
+        let mut changed = false;
+        let mut received = Ok(true);
+        if store
+            .memberships
+            .get(url)
+            .is_some_and(|before| before.member_id != membership.member_id)
+        {
+            changed |= store.team_rules.remove(url).is_some();
+            // What was received as the member before is not this member's.
+            match received_rules::forget(path, url) {
+                Ok(forgot) => changed |= forgot,
+                Err(error) => received = Err(error),
+            }
+        }
+        for share in store
+            .spaces
+            .values_mut()
+            .filter(|share| share.member_id == me.member_id)
+        {
+            if let Some(host) = share
+                .host
+                .as_mut()
+                .filter(|host| host.url == url && host.key != key)
+            {
+                host.key = key.to_string();
+                changed = true;
+            }
+        }
+        if store.memberships.get(url) != Some(&membership) {
+            store.memberships.insert(url.to_string(), membership);
+            changed = true;
+        }
+        if let Some(team) = &me.team {
+            if store.teams.get(url) != Some(team) {
+                store.teams.insert(url.to_string(), team.clone());
+                changed = true;
+            }
+        }
+        if let Some(layers) = store.team_rules.get_mut(url) {
+            let before = layers.len();
+            layers.retain(|space, layer| {
+                grants.get(space).is_some_and(|id| {
+                    id.as_ref().is_none_or(|id| {
+                        layer
+                            .project
+                            .as_ref()
+                            .is_none_or(|project| &project.space_id == id)
+                    })
+                })
+            });
+            changed |= layers.len() != before;
+            if layers.is_empty() {
+                store.team_rules.remove(url);
+            }
+        }
+        (changed, received)
+    })?
+}
+
+/// Forgets the team at `url` (this person left it).
+pub fn forget_membership(path: &Path, url: &str) -> Result<(), WenlanError> {
+    change_settings(path, |store| {
+        let membership = store.memberships.remove(url).is_some();
+        let rules = store.team_rules.remove(url).is_some();
+        let received = received_rules::forget(path, url);
+        (membership || rules, received.map(|_| ()))
+    })?
+}
+
+pub(crate) fn cached_team_rule_layers(path: &Path) -> Result<Vec<TeamRuleLayer>, WenlanError> {
+    let store = read_settings(path)?;
+    Ok(store
+        .spaces
+        .values()
+        .filter_map(|share| share.host.as_ref())
+        .filter(|host| rule_grant_matches(&store, host))
+        .filter_map(|host| store.team_rules.get(&host.url)?.get(&host.space).cloned())
+        .collect())
+}
+
+/// The team-wide layer of each team reached through a Space linked to its
+/// server, with that server's address.
+pub(crate) fn linked_team_wide_layers(
+    path: &Path,
+) -> Result<Vec<(String, TeamRuleLayer)>, WenlanError> {
+    let store = read_settings(path)?;
+    Ok(store
+        .spaces
+        .values()
+        .filter_map(|share| share.host.as_ref())
+        .filter(|host| rule_grant_matches(&store, host))
+        .filter_map(|host| {
+            let layer = store.team_rules.get(&host.url)?.get(&host.space)?;
+            layer
+                .project
+                .is_none()
+                .then(|| (host.url.clone(), layer.clone()))
+        })
+        .collect())
+}
+
+pub(crate) fn cached_project_rule_layer_for_space(
+    path: &Path,
+    local_space: &str,
+) -> Result<Option<TeamRuleLayer>, WenlanError> {
+    let store = read_settings(path)?;
+    let Some(host) = store
+        .spaces
+        .get(local_space)
+        .and_then(|share| share.host.as_ref())
+    else {
+        return Ok(None);
+    };
+    if !rule_grant_matches(&store, host) {
+        return Ok(None);
+    }
+    Ok(store
+        .team_rules
+        .get(&host.url)
+        .and_then(|layers| layers.get(&host.space))
+        .filter(|layer| layer.project.is_some())
+        .cloned())
+}
+
+fn rule_grant_matches(store: &SettingsStore, host: &HostLink) -> bool {
+    store.memberships.get(&host.url).is_none_or(|membership| {
+        membership.key == host.key
+            && membership.rule_grants.as_ref().is_none_or(|grants| {
+                grants.get(&host.space).is_some_and(|id| {
+                    id.as_ref()
+                        .is_none_or(|id| host.space_id.as_ref().is_none_or(|known| known == id))
+                })
+            })
+    })
+}
+
+pub(crate) fn team_rule_proposal_target(
+    path: &Path,
+    team_id: &str,
+    revision: &str,
+) -> Result<(HostLink, ShareSettings), WenlanError> {
+    let store = read_settings(path)?;
+    let Some((url, space)) = store.team_rules.iter().find_map(|(url, layers)| {
+        layers
+            .iter()
+            .find(|(_, layer)| layer.id == team_id && layer.revision == revision)
+            .map(|(space, _)| (url, space))
+    }) else {
+        return Err(WenlanError::Conflict(
+            "sync the approved team Rules before proposing a change".into(),
+        ));
+    };
+    store
+        .spaces
+        .values()
+        .find_map(|share| {
+            let host = share.host.as_ref()?;
+            (host.url == *url && host.space == *space && rule_grant_matches(&store, host))
+                .then(|| (host.clone(), share.clone()))
+        })
+        .ok_or_else(|| WenlanError::NotFound("the team Rules share".into()))
+}
+
+/// Keep the last successful pull through network failures. A current team
+/// credential that is explicitly refused cannot keep its renderer layer.
+fn clear_team_rule_layer(
+    path: &Path,
+    url: &str,
+    key: &str,
+    space: Option<&str>,
+) -> Result<(), WenlanError> {
+    change_settings(path, |store| {
+        let current_key = match store.memberships.get(url) {
+            Some(membership) => membership.key == key,
+            None => store.spaces.values().any(|share| {
+                share
+                    .host
+                    .as_ref()
+                    .is_some_and(|host| host.url == url && host.key == key)
+            }),
+        };
+        if !current_key {
+            return (false, Ok(()));
+        }
+        let mut received = Ok(());
+        let mut changed = match space {
+            Some(space) => remove_cached_rule_scope(store, url, space),
+            None => {
+                received = received_rules::forget(path, url).map(|_| ());
+                store.team_rules.remove(url).is_some()
+            }
+        };
+        if let Some(membership) = store.memberships.get_mut(url) {
+            changed |= membership.rule_grants.is_none();
+            let grants = membership.rule_grants.get_or_insert_with(BTreeMap::new);
+            match space {
+                Some(space) => changed |= grants.remove(space).is_some(),
+                None => {
+                    changed |= !grants.is_empty();
+                    grants.clear();
+                }
+            }
+        }
+        (changed, received)
+    })?
+}
+
+/// Manual sync checks the member's grant before it requests a Space file
+/// list. Retire cached Rules even if that preflight refuses the sync.
+pub async fn team_space_grant_for_sync(
+    path: &Path,
+    url: &str,
+    key: &str,
+    space: &str,
+) -> Result<wenlan_types::team::TeamMe, WenlanError> {
+    let me = match remote::me_sync(url, key).await {
+        Ok(me) => me,
+        Err(error) => {
+            if matches!(
+                error,
+                remote::SyncError::Revoked(_) | remote::SyncError::Refused(_)
+            ) {
+                clear_team_rule_layer(path, url, key, None)?;
+            }
+            return Err(WenlanError::Validation(error.to_string()));
+        }
+    };
+    if !me.spaces.iter().any(|grant| grant.space == space) {
+        clear_team_rule_layer(path, url, key, Some(space))?;
+    }
+    Ok(me)
+}
+
+fn remove_cached_rule_scope(store: &mut SettingsStore, url: &str, space: &str) -> bool {
+    let Some(layers) = store.team_rules.get_mut(url) else {
+        return false;
+    };
+    let changed = layers.remove(space).is_some();
+    if layers.is_empty() {
+        store.team_rules.remove(url);
+    }
+    changed
+}
+
+fn remember_team_rule_pull(
+    path: &Path,
+    scope: &Scope,
+    host: &HostLink,
+    layer: Option<TeamRuleLayer>,
+) -> Result<(), WenlanError> {
+    change_settings(path, |store| {
+        // A leave or a rejoin under a new key may have won while pulling.
+        if store
+            .spaces
+            .get(&scope.key())
+            .and_then(|share| share.host.as_ref())
+            != Some(host)
+            || !rule_grant_matches(store, host)
+        {
+            return (false, ());
+        }
+        match layer {
+            Some(layer) => {
+                let layers = store.team_rules.entry(host.url.clone()).or_default();
+                if layers.get(&host.space).is_some_and(|before| {
+                    before.id == layer.id
+                        && before.name == layer.name
+                        && before.revision == layer.revision
+                        && before.project == layer.project
+                        && before.skills == layer.skills
+                        && before.proposal_decisions == layer.proposal_decisions
+                        && before.synced_at.get(..10) == layer.synced_at.get(..10)
+                }) {
+                    return (false, ());
+                }
+                layers.insert(host.space.clone(), layer);
+                (true, ())
+            }
+            None => (remove_cached_rule_scope(store, &host.url, &host.space), ()),
+        }
+    })
+}
+
+/// Follows every team this Wenlan is on now, as a pass does: a Space the
+/// team just opened to this person is synced from now on.
+pub async fn follow_teams_now(db: &MemoryDB, settings_path: &Path) {
+    follow::follow_teams(db, settings_path, false).await;
+}
+
+/// Receives each team's Rules again, as [`follow_teams_now`] does, and
+/// stops there: it renames and adds no Space, so a caller that stops
+/// waiting leaves nothing half done.
+pub async fn refresh_team_rules_now(db: &MemoryDB, settings_path: &Path) {
+    follow::follow_teams(db, settings_path, true).await;
+}
+
+/// The team servers this person is on, by url.
+pub fn memberships_at(path: &Path) -> Result<BTreeMap<String, Membership>, WenlanError> {
+    Ok(read_settings(path)?.memberships)
+}
+
+/// The teams this person is on, for showing: each server's address, the
+/// team as the server last said, and whether they own it. Never a key.
+pub fn membership_infos_at(
+    path: &Path,
+) -> Result<Vec<wenlan_types::team::TeamMembershipInfo>, WenlanError> {
+    let store = read_settings(path)?;
+    Ok(store
+        .memberships
+        .iter()
+        .map(|(url, membership)| wenlan_types::team::TeamMembershipInfo {
+            url: url.clone(),
+            team: store.teams.get(url).cloned(),
+            owner: membership.owner,
+            admin: membership.admin,
+            library_spaces: membership.library_spaces.clone(),
+        })
+        .collect())
+}
+
+/// The team each team Space here belongs to, by Space name: Spaces synced
+/// with a team server, and Spaces this computer hosts for its own team.
+/// `None` for a team whose name this computer does not know yet.
+pub fn team_names_by_space(path: &Path) -> Result<BTreeMap<String, Option<String>>, WenlanError> {
+    let store = read_settings(path)?;
+    let own_team = || -> Result<Option<String>, WenlanError> {
+        Ok(crate::team::read_team(&crate::team::team_path())?
+            .info()
+            .and_then(|info| info.name))
+    };
+    let mut out = BTreeMap::new();
+    for (space, settings) in &store.spaces {
+        let name = match (&settings.host, settings.hosted) {
+            (Some(link), _) => store
+                .teams
+                .get(&link.url)
+                .and_then(|team| team.name.clone()),
+            (None, true) => own_team()?,
+            (None, false) => continue,
+        };
+        out.insert(space.clone(), name.filter(|name| !name.trim().is_empty()));
+    }
+    Ok(out)
+}
+
+/// The Spaces this person shares with other people, each with the folder it
+/// is shared through: a Space synced with a team server or hosted for a
+/// team, and a Space shared by folder whose `space.json` lists a member other
+/// than this person (their own other computers share their id). A folder
+/// whose `space.json` is missing or cannot be read counts as shared: nothing
+/// says it is not. A folder only this person is in does not. When the folder
+/// does not answer in time, the copy this daemon last read stands in for a
+/// while ([`crate::folder_read::read_or_last`]).
+pub fn spaces_shared_with_others(path: &Path) -> Result<BTreeMap<String, PathBuf>, WenlanError> {
+    let store = read_settings(path)?;
+    let mut out = BTreeMap::new();
+    for (space, settings) in &store.spaces {
+        let folder = PathBuf::from(&settings.folder);
+        let shared = settings.host.is_some()
+            || settings.hosted
+            || match read_space_file_or_last(&folder) {
+                Ok(Some(file)) => file
+                    .members
+                    .iter()
+                    .any(|member| member.id != settings.member_id),
+                // No `space.json` where the settings say it is (an unplugged
+                // drive, a moved folder) tells nothing: only a file that can
+                // be read and lists nobody else is personal.
+                Ok(None) | Err(_) => true,
+            };
+        if shared {
+            out.insert(space.clone(), folder);
+        }
+    }
+    Ok(out)
+}
+
+/// The team this person owns on another computer: its server's url and
+/// their key. `None` when they own none.
+pub fn owned_team(path: &Path) -> Result<Option<(String, String)>, WenlanError> {
+    Ok(read_settings(path)?
+        .memberships
+        .into_iter()
+        .find(|(_, membership)| membership.owner)
+        .map(|(url, membership)| (url, membership.key)))
+}
+
+/// One team Space on one server, as [`SettingsStore::left`] names it.
+fn left_key(url: &str, space: &str) -> String {
+    format!("{url}\n{space}")
+}
+
+/// The same Space by its id on the server, which a rename there keeps.
+fn left_id_key(url: &str, id: &str) -> String {
+    format!("{url}\n\n{id}")
+}
+
+/// Whether this person stopped syncing the team Space `space` (with the
+/// server's `id` for it, when known) here: by its name, or by its id under
+/// any name it had.
+fn was_left(left: &BTreeSet<String>, url: &str, space: &str, id: Option<&str>) -> bool {
+    left.contains(&left_key(url, space))
+        || id.is_some_and(|id| left.contains(&left_id_key(url, id)))
 }
 
 impl SettingsStore {
-    fn entries(&mut self, scope: &Scope) -> (&mut BTreeMap<String, ShareSettings>, String) {
+    fn get(&self, scope: &Scope) -> Option<&ShareSettings> {
         match scope {
-            Scope::Space(name) => (&mut self.spaces, name.clone()),
-            Scope::Page(id) => (&mut self.pages, id.clone()),
+            Scope::Space(name) => self.spaces.get(name),
+            Scope::Page(id) => self.pages.get(id),
+            Scope::Library => self.library.as_ref(),
         }
     }
 
+    fn get_mut(&mut self, scope: &Scope) -> Option<&mut ShareSettings> {
+        match scope {
+            Scope::Space(name) => self.spaces.get_mut(name),
+            Scope::Page(id) => self.pages.get_mut(id),
+            Scope::Library => self.library.as_mut(),
+        }
+    }
+
+    fn insert(&mut self, scope: &Scope, settings: ShareSettings) {
+        match scope {
+            Scope::Space(name) => {
+                self.spaces.insert(name.clone(), settings);
+            }
+            Scope::Page(id) => {
+                self.pages.insert(id.clone(), settings);
+            }
+            Scope::Library => self.library = Some(settings),
+        }
+    }
+
+    fn remove(&mut self, scope: &Scope) -> Option<ShareSettings> {
+        match scope {
+            Scope::Space(name) => self.spaces.remove(name),
+            Scope::Page(id) => self.pages.remove(id),
+            Scope::Library => self.library.take(),
+        }
+    }
+
+    /// Spaces first, then pages, the library last: the passes of what has
+    /// its own folder run before the one that leaves them out.
     fn all(self) -> Vec<(Scope, ShareSettings)> {
         self.spaces
             .into_iter()
@@ -175,6 +816,7 @@ impl SettingsStore {
                     .into_iter()
                     .map(|(id, settings)| (Scope::Page(id), settings)),
             )
+            .chain(self.library.map(|settings| (Scope::Library, settings)))
             .collect()
     }
 }
@@ -204,9 +846,7 @@ fn read_settings(path: &Path) -> Result<SettingsStore, WenlanError> {
 
 /// This Wenlan's settings for `scope`, if it shares it.
 pub fn share_settings_at(path: &Path, scope: &Scope) -> Result<Option<ShareSettings>, WenlanError> {
-    let mut store = read_settings(path)?;
-    let (entries, key) = store.entries(scope);
-    Ok(entries.remove(&key))
+    Ok(read_settings(path)?.remove(scope))
 }
 
 /// Everything this Wenlan shares, Spaces first.
@@ -244,14 +884,78 @@ fn change_settings<T>(
     Ok(out)
 }
 
+/// This computer's id in a library folder, made once and kept beside the
+/// sharing settings: the library shared again from here (stopped and
+/// started, or another folder) is the same computer, so it stays the main
+/// one when it was.
+fn this_computer_id(settings_path: &Path) -> String {
+    let file = settings_path.with_file_name("this-computer-id");
+    if let Ok(id) = std::fs::read_to_string(&file) {
+        let id = id.trim();
+        if version::is_safe_id(id) && !id.is_empty() {
+            return id.to_string();
+        }
+    }
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    if let Err(error) = std::fs::write(&file, &id) {
+        log::warn!("[shared_space] this computer's id is not kept ({error})");
+    }
+    id
+}
+
 /// Stops sharing `scope` from here: this Wenlan forgets the folder and
 /// stops its passes. The pages here and everything in the folder stay as
 /// they are. Returns whether it was shared.
 pub fn leave_at(path: &Path, scope: &Scope) -> Result<bool, WenlanError> {
     change_settings(path, |store| {
-        let (entries, key) = store.entries(scope);
-        let removed = entries.remove(&key).is_some();
-        (removed, removed)
+        let removed = store.remove(scope);
+        if let Some(host) = removed.as_ref().and_then(|settings| settings.host.as_ref()) {
+            store.left.insert(left_key(&host.url, &host.space));
+            remove_cached_rule_scope(store, &host.url, &host.space);
+            if let Some(id) = &host.space_id {
+                store.left.insert(left_id_key(&host.url, id));
+            }
+        }
+        (removed.is_some(), removed.is_some())
+    })
+}
+
+/// Moves what this Wenlan remembers of the Space `from` to `to`: the Space
+/// was renamed here, and it keeps its folder, member and team server.
+/// Returns whether it was shared. Refused when `to` is shared already.
+pub fn rename_share(path: &Path, from: &str, to: &str) -> Result<bool, WenlanError> {
+    if from == to {
+        return Ok(false);
+    }
+    change_settings(path, |store| {
+        if store.spaces.contains_key(to) {
+            return (
+                false,
+                Err(WenlanError::Validation(format!(
+                    "{to} is shared from here already"
+                ))),
+            );
+        }
+        match store.spaces.remove(from) {
+            Some(settings) => {
+                store.spaces.insert(to.to_string(), settings);
+                (true, Ok(true))
+            }
+            None => (false, Ok(false)),
+        }
+    })?
+}
+
+/// Forgets that this person left `space` on the server at `url`: they
+/// joined it again.
+fn rejoined(path: &Path, host: &HostLink) -> Result<(), WenlanError> {
+    change_settings(path, |store| {
+        let by_name = store.left.remove(&left_key(&host.url, &host.space));
+        let by_id = host
+            .space_id
+            .as_deref()
+            .is_some_and(|id| store.left.remove(&left_id_key(&host.url, id)));
+        (by_name || by_id, ())
     })
 }
 
@@ -263,26 +967,84 @@ pub fn join_at(
     folder: &Path,
     member_name: &str,
 ) -> Result<ShareSettings, WenlanError> {
+    join_as(path, scope, folder, member_name, None)
+}
+
+/// [`join_at`], joining as `member_id` when this Wenlan does not share
+/// `scope` yet: the person's own other computer, already a member of the
+/// folder, or the id a team server gave. A share that already has another
+/// member id is refused: what it remembers was written as that member.
+pub fn join_as(
+    path: &Path,
+    scope: &Scope,
+    folder: &Path,
+    member_name: &str,
+    member_id: Option<&str>,
+) -> Result<ShareSettings, WenlanError> {
+    if let Some(id) = member_id {
+        if !version::is_safe_id(id) {
+            return Err(WenlanError::Validation(format!("{id} is not a member id")));
+        }
+    }
     let folder = folder.to_string_lossy().into_owned();
     change_settings(path, |store| {
-        let (entries, key) = store.entries(scope);
-        let settings = match entries.get(&key) {
-            Some(existing) => ShareSettings {
-                member_id: existing.member_id.clone(),
-                member_name: member_name.to_string(),
-                folder: folder.clone(),
-            },
+        let settings = match store.get(scope) {
+            Some(existing) => {
+                if member_id.is_some_and(|id| id != existing.member_id) {
+                    return (
+                        false,
+                        Err(WenlanError::Validation(
+                            "this is shared from here as another member already; stop sharing it first"
+                                .into(),
+                        )),
+                    );
+                }
+                ShareSettings {
+                    member_name: member_name.to_string(),
+                    folder: folder.clone(),
+                    ..existing.clone()
+                }
+            }
             None => ShareSettings {
-                member_id: uuid::Uuid::new_v4().simple().to_string(),
+                member_id: member_id
+                    .map(str::to_string)
+                    .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string()),
                 member_name: member_name.to_string(),
                 folder,
+                host: None,
+                read_only: false,
+                hosted: false,
+                device_id: String::new(),
             },
         };
-        let changed = entries.get(&key) != Some(&settings);
-        if changed {
-            entries.insert(key, settings.clone());
+        let mut settings = settings;
+        if matches!(scope, Scope::Library) && settings.device_id.is_empty() {
+            settings.device_id = this_computer_id(path);
         }
-        (changed, settings)
+        let changed = store.get(scope) != Some(&settings);
+        if changed {
+            store.insert(scope, settings.clone());
+        }
+        (changed, Ok(settings))
+    })?
+}
+
+/// Changes what this Wenlan remembers of `scope` beside its folder and
+/// member (the team server, read only, hosted). Returns the settings, or
+/// `None` when it does not share `scope`.
+pub fn update_share(
+    path: &Path,
+    scope: &Scope,
+    change: impl FnOnce(&mut ShareSettings),
+) -> Result<Option<ShareSettings>, WenlanError> {
+    change_settings(path, |store| {
+        let Some(settings) = store.get_mut(scope) else {
+            return (false, None);
+        };
+        let before = settings.clone();
+        change(settings);
+        let after = settings.clone();
+        (before != after, Some(after))
     })
 }
 
@@ -303,27 +1065,85 @@ pub struct SpaceFile {
     /// The shared page's id when the folder shares one page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<String>,
+    /// The folder shares the whole library ([`Scope::Library`]); `space` is
+    /// then a name for showing only.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub library: bool,
     pub members: Vec<SpaceMember>,
+    /// The computers of a library folder, each added once by the computer
+    /// itself (never rewritten, so a sync tool sees no conflicting copies).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<SpaceDevice>,
+    /// The id of the computer that writes the phone read copy, takes the
+    /// inbox and runs background AI page writing. The first computer to
+    /// share the library; changed by the person.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub main_device: String,
+}
+
+/// A computer of a shared library.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SpaceDevice {
+    pub id: String,
+    pub name: String,
 }
 
 impl SpaceFile {
     /// What the folder shares, with `space` naming the Space here.
     fn scope_check(&self, scope: &Scope) -> Result<(), String> {
         match (scope, self.page.as_deref()) {
+            (Scope::Library, None) if self.library => return Ok(()),
+            (Scope::Library, _) => {
+                return Err("it shares a Space or a page, not the library".into())
+            }
+            _ if self.library => {
+                return Err("it shares the whole library, not a Space or a page".into())
+            }
+            _ => {}
+        }
+        match (scope, self.page.as_deref()) {
             (Scope::Space(_), None) => Ok(()),
             (Scope::Page(id), Some(page)) if page == id => Ok(()),
             (Scope::Space(_), Some(_)) => Err("it shares one page, not a Space".into()),
             (Scope::Page(_), None) => Err("it shares a whole Space, not this page".into()),
             (Scope::Page(_), Some(_)) => Err("it shares another page".into()),
+            (Scope::Library, _) => unreachable!("a library scope is decided above"),
         }
     }
 }
 
 /// `space.json` of `folder`: `None` when the folder has none. A file this
 /// code cannot read is an error.
+///
+/// The folder may be on a cloud drive whose `open` never returns, so the read
+/// gives up after [`crate::folder_read::FOLDER_READ_WAIT`] with a `TimedOut`
+/// error ([`crate::folder_read`]): a caller treats that as it treats any file
+/// it cannot read. It is always what the folder answered, never an earlier
+/// copy, so a caller may write it back.
 pub fn read_space_file(folder: &Path) -> Result<Option<SpaceFile>, WenlanError> {
     let path = folder.join(SPACE_FILE);
-    let file = match std::fs::read(&path) {
+    parse_space_file(
+        &path,
+        crate::folder_read::read(&path, crate::folder_read::FOLDER_READ_WAIT),
+    )
+}
+
+/// [`read_space_file`], or the copy this daemon last read when the folder
+/// does not answer in time ([`crate::folder_read::read_or_last`]). Only for
+/// saying whether a Space is shared and who is in it; never written back.
+fn read_space_file_or_last(folder: &Path) -> Result<Option<SpaceFile>, WenlanError> {
+    let path = folder.join(SPACE_FILE);
+    parse_space_file(
+        &path,
+        crate::folder_read::read_or_last(&path, crate::folder_read::FOLDER_READ_WAIT),
+    )
+}
+
+fn parse_space_file(
+    path: &Path,
+    read: std::io::Result<Vec<u8>>,
+) -> Result<Option<SpaceFile>, WenlanError> {
+    let file = match read {
         Ok(bytes) => serde_json::from_slice::<SpaceFile>(&bytes).map_err(|error| {
             WenlanError::Validation(format!("{} is not a shared Space: {error}", path.display()))
         })?,
@@ -359,10 +1179,13 @@ pub fn ensure_space_file(
             format: FORMAT,
             space: name.to_string(),
             page: match scope {
-                Scope::Space(_) => None,
+                Scope::Space(_) | Scope::Library => None,
                 Scope::Page(id) => Some(id.clone()),
             },
+            library: matches!(scope, Scope::Library),
             members: Vec::new(),
+            devices: Vec::new(),
+            main_device: String::new(),
         },
     };
     file.scope_check(scope).map_err(|reason| {
@@ -372,9 +1195,11 @@ pub fn ensure_space_file(
         ))
     })?;
     let before = file.clone();
-    match file.members.iter_mut().find(|member| member.id == me.id) {
-        Some(member) => member.name = me.name.clone(),
-        None => file.members.push(me.clone()),
+    // An entry already there keeps its name: two computers of one person
+    // share the id and may have different profile names, and a pass must
+    // not rename them back and forth. A real rename is `rename_space_member`.
+    if !file.members.iter().any(|member| member.id == me.id) {
+        file.members.push(me.clone());
     }
     if file != before || !path.exists() {
         let mut tmp = tempfile::NamedTempFile::new_in(folder)?;
@@ -384,6 +1209,42 @@ pub fn ensure_space_file(
             .map_err(|error| WenlanError::Io(error.error))?;
     }
     Ok(file)
+}
+
+/// Sets `me`'s name in the folder's `space.json`, which must be there
+/// already: the person changed the name others see.
+pub fn rename_space_member(folder: &Path, me: &SpaceMember) -> Result<(), WenlanError> {
+    add_space_members(folder, std::slice::from_ref(me))
+}
+
+/// Adds `members` (or their new names) to the folder's `space.json`, which
+/// must be there already. Members not named stay. For a team server, which
+/// lists everyone who can use a Space it hosts.
+pub fn add_space_members(folder: &Path, members: &[SpaceMember]) -> Result<(), WenlanError> {
+    use std::io::Write;
+    let path = folder.join(SPACE_FILE);
+    let Some(mut file) = read_space_file(folder)? else {
+        return Err(WenlanError::NotFound(format!("{}", path.display())));
+    };
+    let before = file.clone();
+    for wanted in members {
+        match file
+            .members
+            .iter_mut()
+            .find(|member| member.id == wanted.id)
+        {
+            Some(member) => member.name = wanted.name.clone(),
+            None => file.members.push(wanted.clone()),
+        }
+    }
+    if file != before {
+        let mut tmp = tempfile::NamedTempFile::new_in(folder)?;
+        tmp.write_all((serde_json::to_string_pretty(&file)? + "\n").as_bytes())?;
+        tmp.flush()?;
+        tmp.persist(&path)
+            .map_err(|error| WenlanError::Io(error.error))?;
+    }
+    Ok(())
 }
 
 // ===== What this Wenlan last held of each page =====
@@ -403,10 +1264,86 @@ struct Held {
     /// was written for the others.
     #[serde(default)]
     version: Option<i64>,
+    /// The library: the page's Space here at that point (`""` is Unfiled).
+    /// A Space renamed or deleted here moves its pages without a new page
+    /// version; this tells that move from one still to be taken.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    space: Option<String>,
+}
+
+/// Exact version hashes the host has published in the current page stay.
+/// A member-supplied stay token alone cannot authorize a file: this receipt is
+/// minted only by the hosted sync pass after validating its lineage.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub(crate) struct MemberViewReceipt {
+    pub stay: String,
+    pub hashes: HashSet<String>,
+    /// For a page deleted here: the one archive verified as its final
+    /// version in this stay. Only it is served, and only it stands in for
+    /// the deletion ID; an older archive from the same stay never does.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub final_archive: Option<String>,
+}
+
+fn member_view_receipts_key(space: &str) -> String {
+    format!("shared_space.member_view_receipts:{space}")
 }
 
 fn held_key(key: &str) -> String {
     format!("shared_space.held:{key}")
+}
+
+/// What was held is of the folder it was held with: shared again through
+/// another folder (moved, or chosen again), this Wenlan starts over there,
+/// comparing by content as a first pass does. Without it every page here
+/// would read as in step with versions the new folder does not have, and
+/// nothing would be written there.
+pub(super) async fn forget_held_of_other_folder(
+    db: &MemoryDB,
+    held_key: &str,
+    folder: &Path,
+) -> Result<(), WenlanError> {
+    let marker = format!("{held_key}.folder");
+    let folder = folder.to_string_lossy().to_string();
+    match db.get_app_metadata(&marker).await? {
+        Some(known) if known == folder => return Ok(()),
+        Some(_) => {
+            log::info!("[shared_space] {held_key}: shared through another folder; starting over");
+            db.set_app_metadata(held_key, "{}").await?;
+        }
+        None => {}
+    }
+    db.set_app_metadata(&marker, &folder).await
+}
+
+/// The Space a library page is kept in here, as [`Held::space`] holds it.
+fn held_space(page: &Page) -> String {
+    named_space(page.space.as_deref()).unwrap_or("").to_string()
+}
+
+/// Whether `version` is `ancestor` or comes after it: `ancestor` is on its
+/// line of parents (or merged into it). A parent whose file cannot be read
+/// still names its sha, so a version can be known to come after one that is
+/// not in the folder this pass.
+fn comes_after(versions: &[PageVersion], version: &PageVersion, ancestor: &str) -> bool {
+    let mut seen = HashSet::new();
+    let mut todo = vec![version];
+    while let Some(at) = todo.pop() {
+        if at.sha == ancestor {
+            return true;
+        }
+        for parent in at.meta.parent.iter().chain(at.meta.merged.iter()) {
+            if parent == ancestor {
+                return true;
+            }
+            if seen.insert(parent.as_str()) {
+                if let Some(next) = versions.iter().find(|v| &v.sha == parent) {
+                    todo.push(next);
+                }
+            }
+        }
+    }
+    false
 }
 
 async fn read_held(db: &MemoryDB, key: &str) -> Result<BTreeMap<String, Held>, WenlanError> {
@@ -420,6 +1357,24 @@ async fn read_held(db: &MemoryDB, key: &str) -> Result<BTreeMap<String, Held>, W
     }))
 }
 
+/// Page identities the old host may have sent on this folder. The folder
+/// witness keeps receipts for a different share of the same name out.
+pub async fn held_hosted_page_ids(
+    db: &MemoryDB,
+    space: &str,
+    folder: &Path,
+) -> Result<impl Iterator<Item = String>, WenlanError> {
+    let marker = format!("{}.folder", held_key(space));
+    let matched =
+        db.get_app_metadata(&marker).await?.as_deref() == Some(folder.to_string_lossy().as_ref());
+    let held = if matched {
+        read_held(db, space).await?
+    } else {
+        BTreeMap::new()
+    };
+    Ok(held.into_keys())
+}
+
 // ===== One pass at a time, and the last result =====
 
 #[derive(Default)]
@@ -427,6 +1382,43 @@ struct SpaceRun {
     /// Held through a pass: the route waits for it, the daemon's poll skips.
     lock: tokio::sync::Mutex<()>,
     last: std::sync::Mutex<Option<SharedSyncRun>>,
+    /// The pass running now: pages done of all it goes through.
+    progress: std::sync::Mutex<Option<wenlan_types::shared_space::SharedSyncProgress>>,
+}
+
+/// Keeps a running pass's progress where its status reads it, and clears
+/// it when the pass ends, however it ends.
+struct Progress(Arc<SpaceRun>);
+
+impl Progress {
+    fn start(settings_path: &Path, key: &str, total: usize) -> Self {
+        let progress = Progress(space_run(settings_path, key));
+        progress.set(0, total);
+        progress
+    }
+
+    fn set(&self, done: usize, total: usize) {
+        let clamp = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
+        *self
+            .0
+            .progress
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) =
+            Some(wenlan_types::shared_space::SharedSyncProgress {
+                done: clamp(done),
+                total: clamp(total),
+            });
+    }
+}
+
+impl Drop for Progress {
+    fn drop(&mut self) {
+        *self
+            .0
+            .progress
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
 }
 
 /// One entry per shared Space or page of each Wenlan (its settings file).
@@ -444,8 +1436,36 @@ fn space_run(settings_path: &Path, key: &str) -> Arc<SpaceRun> {
 /// How a pass ended.
 enum Outcome {
     Done(SharedSyncCounts),
-    Paused(String),
+    Paused(SyncPause),
     Failed(String),
+}
+
+#[derive(Clone)]
+struct SyncPause {
+    reason: String,
+    refused_proposals: Vec<String>,
+}
+
+impl From<String> for SyncPause {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            refused_proposals: Vec::new(),
+        }
+    }
+}
+
+impl From<remote::SyncError> for SyncPause {
+    fn from(error: remote::SyncError) -> Self {
+        let refused_proposals = match &error {
+            remote::SyncError::OutdatedHost(ids) => ids.clone(),
+            _ => Vec::new(),
+        };
+        Self {
+            reason: error.to_string(),
+            refused_proposals,
+        }
+    }
 }
 
 /// Keeps `outcome` as the Space's last pass. A pause or a failure is logged
@@ -465,22 +1485,37 @@ fn finish(run: &SpaceRun, space: &str, outcome: Outcome) -> SharedSyncRun {
             {
                 log::info!("[shared_space] {space}: syncing again");
             }
+            let held_back = (counts.held_back > 0).then(|| {
+                let reason = format!(
+                    "{} pages that the other computer archived were left as they are: \
+                     that is most of the library. Check the other computer, then sync again",
+                    counts.held_back
+                );
+                if before.as_ref().and_then(|run| run.held_back.as_ref()) != Some(&reason) {
+                    log::warn!("[shared_space] {space}: {reason}");
+                }
+                reason
+            });
             SharedSyncRun {
                 at,
                 counts,
                 paused: None,
+                refused_proposals: Vec::new(),
                 error: None,
+                held_back,
             }
         }
-        Outcome::Paused(reason) => {
-            if before.as_ref().and_then(|run| run.paused.as_ref()) != Some(&reason) {
-                log::warn!("[shared_space] {space} paused: {reason}");
+        Outcome::Paused(pause) => {
+            if before.as_ref().and_then(|run| run.paused.as_ref()) != Some(&pause.reason) {
+                log::warn!("[shared_space] {space} paused: {}", pause.reason);
             }
             SharedSyncRun {
                 at,
                 counts: SharedSyncCounts::default(),
-                paused: Some(reason),
+                paused: Some(pause.reason),
+                refused_proposals: pause.refused_proposals,
                 error: None,
+                held_back: None,
             }
         }
         Outcome::Failed(error) => {
@@ -491,7 +1526,9 @@ fn finish(run: &SpaceRun, space: &str, outcome: Outcome) -> SharedSyncRun {
                 at,
                 counts: SharedSyncCounts::default(),
                 paused: None,
+                refused_proposals: Vec::new(),
                 error: Some(error),
+                held_back: None,
             }
         }
     };
@@ -506,21 +1543,67 @@ pub fn share_status_at(
     settings_path: &Path,
     scope: &Scope,
 ) -> Result<Option<SharedSyncStatus>, WenlanError> {
-    let Some(settings) = share_settings_at(settings_path, scope)? else {
+    let mut store = read_settings(settings_path)?;
+    let teams = std::mem::take(&mut store.teams);
+    let Some(settings) = store.remove(scope) else {
         return Ok(None);
     };
-    Ok(Some(status_of(settings_path, scope, settings)))
+    let team = team_of(settings_path, &teams, &settings);
+    Ok(Some(status_of(settings_path, scope, settings, team)))
 }
 
-fn status_of(settings_path: &Path, scope: &Scope, settings: ShareSettings) -> SharedSyncStatus {
-    let last = space_run(settings_path, &scope.key())
+/// The team a share belongs to: the one its server last named, or the team
+/// this Wenlan hosts (its member list beside the settings).
+fn team_of(
+    settings_path: &Path,
+    teams: &BTreeMap<String, wenlan_types::team::TeamInfo>,
+    settings: &ShareSettings,
+) -> Option<wenlan_types::team::TeamInfo> {
+    match &settings.host {
+        Some(host) => teams.get(&host.url).cloned(),
+        None if settings.hosted => settings_path
+            .parent()
+            .map(|root| root.join(crate::team::TEAM_FILE))
+            .and_then(|path| crate::team::read_team(&path).ok())
+            .and_then(|file| file.info()),
+        None => None,
+    }
+}
+
+fn status_of(
+    settings_path: &Path,
+    scope: &Scope,
+    settings: ShareSettings,
+    team: Option<wenlan_types::team::TeamInfo>,
+) -> SharedSyncStatus {
+    let run = space_run(settings_path, &scope.key());
+    let last = run
         .last
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
         .clone();
-    let members = read_space_file(Path::new(&settings.folder))
-        .ok()
-        .flatten()
+    let progress = *run
+        .progress
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner());
+    let space_folder = folder_for(scope, &settings.folder);
+    let space_file = read_space_file_or_last(&space_folder).ok().flatten();
+    let folder_not_reachable = crate::folder_read::not_reachable(&space_folder.join(SPACE_FILE));
+    let library = matches!(scope, Scope::Library);
+    let (devices, main_device) = match (&space_file, library) {
+        (Some(file), true) => (
+            file.devices
+                .iter()
+                .map(|device| wenlan_types::shared_space::SharedDevice {
+                    id: device.id.clone(),
+                    name: device.name.clone(),
+                })
+                .collect(),
+            Some(file.main_device.clone()).filter(|id| !id.is_empty()),
+        ),
+        _ => (Vec::new(), None),
+    };
+    let members = space_file
         .map(|file| file.members)
         .filter(|members| !members.is_empty())
         .unwrap_or_else(|| {
@@ -533,11 +1616,17 @@ fn status_of(settings_path: &Path, scope: &Scope, settings: ShareSettings) -> Sh
         kind: match scope {
             Scope::Space(_) => wenlan_types::shared_space::SharedKind::Space,
             Scope::Page(_) => wenlan_types::shared_space::SharedKind::Page,
+            Scope::Library => wenlan_types::shared_space::SharedKind::Library,
         },
         target: match scope {
             Scope::Space(name) | Scope::Page(name) => name.clone(),
+            Scope::Library => "library".to_string(),
         },
         folder: settings.folder,
+        host: settings.host.map(|host| host.url),
+        team,
+        read_only: settings.read_only,
+        hosted: settings.hosted,
         member_id: settings.member_id,
         member_name: settings.member_name,
         members: members
@@ -548,26 +1637,66 @@ fn status_of(settings_path: &Path, scope: &Scope, settings: ShareSettings) -> Sh
             })
             .collect(),
         last,
+        devices,
+        main_device,
+        this_device: (library && !settings.device_id.is_empty())
+            .then(|| settings.device_id.clone()),
+        reading_copy_error: if library {
+            library::reading_copy_error(settings_path)
+        } else {
+            None
+        },
+        progress,
+        folder_not_reachable,
     }
 }
 
 /// Everything this Wenlan shares, with each one's members and last pass.
 pub fn share_statuses_at(settings_path: &Path) -> Result<Vec<SharedSyncStatus>, WenlanError> {
-    Ok(shares_at(settings_path)?
+    let mut store = read_settings(settings_path)?;
+    let teams = std::mem::take(&mut store.teams);
+    Ok(store
+        .all()
         .into_iter()
-        .map(|(scope, settings)| status_of(settings_path, &scope, settings))
+        .map(|(scope, settings)| {
+            let team = team_of(settings_path, &teams, &settings);
+            status_of(settings_path, &scope, settings, team)
+        })
         .collect())
+}
+
+/// Remembers which team the server at `url` is for, as it just said.
+pub fn remember_team(
+    path: &Path,
+    url: &str,
+    team: &wenlan_types::team::TeamInfo,
+) -> Result<(), WenlanError> {
+    change_settings(path, |store| {
+        if store.teams.get(url) == Some(team) {
+            return (false, ());
+        }
+        store.teams.insert(url.to_string(), team.clone());
+        (true, ())
+    })
 }
 
 /// What a folder shares, for joining it: `None` when it shares nothing yet.
 pub fn peek_folder(
     folder: &Path,
 ) -> Result<Option<wenlan_types::shared_space::SharedFolder>, WenlanError> {
-    let Some(file) = read_space_file(folder)? else {
-        return Ok(None);
+    // A library keeps its engine files in a subfolder of the folder the
+    // person chose.
+    let file = match read_space_file(folder)? {
+        Some(file) => file,
+        None => match read_space_file(&library::engine_folder(folder)) {
+            Ok(Some(file)) if file.library => file,
+            _ => return Ok(None),
+        },
     };
     Ok(Some(wenlan_types::shared_space::SharedFolder {
-        kind: if file.page.is_some() {
+        kind: if file.library {
+            wenlan_types::shared_space::SharedKind::Library
+        } else if file.page.is_some() {
             wenlan_types::shared_space::SharedKind::Page
         } else {
             wenlan_types::shared_space::SharedKind::Space
@@ -597,6 +1726,14 @@ pub struct SyncTarget<'a> {
     pub settings_path: &'a Path,
     /// The pages folder, so applied pages get their file too.
     pub knowledge_path: Option<&'a Path>,
+    /// Join as this member (see [`join_as`]): the person's own other
+    /// computer, or the id a team server gave.
+    pub member_id: Option<&'a str>,
+    /// Sync through this team server; `folder` is then this Wenlan's copy of
+    /// its folder ([`remote::mirror_folder`]).
+    pub host: Option<HostLink>,
+    /// Confirmed tool-file proposal versions eligible for refusal recovery.
+    pub rules_edit_proposals: &'a [String],
 }
 
 /// One sync pass of `target.scope` with its folder (see the module docs),
@@ -621,6 +1758,7 @@ pub async fn sync_space(
             }
             Scope::Space(space.to_string())
         }
+        Scope::Library => Scope::Library,
         Scope::Page(id) => {
             if !version::is_safe_id(id) {
                 return Err(WenlanError::Validation(format!(
@@ -672,26 +1810,235 @@ pub async fn sync_space(
             target.folder.display()
         )));
     }
+    if target.host.is_none() {
+        if let Some(id) = target.member_id {
+            // Joining as a member already in the folder: one of this
+            // person's other computers.
+            let already = share_settings_at(target.settings_path, &scope)?.is_some();
+            let folder = folder_for(&scope, &target.folder.to_string_lossy());
+            let listed = tokio::task::spawn_blocking(move || read_space_file(&folder))
+                .await
+                .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))??
+                .is_some_and(|file| file.members.iter().any(|member| member.id == id));
+            if !already && !listed {
+                return Err(WenlanError::Validation(format!(
+                    "{id} is not a member of {}",
+                    target.folder.display()
+                )));
+            }
+        }
+    }
     let key = scope.key();
     let run = space_run(target.settings_path, &key);
     let _pass = run.lock.lock().await;
     let result = async {
-        let settings = join_at(target.settings_path, &scope, target.folder, member_name)?;
+        let mut settings = join_as(
+            target.settings_path,
+            &scope,
+            target.folder,
+            member_name,
+            target.member_id,
+        )?;
+        if let Some(host) = target.host.clone() {
+            rejoined(target.settings_path, &host)?;
+            settings = update_share(target.settings_path, &scope, |settings| {
+                settings.host = Some(host);
+            })?
+            .unwrap_or(settings);
+        }
         if let Scope::Space(space) = &scope {
             stop_page_shares_in(db, target.settings_path, space).await?;
         }
-        pass(db, &scope, &settings, target.knowledge_path).await
+        run_pass(
+            db,
+            &scope,
+            settings,
+            target.settings_path,
+            target.knowledge_path,
+            false,
+            target.rules_edit_proposals,
+        )
+        .await
     }
     .await;
-    finish(
-        &run,
-        &key,
-        match &result {
-            Ok(counts) => Outcome::Done(*counts),
-            Err(error) => Outcome::Failed(error.to_string()),
+    match result {
+        Ok(Ok(counts)) => {
+            finish(&run, &key, Outcome::Done(counts));
+            Ok(counts)
+        }
+        Ok(Err(pause)) => {
+            let error = if pause.refused_proposals.is_empty() {
+                WenlanError::Validation(pause.reason.clone())
+            } else {
+                WenlanError::TeamRulesProposalRefused {
+                    proposal_ids: pause.refused_proposals.clone(),
+                }
+            };
+            finish(&run, &key, Outcome::Paused(pause));
+            Err(error)
+        }
+        Err(error) => {
+            finish(&run, &key, Outcome::Failed(error.to_string()));
+            Err(error)
+        }
+    }
+}
+
+/// One pass of `scope`, with the team server's pull before it and push
+/// after it when the Space syncs through one. `Ok(Err(reason))` when it is
+/// paused: the server or the folder cannot be reached, nothing was
+/// changed here. `automatic` passes also wait for the folder to be whole
+/// ([`ready`]).
+async fn run_pass(
+    db: &MemoryDB,
+    scope: &Scope,
+    mut settings: ShareSettings,
+    settings_path: &Path,
+    knowledge_path: Option<&Path>,
+    automatic: bool,
+    rules_edit_proposals: &[String],
+) -> Result<Result<SharedSyncCounts, SyncPause>, WenlanError> {
+    let folder = folder_for(scope, &settings.folder);
+    if matches!(scope, Scope::Library) {
+        // Two computers that each started a library in the same folder
+        // (the second one before its cloud drive had downloaded the first
+        // one's) come together in one: the library of the smallest member
+        // id, which every computer picks alike. This one takes that id;
+        // its pages go into that library next, nothing is deleted.
+        let engine = folder.clone();
+        let one = tokio::task::spawn_blocking(move || read_space_file(&engine))
+            .await
+            .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))?;
+        if let Ok(Some(file)) = one {
+            let ids: Vec<&str> = file.members.iter().map(|m| m.id.as_str()).collect();
+            if let Some(id) = ids
+                .iter()
+                .min()
+                .filter(|_| !ids.contains(&settings.member_id.as_str()))
+            {
+                log::info!("[shared_space] library: the folder holds another computer's library; joining it");
+                let id = id.to_string();
+                if let Some(now) = update_share(settings_path, scope, |settings| {
+                    settings.member_id = id.clone();
+                })? {
+                    settings = now;
+                }
+            }
+        }
+    }
+    let listed = match settings.host.clone() {
+        None => None,
+        Some(host) => match remote::pull(&host, &folder).await {
+            Err(reason) => {
+                clear_rule_layer_if_refused(settings_path, &host, &reason)?;
+                return Ok(Err(reason.into()));
+            }
+            Ok((listed, layer)) => {
+                remember_team_rule_pull(settings_path, scope, &host, layer)?;
+                let read_only = listed.access == wenlan_types::team::TeamAccess::Read;
+                if read_only != settings.read_only {
+                    if let Some(now) = update_share(settings_path, scope, |settings| {
+                        settings.read_only = read_only;
+                    })? {
+                        settings = now;
+                    }
+                }
+                Some((host, listed))
+            }
         },
-    );
-    result
+    };
+    if automatic {
+        if let Err(reason) = ready(db, scope, &settings).await {
+            return Ok(Err(reason.into()));
+        }
+    }
+    if settings.hosted {
+        if let Scope::Space(space) = scope {
+            if crate::rulesync_personal::enabled() {
+                let path = settings_path.to_path_buf();
+                let scope = space.clone();
+                tokio::task::spawn_blocking(move || {
+                    rulesync_team::ensure_hosted_master(&path, &scope)
+                })
+                .await
+                .map_err(|error| WenlanError::Generic(format!("team Rules task: {error}")))??;
+            }
+            list_team_members(settings_path, &folder, space).await;
+        }
+    }
+    let edit_settle = if automatic { EDIT_SETTLE_SECS } else { 0 };
+    let deleted_pages = listed
+        .as_ref()
+        .map(|(_, listed)| listed.deleted_pages.as_slice())
+        .unwrap_or_default();
+    let counts = pass(
+        db,
+        scope,
+        &settings,
+        settings_path,
+        knowledge_path,
+        edit_settle,
+        deleted_pages,
+    )
+    .await?;
+    if matches!(scope, Scope::Library) {
+        library::main_jobs(db, settings_path, &settings, &counts).await;
+    }
+    if let Some((host, listed)) = listed {
+        if let Err(reason) = remote::push(
+            &host,
+            &folder,
+            &settings.member_id,
+            &listed,
+            rules_edit_proposals,
+        )
+        .await
+        {
+            clear_rule_layer_if_refused(settings_path, &host, &reason)?;
+            return Ok(Err(reason.into()));
+        }
+    }
+    Ok(Ok(counts))
+}
+
+fn clear_rule_layer_if_refused(
+    settings_path: &Path,
+    host: &HostLink,
+    reason: &remote::SyncError,
+) -> Result<(), WenlanError> {
+    match reason {
+        remote::SyncError::Revoked(_) => {
+            clear_team_rule_layer(settings_path, &host.url, &host.key, None)
+        }
+        remote::SyncError::Refused(_) => {
+            clear_team_rule_layer(settings_path, &host.url, &host.key, Some(&host.space))
+        }
+        remote::SyncError::Unavailable(_) | remote::SyncError::OutdatedHost(_) => Ok(()),
+    }
+}
+
+/// A Space this Wenlan hosts: lists everyone who can use it in its
+/// `space.json` before the pass (see `crate::team`).
+async fn list_team_members(settings_path: &Path, folder: &Path, space: &str) {
+    let team = settings_path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .join(crate::team::TEAM_FILE);
+    let folder = folder.to_path_buf();
+    let space = space.to_string();
+    let done = tokio::task::spawn_blocking(move || {
+        let members = crate::team::read_team(&team)?.members;
+        if folder.join(SPACE_FILE).exists() {
+            crate::team::list_members_in_space_file(&folder, &space, &members)?;
+        }
+        Ok::<(), WenlanError>(())
+    })
+    .await;
+    match done {
+        Ok(Ok(())) => {}
+        Ok(Err(error)) => log::warn!("[shared_space] team members not listed: {error}"),
+        Err(error) => log::warn!("[shared_space] team members not listed: {error}"),
+    }
 }
 
 /// Stops sharing alone the pages of `space`, now that the whole Space is
@@ -727,7 +2074,9 @@ pub async fn sync_shared_spaces(
     settings_path: &Path,
     knowledge_path: Option<&Path>,
     person_name: Option<&str>,
+    rules_edit_proposals: &[String],
 ) -> Vec<(String, SharedSyncRun)> {
+    follow::follow_teams(db, settings_path, false).await;
     let shares = match shares_at(settings_path) {
         Ok(shares) => shares,
         Err(error) => {
@@ -747,18 +2096,41 @@ pub async fn sync_shared_spaces(
             log::debug!("[shared_space] {key}: a pass is already running");
             continue;
         };
-        if let Some(name) = person_name.filter(|name| *name != settings.member_name) {
-            match join_at(settings_path, &scope, Path::new(&settings.folder), name) {
+        // A team server's member is named by the server.
+        if let Some(name) = person_name
+            .filter(|name| *name != settings.member_name)
+            .filter(|_| settings.host.is_none())
+        {
+            let renamed = join_at(settings_path, &scope, Path::new(&settings.folder), name)
+                .and_then(|renamed| {
+                    rename_space_member(
+                        &folder_for(&scope, &renamed.folder),
+                        &SpaceMember {
+                            id: renamed.member_id.clone(),
+                            name: renamed.member_name.clone(),
+                        },
+                    )?;
+                    Ok(renamed)
+                });
+            match renamed {
                 Ok(renamed) => settings = renamed,
                 Err(error) => log::warn!("[shared_space] {key}: name not changed: {error}"),
             }
         }
-        let outcome = match ready(db, &scope, &settings).await {
-            Err(reason) => Outcome::Paused(reason),
-            Ok(()) => match pass(db, &scope, &settings, knowledge_path).await {
-                Ok(counts) => Outcome::Done(counts),
-                Err(error) => Outcome::Failed(error.to_string()),
-            },
+        let outcome = match run_pass(
+            db,
+            &scope,
+            settings,
+            settings_path,
+            knowledge_path,
+            true,
+            rules_edit_proposals,
+        )
+        .await
+        {
+            Ok(Ok(counts)) => Outcome::Done(counts),
+            Ok(Err(reason)) => Outcome::Paused(reason),
+            Err(error) => Outcome::Failed(error.to_string()),
         };
         out.push((key.clone(), finish(&run, &key, outcome)));
     }
@@ -777,7 +2149,7 @@ async fn ready(db: &MemoryDB, scope: &Scope, settings: &ShareSettings) -> Result
             Err(error) => return Err(error.to_string()),
         }
     }
-    let folder = PathBuf::from(&settings.folder);
+    let folder = folder_for(scope, &settings.folder);
     tokio::task::spawn_blocking(move || folder_ready(&folder))
         .await
         .map_err(|error| format!("shared folder task: {error}"))?
@@ -788,12 +2160,17 @@ fn folder_ready(folder: &Path) -> Result<(), String> {
         std::io::ErrorKind::NotFound => format!("{} is not there", what.display()),
         _ => format!("{} cannot be read: {error}", what.display()),
     };
-    let meta = std::fs::metadata(folder).map_err(|error| not_readable(folder, error))?;
-    if !meta.is_dir() {
+    // Both bounded: a cloud drive that never answers refuses here instead of
+    // holding a thread for good. The file is what the folder answered now,
+    // never an earlier copy.
+    let is_dir = crate::folder_read::is_dir(folder, crate::folder_read::FOLDER_READ_WAIT)
+        .map_err(|error| not_readable(folder, error))?;
+    if !is_dir {
         return Err(format!("{} is not a folder", folder.display()));
     }
     let space_file = folder.join(SPACE_FILE);
-    let bytes = std::fs::read(&space_file).map_err(|error| not_readable(&space_file, error))?;
+    let bytes = crate::folder_read::read(&space_file, crate::folder_read::FOLDER_READ_WAIT)
+        .map_err(|error| not_readable(&space_file, error))?;
     let file: SpaceFile = serde_json::from_slice(&bytes)
         .map_err(|error| format!("{} cannot be read: {error}", space_file.display()))?;
     if file.format != FORMAT {
@@ -811,21 +2188,64 @@ fn folder_ready(folder: &Path) -> Result<(), String> {
     }
 }
 
+/// A Space name that names a Space: the library's `space` of a page with
+/// none (Unfiled) is left out.
+fn named_space(space: Option<&str>) -> Option<&str> {
+    space.map(str::trim).filter(|space| {
+        !space.is_empty() && *space != UNFILED_SPACE_ID && *space != "uncategorized"
+    })
+}
+
+/// What the library leaves to the folders that have their own share here:
+/// the Spaces and the pages shared on their own.
+fn own_shares(settings_path: &Path) -> Result<(HashSet<String>, HashSet<String>), WenlanError> {
+    let mut spaces = HashSet::new();
+    let mut pages = HashSet::new();
+    for (scope, _) in shares_at(settings_path)? {
+        match scope {
+            Scope::Space(name) => {
+                spaces.insert(name);
+            }
+            Scope::Page(id) => {
+                pages.insert(id);
+            }
+            Scope::Library => {}
+        }
+    }
+    Ok((spaces, pages))
+}
+
+/// The folder a pass of `scope` reads and writes: for the library, the
+/// engine subfolder of the folder the person chose (`settings.folder`).
+pub(crate) fn folder_for(scope: &Scope, folder: &str) -> PathBuf {
+    match scope {
+        Scope::Library => library::engine_folder(Path::new(folder)),
+        _ => PathBuf::from(folder),
+    }
+}
+
+/// A library pass that would archive more than this many pages here, and
+/// more than half of the library's, archives none of them.
+const MASS_ARCHIVE_MIN: usize = 20;
 /// The page here, as its versions are compared.
 fn local_state(page: &Page) -> version::State {
     version::State {
         title: page.title.clone(),
         body_digest: version::body_digest(&page.content),
         archived: page.status == "archived",
+        locked: page.review_required,
+        space: None,
     }
 }
 
-/// The newest version with this content.
-fn newest_with<'a>(versions: &'a [PageVersion], state: &version::State) -> Option<&'a PageVersion> {
-    versions
-        .iter()
-        .filter(|version| &version.state() == state)
-        .max_by(|a, b| (&a.meta.ts, &a.sha).cmp(&(&b.meta.ts, &b.sha)))
+/// `page` differs from `version` in its lock only.
+fn lock_only(version: &PageVersion, page: &Page) -> bool {
+    let state = local_state(page);
+    version.meta.locked != state.locked
+        && version::State {
+            locked: state.locked,
+            ..version.state()
+        } == state
 }
 
 /// What one pass reads once and every page uses.
@@ -837,14 +2257,196 @@ struct Pass<'a> {
     /// here yet).
     space: String,
     settings: &'a ShareSettings,
+    settings_path: &'a Path,
     folder: PathBuf,
     knowledge_path: Option<&'a Path>,
     /// The Space's pages here, active and archived: id to title.
     space_pages: HashMap<String, String>,
+    /// Page identities the hosted Space has deleted without a safe archive
+    /// body. These are applied locally by identity and never re-exported.
+    deleted_pages: HashSet<String>,
     /// Member id to name, from `space.json`.
     names: HashMap<String, String>,
+    published: HashSet<String>,
+    refused: HashSet<String>,
+    team_owner: Option<String>,
     /// Version files in the folder this pass could not read yet.
     unread: u32,
+    /// The scope is the library: the Space is part of what is compared.
+    library: bool,
+    /// The library leaves out these Spaces, which have their own share here.
+    own_spaces: HashSet<String>,
+    /// Seconds the person's typing must have stopped before an edit is
+    /// written as a version; 0 writes at once.
+    edit_settle: i64,
+}
+
+fn anchored_member_hashes(
+    versions: &[PageVersion],
+    root: &str,
+    stay: &str,
+    space_pages: &HashMap<String, String>,
+) -> HashSet<String> {
+    let eligible: HashMap<&str, &PageVersion> = versions
+        .iter()
+        .filter(|version| {
+            crate::member_view::MemberSnapshot::matches_in_stay(version, space_pages, stay)
+        })
+        .map(|version| (version.sha.as_str(), version))
+        .collect();
+    let mut hashes = ancestor_hashes(&eligible, root);
+    if hashes.is_empty() {
+        return hashes;
+    }
+    loop {
+        let before = hashes.len();
+        for version in eligible.values() {
+            if version
+                .meta
+                .parent
+                .as_ref()
+                .is_some_and(|parent| hashes.contains(parent))
+                && version
+                    .meta
+                    .merged
+                    .iter()
+                    .all(|parent| hashes.contains(parent))
+            {
+                hashes.insert(version.sha.clone());
+            }
+        }
+        if hashes.len() == before {
+            break;
+        }
+    }
+    hashes
+}
+
+fn ancestor_hashes(eligible: &HashMap<&str, &PageVersion>, root: &str) -> HashSet<String> {
+    let mut pending = vec![root];
+    let mut hashes = HashSet::new();
+    while let Some(sha) = pending.pop() {
+        if let Some(version) = eligible.get(sha) {
+            if hashes.insert(sha.to_string()) {
+                pending.extend(
+                    version
+                        .meta
+                        .parent
+                        .iter()
+                        .chain(&version.meta.merged)
+                        .map(String::as_str),
+                );
+            }
+        }
+    }
+    hashes
+}
+
+fn member_view_receipts(
+    pages: &HashMap<String, String>,
+    current_stays: &HashMap<String, String>,
+    held: &BTreeMap<String, Held>,
+    read: &version::FolderRead,
+) -> HashMap<String, MemberViewReceipt> {
+    let mut receipts = HashMap::new();
+    for page_id in pages.keys() {
+        let Some(stay) = current_stays.get(page_id) else {
+            continue;
+        };
+        let Some(root) = held
+            .get(page_id)
+            .filter(|held| held.version.is_some())
+            .map(|held| held.sha.as_str())
+        else {
+            continue;
+        };
+        let eligible = read
+            .pages
+            .get(page_id)
+            .into_iter()
+            .flatten()
+            .filter(|version| {
+                crate::member_view::MemberSnapshot::matches_in_stay(version, pages, stay)
+            })
+            .map(|version| (version.sha.as_str(), version))
+            .collect();
+        let hashes = ancestor_hashes(&eligible, root);
+        if hashes.is_empty() {
+            continue;
+        }
+        let mut all = hashes.clone();
+        if let Some(proposals) = read.proposals.get(page_id) {
+            let proposal_hashes: HashSet<String> = proposals
+                .iter()
+                .filter(|proposal| {
+                    proposal.meta.stay.as_deref() == Some(stay.as_str())
+                        && proposal
+                            .meta
+                            .parent
+                            .as_ref()
+                            .is_some_and(|parent| hashes.contains(parent))
+                        && crate::member_view::MemberSnapshot::matches_in_stay(
+                            proposal, pages, stay,
+                        )
+                })
+                .map(|proposal| proposal.sha.clone())
+                .collect();
+            all.extend(proposal_hashes.iter().cloned());
+            if let Some(decisions) = read.decisions.get(page_id) {
+                all.extend(
+                    decisions
+                        .iter()
+                        .filter(|decision| {
+                            decision.meta.stay.as_deref() == Some(stay.as_str())
+                                && decision.meta.decides.as_ref().is_some_and(|decides| {
+                                    proposal_hashes.contains(&decides.proposal)
+                                })
+                                && crate::member_view::MemberSnapshot::matches_in_stay(
+                                    decision, pages, stay,
+                                )
+                        })
+                        .map(|decision| decision.sha.clone()),
+                );
+            }
+        }
+        receipts.insert(
+            page_id.clone(),
+            MemberViewReceipt {
+                stay: stay.clone(),
+                hashes: all,
+                final_archive: None,
+            },
+        );
+    }
+    receipts
+}
+
+/// How long an automatic pass waits after the person's last save of a page
+/// before writing it as a version, so a typing session is one version
+/// rather than one every pass. A sync the person asks for writes at once.
+const EDIT_SETTLE_SECS: i64 = if cfg!(test) { 0 } else { 120 };
+
+/// While the person keeps typing, a version is still written this often,
+/// counted from the version the page was last in step with (Notion: "every
+/// 10 minutes as you actively edit it", plus one after the last edit).
+const EDIT_EVERY_SECS: i64 = 10 * 60;
+
+/// Whether to wait with this page's edit: the person is still typing (its
+/// newest save is by the editor or a file edit, less than `settle` seconds
+/// ago) and the version it was last in step with, written at `base_at`, is
+/// less than [`EDIT_EVERY_SECS`] old.
+fn still_typing(
+    last: Option<&crate::db::PageHistoryEntry>,
+    base_at: Option<i64>,
+    now: i64,
+    settle: i64,
+) -> bool {
+    settle > 0
+        && base_at.is_some_and(|at| now - at < EDIT_EVERY_SECS)
+        && last.is_some_and(|row| {
+            crate::page_history::folds(Some(row.edited_by.as_str()))
+                && now - row.created_at < settle
+        })
 }
 
 /// One pass of `scope` with the folder in `settings`.
@@ -852,15 +2454,25 @@ async fn pass(
     db: &MemoryDB,
     scope: &Scope,
     settings: &ShareSettings,
+    settings_path: &Path,
     knowledge_path: Option<&Path>,
+    edit_settle: i64,
+    deleted_pages: &[String],
 ) -> Result<SharedSyncCounts, WenlanError> {
-    let folder = PathBuf::from(&settings.folder);
+    let folder = folder_for(scope, &settings.folder);
     let me = SpaceMember {
         id: settings.member_id.clone(),
         name: settings.member_name.clone(),
     };
 
     let mut local: HashMap<String, Page> = HashMap::new();
+    let (own_spaces, own_pages) = if matches!(scope, Scope::Library) {
+        own_shares(settings_path)?
+    } else {
+        Default::default()
+    };
+    // Library pages that stay in their own folder.
+    let mut left_out: HashSet<String> = own_pages.clone();
     let space = match scope {
         Scope::Space(space) => {
             for status in ["active", "archived"] {
@@ -886,6 +2498,59 @@ async fn pass(
             }
             _ => UNFILED_SPACE_ID.to_string(),
         },
+        Scope::Library => {
+            for status in ["active", "archived"] {
+                for page in db.list_pages_by_space(status, None, 1_000_000, 0).await? {
+                    if own_pages.contains(&page.id)
+                        || page
+                            .space
+                            .as_deref()
+                            .is_some_and(|space| own_spaces.contains(space))
+                    {
+                        left_out.insert(page.id.clone());
+                    } else {
+                        local.insert(page.id.clone(), page);
+                    }
+                }
+            }
+            // The Space of each page is its own; this is not used.
+            UNFILED_SPACE_ID.to_string()
+        }
+    };
+    if !matches!(scope, Scope::Page(_)) {
+        // A "How I work" page is this person's own: rules taken from what
+        // they wrote, for their own AI tools. It never travels with the
+        // Space or the library; a teammate's Wenlan keeps its own. Sharing
+        // that one page on purpose still works.
+        for id in db.personal_rule_page_ids().await? {
+            local.remove(&id);
+            left_out.insert(id);
+        }
+    }
+    if matches!(scope, Scope::Space(_)) {
+        // A source page can be a verbatim projection of a local import.
+        local.retain(|id, page| {
+            let shared = !matches!(page.creation_kind.as_str(), "source" | "imported")
+                && !crate::document_enrichment::is_source_page_id(id);
+            if !shared {
+                left_out.insert(id.clone());
+            }
+            shared
+        });
+    }
+    let published = if settings.hosted {
+        let eligible = db.shared_folder_pages(&space).await?;
+        local.retain(|id, _| {
+            // The project master has its own approval and download flow.
+            let allowed = eligible.shared.contains_key(id) || rulesync_team::is_master_page(id);
+            if !allowed {
+                left_out.insert(id.clone());
+            }
+            allowed
+        });
+        eligible.authorized.into_values().flatten().collect()
+    } else {
+        HashSet::new()
     };
     let name = match scope {
         Scope::Space(space) => space.clone(),
@@ -893,6 +2558,7 @@ async fn pass(
             .get(id)
             .map(|page| page.title.clone())
             .unwrap_or_else(|| id.clone()),
+        Scope::Library => LIBRARY_NAME.to_string(),
     };
 
     let space_file = {
@@ -902,16 +2568,53 @@ async fn pass(
             .await
             .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))??
     };
+    let space_file = if matches!(scope, Scope::Library) {
+        let folder = folder.clone();
+        let device = SpaceDevice {
+            id: settings.device_id.clone(),
+            name: library::computer_name(),
+        };
+        tokio::task::spawn_blocking(move || library::add_device(&folder, &device))
+            .await
+            .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))??
+    } else {
+        space_file
+    };
     let mut read = {
         let folder = folder.clone();
         tokio::task::spawn_blocking(move || version::read_folder(&folder))
             .await
             .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))?
     };
+    let team_host = matches!(scope, Scope::Space(_)) && settings.hosted;
+    if !team_host {
+        local.retain(|id, _| !rulesync_team::is_master_page(id));
+        read.pages
+            .retain(|id, _| !rulesync_team::is_master_page(id));
+        read.proposals
+            .retain(|id, _| !rulesync_team::is_master_page(id));
+        read.decisions
+            .retain(|id, _| !rulesync_team::is_master_page(id));
+    }
     if let Scope::Page(id) = scope {
         // A page folder holds that page only; anything else in it is not
         // taken.
         read.pages.retain(|page, _| page == id);
+        read.proposals.retain(|page, _| page == id);
+        read.decisions.retain(|page, _| page == id);
+    }
+    if !team_host && !matches!(scope, Scope::Page(_)) {
+        // Library pages with their own folder keep it: another person's
+        // sentences on them must not be filed under this person's id here.
+        // The same holds for this person's own "How I work" pages.
+        let shared = |page: &String| {
+            !left_out.contains(page)
+                && (!matches!(scope, Scope::Space(_))
+                    || !crate::document_enrichment::is_source_page_id(page))
+        };
+        read.pages.retain(|page, _| shared(page));
+        read.proposals.retain(|page, _| shared(page));
+        read.decisions.retain(|page, _| shared(page));
     }
     let mut counts = SharedSyncCounts {
         skipped: read.skipped,
@@ -922,42 +2625,138 @@ async fn pass(
     let ctx = Pass {
         db,
         scope,
-        space,
+        space: space.clone(),
         settings,
+        settings_path,
         folder,
         knowledge_path,
         space_pages: local
             .values()
+            .filter(|page| !rulesync_team::is_master_page(&page.id))
             .map(|page| (page.id.clone(), page.title.clone()))
             .collect(),
+        deleted_pages: deleted_pages.iter().cloned().collect(),
         names: space_file
             .members
             .into_iter()
             .map(|member| (member.id, member.name))
             .collect(),
+        published,
+        refused: if team_host {
+            crate::db::member_sync::MemberSyncWriter {
+                db,
+                space: &space,
+                member_id: &settings.member_id,
+                settings_path,
+                knowledge_path,
+            }
+            .terminal_changes()
+            .await?
+        } else {
+            HashSet::new()
+        },
+        team_owner: if team_host {
+            rulesync_team::hosted_owner(settings_path)?
+        } else {
+            None
+        },
         unread: read.skipped,
+        library: matches!(scope, Scope::Library),
+        own_spaces,
+        edit_settle,
     };
+    forget_held_of_other_folder(db, &held_key(&key), &ctx.folder).await?;
     let mut held = read_held(db, &key).await?;
 
     let ids: BTreeSet<&str> = local
         .keys()
         .map(String::as_str)
         .chain(read.pages.keys().map(String::as_str))
+        .chain(deleted_pages.iter().map(String::as_str))
         .collect();
     let empty = Vec::new();
     let mut unsaved = false;
-    for id in ids {
+    let mut failed: Option<WenlanError> = None;
+    // Applying the folder must not archive most of the library at once (a
+    // damaged database or an emptied folder on the other computer): then
+    // none of those pages is archived this pass.
+    let mut hold: HashSet<&str> = HashSet::new();
+    if ctx.library {
+        let archiving: Vec<&str> = local
+            .values()
+            .filter(|page| page.status != "archived")
+            .filter(|page| {
+                let versions = read.pages.get(page.id.as_str()).unwrap_or(&empty);
+                let Some(head) = version::head(versions) else {
+                    return false;
+                };
+                let before = held.get(&page.id);
+                head.winner.meta.archived
+                    && before.is_none_or(|held| {
+                        held.sha != head.winner.sha && held.version == Some(page.version)
+                    })
+            })
+            .map(|page| page.id.as_str())
+            .collect();
+        // Measured against the pages still in use: pages archived long ago
+        // must not make a large share of the live library look small.
+        let active = local
+            .values()
+            .filter(|page| page.status != "archived")
+            .count();
+        if archiving.len() > MASS_ARCHIVE_MIN && archiving.len() * 2 > active {
+            log::warn!(
+                "[shared_space] {key}: the folder would archive {} of {} pages in use here; none is archived this pass",
+                archiving.len(),
+                active
+            );
+            hold.extend(archiving);
+        }
+    }
+    if ctx.library {
+        // The library's memories go the same way, before its pages: a page
+        // taken here cites them, and a citation of a memory that is here
+        // links to it.
+        memories::sync(db, settings, &ctx.folder, &ctx.own_spaces, &mut counts).await?;
+    }
+    let total = ids.len();
+    let progress = Progress::start(settings_path, &key, total);
+    for (done, id) in ids.into_iter().enumerate() {
+        progress.set(done, total);
+        if !team_host && ctx.deleted_pages.contains(id) && !rulesync_team::is_master_page(id) {
+            if let Some(page) = local.get(id).filter(|page| page.status != "archived") {
+                if apply_server_deletion(db, page, ctx.knowledge_path).await? {
+                    counts.applied += 1;
+                }
+            }
+            continue;
+        }
+        if hold.contains(id) {
+            counts.held_back += 1;
+            continue;
+        }
         let versions = read.pages.get(id).unwrap_or(&empty);
         let before = held.get(id).cloned();
         let exported = counts.exported;
         let now = match local.get(id) {
             Some(page) => {
                 ctx.sync_page(page, versions, before.as_ref(), &mut counts)
-                    .await?
+                    .await
             }
             None => {
                 ctx.sync_missing(id, versions, before.as_ref(), &mut counts)
-                    .await?
+                    .await
+            }
+        };
+        // One page that cannot be synced does not stop the others, and what
+        // the pages before it took is still kept below.
+        let now = match now {
+            Ok(now) => now,
+            Err(error) => {
+                log::warn!("[shared_space] {key}: page {id} not synced this pass: {error}");
+                counts.skipped += 1;
+                failed.get_or_insert(error);
+                None
             }
         };
         if let Some(now) = now.filter(|now| before.as_ref() != Some(now)) {
@@ -975,7 +2774,149 @@ async fn pass(
     if unsaved {
         save_held(db, &key, &held).await?;
     }
-    Ok(counts)
+    let heads: HashMap<String, String> = held
+        .iter()
+        .filter(|(_, held)| held.version.is_some())
+        .map(|(id, held)| (id.clone(), held.sha.clone()))
+        .collect();
+    let team_approvals = read
+        .pages
+        .iter()
+        .filter(|(page, _)| rulesync_team::is_master_page(page))
+        .flat_map(|(page, versions)| versions.iter().map(move |version| (page, version)))
+        .filter_map(|(page, version)| {
+            Some((
+                page.clone(),
+                rulesync_team::approved_proposal(version)?.to_owned(),
+            ))
+        })
+        .collect::<Vec<_>>();
+    ctx.review(read, &heads, team_approvals).await?;
+    if team_host {
+        // Only hashes connected to the host's persisted current head are
+        // downloadable. Re-read after page sync/review so newly written roots
+        // and decisions can receive receipts in this pass.
+        let folder = ctx.folder.clone();
+        let mut published = tokio::task::spawn_blocking(move || version::read_folder(&folder))
+            .await
+            .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))?;
+        let rejected = ctx.member_writer().terminal_changes().await?;
+        for versions in published
+            .pages
+            .values_mut()
+            .chain(published.proposals.values_mut())
+            .chain(published.decisions.values_mut())
+        {
+            versions.retain(|version| !rejected.contains(&version.sha));
+        }
+        let current = db.shared_folder_pages(&ctx.space).await?;
+        let mut receipts = member_view_receipts(&current.shared, &current.stays, &held, &published);
+        for (id, deletion) in &current.deletions {
+            let Some(stay) = current.stays.get(id) else {
+                continue;
+            };
+            let Some(mut receipt) = current
+                .receipts
+                .get(id)
+                .filter(|receipt| &receipt.stay == stay)
+                .cloned()
+            else {
+                continue;
+            };
+            let Some(parent) = deletion
+                .parent_hash
+                .as_ref()
+                .filter(|parent| receipt.hashes.contains(*parent))
+                .and_then(|hash| {
+                    published
+                        .pages
+                        .get(id)?
+                        .iter()
+                        .find(|version| &version.sha == hash)
+                })
+                .filter(|parent| {
+                    crate::member_view::MemberSnapshot::matches_in_stay(
+                        parent,
+                        &current.shared,
+                        stay,
+                    )
+                })
+            else {
+                receipts.insert(id.clone(), receipt);
+                continue;
+            };
+            let bound = match &deletion.archive_hash {
+                Some(hash) => published
+                    .pages
+                    .get(id)
+                    .is_some_and(|versions| {
+                        versions.iter().any(|archive| {
+                            &archive.sha == hash
+                                && archive.meta.archived
+                                && archive.meta.parent.as_ref() == Some(&parent.sha)
+                                && crate::member_view::MemberSnapshot::matches_in_stay(
+                                    archive,
+                                    &current.shared,
+                                    stay,
+                                )
+                        })
+                    })
+                    .then(|| hash.clone()),
+                None => {
+                    let exact_parent = version::head(std::slice::from_ref(parent))
+                        .expect("a pinned parent is a version");
+                    match ctx.export_tombstone(&exact_parent).await? {
+                        Some(hash)
+                            if db
+                                .bind_shared_deletion_archive(id, &deletion.event_id, &hash)
+                                .await? =>
+                        {
+                            counts.exported += 1;
+                            Some(hash)
+                        }
+                        _ => None,
+                    }
+                }
+            };
+            if let Some(hash) = bound {
+                receipt.hashes.insert(hash);
+            }
+            receipts.insert(id.clone(), receipt);
+        }
+        db.set_app_metadata(
+            &member_view_receipts_key(&ctx.space),
+            &serde_json::to_string(&receipts)?,
+        )
+        .await?;
+    }
+    match failed {
+        Some(error) => Err(error),
+        None => Ok(counts),
+    }
+}
+
+async fn apply_server_deletion(
+    db: &MemoryDB,
+    page: &Page,
+    knowledge_path: Option<&Path>,
+) -> Result<bool, WenlanError> {
+    let Some(version) = db.archive_page_at_version(&page.id, page.version).await? else {
+        return Ok(false);
+    };
+    if let Some(root) = knowledge_path {
+        let projection =
+            crate::export::knowledge::KnowledgeProjectionWrite::new(root.to_path_buf(), db);
+        if let Err(error) = projection
+            .archive_page_if_still_archived(db, &page.id, version)
+            .await
+        {
+            log::warn!(
+                "[shared_space] archived deleted {} but its file stays: {error}",
+                page.id
+            );
+        }
+    }
+    Ok(true)
 }
 
 async fn save_held(
@@ -1000,6 +2941,80 @@ struct Applied {
 }
 
 impl Pass<'_> {
+    /// The page here, as its versions are compared. The library compares
+    /// the page's Space too; a Space or page share does not.
+    fn local_state(&self, page: &Page) -> version::State {
+        version::State {
+            title: page.title.clone(),
+            body_digest: version::body_digest(
+                &self.shared_body(&page.content, &local_citations(page)),
+            ),
+            archived: page.status == "archived",
+            locked: page.review_required,
+            space: if self.library {
+                named_space(page.space.as_deref()).map(str::to_string)
+            } else {
+                None
+            },
+        }
+    }
+
+    /// A version, as it is compared with [`Self::local_state`].
+    fn version_state(&self, version: &PageVersion) -> version::State {
+        version::State {
+            space: if self.library {
+                named_space(version.space()).map(str::to_string)
+            } else {
+                None
+            },
+            ..version.state()
+        }
+    }
+
+    /// The newest version with this content.
+    fn newest_with<'a>(
+        &self,
+        versions: &'a [PageVersion],
+        state: &version::State,
+    ) -> Option<&'a PageVersion> {
+        versions
+            .iter()
+            .filter(|version| &self.version_state(version) == state)
+            .max_by(|a, b| (&a.meta.ts, &a.sha).cmp(&(&b.meta.ts, &b.sha)))
+    }
+
+    /// The Space a version's page is kept in here: the library's own Space
+    /// for it (`None` is Unfiled), else this pass's Space.
+    /// What a member of this share may see, for a team share.
+    fn member_scope(&self) -> ReadScope {
+        match self.scope {
+            Scope::Page(_) => ReadScope::Uncategorized,
+            _ => ReadScope::Space(self.space.clone()),
+        }
+    }
+
+    fn target_space(&self, version: &PageVersion) -> String {
+        if self.library {
+            named_space(version.space())
+                .unwrap_or(UNFILED_SPACE_ID)
+                .to_string()
+        } else {
+            self.space.clone()
+        }
+    }
+
+    /// Whether the library leaves this version's Space to its own share.
+    fn leaves_to_own_share(&self, version: &PageVersion) -> bool {
+        self.library
+            && named_space(version.space()).is_some_and(|space| self.own_spaces.contains(space))
+    }
+
+    /// Makes the Space `name` here when there is none (a page of another
+    /// computer's Space). `false` when it could not be made this pass.
+    async fn ensure_space(&self, name: &str) -> Result<bool, WenlanError> {
+        ensure_space(self.db, name).await
+    }
+
     /// A page of the Space that is here. Returns what to remember of it.
     async fn sync_page(
         &self,
@@ -1008,26 +3023,119 @@ impl Pass<'_> {
         held: Option<&Held>,
         counts: &mut SharedSyncCounts,
     ) -> Result<Option<Held>, WenlanError> {
-        if page.status == "archived" && versions.is_empty() {
-            // Archived before it was ever shared: it stays here only.
+        if page.status == "archived" && versions.is_empty() && !self.library {
+            // Archived before it was ever shared: it stays here only. (The
+            // library takes every page of the library with it, archived
+            // ones too.)
             return Ok(None);
         }
+        let hosted_versions;
+        let versions = if self.settings.hosted && !rulesync_team::is_master_page(&page.id) {
+            let Some(stay) = self.db.shared_page_stay_token(page, &self.space).await? else {
+                self.refuse_hosted_changes(
+                    &versions.iter().collect::<Vec<_>>(),
+                    wenlan_types::team::MemberSyncRefusalReason::PageUnavailable,
+                    counts,
+                )
+                .await?;
+                return Ok(None);
+            };
+            let potential: Vec<_> = versions
+                .iter()
+                .filter(|version| !self.refused.contains(&version.sha))
+                .cloned()
+                .collect();
+            let anchored = held
+                .filter(|held| held.version.is_some())
+                .map(|held| anchored_member_hashes(&potential, &held.sha, &stay, &self.space_pages))
+                .unwrap_or_default();
+            hosted_versions = potential
+                .into_iter()
+                .filter(|version| anchored.contains(&version.sha))
+                .collect::<Vec<_>>();
+            let unrelated: Vec<_> = versions
+                .iter()
+                .filter(|version| !anchored.contains(&version.sha))
+                .collect();
+            self.refuse_hosted_changes(
+                &unrelated,
+                wenlan_types::team::MemberSyncRefusalReason::InvalidAncestry,
+                counts,
+            )
+            .await?;
+            if hosted_versions.is_empty() && !versions.is_empty() {
+                // Legacy files and files from a prior stay have no edge to
+                // this stay. Share the live page as a new root.
+                let Some(sha) = self.export_page(page, &[], None, None, None).await? else {
+                    counts.skipped += 1;
+                    return Ok(None);
+                };
+                counts.exported += 1;
+                return Ok(Some(Held {
+                    sha,
+                    version: Some(page.version),
+                    space: self.held_space_of(&page.id).await?,
+                }));
+            }
+            &hosted_versions
+        } else {
+            versions
+        };
         let head = version::head(versions);
-        let state = local_state(page);
+        let state = self.local_state(page);
+        let here_space = self.library.then(|| held_space(page));
+        // In step with what was held and untouched here since: no new page
+        // version, and (the library) the page still in the Space it was in.
+        // A Space renamed or deleted here moves its pages with no new page
+        // version, so that move counts as a change made here.
+        let untouched = |held: &Held| {
+            held.version == Some(page.version)
+                && !(self.library && held.space.is_some() && held.space != here_space)
+        };
         let recorded = held.and_then(|held| versions.iter().find(|v| v.sha == held.sha));
+        // A version written as an edit of a version that cannot be read: its
+        // parent named all the same, so an edit made elsewhere since is a
+        // second leaf (the conflict is kept), never written over.
+        let mut parent_sha = None;
         // The version this page was last in step with, and whether it was
         // changed here since.
         let (base, changed) = match (held, recorded) {
-            (Some(held), Some(version)) => (
-                Some(version),
-                held.version != Some(page.version) && version.state() != state,
-            ),
+            // Locking or unlocking a page keeps its version, so a lock that
+            // differs from the version it was last in step with was changed
+            // here (an apply sets the lock to the version's).
+            (Some(held), Some(version)) => {
+                let changed = (!untouched(held) && self.version_state(version) != state)
+                    || version.meta.locked != page.review_required;
+                // A later version taken here but not remembered (the pass
+                // stopped before what it held was kept): the page is that
+                // version, not an edit made here. Sharing it as one would
+                // win over whatever the others wrote since.
+                let later = versions
+                    .iter()
+                    .filter(|_| changed)
+                    .filter(|v| v.sha != version.sha && self.version_state(v) == state)
+                    .filter(|v| comes_after(versions, v, &version.sha))
+                    .max_by(|a, b| (&a.meta.ts, &a.sha).cmp(&(&b.meta.ts, &b.sha)));
+                match later {
+                    Some(later) => (Some(later), false),
+                    None => (Some(version), changed),
+                }
+            }
             // The version it was last in step with cannot be read this pass
-            // (a cloud file not downloaded yet, or one still arriving), but
-            // the page did not change here since: it is not an edit made
-            // here, whatever the folder holds.
-            (Some(held), None) if held.version == Some(page.version) => {
-                (newest_with(versions, &state), false)
+            // (a cloud file not downloaded yet, one still arriving, or one
+            // gone), but the page did not change here since: it is not an
+            // edit made here. Only a head known to come after that version
+            // is taken; an older one never is, and the page waits.
+            (Some(held), None) if untouched(held) => {
+                if let Some(head) = head.as_ref() {
+                    if self.version_state(head.winner) != state
+                        && !comes_after(versions, head.winner, &held.sha)
+                    {
+                        counts.skipped += 1;
+                        return Ok(None);
+                    }
+                }
+                (self.newest_with(versions, &state), false)
             }
             // Changed here, over a version that cannot be read this pass:
             // writing it now would be written over whatever the others did
@@ -1036,7 +3144,15 @@ impl Pass<'_> {
                 counts.skipped += 1;
                 return Ok(None);
             }
-            _ => match newest_with(versions, &state) {
+            // Changed here, over a version that is not in the folder at all.
+            (Some(held), None) => match self.newest_with(versions, &state) {
+                Some(version) => (Some(version), false),
+                None => {
+                    parent_sha = Some(held.sha.as_str());
+                    (None, true)
+                }
+            },
+            _ => match self.newest_with(versions, &state) {
                 Some(version) => (Some(version), false),
                 None => (None, true),
             },
@@ -1044,15 +3160,59 @@ impl Pass<'_> {
         let at = |sha: &str| Held {
             sha: sha.to_string(),
             version: Some(page.version),
+            space: here_space.clone(),
         };
-        if let Some(head) = head.as_ref().filter(|head| head.winner.state() == state) {
+        if let Some(head) = head.as_ref().filter(|head| {
+            let mut seen = self.version_state(head.winner);
+            if self.settings.hosted && !rulesync_team::is_master_page(&page.id) {
+                seen.body_digest = version::body_digest(
+                    &self.shared_body(&head.winner.page.body, &head.winner.page.citations),
+                );
+            }
+            seen == state
+                && (!self.settings.hosted
+                    || rulesync_team::is_master_page(&page.id)
+                    || held.is_some_and(|held| held.sha == head.winner.sha))
+        }) {
             // Already the head (an edit made here and elsewhere alike, or a
             // version taken earlier).
             return Ok(Some(at(&head.winner.sha)));
         }
+        let team_rules = rulesync_team::is_master_page(&page.id);
+        if team_rules && changed {
+            if let Some(head) = &head {
+                if head.winner.meta.body_digest != state.body_digest {
+                    let author = self.author_of(page).await?;
+                    let revision = base.map_or(head.winner.sha.as_str(), |base| base.sha.as_str());
+                    self.propose_team_rules(
+                        &page.id,
+                        &page.content,
+                        revision,
+                        author,
+                        edit_ts(&page.last_modified),
+                    )
+                    .await?;
+                }
+            }
+        }
+        // A member who may only read writes no version: the team's version
+        // is taken over the edit, which stays in this page's history.
+        let changed = changed && !self.settings.read_only && !team_rules;
+        if changed && self.edit_settle > 0 {
+            let last = self.db.list_page_history(&page.id, 1).await?;
+            let base_at = base
+                .and_then(|base| version::ts_key(&base.meta.ts))
+                .map(|at| at.timestamp());
+            let now = chrono::Utc::now().timestamp();
+            if still_typing(last.first(), base_at, now, self.edit_settle) {
+                // Written once the typing stops; the head waits too, so it
+                // is never taken over the edit.
+                return Ok(None);
+            }
+        }
         if changed {
             return match self
-                .export_page(page, versions, head.as_ref(), base)
+                .export_page(page, versions, head.as_ref(), base, parent_sha)
                 .await?
             {
                 Some(sha) => {
@@ -1071,28 +3231,88 @@ impl Pass<'_> {
         // This page is an earlier version, or an edit made at the same time
         // as the head that lost to it: take the head. What it had stays in
         // this page's history.
-        let lost = head
-            .leaves
-            .iter()
-            .any(|leaf| leaf.sha != head.winner.sha && leaf.state() == state);
+        // Only the computer that wrote the losing edit keeps it: another
+        // computer that took it before the head arrived holds the same text,
+        // and would keep a second copy under its own name.
+        let own = self.own_device();
+        let mine = head.leaves.iter().copied().find(|leaf| {
+            leaf.sha != head.winner.sha
+                && self.version_state(leaf) == state
+                && (leaf.meta.device.is_none() || leaf.meta.device == own)
+        });
+        let lost = mine.is_some();
+        // Two edits a person made at the same time on two computers (or two
+        // members): put together when they changed different lines, else
+        // both kept, the one made here as a second page.
+        let together = match mine {
+            Some(mine) => together(versions, mine, head.winner),
+            None => Together::Notice,
+        };
+        if self.settings.hosted && !rulesync_team::is_master_page(&page.id) {
+            let preceding = if lost {
+                Vec::new()
+            } else {
+                versions_between(versions, base, head.winner)
+            };
+            return self
+                .apply_hosted_version(
+                    page,
+                    head.winner,
+                    versions,
+                    &preceding,
+                    mine.map(|mine| (mine, &together)),
+                    counts,
+                )
+                .await;
+        }
+        // Versions written while this Wenlan was away, between the one it
+        // was in step with and the head: each goes into this page's history
+        // too, so every computer lists the same edits.
+        let mut page = page.clone();
+        if !lost {
+            for between in versions_between(versions, base, head.winner) {
+                let applied = self.apply_version(&page, between).await?;
+                if !applied.complete {
+                    break;
+                }
+                page = self.reload(&page.id).await?;
+            }
+        }
+        let page = &page;
         let applied = self.apply_version(page, head.winner).await?;
         if applied.wrote && applied.complete {
             counts.applied += 1;
             if lost {
-                counts.conflicts += 1;
-                // The person is told once, on this page, that their edit
-                // lost and where it is.
-                let now = self.reload(&page.id).await?;
-                self.db
-                    .mark_concurrent_edit(&page.id, now.version, page.version)
-                    .await?;
+                let merged = match (&together, mine) {
+                    (Together::Merged(merged), _) => {
+                        self.write_merged(&page.id, applied.at, merged).await?
+                    }
+                    (Together::Both, Some(mine)) => {
+                        self.keep_as_second_page(page, mine).await?;
+                        false
+                    }
+                    _ => false,
+                };
+                if !merged {
+                    counts.conflicts += 1;
+                    // The person is told once, on this page, that their edit
+                    // lost and where it is.
+                    let now = self.reload(&page.id).await?;
+                    self.db
+                        .mark_concurrent_edit(&page.id, now.version, page.version)
+                        .await?;
+                }
             }
         } else if !applied.complete {
             counts.skipped += 1;
         }
-        Ok((applied.wrote || applied.complete).then(|| Held {
+        if !(applied.wrote || applied.complete) {
+            return Ok(None);
+        }
+        Ok(Some(Held {
             sha: head.winner.sha.clone(),
             version: Some(applied.at),
+            space: self.held_space_of(&page.id).await?,
         }))
     }
 
@@ -1104,6 +3324,9 @@ impl Pass<'_> {
         held: Option<&Held>,
         counts: &mut SharedSyncCounts,
     ) -> Result<Option<Held>, WenlanError> {
+        if self.settings.hosted && !rulesync_team::is_master_page(id) {
+            return self.apply_hosted_create(versions, counts).await;
+        }
         let Some(head) = version::head(versions) else {
             return Ok(None);
         };
@@ -1118,17 +3341,38 @@ impl Pass<'_> {
             return Ok(None);
         }
         let winner = head.winner;
+        let held = if rulesync_team::is_master_page(id) {
+            None
+        } else {
+            held
+        };
+        // A page of a Space that has its own share here is taken through
+        // that share, not the library.
+        if self.leaves_to_own_share(winner) {
+            return Ok(None);
+        }
         let deleted = |sha: &str| Held {
             sha: sha.to_string(),
             version: None,
+            space: None,
         };
+        // Deleted here over a version that is no longer the head: someone
+        // edited it elsewhere since, never seen here. That edit is not
+        // archived by a delete made over an older copy; the page comes back.
+        let edited_since = matches!(
+            held,
+            Some(Held { sha, version: Some(_), .. })
+                if sha != &winner.sha
+                    && !winner.meta.archived
+                    && versions.iter().any(|version| &version.sha == sha)
+        );
         match held {
             // The person deleted it here. It is not made again: the others
             // get a version that archives it, which a restore undoes.
             Some(Held {
                 version: Some(_), ..
-            }) => {
-                if winner.meta.archived {
+            }) if !edited_since => {
+                if winner.meta.archived || self.settings.read_only {
                     return Ok(Some(deleted(&winner.sha)));
                 }
                 match self.export_tombstone(&head).await? {
@@ -1144,18 +3388,30 @@ impl Pass<'_> {
             }
             // Deleted here earlier: only a member who restored it since
             // brings it back.
-            Some(Held { sha, version: None }) if sha == &winner.sha || winner.meta.archived => {
-                Ok(Some(deleted(&winner.sha)))
-            }
+            Some(Held {
+                sha, version: None, ..
+            }) if sha == &winner.sha || winner.meta.archived => Ok(Some(deleted(&winner.sha))),
             // Never here, or restored elsewhere since it was deleted here.
-            // An archived page that was never here stays in the folder only.
-            _ if winner.meta.archived => Ok(None),
+            // An archived page that was never here stays in the folder only
+            // (the library makes it here, archived).
+            _ if winner.meta.archived && !self.library => Ok(None),
             _ => match self.apply_create(winner).await? {
-                Some(at) => {
+                Some(mut at) => {
                     counts.applied += 1;
+                    if winner.meta.archived {
+                        let made = self.reload(id).await?;
+                        if let Some(archived) = self.archive_here(id, made.version).await? {
+                            // A title taken here (`at` 0) is still shared
+                            // as an edit made here next pass.
+                            if at != 0 {
+                                at = archived.version;
+                            }
+                        }
+                    }
                     Ok(Some(Held {
                         sha: winner.sha.clone(),
                         version: Some(at),
+                        space: self.held_space_of(id).await?,
                     }))
                 }
                 None => {
@@ -1175,14 +3431,7 @@ impl Pass<'_> {
         wanted: &str,
         writer: &PageVersion,
     ) -> Result<String, WenlanError> {
-        let taken: HashSet<String> = self
-            .db
-            .list_pages_by_space("active", Some(&self.space), 1_000_000, 0)
-            .await?
-            .into_iter()
-            .filter(|page| page.id != id && page.space.as_deref() == Some(self.space.as_str()))
-            .map(|page| MemoryDB::page_title_key(&page.title))
-            .collect();
+        let taken = self.taken_titles(id, writer).await?;
         if !taken.contains(&MemoryDB::page_title_key(wanted)) {
             return Ok(wanted.to_string());
         }
@@ -1191,14 +3440,205 @@ impl Pass<'_> {
             .get(&writer.meta.author.member)
             .map(String::as_str)
             .unwrap_or("shared");
-        let mut candidate = format!("{wanted} ({name})");
-        let mut n = 2;
-        while taken.contains(&MemoryDB::page_title_key(&candidate)) {
-            candidate = format!("{wanted} ({name} {n})");
-            n += 1;
-        }
+        let candidate = free_name(&taken, wanted, name);
         log::info!("[shared_space] {id}: the title {wanted:?} is taken here; it is {candidate:?}");
         Ok(candidate)
+    }
+
+    /// The titles other pages hold in the Space `writer`'s page goes to.
+    async fn taken_titles(
+        &self,
+        id: &str,
+        writer: &PageVersion,
+    ) -> Result<HashSet<String>, WenlanError> {
+        // The library keeps titles apart within the Space the page goes to.
+        let space = self.target_space(writer);
+        // A team share compares only titles its members may see: a rename
+        // around any other title would tell them that title exists here. A
+        // page shared alone shows its members no other page.
+        if !self.library && matches!(self.scope, Scope::Page(_)) {
+            return Ok(HashSet::new());
+        }
+        let member_scope = self.member_scope();
+        let mut taken = HashSet::new();
+        for page in self
+            .db
+            .list_pages_by_space("active", Some(&space), 1_000_000, 0)
+            .await?
+        {
+            let in_space = if self.library {
+                page.space.as_deref() == named_space(Some(&space))
+            } else {
+                page.space.as_deref() == Some(self.space.as_str())
+                    && self
+                        .db
+                        .member_can_access_page(
+                            &page.id,
+                            &member_scope,
+                            crate::db::MemberPageTarget::Published,
+                        )
+                        .await?
+            };
+            if page.id != id && in_space {
+                taken.insert(MemoryDB::page_title_key(&page.title));
+            }
+        }
+        Ok(taken)
+    }
+
+    /// Writes two edits put together onto the page, which holds the head
+    /// now. The next pass shares it as a version after both. `false` when
+    /// it could not be written: the person is told as for a lost edit.
+    async fn write_merged(
+        &self,
+        id: &str,
+        applied_at: i64,
+        merged: &Merged,
+    ) -> Result<bool, WenlanError> {
+        let mut current = self.reload(id).await?;
+        // Edited here since the head was applied: that edit is never written
+        // over; it goes to the others as an edit of its own next pass.
+        if current.status != "active" || current.version != applied_at {
+            return Ok(false);
+        }
+        if current.content != merged.body {
+            let write = crate::post_write::PageWrite::UpdatePreservingSources {
+                page_id: id,
+                req: wenlan_types::requests::UpdatePageRequest {
+                    content: merged.body.clone(),
+                    source_memory_ids: Vec::new(),
+                    expected_version: Some(current.version),
+                    caller_id: None,
+                    operation_id: None,
+                },
+                edited_by: OWN_DEVICE_PERSON,
+                knowledge_path: self.knowledge_path,
+                basis: crate::db::BasisWrite::default(),
+            };
+            match crate::post_write::page_write(self.db, write).await {
+                Ok(result) if result.wrote => {}
+                Ok(_) => return Ok(false),
+                Err(error) => {
+                    skipped_write(id, error)?;
+                    return Ok(false);
+                }
+            }
+            if self.library {
+                let mut file = PageFile::new(&merged.title, &merged.body);
+                file.citations = merged.citations.clone();
+                file.citations
+                    .retain(|citation| !rewrite::is_private_placeholder(&citation.locator));
+                let json = crate::store::rebuild::pages::citations_of(&file, id, &mut Vec::new());
+                self.db.set_page_citations(id, json.as_deref()).await?;
+            }
+            current = self.reload(id).await?;
+        }
+        if current.title != merged.title {
+            let renamed = self
+                .db
+                .rename_page(
+                    id,
+                    &merged.title,
+                    current.version,
+                    &ReadScope::Global,
+                    self.knowledge_path,
+                )
+                .await;
+            if let Err(error) = renamed {
+                // The text is together; the title waits for the next edit.
+                log::warn!("[shared_space] {id}: merged title not set: {error}");
+            }
+        }
+        log::info!("[shared_space] {id}: two edits made at the same time put together");
+        Ok(true)
+    }
+
+    /// Keeps `mine`, an edit made here that could not be put together with
+    /// the head, as a second page next to it, named after this computer (the
+    /// library) or this member.
+    async fn keep_as_second_page(
+        &self,
+        page: &Page,
+        mine: &PageVersion,
+    ) -> Result<(), WenlanError> {
+        let who = if self.library {
+            library::computer_name()
+        } else {
+            self.settings.member_name.clone()
+        };
+        // Named by the edit it keeps, so a pass that stopped halfway, or a
+        // second computer with the same edit, never makes it twice.
+        let id = second_page_id(&page.id, &mine.sha);
+        if self.db.get_page(&id).await?.is_some() {
+            return Ok(());
+        }
+        let taken = self.taken_titles(&id, mine).await?;
+        let title = free_name(&taken, &mine.page.title, &who);
+        let space = match self.scope {
+            Scope::Space(space) => Some(space.clone()).into(),
+            Scope::Page(_) | Scope::Library => match named_space(page.space.as_deref()) {
+                Some(space) => {
+                    wenlan_types::space_context::WriteSpaceTarget::Named(space.to_string())
+                }
+                None => wenlan_types::space_context::WriteSpaceTarget::Uncategorized,
+            },
+        };
+        let distillation = crate::tuning::DistillationConfig::default();
+        let write = crate::post_write::PageWrite::Create {
+            page_id: Some(&id),
+            req: wenlan_types::requests::CreateConceptRequest {
+                title: title.clone(),
+                content: mine.page.body.clone(),
+                summary: None,
+                entity_id: None,
+                space,
+                source_memory_ids: Vec::new(),
+                creation_kind: Some("authored".to_string()),
+                workspace: None,
+            },
+            agent: OWN_DEVICE_PERSON,
+            knowledge_path: self.knowledge_path,
+            page_min_cluster_size: distillation.page_min_cluster_size,
+            page_match_threshold: distillation.page_match_threshold,
+            citations_json: None,
+            basis_marks: Vec::new(),
+            basis_space_guard: None,
+            skip_protected_title_match: false,
+            member_write: false,
+            research_write: None,
+        };
+        match crate::post_write::page_write(self.db, write).await {
+            Ok(result) if result.wrote => {
+                self.apply_sources(&id, mine).await?;
+                let made = self.reload(&id).await?;
+                self.db
+                    .record_page_writer(&id, made.version, OWN_DEVICE_PERSON)
+                    .await?;
+                log::info!(
+                    "[shared_space] {}: an edit made at the same time kept as {title:?}",
+                    page.id
+                );
+            }
+            Ok(_) => {}
+            Err(error) => {
+                skipped_write(&page.id, error)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// The library: this computer's id, written into each version it makes.
+    fn own_device(&self) -> Option<String> {
+        (self.library && !self.settings.device_id.is_empty())
+            .then(|| self.settings.device_id.clone())
+    }
+
+    /// The library: the Space page `id` is in here now, to hold with it.
+    async fn held_space_of(&self, id: &str) -> Result<Option<String>, WenlanError> {
+        if !self.library {
+            return Ok(None);
+        }
+        Ok(self.db.get_page(id).await?.as_ref().map(held_space))
     }
 
     async fn reload(&self, id: &str) -> Result<Page, WenlanError> {
@@ -1206,6 +3646,12 @@ impl Pass<'_> {
             .get_page(id)
             .await?
             .ok_or_else(|| WenlanError::NotFound(format!("page {id}")))
+    }
+
+    async fn reload_hosted(&self, id: &str) -> Result<Option<Page>, WenlanError> {
+        self.db
+            .get_shared_page_scoped(id, &self.member_scope())
+            .await
     }
 
     /// Makes `page` the head's content: restore, body, title, archive, each
@@ -1252,14 +3698,37 @@ impl Pass<'_> {
                 }
             }
         }
+        let current_shared_body = self.shared_body(&current.content, &local_citations(&current));
         if current.status == "active"
-            && version::body_digest(&current.content) != head.meta.body_digest
+            && version::body_digest(&current_shared_body) != head.meta.body_digest
         {
-            if !apply_update(self.db, &current, head, self.knowledge_path).await? {
+            if !apply_update(
+                self.db,
+                &current,
+                head,
+                self.knowledge_path,
+                &self.settings.member_id,
+            )
+            .await?
+            {
                 return Ok(stopped(wrote, &current));
             }
             wrote = true;
+            self.apply_sources(id, head).await?;
             current = self.reload(id).await?;
+        }
+        if self.library
+            && current.status == "active"
+            && !self.leaves_to_own_share(head)
+            && named_space(current.space.as_deref()) != named_space(head.space())
+        {
+            match self.move_to_space(&current, head).await? {
+                Some(moved) => {
+                    wrote = true;
+                    current = moved;
+                }
+                None => return Ok(stopped(wrote, &current)),
+            }
         }
         if current.status == "active" && current.title != title {
             let renamed = self
@@ -1297,6 +3766,12 @@ impl Pass<'_> {
                 }
             }
         }
+        if current.review_required != head.meta.locked {
+            self.db
+                .set_page_review_required(id, head.meta.locked)
+                .await?;
+            wrote = true;
+        }
         Ok(Applied {
             wrote,
             complete: true,
@@ -1308,13 +3783,99 @@ impl Pass<'_> {
         })
     }
 
+    /// Archives the page `id` at `version` and its file, as the app does.
+    /// `None` when the page moved since.
+    async fn archive_here(&self, id: &str, version: i64) -> Result<Option<Page>, WenlanError> {
+        let Some(archived_at) = self.db.archive_page_at_version(id, version).await? else {
+            log::warn!("[shared_space] {id} not archived this pass: it moved");
+            return Ok(None);
+        };
+        if let Some(root) = self.knowledge_path {
+            let projection =
+                crate::export::knowledge::KnowledgeProjectionWrite::new(root.into(), self.db);
+            if let Err(error) = projection
+                .archive_page_if_still_archived(self.db, id, archived_at)
+                .await
+            {
+                log::warn!("[shared_space] archived {id} but its file stays: {error}");
+            }
+        }
+        Ok(Some(self.reload(id).await?))
+    }
+
+    /// Moves `page` into the Space `head` names (made here when there is
+    /// none), through the same write the app uses. `None` when it is not
+    /// moved this pass.
+    async fn move_to_space(
+        &self,
+        page: &Page,
+        head: &PageVersion,
+    ) -> Result<Option<Page>, WenlanError> {
+        let target = named_space(head.space());
+        if let Some(name) = target {
+            if !self.ensure_space(name).await? {
+                return Ok(None);
+            }
+        }
+        match self
+            .db
+            .set_page_space(&page.id, target, page.version, &ReadScope::Global)
+            .await
+        {
+            Ok(_) => {}
+            Err(crate::db::SetPageSpaceError::Refused { code, .. }) => {
+                log::warn!("[shared_space] {} not moved this pass: {code:?}", page.id);
+                return Ok(None);
+            }
+            Err(crate::db::SetPageSpaceError::Failed(error)) => {
+                skipped_write(&page.id, error)?;
+                return Ok(None);
+            }
+        }
+        let moved = self.reload(&page.id).await?;
+        if let Some(root) = self.knowledge_path {
+            let projection =
+                crate::export::knowledge::KnowledgeProjectionWrite::new(root.into(), self.db);
+            if let Err(error) = projection.write_page_gated(self.db, &moved).await {
+                log::warn!("[shared_space] moved {} but not its file: {error}", page.id);
+            }
+        }
+        Ok(Some(moved))
+    }
+
     /// Makes the head here as a new page. Returns the version to remember.
+    /// The library takes a version's sources along: the person's other
+    /// computer has the memories and pages they cite, so the page here links
+    /// back to them and its memories count as written into a page (nightly
+    /// organize does not write them again). A Space or page share keeps
+    /// sources private.
+    async fn apply_sources(&self, id: &str, head: &PageVersion) -> Result<(), WenlanError> {
+        if !self.library {
+            return Ok(());
+        }
+        let mut file = head.page.clone();
+        file.citations
+            .retain(|citation| !rewrite::is_private_placeholder(&citation.locator));
+        let json = crate::store::rebuild::pages::citations_of(&file, id, &mut Vec::new());
+        self.db.set_page_citations(id, json.as_deref()).await
+    }
+
     async fn apply_create(&self, head: &PageVersion) -> Result<Option<i64>, WenlanError> {
         let Some(id) = head.page.id.as_deref() else {
             return Ok(None);
         };
+        if let Some(space) = named_space(head.space()).filter(|_| self.library) {
+            if !self.ensure_space(space).await? {
+                return Ok(None);
+            }
+        }
         let title = self.free_title(id, &head.page.title, head).await?;
-        let agent = shared_edited_by(&head.meta.author);
+        let agent = writer_edited_by(&head.meta.author, &self.settings.member_id);
+        if head.page.body.trim().is_empty() {
+            return self
+                .apply_create_untitled_body(id, &title, head, &agent)
+                .await;
+        }
         let distillation = crate::tuning::DistillationConfig::default();
         let write = crate::post_write::PageWrite::Create {
             page_id: Some(id),
@@ -1328,6 +3889,14 @@ impl Pass<'_> {
                     // A page shared alone is made with no Space; the person
                     // moves it where they like.
                     Scope::Page(_) => wenlan_types::space_context::WriteSpaceTarget::Uncategorized,
+                    // The library keeps each page in the Space it is in on
+                    // the other computer.
+                    Scope::Library => match named_space(head.space()) {
+                        Some(space) => {
+                            wenlan_types::space_context::WriteSpaceTarget::Named(space.to_string())
+                        }
+                        None => wenlan_types::space_context::WriteSpaceTarget::Uncategorized,
+                    },
                 },
                 source_memory_ids: Vec::new(),
                 creation_kind: Some("authored".to_string()),
@@ -1341,6 +3910,9 @@ impl Pass<'_> {
             basis_marks: Vec::new(),
             basis_space_guard: None,
             skip_protected_title_match: false,
+            // A team share imports a member's page: it gets the member-write
+            // gate, including no library-wide link sweep.
+            member_write: !self.library,
             research_write: None,
         };
         match crate::post_write::page_write(self.db, write).await {
@@ -1351,11 +3923,71 @@ impl Pass<'_> {
                 return Ok(None);
             }
         }
+        self.apply_sources(id, head).await?;
         // A page made under another title is shared under it next pass.
         let page = self.reload(id).await?;
         // A create keeps no changelog; record the member so the page's rows
         // say who wrote it.
         self.db.record_page_writer(id, page.version, &agent).await?;
+        if head.meta.locked {
+            self.db.set_page_review_required(id, true).await?;
+        }
+        Ok(Some(if title == head.page.title {
+            page.version
+        } else {
+            0
+        }))
+    }
+
+    /// A page with a title and no text yet: made the way the app makes one
+    /// (a draft, then published), since a page write refuses an empty body.
+    async fn apply_create_untitled_body(
+        &self,
+        id: &str,
+        title: &str,
+        head: &PageVersion,
+        agent: &str,
+    ) -> Result<Option<i64>, WenlanError> {
+        let space = match &self.scope {
+            Scope::Space(space) => Some(space.as_str()),
+            Scope::Page(_) => None,
+            Scope::Library => named_space(head.space()),
+        };
+        let draft = match self
+            .db
+            .create_page_draft_with_id(id, title, &head.page.body, space, None)
+            .await
+        {
+            Ok(draft) => draft,
+            Err(error) => {
+                skipped_write(id, error)?;
+                return Ok(None);
+            }
+        };
+        let published = if self.library {
+            self.db.publish_page_draft(id, draft.version).await
+        } else {
+            self.db
+                .publish_shared_page_draft(id, draft.version, &self.member_scope())
+                .await
+        };
+        let page = match published {
+            Ok(crate::pages::PageDraftPublishOutcome::Published(page)) => page,
+            Ok(_) => {
+                log::info!("[shared_space] {id}: the empty page could not be published this pass");
+                return Ok(None);
+            }
+            Err(error) => {
+                skipped_write(id, error)?;
+                return Ok(None);
+            }
+        };
+        if let Some(root) = self.knowledge_path {
+            crate::export::knowledge::KnowledgeProjectionWrite::new(root.to_path_buf(), self.db)
+                .write_page_gated(self.db, &page)
+                .await?;
+        }
+        self.db.record_page_writer(id, page.version, agent).await?;
         Ok(Some(if title == head.page.title {
             page.version
         } else {
@@ -1373,6 +4005,7 @@ impl Pass<'_> {
         versions: &[PageVersion],
         head: Option<&version::Head<'_>>,
         base: Option<&PageVersion>,
+        parent_sha: Option<&str>,
     ) -> Result<Option<String>, WenlanError> {
         let db = self.db;
         if !version::is_safe_id(&page.id) {
@@ -1388,28 +4021,42 @@ impl Pass<'_> {
             .iter()
             .map(|row| version::body_digest(&row.content))
             .collect();
-        let (parent, merged) = base_of(&history, versions, head, base);
-        let (citations, basis) = local_sources(db, page).await?;
-        let memory_ids: Vec<String> = citations
-            .iter()
-            .filter_map(|citation| match &citation.locator {
-                crate::store::format::page::Locator::Wenlan { id, .. } => Some(id.clone()),
-                crate::store::format::page::Locator::Other(text) => {
-                    text.strip_prefix("wenlan:").map(str::to_string)
-                }
-            })
-            .filter(|id| !self.space_pages.contains_key(id))
-            .collect();
-        let cited_text = db.export_memory_texts(&memory_ids).await?;
-        let ctx = rewrite::RewriteContext {
-            space_pages: &self.space_pages,
-            cited_text: &cited_text,
-            member_name: &self.settings.member_name,
+        // An edit of a version that is not in the folder names that version
+        // as its parent, whatever else the folder holds.
+        let (mut parent, mut merged) = match parent_sha {
+            Some(_) => (None, Vec::new()),
+            None => base_of(&history, versions, head, base),
         };
-        let (mut citations, mut basis) = rewrite::rewrite_sources(&citations, &basis, &ctx);
+        let hosted_page = self.settings.hosted && !rulesync_team::is_master_page(&page.id);
+        let stay = if hosted_page {
+            let Some(stay) = db.shared_page_stay_token(page, &self.space).await? else {
+                return Ok(None);
+            };
+            Some(stay)
+        } else {
+            base.or_else(|| head.map(|head| head.winner))
+                .and_then(|parent| parent.meta.stay.clone())
+        };
+        if hosted_page
+            && stay.as_ref().is_some_and(|stay| {
+                parent
+                    .as_ref()
+                    .is_some_and(|parent| parent.meta.stay.as_ref() != Some(stay))
+            })
+        {
+            // A new continuous stay starts a new history root. In particular,
+            // do not make a re-entered page's snapshot a descendant of a
+            // version from its previous stay.
+            parent = None;
+            merged.clear();
+        }
+        let parent_sha = parent_sha.filter(|sha| {
+            !hosted_page || base.is_some_and(|base| base.sha == *sha && base.meta.stay == stay)
+        });
+        let (mut citations, mut basis) = local_sources(db, page).await?;
         // A source another member gave a sentence that is still on the page
         // stays: this Wenlan has no record of it, the version it came in does.
-        if let Some(parent) = parent {
+        if let Some(parent) = parent.or(base.filter(|_| parent_sha.is_some())) {
             let markers: HashSet<u32> = citations.iter().map(|c| c.marker).collect();
             for citation in &parent.page.citations {
                 if !markers.contains(&citation.marker)
@@ -1426,25 +4073,55 @@ impl Pass<'_> {
             }
         }
 
-        let mut file = PageFile::new(&page.title, &page.content);
+        let shared_body = self.shared_body(&page.content, &citations);
+        let mut file = PageFile::new(&page.title, &shared_body);
         file.id = Some(page.id.clone());
         file.kind = PageKind::Page;
+        if self.library {
+            // The Space, so a move or a new Space follows to the other
+            // computer. Unfiled has none.
+            if let Some(space) = named_space(page.space.as_deref()) {
+                file.other.insert(
+                    serde_yaml::Value::String(version::SPACE_KEY.to_string()),
+                    serde_yaml::Value::String(space.to_string()),
+                );
+            }
+        }
         file.created = Some(page.created_at.clone());
         file.modified = Some(page.last_modified.clone());
-        file.citations = citations;
-        file.basis = basis;
+        (file.citations, file.basis) = self.shared_sources(&citations, &basis);
         let meta = VersionMeta {
-            parent: parent.map(|parent| parent.sha.clone()),
+            parent: parent
+                .map(|parent| parent.sha.clone())
+                .or(parent_sha.map(str::to_string)),
             merged,
-            body_digest: version::body_digest(&page.content),
-            author: local_author(db, page, &self.settings.member_id).await?,
-            ts: now_ts(),
+            body_digest: version::body_digest(&shared_body),
+            author: match parent.filter(|parent| lock_only(parent, page)) {
+                // Only the lock changed: the person here did that.
+                Some(_) => Author {
+                    member: self.settings.member_id.clone(),
+                    kind: AuthorKind::Person,
+                    agent: None,
+                },
+                None => self.author_of(page).await?,
+            },
+            ts: edit_ts(&page.last_modified),
             archived: page.status == "archived",
+            locked: page.review_required,
+            proposal: false,
+            decides: None,
+            device: self.own_device(),
+            stay,
         };
-        let text = version::render(&file, &meta);
-        let name = format!("{}.md", version::sha256_hex(text.as_bytes()));
+        let member = meta.author.member.clone();
+        let text = if self.settings.hosted || self.settings.host.is_some() {
+            crate::member_view::MemberSnapshot::new(&file, &meta, &self.space_pages).render()
+        } else {
+            version::render(&file, &meta)
+        };
+        let name = version::version_file_name(&version::sha256_hex(text.as_bytes()));
         match version::parse(&name, text.as_bytes()) {
-            Ok(read) if read.page.body == page.content && read.page.title == page.title => {}
+            Ok(read) if read.page.body == shared_body && read.page.title == page.title => {}
             _ => {
                 log::warn!(
                     "[shared_space] {} does not read back as written; not shared",
@@ -1453,7 +4130,48 @@ impl Pass<'_> {
                 return Ok(None);
             }
         }
-        self.write(&page.id, text).await.map(Some)
+        self.write_as(&member, &page.id, text).await.map(Some)
+    }
+
+    /// Who wrote the page's current version here. On a team server, an edit
+    /// a member's AI tool made through the team listener (a team agent name,
+    /// or `shared_*:<member>` on a page it made) is that member's, when they
+    /// are in the Space's member list.
+    async fn author_of(&self, page: &Page) -> Result<Author, WenlanError> {
+        let author = local_author(self.db, page, &self.settings.member_id).await?;
+        if !self.settings.hosted {
+            return Ok(author);
+        }
+        let edited_by = self
+            .db
+            .list_page_history(&page.id, 1)
+            .await?
+            .into_iter()
+            .next()
+            .map(|row| row.edited_by)
+            .unwrap_or_default();
+        let from_create =
+            shared_writer(&edited_by).map(|(kind, member)| (kind, member.to_string(), None));
+        let from_agent = author.agent.as_deref().and_then(|agent| {
+            let (tool, member) = wenlan_types::team::split_team_agent(agent)?;
+            Some((author.kind, member.to_string(), Some(tool.to_string())))
+        });
+        match from_agent.or(from_create) {
+            Some((kind, member, agent)) if self.names.contains_key(&member) => Ok(Author {
+                member,
+                kind,
+                agent,
+            }),
+            _ => Ok(Author {
+                // A team agent name of no member here: the tool only.
+                agent: author.agent.map(|agent| {
+                    wenlan_types::team::split_team_agent(&agent)
+                        .map(|(tool, _)| tool.to_string())
+                        .unwrap_or(agent)
+                }),
+                ..author
+            }),
+        }
     }
 
     /// Writes a version that archives the head, for a page the person
@@ -1467,6 +4185,23 @@ impl Pass<'_> {
         let Some(id) = winner.page.id.clone().filter(|id| version::is_safe_id(id)) else {
             return Ok(None);
         };
+        let stay = if self.settings.hosted {
+            let pages = self.db.shared_folder_pages(&self.space).await?;
+            let Some(stay) = pages.stays.get(&id).filter(|_| {
+                pages
+                    .authorized
+                    .get(&id)
+                    .is_some_and(|hashes| hashes.contains(&winner.sha))
+            }) else {
+                return Ok(None);
+            };
+            Some(stay.clone())
+        } else {
+            winner.meta.stay.clone()
+        };
+        let mut page = winner.page.clone();
+        page.body = self.shared_body(&winner.page.body, &winner.page.citations);
+        (page.citations, page.basis) = self.shared_sources(&page.citations, &page.basis);
         let meta = VersionMeta {
             parent: Some(winner.sha.clone()),
             merged: head
@@ -1475,7 +4210,7 @@ impl Pass<'_> {
                 .filter(|leaf| leaf.sha != winner.sha)
                 .map(|leaf| leaf.sha.clone())
                 .collect(),
-            body_digest: winner.meta.body_digest.clone(),
+            body_digest: version::body_digest(&page.body),
             author: Author {
                 member: self.settings.member_id.clone(),
                 kind: AuthorKind::Person,
@@ -1483,17 +4218,76 @@ impl Pass<'_> {
             },
             ts: now_ts(),
             archived: true,
+            locked: winner.meta.locked,
+            proposal: false,
+            decides: None,
+            device: self.own_device(),
+            stay,
         };
-        let text = version::render(&winner.page, &meta);
+        let text = if self.settings.hosted || self.settings.host.is_some() {
+            crate::member_view::MemberSnapshot::new(&page, &meta, &self.space_pages).render()
+        } else {
+            version::render(&page, &meta)
+        };
         self.write(&id, text).await.map(Some)
     }
 
+    fn shared_sources(
+        &self,
+        citations: &[Citation],
+        basis: &[Basis],
+    ) -> (Vec<Citation>, Vec<Basis>) {
+        rewrite::rewrite_sources(
+            citations,
+            basis,
+            &rewrite::RewriteContext {
+                space_pages: &self.space_pages,
+                keep_all: self.library,
+            },
+        )
+    }
+
+    fn shared_body(&self, body: &str, citations: &[Citation]) -> String {
+        rewrite::rewrite_body(
+            body,
+            citations,
+            &rewrite::RewriteContext {
+                space_pages: &self.space_pages,
+                keep_all: self.library,
+            },
+        )
+    }
+
     async fn write(&self, page_id: &str, text: String) -> Result<String, WenlanError> {
-        let folder = self.folder.clone();
         let member = self.settings.member_id.clone();
+        self.write_as(&member, page_id, text).await
+    }
+
+    /// Writes a version under `member`'s folder: this Wenlan's own, or, on a
+    /// team server, the member it was written for ([`Self::author_of`]).
+    async fn write_as(
+        &self,
+        member: &str,
+        page_id: &str,
+        text: String,
+    ) -> Result<String, WenlanError> {
+        self.write_kind(member, version::PAGES_DIR, page_id, text)
+            .await
+    }
+
+    /// [`Self::write_as`] into `kind` (one of [`version::KIND_DIRS`]).
+    async fn write_kind(
+        &self,
+        member: &str,
+        kind: &'static str,
+        page_id: &str,
+        text: String,
+    ) -> Result<String, WenlanError> {
+        let folder = self.folder.clone();
+        let member = member.to_string();
         let page_id = page_id.to_string();
         let (sha, _) = tokio::task::spawn_blocking(move || {
-            version::write_version(&folder, &member, &page_id, &text)
+            version::write_file(&folder, &member, kind, &page_id, &text)
         })
         .await
         .map_err(|error| WenlanError::Generic(format!("shared folder task: {error}")))??;
@@ -1505,16 +4299,24 @@ fn now_ts() -> String {
     chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
 }
 
-/// The page's sources block as it is stored here, before the rewrite: one
-/// line per marker (its first occurrence) and one per live basis.
-async fn local_sources(
-    db: &MemoryDB,
-    page: &Page,
-) -> Result<(Vec<Citation>, Vec<Basis>), WenlanError> {
+/// A version's `ts`: when the page was last changed here, so of two edits
+/// made apart the later edit wins even when the earlier computer was
+/// offline and writes its version last. Now when that time cannot be read
+/// or is ahead of this computer's clock.
+fn edit_ts(last_modified: &str) -> String {
+    let now = chrono::Utc::now();
+    match version::ts_key(last_modified) {
+        Some(at) if at <= now => at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+        _ => now.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    }
+}
+
+/// One line per stored marker, using its first occurrence.
+fn local_citations(page: &Page) -> Vec<Citation> {
     let mut stored = page.citations.clone();
     stored.sort_by_key(|citation| citation.occurrence);
     let mut seen = HashSet::new();
-    let citations = stored
+    stored
         .iter()
         .filter(|citation| seen.insert(citation.marker))
         .map(|citation| Citation {
@@ -1522,7 +4324,14 @@ async fn local_sources(
             label: String::new(),
             locator: crate::store::export::pages::locator_of(citation),
         })
-        .collect();
+        .collect()
+}
+
+/// The stored sources block before the shared-folder rewrite.
+async fn local_sources(
+    db: &MemoryDB,
+    page: &Page,
+) -> Result<(Vec<Citation>, Vec<Basis>), WenlanError> {
     let basis = db
         .list_page_basis(&page.id)
         .await?
@@ -1536,7 +4345,7 @@ async fn local_sources(
             },
         })
         .collect();
-    Ok((citations, basis))
+    Ok((local_citations(page), basis))
 }
 
 /// Who wrote the page's current version here, for the version's author.
@@ -1569,6 +4378,7 @@ async fn local_author(db: &MemoryDB, page: &Page, member: &str) -> Result<Author
                 })
             })
             .and_then(|entry| entry.get("agent")?.as_str().map(str::to_string)),
+        AuthorKind::Unknown => None,
     };
     Ok(Author {
         member: member.to_string(),
@@ -1586,6 +4396,170 @@ const HISTORY_SCAN: i64 = 200;
 /// made over an older version than the head is then a second leaf, an edit
 /// made at the same time, not a silent overwrite. The other leaves this page
 /// held here are replaced by the new version.
+/// Most versions taken in between on one pass, oldest kept out first.
+const BETWEEN_MAX: usize = 20;
+
+/// The versions after `base` and before `head` on head's line, oldest
+/// first, leaving out archives. Empty when `base` is not on that line or a
+/// version on the way cannot be read this pass.
+fn versions_between<'a>(
+    versions: &'a [PageVersion],
+    base: Option<&PageVersion>,
+    head: &PageVersion,
+) -> Vec<&'a PageVersion> {
+    let Some(base) = base else {
+        return Vec::new();
+    };
+    let mut line = Vec::new();
+    let mut at = head.meta.parent.as_deref();
+    while let Some(sha) = at {
+        if sha == base.sha {
+            line.reverse();
+            let skip = line.len().saturating_sub(BETWEEN_MAX);
+            return line
+                .into_iter()
+                .skip(skip)
+                .filter(|version: &&PageVersion| !version.meta.archived)
+                .collect();
+        }
+        let Some(version) = versions.iter().find(|version| version.sha == sha) else {
+            return Vec::new();
+        };
+        if line.len() > versions.len() {
+            return Vec::new();
+        }
+        line.push(version);
+        at = version.meta.parent.as_deref();
+    }
+    Vec::new()
+}
+
+/// `wanted (who)`, or `wanted (who N)` when that is taken too.
+/// The id of the second page that keeps `sha`, an edit of page `id` that
+/// lost to another made at the same time: the same on every pass and every
+/// computer.
+fn second_page_id(id: &str, sha: &str) -> String {
+    let digest = version::sha256_hex(format!("{id}\n{sha}").as_bytes());
+    let mut bytes = [0u8; 16];
+    for (n, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&digest[n * 2..n * 2 + 2], 16).unwrap_or(0);
+    }
+    format!(
+        "page_{}",
+        uuid::Builder::from_random_bytes(bytes).into_uuid()
+    )
+}
+
+pub(crate) fn free_name(taken: &HashSet<String>, wanted: &str, who: &str) -> String {
+    let mut candidate = format!("{wanted} ({who})");
+    let mut n = 2;
+    while taken.contains(&MemoryDB::page_title_key(&candidate)) {
+        candidate = format!("{wanted} ({who} {n})");
+        n += 1;
+    }
+    candidate
+}
+
+/// What becomes of an edit made here at the same time as the head, which
+/// won over it.
+enum Together {
+    /// Not two people's edits of the text (an AI tool's, an archive, a
+    /// move): the head is taken and the person told.
+    Notice,
+    /// Both edits, put together.
+    Merged(Merged),
+    /// Both changed the same lines: the edit here stays as a second page.
+    Both,
+}
+
+struct Merged {
+    title: String,
+    body: String,
+    citations: Vec<crate::store::format::page::Citation>,
+}
+
+/// [`Together`] for `mine`, made here, and `winner`, the head.
+fn together(versions: &[PageVersion], mine: &PageVersion, winner: &PageVersion) -> Together {
+    use version::Versioned;
+    if !(mine.by_person() && winner.by_person())
+        || mine.meta.archived
+        || winner.meta.archived
+        || mine.space() != winner.space()
+    {
+        return Together::Notice;
+    }
+    let Some(base) = common_base(versions, mine, winner) else {
+        return Together::Both;
+    };
+    let title = match pick(&base.page.title, &mine.page.title, &winner.page.title) {
+        Some(title) => title.to_string(),
+        None => return Together::Both,
+    };
+    let Some(body) = merge::merge3(&base.page.body, &mine.page.body, &winner.page.body) else {
+        return Together::Both;
+    };
+    // The sources of both; a number each gave a different source cannot
+    // be told apart in the text.
+    let mut citations = winner.page.citations.clone();
+    for citation in &mine.page.citations {
+        match citations.iter().find(|kept| kept.marker == citation.marker) {
+            Some(kept) if kept.locator != citation.locator => return Together::Both,
+            Some(_) => {}
+            None => citations.push(citation.clone()),
+        }
+    }
+    citations.sort_by_key(|citation| citation.marker);
+    Together::Merged(Merged {
+        title,
+        body,
+        citations,
+    })
+}
+
+/// One value two edits of `base` may each have changed.
+fn pick<'a>(base: &str, ours: &'a str, theirs: &'a str) -> Option<&'a str> {
+    if ours == theirs || theirs == base {
+        Some(ours)
+    } else if ours == base {
+        Some(theirs)
+    } else {
+        None
+    }
+}
+
+/// The nearest version both `a` and `b` come from.
+fn common_base<'a>(
+    versions: &'a [PageVersion],
+    a: &'a PageVersion,
+    b: &'a PageVersion,
+) -> Option<&'a PageVersion> {
+    use version::Versioned;
+    let by_sha: HashMap<&str, &PageVersion> = versions
+        .iter()
+        .map(|version| (version.sha.as_str(), version))
+        .collect();
+    let ancestors = |from: &'a PageVersion| -> Vec<&'a str> {
+        let mut order: Vec<&'a str> = Vec::new();
+        let mut seen: HashSet<&'a str> = HashSet::new();
+        let mut queue: std::collections::VecDeque<&'a str> = from.parents().into();
+        while let Some(sha) = queue.pop_front() {
+            if !seen.insert(sha) {
+                continue;
+            }
+            order.push(sha);
+            if let Some(version) = by_sha.get(sha) {
+                queue.extend(version.parents());
+            }
+        }
+        order
+    };
+    let of_a: HashSet<&str> = ancestors(a).into_iter().collect();
+    ancestors(b)
+        .into_iter()
+        .find(|sha| of_a.contains(sha))
+        .and_then(|sha| by_sha.get(sha).copied())
+}
+
 fn base_of<'a>(
     history: &[String],
     versions: &'a [PageVersion],
@@ -1598,9 +4572,11 @@ fn base_of<'a>(
             .filter(|version| &version.meta.body_digest == digest)
             .max_by(|a, b| (&a.meta.ts, &a.sha).cmp(&(&b.meta.ts, &b.sha)))
     };
-    let parent = known
-        .or_else(|| history.iter().find_map(newest))
-        .or_else(|| head.map(|head| head.winner));
+    // Never the head when this page is not known to have held it: an edit
+    // of an older copy written as the head's child would replace the head
+    // without ever having had its text. With no proven parent it is a
+    // version of its own, and the two are put together or both kept.
+    let parent = known.or_else(|| history.iter().find_map(newest));
     let merged = head
         .map(|head| {
             head.leaves
@@ -1612,6 +4588,27 @@ fn base_of<'a>(
         })
         .unwrap_or_default();
     (parent, merged)
+}
+
+/// Makes the Space `name` here when there is none (a page or memory of
+/// another computer's Space). `false` when it could not be made this pass.
+async fn ensure_space(db: &MemoryDB, name: &str) -> Result<bool, WenlanError> {
+    if db.get_space(name).await?.is_some() {
+        return Ok(true);
+    }
+    match db.create_space(name, None, false).await {
+        Ok(_) => {
+            log::info!("[shared_space] made the Space {name:?} for the library");
+            Ok(true)
+        }
+        // Made meanwhile, or a name no Space can have.
+        Err(error) => {
+            if db.get_space(name).await?.is_some() {
+                return Ok(true);
+            }
+            skipped_write(name, error).map(|_| false)
+        }
+    }
 }
 
 /// A write refused for this page only (it moved since it was read, or the
@@ -1631,8 +4628,9 @@ async fn apply_update(
     page: &Page,
     head: &PageVersion,
     knowledge_path: Option<&Path>,
+    me: &str,
 ) -> Result<bool, WenlanError> {
-    let edited_by = shared_edited_by(&head.meta.author);
+    let edited_by = writer_edited_by(&head.meta.author, me);
     let write = crate::post_write::PageWrite::UpdatePreservingSources {
         page_id: &page.id,
         req: wenlan_types::requests::UpdatePageRequest {
@@ -1659,3 +4657,10 @@ mod tests;
 #[cfg(test)]
 #[path = "sync_test.rs"]
 mod sync_tests;
+
+#[cfg(test)]
+mod member_sync_guard_test;
+
+#[cfg(test)]
+#[path = "rulesync_team_test.rs"]
+mod rulesync_team_tests;

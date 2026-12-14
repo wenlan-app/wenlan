@@ -99,6 +99,8 @@ pub const HISTORY_TABLES: &[HistoryTable] = &[
         Some("receipt"),
         Some("created_at"),
     ),
+    // `at` is milliseconds; leave log time unset while preserving the row.
+    table("served_points", Log::Main, Some("memory.served"), None),
     table(
         "presence_nonces",
         Log::Main,
@@ -137,6 +139,14 @@ pub const HISTORY_TABLES: &[HistoryTable] = &[
         Some("ts"),
     ),
     table("thing_history", Log::Main, None, Some("ts")),
+    // The stable export key stays `preference.seen_again` although the table
+    // now also holds gotchas and lessons.
+    table(
+        "preference_seen_again",
+        Log::Main,
+        Some("preference.seen_again"),
+        Some("seen_at"),
+    ),
     table(
         "memory_topic_changes",
         Log::Main,
@@ -329,7 +339,7 @@ fn swap_in(next: &Path, current: &Path, old: &Path) -> Result<(), WenlanError> {
 
 /// Flushes the renames in `path`'s folder where a folder can be opened
 /// (not on Windows, which flushes them itself).
-fn sync_parent(path: &Path) -> Result<(), WenlanError> {
+pub(crate) fn sync_parent(path: &Path) -> Result<(), WenlanError> {
     if let Some(Ok(parent)) = path.parent().map(std::fs::File::open) {
         parent.sync_all()?;
     }
@@ -622,7 +632,7 @@ fn entry_of(
             entry.target = text_of(&row, "source_id").map(|id| Target::new("memory", id));
             None
         }
-        "memory_topic_changes" => {
+        "preference_seen_again" | "memory_topic_changes" => {
             entry.target = text_of(&row, "memory_id").map(|id| Target::new("memory", id));
             None
         }

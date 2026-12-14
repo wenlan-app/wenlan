@@ -4,14 +4,15 @@ import { DurableObject } from 'cloudflare:workers';
 import { boundedRequest, deviceCredential, failure, handlePublicRequest, HttpFailure, pairingCSS, pairingJS, type PublicEnv } from './http.ts';
 import { createOAuthProvider, forwardOAuthQuery, LIMIT_HEADER } from './oauth.ts';
 import { connectorKey } from './pairing.ts';
-import { ACCESS_HEADER, type ConnectorRoute, type ReverseQueryRequest } from './proxy.ts';
+import { ACCESS_HEADER, APP_HEADER, type ConnectorRoute, type ReverseQueryRequest } from './proxy.ts';
 import { hashSecret, validSecret } from './secrets.ts';
 import { maintainAuthority } from './cleanup.ts';
 import { boundedStore } from './bounded-store.ts';
 import { domainVerification } from './domain-verification.ts';
 import { ReverseChannelUnavailable, ReverseConnections } from './reverse-connections.ts';
-import { authenticateReverseDevice, beginReverseActivation, commitReverseActivation, reverseConnectionCurrent, type OwnedState } from './reverse-devices.ts';
+import { authenticateReverseDevice, beginReverseActivation, commitReverseActivation, reverseConnectionCurrent, reverseEnrollmentStatus, type OwnedState } from './reverse-devices.ts';
 import { verifyConnectorContract } from './connector-check.ts';
+import { oauthStore } from './oauth-store.ts';
 import { knownClientName } from './client-identity.ts';
 
 interface Env extends PublicEnv {
@@ -51,7 +52,7 @@ interface Admission { retryAfter: number; limit?: string; refund?: string }
 /** What a request presents before the relay has checked it. */
 type Claim = { kind: 'anonymous' } | { kind: 'grant' } | { kind: 'device'; id: string };
 
-const DEVICE_PATH = /^\/(?:devices\/(?:refresh|renew|rotate|revoke|reverse\/connect|reverse\/status)|grants(?:\/[A-Za-z0-9_-]{16,128}\/revoke)?|pairings\/lookup|pairings\/[A-Za-z0-9_-]{32,128}(?:\/approve|\/deny)?)$/;
+const DEVICE_PATH = /^\/(?:devices\/(?:refresh|renew|rotate|revoke|reverse\/(?:connect|status|enrollment))|grants(?:\/[A-Za-z0-9_-]{16,128}\/revoke)?|pairings\/lookup|pairings\/[A-Za-z0-9_-]{32,128}(?:\/approve|\/deny)?)$/;
 
 function claimOf(request: Request, path: string): Claim {
   const bearer = request.headers.get('authorization') ?? '';
@@ -119,9 +120,13 @@ export class RelayAuthority extends DurableObject<Env> {
   private authorizationMutationActive = false;
   private connections: ReverseConnections;
   private central: boolean;
+  private oauthEnv?: Env;
+  private oauthStorage?: ReturnType<typeof oauthStore>;
   constructor(private state: DurableObjectState, env: Env) {
     super(state, env);
     this.central = state.id.equals(env.AUTHORITY.idFromName('wenlan-v1'));
+    this.oauthStorage = this.central ? oauthStore(state.storage.sql, env.OAUTH_KV) : undefined;
+    this.oauthEnv = this.oauthStorage ? { ...env, OAUTH_KV: this.oauthStorage } : undefined;
     state.storage.sql.exec('CREATE TABLE IF NOT EXISTS rate_window (key TEXT PRIMARY KEY, count INTEGER NOT NULL, expires INTEGER NOT NULL)');
     state.storage.sql.exec('CREATE INDEX IF NOT EXISTS rate_expiry ON rate_window(expires)');
     this.store = boundedStore(state.storage);
@@ -202,8 +207,8 @@ export class RelayAuthority extends DurableObject<Env> {
     if (path === '/mcp' && ['GET', 'POST', 'DELETE'].includes(request.method)) {
       const buffered = await boundedRequest(request, 64 * 1024);
       const headers = new Headers();
-      // x-wenlan-access is set only by forwardQuery from a verified write grant.
-      for (const name of ['authorization', 'accept', 'content-type', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id', ACCESS_HEADER]) {
+      // x-wenlan-access and x-wenlan-app are set only by forwardQuery from a verified grant.
+      for (const name of ['authorization', 'accept', 'content-type', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id', ACCESS_HEADER, APP_HEADER]) {
         const value = request.headers.get(name);
         if (value !== null) headers.set(name, value);
       }
@@ -361,11 +366,12 @@ export class RelayAuthority extends DurableObject<Env> {
       return;
     }
     const maintenance = await maintainAuthority(this.store,
-      (grantId, subject) => this.provider.revokeStoredGrant(this.env, grantId, subject), now);
+      (grantId, subject) => this.provider.revokeStoredGrant(this.oauthEnv!, grantId, subject), now);
     await this.connections.sweep();
     this.state.storage.sql.exec('DELETE FROM rate_window WHERE key IN (SELECT key FROM rate_window WHERE expires <= ? LIMIT 256)', now);
     const next = this.state.storage.sql.exec<{ expires: number | null }>('SELECT MIN(expires) AS expires FROM rate_window').one().expires;
-    if (!maintenance.more && next === null) await this.state.storage.deleteAlarm();
+    const oauthMore = this.oauthStorage!.sweep();
+    if (!maintenance.more && !oauthMore && next === null) await this.state.storage.deleteAlarm();
   }
 
   async fetch(request: Request): Promise<Response> {
@@ -413,6 +419,13 @@ export class RelayAuthority extends DurableObject<Env> {
         if (!await authenticateReverseDevice(this.store, id, token)) return failure(401, 'Device authentication failed');
         return await this.shard(id).fetch(request);
       }
+      if (url.pathname === '/devices/reverse/enrollment' && request.method === 'GET') {
+        const { id, token } = deviceCredential(request);
+        const status = await reverseEnrollmentStatus(this.store, id, token);
+        return status
+          ? Response.json({ status }, { headers: { 'cache-control': 'no-store' } })
+          : failure(401, 'Device authentication failed');
+      }
       if (request.method === 'GET') {
         if (url.pathname === '/icon.png') return new Response(icon, { headers: { 'content-type': 'image/png' } });
         if (url.pathname === '/pairing.css') return new Response(pairingCSS, { headers: { 'content-type': 'text/css; charset=utf-8' } });
@@ -430,7 +443,7 @@ export class RelayAuthority extends DurableObject<Env> {
       const completing = ['/pairing/complete', '/pairing/sample'].includes(url.pathname) && request.method === 'POST';
       const mutating = exchanging || completing;
       // Issuance and reauthorization share this authority. Do not interleave
-      // the provider's KV read/modify/write flows, or hold this guard while
+      // the provider's read/modify/write flows, or hold this guard while
       // buffering an untrusted body or streaming an MCP response.
       if (mutating && this.authorizationMutationActive) {
         const response = failure(503, exchanging ? 'temporarily_unavailable' : 'Authorization temporarily unavailable');
@@ -439,7 +452,7 @@ export class RelayAuthority extends DurableObject<Env> {
       }
       if (mutating) this.authorizationMutationActive = true;
       try {
-        const response = await this.provider.fetch(buffered, this.env, ctx);
+        const response = await this.provider.fetch(buffered, this.oauthEnv!, ctx);
         if (response.ok && request.method === 'POST'
           && ['/devices/revoke', '/devices/rotate', '/devices/refresh', '/devices/renew'].includes(url.pathname)) {
           const id = request.headers.get('x-wenlan-device-id') ?? '';

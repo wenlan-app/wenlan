@@ -29,11 +29,15 @@ REQUIRED_SKILL_INTERFACE = {
     },
     "handoff": {
         "display_name": "Wenlan Handoff",
-        "short_description": "End a Codex session with captures and a typed Brief update",
+        "short_description": "Hand off to the next session with a typed Brief update, when asked",
     },
     "recall": {
         "display_name": "Wenlan Recall",
         "short_description": "Search Wenlan memories from Codex",
+    },
+    "how-i-work": {
+        "display_name": "Wenlan How I Work",
+        "short_description": "Read this Space's approved rules before choosing an approach",
     },
 }
 # Workflows hidden from the Claude menu are reference files under the wenlan

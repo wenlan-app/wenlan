@@ -16,6 +16,8 @@ eval-harness = []
 # into a normal build, so a shipped daemon never has it. `wenlan-core`'s own
 # tests get the same behaviour through `cfg(test)`.
 scratch-config = []
+# Test-only observation of private citation lookups from the server tests.
+test-query-observer = []
 
 [dependencies]
 wenlan-types = { workspace = true }
@@ -25,12 +27,16 @@ serde = { workspace = true }
 # JSON numbers, and the default parser can be one bit off.
 serde_json = { workspace = true, features = ["float_roundtrip"] }
 serde_yaml = { workspace = true }
+semver = "1"
 toml = { workspace = true }
+toml_edit = "=0.22.27"
 chrono = { workspace = true }
 thiserror = { workspace = true }
 anyhow = { workspace = true }
 async-trait = { workspace = true }
 regex = { workspace = true }
+base64 = "0.22"
+flate2 = "1"
 dirs = { workspace = true }
 log = { workspace = true }
 uuid = { workspace = true }
@@ -52,6 +58,8 @@ tokio = { workspace = true }
 libsql = { workspace = true }
 libsql-ffi = { workspace = true }
 sha2 = { workspace = true }
+subtle = { workspace = true }
+getrandom = "0.3"
 sha1 = { workspace = true }
 hmac = { workspace = true }
 hex = { workspace = true }
@@ -68,7 +76,7 @@ tokenizers = { version = "0.22", default-features = false, features = ["onig"] }
 sysinfo = { workspace = true }
 
 # Business logic (phase 3d)
-reqwest = { workspace = true }
+reqwest = { workspace = true, features = ["blocking"] }
 # tempfile is used from eval/ runners (non-test code paths) in addition to
 # the dev-dependency usage by other modules.
 tempfile = { workspace = true }
@@ -103,13 +111,15 @@ unicode-normalization = "0.1"
 pulldown-cmark = { version = "0.13.3", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
+libc = "0.2"
 # `renameat2(RENAME_NOREPLACE)` / `renamex_np(RENAME_EXCL)` for the export
 # writers' non-replacing rename. Already in the lock file at this version via
 # cap-std, so it adds no second copy of rustix to the graph.
-rustix = { version = "1.1.4", features = ["fs"] }
+rustix = { version = "1.1.6", features = ["fs"] }
 
 [target.'cfg(windows)'.dependencies]
 fastembed = { workspace = true, features = ["ort-load-dynamic"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 
 [target.'cfg(not(windows))'.dependencies]
 # Keep the existing static ORT path outside Windows. The native-TLS download

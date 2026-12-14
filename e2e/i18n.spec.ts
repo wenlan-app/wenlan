@@ -24,14 +24,14 @@ const localeCases: Record<Exclude<AppLocale, "en">, {
 }> = {
   "zh-Hans": {
     home: "首页",
-    wiki: "Wiki", graph: "图谱", more: "更多",
+    wiki: "文档", graph: "图谱", more: "更多",
     navigation: "主导航",
     activity: "活动",
     seeAllActivity: "查看全部活动",
     action: "动作",
     spaces: "空间",
     actionLabels: [
-      "跳过笔记更新",
+      "跳过页面更新",
       "新增观察",
       "新增实体",
       "新增关系",
@@ -39,14 +39,14 @@ const localeCases: Record<Exclude<AppLocale, "en">, {
   },
   "zh-Hant": {
     home: "首頁",
-    wiki: "Wiki", graph: "圖譜", more: "更多",
+    wiki: "文件", graph: "圖譜", more: "更多",
     navigation: "主要導覽",
     activity: "活動",
     seeAllActivity: "查看全部活動",
     action: "動作",
     spaces: "空間",
     actionLabels: [
-      "略過筆記更新",
+      "略過頁面更新",
       "新增觀察",
       "新增實體",
       "新增關聯",

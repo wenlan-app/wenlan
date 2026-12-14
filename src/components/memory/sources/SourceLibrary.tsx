@@ -3,17 +3,21 @@ import { SourceImportProgress } from "./SourceImportProgress";
 import { TabEmptyMark } from "../../onboarding/TabIntro";
 import { FolderImportOrganize } from "./FolderImportOrganize";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { confirmAction } from "../../../lib/confirmAction";
 import { useTranslation } from "react-i18next";
 import { Funnel, Plus } from "@phosphor-icons/react";
-import { listIndexedFiles, listRegisteredSources, type IndexedFileInfo } from "../../../lib/tauri";
+import { deleteFileChunks, listIndexedFiles, listRegisteredSources, removeSource, type IndexedFileInfo } from "../../../lib/tauri";
 import type { AssetLens } from "../../../lib/assetLens";
 import { getSourceAppFromUrl, getSourcePresentation, isNoteApp, isSourceApp, SOURCE_APP_NAMES, sourceAppSearchNames, type SourceApp } from "./sourcePresentation";
+import { foldNoteSections } from "./sourceFileKind";
 import { SourceTypeIcon } from "./SourceTypeIcon";
 import { SourceCollection, SourceCollectionToolbar, type SourceCollectionItem } from "./SourceCollection";
 import SourceContainer, { type SourceContainerLocation } from "./SourceContainer";
 import "../assets/assetCards.css";
 import "../assets/collectionToolbar.css";
+import { displayTitle } from "../../../lib/displayTitle";
 import "./SourceLibrary.css";
 
 /** An app filter lists only that app's saved sources; "links" keeps the ordinary web pages. */
@@ -68,6 +72,7 @@ function documentUrl(file: IndexedFileInfo): URL | null {
 
 export default function SourceLibrary({ onAdd, onOpenDocument, state, onStateChange }: SourceLibraryProps) {
   const { t, i18n } = useTranslation();
+  const queryClient = useQueryClient();
   const libraryRef = useRef<HTMLElement>(null);
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
@@ -87,7 +92,7 @@ export default function SourceLibrary({ onAdd, onOpenDocument, state, onStateCha
   const folders = useMemo(() => (foldersQuery.data ?? []).filter(source => source.source_type !== "zotero")
     .filter((source) => !/(?:^|\/)\.wenlan\/sources$/.test(normalizedPath(source.path)))
     .sort((a, b) => pathName(a.path).localeCompare(pathName(b.path))), [foldersQuery.data]);
-  const documents = useMemo(() => (filesQuery.data ?? []).filter(isLibraryDocument)
+  const documents = useMemo(() => foldNoteSections(filesQuery.data ?? []).filter(isLibraryDocument)
     .sort((a, b) => a.title.localeCompare(b.title)), [filesQuery.data]);
   const needle = search.trim().toLocaleLowerCase();
   const appOf = (file: IndexedFileInfo) => getSourceAppFromUrl(file.url ?? file.source_id);
@@ -99,6 +104,8 @@ export default function SourceLibrary({ onAdd, onOpenDocument, state, onStateCha
   const visibleFolders = filter !== "all" && filter !== "folders" ? [] : folders.filter((source) =>
     `${pathName(source.path)} ${source.path}`.toLocaleLowerCase().includes(needle));
   const coveredDocuments = useMemo(() => new Set(documents.filter((file) => folders.some((source) => {
+    // A one-file source already is its file: the indexed copy is not listed again.
+    if (source.is_file) return file.source_id.toLocaleLowerCase().startsWith(`${source.id}::`.toLocaleLowerCase());
     const path = normalizedPath(documentPath(file));
     const root = normalizedPath(source.path);
     return file.source_id.toLocaleLowerCase().startsWith(`${source.id}::`.toLocaleLowerCase()) && path.toLocaleLowerCase().startsWith(`${root.toLocaleLowerCase()}/`);
@@ -121,6 +128,36 @@ export default function SourceLibrary({ onAdd, onOpenDocument, state, onStateCha
     onStateChange?.(updated);
   }
 
+  /** Stops reading a folder; what was already taken in stays. Asks first. */
+  async function removeFolder(id: string, name: string) {
+    const confirmed = await confirmAction(t("sourceAccess.removeConfirm", { name }), {
+      confirm: t("sourceAccess.removePage"),
+      cancel: t("common.cancel"),
+    });
+    if (!confirmed) return;
+    try {
+      await removeSource(id);
+      await queryClient.invalidateQueries({ queryKey: ["registeredSources"] });
+    } catch {
+      toast(t("sourceAccess.removeFailed"));
+    }
+  }
+
+  /** Deletes the copy of a saved link that Wenlan keeps. The link itself is not touched. Asks first. */
+  async function removeLink(file: IndexedFileInfo, name: string) {
+    const confirmed = await confirmAction(t("sourceLibrary.deleteLinkConfirm", { name }), {
+      confirm: t("sourceLibrary.deleteLink"),
+      cancel: t("common.cancel"),
+    });
+    if (!confirmed) return;
+    try {
+      await deleteFileChunks(file.source, file.source_id);
+      await queryClient.invalidateQueries({ queryKey: ["indexedFiles"] });
+    } catch {
+      toast(t("sourceLibrary.deleteLinkFailed"));
+    }
+  }
+
   function clearFilters() { updateState({ search: "", filter: "all" }); }
 
   if (currentState.container) return <SourceContainer
@@ -141,22 +178,25 @@ export default function SourceLibrary({ onAdd, onOpenDocument, state, onStateCha
     ...visibleFolders.map((source) => ({
       id: `container:${source.id}`,
       title: pathName(source.path),
-      metadata: `${source.source_type === "obsidian" ? t("sourceContainer.obsidianVault") : source.source_type === "logseq" ? t("sourceContainer.logseqGraph") : t("sourceLibrary.folder")} · ${source.path}`,
-      kind: isNoteApp(source.source_type) ? source.source_type : "folder" as const,
+      metadata: `${source.source_type === "obsidian" ? t("sourceContainer.obsidianVault") : source.source_type === "logseq" ? t("sourceContainer.logseqGraph") : source.is_file ? t("sourceContainer.fileType") : t("sourceLibrary.folder")} · ${source.path}`,
+      kind: isNoteApp(source.source_type) ? source.source_type : source.is_file ? "file" as const : "folder" as const,
       onSelect: () => updateState({ search: "", filter: "all", container: { sourceId: source.id, path: source.path } }),
+      onRemove: () => void removeFolder(source.id, pathName(source.path)),
     })),
     ...visibleDocuments.map((file) => {
       const path = normalizedPath(documentPath(file));
       const presentation = getSourcePresentation(file, { document: t("sourceLibrary.document"), webExcerpt: t("sourceLibrary.webExcerpt"), language: i18n.language });
       return {
         id: `${file.source}:${file.source_id}`,
-        title: file.title || pathName(path),
+        title: displayTitle(file.title) || pathName(path),
         metadata: presentation.metadata,
         kind: presentation.iconKind,
         onSelect: () => {
           updateState({ focusedDocument: `${file.source}:${file.source_id}` });
           onOpenDocument(file);
         },
+        onRemove: file.source === "webpage" ? () => void removeLink(file, file.title || pathName(path)) : undefined,
+        removeLabel: file.source === "webpage" ? t("sourceLibrary.deleteLink") : undefined,
       };
     }),
   ];

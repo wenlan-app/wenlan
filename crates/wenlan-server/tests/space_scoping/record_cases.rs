@@ -98,6 +98,7 @@ pub async fn unknown_selectors_are_rejected() {
         ("/api/decisions", "/api/decisions"),
         ("/api/brief/history", "/api/brief/history"),
         ("/api/brief/history/1", "/api/brief/history/{version}"),
+        ("/api/brief/plain", "/api/brief/plain"),
         (
             "/api/memory/pending-revisions",
             "/api/memory/pending-revisions",
@@ -474,7 +475,54 @@ pub async fn history_and_chunk_source_priority_are_scoped() {
 
 pub fn registry_matches_catalog() {
     super::case_runner::assert_wave_2_records_catalog_contract();
-    assert_eq!(WAVE_2_RECORDS.len(), 13);
+    assert_eq!(WAVE_2_RECORDS.len(), 14);
+}
+
+/// The rules reader and borrowing record both resolve one Space from the
+/// explicit selector or the Space header, and their responses retain that
+/// Space identity even when the feature is off and the lines are empty.
+pub async fn skill_rules_and_records_resolve_one_space() {
+    let fixture = ScopeFixture::new().await;
+    for (space, expected_name) in [("work", "work"), ("personal", "personal")] {
+        let (status, rules) = json_body(
+            fixture
+                .send(
+                    HttpMethod::GET,
+                    &format!("/api/skills/rules?space={space}"),
+                    None,
+                    None,
+                )
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "rules response: {rules}");
+        assert_eq!(rules["space_name"], expected_name);
+        assert!(rules["lines"].as_array().unwrap().is_empty());
+
+        let (status, records) = json_body(
+            fixture
+                .send(
+                    HttpMethod::GET,
+                    &format!("/api/skills/record?space={space}"),
+                    None,
+                    Some(space),
+                )
+                .await,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(records.as_array().unwrap().is_empty());
+    }
+
+    let response = fixture
+        .send(
+            HttpMethod::GET,
+            "/api/skills/rules?space=missing-space",
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }
 
 /// Research cards carry private evidence; legacy generic cards have no Space identity.
@@ -575,7 +623,12 @@ pub async fn refinery_queue_research_payloads_are_scoped() {
     ] {
         let (status, bytes) = body_bytes(
             fixture
-                .send(HttpMethod::GET, "/api/refinery/queue", None, Some(space))
+                .send(
+                    HttpMethod::GET,
+                    "/api/refinery/queue?include_found=true",
+                    None,
+                    Some(space),
+                )
                 .await,
         )
         .await;
@@ -642,7 +695,12 @@ pub async fn refinery_queue_research_payloads_are_scoped() {
     );
     let (status, unscoped) = json_body(
         fixture
-            .send(HttpMethod::GET, "/api/refinery/queue", None, None)
+            .send(
+                HttpMethod::GET,
+                "/api/refinery/queue?include_found=true",
+                None,
+                None,
+            )
             .await,
     )
     .await;

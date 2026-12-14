@@ -9,6 +9,8 @@ const updateProfileMock = vi.hoisted(() => vi.fn().mockResolvedValue(null));
 const setRunAtLoginMock = vi.hoisted(() => vi.fn().mockResolvedValue(null));
 
 vi.mock("../../../lib/tauri", () => ({
+  getOpenIn: vi.fn().mockResolvedValue(null),
+  setOpenIn: vi.fn().mockResolvedValue(undefined),
   getProfile: vi.fn().mockResolvedValue({
     id: "1",
     name: "Lucian",
@@ -73,7 +75,7 @@ describe("SettingsPage profile display block", () => {
     expect(screen.queryByPlaceholderText("Add email")).not.toBeInTheDocument();
     expect(screen.queryByText("Joined March 2024")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Change photo" })).toBeInTheDocument();
-    expect(screen.getByText("App")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "App" })).toBeInTheDocument();
     expect(screen.getAllByText("General")).toHaveLength(1);
 
     expect(screen.queryByText(/How Wenlan sees you/i)).not.toBeInTheDocument();

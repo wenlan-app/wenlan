@@ -2,11 +2,11 @@
 //! Human-facing setup/status commands for the Wenlan runtime.
 
 use clap::{Subcommand, ValueEnum};
-use std::io::{self, Write};
+use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use wenlan_core::{config, on_device_models};
 
-use crate::client::origin_host_from_env;
+use crate::client::{origin_host_from_env, WenlanClient};
 
 #[path = "secret_input.rs"]
 mod secret_input;
@@ -17,6 +17,19 @@ pub struct SetupArgs {
     pub model: Option<String>,
     pub anthropic_api_key_env: Option<String>,
     pub yes: bool,
+    pub details: bool,
+    pub keep_rule: Vec<usize>,
+    /// A named agent or session must never make the person's share decision.
+    pub person: bool,
+    /// Write the settings and stop: no AI tool is connected, nothing is asked.
+    pub config_only: bool,
+    /// Skip the settings and do only what follows them (see [`finish`]).
+    pub finish: bool,
+    pub quiet: bool,
+    /// Caller identity, so nested tool connections respect AI-session rules.
+    pub agent_name: Option<String>,
+    pub explicit_session: Option<String>,
+    pub format: crate::output::ResolvedFormat,
 }
 
 #[derive(Subcommand)]
@@ -34,6 +47,7 @@ pub enum ModelCommand {
         yes: bool,
     },
     /// Set the cross-encoder reranker mode (off/lite/full).
+    #[command(hide = true)]
     Reranker {
         /// Mode to persist; the daemon reads it at startup.
         mode: RerankerModeArg,
@@ -77,6 +91,8 @@ pub enum EnrichmentCommand {
     },
     /// Turn off all model-backed background work without removing providers.
     Disable,
+    /// Steep once now: organize what came in and write new pages from it.
+    Run,
 }
 
 #[derive(Clone, Copy, Debug, ValueEnum)]
@@ -131,7 +147,14 @@ impl RerankerModeArg {
     }
 }
 
-pub async fn run_setup(args: SetupArgs) -> anyhow::Result<()> {
+pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result<()> {
+    // An upgrade from 0.23.x: its login item for the menu bar icon is not
+    // needed now that the daemon runs the icon. Removing it also asks the
+    // helper it started to quit.
+    super::icon::clear_leftover_icon(&wenlan_core::config::data_root(), true);
+    if args.finish {
+        return finish(client, &args).await;
+    }
     if let Some(note) = super::home_bin::refresh_for_setup() {
         println!("{note}");
     }
@@ -140,26 +163,185 @@ pub async fn run_setup(args: SetupArgs) -> anyhow::Result<()> {
         println!("Wenlan is set up for local memory.");
         println!("Storage, search, recall, and MCP memory work without a local model or API key.");
         println!("Steep (background upkeep) is off.");
-        return Ok(());
-    }
-
-    if let Some(model_id) = args.model {
-        install_model(&model_id, args.yes).await?;
+    } else if let Some(model_id) = args.model.as_deref() {
+        install_model(model_id, args.yes).await?;
         mark_setup_completed()?;
         print_enrichment_opt_in("on-device");
-        return Ok(());
-    }
-
-    if let Some(env_name) = args.anthropic_api_key_env {
-        let key = std::env::var(&env_name)
+    } else if let Some(env_name) = args.anthropic_api_key_env.as_deref() {
+        let key = std::env::var(env_name)
             .map_err(|_| anyhow::anyhow!("environment variable {} is not set", env_name))?;
         set_anthropic_key(key).await?;
         mark_setup_completed()?;
         print_enrichment_opt_in("Anthropic");
+    } else {
+        interactive_setup().await?;
+    }
+    print_browser_address();
+    if !args.config_only {
+        finish(client, &args).await?;
+    }
+    Ok(())
+}
+
+/// What follows the settings, so that one `wenlan setup` leaves nothing to do
+/// by hand but restarting the AI tools: connect every AI tool found on this
+/// computer, offer Codex's user hooks and one folder, and say what to try. The
+/// installer (`npx wenlan setup`) runs this as its own step, after Wenlan has started,
+/// because bringing a folder in needs it running.
+async fn finish(client: &WenlanClient, args: &SetupArgs) -> anyhow::Result<()> {
+    println!();
+    let tools = super::init::connect_tools(
+        client,
+        super::init::Connect::All,
+        args.quiet,
+        args.agent_name.as_deref(),
+        args.explicit_session.as_deref(),
+    )
+    .await?;
+    tools.print();
+    if tools.new > 0 {
+        println!("Restart them to pick Wenlan up. `wenlan connect --help` lists more tools.");
+    }
+    if tools.has_codex() {
+        offer_codex_hooks(args.yes, args.details)?;
+    }
+
+    let running = client.health().await.is_ok();
+    if running {
+        let adopted = super::rulesync::adopt_during_setup(args.format).await;
+        if should_offer_setup_share(
+            adopted,
+            args.person,
+            io::stdin().is_terminal(),
+            io::stdout().is_terminal(),
+        ) {
+            super::rulesync::share_during_setup(args.details, &args.keep_rule).await;
+        }
+    }
+    let asked = running && std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
+    if asked {
+        if let Some(folder) = ask_folder()? {
+            let added = super::ingest::run(
+                client,
+                crate::output::ResolvedFormat::Table,
+                false,
+                folder,
+                super::ingest::SourceKind::Directory,
+            )
+            .await;
+            if let Err(error) = added {
+                eprintln!(
+                    "wenlan: the folder was not brought in: {}",
+                    crate::client::recovery::display_error(&error)
+                );
+            }
+        }
+    } else {
+        println!("`wenlan sources add <folder>` brings a folder of notes or docs in.");
+    }
+
+    if let Some(tool) = tools.first_label() {
+        println!("Try it: open a new session in {tool}.");
+        println!("Say \"remember this in Wenlan: …\" or ask \"what does Wenlan know?\"");
+    }
+    let in_repository = std::env::current_dir()
+        .is_ok_and(|cwd| wenlan_core::repo_wiki::repository_top_level(&cwd).is_ok());
+    if in_repository {
+        println!("This folder is a git repository. `wenlan init` gives it its own Space.");
+    }
+    Ok(())
+}
+
+fn should_offer_setup_share(
+    adopted: bool,
+    person: bool,
+    stdin_tty: bool,
+    stdout_tty: bool,
+) -> bool {
+    adopted && person && stdin_tty && stdout_tty
+}
+
+fn offer_codex_hooks(yes: bool, details: bool) -> anyhow::Result<()> {
+    let Some(codex_home) = super::init::codex_home(dirs::home_dir().as_deref()) else {
+        return Ok(());
+    };
+    let plan = super::codex_hooks::plan(&codex_home)?;
+    if !plan.needs_install {
+        println!("Wenlan's Codex hooks are already configured.");
         return Ok(());
     }
 
-    interactive_setup().await
+    println!();
+    println!("{}", codex_hooks_summary(&plan));
+    if details {
+        println!("Codex hook preview — exact contents:");
+        print!("{}", plan.merged_json);
+    }
+    let interactive = io::stdin().is_terminal() && io::stdout().is_terminal();
+    let approved = yes
+        || (interactive
+            && matches!(
+                prompt_line("Add these Wenlan hooks to Codex? [y/N]: ")?
+                    .trim()
+                    .to_ascii_lowercase()
+                    .as_str(),
+                "y" | "yes"
+            ));
+    if super::codex_hooks::apply_if_approved(&plan, approved)? {
+        println!("Added Wenlan's Codex hooks.");
+        println!("Codex runs them once you trust each one: type /hooks in Codex to review them.");
+    } else {
+        println!("Codex hooks were not changed.");
+        println!("Run `wenlan setup --finish --yes` to add them.");
+    }
+    Ok(())
+}
+
+fn codex_hooks_summary(plan: &super::codex_hooks::HookPlan) -> String {
+    if plan.added_events.is_empty() {
+        "Codex: update Wenlan's hook scripts.".to_string()
+    } else {
+        let count = plan.added_events.len();
+        format!(
+            "Codex: add {count} Wenlan hook{} ({}).",
+            if count == 1 { "" } else { "s" },
+            plan.added_events.join(", ")
+        )
+    }
+}
+
+/// One question, answered with a path or with Enter to skip.
+fn ask_folder() -> anyhow::Result<Option<std::path::PathBuf>> {
+    print!("Bring a folder of notes or docs in? Type its path, or press Enter to skip: ");
+    io::stdout().flush()?;
+    let mut answer = String::new();
+    io::stdin().read_line(&mut answer)?;
+    Ok(folder_answer(&answer, dirs::home_dir().as_deref()))
+}
+
+/// The folder a typed answer names: nothing for an empty line, `~` read as the
+/// home folder, and quotes a drag-and-drop adds taken off.
+fn folder_answer(answer: &str, home: Option<&std::path::Path>) -> Option<std::path::PathBuf> {
+    let typed = answer.trim().trim_matches(|c| c == '"' || c == '\'');
+    if typed.is_empty() {
+        return None;
+    }
+    let rest = typed
+        .strip_prefix("~/")
+        .or_else(|| typed.strip_prefix("~\\"));
+    Some(match (typed, rest, home) {
+        ("~", _, Some(home)) => home.to_path_buf(),
+        (_, Some(rest), Some(home)) => home.join(rest),
+        _ => std::path::PathBuf::from(typed),
+    })
+}
+
+fn print_browser_address() {
+    println!(
+        "Open Wenlan in your browser: {}",
+        wenlan_core::browser_open::browser_url(&origin_host_from_env(), None)
+    );
+    println!("Or run `wenlan open`.");
 }
 
 pub async fn run_model(command: ModelCommand) -> anyhow::Result<()> {
@@ -207,8 +389,13 @@ pub async fn run_key(command: KeyCommand) -> anyhow::Result<()> {
     }
 }
 
-pub async fn run_enrichment(command: EnrichmentCommand) -> anyhow::Result<()> {
+pub async fn run_enrichment(
+    client: &WenlanClient,
+    command: EnrichmentCommand,
+    format: crate::output::ResolvedFormat,
+) -> anyhow::Result<()> {
     match command {
+        EnrichmentCommand::Run => run_steep_now(client, format).await,
         EnrichmentCommand::Status => {
             print_enrichment_status().await;
             Ok(())
@@ -220,6 +407,53 @@ pub async fn run_enrichment(command: EnrichmentCommand) -> anyhow::Result<()> {
         } => configure_enrichment(everyday, synthesis, yes).await,
         EnrichmentCommand::Disable => disable_enrichment().await,
     }
+}
+
+/// `wenlan steep run`: the same full pass the background runs every few
+/// hours, now. Page writing uses the page model from `steep configure`;
+/// without one nothing is written and the person is told how to choose one.
+async fn run_steep_now(
+    client: &WenlanClient,
+    format: crate::output::ResolvedFormat,
+) -> anyhow::Result<()> {
+    if matches!(format, crate::output::ResolvedFormat::Table) {
+        println!("Steeping now. With an on-device model this can take several minutes.");
+    }
+    let report = client.run_steep().await?;
+    if matches!(format, crate::output::ResolvedFormat::Json) {
+        return crate::output::print_json(&report);
+    }
+    print!("{}", steep_run_summary(&report));
+    Ok(())
+}
+
+/// What `wenlan steep run` prints for a finished pass.
+pub(crate) fn steep_run_summary(report: &wenlan_types::responses::SteepResponse) -> String {
+    let mut out = String::new();
+    match report.distilled {
+        0 => {
+            out.push_str("No new pages this time.\n");
+            out.push_str(
+                "  A page is written once at least 3 related memories are waiting and a page model is chosen (`wenlan steep status`).\n",
+            );
+        }
+        1 => out.push_str("1 new page. See it with `wenlan pages`.\n"),
+        n => out.push_str(&format!("{n} new pages. See them with `wenlan pages`.\n")),
+    }
+    if report.pending_remaining > 0 {
+        out.push_str(&format!(
+            "{} suggested changes wait for you (`wenlan curate`).\n",
+            report.pending_remaining
+        ));
+    }
+    for phase in report.phases.iter().filter(|phase| phase.error.is_some()) {
+        out.push_str(&format!(
+            "  {} did not finish: {}\n",
+            phase.name,
+            phase.error.as_deref().unwrap_or_default()
+        ));
+    }
+    out
 }
 
 /// Persist the cross-encoder reranker mode to config. The daemon reads it at
@@ -348,9 +582,9 @@ async fn interactive_setup() -> anyhow::Result<()> {
     println!("1) Local Memory");
     println!("   Store, search, recall, and MCP memory. No local model or API key.");
     println!("2) Local Model");
-    println!("   Download a local model for private distill cycles.");
+    println!("   Download a model for writing pages on this computer.");
     println!("3) Anthropic Key");
-    println!("   Use your Anthropic API key for stronger distill cycles. Memory stays local.");
+    println!("   Write pages with your Anthropic key. Memory stays local.");
     println!();
 
     let choice = prompt_line("Choose 1, 2, or 3 [1]: ")?;
@@ -407,15 +641,10 @@ fn print_model_list() {
             Some(on_device_models::ModelFit::MaybeSlow) => " - may be slow",
             _ => "",
         };
+        println!("{} {} ({})", marker, model.id, model.display_name);
         println!(
-            "{} {} ({}, {:.1}GB download, needs {:.0}GB RAM) - {}{}",
-            marker,
-            model.id,
-            model.display_name,
-            model.file_size_gb,
-            model.ram_required_gb,
-            cached,
-            note
+            "  {:.1}GB download, {:.0}GB RAM - {}{}",
+            model.file_size_gb, model.ram_required_gb, cached, note
         );
     }
 }
@@ -594,7 +823,7 @@ async fn configure_enrichment(
         everyday.label()
     );
     println!(
-        "  Page synthesis:       {} (draft and update synthesized wiki pages)",
+        "  Page synthesis:       {} (draft and update synthesized pages)",
         synthesis.label()
     );
     if matches!(everyday, EnrichmentSource::OnDevice)
@@ -788,6 +1017,39 @@ pub async fn print_steep_summary() {
         Err(err) => format!("status unavailable ({err})"),
     };
     println!("Steep: {summary}");
+    print_following_pages().await;
+}
+
+/// `Following pages: 2 waiting to catch up` when pages that follow another
+/// page have not caught up with its change yet. Silent when there are none,
+/// or when the daemon cannot say.
+async fn print_following_pages() {
+    let Ok(groups) = get_json("/api/pages/basis-pending").await else {
+        return;
+    };
+    let mut waiting: Vec<&str> = groups
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|group| group["state"].as_str() == Some("pending"))
+        .flat_map(|group| group["citers"].as_array().into_iter().flatten())
+        .filter_map(|citer| citer["page_id"].as_str())
+        .collect();
+    waiting.sort_unstable();
+    waiting.dedup();
+    if let Some(line) = following_line(waiting.len()) {
+        println!("{line}");
+    }
+}
+
+fn following_line(waiting: usize) -> Option<String> {
+    match waiting {
+        0 => None,
+        1 => Some("Following pages: 1 waiting to catch up; the next steep updates it".into()),
+        n => Some(format!(
+            "Following pages: {n} waiting to catch up; the next steep updates them"
+        )),
+    }
 }
 
 fn print_job_route(label: &str, route: &serde_json::Value) {
@@ -830,7 +1092,7 @@ async fn print_daemon_health() -> Option<wenlan_core::home_bin::Version> {
             println!("Daemon: not reachable on {url}");
             if super::service::autostart_off_marker_exists() {
                 println!(
-                    "  The background service is switched off (`wenlan background off`); turn it back on with `wenlan background on`."
+                    "  The background service is switched off (`wenlan stop`); turn it back on with `wenlan start`."
                 );
                 return None;
             }
@@ -874,7 +1136,7 @@ fn print_last_daemon_error() {
                 print_downgrade_barrier_hint();
             } else {
                 println!(
-                    "  Fix the cause above, then run `wenlan background on` (or open the Wenlan app)."
+                    "  Fix the cause above, then run `wenlan start` (or open the Wenlan app)."
                 );
             }
         }
@@ -884,7 +1146,7 @@ fn print_last_daemon_error() {
                 daemon_log_path().display()
             );
             println!(
-                "  Start it with `wenlan background on` (or open the Wenlan app); if it stops again, that log says why."
+                "  Start it with `wenlan start` (or open the Wenlan app); if it stops again, that log says why."
             );
         }
     }
@@ -894,7 +1156,7 @@ fn print_last_daemon_error() {
 /// Task Scheduler), not to a file this command can read.
 #[cfg(not(target_os = "macos"))]
 fn print_last_daemon_error() {
-    println!("  Start it with `wenlan background on` (or open the Wenlan app).");
+    println!("  Start it with `wenlan start` (or open the Wenlan app).");
     println!(
         "  If it stops again, the service log says why (Linux: `journalctl --user -u wenlan-server`); \
          a store migrated by a NEWER Wenlan is refused on purpose — upgrade Wenlan."
@@ -1133,6 +1395,74 @@ fn prompt_secret(prompt: &str) -> anyhow::Result<String> {
 }
 
 #[cfg(test)]
+mod finish_tests {
+    use super::{codex_hooks_summary, folder_answer, should_offer_setup_share};
+    use std::path::{Path, PathBuf};
+
+    #[test]
+    fn enter_skips_the_folder_and_a_typed_path_names_it() {
+        let home = Some(Path::new("/home/me"));
+        assert_eq!(folder_answer("\n", home), None);
+        assert_eq!(folder_answer("   \n", home), None);
+        assert_eq!(folder_answer("notes\n", home), Some(PathBuf::from("notes")));
+        assert_eq!(folder_answer("~\n", home), Some(PathBuf::from("/home/me")));
+        assert_eq!(
+            folder_answer("~/Documents/notes\n", home),
+            Some(PathBuf::from("/home/me/Documents/notes"))
+        );
+        // A path dragged into the terminal arrives in quotes.
+        assert_eq!(
+            folder_answer("'/Users/me/My Notes'\n", home),
+            Some(PathBuf::from("/Users/me/My Notes"))
+        );
+    }
+
+    #[test]
+    fn ux_cli_8_setup_share_requires_person_tty_and_successful_adoption() {
+        assert!(should_offer_setup_share(true, true, true, true));
+        for flags in [
+            (false, true, true, true),
+            (true, false, true, true),
+            (true, true, false, true),
+            (true, true, true, false),
+        ] {
+            assert!(!should_offer_setup_share(
+                flags.0, flags.1, flags.2, flags.3
+            ));
+        }
+    }
+
+    #[test]
+    fn ux_cli_6_setup_hooks_summary_names_only_hooks_actually_added() {
+        let (_temp, home) = super::super::codex_hooks::fake_codex_home();
+        let plan = super::super::codex_hooks::plan(&home).unwrap();
+        assert_eq!(
+            codex_hooks_summary(&plan),
+            "Codex: add 3 Wenlan hooks (session start, each prompt, stop)."
+        );
+        super::super::codex_hooks::apply(&plan).unwrap();
+        let hooks_path = home.join("hooks.json");
+        let mut hooks: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&hooks_path).unwrap()).unwrap();
+        hooks["hooks"].as_object_mut().unwrap().remove("Stop");
+        std::fs::write(&hooks_path, serde_json::to_vec(&hooks).unwrap()).unwrap();
+        let one_missing = super::super::codex_hooks::plan(&home).unwrap();
+        assert_eq!(
+            codex_hooks_summary(&one_missing),
+            "Codex: add 1 Wenlan hook (stop)."
+        );
+        super::super::codex_hooks::apply(&one_missing).unwrap();
+        let scripts = home.join("wenlan-hooks");
+        std::fs::remove_file(scripts.join("brief-context.sh")).unwrap();
+        let update = super::super::codex_hooks::plan(&home).unwrap();
+        assert_eq!(
+            codex_hooks_summary(&update),
+            "Codex: update Wenlan's hook scripts."
+        );
+    }
+}
+
+#[cfg(test)]
 mod doctor_tests {
     use super::{
         last_daemon_error, last_daemon_error_since, scratch_data_root_warning, strip_ansi,
@@ -1274,5 +1604,17 @@ mod doctor_tests {
                 "TMPDIR={tmpdir:?}"
             );
         }
+    }
+}
+
+#[cfg(test)]
+mod following_tests {
+    use super::following_line;
+
+    #[test]
+    fn the_line_shows_only_when_a_page_waits() {
+        assert_eq!(following_line(0), None);
+        assert!(following_line(1).unwrap().contains("1 waiting"));
+        assert!(following_line(3).unwrap().contains("3 waiting"));
     }
 }

@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import type { MemoryItem } from "../../lib/tauri";
+import { i18n } from "../../i18n";
 
 vi.mock("../../lib/tauri", () => ({
   STABILITY_TIERS: { fact: "standard", preference: "protected" },
@@ -74,6 +75,27 @@ describe("MemoryListRow reading and operations", () => {
     rerender(<MemoryListRow memory={makeMemory({ memory_type: "identity" })} {...callbacks()} />);
     expect(screen.queryByTestId("memory-list-row-conversation-text")).toBeNull();
     expect(screen.getByRole("menuitem", { name: "Confirm memory" })).toBeInTheDocument();
+  });
+
+  it("marks a held memory with a short On hold label, its reason on hover, and offers Confirm", async () => {
+    const user = userEvent.setup();
+    render(
+      <MemoryListRow memory={makeMemory({ confirmed: true, stability: "confirmed", on_hold: "Codex remembers it differently: releases are manual." })} {...callbacks()} />,
+    );
+    const label = screen.getByText("On hold");
+    expect(label).toHaveAttribute("title", expect.stringContaining("Codex remembers it differently: releases are manual. Your AI tools"));
+    await user.click(screen.getByRole("button", { name: "Memory actions" }));
+    expect(screen.getByRole("menuitem", { name: "Confirm memory" })).toBeInTheDocument();
+  });
+
+  it("UX-MEM-7 says a tool's disagreement on hover in the person's language", async () => {
+    await i18n.changeLanguage("zh-Hans");
+    try {
+      render(<MemoryListRow memory={makeMemory({ on_hold: "Codex remembers it differently: releases are `manual`." })} {...callbacks()} />);
+      expect(screen.getByText("已搁置")).toHaveAttribute("title", expect.stringMatching(/^已搁置：Codex 记得不一样：releases are manual。/u));
+    } finally {
+      await i18n.changeLanguage("en");
+    }
   });
 
   it("does not add placeholder metadata when no space is present", () => {

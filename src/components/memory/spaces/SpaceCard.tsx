@@ -3,15 +3,17 @@ import { useTranslation } from "react-i18next";
 import type { Space } from "../../../lib/tauri";
 import { AssetCard } from "../assets/AssetCard";
 import { SpaceMark } from "../navigation/SpaceMark";
+import { RepoMark } from "./RepoMark";
 import { SpaceActionsMenu } from "./SpaceActionsMenu";
 import { SpaceEditor } from "./SpaceEditor";
 import type { SpacesOverviewLabels, SpaceEditorValue } from "./spacesTypes";
 
 type SpaceCardProps = {
   readonly space: Space;
+  readonly readOnly?: boolean;
   readonly spaces: readonly Space[];
   readonly labels: SpacesOverviewLabels;
-  readonly pageCount: number;
+  readonly pageCount: number | null;
   readonly pending: boolean;
   readonly onSelect: (name: string) => void;
   readonly onStar: (space: Space) => void;
@@ -52,7 +54,8 @@ export function SpaceCard(props: SpaceCardProps) {
       footer={(
         <>
           <span className="space-card-counts">
-            <span data-testid="space-card-pages">{t("spaces.overview.card.pages", { count: props.pageCount })}</span>
+            {props.pageCount === null ? null : <span data-testid="space-card-pages">{t("spaces.overview.card.pages", { count: props.pageCount })}</span>}
+            <RepoMark space={props.space.name} named />
           </span>
         </>
       )}
@@ -65,7 +68,7 @@ export function SpaceCard(props: SpaceCardProps) {
           <SpaceMark active={props.space.starred} />
         </span>
         {props.space.starred ? <span className="spaces-star" aria-hidden="true">★</span> : null}
-        <div className="spaces-menu-anchor">
+        {!props.readOnly && <div className="spaces-menu-anchor">
           <SpaceActionsMenu
             space={props.space}
             labels={props.labels}
@@ -74,7 +77,7 @@ export function SpaceCard(props: SpaceCardProps) {
             onRename={() => setRenaming(true)}
             onDelete={props.onDelete}
           />
-        </div>
+        </div>}
       </div>
     </AssetCard>
   );

@@ -6,6 +6,7 @@ import type { MemoryItem } from "../../lib/tauri";
 
 vi.mock("../../lib/tauri", () => ({
   setStability: vi.fn().mockResolvedValue(undefined),
+  confirmMemory: vi.fn().mockResolvedValue(undefined),
   deleteFileChunks: vi.fn().mockResolvedValue(undefined),
   getVersionChain: vi.fn().mockResolvedValue([]),
   FACET_COLORS: {
@@ -22,10 +23,11 @@ vi.mock("../../lib/tauri", () => ({
   unpinMemory: vi.fn().mockResolvedValue(undefined),
 }));
 
-import { setStability } from "../../lib/tauri";
+import { confirmMemory, setStability } from "../../lib/tauri";
 import MemoryStream from "./MemoryStream";
 
 const mockSetStability = vi.mocked(setStability);
+const mockConfirmMemory = vi.mocked(confirmMemory);
 
 function makeMemory(overrides: Partial<MemoryItem> = {}): MemoryItem {
   return {
@@ -270,7 +272,7 @@ describe("MemoryStream", () => {
     });
   });
 
-  it("confirm sets stability to confirmed", async () => {
+  it("confirm is the person's own confirm, which also settles a hold", async () => {
     localStorage.setItem("origin-memory-view-mode", "list");
     const memories = [
       makeMemory({ source_id: "b", title: "New memory", stability: "new", confirmed: false }),
@@ -281,7 +283,7 @@ describe("MemoryStream", () => {
     fireEvent.click(dot);
 
     await waitFor(() => {
-      expect(mockSetStability).toHaveBeenCalledWith("b", "confirmed");
+      expect(mockConfirmMemory).toHaveBeenCalledWith("b", true);
     });
   });
 

@@ -15,6 +15,7 @@ import {
   onDemandPagesWaiting,
   routeFor,
   routeSentence,
+  suggestionLines,
   stepCount,
   trustSentence,
   type KnownActivityAsset,
@@ -73,7 +74,7 @@ function activity(fields: Partial<ActivityResponse> = {}): ActivityResponse {
     assets: [],
     everyday: route("everyday", "on_device", true),
     synthesis: route("synthesis", "on_device", true),
-    refinement: { ready_for_review: 0, not_ready: 0, groups: [] },
+    refinement: { ready_for_review: 0, not_ready: 0, found_not_applied: 0, groups: [] },
     ...fields,
   };
 }
@@ -214,7 +215,7 @@ describe("assetSentence", () => {
 
     expect(assetSentence(activity(), stuck)).toEqual({
       key: "activityStatus.assetBlockedFailed.memories",
-      params: { count: 3, total: 10 },
+      params: { count: 3, total: 10, done: 7 },
     });
 
     const noModel = activity({
@@ -340,7 +341,7 @@ describe("units", () => {
       steps: [step("detect", 6, 8), step("confirm", 4, 5)],
     });
     // total is the memory population, not the 5 entities found.
-    expect(failed.params).toEqual({ count: 2, total: 8 });
+    expect(failed.params).toEqual({ count: 2, total: 8, done: 0 });
   });
 
   it("keeps the searchable reassurance on blocked memories", () => {
@@ -517,5 +518,16 @@ describe("key coverage", () => {
 
   it("resolves every lane key", () => {
     for (const lane of lanes) expect(i18n.exists(laneKey(lane))).toBe(true);
+  });
+});
+
+describe("suggestionLines", () => {
+  it("lists housekeeping Wenlan found as its own line, apart from what waits for review", () => {
+    const base = activity();
+    const lines = suggestionLines({ ...base, refinement: { ...base.refinement, ready_for_review: 2, found_not_applied: 5 } });
+    expect(lines.map((line) => [line.kind, line.params])).toEqual([
+      ["ready", { count: 2 }],
+      ["found", { count: 5 }],
+    ]);
   });
 });

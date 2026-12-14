@@ -16,6 +16,7 @@ vi.mock("../../lib/tauri", async () => {
     undoOldMemoryPass: vi.fn(),
     listCommunities: vi.fn(),
     listCommunityMembers: vi.fn(),
+    listSpaces: vi.fn(),
   };
 });
 
@@ -133,8 +134,12 @@ vi.mock("sigma", () => {
     }
     // Fixed display coords — enough for the search-fly tests to pin that the
     // camera target comes from getNodeDisplayData, not raw graph coords.
+    // Like real sigma, a setSetting re-indexes the nodes at once but only
+    // renders (and so normalizes) on the next frame: until a refresh, display
+    // data holds the raw layout coordinates, far outside the camera's range.
+    stale = false;
     getNodeDisplayData(_node: string) {
-      return { x: 0.42, y: 0.24 };
+      return this.stale ? { x: -62.9, y: 50.6 } : { x: 0.42, y: 0.24 };
     }
     getViewportZoomedState = vi.fn((pos: { x: number; y: number }, ratio: number) => ({
       x: pos.x,
@@ -145,14 +150,16 @@ vi.mock("sigma", () => {
     // the end of the frame. The overlay repaint hangs off that event, so a
     // no-op here would silently pass any "it repainted" assertion.
     refresh() {
+      this.stale = false;
       this.handlers.get("afterRender")?.({});
     }
-    setSetting(_key: string, _value: unknown) {}
+    setSetting(_key: string, _value: unknown) { this.stale = true; }
   }
   return { default: SigmaMock };
 });
 
-import { getKnowledgeGraph, getOldMemoryPass, listCommunities, listCommunityMembers, listThingNightPoints, undoNights, undoOldMemoryPass } from "../../lib/tauri";
+import { getKnowledgeGraph, getOldMemoryPass, listCommunities, listCommunityMembers, listSpaces, listThingNightPoints, undoNights, undoOldMemoryPass } from "../../lib/tauri";
+import { entitySpace } from "../../lib/graph/model";
 import type {
   Entity,
   EntityDetail,
@@ -410,6 +417,43 @@ describe("AtlasView", () => {
     expect(JSON.parse(window.localStorage.getItem("atlas.layers")!)).toEqual({ page: true, entity: true, memory: false });
   });
 
+  it("UX-VIEW-9 centres on a handed-off page and picks it, so its name and links show and the Mind map action is offered", async () => {
+    const center = makePage({ id: "center", title: "Center page" });
+    const direct = makePage({ id: "direct", title: "Direct page" });
+    mockGetKnowledgeGraph.mockResolvedValue({
+      entities: [],
+      relations: [],
+      memories: [],
+      memory_links: [],
+      pages: [center, direct],
+      page_links: [{ from: { kind: "page", id: "center" }, to: { kind: "page", id: "direct" }, link_type: "wikilink" }],
+    });
+    const onOpenMindMap = vi.fn();
+    renderWithQuery(<AtlasView focusPageId="center" onOpenMindMap={onOpenMindMap} />);
+    await waitFor(() => expect(capturedSigmaInstances).toHaveLength(1));
+    expect(capturedSigmaInstances[0].camera.setState).toHaveBeenLastCalledWith({ x: 0.42, y: 0.24, ratio: 0.4 });
+
+    // Picked, not merely framed: the inspector is open on it.
+    const action = await screen.findByRole("button", { name: new RegExp(i18n.t("atlas.openMindMap")) });
+    fireEvent.click(action);
+    expect(onOpenMindMap).toHaveBeenCalledWith("center");
+  });
+
+  it("UX-VIEW-9 aims the camera at the page's framed position, not the raw layout one a setting change leaves until the next render", async () => {
+    mockGetKnowledgeGraph.mockResolvedValue({
+      entities: [], relations: [], memories: [], memory_links: [],
+      pages: [makePage({ id: "center", title: "Center page" }), makePage({ id: "direct" })],
+      page_links: [{ from: { kind: "page", id: "center" }, to: { kind: "page", id: "direct" }, link_type: "wikilink" }],
+    });
+    renderWithQuery(<AtlasView focusPageId="center" />);
+    await waitFor(() => expect(capturedSigmaInstances).toHaveLength(1));
+    const aim = vi.mocked(capturedSigmaInstances[0].camera.setState).mock.calls.at(-1)![0] as { x: number; y: number };
+    expect(aim.x).toBeGreaterThanOrEqual(0);
+    expect(aim.x).toBeLessThanOrEqual(1);
+    expect(aim.y).toBeGreaterThanOrEqual(0);
+    expect(aim.y).toBeLessThanOrEqual(1);
+  });
+
   it("keeps a temporary page layer onscreen without writing an invalid all-off preference", async () => {
     const savedLayers = JSON.stringify({ page: false, entity: true, memory: false });
     window.localStorage.setItem("atlas.layers", savedLayers);
@@ -454,6 +498,13 @@ describe("AtlasView", () => {
     });
     memorySource = { memories: [], memory_links: [] };
     pageSource = { pages: [], page_links: [] };
+    // Every Space an entity names exists unless a test says otherwise.
+    vi.mocked(listSpaces).mockImplementation(async () =>
+      [...new Set((await entitiesSource()).map(entitySpace).filter((name): name is string => !!name))]
+        .map((name, index) => ({
+          id: `space-${index}`, name, description: null, suggested: false, starred: false,
+          sort_order: index, memory_count: 0, entity_count: 0, created_at: 0, updated_at: 0,
+        })));
     window.localStorage.removeItem("atlas.layers");
     for (const key of Object.keys(window.localStorage)) {
       if (key.startsWith("atlas.positions.")) window.localStorage.removeItem(key);
@@ -2007,12 +2058,85 @@ describe("AtlasView", () => {
     expect(latestGraph().hasNode("e4")).toBe(true);
 
     fireEvent.click(screen.getByRole("option", { name: "wenlan-dev" }));
-    expect(await screen.findByText("5 topics · 1 region")).toBeInTheDocument();
+    expect(await screen.findByText("wenlan-dev · 5 topics · 1 region")).toBeInTheDocument();
     expect(latestGraph().hasNode("e4")).toBe(false);
 
     fireEvent.click(select);
     fireEvent.click(screen.getByRole("option", { name: "All spaces" }));
     await waitFor(() => expect(latestGraph().hasNode("e4")).toBe(true));
+  });
+
+  it("opens on one Space with its regions drawn when the Space page hands off", async () => {
+    // Same fixture as the selector test: five connected topics in wenlan-dev
+    // and one isolate in personal, which the handoff has to leave off.
+    const names: Record<string, string> = { e2: "Bob", e3: "Carol", e5: "Ravi", e6: "Hugo" };
+    const entities = [
+      makeEntity({ id: "e1", name: "Alice", domain: "wenlan-dev" }),
+      makeEntity({ id: "e2", name: "Bob", domain: "wenlan-dev" }),
+      makeEntity({ id: "e3", name: "Carol", domain: "wenlan-dev" }),
+      makeEntity({ id: "e4", name: "Isolate", domain: "personal" }),
+      makeEntity({ id: "e5", name: "Ravi", domain: "wenlan-dev" }),
+      makeEntity({ id: "e6", name: "Hugo", domain: "wenlan-dev" }),
+    ];
+    mockListEntities.mockResolvedValue(entities);
+    mockGetEntityDetail.mockImplementation(async (id: string) => ({
+      entity: entities.find((e) => e.id === id)!,
+      observations: [],
+      relations:
+        id === "e1"
+          ? Object.entries(names).map(([target, name], i) => ({
+              id: `rel-${i + 1}`,
+              relation_type: "knows",
+              direction: "outgoing" as const,
+              entity_id: target,
+              entity_name: name,
+              entity_type: "person",
+              source_agent: null,
+              created_at: Math.floor(Date.now() / 1000),
+            }))
+          : [],
+    }));
+
+    renderWithQuery(<AtlasView focusSpace="wenlan-dev" />);
+    await waitFor(() => expect(capturedSigmaInstances).toHaveLength(1));
+    await waitFor(() => expect(latestGraph().hasNode("e1")).toBe(true));
+    expect(latestGraph().hasNode("e4")).toBe(false);
+    expect(screen.getByText("wenlan-dev · 5 topics · 1 region")).toBeInTheDocument();
+
+    expect(displayControl("Regions")).toHaveAttribute("aria-pressed", "true");
+    const overlay = document.querySelector('[data-testid="atlas-region-names"]') as HTMLCanvasElement;
+    expect(overlay.style.display).not.toBe("none");
+    expect((document.querySelector('[data-testid="atlas-community-areas"]') as HTMLCanvasElement).style.display).not.toBe("none");
+
+    // Both stay the person's to change: All spaces brings the isolate back.
+    openDisplayControls();
+    const select = screen.getByRole("combobox", { name: "Space" });
+    fireEvent.click(select);
+    fireEvent.click(screen.getByRole("option", { name: "All spaces" }));
+    await waitFor(() => expect(latestGraph().hasNode("e4")).toBe(true));
+    expect(screen.queryByTestId("atlas-space-chip")).not.toBeInTheDocument();
+  });
+
+  it("names the scoped Space inside the filter, and its cross shows every Space", async () => {
+    const entities = [
+      makeEntity({ id: "e1", name: "Alice", domain: "wenlan-dev" }),
+      makeEntity({ id: "e4", name: "Isolate", domain: "personal" }),
+    ];
+    mockListEntities.mockResolvedValue(entities);
+
+    renderWithQuery(<AtlasView focusSpace="wenlan-dev" />);
+    await waitFor(() => expect(capturedSigmaInstances).toHaveLength(1));
+    await waitFor(() => expect(latestGraph().hasNode("e1")).toBe(true));
+    expect(latestGraph().hasNode("e4")).toBe(false);
+
+    const chip = screen.getByTestId("atlas-space-chip");
+    expect(chip).toHaveTextContent("wenlan-dev");
+    // It sits inside the filter box, so the filter reads as "within this Space".
+    expect(chip.closest(".atlas-search-field")).not.toBeNull();
+
+    fireEvent.click(screen.getByRole("button", { name: "Show all spaces" }));
+    await waitFor(() => expect(latestGraph().hasNode("e4")).toBe(true));
+    expect(screen.queryByTestId("atlas-space-chip")).not.toBeInTheDocument();
   });
 
   it("hides the Space selector when no entity carries a space", async () => {
@@ -2248,6 +2372,18 @@ describe("AtlasView", () => {
 
     const badge = await screen.findByText("Region sync issue");
     expect(badge).toHaveAttribute("role", "alert");
+  });
+
+  it("never asks for the map of a Space that no longer exists", async () => {
+    mockOneSpaceEntity();
+    vi.mocked(listSpaces).mockResolvedValue([]);
+
+    renderWithQuery(<AtlasView />);
+    await waitFor(() => expect(capturedSigmaInstances).toHaveLength(1));
+    await waitFor(() => expect(vi.mocked(listSpaces)).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(mockListCommunities).not.toHaveBeenCalled();
   });
 
   // Same two-triangles-one-bridge shape as mockTwoTriangles, but every
@@ -2912,6 +3048,8 @@ describe("AtlasView", () => {
     act(() => instance.handlers.get("leaveNode")?.({ node: "e1" }));
     expect(instance.settings.nodeReducer("e1", instance.graph.getNodeAttributes("e1")).highlighted).toBe(true);
     const bobConnection = within(aliceDrawer).getByRole("button", { name: "Bob" });
+    await user.tab();
+    expect(within(aliceDrawer).getByRole("button", { name: "Archive" })).toHaveFocus();
     await user.tab();
     expect(bobConnection).toHaveFocus();
     await user.keyboard("{Enter}");

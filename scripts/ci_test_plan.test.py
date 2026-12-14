@@ -18,6 +18,7 @@ from ci_test_plan import (
     APP_JOB_FILES,
     APP_JOB_PREFIXES,
     PlanError,
+    _require_filterset_match,
     _run_macos_archive,
     affected_package_names,
     archive_command_for,
@@ -49,6 +50,7 @@ RUST_SUITE_OUTPUTS = (
     "contract-integration-required",
     "canonical-smokes-required",
     "canonical-acceptance-required",
+    "linux-integration-required",
     "rust-ci-required",
 )
 MACOS_ARCHIVE_CONTRACT_PATHS = (
@@ -98,9 +100,11 @@ def cargo_metadata() -> dict:
         "workspace_members": [
             "wenlan",
             "wenlan-core",
+            "wenlan-remote-link",
             "wenlan-types",
             "wenlan-server",
             "wenlan-mcp",
+            "wenlan-tray",
             "wenlan-app",
         ],
         "packages": [
@@ -116,6 +120,7 @@ def cargo_metadata() -> dict:
                 ("wenlan-types",),
                 ("eval_harness", "folder_ingest_e2e", "read_scope"),
             ),
+            package("wenlan-remote-link", "crates/wenlan-remote-link", ()),
             package(
                 "wenlan-types",
                 "crates/wenlan-types",
@@ -125,7 +130,7 @@ def cargo_metadata() -> dict:
             package(
                 "wenlan-server",
                 "crates/wenlan-server",
-                ("wenlan-core", "wenlan-types"),
+                ("wenlan-core", "wenlan-remote-link", "wenlan-types"),
                 ("graceful_shutdown", "space_scoping_e2e"),
             ),
             package(
@@ -140,6 +145,7 @@ def cargo_metadata() -> dict:
                 ("wenlan-types",),
                 ("sources_integration",),
             ),
+            package("wenlan-tray", "crates/wenlan-tray", ()),
         ],
     }
 
@@ -170,6 +176,10 @@ def plan_for(
         event_name=event_name,
         existing_paths=set(paths) if existing_paths is None else existing_paths,
     )
+
+
+GUARD = "package(wenlan-core) & test(/^drift_guard::/)"
+SECURITY = "package(wenlan-core) & test(/^lint::pages::fs::tests::security_cases::/)"
 
 
 class FlakyReportTests(unittest.TestCase):
@@ -516,14 +526,33 @@ class AppFrontendJobTests(unittest.TestCase):
         cls.macos_prefix = "needs.detect-changes.outputs.macos-allowed == 'true' && "
 
     def guard(self, name):
-        return (self.macos_prefix if name == "app-check" else "") + self.predicate
+        if name == "app-e2e":
+            # Browser e2e runs once in the merge queue, not on ordinary PR pushes;
+            # manual runs force it so a branch can be checked before queueing.
+            return (
+                "needs.detect-changes.outputs.verified-release-merge != 'true' && "
+                "needs.detect-changes.outputs.trusted-release-candidate != 'true' && "
+                "(github.event_name == 'workflow_dispatch' || "
+                "(needs.detect-changes.outputs.app == 'true' && "
+                "(github.event_name != 'pull_request' || "
+                "startsWith(github.head_ref, 'release-please--branches--'))))"
+            ) + self.queue_skip(name)
+        if name == "app-check":
+            return self.macos_prefix + self.predicate
+        return self.predicate + self.queue_skip(name)
+
+    @staticmethod
+    def queue_skip(name):
+        # Linux lanes the merge queue already passed on the same commit are
+        # skipped on the main push (scripts/ci_queue_tested.py).
+        return " && !contains(needs.detect-changes.outputs.queue-passed-jobs, '\"" + name + "\"')"
 
     def job(self, name):
         match = re.search(r"(?ms)^  " + re.escape(name) + r":\n(.*?)(?=^  [a-z][\w-]*:|\Z)", self.workflow)
         self.assertIsNotNone(match, f"missing required job {name}")
         return match.group(1)
 
-    def test_native_frontend_and_browser_checks_start_in_parallel_with_same_guard(self):
+    def test_native_frontend_and_browser_checks_start_in_parallel_with_their_guards(self):
         for name in ("app-check", "app-frontend", "app-e2e"):
             body = self.job(name)
             self.assertRegex(body, r"(?m)^    needs: detect-changes$")
@@ -571,10 +600,17 @@ class PackageClosureTests(unittest.TestCase):
     def test_server_source_runs_server_and_reverse_dependent_mcp_libs(self) -> None:
         plan = plan_for("crates/wenlan-server/src/routes.rs")
 
-        self.assertEqual(plan["workspace_lib"]["mode"], "packages")
+        # The closure stays server + MCP; wenlan-core joins only for the
+        # repository drift guard, never for its whole lib suite.
         self.assertEqual(
-            plan["workspace_lib"]["packages"],
-            ["wenlan-mcp", "wenlan-server"],
+            plan["workspace_lib"],
+            {
+                "mode": "filterset",
+                "packages": ["wenlan-core", "wenlan-mcp", "wenlan-server"],
+                "filterset": (
+                    f"package(wenlan-mcp) | package(wenlan-server) | {GUARD}"
+                ),
+            },
         )
         self.assertEqual(
             plan["cli_server_integration"],
@@ -624,6 +660,129 @@ class PackageClosureTests(unittest.TestCase):
             ["wenlan", "wenlan-core", "wenlan-mcp", "wenlan-server"],
         )
         self.assertNotIn("filterset", plan["workspace_lib"])
+
+
+class RepositoryGuardTests(unittest.TestCase):
+    """wenlan-core's drift guard reads routing text across the workspace.
+
+    Package closure cannot see that edge: a server-only change never selects
+    wenlan-core, so main went red when a server file gained `cfg!(unix)`
+    without being registered for the native lanes.
+    """
+
+    def test_server_only_change_selects_the_drift_guard(self) -> None:
+        plan = plan_for("crates/wenlan-server/src/rulesync_skill_sent.rs")
+
+        self.assertEqual(plan["mode"], "differential")
+        self.assertIn(GUARD, plan["workspace_lib"]["filterset"].split(" | "))
+        self.assertIn("wenlan-core", plan["workspace_lib"]["packages"])
+        # The guard does not widen core's integration suite or Clippy.
+        self.assertEqual(plan["core_integration"], {"mode": "skip"})
+        self.assertNotIn(
+            "wenlan-core", affected_package_names(plan, cargo_metadata())
+        )
+
+    def test_workflow_change_selects_the_drift_guard(self) -> None:
+        plan = plan_for(".github/workflows/ci-time-budget.yml")
+
+        self.assertEqual(
+            plan["workspace_lib"],
+            {"mode": "filterset", "packages": ["wenlan-core"], "filterset": GUARD},
+        )
+        self.assertEqual(affected_package_names(plan, cargo_metadata()), [])
+
+    def test_core_source_change_keeps_the_whole_core_lib_suite(self) -> None:
+        plan = plan_for("crates/wenlan-core/src/lib.rs")
+
+        self.assertEqual(plan["workspace_lib"]["mode"], "packages")
+        self.assertIn("wenlan-core", plan["workspace_lib"]["packages"])
+
+    def test_guard_does_not_hide_a_drifted_isolated_owner(self) -> None:
+        # The guard always matches, so the other owners must be proven alone.
+        listed: list[str] = []
+
+        def nextest(command, **_kwargs):
+            selector = command[command.index("-E") + 1]
+            listed.append(selector)
+            status = "matches" if selector == GUARD else "mismatch"
+            listing = {
+                "rust-suites": {
+                    "wenlan-core::lib": {
+                        "testcases": {
+                            "case": {
+                                "ignored": False,
+                                "filter-match": {"status": status},
+                            }
+                        }
+                    }
+                }
+            }
+            return subprocess.CompletedProcess(command, 0, json.dumps(listing))
+
+        command = [
+            "cargo", "nextest", "run", "-p", "wenlan-core", "--lib",
+            "-E", f"{GUARD} | {SECURITY}", "--no-tests=pass",
+        ]
+        with mock.patch("ci_test_plan.subprocess.run", side_effect=nextest):
+            with self.assertRaisesRegex(PlanError, "selected zero tests"):
+                _require_filterset_match(command)
+        self.assertEqual(listed, [SECURITY])
+
+    def test_macos_lanes_drop_the_linux_owned_guard(self) -> None:
+        # macos-archive-contract hands macOS the canonical plan.
+        plan = plan_for("crates/wenlan-server/tests/port_discovery.rs")
+        self.assertIn(GUARD, plan["workspace_lib"]["filterset"])
+
+        archives = macos_archive_commands_for(
+            plan,
+            macos_metadata(),
+            archive_dir="/tmp/macos-nextest",
+            include_m4=False,
+        )
+        runs = macos_archive_run_commands_for(
+            plan,
+            macos_metadata(),
+            archive_dir="/tmp/macos-nextest",
+            workspace_remap="/repo",
+            partition="slice:1/2",
+            include_m4=False,
+        )
+
+        for command in [*archives, *runs]:
+            self.assertNotIn("workspace-lib.tar.zst", " ".join(command))
+            self.assertNotIn(GUARD, command)
+
+    def test_macos_lanes_keep_other_owners_when_dropping_the_guard(self) -> None:
+        plan = plan_for("crates/wenlan-core/src/lint/pages/security_test.rs")
+
+        runs = macos_archive_run_commands_for(
+            plan,
+            macos_metadata(),
+            archive_dir="/tmp/macos-nextest",
+            workspace_remap="/repo",
+            partition="slice:1/2",
+            include_m4=False,
+        )
+
+        selectors = [c[c.index("-E") + 1] for c in runs if "-E" in c]
+        self.assertEqual(selectors, [SECURITY])
+
+    def test_non_rust_non_workflow_change_does_not_select_the_guard(self) -> None:
+        plan = plan_for("crates/wenlan-core/src/drift_guard/r4_test_support_api_manifest.txt")
+
+        self.assertNotIn(GUARD, plan["workspace_lib"]["filterset"].split(" | "))
+
+    def test_platform_plan_never_runs_the_linux_owned_guard(self) -> None:
+        plan = build_platform_plan(
+            ["crates/wenlan-server/src/rulesync_skill_sent.rs"],
+            cargo_metadata(),
+            event_name="pull_request",
+            existing_paths={"crates/wenlan-server/src/rulesync_skill_sent.rs"},
+        )
+
+        self.assertEqual(
+            plan["workspace_lib"], {"mode": "packages", "packages": ["wenlan-server"]}
+        )
 
 
 class PlatformPlanTests(unittest.TestCase):
@@ -751,11 +910,14 @@ class PlatformPlanTests(unittest.TestCase):
         self.assertTrue("relay:   ${{ steps.filter.outputs.relay }}" in workflow,
                         "relay path-filter output is missing")
         relay_filter = workflow.split("            relay:\n", 1)[1].split("            macos:\n", 1)[0]
-        for path in ("relay/**", "app/icons/128x128.png", "chatgpt-app-submission.json",
+        for path in ("relay/**", "app/icons/128x128.png",
                      ".github/workflows/ci.yml", "scripts/ci_test_plan.test.py"):
             self.assertIn(f"- '{path}'", relay_filter)
         job = workflow.split("\n  relay-check:\n", 1)[1].split("\n  # Desktop app", 1)[0]
-        predicate = "needs.detect-changes.outputs.relay == 'true' || github.event_name == 'workflow_dispatch'"
+        predicate = (
+            "(needs.detect-changes.outputs.relay == 'true' || github.event_name == 'workflow_dispatch') && "
+            "!contains(needs.detect-changes.outputs.queue-passed-jobs, '\"relay-check\"')"
+        )
         self.assertIn(f"    if: {predicate}\n", job)
         self.assertIn("    timeout-minutes: 15\n", job)
         self.assertIn("    needs: detect-changes\n", job)
@@ -800,6 +962,22 @@ class PlatformPlanTests(unittest.TestCase):
             plan["workspace_lib"]["packages"],
             ["wenlan", "wenlan-core", "wenlan-server"],
         )
+        self.assertNotIn("wenlan-mcp", plan["workspace_lib"]["packages"])
+        self.assertNotIn("wenlan-types", plan["workspace_lib"]["packages"])
+
+    def test_platform_workspace_lib_selects_icon_and_tray_sources(self) -> None:
+        icon = self.platform_plan_for("crates/wenlan-cli/src/commands/icon.rs")
+        tray = self.platform_plan_for("crates/wenlan-tray/src/main.rs")
+
+        self.assertEqual(icon["workspace_lib"]["packages"], ["wenlan"])
+        self.assertEqual(tray["workspace_lib"]["packages"], ["wenlan-tray"])
+
+    def test_platform_workspace_lib_keeps_remote_link_behavior_owner(self) -> None:
+        plan = self.platform_plan_for(
+            "crates/wenlan-remote-link/src/remote_relay/shutdown.rs"
+        )
+
+        self.assertIn("wenlan-remote-link", plan["workspace_lib"]["packages"])
         self.assertNotIn("wenlan-mcp", plan["workspace_lib"]["packages"])
         self.assertNotIn("wenlan-types", plan["workspace_lib"]["packages"])
 
@@ -1048,6 +1226,24 @@ class NarrowOwnerTests(unittest.TestCase):
         self.assertTrue(outputs["rust-ci-required"])
         self.assertFalse(outputs["canonical-acceptance-required"])
 
+    def test_rulesync_real_renderer_script_selects_only_its_list_guard(self) -> None:
+        plan = plan_for("scripts/rulesync-real-renderer-tests.sh")
+
+        self.assertEqual(plan["mode"], "differential")
+        self.assertEqual(
+            plan["workspace_lib"],
+            {
+                "mode": "filterset",
+                "packages": ["wenlan-core"],
+                "filterset": (
+                    "package(wenlan-core) & test(/^drift_guard::rulesync_real_renderer_test::"
+                    "ci_runs_every_portable_real_renderer_test$/)"
+                ),
+            },
+        )
+        self.assertEqual(plan["cli_server_integration"], {"mode": "skip"})
+        self.assertFalse(required_suite_outputs(plan)["canonical-acceptance-required"])
+
     def test_removed_m5_reader_sweep_fails_closed_to_every_suite(self) -> None:
         plan = plan_for(M5_READER_PATHS[0], existing_paths=set())
 
@@ -1126,10 +1322,7 @@ class NarrowOwnerTests(unittest.TestCase):
             {
                 "mode": "filterset",
                 "packages": ["wenlan-core"],
-                "filterset": (
-                    "package(wenlan-core) "
-                    "& test(/^lint::pages::fs::tests::security_cases::/)"
-                ),
+                "filterset": f"{GUARD} | {SECURITY}",
             },
         )
         self.assertEqual(plan["cli_server_integration"], {"mode": "skip"})
@@ -1139,7 +1332,12 @@ class NarrowOwnerTests(unittest.TestCase):
         path = "crates/wenlan-core/tests/folder_ingest_e2e.rs"
         plan = plan_for(path)
 
-        self.assertEqual(plan["workspace_lib"], {"mode": "skip"})
+        # Only the repository drift guard rides along in workspace-lib.
+        self.assertEqual(plan["workspace_lib"], {
+                "mode": "filterset",
+                "packages": ["wenlan-core"],
+                "filterset": GUARD,
+            })
         self.assertEqual(plan["cli_server_integration"], {"mode": "skip"})
         self.assertEqual(
             plan["core_integration"],
@@ -1150,7 +1348,12 @@ class NarrowOwnerTests(unittest.TestCase):
         path = "crates/wenlan-cli/tests/distribution.rs"
         plan = plan_for(path)
 
-        self.assertEqual(plan["workspace_lib"], {"mode": "skip"})
+        # Only the repository drift guard rides along in workspace-lib.
+        self.assertEqual(plan["workspace_lib"], {
+                "mode": "filterset",
+                "packages": ["wenlan-core"],
+                "filterset": GUARD,
+            })
         self.assertEqual(
             plan["cli_server_integration"],
             {
@@ -1164,7 +1367,12 @@ class NarrowOwnerTests(unittest.TestCase):
         path = "crates/wenlan-mcp/tests/real_router.rs"
         plan = plan_for(path)
 
-        self.assertEqual(plan["workspace_lib"], {"mode": "skip"})
+        # Only the repository drift guard rides along in workspace-lib.
+        self.assertEqual(plan["workspace_lib"], {
+                "mode": "filterset",
+                "packages": ["wenlan-core"],
+                "filterset": GUARD,
+            })
         self.assertEqual(
             plan["contract_integration"],
             {
@@ -1255,6 +1463,8 @@ class NonRustOwnerTests(unittest.TestCase):
             "scripts/update-readme-eval.test.py",
             "scripts/validate-versions.sh",
             "scripts/validate-versions.test.sh",
+            "scripts/check-agents-budget.py",
+            "scripts/check-agents-budget.test.py",
         )
 
         for path in paths:
@@ -1409,6 +1619,7 @@ class SuiteOutputTests(unittest.TestCase):
                 "contract-integration-required": True,
                 "canonical-smokes-required": True,
                 "canonical-acceptance-required": True,
+                "linux-integration-required": True,
                 "rust-ci-required": True,
             },
         )
@@ -1418,13 +1629,28 @@ class SuiteOutputTests(unittest.TestCase):
             plan_for("crates/wenlan-cli/tests/distribution.rs")
         )
 
-        self.assertFalse(outputs["workspace-lib-required"])
+        # The repository drift guard is the only workspace-lib selection.
+        self.assertTrue(outputs["workspace-lib-required"])
         self.assertTrue(outputs["cli-server-integration-required"])
         self.assertFalse(outputs["core-integration-required"])
         self.assertFalse(outputs["contract-integration-required"])
         self.assertFalse(outputs["canonical-smokes-required"])
         self.assertTrue(outputs["canonical-acceptance-required"])
+        self.assertTrue(outputs["linux-integration-required"])
         self.assertTrue(outputs["rust-ci-required"])
+
+    def test_linux_integration_output_requires_core_or_cli_suite(self) -> None:
+        cli_only = required_suite_outputs(plan_for("crates/wenlan-cli/tests/distribution.rs"))
+        core_only = required_suite_outputs(
+            plan_for("crates/wenlan-core/tests/folder_ingest_e2e.rs")
+        )
+
+        self.assertTrue(cli_only["cli-server-integration-required"])
+        self.assertFalse(cli_only["core-integration-required"])
+        self.assertTrue(cli_only["linux-integration-required"])
+        self.assertFalse(core_only["cli-server-integration-required"])
+        self.assertTrue(core_only["core-integration-required"])
+        self.assertTrue(core_only["linux-integration-required"])
 
     def test_isolated_and_plugin_paths_do_not_require_canonical_acceptance(
         self,
@@ -1726,6 +1952,8 @@ class CommandGenerationTests(unittest.TestCase):
                 "wenlan-server",
                 "--lib",
                 "--bins",
+                "--profile",
+                "test",
                 "--",
                 "-D",
                 "warnings",
@@ -1814,11 +2042,15 @@ class CommandGenerationTests(unittest.TestCase):
                     "--bin",
                     "wenlan-server",
                 ],
+                ["cargo", "test", "-p", "wenlan-core", "--lib", "drift_guard::"],
             ],
         )
         self.assertEqual(
             local_test_commands_for(target_plan, cargo_metadata()),
-            [["cargo", "test", "-p", "wenlan-mcp", "--test", "real_router"]],
+            [
+                ["cargo", "test", "-p", "wenlan-core", "--lib", "drift_guard::"],
+                ["cargo", "test", "-p", "wenlan-mcp", "--test", "real_router"],
+            ],
         )
 
     def test_local_push_runs_isolated_modules_by_exact_cargo_prefix(self) -> None:
@@ -1928,7 +2160,7 @@ class CommandGenerationTests(unittest.TestCase):
     def test_local_push_preserves_mixed_broad_and_isolated_owners(self) -> None:
         plan = plan_for(
             "crates/wenlan-mcp/src/tools.rs",
-            "crates/wenlan-core/src/drift_guard/r4_test_support_api_manifest.txt",
+            "crates/wenlan-core/src/lint/pages/security_test.rs",
         )
 
         self.assertEqual(plan["workspace_lib"]["mode"], "filterset")
@@ -1936,13 +2168,14 @@ class CommandGenerationTests(unittest.TestCase):
             local_test_commands_for(plan, cargo_metadata()),
             [
                 ["cargo", "test", "-p", "wenlan-mcp", "--lib"],
+                ["cargo", "test", "-p", "wenlan-core", "--lib", "drift_guard::"],
                 [
                     "cargo",
                     "test",
                     "-p",
                     "wenlan-core",
                     "--lib",
-                    "drift_guard::r4_test_support_test::",
+                    "lint::pages::fs::tests::security_cases::",
                 ],
             ],
         )
@@ -2061,10 +2294,14 @@ class CommandGenerationTests(unittest.TestCase):
                     "nextest",
                     "run",
                     "-p",
+                    "wenlan-core",
+                    "-p",
                     "wenlan-mcp",
                     "-p",
                     "wenlan-server",
                     "--lib",
+                    "-E",
+                    f"package(wenlan-mcp) | package(wenlan-server) | {GUARD}",
                     "--bin",
                     "wenlan-server",
                 ]
@@ -2220,6 +2457,8 @@ class CommandGenerationTests(unittest.TestCase):
                 "--archive-file",
                 "/tmp/workspace-lib.tar.zst",
                 "-p",
+                "wenlan-core",
+                "-p",
                 "wenlan-mcp",
                 "-p",
                 "wenlan-server",
@@ -2233,10 +2472,7 @@ class CommandGenerationTests(unittest.TestCase):
         plan = plan_for(
             "crates/wenlan-core/src/lint/pages/security_test.rs"
         )
-        filterset = (
-            "package(wenlan-core) "
-            "& test(/^lint::pages::fs::tests::security_cases::/)"
-        )
+        filterset = f"{GUARD} | {SECURITY}"
 
         archive = archive_command_for(
             plan,
@@ -2319,10 +2555,7 @@ class CommandGenerationTests(unittest.TestCase):
                     "wenlan-core",
                     "--lib",
                     "-E",
-                    (
-                        "package(wenlan-core) "
-                        "& test(/^lint::pages::fs::tests::security_cases::/)"
-                    ),
+                    f"{GUARD} | {SECURITY}",
                 ]
             ],
         )
@@ -2425,14 +2658,28 @@ class NativePlatformContractTests(unittest.TestCase):
         start = source.split("pub fn start_registered(", 1)[1].split("pub fn is_installed", 1)[0]
         self.assertLess(start.index("verify_registered_stopped()?"), start.index("run_schtasks("))
         stop = source.split("async fn stop()", 1)[1].split("pub async fn restart()", 1)[0]
-        self.assertLess(stop.index("verify_registered_stopped()?"), stop.index("write_autostart_off_marker()?"))
+        # The stays-off marker is written before the daemon is asked to shut
+        # down, so it cannot follow verify_registered_stopped(), which refuses
+        # while the job still runs. The icon's Quit item runs `wenlan stop` in
+        # the daemon's own systemd group on Linux, and systemd may end that
+        # group the moment the daemon exits. What the order still guards:
+        # ownership is proven before any change, the stop is proven stopped,
+        # and a stop that is refused or not proven gives the marker back.
+        self.assertLess(stop.index("verify_registered_root()?"), stop.index("write_autostart_off_marker()?"))
+        self.assertLess(stop.index("write_autostart_off_marker()?"), stop.index("verify_registered_stopped()?"))
+        self.assertIn("remove_autostart_off_marker()", stop)
 
     def test_native_behavior_lane_is_required_on_all_supported_host_families(self) -> None:
         root = Path(__file__).resolve().parents[1]
         workflow = (root / ".github/workflows/ci.yml").read_text(encoding="utf-8")
         job = workflow.split("  native-platform-contracts:\n", 1)[1].split("  conclusion:\n", 1)[0]
-        for host in ("ubuntu-24.04", "macos-15", "windows-2022"):
-            self.assertIn(host, job)
+        self.assertIn("os: ${{ fromJSON(needs.detect-changes.outputs.native-contracts-os) }}", job)
+        # The host list is built in detect-changes: Linux always, native hosts
+        # whenever their lane is allowed (scripts/ci_native_lane.py).
+        native_os = workflow.split("      - id: native-os\n", 1)[1].split("      - id: matrix\n", 1)[0]
+        self.assertIn("contracts='[\"ubuntu-24.04\"]'", native_os)
+        for host in ("macos-15", "windows-2022"):
+            self.assertIn(host, native_os)
         self.assertIn("cargo test --manifest-path scripts/platform-contracts/Cargo.toml --locked", job)
         conclusion = workflow.split("  conclusion:\n", 1)[1]
         self.assertIn("app-e2e, native-platform-contracts]", conclusion)

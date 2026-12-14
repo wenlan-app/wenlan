@@ -1,3 +1,4 @@
+import { useHostedSpaceNames } from "./useHostedSpaces";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -7,16 +8,20 @@ import {
   deleteSpace,
   listSpaces,
   reorderSpace,
+  teamLibraryCreateSpace,
   toggleSpaceStarred,
   updateSpace,
   type Space,
 } from "../../../lib/tauri";
 import { readAssetLens, writeAssetLens, type AssetLens } from "../../../lib/assetLens";
-import { listAllActivePages } from "../pages/listAllPages";
+import { isKnowledgePage, listAllActivePages } from "../pages/listAllPages";
 import { Funnel } from "@phosphor-icons/react";
 import { AssetLensToggle } from "../assets/AssetLensToggle";
 import { JoinSharedDialog } from "../sharing/JoinSharedDialog";
+import { useScope } from "../team/scope";
 import { PeopleIcon } from "../sharing/SharedWithLine";
+import { SHARES_KEY, groupTeamSpaces, teamLabel, useShares } from "../sharing/sharing";
+import { TEAM_KEY, TEAM_LIBRARY_SPACES_KEY, useTeamLibrarySpaces } from "../sharing/team";
 import { ConfirmedSpaces } from "./ConfirmedSpaces";
 import { SpaceEditor } from "./SpaceEditor";
 import { SuggestedSpaces } from "./SuggestedSpaces";
@@ -26,6 +31,10 @@ import "../assets/assetCards.css";
 import "../pages/pageActions.css";
 import "./spaces.css";
 import "./spacesInventory.css";
+import { useTeamAccess } from "../../../web/teamAccess";
+import { isWebBuild } from "../../../web/runtime";
+import { JoinedTeamLibraryGroups, useJoinedTeamLibrary } from "../team/joinedLibrary";
+import "../team/joinedLibrary.css";
 
 const DEPENDENT_QUERY_KEYS = [
   "spaces",
@@ -73,6 +82,9 @@ function actionKey(action: SpaceRowAction): string {
 }
 
 export function SpacesOverview(props: SpacesOverviewProps) {
+  const web = isWebBuild();
+  const access = useTeamAccess();
+  const readOnlyMember = access.member && access.writable.length === 0;
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [joining, setJoining] = useState(false);
@@ -84,17 +96,26 @@ export function SpacesOverview(props: SpacesOverviewProps) {
   const [mutationFailed, setMutationFailed] = useState(false);
   const pendingRef = useRef(new Set<string>());
   const query = useQuery({ queryKey: ["spaces"], queryFn: listSpaces });
+  const shares = useShares();
+  const joinedLibrary = useJoinedTeamLibrary();
+  const scope = useScope();
+  const teamLibraryQuery = useTeamLibrarySpaces({ enabled: Boolean(scope.team?.hosted) });
   const pagesQuery = useQuery({
     queryKey: ["spaces-page-counts"],
     queryFn: listAllActivePages,
   });
+  const hostedSpaces = useHostedSpaceNames();
   const pageCounts = useMemo(() => {
+    // Until the list has loaded there is no count to show: null, never a wrong 0.
+    if (pagesQuery.data === undefined) return null;
     const counts = new Map<string, number>();
-    for (const page of pagesQuery.data ?? []) {
+    for (const page of pagesQuery.data) {
+      if (!isKnowledgePage(page)) continue;
       const spaceName = page.space === undefined ? page.domain?.trim() : page.space?.trim();
       if (spaceName === undefined || spaceName.length === 0) continue;
-      const key = spaceName.toLocaleLowerCase();
-      counts.set(key, (counts.get(key) ?? 0) + 1);
+      // Space names are case-sensitive: "wenlan" and "Wenlan" are two Spaces,
+      // and opening one lists only its own pages, so its card counts the same.
+      counts.set(spaceName, (counts.get(spaceName) ?? 0) + 1);
     }
     return counts;
   }, [pagesQuery.data]);
@@ -105,12 +126,24 @@ export function SpacesOverview(props: SpacesOverviewProps) {
 
   useEffect(() => {
     if (props.createIntent !== true) return;
-    setCreating(true);
+    if (!readOnlyMember) setCreating(true);
     props.onCreateIntentHandled?.();
-  }, [props.createIntent, props.onCreateIntentHandled]);
+  }, [props.createIntent, props.onCreateIntentHandled, readOnlyMember]);
 
   const execute = async (action: SpaceRowAction, key: string): Promise<boolean> => {
     try {
+      // A team-side Space belongs to the team library, whether the server is
+      // this computer or elsewhere. It must not first become a private Space.
+      if (action.kind === "create" && scope.team?.owner) {
+        await teamLibraryCreateSpace(action.value.name, false);
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: TEAM_KEY }),
+          queryClient.invalidateQueries({ queryKey: TEAM_LIBRARY_SPACES_KEY }),
+          queryClient.invalidateQueries({ queryKey: SHARES_KEY }),
+        ]);
+        setCreating(false);
+        return true;
+      }
       await runAction(action);
       switch (action.kind) {
         case "create":
@@ -141,6 +174,7 @@ export function SpacesOverview(props: SpacesOverviewProps) {
   };
 
   const submit = (action: SpaceRowAction): Promise<boolean> => {
+    if (action.kind === "create" && readOnlyMember) return Promise.resolve(false);
     const key = actionKey(action);
     if (pendingRef.current.has(key)) return Promise.resolve(false);
     pendingRef.current.add(key);
@@ -155,11 +189,19 @@ export function SpacesOverview(props: SpacesOverviewProps) {
   };
 
   const allSpaces = query.data ?? lastGood ?? [];
-  const suggested = filterSpaces(sortSuggestedSpaces(allSpaces), filter);
-  const confirmed = filterSpaces(sortConfirmedSpaces(allSpaces), filter);
+  // Only the side the window shows: Private or one team, never both.
+  const suggested = filterSpaces(sortSuggestedSpaces(allSpaces), filter).filter((space) => scope.inScope(space.name));
+  const confirmed = filterSpaces(sortConfirmedSpaces(allSpaces), filter).filter((space) => scope.inScope(space.name));
+  const { own: ownConfirmed, groups: teamGroups } = scope.teams.length > 0
+    ? { own: confirmed, groups: [] }
+    : groupTeamSpaces(confirmed, shares.data);
+  const hasJoinedTeams = (joinedLibrary.data?.teams.length ?? 0) > 0;
   const hasFilter = filter.trim().length > 0;
   const noResults = hasFilter && suggested.length === 0 && confirmed.length === 0;
   const pendingCreate = pendingIds.includes("create");
+  const teamLibrarySpaces = (teamLibraryQuery.data ?? []).filter((space) =>
+    space.name.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()),
+  );
 
   return (
     <div className="spaces-overview">
@@ -180,23 +222,32 @@ export function SpacesOverview(props: SpacesOverviewProps) {
           <AssetLensToggle value={lens} onChange={handleLensChange} />
           <SuggestedSpaces
             spaces={suggested}
+            readOnly={readOnlyMember}
             labels={props.labels}
             pendingIds={pendingIds}
             onSelect={props.onSelectSpace}
             onKeep={(space) => submit({ kind: "confirm", space })}
             onDiscard={(space) => submit({ kind: "delete", space })}
           />
-          <button type="button" className="spaces-join-action collection-control" onClick={() => setJoining(true)}>
-            <PeopleIcon className="spaces-join-icon" />
-            {t("sharing.joinEntry")}
-          </button>
-          <button type="button" className="page-create-action spaces-new-action collection-control collection-control--primary" onClick={() => setCreating(true)}>
-            {props.labels.newSpace}
-          </button>
+          {/* Joining a shared folder is Private's. New makes a Space on the
+              side shown: a team's comes from its server, so only the team's
+              owner makes one there. */}
+          {!web && !scope.team && (
+            <button type="button" className="spaces-join-action collection-control" onClick={() => setJoining(true)}>
+              <PeopleIcon className="spaces-join-icon" />
+              {t("sharing.joinEntry")}
+            </button>
+          )}
+          {!readOnlyMember && (!scope.team || scope.team.owner) && (
+            <button type="button" className="page-create-action spaces-new-action collection-control collection-control--primary" onClick={() => setCreating(true)}>
+              {props.labels.newSpace}
+            </button>
+          )}
         </div>
       </header>
-      {joining ? (
+      {!web && joining ? (
         <JoinSharedDialog
+          only="folder"
           onClose={() => setJoining(false)}
           onJoined={(kind, target) => {
             setJoining(false);
@@ -204,7 +255,7 @@ export function SpacesOverview(props: SpacesOverviewProps) {
           }}
         />
       ) : null}
-      {creating ? (
+      {creating && !readOnlyMember ? (
         <SpaceEditor
           labels={props.labels}
           spaces={allSpaces}
@@ -225,10 +276,15 @@ export function SpacesOverview(props: SpacesOverviewProps) {
       {mutationFailed ? <p className="spaces-error" role="alert">{props.labels.mutationError}</p> : null}
       {query.isPending && lastGood === null ? null : (
         <>
+          {ownConfirmed.length > 0 || teamGroups.length === 0 ? (
+          <div className={teamGroups.length > 0 || hasJoinedTeams ? "spaces-team-group" : undefined}>
+            {teamGroups.length > 0 || hasJoinedTeams ? <h2 className="spaces-group-title">{t("team.groupMine")}</h2> : null}
           <ConfirmedSpaces
-            spaces={confirmed}
+            hostedSpaces={hostedSpaces}
+            spaces={ownConfirmed}
+            readOnly={readOnlyMember}
             allSpaces={allSpaces}
-            labels={props.labels}
+            labels={readOnlyMember ? { ...props.labels, noConfirmed: t("spaces.overview.memberEmpty") } : props.labels}
             filter={filter}
             noResults={noResults}
             pageCounts={pageCounts}
@@ -240,11 +296,55 @@ export function SpacesOverview(props: SpacesOverviewProps) {
             onReorder={(space, target) => submit({ kind: "reorder", space, target })}
             onDelete={(space) => submit({ kind: "delete", space })}
           />
+          </div>
+          ) : null}
+          <JoinedTeamLibraryGroups onOpenPage={props.onOpenTeamPage} />
+          {teamGroups.map((group) => (
+            <div key={group.key} className="spaces-team-group">
+              <h2 className="spaces-group-title">{teamLabel(t, group.team)}</h2>
+          <ConfirmedSpaces
+            hostedSpaces={hostedSpaces}
+            spaces={group.spaces}
+            readOnly={readOnlyMember}
+            allSpaces={allSpaces}
+            labels={props.labels}
+            filter={filter}
+            noResults={false}
+            pageCounts={pageCounts}
+            pendingIds={pendingIds}
+            lens={lens}
+            onSelect={props.onSelectSpace}
+            onStar={(space) => submit({ kind: "star", space })}
+            onRename={(space, value) => submit({ kind: "rename", space, value })}
+            onReorder={(space, target) => submit({ kind: "reorder", space, target })}
+            onDelete={(space) => submit({ kind: "delete", space })}
+          />
+            </div>
+          ))}
+          {scope.team?.hosted && teamLibrarySpaces.length > 0 ? (
+            <div className="spaces-team-group">
+              <h2 className="spaces-group-title">{teamLabel(t, scope.team.team)}</h2>
+              <div className="spaces-rows" aria-label={props.labels.confirmedHeading}>
+                {teamLibrarySpaces.map((space) => (
+                  <button
+                    key={space.id}
+                    type="button"
+                    className="spaces-quiet-action"
+                    onClick={() => props.onSelectSpace(space.name)}
+                  >
+                    {space.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ) : null}
           {/* A narrow window has no room for it in the header row. */}
-          <button type="button" className="spaces-join-row spaces-quiet-action" onClick={() => setJoining(true)}>
-            <PeopleIcon className="spaces-join-icon" />
-            {t("sharing.joinEntry")}
-          </button>
+          {!web && !scope.team && (
+            <button type="button" className="spaces-join-row spaces-quiet-action" onClick={() => setJoining(true)}>
+              <PeopleIcon className="spaces-join-icon" />
+              {t("sharing.joinEntry")}
+            </button>
+          )}
         </>
       )}
     </div>

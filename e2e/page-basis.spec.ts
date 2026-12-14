@@ -20,6 +20,7 @@ import type { Page as KnowledgePage } from "../src/lib/tauri";
  */
 
 const LOCALES: readonly AppLocale[] = ["en", "zh-Hant", "zh-Hans"];
+const FLOW_LOCALES: readonly AppLocale[] = ["en", "zh-Hant"];
 
 /** Copy comes from the shipped resources, so a rename cannot slip past this spec. */
 function copyFor(locale: AppLocale) {
@@ -113,6 +114,7 @@ for (const locale of LOCALES) {
   const t = copyFor(locale);
 
   test.describe(`note bases (${locale})`, () => {
+    // Layout and geometry: line wrapping differs by language, so every locale runs these.
     test("marks a related note as a source and explains the badge once", async ({ page }, testInfo) => {
       const errors = collectBrowserErrors(page);
       const controller = await install(page, locale, { related: true });
@@ -156,202 +158,207 @@ for (const locale of LOCALES) {
       expect(errors.consoleErrors).toEqual([]);
     });
 
-    test("links a note while typing [[ and uses it as a source in the same step", async ({ page }, testInfo) => {
-      const errors = collectBrowserErrors(page);
-      const controller = await install(page, locale, {});
-      await openNote(page);
+    // Flows: English and Traditional Chinese only. Simplified Chinese renders the same
+    // components from the same keys (src/i18n/resources.test.ts keeps the key sets in
+    // parity), so a third run repeated these assertions word for word.
+    if (FLOW_LOCALES.includes(locale)) {
+      test("links a note while typing [[ and uses it as a source in the same step", async ({ page }, testInfo) => {
+        const errors = collectBrowserErrors(page);
+        const controller = await install(page, locale, {});
+        await openNote(page);
 
-      const editor = page.getByRole("textbox", { name: t("pageDetail.editor.label"), exact: true });
-      await expect(editor).toBeEditable();
-      await editor.click();
-      await page.keyboard.press("ControlOrMeta+End");
-      await page.keyboard.type(" [[pri");
+        const editor = page.getByRole("textbox", { name: t("pageDetail.editor.label"), exact: true });
+        await expect(editor).toBeEditable();
+        await editor.click();
+        await page.keyboard.press("ControlOrMeta+End");
+        await page.keyboard.type(" [[pri");
 
-      const menu = page.getByRole("listbox", { name: t("linkCompletion.label"), exact: true });
-      await expect(menu).toBeVisible();
-      const option = menu.getByRole("option", { name: BASIS_TITLE, exact: true });
-      await expect(option).toHaveAttribute("aria-selected", "true");
-      const action = option.getByRole("button", { name: t("noteBasis.useAsSource"), exact: true });
-      await expect(action).toBeVisible();
-      await expect(action).toHaveAttribute("title", t("noteBasis.useAsSourceHint"));
-      await page.screenshot({ path: testInfo.outputPath(`link-menu-${locale}.png`) });
-      await action.click();
+        const menu = page.getByRole("listbox", { name: t("linkCompletion.label"), exact: true });
+        await expect(menu).toBeVisible();
+        const option = menu.getByRole("option", { name: BASIS_TITLE, exact: true });
+        await expect(option).toHaveAttribute("aria-selected", "true");
+        const action = option.getByRole("button", { name: t("noteBasis.useAsSource"), exact: true });
+        await expect(action).toBeVisible();
+        await expect(action).toHaveAttribute("title", t("noteBasis.useAsSourceHint"));
+        await page.screenshot({ path: testInfo.outputPath(`link-menu-${locale}.png`) });
+        await action.click();
 
-      await expect(menu).toHaveCount(0);
-      await expect(editor).toBeFocused();
-      await expect(editor.getByRole("link", { name: BASIS_TITLE, exact: true })).toBeVisible();
-      await expect.poll(() => callsOf(controller, "mark_page_basis"))
-        .toEqual([{ pageId: "page-architecture", basisPageId: "page-history" }]);
-      await expect.poll(() => callsOf(controller, "update_page").some((args) =>
-        String((args as { content?: string }).content ?? "").includes(`[[${BASIS_TITLE}]]`))).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`link-picked-${locale}.png`) });
-      expect(errors.pageErrors).toEqual([]);
-      expect(errors.consoleErrors).toEqual([]);
-    });
-
-    test("links a note in another Space as Space/Title and uses it as a source", async ({ page }, testInfo) => {
-      const errors = collectBrowserErrors(page);
-      const controller = await install(page, locale, {
-        pages: [{ id: "page-elsewhere", title: "Price elsewhere", space: "Research", domain: "Research", version: 1, content: "# Price elsewhere\n\nThe research plan costs 8 dollars." } as KnowledgePage],
+        await expect(menu).toHaveCount(0);
+        await expect(editor).toBeFocused();
+        await expect(editor.getByRole("link", { name: BASIS_TITLE, exact: true })).toBeVisible();
+        await expect.poll(() => callsOf(controller, "mark_page_basis"))
+          .toEqual([{ pageId: "page-architecture", basisPageId: "page-history" }]);
+        await expect.poll(() => callsOf(controller, "update_page").some((args) =>
+          String((args as { content?: string }).content ?? "").includes(`[[${BASIS_TITLE}]]`))).toBe(true);
+        await page.screenshot({ path: testInfo.outputPath(`link-picked-${locale}.png`) });
+        expect(errors.pageErrors).toEqual([]);
+        expect(errors.consoleErrors).toEqual([]);
       });
-      await openNote(page);
 
-      const editor = page.getByRole("textbox", { name: t("pageDetail.editor.label"), exact: true });
-      await expect(editor).toBeEditable();
-      await editor.click();
-      await page.keyboard.press("ControlOrMeta+End");
-      await page.keyboard.type(" [[pri");
+      test("links a note in another Space as Space/Title and uses it as a source", async ({ page }, testInfo) => {
+        const errors = collectBrowserErrors(page);
+        const controller = await install(page, locale, {
+          pages: [{ id: "page-elsewhere", title: "Price elsewhere", space: "Research", domain: "Research", version: 1, content: "# Price elsewhere\n\nThe research plan costs 8 dollars." } as KnowledgePage],
+        });
+        await openNote(page);
 
-      const menu = page.getByRole("listbox", { name: t("linkCompletion.label"), exact: true });
-      await expect(menu).toBeVisible();
-      // The note's own Space comes first; the other Space's note says where it lives.
-      await expect(menu.getByRole("option")).toHaveText([new RegExp(`^${BASIS_TITLE}`), /^Price elsewhere\s*Research/]);
-      const foreign = menu.getByRole("option", { name: "Research/Price elsewhere", exact: true });
-      await expect(foreign.locator(".cm-link-option-space")).toHaveText("Research");
-      await page.screenshot({ path: testInfo.outputPath(`cross-space-menu-${locale}.png`) });
-      await foreign.getByRole("button", { name: t("noteBasis.useAsSource"), exact: true }).click();
+        const editor = page.getByRole("textbox", { name: t("pageDetail.editor.label"), exact: true });
+        await expect(editor).toBeEditable();
+        await editor.click();
+        await page.keyboard.press("ControlOrMeta+End");
+        await page.keyboard.type(" [[pri");
 
-      await expect(menu).toHaveCount(0);
-      await expect.poll(() => callsOf(controller, "mark_page_basis"))
-        .toEqual([{ pageId: "page-architecture", basisPageId: "page-elsewhere" }]);
-      await expect.poll(() => callsOf(controller, "update_page").some((args) =>
-        String((args as { content?: string }).content ?? "").includes("[[Research/Price elsewhere]]"))).toBe(true);
-      await page.screenshot({ path: testInfo.outputPath(`cross-space-picked-${locale}.png`) });
-      expect(errors.pageErrors).toEqual([]);
-      expect(errors.consoleErrors).toEqual([]);
-    });
+        const menu = page.getByRole("listbox", { name: t("linkCompletion.label"), exact: true });
+        await expect(menu).toBeVisible();
+        // The note's own Space comes first; the other Space's note says where it lives.
+        await expect(menu.getByRole("option")).toHaveText([new RegExp(`^${BASIS_TITLE}`), /^Price elsewhere\s*Research/]);
+        const foreign = menu.getByRole("option", { name: "Research/Price elsewhere", exact: true });
+        await expect(foreign.locator(".cm-link-option-space")).toHaveText("Research");
+        await page.screenshot({ path: testInfo.outputPath(`cross-space-menu-${locale}.png`) });
+        await foreign.getByRole("button", { name: t("noteBasis.useAsSource"), exact: true }).click();
 
-    test("tells the person a source changed, shows the changes and confirms no impact", async ({ page }, testInfo) => {
-      const errors = collectBrowserErrors(page);
-      const controller = await install(page, locale, {
-        related: true,
-        basis: { rows: [priorRow("page-architecture")], edits },
+        await expect(menu).toHaveCount(0);
+        await expect.poll(() => callsOf(controller, "mark_page_basis"))
+          .toEqual([{ pageId: "page-architecture", basisPageId: "page-elsewhere" }]);
+        await expect.poll(() => callsOf(controller, "update_page").some((args) =>
+          String((args as { content?: string }).content ?? "").includes("[[Research/Price elsewhere]]"))).toBe(true);
+        await page.screenshot({ path: testInfo.outputPath(`cross-space-picked-${locale}.png`) });
+        expect(errors.pageErrors).toEqual([]);
+        expect(errors.consoleErrors).toEqual([]);
       });
-      await openNote(page);
 
-      const line = page.getByText(t("noteBasis.pendingLine", { title: BASIS_TITLE }), { exact: true });
-      await expect(line).toBeVisible();
-      await expect(page.getByRole("button", { name: t("noteBasis.confirmNoImpact"), exact: true })).toBeVisible();
-      await page.screenshot({ path: testInfo.outputPath(`pending-notice-${locale}.png`) });
+      test("tells the person a source changed, shows the changes and confirms no impact", async ({ page }, testInfo) => {
+        const errors = collectBrowserErrors(page);
+        const controller = await install(page, locale, {
+          related: true,
+          basis: { rows: [priorRow("page-architecture")], edits },
+        });
+        await openNote(page);
 
-      await page.getByRole("button", { name: t("noteBasis.seeChanges"), exact: true }).click();
-      const dialog = page.getByRole("dialog", { name: t("noteBasis.diff.title") });
-      await expect(dialog).toBeVisible();
-      await expect(dialog.getByText(t("noteBasis.diff.versions", { title: BASIS_TITLE, from: 1, to: 3 }))).toBeVisible();
-      await expect(dialog.locator("del").first()).toBeVisible();
-      await expect(dialog.locator("ins").first()).toBeVisible();
-      // The daemon's edit summaries can carry writer slugs and source ids; the
-      // word diff above shows the change, so no language shows them.
-      await expect(dialog.getByText("Raised the price")).toHaveCount(0);
-      await expect(dialog.getByText("Added the annual plan")).toHaveCount(0);
-      const editList = dialog.getByRole("region", { name: t("noteBasis.diff.edits") });
-      await expect(editList.getByRole("listitem").nth(0)).toContainText(
-        t("revisionLabel.writer.agentRefreshNamed", { agent: "Claude Code" }),
-      );
-      await expect(editList.getByRole("listitem").nth(1)).toContainText(t("noteBasis.diff.you"));
-      await expect(editList).not.toContainText(/agent_refresh|manual_edit|human|claude-code/);
-      await page.screenshot({ path: testInfo.outputPath(`pending-diff-${locale}.png`) });
+        const line = page.getByText(t("noteBasis.pendingLine", { title: BASIS_TITLE }), { exact: true });
+        await expect(line).toBeVisible();
+        await expect(page.getByRole("button", { name: t("noteBasis.confirmNoImpact"), exact: true })).toBeVisible();
+        await page.screenshot({ path: testInfo.outputPath(`pending-notice-${locale}.png`) });
 
-      await dialog.getByRole("button", { name: t("noteBasis.confirmNoImpact"), exact: true }).click();
-      await expect(dialog).toHaveCount(0);
-      await expect(line).toHaveCount(0);
-      expect(callsOf(controller, "confirm_page_basis")).toEqual([
-        { pageId: "page-architecture", basisPageId: "page-history", version: 3 },
-      ]);
-      await page.screenshot({ path: testInfo.outputPath(`pending-confirmed-${locale}.png`) });
+        await page.getByRole("button", { name: t("noteBasis.seeChanges"), exact: true }).click();
+        const dialog = page.getByRole("dialog", { name: t("noteBasis.diff.title") });
+        await expect(dialog).toBeVisible();
+        await expect(dialog.getByText(t("noteBasis.diff.versions", { title: BASIS_TITLE, from: 1, to: 3 }))).toBeVisible();
+        await expect(dialog.locator("del").first()).toBeVisible();
+        await expect(dialog.locator("ins").first()).toBeVisible();
+        // The daemon's edit summaries can carry writer slugs and source ids; the
+        // word diff above shows the change, so no language shows them.
+        await expect(dialog.getByText("Raised the price")).toHaveCount(0);
+        await expect(dialog.getByText("Added the annual plan")).toHaveCount(0);
+        const editList = dialog.getByRole("region", { name: t("noteBasis.diff.edits") });
+        await expect(editList.getByRole("listitem").nth(0)).toContainText(
+          t("revisionLabel.writer.agentRefreshNamed", { agent: "Claude Code" }),
+        );
+        await expect(editList.getByRole("listitem").nth(1)).toContainText(t("noteBasis.diff.you"));
+        await expect(editList).not.toContainText(/agent_refresh|manual_edit|human|claude-code/);
+        await page.screenshot({ path: testInfo.outputPath(`pending-diff-${locale}.png`) });
 
-      // The confirmation stuck: the note now lists the source as up to date.
-      const reread = await page.evaluate(async () =>
-        window.__TAURI_INTERNALS__!.invoke("get_page", { id: "page-architecture" })) as { basis?: { state: string }[] };
-      expect(reread.basis?.map((entry) => entry.state)).toEqual(["ok"]);
-      expect(errors.pageErrors).toEqual([]);
-      expect(errors.consoleErrors).toEqual([]);
-    });
+        await dialog.getByRole("button", { name: t("noteBasis.confirmNoImpact"), exact: true }).click();
+        await expect(dialog).toHaveCount(0);
+        await expect(line).toHaveCount(0);
+        expect(callsOf(controller, "confirm_page_basis")).toEqual([
+          { pageId: "page-architecture", basisPageId: "page-history", version: 3 },
+        ]);
+        await page.screenshot({ path: testInfo.outputPath(`pending-confirmed-${locale}.png`) });
 
-    test("updating from sources shows a preview to review instead of changing the note", async ({ page }, testInfo) => {
-      const errors = collectBrowserErrors(page);
-      const controller = await install(page, locale, {
-        pendingRevisions: true,
-        basis: { rows: [priorRow("page-architecture")], edits, redistill: { "page-architecture": { gated: "card-1" } } },
+        // The confirmation stuck: the note now lists the source as up to date.
+        const reread = await page.evaluate(async () =>
+          window.__TAURI_INTERNALS__!.invoke("get_page", { id: "page-architecture" })) as { basis?: { state: string }[] };
+        expect(reread.basis?.map((entry) => entry.state)).toEqual(["ok"]);
+        expect(errors.pageErrors).toEqual([]);
+        expect(errors.consoleErrors).toEqual([]);
       });
-      await openNote(page);
 
-      // "Update from sources" sits with the sources in Info.
-      const info = page.getByRole("button", { name: t("pageInspector.info"), exact: true });
-      if (await info.getAttribute("aria-expanded") !== "true") await info.click();
-      await page.getByRole("button", { name: t("pageDetail.redistillPage"), exact: true }).click();
+      test("updating from sources shows a preview to review instead of changing the note", async ({ page }, testInfo) => {
+        const errors = collectBrowserErrors(page);
+        const controller = await install(page, locale, {
+          pendingRevisions: true,
+          basis: { rows: [priorRow("page-architecture")], edits, redistill: { "page-architecture": { gated: "card-1" } } },
+        });
+        await openNote(page);
 
-      expect(callsOf(controller, "redistill_page")).toEqual([{ pageId: "page-architecture" }]);
-      // The review queue opens on the preview card; nothing was applied to the note.
-      const card = page.getByRole("dialog");
-      await expect(card).toBeVisible();
-      await expect(card.getByRole("heading", { name: NOTE, exact: true })).toBeVisible();
-      await expect(card.locator("ins").first()).toBeVisible();
-      // The app's own writer id never shows; the card says "Wenlan".
-      await expect(card).toContainText(t("review.proposedBy", { agent: "Wenlan" }));
-      await expect(card).not.toContainText("wenlan-app");
-      await page.screenshot({ path: testInfo.outputPath(`update-preview-${locale}.png`) });
-      const unchanged = await page.evaluate(async () =>
-        window.__TAURI_INTERNALS__!.invoke("get_page", { id: "page-architecture" })) as { version: number };
-      expect(unchanged.version).toBe(1);
-      expect(errors.pageErrors).toEqual([]);
-      expect(errors.consoleErrors).toEqual([]);
-    });
+        // "Update from sources" sits with the sources in Info.
+        const info = page.getByRole("button", { name: t("pageInspector.info"), exact: true });
+        if (await info.getAttribute("aria-expanded") !== "true") await info.click();
+        await page.getByRole("button", { name: t("pageDetail.redistillPage"), exact: true }).click();
 
-    test("home says nothing about a source note that twenty notes rely on (UX-HOME-4)", async ({ page }, testInfo) => {
-      const errors = collectBrowserErrors(page);
-      const plans = Array.from({ length: 20 }, (_, index) => ({
-        id: `plan-${String(index + 1).padStart(2, "0")}`,
-        title: `Plan ${String(index + 1).padStart(2, "0")}`,
-      })) as unknown as KnowledgePage[];
-      await install(page, locale, {
-        pages: plans,
-        basis: { rows: plans.map((plan) => priorRow(plan.id)), edits },
+        expect(callsOf(controller, "redistill_page")).toEqual([{ pageId: "page-architecture" }]);
+        // The review queue opens on the preview card; nothing was applied to the note.
+        const card = page.getByRole("dialog");
+        await expect(card).toBeVisible();
+        await expect(card.getByRole("heading", { name: NOTE, exact: true })).toBeVisible();
+        await expect(card.locator("ins").first()).toBeVisible();
+        // The app's own writer id never shows; the card says "Wenlan".
+        await expect(card).toContainText(t("review.proposedBy", { agent: "Wenlan" }));
+        await expect(card).not.toContainText("wenlan-app");
+        await page.screenshot({ path: testInfo.outputPath(`update-preview-${locale}.png`) });
+        const unchanged = await page.evaluate(async () =>
+          window.__TAURI_INTERNALS__!.invoke("get_page", { id: "page-architecture" })) as { version: number };
+        expect(unchanged.version).toBe(1);
+        expect(errors.pageErrors).toEqual([]);
+        expect(errors.consoleErrors).toEqual([]);
       });
-      await page.goto("/");
 
-      // A changed source is told on the notes that rely on it, never on Home.
-      await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
-      await expect(page.getByRole("list", { name: t("noteBasis.review.group") })).toHaveCount(0);
-      await expect(page.locator(".note-review-notice")).toHaveCount(0);
-      await page.screenshot({ path: testInfo.outputPath(`home-summary-${locale}.png`) });
-      expect(errors.pageErrors).toEqual([]);
-      expect(errors.consoleErrors).toEqual([]);
-    });
+      test("home says nothing about a source note that twenty notes rely on (UX-HOME-4)", async ({ page }, testInfo) => {
+        const errors = collectBrowserErrors(page);
+        const plans = Array.from({ length: 20 }, (_, index) => ({
+          id: `plan-${String(index + 1).padStart(2, "0")}`,
+          title: `Plan ${String(index + 1).padStart(2, "0")}`,
+        })) as unknown as KnowledgePage[];
+        await install(page, locale, {
+          pages: plans,
+          basis: { rows: plans.map((plan) => priorRow(plan.id)), edits },
+        });
+        await page.goto("/");
 
-    test("home says nothing about source updates when none are waiting", async ({ page }) => {
-      const errors = collectBrowserErrors(page);
-      await install(page, locale, { basis: { rows: [] } });
-      await page.goto("/");
-
-      await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
-      await expect(page.getByRole("list", { name: t("noteBasis.review.group") })).toHaveCount(0);
-      expect(errors.pageErrors).toEqual([]);
-      expect(errors.consoleErrors).toEqual([]);
-    });
-
-    test("calls out a source that was archived and lets the person stop relying on it", async ({ page }, testInfo) => {
-      const errors = collectBrowserErrors(page);
-      const controller = await install(page, locale, {
-        pages: [{ id: "page-retired", title: "Retired pricing", status: "archived" } as KnowledgePage],
-        basis: { rows: [priorRow("page-architecture", "page-retired", "Retired pricing")] },
+        // A changed source is told on the notes that rely on it, never on Home.
+        await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+        await expect(page.getByRole("list", { name: t("noteBasis.review.group") })).toHaveCount(0);
+        await expect(page.locator(".note-review-notice")).toHaveCount(0);
+        await page.screenshot({ path: testInfo.outputPath(`home-summary-${locale}.png`) });
+        expect(errors.pageErrors).toEqual([]);
+        expect(errors.consoleErrors).toEqual([]);
       });
-      await openNote(page);
 
-      const line = page.getByText(t("noteBasis.staleArchived", { title: "Retired pricing" }), { exact: true });
-      await expect(line).toBeVisible();
-      // Nothing to confirm for a source that is gone from view: only a way out.
-      await expect(page.getByRole("button", { name: t("noteBasis.confirmNoImpact"), exact: true })).toHaveCount(0);
-      await expect(page.getByRole("button", { name: t("noteBasis.seeChanges"), exact: true })).toHaveCount(0);
-      await page.screenshot({ path: testInfo.outputPath(`archived-${locale}.png`) });
+      test("home says nothing about source updates when none are waiting", async ({ page }) => {
+        const errors = collectBrowserErrors(page);
+        await install(page, locale, { basis: { rows: [] } });
+        await page.goto("/");
 
-      await page.getByRole("button", { name: t("noteBasis.stopUsing"), exact: true }).click();
-      await expect(line).toHaveCount(0);
-      expect(callsOf(controller, "unmark_page_basis")).toEqual([
-        { pageId: "page-architecture", basisPageId: "page-retired" },
-      ]);
-      expect(errors.pageErrors).toEqual([]);
-      expect(errors.consoleErrors).toEqual([]);
-    });
+        await expect(page.getByRole("heading", { level: 1 }).first()).toBeVisible();
+        await expect(page.getByRole("list", { name: t("noteBasis.review.group") })).toHaveCount(0);
+        expect(errors.pageErrors).toEqual([]);
+        expect(errors.consoleErrors).toEqual([]);
+      });
+
+      test("calls out a source that was archived and lets the person stop relying on it", async ({ page }, testInfo) => {
+        const errors = collectBrowserErrors(page);
+        const controller = await install(page, locale, {
+          pages: [{ id: "page-retired", title: "Retired pricing", status: "archived" } as KnowledgePage],
+          basis: { rows: [priorRow("page-architecture", "page-retired", "Retired pricing")] },
+        });
+        await openNote(page);
+
+        const line = page.getByText(t("noteBasis.staleArchived", { title: "Retired pricing" }), { exact: true });
+        await expect(line).toBeVisible();
+        // Nothing to confirm for a source that is gone from view: only a way out.
+        await expect(page.getByRole("button", { name: t("noteBasis.confirmNoImpact"), exact: true })).toHaveCount(0);
+        await expect(page.getByRole("button", { name: t("noteBasis.seeChanges"), exact: true })).toHaveCount(0);
+        await page.screenshot({ path: testInfo.outputPath(`archived-${locale}.png`) });
+
+        await page.getByRole("button", { name: t("noteBasis.stopUsing"), exact: true }).click();
+        await expect(line).toHaveCount(0);
+        expect(callsOf(controller, "unmark_page_basis")).toEqual([
+          { pageId: "page-architecture", basisPageId: "page-retired" },
+        ]);
+        expect(errors.pageErrors).toEqual([]);
+        expect(errors.consoleErrors).toEqual([]);
+      });
+    }
   });
 }

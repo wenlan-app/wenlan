@@ -1,0 +1,418 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+.rules-setup-status {
+  margin: 5px 0 0;
+  color: var(--mem-text-secondary);
+  font: 13px/1.5 var(--mem-font-body);
+}
+.rules-setup-status > p { margin: 0 0 6px; }
+/* Rules sync stopped (saved rules can't be read): a framed notice, not a status line. */
+.rules-setup-blocked {
+  margin-top: 10px;
+  padding: 10px 12px;
+  border: 1px solid var(--mem-border);
+  border-inline-start: 3px solid var(--mem-danger);
+  border-radius: var(--mem-r-4);
+  color: var(--mem-text);
+}
+.rules-setup-blocked > p:last-child { margin-bottom: 0; }
+.rules-setup-path {
+  font-size: 12.5px;
+  padding: 1px 4px;
+  border-radius: var(--mem-r-4);
+  background: var(--mem-hover-strong);
+  overflow-wrap: anywhere;
+}
+
+.rules-setup-review {
+  display: grid;
+  gap: 8px;
+  margin: 0 0 18px;
+  padding: 15px 17px;
+  border: 1px solid var(--mem-border);
+  border-radius: var(--mem-radius-lg);
+  background: var(--mem-surface);
+}
+
+.rules-setup-review h2,
+.rules-setup-adoption h3 {
+  margin: 0;
+  color: var(--mem-text);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.rules-setup-review p,
+.rules-setup-note,
+.rules-setup-files,
+.rules-setup-feedback,
+.rules-setup-adoption {
+  margin: 0;
+  color: var(--mem-text-secondary);
+  font: 13px/1.5 var(--mem-font-body);
+}
+
+.rules-setup-reason {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.rules-setup-files {
+  list-style: none;
+  padding: 0;
+  overflow-wrap: anywhere;
+}
+
+.rules-setup-review .rules-setup-note {
+  font-size: 12px;
+}
+
+.rules-setup-diff {
+  margin: 0;
+  padding: 8px 0;
+  border-radius: var(--mem-radius-md);
+  background: var(--mem-detail-surface-raised);
+  color: var(--mem-text-secondary);
+  font: 13px/1.5 var(--mem-font-body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rules-setup-diff-switch { display: inline-flex; width: fit-content; gap: 2px; padding: 2px; border: 1px solid var(--mem-control-border); border-radius: var(--mem-r-6); background: var(--mem-card-surface); }
+.rules-setup-diff-switch button { border: 0; border-radius: var(--mem-r-4); padding: 3px 9px; background: transparent; color: var(--mem-text-secondary); font: 12px var(--mem-font-body); cursor: pointer; }
+.rules-setup-diff-switch button[aria-pressed="true"] { box-shadow: inset 0 0 0 1px var(--mem-accent-indigo); background: var(--mem-hover-strong); color: var(--mem-text); font-weight: 600; }
+.rules-setup-diff-switch button:focus-visible { outline: 2px solid var(--mem-focus-ring); outline-offset: 1px; }
+/* The switch sits at the top right and the opened text flows beside it, with no empty band. */
+.rules-setup-diff-area { display: flow-root; min-width: 0; }
+.rules-setup-diff-area > .rules-setup-diff-switch { float: right; margin: 0 0 6px 12px; }
+.rules-setup-diff-area > :not(.rules-setup-diff-switch) + * { margin-top: 6px; }
+.rules-setup-diff[data-view="exact"] { font: 12.5px/1.55 var(--mem-font-mono, monospace); clear: both; }
+.rules-setup-diff[data-view="exact"] > section > div[data-change] { display: grid; grid-template-columns: 14px minmax(0, 1fr); padding: 1px 12px 1px 8px; }
+.rules-setup-diff[data-view="exact"] > section > div[data-code] > span:last-child { white-space: pre; overflow-x: auto; }
+.rules-setup-diff-mark { color: var(--mem-text-secondary); user-select: none; }
+.rules-setup-diff-wrap { display: grid; justify-items: stretch; gap: 4px; min-width: 0; width: 100%; }
+.rules-setup-diff { width: 100%; box-sizing: border-box; clear: both; }
+.rules-setup-diff-area > .rules-setup-diff-wrap { clear: both; }
+.rules-setup-diff-file { font-weight: 600; color: var(--mem-text-secondary); }
+.rules-setup-diff-file-group, .rules-setup-diff-group { display: grid; gap: 4px; min-width: 0; }
+.rules-setup-diff-group > strong { padding: 2px 12px; color: var(--mem-text-secondary); font-size: 12px; }
+.rules-setup-diff-group > ul { margin: 0; padding: 0 12px 0 30px; list-style: disc; }
+.rules-setup-diff-group li { padding: 2px 0; text-align: start; }
+.rules-setup-diff .rules-setup-diff-group li[data-change] { background: none; }
+.rules-setup-diff .rules-setup-diff-group li[data-change="removed"] { color: var(--mem-text-secondary); text-decoration: line-through; }
+.rules-setup-diff .rules-setup-diff-group li[data-change="removed"][data-whole] { text-decoration: none; }
+.rules-setup-plain-text { margin: 0; padding: 8px 12px 8px 30px; border-radius: var(--mem-radius-md); background: var(--mem-detail-surface-raised); color: var(--mem-text); font: 13px/1.5 var(--mem-font-body); list-style: disc; overflow-wrap: anywhere; }
+.rules-setup-diff [data-code="true"] { white-space: pre; overflow-x: auto; overflow-wrap: normal; }
+.rules-setup-exact-skill { display: grid; gap: 8px; min-width: 0; }
+.rules-setup-skill-prose { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.rules-setup-skill-code { max-width: 100%; margin: 0; padding: 8px 12px; overflow-x: auto; white-space: pre; overflow-wrap: normal; border-radius: var(--mem-radius-md); background: var(--mem-detail-surface-raised); font: 12.5px/1.55 var(--mem-font-mono, monospace); }
+.rules-setup-inline-code { padding: 1px 5px; border-radius: var(--mem-r-4); background: var(--mem-detail-surface, rgba(127,127,127,.16)); font: 12.5px/1.4 var(--mem-font-mono, monospace); white-space: pre-wrap; overflow-wrap: anywhere; }
+
+.rules-setup-diff > div {
+  padding: 2px 12px;
+  text-align: start;
+}
+.rules-setup-diff [data-change] { color: var(--mem-text); }
+.rules-setup-diff [data-change="added"] {
+  background: color-mix(in srgb, var(--mem-accent-sage) 17%, transparent);
+}
+.rules-setup-diff [data-change="removed"] {
+  background: color-mix(in srgb, var(--mem-danger) 12%, transparent);
+}
+
+.rules-setup-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+.rules-setup-actions button,
+.rules-setup-settings button,
+.confirm-dialog:has(.confirm-dialog-details) .confirm-dialog-actions button { white-space: nowrap; }
+
+/* A long answer ("Keep Codex's own version · Wenlan stops updating this file")
+   wraps inside the card on a phone instead of pushing the page past the screen. */
+.rules-setup-actions button {
+  white-space: normal;
+  max-width: 100%;
+  height: auto;
+  min-height: 32px;
+  padding-block: 6px;
+  text-align: start;
+}
+
+.rules-setup-source {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 7px;
+  color: var(--mem-text-secondary);
+  font-size: 13px;
+}
+.rules-setup-source select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 4px 7px;
+  border-radius: var(--mem-radius-sm);
+  color: var(--mem-text);
+  background: var(--mem-surface);
+}
+
+.rules-setup-skill-update {
+  flex: none;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: var(--mem-accent-amber);
+  background: color-mix(in srgb, var(--mem-accent-amber) 12%, transparent);
+  font: 12px/1.5 var(--mem-font-body);
+  white-space: nowrap;
+}
+.rules-setup-skill-row { cursor: default; }
+.rules-setup-skill-row:hover { background: transparent; }
+
+.rules-setup-adoption {
+  display: grid;
+  gap: 12px;
+}
+.rules-setup-adoption h3 { font-size: 13px; }
+.rules-setup-adoption section + section { margin-top: 8px; }
+.rules-setup-adoption p { margin: 0; }
+.rules-setup-adoption summary { cursor: pointer; }
+.rules-setup-plan-list {
+  display: grid;
+  gap: 4px;
+  padding: 0;
+  margin: 4px 0 0;
+  list-style: none;
+}
+.rules-setup-status-summary { margin: 4px 0 0; }
+.rules-setup-plan-list li {
+  display: flex;
+  flex-wrap: wrap;
+  column-gap: 8px;
+  overflow-wrap: anywhere;
+}
+.rules-setup-adoption .rules-setup-section-note { margin-top: 2px; color: var(--mem-text-secondary); font-size: 13px; }
+/* A brought-in rule's text, collapsed under its name and "when". */
+.rules-setup-item-text { flex-basis: 100%; margin-top: 2px; }
+.rules-setup-item-text > summary { color: var(--mem-text-secondary); font-size: 13px; }
+.rules-setup-item-text > .rules-setup-diff { margin-top: 4px; }
+
+.section-list > div > .rules-tools { margin-bottom: 0; }
+.section-list > div:has(.rules-setup-review) > .rules-tools { margin-bottom: 16px; }
+
+
+.rules-setup-settings > .rules-setup-actions {
+  margin: 0 0 0.75rem;
+}
+
+.rules-setup-count {
+  margin-inline-start: 0.45em;
+  font-variant-numeric: tabular-nums;
+}
+
+.rules-setup-status-panel {
+  padding: 0.75rem;
+}
+
+.rules-setup-status-panel > .rules-setup-actions {
+  margin-top: 8px;
+}
+
+/* Read-only rule text. */
+.rules-store-body {
+  padding: 0 16px 12px 32px; color: var(--mem-text); font: 14px/1.6 var(--mem-font-body);
+  overflow-wrap: anywhere;
+}
+.rules-store-body > :first-child { margin-top: 0; }
+.rules-store-body > :last-child { margin-bottom: 0; }
+.rules-store-body ul, .rules-store-body ol { margin: 4px 0; padding-left: 18px; }
+.rules-store-body ul { list-style: disc; }
+.rules-store-body ol { list-style: decimal; }
+.rules-store-body li::marker { color: var(--mem-text-secondary); }
+.rules-store-body li + li { margin-top: 4px; }
+.rules-store-body h3 { margin: 12px 0 4px; font-size: 13px; font-weight: 600; color: var(--mem-text-secondary); }
+.rules-store-body p { margin: 6px 0; }
+.rules-store-body code { font-size: 12.5px; padding: 1px 4px; border-radius: var(--mem-r-4); background: var(--mem-hover-strong); }
+.rules-store-body pre { overflow-x: auto; }
+.rules-store-link { text-decoration: underline dotted; }
+
+
+/* No tabs: one status line, a review banner only when something waits. */
+.rules-setup-settings { display: grid; gap: 8px; margin: 0 0 16px; }
+.rules-setup-line { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.rules-setup-line-toggle {
+  /* Wraps on a phone instead of pushing the caret past the edge. */
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; max-width: calc(100% + 8px);
+  padding: 4px 8px; margin-inline-start: -8px; border-radius: var(--mem-radius-sm);
+  color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); text-align: start;
+}
+.rules-setup-line-toggle:hover, .rules-setup-line-toggle[aria-expanded="true"] { background: var(--mem-hover); color: var(--mem-text); }
+.rules-setup-line-logos { display: inline-flex; flex: none; gap: 4px; }
+.rules-setup-line-logos .rules-tools-logo, .rules-setup-line-logos .rules-tools-badge { width: 14px; height: 14px; }
+.rules-setup-line .overflow-menu { margin-inline-start: auto; }
+.rules-setup-tools-detail { display: grid; gap: 4px; }
+.rules-setup-tools-detail .rules-tools { margin: 0; }
+.rules-setup-problems { margin: 0; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
+.rules-setup-start {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  padding: 12px 16px; border-radius: var(--mem-radius-lg); background: var(--mem-hover);
+}
+.rules-setup-start p { margin: 0; min-width: 0; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
+.rules-setup-start strong { color: var(--mem-text); font-weight: 600; }
+.rules-setup-banner {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px;
+  padding: 10px 14px; border-radius: var(--mem-radius-lg);
+  background: var(--mem-card-surface);
+}
+.rules-setup-banner p { margin: 0; min-width: 0; color: var(--mem-text); font: 14px/1.5 var(--mem-font-body); }
+/* The banner's one small amber dot is the only attention colour; the cards below stay neutral. */
+.rules-setup-banner p::before {
+  content: ""; display: inline-block; width: 7px; height: 7px; margin-inline-end: 8px;
+  border-radius: 50%; background: var(--mem-accent-amber); vertical-align: 1px;
+}
+.rules-setup-line-caret { flex: none; opacity: .6; transition: transform .15s ease; }
+.rules-setup-line-toggle[aria-expanded="true"] .rules-setup-line-caret { transform: rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .rules-setup-line-caret { transition: none; } }
+.rules-setup-row-action { padding: 0; color: var(--mem-accent-indigo, var(--mem-text)); font: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.rules-setup-row-action:disabled { opacity: .5; }
+.rules-setup-start p { display: grid; gap: 2px; }
+/* The web pointer is one sentence with the command inline, not stacked rows. */
+.rules-setup-start p.web-command { display: block; }
+/* A path Wenlan keeps private, drawn as a quiet token rather than bracketed text. */
+.rules-setup-hidden-path {
+  display: inline-block;
+  padding: 0 5px;
+  border-radius: var(--mem-radius-sm);
+  background: var(--mem-hover-strong);
+  color: var(--mem-text-secondary);
+  font-size: 12px;
+  line-height: 1.5;
+  white-space: nowrap;
+  cursor: help;
+}
+/* A tool's Review brings its card into view and focus; a keyboard press shows where. */
+.rules-setup-review:focus { outline: none; }
+.rules-setup-review:focus-visible { outline: 2px solid var(--mem-accent-page); outline-offset: 2px; }
+
+/* The Rules page's one list of what waits for the person (UX-SKILL-25): rows
+   set apart by space and a quiet fill, never by divider lines or stripes. */
+.rules-need-pill {
+  flex: none; padding: 1px 9px; border-radius: 999px;
+  color: var(--mem-accent-amber);
+  background: color-mix(in srgb, var(--mem-accent-amber) 14%, transparent);
+  font: 600 12.5px/1.5 var(--mem-font-body); white-space: nowrap;
+}
+.rules-need { display: grid; gap: 6px; }
+.rules-need-list { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.rules-need-row {
+  display: grid; gap: 4px; min-width: 0; padding: 8px 12px;
+  border-radius: var(--mem-r-10); background: var(--mem-hover);
+  color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body);
+}
+.rules-need-row[data-open] { background: var(--mem-hover-strong); }
+.rules-need-row:focus { outline: none; }
+.rules-need-row:focus-visible { outline: 2px solid var(--mem-accent-page); outline-offset: 2px; }
+/* A line with a shorter wording left never wraps; the last wording may. */
+.rules-fit { display: block; min-width: 0; }
+.rules-fit:not([data-fit="last"]) { overflow: hidden; white-space: nowrap; }
+.rules-need-title { color: var(--mem-text); font: 500 14px/1.5 var(--mem-font-body); overflow-wrap: anywhere; }
+/* The buttons sit in one tidy row under the row's text. */
+.rules-need-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 4px; }
+.rules-need-actions button { white-space: nowrap; }
+.rules-need-summary { color: var(--mem-text); }
+.rules-need-rules { display: grid; gap: 2px; margin: 0; padding: 0 0 0 18px; color: var(--mem-text); list-style: disc; overflow-wrap: anywhere; }
+.rules-need-rules > li::marker { color: var(--mem-text-secondary); }
+/* A Space rule used in every Space: a small tag that never breaks. */
+.rules-need-every {
+  display: inline-block; padding: 0 6px; border-radius: var(--mem-radius-full);
+  background: var(--mem-indigo-bg); color: var(--mem-accent-indigo); font: 600 11px/1.6 var(--mem-font-body); white-space: nowrap;
+}
+.rules-need-space-sources { margin: 0; color: var(--mem-text-secondary); font: 12.5px/1.5 var(--mem-font-body); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* A read-when-needed rule's When line, under its short name: two lines at most. */
+.rules-need-when {
+  margin: 0; color: var(--mem-text-secondary); font: 12.5px/1.5 var(--mem-font-body);
+  display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; overflow-wrap: anywhere;
+}
+.rules-need-subhead { margin: 0; color: var(--mem-text-secondary); font: 500 12px/1.4 var(--mem-font-body); }
+.rules-need-rwn > h4 { margin: 0; color: var(--mem-text); font: 500 12.5px/1.4 var(--mem-font-body); overflow-wrap: anywhere; }
+.rules-read-state { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
+.rules-need-space-source {
+  justify-self: start; padding: 0; border: 0; background: none; cursor: pointer;
+  color: var(--mem-text-secondary); font: 12.5px/1.5 var(--mem-font-body); text-align: start;
+}
+.rules-need-space-source:hover { color: var(--mem-text); text-decoration: underline; }
+/* See changes on a row whose answers need the whole button row. */
+.rules-need-link {
+  justify-self: start; padding: 0; border: 0; background: none; cursor: pointer;
+  color: var(--mem-text-secondary); font: 500 12.5px/1.5 var(--mem-font-body); text-decoration: underline; text-underline-offset: 2px;
+}
+.rules-need-link:hover { color: var(--mem-text); }
+.rules-need-keep { display: grid; gap: 2px; min-width: 0; }
+.rules-need-parts { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.rules-need-parts > li { overflow-wrap: anywhere; }
+.rules-need-parts > li::before { content: "+ "; color: var(--mem-accent-sage); font-family: var(--mem-font-mono, monospace); }
+.rules-need-also > li::before { content: "↺ "; color: var(--mem-accent-amber); }
+.rules-need-sub { margin: 0; overflow-wrap: anywhere; }
+.rules-need-body { display: grid; gap: 8px; padding: 4px 0 2px; min-width: 0; }
+/* A card opened in place is part of its row, not a card inside a card. */
+.rules-setup-review.is-embedded { margin: 0; padding: 0; border: 0; border-radius: 0; background: transparent; }
+.rules-need-spaces { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.rules-need-spaces > li { display: grid; gap: 4px; min-width: 0; }
+/* The Space's name gives way before Accept and No leave its line. */
+.rules-need-space-head { display: flex; align-items: center; gap: 12px; min-width: 0; }
+.rules-need-space-head > .rules-need-actions { flex: none; flex-wrap: nowrap; margin-top: 0; }
+.rules-need-space {
+  display: inline-flex; flex: 1 1 auto; align-items: baseline; gap: 8px; min-width: 0;
+  color: var(--mem-text); font: 500 13px/1.5 var(--mem-font-body);
+}
+.rules-need-space-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rules-need-space-count { flex: none; color: var(--mem-text-secondary); font-weight: 400; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.rules-need-space-lines { display: grid; gap: 2px; padding-inline-start: 12px; }
+/* Each part of a plan under its label; the diff sits on the row's fill with no extra band. */
+.rules-need-change { display: grid; gap: 4px; min-width: 0; }
+.rules-need-change > h3 { margin: 0; color: var(--mem-text-secondary); font: 500 12px/1.4 var(--mem-font-body); }
+.rules-need-body .rules-setup-diff { padding: 0; }
+
+/* Skills page rows (UX-SKILL-42). The new versions: one line per skill, its
+   name and version, then its answers under it. */
+.rules-need-updates { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.rules-need-updates > li { display: grid; gap: 2px; min-width: 0; }
+.rules-need-updates .rules-need-actions { align-items: center; margin-top: 2px; }
+.rules-need-update-line { display: flex; align-items: baseline; gap: 8px; min-width: 0; color: var(--mem-text); font: 500 13px/1.5 var(--mem-font-body); }
+.rules-need-update-name { min-width: 0; overflow-wrap: anywhere; }
+.rules-need-update-version { flex: none; color: var(--mem-text-secondary); font: 400 12.5px/1.5 var(--mem-font-mono, monospace); }
+.rules-need-update-version::before { content: "· "; font-family: var(--mem-font-body); }
+.rules-need-update-files { display: grid; gap: 8px; min-width: 0; padding-top: 4px; }
+.rules-need-link:disabled { cursor: default; opacity: 0.5; }
+/* A new skill's own text in See changes: every line kept, wrapped, never cut. */
+.rules-need-skill-text {
+  margin: 0; padding: 8px 12px;
+  border-radius: var(--mem-radius-md); background: var(--mem-detail-surface-raised);
+  color: var(--mem-text); font: 12.5px/1.55 var(--mem-font-mono, monospace);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+/* Rules: a change held back by a skill answer, and the way to it. */
+/* What Wenlan did by itself: quiet lines under the rows that need the person. */
+.rules-updated { display: grid; gap: 4px; margin: 8px 0 0; }
+.rules-updated-lines { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; }
+.rules-updated-lines li { display: flex; align-items: baseline; gap: 10px; min-width: 0; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
+.rules-updated-text { min-width: 0; flex: 0 1 auto; }
+.rules-need-skills { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--mem-text-secondary); font: 13px/1.5 var(--mem-font-body); }
+/* Update all's own question, under the lines it covers. */
+.rules-need-update-all { display: grid; gap: 6px; margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--mem-border); }
+
+.rules-tiles .rules-store-body { padding: 12px 0 0; }
+
+.rules-tile-heading { display: flex; align-items: baseline; gap: 8px; width: 100%; min-width: 0; }
+.rules-tile-heading .skills-tile-title { min-width: 0; }
+.rules-tile-count { flex: none; margin-left: auto; color: var(--mem-text-secondary); font-size: 12px; }
+/* A card nested in the changes area flows around the view switch: its first lines wrap beside it, the changes start below it. */
+.rules-setup-diff-area > .rules-setup-review.is-embedded { display: block; }
+.rules-setup-diff-area > .rules-setup-review.is-embedded > * + * { margin-top: 8px; }
+.rules-setup-diff-area > .rules-setup-review.is-embedded > :not(p) { clear: both; }
+/* The line Wenlan leaves after it changed rules by itself (UX-SKILL-51): quiet, not a row. */
+.rules-applied { display: grid; gap: 2px; margin: 0 0 12px; }
+.rules-applied p { margin: 0; }
+.rules-applied-texts { margin: 2px 0 6px; padding-inline-start: 18px; overflow-wrap: anywhere; }
+/* The answer note right under it needs no extra gap. */
+.rules-applied:has(+ .rules-setup-note) { margin-bottom: 4px; }

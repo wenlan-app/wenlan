@@ -15,6 +15,11 @@
 .source-dialog-actions { display:flex; justify-content:flex-end; gap:8px; margin-top:18px; flex-wrap:wrap; }
 .source-dialog button:focus-visible,.source-dialog input:focus-visible,.source-dialog textarea:focus-visible { outline:2px solid var(--mem-accent-page); outline-offset:2px; }
 .source-dialog-error { color:var(--mem-status-danger-text); font-size:13px; overflow-wrap:anywhere; }
+.source-upload-report { margin-top:12px; font-size:13px; line-height:1.6; color:var(--mem-text-secondary); overflow-wrap:anywhere; }
+.source-upload-report p { margin:4px 0; }
+.source-upload-report strong { color:var(--mem-text); font-weight:600; }
+.source-upload-skipped { margin:4px 0 0; padding:0; list-style:none; }
+.source-upload-skipped span { color:var(--mem-text); }
 .source-preview-url { overflow-wrap:anywhere; margin-bottom:14px; color:var(--mem-text-secondary); font-size:12px; }
 .source-preview-content { overflow-wrap:anywhere; }
 .source-preview-content pre { max-width:100%; overflow:auto; }
@@ -74,3 +79,20 @@
 .link-vault-cancel { background:transparent; color:var(--mem-text); border:1px solid var(--mem-border); }
 .link-vault-submit { background:var(--mem-text); color:var(--mem-bg); border:0; font-weight:600; }
 .link-vault-submit:disabled { opacity:.45; cursor:default; }
+/* The smaller ways in, under the main rows: plain text links, not more rows. */
+.source-add-more { margin:6px 12px 0; }
+.source-add-more-link { padding:0; border:0; background:none; font:inherit; font-size:13px; color:var(--mem-text-secondary); cursor:pointer; text-decoration:underline; text-decoration-color:var(--mem-border); text-underline-offset:3px; }
+.source-add-more-link:hover { color:var(--mem-text); }
+.source-add-more-link:focus-visible { outline:2px solid var(--mem-accent-indigo); outline-offset:2px; border-radius:var(--mem-r-2); }
+.source-add-more-link:disabled { cursor:default; opacity:.6; }
+.source-ai-memory { display:flex; flex-direction:column; align-items:flex-start; gap:8px; padding:4px 12px 16px; }
+.source-ai-memory h3 { margin:0; font-size:12px; font-weight:500; color:var(--mem-text-tertiary); }
+.source-ai-memory p { margin:0; }
+.source-ai-memory-row { display:flex; align-self:stretch; align-items:center; gap:12px; font-size:13px; color:var(--mem-text-secondary); }
+/* One tool's row and its question: as wide as the dialog, not as its words,
+   so the rows' buttons line up (a block here shrank to its text). */
+.source-ai-memory-tool { display:flex; flex-direction:column; align-self:stretch; gap:8px; }
+/* The row's words wrap; its buttons keep one line, so every tool's button looks the same. */
+.source-ai-memory-row > span { flex:1 1 auto; min-width:0; }
+.source-ai-memory-row > button { flex:none; white-space:nowrap; }
+.source-ai-memory-row > .page-info-source-button { flex:1; white-space:normal; }

@@ -19,13 +19,14 @@ use wenlan_types::CodeBasisLocator;
 #[path = "knowledge_folders.rs"]
 mod folders;
 pub use folders::{
-    adoption_frontmatter, create_knowledge_folder, drop_pending_adoption, follow_external_moves,
-    has_origin_version, knowledge_edit_targets, knowledge_markdown_paths, list_knowledge_folders,
-    move_projected_page, note_missing_pages, note_person_file, origin_id_line,
-    page_file_still_gone, pending_adoptions, person_page_files, read_knowledge_markdown,
-    reclaim_returned_page, record_person_note, restamp_person_note, stamp_person_note,
-    unstamp_person_note, validate_knowledge_folder_path, wenlan_page_digests, KnowledgeFolderEntry,
-    MissingPages, PersonPageFile, MASS_MISSING_FLOOR, MISSING_SETTLE_SECS,
+    adoption_frontmatter, collision_key, create_knowledge_folder, drop_pending_adoption,
+    follow_external_moves, has_origin_version, knowledge_edit_targets, knowledge_markdown_paths,
+    list_knowledge_folders, move_projected_page, note_missing_pages, note_person_file,
+    origin_id_line, page_file_still_gone, pending_adoptions, person_page_files,
+    read_knowledge_markdown, reclaim_returned_page, record_person_note, recorded_page_file,
+    restamp_person_note, stamp_person_note, unstamp_person_note, validate_knowledge_folder_path,
+    wenlan_page_digests, KnowledgeFolderEntry, MissingPages, PersonPageFile, MASS_MISSING_FLOOR,
+    MISSING_SETTLE_SECS,
 };
 
 const KNOWLEDGE_STATE_SCHEMA_V2: u32 = 2;
@@ -39,6 +40,7 @@ const PROJECTION_UNLINK_STAGE_FILE: &str = "source";
 const PROJECTION_ROLLBACK_QUARANTINE_STAGE_FILE: &str = "rollback-quarantine";
 const PROJECTION_STATE_STAGE_FILE: &str = "state";
 const PROJECTION_STAGE_OWNER_FILE: &str = "owner.json";
+pub(super) const MEMBER_ARCHIVE_DIR: &str = "__wenlan_member_archive_v1__";
 #[cfg(unix)]
 type ProjectionStateMode = u32;
 #[cfg(not(unix))]
@@ -52,7 +54,7 @@ static TEMP_FILE_SEQ: AtomicU64 = AtomicU64::new(0);
 #[path = "projection_invariant_test.rs"]
 mod projection_invariant_test;
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct KnowledgeState {
     #[serde(default = "default_schema_v2")]
     schema_version: u32,
@@ -93,6 +95,10 @@ struct KnowledgeState {
     /// theirs and not as a page Wenlan wrote. Dropped with `archived_from`.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     archived_person_frontmatter: BTreeMap<String, String>,
+    /// A member-sync archive made inside the page's Space. Its Markdown stays
+    /// under that Space in [`MEMBER_ARCHIVE_DIR`]; legacy archives have no entry.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    member_archived_files: BTreeMap<String, String>,
     /// When the page watcher first found a page's file gone (page id -> unix
     /// seconds) with no other file carrying its id. The page is archived only
     /// once the file has stayed gone for a while, so a save that replaces the
@@ -118,6 +124,7 @@ impl Default for KnowledgeState {
             archived_from: BTreeMap::new(),
             archived_versions: BTreeMap::new(),
             archived_person_frontmatter: BTreeMap::new(),
+            member_archived_files: BTreeMap::new(),
             missing_since: BTreeMap::new(),
             pending_adoptions: BTreeMap::new(),
         }
@@ -128,7 +135,7 @@ fn default_schema_v2() -> u32 {
     KNOWLEDGE_STATE_SCHEMA_V2
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct PageFileState {
     file: String,
     /// SHA-256 of the exact bytes installed, not of canonicalized prose.
@@ -154,6 +161,108 @@ struct PageFileState {
     /// `None` for pages Wenlan made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     person_frontmatter: Option<String>,
+}
+
+fn page_file_state(
+    page: &Page,
+    file: String,
+    content: &str,
+    person_frontmatter: Option<String>,
+) -> PageFileState {
+    PageFileState {
+        file,
+        content_sha256: Some(projection_digest(content.as_bytes())),
+        version: page.version,
+        last_written: page.last_modified.clone(),
+        title: Some(page.title.clone()),
+        description: page.summary.clone(),
+        space: page.space.clone(),
+        person_frontmatter,
+    }
+}
+
+/// Strict, bounded read. Keep the original bytes for a reversible preview.
+pub(crate) fn preview_state_bytes(path: &Path) -> Result<Vec<u8>, WenlanError> {
+    let root = folders::read_root(path)?;
+    let control = root.open_dir_nofollow(".wenlan")?;
+    let (bytes, _) = read_state_nofollow(&control, &mut RepairReadBudget::new())?;
+    parse_projection_state(&bytes, true)?;
+    Ok(bytes)
+}
+
+/// Prepare the ordinary projection of an unmapped imported page without writing.
+/// The caller must also check the full identity scan and competing candidates.
+pub(crate) async fn preview_unmapped_import(
+    database: &crate::db::MemoryDB,
+    path: &Path,
+    page: &Page,
+    reserved: &HashSet<String>,
+) -> Result<Option<(String, String, serde_json::Value)>, WenlanError> {
+    if !crate::pages::is_active_file_page(page)
+        || !matches!(page.creation_kind.as_str(), "source" | "imported")
+    {
+        return Ok(None);
+    }
+    let Some(permit) = crate::truth_adapter::page_write_permit(database, &page.id).await? else {
+        return Ok(None);
+    };
+    check_permit(&permit, page)?;
+    let mut folder = database.page_initial_folder_path(&page.id).await?;
+    if folder.is_empty() && crate::space_folders::is_on(path) {
+        if let Some(space) = page
+            .space
+            .as_deref()
+            .filter(|space| *space != crate::db::UNFILED_SPACE_ID && *space != "uncategorized")
+        {
+            let Some(resolved) = crate::space_folders::space_folder(database, path, space).await
+            else {
+                return Err(WenlanError::Conflict(
+                    "page_projection_space_folder_unavailable".into(),
+                ));
+            };
+            folder = resolved;
+        }
+    }
+    let root = folders::read_root(path)?;
+    let control = root.open_dir_nofollow(".wenlan")?;
+    let state = folders::read_state_strict(&control)?;
+    if state.pages.contains_key(&page.id)
+        || state.pending_archives.contains_key(&page.id)
+        || state.archived_from.contains_key(&page.id)
+        || state.archived_versions.contains_key(&page.id)
+        || state.archived_person_frontmatter.contains_key(&page.id)
+        || state.member_archived_files.contains_key(&page.id)
+        || state.missing_since.contains_key(&page.id)
+        || state.pending_adoptions.contains_key(&page.id)
+        || !folders::origin_paths(&root, &page.id)?.is_empty()
+    {
+        return Err(WenlanError::Conflict(
+            "page_projection_identity_ambiguous".into(),
+        ));
+    }
+    let directory = folders::open_folder(&root, &folder)?;
+    let writer = KnowledgeWriter::new(path.to_path_buf(), database);
+    let filename = writer.unique_filename_in_folder(
+        &directory,
+        &page.id,
+        &page.title,
+        &state,
+        &folder,
+        reserved,
+    )?;
+    let name = filename.rsplit('/').next().unwrap_or(&filename);
+    match directory.symlink_metadata(name) {
+        Ok(_) => {
+            return Err(WenlanError::Conflict(
+                "page_projection_target_exists".into(),
+            ))
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => (),
+        Err(error) => return Err(WenlanError::Io(error)),
+    }
+    let content = render_markdown(page);
+    let entry = page_file_state(page, filename.clone(), &content, None);
+    Ok(Some((filename, content, serde_json::to_value(entry)?)))
 }
 
 #[cfg(test)]
@@ -257,12 +366,21 @@ struct LegacyKnowledgeStateV1 {
 /// Rename may rewrite the projection state, so unknown or malformed state
 /// entries must fail closed instead of being silently discarded by serde.
 fn parse_rename_projection_state(bytes: &[u8]) -> Result<KnowledgeState, WenlanError> {
+    parse_projection_state(bytes, false)
+}
+
+fn parse_projection_state(bytes: &[u8], preview_only: bool) -> Result<KnowledgeState, WenlanError> {
     let value: serde_json::Value = serde_json::from_slice(bytes)
         .map_err(|_| WenlanError::Conflict("page_projection_state_invalid".into()))?;
     let object = value
         .as_object()
         .ok_or_else(|| WenlanError::Conflict("page_projection_state_invalid".into()))?;
     if object.keys().any(|key| {
+        // The preview retains member archives verbatim and checks their
+        // owners. Do not broaden which states the rename writer can change.
+        if preview_only && key == "member_archived_files" {
+            return false;
+        }
         ![
             "schema_version",
             "pages",
@@ -387,6 +505,7 @@ pub struct KnowledgeWriter {
     reap_orphan_stubs: bool,
     write_provenance: bool,
     protect_external_edits: bool,
+    member_sync: bool,
 }
 
 impl KnowledgeWriter {
@@ -397,6 +516,7 @@ impl KnowledgeWriter {
             reap_orphan_stubs: true,
             write_provenance: true,
             protect_external_edits: true,
+            member_sync: false,
         }
     }
 
@@ -407,6 +527,7 @@ impl KnowledgeWriter {
             reap_orphan_stubs: false,
             write_provenance: false,
             protect_external_edits: false,
+            member_sync: false,
         }
     }
 
@@ -425,6 +546,7 @@ impl KnowledgeWriter {
             reap_orphan_stubs: true,
             write_provenance: true,
             protect_external_edits: true,
+            member_sync: false,
         }
     }
 
@@ -438,6 +560,7 @@ impl KnowledgeWriter {
             reap_orphan_stubs: false,
             write_provenance: false,
             protect_external_edits: false,
+            member_sync: false,
         }
     }
 
@@ -516,31 +639,68 @@ impl KnowledgeWriter {
         page: &Page,
         initial_folder: Option<&str>,
     ) -> Result<String, WenlanError> {
+        self.write_page_in_folder_for(guard, page, initial_folder, None, None)
+    }
+
+    async fn write_page_gated(
+        &self,
+        guard: &crate::page_projection_tracker::PageProjectionWriteGuard,
+        database: &crate::db::MemoryDB,
+        page: &Page,
+    ) -> Result<Option<String>, WenlanError> {
+        let Some(permit) = crate::truth_adapter::page_write_permit(database, &page.id).await?
+        else {
+            log::info!(
+                "[truth] not projecting page {} — an automatic reader may not see it, and \
+                 `wenlan pages` reads this directory with no gate in front of it",
+                page.id
+            );
+            return Ok(None);
+        };
+        let folder = database.page_initial_folder_path(&page.id).await?;
+        let space_folder = if folder.is_empty() {
+            crate::space_folders::page_folder_hint(database, &self.path, page).await
+        } else {
+            None
+        };
+        check_permit(&permit, page)?;
+        skip_if_archived_since_read(
+            page,
+            self.write_page_in_folder_for(
+                guard,
+                page,
+                Some(&folder),
+                None,
+                space_folder.as_deref(),
+            ),
+        )
+    }
+
+    fn write_page_in_folder_for(
+        &self,
+        guard: &crate::page_projection_tracker::PageProjectionWriteGuard,
+        page: &Page,
+        initial_folder: Option<&str>,
+        member_root: Option<&str>,
+        space_fallback: Option<&str>,
+    ) -> Result<String, WenlanError> {
         self.validate_guard(guard)?;
         if let Some(folder) = initial_folder {
             validate_knowledge_folder_path(folder)?;
         }
         create_projection_root_nofollow(&self.path)?;
         KnowledgeProjectionWrite::with_projection_capabilities(&self.path, |capabilities| {
-            self.write_page_with_lock_held_and_folder(capabilities, guard, page, initial_folder)
+            self.write_page_with_lock_held_and_hook_in_folder(
+                capabilities,
+                guard,
+                page,
+                || Ok(()),
+                true,
+                initial_folder,
+                member_root,
+                space_fallback,
+            )
         })
-    }
-
-    fn write_page_with_lock_held_and_folder(
-        &self,
-        capabilities: &ProjectionCapabilities,
-        guard: &crate::page_projection_tracker::PageProjectionWriteGuard,
-        page: &Page,
-        initial_folder: Option<&str>,
-    ) -> Result<String, WenlanError> {
-        self.write_page_with_lock_held_and_hook_in_folder(
-            capabilities,
-            guard,
-            page,
-            || Ok(()),
-            true,
-            initial_folder,
-        )
     }
 
     /// [`Self::write_page`], with the `index.md` regeneration made optional.
@@ -597,6 +757,8 @@ impl KnowledgeWriter {
             after_target_write,
             regenerate_index,
             None,
+            None,
+            None,
         )
     }
 
@@ -609,6 +771,8 @@ impl KnowledgeWriter {
         after_target_write: F,
         regenerate_index: bool,
         initial_folder: Option<&str>,
+        member_root: Option<&str>,
+        space_fallback: Option<&str>,
     ) -> Result<String, WenlanError>
     where
         F: FnOnce() -> Result<(), WenlanError>,
@@ -636,34 +800,55 @@ impl KnowledgeWriter {
                 "page_projection_identity_ambiguous".into(),
             ));
         }
-        // A restored page goes back to the folder it was archived from, when
-        // that folder is still there; otherwise to its creation folder if
-        // that one is, and otherwise to the root. Folders a person removed
-        // while the page was archived are not recreated.
-        let exists =
+        // Only first placement needs a Space directory. An existing mapping
+        // or a surviving restore destination wins, under the same lock.
+        let archived_from = state.archived_from.get(&page.id);
+        let existing =
             |folder: &&str| folders::open_existing_folder(&capabilities.root, folder).is_ok();
-        let restored_folder = state.archived_from.get(&page.id).map(|path| {
-            Some(path.rsplit_once('/').map_or("", |(folder, _)| folder))
-                .filter(exists)
-                .or(initial_folder.filter(exists))
-                .unwrap_or("")
-        });
-        let folder = match mapped {
-            Some(path) => path.rsplit_once('/').map_or("", |(folder, _)| folder),
-            None => restored_folder.unwrap_or(initial_folder.unwrap_or("")),
+        let folder = if let Some(path) = mapped {
+            path.rsplit_once('/').map_or("", |(folder, _)| folder)
+        } else if let Some(previous) = archived_from
+            .map(|path| path.rsplit_once('/').map_or("", |(folder, _)| folder))
+            .filter(existing)
+        {
+            previous
+        } else if let Some(fallback) = space_fallback {
+            match folders::ensure_space_folder(&capabilities.root, fallback) {
+                Ok(()) => fallback,
+                Err(error) => {
+                    log::warn!("[space-folders] could not make {fallback}: {error}");
+                    ""
+                }
+            }
+        } else if archived_from.is_some() {
+            // Never recreate a user folder removed while the page was archived.
+            initial_folder.filter(existing).unwrap_or("")
+        } else {
+            initial_folder.unwrap_or("")
         };
+        if member_root
+            .is_some_and(|space| crate::space_folders::inside_space(space, folder).is_none())
+        {
+            return Err(WenlanError::Validation("not a folder of this Space".into()));
+        }
         // A restored page's folder was checked to exist above. It may carry a
         // name the new-folder rules reject (a colon on macOS, say), which is
         // fine for a folder the person already has.
         let restoring_into_existing =
-            mapped.is_none() && restored_folder.is_some_and(|f| !f.is_empty());
+            mapped.is_none() && archived_from.is_some() && !folder.is_empty();
         let directory = if mapped.is_some() || restoring_into_existing {
             folders::open_existing_folder(&capabilities.root, folder)?
         } else {
             folders::open_folder(&capabilities.root, folder)?
         };
-        let filename =
-            self.unique_filename_in_folder(&directory, &page.id, &page.title, &state, folder)?;
+        let filename = self.unique_filename_in_folder(
+            &directory,
+            &page.id,
+            &page.title,
+            &state,
+            folder,
+            &HashSet::new(),
+        )?;
         let leaving_reserved = mapped
             .is_some_and(|path| is_reserved_okf_filename(path.rsplit('/').next().unwrap_or(path)));
         if !leaving_reserved && claimants.first().is_some_and(|path| path != &filename) {
@@ -760,16 +945,7 @@ impl KnowledgeWriter {
             });
         state.pages.insert(
             page.id.clone(),
-            PageFileState {
-                file: filename,
-                content_sha256: Some(projection_digest(content.as_bytes())),
-                version: page.version,
-                last_written: page.last_modified.clone(),
-                title: Some(page.title.clone()),
-                description: page.summary.clone(),
-                space: page.space.clone(),
-                person_frontmatter,
-            },
+            page_file_state(page, filename, &content, person_frontmatter),
         );
         // The old copy and the stale index entry are recorded in the save that
         // commits the new name. After it, nothing else looks at the reserved
@@ -782,10 +958,11 @@ impl KnowledgeWriter {
         state.archived_from.remove(&page.id);
         state.archived_versions.remove(&page.id);
         state.archived_person_frontmatter.remove(&page.id);
+        state.member_archived_files.remove(&page.id);
         self.save_state_cap(&capabilities.wenlan, &state)?;
         // Also retries a copy an earlier write could not archive, whichever
         // page that write was for.
-        if Self::settle_pending_archives(&capabilities.root, &mut state) {
+        if !self.member_sync && Self::settle_pending_archives(&capabilities.root, &mut state) {
             if let Err(e) = self.save_state_cap(&capabilities.wenlan, &state) {
                 log::warn!("[knowledge] could not record the archived reserved-name copy: {e}");
             }
@@ -794,7 +971,9 @@ impl KnowledgeWriter {
         // A relocation forces the index even for a writer that normally skips
         // it: the entry that just moved is the one link in `index.md` that is
         // now wrong, and the repair path has no later pass that would fix it.
-        if state.index_regeneration_pending || (self.write_provenance && regenerate_index) {
+        if !self.member_sync
+            && (state.index_regeneration_pending || (self.write_provenance && regenerate_index))
+        {
             match Self::regenerate_index_cap(capabilities, &state) {
                 // A copy still waiting to be archived may be what blocks
                 // `index.md`, so the index is not settled until it is gone.
@@ -1075,6 +1254,7 @@ impl KnowledgeWriter {
         title: &str,
         state: &KnowledgeState,
         folder: &str,
+        reserved: &HashSet<String>,
     ) -> Result<String, WenlanError> {
         if let Some(existing) = state.pages.get(page_id) {
             // A page projected at a reserved name before it was reserved
@@ -1124,7 +1304,8 @@ impl KnowledgeWriter {
             // for one the person already has, so it is checked as existing.
             folders::validate_new_page_path(&candidate)?;
             folders::validate_page_path(&relative)?;
-            let collides_state = taken.contains(&folders::collision_key(&relative));
+            let key = folders::collision_key(&relative);
+            let collides_state = taken.contains(&key) || reserved.contains(&key);
             let collides_case = match folders::ensure_case_available(root, &candidate, true) {
                 Ok(()) => false,
                 Err(WenlanError::Conflict(_)) => true,
@@ -1173,6 +1354,17 @@ impl KnowledgeWriter {
             .pages
             .into_iter()
             .map(|(id, state)| (id, state.file))
+            .collect()
+    }
+
+    /// Every page id with the file `state.json` records for it, and whether
+    /// the page began as a note the person put in the folder themselves (an
+    /// adopted file). Read only; an unreadable state gives an empty map.
+    pub fn page_files_with_person_notes(&self) -> HashMap<String, (String, bool)> {
+        self.load_state()
+            .pages
+            .into_iter()
+            .map(|(id, state)| (id, (state.file, state.person_frontmatter.is_some())))
             .collect()
     }
 
@@ -2536,22 +2728,9 @@ impl KnowledgeProjectionWriteRef<'_> {
         database: &crate::db::MemoryDB,
         page: &Page,
     ) -> Result<Option<String>, WenlanError> {
-        let Some(permit) = crate::truth_adapter::page_write_permit(database, &page.id).await?
-        else {
-            log::info!(
-                "[truth] not projecting page {} — an automatic reader may not see it, and \
-                 `wenlan pages` reads this directory with no gate in front of it",
-                page.id
-            );
-            return Ok(None);
-        };
-        let folder = database.page_initial_folder_path(&page.id).await?;
-        check_permit(&permit, page)?;
-        skip_if_archived_since_read(
-            page,
-            self.writer
-                .write_page_in_folder(&self.guard, page, Some(&folder)),
-        )
+        self.writer
+            .write_page_gated(&self.guard, database, page)
+            .await
     }
 
     /// Project a page against a permit already in hand.
@@ -4300,7 +4479,7 @@ impl OwnedProjectionStage {
             Ok(_) => {
                 return Err(WenlanError::Conflict(
                     "repair_apply_recovery_required".to_string(),
-                ))
+                ));
             }
             Err(error) => return Err(WenlanError::Io(error)),
         }
@@ -4679,7 +4858,7 @@ impl PinnedStalePageProjection<'_> {
             Some(_) => {
                 return Err(WenlanError::Conflict(
                     "repair_apply_recovery_required".to_string(),
-                ))
+                ));
             }
         }
         let stage_metadata = self
@@ -6039,21 +6218,33 @@ impl KnowledgeProjectionWrite {
         database: &crate::db::MemoryDB,
         page: &Page,
     ) -> Result<Option<String>, WenlanError> {
+        self.writer
+            .write_page_gated(&self.guard, database, page)
+            .await
+    }
+
+    /// Project a newly published draft into its checked Space destination.
+    pub async fn write_page_gated_in_folder(
+        &self,
+        database: &crate::db::MemoryDB,
+        page: &Page,
+        folder: &str,
+        member_root: &str,
+    ) -> Result<Option<String>, WenlanError> {
         let Some(permit) = crate::truth_adapter::page_write_permit(database, &page.id).await?
         else {
-            log::info!(
-                "[truth] not projecting page {} — an automatic reader may not see it, and \
-                 `wenlan pages` reads this directory with no gate in front of it",
-                page.id
-            );
             return Ok(None);
         };
-        let folder = database.page_initial_folder_path(&page.id).await?;
         check_permit(&permit, page)?;
         skip_if_archived_since_read(
             page,
-            self.writer
-                .write_page_in_folder(&self.guard, page, Some(&folder)),
+            self.writer.write_page_in_folder_for(
+                &self.guard,
+                page,
+                Some(folder),
+                Some(member_root),
+                None,
+            ),
         )
     }
 
@@ -6190,6 +6381,18 @@ struct ProjectionCapabilities {
     _file_lock: std::fs::File,
 }
 
+// A forked child or duplicated descriptor can outlive this owner. On Unix,
+// closing our descriptor alone would keep the shared open-file-description
+// lock alive until every duplicate closes.
+#[cfg(unix)]
+impl Drop for ProjectionCapabilities {
+    fn drop(&mut self) {
+        if let Err(error) = fs2::FileExt::unlock(&self._file_lock) {
+            log::warn!("failed to release page projection lock: {error}");
+        }
+    }
+}
+
 impl ProjectionCapabilities {
     fn open(path: &Path) -> Result<Self, WenlanError> {
         let parent = path
@@ -6238,6 +6441,697 @@ impl ProjectionCapabilities {
             wenlan,
             _file_lock: file_lock,
         })
+    }
+}
+
+/// One member-sync projection transaction. It deliberately opens the ordinary
+/// projection capabilities without running move-journal recovery: that recovery
+/// can touch files unrelated to the member write.
+pub struct MemberSyncProjection {
+    writer: KnowledgeWriter,
+    guard: crate::page_projection_tracker::PageProjectionWriteGuard,
+    capabilities: ProjectionCapabilities,
+    folders: HashMap<String, String>,
+    checked: HashMap<String, (String, String)>,
+    staged: Vec<MemberProjectionUndo>,
+    kept: bool,
+}
+
+struct MemberProjectionUndo {
+    before: KnowledgeState,
+    after: KnowledgeState,
+    files: Vec<MemberProjectionFileUndo>,
+    page_id: String,
+}
+
+struct MemberProjectionFileUndo {
+    file: String,
+    before: Option<Vec<u8>>,
+    after: Option<Vec<u8>>,
+}
+
+enum ExpectedMemberFile<'a> {
+    Missing,
+    Bytes(&'a [u8]),
+}
+
+impl MemberSyncProjection {
+    pub fn begin(root: &Path, db: &crate::db::MemoryDB) -> Result<Self, WenlanError> {
+        let _write_lock = PROJECTION_WRITE_LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        create_projection_root_nofollow(root)?;
+        let capabilities = ProjectionCapabilities::open(root)?;
+        // The advisory lock now excludes all cooperating writers. Release the
+        // process mutex before returning so the session remains Send across the
+        // caller's async database transaction; intervening writers fail their
+        // advisory try-lock rather than entering the projection tree.
+        drop(_write_lock);
+        let writer = KnowledgeWriter {
+            path: root.to_path_buf(),
+            tracker: db.page_projection_tracker(),
+            reap_orphan_stubs: false,
+            write_provenance: false,
+            protect_external_edits: true,
+            member_sync: true,
+        };
+        let guard = writer.tracker.begin_write();
+        Ok(Self {
+            writer,
+            guard,
+            capabilities,
+            folders: HashMap::new(),
+            checked: HashMap::new(),
+            staged: Vec::new(),
+            kept: false,
+        })
+    }
+
+    /// Resolve and remember the current computed folder while holding the
+    /// tracker and both projection locks. The top-folder scan is capability
+    /// based and does not recover or repair unrelated projection state.
+    pub fn space_folder(
+        &mut self,
+        space: &str,
+        spaces: Vec<String>,
+        settings_path: &Path,
+    ) -> Result<String, WenlanError> {
+        let top_folders = folders::top_folder_names(&self.capabilities.root)?;
+        let folder = crate::space_folders::member_sync_space_folder(
+            spaces,
+            settings_path,
+            top_folders,
+            space,
+        )?;
+        crate::export::knowledge::validate_knowledge_folder_path(&folder)?;
+        if folder.is_empty() {
+            return Err(WenlanError::Validation(
+                "member_sync_space_folder_invalid".into(),
+            ));
+        }
+        self.folders.insert(space.to_string(), folder.clone());
+        Ok(folder)
+    }
+
+    /// Check the database identity, the recorded/archived projection identity,
+    /// and the first-placement fallback. A successful check is bound to this
+    /// session and must match the subsequent `project` call.
+    pub fn check(
+        &mut self,
+        page_id: &str,
+        current: Option<&Page>,
+        initial_folder: &str,
+        space_folder: &str,
+    ) -> Result<(), WenlanError> {
+        crate::export::knowledge::validate_knowledge_folder_path(space_folder)?;
+        crate::export::knowledge::validate_knowledge_folder_path(initial_folder)?;
+        if space_folder.is_empty() {
+            return Err(WenlanError::Validation(
+                "member_sync_space_folder_invalid".into(),
+            ));
+        }
+        if current.is_some_and(|page| page.id != page_id) {
+            return Err(WenlanError::Conflict(
+                "member_sync_page_identity_changed".into(),
+            ));
+        }
+        let state = folders::read_state_strict(&self.capabilities.wenlan)?;
+        let archived = state.archived_versions.contains_key(page_id)
+            || state.archived_from.contains_key(page_id);
+        if state.member_archived_files.contains_key(page_id) && !archived {
+            return Err(WenlanError::Conflict(
+                "member_sync_archive_identity_missing".into(),
+            ));
+        }
+        if archived {
+            if current.is_some_and(|page| page.status != "archived") {
+                return Err(WenlanError::Conflict("member_sync_page_archived".into()));
+            }
+            let source = state.archived_from.get(page_id).ok_or_else(|| {
+                WenlanError::Conflict("member_sync_archive_identity_missing".into())
+            })?;
+            let source_parent = source.rsplit_once('/').map_or("", |(parent, _)| parent);
+            if crate::space_folders::inside_space(space_folder, source_parent).is_none() {
+                return Err(WenlanError::Validation(
+                    "member_sync_projection_outside_space".into(),
+                ));
+            }
+            let identified = if let Some(backup) = state.member_archived_files.get(page_id) {
+                let backup_parent = backup.rsplit_once('/').map_or("", |(parent, _)| parent);
+                if !backup.starts_with(&format!("{space_folder}/{MEMBER_ARCHIVE_DIR}/"))
+                    || crate::space_folders::inside_space(space_folder, backup_parent).is_none()
+                {
+                    return Err(WenlanError::Validation(
+                        "member_sync_projection_outside_space".into(),
+                    ));
+                }
+                let (directory, name) = folders::page_parent(&self.capabilities.root, backup)?;
+                KnowledgeWriter::read_origin_id(&directory, &OsString::from(name)).as_deref()
+                    == Some(page_id)
+            } else {
+                // Compatibility for archives created before member sync kept
+                // their Markdown inside the Space.
+                let archive = self
+                    .capabilities
+                    .root
+                    .open_dir_nofollow("archive")
+                    .map_err(|_| {
+                        WenlanError::Conflict("member_sync_archive_identity_missing".into())
+                    })?;
+                let archived_name = source.rsplit('/').next().unwrap_or(source);
+                KnowledgeWriter::read_origin_id(&archive, &OsString::from(archived_name)).as_deref()
+                    == Some(page_id)
+            };
+            if !identified {
+                return Err(WenlanError::Conflict(
+                    "member_sync_archive_identity_missing".into(),
+                ));
+            }
+        }
+        let mapped = state.pages.get(page_id).map(|entry| entry.file.as_str());
+        let claimants = folders::origin_paths(&self.capabilities.root, page_id)?;
+        if claimants.len() > 1
+            || claimants
+                .first()
+                .is_some_and(|path| mapped.is_some_and(|mapped| mapped != path))
+        {
+            return Err(WenlanError::Conflict(
+                "member_sync_projection_identity_ambiguous".into(),
+            ));
+        }
+        let place = if archived {
+            state
+                .archived_from
+                .get(page_id)
+                .and_then(|file| file.rsplit_once('/').map(|(parent, _)| parent))
+                .unwrap_or("")
+        } else if let Some(file) = mapped {
+            file.rsplit_once('/').map_or("", |(parent, _)| parent)
+        } else if initial_folder.is_empty() {
+            space_folder
+        } else {
+            initial_folder
+        };
+        if crate::space_folders::inside_space(space_folder, place).is_none() {
+            return Err(WenlanError::Validation(
+                "member_sync_projection_outside_space".into(),
+            ));
+        }
+        if let Some(claimant) = claimants.first() {
+            let parent = claimant.rsplit_once('/').map_or("", |(parent, _)| parent);
+            if crate::space_folders::inside_space(space_folder, parent).is_none() {
+                return Err(WenlanError::Validation(
+                    "member_sync_projection_outside_space".into(),
+                ));
+            }
+        }
+        if let Some(page) = current {
+            let space = page
+                .space
+                .as_deref()
+                .ok_or_else(|| WenlanError::Conflict("member_sync_page_space_missing".into()))?;
+            if self.folders.get(space).map(String::as_str) != Some(space_folder) {
+                return Err(WenlanError::Conflict(
+                    "member_sync_space_folder_changed".into(),
+                ));
+            }
+        }
+        self.checked.insert(
+            page_id.to_string(),
+            (space_folder.to_string(), initial_folder.to_string()),
+        );
+        Ok(())
+    }
+
+    /// Stage a checked Markdown projection. Call only inside the DB transaction;
+    /// dropping the session before `keep` conditionally restores its staged
+    /// file and state snapshots.
+    pub fn project(
+        &mut self,
+        page: &Page,
+        space_folder: &str,
+        initial_folder: &str,
+    ) -> Result<(), WenlanError> {
+        if self.checked.get(&page.id)
+            != Some(&(space_folder.to_string(), initial_folder.to_string()))
+        {
+            return Err(WenlanError::Conflict(
+                "member_sync_projection_not_checked".into(),
+            ));
+        }
+        let Some(space) = page.space.as_deref() else {
+            return Err(WenlanError::Conflict(
+                "member_sync_page_space_missing".into(),
+            ));
+        };
+        if self.folders.get(space).map(String::as_str) != Some(space_folder) {
+            return Err(WenlanError::Conflict(
+                "member_sync_space_folder_changed".into(),
+            ));
+        }
+        if page.status == "archived" {
+            return self.project_archive(page, space_folder);
+        }
+        let before = folders::read_state_strict(&self.capabilities.wenlan)?;
+        let old_file = before.pages.get(&page.id).map(|entry| entry.file.clone());
+        let before_file = match old_file.as_deref() {
+            Some(file) => Some(read_projected_file(&self.capabilities.root, file)?),
+            None => None,
+        };
+        let effective_initial_folder = if initial_folder.is_empty() {
+            space_folder
+        } else {
+            initial_folder
+        };
+        let absolute = match self.writer.write_page_with_lock_held_and_hook_in_folder(
+            &self.capabilities,
+            &self.guard,
+            page,
+            || Ok(()),
+            false,
+            Some(effective_initial_folder),
+            Some(space_folder),
+            None,
+        ) {
+            Ok(absolute) => absolute,
+            Err(error) => {
+                self.rollback_partial_projection(
+                    page,
+                    &before,
+                    old_file.as_deref(),
+                    before_file.as_deref(),
+                    space_folder,
+                );
+                return Err(error);
+            }
+        };
+        let relative_path = match Path::new(&absolute).strip_prefix(&self.writer.path) {
+            Ok(relative) => relative,
+            Err(_) => {
+                self.rollback_partial_projection(
+                    page,
+                    &before,
+                    old_file.as_deref(),
+                    before_file.as_deref(),
+                    space_folder,
+                );
+                return Err(WenlanError::Validation(
+                    "member_sync_projection_path_invalid".into(),
+                ));
+            }
+        };
+        let relative = relative_path
+            .to_string_lossy()
+            .replace(std::path::MAIN_SEPARATOR, "/");
+        if crate::space_folders::inside_space(space_folder, &relative).is_none() {
+            self.rollback_partial_projection(
+                page,
+                &before,
+                old_file.as_deref(),
+                before_file.as_deref(),
+                space_folder,
+            );
+            return Err(WenlanError::Validation(
+                "member_sync_projection_outside_space".into(),
+            ));
+        }
+        let after = match folders::read_state_strict(&self.capabilities.wenlan) {
+            Ok(state) => state,
+            Err(error) => {
+                self.rollback_partial_projection(
+                    page,
+                    &before,
+                    old_file.as_deref(),
+                    before_file.as_deref(),
+                    space_folder,
+                );
+                return Err(error);
+            }
+        };
+        let after_file = match read_projected_file(&self.capabilities.root, &relative) {
+            Ok(bytes) => bytes,
+            Err(error) => {
+                self.rollback_partial_projection(
+                    page,
+                    &before,
+                    old_file.as_deref(),
+                    before_file.as_deref(),
+                    space_folder,
+                );
+                return Err(error);
+            }
+        };
+        self.staged.push(MemberProjectionUndo {
+            before,
+            after,
+            files: vec![MemberProjectionFileUndo {
+                before: if old_file.as_deref() == Some(relative.as_str()) {
+                    before_file
+                } else {
+                    None
+                },
+                file: relative,
+                after: Some(after_file),
+            }],
+            page_id: page.id.clone(),
+        });
+        Ok(())
+    }
+
+    fn project_archive(&mut self, page: &Page, space_folder: &str) -> Result<(), WenlanError> {
+        let mut before = folders::read_state_strict(&self.capabilities.wenlan)?;
+        let before_snapshot = before.clone();
+        let entry = before.pages.get(&page.id).cloned().ok_or_else(|| {
+            WenlanError::Conflict("member_sync_archive_projection_missing".into())
+        })?;
+        let source = entry.file.clone();
+        let source_parent_path = source.rsplit_once('/').map_or("", |(parent, _)| parent);
+        if crate::space_folders::inside_space(space_folder, source_parent_path).is_none() {
+            return Err(WenlanError::Validation(
+                "member_sync_projection_outside_space".into(),
+            ));
+        }
+        let claimants = folders::origin_paths(&self.capabilities.root, &page.id)?;
+        if claimants.len() != 1 || claimants[0] != source {
+            return Err(WenlanError::Conflict(
+                "member_sync_projection_identity_ambiguous".into(),
+            ));
+        }
+        let original = read_projected_file(&self.capabilities.root, &source)?;
+        let (source_dir, source_name) = folders::page_parent(&self.capabilities.root, &source)?;
+        if KnowledgeWriter::read_origin_id(&source_dir, &OsString::from(&source_name)).as_deref()
+            != Some(page.id.as_str())
+        {
+            return Err(WenlanError::Conflict(
+                "member_sync_projection_identity_ambiguous".into(),
+            ));
+        }
+
+        let archive_dir_path = format!("{space_folder}/{MEMBER_ARCHIVE_DIR}");
+        let archive_dir =
+            match folders::open_existing_folder(&self.capabilities.root, &archive_dir_path) {
+                Ok(directory) => directory,
+                Err(WenlanError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => {
+                    let space_dir =
+                        folders::open_existing_folder(&self.capabilities.root, space_folder)?;
+                    match space_dir.create_dir(MEMBER_ARCHIVE_DIR) {
+                        Ok(()) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+                        Err(error) => return Err(WenlanError::Io(error)),
+                    }
+                    folders::open_existing_folder(&self.capabilities.root, &archive_dir_path)?
+                }
+                Err(error) => return Err(error),
+            };
+        let backup_name = format!("{}.v{}.md", page.id, page.version);
+        let backup_path = format!("{archive_dir_path}/{backup_name}");
+        let mut create = OpenOptions::new();
+        create
+            .write(true)
+            .create_new(true)
+            .follow(FollowSymlinks::No);
+        let mut backup = archive_dir
+            .open_with(&backup_name, &create)
+            .map_err(|error| {
+                if error.kind() == std::io::ErrorKind::AlreadyExists {
+                    WenlanError::Conflict("member_sync_archive_backup_taken".into())
+                } else {
+                    WenlanError::Io(error)
+                }
+            })?;
+        if let Err(error) = backup.write_all(&original).and_then(|_| backup.sync_all()) {
+            let _ = archive_dir.remove_file(&backup_name);
+            return Err(WenlanError::Io(error));
+        }
+        if let Err(error) = source_dir.remove_file(&source_name) {
+            let _ = archive_dir.remove_file(&backup_name);
+            return Err(WenlanError::Io(error));
+        }
+
+        before.pages.remove(&page.id);
+        before.archived_from.insert(page.id.clone(), source.clone());
+        before
+            .archived_versions
+            .insert(page.id.clone(), page.version);
+        match entry.person_frontmatter {
+            Some(frontmatter) => {
+                before
+                    .archived_person_frontmatter
+                    .insert(page.id.clone(), frontmatter);
+            }
+            None => {
+                before.archived_person_frontmatter.remove(&page.id);
+            }
+        }
+        before
+            .member_archived_files
+            .insert(page.id.clone(), backup_path.clone());
+        if let Err(error) = self
+            .writer
+            .save_state_cap(&self.capabilities.wenlan, &before)
+        {
+            let restore = restore_member_projection_file_if(
+                &self.capabilities.root,
+                &source,
+                ExpectedMemberFile::Missing,
+                &original,
+            );
+            let remove =
+                remove_member_projection_file_if(&self.capabilities.root, &backup_path, &original);
+            if let Err(rollback_error) = restore.and(remove) {
+                log::warn!(
+                    "[member-sync] archive rollback failed for {}: {rollback_error}",
+                    page.id
+                );
+            }
+            return Err(error);
+        }
+        let after = before;
+        self.staged.push(MemberProjectionUndo {
+            before: before_snapshot,
+            after,
+            files: vec![
+                MemberProjectionFileUndo {
+                    file: source,
+                    before: Some(original.clone()),
+                    after: None,
+                },
+                MemberProjectionFileUndo {
+                    file: backup_path,
+                    before: None,
+                    after: Some(original),
+                },
+            ],
+            page_id: page.id.clone(),
+        });
+        Ok(())
+    }
+
+    fn rollback_partial_projection(
+        &self,
+        page: &Page,
+        before: &KnowledgeState,
+        old_file: Option<&str>,
+        before_file: Option<&[u8]>,
+        space_folder: &str,
+    ) {
+        let current_state = match folders::read_state_strict(&self.capabilities.wenlan) {
+            Ok(state) => state,
+            Err(error) => {
+                log::warn!("[member-sync] could not inspect partial projection state: {error}");
+                return;
+            }
+        };
+        if current_state.pages.get(&page.id) != before.pages.get(&page.id) {
+            // A failed state save should be atomic. If it was not, avoid
+            // replacing a state file that may include another writer's work.
+            log::warn!(
+                "[member-sync] partial state changed for {}; left it untouched",
+                page.id
+            );
+            return;
+        }
+        let expected = before
+            .pages
+            .get(&page.id)
+            .and_then(|entry| entry.person_frontmatter.as_deref())
+            .map(|frontmatter| {
+                render_person_markdown(page, &person_frontmatter_titled(frontmatter, &page.title))
+            })
+            .unwrap_or_else(|| render_markdown(page));
+        let claims = match folders::origin_paths(&self.capabilities.root, &page.id) {
+            Ok(claims) => claims,
+            Err(error) => {
+                log::warn!("[member-sync] could not inspect partial projection files: {error}");
+                return;
+            }
+        };
+        if claims.len() > 1 {
+            return;
+        }
+        let Some(file) = claims.first() else {
+            return;
+        };
+        if crate::space_folders::inside_space(
+            space_folder,
+            file.rsplit_once('/').map_or("", |(p, _)| p),
+        )
+        .is_none()
+        {
+            return;
+        }
+        let current_bytes = match read_projected_file(&self.capabilities.root, file) {
+            Ok(bytes) => bytes,
+            Err(_) => return,
+        };
+        if current_bytes != expected.as_bytes() {
+            return;
+        }
+        let result = if old_file == Some(file.as_str()) {
+            before_file.map_or(Ok(()), |bytes| {
+                restore_member_projection_file_if(
+                    &self.capabilities.root,
+                    file,
+                    ExpectedMemberFile::Bytes(expected.as_bytes()),
+                    bytes,
+                )
+            })
+        } else {
+            remove_member_projection_file_if(&self.capabilities.root, file, expected.as_bytes())
+        };
+        if let Err(error) = result {
+            log::warn!(
+                "[member-sync] could not undo partial projection {}: {error}",
+                file
+            );
+        }
+    }
+
+    /// The database transaction committed; staged files become authoritative.
+    pub fn keep(mut self) {
+        self.kept = true;
+    }
+}
+
+impl Drop for MemberSyncProjection {
+    fn drop(&mut self) {
+        if self.kept {
+            return;
+        }
+        for undo in self.staged.iter().rev() {
+            let current = match folders::read_state_strict(&self.capabilities.wenlan) {
+                Ok(state) => state,
+                Err(error) => {
+                    log::warn!("[member-sync] projection rollback could not read state: {error}");
+                    continue;
+                }
+            };
+            let same_state = current == undo.after;
+            let same_files = undo.files.iter().all(|file| {
+                read_member_projection_file(&self.capabilities.root, &file.file).ok()
+                    == Some(file.after.clone())
+            });
+            if !same_state || !same_files {
+                log::warn!(
+                    "[member-sync] projection changed after staging {}; leaving it untouched",
+                    undo.page_id
+                );
+                continue;
+            }
+            let mut files_restored = true;
+            for file in undo.files.iter().rev() {
+                let result = match &file.before {
+                    Some(bytes) => match &file.after {
+                        Some(expected) => restore_member_projection_file_if(
+                            &self.capabilities.root,
+                            &file.file,
+                            ExpectedMemberFile::Bytes(expected),
+                            bytes,
+                        ),
+                        None => restore_member_projection_file_if(
+                            &self.capabilities.root,
+                            &file.file,
+                            ExpectedMemberFile::Missing,
+                            bytes,
+                        ),
+                    },
+                    None => match &file.after {
+                        Some(expected) => remove_member_projection_file_if(
+                            &self.capabilities.root,
+                            &file.file,
+                            expected,
+                        ),
+                        None => Ok(()),
+                    },
+                };
+                if let Err(error) = result {
+                    log::warn!(
+                        "[member-sync] could not restore staged projection {}: {error}",
+                        file.file
+                    );
+                    files_restored = false;
+                    break;
+                }
+            }
+            if !files_restored {
+                continue;
+            }
+            if let Err(error) = self
+                .writer
+                .save_state_cap(&self.capabilities.wenlan, &undo.before)
+            {
+                log::warn!(
+                    "[member-sync] could not restore projection state for {}: {error}",
+                    undo.page_id
+                );
+            }
+        }
+    }
+}
+
+fn restore_member_projection_file_if(
+    root: &Dir,
+    file: &str,
+    expected: ExpectedMemberFile<'_>,
+    bytes: &[u8],
+) -> Result<(), WenlanError> {
+    let current = read_member_projection_file(root, file)?;
+    let unchanged = match expected {
+        ExpectedMemberFile::Missing => current.is_none(),
+        ExpectedMemberFile::Bytes(expected) => current.as_deref() == Some(expected),
+    };
+    if !unchanged {
+        return Err(WenlanError::Conflict("member_sync_rollback_changed".into()));
+    }
+    let (parent, name) = folders::page_parent(root, file)?;
+    let temp = format!(
+        ".member-rollback-{}.tmp",
+        TEMP_FILE_SEQ.fetch_add(1, Ordering::Relaxed)
+    );
+    write_page_atomically_nofollow(&parent, &name, &temp, bytes)
+}
+
+fn read_member_projection_file(root: &Dir, file: &str) -> Result<Option<Vec<u8>>, WenlanError> {
+    match read_projected_file(root, file) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(WenlanError::Io(error)) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+fn remove_member_projection_file_if(
+    root: &Dir,
+    file: &str,
+    expected: &[u8],
+) -> Result<(), WenlanError> {
+    if read_member_projection_file(root, file)?.as_deref() != Some(expected) {
+        return Err(WenlanError::Conflict("member_sync_rollback_changed".into()));
+    }
+    let (parent, name) = folders::page_parent(root, file)?;
+    match parent.remove_file(&name) {
+        Ok(()) => Ok(()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(WenlanError::Io(error)),
     }
 }
 
@@ -6332,16 +7226,12 @@ pub async fn outside_edit_suspects(
 /// post-write entry (the rename-repair recovery matcher) go through this so
 /// new `PageFileState` fields stay in sync with the writer.
 pub(crate) fn page_file_state_value(page: &Page, file: &str) -> serde_json::Value {
-    serde_json::to_value(PageFileState {
-        file: file.to_string(),
-        content_sha256: Some(projection_digest(render_markdown(page).as_bytes())),
-        version: page.version,
-        last_written: page.last_modified.clone(),
-        title: Some(page.title.clone()),
-        description: page.summary.clone(),
-        space: page.space.clone(),
-        person_frontmatter: None,
-    })
+    serde_json::to_value(page_file_state(
+        page,
+        file.to_owned(),
+        &render_markdown(page),
+        None,
+    ))
     .expect("PageFileState serializes")
 }
 
@@ -6503,6 +7393,233 @@ mod tests {
     use super::*;
     use crate::pages::Page;
 
+    #[tokio::test]
+    async fn saving_a_moved_page_does_not_recreate_its_old_space_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let db = crate::db::MemoryDB::new(
+            &tmp.path().join("db"),
+            std::sync::Arc::new(crate::events::NoopEmitter),
+        )
+        .await
+        .unwrap();
+        db.create_space("Rust", None, false).await.unwrap();
+        let draft = db
+            .create_page_draft("Moved Page", "Body", Some("Rust"), None)
+            .await
+            .unwrap();
+        let crate::pages::PageDraftPublishOutcome::Published(page) = db
+            .publish_page_draft(&draft.id, draft.version)
+            .await
+            .unwrap()
+        else {
+            panic!("fixture must publish")
+        };
+        let root = tmp.path().join("pages");
+        crate::space_folders::turn_on(&root).unwrap();
+        let projection = KnowledgeProjectionWrite::new(root.clone(), &db);
+        let first = projection
+            .write_page_gated(&db, &page)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(first.ends_with("Rust/moved-page.md"));
+        create_knowledge_folder(&root, "", "Manual").unwrap();
+        move_projected_page(&root, &page.id, "Rust/moved-page.md", "Manual", "move-test").unwrap();
+        std::fs::remove_dir(root.join("Rust")).unwrap();
+
+        let saved = projection
+            .write_page_gated(&db, &page)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(saved.ends_with("Manual/moved-page.md"));
+        assert!(
+            !root.join("Rust").exists(),
+            "saving recreated the old Space folder"
+        );
+        let writer = KnowledgeWriter::new(root.clone(), &db);
+        let borrowed = writer.begin_projection_write();
+        let saved = borrowed
+            .write_page_gated(&db, &page)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(saved.ends_with("Manual/moved-page.md"));
+        assert!(!root.join("Rust").exists());
+        drop(borrowed);
+
+        let archived = db.archive_page_versioned(&page.id).await.unwrap().unwrap();
+        assert_eq!(
+            projection
+                .archive_page_if_still_archived(&db, &page.id, archived)
+                .await
+                .unwrap(),
+            1
+        );
+        std::fs::remove_dir(root.join("Manual")).unwrap();
+        db.restore_page(
+            &page.id,
+            None,
+            archived,
+            &crate::read_scope::ReadScope::Global,
+        )
+        .await
+        .unwrap();
+        let restored = db.get_page(&page.id).await.unwrap().unwrap();
+        let saved = projection
+            .write_page_gated(&db, &restored)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(saved.ends_with("Rust/moved-page.md"));
+    }
+
+    #[tokio::test]
+    async fn member_sync_projection_refuses_an_out_of_space_first_placement() {
+        let root = tempfile::tempdir().unwrap();
+        let settings = tempfile::tempdir().unwrap();
+        let (db, _db_dir) = crate::db::tests::test_db().await;
+        let page = test_concept();
+        let writer = KnowledgeWriter::new_for_test(root.path().to_path_buf());
+        std::fs::create_dir(root.path().join("Elsewhere")).unwrap();
+        let guard = writer.begin_test_write();
+        writer
+            .write_page_in_folder(&guard, &page, Some("Elsewhere"))
+            .unwrap();
+        drop(guard);
+        let path = root.path().join("Elsewhere/rust-ownership.md");
+        let before = std::fs::read(&path).unwrap();
+        let mut projection = MemberSyncProjection::begin(root.path(), &db).unwrap();
+        let folder = projection
+            .space_folder(
+                "rust",
+                vec!["rust".into()],
+                &settings.path().join("settings.json"),
+            )
+            .unwrap();
+        assert_eq!(folder, "rust");
+        let result = projection.check("page-new", None, "Elsewhere", &folder);
+        assert!(
+            matches!(result, Err(WenlanError::Validation(reason)) if reason == "member_sync_projection_outside_space")
+        );
+        let result = projection.check(&page.id, Some(&page), "", &folder);
+        assert!(
+            matches!(result, Err(WenlanError::Validation(reason)) if reason == "member_sync_projection_outside_space")
+        );
+        assert_eq!(std::fs::read(path).unwrap(), before);
+    }
+
+    #[tokio::test]
+    async fn dropping_member_sync_projection_restores_staged_markdown_and_state() {
+        let root = tempfile::tempdir().unwrap();
+        let settings = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("rust")).unwrap();
+        let (db, _db_dir) = crate::db::tests::test_db().await;
+        let page = test_concept();
+        let target = root.path().join("rust/rust-ownership.md");
+        {
+            let mut projection = MemberSyncProjection::begin(root.path(), &db).unwrap();
+            let folder = projection
+                .space_folder(
+                    "rust",
+                    vec!["rust".into()],
+                    &settings.path().join("settings.json"),
+                )
+                .unwrap();
+            projection
+                .check(&page.id, Some(&page), "", &folder)
+                .unwrap();
+            projection.project(&page, &folder, "").unwrap();
+            assert!(target.exists());
+        }
+        assert!(!target.exists());
+        let writer = KnowledgeWriter::new_for_test(root.path().to_path_buf());
+        assert!(!writer.load_state().pages.contains_key(&page.id));
+    }
+
+    #[tokio::test]
+    async fn member_sync_archive_stays_in_space_and_rolls_back_with_the_database() {
+        let root = tempfile::tempdir().unwrap();
+        let settings = tempfile::tempdir().unwrap();
+        std::fs::create_dir(root.path().join("rust")).unwrap();
+        let writer = KnowledgeWriter::new_for_test(root.path().to_path_buf());
+        let page = test_concept();
+        let original_file = "rust/rust-ownership.md";
+        let guard = writer.begin_test_write();
+        writer
+            .write_page_in_folder(&guard, &page, Some("rust"))
+            .unwrap();
+        drop(guard);
+        let original_markdown = std::fs::read(root.path().join(original_file)).unwrap();
+        let mut archived = page.clone();
+        archived.status = "archived".into();
+        let backup_file = format!("rust/{MEMBER_ARCHIVE_DIR}/{}.v{}.md", page.id, page.version);
+        let (db, _db_dir) = crate::db::tests::test_db().await;
+        {
+            let mut projection = MemberSyncProjection::begin(root.path(), &db).unwrap();
+            let folder = projection
+                .space_folder(
+                    "rust",
+                    vec!["rust".into()],
+                    &settings.path().join("settings.json"),
+                )
+                .unwrap();
+            projection
+                .check(&page.id, Some(&page), "", &folder)
+                .unwrap();
+            projection.project(&archived, &folder, "").unwrap();
+            assert!(!root.path().join(original_file).exists());
+            assert!(root.path().join(&backup_file).exists());
+            assert_eq!(
+                std::fs::read(root.path().join(&backup_file)).unwrap(),
+                original_markdown
+            );
+            assert!(!root.path().join("archive").exists());
+        }
+        assert!(root.path().join(original_file).exists());
+        assert!(!root.path().join(&backup_file).exists());
+        assert!(writer.load_state().pages.contains_key(&page.id));
+
+        {
+            let mut projection = MemberSyncProjection::begin(root.path(), &db).unwrap();
+            let folder = projection
+                .space_folder(
+                    "rust",
+                    vec!["rust".into()],
+                    &settings.path().join("settings.json"),
+                )
+                .unwrap();
+            projection
+                .check(&page.id, Some(&page), "", &folder)
+                .unwrap();
+            projection.project(&archived, &folder, "").unwrap();
+            projection.keep();
+        }
+        assert!(!root.path().join(original_file).exists());
+        assert!(root.path().join(&backup_file).exists());
+
+        let mut restored = page.clone();
+        restored.version += 1;
+        {
+            let mut projection = MemberSyncProjection::begin(root.path(), &db).unwrap();
+            let folder = projection
+                .space_folder(
+                    "rust",
+                    vec!["rust".into()],
+                    &settings.path().join("settings.json"),
+                )
+                .unwrap();
+            projection
+                .check(&page.id, Some(&archived), "", &folder)
+                .unwrap();
+            projection.project(&restored, &folder, "").unwrap();
+            projection.keep();
+        }
+        assert!(root.path().join(original_file).exists());
+        assert!(root.path().join(&backup_file).exists());
+        assert!(!root.path().join("archive").exists());
+    }
+
     #[test]
     fn live_page_filenames_verifies_only_allowed_existing_matching_files() {
         let dir = tempfile::tempdir().unwrap();
@@ -6592,7 +7709,7 @@ mod tests {
     }
 
     pub(super) fn test_concept() -> Page {
-        Page {
+        Page { matched_section: None,
             id: "concept_test123".to_string(),
             title: "Rust Ownership".to_string(),
             summary: Some("Memory safety without GC".to_string()),
@@ -6686,6 +7803,23 @@ mod tests {
             },
         )
         .unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn projection_lock_releases_when_owner_drops_even_if_file_was_duplicated() {
+        let root = tempfile::TempDir::new().unwrap();
+        let owner = ProjectionCapabilities::open(root.path()).unwrap();
+        let duplicate = owner._file_lock.try_clone().unwrap();
+        assert!(matches!(
+            ProjectionCapabilities::open(root.path()),
+            Err(WenlanError::Conflict(reason)) if reason == "page_projection_locked"
+        ));
+        drop(owner);
+        let next = ProjectionCapabilities::open(root.path())
+            .expect("dropping the owner must release its lock even with a duplicate open");
+        drop(next);
+        drop(duplicate);
     }
 
     #[tokio::test]

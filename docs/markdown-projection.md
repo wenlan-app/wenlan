@@ -58,7 +58,7 @@ watcher would skip its edits as stale, and a restore would refuse to replace
 them). The response adds `projection_status`: `synced` once the file is moved,
 `pending` with `projection_error` when it could not be; the next daemon start
 retries the move for every archived page (the desktop app does not show
-`pending` yet). Only files whose frontmatter names the page move, so a note
+`pending` yet). Only files whose frontmatter names the page move, so a file
 someone put at the page's old path stays put and is reported; and only files
 stamped no newer than the archived version, so a restore that projected the
 page in between keeps its file. The moved file is checked again after the
@@ -69,3 +69,35 @@ a restore whose projection failed keeps its file. State remembers the folder the
 was archived from. Restore projects the restored version as a fresh file in
 that folder (or the creation folder if it is gone) and leaves the copy in
 `archive/`, with any edit made to it, where it is.
+
+The file identity check treats a file as an ordinary archive only when
+the archived row, saved location, archive version and file ID agree. It
+expects the version immediately before archiving. For a numbered filename,
+earlier names must still be occupied without competing claims. Older versions,
+gaps and uncertain ownership still raise a finding. An identity check cannot
+prove that every historical copy still exists. It never moves or deletes files.
+
+## Preview repairs on a copy
+
+Create a fresh copy with `scripts/real-data-copy.sh` and an absolute destination.
+Keep it in its original directory with its daemon stopped. Choose an existing
+private output directory outside the copy and outside Git.
+Use physical paths without symbolic links.
+
+```sh
+cargo run --locked -p wenlan-core --example preview-page-files -- "$COPY" "$OUTPUT_PARENT"
+```
+
+Open the new directory's `report.json` locally. It lists each proposed change,
+its page ID, the old and new paths, and any records held for review. A mapping
+can leave the proposed state only when the page is absent across all Spaces
+and statuses, its file is missing, and no alternative owner was found. Only
+eligible imports without mappings can receive a proposed Markdown file.
+If the page already has a mapping and the file is absent or its owner cannot
+be verified, the report holds that mapping for review. Source catalog entries
+stay in place, including those that mention an absent page.
+
+The original state is in `rollback/state.json`. The proposed state and new
+files are in `proposed/`. The report includes SHA-256 checksums for both
+versions of the state and each new file. Keep this directory private. It can
+contain the full text of your notes. There is no apply command.
