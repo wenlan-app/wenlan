@@ -130,6 +130,51 @@ fn ux_skill_42_an_auto_shared_skill_is_one_shared_entry_with_every_tool() {
     assert_eq!(again.master.skills, manifest.master.skills);
 }
 
+#[test]
+fn a_saved_two_tool_skill_reaches_a_new_tool_unless_kept_only() {
+    for keep_only in [false, true] {
+        let f = Fixture::new();
+        for copy in [".agents/skills/cite", ".claude/skills/cite"] {
+            fs::create_dir_all(f.setup.home.join(copy)).unwrap();
+            f.write(&format!("{copy}/SKILL.md"), CITE);
+        }
+        f.adopt_from_plan();
+        auto_share(&f);
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        let skill = manifest
+            .master
+            .skills
+            .iter_mut()
+            .find(|s| s.name == "cite")
+            .unwrap();
+        assert_eq!(skill.targets.len(), 2);
+        skill.shared = false; // A saved scope, rather than a shared-folder copy.
+        if keep_only {
+            manifest.skill_keep_only.insert("cite".into());
+        }
+        manifest
+            .master
+            .overlays
+            .insert("geminicli".into(), String::new());
+        manifest
+            .master
+            .overlays
+            .insert("cursor".into(), String::new());
+        manifest.master.unenrolled_overlays.insert("cursor".into());
+        f.setup.save(&manifest).unwrap();
+        fs::create_dir_all(f.setup.home.join(".gemini")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".cursor")).unwrap();
+        f.sync_with("");
+        auto_share(&f);
+        assert_eq!(
+            f.setup.home.join(".gemini/skills/cite/SKILL.md").is_file(),
+            !keep_only
+        );
+        assert!(!f.setup.home.join(".cursor/skills/cite").exists());
+        assert!(f.setup.load().unwrap().is_some());
+    }
+}
+
 /// The tile reason of every held skill, as the Skills list states it.
 fn reasons(f: &Fixture) -> std::collections::BTreeMap<String, Option<String>> {
     summaries(f)
@@ -446,6 +491,17 @@ fn ux_skill_42_a_tool_the_person_left_a_skill_out_of_is_not_expected() {
     auto_share(&f);
     let folder = std::path::Path::new(".claude/skills/cite");
     crate::rulesync_registry::ignore_for_test(&f.setup, folder).unwrap();
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    for skill in manifest
+        .master
+        .skills
+        .iter_mut()
+        .filter(|skill| skill.name == "cite")
+    {
+        skill.shared = true;
+    }
+    manifest.skill_keep_only.insert("cite".into());
+    f.setup.save(&manifest).unwrap();
     fs::remove_dir_all(f.setup.home.join(folder)).unwrap();
     for _ in 0..2 {
         let report = f.sync_with("");
@@ -460,10 +516,204 @@ fn ux_skill_42_a_tool_the_person_left_a_skill_out_of_is_not_expected() {
         .iter()
         .find(|skill| skill.name == "cite")
         .unwrap();
+    assert!(!cite.shared, "{cite:?}");
     assert!(!cite.locations.contains_key("claudecode"), "{cite:?}");
+    let mut manifest = manifest;
+    manifest.skill_keep_only.remove("cite");
+    f.setup.save(&manifest).unwrap();
     assert_eq!(
         reasons(&f)["cite"].as_deref(),
         Some("Not in Claude Code because you chose to leave it out there.")
+    );
+    // A stale plugin entry can precede the person's still-held source.
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    let mut plugin = manifest
+        .master
+        .skills
+        .iter()
+        .find(|skill| skill.name == "cite")
+        .unwrap()
+        .clone();
+    plugin.locations.clear();
+    plugin
+        .files
+        .insert("SKILL.md".into(), b"plugin version".to_vec());
+    manifest.master.skills.insert(0, plugin);
+    manifest
+        .master
+        .overlays
+        .insert("cursor".into(), String::new());
+    f.setup.save(&manifest).unwrap();
+    fs::create_dir_all(f.setup.home.join(".cursor")).unwrap();
+    f.sync_with("");
+    f.setup
+        .share_one_skill("cite", &fixture_skill_renderer)
+        .unwrap();
+    assert!(f.setup.home.join(".cursor/skills/cite/SKILL.md").exists());
+    f.sync_with("");
+    f.setup
+        .prune_stale_skill_share_undo(&fixture_skill_renderer)
+        .unwrap();
+    assert!(f
+        .setup
+        .load()
+        .unwrap()
+        .unwrap()
+        .skill_share_undo
+        .contains_key("cite"));
+    f.setup
+        .undo_one_skill_share("cite", &fixture_skill_renderer)
+        .unwrap();
+    assert!(!f.setup.home.join(".cursor/skills/cite").exists());
+    let changed = CITE.replace("Name each source.", "Name every source.");
+    f.write(".agents/skills/cite/SKILL.md", &changed);
+    f.sync_with("");
+    auto_share(&f);
+    assert_eq!(
+        reasons(&f)["cite"].as_deref(),
+        Some("Not in Claude Code because you chose to leave it out there.")
+    );
+}
+
+#[test]
+fn a_skipped_folder_excludes_only_its_tool_as_new_tools_arrive() {
+    let f = Fixture::new();
+    fs::create_dir_all(f.setup.home.join(".gemini")).unwrap();
+    for copy in [
+        ".agents/skills/cite",
+        ".claude/skills/cite",
+        ".gemini/skills/cite",
+    ] {
+        fs::create_dir_all(f.setup.home.join(copy)).unwrap();
+        f.write(&format!("{copy}/SKILL.md"), CITE);
+    }
+    f.adopt_from_plan();
+    let original = f.setup.load().unwrap().unwrap();
+    let receipt = original
+        .delivered
+        .get(std::path::Path::new(".claude/skills/cite/SKILL.md"))
+        .map(|delivery| &delivery.delivered);
+    let held = original.master.skills.iter().any(|skill| {
+        skill.name == "cite"
+            && skill
+                .locations
+                .values()
+                .flatten()
+                .any(|folder| folder == std::path::Path::new(".claude/skills/cite"))
+    });
+    assert!(held);
+    let present = std::path::Path::new(".claude/skills/cite");
+    crate::rulesync_registry::ignore_for_test(&f.setup, present).unwrap();
+    f.sync_with("");
+    let still = f.setup.load().unwrap().unwrap();
+    assert!(still.master.skills.iter().any(|skill| skill.name == "cite"
+        && skill
+            .locations
+            .values()
+            .flatten()
+            .any(|folder| folder == present)));
+    assert_eq!(
+        still
+            .delivered
+            .get(&present.join("SKILL.md"))
+            .map(|delivery| &delivery.delivered),
+        receipt
+    );
+    assert_eq!(reasons(&f).get("cite").cloned().flatten(), None);
+    auto_share(&f);
+    let present_after_auto_share = f.setup.load().unwrap().unwrap();
+    assert!(present_after_auto_share
+        .master
+        .skills
+        .iter()
+        .any(|skill| skill.name == "cite"
+            && skill
+                .locations
+                .values()
+                .flatten()
+                .any(|folder| folder == present)));
+    assert_eq!(reasons(&f).get("cite").cloned().flatten(), None);
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    manifest
+        .master
+        .overlays
+        .insert("cursor".into(), String::new());
+    f.setup.save(&manifest).unwrap();
+    let skipped = std::path::Path::new(".claude/skills/cite");
+    fs::remove_dir_all(f.setup.home.join(skipped)).unwrap();
+    fs::create_dir_all(f.setup.home.join(".cursor")).unwrap();
+    f.sync_with("");
+    auto_share(&f);
+    assert!(!f.setup.home.join(skipped).exists());
+    for copy in [
+        ".agents/skills/cite",
+        ".gemini/skills/cite",
+        ".cursor/skills/cite",
+    ] {
+        assert_eq!(f.text(&format!("{copy}/SKILL.md")), CITE, "{copy}");
+    }
+    assert_eq!(
+        reasons(&f)["cite"].as_deref(),
+        Some("Not in Claude Code because you chose to leave it out there.")
+    );
+    let current = f.setup.load().unwrap().unwrap();
+    let cite = current
+        .master
+        .skills
+        .iter()
+        .find(|skill| skill.name == "cite")
+        .unwrap();
+    assert!(!cite.shared, "{cite:?} {:?}", current.skill_share_reasons);
+    // Nothing is left to do: a sync must not pick the left-out skill again
+    // and rewrite the setup.
+    let (picked, _) = crate::rulesync_routes::unreasoned_unshared_skill_names_in(&f.setup).unwrap();
+    assert!(!picked.iter().any(|name| name == "cite"), "{picked:?}");
+    let saves = crate::rulesync_routes::MANIFEST_SAVES.get();
+    auto_share(&f);
+    assert_eq!(crate::rulesync_routes::MANIFEST_SAVES.get(), saves);
+    fs::remove_dir_all(f.setup.home.join(".agents/skills/cite")).unwrap();
+    f.sync_with("");
+    let reason = reasons(&f)["cite"].clone().unwrap();
+    assert_eq!(
+        reason,
+        "Not in Codex because you removed it there, and not in Claude Code because you chose to leave it out there."
+    );
+    let cursor = std::path::Path::new(".cursor/skills/cite");
+    crate::rulesync_registry::ignore_for_test(&f.setup, cursor).unwrap();
+    fs::remove_dir_all(f.setup.home.join(cursor)).unwrap();
+    f.sync_with("");
+    let reason = reasons(&f)["cite"].clone().unwrap();
+    assert!(
+        reason.contains("not in Claude Code or Cursor because you chose to leave it out there."),
+        "{reason}"
+    );
+    assert_eq!(reason.matches("leave it out").count(), 1, "{reason}");
+}
+
+#[test]
+fn a_skipped_codex_legacy_folder_blocks_new_copy_and_explains_missing_tool() {
+    let f = Fixture::new();
+    fs::create_dir_all(f.setup.home.join(".claude/skills/cite")).unwrap();
+    f.write(".claude/skills/cite/SKILL.md", CITE);
+    f.adopt_from_plan();
+    crate::rulesync_registry::ignore_for_test(&f.setup, std::path::Path::new(".codex/skills/cite"))
+        .unwrap();
+    for _ in 0..2 {
+        f.sync_with("");
+        auto_share(&f);
+    }
+    assert!(!f.setup.home.join(".agents/skills/cite").exists());
+    assert!(!f.setup.home.join(".codex/skills/cite").exists());
+    let manifest = f.setup.load().unwrap().unwrap();
+    assert!(manifest
+        .master
+        .skills
+        .iter()
+        .filter(|skill| skill.name == "cite")
+        .all(|skill| !skill.shared));
+    assert_eq!(
+        reasons(&f)["cite"].as_deref(),
+        Some("Not in Codex because you chose to leave it out there.")
     );
 }
 
@@ -637,4 +887,74 @@ fn ux_skill_46_a_folder_back_without_its_main_file_keeps_the_left_out_mark() {
             .unwrap()
             .is_empty()
     );
+}
+
+fn cite_in_three_tools() -> Fixture {
+    let f = Fixture::new();
+    fs::create_dir_all(f.setup.home.join(".gemini")).unwrap();
+    for copy in [
+        ".agents/skills/cite",
+        ".claude/skills/cite",
+        ".gemini/skills/cite",
+    ] {
+        fs::create_dir_all(f.setup.home.join(copy)).unwrap();
+        f.write(&format!("{copy}/SKILL.md"), CITE);
+    }
+    f.adopt_from_plan();
+    f
+}
+
+/// A skipped tool whose whole folder is gone is no share target, but the
+/// skill is still left out of it: the copies left are not "in every tool".
+#[test]
+fn a_skipped_tool_whose_folder_is_gone_does_not_make_the_skill_shared() {
+    let f = cite_in_three_tools();
+    let skipped = std::path::Path::new(".claude/skills/cite");
+    crate::rulesync_registry::ignore_for_test(&f.setup, skipped).unwrap();
+    fs::remove_dir_all(f.setup.home.join(".claude")).unwrap();
+    f.sync_with("");
+    auto_share(&f);
+    f.sync_with("");
+    let manifest = f.setup.load().unwrap().unwrap();
+    assert!(
+        manifest
+            .master
+            .skills
+            .iter()
+            .filter(|skill| skill.name == "cite")
+            .all(|skill| !skill.shared),
+        "{:?}",
+        manifest.master.skills
+    );
+}
+
+/// A share refusal saved while a copy was there is dropped when the person
+/// leaves that copy out, so the next share decides from the copies left.
+#[test]
+fn leaving_a_copy_out_drops_a_refusal_saved_for_it() {
+    let f = cite_in_three_tools();
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    let version = manifest
+        .master
+        .skills
+        .iter()
+        .find(|skill| skill.name == "cite")
+        .map(|skill| super::held_skills::files_version(&skill.files))
+        .unwrap();
+    manifest.skill_share_reasons.insert(
+        "cite".into(),
+        "Not shared: a link in Claude Code's copy.".into(),
+    );
+    manifest
+        .skill_share_reason_versions
+        .insert("cite".into(), version);
+    f.setup.save(&manifest).unwrap();
+    let skipped = std::path::Path::new(".claude/skills/cite");
+    crate::rulesync_registry::ignore_for_test(&f.setup, skipped).unwrap();
+    fs::remove_dir_all(f.setup.home.join(skipped)).unwrap();
+    f.sync_with("");
+    crate::rulesync_routes::share::clear_stale_skill_share_preferences(&f.setup).unwrap();
+    let manifest = f.setup.load().unwrap().unwrap();
+    assert_eq!(manifest.skill_share_reasons.get("cite"), None);
+    assert_eq!(manifest.skill_share_reason_versions.get("cite"), None);
 }

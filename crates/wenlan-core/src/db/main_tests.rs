@@ -440,13 +440,23 @@ fn shared_embedder() -> Arc<std::sync::Mutex<TextEmbedding>> {
         .clone()
 }
 
-/// Helper: create a MemoryDB backed by a temp directory, reusing
-/// the shared embedder so tests can run in parallel safely.
-pub async fn test_db() -> (MemoryDB, tempfile::TempDir) {
+// The image belongs to this test process only. It is created from a fully
+// migrated, never-used database and copied into a separate directory per test.
+static EMPTY_DB_IMAGE: tokio::sync::OnceCell<Vec<u8>> = tokio::sync::OnceCell::const_new();
+
+/// Shared fixture setup. Historical ceilings always pass no image.
+async fn test_db_fixture(
+    image: Option<&[u8]>,
+    ceiling: Option<i64>,
+) -> (MemoryDB, tempfile::TempDir) {
     let dir = tempdir().expect("failed to create temp dir");
     let db_path = dir.path();
     std::fs::create_dir_all(db_path).unwrap();
     let db_file = db_path.join("origin_memory.db");
+
+    if let Some(image) = image {
+        std::fs::write(&db_file, image).expect("write cached database image");
+    }
 
     let db = libsql::Builder::new_local(db_file.to_str().unwrap())
         .build()
@@ -456,30 +466,31 @@ pub async fn test_db() -> (MemoryDB, tempfile::TempDir) {
     conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
         .await
         .unwrap();
-    conn.execute_batch(SCHEMA).await.unwrap();
-    let _ = conn.execute_batch(FTS_SCHEMA).await;
-    let _ = conn.execute_batch(FTS_TRIGGERS).await;
+    if image.is_none() {
+        conn.execute_batch(SCHEMA).await.unwrap();
+        let _ = conn.execute_batch(FTS_SCHEMA).await;
+        let _ = conn.execute_batch(FTS_TRIGGERS).await;
 
-    // Create vector indexes (same as MemoryDB::new does)
-    let _ = conn
-        .execute(
-            "CREATE INDEX IF NOT EXISTS memories_vec_idx ON memories (
-                libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8', 'max_neighbors=32')
-            )",
-            (),
-        )
-        .await;
-    // G6 Stage 3: no `entities_vec_idx` -- migration 123 drops `entities`, and
-    // `run_migrations` below runs it on this fresh database.
-    // T15a: child-vector index (migration 58 also creates it IF NOT EXISTS).
-    let _ = conn
-        .execute(
-            "CREATE INDEX IF NOT EXISTS child_vectors_vec_idx ON child_vectors (
-                libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8', 'max_neighbors=32')
-            )",
-            (),
-        )
-        .await;
+        // Create vector indexes (same as MemoryDB::new does)
+        let _ = conn
+            .execute(
+                "CREATE INDEX IF NOT EXISTS memories_vec_idx ON memories (
+                    libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8', 'max_neighbors=32')
+                )",
+                (),
+            )
+            .await;
+        // G6 Stage 3: migration 123 drops `entities`.
+        // T15a: child-vector index (migration 58 also creates it IF NOT EXISTS).
+        let _ = conn
+            .execute(
+                "CREATE INDEX IF NOT EXISTS child_vectors_vec_idx ON child_vectors (
+                    libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8', 'max_neighbors=32')
+                )",
+                (),
+            )
+            .await;
+    }
 
     let lint_freshness = Arc::new(
         crate::lint::snapshot::LintFreshnessClock::new(&db).expect("lint freshness observer"),
@@ -502,90 +513,144 @@ pub async fn test_db() -> (MemoryDB, tempfile::TempDir) {
         community_grouping_runtime: std::sync::Mutex::new(
             crate::community_grouping::CommunityGroupingRuntime::default(),
         ),
-        // The fixture created the file just above, so the first chain is a
-        // fresh-store chain exactly as `MemoryDB::new` would decide it.
+        // Each fixture represents a fresh store, even when seeded from the image.
         opened_fresh_file: std::sync::atomic::AtomicBool::new(true),
         skip_migration_backups: std::sync::atomic::AtomicBool::new(false),
         migration_backups_this_chain: std::sync::atomic::AtomicUsize::new(0),
         steep_leases: crate::steep::SteepLeases::default(),
     };
-    memory_db
-        .run_migrations(&crate::events::NoopEmitter)
-        .await
-        .unwrap();
+    match ceiling {
+        Some(ceiling) => {
+            memory_db
+                .run_migrations_up_to(&crate::events::NoopEmitter, ceiling)
+                .await
+        }
+        None => memory_db.run_migrations(&crate::events::NoopEmitter).await,
+    }
+    .unwrap();
+    if image.is_some() {
+        // Match the post-chain state of a database migrated from version zero.
+        memory_db
+            .skip_migration_backups
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
     (memory_db, dir)
 }
 
-/// [`test_db`] stopped at a historical schema state: the migration chain
-/// runs only up to `ceiling` (see `run_migrations_up_to` for the exact
-/// checkpoints), so a test gets the GENUINE `pages`/`edges` shape of that
-/// version instead of a fully migrated schema with columns dropped by
-/// hand. Everything else -- embedder, chunker, caches -- is `test_db`'s.
+async fn test_db_uncached() -> (MemoryDB, tempfile::TempDir) {
+    test_db_fixture(None, None).await
+}
+
+/// Create an isolated database using the shared embedder and a clean migrated image.
+pub async fn test_db() -> (MemoryDB, tempfile::TempDir) {
+    // Give the initializer its own original DB. Single-test processes
+    // (nextest) should not have to create and open a second one.
+    let mut original = None;
+    let image = EMPTY_DB_IMAGE
+        .get_or_init(|| async {
+            let (db, dir) = test_db_uncached().await;
+            let conn = db.conn.lock().await;
+            {
+                let mut rows = conn
+                    .query("PRAGMA wal_checkpoint(TRUNCATE)", ())
+                    .await
+                    .unwrap();
+                let row = rows.next().await.unwrap().expect("checkpoint result");
+                assert_eq!(row.get::<i64>(0).unwrap(), 0, "fixture checkpoint busy");
+            }
+            // No test has received this DB, and the connection stays locked
+            // while the checkpointed main file is read.
+            let bytes = std::fs::read(dir.path().join("origin_memory.db"))
+                .expect("read migrated database image");
+            drop(conn);
+            original = Some((db, dir));
+            bytes
+        })
+        .await;
+    match original {
+        Some(fixture) => fixture,
+        None => test_db_fixture(Some(image), None).await,
+    }
+}
+
+/// Build the genuine historical schema without using the image cache.
 pub async fn test_db_at(ceiling: i64) -> (MemoryDB, tempfile::TempDir) {
-    let dir = tempdir().expect("failed to create temp dir");
-    let db_path = dir.path();
-    std::fs::create_dir_all(db_path).unwrap();
-    let db_file = db_path.join("origin_memory.db");
+    test_db_fixture(None, Some(ceiling)).await
+}
 
-    let db = libsql::Builder::new_local(db_file.to_str().unwrap())
-        .build()
-        .await
-        .expect("libsql open");
-    let conn = db.connect().expect("libsql connect");
-    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;")
-        .await
-        .unwrap();
-    conn.execute_batch(SCHEMA).await.unwrap();
-    let _ = conn.execute_batch(FTS_SCHEMA).await;
-    let _ = conn.execute_batch(FTS_TRIGGERS).await;
-    let _ = conn
-        .execute(
-            "CREATE INDEX IF NOT EXISTS memories_vec_idx ON memories (
-                libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8', 'max_neighbors=32')
-            )",
+async fn schema_of(db: &MemoryDB) -> Vec<(String, String)> {
+    let conn = db.conn.lock().await;
+    let mut rows = conn
+        .query(
+            "SELECT name, COALESCE(sql, '') FROM sqlite_master \
+                 WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
             (),
         )
-        .await;
-    let _ = conn
-        .execute(
-            "CREATE INDEX IF NOT EXISTS child_vectors_vec_idx ON child_vectors (
-                libsql_vector_idx(embedding, 'metric=cosine', 'compress_neighbors=float8', 'max_neighbors=32')
-            )",
-            (),
-        )
-        .await;
-
-    let lint_freshness = Arc::new(
-        crate::lint::snapshot::LintFreshnessClock::new(&db).expect("lint freshness observer"),
-    );
-    let memory_db = MemoryDB {
-        _db: db,
-        conn: Arc::new(tokio::sync::Mutex::new(conn)),
-        entity_resolution_lock: tokio::sync::Mutex::new(()),
-        space_write_lock: tokio::sync::Mutex::new(()).into(),
-        lint_freshness,
-        page_projection_tracker: crate::page_projection_tracker::PageProjectionTracker::new(),
-        derived_artifact_state: crate::derived_artifact_state::DerivedArtifactState::new(),
-        embedder: std::sync::OnceLock::from(shared_embedder()),
-        embedder_load_error: std::sync::Mutex::new(None),
-        chunker: build_chunker(std::path::Path::new(".nonexistent")),
-        embedding_cache: std::sync::Mutex::new(EmbeddingCache::new(200)),
-        community_dirty_nodes: std::sync::Mutex::new(BTreeMap::new()),
-        community_grouping_runtime: std::sync::Mutex::new(
-            crate::community_grouping::CommunityGroupingRuntime::default(),
-        ),
-        // The fixture created the file just above, so the first chain is a
-        // fresh-store chain exactly as `MemoryDB::new` would decide it.
-        opened_fresh_file: std::sync::atomic::AtomicBool::new(true),
-        skip_migration_backups: std::sync::atomic::AtomicBool::new(false),
-        migration_backups_this_chain: std::sync::atomic::AtomicUsize::new(0),
-        steep_leases: crate::steep::SteepLeases::default(),
-    };
-    memory_db
-        .run_migrations_up_to(&crate::events::NoopEmitter, ceiling)
         .await
         .unwrap();
-    (memory_db, dir)
+    let mut out = Vec::new();
+    while let Some(row) = rows.next().await.unwrap() {
+        out.push((row.get::<String>(0).unwrap(), row.get::<String>(1).unwrap()));
+    }
+    out
+}
+
+#[tokio::test]
+async fn cached_fixture_matches_cold_and_is_isolated() {
+    let (cold, _cold_dir) = test_db_uncached().await;
+    // The first call may initialize the cache. The second always uses a copy.
+    let (other, other_dir) = test_db().await;
+    let (copy, copy_dir) = test_db().await;
+    assert_ne!(other_dir.path(), copy_dir.path());
+    assert_eq!(schema_of(&cold).await, schema_of(&copy).await);
+    for db in [&cold, &copy] {
+        assert!(!db
+            .opened_fresh_file
+            .load(std::sync::atomic::Ordering::Relaxed));
+        assert!(db
+            .skip_migration_backups
+            .load(std::sync::atomic::Ordering::Relaxed));
+        let conn = db.conn.lock().await;
+        for (pragma, expected) in [
+            ("PRAGMA user_version", i64::from(SCHEMA_VERSION)),
+            ("PRAGMA foreign_keys", 1),
+        ] {
+            let mut rows = conn.query(pragma, ()).await.unwrap();
+            assert_eq!(
+                rows.next().await.unwrap().unwrap().get::<i64>(0).unwrap(),
+                expected
+            );
+        }
+    }
+
+    let vector = format!("[{}]", vec!["0.05"; 768].join(","));
+    {
+        let conn = copy.conn.lock().await;
+        conn.execute(
+            "INSERT INTO memories (id, content, source, source_id, title, chunk_index, last_modified, chunk_type, space, confidence, confirmed, memory_type, pending_revision, embedding)
+             VALUES ('fixture_probe', 'fixtureisolationtoken', 'memory', 'fixture_probe', 'probe', 0, 1712707200, 'text', 'space_a', 1.0, 0, 'fact', 0, vector32(?1))",
+            libsql::params![vector.clone()],
+        ).await.unwrap();
+        let mut fts = conn.query("SELECT count(*) FROM memories_fts WHERE memories_fts MATCH 'fixtureisolationtoken'", ()).await.unwrap();
+        assert_eq!(fts.next().await.unwrap().unwrap().get::<i64>(0).unwrap(), 1);
+        let mut vectors = conn.query(
+            "SELECT count(*) FROM vector_top_k('memories_vec_idx', vector32(?1), 5) AS vt JOIN memories m ON m.rowid = vt.id WHERE m.id = 'fixture_probe'",
+            libsql::params![vector],
+        ).await.unwrap();
+        assert_eq!(
+            vectors
+                .next()
+                .await
+                .unwrap()
+                .unwrap()
+                .get::<i64>(0)
+                .unwrap(),
+            1
+        );
+    }
+    assert_eq!(count_rows(&other).await, 0);
+    let (later, _dir) = test_db().await;
+    assert_eq!(count_rows(&later).await, 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -1633,7 +1698,7 @@ async fn migration_95_complete_shape_does_not_repeat_grounded_bootstrap_scan() {
 
 #[tokio::test]
 async fn migration_96_bootstraps_cutover_control_plane_and_first_entity_space() {
-    let (db, _dir) = test_db().await;
+    let (db, _dir) = test_db_uncached().await;
     let conn = db.conn.lock().await;
 
     let mut version_rows = conn.query("PRAGMA user_version", ()).await.unwrap();
@@ -1745,7 +1810,7 @@ async fn migration_96_repairs_stamped_partial_cutover_ddl() {
 /// proved under a contract nobody recorded.
 #[tokio::test]
 async fn migration_96_requires_the_contract_version_column_on_the_watermark() {
-    let (db, _dir) = test_db().await;
+    let (db, _dir) = test_db_uncached().await;
     {
         let conn = db.conn.lock().await;
         let mut rows = conn
@@ -7462,7 +7527,7 @@ async fn test_quality_multiplier_in_search() {
 
 #[tokio::test]
 async fn migration_55_adds_importance_column() {
-    let (db, _dir) = test_db().await;
+    let (db, _dir) = test_db_uncached().await;
     let conn = db.conn.lock().await;
     // importance column present.
     let mut rows = conn
@@ -33276,8 +33341,8 @@ async fn test_migration_54_memory_entities_table() {
     // memory_entities.entity_id's FK into entities(id) -- a shadow-only
     // entity id (no `entities` row) must be linkable by design (acceptance
     // criterion b). Pre-m122 this insert FK-failed against a bogus entity
-    // id; test_db()/MemoryDB::new() both run the full migration chain, so
-    // by the time this test runs the relaxed FK is already in effect.
+    // id; the fixture carries the schema produced by the full migration chain,
+    // so by the time this test runs the relaxed FK is already in effect.
     let res = conn
         .execute(
             "INSERT INTO memory_entities (memory_id, entity_id) VALUES ('mem_y', 'ent_bogus')",
@@ -37039,7 +37104,7 @@ async fn migration_120_idempotent_on_rerun() {
 /// the fresh and upgraded paths converge on identical schemas overall.
 #[tokio::test]
 async fn migration_120_fresh_db_has_no_retired_tables() {
-    let (db, _dir) = test_db().await;
+    let (db, _dir) = test_db_uncached().await;
     let conn = db.conn.lock().await;
     for table in [
         "edges_parity_watermark",
@@ -43514,25 +43579,8 @@ async fn opening_a_newer_schema_database_is_refused() {
 /// added, rewind the version, and re-migrate.
 #[tokio::test]
 async fn fresh_and_upgraded_schemas_agree() {
-    async fn schema_of(db: &MemoryDB) -> Vec<(String, String)> {
-        let conn = db.conn.lock().await;
-        let mut rows = conn
-            .query(
-                "SELECT name, COALESCE(sql, '') FROM sqlite_master \
-                 WHERE name NOT LIKE 'sqlite_%' ORDER BY name",
-                (),
-            )
-            .await
-            .unwrap();
-        let mut out = Vec::new();
-        while let Some(row) = rows.next().await.unwrap() {
-            out.push((row.get::<String>(0).unwrap(), row.get::<String>(1).unwrap()));
-        }
-        out
-    }
-
-    let (fresh, _fresh_dir) = test_db().await;
-    let (upgraded, _up_dir) = test_db().await;
+    let (fresh, _fresh_dir) = test_db_uncached().await;
+    let (upgraded, _up_dir) = test_db_uncached().await;
 
     // Rewind `upgraded` to a genuine pre-M0 database.
     {
@@ -46577,7 +46625,7 @@ async fn insert_raw_page_for_m80_test(
 #[tokio::test]
 async fn migration_80_fresh_and_upgraded_schema_agree() {
     // Fresh: nothing seeded, migration 80 runs over an empty pages table.
-    let (fresh_db, _fresh_dir) = test_db().await;
+    let (fresh_db, _fresh_dir) = test_db_uncached().await;
     let fresh_sql: String = {
         let conn = fresh_db.conn.lock().await;
         let mut rows = conn
@@ -47365,8 +47413,8 @@ async fn seed_page_evidence(
 // it asserted `edges_reader_cutover`/`edges_parity_watermark` exist after
 // a full migration replay to `SCHEMA_VERSION`, which stopped being true
 // once m120 drops both tables in the same replay. Migration 82's own
-// creation of the tables is still exercised in passing by every test in
-// this file that runs a fresh `test_db()` (it fires on the way to 120);
+// creation of the tables is still exercised by uncached fresh migration
+// fixtures (it fires on the way to 120);
 // what retired is only the now-false "and they're still there at the
 // end" assertion.
 
@@ -53037,7 +53085,7 @@ async fn migration_81_fence_trigger_rejects_cites_external_with_mismatched_sourc
 
 #[tokio::test]
 async fn migration_81_fresh_and_upgraded_schema_agree() {
-    let (fresh_db, _fresh_dir) = test_db().await;
+    let (fresh_db, _fresh_dir) = test_db_uncached().await;
     let fresh_sql: String = {
         let conn = fresh_db.conn.lock().await;
         let mut rows = conn
@@ -60773,7 +60821,19 @@ async fn a_held_point_is_not_given_to_page_writing_or_to_rule_files() {
         .await
         .unwrap();
     let ids = ["held_fact".to_string(), "held_pref".to_string()];
-    assert_eq!(db.unpaged_texts(&ids).await.unwrap().len(), 2);
+    assert_eq!(
+        db.unpaged_texts(&ids, &ReadScope::Global)
+            .await
+            .unwrap()
+            .len(),
+        2
+    );
+    let unfiled = db
+        .unpaged_texts(&ids, &ReadScope::Uncategorized)
+        .await
+        .unwrap();
+    assert_eq!(unfiled.len(), 1);
+    assert_eq!(unfiled[0].0, "held_pref");
     assert!(db
         .person_preferences(10)
         .await
@@ -60786,7 +60846,11 @@ async fn a_held_point_is_not_given_to_page_writing_or_to_rule_files() {
             .unwrap();
     }
     // Page writing (Steep, distill) hands its pool to AI tools.
-    assert!(db.unpaged_texts(&ids).await.unwrap().is_empty());
+    assert!(db
+        .unpaged_texts(&ids, &ReadScope::Global)
+        .await
+        .unwrap()
+        .is_empty());
     // A held preference is not written into any tool's rule file.
     assert!(!db
         .person_preferences(10)
@@ -60827,7 +60891,7 @@ async fn legacy_dream_questions_exclude_only_nights_not_undone() {
         "legacy_future_undo".into(),
         "legacy_fact".into(),
     ];
-    let texts = db.unpaged_texts(&ids).await.unwrap();
+    let texts = db.unpaged_texts(&ids, &ReadScope::Global).await.unwrap();
     assert_eq!(
         texts.iter().map(|row| row.0.as_str()).collect::<Vec<_>>(),
         vec!["legacy_fact", "legacy_undone"]

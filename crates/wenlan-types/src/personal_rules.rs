@@ -504,7 +504,7 @@ impl PersonalRulePlanChange {
     /// indented with a tab, or a line holds a character a question box may
     /// not show as itself.
     pub fn shown_lines(&self) -> Option<Vec<ShownRuleLine<'_>>> {
-        shown_text_lines(&self.before, &self.after)
+        shown_text_lines_impl(&self.before, &self.after, true)
     }
 }
 
@@ -514,6 +514,14 @@ impl PersonalRulePlanChange {
 pub fn shown_text_lines<'a>(
     before_text: &'a str,
     after_text: &'a str,
+) -> Option<Vec<ShownRuleLine<'a>>> {
+    shown_text_lines_impl(before_text, after_text, false)
+}
+
+fn shown_text_lines_impl<'a>(
+    before_text: &'a str,
+    after_text: &'a str,
+    keep_unchanged_blanks: bool,
 ) -> Option<Vec<ShownRuleLine<'a>>> {
     let all_before: Vec<&str> = before_text.lines().collect();
     let all_after: Vec<&str> = after_text.lines().collect();
@@ -554,6 +562,7 @@ pub fn shown_text_lines<'a>(
     // Each run of changes is shown after the kept line just above it,
     // which must be the only line in the rules that reads so, or first.
     let mut kept_above: Option<&str> = None;
+    let mut kept_blanks = 0usize;
     let mut in_run = false;
     let (mut i, mut j) = (0, 0);
     while i < before.len() || j < after.len() {
@@ -563,10 +572,17 @@ pub fn shown_text_lines<'a>(
             if places_before[i] != places_after[j] {
                 return None;
             }
-            if !before[i].trim().is_empty() {
-                kept_above = Some(before[i]);
+            // A separator between two edits continues the same run. Show it
+            // only if another edit follows, never reuse a consumed anchor.
+            if keep_unchanged_blanks && before[i].is_empty() && (kept_above.is_some() || in_run) {
+                kept_blanks += 1;
+            } else {
+                if !before[i].trim().is_empty() {
+                    kept_above = Some(before[i]);
+                }
+                kept_blanks = 0;
+                in_run = false;
             }
-            in_run = false;
             i += 1;
             j += 1;
             continue;
@@ -597,6 +613,8 @@ pub fn shown_text_lines<'a>(
                 None => ShownRuleLine::AtStart,
             });
         }
+        shown.extend((0..kept_blanks).map(|_| ShownRuleLine::KeptBlank));
+        kept_blanks = 0;
         shown.push(if added {
             ShownRuleLine::Added(line)
         } else {
@@ -651,6 +669,13 @@ fn rebuild<'a>(before: &[&'a str], shown: &[ShownRuleLine<'a>]) -> Option<Vec<&'
                 }
                 rebuilt.extend_from_slice(&before[next..=at]);
                 next = at + 1;
+            }
+            ShownRuleLine::KeptBlank => {
+                if before.get(next) != Some(&"") {
+                    return None;
+                }
+                rebuilt.push("");
+                next += 1;
             }
             ShownRuleLine::Removed(text) => {
                 if before.get(next) != Some(text) {
@@ -877,6 +902,8 @@ pub enum ShownRuleLine<'a> {
     /// The changes that follow come right after this kept line, the only
     /// line in the rules that reads so.
     After(&'a str),
+    /// One unchanged, literally empty line after the kept line.
+    KeptBlank,
     /// The changes that follow come first in the rules.
     AtStart,
     Removed(&'a str),
@@ -889,6 +916,7 @@ impl ShownRuleLine<'_> {
             Self::Under(line) => line,
             Self::AtStart => "",
             Self::After(line) | Self::Removed(line) | Self::Added(line) => line,
+            Self::KeptBlank => "one blank line",
         }
     }
 
@@ -898,6 +926,7 @@ impl ShownRuleLine<'_> {
             Self::Under(place) if place.is_empty() => "  at the top:".to_string(),
             Self::Under(place) => format!("  under {place}:"),
             Self::After(kept) => format!("  after: {kept}"),
+            Self::KeptBlank => "  keep: one blank line".to_string(),
             Self::AtStart => "  at the very top:".to_string(),
             Self::Removed(text) => format!("  remove: {text}"),
             Self::Added(text) => format!("  add: {text}"),
@@ -1183,6 +1212,7 @@ mod shown_lines_tests {
             .map(|line| match line {
                 ShownRuleLine::Under(text) => format!("under {text}"),
                 ShownRuleLine::After(text) => format!("after {text}"),
+                ShownRuleLine::KeptBlank => "keep one blank line".to_string(),
                 ShownRuleLine::AtStart => "at start".to_string(),
                 ShownRuleLine::Removed(text) => format!("remove {text}"),
                 ShownRuleLine::Added(text) => format!("add {text}"),
@@ -1345,6 +1375,48 @@ mod shown_lines_tests {
         )
         .is_none());
         assert!(try_shown("- a\n", "- a\n- b  \n").is_none());
+    }
+
+    #[test]
+    fn ux_chat_19_personal_rule_paragraph_edit_keeps_unchanged_blank_after_anchor() {
+        let before = "Intro paragraph.\n\nOld paragraph.\n\nOld ending.\nTail.\n";
+        let after = "Intro paragraph.\n\nNew paragraph.\n\nNew ending.\nTail.\n";
+        let change = PersonalRulePlanChange {
+            layer: PersonalRuleLayer::Shared,
+            before: before.into(),
+            after: after.into(),
+            diff: String::new(),
+            affected_tools: Vec::new(),
+        };
+        let shown = change
+            .shown_lines()
+            .expect("paragraph edit should be shown");
+        assert!(shown
+            .iter()
+            .any(|line| line.asked() == "  keep: one blank line"));
+        let original = before.lines().collect::<Vec<_>>();
+        assert_eq!(
+            format!("{}\n", rebuild(&original, &shown).unwrap().join("\n")),
+            after
+        );
+        assert!(
+            shown_text_lines(before, after).is_none(),
+            "skills keep the existing behavior"
+        );
+    }
+
+    #[test]
+    fn ux_chat_19_personal_rule_kept_blank_does_not_accept_changed_whitespace() {
+        let before = "Intro paragraph.\n\nOld paragraph.\n";
+        let after = "Intro paragraph.\n \nNew paragraph.\n";
+        let change = PersonalRulePlanChange {
+            layer: PersonalRuleLayer::Shared,
+            before: before.into(),
+            after: after.into(),
+            diff: String::new(),
+            affected_tools: Vec::new(),
+        };
+        assert!(change.shown_lines().is_none());
     }
 
     /// UX-CHAT-19: no two different results read as the same question, over

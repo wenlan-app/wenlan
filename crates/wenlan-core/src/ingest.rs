@@ -313,9 +313,48 @@ pub async fn apply_classification_output(
     input: &crate::db::MemoryEnrichmentInput,
     output: Result<String, String>,
 ) -> Result<bool, WenlanError> {
+    apply_classification_output_inner(db, input, output, None).await
+}
+
+/// The on-demand scoped route may classify only while the source remains in
+/// the same scope. The same check applies to retry receipts.
+pub async fn apply_classification_output_in_scope(
+    db: &MemoryDB,
+    input: &crate::db::MemoryEnrichmentInput,
+    output: Result<String, String>,
+    scope: &crate::read_scope::ReadScope,
+) -> Result<bool, WenlanError> {
+    apply_classification_output_inner(db, input, output, Some(scope)).await
+}
+
+async fn apply_classification_output_inner(
+    db: &MemoryDB,
+    input: &crate::db::MemoryEnrichmentInput,
+    output: Result<String, String>,
+    scope: Option<&crate::read_scope::ReadScope>,
+) -> Result<bool, WenlanError> {
     let classification = match output {
         Ok(output) => crate::llm_provider::parse_classify_response(&output),
         Err(error) => {
+            if let Some(scope) = scope {
+                let status = if input.prior_attempts.saturating_add(1)
+                    >= crate::post_ingest::ENRICHMENT_MAX_ATTEMPTS
+                {
+                    "abandoned"
+                } else {
+                    "needs_retry"
+                };
+                return db
+                    .record_enrichment_step_at_version_in_scope(
+                        &input.source_id,
+                        "classify",
+                        status,
+                        Some(&error),
+                        input.version,
+                        scope,
+                    )
+                    .await;
+            }
             return crate::post_ingest::record_stage_failure(
                 db,
                 &input.source_id,
@@ -328,6 +367,25 @@ pub async fn apply_classification_output(
         }
     };
     let Some(classification) = classification else {
+        if let Some(scope) = scope {
+            let status = if input.prior_attempts.saturating_add(1)
+                >= crate::post_ingest::ENRICHMENT_MAX_ATTEMPTS
+            {
+                "abandoned"
+            } else {
+                "needs_retry"
+            };
+            return db
+                .record_enrichment_step_at_version_in_scope(
+                    &input.source_id,
+                    "classify",
+                    status,
+                    Some("classification response was invalid"),
+                    input.version,
+                    scope,
+                )
+                .await;
+        }
         return crate::post_ingest::record_stage_failure(
             db,
             &input.source_id,
@@ -354,17 +412,32 @@ pub async fn apply_classification_output(
     } else {
         None
     };
-    db.commit_classification_at_version(
-        &input.source_id,
-        input.version,
-        derived_memory_type,
-        derived_space.as_deref(),
-        classification.quality.as_deref(),
-        derived_supersede_mode,
-        classification.importance,
-        &classification.tags,
-    )
-    .await
+    if let Some(scope) = scope {
+        db.commit_classification_at_version_in_scope(
+            &input.source_id,
+            input.version,
+            derived_memory_type,
+            derived_space.as_deref(),
+            classification.quality.as_deref(),
+            derived_supersede_mode,
+            classification.importance,
+            &classification.tags,
+            scope,
+        )
+        .await
+    } else {
+        db.commit_classification_at_version(
+            &input.source_id,
+            input.version,
+            derived_memory_type,
+            derived_space.as_deref(),
+            classification.quality.as_deref(),
+            derived_supersede_mode,
+            classification.importance,
+            &classification.tags,
+        )
+        .await
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]

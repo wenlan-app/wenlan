@@ -1,4 +1,4 @@
-use super::super::frontmatter::FrontmatterState;
+use super::super::frontmatter::{FrontmatterState, VersionValue};
 use super::super::fs::{EntryKind, EntryScope, PageScan};
 use super::super::path::normalize_target_path;
 use super::super::state::{RawStateKind, StateEdge, StateEntryStatus};
@@ -68,6 +68,7 @@ pub(super) fn evaluate_identity(scan: &PageScan, pages: &[DbPage], selected: boo
     let raw_counts = normalized_state_counts(&edges);
     let collision_edges = target_collision_edges(&edges);
     let frontmatter_counts = frontmatter_counts(scan, selected, &db_ids);
+    let archive_files = archive_inventory(scan, pages);
 
     for page in pages {
         let present = state_ids.contains(page.id.as_str());
@@ -119,13 +120,149 @@ pub(super) fn evaluate_identity(scan: &PageScan, pages: &[DbPage], selected: boo
                     level = Level::Error;
                 }
                 if !state_ids.contains(&id) {
-                    level = level.max(Level::Warning);
+                    if level == Level::Pass && archive_files.contains(id.as_str()) {
+                        inventory = true;
+                    } else {
+                        level = level.max(Level::Warning);
+                    }
                 }
             }
         }
         result.push(level, inventory);
     }
     result
+}
+
+// A normal archive removes the active mapping. Account for a file only
+// when both the writer's receipt and the archived database row agree.
+// Index path collisions once, including targets outside a selected Space.
+fn archive_inventory<'a>(scan: &PageScan, pages: &'a [DbPage]) -> BTreeSet<&'a str> {
+    use crate::export::archive::{archive_basename, MAX_ARCHIVE_ATTEMPTS};
+    use crate::export::knowledge::collision_key;
+
+    let state = &scan.raw_state;
+    if state.archived_from.is_empty() || state.kind != RawStateKind::ExplicitV2 {
+        return BTreeSet::new();
+    }
+    // Build all indexes once, including mappings outside a selected Space.
+    let mut claims = BTreeMap::<String, usize>::new();
+    let mut entries = BTreeMap::new();
+    let mut origins = BTreeMap::<String, Vec<_>>::new();
+    let mut symlinks = BTreeSet::new();
+    for entry in &scan.entries {
+        entries.insert(entry.path.as_str(), entry);
+        if entry.kind == EntryKind::Symlink {
+            symlinks.insert(entry.path.as_str());
+        }
+        if entry
+            .path
+            .split('/')
+            .next()
+            .is_some_and(|s| s.eq_ignore_ascii_case("archive"))
+        {
+            *claims.entry(collision_key(&entry.path)).or_default() += 1;
+        }
+        if entry.scope == EntryScope::PageMarkdown {
+            if let Some(id) = entry.frontmatter.origin_id.as_deref() {
+                origins.entry(normalize_id(id)).or_default().push(entry);
+            }
+        }
+    }
+    let mut mapped_ids = BTreeSet::new();
+    for edge in &state.edges {
+        mapped_ids.insert(normalize_id(&edge.state_id));
+        if let Some(path) = edge.target_path.as_deref() {
+            if path
+                .split('/')
+                .next()
+                .is_some_and(|s| s.eq_ignore_ascii_case("archive"))
+            {
+                *claims.entry(collision_key(path)).or_default() += 1;
+            }
+        }
+    }
+    let mut page_counts = BTreeMap::new();
+    for page in pages {
+        *page_counts.entry(normalize_id(&page.id)).or_insert(0usize) += 1;
+    }
+    let mut files = BTreeSet::new();
+    for page in pages
+        .iter()
+        .filter(|p| p.status == "archived" && p.version > 0)
+    {
+        let Some(source) = state.archived_from.get(&page.id) else {
+            continue;
+        };
+        let Ok(normalized) = normalize_target_path(source) else {
+            continue;
+        };
+        let filename = source.rsplit('/').next().unwrap_or_default();
+        if state.archived_versions.get(&page.id) != Some(&page.version)
+            || page_counts.get(page.id.as_str()) != Some(&1)
+            || mapped_ids.contains(&page.id)
+            || normalized.as_str() != source
+            || source.split('/').any(|s| {
+                s.starts_with('.')
+                    || [
+                        "_sources",
+                        "_attachments",
+                        "archive",
+                        "__wenlan_member_archive_v1__",
+                    ]
+                    .iter()
+                    .any(|r| r.eq_ignore_ascii_case(s))
+            })
+            || !filename.ends_with(".md")
+        {
+            continue;
+        }
+        let mut prefix = String::new();
+        if source.split('/').any(|component| {
+            if !prefix.is_empty() {
+                prefix.push('/');
+            }
+            prefix.push_str(component);
+            symlinks.contains(prefix.as_str())
+        }) {
+            continue;
+        }
+        let Some(candidates) = origins.get(&page.id) else {
+            continue;
+        };
+        let [entry] = candidates.as_slice() else {
+            continue;
+        };
+        if entry.kind != EntryKind::File
+            || entry.frontmatter.state != FrontmatterState::Parsed
+            || !entry.frontmatter.issues.is_empty()
+            || entry.frontmatter.origin_id.as_deref() != Some(page.id.as_str())
+            || !matches!(entry.frontmatter.origin_version, VersionValue::Integer(v) if v >= 0 && v.checked_add(1) == Some(page.version))
+        {
+            continue;
+        }
+        let (stem, extension) = archive_basename(filename);
+        for attempt in 1..=MAX_ARCHIVE_ATTEMPTS {
+            let target = if attempt == 1 {
+                format!("archive/{stem}{extension}")
+            } else {
+                format!("archive/{stem}-{attempt}{extension}")
+            };
+            // Every preceding name must still be one regular file without an
+            // alias or state claim; missing or ambiguous names prove nothing.
+            if claims.get(&collision_key(&target)) != Some(&1)
+                || entries
+                    .get(target.as_str())
+                    .is_none_or(|e| e.kind != EntryKind::File)
+            {
+                break;
+            }
+            if entry.path == target {
+                files.insert(page.id.as_str());
+                break;
+            }
+        }
+    }
+    files
 }
 
 fn ids_by_status<'a>(pages: &'a [DbPage], status: &str) -> BTreeSet<&'a str> {

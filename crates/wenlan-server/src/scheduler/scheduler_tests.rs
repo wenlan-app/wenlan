@@ -4468,6 +4468,7 @@ async fn maintenance_slices_detect_page_merge_cards_and_route_stale_pages() {
         "mem_human",
     ] {
         store_test_memory(&db, id, source).await;
+        db.update_memory_space(id, "work").await.unwrap();
     }
 
     let page_dup_a = insert_test_page(

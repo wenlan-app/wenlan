@@ -76,7 +76,10 @@ async fn the_model_source_pin_reaches_only_the_graph_channel_through_the_runner(
     let (db, _tmp) = test_db().await;
     insert_memory(&db, "eligible", None).await;
 
-    let unconfigured = run_with_kg_config(&db, kg_config(false)).await;
+    // Hold the provider inventory fixed across both reports. A concurrent
+    // reranker test can otherwise change it between the two runner captures.
+    let runtime = crate::lint::runtime::RuntimeRunConfig::capture();
+    let unconfigured = run_with_kg_config(&db, kg_config(false), runtime.clone()).await;
     let graph = channel(&unconfigured, CHANNEL_GRAPH_ID);
     assert_eq!(graph.outcome(), LintOutcome::Pass);
     assert_eq!(graph.applicability(), LintApplicability::ExpectedEmpty);
@@ -93,7 +96,7 @@ async fn the_model_source_pin_reaches_only_the_graph_channel_through_the_runner(
 
     // The same store with a model source chosen: the graph channel and the kg
     // liveness check are exactly what the fresh-store report stops gating on.
-    let configured = run_with_kg_config(&db, kg_config(true)).await;
+    let configured = run_with_kg_config(&db, kg_config(true), runtime).await;
     assert_eq!(
         channel(&configured, CHANNEL_GRAPH_ID).outcome(),
         LintOutcome::Finding
@@ -130,6 +133,7 @@ fn kg_config(model_source_configured: bool) -> crate::lint::kg::KgRunConfig {
 async fn run_with_kg_config(
     db: &crate::db::MemoryDB,
     config: crate::lint::kg::KgRunConfig,
+    runtime: crate::lint::runtime::RuntimeRunConfig,
 ) -> wenlan_types::lint::LintReport {
     temp_env::async_with_vars(
         [
@@ -139,6 +143,7 @@ async fn run_with_kg_config(
             ("WENLAN_ENABLE_GLOBAL_PRELUDE", Some("0")),
         ],
         LintRunner::new(LintClock::fixed(), CancellationToken::new())
+            .with_test_runtime_config(runtime)
             .with_test_kg_config(config)
             .run(
                 db,

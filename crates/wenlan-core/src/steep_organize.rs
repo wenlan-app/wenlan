@@ -84,6 +84,7 @@ pub async fn plan(
     db: &MemoryDB,
     options: &OrganizeOptions,
     source_ids: &[String],
+    scope: &crate::read_scope::ReadScope,
 ) -> Result<Vec<OrganizeTask>, WenlanError> {
     let mut tasks = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -92,6 +93,25 @@ pub async fn plan(
         if !seen.insert(source_id.as_str()) {
             continue;
         }
+        let scoped = if *scope == crate::read_scope::ReadScope::Global {
+            None
+        } else {
+            let Some(source) = db
+                .citation_sources(std::slice::from_ref(source_id), scope)
+                .await?
+                .pop()
+                .flatten()
+            else {
+                continue;
+            };
+            let Some(content) = db
+                .scoped_memory_enrichment_content(source_id, source.snapshot.version, scope)
+                .await?
+            else {
+                continue;
+            };
+            Some((source.snapshot, content))
+        };
         if let Some(input) = db
             .get_classification_candidate_for(
                 source_id,
@@ -99,6 +119,16 @@ pub async fn plan(
             )
             .await?
         {
+            // Classification lookup is keyed by source id. Use its state only
+            // when the scoped snapshot still identifies the same generation;
+            // the task text always comes from the complete scoped read.
+            let mut input = input;
+            if let Some((snapshot, content)) = &scoped {
+                if input.version != snapshot.version || input.space != snapshot.space {
+                    continue;
+                }
+                input.content.clone_from(content);
+            }
             let request = crate::ingest::classification_request(&input, &options.prompts);
             tasks.push(OrganizeTask {
                 n: 0,
@@ -111,10 +141,14 @@ pub async fn plan(
         if !entities_enabled {
             continue;
         }
-        if let Some(EntityEnrichmentPrep::NeedsExtraction(pending)) = db
-            .entity_enrichment_for_claim(source_id, options.entity_link_distance)
-            .await?
-        {
+        let prep = if let Some((snapshot, content)) = scoped {
+            db.entity_extraction_for_claim_scoped(source_id, snapshot.version, scope, content)
+                .await?
+        } else {
+            db.entity_enrichment_for_claim(source_id, options.entity_link_distance)
+                .await?
+        };
+        if let Some(EntityEnrichmentPrep::NeedsExtraction(pending)) = prep {
             let request = crate::kg::entity_extraction::kg_extraction_request(
                 &options.prompts,
                 &pending.content,
@@ -179,13 +213,23 @@ pub async fn apply(
     db: &MemoryDB,
     task: &OrganizeTask,
     answer: &str,
+    scope: &crate::read_scope::ReadScope,
 ) -> Result<Applied, WenlanError> {
     match &task.input {
         OrganizeInput::Classify(input) => {
             let readable = crate::llm_provider::parse_classify_response(answer).is_some();
-            let committed =
+            let committed = if *scope == crate::read_scope::ReadScope::Global {
                 crate::ingest::apply_classification_output(db, input, Ok(answer.to_string()))
-                    .await?;
+                    .await?
+            } else {
+                crate::ingest::apply_classification_output_in_scope(
+                    db,
+                    input,
+                    Ok(answer.to_string()),
+                    scope,
+                )
+                .await?
+            };
             Ok(match (readable, committed) {
                 (true, true) => Applied::Saved,
                 (false, true) => Applied::Unreadable,
@@ -196,7 +240,12 @@ pub async fn apply(
             // An unreadable reply is an empty extraction, exactly as when
             // Wenlan's own model gives one.
             let results = crate::kg::entity_extraction::parse_kg_output(&pending.content, answer);
-            let committed = db.apply_entity_extraction(pending, Ok(results)).await?;
+            let committed = if *scope == crate::read_scope::ReadScope::Global {
+                db.apply_entity_extraction(pending, Ok(results)).await?
+            } else {
+                db.apply_entity_extraction_scoped(pending, &results, scope)
+                    .await?
+            };
             Ok(if committed {
                 Applied::Saved
             } else {

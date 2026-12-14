@@ -342,9 +342,14 @@ async fn claim_planning_does_not_wait_for_the_shared_embedder() {
     locked_rx.recv().unwrap();
 
     let started = Instant::now();
-    let tasks = plan(&db, &options(0.8), &["claim_busy_embedder".to_string()])
-        .await
-        .unwrap();
+    let tasks = plan(
+        &db,
+        &options(0.8),
+        &["claim_busy_embedder".to_string()],
+        &ReadScope::Global,
+    )
+    .await
+    .unwrap();
     let elapsed = started.elapsed();
     println!("claim organize plan with busy embedder: {elapsed:?}");
 
@@ -923,24 +928,73 @@ async fn the_helper_fetches_the_open_tasks_with_the_token_alone() {
     )
     .await
     .unwrap();
-    let fetched = crate::steep_new::organize_tasks_new(&claim.token, &ReadScope::Global)
+    let fetched = crate::steep_new::organize_tasks_new(&db, &claim.token, &ReadScope::Global)
+        .await
         .unwrap()
         .expect("tasks wait");
     assert_eq!(Some(&fetched), claim.organize.as_ref());
     assert!(matches!(
-        crate::steep_new::organize_tasks_new(&claim.token, &ReadScope::Space("elsewhere".into())),
+        crate::steep_new::organize_tasks_new(
+            &db,
+            &claim.token,
+            &ReadScope::Space("elsewhere".into()),
+        )
+        .await,
         Err(crate::steep::SteepError::TokenGone)
     ));
     organize_new(&db, &claim.token, &answers(&fetched))
         .await
         .unwrap();
     assert!(
-        crate::steep_new::organize_tasks_new(&claim.token, &ReadScope::Global)
+        crate::steep_new::organize_tasks_new(&db, &claim.token, &ReadScope::Global)
+            .await
             .unwrap()
             .is_none(),
         "every task was answered"
     );
     crate::steep_new::release_new(&claim.token).unwrap();
+}
+
+#[tokio::test]
+async fn a_scoped_claim_does_not_return_cached_tasks_after_a_source_moves() {
+    let (db, _dir) = crate::db::tests::test_db().await;
+    memory(&db, "scope_tasks_a", MIRA_NOTE).await;
+    memory(&db, "scope_tasks_b", KILN_NOTE).await;
+    db.update_memory_space("scope_tasks_a", "Research")
+        .await
+        .unwrap();
+    db.update_memory_space("scope_tasks_b", "Research")
+        .await
+        .unwrap();
+    let scope = ReadScope::Space("Research".into());
+    let claim = claim_new(
+        &db,
+        &scope,
+        &["scope_tasks_a".into(), "scope_tasks_b".into()],
+        Some(&options(NO_AUTO_LINK)),
+    )
+    .await
+    .unwrap();
+    assert!(
+        claim.organize.is_some(),
+        "scoped organize work remains available"
+    );
+    assert!(
+        crate::steep_new::organize_tasks_new(&db, &claim.token, &scope)
+            .await
+            .unwrap()
+            .is_some()
+    );
+
+    db.update_memory_space("scope_tasks_a", "Elsewhere")
+        .await
+        .unwrap();
+    let fetched = crate::steep_new::organize_tasks_new(&db, &claim.token, &scope).await;
+    assert!(matches!(fetched, Err(crate::steep::SteepError::Changed(_))));
+    assert!(matches!(
+        crate::steep_new::release_new(&claim.token),
+        Err(crate::steep::SteepError::TokenGone)
+    ));
 }
 
 /// A dated note about an entity its sources mention becomes that entity's

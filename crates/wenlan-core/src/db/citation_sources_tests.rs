@@ -124,6 +124,114 @@ async fn citation_snapshot_late_body_and_exact_file_kind_are_supported() {
 }
 
 #[tokio::test]
+async fn citation_snapshot_saved_memory_checks_later_chunks_without_borrowing_rows() {
+    let (db, _dir) = fixture().await;
+    db.conn.lock().await.execute(
+        "UPDATE memories SET source='memory',source_agent='codex' WHERE source_id='zotero::paper'",
+        (),
+    ).await.unwrap();
+    let scope = ReadScope::Space("Research".into());
+    let body = format!("{CLAIM} [1].");
+
+    let locators = [("zotero::paper", "saved"), ("chunk-1", "row")];
+    for (locator, page_id) in locators {
+        let WriteCitations::Checked {
+            citations_json,
+            snapshots,
+            ..
+        } = check_write_citations(&db, &body, &[locator.into()], &scope)
+            .await
+            .unwrap()
+            .unwrap()
+        else {
+            panic!("expected checked citations for {locator}")
+        };
+        let citations: Vec<wenlan_types::pages::PageCitation> =
+            serde_json::from_str(&citations_json).unwrap();
+        assert_eq!(citations.len(), 1);
+        assert_eq!(citations[0].status, "verified");
+        assert_eq!(citations[0].source_kind, "memory");
+        assert_eq!(citations[0].locator, locator);
+        assert_eq!(snapshots.len(), 1);
+        assert_eq!(snapshots[0].locator, locator);
+        assert_eq!(snapshots[0].source, "memory");
+        assert_eq!(snapshots[0].chunk_count, 2);
+        create(&db, page_id, &body, Some(&citations_json), &snapshots)
+            .await
+            .unwrap();
+        assert_eq!(citations[0].cited_version, Some(snapshots[0].version));
+        assert_eq!(
+            citations[0].cited_digest.as_deref(),
+            Some(snapshots[0].text_digest.as_str())
+        );
+    }
+    assert!(
+        check_write_citations(&db, &body, &["chunk-0".into()], &scope)
+            .await
+            .unwrap()
+            .is_err()
+    );
+
+    let scattered = CLAIM
+        .split_whitespace()
+        .map(|word| format!("{word} {}", "irrelevant background ".repeat(50)))
+        .collect::<String>();
+    db.conn
+        .lock()
+        .await
+        .execute(
+            "UPDATE memories SET content=?1 WHERE id='chunk-1'",
+            libsql::params![scattered],
+        )
+        .await
+        .unwrap();
+    // Recheck sees the same words, but no one passage still supports the claim.
+    let hash = crate::authorship::sentence_units(&body)[0].hash.clone();
+    for (locator, page_id) in locators {
+        assert!(check_write_citations(&db, &body, &[locator.into()], &scope)
+            .await
+            .unwrap()
+            .is_err());
+        crate::sentences::recheck_sentence(&db, page_id, &hash)
+            .await
+            .unwrap();
+        let page = db.get_page(page_id).await.unwrap().unwrap();
+        assert_eq!(page.citations[0].status, "unverified", "{locator}");
+    }
+}
+
+#[tokio::test]
+async fn citation_snapshot_one_memory_cannot_pool_rows_through_an_alias() {
+    let (db, _dir) = fixture().await;
+    db.conn
+        .lock()
+        .await
+        .execute(
+            "UPDATE memories SET source='memory',source_agent='codex', content=CASE chunk_index
+            WHEN 0 THEN 'Neural retrieval background material'
+            ELSE 'Calibration improves background material' END WHERE source_id='zotero::paper'",
+            (),
+        )
+        .await
+        .unwrap();
+    let scope = ReadScope::Space("Research".into());
+    for (markers, locators) in [
+        ("[1]", vec!["zotero::paper".into()]),
+        ("[1][2]", vec!["zotero::paper".into(), "chunk-1".into()]),
+        ("[1][2]", vec!["chunk-0".into(), "chunk-1".into()]),
+    ] {
+        let body = format!("Neural retrieval calibration improves citation precision {markers}.");
+        assert!(
+            check_write_citations(&db, &body, &locators, &scope)
+                .await
+                .unwrap()
+                .is_err(),
+            "{locators:?}"
+        );
+    }
+}
+
+#[tokio::test]
 async fn replacement_requires_both_endpoints_and_one_current_correction() {
     let (db, _dir) = super::super::tests::test_db().await;
     let conn = db.conn.lock().await;

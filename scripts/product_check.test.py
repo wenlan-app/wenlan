@@ -23,6 +23,60 @@ def write_run(out, setup, **statuses):
         json.dump({"setup": setup, "at": "2026-12-11T03:00:00Z", "journeys": journeys}, f)
 
 
+class ProductInventoryTest(unittest.TestCase):
+    def setUp(self):
+        self.tools = [{"id": agent, "name": agent, "state": "up_to_date", "counts": {"rules": 1, "skills": 1}}
+                      for agent in ("codex", "claude-code")]
+        self.targets = ["codexcli", "claudecode"]
+        self.shared = {"name": "example", "held": True, "heldScope": {"kind": "every"},
+                       "delivered": self.targets, "setBy": {"kind": "saved"}}
+        self.data = {"skills": [self.shared], "tools": self.targets + ["kimi_code"]}
+
+    def cli_json(self, *args):
+        if args[0] == "tool":
+            return self.rules, ""
+        return ({"skills": []} if args[1] == "scan" else self.data), ""
+
+    def status(self, sync=False):
+        if sync:
+            self.shared["name"], = os.listdir(os.path.join(self.home, ".claude", "skills"))
+            for tool in self.tools:
+                tool["counts"]["skills"] += 1
+        return {"tools": self.tools}, ""
+
+    managed = pc.Setup.managed
+    guard = pc.Setup.guard
+
+    def test_counts_prose_not_headings_and_only_held_skills(self):
+        known = {"author": "person", "layer": {"kind": "shared"}}
+        self.rules = {"text": "# Title\n\nPlain rule\n- Known\n", "origins": [None, None, None, known]}
+        self.data["skills"].extend([{"held": False}, {"held": True, "setBy": {"kind": "person_in_tool"}}])
+        self.assertIn("1 of 2 shared rule lines and 1 of 2 skills", pc.who_set_it(self)[1])
+        self.rules["origins"].pop(0)
+        self.assertIn("2 of 2 shared rule lines", pc.who_set_it(self)[1])
+
+    def test_delivery_honors_selected_tools_and_requires_complete_evidence(self):
+        scoped = {"held": True, "heldScope": {"kind": "tools", "tools": ["codexcli"]},
+                  "name": "codex-only", "delivered": []}
+        self.data["skills"].extend([scoped, {"held": False}, {"held": True, "store": "builtin"}])
+        self.assertEqual(pc.every_tool(self)[0], pc.NOT_YET)
+        scoped["delivered"] = ["codexcli"]
+        self.tools[0]["counts"]["skills"] += 1
+        self.assertEqual(pc.every_tool(self)[0], pc.TRUE)
+        self.shared.update(delivered=["codexcli"], leftOut=["claudecode"])
+        self.assertEqual(pc.every_tool(self)[0], pc.TRUE)
+        self.data["tools"].remove("claudecode")
+        self.assertEqual(pc.every_tool(self)[0], pc.UNCHECKED)
+
+    def test_equal_or_rising_counts_can_hide_the_wrong_skills(self):
+        self.shared["delivered"] = ["codexcli"]
+        self.data["skills"].append(dict(self.shared, name="other", delivered=["claudecode"]))
+        self.assertEqual(pc.every_tool(self)[0], pc.NOT_YET)
+        with tempfile.TemporaryDirectory() as home:
+            self.home = self.root = os.path.realpath(home)
+            self.assertEqual(pc.add_skill(self)[0], pc.NOT_YET)
+
+
 class WorstTest(unittest.TestCase):
     def test_merge(self):
         self.assertEqual(pc.worst([pc.TRUE, pc.TRUE]), pc.TRUE)
@@ -230,6 +284,44 @@ class WebTest(unittest.TestCase):
         del s.web_seen
         s.web_from = None
         self.assertEqual(pc.web_back_once(s)[0], pc.UNCHECKED)
+
+
+class Waiting(object):
+    def __init__(self, items):
+        self.items = items
+
+    def review_items(self):
+        return self.items
+
+
+def proposal(name, agent, files=(("SKILL.md", "Say hi."),)):
+    return {"kind": "skill_proposal", "proposal": {"name": name, "origin": {"kind": "agent", "agent": agent},
+                                                   "files": [{"path": p, "text": t} for p, t in files]}}
+
+
+class NeedYouTest(unittest.TestCase):
+    def test_allowed_causes_only_is_partly(self):
+        items = [proposal("a", "codex"), proposal("b", "claude", [("SKILL.md", "x"), ("run.sh", "echo")]),
+                 {"kind": "tool_edit", "card": {"reason_code": "delete_skill", "reason": "Removed in Codex"}}]
+        self.assertEqual(pc.need_you(Waiting(items))[0], pc.PARTLY)
+
+    def test_a_scope_edit_or_a_second_skill_from_the_same_author_is_not_yet(self):
+        edit = {"kind": "tool_edit", "card": {"reason_code": "scope_edit", "reason": "Kept for this tool."}}
+        self.assertEqual(pc.need_you(Waiting([edit]))[0], pc.NOT_YET)
+        status, summary, _ = pc.need_you(Waiting([proposal("a", "codex"), proposal("b", "codex")]))
+        self.assertEqual(status, pc.NOT_YET)
+        self.assertIn("1 of 2", summary)
+        self.assertEqual(pc.need_you(Waiting([]))[0], pc.TRUE)
+
+    def test_holds_name_their_cause(self):
+        held = proposal("a", "codex")
+        held["proposal"].update(hold="runs_command", changes={"x": 1})
+        twin = proposal("b", "codex")
+        twin["proposal"]["twin"] = {"name": "a"}
+        self.assertEqual(pc.need_you(Waiting([held, twin]))[0], pc.PARTLY)
+        undone = proposal("c", "claude")
+        undone["proposal"]["hold"] = "undone_before"
+        self.assertEqual(pc.need_you(Waiting([undone]))[0], pc.NOT_YET)
 
 
 class JudgeTest(unittest.TestCase):

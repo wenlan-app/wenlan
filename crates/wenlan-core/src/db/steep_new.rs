@@ -4,6 +4,7 @@
 
 use super::MemoryDB;
 use crate::error::WenlanError;
+use crate::read_scope::ReadScope;
 
 /// One memory row no page cites yet, with only the start of its text.
 #[derive(Debug, Clone)]
@@ -287,6 +288,7 @@ impl MemoryDB {
     pub(crate) async fn unpaged_texts(
         &self,
         source_ids: &[String],
+        scope: &ReadScope,
     ) -> Result<Vec<(String, i64, String)>, WenlanError> {
         if source_ids.is_empty() {
             return Ok(Vec::new());
@@ -295,9 +297,28 @@ impl MemoryDB {
             .map(|i| format!("?{i}"))
             .collect::<Vec<_>>()
             .join(", ");
+        // A locator names the whole source. Withhold it if even one chunk
+        // is outside the requested Space. Check in the same read as the text.
+        let bound = source_ids.len() + 2;
+        let (outside, binding) = match scope {
+            ReadScope::Global => (String::new(), None),
+            ReadScope::Space(name) => (format!("part.space IS NOT ?{bound}"), Some(name.as_str())),
+            ReadScope::Uncategorized => (
+                format!("part.space IS NOT NULL AND part.space IS NOT ?{bound}"),
+                Some(super::UNFILED_SPACE_ID),
+            ),
+        };
+        let guard = if binding.is_some() {
+            format!(
+                " AND NOT EXISTS (SELECT 1 FROM memories part \
+                     WHERE part.source = 'memory' AND part.source_id = m.source_id AND {outside})"
+            )
+        } else {
+            String::new()
+        };
         let sql = format!(
             "SELECT m.source_id, m.chunk_index, m.content FROM memories m \
-             WHERE m.source_id IN ({marks}) AND {} \
+             WHERE m.source_id IN ({marks}) AND {}{guard} \
              ORDER BY m.source_id ASC, m.chunk_index ASC",
             unpaged_where(&format!("?{}", source_ids.len() + 1))
         );
@@ -307,6 +328,9 @@ impl MemoryDB {
             .collect();
         let conn = self.conn.lock().await;
         params.push(libsql::Value::Text(legacy_questions(&conn).await?));
+        if let Some(space) = binding {
+            params.push(libsql::Value::Text(space.to_owned()));
+        }
         let mut rows = conn
             .query(&sql, params)
             .await

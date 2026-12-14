@@ -22,7 +22,7 @@ use cap_std::fs::Dir;
 pub(crate) const ARCHIVE_DIR: &str = "archive";
 
 /// How many suffixed names to try before giving up on a free destination.
-const MAX_ARCHIVE_ATTEMPTS: u32 = 100;
+pub(crate) const MAX_ARCHIVE_ATTEMPTS: u32 = 100;
 
 /// Open (creating if needed) `archive/` under the projection root.
 pub(crate) fn open_archive_dir(root: &Dir) -> Result<Dir, WenlanError> {
@@ -56,7 +56,7 @@ pub(crate) fn open_archive_dir(root: &Dir) -> Result<Dir, WenlanError> {
 /// reserved name under that same name would push the violation one directory
 /// down rather than end it, so a reserved name takes the `-page` suffix the
 /// projection already gives a page titled "Index" or "Log".
-fn archive_basename(filename: &str) -> (String, &'static str) {
+pub(crate) fn archive_basename(filename: &str) -> (String, &'static str) {
     match filename.strip_suffix(".md") {
         Some(stem) => (page_stem_clear_of_reserved(stem.to_string()), ".md"),
         None => (filename.to_string(), ""),
