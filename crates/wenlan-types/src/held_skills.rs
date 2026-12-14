@@ -87,6 +87,13 @@ pub struct HeldSkillSummary {
     /// Why a personal skill is still limited to one or more tools.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
+    /// An adopted copy left by an earlier Wenlan.
+    #[serde(
+        rename = "oldCopy",
+        default,
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    pub old_copy: bool,
     /// A tool-only choice can be remembered when Undo returns the skill there.
     #[serde(
         rename = "onlyToolId",
@@ -216,6 +223,7 @@ mod tests {
                 reason: Some("You chose to keep this skill only in Muse Code.".into()),
                 only_tool_id: Some("musecode".into()),
                 only_tool: Some("Muse Code".into()),
+                old_copy: true,
                 withheld: false,
                 left_out: Vec::new(),
                 set_by: None,
@@ -236,6 +244,7 @@ mod tests {
         assert_eq!(json["sharedCount"], 0);
         assert_eq!(json["autoShared"][0]["onlyToolId"], "musecode");
         assert_eq!(json["skills"][0]["onlyTool"], "Muse Code");
+        assert_eq!(json["skills"][0]["oldCopy"], true);
         assert!(json.get("shared_count").is_none());
     }
 }

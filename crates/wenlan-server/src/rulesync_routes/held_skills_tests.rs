@@ -184,6 +184,19 @@ fn shipped_review_with_a_plugin_tool_is_still_a_plugin_copy() {
     );
 
     assert!(crate::rulesync_routes::share::is_old_wenlan_copy(&old));
+    let f = crate::rulesync_routes::tests::Fixture::new();
+    f.adopt_from_plan();
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    manifest.master.skills = vec![old.clone()];
+    let held = held_skills(
+        &[old],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    let mut summaries = vec![held[0].summary.clone()];
+    stated_reasons(&f.setup.home, &f.setup.data, &manifest, &mut summaries);
+    assert!(summaries[0].old_copy);
 }
 
 #[test]
@@ -1606,10 +1619,7 @@ fn ux_skill_42_wenlan_plugin_and_muse_bundle_copy_are_one_shared_skill_row() {
             no_claude_plugin[0].reason.as_deref(),
             no_claude_plugin[0].set_by.as_ref()
         ),
-        (
-            Some(super::super::share::WENLAN_OWN_SKILL_REASON),
-            Some(&wenlan_types::held_skills::SkillSetBy::Wenlan)
-        )
+        (None, Some(&wenlan_types::held_skills::SkillSetBy::Wenlan))
     );
     assert_eq!(
         no_claude_plugin[0]
@@ -1808,11 +1818,7 @@ fn ux_skill_42_kimi_unmarked_copy_does_not_count_as_delivered() {
         .find(|skill| skill.name == "brief")
         .unwrap();
     assert!(!brief.shared, "an unmarked copy is not Wenlan delivery");
-    // The tile says how Wenlan's own skill reaches a tool, not a sync.
-    assert_eq!(
-        brief.reason.as_deref(),
-        Some(super::super::share::WENLAN_OWN_SKILL_REASON)
-    );
+    assert!(brief.reason.is_none());
     let mut fresh = Vec::new();
     add_observed_wenlan_skills(home.path(), None, None, &managed, &mut fresh);
     assert!(fresh.iter().all(|skill| skill.summary.name != "brief"));

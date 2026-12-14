@@ -661,6 +661,7 @@ fn one_skill(
             delivered: None,
             shared: false,
             reason: None,
+            old_copy: false,
             only_tool_id: None,
             only_tool: None,
             withheld: false,
@@ -695,6 +696,7 @@ fn withheld_skill(
             delivered: None,
             shared: false,
             reason: Some(reason.into()),
+            old_copy: false,
             only_tool_id: None,
             only_tool: None,
             withheld: true,
@@ -954,6 +956,7 @@ fn place_on_disk_at(
             skill.scope = HeldSkillScope::Every;
         }
         if !skill.shared && !managed.is_empty() {
+            let previous_reason = skill.reason.clone();
             // Only a skill kept for every tool is copied to the rest by a
             // sync; one the setup holds for some tools stays where it is.
             let some_tools_only = adopted.is_some_and(|held| !held.shared);
@@ -981,7 +984,11 @@ fn place_on_disk_at(
             // Wenlan's own skills reach a tool when it is connected, never
             // by a sync or a share.
             if owned.is_some() {
-                skill.reason = Some(super::share::WENLAN_OWN_SKILL_REASON.into());
+                if skill.store == HeldSkillStore::Builtin {
+                    skill.reason = previous_reason;
+                } else {
+                    skill.reason = Some(super::share::WENLAN_OWN_SKILL_REASON.into());
+                }
                 skill.set_by = Some(SkillSetBy::Wenlan);
             }
         }
@@ -1101,9 +1108,12 @@ pub(super) fn stated_reasons(
             && copies.all(super::share::is_old_wenlan_copy)
         {
             summary.reason = Some(super::share::OLD_WENLAN_COPY_REASON.into());
+            summary.old_copy = true;
         }
-        if summary.store == HeldSkillStore::Builtin && summary.reason.is_none() {
-            summary.reason = Some(super::share::WENLAN_OWN_SKILL_REASON.into());
+        if summary.store == HeldSkillStore::Builtin
+            && summary.reason.as_deref() == Some(super::share::WENLAN_OWN_SKILL_REASON)
+        {
+            summary.reason = None;
         }
     }
 }

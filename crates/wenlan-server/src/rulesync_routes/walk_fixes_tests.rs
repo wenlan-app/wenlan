@@ -220,6 +220,7 @@ fn old_wenlan_distill_tile_says_it_can_be_removed() {
         .find(|skill| skill.name == "distill")
         .unwrap();
     assert!(!tile.withheld);
+    assert!(tile.old_copy);
     assert_eq!(
         tile.reason.as_deref(),
         Some(super::share::OLD_WENLAN_COPY_REASON)
