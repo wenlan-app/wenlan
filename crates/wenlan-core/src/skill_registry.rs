@@ -410,29 +410,58 @@ pub fn front_matter_field(skill_md: &str, field: &str) -> Option<String> {
     yaml.get(field)?.as_str().map(|s| s.trim().to_string())
 }
 
-/// Whether a SKILL.md's front matter, read as YAML the way AI tools read it,
-/// may carry hooks or tool permissions: it names `hooks`, `allowed-tools` or
-/// `allowed_tools`, or it is there but cannot be read as a plain mapping.
-/// No front matter at all is `false`.
+/// Header fields a plain skill may carry. Anything else (hooks, tool
+/// permissions, YAML merge keys, nested settings) is for the person to see.
+const PLAIN_HEADER_FIELDS: &[&str] = &[
+    "name",
+    "description",
+    "license",
+    "version",
+    "when_to_use",
+    "argument-hint",
+    "model",
+    "disable-model-invocation",
+    "user-invocable",
+];
+
+/// A SKILL.md's front matter: the lines between an opening `---` line and the
+/// next line that is exactly `---`. `None` when the text has no header.
+pub fn front_matter_text(skill_md: &str) -> Option<&str> {
+    let text = without_leading_bom(skill_md).trim_start();
+    let rest = text.strip_prefix("---")?;
+    let rest = rest
+        .strip_prefix("\r\n")
+        .or_else(|| rest.strip_prefix('\n'))?;
+    let mut at = 0;
+    for line in rest.split_inclusive('\n') {
+        if line.trim_end() == "---" {
+            return Some(&rest[..at]);
+        }
+        at += line.len();
+    }
+    Some(rest)
+}
+
+/// Whether a SKILL.md's front matter may make a tool run something: it is
+/// not a plain mapping of the fields a plain skill carries to plain values.
+/// Hooks, tool permissions, merge keys and anything unreadable count. No
+/// header at all is `false`.
 pub fn front_matter_may_run(skill_md: &str) -> bool {
-    let Some(rest) = without_leading_bom(skill_md)
-        .trim_start()
-        .strip_prefix("---")
-    else {
+    let Some(header) = front_matter_text(skill_md) else {
         return false;
     };
-    let Some(end) = rest.find("\n---") else {
-        return false;
-    };
-    match serde_yaml::from_str::<serde_yaml::Value>(&rest[..end]) {
-        Ok(serde_yaml::Value::Mapping(map)) => map.keys().any(|key| {
-            !matches!(key, serde_yaml::Value::String(_))
+    match serde_yaml::from_str::<serde_yaml::Value>(header) {
+        Ok(serde_yaml::Value::Mapping(map)) => map.iter().any(|(key, value)| {
+            !key.as_str()
+                .is_some_and(|key| PLAIN_HEADER_FIELDS.contains(&key))
                 || matches!(
-                    key.as_str(),
-                    Some("hooks" | "allowed-tools" | "allowed_tools")
+                    value,
+                    serde_yaml::Value::Mapping(_)
+                        | serde_yaml::Value::Sequence(_)
+                        | serde_yaml::Value::Tagged(_)
                 )
         }),
-        Ok(serde_yaml::Value::Null) => false,
+        Ok(serde_yaml::Value::Null) => !header.trim().is_empty(),
         _ => true,
     }
 }

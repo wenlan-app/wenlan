@@ -464,11 +464,6 @@ fn inline_command(squeezed: &str) -> bool {
             || word.starts_with('/')
                 && word[1..].contains('/')
                 && (at == 0 || matches!(words[at - 1], "$" | "&&" | "||" | "|" | "sudo" | "exec"))
-    }) || squeezed.split("`/").skip(1).any(|rest| {
-        // Inline code that is an absolute program path (`` `/opt/x/run` ``).
-        rest.split(['`', ' '])
-            .next()
-            .is_some_and(|path| path.contains('/'))
     })
 }
 
@@ -978,7 +973,12 @@ pub(super) fn suggest_on(
                 status = WebSuggestionStatus::Accepted;
             }
             // The text is the skill as it already is: the card went away.
-            Ok(None) => status = WebSuggestionStatus::Accepted,
+            Ok(None) => {
+                told = Some(format!(
+                    "{name} already reads this way, so nothing changed."
+                ));
+                status = WebSuggestionStatus::Accepted;
+            }
             Err(_) => {}
         }
     }

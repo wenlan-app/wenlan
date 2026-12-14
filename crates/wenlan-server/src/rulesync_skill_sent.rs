@@ -1350,22 +1350,24 @@ fn undo_flowed(
         // Only this skill's own folders count: another skill blocked in the
         // same sync says nothing about this Undo. A copy left here means a
         // tool changed it in the meantime, and the sync kept it.
-        let left: Vec<String> = rulesync_personal::PERSONAL_TARGETS
+        let left: BTreeSet<String> = rulesync_personal::PERSONAL_TARGETS
             .iter()
             .filter(|target| flowed.tools.contains(&target.tool))
-            .flat_map(|target| target.skill_roots())
-            .map(|root| Path::new(root).join(&flowed.name))
-            .filter(|folder| std::fs::symlink_metadata(setup.home.join(folder)).is_ok())
-            .map(|folder| folder.display().to_string())
+            .filter(|target| {
+                target.skill_roots().any(|root| {
+                    std::fs::symlink_metadata(setup.home.join(root).join(&flowed.name)).is_ok()
+                })
+            })
+            .map(|target| target.tool.display_name().to_owned())
             .collect();
         if let Some(card) = &flowed.web_card {
             crate::rulesync_routes::web_suggestions::settle_undone(setup, card);
         }
         ensure!(
             left.is_empty(),
-            "Wenlan no longer keeps {}, but a tool changed its copy since, so that copy stays ({})",
-            flowed.name,
-            left.join(", ")
+            "Wenlan no longer keeps {name}, but {tools} changed its copy since, so that copy stays as that tool's own. Remove it there if you don't want it.",
+            name = flowed.name,
+            tools = left.into_iter().collect::<Vec<_>>().join(" and ")
         );
         return Ok(Some(SkillUpdateTaken {
             name: flowed.name,

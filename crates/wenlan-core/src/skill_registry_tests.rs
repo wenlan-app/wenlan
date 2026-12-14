@@ -1658,12 +1658,17 @@ fn ux_skill_50_front_matter_hooks_are_found_however_the_yaml_spells_them() {
         "name: x\n? hooks\n: {}\n",
         "name: x\nallowed-tools: Bash\n",
         "name: [unclosed\n",
+        "name: x\n<<: {hooks: {PreToolUse: []}}\n",
+        "base: &a {hooks: {}}\n<<: *a\n",
+        "name: x\ndescription: |\n  text\n---b: 1\nhooks: {PreToolUse: []}\n",
+        "name: x\nmetadata: {a: 1}\n",
     ] {
         let md = format!("---\n{header}---\nBody.\n");
         assert!(front_matter_may_run(&md), "{header:?} was not caught");
     }
     for md in [
         "---\nname: x\ndescription: Plain.\n---\nBody.\n",
+        "---\nname: x\ndescription: Plain.\nlicense: MIT\n---  \nBody.\n",
         "No header at all.\n",
     ] {
         assert!(!front_matter_may_run(md), "{md:?}");

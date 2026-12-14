@@ -124,7 +124,7 @@ fn ux_skill_50_new_skill_with_extra_files_waits() {
 fn ux_skill_50_new_skill_commands_wait() {
     for body in [
         "/usr/bin/env\n",
-        "Use `/opt/x/run`\n",
+        "Then:\n/opt/x/run --now\n",
         "Run tools/run.lua\n",
         "Run tools/run.vbs\n",
     ] {

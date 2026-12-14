@@ -526,11 +526,7 @@ pub(super) fn adds_a_command(before: &SkillFiles, after: &SkillFiles) -> bool {
         std::str::from_utf8(bytes).unwrap_or_default()
     }
     fn header(text: &str) -> &str {
-        text.trim_start_matches('\u{feff}')
-            .trim_start()
-            .strip_prefix("---")
-            .and_then(|rest| rest.split_once("\n---"))
-            .map_or("", |(header, _)| header)
+        wenlan_core::skill_registry::front_matter_text(text).unwrap_or_default()
     }
     after.iter().any(|(path, bytes)| {
         let new = text(bytes);
