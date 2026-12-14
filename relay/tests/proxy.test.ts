@@ -506,6 +506,7 @@ test('skills are read only through a whole-library write grant', async () => {
     ['read_skill', {}],
     ['read_skill', { name: 'release-notes' }],
     ['save_skill', { name: 'release-notes', description: 'Write release notes.', body: 'Group by area.' }],
+    ['withdraw_skill', { names: ['release-notes'] }],
   ] as const) {
     assert.deepEqual(await statusOf(wholeWrite, wholeRoute, name, args), { status: 200, forwarded: 1 });
     assert.deepEqual(await statusOf({ ...wholeWrite, scopes: ['wenlan:query'] }, wholeRoute, name, args), { status: 403, forwarded: 0 });

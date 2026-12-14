@@ -1016,7 +1016,7 @@ async fn whole_library_reports_star_and_keeps_the_space_argument() {
             "{profile}: {instructions}"
         );
         assert_eq!(
-            instructions.contains("wrote or approved every line"),
+            instructions.contains("rules the person keeps for all their AI tools"),
             rules_ride
         );
         if rules_ride {
@@ -1027,7 +1027,7 @@ async fn whole_library_reports_star_and_keeps_the_space_argument() {
             );
             assert!(first.contains("read_personal_rules"), "{first}");
             assert!(first.chars().count() <= 170, "{first}");
-            assert!(instructions.contains("wrote or approved every line"));
+            assert!(instructions.contains("rules the person keeps for all their AI tools"));
         }
         let notified = client
             .post(format!("{base}/mcp"))

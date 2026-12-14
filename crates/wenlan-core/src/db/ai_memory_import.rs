@@ -20,6 +20,8 @@ use crate::WenlanError;
 const FOLLOW_KEY: &str = "ai_memory_import_v1";
 /// Set once the person was told that following brought something in.
 const TOLD_KEY: &str = "ai_memory_told_v1";
+pub const HOLD_RULE: u32 = 1;
+
 /// The ledger's source id in `source_sync_state`.
 pub(crate) const LEDGER: &str = "ai-memory";
 
@@ -94,6 +96,8 @@ pub enum Decided {
     Conflict {
         #[serde(default)]
         held: Option<String>,
+        #[serde(default)]
+        rule: u32,
     },
     /// Kept, but Wenlan's own checks refused to store it (too short to be
     /// a memory, for one).
@@ -127,6 +131,7 @@ pub(super) fn conflict_ledger_value(file: &str, source_id: &str) -> Result<Strin
         f: file.to_string(),
         d: Decided::Conflict {
             held: Some(source_id.to_string()),
+            rule: HOLD_RULE,
         },
         g: false,
     })
@@ -520,7 +525,7 @@ impl MemoryDB {
         let still_held: Vec<String> = others
             .iter()
             .filter_map(|row| match &row.decided {
-                Decided::Conflict { held: Some(id) } => Some(id.clone()),
+                Decided::Conflict { held: Some(id), .. } => Some(id.clone()),
                 _ => None,
             })
             .collect();
@@ -537,13 +542,13 @@ impl MemoryDB {
         // A hold this tool's note made and another tool's note keeps: its
         // reason may still name this tool, so it names the one left.
         for row in &mine {
-            let Decided::Conflict { held: Some(id) } = &row.decided else {
+            let Decided::Conflict { held: Some(id), .. } = &row.decided else {
                 continue;
             };
             let Some(other) = others.iter().find_map(|o| match &o.decided {
-                Decided::Conflict { held: Some(held) } if held == id => {
-                    crate::ai_memory_import::key_tool(&o.key)
-                }
+                Decided::Conflict {
+                    held: Some(held), ..
+                } if held == id => crate::ai_memory_import::key_tool(&o.key),
                 _ => None,
             }) else {
                 continue;
@@ -602,7 +607,7 @@ impl MemoryDB {
         keep_held: &[String],
     ) -> Result<usize, WenlanError> {
         for row in rows {
-            if let Decided::Conflict { held: Some(id) } = &row.decided {
+            if let Decided::Conflict { held: Some(id), .. } = &row.decided {
                 if !keep_held.contains(id) {
                     self.release_hold(id).await?;
                 }

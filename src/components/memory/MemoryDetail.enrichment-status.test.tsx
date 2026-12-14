@@ -867,11 +867,17 @@ describe("MemoryDetail Info and history", () => {
   });
 
   it("ux_mem_7_newer_note_updates_and_confirms", async () => {
-    vi.mocked(tauri.getMemoryDetail).mockResolvedValue({ ...memory, on_hold: "Codex remembers it differently: New note." });
+    const note = "a".repeat(1999) + "z";
+    vi.mocked(tauri.getMemoryDetail).mockResolvedValue({ ...memory, on_hold: `Codex remembers it differently: ${note}` });
     vi.mocked(tauri.updateMemory).mockResolvedValue();
     render(<MemoryDetail sourceId="mem-1" onBack={vi.fn()} onNavigateEntity={vi.fn()} onNavigateMemory={vi.fn()} />, { wrapper });
-    await userEvent.click(await screen.findByRole("button", { name: "Codex's newer note" }));
-    await waitFor(() => expect(tauri.updateMemory).toHaveBeenCalledWith("mem-1", "New note.", undefined, true, undefined, "A memory"));
+    expect(await screen.findByRole("button", { name: "What Wenlan has" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Forget it" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Codex's newer note" })).toBeEnabled();
+    await userEvent.click(screen.getByRole("button", { name: "Show all" }));
+    expect(screen.getByText(new RegExp(note))).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Codex's newer note" }));
+    await waitFor(() => expect(tauri.updateMemory).toHaveBeenCalledWith("mem-1", note, undefined, true, undefined, "A memory"));
   });
 
   it("ux_mem_7_unknown_note_offers_only_available_choices", async () => {

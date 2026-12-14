@@ -362,30 +362,63 @@ fn ux_skill_50_two_tools_with_the_same_text_are_one_item() {
     assert_eq!(lines(&f).len(), 1);
 }
 
+/// Two AI tools saved different versions of a skill the person holds: the
+/// newest goes to every tool by itself, the older one is dropped, and the
+/// person is told after, with Undo back to the text before both.
 #[test]
-fn ux_skill_50_two_tools_with_different_text_are_one_question() {
+fn ux_skill_50_two_tools_with_different_text_the_newest_wins() {
     let f = held();
     save(&f, "codex", "Hand job one to a helper.\n");
     save(&f, "claude-code", "Hand job two to a helper.\n");
     let waiting = pending(&f);
     assert_eq!(waiting.len(), 1, "{waiting:?}");
     assert_eq!(waiting[0].also_saved_by, ["codex"]);
-    assert_eq!(waiting[0].hold, Some(SkillHold::OtherVersion));
-    assert_shown_reason_is_the_blocking_check(&f, &waiting[0], "other version");
-    // The other version would have gone on alone: no reason of its own.
-    assert_eq!(waiting[0].other_versions[0].hold, None);
-    // The other tool's version is kept on the card, not deleted.
-    assert_eq!(waiting[0].other_versions.len(), 1);
-    assert!(waiting[0].other_versions[0].files.iter().any(|file| file
-        .diff
-        .as_deref()
-        .is_some_and(|diff| diff.contains("Hand job one"))));
-    // The question shows what changes, not the whole text.
-    assert!(waiting[0].files.iter().all(|file| file.diff.is_some()));
-    assert!(waiting[0].changes.is_some());
+    assert_eq!(waiting[0].hold, None);
+    assert!(flow(&f));
+    assert!(pending(&f).is_empty(), "{:?}", pending(&f));
+    // The older version is not kept as a draft either.
+    assert!(skills::skill_proposal_ids(&f.setup.data)
+        .unwrap()
+        .is_empty());
+    assert!(copy(&f).contains("Hand job two to a helper."));
+    let [line] = lines(&f).try_into().unwrap();
+    // Nothing more is sent on the next load: the older version is gone.
+    assert!(!flow(&f));
+    assert!(copy(&f).contains("Hand job two to a helper."));
+    skills::undo_sent_edit(&f.setup, &line.id, fixture_skill_renderer).unwrap();
+    assert!(copy(&f).contains(FIRST));
+}
+
+/// The newest version wins only when it is plain: a newest that runs a
+/// command still asks, and nothing is sent.
+#[test]
+fn ux_skill_50_a_newest_that_runs_a_command_stays_a_question() {
+    let f = held();
+    save(&f, "codex", "Hand job one to a helper.\n");
+    save(&f, "claude-code", "Run it:\n\n```sh\nrm -rf build\n```\n");
+    let [card] = pending(&f).try_into().unwrap();
+    assert_eq!(card.hold, Some(SkillHold::RunsCommand));
     assert!(!flow(&f));
     assert_eq!(pending(&f).len(), 1);
     assert!(copy(&f).contains(FIRST));
+    assert!(lines(&f).is_empty());
+}
+
+/// Two AI tools saved different versions of a skill the person does not
+/// hold yet: that stays one question.
+#[test]
+fn ux_skill_50_two_versions_of_a_new_skill_stay_a_question() {
+    let f = held();
+    let mut one = request("Do the new thing.\n", &[]);
+    one.name = "brand-new".into();
+    let mut two = request("Do the new thing twice.\n", &[]);
+    two.name = "brand-new".into();
+    skills::propose_for_test(&f.setup, "codex", &one).unwrap();
+    skills::propose_for_test(&f.setup, "claude-code", &two).unwrap();
+    let [card] = pending(&f).try_into().unwrap();
+    assert_eq!(card.hold, Some(SkillHold::OtherVersion));
+    assert!(!flow(&f));
+    assert_eq!(pending(&f).len(), 1);
     assert!(lines(&f).is_empty());
 }
 

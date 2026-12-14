@@ -147,6 +147,8 @@ export default function MemoryDetail({
   const exampleWiki = useExampleWikiActive();
   const documentToolsHost = useContext(WorkspaceDocumentToolsHostContext);
   const queryClient = useQueryClient();
+  const [holdExpanded, setHoldExpanded] = useState(false);
+  useEffect(() => setHoldExpanded(false), [sourceId]);
   const [contentBusy, setContentBusy] = useState(false);
   const [revisionPending, setRevisionPending] = useState(false);
   const [revisionError, setRevisionError] = useState(false);
@@ -464,7 +466,7 @@ export default function MemoryDetail({
           <section className="memory-detail-reading reading-surface" aria-live="polite">
             <p className="memory-detail-on-hold">{t("memoryDetail.holdForgot")}</p>
             <div className="memory-detail-hold-actions">
-              <button type="button" className="page-editor-action" disabled={restoreMutation.isPending} onClick={() => restoreMutation.mutate()}>{t("memoryDetail.holdUndo")}</button>
+              <button type="button" className="page-editor-action" disabled={restoreMutation.isPending} onClick={() => restoreMutation.mutate()}>{t(restoreMutation.isPending ? "memoryDetail.holdRestoring" : "memoryDetail.holdUndo")}</button>
             </div>
             {restoreMutation.isError && <p role="alert">{t("memoryDetail.holdFailed")}</p>}
           </section>
@@ -505,10 +507,15 @@ export default function MemoryDetail({
   // confirm as theirs (UX-ADD-4).
   const isConversationText = memory.conversation_text === true;
   const disagreement = memory.on_hold ? toolDisagreement(memory.on_hold) : null;
-  // The importer stores at most 200 characters. A 200-character note may be
+  // Older imports cut at 200 characters. Such a note may be
   // only a preview and cannot safely replace the full memory.
   const newerNote = disagreement?.quote.trim() ? disagreement.quote : "";
-  const newerIsPreview = Array.from(newerNote).length >= 200;
+  const newerIsPreview = Array.from(newerNote).length === 200;
+  const noteChars = Array.from(newerNote);
+  const previewChars = Array.from(newerNote.split("\n").slice(0, 5).join("\n")).slice(0, 400);
+  const noteShortened = noteChars.length > 400 || newerNote.split("\n").length > 5;
+  const visibleNote = noteShortened && !holdExpanded ? `${previewChars.join("").trimEnd()}…` : newerNote;
+  const forgetting = holdMutation.isPending && holdMutation.variables?.choice === "neither";
   const decidingHold = contentBusy || revisionPending || confirmMutation.isPending || deleteMutation.isPending || holdMutation.isPending;
   function decideHold(choice: "newer" | "current" | "neither") {
     if (memory?.on_hold) {
@@ -638,14 +645,16 @@ export default function MemoryDetail({
           {disagreement ? <>
             <p className="memory-detail-hold-heading">{t("memoryDetail.holdDisagreement", { tool: disagreement.tool })}</p>
             <p>{t("memoryDetail.holdWenlanHas")}</p>
-            <p>{t(newerNote ? newerIsPreview ? "memoryDetail.holdToolPreview" : "memoryDetail.holdToolSays" : "memoryDetail.holdToolUnknown", { tool: disagreement.tool })}{newerNote && !newerIsPreview && newerNote.split(/(`[^`\n]+`)/u).map((part, index) => index % 2 ? <code key={index} className="memory-detail-inline-code">{part.slice(1, -1)}</code> : part)}</p>
+            <p>{t(newerNote ? newerIsPreview ? "memoryDetail.holdToolPreview" : "memoryDetail.holdToolSays" : "memoryDetail.holdToolUnknown", { tool: disagreement.tool })}{newerNote && !newerIsPreview && visibleNote.split(/(`[^`\n]+`)/u).map((part, index) => index % 2 ? <code key={index} className="memory-detail-inline-code">{part.slice(1, -1)}</code> : part)}</p>
             <p>{t("memoryDetail.holdChoose")}</p>
           </> : <p><HoldReason reason={memory.on_hold} /></p>}
           <div className="memory-detail-hold-actions">
+            {disagreement && newerNote && !newerIsPreview && noteShortened && <button type="button" className="page-editor-action" onClick={() => setHoldExpanded(!holdExpanded)}>{t(holdExpanded ? "memoryDetail.holdShowLess" : "memoryDetail.holdShowAll")}</button>}
             {disagreement && newerNote && !newerIsPreview && <button type="button" className="page-editor-action" disabled={exampleWiki || decidingHold} onClick={() => decideHold("newer")}>{t("memoryDetail.holdNewer", { tool: disagreement.tool })}</button>}
             <button type="button" className="page-editor-action" disabled={exampleWiki || decidingHold} onClick={() => decideHold("current")}>{t("memoryDetail.holdCurrent")}</button>
-            <button type="button" className="page-editor-action" disabled={exampleWiki || decidingHold} onClick={() => decideHold("neither")}>{t("memoryDetail.holdNeither")}</button>
+            <button type="button" className="page-editor-action" disabled={exampleWiki || decidingHold} onClick={() => decideHold("neither")}>{t(forgetting ? "memoryDetail.holdForgetting" : "memoryDetail.holdNeither")}</button>
           </div>
+          {forgetting && <p role="status" className="sr-only">{t("memoryDetail.holdForgetting")}</p>}
         </div>}
         {holdMutation.isError && <p role="alert">{t("memoryDetail.holdFailed")}</p>}
         {memory.memory_type === "recap" ? (
