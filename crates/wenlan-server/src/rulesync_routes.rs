@@ -2562,12 +2562,35 @@ fn share_held_skills(
                 .master
                 .skills
                 .into_iter()
-                .map(|skill| skill.name)
+                .filter(|skill| !share::is_old_wenlan_copy(skill))
+                .map(|skill| skill.name.clone())
                 .collect()
         })
         .unwrap_or_default();
     let mut elsewhere = Vec::new();
     for name in names {
+        if !held.contains(&name)
+            && setup
+                .load_if_present()
+                .ok()
+                .flatten()
+                .is_some_and(|manifest| {
+                    manifest
+                        .master
+                        .skills
+                        .iter()
+                        .any(|skill| skill.name == name && share::is_old_wenlan_copy(skill))
+                })
+        {
+            result.failed.push((
+                name.clone(),
+                format!(
+                    "{name} stays where it is: {}",
+                    share::OLD_WENLAN_COPY_REASON
+                ),
+            ));
+            continue;
+        }
         // The person kept a skill the setup holds in one tool from its card,
         // and now wants it in all: that choice no longer holds it back.
         if kept_for.contains_key(&name) && held.contains(&name) {
@@ -2792,13 +2815,21 @@ fn skill_holders_in(
                 .master
                 .skills
                 .iter()
-                .find(|held| &held.name == name);
+                .find(|held| &held.name == name && !share::is_old_wenlan_copy(held));
             let holds = |folder: &Path| home.join(folder).join("SKILL.md").is_file();
             let tools = PERSONAL_TARGETS
                 .iter()
                 .filter(|target| manifest.master.enrolls_target(target.id))
                 .filter(|target| {
-                    target
+                    (!manifest.master.skills.iter().any(|held| {
+                        &held.name == name
+                            && share::is_old_wenlan_copy(held)
+                            && held.targets.contains(target.id)
+                    }) || manifest.master.skills.iter().any(|held| {
+                        &held.name == name
+                            && !share::is_old_wenlan_copy(held)
+                            && held.targets.contains(target.id)
+                    })) && target
                         .skill_roots()
                         .any(|root| holds(&Path::new(root).join(name)))
                         || adopted
@@ -4563,6 +4594,16 @@ impl Setup {
             manifest.rule_origins_tracked = true;
             manifest.imported_rule_paths = adoption.imported_rule_paths;
         }
+        // A folder taken in on purpose is no longer left alone, and an old
+        // key note about it goes too.
+        let taken = |path: &Path| {
+            adoption
+                .skill_locations
+                .keys()
+                .any(|folder| path.starts_with(folder))
+        };
+        manifest.unmanaged_skills.retain(|path| !taken(path));
+        manifest.credentials.skills.retain(|path, _| !taken(path));
         let mut skipped = adoption.skipped.into_keys().collect::<BTreeSet<_>>();
         let skipped_skills = !skipped.is_empty();
         let mut skipped_personal: BTreeMap<_, _> = adoption
@@ -5021,8 +5062,16 @@ impl Setup {
                     .get(&op.path)
                     .is_some_and(|record| is_rule_or_skill(&record.kind))
             {
+                let has_key = |snap| {
+                    storage::path_snapshot_has_credentials(
+                        manifest,
+                        &op.path,
+                        snap,
+                        Some(&self.home),
+                    )
+                };
                 ensure!(
-                    !snapshot_has_credentials(&op.seen) && !snapshot_has_credentials(&op.desired),
+                    !has_key(&op.seen) && !has_key(&op.desired),
                     "{}",
                     credential_note(&op.path)
                 );
@@ -5614,7 +5663,12 @@ impl Setup {
                         .delivered
                         .get(&path)
                         .is_some_and(|record| is_rule_or_skill(&record.kind))
-                        && snapshot_has_credentials(&current) =>
+                        && storage::path_snapshot_has_credentials(
+                            manifest,
+                            &path,
+                            &current,
+                            Some(&self.home),
+                        ) =>
                 {
                     block_path(result, &path, Code::RestoreBlocked, credential_note(&path));
                     continue;
@@ -7872,7 +7926,7 @@ impl Setup {
             .master
             .skills
             .iter()
-            .filter(|skill| skill.name == name)
+            .filter(|skill| skill.name == name && !share::is_old_wenlan_copy(skill))
             .flat_map(|skill| skill.locations.values().flatten())
             .filter(|folder| removed.contains(*folder))
             .cloned()
@@ -8965,10 +9019,11 @@ fn render_personal_skills<'a>(
     let mut staged = BTreeMap::new();
     let mut candidates = Vec::new();
     for (name, files) in sources {
-        if let Some((path, _)) = files
-            .iter()
-            .find(|(_, bytes)| contains_credential_bytes(bytes))
-        {
+        let marker = files.get(Path::new(".wenlan-managed")).map(Vec::as_slice);
+        if let Some((path, _)) = files.iter().find(|(path, bytes)| {
+            contains_credential_bytes(bytes)
+                && !wenlan_core::rulesync_adopt::shipped_bundle_resolver(path, bytes, marker)
+        }) {
             bail!("{}", credential_note(&Path::new(name).join(path)));
         }
         let source = files

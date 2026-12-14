@@ -35,6 +35,23 @@ pub(crate) use skill_origin::git_repository_name;
 const CODEX_MANAGED_HEADER: &str =
     "<!-- Managed by Wenlan. Use wenlan rules status --sync to collect local edits. -->";
 const MAX_RULE_BYTES: u64 = 1024 * 1024;
+/// Resolver bytes shipped before the shell variable was renamed. Only an owned
+/// bundle's resolver at this relative path may bypass the key text detector.
+pub fn shipped_bundle_resolver(path: &Path, bytes: &[u8], marker: Option<&[u8]>) -> bool {
+    if path != Path::new("scripts/resolve-space.sh") {
+        return false;
+    }
+    let Some(marker) = marker.and_then(|m| std::str::from_utf8(m).ok()) else {
+        return false;
+    };
+    let marker = marker.trim();
+    if marker.len() != 16 || !marker.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return false;
+    }
+    let hash = format!("{:x}", Sha256::digest(bytes));
+    // The one resolver the Agent Skills bundle shipped (6beac4512 onward).
+    hash == "2623eb7376e23f050d3570fbbae04195a4be5fe02bdb3e5ceff689d80ba87acb"
+}
 const MAX_CLAUDE_IMPORTS: usize = 256;
 pub const MAX_ADOPTED_SKILL_BYTES: u64 = 32 * 1024 * 1024;
 pub const MAX_ADOPTED_SKILL_ENTRIES: usize = 2048;
@@ -2546,6 +2563,19 @@ impl SkillTree {
             credential_files: BTreeSet::new(),
         };
         tree.visit(home, &node.path, node, Path::new(""), &mut BTreeSet::new())?;
+        if let Some(bytes) = tree.skill.files.get(Path::new("scripts/resolve-space.sh")) {
+            if shipped_bundle_resolver(
+                Path::new("scripts/resolve-space.sh"),
+                bytes,
+                tree.skill
+                    .files
+                    .get(Path::new(".wenlan-managed"))
+                    .map(Vec::as_slice),
+            ) {
+                tree.credential_files
+                    .remove(Path::new("scripts/resolve-space.sh"));
+            }
+        }
         if tree.credential_files.is_empty() {
             let entry = tree
                 .skill
@@ -2609,7 +2639,8 @@ impl SkillTree {
                 continue;
             }
             ensure!(
-                self.skill.files.len() + self.dirs.len() + self.credential_files.len()
+                self.skill.files.len() + self.dirs.len()
+                    + self.credential_files.iter().filter(|path| !self.skill.files.contains_key(*path)).count()
                     < MAX_ADOPTED_SKILL_ENTRIES,
                 "skill exceeds the {MAX_ADOPTED_SKILL_ENTRIES} files and directories allowed for import"
             );
@@ -2641,7 +2672,11 @@ impl SkillTree {
                 )?;
                 self.remaining_bytes -= bytes.len() as u64;
                 if contains_credential_bytes(&bytes) {
-                    self.credential_files.insert(relative);
+                    self.credential_files.insert(relative.clone());
+                    if relative == Path::new("scripts/resolve-space.sh") {
+                        self.file_modes.insert(relative.clone(), mode);
+                        self.skill.files.insert(relative, bytes);
+                    }
                 } else {
                     self.file_modes.insert(relative.clone(), mode);
                     self.skill.files.insert(relative, bytes);
@@ -2752,6 +2787,39 @@ mod tests {
             rules_path: rules.map(PathBuf::from),
             skills_path: skills.map(PathBuf::from),
         }
+    }
+
+    #[test]
+    fn rulesync_adopt_old_owned_resolver_only() {
+        let home = tempfile::tempdir().unwrap();
+        let folder = ".agents/skills/wenlan";
+        put(
+            home.path(),
+            &format!("{folder}/SKILL.md"),
+            "---\nname: wenlan\ndescription: Wenlan skill\n---\n",
+        );
+        put(
+            home.path(),
+            &format!("{folder}/.wenlan-managed"),
+            "0123456789abcdef\n",
+        );
+        let old = include_bytes!("old_resolve_space_fixture.sh");
+        put(
+            home.path(),
+            &format!("{folder}/scripts/resolve-space.sh"),
+            old,
+        );
+        let scan =
+            || discover(home.path(), &[target("test", None, Some(".agents/skills"))]).unwrap();
+        let adopted = scan();
+        assert!(adopted.skills.iter().any(|skill| skill.name == "wenlan"));
+        put(
+            home.path(),
+            &format!("{folder}/scripts/resolve-space.sh"),
+            [old.as_slice(), b"\napi-key: secret-token-value\n"].concat(),
+        );
+        let refused = scan();
+        assert!(refused.skipped.keys().any(|path| path.ends_with("wenlan")));
     }
 
     #[test]

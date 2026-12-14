@@ -38,6 +38,12 @@ fn adopted(name: &str, shared: bool, targets: &[&str], body: &str) -> AdoptedSki
     }
 }
 
+fn shipped_brief(target: &str) -> AdoptedSkill {
+    let body =
+        std::str::from_utf8(include_bytes!("../../../../plugin/skills/brief/SKILL.md")).unwrap();
+    adopted("brief", false, &[target], body)
+}
+
 #[test]
 fn ux_skill_42_canonical_named_copy_does_not_hide_personal_skill() {
     let mut own = adopted("brief", true, &["musecode"], &skill_md("brief", "Wenlan"));
@@ -61,7 +67,7 @@ fn ux_skill_42_canonical_named_copy_does_not_hide_personal_skill() {
         names(&held),
         [
             ("brief", HeldSkillStore::Personal),
-            ("wenlan-brief", HeldSkillStore::Personal)
+            ("wenlan-brief", HeldSkillStore::Builtin)
         ]
     );
     assert!(read_one(&held, "brief", None)
@@ -72,6 +78,268 @@ fn ux_skill_42_canonical_named_copy_does_not_hide_personal_skill() {
         .unwrap()
         .text
         .contains("Wenlan"));
+}
+
+#[test]
+fn old_wenlan_brief_folds_but_own_brief_stays_personal() {
+    let old = shipped_brief("codexcli");
+    let own = adopted(
+        "brief",
+        false,
+        &["claudecode"],
+        &skill_md("brief", "My notes"),
+    );
+    let held = held_skills(
+        &[old, own],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    assert_eq!(
+        names(&held),
+        [
+            ("brief", HeldSkillStore::Personal),
+            ("wenlan-brief", HeldSkillStore::Builtin)
+        ]
+    );
+    assert!(
+        held.iter()
+            .find(|skill| skill.summary.name == "wenlan-brief")
+            .unwrap()
+            .wenlan_owned
+    );
+    assert!(
+        !held
+            .iter()
+            .find(|skill| skill.summary.name == "brief")
+            .unwrap()
+            .wenlan_owned
+    );
+    assert_eq!(
+        held.iter()
+            .find(|skill| skill.summary.name == "wenlan-brief")
+            .unwrap()
+            .summary
+            .store,
+        HeldSkillStore::Builtin
+    );
+}
+
+#[test]
+fn old_marked_bundle_resolver_is_listed_as_a_builtin_skill() {
+    let mut old = adopted(
+        "wenlan",
+        false,
+        &["claudecode"],
+        &skill_md("wenlan", "Wenlan memory skill"),
+    );
+    old.files.insert(
+        PathBuf::from(".wenlan-managed"),
+        b"0123456789abcdef".to_vec(),
+    );
+    old.files.insert(
+        PathBuf::from("scripts/resolve-space.sh"),
+        include_bytes!("../../../wenlan-core/src/old_resolve_space_fixture.sh").to_vec(),
+    );
+    assert!(crate::rulesync_routes::share::is_old_wenlan_copy(&old));
+
+    let held = held_skills(
+        &[old],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+
+    assert_eq!(names(&held), [("wenlan", HeldSkillStore::Builtin)]);
+}
+
+#[test]
+fn a_personal_review_that_mentions_wenlan_stays_personal() {
+    let own = adopted(
+        "review",
+        false,
+        &["codexcli"],
+        &skill_md("review", "Review Wenlan PRs"),
+    );
+    assert!(!crate::rulesync_routes::share::is_old_wenlan_copy(&own));
+    let held = held_skills(
+        &[own],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+
+    assert_eq!(names(&held), [("review", HeldSkillStore::Personal)]);
+    assert!(!held[0].summary.withheld);
+    assert_eq!(held[0].summary.reason, None);
+}
+
+#[test]
+fn shipped_review_with_a_plugin_tool_is_still_a_plugin_copy() {
+    let old = adopted(
+        "review",
+        false,
+        &["claudecode"],
+        "---\nname: review\ndescription: Power-user audit of Wenlan's pending surfaces.\nallowed-tools: [\"mcp__plugin_wenlan_wenlan__list_pending\"]\n---\n",
+    );
+
+    assert!(crate::rulesync_routes::share::is_old_wenlan_copy(&old));
+    let f = crate::rulesync_routes::tests::Fixture::new();
+    f.adopt_from_plan();
+    let mut manifest = f.setup.load().unwrap().unwrap();
+    manifest.master.skills = vec![old.clone()];
+    let held = held_skills(
+        &[old],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    let mut summaries = vec![held[0].summary.clone()];
+    stated_reasons(&f.setup.home, &f.setup.data, &manifest, &mut summaries);
+    assert!(summaries[0].old_copy);
+}
+
+#[test]
+fn exact_shipped_help_content_is_still_a_plugin_copy_without_tools() {
+    let old = adopted(
+        "help",
+        false,
+        &["claudecode"],
+        "---\nname: help\ndescription: One-screen quick reference for the Wenlan plugin. Lists the daily verbs, the daily flow, where data lives, and how to view it without a GUI. Use when the user says \"help\", \"what can I do\", \"list origin commands\", \"how do I use origin\", or invokes `/help`.\nallowed-tools: []\n---\n",
+    );
+
+    assert!(crate::rulesync_routes::share::is_old_wenlan_copy(&old));
+}
+
+#[test]
+fn personal_brief_that_mentions_wenlan_stays_personal() {
+    let own = adopted(
+        "brief",
+        false,
+        &["codexcli"],
+        &skill_md("brief", "Brief Wenlan PRs"),
+    );
+    assert!(!crate::rulesync_routes::share::is_old_wenlan_copy(&own));
+    let held = held_skills(
+        &[own],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+
+    assert_eq!(names(&held), [("brief", HeldSkillStore::Personal)]);
+}
+
+#[test]
+fn current_shipped_brief_with_a_plugin_tool_is_still_a_plugin_copy() {
+    let shipped = shipped_brief("codexcli");
+
+    assert!(crate::rulesync_routes::share::is_old_wenlan_copy(&shipped));
+}
+
+#[test]
+fn personal_brief_delivery_excludes_old_wenlan_copy() {
+    let home = tempfile::tempdir().unwrap();
+    let old_body =
+        std::str::from_utf8(include_bytes!("../../../../plugin/skills/brief/SKILL.md")).unwrap();
+    let own_body = skill_md("brief", "Mine");
+    for (tool, body) in [(".claude", own_body.as_str()), (".codex", old_body)] {
+        let folder = home.path().join(tool).join("skills/brief");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("SKILL.md"), body).unwrap();
+    }
+    let personal = adopted("brief", false, &["claudecode"], &skill_md("brief", "Mine"));
+    let old = shipped_brief("codexcli");
+    let held = held_skills(
+        &[personal.clone(), old.clone()],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+    place_on_disk(
+        home.path(),
+        &["claudecode", "codexcli"],
+        &[personal, old],
+        &mut summaries,
+    );
+    let mine = summaries
+        .iter()
+        .find(|skill| skill.name == "brief")
+        .unwrap();
+    assert_eq!(mine.delivered.as_ref().unwrap(), &["claudecode"]);
+    assert!(!mine.shared);
+}
+
+#[test]
+fn personal_brief_delivery_excludes_old_copy_listed_first() {
+    let home = tempfile::tempdir().unwrap();
+    let old_body =
+        std::str::from_utf8(include_bytes!("../../../../plugin/skills/brief/SKILL.md")).unwrap();
+    let own_body = skill_md("brief", "Mine");
+    for (tool, body) in [(".claude", old_body), (".codex", own_body.as_str())] {
+        let folder = home.path().join(tool).join("skills/brief");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("SKILL.md"), body).unwrap();
+    }
+    let old = shipped_brief("claudecode");
+    let personal = adopted("brief", false, &["codexcli"], &skill_md("brief", "Mine"));
+    let held = held_skills(
+        &[old.clone(), personal.clone()],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
+    place_on_disk(
+        home.path(),
+        &["claudecode", "codexcli"],
+        &[old, personal],
+        &mut summaries,
+    );
+    let mine = summaries
+        .iter()
+        .find(|skill| skill.name == "brief")
+        .unwrap();
+    assert_eq!(mine.delivered.as_ref().unwrap(), &["codexcli"]);
+}
+
+#[test]
+fn double_prefixed_marker_has_one_owner_decision() {
+    let mut copy = adopted(
+        "wenlan-wenlan-brief",
+        false,
+        &["codexcli"],
+        &skill_md("brief", "Wenlan"),
+    );
+    copy.files.insert(
+        PathBuf::from(".wenlan-managed"),
+        b"0123456789abcdef".to_vec(),
+    );
+    assert_eq!(
+        canonical_wenlan_copy(&copy.name, &copy.files),
+        Some("brief")
+    );
+    assert!(crate::rulesync_routes::share::is_old_wenlan_copy(&copy));
+}
+
+#[test]
+fn own_review_is_a_personal_tile_without_a_wenlan_reason() {
+    let own = adopted(
+        "review",
+        false,
+        &["codexcli"],
+        &skill_md("review", "My code review checklist"),
+    );
+    let held = held_skills(
+        &[own],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+    assert_eq!(names(&held), [("review", HeldSkillStore::Personal)]);
+    assert!(!held[0].summary.withheld);
+    assert_eq!(held[0].summary.reason, None);
 }
 
 #[test]
@@ -254,7 +522,7 @@ fn ux_skill_42_personal_brief_and_wenlan_brief_are_both_readable() {
         names(&held),
         [
             ("brief", HeldSkillStore::Personal),
-            ("wenlan-brief", HeldSkillStore::Personal)
+            ("wenlan-brief", HeldSkillStore::Builtin)
         ]
     );
     assert!(read_one(&held, "brief", None)
@@ -318,7 +586,7 @@ fn ux_skill_42_saved_brief_and_wenlan_brief_are_both_readable() {
         names(&held),
         [
             ("brief", HeldSkillStore::Saved),
-            ("wenlan-brief", HeldSkillStore::Personal),
+            ("wenlan-brief", HeldSkillStore::Builtin),
         ]
     );
     assert!(read_one(&held, "brief", None)
@@ -1082,6 +1350,7 @@ fn held_skills_say_which_managed_tools_hold_each_one_on_disk() {
             scope,
             files(&[("SKILL.md", "Body.\n")]),
             None,
+            false,
         )
         .unwrap()
         .summary
@@ -1177,6 +1446,7 @@ fn ux_skill_42_a_skill_held_for_some_tools_says_so_and_promises_no_sync() {
             },
             files(&[("SKILL.md", "Body.\n")]),
             None,
+            false,
         )
         .unwrap()
         .summary,
@@ -1296,7 +1566,7 @@ fn ux_skill_42_wenlan_plugin_and_muse_bundle_copy_are_one_shared_skill_row() {
         "the Muse copy and plugin delivery make one canonical brief row"
     );
     assert!(held.iter().any(|skill| {
-        skill.summary.name == "brief" && skill.summary.store == HeldSkillStore::Personal
+        skill.summary.name == "brief" && skill.summary.store == HeldSkillStore::Builtin
     }));
 
     let mut summaries: Vec<_> = held.iter().map(|skill| skill.summary.clone()).collect();
@@ -1349,10 +1619,7 @@ fn ux_skill_42_wenlan_plugin_and_muse_bundle_copy_are_one_shared_skill_row() {
             no_claude_plugin[0].reason.as_deref(),
             no_claude_plugin[0].set_by.as_ref()
         ),
-        (
-            Some(super::super::share::WENLAN_OWN_SKILL_REASON),
-            Some(&wenlan_types::held_skills::SkillSetBy::Wenlan)
-        )
+        (None, Some(&wenlan_types::held_skills::SkillSetBy::Wenlan))
     );
     assert_eq!(
         no_claude_plugin[0]
@@ -1551,11 +1818,7 @@ fn ux_skill_42_kimi_unmarked_copy_does_not_count_as_delivered() {
         .find(|skill| skill.name == "brief")
         .unwrap();
     assert!(!brief.shared, "an unmarked copy is not Wenlan delivery");
-    // The tile says how Wenlan's own skill reaches a tool, not a sync.
-    assert_eq!(
-        brief.reason.as_deref(),
-        Some(super::super::share::WENLAN_OWN_SKILL_REASON)
-    );
+    assert!(brief.reason.is_none());
     let mut fresh = Vec::new();
     add_observed_wenlan_skills(home.path(), None, None, &managed, &mut fresh);
     assert!(fresh.iter().all(|skill| skill.summary.name != "brief"));
