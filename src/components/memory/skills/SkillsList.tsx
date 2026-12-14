@@ -323,7 +323,7 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
   // older share's notice said (that notice is no longer true, so it goes).
   const leftOut = !!skill.leftOut?.length && skill.store === "personal";
   const use = useInAllTools(skill.name, onUsed, !!skill.onlyToolId || leftOut);
-  const canShare = !waiting && !use.refusedForKey && !use.refusedForSize && (leftOut || ((skill.shared === undefined || (skill.shared === false && !!skill.onlyToolId)) && (!!source || !!skill.onlyToolId) && skill.store === "personal" && where.kind === "tools" && names.length === 1));
+  const canShare = !skill.oldCopy && !waiting && !use.refusedForKey && !use.refusedForSize && (leftOut || ((skill.shared === undefined || (skill.shared === false && !!skill.onlyToolId)) && (!!source || !!skill.onlyToolId) && skill.store === "personal" && where.kind === "tools" && names.length === 1));
   const notice = leftOut ? undefined : autoShared;
   const stays = use.refused && /stays where it is: /u.test(use.refused[1]) ? use.refused[1] : undefined;
   const setBy = skillSetByText(t, skill);
@@ -335,20 +335,20 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
       <button type="button" className="skills-tile-button"
         aria-label={t("rulesSetup.skillList.open", { name: skill.name })} aria-describedby={`${skill.description ? `${detailId}-description ` : ""}${detailId}-tag`} onClick={onOpen}>
         <span className="skills-tile-title" title={skill.name}>{skill.name}</span>
-        {setBy && <span className="skills-tile-set-by">{setBy}</span>}
+        {!skill.oldCopy && setBy && <span className="skills-tile-set-by">{setBy}</span>}
         {skill.description && <SkillDescription id={`${detailId}-description`} text={skill.description} />}
         <span id={`${detailId}-tag`} className="skills-tile-tags"><SkillTags skill={skill} tile />
           {teamChip && <span className="skills-tile-tag" data-team>{teamChip}</span>}
           {teamChip && (teammateChange || changedSinceShared) && <span className="skills-tile-tag">{t(teammateChange ? "rulesSetup.store.teamSkill.teammate.tag" : "rulesSetup.store.teamSkill.changedTag")}</span>}</span>
       </button>
+      {!skill.oldCopy && (waiting ? <TileWaiting name={skill.name} item={waiting} /> : updated && <TileUpdate line={updated} onNote={onNote} />)}
+      {skill.oldCopy ? <p className="find-skills-muted skills-list-reason" role="note">{t("rulesSetup.skillList.oldCopy")}</p> : !skill.shared && skill.reason && !notice && !own && <p className="find-skills-muted skills-list-reason" role="note">{skill.reason}</p>}
       {canShare && !own && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending} aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>{t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
-      {waiting ? <TileWaiting name={skill.name} item={waiting} /> : updated && <TileUpdate line={updated} onNote={onNote} />}
-      {!skill.shared && skill.reason && !notice && !own && <p className="find-skills-muted skills-list-reason" role="note">{skill.reason}</p>}
-      {!waiting && !leftOut && !own && !skill.onlyToolId && skill.store === "personal" && skill.shared === false && where.kind === "tools" && names.length === 1 && !autoShared &&
+      {!skill.oldCopy && !waiting && !leftOut && !own && !skill.onlyToolId && skill.store === "personal" && skill.shared === false && where.kind === "tools" && names.length === 1 && !autoShared &&
         <KeepOnlyAction name={skill.name} tool={skill.onlyTool ?? names[0]} />}
       {stays && <p className="find-skills-note" role="alert">{stays}</p>}
       {use.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.useRefused", { message: refusalText(use.error, t) })}</p>}
-      <AutoShareNotice name={skill.name} onlyTool={skill.onlyTool} receipt={notice} />
+      {!skill.oldCopy && <AutoShareNotice name={skill.name} onlyTool={skill.onlyTool} receipt={notice} />}
     </li>
   );
 }

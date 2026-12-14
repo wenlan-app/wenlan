@@ -675,18 +675,35 @@ pub async fn decide_memories(
             "{} remembers it differently.",
             wenlan_core::skill_registry::printable(tool)
         )?;
+        let had = wenlan_types::memory::shortened(&memory.content);
+        let long = had.is_some()
+            || note.is_some_and(|text| wenlan_types::memory::shortened(text).is_some());
         writeln!(
             output,
             "  Wenlan has: {}",
-            wenlan_core::skill_registry::printable(&memory.content)
+            wenlan_core::skill_registry::printable(
+                had.as_ref()
+                    .map_or(memory.content.as_str(), |(text, _)| text)
+            )
         )?;
+        if let Some((_, omitted)) = had.as_ref() {
+            let hint = if person { " Press a to show all." } else { "" };
+            writeln!(output, "  … {omitted} more characters.{hint}")?;
+        }
         if let Some(note) = note {
+            let preview = wenlan_types::memory::shortened(note);
             writeln!(
                 output,
                 "  {} now says: {}",
                 wenlan_core::skill_registry::printable(tool),
-                wenlan_core::skill_registry::printable(note)
+                wenlan_core::skill_registry::printable(
+                    preview.as_ref().map_or(note, |(text, _)| text)
+                )
             )?;
+            if let Some((_, omitted)) = preview {
+                let hint = if person { " Press a to show all." } else { "" };
+                writeln!(output, "  … {omitted} more characters.{hint}")?;
+            }
         } else {
             let tool = wenlan_core::skill_registry::printable(tool);
             if reason.contains("remembers it differently: ") {
@@ -708,6 +725,7 @@ pub async fn decide_memories(
             )?;
             continue;
         }
+        let mut show_all = long;
         loop {
             if note.is_some() {
                 write!(
@@ -716,7 +734,14 @@ pub async fn decide_memories(
                     wenlan_core::skill_registry::printable(tool)
                 )?;
             }
-            writeln!(output, "2 What Wenlan has   3 Forget it   Enter: later")?;
+            if show_all {
+                writeln!(
+                    output,
+                    "2 What Wenlan has   3 Forget it   a Show all   Enter: later"
+                )?;
+            } else {
+                writeln!(output, "2 What Wenlan has   3 Forget it   Enter: later")?;
+            }
             output.flush()?;
             let mut choice = String::new();
             if input.read_line(&mut choice)? == 0 {
@@ -735,6 +760,22 @@ pub async fn decide_memories(
                 }
             }
             match choice.trim() {
+                "a" if show_all => {
+                    show_all = false;
+                    writeln!(
+                        output,
+                        "  Wenlan has:\n{}",
+                        wenlan_core::skill_registry::printable(&memory.content)
+                    )?;
+                    if let Some(note) = note {
+                        writeln!(
+                            output,
+                            "  {} now says:\n{}",
+                            wenlan_core::skill_registry::printable(tool),
+                            wenlan_core::skill_registry::printable(note)
+                        )?;
+                    }
+                }
                 "" => {
                     left += 1;
                     break;
@@ -774,6 +815,8 @@ pub async fn decide_memories(
                     break;
                 }
                 "3" => {
+                    writeln!(output, "Forgetting…")?;
+                    output.flush()?;
                     if let Err(error) = client.decide_forget_memory(&item.source_id).await {
                         left += 1;
                         writeln!(output, "{error}")?;
@@ -784,6 +827,8 @@ pub async fn decide_memories(
                     let mut undo = String::new();
                     input.read_line(&mut undo)?;
                     if undo.trim() == "u" {
+                        writeln!(output, "Bringing it back…")?;
+                        output.flush()?;
                         if !client
                             .restore_memory(&item.source_id)
                             .await

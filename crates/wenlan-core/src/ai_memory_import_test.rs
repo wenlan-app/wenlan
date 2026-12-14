@@ -269,10 +269,10 @@ fn match_takes_same_only_with_a_candidate_shown_next_to_that_memory() {
         vec![
             Verdict::Same { with: 0 },
             // No such candidate.
-            Verdict::Conflict,
+            Verdict::Unanswered,
             Verdict::New,
             // Named another memory's candidate.
-            Verdict::Conflict,
+            Verdict::Unanswered,
         ]
     );
 }
@@ -293,11 +293,11 @@ fn match_left_out_or_unparsable_is_a_conflict() {
     let raw = r#"{"answers": [{"m": "M1", "verdict": "new"}]}"#;
     assert_eq!(
         parse_match(raw, &items),
-        vec![Verdict::Conflict, Verdict::New]
+        vec![Verdict::Unanswered, Verdict::New]
     );
     assert_eq!(
         parse_match("sorry", &items),
-        vec![Verdict::Conflict, Verdict::Conflict]
+        vec![Verdict::Unanswered, Verdict::Unanswered]
     );
 }
 
@@ -321,6 +321,7 @@ fn a_memory_keeps_its_identity_across_files_but_not_across_words_or_tools() {
         cwd_unclear: false,
         path: path.into(),
         text: text.into(),
+        whole: true,
         sensitive: false,
         modified: None,
     };
@@ -574,6 +575,7 @@ fn claude_key_is_stable_when_transcript_disappears() {
         cwd_unclear: false,
         path: "a.md".into(),
         text: "A sufficiently long memory.".into(),
+        whole: true,
         sensitive: false,
         modified: None,
     };
@@ -701,11 +703,11 @@ fn explicit_conflict_names_only_a_shown_candidate() {
             r#"{"answers":[{"m":"M0","verdict":"conflict","with":"M0K1"}]}"#,
             &items
         ),
-        vec![Verdict::Conflict]
+        vec![Verdict::New]
     );
     assert_eq!(
         parse_match(r#"{"answers":[{"m":"M0","verdict":"conflict"}]}"#, &items),
-        vec![Verdict::Conflict]
+        vec![Verdict::New]
     );
 }
 

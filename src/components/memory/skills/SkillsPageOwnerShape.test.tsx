@@ -103,6 +103,7 @@ describe("UX-SKILL-42: the Skills page", () => {
       };
     });
     expect(await screen.findByText("Installed from Wenlan.")).toBeInTheDocument();
+    expect(screen.getByText("Wenlan adds this skill to each AI tool you connect.")).toBeInTheDocument();
   });
 
   it("ux_skill_42_wenlans_own_skill_tile_says_so_once_with_no_paragraph_or_sharing_controls", async () => {
@@ -136,7 +137,7 @@ describe("UX-SKILL-42: the Skills page", () => {
       return {
         ...held,
         sharedCount: 27,
-        skills: held.skills.map((skill) => skill.name === "hooks-setup" ? { ...skill, shared: false, reason } : skill),
+        skills: held.skills.map((skill) => skill.name === "hooks-setup" ? { ...skill, shared: false, reason } : skill.name === "orca-cli" ? { ...skill, store: "personal", shared: false, oldCopy: true, reason: "old reason", setBy: { kind: "wenlan" }, onlyToolId: "claudecode", onlyTool: "Claude Code", delivered: ["claudecode"] } : skill.name === "orchestration" ? { ...skill, store: "builtin", shared: false } : skill),
       };
     });
     await screen.findByRole("button", { name: "All · 39" });
@@ -145,6 +146,22 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(skillTiles().getAllByRole("button", { name: /^Open / })).toHaveLength(27);
     await userEvent.click(skillTiles().getByRole("button", { name: "All · 39" }));
     expect(within(openSkill("hooks-setup").closest("li") as HTMLElement).getByText(reason)).toBeInTheDocument();
+    const old = within(openSkill("orca-cli").closest("li") as HTMLElement);
+    expect(old.getByText("An old copy from an earlier Wenlan. Open it to remove it if you don't need it.")).toBeInTheDocument();
+    expect(old.queryByText(/Wenlan.s own skill|Kept in|Use in all tools/)).toBeNull();
+    const builtin = within(openSkill("orchestration").closest("li") as HTMLElement);
+    expect(builtin.queryByText(/This is one of Wenlan's own skills/)).toBeNull();
+    cleanup();
+    mountTab("orca-cli", async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      if (command !== "rules_setup_held_skills") return answer;
+      const held = answer as { skills: { name: string }[] };
+      return { ...held, skills: held.skills.map((skill) => skill.name === "orca-cli" ? { ...skill, store: "personal", shared: false, oldCopy: true, reason: "old reason", onlyToolId: "claudecode", delivered: ["claudecode"] } : skill) };
+    });
+    expect(await screen.findByText("An old copy from an earlier Wenlan. Remove it if you don't need it.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /Use .* in all tools/ })).toBeNull();
+    expect(screen.queryByText(/Wenlan.s own skill/)).toBeNull();
+    expect(screen.getByRole("button", { name: /Remove/ })).toBeInTheDocument();
   });
 
   it("ux_skill_42_daemon_shared_flag_wins_over_a_non_delivery_tool_filter", async () => {

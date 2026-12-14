@@ -3365,8 +3365,27 @@ impl SkillHome {
             bytes: 0,
             entries: 0,
             credentials: Vec::new(),
+            withheld: BTreeMap::new(),
         };
         self.read_files(&dir, folder, Path::new(""), &mut package)?;
+        // Only the resolver an owned Wenlan bundle shipped before its
+        // variable was renamed is let through the key check.
+        let marker = match package.files.get(Path::new(".wenlan-managed")) {
+            Some(Snapshot::File { bytes, .. }) => Some(bytes.clone()),
+            _ => None,
+        };
+        for (path, snapshot) in std::mem::take(&mut package.withheld) {
+            let Snapshot::File { bytes, .. } = &snapshot else {
+                continue;
+            };
+            if wenlan_core::rulesync_adopt::shipped_bundle_resolver(&path, bytes, marker.as_deref())
+            {
+                package
+                    .credentials
+                    .retain(|held| *held != folder.join(&path));
+                package.files.insert(path, snapshot);
+            }
+        }
         if !package.credentials.is_empty() {
             return Err(SkillCredentials(package.credentials).into());
         }
@@ -3456,7 +3475,8 @@ impl SkillHome {
                 MAX_ADOPTED_SKILL_BYTES / (1024 * 1024)
             );
             if contains_credential_bytes(bytes) {
-                result.credentials.push(folder.join(path));
+                result.credentials.push(folder.join(&path));
+                result.withheld.insert(path, snapshot);
             } else {
                 result.files.insert(path, snapshot);
             }
@@ -3471,6 +3491,8 @@ struct PackageRead {
     bytes: u64,
     entries: usize,
     credentials: Vec<PathBuf>,
+    /// Files held back by the key check, kept to test the one exception.
+    withheld: BTreeMap<PathBuf, Snapshot>,
 }
 
 #[derive(Debug)]

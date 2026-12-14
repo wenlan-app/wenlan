@@ -313,11 +313,13 @@ impl WenlanMcpServer {
             let opening = tool
                 .map(|tool| format!("{tool} remembers it differently."))
                 .unwrap_or_else(|| "A memory is on hold.".into());
+            // The person decides from this prompt, so both texts are whole.
             let mut question = format!("{opening}\nWenlan has: {}", memory.content);
             if let Some(newer) = newer {
                 question.push_str(&format!(
-                    "\n{} now says: {newer}",
-                    tool.unwrap_or("The AI tool")
+                    "\n{} now says: {}",
+                    tool.unwrap_or("The AI tool"),
+                    newer
                 ));
             } else {
                 let tool = tool.unwrap_or("The AI tool");

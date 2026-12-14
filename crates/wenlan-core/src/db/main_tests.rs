@@ -8299,7 +8299,7 @@ async fn conflict_hold_and_ledger_commit_together_and_invalidate_pages() {
         .await
         .unwrap();
     assert!(
-        matches!(&db.ai_memory_ledger().await.unwrap()[0].decided, Decided::Conflict { held: Some(id) } if id == "hold-atomic")
+        matches!(&db.ai_memory_ledger().await.unwrap()[0].decided, Decided::Conflict { held: Some(id), .. } if id == "hold-atomic")
     );
     assert_eq!(
         db.get_page_source_revision("hold-page").await.unwrap(),
