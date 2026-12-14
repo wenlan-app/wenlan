@@ -521,6 +521,17 @@ fn asks_first(
 /// three backticks and `!`), or hooks and tool permissions in the skill's
 /// header. A changed or new file that has such a command, or a changed
 /// header that has hooks or permissions, is for the person to see.
+/// A file whose header a tool reads for hooks and tool permissions: a
+/// skill's SKILL.md, wherever its folder sits, and a tool's command or agent
+/// file.
+fn reads_its_header(path: &std::path::Path) -> bool {
+    path.file_name() == Some(std::ffi::OsStr::new("SKILL.md"))
+        || path.extension() == Some(std::ffi::OsStr::new("md"))
+            && path
+                .components()
+                .any(|part| matches!(part.as_os_str().to_str(), Some("commands" | "agents")))
+}
+
 pub(super) fn adds_a_command(before: &SkillFiles, after: &SkillFiles) -> bool {
     fn text(bytes: &[u8]) -> &str {
         std::str::from_utf8(bytes).unwrap_or_default()
@@ -538,7 +549,7 @@ pub(super) fn adds_a_command(before: &SkillFiles, after: &SkillFiles) -> bool {
         let old = header(before.get(path).map_or("", |bytes| text(bytes)));
         let new = header(new);
         old != new
-            && ((path.as_os_str() == "SKILL.md"
+            && ((reads_its_header(path)
                 && wenlan_core::skill_registry::front_matter_may_run(text(bytes)))
                 || new.lines().any(|line| {
                     let key = line

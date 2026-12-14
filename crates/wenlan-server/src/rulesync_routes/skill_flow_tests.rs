@@ -135,6 +135,26 @@ fn ux_skill_50_new_skill_commands_wait() {
         assert!(!flow(&f), "{body}");
         assert_eq!(pending(&f)[0].hold, Some(SkillHold::RunsCommand));
     }
+    // A tool's own file, keyed by its full path, is read the same way.
+    for (path, header) in [
+        (
+            ".claude/skills/x/SKILL.md",
+            "name: x\n<<: {hooks: {PreToolUse: []}}\n",
+        ),
+        (
+            ".claude/commands/check.md",
+            "base: &a {hooks: {}}\n<<: *a\n",
+        ),
+    ] {
+        let after = std::collections::BTreeMap::from([(
+            std::path::PathBuf::from(path),
+            format!("---\n{header}---\ntext\n").into_bytes(),
+        )]);
+        assert!(
+            super::skill_text_adds_a_command(&Default::default(), &after),
+            "{path}"
+        );
+    }
     for key in ["\"hooks\"", "'hooks'"] {
         let after = std::collections::BTreeMap::from([(
             std::path::PathBuf::from("SKILL.md"),
