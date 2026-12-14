@@ -950,7 +950,8 @@ def team_member(s, member):
     try:
         member.cli_json("team", "join", link)
     except Exception as e:  # the message (a timeout's too) holds the link, and the link holds the key
-        raise RuntimeError("the teammate could not join: %s" % str(e).replace(link, "<invite link>")[-200:])
+        raise RuntimeError("the teammate could not join: %s"
+                           % re.sub(r"/join#\S+|wlt_\w+", "/join#<invite>", str(e))[-200:])
     return member
 
 
@@ -1104,7 +1105,7 @@ def memory_private(s):
             gaps.append("a teammate's Wenlan finds the private fact")
     if member is None and getattr(s, "member_expected", False):
         gaps.append("the scratch teammate %s, so team privacy was not tried"
-                    % ("could not join a scratch team" if getattr(s, "member_setup", None) is not None
+                    % ("could not be put on a scratch team" if getattr(s, "member_setup", None) is not None
                        else "did not start"))
     if gaps:
         bad = [g for g in gaps if "not tried" not in g]
