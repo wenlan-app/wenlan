@@ -48,10 +48,11 @@ const WENLAN_PLUGIN_HISTORICAL_SKILLS: &[&str] = &[
 const WENLAN_PLUGIN_TOOL_PREFIXES: &[&str] =
     &["mcp__plugin_wenlan_wenlan__", "mcp__plugin_origin_origin__"];
 
-/// Descriptions an earlier plugin skill had that do not name Wenlan, as its
-/// releases wrote them (whitespace folded): the Bash-only `handoff`.
+/// Exact descriptions from shipped plugin skills that had no plugin-specific
+/// allowed tool, as their releases wrote them (whitespace folded).
 const WENLAN_PLUGIN_DESCRIPTIONS: &[&str] = &[
     "End a work session. Stores durable captures, writes a narrative session log, and automatically applies typed item-level deltas to the current Space Brief.",
+    "One-screen quick reference for the Wenlan plugin. Lists the daily verbs, the daily flow, where data lives, and how to view it without a GUI. Use when the user says \"help\", \"what can I do\", \"list origin commands\", \"how do I use origin\", or invokes `/help`.",
 ];
 
 /// Whether a skill is a tool's copy of one of Wenlan's plugin skills, current
@@ -59,10 +60,8 @@ const WENLAN_PLUGIN_DESCRIPTIONS: &[&str] = &[
 /// sharing one would hold the same skill twice in every tool. Its name (with
 /// or without `wenlan-`) must be a plugin skill's, and then
 /// - its front matter lets it call the plugin's own MCP tools; or
-/// - its front matter names it so and its description speaks of Wenlan (or,
-///   for an earlier release's name, it matches known shipped content). An
-///   earlier release's name needs either a positive plugin-specific tool or
-///   known shipped content; an empty or Bash-only tool list is not evidence.
+/// - its front matter names it so and matches known shipped content. A name
+///   and a description that merely mentions Wenlan are not ownership evidence.
 ///
 /// A person's own `recall` or `review` that says nothing of Wenlan in its
 /// description is theirs, and so is a skill of another name that calls
@@ -77,18 +76,15 @@ fn is_wenlan_plugin_copy(skill: &wenlan_core::rulesync_adopt::AdoptedSkill) -> b
         return false;
     };
     let mut name = skill.name.as_str();
-    let historical = loop {
-        if WENLAN_PLUGIN_SKILLS.contains(&name) {
-            break false;
-        }
-        if WENLAN_PLUGIN_HISTORICAL_SKILLS.contains(&name) {
-            break true;
+    loop {
+        if WENLAN_PLUGIN_SKILLS.contains(&name) || WENLAN_PLUGIN_HISTORICAL_SKILLS.contains(&name) {
+            break;
         }
         let Some(rest) = name.strip_prefix("wenlan-") else {
             return false;
         };
         name = rest;
-    };
+    }
     let tools = front_matter_list(text, "allowed-tools").unwrap_or_default();
     let plugin_tool = |tool: &str| {
         WENLAN_PLUGIN_TOOL_PREFIXES
@@ -106,11 +102,7 @@ fn is_wenlan_plugin_copy(skill: &wenlan_core::rulesync_adopt::AdoptedSkill) -> b
     let known_description = WENLAN_PLUGIN_DESCRIPTIONS
         .iter()
         .any(|known| description.starts_with(known));
-    if historical {
-        return named && known_description;
-    }
-    let wenlan = description.to_ascii_lowercase().contains("wenlan") || known_description;
-    named && wenlan
+    named && known_description
 }
 
 pub(super) fn is_old_wenlan_copy(skill: &wenlan_core::rulesync_adopt::AdoptedSkill) -> bool {

@@ -38,6 +38,12 @@ fn adopted(name: &str, shared: bool, targets: &[&str], body: &str) -> AdoptedSki
     }
 }
 
+fn shipped_brief(target: &str) -> AdoptedSkill {
+    let body =
+        std::str::from_utf8(include_bytes!("../../../../plugin/skills/brief/SKILL.md")).unwrap();
+    adopted("brief", false, &[target], body)
+}
+
 #[test]
 fn ux_skill_42_canonical_named_copy_does_not_hide_personal_skill() {
     let mut own = adopted("brief", true, &["musecode"], &skill_md("brief", "Wenlan"));
@@ -76,12 +82,7 @@ fn ux_skill_42_canonical_named_copy_does_not_hide_personal_skill() {
 
 #[test]
 fn old_wenlan_brief_folds_but_own_brief_stays_personal() {
-    let old = adopted(
-        "brief",
-        false,
-        &["codexcli"],
-        &skill_md("brief", "Wenlan Brief"),
-    );
+    let old = shipped_brief("codexcli");
     let own = adopted(
         "brief",
         false,
@@ -186,20 +187,56 @@ fn shipped_review_with_a_plugin_tool_is_still_a_plugin_copy() {
 }
 
 #[test]
-fn personal_brief_delivery_excludes_old_wenlan_copy() {
-    let home = tempfile::tempdir().unwrap();
-    for (tool, description) in [(".claude", "Mine"), (".codex", "Wenlan Brief")] {
-        let folder = home.path().join(tool).join("skills/brief");
-        std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("SKILL.md"), skill_md("brief", description)).unwrap();
-    }
-    let personal = adopted("brief", false, &["claudecode"], &skill_md("brief", "Mine"));
+fn exact_shipped_help_content_is_still_a_plugin_copy_without_tools() {
     let old = adopted(
+        "help",
+        false,
+        &["claudecode"],
+        "---\nname: help\ndescription: One-screen quick reference for the Wenlan plugin. Lists the daily verbs, the daily flow, where data lives, and how to view it without a GUI. Use when the user says \"help\", \"what can I do\", \"list origin commands\", \"how do I use origin\", or invokes `/help`.\nallowed-tools: []\n---\n",
+    );
+
+    assert!(crate::rulesync_routes::share::is_old_wenlan_copy(&old));
+}
+
+#[test]
+fn personal_brief_that_mentions_wenlan_stays_personal() {
+    let own = adopted(
         "brief",
         false,
         &["codexcli"],
-        &skill_md("brief", "Wenlan Brief"),
+        &skill_md("brief", "Brief Wenlan PRs"),
     );
+    assert!(!crate::rulesync_routes::share::is_old_wenlan_copy(&own));
+    let held = held_skills(
+        &[own],
+        Vec::new(),
+        HeldRegistrySkills::default(),
+        &BTreeMap::new(),
+    );
+
+    assert_eq!(names(&held), [("brief", HeldSkillStore::Personal)]);
+}
+
+#[test]
+fn current_shipped_brief_with_a_plugin_tool_is_still_a_plugin_copy() {
+    let shipped = shipped_brief("codexcli");
+
+    assert!(crate::rulesync_routes::share::is_old_wenlan_copy(&shipped));
+}
+
+#[test]
+fn personal_brief_delivery_excludes_old_wenlan_copy() {
+    let home = tempfile::tempdir().unwrap();
+    let old_body =
+        std::str::from_utf8(include_bytes!("../../../../plugin/skills/brief/SKILL.md")).unwrap();
+    let own_body = skill_md("brief", "Mine");
+    for (tool, body) in [(".claude", own_body.as_str()), (".codex", old_body)] {
+        let folder = home.path().join(tool).join("skills/brief");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("SKILL.md"), body).unwrap();
+    }
+    let personal = adopted("brief", false, &["claudecode"], &skill_md("brief", "Mine"));
+    let old = shipped_brief("codexcli");
     let held = held_skills(
         &[personal.clone(), old.clone()],
         Vec::new(),
@@ -224,17 +261,15 @@ fn personal_brief_delivery_excludes_old_wenlan_copy() {
 #[test]
 fn personal_brief_delivery_excludes_old_copy_listed_first() {
     let home = tempfile::tempdir().unwrap();
-    for (tool, description) in [(".claude", "Wenlan Brief"), (".codex", "Mine")] {
+    let old_body =
+        std::str::from_utf8(include_bytes!("../../../../plugin/skills/brief/SKILL.md")).unwrap();
+    let own_body = skill_md("brief", "Mine");
+    for (tool, body) in [(".claude", old_body), (".codex", own_body.as_str())] {
         let folder = home.path().join(tool).join("skills/brief");
         std::fs::create_dir_all(&folder).unwrap();
-        std::fs::write(folder.join("SKILL.md"), skill_md("brief", description)).unwrap();
+        std::fs::write(folder.join("SKILL.md"), body).unwrap();
     }
-    let old = adopted(
-        "brief",
-        false,
-        &["claudecode"],
-        &skill_md("brief", "Wenlan Brief"),
-    );
+    let old = shipped_brief("claudecode");
     let personal = adopted("brief", false, &["codexcli"], &skill_md("brief", "Mine"));
     let held = held_skills(
         &[old.clone(), personal.clone()],

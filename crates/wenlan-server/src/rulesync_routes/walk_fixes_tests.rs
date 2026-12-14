@@ -211,7 +211,7 @@ fn old_wenlan_distill_tile_says_it_can_be_removed() {
     fs::create_dir_all(f.setup.home.join(".codex/skills/distill")).unwrap();
     f.write(
         ".codex/skills/distill/SKILL.md",
-        "---\nname: distill\ndescription: Distill with Wenlan.\n---\nDo it.\n",
+        "---\nname: distill\ndescription: Distill with Wenlan.\nallowed-tools: [\"mcp__plugin_origin_origin__distill\"]\n---\nDo it.\n",
     );
     f.adopt_from_plan();
     auto_share(&f);
@@ -983,14 +983,23 @@ fn leaving_a_copy_out_drops_a_refusal_saved_for_it() {
 #[test]
 fn old_wenlan_review_beside_own_review_shows_no_old_copy_line() {
     let f = Fixture::new();
-    for (tool, description) in [
-        (".claude", "My checklist"),
-        (".codex", "Review with Wenlan."),
+    for (tool, description, plugin_tool) in [
+        (".claude", "My checklist", None),
+        (
+            ".codex",
+            "Review with Wenlan.",
+            Some("mcp__plugin_origin_origin__list_pending"),
+        ),
     ] {
         fs::create_dir_all(f.setup.home.join(format!("{tool}/skills/review"))).unwrap();
         f.write(
             &format!("{tool}/skills/review/SKILL.md"),
-            &format!("---\nname: review\ndescription: {description}\n---\nDo it.\n"),
+            &format!(
+                "---\nname: review\ndescription: {description}\n{}---\nDo it.\n",
+                plugin_tool
+                    .map(|tool| format!("allowed-tools: [\"{tool}\"]\n"))
+                    .unwrap_or_default()
+            ),
         );
     }
     f.adopt_from_plan();
@@ -1018,7 +1027,14 @@ fn use_in_all_tools_never_spreads_an_old_wenlan_copy() {
         fs::create_dir_all(f.setup.home.join(format!("{tool}/skills/{name}"))).unwrap();
         f.write(
             &format!("{tool}/skills/{name}/SKILL.md"),
-            &format!("---\nname: {name}\ndescription: {description}\n---\nDo it.\n"),
+            &format!(
+                "---\nname: {name}\ndescription: {description}\n{}---\nDo it.\n",
+                if name == "distill" {
+                    "allowed-tools: [\"mcp__plugin_origin_origin__distill\"]\n"
+                } else {
+                    ""
+                }
+            ),
         );
     }
     f.adopt_from_plan();
@@ -1045,6 +1061,25 @@ fn use_in_all_tools_never_spreads_an_old_wenlan_copy() {
 }
 
 #[test]
+fn a_personal_brief_that_mentions_wenlan_can_be_shared() {
+    let f = Fixture::new();
+    for tool in [".gemini", ".cursor"] {
+        fs::create_dir_all(f.setup.home.join(tool)).unwrap();
+    }
+    f.write(
+        ".codex/skills/brief/SKILL.md",
+        "---\nname: brief\ndescription: Brief Wenlan PRs\n---\nMy checklist.\n",
+    );
+    f.adopt_from_plan();
+
+    assert!(f
+        .setup
+        .share_one_skill("brief", &fixture_skill_renderer)
+        .unwrap());
+    assert!(f.setup.home.join(".cursor/skills/brief/SKILL.md").is_file());
+}
+
+#[test]
 fn old_copy_refusal_does_not_restore_a_removed_copy() {
     let f = Fixture::new();
     for tool in [".gemini", ".cursor"] {
@@ -1053,7 +1088,7 @@ fn old_copy_refusal_does_not_restore_a_removed_copy() {
     fs::create_dir_all(f.setup.home.join(".claude/skills/brief")).unwrap();
     f.write(
         ".claude/skills/brief/SKILL.md",
-        "---\nname: brief\ndescription: Wenlan Brief\n---\nBody.\n",
+        "---\nname: brief\ndescription: Wenlan Brief\nallowed-tools: [\"mcp__plugin_wenlan_wenlan__brief\"]\n---\nBody.\n",
     );
     f.adopt_from_plan();
     fs::remove_dir_all(f.setup.home.join(".claude/skills/brief")).unwrap();
@@ -1082,7 +1117,14 @@ fn sharing_personal_copy_does_not_restore_removed_old_copy() {
         fs::create_dir_all(f.setup.home.join(format!("{tool}/skills/brief"))).unwrap();
         f.write(
             &format!("{tool}/skills/brief/SKILL.md"),
-            &format!("---\nname: brief\ndescription: {description}\n---\nBody.\n"),
+            &format!(
+                "---\nname: brief\ndescription: {description}\n{}---\nBody.\n",
+                if description == "Wenlan Brief" {
+                    "allowed-tools: [\"mcp__plugin_wenlan_wenlan__brief\"]\n"
+                } else {
+                    ""
+                }
+            ),
         );
     }
     f.adopt_from_plan();
@@ -1117,7 +1159,14 @@ fn personal_share_records_personal_version_after_old_copy() {
         fs::create_dir_all(f.setup.home.join(format!("{tool}/skills/brief"))).unwrap();
         f.write(
             &format!("{tool}/skills/brief/SKILL.md"),
-            &format!("---\nname: brief\ndescription: {description}\n---\nBody.\n"),
+            &format!(
+                "---\nname: brief\ndescription: {description}\n{}---\nBody.\n",
+                if description == "Wenlan Brief" {
+                    "allowed-tools: [\"mcp__plugin_wenlan_wenlan__brief\"]\n"
+                } else {
+                    ""
+                }
+            ),
         );
     }
     f.adopt_from_plan();
@@ -1151,7 +1200,14 @@ fn auto_share_uses_personal_copy_after_old_copy() {
         fs::create_dir_all(f.setup.home.join(format!("{tool}/skills/brief"))).unwrap();
         f.write(
             &format!("{tool}/skills/brief/SKILL.md"),
-            &format!("---\nname: brief\ndescription: {description}\n---\nBody.\n"),
+            &format!(
+                "---\nname: brief\ndescription: {description}\n{}---\nBody.\n",
+                if description == "Wenlan Brief" {
+                    "allowed-tools: [\"mcp__plugin_wenlan_wenlan__brief\"]\n"
+                } else {
+                    ""
+                }
+            ),
         );
     }
     f.adopt_from_plan();
@@ -1169,7 +1225,14 @@ fn receipt_excludes_old_copy_tool() {
         fs::create_dir_all(f.setup.home.join(format!("{tool}/skills/brief"))).unwrap();
         f.write(
             &format!("{tool}/skills/brief/SKILL.md"),
-            &format!("---\nname: brief\ndescription: {description}\n---\nBody.\n"),
+            &format!(
+                "---\nname: brief\ndescription: {description}\n{}---\nBody.\n",
+                if description == "Wenlan Brief" {
+                    "allowed-tools: [\"mcp__plugin_wenlan_wenlan__brief\"]\n"
+                } else {
+                    ""
+                }
+            ),
         );
     }
     f.adopt_from_plan();
