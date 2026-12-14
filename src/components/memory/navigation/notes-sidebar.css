@@ -127,7 +127,7 @@
 
 /* Each drawing fills its viewBox differently. These sizes bring every
    sidebar icon (Search and Activity included) to about 17px of drawn height. */
-.notes-navigation-glyph > svg[data-space-mark] { width: 25px; height: 25px; }
+.notes-navigation-glyph > svg[data-space-mark] { width: 22px; height: 22px; }
 .notes-navigation-glyph > svg[data-navigation-icon="rules"] { width: 24px; height: 24px; }
 .notes-navigation-glyph > svg[data-navigation-icon="skills"] { width: 20px; height: 20px; }
 .notes-navigation-glyph > svg[data-navigation-icon="wiki-stack"] { width: 19px; height: 19px; }
