@@ -15,7 +15,7 @@ import {
 import { isWebBuild } from "../../../web/runtime";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { targetDisplayName } from "./RulesToolsHeader";
-import { pluginGroups, PluginSkillList } from "./PluginSkillList";
+import { BundledSkills, bundledCount } from "./PluginSkillList";
 import { matchesQuery, TileSearch } from "./TileSearch";
 import { WhereChip } from "./WhereChip";
 import { ToolMarks } from "./ToolMarks";
@@ -218,10 +218,12 @@ export function SkillsList({ onOpen, held, pluginSkills = [], local = [], sharea
   const someOf = (entry: typeof entries[number]) => entry.kind === "held" ? typeof skillWhere(entry.skill) !== "string" && toolNames(entry.skill).length > 0 : entry.skill.tools.length > 0;
   const spaceNames = [...new Set(entries.flatMap((entry) => { const where = whereOf(entry); return typeof where === "string" ? [where] : []; }))].sort((a, b) => a.localeCompare(b));
   // A chosen Space that no longer has anything falls back to All, so the page is never left blank with no chip pressed.
-  const shownPlace = (!entries.length && pluginSkills.length) || (place.kind === "space" && !spaceNames.includes(place.name)) ? ALL_PLACES : place;
+  const bundled = bundledCount(pluginSkills);
+  const shownPlace = (!entries.length && bundled) || (!bundled && (place.kind === "plugins" || place.kind === "personal")) || (place.kind === "space" && !spaceNames.includes(place.name)) ? ALL_PLACES : place;
   // The same for a chosen tool that no longer has a chip.
   const shownFilter = filter !== null && tools.some(([name]) => name === filter) ? filter : null;
-  const plugins = pluginGroups(shownPlace.kind === "all" ? pluginSkills : [], query, shownFilter);
+  const showBundles = (shownPlace.kind === "all" || shownPlace.kind === "plugins")
+    && (query || shownFilter ? bundledCount(pluginSkills, query, shownFilter) : bundled) > 0;
   const visible = (shownFilter ? entries.filter(has(shownFilter)) : entries)
     .filter((entry) => inPlace(shownPlace, whereOf(entry), someOf(entry)))
     .filter((entry) => matchesQuery(query, entry.skill.name, entry.skill.description));
@@ -245,14 +247,13 @@ export function SkillsList({ onOpen, held, pluginSkills = [], local = [], sharea
       {note && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}
       <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.skillList.search")} />
       {/* Cached files can be filtered by tool without counting as personal tiles. */}
-      {(entries.length > 0 || pluginSkills.length > 0 || !team?.tiles.length) && <ToolFilterChips all={!entries.length && pluginSkills.length ? null : entries.length} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.skillList.filterLabel")}
+      {(entries.length > 0 || pluginSkills.length > 0 || !team?.tiles.length) && <ToolFilterChips bundled={bundled} all={!entries.length && pluginSkills.length ? null : entries.length} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.skillList.filterLabel")}
         everywhere={sharedCount ?? entries.filter((entry) => whereOf(entry) === null).length} some={entries.filter(someOf).length} place={shownPlace} onPlace={setPlace}
         spaces={spaceNames.map((name) => ({ name, count: entries.filter((entry) => whereOf(entry) === name).length }))}
         tools={tools.map(([name, id]) => {
           const count = entries.filter(has(name)).length;
           return { name, id, count: !count && pluginTools.has(name) ? null : count };
         })} />}
-      {plugins.size > 0 && <PluginSkillList groups={plugins} searching={!!query.trim()} />}
       {/* Over the tiles, as on Rules: what holds the team's skills back here. */}
       {team?.received && shownTeams.size > 0 && <ReceivedStateLines received={team.received} teams={shownTeams} kind="skills" />}
       <ul className="skills-list-tiles" data-place={shownPlace.kind}>
@@ -264,7 +265,8 @@ export function SkillsList({ onOpen, held, pluginSkills = [], local = [], sharea
         {teamTiles.map((entry) => <TeamSkillTile key={entry.key} entry={entry} onOpen={() => openTile(entry.key)} />)}
       </ul>
       {team?.received && !shownFilter && shownPlace.kind === "all" && !query.trim() && <RefusedSkillLines received={team.received} />}
-      {visible.length === 0 && teamTiles.length === 0 && (entries.length > 0 || pluginSkills.length > 0) && !plugins.size && !cardMatches && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}{query.trim() && <> <button type="button" className="rules-need-link" onClick={() => setQuery("")}>{t("rulesSetup.where.clearSearch")}</button></>}</p>}
+      {showBundles && <BundledSkills rows={pluginSkills} query={query} tool={shownFilter} />}
+      {visible.length === 0 && teamTiles.length === 0 && (entries.length > 0 || pluginSkills.length > 0) && !showBundles && !cardMatches && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}{query.trim() && <> <button type="button" className="rules-need-link" onClick={() => setQuery("")}>{t("rulesSetup.where.clearSearch")}</button></>}</p>}
       {after}
     </section>
       {!shownFilter && shownPlace.kind === "all" && !query.trim() && otherUpdates.length > 0 && <ul className="skills-list-tiles skills-other-updates" aria-label={t("rulesSetup.skillList.otherUpdates")}>
@@ -298,7 +300,8 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
   // older share's notice said (that notice is no longer true, so it goes).
   const leftOut = !!skill.leftOut?.length && skill.store === "personal";
   const use = useInAllTools(skill.name, onUsed, !!skill.onlyToolId || leftOut);
-  const canShare = !waiting && !use.refusedForKey && !use.refusedForSize && (leftOut || ((skill.shared === undefined || (skill.shared === false && !!skill.onlyToolId)) && (!!source || !!skill.onlyToolId) && skill.store === "personal" && where.kind === "tools" && names.length === 1));
+  const managedByWenlan = skill.setBy?.kind === "wenlan" || skill.store === "builtin";
+  const canShare = !managedByWenlan && !waiting && !use.refusedForKey && !use.refusedForSize && (leftOut || ((skill.shared === undefined || (skill.shared === false && !!skill.onlyToolId)) && (!!source || !!skill.onlyToolId) && skill.store === "personal" && where.kind === "tools" && names.length === 1));
   const notice = leftOut ? undefined : autoShared;
   const stays = use.refused && /stays where it is: /u.test(use.refused[1]) ? use.refused[1] : undefined;
   const setBy = skillSetByText(t, skill);
@@ -315,8 +318,8 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
       </button>
       {canShare && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending} aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>{t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
       {waiting ? <TileWaiting name={skill.name} item={waiting} /> : updated && <TileUpdate line={updated} onNote={onNote} />}
-      {!skill.shared && skill.reason && !notice && <p className="find-skills-muted skills-list-reason" role="note">{skill.reason}</p>}
-      {!waiting && !leftOut && skill.store === "personal" && skill.shared === false && where.kind === "tools" && names.length === 1 && !autoShared &&
+      {!managedByWenlan && !skill.shared && skill.reason && !notice && <p className="find-skills-muted skills-list-reason" role="note">{skill.reason}</p>}
+      {!managedByWenlan && !waiting && !leftOut && skill.store === "personal" && skill.shared === false && where.kind === "tools" && names.length === 1 && !autoShared &&
         <KeepOnlyAction name={skill.name} tool={skill.onlyTool ?? names[0]} alreadyKept={!!skill.onlyToolId} />}
       {stays && <p className="find-skills-note" role="alert">{stays}</p>}
       {use.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.useRefused", { message: refusalText(use.error, t) })}</p>}

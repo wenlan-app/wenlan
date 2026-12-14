@@ -506,12 +506,12 @@ function flattenStringEntries(
 }
 
 const PLUGIN_WORD_ALLOWLIST = new Set([
-  // Only the external plugin browser describes plugins here.
+  // The Plugins directory refers to packages visible to the person.
+  "sections.plugins",
+  "rulesSetup.skillList.searchPlugins",
+  "rulesSetup.skillList.directoryEmptyPlugins",
   "rulesSetup.skillList.fromPlugins",
-  "rulesSetup.skillList.pluginTotal_one",
-  "rulesSetup.skillList.pluginTotal_other",
-  "rulesSetup.skillList.pluginPicker",
-  "rulesSetup.skillList.browsePlugins",
+  "rulesSetup.skillList.bundledSource",
   "intelligence.synthesisBetaHelp", // Wenlan's actual plugin/MCP integration, not the app's identity
   "connectMatrix.claudeCodeCommand1",
   "connectMatrix.claudeCodeCommand2",

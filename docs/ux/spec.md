@@ -1035,15 +1035,16 @@ and wait for evidence that people need them.
 - **UX-FIND-3** `shipped` There is "open in the original AI tool".
   原文：有「在原本的 AI 工具打開」。
 - **UX-FIND-4** `shipped` The left side always shows the same seven rows in
-  the same order: Search, Home, Spaces, Rules (規則), Skills (技能), Docs (文件)
+  the same order: Search, Home, Spaces, Rules (規則), Plugins (外掛), Docs (文件)
   and the graph, with no More menu. The order never changes, nothing is nested
-  under a row, and nothing on the left side folds or unfolds. Docs, Skills and
+  under a row, and nothing on the left side folds or unfolds. Docs, Plugins and
   Rules keep their rows even when empty and never show totals in the sidebar.
   A sidebar row shows a number or dot only when something waits for the person.
   Clicking one opens its list in the main area. For Docs that is folders as
   cards with their page counts, then the pages in no folder with when each
   last changed, and one New button for a new page or a new folder; a folder
-  opens the same list for that folder. Skills and Rules list their pages. An
+  opens the same list for that folder. The Skills tab under Plugins and the
+  Rules page still list their pages. An
   empty section's list says so in a few words. A person's own folders live
   under Docs. Nothing moves on disk: Rules is the pages in a folder named
   Rules (規則, 规则) and the "How I work" pages, Skills is the pages in a folder
@@ -3943,15 +3944,23 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Skip only.
   Tests named `ux_skill_41_*`.
 - **UX-SKILL-42** `shipped` The Skills page is built like the Rules page.
-  On the personal Skills page, “From plugins” shows other plugins’ cached
-  skill names. It starts closed. Each tool has a card with counts and a
-  picker to inspect one plugin at a time. Search includes every cached skill
-  name and the tool filter narrows the cards. Files alone cannot show which
-  skills a tool has loaded. These entries stay outside the personal totals,
-  sharing, editing and removal actions. Only the local person sees them.
+  The sidebar keeps Rules separate. Plugins opens three tabs, Plugins,
+  Skills and Connectors. Only the current tab shows results. Use space and
+  type instead of dividing lines, repeated titles or an All tab. Search
+  filters the selected tab. Links to Skills and skill reviews still open
+  Skills. Refresh preserves the selection.
+  The local person can inspect cached plugins and the skills they include
+  by tool, and see which tools have a connector configured locally. Files
+  alone cannot show what an app has enabled. These names stay outside
+  personal counts and have no sharing, editing or removal controls here.
+  原文：「tabs (plugins, skills, connectors, no all), no duplicate sections below」
   Rules, skills and plugins are shared across every tool by default; one is
   tool-specific only when needed and with a stated reason shown on its tile.
-  Its header reads "Skills · 37" with New and
+  When plugin files are present the Skills tab shows separate Personal
+  and From plugins filters. The first counts held and local names. The
+  second counts each skill once per package, even across multiple apps
+  and versions. Press a selected filter again to return to both sources.
+  Without plugin files its header reads "Skills · 37". The tab keeps New and
   "⋯" (Bring in, Restore). Under it the same status line: the tools' logos,
   "Used by 8 tools" and a pill "N need you" that counts exactly the rows of
   the one list under it, with no tool rows and no banner. The shared count is
@@ -4034,7 +4043,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   then build", 2026-12-09, on the brief "Where each rule applies"). The opened
   tab keeps the words: a quiet "Shared" chip for a shared skill.
   Filter chips above
-  it say where: "All · N", which the page opens on, "Shared · N", "Only some tools · N"
+  it say where: "All · N" without plugin files, "Shared · N", "Only some tools · N"
   (held skills in some tools, and every skill a tool has that Wenlan does not
   hold; shown when there is one), and one
   chip for each Space that has a skill; a tile with no chip shows only under

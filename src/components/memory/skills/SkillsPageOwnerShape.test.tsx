@@ -91,32 +91,39 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(i18n.t("rulesSetup.skillList.undoShare")).toBe(undo);
   });
 
-  it("keeps plugin files searchable and separate from shared skills", async () => {
+  it("ux_skill_42_one_directory_tab_at_a_time_keeps_plugin_files_separate_from_shared_skills", async () => {
     const owner = createOwnerRulesFixture();
     mount(async (command, args, clear) => {
       const answer = await owner(command, args, clear);
       if (command !== "rules_setup_held_skills") return answer;
-      return { ...(answer as object), pluginSkills: [
+      return { ...(answer as object), connectors: [{tool: "codexcli", name: "daylight"}], pluginSkills: [
         { tool: "codexcli", plugin: "app-0123456789abcdef0123456789abcdef", names: ["tides", "outlook"] },
         { tool: "claudecode", plugin: "daytrip@local", names: ["tides"] },
       ] };
     });
-    const toggle = await screen.findByText("From plugins");
-    const panel = toggle.closest("details")!;
-    expect(panel.open).toBe(false);
-    expect(skillTiles().getByRole("button", { name: "All · 39" })).toBeVisible();
-    await userEvent.click(toggle);
-    expect(within(panel).getByText("Codex")).toBeVisible();
-    expect(within(panel).getByText("Claude Code")).toBeVisible();
-    expect(within(panel).queryByRole("listitem")).toBeNull();
-    const picker = within(panel).getByRole("combobox", { name: "Plugins for Codex" });
-    await userEvent.selectOptions(picker, within(picker).getByRole("option", { name: /Includes tides/ }));
-    expect(within(panel).getByText("outlook")).toBeVisible();
-    expect(within(panel).queryByRole("button")).toBeNull();
-    await userEvent.type(screen.getByPlaceholderText("Search your skills"), "codex tides");
-    expect(within(panel).getByText("tides")).toBeVisible();
-    expect(within(panel).queryByText("outlook")).toBeNull();
-    expect(within(panel).queryByText("Claude Code")).toBeNull();
+    const user = userEvent.setup();
+    const tabs = within(await screen.findByRole("tablist"));
+    expect(tabs.getAllByRole("tab").map(tab => tab.getAttribute("aria-label"))).toEqual(["Plugins", "Skills", "Connectors"]);
+    await user.click(tabs.getByRole("tab", { name: "Plugins" }));
+    expect(await screen.findByText(/daytrip/i)).toBeVisible();
+    expect(screen.queryByText(/daylight/i)).toBeNull();
+    expect(screen.queryByRole("button", { name: "New" })).toBeNull();
+    await user.keyboard("{End}");
+    expect(tabs.getByRole("tab", { name: "Connectors", selected: true })).toHaveFocus();
+    expect(screen.getByText(/daylight/i)).toBeVisible();
+    expect(screen.queryByText(/daytrip/i)).toBeNull();
+    await user.click(tabs.getByRole("tab", { name: "Skills" }));
+    expect(skillTiles().getByRole("button", { name: "Personal · 39" })).toBeVisible();
+    const fromPlugins = skillTiles().getByRole("button", { name: "From plugins · 3" });
+    await user.click(fromPlugins);
+    expect(skillTiles().queryByRole("button", { name: "Open hooks-setup" })).toBeNull();
+    expect(skillTiles().getAllByText("tides")).toHaveLength(2);
+    await user.click(fromPlugins);
+    expect(openSkill("hooks-setup")).toBeVisible();
+    await user.type(screen.getByPlaceholderText("Search your skills"), "codex tides");
+    expect(skillTiles().getByText("tides")).toBeVisible();
+    expect(skillTiles().queryByText("outlook")).toBeNull();
+    expect(skillTiles().queryByRole("button", { name: "Open tides" })).toBeNull();
     expect(screen.queryByText(/No skills match/)).toBeNull();
   });
 
@@ -130,13 +137,25 @@ describe("UX-SKILL-42: the Skills page", () => {
       ] };
       return owner(command, args, clear);
     });
-    const panel = (await screen.findByText("From plugins")).closest("details")!;
-    const list = within(panel.closest("section.skills-list")! as HTMLElement);
+    await screen.findByText("tides");
+    const list = skillTiles();
     await userEvent.click(list.getByRole("button", { name: "Tools" }));
     await userEvent.click(list.getByRole("button", { name: "Codex" }));
-    expect(within(panel).getByText("Codex")).toBeInTheDocument();
-    expect(within(panel).queryByText("Claude Code")).toBeNull();
+    expect(list.getByText("tides")).toBeInTheDocument();
+    expect(list.queryByText("rail")).toBeNull();
     expect(list.queryByText("All · 0")).toBeNull();
+  });
+
+  it("ux_skill_42_tool_managed_wenlan_copies_do_not_offer_personal_redistribution", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(async (command, args, clear) => {
+      if (command !== "rules_setup_held_skills") return owner(command, args, clear);
+      return { skills: [{ name: "brief", store: "personal", shared: false, onlyToolId: "musecode",
+        scope: { kind: "tools", tools: ["musecode"] }, setBy: { kind: "wenlan" } }] };
+    });
+    const tile = (await screen.findByRole("button", { name: "Open brief" })).closest("li")!;
+    expect(within(tile).queryByRole("button", { name: /Use brief in all tools/ })).toBeNull();
+    expect(within(tile).queryByText(/Kept in/)).toBeNull();
   });
 
   it("ux_skill_42_builtin_skill_origin_names_wenlan", async () => {

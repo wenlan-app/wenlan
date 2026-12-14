@@ -56,11 +56,14 @@ async function look(page) {
 // Opens a sidebar screen and waits until it is really there: its button is the
 // current one, the network is quiet and the main area shows text. Throws if not.
 async function nav(page, label) {
-  const button = page.getByRole("button", { name: label, exact: true }).first();
+  const directory = ["Skills", "Connectors"].includes(label);
+  const destination = directory ? "Plugins" : label;
+  const button = page.getByRole("button", { name: destination, exact: true }).first();
   await button.click();
   await page.waitForFunction(
     (l) => [...document.querySelectorAll("[aria-current=page]")].some((e) => e.getAttribute("aria-label") === l || e.innerText.trim().startsWith(l)),
-    label, { timeout: 20000 });
+    destination, { timeout: 20000 });
+  if (directory) await page.getByRole("tab", { name: label, exact: true }).click();
   await page.waitForLoadState("networkidle", { timeout: 20000 }).catch(() => {});
   await page.waitForFunction(() => ((document.querySelector("main") || document.body).innerText || "").trim().length > 0,
     null, { timeout: 20000 });
@@ -89,7 +92,7 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
     await page.goto(url);
     await page.waitForLoadState("networkidle", { timeout: 30000 }).catch(() => {});
     const shot = async (n) => shots && page.screenshot({ path: path.join(shots, n + ".png") });
-    for (const screen of ["Home", "Spaces", "Rules", "Skills", "Docs", "Graph"]) {
+    for (const screen of ["Home", "Spaces", "Rules", "Plugins", "Skills", "Connectors", "Docs", "Graph"]) {
       try {
         await nav(page, screen);
         await shot(screen.toLowerCase());
@@ -98,11 +101,12 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
         out.screens.push({ name: screen, error: clean(e) });
       }
     }
-    // Every skill's own screen. The sidebar's Skills count says how many there are.
+    // Every skill's own screen. The active Skills tab count says how many there are.
     try {
       await nav(page, "Skills");
       const held = await page.evaluate(() => {
-        const b = [...document.querySelectorAll("nav button, nav a")].find((e) => e.getAttribute("aria-label") === "Skills");
+        const b = document.querySelector('[data-skill-source="personal"]')
+          || document.querySelector('[data-directory="skills"][aria-selected="true"]');
         const m = b && b.innerText.match(/(\d+)\s*$/);
         return m ? Number(m[1]) : null;
       });
@@ -198,11 +202,13 @@ const clean = (e) => String((e && e.message) || e).replace(/pass=[^&\s#"']+/g, "
       await page.waitForLoadState("networkidle", { timeout: 30000 }).catch(() => {});
       await page.waitForTimeout(1500);
     };
-    for (const screen of ["Skills", "Rules"]) {
+    for (const screen of ["Plugins", "Skills", "Connectors", "Rules"]) {
       try {
         await nav(page, screen);
         await reload();
-        out.refresh.push({ what: screen, same: await current(screen) });
+        const same = screen === "Rules" ? await current(screen)
+          : await current("Plugins") && await page.getByRole("tab", { name: screen, selected: true, exact: true }).isVisible();
+        out.refresh.push({ what: screen, same });
       } catch (e) {
         out.refresh.push({ what: screen, error: clean(e) });
       }

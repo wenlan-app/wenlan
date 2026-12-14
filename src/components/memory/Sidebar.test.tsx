@@ -95,7 +95,7 @@ describe("Sidebar workspace", () => {
     const group = await screen.findByRole("group", { name: "Recent" });
     await vi.waitFor(() => expect([...group.querySelectorAll("button")].map((row) => row.textContent))
       .toEqual(["Wenlan renamedSpaces", "releaseSkills", "PricingDocs", "GitRules"]));
-    const sections = ["Docs", "Skills", "Rules"];
+    const sections = ["Docs", "Plugins", "Rules"];
     expect(sections.map((name) => screen.getByRole("button", { name }).textContent)).toEqual(sections);
     await user.click(screen.getByRole("button", { name: "release" }));
     // A skill in Recent opens as a tab, as a page does.
@@ -152,7 +152,7 @@ describe("Sidebar workspace", () => {
     expect(aside).toHaveStyle({ width: "var(--workspace-sidebar-width, 240px)" });
     expect(container.querySelector(".notes-icon-rail")).toBeInTheDocument();
     expect(container.querySelector(".notes-workspace-panel")).not.toBeInTheDocument();
-    for (const name of ["Docs", "Skills", "Rules"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    for (const name of ["Docs", "Plugins", "Rules"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Spaces" })).toBeInTheDocument();
     // Every destination is on the left; memories and sources have no page.
     expect(screen.getByRole("button", { name: "Graph" })).toBeInTheDocument();
@@ -177,7 +177,7 @@ describe("Sidebar workspace", () => {
 
   it("UX-FIND-4: puts Graph on the left, with no More, Topics, Memories or Sources", () => {
     renderSidebar({ onNavigateEntities: vi.fn() });
-    for (const name of ["Spaces", "Docs", "Skills", "Rules", "Graph"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
+    for (const name of ["Spaces", "Docs", "Plugins", "Rules", "Graph"]) expect(screen.getByRole("button", { name })).toBeInTheDocument();
     for (const name of ["More", "Topics", "Memories", "Sources", "Home"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
   });
 

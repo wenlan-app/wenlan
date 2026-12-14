@@ -29,6 +29,7 @@ type PrimaryNavigationLabels = {
   readonly navigation: string;
   readonly pages: string;
   readonly skills: string;
+  readonly plugins: string;
   readonly rules: string;
   readonly spaces: string;
   /** Heads the pinned pages. */
@@ -135,7 +136,7 @@ export function PrimaryNavigation({
   const destinations = NAVIGATION_DESTINATION_ORDER
     // No Home row where there is no home (UX-HOME-8).
     .filter((key) => key !== "entities" && (key !== "home" || onNavigateHome !== undefined))
-    .map((key) => ({ key, label: labels[key], ...options[key] }));
+    .map((key) => ({ key, label: key === "skills" ? labels.plugins : labels[key], ...options[key] }));
   const recent = compact ? [] : recentPages.slice(0, SIDEBAR_RECENT_LISTED);
   const sectionLabel: Record<PageSection | "spaces", string> = { docs: labels.pages, skills: labels.skills, rules: labels.rules, spaces: labels.spaces };
 

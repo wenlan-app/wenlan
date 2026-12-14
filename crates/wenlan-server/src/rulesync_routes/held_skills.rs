@@ -1523,7 +1523,7 @@ pub(super) async fn list(headers: HeaderMap) -> Result<Json<HeldSkillsList>, Ser
         Vec::new()
     };
     let (skills, tools) = gathered_with(&headers, true).await?;
-    let plugin_skills = plugin_skills::for_caller(&headers).await;
+    let inventory = plugin_skills::for_caller(&headers).await;
     // The skills a tool has that Wenlan does not hold yet are the person's
     // skills too: the same scan the Skills page lists them from. A scan that
     // fails leaves them out; the held skills still show.
@@ -1533,7 +1533,10 @@ pub(super) async fn list(headers: HeaderMap) -> Result<Json<HeldSkillsList>, Ser
         .unwrap_or_default();
     let mut list = skills_list(skills, tools, auto_shared, &BTreeMap::new());
     list.not_held = not_held(&list.skills, scanned);
-    list.plugin_skills = plugin_skills;
+    if let Some((plugins, connectors)) = inventory {
+        list.plugin_skills = Some(plugins);
+        list.connectors = connectors;
+    }
     Ok(Json(list))
 }
 
@@ -1624,6 +1627,7 @@ fn skills_list(
         auto_shared,
         not_held: Vec::new(),
         plugin_skills: None,
+        connectors: None,
     }
 }
 

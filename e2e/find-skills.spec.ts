@@ -30,8 +30,8 @@ for (const locale of ["zh-Hant", "en"] as const) {
     // No new sidebar entry appeared for skills.
     expect(await page.locator(".notes-primary-link").count()).toBe(sidebarItemsBefore);
 
-    await page.getByRole("searchbox").fill(zh ? "會議紀錄" : "meeting notes");
-    await page.getByRole("searchbox").press("Enter");
+    await page.getByRole("search").getByRole("searchbox").fill(zh ? "會議紀錄" : "meeting notes");
+    await page.getByRole("search").getByRole("searchbox").press("Enter");
     await expect(page.getByRole("button", { name: /meeting-notes/ })).toBeVisible();
     await expect(page.getByRole("button", { name: /notes-sync/ })).toHaveCount(0);
     await shot(page, `1-search-${locale}`);
@@ -105,8 +105,8 @@ for (const locale of ["zh-Hant", "en"] as const) {
     const zh = locale === "zh-Hant";
     await directory.locator(".section-list-new-button").click();
     await page.getByRole("menuitem", { name: zh ? "找技能" : "Find skills" }).click();
-    await page.getByRole("searchbox").fill("playbook");
-    await page.getByRole("searchbox").press("Enter");
+    await page.getByRole("search").getByRole("searchbox").fill("playbook");
+    await page.getByRole("search").getByRole("searchbox").press("Enter");
     await page.getByRole("button", { name: /long-playbook/ }).click();
 
     await expect(page.getByText("Keep each update under one minute.")).toBeVisible();
@@ -139,8 +139,8 @@ for (const locale of ["zh-Hant", "en"] as const) {
     const zh = locale === "zh-Hant";
     await directory.locator(".section-list-new-button").click();
     await page.getByRole("menuitem", { name: zh ? "找技能" : "Find skills" }).click();
-    await page.getByRole("searchbox").fill("helper");
-    await page.getByRole("searchbox").press("Enter");
+    await page.getByRole("search").getByRole("searchbox").fill("helper");
+    await page.getByRole("search").getByRole("searchbox").press("Enter");
     await page.getByRole("button", { name: /quiet-helper/ }).click();
 
     await expect(page.locator("#find-skills-blocked")).toHaveText(zh
@@ -167,8 +167,8 @@ for (const locale of ["zh-Hant", "en"] as const) {
     const zh = locale === "zh-Hant";
     await directory.locator(".section-list-new-button").click();
     await page.getByRole("menuitem", { name: zh ? "找技能" : "Find skills" }).click();
-    await page.getByRole("searchbox").fill("tidy");
-    await page.getByRole("searchbox").press("Enter");
+    await page.getByRole("search").getByRole("searchbox").fill("tidy");
+    await page.getByRole("search").getByRole("searchbox").press("Enter");
     await page.getByRole("button", { name: /tidy-notes/ }).click();
 
     await expect(page.locator(".find-skills-file mark")).toHaveText(["<U+200B>", "<U+200D>"]);
@@ -194,8 +194,8 @@ for (const locale of ["zh-Hant", "en"] as const) {
     const zh = locale === "zh-Hant";
     await directory.locator(".section-list-new-button").click();
     await page.getByRole("menuitem", { name: zh ? "找技能" : "Find skills" }).click();
-    await page.getByRole("searchbox").fill("meeting");
-    await page.getByRole("searchbox").press("Enter");
+    await page.getByRole("search").getByRole("searchbox").fill("meeting");
+    await page.getByRole("search").getByRole("searchbox").press("Enter");
     await page.getByRole("button", { name: /meeting-notes/ }).click();
     await page.getByRole("button", { name: zh ? "安裝" : "Install", exact: true }).click();
     const refused = page.getByRole("alert").filter({ hasText: zh ? "裝不起來" : "Couldn't install" });

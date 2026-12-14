@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Names of skills found in local plugin caches. This reads directory metadata
-//! only and never claims that a cached plugin is enabled or active.
+//! Local plugin cache metadata and connector names from the normal settings reader.
+//! Neither source proves that an app has enabled a plugin or connected to a service.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use crate::rulesync_apply::{FileRoot, Snapshot};
 use axum::http::HeaderMap;
-use wenlan_types::held_skills::PluginSkills;
+use wenlan_core::rulesync_settings::personal::Catalog;
+use wenlan_types::held_skills::{LocalConnector, PluginSkills};
 
 const MAX_ENTRIES: usize = 4096;
 const MAX_SKILLS: usize = 1024;
@@ -59,20 +61,17 @@ fn plugin_roots_for_home(
     }
 }
 
-fn scan_if_person(
-    headers: &HeaderMap,
-    scan: impl FnOnce() -> Vec<PluginSkills>,
-) -> Option<Vec<PluginSkills>> {
+fn scan_if_person<T>(headers: &HeaderMap, scan: impl FnOnce() -> T) -> Option<T> {
     crate::memory_routes::caller_is_person(headers).then(scan)
 }
 
-pub(super) async fn for_caller(headers: &HeaderMap) -> Option<Vec<PluginSkills>> {
+pub(super) async fn for_caller(
+    headers: &HeaderMap,
+) -> Option<(Vec<PluginSkills>, Option<Vec<LocalConnector>>)> {
     let headers = headers.clone();
     tokio::task::spawn_blocking(move || {
         scan_if_person(&headers, || {
-            let Ok(home) = super::super::Setup::tool_home() else {
-                return Vec::new();
-            };
+            let home = super::super::Setup::tool_home().ok()?;
             let isolated =
                 std::env::var_os("WENLAN_DEV_STATE_DIR").is_some_and(|value| !value.is_empty());
             let tool_roots =
@@ -83,70 +82,147 @@ pub(super) async fn for_caller(headers: &HeaderMap) -> Option<Vec<PluginSkills>>
                 tool_roots.codex_dir.as_deref(),
                 tool_roots.claude_dir.as_deref(),
             );
-            scan_plugin_caches(&roots)
+            Some((scan_plugin_caches(&roots), scan_connectors(&home)))
         })
+        .flatten()
     })
     .await
     .unwrap_or(None)
 }
 
+fn scan_connectors(home: &Path) -> Option<Vec<LocalConnector>> {
+    let catalog = Catalog::read(home).ok()?;
+    let root = FileRoot::open_home(home).ok()?;
+    let mut names = BTreeSet::new();
+    for location in catalog.locations {
+        if let Ok(file) = super::super::personal_settings::read(home, &root, &location) {
+            for name in file.doc.mcp_server_names(location.tool) {
+                if is_safe_label(name) {
+                    names.insert((location.tool.to_owned(), name.to_owned()));
+                }
+            }
+        }
+    }
+    Some(
+        names
+            .into_iter()
+            .map(|(tool, name)| LocalConnector { tool, name })
+            .collect(),
+    )
+}
+
 fn scan_plugin_caches(roots: &[PluginCache]) -> Vec<PluginSkills> {
     let mut entries = BTreeSet::new();
     let mut budget = MAX_ENTRIES;
+    let mut labels = BTreeMap::new();
     for root in roots {
-        scan_one_cache(root, &mut budget, &mut entries);
+        scan_one_cache(root, &mut budget, &mut entries, &mut labels);
         if budget == 0 || entries.len() >= MAX_SKILLS {
             break;
         }
     }
 
-    let mut markets_by_plugin: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
-    for (tool, market, plugin, _) in &entries {
+    let mut markets_by_plugin: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for (_, market, plugin, _) in &entries {
         markets_by_plugin
-            .entry((tool.clone(), plugin.clone()))
+            .entry(plugin.clone())
             .or_default()
             .insert(market.clone());
     }
-    let mut groups: BTreeMap<(String, String), BTreeSet<String>> = BTreeMap::new();
+    let mut groups: BTreeMap<(String, String), PluginSkills> = BTreeMap::new();
     for (tool, market, plugin, name) in entries {
         let key = if markets_by_plugin
-            .get(&(tool.clone(), plugin.clone()))
+            .get(&plugin)
             .is_some_and(|markets| markets.len() > 1)
         {
             format!("{plugin}@{market}")
         } else {
-            plugin
+            plugin.clone()
         };
-        groups.entry((tool, key)).or_default().insert(name);
+        let row = groups
+            .entry((tool.clone(), key.clone()))
+            .or_insert_with(|| PluginSkills {
+                display_name: labels.remove(&(tool.clone(), market, plugin)),
+                tool,
+                plugin: key,
+                names: Vec::new(),
+            });
+        if let Some(name) = name {
+            row.names.push(name);
+        }
     }
-    groups
-        .into_iter()
-        .map(|((tool, plugin), names)| PluginSkills {
-            tool: tool.to_owned(),
-            plugin,
-            names: names.into_iter().collect(),
-        })
-        .collect()
+    groups.into_values().collect()
+}
+
+// Only opaque package ids need a label from disk. Keep the id for grouping,
+// accept a short plain label only, and never return the manifest or its paths.
+fn display_label(root: &FileRoot, path: &Path) -> Option<String> {
+    if fs::symlink_metadata(path).ok()?.len() > 64 * 1024 {
+        return None;
+    }
+    let relative = path.strip_prefix(root.path()).ok()?;
+    let Snapshot::File { bytes, .. } = root.read_personal_file(relative, false).ok()? else {
+        return None;
+    };
+    let value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    let title = value.pointer("/interface/displayName")?.as_str()?.trim();
+    let plain = title.replace(' ', "-");
+    is_safe_label(&plain).then(|| title.to_owned())
 }
 
 fn scan_one_cache(
     cache: &PluginCache,
     budget: &mut usize,
-    out: &mut BTreeSet<(String, String, String, String)>,
+    out: &mut BTreeSet<(String, String, String, Option<String>)>,
+    labels: &mut BTreeMap<(String, String, String), String>,
 ) {
-    let markets = child_directories(&cache.root, budget);
+    let markets = child_directories(&cache.root, budget, false);
+    let root = (!markets.is_empty())
+        .then(|| FileRoot::open(&cache.root).ok())
+        .flatten();
     for (market, market_path) in markets {
-        for (plugin, plugin_path) in child_directories(&market_path, budget) {
-            if plugin.eq_ignore_ascii_case("wenlan") {
-                continue;
-            }
-            for (_version, version_path) in child_directories(&plugin_path, budget) {
+        for (plugin, plugin_path) in child_directories(&market_path, budget, false) {
+            for (_version, version_path) in child_directories(&plugin_path, budget, true) {
+                let manifest = match cache.tool {
+                    "codexcli" => ".codex-plugin/plugin.json",
+                    "claudecode" => ".claude-plugin/plugin.json",
+                    _ => continue,
+                };
+                let standard = version_path.join("plugin.json");
+                let path = if cache.tool == "codexcli"
+                    && regular_file_without_symlink_ancestors(&standard)
+                {
+                    standard
+                } else {
+                    version_path.join(manifest)
+                };
+                if regular_file_without_symlink_ancestors(&path) {
+                    if plugin.starts_with("app-") || plugin.starts_with("dev-") {
+                        if let Some(label) =
+                            root.as_ref().and_then(|root| display_label(root, &path))
+                        {
+                            labels.insert(
+                                (cache.tool.to_owned(), market.clone(), plugin.clone()),
+                                label,
+                            );
+                        }
+                    }
+                    out.insert((cache.tool.to_owned(), market.clone(), plugin.clone(), None));
+                    if out.len() >= MAX_SKILLS {
+                        return;
+                    }
+                }
                 let skills_dir = version_path.join("skills");
-                for (name, skill_path) in child_directories(&skills_dir, budget) {
+                for (name, skill_path) in child_directories(&skills_dir, budget, false) {
                     if !regular_file_without_symlink_ancestors(&skill_path.join("SKILL.md")) {
                         continue;
                     }
-                    out.insert((cache.tool.to_owned(), market.clone(), plugin.clone(), name));
+                    out.insert((
+                        cache.tool.to_owned(),
+                        market.clone(),
+                        plugin.clone(),
+                        Some(name),
+                    ));
                     if out.len() >= MAX_SKILLS {
                         return;
                     }
@@ -156,7 +232,7 @@ fn scan_one_cache(
     }
 }
 
-fn child_directories(parent: &Path, budget: &mut usize) -> Vec<(String, PathBuf)> {
+fn child_directories(parent: &Path, budget: &mut usize, version: bool) -> Vec<(String, PathBuf)> {
     if *budget == 0 || !real_directory_without_symlink_ancestors(parent) {
         return Vec::new();
     }
@@ -179,7 +255,7 @@ fn child_directories(parent: &Path, budget: &mut usize) -> Vec<(String, PathBuf)
         let Some(name) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
         };
-        if !is_safe_label(&name) {
+        if !(is_safe_label(&name) || (version && name.split('+').all(is_safe_label))) {
             continue;
         }
         let path = entry.path();
@@ -308,7 +384,10 @@ mod tests {
         );
         add_skill(&claude_cache, "acme", "writer", "1.0.0", "draft");
         add_skill(&claude_cache, "other", "writer", "1.0.0", "draft");
-        add_skill(&claude_cache, "acme", "wenlan", "1.0.0", "brief");
+        add_skill(&claude_cache, "acme", "wenlan", "0.23.3+codex", "brief");
+        fs::create_dir_all(codex_cache.join("acme/empty/1")).unwrap();
+        fs::write(codex_cache.join("acme/empty/1/plugin.json"), "{}").unwrap();
+        fs::create_dir_all(codex_cache.join("acme/not-a-plugin/1")).unwrap();
 
         let roots = plugin_cache_roots(Some(&home), Some(&codex_home), Some(&claude_home));
         let found = scan_plugin_caches(&roots);
@@ -317,21 +396,55 @@ mod tests {
             [
                 PluginSkills {
                     tool: "claudecode".into(),
+                    plugin: "wenlan".into(),
+                    display_name: None,
+                    names: vec!["brief".into()],
+                },
+                PluginSkills {
+                    tool: "claudecode".into(),
                     plugin: "writer@acme".into(),
+                    display_name: None,
                     names: vec!["draft".into()],
                 },
                 PluginSkills {
                     tool: "claudecode".into(),
                     plugin: "writer@other".into(),
+                    display_name: None,
                     names: vec!["draft".into()],
                 },
                 PluginSkills {
                     tool: "codexcli".into(),
-                    plugin: "writer".into(),
+                    plugin: "empty".into(),
+                    display_name: None,
+                    names: vec![],
+                },
+                PluginSkills {
+                    tool: "codexcli".into(),
+                    plugin: "writer@acme".into(),
+                    display_name: None,
                     names: vec!["draft".into(), "outline".into()],
                 },
             ]
         );
+    }
+
+    #[test]
+    fn connector_inventory_returns_only_safe_names_for_each_tool() {
+        let (_temp, home) = canonical_tempdir();
+        fs::create_dir_all(home.join(".codex")).unwrap();
+        fs::write(home.join(".codex/config.toml"), "[mcp_servers.wenlan]\ncommand='wenlan-mcp'\n[mcp_servers.context7]\ncommand='fixture'\nenv={TOKEN='SECRET_MARKER'}\n[mcp_servers.zz_secret_marker]\ncommand='fixture'\n").unwrap();
+        fs::write(home.join(".claude.json"), r#"{"mcpServers":{"context7":{"command":"fixture"},"local":{"url":"https://example.invalid/SECRET_MARKER"}}}"#).unwrap();
+        let json = serde_json::to_value(scan_connectors(&home)).unwrap();
+        assert_eq!(
+            json,
+            serde_json::json!([
+                {"tool":"claudecode", "name":"context7"},
+                {"tool":"claudecode", "name":"local"},
+                {"tool":"codexcli", "name":"context7"},
+                {"tool":"codexcli", "name":"wenlan"}
+            ])
+        );
+        assert!(!json.to_string().contains("SECRET_MARKER"));
     }
 
     #[test]
@@ -391,12 +504,37 @@ mod tests {
     }
 
     #[test]
+    fn opaque_plugins_show_only_the_safe_manifest_label() {
+        let (_temp, root) = canonical_tempdir();
+        let cache = root.join("cache");
+        let package = cache.join("acme/app-0123456789abcdef0123456789abcdef/1/.codex-plugin");
+        fs::create_dir_all(&package).unwrap();
+        let scan = || {
+            serde_json::to_value(scan_plugin_caches(&[PluginCache {
+                tool: "codexcli",
+                root: cache.clone(),
+            }]))
+            .unwrap()
+        };
+        fs::write(package.join("plugin.json"), r#"{"interface":{"displayName":"City Guide","description":"SECRET_MARKER"},"env":{"x":"SECRET_MARKER"}}"#).unwrap();
+        let result = scan();
+        assert_eq!(result[0]["displayName"], "City Guide");
+        assert!(!result.to_string().contains("SECRET_MARKER"));
+        fs::write(
+            package.join("plugin.json"),
+            r#"{"interface":{"displayName":"SECRET_MARKER"}}"#,
+        )
+        .unwrap();
+        assert!(scan()[0].get("displayName").is_none());
+    }
+
+    #[test]
     fn only_a_person_without_an_agent_name_gets_plugin_scan_results() {
         let called = Cell::new(false);
         let unmarked = HeaderMap::new();
         assert!(scan_if_person(&unmarked, || {
             called.set(true);
-            Vec::new()
+            Vec::<PluginSkills>::new()
         })
         .is_none());
         assert!(!called.get());
@@ -409,7 +547,7 @@ mod tests {
         ai.insert("x-agent-name", HeaderValue::from_static("codex"));
         assert!(scan_if_person(&ai, || {
             called.set(true);
-            Vec::new()
+            Vec::<PluginSkills>::new()
         })
         .is_none());
         assert!(!called.get());
@@ -419,7 +557,7 @@ mod tests {
             wenlan_types::requests::CALLER_HEADER,
             HeaderValue::from_static(wenlan_types::requests::PERSON_CALLER_VALUE),
         );
-        assert!(scan_if_person(&person, Vec::new).is_some());
+        assert!(scan_if_person(&person, Vec::<PluginSkills>::new).is_some());
     }
 
     #[cfg(unix)]

@@ -1,63 +1,140 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useState } from "react";
+import { GithubLogo, GoogleDriveLogo, NotionLogo, SlackLogo } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import type { PluginSkills } from "../../../lib/tauri";
 import { targetAgentId, targetDisplayName, ToolMark } from "./RulesToolsHeader";
 import { matchesQuery } from "./TileSearch";
+import wenlanIcon from "../../../assets/icon.png";
+import "./pluginDirectory.css";
 
-// Keep plugin files outside the list of actionable skills, even on a name collision.
-export function pluginGroups(rows: readonly PluginSkills[], query: string, tool: string | null) {
-  const groups = new Map<string, PluginSkills[]>();
+type Connector = { readonly tool: string; readonly name: string };
+type Plugin = { plugin: string; displayName?: string; sources: Map<string, string[]> };
+
+// Only identical plugin identifiers are grouped. Marketplace suffixes distinguish sources.
+function pluginsById(rows: readonly PluginSkills[]): Plugin[] {
+  const plugins = new Map<string, Plugin>();
   for (const row of rows) {
-    const label = targetDisplayName(row.tool);
-    if (tool && label !== tool) continue;
-    const names = row.names.filter((name) => matchesQuery(query, label, row.plugin, name));
-    if (!names.length) continue;
-    const plugins = groups.get(label) ?? [];
-    plugins.push({ ...row, names });
-    groups.set(label, plugins);
+    const plugin: Plugin = plugins.get(row.plugin) ?? { plugin: row.plugin, sources: new Map() };
+    plugin.displayName ??= row.displayName;
+    const names = plugin.sources.get(row.tool) ?? [];
+    for (const name of row.names) if (!names.includes(name)) names.push(name);
+    plugin.sources.set(row.tool, names);
+    plugins.set(row.plugin, plugin);
   }
-  return groups;
+  return [...plugins.values()].sort((a, b) => (a.displayName ?? a.plugin).localeCompare(b.displayName ?? b.plugin));
 }
 
-function PluginTool({ tool, plugins, searching }: {
-  tool: string; plugins: PluginSkills[]; searching: boolean;
+const titles: Record<string, string> = {
+  wenlan: "Wenlan", github: "GitHub", notion: "Notion", "google-drive": "Google Drive", gmail: "Gmail",
+  vercel: "Vercel", supabase: "Supabase", codex: "Codex", slack: "Slack", context7: "Context7",
+};
+
+const displayName = (name: string) => Object.prototype.hasOwnProperty.call(titles, name) ? titles[name] : name;
+
+function pluginLabel({ plugin: id, displayName: title }: Plugin, names: readonly string[], includes: (name: string | undefined) => string): string {
+  const [name, ...market] = id.split("@");
+  const label = title ?? (/^(app|dev)-[0-9a-f]{24,}$/i.test(name)
+    ? names.length ? includes(names[0]) : `${includes(undefined)} · ${name.slice(-6)}`
+    : displayName(name));
+  return market.length ? `${label} (${market.join("@")})` : label;
+}
+
+function filteredNames(plugin: Plugin, query: string, tool: string | null) {
+  return [...plugin.sources].flatMap(([id, names]) => {
+    const label = targetDisplayName(id);
+    if (tool && label !== tool) return [];
+    return names.filter((name) => matchesQuery(query, plugin.plugin, plugin.displayName, displayName(plugin.plugin.split("@")[0]), label, name)).map((name) => ({ id, label, name }));
+  });
+}
+
+/** A skill in two apps is counted once within the same package. */
+export function bundledCount(rows: readonly PluginSkills[], query = "", tool: string | null = null): number {
+  return pluginsById(rows).reduce((total, plugin) =>
+    total + new Set(filteredNames(plugin, query, tool).map(item => item.name)).size, 0);
+}
+
+const marks = new Map([["notion", NotionLogo], ["github", GithubLogo], ["google-drive", GoogleDriveLogo], ["slack", SlackLogo]]);
+
+function DirectoryMark({ name }: { readonly name: string }) {
+  const id = name.toLowerCase().replace(/\s+/g, "-");
+  const letter = name.trim()[0]?.toUpperCase() ?? "?";
+  const Mark = marks.get(id);
+  // Known marks are reused; unrecognised names get a quiet monogram.
+  const tone = [...name].reduce((sum, character) => sum + character.charCodeAt(0), 0) % 3;
+  return <span className="plugin-directory-mark" data-tone={tone}>
+    {id === "wenlan" ? <img src={wenlanIcon} alt="" /> : Mark ? <Mark size={36} aria-hidden /> : <ToolMark id={targetAgentId(id)} badge={letter} />}
+  </span>;
+}
+
+export function PluginDirectory({ rows, connectors, query, kind }: {
+  readonly rows: readonly PluginSkills[]; readonly connectors: readonly Connector[]; readonly query: string; readonly kind: "plugins" | "connectors";
 }) {
   const { t } = useTranslation();
-  const [choice, setChoice] = useState("");
-  const count = plugins.reduce((sum, row) => sum + row.names.length, 0);
-  const selected = plugins.find((row) => row.plugin === choice) ?? (searching ? plugins[0] : undefined);
-  return (
-    <section className="plugin-tool">
-      <h3><ToolMark id={targetAgentId(plugins[0].tool)} badge={tool[0]} />{tool}</h3>
-      <p>{t("rulesSetup.skillList.pluginTotal", { count: plugins.length })} · {t("rulesSetup.skillList.fileTotal", { count })}</p>
-      <select aria-label={t("rulesSetup.skillList.pluginPicker", { tool })} value={selected?.plugin ?? ""}
-        onChange={(event) => setChoice(event.target.value)}>
-        {!searching && <option value="">{t("rulesSetup.skillList.browsePlugins")}</option>}
-        {plugins.map(({ plugin, names }) => {
-          const [name, market] = plugin.split("@");
-          const label = /^(app|dev)-[0-9a-f]{24,}$/i.test(name)
-            ? t("rulesSetup.skillList.pluginIncludes", { name: names[0] }) : name;
-          return <option key={plugin} value={plugin}>{market ? `${label} (${market})` : label} · {names.length}</option>;
-        })}
-      </select>
-      {selected && <ul>{selected.names.map((name) => <li key={name}>{name}</li>)}</ul>}
-    </section>
-  );
+  if (kind === "plugins") {
+    const all = pluginsById(rows);
+    const shown = all.map((plugin) => ({ plugin, names: filteredNames(plugin, query, null) })).filter(({ plugin, names }) =>
+      names.length > 0 || matchesQuery(query, plugin.plugin, plugin.displayName, displayName(plugin.plugin.split("@")[0]), ...[...plugin.sources.keys()].map(targetDisplayName)));
+    if (!shown.length) return <p className="plugin-directory-empty">{t(all.length ? "rulesSetup.skillList.directoryNoMatches" : "rulesSetup.skillList.directoryEmptyPlugins")}</p>;
+    return <div className="plugin-directory">{shown.map(({ plugin, names }) => {
+      const allNames = [...new Set([...plugin.sources.values()].flat())];
+      const label = pluginLabel(plugin, allNames, (name) => name ? t("rulesSetup.skillList.pluginIncludes", { name }) : t("rulesSetup.skillList.unnamedPlugin"));
+      return <details className="plugin-directory-entry" key={plugin.plugin}>
+        <summary>
+          <DirectoryMark name={plugin.displayName ?? plugin.plugin.split("@")[0]} />
+          <span className="plugin-directory-copy">
+            <strong>{label}</strong>
+            <span>{[...plugin.sources.keys()].map(targetDisplayName).join(", ")}</span>
+            {allNames.length > 0 && <span>{t("rulesSetup.skillList.cachedSkills", { count: allNames.length })}</span>}
+          </span>
+        </summary>
+        <div className="plugin-directory-detail">
+          <p>{t("rulesSetup.skillList.pluginEvidence")}</p>
+          {[...plugin.sources.keys()].filter((id) => !allNames.length || names.some((item) => item.id === id)).map((id) => (
+            <div key={id}>
+              <span className="plugin-directory-source">{targetDisplayName(id)}</span>
+              <ul>{names.filter((item) => item.id === id).map((item) => <li key={item.name}>{item.name}</li>)}</ul>
+            </div>
+          ))}
+        </div>
+      </details>;
+    })}</div>;
+  }
+  const grouped = new Map<string, Set<string>>();
+  for (const connector of connectors) {
+    const tools = grouped.get(connector.name) ?? new Set<string>();
+    tools.add(connector.tool);
+    grouped.set(connector.name, tools);
+  }
+  const shown = [...grouped].sort(([a], [b]) => a.localeCompare(b))
+    .filter(([name, tools]) => [...tools].some((tool) => matchesQuery(query, name, displayName(name), targetDisplayName(tool))));
+  if (!shown.length) return <p className="plugin-directory-empty">{t(grouped.size ? "rulesSetup.skillList.directoryNoMatches" : "rulesSetup.skillList.directoryEmptyConnectors")}</p>;
+  return <>
+    <p className="plugin-directory-scope">{t("rulesSetup.skillList.connectorScope")}</p>
+    <div className="plugin-directory">{shown.map(([name, tools]) => (
+      <div className="plugin-directory-entry plugin-directory-connector" key={name}>
+      <DirectoryMark name={name} />
+      <span className="plugin-directory-copy">
+        <strong>{displayName(name)}</strong>
+        <span>{t("rulesSetup.skillList.configuredIn", { tool: [...tools].map(targetDisplayName).join(", ") })}</span>
+      </span>
+    </div>
+  ))}</div></>;
 }
 
-export function PluginSkillList({ groups, searching }: { groups: Map<string, PluginSkills[]>; searching: boolean }) {
+export function BundledSkills({ rows, query, tool }: {
+  readonly rows: readonly PluginSkills[]; readonly query: string; readonly tool: string | null;
+}) {
   const { t } = useTranslation();
-  const count = [...groups.values()].flat().reduce((n, item) => n + item.names.length, 0);
-  return (
-    <details className="plugin-skills" open={searching}>
-      <summary><span>{t("rulesSetup.skillList.fromPlugins")}</span> <span className="plugin-skills-count">{t("rulesSetup.skillList.fileTotal", { count })}</span></summary>
-      <p>{t("rulesSetup.skillList.pluginEvidence")}</p>
-      <div className="plugin-tools">
-        {[...groups].map(([tool, plugins]) => (
-          <PluginTool key={tool} tool={tool} plugins={plugins} searching={searching} />
-        ))}
-      </div>
-    </details>
-  );
+  return <div className="bundled-skills">{pluginsById(rows).flatMap((plugin) => {
+    const names = filteredNames(plugin, query, tool);
+    const allNames = [...new Set([...plugin.sources.values()].flat())];
+    const label = pluginLabel(plugin, allNames, (name) => name ? t("rulesSetup.skillList.pluginIncludes", { name }) : t("rulesSetup.skillList.unnamedPlugin"));
+    return [...new Set(names.map((item) => item.name))].map((name) => {
+      const sources = [...new Set(names.filter((item) => item.name === name).map((item) => item.label))];
+      return <div className="bundled-skill" key={JSON.stringify([plugin.plugin, name])}>
+        <strong>{name}</strong>
+        <span>{t("rulesSetup.skillList.bundledSource", { plugin: label, tool: sources.join(", ") })}</span>
+      </div>;
+    });
+  })}</div>;
 }

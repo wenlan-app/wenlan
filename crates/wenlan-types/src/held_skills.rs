@@ -141,6 +141,16 @@ pub struct HeldSkillsList {
         skip_serializing_if = "Option::is_none"
     )]
     pub plugin_skills: Option<Vec<PluginSkills>>,
+    /// Safe local MCP configuration names, for the person only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub connectors: Option<Vec<LocalConnector>>,
+}
+
+/// A configured local MCP server name; this does not indicate connection status.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalConnector {
+    pub tool: String,
+    pub name: String,
 }
 
 /// Cached skill folder names found under one plugin for one local tool.
@@ -150,8 +160,11 @@ pub struct HeldSkillsList {
 pub struct PluginSkills {
     pub tool: String,
     /// The plugin name, qualified with `@market` when multiple markets have
-    /// a plugin with the same name for this tool.
+    /// a plugin with the same name in another observed market.
     pub plugin: String,
+    /// The validated display label of an opaque app id. Never a package identifier.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub display_name: Option<String>,
     pub names: Vec<String>,
 }
 
@@ -252,6 +265,7 @@ mod tests {
             }],
             not_held: vec![],
             plugin_skills: None,
+            connectors: None,
         };
         let json = serde_json::to_value(&list).unwrap();
         assert_eq!(json["sharedCount"], 0);
@@ -259,13 +273,20 @@ mod tests {
         assert_eq!(json["skills"][0]["onlyTool"], "Muse Code");
         assert!(json.get("shared_count").is_none());
         assert!(json.get("pluginSkills").is_none());
+        assert!(json.get("connectors").is_none());
 
         list.plugin_skills = Some(vec![PluginSkills {
             tool: "codexcli".into(),
             plugin: "writer@market".into(),
+            display_name: None,
             names: vec!["draft".into()],
         }]);
+        list.connectors = Some(vec![LocalConnector {
+            tool: "codexcli".into(),
+            name: "wenlan".into(),
+        }]);
         let json = serde_json::to_value(&list).unwrap();
+        assert_eq!(json["connectors"][0]["name"], "wenlan");
         assert_eq!(json["pluginSkills"][0]["tool"], "codexcli");
         assert_eq!(json["pluginSkills"][0]["plugin"], "writer@market");
         assert_eq!(json["pluginSkills"][0]["names"][0], "draft");
