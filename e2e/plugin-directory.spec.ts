@@ -5,23 +5,18 @@ import { resources } from "../src/i18n/resources";
 
 for (const locale of ["en", "zh-Hant", "zh-Hans"] as const) {
   test(`UX-SKILL-42: one directory tab at a time, including after refresh (${locale})`, async ({ page }) => {
-    await installTauriMock(page, { locale, rawActions: [] });
-    await page.addInitScript(() => {
-      const api = window.__TAURI_INTERNALS__;
-      const invoke = api.invoke.bind(api);
-      api.invoke = async (command, args) => {
-        if (command === "skills_installed" || command === "skills_scan_local") return [];
-        if (command !== "rules_setup_held_skills") return invoke(command, args);
-        return {
-          skills: [{ name: "plain-language", store: "personal", scope: { kind: "every" }, shared: true }],
-          pluginSkills: [
-            { tool: "codexcli", plugin: "wenlan", names: ["brief", "capture", "recall"] },
-            { tool: "claudecode", plugin: "wenlan", names: ["brief"] },
-            { tool: "claudecode", plugin: "daytrip", names: ["tides"] },
-          ],
-          connectors: [{ tool: "codexcli", name: "calendar" }],
-        };
-      };
+    await installTauriMock(page, {
+      locale,
+      rawActions: [],
+      skillDirectory: {
+        skills: [{ name: "plain-language", description: null, store: "personal", scope: { kind: "every" }, shared: true }],
+        pluginSkills: [
+          { tool: "codexcli", plugin: "wenlan", names: ["brief", "capture", "recall"] },
+          { tool: "claudecode", plugin: "wenlan", names: ["brief"] },
+          { tool: "claudecode", plugin: "daytrip", names: ["tides"] },
+        ],
+        connectors: [{ tool: "codexcli", name: "calendar" }],
+      },
     });
     await page.setViewportSize({ width: 1280, height: 860 });
     await page.goto("/");

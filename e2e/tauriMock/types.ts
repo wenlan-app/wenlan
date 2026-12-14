@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { AppLocale } from "../../src/i18n/locales";
-import type { AgentConnection, MemoryItem, PageChange, PageReviewAvailability, PageReviewOutcome } from "../../src/lib/tauri";
+import type { AgentConnection, HeldSkill, HeldSkillList, MemoryItem, PageChange, PageReviewAvailability, PageReviewOutcome } from "../../src/lib/tauri";
 import type { SpacesNavigationFixture } from "../fixtures/spacesNavigation";
 import type { TauriMockBasisScenario } from "./pageBasis";
 import type { TauriMockCodeBasisScenario } from "./pageCodeBasis";
@@ -71,6 +71,7 @@ export type InstallTauriMockOptions = {
   readonly delays?: Readonly<Record<string, number>>;
   readonly localStorage?: Readonly<Record<string, string>>;
   readonly pageScenario?: TauriMockPageScenario;
+  readonly skillDirectory?: Pick<HeldSkillList, "pluginSkills" | "connectors"> & { skills: HeldSkill[] };
   readonly rulesSetup?: import("../../preview/rulesSetupFixture").RulesSetupState;
 };
 
