@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { House, ListChecks, PuzzlePiece, Stack, X } from "@phosphor-icons/react";
 import { TopicIcon } from "../entities/TopicIcon";
 import type { GlobalNavigation } from "./viewState";
@@ -139,6 +139,12 @@ export function PrimaryNavigation({
     .map((key) => ({ key, label: key === "skills" ? labels.plugins : labels[key], ...options[key] }));
   const recent = compact ? [] : recentPages.slice(0, SIDEBAR_RECENT_LISTED);
   const sectionLabel: Record<PageSection | "spaces", string> = { docs: labels.pages, skills: labels.skills, rules: labels.rules, spaces: labels.spaces };
+  const sectionIcon: Record<PageSection | "spaces", ReactNode> = {
+    docs: pageIcon,
+    skills: skillIcon,
+    rules: ruleIcon,
+    spaces: <SpaceMark active={false} inheritColor />,
+  };
 
   return (
     <nav aria-label={labels.navigation} className={`notes-rail-nav${compact ? " notes-rail-nav--icons" : " notes-rail-nav--labels"}`}>
@@ -211,8 +217,8 @@ export function PrimaryNavigation({
               onClick={() => isPage ? onOpenPinnedPage(page.id) : onOpenRecent?.(page)}
               type="button"
             >
+              <span aria-hidden="true" className="notes-navigation-glyph">{sectionIcon[page.section]}</span>
               <span className="notes-pinned-page-title">{page.title}</span>
-              <span aria-hidden="true" className="notes-recent-page-kind">{sectionLabel[page.section]}</span>
             </button>;
           })}
         </div>

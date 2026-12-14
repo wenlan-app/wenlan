@@ -50,6 +50,10 @@ export default function ActivityStatus({
   const firstActionRef = useRef<HTMLButtonElement>(null);
   const anchorRef = useRef<HTMLDivElement>(null);
   const summaryId = useId();
+  const closeSummary = () => {
+    setExpanded(false);
+    triggerRef.current?.focus();
+  };
   useEffect(() => {
     if (!expanded) return;
     const closeOutside = (event: Event) => {
@@ -107,8 +111,7 @@ export default function ActivityStatus({
         if (event.key !== "Escape" || !expanded) return;
         event.preventDefault();
         event.stopPropagation();
-        setExpanded(false);
-        triggerRef.current?.focus();
+        closeSummary();
       }}
     >
       <button
@@ -171,9 +174,9 @@ export default function ActivityStatus({
             onOpenSource?.(source);
           }}
           onReadAgain={() => void query.refetch()}
+          onClose={closeSummary}
           onOpenActivity={() => {
-            setExpanded(false);
-            triggerRef.current?.focus();
+            closeSummary();
             onOpenActivity();
           }}
         />

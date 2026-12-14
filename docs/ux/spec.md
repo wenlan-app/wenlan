@@ -3404,7 +3404,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   "<server> keeps its key in <tool>, so it isn't shared. Put the key in an
   environment variable and refer to it as ${NAME}; then it's shared to the
   tools that can read an environment reference." Use "A server" when the
-  name is unsafe to display.
+  name is unsafe to display. On the web Rules page those lines sit under one
+  short line, "2 servers with a key stay in their own tool", which opens to
+  show them.
 
   Existing key-copy receipts remain available. Status compares each old copy
   with its source; restore removes it only when it still matches. Interrupted
@@ -3964,8 +3966,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and From plugins filters. The first counts held and local names. The
   second counts each skill once per package, even across multiple apps
   and versions. Press a selected filter again to return to both sources.
-  Without plugin files its header reads "Skills · 37". The tab keeps New and
-  "⋯" (Bring in, Restore). Under it the same status line: the tools' logos,
+  The tab's header reads "Skills" with New and "⋯" (Bring in, Restore); the
+  total shows once, on the "All · 37" chip. A tile's description ends at the
+  last whole sentence that fits its two lines (the first sentence, cut, when
+  even that one does not); the opened skill shows all of it. Under it the same status line: the tools' logos,
   "Used by 8 tools" and a pill "N need you" that counts exactly the rows of
   the one list under it, with no tool rows and no banner. The shared count is
   based on skills the daemon confirms are present in every managed tool's
@@ -4230,7 +4234,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   keeps an earlier skill with that name for Restore; the other tools keep
   their skills inside a Git checkout; it is one of Wenlan's own skills,
   which Wenlan adds when a tool is connected; or the person chose Keep in
-  <tool> only (also by that Undo). The tile says which. A failure that
+  <tool> only (also by that Undo). The tile says which, once: a tile never
+  repeats in a second line what its reason, its set-by line or its tool logo
+  already says (no "Kept in <tool> only." under a reason that says it). One of
+  Wenlan's own skills says "Wenlan's own skill" on its tile and nothing more:
+  no reason paragraph, no Use in all tools, no Keep in <tool> only; the
+  opened skill gives the reason. A skill Wenlan gave to every tool says "Now
+  in every tool." with Undo and Dismiss, without repeating its name. A failure that
   passes (a file busy, a change while copying) is no reason: the tile says
   "Wenlan could not copy it to every tool yet. It will try again." Such a
   skill is listed under its tool with Use in all tools, is not in
@@ -4572,7 +4582,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文：「Yes on a schedule, so it improves weekly, updating rules/skills/and all that」「weekly retro yes」（2026-12-09 01:31Z/01:46Z）；「some AI lessons are useful though」「Should be based on evidence not guess」（2026-12-09 05:24Z）。此段英文字句待 Qi-Xuan 確認。
 
 - **UX-SKILL-55** `shipped` The Rules page asks little and reads plainly. Every
-  count on it counts rules, once each: the header "Rules · N", each
+  count on it counts rules, once each: the total on the "All · N" chip (the
+  header reads "Rules · N" only when there are no chips), each
   filter chip (the chips after All add up to All) and each tile's "N rules" are
   the same number, from one count of the shared rules, each tool's own rules, the
   read-when-needed rules and each rules page's own rules (a Space's page lists its

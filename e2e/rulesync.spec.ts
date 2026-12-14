@@ -145,10 +145,10 @@ test("UX-SKILL-19, UX-SKILL-25 a real-shape setup: one list, the plan's Apply ta
   const directory = page.getByTestId("section-list");
   const ruleTiles = directory.locator(".rules-tiles");
   await expect(ruleTiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(15);
-  // The All chip counts rules, the same number the title shows.
+  // The All chip carries the total when filter chips are shown; the title stays plain.
   const allRules = ruleTiles.getByRole("button", { name: /^All · \d+$/ });
-  const ruleCount = (await allRules.innerText()).match(/\d+$/)?.[0];
-  await expect(directory.getByRole("heading", { level: 1 })).toHaveText(`Rules · ${ruleCount}`);
+  await expect(allRules).toHaveText("All · 88");
+  await expect(directory.getByRole("heading", { level: 1 })).toHaveText("Rules");
   await expect(ruleTiles.locator("li", { has: page.getByRole("button", { name: /^Working together/ }) })).toHaveAttribute("data-reach", "shared");
   await expect(directory).not.toContainText("orca-cli");
   await plan.getByRole("button", { name: "Apply" }).click();

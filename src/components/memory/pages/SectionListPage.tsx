@@ -407,19 +407,19 @@ export function SectionListPage({
     query: skillListState.query, clear: () => skillListState.setQuery(""),
     describe: (name: string) => heldRows.find((skill) => skill.name === name)?.description ?? localLeft.find((skill) => skill.name === name)?.description,
   } : undefined;
-  // Each name once, as `wenlan skills list` and an AI tool's list count them.
-  const skillCount = ownSkills && !pluginSkills?.length && heldSkills.isSuccess && sections.loaded ? heldRows.length + localLeft.length : null;
   // The Rules header and chips count each rule once.
   const ruleCount = section === "rules" && sections.settled && (!showStore || overview.data !== undefined)
     ? rulesTotal(showStore ? overviewData : undefined, sections.bySection.rules) : null;
-  const headerCount = skillCount || ruleCount;
-  const title = folderName ?? (headerCount ? t("sections.titleCount", { title: sectionTitle, count: headerCount }) : sectionTitle);
+  // The total shows once: on the "All" chip when the store's chips are there, else in the header.
+  const title = folderName ?? (ruleCount && !showStore ? t("sections.titleCount", { title: sectionTitle, count: ruleCount }) : sectionTitle);
   // A joined team's pages live on its server: Docs lists them on its side.
   const joinedSide = useShownJoinedSide();
   const teamDocs = section === "docs" && folder === null && joinedSide !== null;
   const joinedLibrary = useJoinedTeamLibrary({ enabled: teamDocs });
   const teamPagesShown = teamDocs && joinedTeamHoldsDocs(joinedLibrary, joinedSide);
-  const empty = !teamPagesShown && !pluginSkills?.length && heldRows.length === 0 && localLeft.length === 0 && teamSkillTiles.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && storeSettledEmpty;
+  // "No skills yet" only after the skill lists answered: while they load (a real setup takes a while) the page says nothing wrong.
+  const skillsPending = ownSkills && (heldSkills.isPending || localSkills.isPending);
+  const empty = !skillsPending && !teamPagesShown && !pluginSkills?.length && heldRows.length === 0 && localLeft.length === 0 && teamSkillTiles.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && storeSettledEmpty;
   const menuItems = !canWrite ? [] : [
     ...(section === "docs" && !member ? ["folder" as const] : []),
     // A team member's browser has no skills of its own to hold: the entry
@@ -427,8 +427,9 @@ export function SectionListPage({
     ...(section === "skills" && onFindSkills && !member ? ["find" as const] : []),
   ];
 
+  // The skill tiles are the "Skills" region; the page does not name a second one.
   return (
-    <section className="section-list" data-section={section} data-testid="section-list" data-keeps-group-focus="" aria-busy={sections.pending || (section === "docs" && folders.isPending)} aria-labelledby={ownSkills && showSkillList ? undefined : `${id}-title`}>
+    <section className="section-list" data-section={section} data-testid="section-list" data-keeps-group-focus="" aria-busy={sections.pending || (section === "docs" && folders.isPending)} aria-labelledby={showSkillList ? undefined : `${id}-title`}>
       {folder !== null && (
         <button type="button" className="section-list-back" onClick={() => onBrowseFolder(parentPath)}>
           <CaretLeft aria-hidden="true" size={12} />
@@ -518,7 +519,7 @@ export function SectionListPage({
       ) : <>
       {rulesSetup && <RulesSetupSettings onSkills={section === "skills"} skillSearch={skillSearch} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
         onOpenSkills={onOpenSkills} />}
-      {section === "rules" && <RulesReadState health={rulesRead.health} retry={rulesRead.retry} className="section-list-state"
+      {section === "rules" && !rulesRead.refused && <RulesReadState health={rulesRead.health} retry={rulesRead.retry} className="section-list-state"
         failed={t(rulesRead.hasData ? "rulesSetup.statusStale" : "rulesSetup.statusReadFailed")} />}
       {section === "rules" && rulesRead.loading && rulesRead.health === "ok" && !sections.pending
         && <p className="section-list-state" role="status">{t("rulesSetup.loadingRules")}</p>}

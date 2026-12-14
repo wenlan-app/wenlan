@@ -145,7 +145,7 @@ describe("PrimaryNavigation", () => {
     />;
     const { rerender } = render(navigation(false));
     const group = screen.getByRole("group", { name: "Recent" });
-    expect([...group.querySelectorAll("button")].map((row) => row.textContent)).toEqual(["PricingDocs", "Write release notesSkills", "How we workRules", "OnboardingDocs", "FifthDocs", "SixthDocs", "SeventhDocs", "EighthDocs"]);
+    expect([...group.querySelectorAll("button")].map((row) => row.textContent)).toEqual(["Pricing", "Write release notes", "How we work", "Onboarding", "Fifth", "Sixth", "Seventh", "Eighth"]);
     expect(screen.getByRole("button", { name: "How we work" })).toHaveAccessibleDescription("Rules");
     await user.click(screen.getByRole("button", { name: "Write release notes" }));
     expect(open).toHaveBeenCalledWith("r2");
@@ -165,7 +165,13 @@ describe("PrimaryNavigation", () => {
     render(<PrimaryNavigation active={null} labels={{ ...labels, recent: "Recent" }} {...SECTIONS} onNavigateSpaces={vi.fn()}
       recentPages={recent} onOpenPinnedPage={openPage} onOpenRecent={openRecent} activePinnedPageId="s1" />);
     const group = screen.getByRole("group", { name: "Recent" });
-    expect([...group.querySelectorAll("button")].map((row) => row.textContent)).toEqual(["WenlanSpaces", "releaseSkills", "GitRules", "PricingDocs"]);
+    const rule = screen.getByRole("button", { name: "Git" });
+    expect({
+      icon: rule.querySelector("svg")?.dataset.navigationIcon,
+      text: rule.textContent,
+      description: rule.getAttribute("aria-description"),
+    }).toEqual({ icon: "rules", text: "Git", description: "Rules" });
+    expect([...group.querySelectorAll("button")].map((row) => row.textContent)).toEqual(["Wenlan", "release", "Git", "Pricing"]);
     // A Space never reads as the open page, even when an id matches.
     expect(screen.getByRole("button", { name: "Wenlan" })).not.toHaveAttribute("aria-current");
     await user.click(screen.getByRole("button", { name: "release" }));

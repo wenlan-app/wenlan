@@ -5,11 +5,13 @@
     python3 scripts/product_check.py run --env <copy>/scratch.env --setup NAME --out DIR
     python3 scripts/product_check.py page --out DIR [--catches FILE]
 
-`run` drives the `wenlan` CLI against one scratch setup (a fresh one, or a copy
-of the real one made by scripts/real-data-copy.sh) and writes
-DIR/<NAME>.json: one row per intent line. It changes that setup (it adds a
-probe skill, a probe rule line and edits them), so never point it at real
-data. `page` merges every DIR/*.json into DIR/scorecard.md and
+`run` drives the `wenlan` CLI and `wenlan-mcp` (as Claude Code and Codex)
+against one scratch setup (a fresh one, or a copy of the real one made by
+scripts/real-data-copy.sh) and writes DIR/<NAME>.json: one row per intent line.
+It changes that setup (probe skills, rule lines and memories), so never point it
+at real data. With --member-env (fresh runs only) it also starts a loopback
+scratch team on the setup and joins that second scratch setup to it. Questions
+for the person that an AI tool receives are recorded, never answered. `page` merges every DIR/*.json into DIR/scorecard.md and
 DIR/scorecard.json.
 
 A row is `true`, `partly`, `not yet`, or `unchecked`. Unchecked is never a
@@ -52,15 +54,15 @@ LINES = [
     {"id": "project", "text": "A project's own AGENTS.md applies to that place, for personal and team use.",
      "checks": ["project"]},
     {"id": "team-reach", "text": "Team rules and skills reach every teammate's tools by themselves; a member's own line wins.",
-     "checks": [], "why": "no journey yet: copies leave team files out so they can never act on a real team"},
+     "checks": [], "why": "not tried yet: sharing a team rule needs a typed yes, which the check may not type"},
     {"id": "team-lock", "text": "Only admins lock, and only for safety or permissions; members offer, the owner accepts.",
-     "checks": [], "why": "no journey yet: needs a scratch team"},
+     "checks": [], "why": "not tried yet: accepting an offer and locking need a typed yes, which the check may not type"},
     {"id": "keys", "text": "MCP keys stay in one place; tools point to them by name; keys are never copied.",
      "checks": ["keys"]},
     {"id": "memory-private", "text": "What one tool learns every tool can use, privately; never shared with a team unless you say so.",
-     "checks": [], "why": "no journey yet"},
+     "checks": ["memory_private"]},
     {"id": "confirm-in-tool", "text": "Person-only confirms appear inside the AI tool; nothing needs the app or the terminal.",
-     "checks": [], "why": "no journey yet"},
+     "checks": ["confirm_in_tool"]},
 ]
 
 PROBE = "pc-probe"
@@ -927,6 +929,318 @@ def project(s):
     return PARTLY, "In a project: " + "; ".join(gaps) + ".", proof
 
 
+def team_member(s, member):
+    """Starts a scratch team on this setup (loopback only) and joins the member
+    to it. Neither step asks the person anything. Returns the member."""
+    import socket
+    # +300: clear of the scratch ports (+1, +2) and of 18080-18083, which the real
+    # app keeps for remote access; a join must never reach a real listener.
+    port = int(s.env["WENLAN_HOST"].rsplit(":", 1)[1]) + 300
+    url = "http://127.0.0.1:%d" % port
+    s.cli_json("team", "start", "Probe team", "--as", "Owner", "--url", url, "--port", str(port))
+    status, _ = s.cli_json("team", "status")
+    if (status or {}).get("listening") != "127.0.0.1:%d" % port:
+        raise RuntimeError("the scratch team is not listening on its own port")
+    with socket.create_connection(("127.0.0.1", port), timeout=5):
+        pass
+    invite, _ = s.cli_json("team", "invite", "Amy")
+    link = (invite or {}).get("join_code") or ""
+    if not link.startswith(url + "/join#"):
+        raise RuntimeError("no invite link on the scratch team")
+    try:
+        member.cli_json("team", "join", link)
+    except Exception as e:  # the message (a timeout's too) holds the link, and the link holds the key
+        raise RuntimeError("the teammate could not join: %s"
+                           % re.sub(r"/join#\S+|wlt_\w+", "/join#<invite>", str(e))[-200:])
+    return member
+
+
+class Mcp(object):
+    """A stdio connection to the setup's wenlan-mcp as one AI tool. It says the
+    tool can ask the person (MCP elicitation) and records each question Wenlan
+    puts to them, but never answers one: the connection is closed instead."""
+
+    def __init__(self, s, tool):
+        import select  # noqa: F401  (checked here so a missing module fails early)
+        bindir = s.env.get("WENLAN_BIN", "")
+        binary = os.path.join(bindir, "wenlan-mcp") if bindir else "wenlan-mcp"
+        self.p = subprocess.Popen([binary, "--origin-url", s.env["WENLAN_HOST"], "--agent-name", tool],
+                                  stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                  env=s.env, cwd=s.home, bufsize=0)
+        self.n = 0
+        self.asked = []
+        self.buf = b""
+        try:
+            if self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {"elicitation": {}},
+                                           "clientInfo": {"name": tool, "version": "1"}}, wait=60) is None:
+                raise RuntimeError("wenlan-mcp did not start")
+            self._send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        except Exception:
+            self.close()
+            raise
+
+    def _send(self, msg):
+        self.p.stdin.write((json.dumps(msg) + "\n").encode())
+        self.p.stdin.flush()
+
+    def _line(self, wait):
+        """One line from the server, or None after `wait` seconds of silence."""
+        import select
+        while b"\n" not in self.buf:
+            ready, _, _ = select.select([self.p.stdout], [], [], wait)
+            if not ready:
+                return None
+            chunk = os.read(self.p.stdout.fileno(), 65536)
+            if not chunk:
+                raise RuntimeError("wenlan-mcp closed")
+            self.buf += chunk
+        line, self.buf = self.buf.split(b"\n", 1)
+        return line.decode()
+
+    def request(self, method, params, wait=120):
+        self.n += 1
+        mine = self.n
+        self._send({"jsonrpc": "2.0", "id": mine, "method": method, "params": params})
+        while True:
+            line = self._line(wait)
+            if line is None:
+                return None  # still waiting: a question for the person stays open
+            if not line.strip():
+                continue
+            msg = json.loads(line)
+            if msg.get("method") == "elicitation/create" and "id" in msg:
+                self.asked.append(msg)  # Wenlan asks the person: record, never answer
+                wait = 10
+                continue
+            if msg.get("id") == mine and "method" not in msg:
+                return msg
+
+    def call(self, name, args, wait=120):
+        """The tool's reply text and whether it is an error; None when it is still waiting."""
+        msg = self.request("tools/call", {"name": name, "arguments": args}, wait=wait)
+        if msg is None:
+            return None, False
+        if "error" in msg:
+            return msg["error"].get("message", ""), True
+        result = msg.get("result") or {}
+        text = "\n".join(c.get("text", "") for c in result.get("content", []) if c.get("type") == "text")
+        return text, bool(result.get("isError"))
+
+    def close(self):
+        try:
+            self.p.kill()
+            self.p.wait(timeout=10)
+        except Exception:
+            pass
+
+
+def recalled(s, tool, query):
+    """What one AI tool gets back from recall: [(source_id, content)]."""
+    m = Mcp(s, tool)
+    try:
+        text, err = m.call("recall", {"query": query})
+    finally:
+        m.close()
+    if err or text is None:
+        raise RuntimeError("recall from %s failed: %s" % (tool, (text or "no reply")[:200]))
+    start = text.find("[")
+    if start < 0:  # no list: an unreadable reply is never "found nothing"
+        raise RuntimeError("recall from %s gave no list: %s" % (tool, " ".join(text.split())[:200]))
+    # The list can be followed by more text (a note on what was used).
+    hits = json.JSONDecoder().raw_decode(text[start:])[0]
+    return [(h.get("source_id"), h.get("content", "")) for h in hits]
+
+
+def memory_private(s):
+    """What one tool learns, another tool recalls; a correction made in the second
+    tool replaces the fact for both; a teammate's Wenlan finds neither."""
+    # Letters, not digits: recall hides long numbers as if they were phone numbers.
+    stamp = "".join(chr(97 + int(d)) for d in str(int(time.time()))[-6:])
+    place = "Probe Orchard %s" % stamp
+    first, fixed = "%s paints its sign blue." % place, "%s now paints its sign green." % place
+    proof = []
+    m = Mcp(s, "claude-code")
+    try:
+        text, err = m.call("capture", {"content": first, "memory_type": "fact"})
+    finally:
+        m.close()
+    found = re.search(r"source_memory_id: (\S+)", text or "")
+    if err or not found:
+        raise RuntimeError("capture from Claude Code failed: %s" % (text or "no reply")[:200])
+    old_id = found.group(1)
+    proof.append("Claude Code saved \"%s\" through `capture`" % first)
+    gaps = []
+    seen = recalled(s, "codex", place)
+    proof.append("Codex's `recall` found: %s" % ("; ".join(c for _, c in seen) or "nothing"))
+    if not any(first in c for _, c in seen):
+        gaps.append("Codex could not recall what Claude Code saved")
+    m = Mcp(s, "codex")
+    try:
+        text, err = m.call("capture", {"content": fixed, "memory_type": "fact", "supersedes": old_id})
+    finally:
+        m.close()
+    if err or "source_memory_id" not in (text or ""):
+        gaps.append("Codex could not correct it: %s" % " ".join((text or "no reply").split())[:160])
+    else:
+        proof.append("Codex corrected it to \"%s\" (`capture` with `supersedes`)" % fixed)
+        if re.search(r"^gated: true$", text or "", re.M) or '"gated":true' in (text or "").replace(" ", ""):
+            gaps.append("Codex's correction waits for a review")
+        for tool, name in (("claude-code", "Claude Code"), ("codex", "Codex")):
+            got = [c for _, c in recalled(s, tool, place)]
+            proof.append("%s's `recall` now finds: %s" % (name, "; ".join(got) or "nothing"))
+            if not any(fixed in c for c in got):
+                gaps.append("%s does not find the correction" % name)
+            if any(first in c for c in got):
+                gaps.append("%s still finds the old fact" % name)
+    member = None
+    if getattr(s, "member_setup", None) is not None:
+        try:  # the team starts only now, so the journeys before this one see no team
+            member = team_member(s, s.member_setup)
+        except Exception as e:
+            proof.append("the scratch team could not be made: %s" % str(e)[:200])
+    if member is not None:
+        got = [c for _, c in recalled(member, "claude-code", place)]
+        proof.append("a teammate's Wenlan (on the scratch team) finds: %s" % ("; ".join(got) or "nothing"))
+        if got:
+            gaps.append("a teammate's Wenlan finds the private fact")
+    if member is None and getattr(s, "member_expected", False):
+        gaps.append("the scratch teammate %s, so team privacy was not tried"
+                    % ("could not be put on a scratch team" if getattr(s, "member_setup", None) is not None
+                       else "did not start"))
+    if gaps:
+        bad = [g for g in gaps if "not tried" not in g]
+        # A leak or a fact that does not reach the other tool breaks the line itself.
+        severe = [g for g in bad if "finds the private fact" in g or "could not recall" in g]
+        status = NOT_YET if severe or len(bad) >= 2 else PARTLY
+        return status, "Memory across tools: " + "; ".join(gaps) + ".", proof
+    if member is not None:
+        # A folder tied to a team Space is the case most likely to leak; not tried yet.
+        return PARTLY, ("A fact saved in Claude Code reached Codex, Codex's correction replaced it for both, "
+                        "and a teammate found neither; a folder tied to a team Space is not tried yet."), proof
+    return TRUE, ("A fact saved in Claude Code reached Codex, and Codex's correction replaced it for both; "
+                  "team privacy is tried on the fresh setup."), proof
+
+
+def asked_line(m):
+    """The first question Wenlan put to the person in the tool, on one line."""
+    q = (m.asked[0].get("params") or {}).get("message", "") if m.asked else ""
+    return " ".join(q.split())
+
+
+def confirm_in_tool(s):
+    """A plain AI rule change goes on at once and says Undo; a question that only
+    the person may answer is put to them inside the AI tool. Questions are never
+    answered here: the connection is closed, and the question must still wait."""
+    proof, gaps = [], []
+    waiting_before = s.review_items()
+
+    def propose(m, line):
+        text, err = m.call("read_personal_rules", {"layer": "shared"})
+        shared = json.loads(text.split("\n")[0]) if text and not err else {}
+        if not shared.get("text"):
+            return None, None, False
+        text, err = m.call("propose_personal_rules", {"edits": [{"layer": "shared",
+                                                                "text": shared["text"].rstrip("\n") + "\n" + line + "\n"}]},
+                           wait=60)
+        plan = {}
+        if text and not err:
+            try:
+                plan = json.loads(text.split("\n")[0])
+            except ValueError:
+                pass
+        return text, plan, err
+
+    plain = None  # how the plain change went: "applied", "asked", or None when not tried
+    m = Mcp(s, "claude-code")
+    try:
+        text, plan, err = propose(m, "- %s in-tool: name the file you changed." % PROBE)
+        if plan is None:
+            proof.append("no shared rules could be read, so a plain change was not tried")
+        elif m.asked:
+            plain = "asked"
+            proof.append("Claude Code added one line through `propose_personal_rules`; the tool asked the person: "
+                         "\"%s\" (closed unanswered)" % asked_line(m)[:200])
+            if not waiting_before:
+                gaps.append("a plain rule change from the AI tool asked the person instead of going on")
+        elif err or text is None:
+            gaps.append("a plain rule change from the AI tool failed: %s" % " ".join((text or "no reply").split())[:160])
+        else:
+            proof.append("Claude Code added one line through `propose_personal_rules`: %s"
+                         % " ".join((plan.get("told") or text).split())[:200])
+            if not plan.get("applied"):
+                gaps.append("a plain rule change from the AI tool waits for the person, with no question in the tool")
+            else:
+                plain = "applied"
+                if "undo" not in (plan.get("told") or "").lower():
+                    gaps.append("a plain rule change went on without offering Undo")
+    finally:
+        m.close()
+    # A question only the person may answer: one the setup holds, or one made here
+    # by editing a tool's rule file by hand (which asks today, see edit_rule).
+    waiting = s.review_items()
+    if not waiting:
+        path = os.path.join(s.home, CLAUDE_RULES)
+        if os.path.isfile(path):
+            with open(s.guard(path), "a") as f:
+                f.write("\n## %s guard\n- Never push to main.\n" % PROBE)
+            s.status(sync=True)
+            waiting = s.review_items()
+            proof.append("added a `## %s guard` group to Claude Code's rule file by hand" % PROBE)
+    if not waiting:
+        if gaps:
+            return PARTLY, "Asking inside the AI tool: " + "; ".join(gaps) + ".", proof
+        if plain is None:
+            return UNCHECKED, "Not tried: no shared rules to change and no question for the person.", proof
+        return PARTLY, ("A plain rule change from the AI tool %s; no question only the person may answer "
+                        "could be made, so asking inside the tool was not tried."
+                        % ("went on at once with Undo" if plain == "applied" else "asked inside the tool")), proof
+    card = waiting[0].get("card") or {}
+    proof.append("%d question(s) wait for the person in `wenlan rules review`, e.g. \"%s\""
+                 % (len(waiting), card.get("reason", waiting[0].get("kind", ""))))
+    m = Mcp(s, "claude-code")
+    try:
+        text, err = m.call("ask_to_sync_rules", {}, wait=30)
+        if m.asked:
+            q = asked_line(m)
+            proof.append("`ask_to_sync_rules` put it to the person: \"%s\" (closed unanswered)" % q[:200])
+            if re.search(r"\b[0-9a-f]{16,}\b|/\.\w+/", q):
+                gaps.append("the in-tool question shows ids or paths")
+        else:
+            proof.append("`ask_to_sync_rules` answered: %s" % " ".join((text or "nothing within 30 s").split())[:200])
+            gaps.append("%d question(s) wait in the terminal and the app, but the AI tool %s" % (
+                len(waiting), "says nothing waits" if text and "No rule change is waiting" in text
+                else "cannot put them to the person"))
+    finally:
+        m.close()  # never answers: the question is closed unanswered
+    # While a question waits, an AI change must ask in the tool or say what to do.
+    m = Mcp(s, "claude-code")
+    try:
+        text, plan, err = propose(m, "- %s while waiting." % PROBE)
+        if m.asked:
+            proof.append("while it waits, Claude Code's next rule change asked in the tool: \"%s\" (closed unanswered)"
+                         % asked_line(m)[:200])
+        elif plan is not None:
+            proof.append("while it waits, Claude Code's next rule change got: %s"
+                         % " ".join(((plan or {}).get("told") or text or "no reply").split())[:200])
+            if err and re.search(r"daemon|did not return", text or "", re.I):
+                gaps.append("while a question waits, the AI tool's rule change fails with \"%s\""
+                            % " ".join(text.split())[:120])
+    finally:
+        m.close()
+    if not ({i.get("id") for i in s.review_items()} & {i.get("id") for i in waiting}):
+        gaps.append("the waiting question went away though nobody answered it")
+    # A question the person can't be asked inside the tool breaks the line itself.
+    severe = [g for g in gaps if "wait in the terminal and the app" in g or "went away" in g]
+    if gaps:
+        return (NOT_YET if severe or len(gaps) >= 2 else PARTLY), "Asking inside the AI tool: " + "; ".join(gaps) + ".", proof
+    if plain is None:
+        return PARTLY, ("Questions only the person may answer were put to them inside the tool; "
+                        "a plain rule change could not be tried."), proof
+    return TRUE, ("A plain rule change from the AI tool %s, and the questions only the person may answer "
+                  "were put to them inside the tool." % ("went on with Undo" if plain == "applied"
+                                                         else "asked inside the tool while others waited")), proof
+
+
 JOURNEYS = {
     "every_tool": every_tool, "asks": asks, "who_set_it": who_set_it, "keys": keys,
     "add_rule": add_rule, "edit_rule": edit_rule, "add_skill": add_skill, "differ_skill": differ_skill,
@@ -935,6 +1249,7 @@ JOURNEYS = {
     "project": project, "need_you": need_you, "web_tiles_once": web_tiles_once,
     "web_refresh_same": web_refresh_same, "web_sidebar_even": web_sidebar_even,
     "web_counts_once": web_counts_once, "web_skills_loading": web_skills_loading,
+    "memory_private": memory_private, "confirm_in_tool": confirm_in_tool,
 }
 # Read-only looks first, then the steps that change the setup.
 def links_outside(home, root):
@@ -998,13 +1313,21 @@ def contain(args):
 RUN_ORDER = ["need_you", "every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it",
              "one_card_per_skill", "skill_two_names", "project", "web_back_once", "web_shown_once", "web_recent_all",
              "web_tiles_once", "web_refresh_same", "web_sidebar_even", "web_counts_once",
-             "web_skills_loading"]
+             "web_skills_loading", "confirm_in_tool", "memory_private"]
 
 
 def run(args):
     s = Setup(args.env)
     s.web_from = args.web_from
     s.web_shots = os.path.join(args.out, "%s-screens" % args.setup) if args.web_from else None
+    # A second scratch setup on a scratch team this setup hosts (fresh runs only).
+    s.member_expected = bool(args.member_env)
+    s.member_setup = None
+    if args.member_env:
+        try:
+            s.member_setup = Setup(args.member_env)
+        except (Exception, SystemExit) as e:
+            print("member: the scratch teammate is not usable: %s" % str(e)[:300])
     results = {}
     outside = links_outside(s.root, s.root)
     for name in RUN_ORDER:
@@ -1209,6 +1532,7 @@ def main(argv=None):
     r.add_argument("--env", required=True)
     r.add_argument("--setup", required=True, help="a name for this setup, e.g. fresh or your-setup")
     r.add_argument("--out", required=True)
+    r.add_argument("--member-env", help="a second scratch setup's scratch.env: it joins a scratch team this setup starts")
     r.add_argument("--web-from", help="a checkout whose node_modules holds Playwright, for the web_* journeys")
     p = sub.add_parser("page")
     p.add_argument("--out", required=True)

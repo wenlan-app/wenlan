@@ -29,6 +29,7 @@ import { filterSpaces, sortConfirmedSpaces, sortSuggestedSpaces } from "./spaceH
 import type { SpaceRowAction, SpacesOverviewProps } from "./spacesTypes";
 import "../assets/assetCards.css";
 import "../pages/pageActions.css";
+import "../pages/sectionList.css";
 import "./spaces.css";
 import "./spacesInventory.css";
 import { useTeamAccess } from "../../../web/teamAccess";
@@ -205,8 +206,10 @@ export function SpacesOverview(props: SpacesOverviewProps) {
 
   return (
     <div className="spaces-overview">
-      <header className="spaces-overview-header collection-toolbar">
-        <h1 className="sr-only">{props.labels.title}</h1>
+      <header className={web ? "section-list-header mb-5" : undefined}>
+        <h1 className={web ? undefined : "sr-only"}>{props.labels.title}</h1>
+      </header>
+      <div className="spaces-overview-header collection-toolbar">
         <label className="spaces-filter collection-search">
           <Funnel size={18} aria-hidden="true" />
           <input
@@ -244,7 +247,7 @@ export function SpacesOverview(props: SpacesOverviewProps) {
             </button>
           )}
         </div>
-      </header>
+      </div>
       {!web && joining ? (
         <JoinSharedDialog
           only="folder"
