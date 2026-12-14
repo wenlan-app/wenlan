@@ -738,6 +738,66 @@ def web_refresh_same(s):
     return TRUE, "A refresh reopens the same screen for %s." % ", ".join(ok), proof
 
 
+TYPE_WORDS = {"rules", "rule", "docs", "doc", "skills", "skill", "spaces", "space", "page", "pages"}
+
+
+def web_sidebar_even(s):
+    """Sidebar icons drawn at one size (within 1 px); Recent rows show their
+    section icon and title, with no type word (his 12-12 catch)."""
+    seen = web_walk(s)
+    side = seen.get("sidebar") or {}
+    icons = [i for i in side.get("icons") or [] if i.get("height")]
+    if seen.get("error") or side.get("error") or not icons:
+        return UNCHECKED, "Sidebar not looked at: %s." % (seen.get("error") or side.get("error") or "no icons found"), []
+    hs = [i["height"] for i in icons]
+    proof = ["icon heights: " + ", ".join("%s %.1f px" % (i["name"], i["height"]) for i in icons)]
+    gaps = []
+    if max(hs) - min(hs) > 1:
+        gaps.append("sidebar icons are drawn %.1f to %.1f px high" % (min(hs), max(hs)))
+    rows = side.get("rows") or []
+    bare = [r["title"] for r in rows if not r.get("icon")]
+    typed = [r["title"] for r in rows if r.get("extra") and r["extra"].lower() in TYPE_WORDS]
+    proof.append("Recent rows: %d, without an icon: %d, with a type word: %d" % (len(rows), len(bare), len(typed)))
+    if bare:
+        gaps.append("%d Recent row(s) have no section icon" % len(bare))
+    if typed:
+        gaps.append("%d Recent row(s) carry a type word" % len(typed))
+    if gaps:
+        return NOT_YET, "In the sidebar, " + "; ".join(gaps) + ".", proof
+    if not rows:
+        return PARTLY, "Sidebar icons are one size; no Recent row was there to look at.", proof
+    return TRUE, "Sidebar icons are one size, and Recent rows show an icon and the title only.", proof
+
+
+def web_counts_once(s):
+    seen = web_walk(s)
+    titles = [t for t in seen.get("titles") or [] if "error" not in t and t.get("title")]
+    if seen.get("error") or not titles:
+        return UNCHECKED, "Page titles not looked at: %s." % (seen.get("error") or "no title found"), []
+    counted = [t for t in titles if re.search(r"\d", t["title"])]
+    proof = ["%s title: \"%s\"" % (t["screen"], t["title"]) for t in titles]
+    if counted:
+        return NOT_YET, "The total is shown again in the page title: %s." % ", ".join(
+            "\"%s\"" % t["title"] for t in counted), proof
+    if len(titles) < 2:
+        return PARTLY, "The title looked at carries no total, but not both pages could be opened.", proof
+    return TRUE, "Skills and Rules show their totals once, not again in the title.", proof
+
+
+def web_skills_loading(s):
+    seen = web_walk(s)
+    load = seen.get("skillsLoading") or {}
+    if seen.get("error") or load.get("error") or not load:
+        return UNCHECKED, "Skills loading not watched: %s." % (seen.get("error") or load.get("error") or "not tried"), []
+    proof = ["watched Skills from a fresh load: \"No skills yet\" %s; %d tiles after" % (
+        "seen" if load.get("emptySeen") else "never seen", load.get("tiles", 0))]
+    if not load.get("tiles"):
+        return UNCHECKED, "No skill tiles showed, so loading can't be told from empty.", proof
+    if load.get("emptySeen"):
+        return NOT_YET, "Skills said \"No skills yet\" while its skills were still loading.", proof
+    return TRUE, "Skills never said \"No skills yet\" while loading.", proof
+
+
 # What may ask the person (UX-SKILL-27): two tools disagree, something that runs
 # or holds a key, a delete, or a first skill from a new author. Anything else
 # should flow and be told after with Undo.
@@ -865,7 +925,8 @@ JOURNEYS = {
     "one_card_per_skill": one_card_per_skill, "skill_two_names": skill_two_names,
     "web_back_once": web_back_once, "web_shown_once": web_shown_once, "web_recent_all": web_recent_all,
     "project": project, "need_you": need_you, "web_tiles_once": web_tiles_once,
-    "web_refresh_same": web_refresh_same,
+    "web_refresh_same": web_refresh_same, "web_sidebar_even": web_sidebar_even,
+    "web_counts_once": web_counts_once, "web_skills_loading": web_skills_loading,
 }
 # Read-only looks first, then the steps that change the setup.
 def links_outside(home, root):
@@ -928,7 +989,8 @@ def contain(args):
 # The skill-card journeys run after asks: the cards they make on purpose are not questions the journeys raised.
 RUN_ORDER = ["need_you", "every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it",
              "one_card_per_skill", "skill_two_names", "project", "web_back_once", "web_shown_once", "web_recent_all",
-             "web_tiles_once", "web_refresh_same"]
+             "web_tiles_once", "web_refresh_same", "web_sidebar_even", "web_counts_once",
+             "web_skills_loading"]
 
 
 def run(args):
