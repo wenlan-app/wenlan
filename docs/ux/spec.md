@@ -1991,7 +1991,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   "Offered by Amy", "Offered by Amy's AI tool", or "Offered by a teammate"
   when no name is recorded. Its tab shows each group of rules it changes, by
   heading, as the rules are now and after it (only after for a group it adds,
-  only now for one it takes out), and two answers, Accept and Not now, sent as
+  only now for one it takes out; a group whose change adds, takes out or
+  changes a line its tile does not show, one starting with a single `#` or a
+  comment, shows as written with those lines, in the terminal too, since
+  accepting carries them), and two answers, Accept and Not now, sent as
   the person to the host's decision route; no AI tool can answer (the routes
   are person-only). An offer made before the team's rules changed shows only
   Not now, with "The team's rules changed after this was offered. Choose Not
@@ -2002,7 +2005,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   for this rule"; the owner still accepts it or sets it aside. After an answer
   the tab says what it did (Accept: "Accepted. Teammates get it at their next
   sync.", or, for a Space with no repository linked, "Accepted. Teammates' AI
-  tools get it once a repository is linked to this Space."), and the offer leaves
+  tools get it once a repository is linked to this Space."; for the team-wide
+  page, when this computer's own tool files were not updated, "Accepted.
+  Teammates get it at their next sync; your own AI tools here were not updated
+  yet, and the Rules page says why."), and the offer leaves
   the list when it is read again. A refused answer shows the daemon's reason
   and the terminal command (`wenlan team rules proposals decide <id> --accept`
   or `--not-now`). Tests `UX-RULE-SHARE-4` in `RulesPageOwnerShape.test.tsx`
