@@ -2841,7 +2841,9 @@ fn remove_offer(hosted: &HostedRules, member: &str, sha: &str) -> Result<(), Wen
 fn written(raw: &str, group: &ScannedGroup) -> String {
     let lines = raw_lines(&raw[group.start..group.end]);
     let plain_heading = group.heading.is_some()
-        && lines.first().is_some_and(|(_, line)| !line.contains("<!--"));
+        && lines
+            .first()
+            .is_some_and(|(_, line)| !line.contains("<!--"));
     lines
         .iter()
         .skip(usize::from(plain_heading))
@@ -3496,7 +3498,8 @@ mod share_group_tests {
             // A text with lines the tiles hide gives those groups as
             // written (pinned in the test below): here, every tile's group
             // is still named.
-            let hides = case.text.contains("<!--") || raw_lines(&case.text).iter().any(|(_, line)| is_title(line));
+            let hides = case.text.contains("<!--")
+                || raw_lines(&case.text).iter().any(|(_, line)| is_title(line));
             if hides && splits_like_markdown(&case.text) {
                 for group in &case.groups {
                     for changes in [&added, &removed] {
@@ -3604,7 +3607,10 @@ mod share_group_tests {
         );
         // A comment on the heading line, and a group of nothing but a comment.
         assert_eq!(
-            group_changes("## Pushing\n- Ask.\n", "## Pushing <!-- Acme -->\n- Ask.\n\n## Notes\n<!-- none yet -->\n"),
+            group_changes(
+                "## Pushing\n- Ask.\n",
+                "## Pushing <!-- Acme -->\n- Ask.\n\n## Notes\n<!-- none yet -->\n"
+            ),
             [
                 change("Pushing", "- Ask.", "## Pushing <!-- Acme -->\n- Ask."),
                 change("Notes", "", "<!-- none yet -->"),
