@@ -6,6 +6,28 @@ ready, and so does asking to set up or fix it.
 Self-healing setup. Goal: the user only types `/wenlan`.
 Default backend is local memory: no local model, no API key, no prompts.
 
+## Check the skill list
+
+For a missing skill or a count question, start here. A working Brief can
+still hide an older MCP server. For a check alone, report the result and
+stop. Leave installations, sharing and disabled choices alone.
+
+1. On the same local library, compare the names in `list_skills().skills`
+   with the names marked `held` in `wenlan --format json skills list`.
+   Try `~/.wenlan/bin/wenlan` if the CLI is off PATH. Report local-only
+   skills separately.
+2. Compare the CLI's `delivered` entries for this tool with the skills
+   it has enabled. Match by installed file or provider and declared name.
+   A folder name can differ from the command. Recheck after providers
+   load. Report missing names, disabled choices, duplicate entries and
+   other providers separately. Equal totals can hide a missing skill.
+3. If the held names differ, compare the connected MCP version with the
+   daemon and check which binary this tool started. Report any difference
+   or unavailable check. After a requested repair, repeat the comparison
+   in a fresh session before reporting success.
+4. If the person asked to use a skill, try it on the requested task within
+   their permissions and check the result. Mark untested use as unchecked.
+
 ## Steps
 
 Run in order. Stop and report at the first failure that needs human attention.
@@ -46,6 +68,11 @@ wenlan background on
 
 `wenlan setup --basic` is idempotent. `wenlan background on` starts the
 managed background process.
+
+Once the daemon answers, run `wenlan setup --finish`: it also turns tool
+sync on and brings the person's AI-tool setup in, then prints a short report.
+Show the person that report, including its `To undo` line. There is no
+separate adopt step.
 
 ### 3. Re-probe health
 
@@ -101,6 +128,9 @@ This plugin does not start a server by itself. Ask the user once, then run
 (the Wenlan app's Set up button does the same). Tell the user to restart
 Claude Code so it starts the server, then run `/wenlan` again.
 
+For a skill repair, repeat the skill list check above. If a skill is still
+missing or either comparison could not run, explain the gap and stop here.
+
 ### 6. Ready report
 
 Print:
@@ -137,6 +167,6 @@ without deleting the model or key.
 
 ## When NOT to use
 
-- Runtime already verified this session: `/wenlan:brief` instead.
+- For a project update after setup, use `/wenlan:brief`. Recheck reported mismatches.
 - Editing one config field: rerun the CLI doctor command from Step 4 or edit the
   settings file directly.

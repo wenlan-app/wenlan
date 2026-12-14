@@ -130,7 +130,7 @@ export const REPLACE = [
   {
     file: "wenlan/references/setup.md",
     from: [
-      "Pass: continue. Fail: MCP is not wired. Tell the user:",
+      "If the call fails, stop and tell the person:",
       "\"The Wenlan MCP server did not respond. Check that the `wenlan` server is listed",
       "and enabled in this tool's MCP settings (the Wenlan app's Set up button adds it),",
       "then restart this tool so it starts the server.\"",
