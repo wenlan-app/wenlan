@@ -468,6 +468,9 @@ jobs:
               - 'scripts/validate-versions.test.sh'
               - 'scripts/check-agents-budget.py'
               - 'scripts/check-agents-budget.test.py'
+              - 'scripts/pr_body_check.py'
+              - 'scripts/pr_body_check.test.py'
+              - 'scripts/product_check.py'
               - 'scripts/bump-version.sh'
               - 'scripts/bump-version.test.sh'
               # validate-versions.test.sh runs the release contract suite, and
@@ -3240,6 +3243,8 @@ jobs:
         run: |
           python3 scripts/check-agents-budget.test.py
           python3 scripts/check-agents-budget.py
+      - name: PR description check
+        run: python3 scripts/pr_body_check.test.py
 
   # The Authenticode half of scripts/release-workflow-contract.test.py needs a
   # Windows host. No CI job ran that suite before this one; on an Ubuntu lane
@@ -3455,11 +3460,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           PR: ${{ github.event.pull_request.number }}
         run: |
-          python3 scripts/pr_body_check.test.py
           gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq '.body // ""' > "$RUNNER_TEMP/pr-body.md"
           python3 scripts/pr_body_check.py "$RUNNER_TEMP/pr-body.md"
       - name: Aggregate expected CI results
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           # Report every mismatch, then fail once: after a fail-fast cancel the
           # first mismatch is usually a cancelled job, not the one that failed.

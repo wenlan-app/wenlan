@@ -41,6 +41,10 @@ class PrBodyCheck(unittest.TestCase):
         self.assertEqual(len(out), 1)
         self.assertIn("How verified", out[0])
 
+    def test_heading_with_trailing_text_counts(self):
+        body = "## Intent served (ids)\nspreads\n## How verified\nran it\n"
+        self.assertEqual(check.problems(body, IDS), [])
+
     def test_missing_sections_fail(self):
         self.assertEqual(len(check.problems("## What this PR does\nstuff\n", IDS)), 2)
 

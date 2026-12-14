@@ -24,7 +24,7 @@ def intent_ids():
 def section(body, heading):
     """Text under `## heading` up to the next `## `, without HTML comments."""
     body = re.sub(r"<!--.*?-->", "", body, flags=re.S)
-    m = re.search(r"^##\s+" + re.escape(heading) + r"\s*$(.*?)(?=^##\s|\Z)", body, flags=re.M | re.S | re.I)
+    m = re.search(r"^##\s+" + re.escape(heading) + r"\b[^\n]*$(.*?)(?=^##\s|\Z)", body, flags=re.M | re.S | re.I)
     return None if m is None else m.group(1).strip()
 
 
