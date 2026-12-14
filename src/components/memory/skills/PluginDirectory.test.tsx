@@ -52,9 +52,11 @@ describe("plugin directory", () => {
       connectors={[{ tool: "codexcli", name: "Unknown Connector" }]} query="" kind="connectors" />);
     expect(container.querySelector(".plugin-directory-mark svg")).toHaveAttribute("data-fallback", "connector");
     rerender(<PluginDirectory rows={[]} connectors={[{ tool: "codexcli", name: "browser-tools" },
-      { tool: "codexcli", name: "developerDocs" }]} query="" kind="connectors" />);
+      { tool: "codexcli", name: "developerDocs" }, { tool: "codexcli", name: "local_repl" }, { tool: "codexcli", name: "web-seo" }]} query="" kind="connectors" />);
     expect(container.querySelector('svg[data-fallback="browser"]')).toBeVisible();
     expect(container.querySelector('svg[data-fallback="docs"]')).toBeVisible();
+    expect(container.querySelector('svg[data-fallback="terminal"]')).toBeVisible();
+    expect(container.querySelector('svg[data-fallback="analytics"]')).toBeVisible();
     rerender(<BundledSkills rows={[{ tool: "codexcli", plugin: "unknown-plugin", names: ["video-edit"] }]}
       query="" tool={null} />);
     const skillMark = container.querySelector(".plugin-directory-mark svg");

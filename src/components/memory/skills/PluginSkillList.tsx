@@ -69,9 +69,9 @@ function symbolFor(name: string, kind: "skill" | "connector" | "plugin"): keyof 
   if (/design|colou?r|illustrat|brand|(?:^|[-_])art(?:$|[-_])/.test(title)) return "design";
   if (/browser/.test(title)) return "browser";
   if (/computer|desktop/.test(title)) return "computer";
-  if (/terminal|repl|shell|[-_]cli/.test(title)) return "terminal";
+  if (/terminal|repl\b|shell|[-_]cli\b/.test(title)) return "terminal";
   if (/docs?|write|read|note|page/.test(title)) return "docs";
-  if (/analytics|metrics|seo/.test(title)) return "analytics";
+  if (/analytics|metrics|seo\b/.test(title)) return "analytics";
   if (/search|find|query|keyword/.test(title)) return "search";
   if (/travel|flight/.test(title)) return "travel";
   if (/code|dev|program/.test(title)) return "code";
