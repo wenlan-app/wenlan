@@ -515,7 +515,25 @@ async fn follow_with_facts(
         {
             continue;
         }
-        if !current.iter().any(|existing| existing.key == row.key) {
+        // Only a verdict on the disagreement lifts an old hold. With none (a
+        // failed call, an unusable answer, the note set aside as not
+        // knowledge) the hold comes back, marked as judged so it is not
+        // lifted and put back on every pass.
+        let unjudged = match current.iter().find(|existing| existing.key == row.key) {
+            None => true,
+            Some(existing) => existing.decided == Decided::NotKnowledge,
+        };
+        if unjudged {
+            let row = LedgerRow {
+                decided: match &row.decided {
+                    Decided::Conflict { held, .. } => Decided::Conflict {
+                        held: held.clone(),
+                        rule: wenlan_core::db::ai_memory_import::HOLD_RULE,
+                    },
+                    other => other.clone(),
+                },
+                ..row
+            };
             if let (Decided::Conflict { held: Some(id), .. }, Some(reason)) = (&row.decided, reason)
             {
                 if !db
