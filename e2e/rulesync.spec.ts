@@ -188,7 +188,8 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   // A tile carries where the skill is held and opens as a tab, as a doc does.
   const orchestration = tiles.getByRole("button", { name: "Open orchestration" });
   await expect(orchestration.getByRole("img", { name: "Only in Codex" })).toBeVisible();
-  await tiles.getByRole("searchbox").fill("orchestration");
+  const search = directory.getByRole("searchbox", { name: "Search your skills" });
+  await search.fill("orchestration");
   await orchestration.click();
   const opened = page.locator(".tile-tab");
   await expect(opened.getByRole("heading", { level: 1, name: "orchestration" })).toBeVisible();
@@ -201,8 +202,8 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   await expect(orchestration).toBeVisible();
   await expect(orchestration).not.toHaveAttribute("aria-expanded", /.*/);
   // The search is as it was left.
-  await expect(tiles.getByRole("searchbox")).toHaveValue("orchestration");
-  await tiles.getByRole("searchbox").fill("");
+  await expect(search).toHaveValue("orchestration");
+  await search.fill("");
 
   await tiles.getByRole("button", { name: "Tools", exact: true }).click();
   const claude = tiles.getByRole("button", { name: /^Claude Code · \d+$/ });

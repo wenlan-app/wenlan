@@ -12,6 +12,7 @@ const labels = {
   navigation: "Primary navigation",
   pages: "Docs",
   skills: "Skills",
+  plugins: "Plugins",
   rules: "Rules",
   spaces: "Spaces",
 } as const;
@@ -45,7 +46,7 @@ function railLabels() {
 describe("PrimaryNavigation", () => {
   it("UX-FIND-4: shows the same rows in the same order, with no More menu, Topics, Memories or Sources", () => {
     renderNavigation("pages");
-    expect(railLabels()).toEqual(["Home", "Spaces", "Rules", "Skills", "Docs", "Graph"]);
+    expect(railLabels()).toEqual(["Home", "Spaces", "Rules", "Plugins", "Docs", "Graph"]);
     expect(screen.queryByRole("button", { name: "More" })).not.toBeInTheDocument();
     // Topics open from the graph (Qi-Xuan 2026-11-09 19:37 PT).
     for (const name of ["Topics", "Memories", "Sources", "Library", "Wiki"]) expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
@@ -54,7 +55,7 @@ describe("PrimaryNavigation", () => {
   it("navigates from each destination", async () => {
     const user = userEvent.setup();
     const callbacks = renderNavigation(null, false);
-    for (const name of ["Home", "Docs", "Skills", "Rules", "Spaces", "Graph"]) await user.click(screen.getByRole("button", { name }));
+    for (const name of ["Home", "Docs", "Plugins", "Rules", "Spaces", "Graph"]) await user.click(screen.getByRole("button", { name }));
     expect(callbacks.home).toHaveBeenCalledOnce();
     expect(callbacks.pages).toHaveBeenCalledOnce();
     expect(callbacks.skills).toHaveBeenCalledOnce();
@@ -71,7 +72,7 @@ describe("PrimaryNavigation", () => {
 
   it("leaves out a destination with no route", () => {
     render(<PrimaryNavigation active={null} labels={labels} onNavigateHome={vi.fn()} {...SECTIONS} onNavigateSpaces={vi.fn()} />);
-    expect(railLabels()).toEqual(["Home", "Spaces", "Rules", "Skills", "Docs"]);
+    expect(railLabels()).toEqual(["Home", "Spaces", "Rules", "Plugins", "Docs"]);
   });
 
   it("UX-FIND-4: the rows never change with labels or icons and nothing nests under them", () => {
@@ -85,7 +86,7 @@ describe("PrimaryNavigation", () => {
       onNavigateGraph={vi.fn()}
     />;
     const { container, rerender } = render(navigation(false));
-    const rows = ["Home", "Spaces", "Rules", "Skills", "Docs", "Graph"];
+    const rows = ["Home", "Spaces", "Rules", "Plugins", "Docs", "Graph"];
     expect(railLabels()).toEqual(rows);
     // No page list, folder tree or fold control lives in the navigation.
     expect(container.querySelector(".notes-wiki-section, .wiki-workspace-directory, [aria-expanded]")).toBeNull();
@@ -107,7 +108,7 @@ describe("PrimaryNavigation", () => {
       onOpenPinnedPage={open}
       onUnpinPage={unpin}
     />);
-    expect(railLabels()).toEqual(["Home", "Spaces", "Rules", "Skills", "Docs", "Graph", "Weekly review", "Unpin Weekly review", "Agents", "Unpin Agents"]);
+    expect(railLabels()).toEqual(["Home", "Spaces", "Rules", "Plugins", "Docs", "Graph", "Weekly review", "Unpin Weekly review", "Agents", "Unpin Agents"]);
     const group = screen.getByRole("group", { name: "Pinned" });
     expect(group.textContent).toBe("PinnedWeekly reviewAgents");
     expect(container.querySelector(".notes-pinned-pages")?.previousElementSibling?.getAttribute("aria-label")).toBe("Graph");
@@ -121,7 +122,7 @@ describe("PrimaryNavigation", () => {
   it("UX-FIND-6: with nothing pinned the left side has no pinned group", () => {
     render(<PrimaryNavigation active={null} labels={labels} onNavigateHome={vi.fn()} {...SECTIONS} onNavigateSpaces={vi.fn()} onOpenPinnedPage={vi.fn()} pinnedPages={[]} />);
     expect(screen.queryByRole("group")).not.toBeInTheDocument();
-    expect(railLabels()).toEqual(["Home", "Spaces", "Rules", "Skills", "Docs"]);
+    expect(railLabels()).toEqual(["Home", "Spaces", "Rules", "Plugins", "Docs"]);
   });
 
   it("UX-FIND-4: lists the pages opened lately under Recent, each with its section, eight at most", async () => {

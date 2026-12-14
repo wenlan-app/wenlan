@@ -647,7 +647,9 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
     <Row rowKey={rowKey} titleId={titleId} title={skillProposalTitle(t, proposal)} open={open}
       extra={<>
         {summary && <p className="rules-need-sub rules-need-summary">{summary}</p>}
-        <FitText className="rules-need-sub rules-need-why" texts={[proposal.origin.kind === "agent" ? skillSavedLines(t, proposal).join(t("rulesSetup.need.sentenceGap")) : t("rulesSetup.need.whySkillFrom", { tool })]} />
+        {/* The changed-copy title names its source. Keep the list when it names additional tools. */}
+        {(!proposal.changes || proposal.origin.kind !== "tool" || sameIn.length > 1) &&
+          <FitText className="rules-need-sub rules-need-why" texts={[proposal.origin.kind === "agent" ? skillSavedLines(t, proposal).join(t("rulesSetup.need.sentenceGap")) : t("rulesSetup.need.whySkillFrom", { tool })]} />}
         {consequences?.reaches.length ? <FitText className="rules-need-sub rules-need-effect" texts={consequences.reaches} /> : null}
         {consequences?.lines.map((line) => <p key={line} className="rules-need-sub rules-need-effect">{line}</p>)}
         {blocked && <FitText className="rules-need-sub rules-need-effect" texts={blocked} />}

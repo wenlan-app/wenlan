@@ -31,7 +31,7 @@ export type View =
   | { readonly kind: "rule-tile"; readonly key: string; readonly title: string }
   /** The list page of one section (Docs when none is named); with a folder
    *  scope, that folder inside Docs. */
-  | { readonly kind: "pages"; readonly section?: PageSection; readonly inventoryScope?: WikiInventoryScope }
+  | { readonly kind: "pages"; readonly section?: PageSection; readonly directoryTab?: "plugins" | "connectors"; readonly inventoryScope?: WikiInventoryScope }
   | { readonly kind: "recaps" }
   | { readonly kind: "settings"; readonly section?: SettingsSection }
   /** Skills › Find skills: find and install other people's skills (skills.sh). */

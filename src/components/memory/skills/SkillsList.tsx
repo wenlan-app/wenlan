@@ -15,6 +15,7 @@ import {
 import { isWebBuild } from "../../../web/runtime";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { targetDisplayName } from "./RulesToolsHeader";
+import { BundledSkills, bundledCount, DirectoryMark } from "./PluginSkillList";
 import { matchesQuery, TileSearch } from "./TileSearch";
 import { WhereChip } from "./WhereChip";
 import { ToolMarks } from "./ToolMarks";
@@ -138,10 +139,11 @@ const toolsOf = (skill: HeldSkill) => {
   return [...seen.values()];
 };
 
-export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = true, toolIds: knownTools = [], sharedCount, autoShared = [], after, reviewEnabled = true, listState, team }: {
+export function SkillsList({ onOpen, held, pluginSkills = [], local = [], shareable = [], canUse = true, toolIds: knownTools = [], sharedCount, autoShared = [], after, reviewEnabled = true, listState, team }: {
   /** Open a held skill as a tab. */
   readonly onOpen: (name: string) => void;
   readonly held: readonly HeldSkill[];
+  readonly pluginSkills?: readonly import("../../../lib/tauri").PluginSkills[];
   /** The skills an AI tool has that Wenlan doesn't hold yet. */
   readonly local?: readonly LocalSkillByName[];
   /** Held skills whose folder Wenlan can copy to the other tools: one that
@@ -194,6 +196,8 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   for (const skill of held) if (placed(skill).kind === "every") for (const tool of skill.delivered ?? []) toolIds.set(targetDisplayName(tool), tool);
   if (held.some((skill) => placed(skill).kind === "every")) for (const tool of knownTools) toolIds.set(targetDisplayName(tool), tool);
   for (const skill of local) for (const tool of skill.tools) toolIds.set(targetDisplayName(tool), tool);
+  const pluginTools = new Set(pluginSkills.map(({ tool }) => targetDisplayName(tool)));
+  for (const { tool } of pluginSkills) toolIds.set(targetDisplayName(tool), tool);
   const tools = [...toolIds].sort(([a], [b]) => a.localeCompare(b));
   const entries = [
     ...held.map((skill) => ({ kind: "held" as const, skill })),
@@ -214,9 +218,12 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
   const someOf = (entry: typeof entries[number]) => entry.kind === "held" ? typeof skillWhere(entry.skill) !== "string" && toolNames(entry.skill).length > 0 : entry.skill.tools.length > 0;
   const spaceNames = [...new Set(entries.flatMap((entry) => { const where = whereOf(entry); return typeof where === "string" ? [where] : []; }))].sort((a, b) => a.localeCompare(b));
   // A chosen Space that no longer has anything falls back to All, so the page is never left blank with no chip pressed.
-  const shownPlace = place.kind === "space" && !spaceNames.includes(place.name) ? ALL_PLACES : place;
+  const bundled = bundledCount(pluginSkills);
+  const shownPlace = (!entries.length && bundled) || (!bundled && (place.kind === "plugins" || place.kind === "personal")) || (place.kind === "space" && !spaceNames.includes(place.name)) ? ALL_PLACES : place;
   // The same for a chosen tool that no longer has a chip.
   const shownFilter = filter !== null && tools.some(([name]) => name === filter) ? filter : null;
+  const showBundles = (shownPlace.kind === "all" || shownPlace.kind === "plugins")
+    && (query || shownFilter ? bundledCount(pluginSkills, query, shownFilter) : bundled) > 0;
   const visible = (shownFilter ? entries.filter(has(shownFilter)) : entries)
     .filter((entry) => inPlace(shownPlace, whereOf(entry), someOf(entry)))
     .filter((entry) => matchesQuery(query, entry.skill.name, entry.skill.description));
@@ -238,12 +245,15 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
       {usedNotes}
       {removedLines.map((line) => <TileRemoved key={line.id} name={line.name} undoId={line.undoId} kept={line.kept} folders={line.folders} undoUnavailable={line.undoUnavailable} recoveryPending={!!line.recoveryPending} onNote={setNote} />)}
       {note && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}
-      <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.skillList.search")} />
-      {/* With only team tiles, the chips would all read 0: they are left out, as on Rules. */}
-      {(entries.length > 0 || !team?.tiles.length) && <ToolFilterChips all={entries.length} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.skillList.filterLabel")}
+      {!listState && <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.skillList.search")} />}
+      {/* Cached files can be filtered by tool without counting as personal tiles. */}
+      {(entries.length > 0 || pluginSkills.length > 0 || !team?.tiles.length) && <ToolFilterChips bundled={bundled} all={!entries.length && pluginSkills.length ? null : entries.length} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.skillList.filterLabel")}
         everywhere={sharedCount ?? entries.filter((entry) => whereOf(entry) === null).length} some={entries.filter(someOf).length} place={shownPlace} onPlace={setPlace}
         spaces={spaceNames.map((name) => ({ name, count: entries.filter((entry) => whereOf(entry) === name).length }))}
-        tools={tools.map(([name, id]) => ({ name, id, count: entries.filter(has(name)).length }))} />}
+        tools={tools.map(([name, id]) => {
+          const count = entries.filter(has(name)).length;
+          return { name, id, count: !count && pluginTools.has(name) ? null : count };
+        })} />}
       {/* Over the tiles, as on Rules: what holds the team's skills back here. */}
       {team?.received && shownTeams.size > 0 && <ReceivedStateLines received={team.received} teams={shownTeams} kind="skills" />}
       <ul className="skills-list-tiles" data-place={shownPlace.kind}>
@@ -255,7 +265,8 @@ export function SkillsList({ onOpen, held, local = [], shareable = [], canUse = 
         {teamTiles.map((entry) => <TeamSkillTile key={entry.key} entry={entry} onOpen={() => openTile(entry.key)} />)}
       </ul>
       {team?.received && !shownFilter && shownPlace.kind === "all" && !query.trim() && <RefusedSkillLines received={team.received} />}
-      {visible.length === 0 && teamTiles.length === 0 && entries.length > 0 && !cardMatches && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}{query.trim() && <> <button type="button" className="rules-need-link" onClick={() => setQuery("")}>{t("rulesSetup.where.clearSearch")}</button></>}</p>}
+      {showBundles && <BundledSkills rows={pluginSkills} query={query} tool={shownFilter} />}
+      {visible.length === 0 && teamTiles.length === 0 && (entries.length > 0 || pluginSkills.length > 0) && !showBundles && !cardMatches && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}{query.trim() && <> <button type="button" className="rules-need-link" onClick={() => setQuery("")}>{t("rulesSetup.where.clearSearch")}</button></>}</p>}
       {after}
     </section>
       {!shownFilter && shownPlace.kind === "all" && !query.trim() && otherUpdates.length > 0 && <ul className="skills-list-tiles skills-other-updates" aria-label={t("rulesSetup.skillList.otherUpdates")}>
@@ -289,7 +300,8 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
   // older share's notice said (that notice is no longer true, so it goes).
   const leftOut = !!skill.leftOut?.length && skill.store === "personal";
   const use = useInAllTools(skill.name, onUsed, !!skill.onlyToolId || leftOut);
-  const canShare = !skill.oldCopy && !waiting && !use.refusedForKey && !use.refusedForSize && (leftOut || ((skill.shared === undefined || (skill.shared === false && !!skill.onlyToolId)) && (!!source || !!skill.onlyToolId) && skill.store === "personal" && where.kind === "tools" && names.length === 1));
+  const managedByWenlan = skill.setBy?.kind === "wenlan" || skill.store === "builtin";
+  const canShare = !skill.oldCopy && !managedByWenlan && !waiting && !use.refusedForKey && !use.refusedForSize && (leftOut || ((skill.shared === undefined || (skill.shared === false && !!skill.onlyToolId)) && (!!source || !!skill.onlyToolId) && skill.store === "personal" && where.kind === "tools" && names.length === 1));
   const notice = leftOut ? undefined : autoShared;
   const stays = use.refused && /stays where it is: /u.test(use.refused[1]) ? use.refused[1] : undefined;
   const setBy = skillSetByText(t, skill);
@@ -297,21 +309,24 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
     <li className="skills-list-tile" data-skill={skill.name} data-reach={reachOf(skillWhere(skill), names.length > 0)}>
       <button type="button" className="skills-tile-button"
         aria-label={t("rulesSetup.skillList.open", { name: skill.name })} aria-describedby={`${skill.description ? `${detailId}-description ` : ""}${detailId}-tag`} onClick={onOpen}>
+        <DirectoryMark name={managedByWenlan ? "wenlan" : skill.name} skill={!managedByWenlan} iconPng={skill.iconPng} />
+        <span className="skills-tile-copy">
         <span className="skills-tile-title" title={skill.name}>{skill.name}</span>
         {!skill.oldCopy && setBy && <span className="skills-tile-set-by">{setBy}</span>}
         {skill.description && <span id={`${detailId}-description`} className="skills-tile-description" title={skill.description}>{skill.description}</span>}
         <span id={`${detailId}-tag`} className="skills-tile-tags"><SkillTags skill={skill} tile />
           {teamChip && <span className="skills-tile-tag" data-team>{teamChip}</span>}
           {teamChip && (teammateChange || changedSinceShared) && <span className="skills-tile-tag">{t(teammateChange ? "rulesSetup.store.teamSkill.teammate.tag" : "rulesSetup.store.teamSkill.changedTag")}</span>}</span>
+        </span>
       </button>
       {!skill.oldCopy && (waiting ? <TileWaiting name={skill.name} item={waiting} /> : updated && <TileUpdate line={updated} onNote={onNote} />)}
-      {skill.oldCopy ? <p className="find-skills-muted skills-list-reason" role="note">{t("rulesSetup.skillList.oldCopy")}</p> : !skill.shared && skill.reason && !notice && <p className="find-skills-muted skills-list-reason" role="note">{skill.reason}</p>}
+      {skill.oldCopy ? <p className="find-skills-muted skills-list-reason" role="note">{t("rulesSetup.skillList.oldCopy")}</p> : !managedByWenlan && !skill.shared && skill.reason && !notice && <p className="find-skills-muted skills-list-reason" role="note">{skill.reason}</p>}
       {canShare && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending} aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>{t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
-      {!skill.oldCopy && !waiting && !leftOut && skill.store === "personal" && skill.shared === false && where.kind === "tools" && names.length === 1 && !autoShared &&
+      {!skill.oldCopy && !managedByWenlan && !waiting && !leftOut && skill.store === "personal" && skill.shared === false && where.kind === "tools" && names.length === 1 && !autoShared &&
         <KeepOnlyAction name={skill.name} tool={skill.onlyTool ?? names[0]} alreadyKept={!!skill.onlyToolId} />}
       {stays && <p className="find-skills-note" role="alert">{stays}</p>}
       {use.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.useRefused", { message: refusalText(use.error, t) })}</p>}
-      {!skill.oldCopy && <AutoShareNotice name={skill.name} onlyTool={skill.onlyTool} receipt={notice} />}
+      {!skill.oldCopy && <AutoShareNotice name={skill.name} onlyTool={skill.onlyTool} receipt={notice} compact pending={!!waiting} />}
     </li>
   );
 }
@@ -398,20 +413,23 @@ export function KeepOnlyAction({ name, tool, alreadyKept = false }: { readonly n
   </>;
 }
 
-export function AutoShareNotice({ name, onlyTool, receipt }: { readonly name: string; readonly onlyTool?: string; readonly receipt?: import("../../../lib/tauri").SkillAutoShareReceipt }) {
+export function AutoShareNotice({ name, onlyTool, receipt, compact = false, pending = false }: { readonly name: string; readonly onlyTool?: string; readonly receipt?: import("../../../lib/tauri").SkillAutoShareReceipt; readonly compact?: boolean; readonly pending?: boolean }) {
   const { t, i18n } = useTranslation();
   const undo = useUndoShare(name);
   const client = useQueryClient();
   const dismiss = useMutation({ mutationFn: () => dismissSkillShare(name), onSuccess: () => void client.invalidateQueries({ queryKey: HELD_SKILLS_KEY }) });
   const [keptOnly, setKeptOnly] = useState<string | null>(null);
+  const compactSuccess = compact && receipt?.complete;
+  const undoLabel = t("rulesSetup.skillList.undoShare", { tool: receipt?.onlyTool ?? onlyTool ?? t("rulesSetup.skillList.originalTool") });
   const deliveryText = !receipt ? null : receipt.complete
-    ? t("rulesSetup.skillList.nowInEveryTool", { name })
+    ? pending ? t("rulesSetup.skillList.sharedEarlier")
+      : t(compactSuccess ? "rulesSetup.skillList.nowInEveryToolCompact" : "rulesSetup.skillList.nowInEveryTool", { name })
     : receipt.tools.length
       ? t("rulesSetup.skillList.autoSharedSome", { name, tools: toolList(i18n.resolvedLanguage, receipt.tools), reason: receipt.reason ?? t("rulesSetup.skillList.incompleteDelivery") })
       : t("rulesSetup.skillList.autoSharedNone", { name, reason: receipt.reason ?? t("rulesSetup.skillList.incompleteDelivery") });
   return <>
     {deliveryText && !keptOnly && <p className="find-skills-muted skills-list-used" role="status">
-      {deliveryText} <button type="button" className="rules-need-link" disabled={undo.mutation.isPending} onClick={() => undo.mutation.mutate(undefined, { onSuccess: (result) => setKeptOnly(result.keptOnlyTool) })}>{t("rulesSetup.skillList.undoShare", { tool: receipt?.onlyTool ?? onlyTool ?? t("rulesSetup.skillList.originalTool") })}</button>
+      {deliveryText} <button type="button" className="rules-need-link" aria-label={compactSuccess ? undoLabel : undefined} title={compactSuccess ? undoLabel : undefined} disabled={undo.mutation.isPending} onClick={() => undo.mutation.mutate(undefined, { onSuccess: (result) => setKeptOnly(result.keptOnlyTool) })}>{compactSuccess ? t("rulesSetup.skillList.undoCompact") : undoLabel}</button>
       {" "}<button type="button" className="rules-need-link" disabled={dismiss.isPending} onClick={() => dismiss.mutate()}>{t("rulesSetup.dismiss")}</button>
     </p>}
     {keptOnly && <p className="find-skills-muted skills-list-used" role="status">{t("rulesSetup.skillList.keptOnly", { tool: onlyTool ?? keptOnly })}</p>}
@@ -430,9 +448,12 @@ function LocalSkillItem({ skill, onOpen, canUse, onUsed, waiting }: { readonly s
     <li className="skills-list-tile skills-tile-local" data-skill={skill.name} data-local data-reach={reachOf(undefined, skill.tools.length > 0)}>
       <button type="button" className="skills-tile-button"
         aria-label={t("rulesSetup.skillList.open", { name: skill.name })} aria-describedby={`${skill.description ? `${detailId}-description ` : ""}${detailId}-tag`} onClick={onOpen}>
+        <DirectoryMark name={skill.name} skill />
+        <span className="skills-tile-copy">
         <span className="skills-tile-title" title={skill.name}>{skill.name}</span>
         {skill.description && <span id={`${detailId}-description`} className="skills-tile-description" title={skill.description}>{skill.description}</span>}
         <span id={`${detailId}-tag`} className="skills-tile-tags">{!tooLarge && skill.tools.length ? <ToolMarks tools={skill.tools.map((id) => ({ id, name: targetDisplayName(id) }))} /> : <span className="skills-tile-tag">{localSkillTag(t, i18n.resolvedLanguage, skill, tooLarge)}</span>}</span>
+        </span>
       </button>
       {canUse && !tooLarge && !refusedForKey && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending}
         aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>

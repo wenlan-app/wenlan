@@ -2049,7 +2049,7 @@ fn local_name(dir: &Path) -> Option<String> {
 /// Wenlan wrote (they carry the marker) and folders without SKILL.md are
 /// left out; a name found in two tools is listed once.
 pub fn scan_local(root: &Path, tool_dirs: &[PathBuf]) -> Vec<LocalSkill> {
-    scan_local_where(root, tool_dirs, |_| true)
+    scan_local_where(root, tool_dirs, false, |_| true)
 }
 
 /// The opt-in writer's scan reads only source folders under the selected
@@ -2076,7 +2076,9 @@ pub fn scan_local_in_home(
         .filter(|dir| under_home(dir))
         .cloned()
         .collect();
-    scan_local_where(root, &tool_dirs, |dir| {
+    // Keep each tool for display. Stable ordering preserves the first eligible
+    // source for callers that pick a single folder by name.
+    scan_local_where(root, &tool_dirs, true, |dir| {
         !leave_out(dir)
             && under_home(dir)
             && std::fs::symlink_metadata(dir.join("SKILL.md")).is_ok_and(|m| m.is_file())
@@ -2127,6 +2129,7 @@ fn skill_folder_tool(folder: &Path) -> Option<String> {
 fn scan_local_where(
     root: &Path,
     tool_dirs: &[PathBuf],
+    keep_tool_copies: bool,
     allow: impl Fn(&Path) -> bool,
 ) -> Vec<LocalSkill> {
     let held: std::collections::HashSet<String> =
@@ -2143,7 +2146,7 @@ fn scan_local_where(
                 continue;
             };
             if held.contains(&name)
-                || out.iter().any(|s| s.name == name)
+                || (!keep_tool_copies && out.iter().any(|s| s.name == name))
                 || !allow(&dir)
                 || !dir.is_dir()
                 || dir.join(MANAGED_MARKER).exists()

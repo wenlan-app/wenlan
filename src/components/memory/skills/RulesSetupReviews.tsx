@@ -655,6 +655,15 @@ export function skillConsequences(t: TFunction, language: string | undefined, na
   const removed = named(files.filter((file) => file.before && !file.after).map((file) => file.path));
   const permissions = named(files.filter((file) => file.before && file.after && file.before.permissions !== file.after.permissions).map((file) => file.path));
   const list = (names: readonly string[]) => toolList(language, names);
+  // Name the whole set once, without FitText shortening it to “and N more”.
+  // Different destinations or removals still need their own explicit lists.
+  const sameTools = (tools: string[]) => tools.length === reaches.length && reaches.every(tool => tools.includes(tool));
+  if (reaches.length > 1 && !removed.length && sameTools(replacedTools) && sameTools(permissions)) {
+    return {
+      reaches: [t(reachKey, { tools: list(reaches) })],
+      lines: [t("rulesSetup.need.skillReplacesEach"), t("rulesSetup.need.skillPermissionsEach")],
+    };
+  }
   return {
     reaches: toolsLine(t, language, reachKey, reaches),
     lines: [

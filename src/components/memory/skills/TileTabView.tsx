@@ -201,9 +201,10 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
   </DetailReadingFrame></div>;
   const description = read.data?.description ?? skill.description;
   const more = (read.data?.files.length ?? 1) - 1;
-  const canShare = !skill.oldCopy && !waiting && !use.refusedForKey && !use.refusedForSize && (leftOut || ((!!source || !!skill.onlyToolId) && skill.store === "personal" && placed(skill).kind === "tools" && toolNames(skill).length === 1));
+  const managedByWenlan = skill.setBy?.kind === "wenlan" || skill.store === "builtin";
+  const canShare = !skill.oldCopy && !managedByWenlan && !waiting && !use.refusedForKey && !use.refusedForSize && (leftOut || ((!!source || !!skill.onlyToolId) && skill.store === "personal" && placed(skill).kind === "tools" && toolNames(skill).length === 1));
   const names = toolNames(skill);
-  const canKeepOnly = !skill.oldCopy && !leftOut && skill.store === "personal" && skill.shared === false && placed(skill).kind === "tools" && names.length === 1 && !autoShared;
+  const canKeepOnly = !skill.oldCopy && !managedByWenlan && !leftOut && skill.store === "personal" && skill.shared === false && placed(skill).kind === "tools" && names.length === 1 && !autoShared;
   // A skill Wenlan took in is shared to every tool and can be undone; one it installed or saved asks as it always did.
   const personal = skill.store === "personal";
   const taken = personal && !installed;
@@ -247,7 +248,7 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
         {skill.store === "builtin" && <p className="find-skills-muted" role="note">{t("rulesSetup.skillList.builtinTab")}</p>}
         {!skill.shared && skill.reason && !autoShared && <p className="find-skills-muted" role="note">{skill.reason}</p>}
       </>}
-      {!skill.oldCopy && <AutoShareNotice name={name} onlyTool={skill.onlyTool} receipt={autoShared} />}
+      {!skill.oldCopy && <AutoShareNotice name={name} onlyTool={skill.onlyTool} receipt={autoShared} pending={waiting} />}
       {read.isPending && <p className="find-skills-muted" role="status">{t("findSkills.opening")}</p>}
       {read.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.readFailed")}</p>}
       {read.data && <TileMarkdown text={skillBodyText(read.data.text)} name={name} />}

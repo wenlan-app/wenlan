@@ -1595,6 +1595,7 @@ pub(super) async fn list(headers: HeaderMap) -> Result<Json<HeldSkillsList>, Ser
         Vec::new()
     };
     let (skills, tools) = gathered_with(&headers, true).await?;
+    let inventory = plugin_skills::for_caller(&headers).await;
     // The skills a tool has that Wenlan does not hold yet are the person's
     // skills too: the same scan the Skills page lists them from. A scan that
     // fails leaves them out; the held skills still show.
@@ -1602,8 +1603,24 @@ pub(super) async fn list(headers: HeaderMap) -> Result<Json<HeldSkillsList>, Ser
         .await
         .inspect_err(|error| tracing::warn!(%error, "[skills] tool folders could not be scanned"))
         .unwrap_or_default();
-    let mut list = skills_list(skills, tools, auto_shared, &BTreeMap::new());
+    let person = inventory.is_some();
+    let mut list = tokio::task::spawn_blocking(move || {
+        let icons = if person {
+            plugin_skills::held_icons(&skills)
+        } else {
+            BTreeMap::new()
+        };
+        let mut list = skills_list(skills, tools, auto_shared, &BTreeMap::new());
+        list.skill_icons = icons;
+        list
+    })
+    .await
+    .map_err(|_| ServerError::Internal(UNAVAILABLE.into()))?;
     list.not_held = not_held(&list.skills, scanned);
+    if let Some((plugins, connectors)) = inventory {
+        list.plugin_skills = Some(plugins);
+        list.connectors = connectors;
+    }
     Ok(Json(list))
 }
 
@@ -1693,6 +1710,9 @@ fn skills_list(
         shared_count,
         auto_shared,
         not_held: Vec::new(),
+        plugin_skills: None,
+        skill_icons: Default::default(),
+        connectors: None,
     }
 }
 
@@ -1707,3 +1727,6 @@ pub(super) async fn read(
 #[cfg(test)]
 #[path = "held_skills_tests.rs"]
 mod tests;
+
+#[path = "plugin_skills.rs"]
+mod plugin_skills;
