@@ -3438,8 +3438,28 @@ jobs:
     # merge_group: still run after fail-fast cancels the run so the queue gets the failure; a PR run superseded by a newer push stays cancelled.
     if: always() && (github.event_name == 'merge_group' || !cancelled())
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pull-requests: read
     steps:
+      # The PR template asks which intent line a change serves and how it was
+      # verified; the nightly product check reads them. The description is read
+      # fresh, so editing it and re-running this job is enough.
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
+        with:
+          sparse-checkout: scripts
+      - name: PR description names its intent line and how it was verified
+        if: github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release-please--') && !startsWith(github.head_ref, 'dependabot/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          python3 scripts/pr_body_check.test.py
+          gh api "repos/${GITHUB_REPOSITORY}/pulls/${PR}" --jq '.body // ""' > "$RUNNER_TEMP/pr-body.md"
+          python3 scripts/pr_body_check.py "$RUNNER_TEMP/pr-body.md"
       - name: Aggregate expected CI results
+        if: always()
         run: |
           # Report every mismatch, then fail once: after a fail-fast cancel the
           # first mismatch is usually a cancelled job, not the one that failed.
