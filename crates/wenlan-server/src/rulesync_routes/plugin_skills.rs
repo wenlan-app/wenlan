@@ -198,7 +198,10 @@ fn read_interface(root: &FileRoot, path: &Path) -> Option<serde_json::Value> {
         return None;
     }
     let mut value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
-    let field = if value.pointer("/extensions/com.openai").is_some() {
+    let field = if value
+        .pointer("/extensions/com.openai/interface")
+        .is_some_and(serde_json::Value::is_object)
+    {
         "/extensions/com.openai/interface"
     } else {
         "/interface"
@@ -260,6 +263,9 @@ fn scan_one_cache(
                             if meta.icon.is_none() {
                                 meta.icon = plugin_icons::icon_png(root, &version_path, &interface);
                             }
+                        }
+                        if meta.icon.is_none() && cache.tool == "claudecode" {
+                            meta.icon = plugin_icons::package_mark(root, &version_path, &plugin);
                         }
                     }
                     out.insert((cache.tool.to_owned(), market.clone(), plugin.clone(), None));
@@ -610,6 +616,37 @@ enabled = false
         assert_eq!(rows[0]["configuredEnabled"], true);
         assert_eq!(rows[1]["configuredEnabled"], false);
         assert!(rows[2].get("configuredEnabled").is_none());
+    }
+
+    #[test]
+    fn local_logos_survive_unrelated_extensions_and_undeclared_package_art() {
+        let (_temp, home) = canonical_tempdir();
+        let roots = plugin_cache_roots(Some(&home), None, None);
+        for root in &roots {
+            let package = root.root.join("market/atlas/1");
+            fs::create_dir_all(package.join("assets")).unwrap();
+            let icon = if root.tool == "codexcli" {
+                fs::write(package.join("plugin.json"),
+                    r#"{"interface":{"logo":"./assets/brand.png"},"extensions":{"com.openai":{"onboardingSkill":"start"}}}"#).unwrap();
+                "brand.png"
+            } else {
+                fs::create_dir_all(package.join(".claude-plugin")).unwrap();
+                fs::write(package.join(".claude-plugin/plugin.json"), "{}").unwrap();
+                "Atlas.png"
+            };
+            image::RgbaImage::from_pixel(8, 8, image::Rgba([1, 2, 3, 255]))
+                .save(package.join("assets").join(icon))
+                .unwrap();
+        }
+        let rows = scan_plugin_caches(&roots);
+        assert_eq!(rows.len(), 2);
+        for row in rows {
+            assert!(
+                row.icon_png.is_some(),
+                "missing local logo for {}",
+                row.tool
+            );
+        }
     }
 
     #[test]

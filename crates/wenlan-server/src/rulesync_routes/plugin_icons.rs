@@ -34,6 +34,23 @@ pub(super) fn icon_png(
     from_folder(root, package, candidates)
 }
 
+// Some Claude packages ship their mark without declaring an interface.
+// Only try the package's own name or logo in its assets folder. Never
+// enumerate unrelated artwork such as banners, screenshots or sponsors.
+pub(super) fn package_mark(root: &FileRoot, version: &Path, name: &str) -> Option<String> {
+    let package = version.strip_prefix(root.path()).ok()?;
+    let mut title = name.to_owned();
+    title.get_mut(..1)?.make_ascii_uppercase();
+    for stem in [name, &title, &format!("{name}-logo"), "logo"] {
+        let png = format!("./assets/{stem}.png");
+        let svg = format!("./assets/{stem}.svg");
+        if let Some(mark) = from_folder(root, package, [Some(&png), Some(&svg)]) {
+            return Some(mark);
+        }
+    }
+    None
+}
+
 fn read(root: &FileRoot, path: &Path, max: usize) -> Option<Vec<u8>> {
     if root.file_stamp(path).ok()??.1 > max as u64 {
         return None;
@@ -45,8 +62,6 @@ fn read(root: &FileRoot, path: &Path, max: usize) -> Option<Vec<u8>> {
 }
 
 fn from_folder(root: &FileRoot, package: &Path, candidates: [Option<&str>; 2]) -> Option<String> {
-    // The cache walk already bounds the number of directories. Try at most
-    // the two declared assets per directory, including the last package.
     for path in candidates.into_iter().flatten().filter_map(local_artwork) {
         if let Some(png) =
             read(root, &package.join(path), MAX_INPUT).and_then(|bytes| thumbnail(path, &bytes))

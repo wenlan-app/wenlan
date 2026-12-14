@@ -40,6 +40,22 @@ describe("plugin directory", () => {
     expect(screen.getByText("City Guide")).toBeVisible();
     expect(screen.queryByText(id)).toBeNull();
   });
+  it("uses calm pictograms for missing, failed, and replaced artwork", () => {
+    const { container, rerender } = render(<PluginDirectory rows={[{ tool: "codexcli", plugin: "unknown-plugin", names: ["video-edit"] }]}
+      connectors={[{ tool: "codexcli", name: "Unknown Connector" }]} query="" kind="plugins" />);
+    const pluginMark = container.querySelector(".plugin-directory-mark");
+    expect(pluginMark?.querySelector("svg")).toHaveAttribute("data-fallback", "plugin");
+    rerender(<PluginDirectory rows={[{ tool: "claudecode", plugin: "codex", names: [] }]}
+      connectors={[]} query="" kind="plugins" />);
+    expect(container.querySelector(".plugin-directory-mark svg")).toHaveAttribute("data-logo", "codex");
+    rerender(<PluginDirectory rows={[{ tool: "codexcli", plugin: "unknown-plugin", names: ["video-edit"] }]}
+      connectors={[{ tool: "codexcli", name: "Unknown Connector" }]} query="" kind="connectors" />);
+    expect(container.querySelector(".plugin-directory-mark svg")).toHaveAttribute("data-fallback", "connector");
+    rerender(<BundledSkills rows={[{ tool: "codexcli", plugin: "unknown-plugin", names: ["video-edit"] }]}
+      query="" tool={null} />);
+    const skillMark = container.querySelector(".plugin-directory-mark svg");
+    expect(skillMark).toHaveAttribute("data-fallback", "video");
+  });
   it("keeps the per-app settings separate and reuses the package icon on its skills", () => {
     const iconPng = "iVBORw0KGgo=";
     const sources = [{ ...rows[0], iconPng, configuredEnabled: true }, { ...rows[3], configuredEnabled: false }];
@@ -54,6 +70,17 @@ describe("plugin directory", () => {
     expect(container.querySelector("img")).toBeNull();
     rerender(<BundledSkills rows={sources} query="capture" tool={null} />);
     expect(container.querySelector("img")).toHaveAttribute("src", "data:image/png;base64," + iconPng);
+  });
+  it("falls back visibly when image artwork fails and retries when its source changes", () => {
+    const { container, rerender } = render(<BundledSkills rows={[{ tool: "codexcli", plugin: "notes", iconPng: "bad", names: ["capture"] }]}
+      query="" tool={null} />);
+    const image = container.querySelector("img");
+    expect(image).toBeTruthy();
+    fireEvent.error(image!);
+    expect(container.querySelector(".plugin-directory-mark svg")).toHaveAttribute("data-fallback", "skill");
+    rerender(<BundledSkills rows={[{ tool: "codexcli", plugin: "notes", iconPng: "good", names: ["capture"] }]}
+      query="" tool={null} />);
+    expect(container.querySelector("img")).toHaveAttribute("src", "data:image/png;base64,good");
   });
   it("filters bundled skills by tool and search while keeping their source", () => {
     render(<BundledSkills rows={rows} query="recall" tool="Codex" />);

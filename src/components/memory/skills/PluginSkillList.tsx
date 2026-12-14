@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { GithubLogo, GoogleDriveLogo, NotionLogo, SlackLogo } from "@phosphor-icons/react";
+import { Code, FileText, GithubLogo, GoogleDriveLogo, MagnifyingGlass, NotionLogo, Palette, Plug, PuzzlePiece, Scroll, SlackLogo, VideoCamera } from "@phosphor-icons/react";
+import { useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { PluginSkills } from "../../../lib/tauri";
-import { targetAgentId, targetDisplayName, ToolMark } from "./RulesToolsHeader";
+import { hasToolLogo, targetAgentId, targetDisplayName, ToolMark } from "./RulesToolsHeader";
 import { matchesQuery } from "./TileSearch";
 import wenlanIcon from "../../../assets/icon.png";
 import "./pluginDirectory.css";
@@ -58,19 +59,38 @@ export function bundledCount(rows: readonly PluginSkills[], query = "", tool: st
 
 const marks = new Map([["notion", NotionLogo], ["github", GithubLogo], ["google-drive", GoogleDriveLogo], ["slack", SlackLogo]]);
 
-export function DirectoryMark({ name, iconPng, skill = false }: {
-  readonly name: string; readonly iconPng?: string; readonly skill?: boolean;
+const symbols = { plugin: PuzzlePiece, connector: Plug, skill: Scroll, video: VideoCamera,
+  design: Palette, docs: FileText, code: Code, search: MagnifyingGlass };
+
+function LocalImage({ src, children }: { readonly src: string; readonly children: ReactNode }) {
+  const [failed, setFailed] = useState(false);
+  return failed ? children : <img src={src} alt="" onError={() => setFailed(true)} />;
+}
+
+export function DirectoryMark({ name, iconPng, skill = false, connector = false, fallbackFor }: {
+  readonly name: string; readonly iconPng?: string; readonly skill?: boolean; readonly connector?: boolean; readonly fallbackFor?: string;
 }) {
   const id = name.toLowerCase().replace(/\s+/g, "-");
-  const letter = name.trim()[0]?.toUpperCase() ?? "?";
   const Mark = marks.get(id);
-  // Known marks are reused; unrecognised names get a quiet monogram.
+  const tool = targetAgentId(id);
+  const title = (fallbackFor ?? name).toLowerCase();
+  const fallbackKind = skill
+    ? /video|movie|film|clip/.test(title) ? "video"
+      : /design|colou?r|illustrat|(?:^|[-_])art(?:$|[-_])/.test(title) ? "design"
+      : /doc|write|read|note|page/.test(title) ? "docs"
+      : /code|dev|program|terminal/.test(title) ? "code"
+      : /search|find|research|query/.test(title) ? "search" : "skill"
+    : connector ? "connector" : "plugin";
+  const Fallback = symbols[fallbackKind];
+  const symbol = <Fallback className="plugin-directory-fallback" data-fallback={fallbackKind} size={30} />;
+  // A standalone skill named after a tool need not be published by that tool.
+  const branded = !skill || !!fallbackFor;
+  const known = branded && Mark ? <Mark size={36} />
+    : branded && typeof tool === "string" && hasToolLogo(tool) ? <ToolMark id={tool} badge="" /> : symbol;
+  const src = iconPng ? `data:image/png;base64,${iconPng}` : branded && id === "wenlan" ? wenlanIcon : undefined;
   const tone = [...name].reduce((sum, character) => sum + character.charCodeAt(0), 0) % 3;
   return <span className="plugin-directory-mark" data-tone={tone} aria-hidden="true">
-    {iconPng ? <img src={`data:image/png;base64,${iconPng}`} alt="" />
-      : skill ? <span className="rules-tools-badge">{letter}</span>
-      : id === "wenlan" ? <img src={wenlanIcon} alt="" />
-      : Mark ? <Mark size={36} aria-hidden /> : <ToolMark id={targetAgentId(id)} badge={letter} />}
+    {src ? <LocalImage key={src} src={src}>{known}</LocalImage> : known}
   </span>;
 }
 
@@ -126,7 +146,7 @@ export function PluginDirectory({ rows, connectors, query, kind }: {
     <p className="plugin-directory-scope">{t("rulesSetup.skillList.connectorScope")}</p>
     <div className="plugin-directory">{shown.map(([name, tools]) => (
       <div className="plugin-directory-entry plugin-directory-connector" key={name}>
-      <DirectoryMark name={name} />
+      <DirectoryMark name={name} connector />
       <span className="plugin-directory-copy">
         <strong>{displayName(name)}</strong>
         <span>{t("rulesSetup.skillList.configuredIn", { tool: [...tools].map(targetDisplayName).join(", ") })}</span>
@@ -148,7 +168,7 @@ export function BundledSkills({ rows, query, tool }: {
       const sources = [...new Set(matches.map((item) => item.label))];
       const artwork = matches.map(({ id }) => plugin.skillIcons.get(id)?.get(name)).find(Boolean);
       return <div className="bundled-skill" key={JSON.stringify([plugin.plugin, name])}>
-        <DirectoryMark name={plugin.displayName ?? plugin.plugin.split("@")[0]} iconPng={artwork ?? plugin.iconPng} />
+        <DirectoryMark name={plugin.displayName ?? plugin.plugin.split("@")[0]} iconPng={artwork ?? plugin.iconPng} skill fallbackFor={name} />
         <span className="plugin-directory-copy">
           <strong>{name}</strong>
           <span>{t("rulesSetup.skillList.bundledSource", { plugin: label, tool: sources.join(", ") })}</span>
