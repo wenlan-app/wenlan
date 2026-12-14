@@ -1501,6 +1501,13 @@ fn held_skills_in_a_large_library_list_every_name_once() {
     // 300 characters and the mark that says it was cut, on a character edge.
     assert_eq!(description.chars().count(), 301);
     assert!(description.ends_with('…'), "{description}");
+    assert_eq!(
+        read_one(&skills, &names_of[0], None)
+            .unwrap()
+            .description
+            .as_deref(),
+        Some(long.trim())
+    );
 }
 
 #[test]

@@ -246,7 +246,7 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
       {used && <p className="find-skills-muted" role="status">{usedNoteText(t, i18n.resolvedLanguage, skill, used ? used.reached : undefined)}</p>}
       {skill.oldCopy ? <p className="find-skills-muted" role="note">{t("rulesSetup.skillList.oldCopyTab")}</p> : <>
         {skill.store === "builtin" && <p className="find-skills-muted" role="note">{t("rulesSetup.skillList.builtinTab")}</p>}
-        {!skill.shared && skill.reason && !autoShared && <p className="find-skills-muted" role="note">{skill.reason}</p>}
+        {!skill.shared && skill.reason && !autoShared && !(canKeepOnly && skill.onlyToolId) && <p className="find-skills-muted" role="note">{skill.reason}</p>}
       </>}
       {!skill.oldCopy && <AutoShareNotice name={name} onlyTool={skill.onlyTool} receipt={autoShared} pending={waiting} />}
       {read.isPending && <p className="find-skills-muted" role="status">{t("findSkills.opening")}</p>}

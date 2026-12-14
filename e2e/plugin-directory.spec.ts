@@ -8,6 +8,7 @@ for (const locale of ["en", "zh-Hant", "zh-Hans"] as const) {
     await installTauriMock(page, { locale, rawActions: [] });
     await page.addInitScript(() => {
       const api = window.__TAURI_INTERNALS__;
+      if (!api) return;
       const invoke = api.invoke.bind(api);
       api.invoke = async (command, args) => {
         if (command === "skills_installed" || command === "skills_scan_local") return [];

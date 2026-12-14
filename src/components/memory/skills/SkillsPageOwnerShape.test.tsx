@@ -390,11 +390,24 @@ describe("UX-SKILL-42: the Skills page", () => {
     const tile = openSkill("hooks-setup").closest("li") as HTMLElement;
     await userEvent.click(within(tile).getByRole("button", { name: "Keep in Claude Code only" }));
     expect(await within(tile).findByRole("status")).toHaveTextContent("Kept in Claude Code only.");
+    await waitFor(() => expect(within(tile).queryByText("Kept in Claude Code by your choice.")).toBeNull());
     const useEverywhere = within(tile).getByRole("button", { name: "Use hooks-setup in all tools" });
     expect(useEverywhere).toBeVisible();
     await userEvent.click(useEverywhere);
     expect(mock).toHaveBeenCalledWith("rules_setup_share_skill", { name: "hooks-setup" });
     expect(mock).toHaveBeenCalledWith("rules_setup_undo_share_skill", { name: "hooks-setup" });
+    cleanup();
+    mountTab("hooks-setup", async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      if (command !== "rules_setup_held_skills") return answer;
+      const held = answer as { skills: { name: string }[] };
+      return { ...held, skills: held.skills.map((skill) => skill.name === "hooks-setup" ? {
+        ...skill, delivered: ["claudecode"], shared: false, reason: "You chose to keep this skill only in Claude Code.",
+        onlyToolId: "claudecode", onlyTool: "Claude Code",
+      } : skill) };
+    });
+    expect(await screen.findByText("Kept in Claude Code only.")).toBeInTheDocument();
+    expect(screen.queryByText("You chose to keep this skill only in Claude Code.")).toBeNull();
   });
 
   it("UX-SKILL-42: the header and All count every skill while the pill counts only the review rows", async () => {

@@ -303,6 +303,7 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
   const managedByWenlan = skill.setBy?.kind === "wenlan" || skill.store === "builtin";
   const canShare = !skill.oldCopy && !managedByWenlan && !waiting && !use.refusedForKey && !use.refusedForSize && (leftOut || ((skill.shared === undefined || (skill.shared === false && !!skill.onlyToolId)) && (!!source || !!skill.onlyToolId) && skill.store === "personal" && where.kind === "tools" && names.length === 1));
   const notice = leftOut ? undefined : autoShared;
+  const canKeepOnly = !skill.oldCopy && !managedByWenlan && !waiting && !leftOut && skill.store === "personal" && skill.shared === false && where.kind === "tools" && names.length === 1 && !autoShared;
   const stays = use.refused && /stays where it is: /u.test(use.refused[1]) ? use.refused[1] : undefined;
   const setBy = skillSetByText(t, skill);
   return (
@@ -320,9 +321,9 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
         </span>
       </button>
       {!skill.oldCopy && (waiting ? <TileWaiting name={skill.name} item={waiting} /> : updated && <TileUpdate line={updated} onNote={onNote} />)}
-      {skill.oldCopy ? <p className="find-skills-muted skills-list-reason" role="note">{t("rulesSetup.skillList.oldCopy")}</p> : !managedByWenlan && !skill.shared && skill.reason && !notice && <p className="find-skills-muted skills-list-reason" role="note">{skill.reason}</p>}
+      {skill.oldCopy ? <p className="find-skills-muted skills-list-reason" role="note">{t("rulesSetup.skillList.oldCopy")}</p> : !managedByWenlan && !skill.shared && skill.reason && !notice && !(canKeepOnly && skill.onlyToolId) && <p className="find-skills-muted skills-list-reason" role="note">{skill.reason}</p>}
       {canShare && <button type="button" className="find-skills-link-button skills-list-use" disabled={use.isPending} aria-label={t("rulesSetup.skillList.useInAllToolsNamed", { name: skill.name })} onClick={() => use.mutate()}>{t(use.isPending ? "rulesSetup.skillList.usingInAllTools" : "rulesSetup.skillList.useInAllTools")}</button>}
-      {!skill.oldCopy && !managedByWenlan && !waiting && !leftOut && skill.store === "personal" && skill.shared === false && where.kind === "tools" && names.length === 1 && !autoShared &&
+      {canKeepOnly &&
         <KeepOnlyAction name={skill.name} tool={skill.onlyTool ?? names[0]} alreadyKept={!!skill.onlyToolId} />}
       {stays && <p className="find-skills-note" role="alert">{stays}</p>}
       {use.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.useRefused", { message: refusalText(use.error, t) })}</p>}

@@ -803,9 +803,17 @@ pub(super) fn read_held(
         .and_then(|bytes| String::from_utf8(bytes.clone()).ok())
         .ok_or_else(|| refuse(FILE_UNREADABLE))?;
     let summary = skill.summary.clone();
+    let description = if file == "SKILL.md" {
+        skill_registry::front_matter_field(&text, "description")
+            .map(|value| value.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|value| !value.is_empty())
+            .or(summary.description)
+    } else {
+        summary.description
+    };
     Ok(HeldSkillRead {
         name: summary.name,
-        description: summary.description,
+        description,
         store: summary.store,
         scope: summary.scope,
         file,
