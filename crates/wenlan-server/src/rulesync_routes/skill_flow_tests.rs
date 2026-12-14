@@ -6,6 +6,7 @@
 use super::tests::{fixture_skill_renderer, Fixture};
 use crate::rulesync_registry as skills;
 use std::fs;
+use wenlan_types::personal_rules::{WebSuggestRequest, WebSuggestionStatus};
 use wenlan_types::rulesync_skill::{
     SaveSkillRequest, SavedSkillFile, SavedSkillScope, SkillHold, SkillProposal,
 };
@@ -30,7 +31,13 @@ fn request(body: &str, files: &[(&str, &str)]) -> SaveSkillRequest {
 }
 
 fn skill_md(body: &str) -> String {
-    let files = wenlan_core::rulesync_skill::uploaded_files(&request(body, &[])).unwrap();
+    skill_md_for(NAME, body)
+}
+
+fn skill_md_for(name: &str, body: &str) -> String {
+    let mut request = request(body, &[]);
+    request.name = name.into();
+    let files = wenlan_core::rulesync_skill::uploaded_files(&request).unwrap();
     String::from_utf8(files[std::path::Path::new("SKILL.md")].clone()).unwrap()
 }
 
@@ -423,29 +430,92 @@ fn ux_skill_50_two_versions_of_a_new_skill_stay_a_question() {
 }
 
 #[test]
-fn ux_skill_50_a_web_save_stays_a_question() {
+fn ux_skill_50_a_plain_web_save_to_a_held_skill_flows() {
     let f = held();
     let registry = f.setup.home.join("registry");
     let md = skill_md("Hand job one to a helper.\n");
-    skills::propose_web_skill(
+    let generated = crate::skill_grow::ToolFileLines::nothing_generated();
+    let render = |_: &str, _: &str| -> anyhow::Result<wenlan_core::rulesync_skill::SkillFiles> {
+        Ok(std::collections::BTreeMap::new())
+    };
+    let response = super::web_suggestions::suggest_on(
         &f.setup,
-        &registry,
-        &Default::default(),
-        NAME,
         "Claude web",
-        |_| {
-            Ok(skills::WebSkillCheck {
-                skill_md: md.clone().into_bytes(),
-                base_changed: false,
-                base_conflict: false,
-            })
+        WebSuggestRequest::Skill {
+            name: NAME.into(),
+            skill_md: md,
+            base_version: String::new(),
+        },
+        &super::web_suggestions::Inputs {
+            generated: &generated,
+            registry_root: &registry,
+            render: &render,
         },
     )
     .unwrap();
+    assert_eq!(response.status, WebSuggestionStatus::Pending);
     assert_eq!(pending(&f).len(), 1);
+    assert!(flow(&f));
+    assert!(pending(&f).is_empty());
+    assert_eq!(
+        super::web_suggestions::skill_states(&f.setup)
+            .unwrap()
+            .get(NAME)
+            .map(|state| state.status),
+        Some(WebSuggestionStatus::Accepted)
+    );
+    assert!(copy(&f).contains("Hand job one to a helper."));
+    let [sent] = lines(&f).try_into().unwrap();
+    assert!(sent.from_ai_tool);
+    assert_eq!(sent.name, NAME);
+}
+
+#[test]
+fn ux_skill_50_a_new_save_does_not_flow_when_adopted_tool_copies_differ() {
+    let f = Fixture::new();
+    f.write(&format!(".claude/skills/{NAME}/SKILL.md"), &skill_md(FIRST));
+    f.write(
+        &format!(".codex/skills/{NAME}/SKILL.md"),
+        &skill_md("Other version.\n"),
+    );
+    f.adopt_from_plan();
+    f.sync_with("");
+    assert!(f.setup.adopted_skill_names().unwrap().contains(NAME));
+    assert!(f.setup.adopted_skill_source(NAME).unwrap().is_none());
+
+    save(&f, "wenlan-cli", "Hand job one to a helper.\n");
     assert!(!flow(&f));
     assert_eq!(pending(&f).len(), 1);
+    assert_eq!(pending(&f)[0].hold, Some(SkillHold::ToolHasOwnVersion));
+}
+
+#[test]
+fn ux_skill_50_a_web_and_local_save_of_different_texts_both_wait() {
+    let f = held();
+    let adopted = f.setup.adopted_skill_names().unwrap();
+    let registry = f.setup.home.join("registry");
+    let web_md = skill_md("Web version.\n");
+    skills::propose_web_skill(&f.setup, &registry, &adopted, NAME, "Claude web", |_| {
+        Ok(skills::WebSkillCheck {
+            skill_md: web_md.clone().into_bytes(),
+            base_changed: false,
+            base_conflict: false,
+        })
+    })
+    .unwrap();
+    save(&f, "wenlan-cli", "Local version.\n");
+
+    let waiting = pending(&f);
+    assert_eq!(waiting.len(), 2, "{waiting:?}");
+    assert!(waiting
+        .iter()
+        .all(|card| card.hold == Some(SkillHold::OtherVersion)));
+    for card in &waiting {
+        assert_shown_reason_is_the_blocking_check(&f, card, "web and local versions");
+    }
+    assert!(!flow(&f));
     assert!(copy(&f).contains(FIRST));
+    assert!(lines(&f).is_empty());
 }
 
 /// One refusal for each rare case that must stay a question.
@@ -489,13 +559,90 @@ fn ux_skill_50_unsafe_saves_stay_questions() {
 }
 
 #[test]
-fn ux_skill_50_a_new_skill_stays_a_question() {
+fn ux_skill_50_a_plain_new_shared_skill_flows_by_itself() {
     let f = held();
     let mut new = request("Do the new thing.\n", &[]);
     new.name = "brand-new".into();
     skills::propose_for_test(&f.setup, "wenlan-cli", &new).unwrap();
+    assert!(flow(&f));
+    assert!(pending(&f).is_empty());
+    assert!(f
+        .text(".agents/skills/brand-new/SKILL.md")
+        .contains("Do the new thing."));
+    let [sent] = lines(&f).try_into().unwrap();
+    assert!(sent.from_ai_tool);
+    assert_eq!(sent.name, "brand-new");
+}
+
+#[test]
+fn ux_skill_50_a_plain_new_web_skill_flows_and_is_recorded_as_accepted() {
+    let f = held();
+    let name = "web-brand-new";
+    let registry = f.setup.home.join("registry");
+    let generated = crate::skill_grow::ToolFileLines::nothing_generated();
+    let render = |_: &str, _: &str| -> anyhow::Result<wenlan_core::rulesync_skill::SkillFiles> {
+        Ok(std::collections::BTreeMap::new())
+    };
+    let response = super::web_suggestions::suggest_on(
+        &f.setup,
+        "Claude web",
+        WebSuggestRequest::Skill {
+            name: name.into(),
+            skill_md: skill_md_for(name, "Do the web thing.\n"),
+            base_version: String::new(),
+        },
+        &super::web_suggestions::Inputs {
+            generated: &generated,
+            registry_root: &registry,
+            render: &render,
+        },
+    )
+    .unwrap();
+    assert_eq!(response.status, WebSuggestionStatus::Pending);
+    assert!(flow(&f));
+    assert!(pending(&f).is_empty());
+    assert!(f
+        .text(".agents/skills/web-brand-new/SKILL.md")
+        .contains("Do the web thing."));
+    assert_eq!(
+        super::web_suggestions::skill_states(&f.setup)
+            .unwrap()
+            .get(name)
+            .map(|state| state.status),
+        Some(WebSuggestionStatus::Accepted)
+    );
+}
+
+#[test]
+fn ux_skill_50_a_new_skill_with_an_existing_tool_copy_stays_a_question() {
+    let f = held();
+    let mut new = request("Do the new thing.\n", &[]);
+    new.name = "brand-new".into();
+    f.write(
+        ".agents/skills/brand-new/SKILL.md",
+        &skill_md("Do the new thing.\n"),
+    );
+    skills::propose_for_test(&f.setup, "wenlan-cli", &new).unwrap();
     assert!(!flow(&f));
     assert_eq!(pending(&f).len(), 1);
+    assert_eq!(pending(&f)[0].hold, Some(SkillHold::ToolHasOwnVersion));
+    assert!(lines(&f).is_empty());
+}
+
+#[test]
+fn ux_skill_50_a_new_skill_with_a_command_stays_a_question() {
+    let f = held();
+    let mut new = request("Run it: !`date`.\n", &[]);
+    new.name = "command-skill".into();
+    skills::propose_for_test(&f.setup, "wenlan-cli", &new).unwrap();
+    assert!(!flow(&f));
+    assert_eq!(pending(&f).len(), 1);
+    assert!(!f
+        .setup
+        .home
+        .join(".agents/skills/command-skill/SKILL.md")
+        .exists());
+    assert!(lines(&f).is_empty());
 }
 
 #[test]

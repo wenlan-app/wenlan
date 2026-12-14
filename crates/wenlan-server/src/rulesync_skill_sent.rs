@@ -5,12 +5,13 @@
 //! back and the edit stays in the tool it was made in.
 //! An edit of a skill no other tool has is kept for its tool without a
 //! question or a line (UX-SKILL-46).
-//! A plain change an AI tool on this computer saved for a skill the person
-//! holds goes the same way, with one line and an Undo that restores the text
-//! from before the first such save (UX-SKILL-50).
+//! A plain change an AI tool saved for a skill the person holds goes the same
+//! way, with one line and an Undo that restores the text from before the first
+//! such save (UX-SKILL-50).
 
 use std::sync::Mutex;
 
+use wenlan_types::personal_rules::WebSuggestionStatus;
 use wenlan_types::rulesync::{SkillUpdateTaken, ToolChangeSentLine};
 use wenlan_types::rulesync_skill::{SaveSkillResult, SkillHold};
 
@@ -246,7 +247,7 @@ pub(crate) fn send_tool_edits(
             .iter()
             .filter(|(_, draft)| {
                 matches!(draft.source, Candidate::Tool { .. })
-                    || matches!(draft.source, Candidate::Agent { .. }) && draft.web.is_none()
+                    || matches!(draft.source, Candidate::Agent { .. })
             })
             .map(|(id, draft)| {
                 (
@@ -655,7 +656,17 @@ fn plan_for_holders(
     if let Some(tool) = own {
         ensure!(!without.contains(&tool), "the tool no longer has the skill");
     }
-    let holders: BTreeSet<SavedSkillTool> = connected.difference(&without).copied().collect();
+    let has_shared_source = store
+        .state
+        .kept
+        .get(name)
+        .is_some_and(|skill| skill.shared.is_some())
+        || setup.adopted_skill_names()?.contains(name);
+    let holders: BTreeSet<SavedSkillTool> = if own.is_none() && !has_shared_source {
+        connected.clone()
+    } else {
+        connected.difference(&without).copied().collect()
+    };
     let prepared = prepare_skill_review(
         setup,
         store,
@@ -676,9 +687,22 @@ fn plan_for_holders(
                 .is_none_or(|changes| changes.oversized.is_empty()),
         "a tool cannot take the edit as it is"
     );
+    if own.is_none() && !has_shared_source {
+        ensure!(
+            holders
+                .iter()
+                .all(|&tool| lacks_the_skill(&preview.files, tool, name)),
+            "a connected tool already has a version of this skill"
+        );
+    }
+    let plain_changes = if own.is_none() && !has_shared_source {
+        only_creates_plain_files(&preview.files)
+    } else {
+        only_replaces_plain_files(&preview.files)
+    };
     ensure!(
-        only_replaces_plain_files(&preview.files),
-        "a tool would get a file it did not have, or one it can run"
+        plain_changes,
+        "a tool would get a different file, or one it can run"
     );
     let tools: Vec<SavedSkillTool> = holders
         .iter()
@@ -686,10 +710,12 @@ fn plan_for_holders(
         .filter(|&other| Some(other) != own)
         .filter(|&other| changes_for(&preview.files, other, name).next().is_some())
         .collect();
-    ensure!(
-        holders.iter().any(|&other| Some(other) != own),
-        "no other tool holds this skill"
-    );
+    if own.is_some() || has_shared_source {
+        ensure!(
+            holders.iter().any(|&other| Some(other) != own),
+            "no other tool holds this skill"
+        );
+    }
     Ok(Planned {
         prepared,
         tools,
@@ -860,6 +886,25 @@ fn only_replaces_plain_files(files: &[SkillDeliveryChange]) -> bool {
     })
 }
 
+/// A brand-new shared skill may be written to tools that do not have it yet.
+/// Existing files are allowed only when they already match exactly.
+fn only_creates_plain_files(files: &[SkillDeliveryChange]) -> bool {
+    let directory =
+        |entry: &Option<SkillDeliveryFile>| entry.as_ref().is_some_and(|entry| entry.directory);
+    let plain = |entry: &Option<SkillDeliveryFile>| {
+        entry.as_ref().is_some_and(|entry| {
+            let runs = cfg!(unix)
+                && u32::from_str_radix(&entry.permissions, 8)
+                    .map_or(true, |mode| mode & 0o111 != 0);
+            !entry.directory && !runs
+        })
+    };
+    files.iter().all(|file| {
+        file.renamed_from.is_none()
+            && matches!((&file.before, &file.after), (None, after) if directory(after) || plain(after))
+    })
+}
+
 /// Which saved copy of a skill an AI tool's text is, for "undone before": a
 /// text differing only in trailing spaces or blank lines is the same text.
 pub(super) fn text_key(name: &str, files: &BTreeMap<PathBuf, Vec<u8>>) -> Result<String> {
@@ -883,13 +928,13 @@ pub(super) fn text_key(name: &str, files: &BTreeMap<PathBuf, Vec<u8>>) -> Result
 }
 
 /// Answer an AI tool's save `card` for all tools, with no question, when it
-/// is a plain change (UX-SKILL-50): this computer's own AI tool saved it, the
-/// skill is one the person already holds and every connected tool that has
-/// it gets it the same way, the skill is not from an author, only files it
-/// has change, nothing can run, nothing looks like a key or hides, the text
-/// was not undone before, and no other version waits beside it, unless every
-/// version has a save time and this one is the newest (it wins, with Undo).
-/// A save with no recorded time (stored by 0.23.0) always asks.
+/// is a plain shared save (UX-SKILL-50): a held skill reaches the tools that
+/// already have it the same way, and a new skill adds only plain files. The
+/// skill is not from an author, nothing can run, nothing looks like a key or
+/// hides, the text was not undone before, and no other version waits beside
+/// it, unless every version of a held skill has a save time and this one is
+/// the newest (it wins, with Undo). A save with no recorded time (stored by
+/// 0.23.0) always asks.
 /// `None` when the save is the skill as it already is: the card goes away.
 pub(crate) fn flow_agent_save(
     setup: &Setup,
@@ -918,9 +963,14 @@ pub(crate) fn flow_agent_save_where(
     let Candidate::Agent { agent, files } = &draft.source else {
         bail!("not an AI tool's save");
     };
-    let (name, agent, files) = (draft.name.clone(), agent.clone(), files.clone());
+    let (name, agent, files, from_web) = (
+        draft.name.clone(),
+        agent.clone(),
+        files.clone(),
+        draft.web.is_some(),
+    );
     ensure!(
-        draft.web.is_none() && draft.scope == SavedSkillScope::Shared,
+        draft.scope == SavedSkillScope::Shared,
         "not a save for every tool from this computer"
     );
     // The one decision of why a save is held: the person's list shows the
@@ -936,18 +986,18 @@ pub(crate) fn flow_agent_save_where(
             skill.shared.clone().context("no shared version")?,
             skill.shared_modes.clone(),
         ),
-        None => {
-            let before = setup
-                .adopted_skill_source(&name)?
-                .context("not a skill of your own that every tool shares")?;
-            // Every tool must still hold exactly the text it was given, or a
-            // copy a tool changed would be written over without a word.
-            ensure!(
-                holders_hold(setup, &store.state, &name, &before, &render)?,
-                "a tool's copy is not the one brought in"
-            );
-            (before, SkillModes::default())
-        }
+        None => match setup.adopted_skill_source(&name)? {
+            Some(before) => {
+                // Every tool must still hold exactly the text it was given, or a
+                // copy a tool changed would be written over without a word.
+                ensure!(
+                    holders_hold(setup, &store.state, &name, &before, &render)?,
+                    "a tool's copy is not the one brought in"
+                );
+                (before, SkillModes::default())
+            }
+            None => (SkillFiles::new(), SkillModes::default()),
+        },
     };
     if crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(&before, &files) {
         store.state.proposals.remove(card);
@@ -1009,6 +1059,10 @@ pub(crate) fn flow_agent_save_where(
     let token = prepared.preview.token.clone();
     let result = accept_skill_review(setup, store, prepared, Some(&token))
         .map_err(|error| anyhow::anyhow!("{error:?}"))?;
+    drop(_lock);
+    if from_web {
+        crate::rulesync_routes::web_suggestions::settle(setup, card, WebSuggestionStatus::Accepted);
+    }
     Ok(Some(match result {
         SaveSkillResult::Saved { delivery, .. } => {
             delivery.map_or_else(Vec::new, |report| report.written)
@@ -1017,7 +1071,7 @@ pub(crate) fn flow_agent_save_where(
     }))
 }
 
-/// Why an AI tool's save of a skill the person holds does not go on by
+/// Why an AI tool's save of a shared skill does not go on by
 /// itself: the first failing check, content first, then the rest. The gate
 /// that sends a plain save and the list that shows why one waits both call
 /// this, so the reason shown is the check that blocked it (UX-SKILL-50).
@@ -1030,7 +1084,7 @@ pub(super) fn save_hold(
     draft: &Draft,
     files: &SkillFiles,
 ) -> anyhow::Result<Option<SkillHold>> {
-    if draft.web.is_some() || draft.scope != SavedSkillScope::Shared {
+    if draft.scope != SavedSkillScope::Shared {
         return Ok(None);
     }
     let name = &draft.name;
@@ -1056,9 +1110,52 @@ pub(super) fn save_hold(
                 return Ok(Some(SkillHold::FileAddedOrRemoved));
             }
         }
+    } else {
+        if setup.adopted_skill_names()?.contains(name) {
+            return Ok(Some(SkillHold::ToolHasOwnVersion));
+        }
+        let enrolled = setup.enrolled_target_ids()?;
+        let already_in_a_tool = rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .filter(|target| enrolled.contains(target.id))
+            .flat_map(|target| target.skill_roots())
+            .any(|root| setup.home.join(root).join(name).join("SKILL.md").is_file());
+        if already_in_a_tool {
+            return Ok(Some(SkillHold::ToolHasOwnVersion));
+        }
+        if let Err(refusal) = crate::rulesync_routes::web_suggestions::plain_skill_files(
+            name,
+            &SkillFiles::new(),
+            files,
+        ) {
+            if let Some(hold) = refusal.hold() {
+                return Ok(Some(hold));
+            }
+            return Err(refusal.into());
+        }
+    }
+    if before.is_none()
+        && crate::rulesync_routes::skill_text_adds_a_command(&SkillFiles::new(), files)
+    {
+        return Ok(Some(SkillHold::RunsCommand));
     }
     if state.revision(name)? != draft.base {
         return Ok(Some(SkillHold::SkillChanged));
+    }
+    if state.proposals.iter().any(|(other_id, other)| {
+        if other_id == id
+            || other.name != *name
+            || other.scope != draft.scope
+            || other.web.is_some() == draft.web.is_some()
+        {
+            return false;
+        }
+        let Candidate::Agent { files: other, .. } = &other.source else {
+            return false;
+        };
+        !crate::rulesync_routes::skill_files_equal_ignoring_blank_lines(files, other)
+    }) {
+        return Ok(Some(SkillHold::OtherVersion));
     }
     let key = text_key(name, files)?;
     if state
