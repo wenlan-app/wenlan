@@ -126,11 +126,15 @@
 }
 
 /* Each drawing fills its viewBox differently. These sizes bring every
-   sidebar icon (Search and Activity included) to about 17px of drawn height. */
-.notes-navigation-glyph > svg[data-space-mark] { width: 22px; height: 22px; }
+   sidebar icon (Home, Activity and Settings included) to 17px of drawn height,
+   within 1px, measured at 2x. */
+.notes-navigation-glyph > svg[data-space-mark] { width: 26px; height: 26px; }
+.notes-navigation-glyph > svg[data-navigation-icon="home"] { width: 21px; height: 21px; }
 .notes-navigation-glyph > svg[data-navigation-icon="rules"] { width: 24px; height: 24px; }
-.notes-navigation-glyph > svg[data-navigation-icon="skills"] { width: 20px; height: 20px; }
+.notes-navigation-glyph > svg[data-navigation-icon="skills"] { width: 21px; height: 21px; }
 .notes-navigation-glyph > svg[data-navigation-icon="wiki-stack"] { width: 19px; height: 19px; }
+.notes-navigation-glyph > svg[data-navigation-icon="graph"] { width: 23px; height: 23px; }
+.notes-navigation-glyph > svg[data-navigation-icon="settings"] { width: 21px; height: 21px; }
 
 .notes-navigation-glyph svg :is(path, circle) {
   stroke-width: 1.5px;
