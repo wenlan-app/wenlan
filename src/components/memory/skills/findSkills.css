@@ -201,14 +201,17 @@ button.skills-tile-state { cursor: pointer; }
 .rules-offer-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13px/1.55 var(--mem-font-mono); color: var(--mem-text); }
 
 /* A separate inventory of plugin files, never interactive skill tiles. */
-.plugin-skills { margin: 0 0 16px; color: var(--mem-text); font: 14px/1.5 var(--mem-font-body); overflow-wrap: anywhere; }
-.plugin-skills summary { cursor: pointer; padding: 7px 2px; }
-.plugin-skills > summary { font-weight: 600; }
-.plugin-skills[open] { padding-bottom: 12px; border-bottom: 1px solid var(--mem-border); }
-.plugin-skills p, .plugin-skills-source, .plugin-skills-count { color: var(--mem-text-secondary); font-size: 13px; font-weight: 400; }
-.plugin-skills-count { float: right; font-variant-numeric: tabular-nums; }
+.plugin-skills { margin: 0 0 18px; font: 14px/1.5 var(--mem-font-body); color: var(--mem-text); overflow-wrap: anywhere; }
+.plugin-skills summary { cursor: pointer; font-weight: 600; padding: 6px 0; }
+.plugin-skills summary:focus-visible, .plugin-tool select:focus-visible { outline: 2px solid var(--mem-focus-ring); outline-offset: 2px; }
+.plugin-skills p, .plugin-skills-count { color: var(--mem-text-secondary); font-size: 13px; font-weight: 400; font-variant-numeric: tabular-nums; }
+.plugin-skills-count { margin-inline-start: 6px; }
 .plugin-skills p { margin: 0 0 12px; }
-.plugin-skills h3 { font-size: 14px; font-weight: 600; margin: 16px 0 4px; }
-.plugin-skills section details { border-top: 1px solid var(--mem-border); }
-.plugin-skills-source { margin-inline-start: 6px; }
-.plugin-skills ul { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 210px), 1fr)); gap: 4px 20px; margin: 0; padding: 4px 16px 12px; list-style: none; }
+.plugin-tools { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr)); gap: 12px; align-items: start; }
+.plugin-tool { border: 1px solid var(--mem-border); border-radius: var(--mem-r-10); background: var(--mem-card-surface); padding: 16px; min-width: 0; }
+.plugin-tool h3 { display: flex; align-items: center; gap: 8px; font: 600 15px/1.4 var(--mem-font-body); margin: 0 0 4px; }
+.plugin-tool .rules-tools-logo { width: 19px; height: 19px; }
+.plugin-tool p { margin-inline-start: 27px; }
+.plugin-tool select { display: block; box-sizing: border-box; width: 100%; min-width: 0; padding: 7px 8px; font: 14px var(--mem-font-body); color: var(--mem-text); border: 1px solid var(--mem-control-border); background: var(--mem-card-surface); border-radius: var(--mem-control-radius); cursor: pointer; }
+.plugin-tool ul { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 12px 0 0; padding: 0; list-style: none; }
+.plugin-tool li { font-size: 13px; min-width: 0; }

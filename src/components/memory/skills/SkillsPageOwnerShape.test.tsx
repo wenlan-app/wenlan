@@ -108,7 +108,10 @@ describe("UX-SKILL-42: the Skills page", () => {
     await userEvent.click(toggle);
     expect(within(panel).getByText("Codex")).toBeVisible();
     expect(within(panel).getByText("Claude Code")).toBeVisible();
-    expect(within(panel).getByText("Includes tides")).toBeVisible();
+    expect(within(panel).queryByRole("listitem")).toBeNull();
+    const picker = within(panel).getByRole("combobox", { name: "Plugins for Codex" });
+    await userEvent.selectOptions(picker, within(picker).getByRole("option", { name: /Includes tides/ }));
+    expect(within(panel).getByText("outlook")).toBeVisible();
     expect(within(panel).queryByRole("button")).toBeNull();
     await userEvent.type(screen.getByPlaceholderText("Search your skills"), "codex tides");
     expect(within(panel).getByText("tides")).toBeVisible();
