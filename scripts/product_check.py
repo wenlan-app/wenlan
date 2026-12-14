@@ -5,11 +5,13 @@
     python3 scripts/product_check.py run --env <copy>/scratch.env --setup NAME --out DIR
     python3 scripts/product_check.py page --out DIR [--catches FILE]
 
-`run` drives the `wenlan` CLI against one scratch setup (a fresh one, or a copy
-of the real one made by scripts/real-data-copy.sh) and writes
-DIR/<NAME>.json: one row per intent line. It changes that setup (it adds a
-probe skill, a probe rule line and edits them), so never point it at real
-data. `page` merges every DIR/*.json into DIR/scorecard.md and
+`run` drives the `wenlan` CLI and `wenlan-mcp` (as Claude Code and Codex)
+against one scratch setup (a fresh one, or a copy of the real one made by
+scripts/real-data-copy.sh) and writes DIR/<NAME>.json: one row per intent line.
+It changes that setup (probe skills, rule lines and memories), so never point it
+at real data. With --member-env (fresh runs only) it also starts a loopback
+scratch team on the setup and joins that second scratch setup to it. Questions
+for the person that an AI tool receives are recorded, never answered. `page` merges every DIR/*.json into DIR/scorecard.md and
 DIR/scorecard.json.
 
 A row is `true`, `partly`, `not yet`, or `unchecked`. Unchecked is never a
@@ -947,7 +949,7 @@ def team_member(s, member):
         raise RuntimeError("no invite link on the scratch team")
     try:
         member.cli_json("team", "join", link)
-    except RuntimeError as e:  # the message holds the link, and the link holds the key
+    except Exception as e:  # the message (a timeout's too) holds the link, and the link holds the key
         raise RuntimeError("the teammate could not join: %s" % str(e).replace(link, "<invite link>")[-200:])
     return member
 
@@ -1101,7 +1103,9 @@ def memory_private(s):
         if got:
             gaps.append("a teammate's Wenlan finds the private fact")
     if member is None and getattr(s, "member_expected", False):
-        gaps.append("the scratch teammate did not start, so team privacy was not tried")
+        gaps.append("the scratch teammate %s, so team privacy was not tried"
+                    % ("could not join a scratch team" if getattr(s, "member_setup", None) is not None
+                       else "did not start"))
     if gaps:
         bad = [g for g in gaps if "not tried" not in g]
         # A leak or a fact that does not reach the other tool breaks the line itself.
@@ -1308,7 +1312,7 @@ def contain(args):
 RUN_ORDER = ["need_you", "every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it",
              "one_card_per_skill", "skill_two_names", "project", "web_back_once", "web_shown_once", "web_recent_all",
              "web_tiles_once", "web_refresh_same", "web_sidebar_even", "web_counts_once",
-             "web_skills_loading", "memory_private", "confirm_in_tool"]
+             "web_skills_loading", "confirm_in_tool", "memory_private"]
 
 
 def run(args):
