@@ -53,6 +53,8 @@ pub(super) struct FlowedSave<Content = Vec<u8>> {
     pub name: String,
     /// The AI tool that saved the newest text.
     pub agent: String,
+    #[serde(default)]
+    pub web_card: Option<String>,
     /// The tools whose copy was replaced.
     pub tools: Vec<SavedSkillTool>,
     /// The skill every tool used before the first of these saves.
@@ -1065,6 +1067,7 @@ pub(crate) fn flow_agent_save_where(
         id: id.clone(),
         name,
         agent,
+        web_card: from_web.then(|| card.to_owned()),
         tools: tools.clone(),
         before,
         before_modes,
@@ -1075,6 +1078,9 @@ pub(crate) fn flow_agent_save_where(
         at,
     };
     if let Some(old) = earlier {
+        if record.web_card.is_none() {
+            record.web_card = old.web_card;
+        }
         record.before = old.before;
         record.before_modes = old.before_modes;
         record.reviewed = old.reviewed;
@@ -1148,14 +1154,18 @@ pub(super) fn save_hold(
         if setup.adopted_skill_names()?.contains(name) {
             return Ok(Some(SkillHold::ToolHasOwnVersion));
         }
-        let enrolled = setup.enrolled_target_ids()?;
         let already_in_a_tool = rulesync_personal::PERSONAL_TARGETS
             .iter()
-            .filter(|target| enrolled.contains(target.id))
             .flat_map(|target| target.skill_roots())
-            .any(|root| setup.home.join(root).join(name).join("SKILL.md").is_file());
+            .any(|root| {
+                !std::fs::symlink_metadata(setup.home.join(root).join(name))
+                    .is_err_and(|e| e.kind() == ErrorKind::NotFound)
+            });
         if already_in_a_tool {
             return Ok(Some(SkillHold::ToolHasOwnVersion));
+        }
+        if files.len() != 1 || !files.contains_key(Path::new("SKILL.md")) {
+            return Ok(Some(SkillHold::FileAddedOrRemoved));
         }
         if let Err(refusal) = crate::rulesync_routes::web_suggestions::plain_skill_files(
             name,
@@ -1174,6 +1184,13 @@ pub(super) fn save_hold(
         return Ok(Some(SkillHold::RunsCommand));
     }
     if state.revision(name)? != draft.base {
+        return Ok(Some(SkillHold::SkillChanged));
+    }
+    if draft
+        .web
+        .as_ref()
+        .is_some_and(|web| web.base_changed || web.base_conflict)
+    {
         return Ok(Some(SkillHold::SkillChanged));
     }
     if state.proposals.iter().any(|(other_id, other)| {
@@ -1335,6 +1352,9 @@ fn undo_flowed(
             "A tool changed its copy since, so {NOT_UNDOABLE} ({:?})",
             result.blocked
         );
+        if let Some(card) = &flowed.web_card {
+            crate::rulesync_routes::web_suggestions::settle_undone(setup, card);
+        }
         return Ok(Some(SkillUpdateTaken {
             name: flowed.name,
             to: String::new(),
@@ -1394,6 +1414,10 @@ fn undo_flowed(
     }
     setup.apply_skill_review(delivery)?;
     store.save()?;
+    drop(_lock);
+    if let Some(card) = &flowed.web_card {
+        crate::rulesync_routes::web_suggestions::settle_undone(setup, card);
+    }
     Ok(Some(SkillUpdateTaken {
         name: flowed.name,
         to: String::new(),

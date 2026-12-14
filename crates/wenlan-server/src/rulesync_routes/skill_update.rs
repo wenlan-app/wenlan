@@ -543,7 +543,12 @@ pub(super) fn adds_a_command(before: &SkillFiles, after: &SkillFiles) -> bool {
         let new = header(new);
         old != new
             && new.lines().any(|line| {
-                let key = line.split(':').next().unwrap_or_default().trim();
+                let key = line
+                    .split(':')
+                    .next()
+                    .unwrap_or_default()
+                    .trim()
+                    .trim_matches(['\'', '"']);
                 matches!(key, "hooks" | "allowed-tools" | "allowed_tools")
             })
     })

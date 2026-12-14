@@ -109,6 +109,130 @@ fn save(f: &Fixture, agent: &str, body: &str) {
 }
 
 #[test]
+fn ux_skill_50_new_skill_with_extra_files_waits() {
+    for path in ["notes.md", "run.vbs"] {
+        let f = held();
+        let mut new = request("New skill.\n", &[(path, "More.\n")]);
+        new.name = "brand-new".into();
+        skills::propose_for_test(&f.setup, "wenlan-cli", &new).unwrap();
+        assert!(!flow(&f));
+        assert_eq!(pending(&f)[0].hold, Some(SkillHold::FileAddedOrRemoved));
+    }
+}
+
+#[test]
+fn ux_skill_50_new_skill_commands_wait() {
+    for body in [
+        "/usr/bin/env\n",
+        "Use `/opt/x/run`\n",
+        "Run tools/run.lua\n",
+        "Run tools/run.vbs\n",
+    ] {
+        let f = held();
+        let mut new = request(body, &[]);
+        new.name = "brand-new".into();
+        skills::propose_for_test(&f.setup, "wenlan-cli", &new).unwrap();
+        assert!(!flow(&f), "{body}");
+        assert_eq!(pending(&f)[0].hold, Some(SkillHold::RunsCommand));
+    }
+    for key in ["\"hooks\"", "'hooks'"] {
+        let after = std::collections::BTreeMap::from([(
+            std::path::PathBuf::from("SKILL.md"),
+            format!("---\n{key}: value\n---\ntext\n").into_bytes(),
+        )]);
+        assert!(super::skill_text_adds_a_command(
+            &Default::default(),
+            &after
+        ));
+    }
+}
+
+#[test]
+fn ux_skill_50_old_web_base_stays_a_question() {
+    let f = held();
+    let adopted = f.setup.adopted_skill_names().unwrap();
+    let registry = f.setup.home.join("registry");
+    let md = skill_md("Changed text.\n");
+    skills::propose_web_skill(&f.setup, &registry, &adopted, NAME, "web", |_| {
+        Ok(skills::WebSkillCheck {
+            skill_md: md.clone().into_bytes(),
+            base_changed: true,
+            base_conflict: false,
+        })
+    })
+    .unwrap();
+    assert!(!flow(&f));
+    assert_eq!(pending(&f)[0].hold, Some(SkillHold::SkillChanged));
+}
+
+#[test]
+fn ux_skill_50_unenrolled_tool_folder_blocks_new_skill() {
+    let f = held();
+    fs::create_dir_all(f.setup.home.join(".cursor/skills/brand-new")).unwrap();
+    let mut new = request("New skill.\n", &[]);
+    new.name = "brand-new".into();
+    skills::propose_for_test(&f.setup, "wenlan-cli", &new).unwrap();
+    assert!(!flow(&f));
+    assert_eq!(pending(&f)[0].hold, Some(SkillHold::ToolHasOwnVersion));
+}
+
+#[test]
+fn ux_skill_50_removing_a_flowed_skill_invalidates_undo() {
+    let f = held();
+    let mut new = request("New skill.\n", &[]);
+    new.name = "brand-new".into();
+    skills::propose_for_test(&f.setup, "wenlan-cli", &new).unwrap();
+    assert!(flow(&f));
+    let [sent] = lines(&f).try_into().unwrap();
+    assert!(skills::remove_saved_source_in(&f.setup, "brand-new").unwrap());
+    skills::keep_for_test(
+        &f.setup,
+        "brand-new",
+        SavedSkillScope::Shared,
+        wenlan_core::rulesync_skill::uploaded_files(&new).unwrap(),
+    )
+    .unwrap();
+    assert!(skills::undo_sent_edit(&f.setup, &sent.id, fixture_skill_renderer).is_err());
+}
+
+#[test]
+fn ux_skill_50_web_flow_undo_marks_the_suggestion_declined() {
+    let f = held();
+    let registry = f.setup.home.join("registry");
+    let generated = crate::skill_grow::ToolFileLines::nothing_generated();
+    let render = |_: &str, _: &str| -> anyhow::Result<wenlan_core::rulesync_skill::SkillFiles> {
+        Ok(Default::default())
+    };
+    let name = "web-new";
+    let response = super::web_suggestions::suggest_on(
+        &f.setup,
+        "Claude web",
+        WebSuggestRequest::Skill {
+            name: name.into(),
+            skill_md: skill_md_for(name, "Do the thing.\n"),
+            base_version: String::new(),
+        },
+        &super::web_suggestions::Inputs {
+            generated: &generated,
+            registry_root: &registry,
+            render: &render,
+            render_skills: Some(&fixture_skill_renderer),
+        },
+    )
+    .unwrap();
+    assert_eq!(response.status, WebSuggestionStatus::Accepted);
+    let [sent] = lines(&f).try_into().unwrap();
+    skills::undo_sent_edit(&f.setup, &sent.id, fixture_skill_renderer).unwrap();
+    assert_eq!(
+        super::web_suggestions::skill_states(&f.setup)
+            .unwrap()
+            .get(name)
+            .map(|s| s.status),
+        Some(WebSuggestionStatus::Declined)
+    );
+}
+
+#[test]
 fn ux_skill_50_five_saves_in_a_row_are_one_item_and_one_line() {
     let f = held();
     for n in 1..=5 {
@@ -434,6 +558,11 @@ fn ux_skill_50_a_plain_web_save_to_a_held_skill_flows() {
     let f = held();
     let registry = f.setup.home.join("registry");
     let md = skill_md("Hand job one to a helper.\n");
+    // Drafted on the version the app read, as a web app does.
+    let read = std::collections::BTreeMap::from([(
+        std::path::PathBuf::from("SKILL.md"),
+        skill_md(FIRST).into_bytes(),
+    )]);
     let generated = crate::skill_grow::ToolFileLines::nothing_generated();
     let render = |_: &str, _: &str| -> anyhow::Result<wenlan_core::rulesync_skill::SkillFiles> {
         Ok(std::collections::BTreeMap::new())
@@ -444,7 +573,7 @@ fn ux_skill_50_a_plain_web_save_to_a_held_skill_flows() {
         WebSuggestRequest::Skill {
             name: NAME.into(),
             skill_md: md,
-            base_version: String::new(),
+            base_version: super::held_skills::files_version(&read),
         },
         &super::web_suggestions::Inputs {
             generated: &generated,

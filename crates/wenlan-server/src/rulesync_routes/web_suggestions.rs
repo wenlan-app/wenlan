@@ -47,11 +47,6 @@ const HASH_CHARS: usize = 16;
 const BUILTIN_SKILL: &str = "wenlan-sync";
 const BEGIN_MARKER: &str = "<!-- wenlan:begin -->";
 const END_MARKER: &str = "<!-- wenlan:end -->";
-const EXECUTABLE_ENDINGS: &[&str] = &[
-    ".sh", ".bash", ".zsh", ".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".ps1", ".bat",
-    ".cmd", ".exe",
-];
-
 /// Guards the record file. Taken before the setup lock, never inside it.
 static RECORDS_LOCK: Mutex<()> = Mutex::new(());
 
@@ -402,12 +397,10 @@ fn executable_references(text: &str) -> BTreeSet<String> {
     })
     .map(|word| word.trim_end_matches('.'))
     .filter(|word| {
-        let lower = word.to_ascii_lowercase();
-        EXECUTABLE_ENDINGS.iter().any(|ending| {
-            lower.len() > ending.len()
-                && lower.ends_with(ending)
-                && !lower[..lower.len() - ending.len()].ends_with(['/', '\\'])
-        })
+        // A file name, not a bare ending such as ".sh".
+        word.rsplit_once('.')
+            .is_some_and(|(stem, _)| !stem.is_empty() && !stem.ends_with(['/', '\\']))
+            && skill_registry::is_runnable(word, &[])
     })
     .map(str::to_owned)
     .collect()
@@ -463,7 +456,10 @@ fn inline_command(squeezed: &str) -> bool {
             .iter()
             .any(|(program, flag)| pair[0] == *program && pair[1] == *flag)
     }) || words.iter().any(|word| {
-        (word.starts_with("./") || word.starts_with("../") || word.starts_with(".\\"))
+        (word.starts_with("./")
+            || word.starts_with("../")
+            || word.starts_with(".\\")
+            || word.starts_with('/'))
             && word.len() > 2
     })
 }

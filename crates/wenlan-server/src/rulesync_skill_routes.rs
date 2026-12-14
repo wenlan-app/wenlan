@@ -147,6 +147,7 @@ async fn save_skill(
         let mut store = SkillStore::open(&setup.data).map_err(failed_store)?;
         let result = match caller {
             Submitter::Person => {
+                store.state.flowed.retain(|old| old.name != request.name);
                 refuse_installed_name(&request.name).map_err(conflict)?;
                 if store.state.review_holds.contains_key(&request.name) {
                     return Err(conflict(anyhow::anyhow!(
@@ -572,6 +573,10 @@ fn review_locked(
             delivery: approved.preview,
         });
     }
+    store
+        .state
+        .flowed
+        .retain(|old| old.name != approved.proposal.name);
     accept_skill_review(setup, store, approved, request.token.as_deref())
 }
 
@@ -2395,6 +2400,7 @@ impl SkillState<Vec<u8>> {
         let Some(removed) = self.kept.remove(name) else {
             return Ok(false);
         };
+        self.flowed.retain(|old| old.name != name);
         self.released.extend(removed.written_in);
         let origins: Vec<_> = self
             .approved_local
@@ -2556,6 +2562,7 @@ fn map_skill_state<From, To>(
                 id: flowed.id,
                 name: flowed.name,
                 agent: flowed.agent,
+                web_card: flowed.web_card,
                 tools: flowed.tools,
                 before: map_skill_files(flowed.before, map)?,
                 before_modes: flowed.before_modes,
@@ -2879,6 +2886,7 @@ pub(crate) fn keep_for_test(
 ) -> Result<()> {
     let _lock = setup.lock()?;
     let mut store = SkillStore::open(&setup.data)?;
+    store.state.flowed.retain(|old| old.name != name);
     store.state.keep(name, scope, files, SkillModes::default());
     store.save()?;
     Ok(())

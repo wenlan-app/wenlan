@@ -195,7 +195,7 @@ mod drift_guard {
             ("personal_rules.rs", "AUTHORED_ONLY", 3),
             ("skill_grow.rs", "AUTHORED_ONLY", 1),
             ("web_suggestions.rs", "nothing_generated()", 1),
-            ("skill_flow_tests.rs", "nothing_generated()", 2),
+            ("skill_flow_tests.rs", "nothing_generated()", 3),
         ];
         let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let mut files = Vec::new();
