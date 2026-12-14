@@ -139,7 +139,7 @@ describe("ActivityNow", () => {
       }],
     }));
 
-    expect(await screen.findByTestId("activity-now")).toBeInTheDocument();
+    expect(await screen.findByText("5 pages marked out of date")).toBeInTheDocument();
     expect(screen.queryByTestId("activity-now-failed")).toBeNull();
     expect(screen.queryByText(/could not be/i)).toBeNull();
     expect(screen.queryByTestId("activity-now-idle")).toBeNull();
@@ -165,9 +165,9 @@ describe("ActivityNow", () => {
   });
 
   it.each([
-    { language: "en", notes: "Pages", idle: "Idle" },
-    { language: "zh-Hans", notes: "页面", idle: "待机" },
-    { language: "zh-Hant", notes: "頁面", idle: "待機" },
+    { language: "en", notes: "All active pages", idle: "Idle" },
+    { language: "zh-Hans", notes: "所有使用中的页面", idle: "待机" },
+    { language: "zh-Hant", notes: "所有使用中的頁面", idle: "待機" },
   ])("localizes the always-visible Pages row in $language", async ({ language, notes, idle }) => {
     await i18n.changeLanguage(language);
     renderNow(activity({

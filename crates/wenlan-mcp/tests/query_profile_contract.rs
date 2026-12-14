@@ -124,7 +124,7 @@ async fn query_recall_projects_hits_and_supplemental_pages() {
         let ContentBlock::Text(text) = &standard.content[0] else {
             panic!()
         };
-        assert!(text.text.starts_with("1 results (2.5ms)\n"));
+        assert!(text.text.starts_with("1 results\n"));
         assert!(text.text.contains("Compiled pages:"));
         // Pages come as excerpts with their id, not as the daemon's raw row.
         assert!(text.text.contains("page_fixture") && text.text.contains("A grounded decision"));

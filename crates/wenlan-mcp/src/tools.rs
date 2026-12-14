@@ -3675,7 +3675,7 @@ fn render_brief_items(
             line.push_str(&format!(" [gate: {gate}]"));
         }
         if item.filled_by_wenlan {
-            line.push_str(" [filled in by Wenlan / Wenlan 補的; not confirmed]");
+            line.push_str(" [filled in by Wenlan, not confirmed]");
         }
         line.push('\n');
         if let Some(details) = item.details.as_deref() {
@@ -4631,12 +4631,7 @@ impl WenlanMcpServer {
         let json = serde_json::to_string_pretty(&shown)
             .map_err(|e| McpError::internal_error(e.to_string(), None))?;
 
-        let mut output = format!(
-            "{} results ({:.1}ms)\n{}",
-            resp.results.len(),
-            resp.took_ms,
-            json
-        );
+        let mut output = format!("{} results\n{json}", resp.results.len());
         if shown.len() < all_hits.len() {
             output.push_str(&format!(
                 "\n\nShowing the best {} of {} results so the reply stays readable whole. \
