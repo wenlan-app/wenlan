@@ -669,11 +669,27 @@ pub const HELD_DECIDE_COMMAND: &str = "wenlan memories decide";
 /// Extract the tool and its exact note from the reason written by the importer.
 pub fn tool_disagreement(reason: &str) -> Option<(&str, Option<&str>)> {
     let (tool, note) = disagreement_parts(reason)?;
-    // The importer keeps at most 200 characters without marking the cut.
+    // Older imports cut notes at 200 characters without marking the cut.
     Some((
         tool,
-        note.filter(|text| !text.trim().is_empty() && text.chars().count() < 200),
+        note.filter(|text| !text.trim().is_empty() && text.chars().count() != 200),
     ))
+}
+
+/// Return a bounded preview and the number of characters omitted.
+pub fn shortened(text: &str) -> Option<(String, usize)> {
+    let total = text.chars().count();
+    if total <= 400 && text.lines().count() <= 5 {
+        return None;
+    }
+    let preview: String = text
+        .split_inclusive('\n')
+        .take(5)
+        .flat_map(str::chars)
+        .take(400)
+        .collect();
+    let omitted = total - preview.chars().count();
+    Some((preview, omitted))
 }
 
 fn disagreement_parts(reason: &str) -> Option<(&str, Option<&str>)> {
@@ -751,7 +767,12 @@ fn versions(reason: &str, held: Held) -> String {
     let reason = reason.trim();
     match disagreement_parts(reason) {
         Some((tool, note)) => {
-            let note = sentence(note.unwrap_or_default());
+            let raw_note = note.unwrap_or_default();
+            let note = shortened(raw_note)
+                .map(|(preview, omitted)| {
+                    format!("{} (… {omitted} more characters)", preview.trim_end())
+                })
+                .unwrap_or_else(|| sentence(raw_note));
             let says = match (note.is_empty(), held) {
                 (true, _) => String::new(),
                 (false, Held::Above) => {

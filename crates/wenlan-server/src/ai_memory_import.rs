@@ -299,7 +299,86 @@ async fn follow_with_facts(
         record.version = LEDGER_VERSION;
         db.record_ai_memory_import(&record).await.map_err(err)?;
     }
-    let known: HashSet<&str> = ledger.iter().map(|r| r.key.as_str()).collect();
+    let found: HashSet<String> = seen
+        .found
+        .iter()
+        .filter(|m| !stopped.contains(&m.tool))
+        .map(gates::memory_key)
+        .collect();
+    let mut retry = HashSet::new();
+    let mut retried = Vec::new();
+    let result = async {
+    let mut released = 0;
+    for row in &ledger {
+        let Decided::Conflict { held, rule: 0 } = &row.decided else {
+            continue;
+        };
+        // A tool the person stopped following keeps its rows for later.
+        if gates::key_tool(&row.key).is_some_and(|tool| stopped.contains(&tool)) {
+            continue;
+        }
+        // With no model nothing could judge the note again: keep the hold as it is.
+        if !found.contains(&row.key) || model.is_none() {
+            continue;
+        }
+        let mut original_reason = None;
+        let mut original_content = None;
+        let eligible = match held {
+                None => true,
+                Some(id) if !ledger.iter().any(|other| other.key != row.key && matches!(&other.decided, Decided::Conflict { held: Some(other_id), .. } if other_id == id)) => {
+                    let prefix = gates::key_tool(&row.key).map(|tool| tool.conflict_reason(None));
+                    let detail = db.get_memory_detail(id).await.map_err(err)?;
+                    let detail = detail.filter(|m| !m.is_archived && m.supersede_mode != "evicted");
+                    let reason = detail.as_ref().and_then(|m| m.on_hold.clone());
+                    if reason.as_ref().is_some_and(|reason| {
+                        prefix.as_ref().is_some_and(|p| reason.starts_with(p.trim_end_matches('.')))
+                    }) {
+                        if db.release_hold(id).await.map_err(err)? {
+                            released += 1;
+                            original_reason = reason;
+                            original_content = detail.map(|m| m.content);
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
+                    }
+                }
+                // Another note holds the same point: leave both rows as they are.
+                Some(_) => continue,
+        };
+        if eligible {
+            if let Err(error) = db.drop_ai_memory_decided(&row.key).await {
+                if let (Some(id), Some(reason)) = (held.as_ref(), original_reason.as_ref()) {
+                    db.hold_memory(id, reason, chrono::Utc::now().timestamp()).await.map_err(err)?;
+                }
+                return Err(err(error));
+            }
+            retried.push((row.clone(), original_reason, original_content));
+            retry.insert(row.key.clone());
+        } else {
+            let updated = LedgerRow {
+                decided: Decided::Conflict {
+                    held: held.clone(),
+                    rule: wenlan_core::db::ai_memory_import::HOLD_RULE,
+                },
+                ..row.clone()
+            };
+            db.set_ai_memory_decided(&updated.key, &updated.file, &updated.decided)
+                .await
+                .map_err(err)?;
+            if updated.gone {
+                db.set_ai_memory_gone(&updated, true).await.map_err(err)?;
+            }
+        }
+    }
+    tracing::info!(released, "Released holds for re-judging");
+    let known: HashSet<&str> = ledger
+        .iter()
+        .filter(|r| !retry.contains(&r.key))
+        .map(|r| r.key.as_str())
+        .collect();
     let mut found_keys = HashSet::new();
     let mut fresh = Vec::new();
     for memory in seen.found {
@@ -321,7 +400,7 @@ async fn follow_with_facts(
     // Back in the tool's copy after it was gone: the same memory, known.
     for row in ledger
         .iter()
-        .filter(|r| r.gone && found_keys.contains(&r.key))
+        .filter(|r| r.gone && found_keys.contains(&r.key) && !retry.contains(&r.key))
     {
         db.set_ai_memory_gone(row, false).await.map_err(err)?;
     }
@@ -425,6 +504,64 @@ async fn follow_with_facts(
         return Ok(record);
     }
     finish(db, counts, by_tool, Vec::new()).await
+    }.await;
+    let Some(following) = db.ai_memory_import().await.map_err(err)? else {
+        return result;
+    };
+    let current = db.ai_memory_ledger().await.map_err(err)?;
+    for (row, reason, content) in retried {
+        if gates::key_tool(&row.key)
+            .is_some_and(|tool| following.stopped.iter().any(|name| name == tool.as_str()))
+        {
+            continue;
+        }
+        // Only a verdict on the disagreement lifts an old hold. With none (a
+        // failed call, an unusable answer, the note set aside as not
+        // knowledge) the hold comes back, marked as judged so it is not
+        // lifted and put back on every pass.
+        let unjudged = match current.iter().find(|existing| existing.key == row.key) {
+            None => true,
+            Some(existing) => existing.decided == Decided::NotKnowledge,
+        };
+        if unjudged {
+            let row = LedgerRow {
+                decided: match &row.decided {
+                    Decided::Conflict { held, .. } => Decided::Conflict {
+                        held: held.clone(),
+                        rule: wenlan_core::db::ai_memory_import::HOLD_RULE,
+                    },
+                    other => other.clone(),
+                },
+                ..row
+            };
+            if let (Decided::Conflict { held: Some(id), .. }, Some(reason)) = (&row.decided, reason)
+            {
+                if !db
+                    .get_memory_detail(id)
+                    .await
+                    .map_err(err)?
+                    .is_some_and(|m| {
+                        !m.is_archived
+                            && m.supersede_mode != "evicted"
+                            && m.on_hold.is_none()
+                            && Some(m.content) == content
+                    })
+                {
+                    continue;
+                }
+                db.hold_memory(id, &reason, chrono::Utc::now().timestamp())
+                    .await
+                    .map_err(err)?;
+            }
+            db.set_ai_memory_decided(&row.key, &row.file, &row.decided)
+                .await
+                .map_err(err)?;
+            if row.gone {
+                db.set_ai_memory_gone(&row, true).await.map_err(err)?;
+            }
+        }
+    }
+    result
 }
 
 /// The project folder a memory belongs to, as its ledger key names it.
@@ -715,6 +852,14 @@ async fn decide_and_write(
             let k = &batch[i];
             let scope = if k.personal { None } else { k.space.clone() };
             let written_key = (scope, k.fresh.memory.text.trim().to_string());
+            let verdict = match verdict {
+                Verdict::ConflictWith { with }
+                    if k.candidates[with].kind != CandidateKind::Point =>
+                {
+                    Verdict::New
+                }
+                other => other,
+            };
             let decided = match verdict {
                 Verdict::New => match store(db, writer, new_point(k)).await? {
                     Decided::Refused => {
@@ -759,16 +904,18 @@ async fn decide_and_write(
                         CandidateKind::Page | CandidateKind::Document => Decided::Already,
                     }
                 }
-                Verdict::Conflict => {
-                    counts.conflicts += 1;
-                    Decided::Conflict { held: None }
+                Verdict::Unanswered => {
+                    counts.undecided += 1;
+                    continue;
                 }
                 Verdict::ConflictWith { with } => {
                     counts.conflicts += 1;
                     let candidate = &k.candidates[with];
                     let held = if candidate.kind == CandidateKind::Point {
-                        let note: String = k.fresh.memory.text.chars().take(200).collect();
-                        let reason = k.fresh.memory.tool.conflict_reason(Some(&note));
+                        let reason =
+                            k.fresh.memory.tool.conflict_reason(
+                                k.fresh.memory.whole.then_some(&k.fresh.memory.text),
+                            );
                         match db
                             .hold_ai_memory_conflict(
                                 &k.fresh.key,
@@ -786,7 +933,10 @@ async fn decide_and_write(
                     } else {
                         None
                     };
-                    Decided::Conflict { held }
+                    Decided::Conflict {
+                        held,
+                        rule: wenlan_core::db::ai_memory_import::HOLD_RULE,
+                    }
                 }
             };
             note(db, &k.fresh, decided).await?;
