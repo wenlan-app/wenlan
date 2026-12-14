@@ -52,6 +52,7 @@ const WENLAN_PLUGIN_TOOL_PREFIXES: &[&str] =
 /// allowed tool, as their releases wrote them (whitespace folded).
 const WENLAN_PLUGIN_DESCRIPTIONS: &[&str] = &[
     "End a work session. Stores durable captures, writes a narrative session log, and automatically applies typed item-level deltas to the current Space Brief.",
+    "Review Origin's pending memories. Walks unconfirmed captures and lets the user accept, edit, or reject each one. Invoked as `/review`. Use when the user wants to audit what was captured before it becomes authoritative.",
     "One-screen quick reference for the Wenlan plugin. Lists the daily verbs, the daily flow, where data lives, and how to view it without a GUI. Use when the user says \"help\", \"what can I do\", \"list origin commands\", \"how do I use origin\", or invokes `/help`.",
 ];
 
@@ -3092,7 +3093,7 @@ mod tests {
         let help = "---\nname: help\ndescription: Show what is pending.\nallowed-tools: [\"mcp__plugin_wenlan_wenlan__list_pending_imports\"]\n---\nHelp.\n";
         let handoff = "---\nname: handoff\ndescription: >\n  End a work session. Stores durable captures, writes a narrative session log,\n  and automatically applies typed item-level deltas to the current Space Brief.\n  Invoked as `/handoff`.\nallowed-tools: [\"Bash\"]\n---\nRun `wenlan handoff` with the summary.\n";
         let refinery = "---\nname: refinery\ndescription: >\n  Walk Origin's pending refinement queue.\nallowed-tools: [\"mcp__plugin_origin_origin__list_refinements\", \"mcp__plugin_origin_origin__reject_refinement\"]\n---\nWalk it.\n";
-        let origin_review = "---\nname: review\ndescription: >\n  Review Origin's pending memories.\n---\nReview.\n";
+        let origin_review = "---\nname: review\ndescription: >\n  Review Origin's pending memories. Walks unconfirmed captures and lets the user accept, edit, or reject each one. Invoked as `/review`. Use when the user wants to audit what was captured before it becomes authoritative.\n---\nReview.\n";
         // A person's own skills: one with a plugin skill's name that speaks
         // of Wenlan only in its body, and one of another name that calls a
         // plugin tool.
@@ -3151,10 +3152,9 @@ mod tests {
         assert!(!is_wenlan_plugin_copy(&skill("review", own_review)));
         assert!(!is_wenlan_plugin_copy(&skill("notes", own_notes)));
         assert!(is_wenlan_plugin_copy(&skill("review", origin_review)));
-        // A historical name that allows a tool the plugin never had is the person's.
-        let with_read =
-            origin_review.replace("---\nReview.", "allowed-tools: [\"Read\"]\n---\nReview.");
-        assert!(!is_wenlan_plugin_copy(&skill("review", &with_read)));
+        // A description that only starts like a shipped one is the person's.
+        let shortened = origin_review.replace(" Use when the user wants", " Mine.");
+        assert!(!is_wenlan_plugin_copy(&skill("review", &shortened)));
         // A skill of the person's own with the same kind of name is theirs.
         for name in own_names {
             assert!(

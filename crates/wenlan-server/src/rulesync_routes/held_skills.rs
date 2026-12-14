@@ -848,7 +848,7 @@ fn place_on_disk_at(
         let adopted = adopted
             .iter()
             .find(|held| {
-                skill.store != HeldSkillStore::Saved
+                skill.store == HeldSkillStore::Personal
                     && listed_adopted_name(held) == skill.name
                     && !super::share::is_old_wenlan_copy(held)
             })
@@ -1102,7 +1102,7 @@ pub(super) fn stated_reasons(
         {
             summary.reason = Some(super::share::OLD_WENLAN_COPY_REASON.into());
         }
-        if summary.store == HeldSkillStore::Builtin {
+        if summary.store == HeldSkillStore::Builtin && summary.reason.is_none() {
             summary.reason = Some(super::share::WENLAN_OWN_SKILL_REASON.into());
         }
     }
