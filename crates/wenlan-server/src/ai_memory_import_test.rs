@@ -211,6 +211,7 @@ fn memory_in(file: &str, text: &str) -> FoundMemory {
         cwd_unclear: false,
         path: format!("/nowhere/memory/{file}").into(),
         text: text.into(),
+        whole: true,
         sensitive: false,
         modified: None,
     }
@@ -4376,4 +4377,40 @@ async fn old_rule_holds_are_rejudged() {
             }
         }
     }
+}
+
+#[tokio::test]
+async fn old_hold_is_restored_if_no_model_can_decide() {
+    let _one = ONE_AT_A_TIME.lock().await;
+    let dir = tempfile::tempdir().unwrap();
+    let db = db_with_a_point(dir.path()).await;
+    on(&db).await;
+    let item = memory("The release process is a manual decision.");
+    let key = gates::memory_key(&item);
+    let reason = item.tool.conflict_reason(Some(&item.text));
+    db.hold_memory("mem_release", &reason, 100).await.unwrap();
+    db.set_ai_memory_decided(
+        &key,
+        "old.md",
+        &Decided::Conflict {
+            held: Some("mem_release".into()),
+            rule: 0,
+        },
+    )
+    .await
+    .unwrap();
+    let original = db.ai_memory_ledger().await.unwrap();
+    follow(&db, None, &keep(&db), seen(vec![item]))
+        .await
+        .unwrap();
+    assert_eq!(db.ai_memory_ledger().await.unwrap(), original);
+    assert_eq!(
+        db.get_memory_detail("mem_release")
+            .await
+            .unwrap()
+            .unwrap()
+            .on_hold
+            .as_deref(),
+        Some(reason.as_str())
+    );
 }

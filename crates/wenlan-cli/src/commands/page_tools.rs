@@ -686,7 +686,7 @@ pub async fn decide_memories(
                     .map_or(memory.content.as_str(), |(text, _)| text)
             )
         )?;
-        if let Some((_, omitted)) = &had {
+        if let Some((_, omitted)) = had.as_ref().filter(|_| person) {
             writeln!(
                 output,
                 "  … {omitted} more characters. Press a to show all."
@@ -702,7 +702,7 @@ pub async fn decide_memories(
                     preview.as_ref().map_or(note, |(text, _)| text)
                 )
             )?;
-            if let Some((_, omitted)) = preview {
+            if let Some((_, omitted)) = preview.filter(|_| person) {
                 writeln!(
                     output,
                     "  … {omitted} more characters. Press a to show all."
@@ -729,6 +729,7 @@ pub async fn decide_memories(
             )?;
             continue;
         }
+        let mut show_all = long;
         loop {
             if note.is_some() {
                 write!(
@@ -737,7 +738,7 @@ pub async fn decide_memories(
                     wenlan_core::skill_registry::printable(tool)
                 )?;
             }
-            if long {
+            if show_all {
                 writeln!(
                     output,
                     "2 What Wenlan has   3 Forget it   a Show all   Enter: later"
@@ -763,7 +764,8 @@ pub async fn decide_memories(
                 }
             }
             match choice.trim() {
-                "a" if long => {
+                "a" if show_all => {
+                    show_all = false;
                     writeln!(
                         output,
                         "  Wenlan has:\n{}",

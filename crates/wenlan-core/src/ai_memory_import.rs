@@ -117,6 +117,8 @@ pub struct FoundMemory {
     pub path: PathBuf,
     /// The memory's text, as the tool wrote it, up to [`MAX_MEMORY_CHARS`].
     pub text: String,
+    /// Whether the text was retained in full.
+    pub whole: bool,
     /// Whether the full, uncut text contains sensitive data.
     pub sensitive: bool,
     pub modified: Option<i64>,
@@ -151,6 +153,7 @@ pub fn scan(roots: &TranscriptRoots) -> Vec<FoundMemory> {
         );
         if let Some(&index) = seen.get(&key) {
             unique[index].sensitive |= m.sensitive;
+            unique[index].whole &= m.whole;
         } else {
             seen.insert(key, unique.len());
             unique.push(m);
@@ -230,6 +233,7 @@ fn read_folder(
         };
         for (text, cwd) in items {
             let sensitive = looks_sensitive(&text);
+            let whole = text.trim().chars().count() <= MAX_MEMORY_CHARS;
             let text = cut(text.trim(), MAX_MEMORY_CHARS);
             if text.chars().count() >= MIN_MEMORY_CHARS {
                 out.push(FoundMemory {
@@ -239,6 +243,7 @@ fn read_folder(
                     cwd_unclear,
                     path: path.clone(),
                     text,
+                    whole,
                     sensitive,
                     modified: std::fs::metadata(&path)
                         .ok()

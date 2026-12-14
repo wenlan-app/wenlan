@@ -321,6 +321,7 @@ fn a_memory_keeps_its_identity_across_files_but_not_across_words_or_tools() {
         cwd_unclear: false,
         path: path.into(),
         text: text.into(),
+        whole: true,
         sensitive: false,
         modified: None,
     };
@@ -574,6 +575,7 @@ fn claude_key_is_stable_when_transcript_disappears() {
         cwd_unclear: false,
         path: "a.md".into(),
         text: "A sufficiently long memory.".into(),
+        whole: true,
         sensitive: false,
         modified: None,
     };

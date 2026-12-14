@@ -306,6 +306,8 @@ async fn follow_with_facts(
         .map(gates::memory_key)
         .collect();
     let mut retry = HashSet::new();
+    let mut retried = Vec::new();
+    let result = async {
     let mut released = 0;
     for row in &ledger {
         let Decided::Conflict { held, rule: 0 } = &row.decided else {
@@ -315,19 +317,25 @@ async fn follow_with_facts(
         if gates::key_tool(&row.key).is_some_and(|tool| stopped.contains(&tool)) {
             continue;
         }
-        let eligible = if found.contains(&row.key) {
-            match held {
+        if !found.contains(&row.key) {
+            continue;
+        }
+        let mut original_reason = None;
+        let mut original_content = None;
+        let eligible = match held {
                 None => true,
-                Some(id) => {
+                Some(id) if !ledger.iter().any(|other| other.key != row.key && matches!(&other.decided, Decided::Conflict { held: Some(other_id), .. } if other_id == id)) => {
                     let prefix = gates::key_tool(&row.key).map(|tool| tool.conflict_reason(None));
                     let detail = db.get_memory_detail(id).await.map_err(err)?;
-                    if detail.and_then(|m| m.on_hold).is_some_and(|reason| {
-                        prefix
-                            .as_ref()
-                            .is_some_and(|p| reason.starts_with(p.trim_end_matches('.')))
+                    let detail = detail.filter(|m| !m.is_archived && m.supersede_mode != "evicted");
+                    let reason = detail.as_ref().and_then(|m| m.on_hold.clone());
+                    if reason.as_ref().is_some_and(|reason| {
+                        prefix.as_ref().is_some_and(|p| reason.starts_with(p.trim_end_matches('.')))
                     }) {
                         if db.release_hold(id).await.map_err(err)? {
                             released += 1;
+                            original_reason = reason;
+                            original_content = detail.map(|m| m.content);
                             true
                         } else {
                             false
@@ -336,12 +344,16 @@ async fn follow_with_facts(
                         false
                     }
                 }
-            }
-        } else {
-            false
+                Some(_) => false,
         };
         if eligible {
-            db.drop_ai_memory_decided(&row.key).await.map_err(err)?;
+            if let Err(error) = db.drop_ai_memory_decided(&row.key).await {
+                if let (Some(id), Some(reason)) = (held.as_ref(), original_reason.as_ref()) {
+                    db.hold_memory(id, reason, chrono::Utc::now().timestamp()).await.map_err(err)?;
+                }
+                return Err(err(error));
+            }
+            retried.push((row.clone(), original_reason, original_content));
             retry.insert(row.key.clone());
         } else {
             let updated = LedgerRow {
@@ -490,6 +502,46 @@ async fn follow_with_facts(
         return Ok(record);
     }
     finish(db, counts, by_tool, Vec::new()).await
+    }.await;
+    let Some(following) = db.ai_memory_import().await.map_err(err)? else {
+        return result;
+    };
+    let current = db.ai_memory_ledger().await.map_err(err)?;
+    for (row, reason, content) in retried {
+        if gates::key_tool(&row.key)
+            .is_some_and(|tool| following.stopped.iter().any(|name| name == tool.as_str()))
+        {
+            continue;
+        }
+        if !current.iter().any(|existing| existing.key == row.key) {
+            if let (Decided::Conflict { held: Some(id), .. }, Some(reason)) = (&row.decided, reason)
+            {
+                if !db
+                    .get_memory_detail(id)
+                    .await
+                    .map_err(err)?
+                    .is_some_and(|m| {
+                        !m.is_archived
+                            && m.supersede_mode != "evicted"
+                            && m.on_hold.is_none()
+                            && Some(m.content) == content
+                    })
+                {
+                    continue;
+                }
+                db.hold_memory(id, &reason, chrono::Utc::now().timestamp())
+                    .await
+                    .map_err(err)?;
+            }
+            db.set_ai_memory_decided(&row.key, &row.file, &row.decided)
+                .await
+                .map_err(err)?;
+            if row.gone {
+                db.set_ai_memory_gone(&row, true).await.map_err(err)?;
+            }
+        }
+    }
+    result
 }
 
 /// The project folder a memory belongs to, as its ledger key names it.
@@ -840,11 +892,10 @@ async fn decide_and_write(
                     counts.conflicts += 1;
                     let candidate = &k.candidates[with];
                     let held = if candidate.kind == CandidateKind::Point {
-                        let reason = k
-                            .fresh
-                            .memory
-                            .tool
-                            .conflict_reason(Some(&k.fresh.memory.text));
+                        let reason =
+                            k.fresh.memory.tool.conflict_reason(
+                                k.fresh.memory.whole.then_some(&k.fresh.memory.text),
+                            );
                         match db
                             .hold_ai_memory_conflict(
                                 &k.fresh.key,

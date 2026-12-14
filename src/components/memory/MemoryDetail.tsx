@@ -654,7 +654,7 @@ export default function MemoryDetail({
             <button type="button" className="page-editor-action" disabled={exampleWiki || decidingHold} onClick={() => decideHold("current")}>{t("memoryDetail.holdCurrent")}</button>
             <button type="button" className="page-editor-action" disabled={exampleWiki || decidingHold} onClick={() => decideHold("neither")}>{t(forgetting ? "memoryDetail.holdForgetting" : "memoryDetail.holdNeither")}</button>
           </div>
-          {forgetting && <p role="status">{t("memoryDetail.holdForgetting")}</p>}
+          {forgetting && <p role="status" className="sr-only">{t("memoryDetail.holdForgetting")}</p>}
         </div>}
         {holdMutation.isError && <p role="alert">{t("memoryDetail.holdFailed")}</p>}
         {memory.memory_type === "recap" ? (
