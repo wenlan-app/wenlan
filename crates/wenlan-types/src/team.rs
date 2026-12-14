@@ -511,7 +511,9 @@ pub struct TeamRulesHostProposal {
     #[serde(default)]
     pub stale: bool,
     /// Each group of rules it changes, as the Rules tiles read them: before
-    /// and after (`""` for a group it adds or takes away).
+    /// and after (`""` for a group it adds or takes away). A group whose
+    /// change touches a line the tiles do not show (one starting with a
+    /// single `#`, a comment) is given as written, those lines included.
     #[serde(default)]
     pub changes: Vec<TeamRuleGroupChange>,
     /// The team's name, on a computer that decides for a team hosted

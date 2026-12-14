@@ -7,15 +7,26 @@
 import { useState, type ReactNode } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { teamRulesDecide, TeamRulesShareError, type TeamRuleGroupChange, type TeamRulesHostProposal } from "../../../lib/tauri";
+import { teamRulesDecide, TEAM_RULES_EVERYONE, TeamRulesShareError, type TeamRuleGroupChange, type TeamRulesHostProposal } from "../../../lib/tauri";
 import { CommandText } from "../../../web/CommandText";
 import { Button } from "../settings/primitives";
-import { TEAM_RULES_OFFERS_QUERY_KEY, TEAM_RULES_RECEIVED_QUERY_KEY, TEAM_RULES_SHARED_QUERY_KEY } from "./RulesStoreList";
+import { originalRuleGroups, TEAM_RULES_OFFERS_QUERY_KEY, TEAM_RULES_RECEIVED_QUERY_KEY, TEAM_RULES_SHARED_QUERY_KEY } from "./RulesStoreList";
+import { LockCoveredText } from "./TeamRuleLocks";
 import { TileMarkdown } from "./TileMarkdown";
 
 /** The terminal command that gives the same answer. */
 export function decideCommand(id: string, accept: boolean): string {
   return `wenlan team rules proposals decide ${id} ${accept ? "--accept" : "--not-now"}`;
+}
+
+/** One group's text as a Rules tile reads it. A side that holds more (a
+ *  line starting with one `#`, a comment: accepting carries them) shows as
+ *  written instead. */
+function tileText(text: string): string {
+  const groups = originalRuleGroups(text);
+  // A whole text with a comment shows as written: rendered Markdown drops comments.
+  if (groups.length > 1) return text.includes("<!--") ? "" : text;
+  return groups[0]?.body ?? "";
 }
 
 /** One changed group: its heading, then the rules now and after; a group
@@ -26,7 +37,7 @@ function OfferChange({ change }: { readonly change: TeamRuleGroupChange }) {
   const after = change.after.trim();
   const side = (label: string, text: string, kind: "before" | "after") => <div className="rules-offer-side" data-side={kind}>
     <p className="rules-offer-label">{label}</p>
-    <TileMarkdown text={text} />
+    <LockCoveredText body={tileText(text)} covered={text} />
   </div>;
   return <section className="rules-offer-change">
     <h2 className="rules-offer-heading">{change.heading?.trim() || t("rulesSetup.store.general")}</h2>
@@ -65,12 +76,14 @@ export function useOfferDecision(offer: TeamRulesHostProposal | undefined, onDec
     // (or it has no origin): teammates receive the text, but no AI tool gets
     // it until one is linked. A team hosted elsewhere links its own
     // repositories, so there the note says this computer's own tool files
-    // were not updated. The daemon's English note is not shown as is.
+    // were not updated. The team-wide rules go to teammates' own tool files,
+    // not to a repository, so a note on them says the same of this computer.
+    // The daemon's English note is not shown as is.
     const elsewhere = offer.team !== undefined && offer.team !== null;
     const noted = Boolean(note?.trim());
     onDecided(t(!accept ? "rulesSetup.store.teamOffer.setAside"
       : !noted ? "rulesSetup.store.teamOffer.accepted"
-        : elsewhere ? "rulesSetup.store.teamOffer.acceptedToolsHere" : "rulesSetup.store.teamOffer.acceptedNoRepository"));
+        : elsewhere || offer.space === TEAM_RULES_EVERYONE ? "rulesSetup.store.teamOffer.acceptedToolsHere" : "rulesSetup.store.teamOffer.acceptedNoRepository"));
     setBusy(false);
     void client.invalidateQueries({ queryKey: TEAM_RULES_OFFERS_QUERY_KEY });
     if (accept) void client.invalidateQueries({ queryKey: elsewhere ? TEAM_RULES_RECEIVED_QUERY_KEY : TEAM_RULES_SHARED_QUERY_KEY });
