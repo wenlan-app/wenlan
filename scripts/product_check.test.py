@@ -88,6 +88,21 @@ class WorstTest(unittest.TestCase):
         self.assertEqual(pc.worst([]), pc.UNCHECKED)
 
 
+class TypedYesTest(unittest.TestCase):
+    def test_refused_outside_the_fresh_setups_scratch_team(self):
+        class S(object):
+            pass
+        copy = S()
+        copy.setup_name = "your-setup"
+        copy.team_mate = S()
+        with self.assertRaises(RuntimeError):
+            pc.typed_yes(copy, copy, "team", "rules", "share", "--rule", "x")
+        fresh = S()
+        fresh.setup_name = "fresh"  # no scratch team made
+        with self.assertRaises(RuntimeError):
+            pc.typed_yes(fresh, fresh, "team", "rules", "share", "--rule", "x")
+
+
 class PageTest(unittest.TestCase):
     def page(self, out, expect="", catches=None):
         cpath = None
@@ -118,6 +133,17 @@ class PageTest(unittest.TestCase):
             md, data = self.page(out, expect="fresh,your-setup")
             self.assertEqual(data["missing_setups"], ["your-setup"])
             self.assertIn("**Could not run on: your-setup.**", md)
+
+    def test_team_line_counts_only_the_setup_that_ran_it(self):
+        # The copy of a real setup never gets a team, so it does not run the team checks.
+        with tempfile.TemporaryDirectory() as out:
+            write_run(out, "fresh", every_tool=pc.TRUE, team_reach=pc.TRUE)
+            write_run(out, "your-setup", every_tool=pc.TRUE)
+            md, data = self.page(out, expect="fresh,your-setup")
+            by_id = {r["id"]: r for r in data["lines"]}
+            self.assertEqual(by_id["team-reach"]["status"], pc.TRUE)
+            self.assertEqual(by_id["team-lock"]["status"], pc.UNCHECKED)
+            self.assertIn("No setup tonight ran its checks", " ".join(by_id["team-lock"]["notes"]))
 
     def test_every_line_is_on_the_page_and_unrun_ones_are_unchecked(self):
         with tempfile.TemporaryDirectory() as out:
