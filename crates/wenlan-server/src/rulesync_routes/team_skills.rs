@@ -25,6 +25,10 @@ use super::*;
 use wenlan_core::shared_space::ReceivedSkill;
 use wenlan_types::team::TeamSkillHeld as Held;
 
+/// Why a team skill a tool holds was left alone when it cannot be read (a
+/// link stands in its way), and the next step.
+const UNREADABLE_HERE: &str = "could not be read, so Wenlan left it as it is. A linked file or folder is never written through: put a real folder or file there, then sync again.";
+
 /// A team skill folder Wenlan placed was changed in the tool. Nothing is
 /// written over it.
 const CHANGED_HERE: &str = "was changed there, so Wenlan left it as it is. To get the team's copy back, remove that skill's folder and sync again.";
@@ -268,11 +272,13 @@ impl Setup {
                 }
                 // A linked or unreadable path: only this skill waits.
                 Err(error) => {
+                    // The system's own words stay in the log.
+                    tracing::warn!(error = %format_args!("{error:#}"), "[team skills] a placed skill could not be read");
                     block_path(
                         result,
                         folder,
                         Code::ReadFailed,
-                        format!("{} could not be read ({error:#}), so Wenlan left it as it is. A linked file or folder is never written through.", where_placed(folder)),
+                        format!("{} {UNREADABLE_HERE}", where_placed(folder)),
                     );
                     kept_folders.insert(folder.clone());
                     desired_paths.extend(placed);

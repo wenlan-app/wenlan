@@ -1004,7 +1004,8 @@ export function useTeamRuleShare(showStore: boolean) {
     if (entry.teamSpace !== undefined) {
       // A locked rule cannot be taken off the team's rules: it is unlocked first (UX-RULE-SHARE-8).
       // One whose lock does not hold is unlocked first too: taking it off would be refused.
-      if (entry.ownRule === undefined || entry.teamLock || entry.teamLockInactive) return [];
+      // A heading two rules share: the team server refuses any change to it, so none is offered.
+      if (entry.ownRule === undefined || entry.teamLock || entry.teamLockInactive || entry.lockText === undefined) return [];
       const ownText = entry.ownRule;
       return [{ label: t(ownText !== null ? "rulesSetup.store.teamShare.stop" : "rulesSetup.store.teamShare.remove"),
         disabled: busy, run: () => void stopSharing(entry.key, heading, entry.teamSpace!, entry.teamHead ?? null, ownText) }];

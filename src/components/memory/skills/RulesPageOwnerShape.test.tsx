@@ -1404,6 +1404,9 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     let tab = await openTile(await rulesTileSection(), /^Safety.*Require approval.*Fixture team/);
     expect(await within(tab).findByText("“Safety” appears more than once in the team’s rules, so Wenlan can’t tell which one to lock. Give each its own heading first.")).toBeInTheDocument();
     expect(within(tab).queryByRole("button", { name: "Lock…" })).toBeNull();
+    // The team server refuses any change to a repeated heading: no way to take it off is offered either.
+    await waitFor(() => expect(mock.mock.calls.some(([command]) => command === "rules_setup_personal_overview")).toBe(true));
+    expect(within(tab).queryByRole("button", { name: /^(Remove from team|Stop sharing)$/ })).toBeNull();
     // The first Safety has no rule under it: the team server locks the second, and the question shows its text.
     document.body.innerHTML = "";
     mountTabs(teamPage({ markdown: "## Safety\n## Safety\n- Require approval.\n" }));
@@ -2594,6 +2597,18 @@ describe("UX-RULE-SHARE-4: on the team owner's computer each open offer is a til
     await userEvent.click(screen.getByRole("button", { name: "Back" }));
     const tiles = await offerTiles(await rulesTileSection());
     expect(tiles.map((tile) => tile.querySelector(".skills-tile-title")?.textContent)).toEqual(["Change to Release notes", "Change to Writing"]);
+  });
+
+  it("UX-RULE-SHARE-4: a change to lines a tile hides shows them as written, and an Everywhere accept with a note never speaks of a repository", async () => {
+    const hidden = "- Never force-push.\n# Ask Amy first\n<!-- Ben agreed -->";
+    mountTabs(owning([{ ...ownerOffers()[0], changes: [{ heading: "Pushing", before: "- Never force-push.", after: hidden }] }]));
+    const tab = await openTile(await rulesTileSection(), /^Change to Pushing/);
+    const [now, after] = [...tab.querySelectorAll<HTMLElement>(".rules-offer-side")];
+    expect(now).toHaveTextContent(/^Now ?Never force-push\.$/);
+    expect(after.querySelector(".lock-covered-text")?.textContent).toBe(hidden);
+    acceptNote = "accepted; some tool files were not updated and need your attention: see `wenlan rules status`";
+    await userEvent.click(within(tab).getByRole("button", { name: "Accept" }));
+    expect(await screen.findByText("Accepted. Teammates get it at their next sync; your own AI tools here were not updated yet, and the Rules page says why.")).toBeInTheDocument();
   });
 
   it("UX-RULE-SHARE-4: Not now sets the offer aside, and a new group shows only what it adds", async () => {

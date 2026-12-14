@@ -47,11 +47,6 @@ const HASH_CHARS: usize = 16;
 const BUILTIN_SKILL: &str = "wenlan-sync";
 const BEGIN_MARKER: &str = "<!-- wenlan:begin -->";
 const END_MARKER: &str = "<!-- wenlan:end -->";
-const EXECUTABLE_ENDINGS: &[&str] = &[
-    ".sh", ".bash", ".zsh", ".py", ".js", ".mjs", ".cjs", ".ts", ".rb", ".pl", ".ps1", ".bat",
-    ".cmd", ".exe",
-];
-
 /// Guards the record file. Taken before the setup lock, never inside it.
 static RECORDS_LOCK: Mutex<()> = Mutex::new(());
 
@@ -402,12 +397,10 @@ fn executable_references(text: &str) -> BTreeSet<String> {
     })
     .map(|word| word.trim_end_matches('.'))
     .filter(|word| {
-        let lower = word.to_ascii_lowercase();
-        EXECUTABLE_ENDINGS.iter().any(|ending| {
-            lower.len() > ending.len()
-                && lower.ends_with(ending)
-                && !lower[..lower.len() - ending.len()].ends_with(['/', '\\'])
-        })
+        // A file name, not a bare ending such as ".sh".
+        word.rsplit_once('.')
+            .is_some_and(|(stem, _)| !stem.is_empty() && !stem.ends_with(['/', '\\']))
+            && skill_registry::is_runnable(word, &[])
     })
     .map(str::to_owned)
     .collect()
@@ -462,9 +455,15 @@ fn inline_command(squeezed: &str) -> bool {
         INLINE_INTERPRETERS
             .iter()
             .any(|(program, flag)| pair[0] == *program && pair[1] == *flag)
-    }) || words.iter().any(|word| {
+    }) || words.iter().enumerate().any(|(at, word)| {
         (word.starts_with("./") || word.starts_with("../") || word.starts_with(".\\"))
             && word.len() > 2
+            // An absolute program path counts only where a command starts
+            // (`/usr/bin/x`, `$ /opt/x/run`), not a slash command (`/review`),
+            // a link (`(/docs/x)`) or a path named in prose.
+            || word.starts_with('/')
+                && word[1..].contains('/')
+                && (at == 0 || matches!(words[at - 1], "$" | "&&" | "||" | "|" | "sudo" | "exec"))
     })
 }
 
@@ -526,11 +525,17 @@ fn runnable_code(text: &str) -> BTreeSet<String> {
     found
 }
 
+/// Writes a skill's files for one tool.
+pub(super) type RenderSkills<'a> = dyn Fn(&str, &super::SkillPackages) -> Result<SkillFiles> + 'a;
+
 /// What the route reads from the running daemon. Tests pass their own.
 pub(super) struct Inputs<'a> {
     pub(super) generated: &'a crate::skill_grow::ToolFileLines,
     pub(super) registry_root: &'a Path,
     pub(super) render: &'a dyn Fn(&str, &str) -> Result<SkillFiles>,
+    /// Puts a plain skill save in right away (UX-SKILL-50); `None` leaves it
+    /// a card for the next sync.
+    pub(super) render_skills: Option<&'a RenderSkills<'a>>,
 }
 
 /// A checked suggestion, ready to become a card.
@@ -835,7 +840,7 @@ pub(super) fn suggest_on(
         }
     }
 
-    let told: Option<String>;
+    let mut told: Option<String>;
     let mut applied = false;
     let (card_id, base_changed, base_conflict, discard): (String, bool, bool, DiscardCard) =
         match checked {
@@ -927,13 +932,13 @@ pub(super) fn suggest_on(
         .get(&key)
         .map(Record::declined_after)
         .unwrap_or_default();
-    let status = if applied {
+    let mut status = if applied {
         WebSuggestionStatus::Accepted
     } else {
         WebSuggestionStatus::Pending
     };
     records.insert(
-        key,
+        key.clone(),
         Record {
             content_hash: hash.clone(),
             status,
@@ -957,6 +962,25 @@ pub(super) fn suggest_on(
             tracing::warn!(%undo, "[rules] could not withdraw an unrecorded web suggestion");
         }
         return Err(error);
+    }
+    drop(_guard);
+    if let (Some(name), Some(render_skills)) =
+        (key.strip_prefix(SKILL_KEY_PREFIX), inputs.render_skills)
+    {
+        match crate::rulesync_registry::flow_agent_save(setup, &card_id, render_skills) {
+            Ok(Some(sent)) => {
+                told = Some(sent.told(name));
+                status = WebSuggestionStatus::Accepted;
+            }
+            // The text is the skill as it already is: the card went away.
+            Ok(None) => {
+                told = Some(format!(
+                    "{name} already reads this way, so nothing changed."
+                ));
+                status = WebSuggestionStatus::Accepted;
+            }
+            Err(_) => {}
+        }
     }
     Ok(WebSuggestResponse {
         content_hash: hash,
@@ -1059,6 +1083,8 @@ pub(super) async fn suggest(
         };
         let session = RenderSession::new(&setup.binary);
         let render = |tool: &str, text: &str| setup.render_member_rule(&session, tool, text);
+        let render_skills =
+            |tool: &str, skills: &super::SkillPackages| setup.render_skills(&session, tool, skills);
         let registry_root = skill_registry::default_wenlan_root();
         let before = super::personal_rules::shared_now(&setup);
         let response = suggest_on(
@@ -1069,6 +1095,7 @@ pub(super) async fn suggest(
                 generated: &generated,
                 registry_root: &registry_root,
                 render: &render,
+                render_skills: Some(&render_skills),
             },
         )?;
         let after = super::personal_rules::shared_now(&setup);

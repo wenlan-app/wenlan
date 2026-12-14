@@ -4372,7 +4372,7 @@ async fn old_rule_holds_are_rejudged() {
             _ => {
                 assert!(on_hold.unwrap().contains(note));
                 assert!(
-                    matches!(decided, Decided::Conflict { held: Some(id), rule: 1 } if id == "held")
+                    matches!(decided, Decided::Conflict { held: Some(id), rule: 2 } if id == "held")
                 );
             }
         }
@@ -4413,8 +4413,38 @@ async fn old_hold_is_restored_if_no_model_can_decide() {
             .as_deref(),
         Some(reason.as_str())
     );
-    // A model that fails gives no verdict either: the hold comes back, and
-    // the row is marked judged so later passes leave it alone.
+    // A model whose every call fails (an expired sign-in): the hold is not
+    // lifted at all and waits for a pass in which the model answers.
+    struct SignedOut;
+    #[async_trait]
+    impl LlmProvider for SignedOut {
+        async fn generate(&self, _: LlmRequest) -> Result<String, LlmError> {
+            Err(LlmError::NotAvailable)
+        }
+        fn is_available(&self) -> bool {
+            true
+        }
+        fn name(&self) -> &str {
+            "signed out"
+        }
+        fn backend(&self) -> LlmBackend {
+            LlmBackend::Api
+        }
+    }
+    let before = db.get_memory_detail("mem_release").await.unwrap().unwrap();
+    follow(
+        &db,
+        Some(&SignedOut),
+        &keep(&db),
+        seen(vec![memory("The release process is a manual decision.")]),
+    )
+    .await
+    .unwrap();
+    let after = db.get_memory_detail("mem_release").await.unwrap().unwrap();
+    assert_eq!(after.version, before.version);
+    assert_eq!(db.ai_memory_ledger().await.unwrap(), original);
+    // A model that answers but reaches no verdict: the hold comes back,
+    // marked as judged once.
     let down = Judge::new(true);
     follow(
         &db,

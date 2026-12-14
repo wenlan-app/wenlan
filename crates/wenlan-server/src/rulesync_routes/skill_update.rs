@@ -516,6 +516,20 @@ fn asks_first(
         || adds_a_command(before, &change.files)
 }
 
+/// A file whose header a tool reads for hooks and tool permissions: a
+/// skill's SKILL.md, wherever its folder sits, and a tool's command or agent
+/// or prompt file (OpenCode's older singular folders too).
+fn reads_its_header(path: &std::path::Path) -> bool {
+    path.file_name() == Some(std::ffi::OsStr::new("SKILL.md"))
+        || path.extension() == Some(std::ffi::OsStr::new("md"))
+            && path.components().any(|part| {
+                matches!(
+                    part.as_os_str().to_str(),
+                    Some("commands" | "command" | "agents" | "agent" | "prompts")
+                )
+            })
+}
+
 /// Skill text that makes an AI tool run something by itself: a command the
 /// tool runs while it reads the skill (`` !`…` `` or a block opened with
 /// three backticks and `!`), or hooks and tool permissions in the skill's
@@ -526,11 +540,7 @@ pub(super) fn adds_a_command(before: &SkillFiles, after: &SkillFiles) -> bool {
         std::str::from_utf8(bytes).unwrap_or_default()
     }
     fn header(text: &str) -> &str {
-        text.trim_start_matches('\u{feff}')
-            .trim_start()
-            .strip_prefix("---")
-            .and_then(|rest| rest.split_once("\n---"))
-            .map_or("", |(header, _)| header)
+        wenlan_core::skill_registry::front_matter_text(text).unwrap_or_default()
     }
     after.iter().any(|(path, bytes)| {
         let new = text(bytes);
@@ -542,10 +552,17 @@ pub(super) fn adds_a_command(before: &SkillFiles, after: &SkillFiles) -> bool {
         let old = header(before.get(path).map_or("", |bytes| text(bytes)));
         let new = header(new);
         old != new
-            && new.lines().any(|line| {
-                let key = line.split(':').next().unwrap_or_default().trim();
-                matches!(key, "hooks" | "allowed-tools" | "allowed_tools")
-            })
+            && ((reads_its_header(path)
+                && wenlan_core::skill_registry::front_matter_may_run(text(bytes)))
+                || new.lines().any(|line| {
+                    let key = line
+                        .split(':')
+                        .next()
+                        .unwrap_or_default()
+                        .trim()
+                        .trim_matches(['\'', '"']);
+                    matches!(key, "hooks" | "allowed-tools" | "allowed_tools")
+                }))
     })
 }
 

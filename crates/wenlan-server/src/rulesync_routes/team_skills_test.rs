@@ -678,8 +678,10 @@ fn team_skills_a_linked_path_holds_back_only_its_skill_and_one_name_from_two_tea
         );
         let synced = fixture.sync_generated(&[]);
         assert_eq!(synced.blocked.len(), 1, "{synced:?}");
-        assert!(
-            synced.blocked[0].starts_with("The team's skill ship in Claude Code could not be read"),
+        // No raw system error, and the next step.
+        assert_eq!(
+            synced.blocked,
+            ["The team's skill ship in Claude Code could not be read, so Wenlan left it as it is. A linked file or folder is never written through: put a real folder or file there, then sync again."],
             "{synced:?}"
         );
         assert!(

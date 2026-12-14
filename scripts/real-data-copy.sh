@@ -160,6 +160,19 @@ done
 for item in AGENTS.md rules skills skills-cursor mcp.json hooks.json; do
   copy_tree "$REAL_HOME/.cursor/$item" "$FAKE_HOME/.cursor/$item"
 done
+# The other tools Wenlan delivers to (crates/wenlan-core/src/skill_locations.rs):
+# without their whole folders the copy holds only the files Wenlan wrote there,
+# and each skill there reads as a copy that differs.
+for item in AGENTS.md opencode.json opencode.jsonc skills; do
+  copy_tree "$REAL_HOME/.config/opencode/$item" "$FAKE_HOME/.config/opencode/$item"
+done
+copy_tree "$REAL_HOME/.config/zed/AGENTS.md" "$FAKE_HOME/.config/zed/AGENTS.md"
+for item in memories/global_rules.md skills; do
+  copy_tree "$REAL_HOME/.codeium/windsurf/$item" "$FAKE_HOME/.codeium/windsurf/$item"
+done
+for item in steering skills; do
+  copy_tree "$REAL_HOME/.kiro/$item" "$FAKE_HOME/.kiro/$item"
+done
 # Any other file Wenlan already manages for a tool (its rules-sync state names
 # them), so the copy does not read as "removed outside Wenlan".
 if [[ -f "$DATA/rulesync/personal.json" ]]; then
@@ -201,7 +214,8 @@ fi
 python3 - "$REAL_HOME" "$FAKE_HOME" "$DATA" "$REAL_DATA" "$SUMMARY" <<'PY'
 import json, os, re, sqlite3, sys
 real_home, fake_home, data, real_data, summary = sys.argv[1:]
-copied = [".wenlan", ".claude", ".codex", ".agents", ".config/muse", ".copilot", ".gemini", ".cursor"]
+copied = [".wenlan", ".claude", ".codex", ".agents", ".config/muse", ".copilot", ".gemini", ".cursor",
+          ".config/opencode", ".config/zed", ".codeium/windsurf", ".kiro"]
 out = open(summary, "a")
 def note(s):
     print(s); out.write(s + "\n")

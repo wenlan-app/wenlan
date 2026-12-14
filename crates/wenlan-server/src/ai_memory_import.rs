@@ -307,18 +307,50 @@ async fn follow_with_facts(
         .collect();
     let mut retry = HashSet::new();
     let mut retried = Vec::new();
+    // Asked once, before the first old hold is lifted: whether the model
+    // answers at all. When it does not (an expired sign-in, for one) old
+    // holds stay as they are and wait for a pass in which it does.
+    let mut model_up: Option<bool> = None;
     let result = async {
     let mut released = 0;
     for row in &ledger {
-        let Decided::Conflict { held, rule: 0 } = &row.decided else {
+        let Decided::Conflict { held, rule } = &row.decided else {
             continue;
         };
+        if *rule >= wenlan_core::db::ai_memory_import::HOLD_RULE {
+            continue;
+        }
         // A tool the person stopped following keeps its rows for later.
         if gates::key_tool(&row.key).is_some_and(|tool| stopped.contains(&tool)) {
             continue;
         }
         // With no model nothing could judge the note again: keep the hold as it is.
-        if !found.contains(&row.key) || model.is_none() {
+        let Some(model) = model.filter(|_| found.contains(&row.key)) else {
+            continue;
+        };
+        // A hold another note shares is left as it is, without asking.
+        if held.as_ref().is_some_and(|id| {
+            ledger.iter().any(|other| {
+                other.key != row.key
+                    && matches!(&other.decided, Decided::Conflict { held: Some(other_id), .. } if other_id == id)
+            })
+        }) {
+            continue;
+        }
+        if model_up.is_none() {
+            let probe = seen
+                .found
+                .iter()
+                .find(|m| gates::memory_key(m) == row.key)
+                .map(|m| m.text.as_str())
+                .unwrap_or_default();
+            model_up = Some(
+                ask(model, gates::keep_prompt(&[probe]), "ai_memory_keep")
+                    .await
+                    .is_some(),
+            );
+        }
+        if model_up == Some(false) {
             continue;
         }
         let mut original_reason = None;
@@ -509,6 +541,8 @@ async fn follow_with_facts(
         return result;
     };
     let current = db.ai_memory_ledger().await.map_err(err)?;
+    // The model answered when asked at the start of this pass.
+    let model_answered = model_up == Some(true);
     for (row, reason, content) in retried {
         if gates::key_tool(&row.key)
             .is_some_and(|tool| following.stopped.iter().any(|name| name == tool.as_str()))
@@ -517,8 +551,8 @@ async fn follow_with_facts(
         }
         // Only a verdict on the disagreement lifts an old hold. With none (a
         // failed call, an unusable answer, the note set aside as not
-        // knowledge) the hold comes back, marked as judged so it is not
-        // lifted and put back on every pass.
+        // knowledge) the hold comes back, marked as judged: it was tried
+        // once in a pass where the model answered.
         let unjudged = match current.iter().find(|existing| existing.key == row.key) {
             None => true,
             Some(existing) => existing.decided == Decided::NotKnowledge,
@@ -526,7 +560,7 @@ async fn follow_with_facts(
         if unjudged {
             let row = LedgerRow {
                 decided: match &row.decided {
-                    Decided::Conflict { held, .. } => Decided::Conflict {
+                    Decided::Conflict { held, .. } if model_answered => Decided::Conflict {
                         held: held.clone(),
                         rule: wenlan_core::db::ai_memory_import::HOLD_RULE,
                     },

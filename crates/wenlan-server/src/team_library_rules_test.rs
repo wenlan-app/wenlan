@@ -2459,8 +2459,19 @@ async fn team_rules_offer_takes_the_member_key_only() {
     let files = files_under(&h.rules_dir());
 
     let (_, tool) = team::issue_tool_key(&h.f.state.team_path, &amy.member.id, "Cursor").unwrap();
-    let (status, _) = offer(&h, &Caller::Key(&tool), "everyone", Some(&base), OFFERED).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
+    let refused = offer_post(
+        &h,
+        &Caller::Key(&tool),
+        "offers",
+        serde_json::json!({ "space": "everyone", "base": base, "markdown": OFFERED }),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    // The refusal names the cause and the person's next step.
+    assert_eq!(
+        response_text(refused).await,
+        "An AI tool's own key cannot offer a change to the team's rules. Offer it yourself, in your terminal: wenlan team rules offer --space NAME FILE"
+    );
     // Another library write with the member key: still a person's step.
     let other_write = team_router(h.f.state.clone())
         .oneshot(
