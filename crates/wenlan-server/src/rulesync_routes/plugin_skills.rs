@@ -222,7 +222,12 @@ fn interface(value: &serde_json::Value) -> Option<&serde_json::Value> {
 fn looks_like_path(word: &str) -> bool {
     let word = word.trim_start_matches(['(', '"', '\'', '`']);
     word.starts_with("~/")
+        || word.starts_with("./")
+        || word.starts_with("../")
         || word.contains('\\')
+        || (word.len() > 2
+            && word.as_bytes()[0].is_ascii_alphabetic()
+            && word[1..].starts_with(":/"))
         || (word.starts_with('/') && word[1..].contains('/'))
 }
 
@@ -322,7 +327,8 @@ fn skill_description(root: &FileRoot, path: &Path) -> Option<String> {
     }
     let text = std::str::from_utf8(&bytes).ok()?;
     let description = wenlan_core::skill_registry::front_matter_field(text, "description")?;
-    safe_description(&description, 200)
+    // Short enough to end at a word within two lines of a tile.
+    safe_description(&description, 140)
 }
 
 // A manifest's own readable name may be in any language ("savoir · MCP 試接"):
@@ -952,6 +958,8 @@ enabled = false
             "Reads /Users/alice/notes.md",
             "Uses ~/notes",
             "Opens C:\\Users\\a",
+            "See C:/Users/a.md",
+            "Run ./private.md",
         ] {
             assert_eq!(safe_description(text, 200), None, "{text}");
         }
