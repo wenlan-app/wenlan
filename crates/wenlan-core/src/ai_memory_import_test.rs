@@ -99,6 +99,51 @@ fn original_note_refuses_outside_root() {
         ),
         OriginalNote::Refused
     );
+    // Claude Code notes only at <projects>/<project>/memory/<file>.md.
+    let text = "A remembered statement at the wrong depth.";
+    let key = note_key(MemoryTool::ClaudeCode, text);
+    for wrong in [
+        ".claude/projects/p/x.md",
+        ".claude/projects/p/memory/sub/x.md",
+    ] {
+        let file = tmp.path().join(wrong);
+        write(&file, text);
+        assert_eq!(
+            original_note(&roots(tmp.path()), &key, &file),
+            OriginalNote::Refused,
+            "{wrong}"
+        );
+    }
+    // A link inside the memory folder to a file outside it.
+    #[cfg(unix)]
+    {
+        let link = tmp.path().join(".claude/projects/p/memory/link.md");
+        fs::create_dir_all(link.parent().unwrap()).unwrap();
+        std::os::unix::fs::symlink(tmp.path().join("outside.md"), &link).unwrap();
+        assert_eq!(
+            original_note(
+                &roots(tmp.path()),
+                &note_key(
+                    MemoryTool::ClaudeCode,
+                    "A remembered statement outside the root."
+                ),
+                &link
+            ),
+            OriginalNote::Refused
+        );
+    }
+    // A file too large to be one the tool wrote by itself.
+    let big = tmp.path().join(".codex/memories/big.md");
+    let body = "A remembered statement in a huge file. ".repeat(20_000);
+    write(&big, &body);
+    assert_eq!(
+        original_note(
+            &roots(tmp.path()),
+            &note_key(MemoryTool::Codex, &body),
+            &big
+        ),
+        OriginalNote::Refused
+    );
 }
 
 #[test]

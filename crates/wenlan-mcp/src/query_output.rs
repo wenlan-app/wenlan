@@ -122,7 +122,7 @@ impl From<&SearchResult> for QueryHit {
                     if hit.source == "page" {
                         format!("{excerpt} [shortened; read_page reads the whole page]")
                     } else {
-                        format!("{excerpt} [shortened; read_memory reads the whole memory]")
+                        format!("{excerpt} [shortened]")
                     }
                 } else {
                     excerpt
@@ -601,9 +601,7 @@ fn shortened_hits_name_the_right_full_read_tool() {
         content: "x".repeat(EXCERPT_CHARS + 1),
         ..Default::default()
     };
-    assert!(QueryHit::from(&hit)
-        .content
-        .contains("read_memory reads the whole memory"));
+    assert!(QueryHit::from(&hit).content.ends_with("[shortened]"));
     hit.source = "page".into();
     assert!(QueryHit::from(&hit)
         .content

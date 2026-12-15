@@ -82,8 +82,16 @@ pub async fn handle_get_memory_whole(
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?
         .ok_or_else(|| ServerError::NotFound("memory not found".to_string()))?;
-    if memory.on_hold.is_some() && !crate::memory_routes::caller_is_person(&headers) {
-        return Err(ServerError::NotFound("memory not found".to_string()));
+    // A memory on hold is kept from AI callers; they are told it is on
+    // hold and why (UX-MEM-7), and neither its words nor its note are read.
+    if let Some(reason) = &memory.on_hold {
+        if !crate::memory_routes::caller_is_person(&headers) {
+            return Ok(Json(MemoryWholeResponse {
+                memory: None,
+                on_hold: Some(reason.clone()),
+                note: None,
+            }));
+        }
     }
     let row = db
         .ai_memory_ledger()
@@ -118,7 +126,11 @@ pub async fn handle_get_memory_whole(
     } else {
         None
     };
-    Ok(Json(MemoryWholeResponse { memory, note }))
+    Ok(Json(MemoryWholeResponse {
+        memory: Some(memory),
+        on_hold: None,
+        note,
+    }))
 }
 
 /// GET /api/memory/by-ids?ids=mem_a,mem_b,...

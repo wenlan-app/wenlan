@@ -1355,7 +1355,11 @@ pub struct MemoryDetailResponse {
 
 #[derive(Debug, Serialize, Deserialize)]
 pub struct MemoryWholeResponse {
-    pub memory: MemoryItem,
+    /// `None` when the memory is on hold and the caller is not the person.
+    pub memory: Option<MemoryItem>,
+    /// Why the memory is on hold, when it is kept from this caller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_hold: Option<String>,
     pub note: Option<ToolNote>,
 }
 

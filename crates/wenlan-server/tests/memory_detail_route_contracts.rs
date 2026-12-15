@@ -237,7 +237,7 @@ async fn whole_memory_reads_the_tool_note_and_hides_holds_from_tools() {
         )
         .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(whole.memory.source_id, "held-whole");
+    assert_eq!(whole.memory.unwrap().source_id, "held-whole");
     assert!(whole.note.is_none());
     // Point to a scratch Claude directory for the full original-note read.
     let claude = _tmp.path().join("scratch-claude");
@@ -282,14 +282,16 @@ async fn whole_memory_reads_the_tool_note_and_hides_holds_from_tools() {
     db.hold_memory("held-whole", "A tool disagrees", 100)
         .await
         .unwrap();
-    let (status, _): (StatusCode, ErrorEnvelope) = request_typed(
+    let (status, kept): (StatusCode, wenlan_types::responses::MemoryWholeResponse) = request_typed(
         &router,
         Method::GET,
         "/api/memory/held-whole/whole",
         Some("personal"),
     )
     .await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(status, StatusCode::OK);
+    assert!(kept.memory.is_none() && kept.note.is_none());
+    assert_eq!(kept.on_hold.as_deref(), Some("A tool disagrees"));
     let response = router
         .clone()
         .oneshot(
