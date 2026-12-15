@@ -681,6 +681,20 @@ pub async fn global_routes_enforce_scope_contracts() {
         ),
         (
             Method::Get,
+            "/api/rules/review/ai-tool/waiting",
+            "/api/rules/review/ai-tool/waiting",
+            None,
+        ),
+        (
+            Method::Post,
+            "/api/rules/review/ai-tool/answer",
+            "/api/rules/review/ai-tool/answer",
+            Some(
+                serde_json::json!({"id":"missing","token":"missing","choice":"all_tools","source":"host_prompt"}),
+            ),
+        ),
+        (
+            Method::Get,
             "/api/rules/personal/history/missing",
             "/api/rules/personal/history/{id}",
             None,
