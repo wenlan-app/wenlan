@@ -32,7 +32,7 @@ for (const locale of ["en", "zh-Hant", "zh-Hans"] as const) {
     await expect(page.locator(".directory-header").getByRole("searchbox")).toBeVisible();
     await expect(panel.locator("li[data-skill] .plugin-directory-mark")).toBeVisible();
     await expect(panel.locator(".bundled-skill .plugin-directory-mark").first()).toBeVisible();
-    await expect(panel.getByText("plain-language", { exact: true }).first()).toBeVisible();
+    await expect(panel.getByText("Plain Language", { exact: true }).first()).toHaveAttribute("title", "plain-language");
     await expect(panel.getByText("brief", { exact: true })).toHaveCount(1);
     await tabs.getByRole("tab", { name: t.sections.connectors }).click();
     await expect(panel.getByText("calendar", { exact: true })).toBeVisible();

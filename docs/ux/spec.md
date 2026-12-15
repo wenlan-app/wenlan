@@ -3966,11 +3966,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Skills. Refresh preserves the selection.
   The local person can inspect cached plugins and the skills they include
   by tool, and see which tools have a connector configured locally.
-  Show On or Off only for an explicit match in the app’s user settings.
+  Show Enabled or Disabled only for an explicit match in the app’s user settings.
   Otherwise show Cached. Neither label confirms a running connection.
   All three tabs share the same search position, spacing and icon size.
+  Group matching plugin names across tools and paired OpenAI catalogs.
+  Keep the individual sources and settings in the expanded view. Search
+  accepts both readable names and original identifiers.
   Prefer a skill’s own local icon, then its package icon. Use a known mark
-  or an initial when no safe local image is available. These names stay
+  or a pictogram when no safe local image is available. These names stay
   outside personal counts and have no sharing, editing or removal controls here.
   原文：「tabs (plugins, skills, connectors, no all), no duplicate sections below」
   Rules, skills and plugins are shared across every tool by default; one is

@@ -15,7 +15,7 @@ import {
 import { isWebBuild } from "../../../web/runtime";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { targetDisplayName } from "./RulesToolsHeader";
-import { BundledSkills, bundledCount, DirectoryMark } from "./PluginSkillList";
+import { BundledSkills, bundledCount, DirectoryMark, directoryName } from "./PluginSkillList";
 import { matchesQuery, TileSearch } from "./TileSearch";
 import { WhereChip } from "./WhereChip";
 import { ToolMarks } from "./ToolMarks";
@@ -226,7 +226,7 @@ export function SkillsList({ onOpen, held, pluginSkills = [], local = [], sharea
     && (query || shownFilter ? bundledCount(pluginSkills, query, shownFilter) : bundled) > 0;
   const visible = (shownFilter ? entries.filter(has(shownFilter)) : entries)
     .filter((entry) => inPlace(shownPlace, whereOf(entry), someOf(entry)))
-    .filter((entry) => matchesQuery(query, entry.skill.name, entry.skill.description));
+    .filter((entry) => matchesQuery(query, entry.skill.name, directoryName(entry.skill.name), entry.skill.description));
   // A card above the tiles that the search found (a new skill has no tile yet) means something matched,
   // unless a chip emptied the tiles: then the line stays, with its Clear search.
   // Team tiles show under All only, after the person's own, and the search reads them too.
@@ -349,7 +349,7 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
         aria-label={t("rulesSetup.skillList.open", { name: skill.name })} aria-describedby={`${skill.description ? `${detailId}-description ` : ""}${detailId}-tag`} onClick={onOpen}>
         <DirectoryMark name={managedByWenlan ? "wenlan" : skill.name} skill={!managedByWenlan} iconPng={skill.iconPng} />
         <span className="skills-tile-copy">
-        <span className="skills-tile-title" title={skill.name}>{skill.name}</span>
+        <span className="skills-tile-title" title={skill.name}>{directoryName(skill.name)}</span>
         {!skill.oldCopy && setBy && <span className="skills-tile-set-by">{setBy}</span>}
         {skill.description && <SkillDescription id={`${detailId}-description`} text={skill.description} />}
         <span id={`${detailId}-tag`} className="skills-tile-tags"><SkillTags skill={skill} tile />
@@ -486,7 +486,7 @@ function LocalSkillItem({ skill, onOpen, canUse, onUsed, waiting }: { readonly s
         aria-label={t("rulesSetup.skillList.open", { name: skill.name })} aria-describedby={`${skill.description ? `${detailId}-description ` : ""}${detailId}-tag`} onClick={onOpen}>
         <DirectoryMark name={skill.name} skill />
         <span className="skills-tile-copy">
-        <span className="skills-tile-title" title={skill.name}>{skill.name}</span>
+        <span className="skills-tile-title" title={skill.name}>{directoryName(skill.name)}</span>
         {skill.description && <SkillDescription id={`${detailId}-description`} text={skill.description} />}
         <span id={`${detailId}-tag`} className="skills-tile-tags">{!tooLarge && skill.tools.length ? <ToolMarks tools={skill.tools.map((id) => ({ id, name: targetDisplayName(id) }))} /> : <span className="skills-tile-tag">{localSkillTag(t, i18n.resolvedLanguage, skill, tooLarge)}</span>}</span>
         </span>
