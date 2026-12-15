@@ -107,6 +107,17 @@ describe("plugin directory", () => {
     rerender(<PluginView rows={otherTool} connectors={[{ tool: "claudecode", name: "exa" }]} groupKey={keyOf(otherTool)} />);
     expect(src(container)).toEqual(["data:image/png;base64," + iconPng, "data:image/png;base64," + iconPng]);
   });
+  it("UX-SKILL-42: a connector carries the mark of the one same-named plugin in a tool that lists it, and no link to it", () => {
+    const iconPng = "iVBORw0KGgo=";
+    const rows = [{ tool: "codexcli", plugin: "computer-use@openai-bundled", names: [], iconPng }];
+    const src = (c: Element) => [...c.querySelectorAll(".plugin-directory-mark img")].map(img => img.getAttribute("src"));
+    const { container, rerender } = render(<PluginDirectory rows={rows} connectors={[{ tool: "codexcli", name: "computer_use" }]} query="" kind="connectors" />);
+    expect(src(container)).toEqual(["data:image/png;base64," + iconPng]);
+    expect(screen.queryByRole("button")).toBeNull();
+    // Another tool's connector of that name may be another service: it keeps the plain mark.
+    rerender(<PluginDirectory rows={rows} connectors={[{ tool: "claudecode", name: "computer-use" }]} query="" kind="connectors" />);
+    expect(src(container)).toEqual([]);
+  });
   it("ux_skill_42_readable_names_keep_short_terms_capitalized", () => {
     expect(directoryName("ai-sdk-cdn-cli-mcp-api-ui-ux-seo-ci-url-css-html-pdf-sql-llm-gpt")).toBe("AI SDK CDN CLI MCP API UI UX SEO CI URL CSS HTML PDF SQL LLM GPT");
   });

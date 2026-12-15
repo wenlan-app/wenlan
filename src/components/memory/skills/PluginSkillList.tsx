@@ -212,7 +212,11 @@ export function PluginDirectory({ rows, connectors, query, kind, onOpen }: {
   return <>
     <div className="plugin-directory">{shown.map(([name, tools]) => {
       const group = soleDeclarer(grouped, name, tools);
-      const content = <><DirectoryMark name={name} connector iconPng={group?.packages.find(plugin => plugin.iconPng)?.iconPng} /><span className="plugin-directory-copy">
+      // The same item carries the same mark on both tabs: its declaring plugin's, else, when no plugin declares it, that of the one same-named plugin in a tool that lists it.
+      const twin = group ?? (declarers(grouped, name, tools).length ? undefined : sameNamed(grouped, name, tools));
+      const twinName = twin && (twin.packages[0].displayName ?? twin.packages[0].plugin.split("@")[0]);
+      const content = <>{twinName ? <DirectoryMark name={twinName} iconPng={twin.packages.find(plugin => plugin.iconPng)?.iconPng} />
+        : <DirectoryMark name={name} connector />}<span className="plugin-directory-copy">
         <strong title={name}>{directoryName(name)}</strong>
         <span>{t("rulesSetup.skillList.configuredIn", { tool: [...tools].map(targetDisplayName).join(", ") })}
           {group && " · " + t("rulesSetup.skillList.fromPlugin", { name: group.label })}</span>
@@ -224,10 +228,23 @@ export function PluginDirectory({ rows, connectors, query, kind, onOpen }: {
 }
 
 // The one plugin of a configuring tool that declares this connector name, or none when several do: a shared name can mean another service.
-function soleDeclarer<G extends ReturnType<typeof pluginGroups>[number]>(groups: readonly G[], name: string, tools: ReadonlySet<string>): G | undefined {
-  const declaring = groups.filter(item => item.packages.some(plugin => [...plugin.sources.keys()].some(id => tools.has(id))
+function declarers<G extends ReturnType<typeof pluginGroups>[number]>(groups: readonly G[], name: string, tools: ReadonlySet<string>): G[] {
+  return groups.filter(item => item.packages.some(plugin => [...plugin.sources.keys()].some(id => tools.has(id))
     && [...plugin.connectors].some(connector => connector.toLowerCase() === name.toLowerCase())));
+}
+
+function soleDeclarer<G extends ReturnType<typeof pluginGroups>[number]>(groups: readonly G[], name: string, tools: ReadonlySet<string>): G | undefined {
+  const declaring = declarers(groups, name, tools);
   return declaring.length === 1 ? declaring[0] : undefined;
+}
+
+const plain = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, "");
+
+// The one plugin with this connector's own name in a tool that lists the connector. It lends its mark only, never a link.
+function sameNamed<G extends ReturnType<typeof pluginGroups>[number]>(groups: readonly G[], name: string, tools: ReadonlySet<string>): G | undefined {
+  const named = groups.filter(item => item.packages.some(plugin => [...plugin.sources.keys()].some(id => tools.has(id))
+    && [plugin.plugin.split("@")[0], plugin.displayName].some(own => own !== undefined && plain(own) === plain(name) && plain(name) !== "")));
+  return named.length === 1 ? named[0] : undefined;
 }
 
 export function PluginView({ rows, groupKey, highlight, connectors = [] }: { readonly rows: readonly PluginSkills[]; readonly groupKey: string; readonly highlight?: string; readonly connectors?: readonly { readonly tool: string; readonly name: string }[] }) {
