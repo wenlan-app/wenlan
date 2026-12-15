@@ -77,12 +77,13 @@ pub(crate) fn scan_sources(
     root: &Path,
     home: &Path,
     team_folders: &BTreeSet<PathBuf>,
+    keep_tool_copies: bool,
 ) -> Vec<LocalSkill> {
     let dirs: Vec<_> = rulesync_personal::PERSONAL_TARGETS
         .iter()
         .flat_map(|target| target.skill_roots().map(|root| home.join(root)))
         .collect();
-    registry::scan_local_in_home(root, &dirs, home, |dir| {
+    registry::scan_local_in_home(root, &dirs, home, keep_tool_copies, |dir| {
         dir.strip_prefix(home)
             .is_ok_and(|under| team_folders.contains(under))
     })
@@ -131,7 +132,7 @@ mod tests {
         for index in 0..100 {
             fs::write(many.join(format!("data/{index}.txt")), "x").unwrap();
         }
-        let found = scan_sources(&root, &home, &BTreeSet::new());
+        let found = scan_sources(&root, &home, &BTreeSet::new(), false);
         let large = |name: &str| {
             found
                 .iter()
@@ -176,9 +177,15 @@ mod tests {
             ".claude/skills/solo",
             "---\nname: solo\n---\nText.\n",
         );
-        let found = scan_sources(&root, &home, &BTreeSet::new());
+        let found = scan_sources(&root, &home, &BTreeSet::new(), false);
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].tool.as_deref(), Some("claudecode"));
+        skill(
+            &home,
+            ".agents/skills/solo",
+            "---\nname: solo\n---\nText.\n",
+        );
+        assert_eq!(scan_sources(&root, &home, &BTreeSet::new(), false).len(), 1);
     }
 
     #[test]
@@ -252,7 +259,7 @@ mod tests {
         std::os::unix::fs::symlink(outside.join("SKILL.md"), skill_link.join("SKILL.md")).unwrap();
 
         assert_eq!(
-            scan_sources(&root, &home, &BTreeSet::new())
+            scan_sources(&root, &home, &BTreeSet::new(), false)
                 .into_iter()
                 .map(|skill| PathBuf::from(skill.path))
                 .collect::<Vec<_>>(),

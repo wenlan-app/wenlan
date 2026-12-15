@@ -63,7 +63,7 @@ import { ScopeProvider, useShownScope } from "./team/scope";
 import { ScopeSwitcher } from "./team/ScopeSwitcher";
 import { TeamJoinedPage } from "./team/TeamJoinedPage";
 import { PagesOverview } from "./pages/PagesOverview";
-import { SectionListPage } from "./pages/SectionListPage";
+import { SectionListPage, type DirectoryTab } from "./pages/SectionListPage";
 import { RuleTabView, SkillTabView } from "./skills/TileTabView";
 import { TileListMemoryContext, type TileListMemory } from "./skills/tileListMemory";
 import { useHomeRetired } from "./pages/homeRetired";
@@ -150,6 +150,7 @@ function scrollDestinationKey(view: View): string {
     case "rule-tile":
       return `rule:${view.key}`;
     case "pages":
+      if (view.directoryTab) return `pages:${view.directoryTab}`;
       return view.section && view.section !== "docs" ? `pages:${view.section}` : "pages";
     case "team-page":
       return `team-page:${view.teamId}:${view.pageId}`;
@@ -171,6 +172,7 @@ function scrollDestinationKey(view: View): string {
 function sameDestination(current: View, next: View): boolean {
   if (current.kind === "pages" && next.kind === "pages") {
     return (current.section ?? "docs") === (next.section ?? "docs")
+      && current.directoryTab === next.directoryTab
       && (current.inventoryScope ?? "all") === (next.inventoryScope ?? "all");
   }
   if (current.kind !== next.kind) return false;
@@ -1000,6 +1002,10 @@ export default function Main({
     navigateSection(tile.kind === "skill-tile" ? "skills" : "rules");
   };
   const navigateSection = (section: PageSection) => navigateTo(section === "docs" ? { kind: "pages" } : { kind: "pages", section });
+  // Existing Skills links and Back open the Skills tab. The rail opens Plugins.
+  const openDirectory = (tab: DirectoryTab) => navigateTo({
+    kind: "pages", section: "skills", ...(tab === "skills" ? {} : { directoryTab: tab }),
+  });
 
   const externalDetailExit = view.kind === "memory" && !!initialMemoryId
     && !!onBackFromDetail && viewHistory.length === 0;
@@ -1778,7 +1784,7 @@ export default function Main({
             onConnectTool={() => navigateTo({ kind: "connect-agent" })}
             onNavigateHome={noHome ? undefined : navigateHome}
             onNavigatePages={() => navigateSection("docs")}
-            onNavigateSkills={() => navigateSection("skills")}
+            onNavigateSkills={() => openDirectory("plugins")}
             onNavigateRules={() => navigateSection("rules")}
             onOpenSkill={openSkillTile}
             onOpenRule={openRuleTile}
@@ -1875,6 +1881,8 @@ export default function Main({
               {view.kind === "pages" ? <SectionListPage
                 key={`${view.section ?? "docs"}:${view.inventoryScope ?? "all"}`}
                 section={view.section ?? "docs"}
+                directoryTab={view.directoryTab ?? "skills"}
+                onDirectoryTabChange={openDirectory}
                 folderPath={inventoryFolderPath(view.inventoryScope ?? "all")}
                 onBrowseFolder={(path) => navigateTo(path === null ? { kind: "pages" } : { kind: "pages", inventoryScope: folderScope(path) })}
                 onCreatePage={(folderPath) => navigateTo({ kind: "page-draft", space: null, folderPath, inventoryScope: view.inventoryScope })}

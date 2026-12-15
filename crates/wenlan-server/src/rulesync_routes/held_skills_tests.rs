@@ -1501,6 +1501,13 @@ fn held_skills_in_a_large_library_list_every_name_once() {
     // 300 characters and the mark that says it was cut, on a character edge.
     assert_eq!(description.chars().count(), 301);
     assert!(description.ends_with('…'), "{description}");
+    assert_eq!(
+        read_one(&skills, &names_of[0], None)
+            .unwrap()
+            .description
+            .as_deref(),
+        Some(long.trim())
+    );
 }
 
 #[test]
@@ -2201,8 +2208,12 @@ fn ux_skill_12_a_too_large_skill_a_tool_holds_is_listed_once_as_not_held() {
     let registry = tempfile::tempdir().unwrap();
     let (held, _, _) = gather_in(&f.setup, registry.path(), true, false).unwrap();
     let summaries: Vec<_> = held.into_iter().map(|skill| skill.summary).collect();
-    let scanned =
-        crate::rulesync_registry::scan_sources(registry.path(), &f.setup.home, &BTreeSet::new());
+    let scanned = crate::rulesync_registry::scan_sources(
+        registry.path(),
+        &f.setup.home,
+        &BTreeSet::new(),
+        false,
+    );
     let not_held = not_held(&summaries, scanned_not_in_setup(&f.setup, scanned));
     let mut names: Vec<&str> = summaries.iter().map(|skill| skill.name.as_str()).collect();
     names.extend(not_held.iter().map(|skill| skill.name.as_str()));
@@ -2248,8 +2259,12 @@ fn ux_skill_12_a_skill_too_large_by_bytes_is_listed_once_as_not_held() {
     let registry = tempfile::tempdir().unwrap();
     let (held, _, _) = gather_in(&f.setup, registry.path(), true, false).unwrap();
     let summaries: Vec<_> = held.into_iter().map(|skill| skill.summary).collect();
-    let scanned =
-        crate::rulesync_registry::scan_sources(registry.path(), &f.setup.home, &BTreeSet::new());
+    let scanned = crate::rulesync_registry::scan_sources(
+        registry.path(),
+        &f.setup.home,
+        &BTreeSet::new(),
+        false,
+    );
     // What the Skills page lists beside the held skills.
     let page: Vec<String> = scanned_not_in_setup(&f.setup, scanned.clone())
         .into_iter()

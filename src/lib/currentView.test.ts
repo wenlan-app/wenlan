@@ -23,6 +23,8 @@ describe("UX-HOME-8: a refresh opens the screen and tabs the browser tab showed"
     [{ kind: "settings", section: "agents" }],
     [{ kind: "graph" }],
     [{ kind: "pages", inventoryScope: "folder:Work" }],
+    [{ kind: "pages", section: "skills", directoryTab: "connectors" }],
+    [{ kind: "pages", section: "skills", directoryTab: "plugins" }],
     [{ kind: "page-draft", space: null, draftId: "d1", folderPath: "Work" }],
     [{ kind: "page-draft", space: "Research" }],
     [{ kind: "distill-review" }],

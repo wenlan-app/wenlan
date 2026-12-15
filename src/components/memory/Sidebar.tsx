@@ -228,6 +228,7 @@ export default function Sidebar({
               navigation: t("sidebar.navigation"),
               pages: t("sidebar.pages"),
               skills: t("sidebar.skills"),
+              plugins: t("sections.plugins"),
               rules: t("sidebar.rules"),
               spaces: t("sidebar.spaces"),
               pinned: t("sidebar.pinnedPages"),

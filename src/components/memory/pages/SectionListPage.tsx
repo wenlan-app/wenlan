@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Fragment, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Archive, CaretLeft } from "@phosphor-icons/react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -16,6 +16,8 @@ import { howIWorkPageTitle, howIWorkSpaceName, isHowIWorkPage } from "../skills/
 import { RulesSetupSettings } from "../skills/RulesSetupSettings";
 import { isSkillItem, SpaceRulesWaiting, useSpaceRulesWaiting } from "../skills/RulesNeedYou";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "../skills/FindSkillsView";
+import { PluginDirectory } from "../skills/PluginSkillList";
+import { TileSearch } from "../skills/TileSearch";
 import { useTileListState } from "../skills/tileListMemory";
 import { useRemovedNote } from "../skills/SkillsNeedYou";
 import { localSkillsByName, SkillsList } from "../skills/SkillsList";
@@ -40,7 +42,12 @@ import { ARCHIVED_PAGES_QUERY_KEY, EXPLICIT_BROWSE_QUERY_POLICY, isKnowledgePage
 import "./archivedNotes.css";
 import "./sectionList.css";
 
+const directoryTabs = ["plugins", "skills", "connectors"] as const;
+export type DirectoryTab = typeof directoryTabs[number];
+
 export interface SectionListPageProps {
+  readonly directoryTab?: DirectoryTab;
+  readonly onDirectoryTabChange?: (tab: DirectoryTab) => void;
   readonly section: PageSection;
   /** Docs only: the folder shown, or null for the top of Docs. */
   readonly folderPath?: string | null;
@@ -82,6 +89,8 @@ function changedAt(page: Page): number {
  *  their pages. The left side never lists pages itself (UX-FIND-4). */
 export function SectionListPage({
   section,
+  directoryTab,
+  onDirectoryTabChange,
   folderPath = null,
   onBrowseFolder,
   onCreatePage,
@@ -380,7 +389,20 @@ export function SectionListPage({
   // One search for the Skills page: the list's box narrows its tiles and, while
   // the box is on screen, the cards that need the person above them.
   const skillListState = useTileListState("skills");
-  const showSkillList = ownSkills && heldRows.length + localLeft.length + extraUpdates.size + teamSkillTiles.length > 0;
+  const SectionBody = ownSkills ? "div" : Fragment;
+  const [localTab, setLocalTab] = useState<DirectoryTab>("skills");
+  const [directoryQuery, setDirectoryQuery] = useState("");
+  const tab = ownSkills ? directoryTab ?? localTab : "skills";
+  const directory = ownSkills && tab !== "skills";
+  const selectTab = (next: DirectoryTab) => {
+    if (tab === next) return;
+    setNewOpen(false);
+    setDirectoryQuery("");
+    (onDirectoryTabChange ?? setLocalTab)(next);
+  };
+  const labels = { plugins: t("sections.plugins"), skills: t("sidebar.skills"), connectors: t("sections.connectors") };
+  const pluginSkills = ownSkills ? heldSkills.data?.pluginSkills?.filter(row => row.names.length) : undefined;
+  const showSkillList = ownSkills && (pluginSkills?.length ?? 0) + heldRows.length + localLeft.length + extraUpdates.size + teamSkillTiles.length > 0;
   const skillSearch = showSkillList ? {
     query: skillListState.query, clear: () => skillListState.setQuery(""),
     describe: (name: string) => heldRows.find((skill) => skill.name === name)?.description ?? localLeft.find((skill) => skill.name === name)?.description,
@@ -397,7 +419,7 @@ export function SectionListPage({
   const teamPagesShown = teamDocs && joinedTeamHoldsDocs(joinedLibrary, joinedSide);
   // "No skills yet" only after the skill lists answered: while they load (a real setup takes a while) the page says nothing wrong.
   const skillsPending = ownSkills && (heldSkills.isPending || localSkills.isPending);
-  const empty = !skillsPending && !teamPagesShown && heldRows.length === 0 && localLeft.length === 0 && teamSkillTiles.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && storeSettledEmpty;
+  const empty = !skillsPending && !teamPagesShown && !pluginSkills?.length && heldRows.length === 0 && localLeft.length === 0 && teamSkillTiles.length === 0 && sections.loaded && rows.length === 0 && folderCards.length === 0 && storeSettledEmpty;
   const menuItems = !canWrite ? [] : [
     ...(section === "docs" && !member ? ["folder" as const] : []),
     // A team member's browser has no skills of its own to hold: the entry
@@ -414,9 +436,32 @@ export function SectionListPage({
           <span>{parentName}</span>
         </button>
       )}
-      <header className="section-list-header">
-        <h1 id={`${id}-title`}>{title}</h1>
-        <div className="section-list-header-actions">
+      <header className={ownSkills ? "section-list-header directory-header" : "section-list-header"}>
+        <h1 id={`${id}-title`} className={ownSkills ? "sr-only" : undefined}>{directory ? labels[tab] : title}</h1>
+        {ownSkills && <div role="tablist" className="directory-tabs" aria-label={labels.plugins}>
+          {directoryTabs.map((key, index) => (
+            <button key={key} role="tab" id={`${id}-${key}`} data-directory={key}
+              aria-selected={key === tab} aria-controls={`${id}-panel`} aria-label={labels[key]}
+              tabIndex={key === tab ? 0 : -1} type="button" onClick={() => selectTab(key)}
+              onKeyDown={event => {
+                const last = directoryTabs.length - 1;
+                const target = event.key === "Home" ? 0 : event.key === "End" ? last
+                  : event.key === "ArrowRight" ? (index + 1) % directoryTabs.length
+                  : event.key === "ArrowLeft" ? (index + last) % directoryTabs.length : null;
+                if (target === null) return;
+                event.preventDefault();
+                event.currentTarget.parentElement?.querySelectorAll("button")[target]?.focus();
+                selectTab(directoryTabs[target]);
+              }}>
+              {key === "skills" && tab === key ? title : labels[key]}
+            </button>
+          ))}
+        </div>}
+        {directory ? <TileSearch key={tab} value={directoryQuery} onChange={setDirectoryQuery}
+          label={t(tab === "plugins" ? "rulesSetup.skillList.searchPlugins" : "rulesSetup.skillList.searchConnectors")} />
+          : showSkillList && <TileSearch key="skills" value={skillListState.query} onChange={skillListState.setQuery}
+            label={t("rulesSetup.skillList.search")} />}
+        {!directory && <div className="section-list-header-actions">
         {canWrite && (
           <div className="section-list-new" ref={newRef}>
             <button
@@ -458,9 +503,20 @@ export function SectionListPage({
         )}
         {/* The rules setup's "⋯" (Restore, Bring in) sits here, beside New. */}
         {section !== "docs" && rulesSetup && <span className="section-list-more" ref={setMenuSlot} />}
-        </div>
+        </div>}
       </header>
 
+      <SectionBody {...(ownSkills ? { className: "directory-panel", id: `${id}-panel`, role: "tabpanel", "aria-labelledby": `${id}-${tab}` } : {})}>
+      {directory ? (
+        heldSkills.isPending ? <p role="status" className="section-list-state">{t("rulesSetup.skillList.directoryLoading")}</p>
+          : heldSkills.isError || (tab === "plugins" ? !heldSkills.data.pluginSkills : !heldSkills.data.connectors) ? (
+            <div role="alert" className="section-list-state">
+              <p>{t("rulesSetup.skillList.directoryFailed")}</p>
+              <button type="button" onClick={() => void heldSkills.refetch()}>{t("pageDetail.retry")}</button>
+            </div>
+          ) : <PluginDirectory key={tab} rows={heldSkills.data.pluginSkills ?? []} connectors={heldSkills.data.connectors ?? []}
+            kind={tab} query={directoryQuery} />
+      ) : <>
       {rulesSetup && <RulesSetupSettings onSkills={section === "skills"} skillSearch={skillSearch} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
         onOpenSkills={onOpenSkills} />}
       {section === "rules" && !rulesRead.refused && <RulesReadState health={rulesRead.health} retry={rulesRead.retry} className="section-list-state"
@@ -497,7 +553,7 @@ export function SectionListPage({
             pages={shownPageRows.map((page) => ({ page, label: page.status === "draft" && !page.title.trim() ? t("pages.overview.untitledDraft") : displayTitle(howIWorkPageTitle(page, t)) }))}
             toolIds={rulesSetup?.tools?.map((tool) => tool.id)} waitingReviewKeys={waitingReviewKeys} waitingSpaceIds={waitingSpaceIds} applied={waitingReview.data?.applied} openPage={openRow} openMenu={openMenuAt} />}
           {/* Every skill Wenlan holds, in its group; skill pages follow. */}
-          {showSkillList && <SkillsList listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} sharedCount={heldSkills.data?.sharedCount} autoShared={heldSkills.data?.autoShared} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup}
+          {showSkillList && <SkillsList pluginSkills={pluginSkills} listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} sharedCount={heldSkills.data?.sharedCount} autoShared={heldSkills.data?.autoShared} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup}
             team={{ name: hostSkills.team, shared: hostSkills.rows, tiles: teamSkillTiles, received: receivedSkills }} />}
           {folderCards.length > 0 && (
             <>
@@ -567,6 +623,8 @@ export function SectionListPage({
         </>
       )}
 
+      </>}
+      </SectionBody>
       {menu && createPortal(
         <div
           className="mem-popover-surface notes-folder-context-menu"

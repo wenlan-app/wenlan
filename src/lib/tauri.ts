@@ -1589,6 +1589,8 @@ export type HeldSkillScope = { kind: "every" } | { kind: "tools"; tools: string[
 
 /** A skill the person holds: taken in, saved, installed, or shipped with Wenlan. */
 export interface HeldSkill {
+  /** Local artwork, supplied only on the person’s directory rows. */
+  iconPng?: string;
   name: string;
   description: string | null;
   store: "personal" | "saved" | "registry" | "builtin";
@@ -1618,7 +1620,21 @@ export interface HeldSkill {
   placed?: HeldSkillScope;
 }
 
+export interface PluginSkills {
+  tool: string;
+  plugin: string;
+  displayName?: string;
+  /** Only explicit user settings, independent of the cached version. */
+  configuredEnabled?: boolean;
+  /** Base64-encoded local thumbnail. Never a source URL or file path. */
+  iconPng?: string;
+  skillIcons?: Record<string, string>;
+  names: string[];
+}
+
 export interface HeldSkillList extends Array<HeldSkill> {
+  pluginSkills?: PluginSkills[];
+  connectors?: { tool: string; name: string }[];
   /** Number of held skills the daemon confirms shared across tools that can receive them. */
   sharedCount?: number;
   tools?: string[];
@@ -1632,11 +1648,14 @@ export interface HeldSkillList extends Array<HeldSkill> {
  *  is listed from the installed list too. */
 export async function listHeldSkills(): Promise<HeldSkillList> {
   const [list, installed] = await Promise.all([
-    invoke<{ skills?: HeldSkill[]; tools?: string[]; sharedCount?: number; autoShared?: SkillAutoShareReceipt[] } | undefined>("rules_setup_held_skills"),
+    invoke<{ skills?: HeldSkill[]; skillIcons?: Record<string, string>; tools?: string[]; sharedCount?: number; autoShared?: SkillAutoShareReceipt[]; pluginSkills?: PluginSkills[]; connectors?: HeldSkillList["connectors"] } | undefined>("rules_setup_held_skills"),
     invoke<InstalledSkill[] | undefined>("skills_installed"),
   ]);
   const managed = new Set(list?.tools ?? []);
-  const held = (list?.skills ?? []).map((skill): HeldSkill => {
+  const artwork = new Map(Object.entries(list?.skillIcons ?? {}));
+  const held = (list?.skills ?? []).map((row): HeldSkill => {
+    const iconPng = artwork.get(row.name);
+    const skill = iconPng ? { ...row, iconPng } : row;
     const delivered = skill.delivered ? [...new Set(skill.delivered)] : undefined;
     if (skill.scope.kind === "space") return skill;
     if (skill.shared === true) return { ...skill, ...(delivered ? { delivered } : {}), placed: { kind: "every" } };
@@ -1657,7 +1676,7 @@ export async function listHeldSkills(): Promise<HeldSkillList> {
       scope: skill.scope.kind === "space" ? { kind: "space", name: skill.scope.name } : { kind: "every" },
     });
   }
-  return Object.assign(held.sort((a, b) => a.name.localeCompare(b.name)), { sharedCount: list?.sharedCount, tools: list?.tools, autoShared: list?.autoShared });
+  return Object.assign(held.sort((a, b) => a.name.localeCompare(b.name)), { sharedCount: list?.sharedCount, tools: list?.tools, autoShared: list?.autoShared, pluginSkills: list?.pluginSkills, connectors: list?.connectors });
 }
 /** Applies a plan only if the daemon still holds the plan the person saw. */
 /** `withAlso`: the person saw the plan's "Also does" steps, so Apply takes them too (UX-SKILL-40). */

@@ -45,6 +45,7 @@ export function storableView(view: View, draftId?: string): View {
       return {
         kind: "pages",
         ...(view.section ? { section: view.section } : {}),
+        ...(view.section === "skills" && view.directoryTab ? { directoryTab: view.directoryTab } : {}),
         ...(view.inventoryScope && view.inventoryScope !== "all" ? { inventoryScope: view.inventoryScope } : {}),
       };
     case "page":
@@ -143,6 +144,8 @@ function parse(raw: unknown): View | null {
       return {
         kind: "pages",
         ...(value.section !== undefined ? { section: value.section as PageSection } : {}),
+        ...(value.section === "skills" && (value.directoryTab === "plugins" || value.directoryTab === "connectors")
+          ? { directoryTab: value.directoryTab } : {}),
         ...(value.inventoryScope !== undefined ? { inventoryScope: value.inventoryScope as WikiInventoryScope } : {}),
       };
     }

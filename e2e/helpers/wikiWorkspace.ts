@@ -4,7 +4,7 @@ import { resources } from "../../src/i18n/resources";
 
 const SECTION_LABELS = {
   docs: Object.values(resources).map(({ translation: t }) => t.sidebar.pages),
-  skills: Object.values(resources).map(({ translation: t }) => t.sidebar.skills),
+  skills: Object.values(resources).map(({ translation: t }) => t.sections.plugins),
   rules: Object.values(resources).map(({ translation: t }) => t.sidebar.rules),
 } as const;
 
@@ -34,6 +34,10 @@ export async function openSection(page: Page, section: SidebarSection = "docs") 
   await row.click();
   const list = sectionList(page, section);
   await expect(list).toBeVisible();
+  if (section === "skills") {
+    const tab = list.locator('[role="tab"][data-directory="skills"]');
+    if (await tab.count()) await tab.click();
+  }
   return list;
 }
 
