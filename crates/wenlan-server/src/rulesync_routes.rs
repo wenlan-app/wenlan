@@ -2475,20 +2475,8 @@ pub(crate) fn skill_share_source_tool(name: &str) -> Result<Option<String>> {
     }))
 }
 
-pub(crate) fn pending_skill_share_names() -> Result<Vec<String>> {
-    let setup = Setup::system_read_only()?;
-    Ok(setup.load_if_present()?.map_or_else(Vec::new, |manifest| {
-        pending_skill_share_names_from_manifest(&manifest)
-    }))
-}
-
 fn pending_skill_share_names_from_manifest(manifest: &Manifest) -> Vec<String> {
     manifest.skill_share_undo.keys().cloned().collect()
-}
-
-pub(crate) fn unreasoned_unshared_skill_names() -> Result<(Vec<String>, BTreeSet<String>)> {
-    let setup = Setup::system_read_only()?;
-    unreasoned_unshared_skill_names_in(&setup)
 }
 
 fn unreasoned_unshared_skill_names_in(setup: &Setup) -> Result<(Vec<String>, BTreeSet<String>)> {

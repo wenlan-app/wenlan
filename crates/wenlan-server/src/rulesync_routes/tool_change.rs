@@ -807,6 +807,17 @@ mod tests {
             crate::rulesync_routes::pending_skill_share_names_from_manifest(&manifest),
             ["solo"]
         );
+        let receipts =
+            crate::rulesync_routes::held_skills::auto_share_receipts(&f.setup, &manifest);
+        assert_eq!(receipts.len(), 1);
+        assert_eq!(receipts[0].name, "solo");
+        assert_eq!(receipts[0].only_tool_id, "claudecode");
+        assert!(receipts[0].complete, "{receipts:?}");
+        assert_eq!(
+            receipts[0].tools.len(),
+            f.setup.enrolled_target_ids().unwrap().len(),
+            "{receipts:?}"
+        );
         assert!(
             f.setup
                 .undo_one_skill_share("solo", &fixture_skill_renderer)
