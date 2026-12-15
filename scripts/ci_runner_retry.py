@@ -7,10 +7,11 @@ acquired by Runner of type hosted", and the run fails although no code ran.
 `.github/workflows/ci-runner-retry.yml` calls this after every finished CI run:
 
 - PR and main-push runs: re-run the failed jobs, at most twice per run.
-- Merge-queue runs: the queue already dropped the entry, so put the PR back
-  in the queue, at most twice per PR in six hours. Not the Release PR, which
-  is queued alone by the release flow, and not a PR whose head moved after
-  the dropped run started.
+- Merge-queue runs are not retried. The queue has already dropped the entry,
+  and a PR this workflow puts back in the queue gets no CI run: GitHub starts
+  no workflow for an event made with the workflow's own token, so the entry
+  sat until the queue timed it out (PR #1743, 2026-12-15 11:17Z and 17:29Z).
+  Whoever queued the PR queues it again.
 
 A run is retried only when every failed job is starved: no runner, no steps,
 and either the "not acquired" annotation or at least ten minutes in the queue.
@@ -31,20 +32,17 @@ import json
 import re
 import subprocess
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 
 MAX_RETRIES = 2
 STARVED_MIN_WAIT = timedelta(minutes=10)
-QUEUE_WINDOW = timedelta(hours=6)
 NOT_ACQUIRED = re.compile(r"not acquired by runner", re.IGNORECASE)
 RUNNER_LOST = re.compile(r"runner lost communication with the server", re.IGNORECASE)
 RUNNER_SHUT_DOWN = re.compile(r"##\[error\]The runner has received a shutdown signal", re.IGNORECASE)
 KILLED = re.compile(r"exit code 143\b")
-QUEUE_BRANCH = re.compile(r"^(?:refs/heads/)?gh-readonly-queue/[^/]+/pr-([0-9]+)-[0-9a-f]{40}$")
 # Aggregates and watchers fail or cancel because another job did.
 AGGREGATE_JOBS = frozenset({"conclusion", "merge-group-fail-fast"})
 OK_CONCLUSIONS = frozenset({"success", "skipped", "neutral"})
-RELEASE_BRANCH_PREFIX = "release-please--branches--"
 
 
 def _time(value: str | None) -> datetime | None:
@@ -112,26 +110,6 @@ def classify(jobs: list[dict], annotations: dict[int, list[str]]) -> tuple[bool,
     return True, f"no runner picked up, or the runner died under: {names}"
 
 
-def queue_pr_number(head_branch: str) -> int | None:
-    match = QUEUE_BRANCH.match(head_branch or "")
-    return int(match.group(1)) if match else None
-
-
-def queue_failures(runs: list[dict], number: int, now: datetime) -> int:
-    """Count failed or cancelled merge-queue CI runs of one PR in the window."""
-
-    count = 0
-    for run in runs:
-        if queue_pr_number(run.get("head_branch", "")) != number:
-            continue
-        if run.get("conclusion") not in ("failure", "cancelled"):
-            continue
-        created = _time(run.get("created_at"))
-        if created is not None and now - created <= QUEUE_WINDOW:
-            count += 1
-    return count
-
-
 # ---------------------------------------------------------------------------
 # GitHub calls (gh CLI, GH_TOKEN from the workflow).
 
@@ -142,13 +120,6 @@ def _gh(*args: str) -> str:
 
 def _gh_lines(*args: str) -> list[dict]:
     return [json.loads(line) for line in _gh(*args).splitlines() if line.strip()]
-
-
-def _graphql(query: str, **variables: str | int) -> dict:
-    args = ["api", "graphql", "-f", f"query={query}"]
-    for key, value in variables.items():
-        args += ["-F" if isinstance(value, int) else "-f", f"{key}={value}"]
-    return json.loads(_gh(*args))
 
 
 def _run_jobs(repo: str, run_id: int, attempt: int) -> list[dict]:
@@ -185,50 +156,6 @@ def _annotations(repo: str, job: dict) -> list[str]:
         return []
 
 
-def _requeue(repo: str, run: dict, now: datetime) -> str:
-    number = queue_pr_number(run.get("head_branch", ""))
-    if number is None:
-        return "merge-queue run without a PR number; not re-queued"
-    since = (now - QUEUE_WINDOW).strftime("%Y-%m-%dT%H:%M:%SZ")
-    runs = _gh_lines(
-        "api",
-        "--paginate",
-        f"repos/{repo}/actions/workflows/{run['workflow_id']}/runs"
-        f"?event=merge_group&per_page=100&created=%3E%3D{since}",
-        "--jq",
-        ".workflow_runs[]",
-    )
-    failures = queue_failures(runs, number, now)
-    if failures > MAX_RETRIES:
-        return f"PR #{number} was dropped from the queue {failures} times in 6 hours; not re-queued"
-    owner, name = repo.split("/", 1)
-    data = _graphql(
-        """query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){
-        pullRequest(number:$number){id state isDraft isInMergeQueue headRefName
-        commits(last:1){nodes{commit{committedDate}}}}}}""",
-        owner=owner,
-        name=name,
-        number=number,
-    )
-    pr = data["data"]["repository"]["pullRequest"]
-    if pr["state"] != "OPEN" or pr["isDraft"]:
-        return f"PR #{number} is not open and ready; not re-queued"
-    if pr["isInMergeQueue"]:
-        return f"PR #{number} is already back in the queue"
-    if pr["headRefName"].startswith(RELEASE_BRANCH_PREFIX):
-        return f"PR #{number} is the Release PR, which the release flow queues alone; not re-queued"
-    nodes = pr["commits"]["nodes"]
-    head_time = _time(nodes[0]["commit"]["committedDate"]) if nodes else None
-    run_started = _time(run.get("run_started_at") or run.get("created_at"))
-    if head_time is None or run_started is None or head_time > run_started:
-        return f"PR #{number} has new commits since the dropped run; not re-queued"
-    _graphql(
-        "mutation($id:ID!){enqueuePullRequest(input:{pullRequestId:$id}){mergeQueueEntry{position}}}",
-        id=pr["id"],
-    )
-    return f"PR #{number} put back in the merge queue (drop {failures} of at most {MAX_RETRIES + 1})"
-
-
 def _main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repo", required=True)
@@ -241,11 +168,17 @@ def _main(argv: list[str]) -> int:
     if run.get("conclusion") not in ("failure", "cancelled"):
         print(f"run {args.run_id} concluded {run.get('conclusion')}; nothing to retry")
         return 0
-    # Outside the queue a cancelled run was superseded or stopped by hand.
-    if run["conclusion"] == "cancelled" and event != "merge_group":
+    if event == "merge_group":
+        print(
+            f"merge-queue run {args.run_id} is not retried: a PR this workflow puts back "
+            "in the queue gets no CI run, so whoever queued it queues it again"
+        )
+        return 0
+    # A cancelled run was superseded or stopped by hand.
+    if run["conclusion"] == "cancelled":
         print(f"{event} run {args.run_id} was cancelled; not retried")
         return 0
-    if event not in ("pull_request", "push", "merge_group"):
+    if event not in ("pull_request", "push"):
         print(f"{event} runs are not retried")
         return 0
 
@@ -256,13 +189,6 @@ def _main(argv: list[str]) -> int:
     if not retry:
         return 0
 
-    now = datetime.now(timezone.utc)
-    if event == "merge_group":
-        if args.dry_run:
-            print("dry run: would put the PR back in the merge queue")
-            return 0
-        print(_requeue(args.repo, run, now))
-        return 0
     if attempt > MAX_RETRIES:
         print(f"already retried {attempt - 1} times; leaving it red")
         return 0

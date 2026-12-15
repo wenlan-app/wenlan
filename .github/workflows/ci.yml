@@ -1581,6 +1581,10 @@ jobs:
         if: steps.sccache.outcome == 'failure'
         shell: bash
         run: echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
+      - name: Restore the Linux compiler cache
+        id: compiler-cache
+        if: steps.sccache.outcome == 'success'
+        uses: ./.github/actions/linux-compiler-cache
       - name: Restore compiler inputs
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
@@ -1607,9 +1611,9 @@ jobs:
       # 2026-12-01, and on 2026-12-02 PR #1466's queue runs twice, PR #1467's
       # once and a main push. The 20-minute step stop below did not fire on
       # the later ones, so the runner is gone before then. ci-runner-retry
-      # re-runs or re-queues such a run. The cause is not known: record
-      # memory, disk and load on every run (scripts/ci-vitals.sh) so the runs
-      # that survive show how close the machine comes.
+      # re-runs such a PR or main run. Memory is the cause: the build now runs
+      # in its own capped memory group (scripts/ci-capped-build.sh), and every
+      # run still records memory, disk and load (scripts/ci-vitals.sh).
       # Measured 2026-12-02 on a passing run (46860733063): free memory fell
       # to 1.2 GB and free swap to 4 MB, with one rustc at 8.5 GB and two more
       # above 3 GB. The runner has 16 GB and about 4 GB of swap, so a slightly
@@ -1636,7 +1640,10 @@ jobs:
           bash scripts/ci-vitals.sh watch &
           vitals=$!
           trap 'kill "$vitals" 2>/dev/null || true' EXIT
-          python3 scripts/ci_test_plan.py archive \
+          # Its own memory group keeps the runner alive when the build runs
+          # the machine short (scripts/ci-capped-build.sh).
+          bash scripts/ci-capped-build.sh \
+            python3 scripts/ci_test_plan.py archive \
             --plan-json "$CI_TEST_PLAN" \
             --archive-file "$RUNNER_TEMP/wenlan-workspace-lib-${GITHUB_RUN_ID}.tar.zst"
       - name: Report machine state after a failed archive build
@@ -1651,6 +1658,30 @@ jobs:
         if: always()
         continue-on-error: true
         run: bash scripts/ci-vitals.sh report
+      # Main's archive build is the only writer of the bundled compiler cache
+      # folder (.github/actions/linux-compiler-cache). Each Linux Rust job
+      # used to ask GitHub's cache for every object, about 2,000 asks a job
+      # and five jobs a run, against a limit of 1,500 asks a minute for the
+      # whole repository. Refused asks rebuilt about half of each PR and queue
+      # build, and starved the Windows cache restore in the same minute
+      # (2026-12-12..15: every Windows timeout in the queue had "Rate limited"
+      # on its restore). One folder restores in one ask. It is saved again only
+      # when third-party dependencies or the toolchain change.
+      - name: Stop sccache before saving its folder
+        id: compiler-cache-stop
+        if: success() && github.ref == 'refs/heads/main' && steps.compiler-cache.outputs.key != '' && steps.compiler-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          sccache --show-stats || true
+          sccache --stop-server || true
+          du -sh "$SCCACHE_DIR"
+      - name: Save the Linux compiler cache
+        if: steps.compiler-cache-stop.outcome == 'success'
+        continue-on-error: true
+        uses: actions/cache/save@caa296126883cff596d87d8935842f9db880ef25 # v5
+        with:
+          path: ~/.cache/sccache-ci
+          key: ${{ steps.compiler-cache.outputs.key }}
       - name: Publish workspace-lib nextest archive
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
@@ -1922,12 +1953,40 @@ jobs:
           bash scripts/setup-macos-openssl.test.sh
           bash scripts/setup-macos-openssl.sh
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        id: rust-cache
         with:
           env-vars: OPENSSL_ROOT_DIR
           shared-key: test
           cache-all-crates: "true"
           cache-targets: "true"
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      # GitHub's cache refuses downloads past 1,500 a minute per repository
+      # and rust-cache then reports "No cache found" without retrying. A
+      # refused restore left Windows to compile everything and run out its 60
+      # minutes in the queue (runs 49009477639, 49037812714, 49305224053,
+      # 49517691925, 49559420295). When nothing at all was restored, wait for
+      # the limit's minute to pass and ask once more.
+      - name: Check the build cache was restored
+        id: rust-cache-check
+        shell: bash
+        run: |
+          # target/debug, not target: the macOS OpenSSL check makes target.
+          if [ -d target/debug ]; then
+            echo "retry=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "Nothing was restored; asking the cache again in 60 seconds."
+            echo "retry=true" >> "$GITHUB_OUTPUT"
+            sleep 60
+          fi
+      - name: Restore the build cache again
+        if: steps.rust-cache-check.outputs.retry == 'true'
+        uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
+        with:
+          env-vars: OPENSSL_ROOT_DIR
+          shared-key: test
+          cache-all-crates: "true"
+          cache-targets: "true"
+          save-if: "false"
       - name: Test tray GUI binary on Windows
         if: matrix.os == 'windows-2022' && needs.detect-changes.outputs.tray-native == 'true'
         run: cargo test -p wenlan-tray --bin wenlan-tray
@@ -2365,6 +2424,10 @@ jobs:
         if: steps.sccache.outcome == 'failure'
         shell: bash
         run: echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
+      - name: Restore the Linux compiler cache
+        id: compiler-cache
+        if: steps.sccache.outcome == 'success'
+        uses: ./.github/actions/linux-compiler-cache
       - name: Restore compiler inputs
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
@@ -2601,6 +2664,10 @@ jobs:
         if: steps.sccache.outcome == 'failure'
         shell: bash
         run: echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
+      - name: Restore the Linux compiler cache
+        id: compiler-cache
+        if: steps.sccache.outcome == 'success'
+        uses: ./.github/actions/linux-compiler-cache
       - name: Restore compiler inputs
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
@@ -3082,6 +3149,10 @@ jobs:
         if: steps.sccache.outcome == 'failure'
         shell: bash
         run: echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
+      - name: Restore the Linux compiler cache
+        id: compiler-cache
+        if: steps.sccache.outcome == 'success'
+        uses: ./.github/actions/linux-compiler-cache
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           # Reuse the required test lane's dependency inputs without producing
@@ -3158,6 +3229,10 @@ jobs:
         if: steps.sccache.outcome == 'failure'
         shell: bash
         run: echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
+      - name: Restore the Linux compiler cache
+        id: compiler-cache
+        if: steps.sccache.outcome == 'success'
+        uses: ./.github/actions/linux-compiler-cache
       - uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:
           shared-key: test
@@ -3198,6 +3273,10 @@ jobs:
         if: steps.sccache.outcome == 'failure'
         shell: bash
         run: echo "RUSTC_WRAPPER=" >> "$GITHUB_ENV"
+      - name: Restore the Linux compiler cache
+        id: compiler-cache
+        if: steps.sccache.outcome == 'success'
+        uses: ./.github/actions/linux-compiler-cache
       - name: Restore compiler inputs
         uses: Swatinem/rust-cache@e18b497796c12c097a38f9edb9d0641fb99eee32 # v2
         with:

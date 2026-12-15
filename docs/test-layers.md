@@ -118,11 +118,13 @@ just unused.
 **Runner shortages re-run themselves.** `ci-runner-retry.yml` watches finished
 CI runs. When every failed job is one GitHub never gave a runner (no steps, a
 "was not acquired by Runner" annotation), it re-runs the failed jobs of a PR or
-main run, or puts a dropped merge-queue entry back in the queue, at most twice.
+main run, at most twice. It leaves merge-queue drops alone: a PR it put back in
+the queue got no CI run, because GitHub starts no workflow for an event made
+with the workflow's own token, so whoever queued the PR queues it again.
 A job whose machine died mid-step ("The hosted runner lost communication with
 the server", with no failed step of its own; or a step killed with exit 143
 where the job log ends with the runner's shutdown line) is retried the same way; on
-2026-12-02 that dropped three green PRs from the queue. A PR whose own code
+2026-12-02 that failed three green PRs. A PR whose own code
 kills the machine looks the same and is retried too; the two-retry limit is
 what stops it. A real test failure is never retried.
 
