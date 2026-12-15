@@ -4,7 +4,7 @@
 // saying where it is, under filter chips ("All · N" and one per tool).
 // Pressing a tile opens the skill as a tab, the way a doc opens (SkillTabView).
 // A skill a tool has that Wenlan doesn't hold yet is a tile too, with "Use in all tools".
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
@@ -280,38 +280,9 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
   );
 }
 
+/** The tile shows one line under the name; the description is read out and shows in the opened skill. */
 function SkillDescription({ id, text }: { readonly id: string; readonly text: string }) {
-  const ref = useRef<HTMLSpanElement>(null);
-  useLayoutEffect(() => {
-    const element = ref.current;
-    if (!element?.parentElement) return;
-    // The full text is already a candidate, so only earlier sentence ends can shorten it.
-    const ends = [...text.matchAll(/[.!?](?=\s+(?:[\p{Lu}\p{N}"'“‘(\[]|$)|\s*$)|[。！？](?=.)/gu)];
-    if (!ends.length) return;
-    const fit = () => {
-      if (element.textContent !== text) element.textContent = text;
-      if (!element.clientHeight || element.scrollHeight <= element.clientHeight) return;
-      let lastFit = "";
-      for (const end of ends) {
-        element.textContent = text.slice(0, end.index + 1);
-        if (element.scrollHeight > element.clientHeight) {
-          if (lastFit) element.textContent = lastFit;
-          break;
-        }
-        lastFit = element.textContent;
-      }
-    };
-    fit();
-    if (typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(fit);
-    // The shortened span can stay narrow even when its button grows.
-    observer.observe(element.parentElement);
-    return () => observer.disconnect();
-  }, [text]);
-  return <>
-    <span ref={ref} className="skills-tile-description" title={text} aria-hidden="true">{text}</span>
-    <span id={id} className="sr-only">{text}</span>
-  </>;
+  return <span id={id} className="sr-only">{text}</span>;
 }
 
 function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source, onUsed, teamChip, changedSinceShared, teammateChange }: {
@@ -351,11 +322,13 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
         <DirectoryMark name={managedByWenlan ? "wenlan" : skill.name} skill={!managedByWenlan} iconPng={skill.iconPng} />
         <span className="skills-tile-copy">
         <span className="skills-tile-title" title={skill.name}>{directoryName(skill.name)}</span>
-        {!skill.oldCopy && setBy && <span className="skills-tile-set-by">{setBy}</span>}
         {skill.description && <SkillDescription id={`${detailId}-description`} text={skill.description} />}
+        <span className="skills-tile-line">
+        {!skill.oldCopy && setBy && <span className="skills-tile-set-by">{setBy}</span>}
         <span id={`${detailId}-tag`} className="skills-tile-tags"><SkillTags skill={skill} tile />
           {teamChip && <span className="skills-tile-tag" data-team>{teamChip}</span>}
           {teamChip && (teammateChange || changedSinceShared) && <span className="skills-tile-tag">{t(teammateChange ? "rulesSetup.store.teamSkill.teammate.tag" : "rulesSetup.store.teamSkill.changedTag")}</span>}</span>
+        </span>
         </span>
       </button>
       {!skill.oldCopy && (waiting ? <TileWaiting name={skill.name} item={waiting} /> : updated && <TileUpdate line={updated} onNote={onNote} />)}
