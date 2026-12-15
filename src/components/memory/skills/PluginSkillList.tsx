@@ -5,7 +5,7 @@ import { useTranslation } from "react-i18next";
 import type { PluginSkills } from "../../../lib/tauri";
 import { hasToolLogo, targetAgentId, targetDisplayName, ToolMark } from "./RulesToolsHeader";
 import { matchesQuery } from "./TileSearch";
-import wenlanIcon from "../../../assets/icon.png";
+import wenlanIcon from "../../../../app/icons/128x128.png";
 import "./pluginDirectory.css";
 
 type Connector = { readonly tool: string; readonly name: string };
@@ -29,8 +29,8 @@ function pluginsById(rows: readonly PluginSkills[]): Plugin[] {
 }
 
 const titles: Record<string, string> = {
-  browser: "Browser", chrome: "Chrome", exa: "Exa", openseo: "OpenSEO", openai: "OpenAI", openaiDeveloperDocs: "OpenAI Developer Docs",
-  cli: "CLI", api: "API", ai: "AI", seo: "SEO", mcp: "MCP", css: "CSS", pdf: "PDF", repl: "REPL",
+  browsermcp: "Browser MCP", keywordtool: "Keyword Tool", browser: "Browser", chrome: "Chrome", exa: "Exa", openseo: "OpenSEO", openai: "OpenAI", openaiDeveloperDocs: "OpenAI Developer Docs",
+  gpt: "GPT", eli5: "ELI5", acpx: "ACPX", cli: "CLI", api: "API", ai: "AI", seo: "SEO", mcp: "MCP", css: "CSS", pdf: "PDF", repl: "REPL",
   wenlan: "Wenlan", github: "GitHub", notion: "Notion", "google-drive": "Google Drive", gmail: "Gmail",
   vercel: "Vercel", supabase: "Supabase", codex: "Codex", slack: "Slack", context7: "Context7",
 };
