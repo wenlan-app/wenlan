@@ -237,8 +237,16 @@ fn safe_description(value: &str, max_bytes: usize) -> Option<String> {
     while !line.is_char_boundary(end) {
         end -= 1;
     }
-    let result = line[..end].trim_end();
-    (!result.is_empty()).then(|| result.to_owned())
+    // A cut description ends at a word, marked with an ellipsis, never mid-word.
+    let result = if end < line.len() {
+        let cut = line[..end]
+            .rfind(' ')
+            .map_or(&line[..end], |space| &line[..space]);
+        format!("{}…", cut.trim_end_matches([' ', ',', '—']))
+    } else {
+        line.to_owned()
+    };
+    (result != "…").then_some(result)
 }
 
 fn manifest_data(
@@ -912,6 +920,15 @@ enabled = false
             .unwrap();
             assert!(scan()[0].get("displayName").is_none(), "{unsafe_name}");
         }
+    }
+
+    #[test]
+    fn a_long_description_is_cut_at_a_word() {
+        assert_eq!(
+            safe_description("Build and deploy web apps", 12).as_deref(),
+            Some("Build and…")
+        );
+        assert_eq!(safe_description("Short", 12).as_deref(), Some("Short"));
     }
 
     #[test]

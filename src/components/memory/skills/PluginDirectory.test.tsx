@@ -36,7 +36,8 @@ describe("plugin directory", () => {
     expect(screen.queryByText("notes (other)")).toBeNull();
     fireEvent.click(screen.getByText("notes (market)"));
     rerender(<PluginView rows={rows} groupKey={open.mock.calls[0][0]} />);
-    expect(screen.getByText("Codex, Claude Code")).toBeVisible();
+    expect(screen.getByText("Capture").parentElement).toHaveTextContent(/^CaptureCodex$/);
+    expect(screen.getByText("Recall").parentElement).toHaveTextContent(/^Recall$/);
     expect(screen.getByText(/pluginCached Codex$/)).toBeVisible();
     expect(screen.getByText(/pluginCached Claude Code$/)).toBeVisible();
     const exa = [

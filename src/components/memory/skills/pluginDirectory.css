@@ -44,7 +44,9 @@
 .plugin-view-heading p, .plugin-view-description { margin: 4px 0 0; color: var(--mem-text-secondary); }
 .plugin-view section { margin-top: 28px; }
 .plugin-view h2 { margin: 0; font-size: 15px; }
-.plugin-view-tile { display: grid; gap: 4px; min-width: 0; padding: 10px; border-radius: var(--mem-r-8); }
+.plugin-view-tile { display: grid; align-content: start; gap: 4px; min-width: 0; padding: 10px; margin: -10px; border-radius: var(--mem-r-8); }
+.plugin-view-tile:only-child, .plugin-view-tile:not(:has(span)) strong { font-weight: 560; }
 .plugin-view-tile strong { font-size: 15px; }
 .plugin-view-tile span { color: var(--mem-text-secondary); font-size: 13px; overflow-wrap: anywhere; }
+.plugin-view-tile strong + span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .plugin-view-tile[data-highlighted] { background: color-mix(in srgb, var(--mem-accent-indigo) 10%, transparent); }

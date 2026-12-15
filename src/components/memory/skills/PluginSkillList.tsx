@@ -218,8 +218,8 @@ export function PluginDirectory({ rows, connectors, query, kind, onOpen }: {
       const group = declaring.length === 1 ? declaring[0] : undefined;
       const content = <><DirectoryMark name={name} connector /><span className="plugin-directory-copy">
         <strong title={name}>{directoryName(name)}</strong>
-        <span>{t("rulesSetup.skillList.configuredIn", { tool: [...tools].map(targetDisplayName).join(", ") })}</span>
-        {group && <span>{t("rulesSetup.skillList.fromPlugin", { name: group.label })}</span>}
+        <span>{t("rulesSetup.skillList.configuredIn", { tool: [...tools].map(targetDisplayName).join(", ") })}
+          {group && " · " + t("rulesSetup.skillList.fromPlugin", { name: group.label })}</span>
       </span></>;
       return group ? <button type="button" className="plugin-directory-entry plugin-directory-button" key={name} onClick={() => onOpen?.(group.key)}>{content}</button>
         : <div className="plugin-directory-entry plugin-directory-connector" key={name}>{content}</div>;
@@ -239,8 +239,9 @@ export function PluginView({ rows, groupKey, highlight }: { readonly rows: reado
   const tools = [...new Set(sources.map(source => targetDisplayName(source.id)))];
   const summary = sources.every(source => source.enabled === sources[0].enabled) ? t(statusKey(sources[0].enabled), { tool: tools.join(", ") }) : tools.join(", ");
   const skills = groupSkills(group);
-  const toolSets = skills.map(skill => [...new Set(skill.sources.map(source => source.label))].sort().join("\0"));
-  const differentTools = toolSets.some(set => set !== toolSets[0]);
+  // Name a skill's tools only when they are not every tool this plugin's skills come from.
+  const skillTools = (skill: (typeof skills)[number]) => [...new Set(skill.sources.map(source => source.label))];
+  const allTools = new Set(skills.flatMap(skillTools));
   const declared = [...new Map(packages.flatMap(plugin => [...plugin.connectors]).map(name => [name.toLowerCase(), name])).values()];
   const description = packages.find(plugin => plugin.description)?.description;
   return <div className="plugin-view">
@@ -252,13 +253,13 @@ export function PluginView({ rows, groupKey, highlight }: { readonly rows: reado
       const detail = skill.sources.map(source => source.plugin.skillDescriptions.get(source.name.toLowerCase())).find(Boolean);
       return <div ref={isSelected ? selected : undefined} data-highlighted={isSelected || undefined} className="plugin-view-tile" key={skill.name.toLowerCase()}>
         <strong>{readableName(skill.name)}</strong>{detail && <span>{detail}</span>}
-        {differentTools && <span>{[...new Set(skill.sources.map(source => source.label))].join(", ")}</span>}
+        {skillTools(skill).length < allTools.size && <span>{skillTools(skill).join(", ")}</span>}
       </div>;
     })}</div></section>}
     {declared.length > 0 && <section><h2>{t("sections.connectors")}</h2><div className="plugin-directory">{declared.map(name => <div className="plugin-view-tile" key={name.toLowerCase()}><strong>{directoryName(name)}</strong></div>)}</div></section>}
     {sources.length > 0 && <section><h2>{t("rulesSetup.skillList.pluginSources")}</h2>{sources.length > 1 && <p className="plugin-view-description">{t("rulesSetup.skillList.pluginEvidence")}</p>}
       <div className="plugin-directory">{sources.map(({ plugin, id, enabled }) => <div className="plugin-view-tile" key={JSON.stringify([plugin, id])}>
-        <strong>{t(statusKey(enabled), { tool: targetDisplayName(id) })}</strong>{plugin.includes("@") && <span>{plugin.split("@").slice(1).join("@")}</span>}
+        <strong>{t(statusKey(enabled), { tool: targetDisplayName(id) })}</strong>{plugin.includes("@") && <span>{directoryName(plugin.split("@").slice(1).join("@"))}</span>}
       </div>)}</div></section>}
   </div>;
 }
