@@ -3988,8 +3988,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   All three tabs share the same search position, spacing and icon size.
   Group matching plugin names across tools and the built-in and curated
   OpenAI catalogs and official Claude catalog. Count skills per package.
-  Keep the individual sources and settings in the expanded view. Search
-  accepts both readable names and original identifiers.
+  A plugin opens as its own view with Back and Escape; tabs and search are hidden.
+  It groups Skills, Connectors and Sources. A From plugins skill tile or a
+  From <plugin> connector opens its plugin. Back returns to the same place.
+  Search accepts both readable names and original identifiers.
   Prefer a skill’s own local icon, then its package icon. Use a known mark
   or a pictogram when no safe local image is available. These names stay
   outside personal counts and have no sharing, editing or removal controls here.

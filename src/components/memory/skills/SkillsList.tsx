@@ -139,9 +139,10 @@ const toolsOf = (skill: HeldSkill) => {
   return [...seen.values()];
 };
 
-export function SkillsList({ onOpen, held, pluginSkills = [], local = [], shareable = [], canUse = true, toolIds: knownTools = [], sharedCount, autoShared = [], after, reviewEnabled = true, listState, team }: {
+export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], local = [], shareable = [], canUse = true, toolIds: knownTools = [], sharedCount, autoShared = [], after, reviewEnabled = true, listState, team }: {
   /** Open a held skill as a tab. */
   readonly onOpen: (name: string) => void;
+  readonly onOpenPlugin?: (key: string, skill?: string) => void;
   readonly held: readonly HeldSkill[];
   readonly pluginSkills?: readonly import("../../../lib/tauri").PluginSkills[];
   /** The skills an AI tool has that Wenlan doesn't hold yet. */
@@ -265,7 +266,7 @@ export function SkillsList({ onOpen, held, pluginSkills = [], local = [], sharea
         {teamTiles.map((entry) => <TeamSkillTile key={entry.key} entry={entry} onOpen={() => openTile(entry.key)} />)}
       </ul>
       {team?.received && !shownFilter && shownPlace.kind === "all" && !query.trim() && <RefusedSkillLines received={team.received} />}
-      {showBundles && <BundledSkills rows={pluginSkills} query={query} tool={shownFilter} />}
+      {showBundles && <BundledSkills rows={pluginSkills} query={query} tool={shownFilter} onOpen={onOpenPlugin} />}
       {visible.length === 0 && teamTiles.length === 0 && (entries.length > 0 || pluginSkills.length > 0) && !showBundles && !cardMatches && <p className="skills-list-none" role="status">{query.trim() ? t("rulesSetup.skillList.searchNone", { query: query.trim() }) : t("rulesSetup.where.none")}{query.trim() && <> <button type="button" className="rules-need-link" onClick={() => setQuery("")}>{t("rulesSetup.where.clearSearch")}</button></>}</p>}
       {after}
     </section>

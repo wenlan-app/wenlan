@@ -19,9 +19,12 @@ mod plugin_settings;
 #[derive(Default)]
 struct Metadata {
     label: Option<String>,
+    description: Option<String>,
     enabled: Option<bool>,
     icon: Option<String>,
     skills: BTreeMap<String, String>,
+    skill_descriptions: BTreeMap<String, String>,
+    connectors: BTreeSet<String>,
 }
 
 const MAX_ENTRIES: usize = 4096;
@@ -168,10 +171,13 @@ fn scan_plugin_caches(roots: &[PluginCache]) -> Vec<PluginSkills> {
                     .remove(&(tool.clone(), market, plugin))
                     .unwrap_or_default();
                 PluginSkills {
+                    description: meta.description,
                     display_name: meta.label,
                     configured_enabled: meta.enabled,
                     icon_png: meta.icon,
                     skill_icons: meta.skills,
+                    skill_descriptions: meta.skill_descriptions,
+                    connectors: meta.connectors.into_iter().collect(),
                     tool,
                     plugin: key,
                     names: Vec::new(),
@@ -185,19 +191,21 @@ fn scan_plugin_caches(roots: &[PluginCache]) -> Vec<PluginSkills> {
 }
 
 // Never return the manifest, arbitrary paths or a remote URL.
-fn read_interface(root: &FileRoot, path: &Path) -> Option<serde_json::Value> {
-    const LIMIT: usize = 64 * 1024;
+fn read_json(root: &FileRoot, path: &Path, limit: usize) -> Option<serde_json::Value> {
     let relative = path.strip_prefix(root.path()).ok()?;
-    if root.file_stamp(relative).ok()??.1 > LIMIT as u64 {
+    if root.file_stamp(relative).ok()??.1 > limit as u64 {
         return None;
     }
     let Snapshot::File { bytes, .. } = root.read_personal_file(relative, false).ok()? else {
         return None;
     };
-    if bytes.len() > LIMIT {
+    if bytes.len() > limit {
         return None;
     }
-    let mut value: serde_json::Value = serde_json::from_slice(&bytes).ok()?;
+    serde_json::from_slice(&bytes).ok()
+}
+
+fn interface(value: &serde_json::Value) -> Option<&serde_json::Value> {
     let field = if value
         .pointer("/extensions/com.openai/interface")
         .is_some_and(serde_json::Value::is_object)
@@ -206,7 +214,97 @@ fn read_interface(root: &FileRoot, path: &Path) -> Option<serde_json::Value> {
     } else {
         "/interface"
     };
-    Some(value.pointer_mut(field)?.take())
+    value.pointer(field)
+}
+
+fn safe_description(value: &str, max_bytes: usize) -> Option<String> {
+    let line = value.lines().next()?.trim();
+    if line.is_empty()
+        || line.chars().any(char::is_control)
+        || line.contains('<')
+        || line.contains("://")
+    {
+        return None;
+    }
+    let spaced: String = line
+        .chars()
+        .map(|c| if c.is_ascii() { c } else { ' ' })
+        .collect();
+    if looks_secret(line) || looks_secret(&spaced) {
+        return None;
+    }
+    let mut end = line.len().min(max_bytes);
+    while !line.is_char_boundary(end) {
+        end -= 1;
+    }
+    let result = line[..end].trim_end();
+    (!result.is_empty()).then(|| result.to_owned())
+}
+
+fn manifest_data(
+    root: &FileRoot,
+    path: &Path,
+) -> Option<(serde_json::Value, Option<serde_json::Value>)> {
+    let value = read_json(root, path, 64 * 1024)?;
+    let interface = interface(&value).cloned();
+    Some((value, interface))
+}
+
+fn manifest_description(
+    manifest: &serde_json::Value,
+    interface: Option<&serde_json::Value>,
+) -> Option<String> {
+    [
+        interface.and_then(|value| value.get("shortDescription")),
+        interface.and_then(|value| value.get("longDescription")),
+        manifest.get("description"),
+    ]
+    .into_iter()
+    .flatten()
+    .filter_map(serde_json::Value::as_str)
+    .find_map(|value| safe_description(value, 300))
+}
+
+fn manifest_connectors(
+    manifest: &serde_json::Value,
+    interface: &serde_json::Value,
+) -> BTreeSet<String> {
+    manifest
+        .get("mcpServers")
+        .and_then(serde_json::Value::as_object)
+        .or_else(|| {
+            interface
+                .get("mcpServers")
+                .and_then(serde_json::Value::as_object)
+        })
+        .into_iter()
+        .flat_map(|servers| servers.keys())
+        .filter(|name| is_safe_label(name))
+        .cloned()
+        .collect()
+}
+
+fn mcp_file_connectors(root: &FileRoot, path: &Path) -> BTreeSet<String> {
+    read_json(root, &path.join(".mcp.json"), 64 * 1024)
+        .as_ref()
+        .map(|value| manifest_connectors(value, &serde_json::Value::Null))
+        .unwrap_or_default()
+}
+
+fn skill_description(root: &FileRoot, path: &Path) -> Option<String> {
+    let relative = path.strip_prefix(root.path()).ok()?;
+    if root.file_stamp(relative).ok()??.1 > 64 * 1024 {
+        return None;
+    }
+    let Snapshot::File { bytes, .. } = root.read_personal_file(relative, false).ok()? else {
+        return None;
+    };
+    if bytes.len() > 64 * 1024 {
+        return None;
+    }
+    let text = std::str::from_utf8(&bytes).ok()?;
+    let description = wenlan_core::skill_registry::front_matter_field(text, "description")?;
+    safe_description(&description, 200)
 }
 
 // A manifest's own readable name may be in any language ("savoir · MCP 試接"):
@@ -255,6 +353,7 @@ fn scan_one_cache(
                 enabled: settings.get(&format!("{plugin}@{market}")).copied(),
                 ..Metadata::default()
             };
+            let mut first_version = true;
             // The package graphic identifies the bundle, not its active version.
             'versions: for (_version, version_path) in
                 child_directories(&cache.root, &plugin_path, budget, true)
@@ -270,15 +369,36 @@ fn scan_one_cache(
                 let overlay = version_path.join(manifest);
                 let portable = cache.tool == "codexcli"
                     && regular_file_without_symlink_ancestors(&cache.root, &standard);
+                // Only the newest version describes the plugin; older versions may only fill in artwork.
+                let newest = std::mem::replace(&mut first_version, false);
                 if portable || regular_file_without_symlink_ancestors(&cache.root, &overlay) {
-                    if let Some(root) = root
-                        .as_ref()
-                        .filter(|_| meta.icon.is_none() || (opaque && meta.label.is_none()))
-                    {
-                        let interface = portable
-                            .then(|| read_interface(root, &standard))
-                            .flatten()
-                            .or_else(|| read_interface(root, &overlay));
+                    if let Some(root) = root.as_ref().filter(|_| {
+                        newest || meta.icon.is_none() || (opaque && meta.label.is_none())
+                    }) {
+                        // Codex can hold a portable plugin.json beside its own overlay; either may carry the details.
+                        let manifests: Vec<_> = [
+                            portable.then_some(&standard),
+                            regular_file_without_symlink_ancestors(&cache.root, &overlay)
+                                .then_some(&overlay),
+                        ]
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|path| manifest_data(root, path))
+                        .collect();
+                        let interface = manifests
+                            .iter()
+                            .find_map(|(_, interface)| interface.clone());
+                        if newest {
+                            meta.description = manifests.iter().find_map(|(manifest, own)| {
+                                manifest_description(manifest, own.as_ref().or(interface.as_ref()))
+                            });
+                            for (manifest, own) in &manifests {
+                                meta.connectors.extend(manifest_connectors(
+                                    manifest,
+                                    own.as_ref().unwrap_or(&serde_json::Value::Null),
+                                ));
+                            }
+                        }
                         if let Some(interface) = interface {
                             if opaque && meta.label.is_none() {
                                 meta.label = display_label(&interface);
@@ -294,6 +414,12 @@ fn scan_one_cache(
                     out.insert((cache.tool.to_owned(), market.clone(), plugin.clone(), None));
                     if out.len() >= MAX_SKILLS {
                         break 'versions;
+                    }
+                }
+                if newest {
+                    if let Some(root) = root.as_ref() {
+                        meta.connectors
+                            .extend(mcp_file_connectors(root, &version_path));
                     }
                 }
                 let skills_dir = version_path.join("skills");
@@ -312,6 +438,14 @@ fn scan_one_cache(
                         {
                             meta.skills.insert(name.clone(), icon);
                         }
+                    }
+                    if let Some(description) = root
+                        .as_ref()
+                        .and_then(|root| skill_description(root, &skill_path.join("SKILL.md")))
+                    {
+                        meta.skill_descriptions
+                            .entry(name.clone())
+                            .or_insert(description);
                     }
                     out.insert((
                         cache.tool.to_owned(),
@@ -464,7 +598,7 @@ mod tests {
         fs::create_dir_all(&skill).unwrap();
         fs::write(
             skill.join("SKILL.md"),
-            "SECRET_MARKER in content must not be read",
+            "---\ndescription: A helpful skill\n---\nSECRET_MARKER in content must not be read",
         )
         .unwrap();
     }
@@ -503,46 +637,73 @@ mod tests {
                 PluginSkills {
                     tool: "claudecode".into(),
                     plugin: "wenlan".into(),
+                    description: None,
                     display_name: None,
                     configured_enabled: None,
                     icon_png: None,
                     skill_icons: Default::default(),
+                    skill_descriptions: BTreeMap::from([(
+                        "brief".into(),
+                        "A helpful skill".into()
+                    )]),
+                    connectors: vec![],
                     names: vec!["brief".into()],
                 },
                 PluginSkills {
                     tool: "claudecode".into(),
                     plugin: "writer@acme".into(),
+                    description: None,
                     display_name: None,
                     configured_enabled: None,
                     icon_png: None,
                     skill_icons: Default::default(),
+                    skill_descriptions: BTreeMap::from([(
+                        "draft".into(),
+                        "A helpful skill".into()
+                    )]),
+                    connectors: vec![],
                     names: vec!["draft".into()],
                 },
                 PluginSkills {
                     tool: "claudecode".into(),
                     plugin: "writer@other".into(),
+                    description: None,
                     display_name: None,
                     configured_enabled: None,
                     icon_png: None,
                     skill_icons: Default::default(),
+                    skill_descriptions: BTreeMap::from([(
+                        "draft".into(),
+                        "A helpful skill".into()
+                    )]),
+                    connectors: vec![],
                     names: vec!["draft".into()],
                 },
                 PluginSkills {
                     tool: "codexcli".into(),
                     plugin: "empty".into(),
+                    description: None,
                     display_name: None,
                     configured_enabled: None,
                     icon_png: None,
                     skill_icons: Default::default(),
+                    skill_descriptions: Default::default(),
+                    connectors: vec![],
                     names: vec![],
                 },
                 PluginSkills {
                     tool: "codexcli".into(),
                     plugin: "writer@acme".into(),
+                    description: None,
                     display_name: None,
                     configured_enabled: None,
                     icon_png: None,
                     skill_icons: Default::default(),
+                    skill_descriptions: BTreeMap::from([
+                        ("draft".into(), "A helpful skill".into()),
+                        ("outline".into(), "A helpful skill".into())
+                    ]),
+                    connectors: vec![],
                     names: vec!["draft".into(), "outline".into()],
                 },
             ]
@@ -656,11 +817,21 @@ enabled = false
         let (_temp, home) = canonical_tempdir();
         let roots = plugin_cache_roots(Some(&home), None, None);
         for root in &roots {
-            let package = root.root.join("market/atlas/1");
+            let plugin = if root.tool == "codexcli" {
+                "app-0123456789abcdef0123456789abcdef"
+            } else {
+                "atlas"
+            };
+            let package = root.root.join("market").join(plugin).join("1");
             fs::create_dir_all(package.join("assets")).unwrap();
             let icon = if root.tool == "codexcli" {
-                fs::write(package.join("plugin.json"),
-                    r#"{"interface":{"logo":"./assets/brand.png"},"extensions":{"com.openai":{"onboardingSkill":"start"}}}"#).unwrap();
+                fs::write(package.join("plugin.json"), "{}").unwrap();
+                fs::create_dir_all(package.join(".codex-plugin")).unwrap();
+                fs::write(
+                    package.join(".codex-plugin/plugin.json"),
+                    r#"{"description":"Overlay description","mcpServers":{"overlay":{"command":"x"}},"interface":{"displayName":"Overlay Label","logo":"./assets/brand.png"}}"#,
+                )
+                .unwrap();
                 "brand.png"
             } else {
                 fs::create_dir_all(package.join(".claude-plugin")).unwrap();
@@ -679,7 +850,24 @@ enabled = false
                 "missing local logo for {}",
                 row.tool
             );
+            if row.tool == "codexcli" {
+                assert_eq!(row.display_name.as_deref(), Some("Overlay Label"));
+                assert_eq!(row.description.as_deref(), Some("Overlay description"));
+                assert_eq!(row.connectors, vec!["overlay"]);
+            }
         }
+        let codex_package = roots[0]
+            .root
+            .join("market/app-0123456789abcdef0123456789abcdef/1");
+        fs::write(
+            codex_package.join("plugin.json"),
+            r#"{"description":"Standard description","mcpServers":{"standard":{"command":"x"}}}"#,
+        )
+        .unwrap();
+        let rows = scan_plugin_caches(&roots);
+        let codex = rows.iter().find(|row| row.tool == "codexcli").unwrap();
+        assert_eq!(codex.description.as_deref(), Some("Standard description"));
+        assert_eq!(codex.connectors, vec!["overlay", "standard"]);
     }
 
     #[test]
@@ -724,6 +912,67 @@ enabled = false
             .unwrap();
             assert!(scan()[0].get("displayName").is_none(), "{unsafe_name}");
         }
+    }
+
+    #[test]
+    fn manifest_description_drops_key_shaped_text() {
+        let (_temp, root) = canonical_tempdir();
+        let cache = root.join("cache");
+        let manifest = cache.join("acme/writer/1/plugin.json");
+        fs::create_dir_all(manifest.parent().unwrap()).unwrap();
+        fs::write(&manifest, r#"{"interface":{"displayName":"Writer"},"description":"API_KEY=sk-abcdefghijklmnopqrstuvwxyz"}"#).unwrap();
+        let rows = scan_plugin_caches(&[PluginCache {
+            tool: "codexcli",
+            root: cache.clone(),
+        }]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].description, None);
+    }
+
+    #[test]
+    fn plugin_skill_front_matter_and_mcp_names_are_returned_without_skill_body() {
+        let (_temp, root) = canonical_tempdir();
+        let cache = root.join("cache");
+        let version = cache.join("acme/writer/1");
+        fs::create_dir_all(version.join("skills/outline")).unwrap();
+        fs::write(
+            version.join("plugin.json"),
+            r#"{"description":"A useful writing plugin","mcpServers":{"declared":{"command":"x"},"bad name":{"command":"x"}}}"#,
+        )
+        .unwrap();
+        fs::write(version.join(".mcp.json"), r#"{"mcpServers":{"search":{"command":"x"},"bad name":{"command":"x"},"safe_api":{"command":"x"}}}"#).unwrap();
+        fs::write(
+            version.join("skills/outline/SKILL.md"),
+            "---\ndescription: Plan a clear outline\n---\nSECRET_MARKER body must remain private",
+        )
+        .unwrap();
+        let rows = scan_plugin_caches(&[PluginCache {
+            tool: "codexcli",
+            root: cache.clone(),
+        }]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(
+            rows[0].description.as_deref(),
+            Some("A useful writing plugin")
+        );
+        assert_eq!(
+            rows[0]
+                .skill_descriptions
+                .get("outline")
+                .map(String::as_str),
+            Some("Plan a clear outline")
+        );
+        assert_eq!(rows[0].connectors, vec!["declared", "safe_api", "search"]);
+        let json = serde_json::to_string(&rows).unwrap();
+        assert!(!json.contains("SECRET_MARKER"), "{json}");
+
+        fs::remove_file(version.join("plugin.json")).unwrap();
+        let rows = scan_plugin_caches(&[PluginCache {
+            tool: "codexcli",
+            root: cache,
+        }]);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].connectors, vec!["safe_api", "search"]);
     }
 
     #[test]

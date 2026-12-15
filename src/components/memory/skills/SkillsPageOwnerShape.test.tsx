@@ -4,7 +4,7 @@
 // from npm can only be skipped), a new skill (ship), a tool's edit of
 // harness-retro, and two skills on the computer Wenlan doesn't hold yet.
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { invoke } from "@tauri-apps/api/core";
 import { focusManager, QueryClient, QueryClientProvider } from "@tanstack/react-query";
@@ -125,6 +125,61 @@ describe("UX-SKILL-42: the Skills page", () => {
     expect(skillTiles().queryByText("outlook")).toBeNull();
     expect(skillTiles().queryByRole("button", { name: "Open tides" })).toBeNull();
     expect(screen.queryByText(/No skills match/)).toBeNull();
+  });
+
+  it("ux_skill_42_plugin_view_back_escape_and_search", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      return command === "rules_setup_held_skills" ? { ...(answer as object), pluginSkills: [
+        { tool: "codexcli", plugin: "weather", names: ["forecast"] },
+      ] } : answer;
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "Plugins" }));
+    const search = await screen.findByPlaceholderText("Search plugins");
+    await user.type(search, "weather");
+    const scroll = screen.getByTestId("section-list").parentElement!;
+    scroll.style.overflowY = "auto";
+    scroll.scrollTop = 180;
+    const plugin = screen.getByRole("button", { name: /weather/i });
+    await user.click(plugin);
+    expect(screen.getByRole("button", { name: "← Plugins" })).toHaveFocus();
+    expect(screen.getByRole("heading", { name: "weather" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Skills" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Sources" })).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "Connectors" })).toBeNull();
+    expect(screen.queryByRole("tablist")).toBeNull();
+    expect(screen.getByPlaceholderText("Search plugins")).not.toBeVisible();
+    await user.click(screen.getByRole("button", { name: "← Plugins" }));
+    expect(screen.getByPlaceholderText("Search plugins")).toHaveValue("weather");
+    expect(scroll.scrollTop).toBe(180);
+    expect(plugin).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: /weather/i }));
+    fireEvent.keyDown(window, { key: "Escape" });
+    expect(screen.getByPlaceholderText("Search plugins")).toHaveValue("weather");
+  });
+
+  it("ux_skill_42_bundled_skill_and_declared_connector_open_the_plugin", async () => {
+    const owner = createOwnerRulesFixture();
+    mount(async (command, args, clear) => {
+      const answer = await owner(command, args, clear);
+      return command === "rules_setup_held_skills" ? { ...(answer as object), connectors: [
+        { tool: "codexcli", name: "daylight" }, { tool: "codexcli", name: "other" },
+      ], pluginSkills: [{ tool: "codexcli", plugin: "weather", names: ["forecast"], connectors: ["Daylight"] }] } : answer;
+    });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: /Forecast.*Weather/ }));
+    expect(screen.getByText("Forecast", { selector: ".plugin-view-tile strong" }).parentElement).toHaveAttribute("data-highlighted", "true");
+    await user.click(screen.getByRole("button", { name: "← Skills" }));
+    expect(screen.getByRole("tab", { name: "Skills", selected: true })).toBeVisible();
+    await user.click(screen.getByRole("tab", { name: "Connectors" }));
+    expect(screen.getByText("other").closest("button")).toBeNull();
+    await user.click(screen.getByRole("button", { name: /daylight.*From weather/i }));
+    expect(screen.getByRole("heading", { name: "weather" })).toBeVisible();
+    expect(screen.getByRole("heading", { name: "Connectors" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "← Connectors" }));
+    expect(screen.getByRole("tab", { name: "Connectors", selected: true })).toBeVisible();
   });
 
   it("offers the tool filter when only cached plugin skills exist", async () => {

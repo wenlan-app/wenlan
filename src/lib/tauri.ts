@@ -1629,6 +1629,9 @@ export interface PluginSkills {
   /** Base64-encoded local thumbnail. Never a source URL or file path. */
   iconPng?: string;
   skillIcons?: Record<string, string>;
+  description?: string;
+  skillDescriptions?: Record<string, string>;
+  connectors?: string[];
   names: string[];
 }
 
