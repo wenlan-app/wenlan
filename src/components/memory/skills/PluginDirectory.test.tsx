@@ -101,6 +101,11 @@ describe("plugin directory", () => {
     expect(src(container)).toEqual([]);
     rerender(<PluginView rows={two} groupKey={keyOf(two)} />);
     expect(src(container)).toEqual(["data:image/png;base64," + iconPng]);
+    const otherTool = [...one, { tool: "codexcli", plugin: "other", names: ["x"], connectors: ["Exa"] }];
+    rerender(<PluginDirectory rows={otherTool} connectors={[{ tool: "claudecode", name: "exa" }]} query="" kind="connectors" />);
+    expect(src(container)).toEqual(["data:image/png;base64," + iconPng]);
+    rerender(<PluginView rows={otherTool} connectors={[{ tool: "claudecode", name: "exa" }]} groupKey={keyOf(otherTool)} />);
+    expect(src(container)).toEqual(["data:image/png;base64," + iconPng, "data:image/png;base64," + iconPng]);
   });
   it("ux_skill_42_readable_names_keep_short_terms_capitalized", () => {
     expect(directoryName("ai-sdk-cdn-cli-mcp-api-ui-ux-seo-ci-url-css-html-pdf-sql-llm-gpt")).toBe("AI SDK CDN CLI MCP API UI UX SEO CI URL CSS HTML PDF SQL LLM GPT");

@@ -547,7 +547,7 @@ export function SectionListPage({
 
       {openPlugin && <>
         <button ref={pluginBack} type="button" className="section-list-back" onClick={closePlugin}>{t(openPlugin.from === "plugins" ? "rulesSetup.skillList.backPlugins" : openPlugin.from === "skills" ? "rulesSetup.skillList.backSkills" : "rulesSetup.skillList.backConnectors")}</button>
-        <PluginView rows={heldSkills.data?.pluginSkills ?? []} groupKey={openPlugin.key} highlight={openPlugin.skill} />
+        <PluginView rows={heldSkills.data?.pluginSkills ?? []} connectors={heldSkills.data?.connectors ?? []} groupKey={openPlugin.key} highlight={openPlugin.skill} />
       </>}
       <SectionBody {...(ownSkills ? { style: openPlugin ? { display: "none" } : undefined, className: "directory-panel", id: `${id}-panel`, role: "tabpanel", "aria-labelledby": `${id}-${tab}` } : {})}>
       {directory ? (

@@ -212,10 +212,7 @@ export function PluginDirectory({ rows, connectors, query, kind, onOpen }: {
   return <>
     <p className="plugin-directory-scope">{t("rulesSetup.skillList.connectorScope")}</p>
     <div className="plugin-directory">{shown.map(([name, tools]) => {
-      // Only a plugin of the same tool that declares this name, and only when exactly one does: a shared name can mean another service.
-      const declaring = grouped.filter(item => item.packages.some(plugin => [...plugin.sources.keys()].some(id => tools.has(id))
-        && [...plugin.connectors].some(connector => connector.toLowerCase() === name.toLowerCase())));
-      const group = declaring.length === 1 ? declaring[0] : undefined;
+      const group = soleDeclarer(grouped, name, tools);
       const content = <><DirectoryMark name={name} connector iconPng={group?.packages.find(plugin => plugin.iconPng)?.iconPng} /><span className="plugin-directory-copy">
         <strong title={name}>{directoryName(name)}</strong>
         <span>{t("rulesSetup.skillList.configuredIn", { tool: [...tools].map(targetDisplayName).join(", ") })}
@@ -226,7 +223,14 @@ export function PluginDirectory({ rows, connectors, query, kind, onOpen }: {
     })}</div></>;
 }
 
-export function PluginView({ rows, groupKey, highlight }: { readonly rows: readonly PluginSkills[]; readonly groupKey: string; readonly highlight?: string }) {
+// The one plugin of a configuring tool that declares this connector name, or none when several do: a shared name can mean another service.
+function soleDeclarer<G extends ReturnType<typeof pluginGroups>[number]>(groups: readonly G[], name: string, tools: ReadonlySet<string>): G | undefined {
+  const declaring = groups.filter(item => item.packages.some(plugin => [...plugin.sources.keys()].some(id => tools.has(id))
+    && [...plugin.connectors].some(connector => connector.toLowerCase() === name.toLowerCase())));
+  return declaring.length === 1 ? declaring[0] : undefined;
+}
+
+export function PluginView({ rows, groupKey, highlight, connectors = [] }: { readonly rows: readonly PluginSkills[]; readonly groupKey: string; readonly highlight?: string; readonly connectors?: readonly { readonly tool: string; readonly name: string }[] }) {
   const { t } = useTranslation();
   const selected = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -250,9 +254,12 @@ export function PluginView({ rows, groupKey, highlight }: { readonly rows: reado
   const declared = [...new Map(packages.flatMap(plugin => [...plugin.connectors]).map(name => [name.toLowerCase(), name])).values()];
   const description = packages.find(plugin => plugin.description)?.description;
   const icon = packages.find(p => p.iconPng)?.iconPng;
-  // Same rule as the Connectors tab: a connector wears the plugin's icon only when no other plugin declares that name.
-  const declaredOnlyHere = (name: string) => groups.filter(item => item.packages.some(plugin =>
-    [...plugin.connectors].some(connector => connector.toLowerCase() === name.toLowerCase()))).length === 1;
+  // Same rule as the Connectors tab; a name no tool configures is judged by this plugin's own tools.
+  const ownTools = new Set(packages.flatMap(plugin => [...plugin.sources.keys()]));
+  const declaredOnlyHere = (name: string) => {
+    const configured = new Set(connectors.filter(item => item.name.toLowerCase() === name.toLowerCase()).map(item => item.tool));
+    return soleDeclarer(groups, name, configured.size ? configured : ownTools)?.key === group.key;
+  };
   return <div className="plugin-view">
     <div className="plugin-view-heading"><DirectoryMark name={first.displayName ?? first.plugin.split("@")[0]} iconPng={icon} />
       <div><h1>{label}</h1><p>{summary}</p>{description && <p>{description}</p>}</div></div>

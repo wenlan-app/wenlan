@@ -51,5 +51,5 @@
 .plugin-view-name + span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .plugin-view-tile[data-highlighted] { background: color-mix(in srgb, var(--mem-accent-indigo) 10%, transparent); }
 .plugin-view-name { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: 10px; }
-.plugin-view-name small { color: var(--mem-text-secondary); font-size: 12px; white-space: nowrap; }
+.plugin-view-name small { color: var(--mem-text-secondary); font-size: 12px; }
 .plugin-view .plugin-directory-connector strong { font-size: 15px; font-weight: 560; }
