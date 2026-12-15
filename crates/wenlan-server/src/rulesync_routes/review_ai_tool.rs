@@ -132,6 +132,8 @@ pub(super) fn token(
         &card.after,
         &card.answers,
         card.leaves_shared,
+        card.tool_only_moves,
+        card.only_changed_lines,
         files,
     ))
 }
@@ -164,25 +166,31 @@ fn reason(item: &RulesReviewItem) -> String {
     }
 }
 
-/// The lines a card's diff takes out and puts in, each side joined: shown
-/// as one changed run.
-fn diff_sides(diff: &str) -> (String, String) {
+/// The lines a card's one-hunk diff takes out and puts in, each side
+/// joined; `None` for several hunks (a move between them would read as no
+/// change) or a line hidden as `[redacted]`.
+fn diff_sides(diff: &str) -> Option<(String, String)> {
     let (mut before, mut after) = (String::new(), String::new());
     // The file names come before the first `@@`; after it a `---` line is
     // a removed line like any other.
+    let mut hunks = 0;
     for line in diff.lines().skip_while(|line| !line.starts_with("@@")) {
         if line.starts_with("@@") {
+            hunks += 1;
             continue;
         }
-        if let Some(text) = line.strip_prefix('-') {
-            before.push_str(text);
-            before.push('\n');
-        } else if let Some(text) = line.strip_prefix('+') {
-            after.push_str(text);
-            after.push('\n');
+        let (side, text) = match line.split_at_checked(1) {
+            Some(("-", text)) => (&mut before, text),
+            Some(("+", text)) => (&mut after, text),
+            _ => continue,
+        };
+        if text.starts_with("[redacted]") {
+            return None;
         }
+        side.push_str(text);
+        side.push('\n');
     }
-    (before, after)
+    (hunks == 1).then_some((before, after))
 }
 
 fn card_at(setup: &Setup, item: &RulesReviewItem) -> Result<Option<AiToolRuleReview>> {
@@ -215,11 +223,16 @@ fn card_at(setup: &Setup, item: &RulesReviewItem) -> Result<Option<AiToolRuleRev
         if item.answers.contains(&PullbackAction::Revert)
             && rulesync_layers::only_personal(base)? != scope.before
         {
-            // The shared rules moved on since the card was made, so the
-            // recorded texts no longer say what Put back does: show the
-            // card's own lines, as the Rules screen and the terminal do.
+            // The shared rules moved on since the card was made: show the
+            // card's own changed lines, which Use in all tools and Keep in
+            // the tool apply.
+            // Put back would then drop the tool's whole version, which
+            // these lines do not show: that answer stays in Wenlan.
             only_changed_lines = true;
-            diff_sides(&card.diff)
+            let Some(sides) = diff_sides(&card.diff) else {
+                return Ok(None);
+            };
+            sides
         } else {
             (scope.before.clone(), scope.after.clone())
         }
@@ -245,7 +258,12 @@ fn card_at(setup: &Setup, item: &RulesReviewItem) -> Result<Option<AiToolRuleRev
     {
         return Ok(None);
     }
-    let answers = item.answers.clone();
+    let answers: Vec<PullbackAction> = item
+        .answers
+        .iter()
+        .copied()
+        .filter(|action| !(only_changed_lines && *action == PullbackAction::Revert))
+        .collect();
     let tool_only_moves = answers.contains(&PullbackAction::ToolOnly)
         && setup
             .preview_review(&PullbackDecision {
@@ -415,7 +433,11 @@ mod tests {
     fn ux_chat_21_a_card_older_than_the_shared_rules_shows_its_own_lines() {
         let (before, after) = diff_sides(
             "--- .claude/CLAUDE.md\n+++ .claude/CLAUDE.md\n@@ -5,2 +5,1 @@\n-- Say which file.\n--- \n+- Always say which file.\n",
-        );
+        )
+        .unwrap();
+        // Two hunks, or a hidden key line, are answered in Wenlan.
+        assert!(diff_sides("@@ -1 +1 @@\n-a\n+b\n@@ -9 +9 @@\n-c\n+d\n").is_none());
+        assert!(diff_sides("@@ -1 +1 @@\n-[redacted]\n+b\n").is_none());
         assert_eq!(before, "- Say which file.\n-- \n");
         assert_eq!(after, "- Always say which file.\n");
         // A dash line could read as an underline: not asked in the box.

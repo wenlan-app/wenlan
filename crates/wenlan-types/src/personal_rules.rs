@@ -508,13 +508,9 @@ impl PersonalRulePlanChange {
     }
 }
 
-/// [`PersonalRulePlanChange::shown_lines`] for any two texts: every line
-/// taken out or put in, in its place, or `None` when a plain question cannot
-/// show the change whole and safely.
 /// The lines a rule review question shows for a tool's hand edit, as asked:
 /// in place when the texts are whole and [`shown_text_lines`] can name every
-/// spot, otherwise the
-/// one changed run as "remove:" and "add:" lines (a new heading or blank
+/// spot, otherwise the one changed run as "remove:" and "add:" lines (a new heading or blank
 /// line is fine there; where it goes is the file the person edited). `None`
 /// when a changed line could hide or shape text, or nothing changed.
 pub fn review_question_lines(before: &str, after: &str, whole_texts: bool) -> Option<Vec<String>> {
@@ -568,30 +564,16 @@ pub fn review_question_lines(before: &str, after: &str, whole_texts: bool) -> Op
     (!lines.is_empty() && !lines.iter().any(|line| names_a_path(line))).then_some(lines)
 }
 
-/// Whether a shown line names a place on this computer: a word that starts
-/// at the root or the home folder, a home variable, or a drive path. A word
-/// such as `pnpm/yarn` is not a path.
+/// Whether a shown line could name a place on this computer.
 pub fn names_a_path(line: &str) -> bool {
-    let upper = line.to_ascii_uppercase();
-    [
-        "%HOME%",
-        "%USERPROFILE%",
-        "%HOMEPATH%",
-        "%HOMEDRIVE%",
-        "$HOME",
-        "${HOME}",
-    ]
-    .iter()
-    .any(|name| upper.contains(name))
-        || line.split_whitespace().any(|word| {
-            let word = word.trim_start_matches(['@', '`', '"', '\'', '(', '[', '<']);
-            word.starts_with(['/', '~', '$', '\\'])
-                || word
-                    .get(1..3)
-                    .is_some_and(|drive| drive == ":\\" || drive == ":/")
-        })
+    // Any slash, tilde, dollar or home variable counts: a rule that only
+    // looks like one (`pnpm/yarn`) is then answered in Wenlan instead.
+    line.contains(['/', '\\', '~', '$']) || line.to_ascii_uppercase().contains('%')
 }
 
+/// [`PersonalRulePlanChange::shown_lines`] for any two texts: every line
+/// taken out or put in, in its place, or `None` when a plain question cannot
+/// show the change whole and safely.
 pub fn shown_text_lines<'a>(
     before_text: &'a str,
     after_text: &'a str,

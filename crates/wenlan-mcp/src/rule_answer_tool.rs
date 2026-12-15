@@ -317,6 +317,12 @@ fn review_question(card: &AiToolRuleReview) -> Option<String> {
             card.tool
         ));
     }
+    if card.only_changed_lines && card.leaves_shared {
+        lines.push(
+            "To put the shared rules back instead, answer on the Rules screen in Wenlan."
+                .to_string(),
+        );
+    }
     if card.tool_only_moves {
         lines.push(format!(
             "Keeping it in {} only moves your added lines below the shared rules. No line is removed.",
