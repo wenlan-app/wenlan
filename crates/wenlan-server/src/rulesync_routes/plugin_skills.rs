@@ -218,7 +218,12 @@ fn display_label(interface: &serde_json::Value) -> Option<String> {
         && title
             .chars()
             .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '·' | '.' | '_' | '-' | '&' | '+'));
-    (readable && !looks_secret(title)).then(|| title.to_owned())
+    // Letters of other scripts must not hide a key's edges from the credential check.
+    let spaced: String = title
+        .chars()
+        .map(|c| if c.is_ascii() { c } else { ' ' })
+        .collect();
+    (readable && !looks_secret(title) && !looks_secret(&spaced)).then(|| title.to_owned())
 }
 
 fn scan_one_cache(
@@ -706,7 +711,12 @@ enabled = false
         )
         .unwrap();
         assert_eq!(scan()[0]["displayName"], "savoir · MCP 試接");
-        for unsafe_name in ["https://example.com", "<b>x</b>", "My Token box"] {
+        for unsafe_name in [
+            "https://example.com",
+            "<b>x</b>",
+            "My Token box",
+            "試接sk-abcdefghijklmnopqrstuvwxyz",
+        ] {
             fs::write(
                 package.join("plugin.json"),
                 serde_json::json!({"interface": {"displayName": unsafe_name}}).to_string(),

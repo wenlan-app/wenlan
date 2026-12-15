@@ -68,7 +68,7 @@ describe("plugin directory", () => {
     expect(container).not.toHaveTextContent("openai");
     const exa = [
       { tool: "claudecode", plugin: "exa", names: ["exa-agent", "search"] },
-      { tool: "codexcli", plugin: "exa", names: ["Search"] },
+      { tool: "codexcli", plugin: "exa", names: ["Search"], skillIcons: { Search: "own-mark" } },
     ];
     rerender(<PluginDirectory rows={exa} connectors={[]} query="" kind="plugins" />);
     expect(container.querySelector("summary")).toHaveTextContent("skillsN 2");
@@ -76,6 +76,10 @@ describe("plugin directory", () => {
     rerender(<BundledSkills rows={exa} query="" tool={null} />);
     expect(screen.getAllByText("Search")).toHaveLength(1);
     expect(screen.getByText("Search").closest(".bundled-skill")).toHaveTextContent("Claude Code, Codex");
+    expect(screen.getByText("Search").closest(".bundled-skill")?.querySelector("img")).toHaveAttribute("src", "data:image/png;base64,own-mark");
+    rerender(<BundledSkills rows={exa} query="codex" tool="Codex" />);
+    expect(screen.getByText("Search").closest(".bundled-skill")).toHaveTextContent("Claude Code, Codex");
+    expect(screen.queryByText("Exa Agent")).toBeNull();
   });
   it("shows readable skill and plugin names, never raw folder ids", () => {
     const items = [{ tool: "codexcli", plugin: "remotion", names: ["codex-cli-runtime"] }];

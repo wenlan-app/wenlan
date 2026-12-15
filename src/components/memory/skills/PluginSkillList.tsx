@@ -85,13 +85,15 @@ function pluginGroups(rows: readonly PluginSkills[], includes: Includes): Plugin
       ? JSON.stringify([name, curated ? null : market])
       : JSON.stringify([(opaque ? plugin.displayName! : name).toLowerCase()]);
     const group = grouped.get(key) ?? { key, label, packages: [] };
+    // A package's own manifest name beats a fallback taken from a sibling catalog.
+    if (plugin.displayName && !group.packages.some(other => other.displayName)) group.label = label;
     group.packages.push(plugin);
     grouped.set(key, group);
   }
   return [...grouped.values()];
 }
 
-type GroupSkill = { name: string; sources: { plugin: Plugin; id: string; label: string }[] };
+type GroupSkill = { name: string; sources: { plugin: Plugin; id: string; label: string; name: string; matches: boolean }[] };
 
 /** Each skill once per plugin, names compared without case, keeping every tool and catalog that holds it. */
 function groupSkills(group: PluginGroup, query = "", tool: string | null = null): GroupSkill[] {
@@ -99,16 +101,16 @@ function groupSkills(group: PluginGroup, query = "", tool: string | null = null)
   for (const plugin of group.packages) {
     for (const [id, names] of plugin.sources) {
       const label = targetDisplayName(id);
-      if (tool && label !== tool) continue;
       for (const name of names) {
-        if (!matchesQuery(query, group.label, plugin.plugin, plugin.displayName, directoryName(plugin.plugin.split("@")[0]), label, name, directoryName(name))) continue;
+        const matches = matchesQuery(query, plugin.plugin, plugin.displayName, directoryName(plugin.plugin.split("@")[0]), label, name, directoryName(name));
         const skill = skills.get(name.toLowerCase()) ?? { name, sources: [] };
-        skill.sources.push({ plugin, id, label });
+        skill.sources.push({ plugin, id, label, name, matches });
         skills.set(name.toLowerCase(), skill);
       }
     }
   }
-  return [...skills.values()];
+  return [...skills.values()].filter(({ sources }) =>
+    sources.some(source => source.matches) && (!tool || sources.some(source => source.label === tool)));
 }
 
 const noLabel: Includes = () => "";
@@ -247,7 +249,7 @@ export function BundledSkills({ rows, query, tool }: {
     const packageIcon = group.packages.find(plugin => plugin.iconPng)?.iconPng;
     return groupSkills(group, query, tool).map(({ name, sources }) => {
       const tools = [...new Set(sources.map(source => source.label))];
-      const artwork = sources.map(({ plugin, id }) => plugin.skillIcons.get(id)?.get(name)).find(Boolean);
+      const artwork = sources.map(source => source.plugin.skillIcons.get(source.id)?.get(source.name)).find(Boolean);
       return <div className="bundled-skill" key={JSON.stringify([group.key, name.toLowerCase()])}>
         <DirectoryMark name={first.displayName ?? first.plugin.split("@")[0]} iconPng={artwork ?? packageIcon} skill fallbackFor={name} />
         <span className="plugin-directory-copy">
