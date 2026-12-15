@@ -443,7 +443,7 @@ export function SectionListPage({
   const pluginSkills = ownSkills ? heldSkills.data?.pluginSkills?.filter(row => row.names.length) : undefined;
   const showSkillList = ownSkills && (pluginSkills?.length ?? 0) + heldRows.length + localLeft.length + extraUpdates.size + teamSkillTiles.length > 0;
   const skillSearch = showSkillList ? {
-    query: skillListState.query, clear: () => skillListState.setQuery(""),
+    query: skillListState.query,
     describe: (name: string) => heldRows.find((skill) => skill.name === name)?.description ?? localLeft.find((skill) => skill.name === name)?.description,
   } : undefined;
   // The Rules header and chips count each rule once.

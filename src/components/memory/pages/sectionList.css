@@ -184,6 +184,9 @@
   height: 40px;
 }
 .directory-panel { min-width: 0; display: flex; flex-direction: column; gap: 20px; }
+/* The Skills tab starts where the Plugins and Connectors grids start. */
+.directory-panel:has(.skills-list) { padding-top: 12px; }
+.directory-panel:has(.skills-list) .rules-need-list { margin-top: -2px; }
 .directory-panel .skills-list-tile { border: 0; background: transparent; }
 /* Keep a long review queue from pushing search and the skills off screen. */
 .directory-panel .rules-need-list { max-height: max(240px, 30dvh); overflow-y: auto; padding: 2px; }

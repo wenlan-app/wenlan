@@ -492,7 +492,8 @@ describe("UX-SKILL-42: the Skills page", () => {
     ]);
     // Two skills only Claude Code has are counted and listed, and ask nothing.
     expect(await screen.findByRole("button", { name: "All · 39", pressed: true })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeInTheDocument();
+    // Like Plugins and Connectors, the tab starts at its filters: no tools line and no pill.
+    expect(screen.queryByText(/Used by|needs? you$/)).toBeNull();
     // Nothing from Rules: no plan, no Spaces, no deleted rules file, no tool rows.
     expect(list).not.toHaveTextContent(/proposes new rules|Spaces|rules file|Needs review/);
     expect(screen.queryByText(/changes are waiting for you/)).toBeNull();
@@ -606,7 +607,6 @@ describe("UX-SKILL-42: the Skills page", () => {
     const allTitles = () => [...document.querySelectorAll(".rules-need-title")].map((title) => title.textContent);
     const before = allTitles();
     expect(before).toContain("New skill: Ship");
-    const pill = screen.getByText(/\d+ needs? you$/).textContent;
     const box = screen.getByRole("searchbox", { name: "Search skills" });
     expect(box.closest(".directory-header")).toBeTruthy();
     await userEvent.type(box, "ship");
@@ -618,8 +618,6 @@ describe("UX-SKILL-42: the Skills page", () => {
     await userEvent.type(box, "harness-retro");
     await waitFor(() => expect(allTitles()).toEqual(["Claude Code changed the skill Harness retro"]));
     expect(openSkill("harness-retro")).toBeVisible();
-    // The pill still counts everything that waits.
-    expect(screen.getByText(/\d+ needs? you$/).textContent).toBe(pill);
     await userEvent.clear(box);
     await userEvent.type(box, "zzz");
     await waitFor(() => expect(allTitles()).toEqual([]));
@@ -727,7 +725,6 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
       return { ...list, updated: (list.updated ?? []).map((line) => ({ ...line, name: line.name === "verify-agent-harness" ? "brainstorming" : "changelog", at: Date.now() / 1000 })), sent: (list.sent ?? []).map((line) => ({ ...line, at: Date.now() / 1000 })) };
     });
     await needList();
-    expect(await screen.findByText("Wenlan updated 3 skills today")).toBeInTheDocument();
     const tile = await waitFor(() => {
       const found = document.querySelector<HTMLElement>('[data-updated="brainstorming"]');
       if (!found) throw new Error("no updated tile");
@@ -817,21 +814,6 @@ describe("UX-SKILL-42, UX-SKILL-41: new versions on the Skills page", () => {
     const row = rowOf(list, "updates");
     expect(row).toHaveFocus();
     expect(line(row, "orca-cli")).toBeVisible();
-  });
-
-  it("UX-SKILL-43: the quiet update count is singular and disappears when empty", async () => {
-    const fixture = createOwnerRulesFixture();
-    let empty = false;
-    mount(async (command, args, web) => {
-      const result = await fixture(command, args, web);
-      if (command !== "rules_setup_review_list") return result;
-      const list = result as RulesReviewList;
-      return { ...list, updated: empty ? [] : (list.updated ?? []).slice(0, 1).map((line) => ({ ...line, name: "brainstorming", at: Date.now() / 1000 })), sent: [] };
-    });
-    expect(await screen.findByText("Wenlan updated 1 skill today")).toBeVisible();
-    empty = true;
-    await userEvent.click(screen.getByRole("button", { name: "Undo the update of brainstorming" }));
-    await waitFor(() => expect(screen.queryByText(/Wenlan updated .* skill/)).toBeNull());
   });
 
   it("UX-SKILL-44: a sent command keeps Undo even when a skill has the same name", async () => {
