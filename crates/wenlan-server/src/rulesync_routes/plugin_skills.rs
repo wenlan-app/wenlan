@@ -257,7 +257,10 @@ fn safe_description(value: &str, max_bytes: usize) -> Option<String> {
         let cut = line[..end]
             .rfind(' ')
             .map_or(&line[..end], |space| &line[..space]);
-        format!("{}…", cut.trim_end_matches([' ', ',', '—']))
+        format!(
+            "{}…",
+            cut.trim_end_matches([' ', ',', '—', '.', '-', ';', ':'])
+        )
     } else {
         line.to_owned()
     };
