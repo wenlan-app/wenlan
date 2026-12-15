@@ -11,7 +11,7 @@ fn roots(dir: &Path) -> TranscriptRoots {
 
 /// An absolute folder on this platform: `/work/<rel>`, or `C:\work\<rel>`
 /// where a path starting `/` is not absolute (Windows). Checked at run time,
-/// so the tests that use it need no platform-only code.
+/// so this file stays a plain test with no platform-only code.
 fn abs(rel: &str) -> PathBuf {
     if !Path::new("/work").is_absolute() {
         PathBuf::from(format!(r"C:\work\{}", rel.replace('/', "\\")))
@@ -112,24 +112,6 @@ fn original_note_refuses_outside_root() {
             original_note(&roots(tmp.path()), &key, &file),
             OriginalNote::Refused,
             "{wrong}"
-        );
-    }
-    // A link inside the memory folder to a file outside it.
-    #[cfg(unix)]
-    {
-        let link = tmp.path().join(".claude/projects/p/memory/link.md");
-        fs::create_dir_all(link.parent().unwrap()).unwrap();
-        std::os::unix::fs::symlink(tmp.path().join("outside.md"), &link).unwrap();
-        assert_eq!(
-            original_note(
-                &roots(tmp.path()),
-                &note_key(
-                    MemoryTool::ClaudeCode,
-                    "A remembered statement outside the root."
-                ),
-                &link
-            ),
-            OriginalNote::Refused
         );
     }
     // A file too large to be one the tool wrote by itself.

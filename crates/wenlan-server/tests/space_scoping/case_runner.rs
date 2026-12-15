@@ -51,6 +51,11 @@ pub const WAVE_2_RECORDS: &[ExpectedContract] = &[
     ),
     header_gate(
         Method::Get,
+        "/api/memory/{id}/whole",
+        SelectionGate::SingleId404,
+    ),
+    header_gate(
+        Method::Get,
         "/api/memory/by-ids",
         SelectionGate::BatchFiltered,
     ),
@@ -282,7 +287,7 @@ pub fn assert_wave_2_records_catalog_contract() {
         .iter()
         .map(|case| (case.method, case.path))
         .collect::<BTreeSet<_>>();
-    assert_eq!(keys.len(), 14, "Wave 2 records must contain 14 unique keys");
+    assert_eq!(keys.len(), 15, "Wave 2 records must contain 15 unique keys");
 
     for expected in WAVE_2_RECORDS {
         let actual = route(expected.method, expected.path).expect("cataloged Wave 2 route");
@@ -457,7 +462,8 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // routes, and Undo of a Bring in adds one more; locking and unlocking a team rule add two. An AI tool and a web app taking
     // back their own waiting skill suggestions add two more. A rule review
     // listed and answered in the AI tool's question box adds two more.
-    assert_eq!(rows.len(), 235);
+    // Reading one memory whole adds one scoped reader.
+    assert_eq!(rows.len(), 236);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
@@ -468,7 +474,7 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
         rows.iter()
             .filter(|row| row.scope_binding != ScopeBinding::Global)
             .count(),
-        123
+        124
     );
     assert_eq!(
         rows.iter()
