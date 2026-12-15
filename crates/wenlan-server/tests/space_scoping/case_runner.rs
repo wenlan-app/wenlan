@@ -455,13 +455,14 @@ pub fn assert_wave_4_knowledge_catalog_contract() {
     // a teammate's skill offer, taking one back and the owner's decision
     // add three more. Sharing a skill across tools adds three Global
     // routes, and Undo of a Bring in adds one more; locking and unlocking a team rule add two. An AI tool and a web app taking
-    // back their own waiting skill suggestions add two more.
-    assert_eq!(rows.len(), 233);
+    // back their own waiting skill suggestions add two more. A rule review
+    // listed and answered in the AI tool's question box adds two more.
+    assert_eq!(rows.len(), 235);
     assert_eq!(
         rows.iter()
             .filter(|row| row.scope_binding == ScopeBinding::Global)
             .count(),
-        110
+        112
     );
     assert_eq!(
         rows.iter()
