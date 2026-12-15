@@ -520,7 +520,7 @@ const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &[
 /// then by `offer_team_rule_change`'s (403),
 /// then by `offer_team_skill_change`'s (363), `ai_memory`'s (84),
 /// and `decide_held_memory`'s (61), then by `withdraw_skill`'s (214),
-/// then by `read_memory`'s (99).
+/// then by `read_memory`'s (101).
 #[cfg(test)]
 const DESCRIPTION_BUDGET_CHARS: usize = 25182;
 const QUERY_ONLY_REFUSAL_MESSAGE: &str =
@@ -6958,7 +6958,12 @@ impl WenlanMcpServer {
             )]));
         };
         let mut output = format!("{}\n\n{}", memory.title, memory.content);
-        if let Some(note) = response.note {
+        // A tool's own note is read only for a caller on this computer; over
+        // a network connection Wenlan's copy is all that is sent.
+        if let Some(note) = response
+            .note
+            .filter(|_| self.transport == TransportMode::Stdio)
+        {
             use wenlan_types::responses::ToolNoteState;
             let name = &note.tool_name;
             let mut show_file = false;
@@ -6976,7 +6981,7 @@ impl WenlanMcpServer {
                 output.push_str("\n\n");
                 output.push_str(&message);
             }
-            if show_file && self.transport == TransportMode::Stdio {
+            if show_file {
                 output.push_str(&format!("\nFile: {}", note.file));
             }
         }
@@ -16043,7 +16048,8 @@ mod tests {
             None,
         );
         let remote_text = text_of(&remote.read_memory_impl("mem_2").await.unwrap());
-        assert!(remote_text.contains("full original"), "{remote_text}");
+        assert!(remote_text.contains("Title\n\ncopy"), "{remote_text}");
+        assert!(!remote_text.contains("full original"), "{remote_text}");
         assert!(!remote_text.contains("/private/note"), "{remote_text}");
         Mock::given(method("GET")).and(path("/api/memory/mem_3/whole"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({

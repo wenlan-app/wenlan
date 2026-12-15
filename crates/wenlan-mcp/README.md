@@ -76,7 +76,7 @@ queue.
 | `list_entities` | Find existing topics by name, alias, Space and lifecycle status |
 | `read_entity` | Read a topic's identity, observations and current relations |
 | `list_pages` | List wiki pages (id, title, summary, Space, status, last modified, creation kind, source count, review lock) to browse what exists. |
-| `read_memory` | Read a memory in full using its source ID from recall; for a copied AI-tool note, also reports the original note’s current state. |
+| `read_memory` | Read a memory in full using its source ID from recall; for a copied AI-tool note, also reports the original note’s current state (the note itself only to a caller on this computer). |
 | `read_page` | Read one wiki page in full, including its version and review lock, together with the source memories it cites, the notes it relies on (`basis`), the code it relies on (`code_basis`), plain links that changed (`linked_changed`), and, with `map: true`, its mind map as a small text tree with a link that opens it in Wenlan. |
 | `read_space_rules` | Read the working rules for one Space, with source page titles and rule ids. A rule the person asked to be saved says which tool it was saved from. |
 | `read_personal_rules` | Read shared personal rules, one named tool's overlay, or the read-when-needed rules (list them, or read one by name) from the Wenlan store. Choose the layer explicitly; local stdio only. |
