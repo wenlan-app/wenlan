@@ -170,7 +170,7 @@ describe("UX-SKILL-42: the Skills page", () => {
     });
     const user = userEvent.setup();
     await user.click(await screen.findByRole("button", { name: /Forecast.*Weather/ }));
-    expect(screen.getByText("Forecast", { selector: ".plugin-view-tile strong" }).parentElement).toHaveAttribute("data-highlighted", "true");
+    expect(screen.getByText("Forecast", { selector: ".plugin-view-tile strong" }).closest(".plugin-view-tile")).toHaveAttribute("data-highlighted", "true");
     await user.click(screen.getByRole("button", { name: "← Skills" }));
     expect(screen.getByRole("tab", { name: "Skills", selected: true })).toBeVisible();
     await user.click(screen.getByRole("tab", { name: "Connectors" }));

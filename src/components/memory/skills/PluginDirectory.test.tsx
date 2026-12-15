@@ -87,6 +87,21 @@ describe("plugin directory", () => {
     rerender(<PluginDirectory rows={plugins} connectors={[{ tool: "codexcli", name: "Exa" }]} query="" kind="connectors" onOpen={open} />);
     expect(screen.queryByRole("button")).toBeNull();
   });
+  it("gives a connector its plugin's icon only when that one plugin declares it", () => {
+    const iconPng = "iVBORw0KGgo=";
+    const one: { tool: string; plugin: string; names: string[]; connectors: string[]; iconPng?: string }[] = [{ tool: "claudecode", plugin: "exa", names: ["search"], connectors: ["exa"], iconPng }];
+    const src = (c: Element) => [...c.querySelectorAll(".plugin-directory-mark img")].map(img => img.getAttribute("src"));
+    const keyOf = (rows: typeof one) => { const open = vi.fn(); const view = render(<PluginDirectory rows={rows} connectors={[]} query="exa" kind="plugins" onOpen={open} />); fireEvent.click(view.container.querySelector("button")!); view.unmount(); return open.mock.calls[0][0] as string; };
+    const { container, rerender } = render(<PluginDirectory rows={one} connectors={[{ tool: "claudecode", name: "exa" }]} query="" kind="connectors" />);
+    expect(src(container)).toEqual(["data:image/png;base64," + iconPng]);
+    rerender(<PluginView rows={one} groupKey={keyOf(one)} />);
+    expect(src(container)).toEqual(["data:image/png;base64," + iconPng, "data:image/png;base64," + iconPng]);
+    const two = [...one, { tool: "claudecode", plugin: "other", names: ["x"], connectors: ["Exa"] }];
+    rerender(<PluginDirectory rows={two} connectors={[{ tool: "claudecode", name: "exa" }]} query="" kind="connectors" />);
+    expect(src(container)).toEqual([]);
+    rerender(<PluginView rows={two} groupKey={keyOf(two)} />);
+    expect(src(container)).toEqual(["data:image/png;base64," + iconPng]);
+  });
   it("ux_skill_42_readable_names_keep_short_terms_capitalized", () => {
     expect(directoryName("ai-sdk-cdn-cli-mcp-api-ui-ux-seo-ci-url-css-html-pdf-sql-llm-gpt")).toBe("AI SDK CDN CLI MCP API UI UX SEO CI URL CSS HTML PDF SQL LLM GPT");
   });

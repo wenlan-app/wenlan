@@ -216,7 +216,7 @@ export function PluginDirectory({ rows, connectors, query, kind, onOpen }: {
       const declaring = grouped.filter(item => item.packages.some(plugin => [...plugin.sources.keys()].some(id => tools.has(id))
         && [...plugin.connectors].some(connector => connector.toLowerCase() === name.toLowerCase())));
       const group = declaring.length === 1 ? declaring[0] : undefined;
-      const content = <><DirectoryMark name={name} connector /><span className="plugin-directory-copy">
+      const content = <><DirectoryMark name={name} connector iconPng={group?.packages.find(plugin => plugin.iconPng)?.iconPng} /><span className="plugin-directory-copy">
         <strong title={name}>{directoryName(name)}</strong>
         <span>{t("rulesSetup.skillList.configuredIn", { tool: [...tools].map(targetDisplayName).join(", ") })}
           {group && " · " + t("rulesSetup.skillList.fromPlugin", { name: group.label })}</span>
@@ -235,7 +235,8 @@ export function PluginView({ rows, groupKey, highlight }: { readonly rows: reado
     selected.current?.focus({ preventScroll: true });
   }, [highlight]);
   const includes: Includes = (name) => name ? t("rulesSetup.skillList.pluginIncludes", { name }) : t("rulesSetup.skillList.unnamedPlugin");
-  const group = pluginGroups(rows, includes).find(item => item.key === groupKey);
+  const groups = pluginGroups(rows, includes);
+  const group = groups.find(item => item.key === groupKey);
   if (!group) return null;
   const { packages, label } = group;
   const first = packages[0];
@@ -248,21 +249,27 @@ export function PluginView({ rows, groupKey, highlight }: { readonly rows: reado
   const allTools = new Set(skills.flatMap(skillTools));
   const declared = [...new Map(packages.flatMap(plugin => [...plugin.connectors]).map(name => [name.toLowerCase(), name])).values()];
   const description = packages.find(plugin => plugin.description)?.description;
+  const icon = packages.find(p => p.iconPng)?.iconPng;
+  // Same rule as the Connectors tab: a connector wears the plugin's icon only when no other plugin declares that name.
+  const declaredOnlyHere = (name: string) => groups.filter(item => item.packages.some(plugin =>
+    [...plugin.connectors].some(connector => connector.toLowerCase() === name.toLowerCase()))).length === 1;
   return <div className="plugin-view">
-    <div className="plugin-view-heading"><DirectoryMark name={first.displayName ?? first.plugin.split("@")[0]} iconPng={packages.find(p => p.iconPng)?.iconPng} />
+    <div className="plugin-view-heading"><DirectoryMark name={first.displayName ?? first.plugin.split("@")[0]} iconPng={icon} />
       <div><h1>{label}</h1><p>{summary}</p>{description && <p>{description}</p>}</div></div>
     {skills.length > 0 && <section><h2>{t("sidebar.skills")}</h2><div className="plugin-directory">{skills.map(skill => {
       const isSelected = skill.name.toLowerCase() === highlight?.toLowerCase();
       const detail = skill.sources.map(source => source.plugin.skillDescriptions.get(source.name.toLowerCase())).find(Boolean);
       return <div ref={isSelected ? selected : undefined} tabIndex={isSelected ? -1 : undefined} data-highlighted={isSelected || undefined} className="plugin-view-tile" key={skill.name.toLowerCase()}>
-        <strong>{readableName(skill.name)}</strong>{detail && <span>{detail}</span>}
-        {skillTools(skill).length < allTools.size && <span>{t("rulesSetup.skillList.tagOnly", { name: skillTools(skill).join(", ") })}</span>}
+        <span className="plugin-view-name"><strong>{readableName(skill.name)}</strong>
+          {skillTools(skill).length < allTools.size && <small>{t("rulesSetup.skillList.tagOnly", { name: skillTools(skill).join(", ") })}</small>}</span>
+        {detail && <span>{detail}</span>}
       </div>;
     })}</div></section>}
-    {declared.length > 0 && <section><h2>{t("sections.connectors")}</h2><div className="plugin-directory">{declared.map(name => <div className="plugin-view-tile" key={name.toLowerCase()}><strong>{directoryName(name)}</strong></div>)}</div></section>}
+    {declared.length > 0 && <section><h2>{t("sections.connectors")}</h2><div className="plugin-directory">{declared.map(name => <div className="plugin-directory-entry plugin-directory-connector" key={name.toLowerCase()}>
+      <DirectoryMark name={name} connector iconPng={declaredOnlyHere(name) ? icon : undefined} /><span className="plugin-directory-copy"><strong title={name}>{directoryName(name)}</strong></span></div>)}</div></section>}
     {sources.length > 0 && <section><h2>{t("rulesSetup.skillList.pluginSources")}</h2>{sources.length > 1 && <p className="plugin-view-description">{t("rulesSetup.skillList.pluginEvidence")}</p>}
-      <div className="plugin-directory">{sources.map(({ plugin, id, market, enabled }) => <div className="plugin-view-tile" key={JSON.stringify([plugin, id])}>
-        <strong>{t(statusKey(enabled), { tool: targetDisplayName(id) })}</strong>{market && <span>{directoryName(market)}</span>}
+      <div className="plugin-directory">{sources.map(({ plugin, id, market, enabled }) => <div className="plugin-directory-entry plugin-directory-connector" key={JSON.stringify([plugin, id])}>
+        <DirectoryMark name={id} /><span className="plugin-directory-copy"><strong>{t(statusKey(enabled), { tool: targetDisplayName(id) })}</strong>{market && <span>{directoryName(market)}</span>}</span>
       </div>)}</div></section>}
   </div>;
 }
