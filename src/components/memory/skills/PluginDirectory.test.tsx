@@ -80,6 +80,11 @@ describe("plugin directory", () => {
     rerender(<BundledSkills rows={exa} query="codex" tool="Codex" />);
     expect(screen.getByText("Search").closest(".bundled-skill")).toHaveTextContent("Claude Code, Codex");
     expect(screen.queryByText("Exa Agent")).toBeNull();
+    const siblings = [
+      { tool: "codexcli", plugin: "app-0123456789abcdef01234567@openai-curated", displayName: "Acme", names: ["draft"] },
+      { tool: "codexcli", plugin: "app-0123456789abcdef01234567@openai-bundled", names: ["draft"] },
+    ];
+    expect(bundledCount(siblings, "Acme draft")).toBe(1);
   });
   it("shows readable skill and plugin names, never raw folder ids", () => {
     const items = [{ tool: "codexcli", plugin: "remotion", names: ["codex-cli-runtime"] }];

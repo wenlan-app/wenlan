@@ -102,7 +102,7 @@ function groupSkills(group: PluginGroup, query = "", tool: string | null = null)
     for (const [id, names] of plugin.sources) {
       const label = targetDisplayName(id);
       for (const name of names) {
-        const matches = matchesQuery(query, plugin.plugin, plugin.displayName, directoryName(plugin.plugin.split("@")[0]), label, name, directoryName(name));
+        const matches = matchesQuery(query, ...group.packages.map(other => other.displayName), plugin.plugin, directoryName(plugin.plugin.split("@")[0]), label, name, directoryName(name));
         const skill = skills.get(name.toLowerCase()) ?? { name, sources: [] };
         skill.sources.push({ plugin, id, label, name, matches });
         skills.set(name.toLowerCase(), skill);
