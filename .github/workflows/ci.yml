@@ -1611,9 +1611,9 @@ jobs:
       # 2026-12-01, and on 2026-12-02 PR #1466's queue runs twice, PR #1467's
       # once and a main push. The 20-minute step stop below did not fire on
       # the later ones, so the runner is gone before then. ci-runner-retry
-      # re-runs or re-queues such a run. The cause is not known: record
-      # memory, disk and load on every run (scripts/ci-vitals.sh) so the runs
-      # that survive show how close the machine comes.
+      # re-runs such a PR or main run. Memory is the cause: the build now runs
+      # in its own capped memory group (scripts/ci-capped-build.sh), and every
+      # run still records memory, disk and load (scripts/ci-vitals.sh).
       # Measured 2026-12-02 on a passing run (46860733063): free memory fell
       # to 1.2 GB and free swap to 4 MB, with one rustc at 8.5 GB and two more
       # above 3 GB. The runner has 16 GB and about 4 GB of swap, so a slightly
@@ -1970,7 +1970,8 @@ jobs:
         id: rust-cache-check
         shell: bash
         run: |
-          if [ -d target ]; then
+          # target/debug, not target: the macOS OpenSSL check makes target.
+          if [ -d target/debug ]; then
             echo "retry=false" >> "$GITHUB_OUTPUT"
           else
             echo "Nothing was restored; asking the cache again in 60 seconds."

@@ -32,6 +32,9 @@ else
   exec "$@"
 fi
 
+# sccache runs rustc from its server: restart the server inside the group,
+# or the compilers would run outside it.
+sccache --stop-server >/dev/null 2>&1 || true
 status=0
 "$@" || status=$?
 # How often the cap held the build back, and its peak, for the next reader.

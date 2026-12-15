@@ -15,7 +15,7 @@ outputs:
 runs:
   using: composite
   steps:
-    # The key changes with the toolchain and third-party dependencies only.
+    # The key changes with the installed rustc and third-party dependencies only.
     # Workspace crates (and so a version bump) are left out on purpose: their
     # objects come from the GitHub cache level behind this folder.
     - name: Compute the compiler cache key
@@ -30,7 +30,7 @@ runs:
         print(hashlib.sha256("[[package]]".join(third_party).encode()).hexdigest()[:16])
         PY
         )
-        toolchain=$(sha256sum rust-toolchain.toml | cut -c1-8)
+        toolchain=$(rustc -vV | sha256sum | cut -c1-8)
         echo "prefix=sccache-linux-v1-${toolchain}-" >> "$GITHUB_OUTPUT"
         echo "key=sccache-linux-v1-${toolchain}-${deps}" >> "$GITHUB_OUTPUT"
     - name: Restore the compiler cache folder
@@ -50,7 +50,7 @@ runs:
         mkdir -p "$HOME/.cache/sccache-ci"
         {
           echo "SCCACHE_DIR=$HOME/.cache/sccache-ci"
-          echo "SCCACHE_CACHE_SIZE=6G"
+          echo "SCCACHE_CACHE_SIZE=2G"
           echo "SCCACHE_MULTILEVEL_CHAIN=disk,gha"
         } >> "$GITHUB_ENV"
         du -sh "$HOME/.cache/sccache-ci" || true
