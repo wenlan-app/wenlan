@@ -3,6 +3,7 @@ import { useEffect, useState } from "react";
 import { useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { getRulesSetupStatus, getRulesSetupReview, getRulesSkillUpdates, type RulesReviewItem, type RulesReviewList, type RulesSetupStatus } from "../../../lib/tauri";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
+import { usePersonReadRefused } from "../../../web/NotConnectedNote";
 import { useScope } from "../team/scope";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "./FindSkillsView";
 
@@ -87,24 +88,22 @@ function useStatusQuery(enabled: boolean, { quiet = false }: StatusReadOptions =
     refetchOnWindowFocus: quiet ? false : "always",
     ...BUSY_RETRY,
   });
-  return { on, status };
+  return { on, status, refused: usePersonReadRefused(status.error) };
 }
 
 export function useRulesSetup(enabled = true, options?: StatusReadOptions): RulesSetupStatus | undefined {
-  const { on, status } = useStatusQuery(enabled, options);
-  // A busy refresh keeps the last answer: it never reads as no setup. A refresh
-  // that failed for another reason keeps it too, but says so
-  // (useRulesSetupRead), and the page does not act on it.
-  if (!on || status.data === undefined) return undefined;
+  const { on, status, refused } = useStatusQuery(enabled, options);
+  // Keep the last answer on a failed refresh unless this tab lost access.
+  if (!on || refused || status.data === undefined) return undefined;
   return status.data.enabled ? status.data : undefined;
 }
 
 /** Where the setup status read stands ({@link ReadHealth}), whether any answer
  *  is on screen, and Try again. */
-export function useRulesSetupRead(enabled = true, options?: StatusReadOptions): { health: ReadHealth; hasData: boolean; loading: boolean; retry: () => void } {
-  const { on, status } = useStatusQuery(enabled, options);
+export function useRulesSetupRead(enabled = true, options?: StatusReadOptions): { health: ReadHealth; refused: boolean; hasData: boolean; loading: boolean; retry: () => void } {
+  const { on, status, refused } = useStatusQuery(enabled, options);
   return {
-    health: on ? readHealth(status) : "ok", hasData: status.data !== undefined,
+    health: on ? readHealth(status) : "ok", refused, hasData: !refused && status.data !== undefined,
     // The first read is still on its way: nothing is known yet, so nothing reads as empty.
     loading: on && status.data === undefined && !status.isError,
     retry: () => void status.refetch(),

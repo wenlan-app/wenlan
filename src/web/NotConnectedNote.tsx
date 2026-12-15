@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { isWebBuild } from "./runtime";
 import { isTeamMemberMode } from "./team";
@@ -7,6 +7,12 @@ import "./notConnected.css";
 
 const COMMAND = "wenlan open";
 const SPLIT = "\u0000";
+const NotConnectedContext = createContext(false);
+
+/** The frame already explains a person-only read refused in this tab. */
+export function usePersonReadRefused(error: unknown): boolean {
+  return useContext(NotConnectedContext) && error instanceof Error && "status" in error && error.status === 422;
+}
 
 /**
  * Whether this tab of the owner's web build is known not to count as the
@@ -67,7 +73,7 @@ export function WebFrame({ children }: { readonly children: ReactNode }) {
       className="w-screen min-h-screen bg-[var(--bg-secondary)]"
     >
       {notConnected && <NotConnectedNote />}
-      {children}
+      <NotConnectedContext.Provider value={notConnected}>{children}</NotConnectedContext.Provider>
     </div>
   );
 }

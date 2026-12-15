@@ -288,9 +288,11 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
           return menuSlot ? createPortal(more, menuSlot) : more;
         })()}
       </div>
-      {rulesPage && status.mcp_key_notices?.map((notice, index) => (
-        <p className="rules-setup-status" key={index}>{notice}</p>
-      ))}
+      {/* One short line however many there are; opening it says which, and how to share each. */}
+      {rulesPage && !!status.mcp_key_notices?.length && <details className="rules-setup-status rules-setup-key-notices">
+        <summary>{t("rulesSetup.keyNotices", { count: status.mcp_key_notices.length })}</summary>
+        {status.mcp_key_notices.map((notice, index) => <p key={index}>{notice}</p>)}
+      </details>}
       {showTools && <div className="rules-setup-tools-detail">
         <RulesToolsHeader delivers setupOnly quiet onSkills={onSkills} reviewCount={pill} onReview={openReview} opensSkills={onlySkills} />
         {lastCheck && <p className="rules-setup-status">{t("rulesSetup.lastCheck", { date: new Intl.DateTimeFormat(i18n.resolvedLanguage, {

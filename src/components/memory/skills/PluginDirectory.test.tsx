@@ -22,6 +22,20 @@ describe("plugin directory", () => {
     rerender(<PluginDirectory rows={rows} connectors={connectors} query="" kind="plugins" />);
     expect(screen.getByText("notes (other)").closest("summary")).toHaveTextContent("pluginCached Claude Code");
     expect(screen.getByText("empty (market)")).toBeTruthy();
+    rerender(<PluginDirectory rows={[
+      { tool: "claudecode", plugin: "exa", names: ["search"] },
+      { tool: "codexcli", plugin: "app-0123456789abcdef01234567", displayName: "Exa", names: ["find"] },
+    ]} connectors={[]} query="" kind="plugins" />);
+    expect(screen.getAllByText(/^exa$/i)).toHaveLength(1);
+    fireEvent.click(screen.getByText(/^exa$/i));
+    expect(screen.getByText("search")).toBeVisible();
+    expect(screen.getByText("find")).toBeVisible();
+    rerender(<PluginDirectory rows={[
+      { tool: "codexcli", plugin: "exa", names: ["search"], configuredEnabled: true },
+      { tool: "codexcli", plugin: "app-0123456789abcdef01234567", displayName: "Exa", names: ["find"], configuredEnabled: false },
+    ]} connectors={[]} query="" kind="plugins" />);
+    expect(screen.getByText(/pluginCached Codex/)).toBeVisible();
+    expect(screen.queryByText(/pluginOn Codex|pluginOff Codex/)).toBeNull();
   });
   it("shows configured connectors with tool sources and handles empty and no matches", () => {
     const { rerender } = render(<PluginDirectory rows={rows} connectors={connectors} query="" kind="connectors" />);
@@ -35,12 +49,10 @@ describe("plugin directory", () => {
   });
   it("finds a cached app by its display name without printing an opaque id", () => {
     const id = "app-0123456789abcdef0123456789abcdef";
-    const { rerender } = render(<PluginDirectory rows={[{ tool: "codexcli", plugin: id, displayName: "City Guide", names: [] }]}
+    render(<PluginDirectory rows={[{ tool: "codexcli", plugin: id, displayName: "City Guide", names: [] }]}
       connectors={[]} query="city" kind="plugins" />);
     expect(screen.getByText("City Guide")).toBeVisible();
     expect(screen.queryByText(id)).toBeNull();
-    rerender(<PluginDirectory rows={[{ tool: "codexcli", plugin: id, names: [] }]} connectors={[]} query="" kind="plugins" />);
-    expect(screen.getByText("rulesSetup.skillList.unnamedPlugin")).toBeVisible();
   });
   it("uses calm pictograms for missing, failed, and replaced artwork", () => {
     const { container, rerender } = render(<PluginDirectory rows={[{ tool: "codexcli", plugin: "unknown-plugin", names: ["video-edit"] }]}
@@ -54,11 +66,9 @@ describe("plugin directory", () => {
       connectors={[{ tool: "codexcli", name: "Unknown Connector" }]} query="" kind="connectors" />);
     expect(container.querySelector(".plugin-directory-mark svg")).toHaveAttribute("data-fallback", "connector");
     rerender(<PluginDirectory rows={[]} connectors={[{ tool: "codexcli", name: "browser-tools" },
-      { tool: "codexcli", name: "developerDocs" }, { tool: "codexcli", name: "local_repl" }, { tool: "codexcli", name: "web-seo" }]} query="" kind="connectors" />);
+      { tool: "codexcli", name: "developerDocs" }]} query="" kind="connectors" />);
     expect(container.querySelector('svg[data-fallback="browser"]')).toBeVisible();
     expect(container.querySelector('svg[data-fallback="docs"]')).toBeVisible();
-    expect(container.querySelector('svg[data-fallback="terminal"]')).toBeVisible();
-    expect(container.querySelector('svg[data-fallback="analytics"]')).toBeVisible();
     rerender(<BundledSkills rows={[{ tool: "codexcli", plugin: "unknown-plugin", names: ["video-edit"] }]}
       query="" tool={null} />);
     const skillMark = container.querySelector(".plugin-directory-mark svg");

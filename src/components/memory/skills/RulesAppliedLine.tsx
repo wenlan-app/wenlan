@@ -53,17 +53,35 @@ export function showRulesAppliedAgain() {
   window.dispatchEvent(new Event(AGAIN_EVENT));
 }
 
-/** One line for everything Wenlan stopped sending, with every change's id. */
-type ShownLine = AppliedChangeLine & { readonly ids: readonly string[] };
+/** Keep the original changes for the told-once check and Undo. */
+type ShownLine = AppliedChangeLine & { readonly changes: readonly AppliedChangeLine[] };
 
 function oneLinePerKind(lines: readonly AppliedChangeLine[]): ShownLine[] {
-  const takenOut = lines.filter((line) => line.kind === "taken_out" && !line.waiting && (line.from ?? "pages") === "pages");
-  const rest: ShownLine[] = lines.filter((line) => !takenOut.includes(line)).map((line) => ({ ...line, ids: [line.id] }));
+  const takenOut: AppliedChangeLine[] = [];
+  const changed = new Map<string, AppliedChangeLine[]>();
+  const rest: ShownLine[] = [];
+  for (const line of lines) {
+    if (line.kind === "taken_out" && !line.waiting && (line.from ?? "pages") === "pages") {
+      takenOut.push(line);
+      continue;
+    }
+    const changes = [line];
+    if (line.kind === "changed" && !line.waiting) {
+      const by = line.by ?? "";
+      const group = changed.get(by);
+      if (group) {
+        group.push(line);
+        continue;
+      }
+      changed.set(by, changes);
+    }
+    rest.push({ ...line, changes });
+  }
   if (!takenOut.length) return rest;
   const merged: ShownLine = {
     ...takenOut[0],
     id: takenOut.map((line) => line.id).join("+"),
-    ids: takenOut.map((line) => line.id),
+    changes: takenOut,
     count: takenOut.reduce((sum, line) => sum + line.count, 0),
     texts: takenOut.flatMap((line) => line.texts ?? []),
   };
@@ -71,7 +89,7 @@ function oneLinePerKind(lines: readonly AppliedChangeLine[]): ShownLine[] {
 }
 
 export function RulesAppliedLine({ lines, onUndone }: { readonly lines: readonly AppliedChangeLine[]; readonly onUndone?: () => void }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
   const [seen, setSeen] = useState<ReadonlySet<string>>(new Set());
@@ -86,18 +104,19 @@ export function RulesAppliedLine({ lines, onUndone }: { readonly lines: readonly
   }, []);
   const shown = useMemo(() => oneLinePerKind(lines.filter((line) => line.waiting || !shownBefore.has(line.id))), [lines, shownBefore]);
   useEffect(() => {
-    const fresh = shown.flatMap((line) => line.waiting ? [] : line.ids);
+    const fresh = shown.flatMap((line) => line.waiting ? [] : line.changes.map((change) => change.id));
     if (fresh.length) rememberSeen(fresh);
   }, [shown]);
   if (!shown.length && !note) return null;
 
-  async function undo(line: ShownLine) {
+  async function undo(changes: readonly AppliedChangeLine[]) {
     if (busy) return;
+    const [line] = changes;
     setBusy(line.id);
     setNote(null);
     try {
       let done = { count: 0, kept: 0 };
-      for (const id of line.ids) {
+      for (const { id } of changes) {
         const one = await undoRulesApplied(id);
         done = { count: done.count + one.count, kept: done.kept + (one.kept ?? 0) };
       }
@@ -120,22 +139,33 @@ export function RulesAppliedLine({ lines, onUndone }: { readonly lines: readonly
     }
   }
 
+  const dateTime = new Intl.DateTimeFormat(i18n.resolvedLanguage, { dateStyle: "medium", timeStyle: "short" });
   return <div className="rules-applied" data-testid="rules-applied">
-    {shown.map((line) => <div key={line.id}>
-      <p className="find-skills-muted rules-applied-line">
-        <span>{t(appliedKey(line), { count: line.count, app: line.by })}</span>
-        {!line.waiting && !!line.texts?.length && <>
-          <span aria-hidden="true"> · </span>
-          <button type="button" className="rules-need-link" aria-expanded={seen.has(line.id)}
-            onClick={() => setSeen((now) => { const next = new Set(now); if (!next.delete(line.id)) next.add(line.id); return next; })}>
-            {t(seen.has(line.id) ? "rulesSetup.need.appliedHide" : "rulesSetup.need.appliedSee")}</button>
-        </>}
-        {/* A change that still waits can be undone too, so nothing is ever sent after a no. */}
-        <span aria-hidden="true"> · </span>
-        <button type="button" className="rules-need-link" disabled={busy !== null} onClick={() => void undo(line)}>{t("rulesSetup.need.appliedUndo")}</button>
-      </p>
-      {seen.has(line.id) && <ul className="find-skills-muted rules-applied-texts" dir="auto">{line.texts?.map((text, index) => <li key={index}>{text}</li>)}</ul>}
-    </div>)}
+    {shown.map((line) => {
+      const folded = line.kind === "changed" && line.changes.length > 1;
+      const key = folded ? `changed:${line.by ?? ""}` : line.id;
+      const sentence = folded
+        ? t(line.by ? "rulesSetup.need.appliedChangedTimes" : "rulesSetup.need.appliedChangedUnnamedTimes", { count: line.changes.length, app: line.by })
+        : t(appliedKey(line), { count: line.count, app: line.by });
+      return <div key={key}>
+        <p className="find-skills-muted rules-applied-line">
+          {folded || line.texts?.length ? <button type="button" className="rules-need-link rules-applied-toggle" aria-expanded={seen.has(key)}
+            onClick={() => setSeen((now) => { const next = new Set(now); if (!next.delete(key)) next.add(key); return next; })}>
+            {sentence}</button> : <span>{sentence}</span>}
+          {!folded && <>
+            <span aria-hidden="true"> · </span>
+            <button type="button" className="rules-need-link" disabled={busy !== null} onClick={() => void undo(line.changes)}>{t("rulesSetup.need.appliedUndo")}</button>
+          </>}
+        </p>
+        {seen.has(key) && <ul className="find-skills-muted rules-applied-texts" dir="auto">
+          {folded ? line.changes.map((change) => <li key={change.id} className="rules-applied-change">
+            <span className="rules-applied-change-head">{dateTime.format(change.at * 1000)}<span aria-hidden="true"> · </span>
+              <button type="button" className="rules-need-link" aria-label={`${t("rulesSetup.need.appliedUndo")} ${dateTime.format(change.at * 1000)}`} disabled={busy !== null} onClick={() => void undo([change])}>{t("rulesSetup.need.appliedUndo")}</button></span>
+            {change.texts?.map((text, index) => <div key={index} className="rules-applied-change-text">{text}</div>)}
+          </li>) : line.texts?.map((text, index) => <li key={index}>{text}</li>)}
+        </ul>}
+      </div>;
+    })}
     {note && <p className="find-skills-muted" role={note.failed ? "alert" : "status"}>{note.message}</p>}
   </div>;
 }

@@ -314,11 +314,18 @@ async fn installed_in(world: &World) -> Result<InstalledSkillsResponse, ServerEr
 }
 
 /// The skills found in the AI tools' folders, as the Skills page scans them.
-pub(crate) async fn local_skills_now() -> Result<Vec<LocalSkill>, ServerError> {
-    Ok(scan_local_in(&World::system().await?).await?.skills)
+pub(crate) async fn local_skills_now(
+    keep_tool_copies: bool,
+) -> Result<Vec<LocalSkill>, ServerError> {
+    Ok(scan_local_in(&World::system().await?, keep_tool_copies)
+        .await?
+        .skills)
 }
 
-async fn scan_local_in(world: &World) -> Result<LocalSkillsResponse, ServerError> {
+async fn scan_local_in(
+    world: &World,
+    keep_tool_copies: bool,
+) -> Result<LocalSkillsResponse, ServerError> {
     let (root, delivery) = (world.root.clone(), world.delivery.clone());
     let skills = on_disk(move || match delivery {
         Delivery::Legacy(tools) => registry::scan_local(&root, &tools),
@@ -326,7 +333,7 @@ async fn scan_local_in(world: &World) -> Result<LocalSkillsResponse, ServerError
             // A skill the tool setup holds is Wenlan's already, also where
             // each tool has its own folder of it: the scan leaves it out.
             let held = crate::rulesync_routes::personal_skill_names();
-            let mut skills = scan_rulesync_sources(&root, home.as_deref());
+            let mut skills = scan_rulesync_sources(&root, home.as_deref(), keep_tool_copies);
             skills.retain(|skill| !held.contains(&skill.name));
             skills
         }
@@ -335,9 +342,18 @@ async fn scan_local_in(world: &World) -> Result<LocalSkillsResponse, ServerError
     Ok(LocalSkillsResponse { skills })
 }
 
-fn scan_rulesync_sources(root: &Path, home: Option<&Path>) -> Vec<LocalSkill> {
+fn scan_rulesync_sources(
+    root: &Path,
+    home: Option<&Path>,
+    keep_tool_copies: bool,
+) -> Vec<LocalSkill> {
     home.map_or_else(Vec::new, |home| {
-        rulesync_registry::scan_sources(root, home, &crate::rulesync_routes::team_skill_folders())
+        rulesync_registry::scan_sources(
+            root,
+            home,
+            &crate::rulesync_routes::team_skill_folders(),
+            keep_tool_copies,
+        )
     })
 }
 
@@ -385,7 +401,7 @@ async fn import_local_in(
                 return Ok(named(shared));
             }
             let mut result = rulesync_registry::with_sources_lock(|| {
-                let found = scan_rulesync_sources(&root, home.as_deref());
+                let found = scan_rulesync_sources(&root, home.as_deref(), false);
                 actions::store_local_named(&root, &found, names, now)
             })
             .map_err(internal)?;
@@ -871,7 +887,7 @@ pub async fn handle_registry_installed() -> Result<Json<InstalledSkillsResponse>
 
 /// Skills in this computer's AI tool folders that Wenlan does not hold yet.
 pub async fn handle_registry_scan_local() -> Result<Json<LocalSkillsResponse>, ServerError> {
-    Ok(Json(scan_local_in(&World::system().await?).await?))
+    Ok(Json(scan_local_in(&World::system().await?, false).await?))
 }
 
 /// Take in skills the scan found, by name. Only the person may ask.

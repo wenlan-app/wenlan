@@ -2921,7 +2921,7 @@ describe("AtlasView", () => {
     // the two pages that cite it are joined directly instead.
     expect(graph.hasNode("mem:m1")).toBe(false);
     expect(graph.hasEdge("page:p1", "page:p2")).toBe(true);
-    expect(screen.getByText("2 pages · 3 topics · 1 region")).toBeInTheDocument();
+    expect(screen.getByText("2 pages in the overview · 3 topics · 1 region")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Pages" })).toHaveAttribute("aria-pressed", "true");
   });
 
@@ -2955,14 +2955,14 @@ describe("AtlasView", () => {
     const rebuilt = capturedSigmaInstances[capturedSigmaInstances.length - 1];
     expect(rebuilt.camera.setState.mock.calls.some(([state]: [{ x?: number; y?: number }]) =>
       Number.isFinite(state.x) && Number.isFinite(state.y))).toBe(true);
-    expect(screen.getByText("2 pages · 3 topics · 1 memory · 1 region")).toBeInTheDocument();
+    expect(screen.getByText("2 pages in the overview · 3 topics · 1 memory · 1 region")).toBeInTheDocument();
 
     fireEvent.click(displayControl("Topics"));
     await waitFor(() => {
       const graph = capturedSigmaInstances[capturedSigmaInstances.length - 1].graph;
       expect(graph.hasNode("e1")).toBe(false);
     });
-    expect(screen.getByText("2 pages · 1 memory")).toBeInTheDocument();
+    expect(screen.getByText("2 pages in the overview · 1 memory")).toBeInTheDocument();
   });
 
   it("refuses to turn off the last lit layer", async () => {

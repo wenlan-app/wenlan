@@ -134,11 +134,7 @@ button.skills-tile-state { cursor: pointer; }
 /* Its hover highlight covers the whole tile, button included. */
 .skills-list-tile:has(> .skills-list-use):hover { background: var(--mem-hover); }
 .skills-list-tile:has(> .skills-list-use) > .skills-tile-button:hover { background: transparent; }
-.skills-list-tile .skills-list-use { opacity: 0; }
-.skills-list-tile:hover .skills-list-use, .skills-list-tile:focus-within .skills-list-use, .skills-list-use:disabled { opacity: 1; }
-.skills-list-tiles[data-place="some"] .skills-list-use { opacity: 1; }
-@media (hover: none) { .skills-list-tile .skills-list-use { opacity: 1; } }
-@container (max-width: 520px) { .skills-list-tiles { grid-template-columns: 1fr; } .skills-list-tile .skills-list-use { opacity: 1; } }
+@container (max-width: 520px) { .skills-list-tiles { grid-template-columns: 1fr; } }
 /* Personal skills use the same unboxed mark and text alignment as the directory. */
 .directory-panel .skills-list-tiles > li[data-skill] > .skills-tile-button { display: flex; flex-direction: row; align-items: flex-start; gap: 20px; padding: 0; }
 .directory-panel li[data-skill] .skills-tile-copy { display: grid; gap: 4px; min-width: 0; flex: 1; }

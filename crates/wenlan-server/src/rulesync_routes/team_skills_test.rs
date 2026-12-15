@@ -678,8 +678,10 @@ fn team_skills_a_linked_path_holds_back_only_its_skill_and_one_name_from_two_tea
         );
         let synced = fixture.sync_generated(&[]);
         assert_eq!(synced.blocked.len(), 1, "{synced:?}");
-        assert!(
-            synced.blocked[0].starts_with("The team's skill ship in Claude Code could not be read"),
+        // No raw system error, and the next step.
+        assert_eq!(
+            synced.blocked,
+            ["The team's skill ship in Claude Code could not be read, so Wenlan left it as it is. A linked file or folder is never written through: put a real folder or file there, then sync again."],
             "{synced:?}"
         );
         assert!(
@@ -765,7 +767,7 @@ fn ux_skill_share_3_the_tool_scan_leaves_out_only_folders_placed_for_a_team() {
                 super::team_skill_folders_in(&fixture.setup.home_files().unwrap(), &manifest)
             })
             .unwrap_or_default();
-        crate::rulesync_registry::scan_sources(registry.path(), &home, &folders)
+        crate::rulesync_registry::scan_sources(registry.path(), &home, &folders, false)
             .into_iter()
             .map(|skill| skill.name)
             .collect::<Vec<_>>()
@@ -802,6 +804,7 @@ fn ux_skill_share_3_the_tool_scan_leaves_out_only_folders_placed_for_a_team() {
         registry.path(),
         &home,
         &std::collections::BTreeSet::new(),
+        false,
     )
     .into_iter()
     .map(|skill| skill.name)
@@ -886,7 +889,7 @@ fn tool_scan(fixture: &Fixture, registry: &Path) -> Vec<String> {
             super::team_skill_folders_in(&fixture.setup.home_files().unwrap(), &manifest)
         })
         .unwrap_or_default();
-    crate::rulesync_registry::scan_sources(registry, &fixture.setup.home, &folders)
+    crate::rulesync_registry::scan_sources(registry, &fixture.setup.home, &folders, false)
         .into_iter()
         .map(|skill| skill.name)
         .collect()

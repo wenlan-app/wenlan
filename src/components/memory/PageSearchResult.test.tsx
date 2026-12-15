@@ -25,6 +25,11 @@ describe("page search previews", () => {
     expect(pageSearchSnippet({ summary: null, content: "  " }, "query")).toBe("");
   });
 
+  it("hides source paths in prose but keeps literal code", () => {
+    const content = "Orbit keeps `std::map` notes obsidian-second-brain::/Users/x/y.md.";
+    expect(pageSearchSnippet({ summary: null, content }, "map")).toBe("Orbit keeps std::map notes.");
+  });
+
   it.each([
     ["Read items[0] before items[1] [2].", "Read items[0] before items[1]."],
     ["Read `items[0]` before `items[1]` [1].", "Read items[0] before items[1]."],

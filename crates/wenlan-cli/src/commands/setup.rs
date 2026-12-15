@@ -1020,9 +1020,8 @@ pub async fn print_steep_summary() {
     print_following_pages().await;
 }
 
-/// `Following pages: 2 waiting to catch up` when pages that follow another
-/// page have not caught up with its change yet. Silent when there are none,
-/// or when the daemon cannot say.
+/// Count each page waiting on a change to a page it follows once.
+/// Silent when there are none, or when the daemon cannot say.
 async fn print_following_pages() {
     let Ok(groups) = get_json("/api/pages/basis-pending").await else {
         return;
@@ -1045,9 +1044,11 @@ async fn print_following_pages() {
 fn following_line(waiting: usize) -> Option<String> {
     match waiting {
         0 => None,
-        1 => Some("Following pages: 1 waiting to catch up; the next steep updates it".into()),
+        1 => Some(
+            "1 page needs to catch up with a page it follows. The next steep updates it.".into(),
+        ),
         n => Some(format!(
-            "Following pages: {n} waiting to catch up; the next steep updates them"
+            "{n} pages need to catch up with pages they follow. The next steep updates them."
         )),
     }
 }
@@ -1614,7 +1615,13 @@ mod following_tests {
     #[test]
     fn the_line_shows_only_when_a_page_waits() {
         assert_eq!(following_line(0), None);
-        assert!(following_line(1).unwrap().contains("1 waiting"));
-        assert!(following_line(3).unwrap().contains("3 waiting"));
+        assert_eq!(
+            following_line(1).unwrap(),
+            "1 page needs to catch up with a page it follows. The next steep updates it."
+        );
+        assert_eq!(
+            following_line(3).unwrap(),
+            "3 pages need to catch up with pages they follow. The next steep updates them."
+        );
     }
 }

@@ -50,7 +50,7 @@ export function SpaceCard(props: SpaceCardProps) {
     <AssetCard
       testId={`space-card-${props.space.id}`}
       title={props.space.name}
-      context={props.space.description}
+      context={props.space.description?.trim()}
       footer={(
         <>
           <span className="space-card-counts">

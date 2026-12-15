@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { fireEvent, screen, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { labels, makeSpace, renderOverview } from "./SpacesOverview.testUtils";
 
 const api = vi.hoisted(() => ({
@@ -30,6 +30,8 @@ function directColumnNames(element: HTMLElement): string[] {
 }
 
 describe("SpacesOverview layout contract", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
   beforeEach(() => {
     vi.clearAllMocks();
     api.listSpaces.mockResolvedValue([confirmed, suggested]);
@@ -76,12 +78,20 @@ describe("SpacesOverview layout contract", () => {
     expect(css).toMatch(/@media \(pointer:\s*coarse\),\s*\(hover:\s*none\)[\s\S]*?spaces-drag-handle[^}]*width:\s*44px/);
   });
 
-  it("keeps New space as the filled create action while Suggested decisions stay compact, tonal, and marker-free", async () => {
-    renderOverview();
+  it("shows the web heading and compact cards while keeping New space primary and Suggested actions quiet", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    api.listSpaces.mockResolvedValue([confirmed, makeSpace({ id: "bare", name: "Bare", description: "  " }), suggested]);
+    renderOverview({}, undefined, { lens: "cards" });
     const newSpace = screen.getByRole("button", { name: labels.newSpace });
     const suggestedRow = await screen.findByTestId("space-row-suggested");
     const keep = within(suggestedRow).getByRole("button", { name: labels.keep });
     const discard = within(suggestedRow).getByRole("button", { name: labels.discard });
+
+    const heading = await screen.findByRole("heading", { level: 1, name: labels.title });
+    expect(heading.parentElement).toHaveClass("section-list-header");
+    expect(heading).not.toHaveClass("sr-only");
+    expect(screen.getByTestId("space-card-bare").querySelector(".asset-card-context")).toBeNull();
+    expect(screen.getByText(confirmed.description!)).toBeVisible();
 
     expect(newSpace).toHaveClass("spaces-new-action");
     expect(newSpace).toHaveClass("page-create-action");

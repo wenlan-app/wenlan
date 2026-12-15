@@ -6,6 +6,7 @@ import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import type { TFunction } from "i18next";
 import { useExampleWikiActive } from "../../../lib/exampleWiki/mode";
+import { usePersonReadRefused } from "../../../web/NotConnectedNote";
 import {
   acceptSpaceRules, applyRulesReview, declineSpaceRules, listSpaceRulesSuggestions, reviewRulesSkill, skillsFromLibraryEnabled,
   type PersonalRulePlan, type PullbackAction, type RulesReviewItem, type RulesReviewList,
@@ -135,7 +136,8 @@ function useSpaceRulesQuery(enabled: boolean) {
  *  refresh keeps the last answer; a read that failed otherwise has none. */
 export function useSpaceRulesWaiting(enabled: boolean): { spaces: readonly SpaceRulesSuggestion[]; read?: SpacesRead } {
   const { live, waiting } = useSpaceRulesQuery(enabled);
-  if (!live) return { spaces: NO_SPACES };
+  const refused = usePersonReadRefused(waiting.error);
+  if (!live || refused) return { spaces: NO_SPACES };
   const health = readHealth(waiting);
   if (health !== "ok") return { spaces: NO_SPACES, read: { health, retry: () => void waiting.refetch() } };
   return { spaces: waiting.data ?? NO_SPACES };

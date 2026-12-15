@@ -25,11 +25,11 @@ describe("Wiki destination and Page/Space editorial title scale", () => {
       .toBe("-0.03em");
   });
 
-  it("keeps the Spaces toolbar title accessible without rendering a duplicate visible heading", () => {
+  it("keeps one Spaces heading, visible on the web and screen-reader-only on desktop", () => {
     const overview = readSourceText(resolve(memoryDirectory, "spaces/SpacesOverview.tsx"));
 
     expect(overview.match(/<h1\b/g) ?? []).toHaveLength(1);
-    expect(overview).toContain('<h1 className="sr-only">{props.labels.title}</h1>');
+    expect(overview).toContain('<h1 className={web ? undefined : "sr-only"}>{props.labels.title}</h1>');
     expect(stylesheet("spaces/spacesInventory.css")).not.toMatch(/\.spaces-overview(?:-header)?\s+h1\s*\{/);
   });
 

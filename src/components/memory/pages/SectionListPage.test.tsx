@@ -13,8 +13,10 @@ import { readRecentPlaces } from "../../../lib/recentPlaces";
 import { RuleTabView } from "../skills/TileTabView";
 import { TileListMemoryContext, type TileListMemory } from "../skills/tileListMemory";
 import { storeRuleTiles } from "../skills/RulesStoreList";
+import { SkillsList } from "../skills/SkillsList";
 import { SectionListPage, type SectionListPageProps } from "./SectionListPage";
 import { listAllArchivedPagesExplicitBrowse } from "./listAllPages";
+import { WebFrame } from "../../../web/NotConnectedNote";
 import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
 
 /** Rules the visible tiles hold: each tile's count, a rules page counting as one. */
@@ -386,11 +388,11 @@ describe("personal rules setup in the section lists", () => {
     });
     setup({ section: "skills" });
     expect(await screen.findByText("pr-review")).toBeInTheDocument();
-    expect(await screen.findByRole("heading", { level: 1, name: "Skills · 9" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Skills" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open Release notes" })).toBeVisible();
     expect(screen.getAllByRole("button", { name: "Open pr-review" })).toHaveLength(1);
     const tiles = within(screen.getByRole("region", { name: "Skills" }));
-    expect(tiles.getByRole("button", { name: "All · 9", pressed: true })).toBeInTheDocument();
+    expect(await tiles.findByRole("button", { name: "All · 9", pressed: true })).toBeInTheDocument();
     expect(tiles.getAllByRole("listitem")).toHaveLength(9);
     // Tools that hold a skill show as logos; the name and the hover say which.
     const three = tiles.getByRole("button", { name: "Open three-tools" });
@@ -467,7 +469,7 @@ describe("section list page", () => {
     expect(screen.queryByRole("list", { name: "Folders" })).not.toBeInTheDocument();
   });
 
-  it("UX-SKILL-12: the Skills header counts each name once, as the terminal and an AI tool do: held, installed, and not held", async () => {
+  it("UX-SKILL-12: the All chip counts each skill name once and the Skills heading omits the count", async () => {
     active.mockResolvedValue([]);
     vi.mocked(invoke).mockImplementation(async (command) => {
       if (command === "rules_setup_review_list") return { items: [], review_tools: {} };
@@ -487,8 +489,27 @@ describe("section list page", () => {
       return undefined;
     });
     setup({ section: "skills" });
-    expect(await screen.findByRole("heading", { level: 1, name: "Skills · 3" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "All · 3" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { level: 1, name: "Skills" })).toBeInTheDocument();
     expect(screen.getAllByText("eli5")).toHaveLength(1);
+  });
+
+  it("UX-SKILL-42: a skill tile ends at the last sentence that fits and keeps the full description on hover", ({ onTestFinished }) => {
+    const first = "Sorts moonstones.";
+    const description = `${first} Groups them by colour.`;
+    onTestFinished(() => { vi.restoreAllMocks(); });
+    vi.spyOn(HTMLSpanElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLSpanElement) {
+      return this.classList.contains("skills-tile-description") ? 40 : 0;
+    });
+    vi.spyOn(HTMLSpanElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLSpanElement) {
+      return this.textContent === description ? 60 : this.clientHeight;
+    });
+    render(<QueryClientProvider client={new QueryClient()}>
+      <SkillsList reviewEnabled={false} onOpen={vi.fn()} held={[
+        { name: "moonstone-sorter", description, store: "personal", scope: { kind: "every" } },
+      ]} />
+    </QueryClientProvider>);
+    expect(screen.getByTitle(description).textContent).toBe(first);
   });
 
   it("UX-SKILL-42: the Skills page says it is loading skills, not pages", async () => {
@@ -971,12 +992,39 @@ describe("rules every tool gets on the Rules page", () => {
     expect(screen.queryByText("No rules yet")).toBeNull();
   });
 
-  it("never says No rules yet beside a failed rules load", async () => {
+  it("never says No rules yet on a failed read and shows only the connection notice for a disconnected tab", async () => {
     active.mockResolvedValue([]);
     mockRules(new Error("offline"));
-    setup({ section: "rules" });
+    const handlers = setup({ section: "rules" });
     expect(await screen.findByText("Couldn't load the rules every tool gets.")).toBeInTheDocument();
     expect(screen.queryByText("No rules yet")).toBeNull();
+    cleanup();
+
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    vi.stubGlobal("fetch", async () => Response.json({ person: false }));
+    try {
+      vi.mocked(invoke).mockImplementation(async (command) => {
+        if (command === "rules_setup_status" || command === "rules_setup_review_list") {
+          throw Object.assign(new Error("only the person using Wenlan on this computer can see the tool setup"), { status: 422 });
+        }
+        if (command === "rules_setup_personal_overview") return overview;
+      });
+      vi.mocked(skillsFromLibraryEnabled).mockResolvedValue(true);
+      vi.mocked(listSpaceRulesSuggestions).mockRejectedValue(Object.assign(new Error("card_needs_the_person"), { status: 422 }));
+      for (const cached of [false, true]) {
+        const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+        if (cached) client.setQueryData(["rules-setup-status"], synced, { updatedAt: 1 });
+        const { unmount } = render(<WebFrame><QueryClientProvider client={client}><SectionListPage section="rules" {...handlers} /></QueryClientProvider></WebFrame>);
+        await waitFor(() => expect(client.getQueryState(["space-rules-suggestions"])?.status).toBe("error"));
+        expect(await screen.findByTestId("web-not-connected")).toHaveTextContent("wenlan open");
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+        expect(screen.queryByText("No rules yet")).toBeNull();
+        unmount();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("UX-SKILL-32: unreadable saved rules show one alert, with no store list or second load error", async () => {

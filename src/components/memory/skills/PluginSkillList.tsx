@@ -9,7 +9,7 @@ import wenlanIcon from "../../../assets/icon.png";
 import "./pluginDirectory.css";
 
 type Connector = { readonly tool: string; readonly name: string };
-type Plugin = { plugin: string; displayName?: string; iconPng?: string; sources: Map<string, string[]>; settings: Map<string, boolean>; skillIcons: Map<string, Map<string, string>> };
+type Plugin = { plugin: string; displayName?: string; iconPng?: string; sources: Map<string, string[]>; settings: Map<string, boolean | undefined>; skillIcons: Map<string, Map<string, string>> };
 
 // Only identical plugin identifiers are grouped. Marketplace suffixes distinguish sources.
 function pluginsById(rows: readonly PluginSkills[]): Plugin[] {
@@ -69,9 +69,9 @@ function symbolFor(name: string, kind: "skill" | "connector" | "plugin"): keyof 
   if (/design|colou?r|illustrat|brand|(?:^|[-_])art(?:$|[-_])/.test(title)) return "design";
   if (/browser/.test(title)) return "browser";
   if (/computer|desktop/.test(title)) return "computer";
-  if (/terminal|repl\b|shell|[-_]cli\b/.test(title)) return "terminal";
+  if (/terminal|repl|shell|[-_]cli/.test(title)) return "terminal";
   if (/docs?|write|read|note|page/.test(title)) return "docs";
-  if (/analytics|metrics|seo\b/.test(title)) return "analytics";
+  if (/analytics|metrics|seo/.test(title)) return "analytics";
   if (/search|find|query|keyword/.test(title)) return "search";
   if (/travel|flight/.test(title)) return "travel";
   if (/code|dev|program/.test(title)) return "code";
@@ -108,7 +108,30 @@ export function PluginDirectory({ rows, connectors, query, kind }: {
 }) {
   const { t } = useTranslation();
   if (kind === "plugins") {
-    const all = pluginsById(rows);
+    const grouped = new Map<string, Plugin>();
+    for (const plugin of pluginsById(rows)) {
+      const allNames = [...new Set([...plugin.sources.values()].flat())];
+      const label = pluginLabel(plugin, allNames, (name) => name ? t("rulesSetup.skillList.pluginIncludes", { name }) : t("rulesSetup.skillList.unnamedPlugin"));
+      const key = label.toLocaleLowerCase();
+      const existing = grouped.get(key);
+      if (!existing) {
+        grouped.set(key, plugin);
+        continue;
+      }
+      existing.iconPng ??= plugin.iconPng;
+      for (const [tool, names] of plugin.sources) {
+        if (existing.sources.has(tool) && existing.settings.get(tool) !== plugin.settings.get(tool)) {
+          existing.settings.set(tool, undefined);
+        } else if (!existing.sources.has(tool) && plugin.settings.has(tool)) {
+          existing.settings.set(tool, plugin.settings.get(tool));
+        }
+        existing.sources.set(tool, [...new Set([...(existing.sources.get(tool) ?? []), ...names])]);
+      }
+      for (const [tool, icons] of plugin.skillIcons) {
+        existing.skillIcons.set(tool, new Map([...(existing.skillIcons.get(tool) ?? []), ...icons]));
+      }
+    }
+    const all = [...grouped.values()];
     const shown = all.map((plugin) => ({ plugin, names: filteredNames(plugin, query, null) })).filter(({ plugin, names }) =>
       names.length > 0 || matchesQuery(query, plugin.plugin, plugin.displayName, displayName(plugin.plugin.split("@")[0]), ...[...plugin.sources.keys()].map(targetDisplayName)));
     if (!shown.length) return <p className="plugin-directory-empty">{t(all.length ? "rulesSetup.skillList.directoryNoMatches" : "rulesSetup.skillList.directoryEmptyPlugins")}</p>;

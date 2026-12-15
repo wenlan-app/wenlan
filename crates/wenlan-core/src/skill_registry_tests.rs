@@ -610,7 +610,7 @@ fn one_space_lives_under_spaces_and_moves_with_its_scope() {
 }
 
 #[test]
-fn local_skill_inventory_keeps_each_tool_before_grouping_by_name() {
+fn local_skill_inventory_deduplicates_by_name() {
     let temp = tempfile::tempdir().unwrap();
     let home = temp.path();
     let root = home.join("wenlan");
@@ -620,10 +620,10 @@ fn local_skill_inventory_keeps_each_tool_before_grouping_by_name() {
         std::fs::create_dir_all(&folder).unwrap();
         std::fs::write(folder.join("SKILL.md"), "Weather").unwrap();
     }
-    let rows = scan_local_in_home(&root, &tools, home, |_| false);
+    let rows = scan_local_in_home(&root, &tools, home, false, |_| false);
     assert_eq!(
         rows.iter().map(|s| s.tool.as_deref()).collect::<Vec<_>>(),
-        [Some("claudecode"), Some("codexcli")]
+        [Some("claudecode")]
     );
     // A legacy import still picks the first eligible folder once.
     let first = scan_local(&root, &tools);
@@ -1669,4 +1669,36 @@ fn one_stored_skill_failing_its_checks_still_lists_every_held_name() {
         held_personal_names(tmp.path()).unwrap(),
         held.keys().cloned().collect()
     );
+}
+
+#[test]
+fn ux_skill_50_front_matter_hooks_are_found_however_the_yaml_spells_them() {
+    for header in [
+        "name: x\nhooks:\n  PreToolUse: []\n",
+        "{name: x, description: y, hooks: {PreToolUse: []}}\n",
+        "name: x\n\"\\x68ooks\": {}\n",
+        "name: x\n? hooks\n: {}\n",
+        "name: x\nallowed-tools: Bash\n",
+        "name: [unclosed\n",
+        "name: x\n<<: {hooks: {PreToolUse: []}}\n",
+        "base: &a {hooks: {}}\n<<: *a\n",
+        "name: x\ndescription: |\n  text\n---b: 1\nhooks: {PreToolUse: []}\n",
+        "name: x\nmetadata: {a: {b: 1}}\n",
+        "name: x\nmetadata: {<<: {hooks: {}}}\n",
+    ] {
+        let md = format!("---\n{header}---\nBody.\n");
+        assert!(front_matter_may_run(&md), "{header:?} was not caught");
+    }
+    // An opening line with trailing spaces is still a header.
+    assert!(front_matter_may_run(
+        "---  \nname: x\nhooks: {PreToolUse: []}\n---\nBody.\n"
+    ));
+    for md in [
+        "---\nname: x\ndescription: Plain.\n---\nBody.\n",
+        "---\nname: x\ndescription: Plain.\nlicense: MIT\n---  \nBody.\n",
+        "---\nname: x\ncompatibility: any\nmetadata: {author: me, version: \"1\"}\n---\nBody.\n",
+        "No header at all.\n",
+    ] {
+        assert!(!front_matter_may_run(md), "{md:?}");
+    }
 }

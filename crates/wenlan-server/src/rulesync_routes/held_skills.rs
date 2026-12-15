@@ -803,9 +803,17 @@ pub(super) fn read_held(
         .and_then(|bytes| String::from_utf8(bytes.clone()).ok())
         .ok_or_else(|| refuse(FILE_UNREADABLE))?;
     let summary = skill.summary.clone();
+    let description = if file == "SKILL.md" {
+        skill_registry::front_matter_field(&text, "description")
+            .map(|value| value.split_whitespace().collect::<Vec<_>>().join(" "))
+            .filter(|value| !value.is_empty())
+            .or(summary.description)
+    } else {
+        summary.description
+    };
     Ok(HeldSkillRead {
         name: summary.name,
-        description: summary.description,
+        description,
         store: summary.store,
         scope: summary.scope,
         file,
@@ -1595,12 +1603,14 @@ pub(super) async fn list(headers: HeaderMap) -> Result<Json<HeldSkillsList>, Ser
         Vec::new()
     };
     let (skills, tools) = gathered_with(&headers, true).await?;
-    let inventory = plugin_skills::for_caller(&headers).await;
     // The skills a tool has that Wenlan does not hold yet are the person's
     // skills too: the same scan the Skills page lists them from. A scan that
     // fails leaves them out; the held skills still show.
-    let scanned = crate::skill_registry_routes::local_skills_now()
-        .await
+    let (inventory, scanned) = tokio::join!(
+        plugin_skills::for_caller(&headers),
+        crate::skill_registry_routes::local_skills_now(true),
+    );
+    let scanned = scanned
         .inspect_err(|error| tracing::warn!(%error, "[skills] tool folders could not be scanned"))
         .unwrap_or_default();
     let person = inventory.is_some();

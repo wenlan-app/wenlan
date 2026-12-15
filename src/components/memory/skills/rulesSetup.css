@@ -414,5 +414,10 @@
 .rules-applied { display: grid; gap: 2px; margin: 0 0 12px; }
 .rules-applied p { margin: 0; }
 .rules-applied-texts { margin: 2px 0 6px; padding-inline-start: 18px; overflow-wrap: anywhere; }
+/* A folded tool's changes: each one is its own block, its date and Undo on top. */
+.rules-applied-change { list-style: none; }
+.rules-applied-change + .rules-applied-change { margin-top: 10px; }
+.rules-applied-change-head { display: block; color: var(--mem-text); }
+.rules-applied-change-text { margin-top: 2px; padding-inline-start: 10px; border-inline-start: 2px solid var(--mem-hover-strong); }
 /* The answer note right under it needs no extra gap. */
 .rules-applied:has(+ .rules-setup-note) { margin-bottom: 4px; }

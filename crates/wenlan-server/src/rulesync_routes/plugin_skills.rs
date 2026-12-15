@@ -220,23 +220,34 @@ fn scan_one_cache(
     out: &mut BTreeSet<(String, String, String, Option<String>)>,
     metadata: &mut BTreeMap<(String, String, String), Metadata>,
 ) {
-    let markets = child_directories(&cache.root, budget, false);
+    if !cache.root.is_absolute() {
+        return;
+    }
+    let settings = plugin_settings::enabled_plugins(cache);
+    let Ok(root) = fs::canonicalize(&cache.root) else {
+        return;
+    };
+    let cache = &PluginCache {
+        tool: cache.tool,
+        root,
+    };
+    let markets = child_directories(&cache.root, &cache.root, budget, false);
     if markets.is_empty() {
         return;
     }
     let root = FileRoot::open(&cache.root).ok();
-    let settings = plugin_settings::enabled_plugins(cache);
     for (market, market_path) in markets {
-        for (plugin, plugin_path) in child_directories(&market_path, budget, false) {
+        for (plugin, plugin_path) in child_directories(&cache.root, &market_path, budget, false) {
             let opaque = plugin.starts_with("app-") || plugin.starts_with("dev-");
             let mut meta = Metadata {
                 enabled: settings.get(&format!("{plugin}@{market}")).copied(),
                 ..Metadata::default()
             };
             // The package graphic identifies the bundle, not its active version.
-            'versions: for (_version, version_path) in child_directories(&plugin_path, budget, true)
-                .into_iter()
-                .rev()
+            'versions: for (_version, version_path) in
+                child_directories(&cache.root, &plugin_path, budget, true)
+                    .into_iter()
+                    .rev()
             {
                 let manifest = match cache.tool {
                     "codexcli" => ".codex-plugin/plugin.json",
@@ -245,9 +256,9 @@ fn scan_one_cache(
                 };
                 let standard = version_path.join("plugin.json");
                 let overlay = version_path.join(manifest);
-                let portable =
-                    cache.tool == "codexcli" && regular_file_without_symlink_ancestors(&standard);
-                if portable || regular_file_without_symlink_ancestors(&overlay) {
+                let portable = cache.tool == "codexcli"
+                    && regular_file_without_symlink_ancestors(&cache.root, &standard);
+                if portable || regular_file_without_symlink_ancestors(&cache.root, &overlay) {
                     if let Some(root) = root
                         .as_ref()
                         .filter(|_| meta.icon.is_none() || (opaque && meta.label.is_none()))
@@ -274,8 +285,12 @@ fn scan_one_cache(
                     }
                 }
                 let skills_dir = version_path.join("skills");
-                for (name, skill_path) in child_directories(&skills_dir, budget, false) {
-                    if !regular_file_without_symlink_ancestors(&skill_path.join("SKILL.md")) {
+                for (name, skill_path) in child_directories(&cache.root, &skills_dir, budget, false)
+                {
+                    if !regular_file_without_symlink_ancestors(
+                        &cache.root,
+                        &skill_path.join("SKILL.md"),
+                    ) {
                         continue;
                     }
                     if !meta.skills.contains_key(&name) {
@@ -305,8 +320,13 @@ fn scan_one_cache(
     }
 }
 
-fn child_directories(parent: &Path, budget: &mut usize, version: bool) -> Vec<(String, PathBuf)> {
-    if *budget == 0 || !real_directory_without_symlink_ancestors(parent) {
+fn child_directories(
+    root: &Path,
+    parent: &Path,
+    budget: &mut usize,
+    version: bool,
+) -> Vec<(String, PathBuf)> {
+    if *budget == 0 || !real_directory_without_symlink_ancestors(root, parent) {
         return Vec::new();
     }
     let Ok(entries) = fs::read_dir(parent) else {
@@ -332,7 +352,7 @@ fn child_directories(parent: &Path, budget: &mut usize, version: bool) -> Vec<(S
             continue;
         }
         let path = entry.path();
-        if real_directory_without_symlink_ancestors(&path) {
+        if real_directory_without_symlink_ancestors(root, &path) {
             children.push((name, path));
         }
     }
@@ -369,22 +389,19 @@ fn is_safe_label(value: &str) -> bool {
     !wenlan_core::rulesync_personal::credentials::contains_credential_bytes(value.as_bytes())
 }
 
-fn real_directory_without_symlink_ancestors(path: &Path) -> bool {
-    if !path.is_absolute() {
+fn real_directory_without_symlink_ancestors(root: &Path, path: &Path) -> bool {
+    if !root.is_absolute() {
         return false;
     }
-    let mut current = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::RootDir => current.push(component.as_os_str()),
-            Component::Prefix(_) => {
-                current.push(component.as_os_str());
-                continue;
-            }
-            Component::Normal(part) => current.push(part),
-            Component::CurDir => continue,
-            Component::ParentDir => return false,
-        }
+    let Ok(relative) = path.strip_prefix(root) else {
+        return false;
+    };
+    let mut current = root.to_path_buf();
+    for component in relative.components() {
+        let Component::Normal(part) = component else {
+            return false;
+        };
+        current.push(part);
         let Ok(metadata) = fs::symlink_metadata(&current) else {
             return false;
         };
@@ -392,17 +409,17 @@ fn real_directory_without_symlink_ancestors(path: &Path) -> bool {
             return false;
         }
     }
-    true
+    current.is_dir()
 }
 
-fn regular_file_without_symlink_ancestors(path: &Path) -> bool {
+fn regular_file_without_symlink_ancestors(root: &Path, path: &Path) -> bool {
     if !path.is_absolute() {
         return false;
     }
     let Some(parent) = path.parent() else {
         return false;
     };
-    if !real_directory_without_symlink_ancestors(parent) {
+    if !real_directory_without_symlink_ancestors(root, parent) {
         return false;
     }
     fs::symlink_metadata(path)
@@ -708,7 +725,7 @@ enabled = false
 
     #[cfg(unix)]
     #[test]
-    fn symlinked_ancestors_and_skill_directories_are_skipped() {
+    fn symlinked_cache_parent_is_allowed_but_skill_directories_are_skipped() {
         use std::os::unix::fs::symlink;
 
         let (_temp, root) = canonical_tempdir();
@@ -718,11 +735,34 @@ enabled = false
         let linked_home = root.join("linked-home");
         symlink(&real_home, &linked_home).unwrap();
         let linked_cache = linked_home.join(".codex/plugins/cache");
-        assert!(scan_plugin_caches(&[PluginCache {
+        let found = scan_plugin_caches(&[PluginCache {
             tool: "codexcli",
             root: linked_cache,
-        }])
-        .is_empty());
+        }]);
+        assert_eq!(found[0].names, ["real"]);
+
+        let opaque = "app-0123456789abcdef01234567";
+        add_skill(&cache, "acme", opaque, "1", "search");
+        fs::write(
+            cache.join(format!("acme/{opaque}/1/plugin.json")),
+            r#"{"interface":{"displayName":"Exa"}}"#,
+        )
+        .unwrap();
+        let linked_root = root.join("linked-cache");
+        symlink(&cache, &linked_root).unwrap();
+        let found = scan_plugin_caches(&[PluginCache {
+            tool: "codexcli",
+            root: linked_root,
+        }]);
+        assert_eq!(
+            found
+                .iter()
+                .find(|row| row.plugin == opaque)
+                .unwrap()
+                .display_name
+                .as_deref(),
+            Some("Exa")
+        );
 
         let external = root.join("external");
         add_skill(&external, "acme", "writer", "1", "external");
@@ -732,6 +772,13 @@ enabled = false
             tool: "codexcli",
             root: cache,
         }]);
-        assert_eq!(found[0].names, ["real"]);
+        assert_eq!(
+            found
+                .iter()
+                .find(|row| row.plugin == "writer")
+                .unwrap()
+                .names,
+            ["real"]
+        );
     }
 }

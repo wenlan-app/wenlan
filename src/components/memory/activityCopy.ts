@@ -55,15 +55,18 @@ export const enActivityStatus = {
   asset: {
     memories: "Memories",
     entities: "Topics",
-    pages: "Pages",
+    pages: "All active pages",
   },
   summary: {
+    modelDown: "Page updates paused. Your AI model is unavailable.",
+    noModel: "Page updates paused. No AI model is chosen.",
+    checkModelSettings: "Check model settings",
     pagesCurrent: "All pages are current.",
     memoriesWaiting: "{{count}} awaiting summaries · searchable now",
     entitiesWaiting_one: "{{count}} memory awaiting a scan",
     entitiesWaiting_other: "{{count}} memories awaiting a scan",
   },
-  rowAsset: { memories: "Memories", entities: "Topics", pages: "Pages" },
+  rowAsset: { memories: "Memories", entities: "Topics", pages: "All active pages" },
   // On demand: nothing runs in the background, so a row says what is
   // waiting for the user's AI tool instead of reading as stalled.
   assetOnDemand: {
@@ -104,8 +107,8 @@ export const enActivityStatus = {
     memories: "{{count}} not yet summarized. All are searchable now.",
     entities_one: "{{count}} memory not yet scanned for topics",
     entities_other: "{{count}} memories not yet scanned for topics",
-    pages_one: "{{count}} page waiting to be updated",
-    pages_other: "{{count}} pages waiting to be updated",
+    pages_one: "{{count}} page marked out of date",
+    pages_other: "{{count}} pages marked out of date",
   },
   // The popover opens on this, with turnOnModel beside it, so it names what
   // stopped and why; the button carries the fix. turnOnModel repeats Home's
@@ -301,15 +304,18 @@ export const hansActivityStatus = {
   asset: {
     memories: "记忆",
     entities: "主题",
-    pages: "页面",
+    pages: "所有使用中的页面",
   },
   summary: {
+    modelDown: "页面更新已暂停。你的 AI 模型无法使用。",
+    noModel: "页面更新已暂停。尚未选择 AI 模型。",
+    checkModelSettings: "检查模型设置",
     pagesCurrent: "所有页面均已更新。",
     memoriesWaiting: "{{count}} 条待摘要，可直接搜索",
     entitiesWaiting_one: "{{count}} 条记忆待识别主题",
     entitiesWaiting_other: "{{count}} 条记忆待识别主题",
   },
-  rowAsset: { memories: "记忆", entities: "主题", pages: "页面" },
+  rowAsset: { memories: "记忆", entities: "主题", pages: "所有使用中的页面" },
   assetOnDemand: {
     memories_one: "已存 {{count}} 条，都可以搜索",
     memories_other: "已存 {{count}} 条，都可以搜索",
@@ -341,8 +347,8 @@ export const hansActivityStatus = {
     memories: "{{count}} 条尚未生成摘要。全部已可搜索。",
     entities_one: "{{count}} 条记忆尚未扫描主题",
     entities_other: "{{count}} 条记忆尚未扫描主题",
-    pages_one: "{{count}} 个页面等待更新",
-    pages_other: "{{count}} 个页面等待更新",
+    pages_one: "{{count}} 个页面被标为过时",
+    pages_other: "{{count}} 个页面被标为过时",
   },
   blockedCause: {
     everyday: "沉淀已暂停，因为尚未设置模型。你的 AI 工具仍可整理记忆。",
@@ -513,15 +519,18 @@ export const hantActivityStatus = {
   asset: {
     memories: "記憶",
     entities: "主題",
-    pages: "頁面",
+    pages: "所有使用中的頁面",
   },
   summary: {
+    modelDown: "頁面更新已暫停。你的 AI 模型無法使用。",
+    noModel: "頁面更新已暫停。尚未選擇 AI 模型。",
+    checkModelSettings: "檢查模型設定",
     pagesCurrent: "所有頁面均已更新。",
     memoriesWaiting: "{{count}} 筆待摘要，可直接搜尋",
     entitiesWaiting_one: "{{count}} 筆記憶待辨識主題",
     entitiesWaiting_other: "{{count}} 筆記憶待辨識主題",
   },
-  rowAsset: { memories: "記憶", entities: "主題", pages: "頁面" },
+  rowAsset: { memories: "記憶", entities: "主題", pages: "所有使用中的頁面" },
   assetOnDemand: {
     memories_one: "已存 {{count}} 則，都可以搜尋",
     memories_other: "已存 {{count}} 則，都可以搜尋",
@@ -553,8 +562,8 @@ export const hantActivityStatus = {
     memories: "{{count}} 則尚未產生摘要。全部已可搜尋。",
     entities_one: "{{count}} 則記憶尚未掃描主題",
     entities_other: "{{count}} 則記憶尚未掃描主題",
-    pages_one: "{{count}} 個頁面等待更新",
-    pages_other: "{{count}} 個頁面等待更新",
+    pages_one: "{{count}} 個頁面被標為過時",
+    pages_other: "{{count}} 個頁面被標為過時",
   },
   blockedCause: {
     everyday: "沉澱已暫停，因為尚未設定模型。你的 AI 工具仍可整理記憶。",

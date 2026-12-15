@@ -382,7 +382,7 @@ fn format_items(output: &mut String, heading: &str, items: &[BriefItem], plain: 
             output.push(']');
         }
         if item.filled_by_wenlan {
-            output.push_str(" [filled in by Wenlan / Wenlan 補的; not confirmed]");
+            output.push_str(" [filled in by Wenlan, not confirmed]");
         }
         output.push('\n');
     }

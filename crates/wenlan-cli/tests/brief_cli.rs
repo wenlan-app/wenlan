@@ -111,6 +111,8 @@ fn brief_response() -> String {
                 "text": "open the PR",
                 "state": "active",
                 "added_at": 1,
+                "confirmed": false,
+                "filled_by_wenlan": true,
                 "version": 2
             }],
             "backlog": []
@@ -386,7 +388,9 @@ fn brief_human_output_omits_machine_ids() {
         .args(["--space", "work", "--format", "table", "brief"])
         .assert()
         .success()
-        .stdout(predicate::str::contains("open the PR"))
+        .stdout(predicate::str::contains(
+            "open the PR [filled in by Wenlan, not confirmed]",
+        ))
         .stdout(predicate::str::contains("item-machine-id").not())
         .stdout(predicate::str::contains("space-machine-id").not());
 }

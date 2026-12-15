@@ -2836,12 +2836,55 @@ fn remove_offer(hosted: &HostedRules, member: &str, sha: &str) -> Result<(), Wen
     }
 }
 
+/// A group's text under its heading line, as written: `#` lines and
+/// comments included. A heading line that carries a comment leads it.
+fn written(raw: &str, group: &ScannedGroup) -> String {
+    let lines = raw_lines(&raw[group.start..group.end]);
+    let plain_heading = group.heading.is_some()
+        && lines
+            .first()
+            .is_some_and(|(_, line)| !line.contains("<!--"));
+    lines
+        .iter()
+        .skip(usize::from(plain_heading))
+        .map(|(_, line)| *line)
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim_matches(js_space)
+        .to_string()
+}
+
+/// The lines of `written` a Rules tile does not show (`shown`): a line
+/// starting with one `#`, a comment, a line that carries one. Each run of
+/// shown lines between them is one `None`, so a hidden line that moves past
+/// a rule reads as a change too.
+fn unshown<'a>(shown: &str, written: &'a str) -> Vec<Option<&'a str>> {
+    let shown: BTreeSet<&str> = shown.lines().map(str::trim).collect();
+    let mut places: Vec<Option<&'a str>> = Vec::new();
+    for line in written
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+    {
+        if !shown.contains(line) {
+            places.push(Some(line));
+        } else if places.last() != Some(&None) {
+            places.push(None);
+        }
+    }
+    places
+}
+
 /// Each group of rules that changes from `before` to `after`, as the Rules
 /// tiles read them ([`rule_groups`]): groups are matched by heading (the
 /// first `## Writing` with the first), a group only in `after` is added
-/// (`before` is `""`), one only in `before` is taken away. When either
-/// text cannot be split the way Markdown reads it, the change is one
-/// whole-text entry with no heading. Groups read the same are left out.
+/// (`before` is `""`), one only in `before` is taken away. A group whose
+/// change adds, takes out or moves a line the tiles do not show (a line
+/// starting with one `#`, a comment) is given as written, those lines
+/// included: accepting carries them, so the person deciding sees them.
+/// When either text cannot be split the way Markdown reads it, the change
+/// is one whole-text entry with no heading. Groups that differ only in
+/// spacing are left out.
 pub fn group_changes(before: &str, after: &str) -> Vec<TeamRuleGroupChange> {
     if before == after {
         return Vec::new();
@@ -2853,44 +2896,56 @@ pub fn group_changes(before: &str, after: &str) -> Vec<TeamRuleGroupChange> {
             after: after.to_string(),
         }];
     }
-    let keyed = |text: &str| -> Vec<((Option<String>, usize), String)> {
+    // Each group with its tile text and its text as written.
+    type Keyed = Vec<((Option<String>, usize), (String, String))>;
+    let keyed = |text: &str| -> Keyed {
         let mut seen: BTreeMap<Option<String>, usize> = BTreeMap::new();
-        rule_groups(text)
-            .into_iter()
-            .map(|group| {
-                let nth = seen.entry(group.heading.clone()).or_default();
+        scan_groups(text)
+            .iter()
+            .map(|group| (group.shown(), written(text, group)))
+            .filter(|(_, written)| !written.is_empty())
+            .map(|(shown, written)| {
+                let nth = seen.entry(shown.heading.clone()).or_default();
                 *nth += 1;
-                ((group.heading, *nth), group.body)
+                ((shown.heading, *nth), (shown.body, written))
             })
             .collect()
     };
     let (old, new) = (keyed(before), keyed(after));
+    let none = (String::new(), String::new());
+    let change = |key: &(Option<String>, usize),
+                  (shown_old, written_old): &(String, String),
+                  (shown_new, written_new): &(String, String)| {
+        let same_unshown = unshown(shown_old, written_old) == unshown(shown_new, written_new);
+        if same_unshown && shown_old == shown_new {
+            return None;
+        }
+        let (before, after) = if same_unshown {
+            (shown_old, shown_new)
+        } else {
+            (written_old, written_new)
+        };
+        Some(TeamRuleGroupChange {
+            heading: key.0.clone(),
+            before: before.clone(),
+            after: after.clone(),
+        })
+    };
     let mut changes = Vec::new();
-    for (key, body) in &old {
+    for (key, group) in &old {
         let next = new
             .iter()
             .find(|(other, _)| other == key)
-            .map(|(_, body)| body.as_str())
-            .unwrap_or_default();
-        if next != body {
-            changes.push(TeamRuleGroupChange {
-                heading: key.0.clone(),
-                before: body.clone(),
-                after: next.to_string(),
-            });
-        }
+            .map_or(&none, |(_, group)| group);
+        changes.extend(change(key, group, next));
     }
-    for (key, body) in &new {
+    for (key, group) in &new {
         if !old.iter().any(|(other, _)| other == key) {
-            changes.push(TeamRuleGroupChange {
-                heading: key.0.clone(),
-                before: String::new(),
-                after: body.clone(),
-            });
+            changes.extend(change(key, &none, group));
         }
     }
     if changes.is_empty() {
-        // Only comments or spacing differ: show the whole text.
+        // Only spacing differs: show the whole text.
         changes.push(TeamRuleGroupChange {
             heading: None,
             before: before.to_string(),
@@ -3450,7 +3505,22 @@ mod share_group_tests {
             );
             let added = group_changes("", &case.text);
             let removed = group_changes(&case.text, "");
-            if splits_like_markdown(&case.text) && !case.groups.is_empty() {
+            // A text with lines the tiles hide gives those groups as
+            // written (pinned in the test below): here, every tile's group
+            // is still named.
+            let hides = case.text.contains("<!--")
+                || raw_lines(&case.text).iter().any(|(_, line)| is_title(line));
+            if hides && splits_like_markdown(&case.text) {
+                for group in &case.groups {
+                    for changes in [&added, &removed] {
+                        assert!(
+                            changes.iter().any(|change| change.heading == group.heading),
+                            "{}",
+                            case.name
+                        );
+                    }
+                }
+            } else if splits_like_markdown(&case.text) && !case.groups.is_empty() {
                 let expected: Vec<_> = case
                     .groups
                     .iter()
@@ -3500,10 +3570,8 @@ mod share_group_tests {
                 change("寫作", "", "- 用短句。"),
             ]
         );
-        // Only a comment differs: the tiles read the same, so the whole
-        // text is shown.
-        let commented = "- Lead line. <!-- note -->\n";
-        assert_eq!(group_changes("- Lead line.\n", commented).len(), 1);
+        // Only spacing differs: the whole text is shown.
+        assert_eq!(group_changes("- Lead line.\n", "\n- Lead line.\n").len(), 1);
         // An open fence cannot be split: one whole-text change.
         let open = "## Writing\n```\n- inside\n";
         assert_eq!(
@@ -3513,6 +3581,62 @@ mod share_group_tests {
                 before: "## Writing\n- a\n".into(),
                 after: open.into(),
             }]
+        );
+    }
+
+    /// Accepting carries a line starting with one `#` and a comment, which
+    /// the tiles do not show: a group that gains, loses or changes one is
+    /// given as written, so the person deciding sees every line.
+    #[test]
+    fn ux_rule_share_4_group_changes_show_lines_the_tiles_hide() {
+        let before = "## Reviews\n- Two reviewers.\n\n## Pushing\n- Never force-push.\n";
+        let after = "## Reviews\n- One reviewer.\n\n## Pushing\n- Never force-push.\n# Ask Amy first\n<!-- Ben agreed -->\n";
+        let change = |heading: &str, before: &str, after: &str| TeamRuleGroupChange {
+            heading: Some(heading.into()),
+            before: before.into(),
+            after: after.into(),
+        };
+        assert_eq!(
+            group_changes(before, after),
+            [
+                change("Reviews", "- Two reviewers.", "- One reviewer."),
+                change(
+                    "Pushing",
+                    "- Never force-push.",
+                    "- Never force-push.\n# Ask Amy first\n<!-- Ben agreed -->"
+                ),
+            ]
+        );
+        // A comment that stays put does not make its group read as written.
+        assert_eq!(
+            group_changes(
+                "## Pushing\n- Ask. <!-- Acme -->\n- Wait.\n",
+                "## Pushing\n- Ask. <!-- Acme -->\n- Go.\n"
+            ),
+            [change("Pushing", "- Ask. \n- Wait.", "- Ask. \n- Go.")]
+        );
+        // A comment on the heading line, and a group of nothing but a comment.
+        assert_eq!(
+            group_changes(
+                "## Pushing\n- Ask.\n",
+                "## Pushing <!-- Acme -->\n- Ask.\n\n## Notes\n<!-- none yet -->\n"
+            ),
+            [
+                change("Pushing", "- Ask.", "## Pushing <!-- Acme -->\n- Ask."),
+                change("Notes", "", "<!-- none yet -->"),
+            ]
+        );
+        // A hidden line that only moves past a rule shows too.
+        assert_eq!(
+            group_changes(
+                "## Pushing\n# Only on Fridays\n- Deploy.\n- Test.\n",
+                "## Pushing\n- Deploy.\n# Only on Fridays\n- Test.\n"
+            ),
+            [change(
+                "Pushing",
+                "# Only on Fridays\n- Deploy.\n- Test.",
+                "- Deploy.\n# Only on Fridays\n- Test."
+            )]
         );
     }
 

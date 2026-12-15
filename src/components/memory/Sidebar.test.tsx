@@ -94,7 +94,7 @@ describe("Sidebar workspace", () => {
     renderSidebar({ onOpenPinnedPage: vi.fn(), onOpenSkill, onOpenRule, onOpenSpace });
     const group = await screen.findByRole("group", { name: "Recent" });
     await vi.waitFor(() => expect([...group.querySelectorAll("button")].map((row) => row.textContent))
-      .toEqual(["Wenlan renamedSpaces", "releaseSkills", "PricingDocs", "GitRules"]));
+      .toEqual(["Wenlan renamed", "release", "Pricing", "Git"]));
     const sections = ["Docs", "Plugins", "Rules"];
     expect(sections.map((name) => screen.getByRole("button", { name }).textContent)).toEqual(sections);
     await user.click(screen.getByRole("button", { name: "release" }));

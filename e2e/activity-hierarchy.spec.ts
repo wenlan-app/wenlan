@@ -22,8 +22,8 @@ async function start(page:Page,locale:'en'|'zh-Hant'|'zh-Hans',theme:string,widt
 for(const locale of ['en','zh-Hant','zh-Hans'] as const) for(const theme of ['light','dark']) for(const width of [1440,375]) test(`hierarchy ${locale} ${theme} ${width}`,async({page},info)=>{
  const {errors,runtime,tr}=await start(page,locale,theme,width);
  const order=['pages','memories','entities'];
- const summary=page.getByTestId('activity-summary');await expect(page.getByTestId('activity-asset-pages')).toBeVisible();
- expect(await summary.locator('[data-testid^="activity-asset-"]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-testid')).filter(id=>/^activity-asset-(pages|memories|entities)$/.test(id??'')))).toEqual(['activity-asset-pages']); // the summary shows Pages only
+ const summary=page.getByTestId('activity-summary');await expect(page.getByTestId('activity-summary-no-model')).toBeVisible();
+ expect(await summary.locator('[data-testid^="activity-asset-"]').evaluateAll(nodes=>nodes.map(n=>n.getAttribute('data-testid')).filter(id=>/^activity-asset-(pages|memories|entities)$/.test(id??'')))).toEqual([]); // with no AI chosen the summary says so once, in place of the rows
  await page.screenshot({path:info.outputPath('summary.png')});
  await page.getByTestId('activity-summary-open').click();await expect(page.getByTestId('activity-now')).toBeVisible();
  expect(await page.locator('.mem-activity-asset-heading h3').allTextContents()).toEqual(order.map(k=>tr.activityStatus.rowAsset[k as keyof typeof tr.activityStatus.rowAsset]));
