@@ -4372,7 +4372,7 @@ async fn old_rule_holds_are_rejudged() {
             _ => {
                 assert!(on_hold.unwrap().contains(note));
                 assert!(
-                    matches!(decided, Decided::Conflict { held: Some(id), rule: 2 } if id == "held")
+                    matches!(decided, Decided::Conflict { held: Some(id), rule: 3 } if id == "held")
                 );
             }
         }

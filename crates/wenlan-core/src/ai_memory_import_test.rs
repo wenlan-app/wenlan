@@ -164,10 +164,9 @@ fn keep_needs_useful_and_standing_alone_and_four_noes_and_files_the_persons_own_
             Keep::Drop,
             // Unsure where it belongs.
             Keep::Drop,
-            // An identifier with no lesson.
-            Keep::Drop,
-            // A fragment that does not stand alone.
-            Keep::Drop,
+            // Left out of the answer: asked again later.
+            Keep::Unanswered,
+            Keep::Unanswered,
         ]
     );
 }
@@ -177,8 +176,11 @@ fn keep_trusts_neither_of_two_answers_for_one_memory() {
     let raw = r#"{"answers": [
  {"m": "M0", "useful": true, "tool": false, "expires": false, "others": false, "id": false, "alone": true, "personal": false},
  {"m": "M0", "useful": true, "tool": false, "expires": false, "others": false, "id": false, "alone": true, "personal": false}]}"#;
-    assert_eq!(parse_keep(raw, 1), vec![Keep::Drop]);
-    assert_eq!(parse_keep("not json", 2), vec![Keep::Drop, Keep::Drop]);
+    assert_eq!(parse_keep(raw, 1), vec![Keep::Unanswered]);
+    assert_eq!(
+        parse_keep("not json", 2),
+        vec![Keep::Unanswered, Keep::Unanswered]
+    );
 }
 
 #[test]

@@ -498,6 +498,10 @@ async fn follow_with_facts(
                 let personal = match keep {
                     gates::Keep::Work => false,
                     gates::Keep::Personal => true,
+                    gates::Keep::Unanswered => {
+                        counts.undecided += 1;
+                        continue;
+                    }
                     gates::Keep::Drop => {
                         counts.not_knowledge += 1;
                         settle(db, &f, Decided::NotKnowledge, &mut counts).await?;
@@ -549,14 +553,11 @@ async fn follow_with_facts(
         {
             continue;
         }
-        // Only a verdict on the disagreement lifts an old hold. With none (a
-        // failed call, an unusable answer, the note set aside as not
-        // knowledge) the hold comes back, marked as judged: it was tried
-        // once in a pass where the model answered.
-        let unjudged = match current.iter().find(|existing| existing.key == row.key) {
-            None => true,
-            Some(existing) => existing.decided == Decided::NotKnowledge,
-        };
+        // A note set aside as not knowledge cannot hold a memory, so its
+        // old hold stays lifted. With no verdict at all (a failed call, an
+        // unusable answer) the hold comes back, marked as judged: it was
+        // tried once in a pass where the model answered.
+        let unjudged = !current.iter().any(|existing| existing.key == row.key);
         if unjudged {
             let row = LedgerRow {
                 decided: match &row.decided {
