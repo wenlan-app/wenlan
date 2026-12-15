@@ -1640,7 +1640,10 @@ jobs:
           bash scripts/ci-vitals.sh watch &
           vitals=$!
           trap 'kill "$vitals" 2>/dev/null || true' EXIT
-          python3 scripts/ci_test_plan.py archive \
+          # Its own memory group keeps the runner alive when the build runs
+          # the machine short (scripts/ci-capped-build.sh).
+          bash scripts/ci-capped-build.sh \
+            python3 scripts/ci_test_plan.py archive \
             --plan-json "$CI_TEST_PLAN" \
             --archive-file "$RUNNER_TEMP/wenlan-workspace-lib-${GITHUB_RUN_ID}.tar.zst"
       - name: Report machine state after a failed archive build
