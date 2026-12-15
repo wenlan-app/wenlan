@@ -1669,7 +1669,7 @@ jobs:
       # when third-party dependencies or the toolchain change.
       - name: Stop sccache before saving its folder
         id: compiler-cache-stop
-        if: success() && (github.ref == 'refs/heads/main' || github.event_name == 'pull_request') && steps.compiler-cache.outputs.key != '' && steps.compiler-cache.outputs.cache-hit != 'true'
+        if: success() && github.ref == 'refs/heads/main' && steps.compiler-cache.outputs.key != '' && steps.compiler-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           sccache --show-stats || true
