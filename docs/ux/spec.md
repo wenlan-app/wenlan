@@ -3993,7 +3993,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   From <plugin> connector opens its plugin. Back returns to the same place.
   Search accepts both readable names and original identifiers.
   Prefer a skill’s own local icon, then its package icon. Use a known mark
-  or a pictogram when no safe local image is available. These names stay
+  or a pictogram when no safe local image is available. A connector shows
+  the icon of the one plugin that declares it; when none does, that of the
+  one plugin with the connector's own name in a tool that lists it. That
+  lends the icon only, never a link or "From <plugin>". These names stay
   outside personal counts and have no sharing, editing or removal controls here.
   原文：「tabs (plugins, skills, connectors, no all), no duplicate sections below」
   Rules, skills and plugins are shared across every tool by default; one is

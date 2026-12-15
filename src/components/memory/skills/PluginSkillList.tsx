@@ -214,9 +214,7 @@ export function PluginDirectory({ rows, connectors, query, kind, onOpen }: {
       const group = soleDeclarer(grouped, name, tools);
       // The same item carries the same mark on both tabs: its declaring plugin's, else, when no plugin declares it, that of the one same-named plugin in a tool that lists it.
       const twin = group ?? (declarers(grouped, name, tools).length ? undefined : sameNamed(grouped, name, tools));
-      const twinName = twin && (twin.packages[0].displayName ?? twin.packages[0].plugin.split("@")[0]);
-      const content = <>{twinName ? <DirectoryMark name={twinName} iconPng={twin.packages.find(plugin => plugin.iconPng)?.iconPng} />
-        : <DirectoryMark name={name} connector />}<span className="plugin-directory-copy">
+      const content = <><DirectoryMark name={name} connector iconPng={twin?.packages.find(plugin => plugin.iconPng)?.iconPng} /><span className="plugin-directory-copy">
         <strong title={name}>{directoryName(name)}</strong>
         <span>{t("rulesSetup.skillList.configuredIn", { tool: [...tools].map(targetDisplayName).join(", ") })}
           {group && " · " + t("rulesSetup.skillList.fromPlugin", { name: group.label })}</span>
