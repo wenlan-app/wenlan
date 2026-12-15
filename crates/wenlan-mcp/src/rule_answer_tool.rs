@@ -313,12 +313,12 @@ fn review_question(card: &AiToolRuleReview) -> Option<String> {
     )?);
     if card.leaves_shared {
         lines.push(format!(
-            "Keeping this version means Wenlan stops updating {}'s rules file.",
+            "If you keep it in {} only, Wenlan stops updating that tool's rules file.",
             card.tool
         ));
     }
     if card.only_changed_lines {
-        lines.push("To put it back instead, answer on the Rules screen in Wenlan.".to_string());
+        lines.push("To put it back instead, answer on the Rules screen in Wenlan or run `wenlan rules review`.".to_string());
     }
     if card.tool_only_moves {
         lines.push(format!(
