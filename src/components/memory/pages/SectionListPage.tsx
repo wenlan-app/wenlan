@@ -429,7 +429,7 @@ export function SectionListPage({
 
   // The skill tiles are the "Skills" region; the page does not name a second one.
   return (
-    <section className="section-list" data-section={section} data-testid="section-list" data-keeps-group-focus="" aria-busy={sections.pending || (section === "docs" && folders.isPending)} aria-labelledby={showSkillList ? undefined : `${id}-title`}>
+    <section className="section-list" data-section={section} data-testid="section-list" data-keeps-group-focus="" aria-busy={(sections.pending && !showSkillList) || (section === "docs" && folders.isPending)} aria-labelledby={showSkillList ? undefined : `${id}-title`}>
       {folder !== null && (
         <button type="button" className="section-list-back" onClick={() => onBrowseFolder(parentPath)}>
           <CaretLeft aria-hidden="true" size={12} />
@@ -539,8 +539,11 @@ export function SectionListPage({
         </form>
       )}
 
+      {/* The directory is independent of the library pages that follow it. */}
+      {showSkillList && <SkillsList pluginSkills={pluginSkills} listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} sharedCount={heldSkills.data?.sharedCount} autoShared={heldSkills.data?.autoShared} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup}
+        team={{ name: hostSkills.team, shared: hostSkills.rows, tiles: teamSkillTiles, received: receivedSkills }} />}
       {sections.pending ? (
-        <p className="section-list-state" role="status">{t(section === "skills" ? "rulesSetup.loadingSkills" : "pages.overview.loading")}</p>
+        !showSkillList && <p className="section-list-state" role="status">{t(section === "skills" ? "rulesSetup.loadingSkills" : "pages.overview.loading")}</p>
       ) : sections.failed ? (
         <div className="section-list-state" role="alert">
           <p>{t("pages.overview.error")}</p>
@@ -552,9 +555,6 @@ export function SectionListPage({
             spacePages={spaceRulePages.map((page) => { const space = ruleSpace(page); return { page, label: (spacePageCount.get(space) ?? 0) > 1 ? `${space} · ${page.title}` : space, space }; })}
             pages={shownPageRows.map((page) => ({ page, label: page.status === "draft" && !page.title.trim() ? t("pages.overview.untitledDraft") : displayTitle(howIWorkPageTitle(page, t)) }))}
             toolIds={rulesSetup?.tools?.map((tool) => tool.id)} waitingReviewKeys={waitingReviewKeys} waitingSpaceIds={waitingSpaceIds} applied={waitingReview.data?.applied} openPage={openRow} openMenu={openMenuAt} />}
-          {/* Every skill Wenlan holds, in its group; skill pages follow. */}
-          {showSkillList && <SkillsList pluginSkills={pluginSkills} listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} sharedCount={heldSkills.data?.sharedCount} autoShared={heldSkills.data?.autoShared} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup}
-            team={{ name: hostSkills.team, shared: hostSkills.rows, tiles: teamSkillTiles, received: receivedSkills }} />}
           {folderCards.length > 0 && (
             <>
               <h2 className="section-list-label" id={`${id}-folders`}>{t("pages.folders.title")}</h2>

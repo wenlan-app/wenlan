@@ -512,6 +512,19 @@ describe("section list page", () => {
     expect(screen.getByTitle(description).textContent).toBe(first);
   });
 
+  it("UX-SKILL-42: ready skills appear while the library pages are still loading", async () => {
+    active.mockReturnValue(new Promise(() => {}));
+    vi.mocked(invoke).mockImplementation(async (command) => {
+      if (command === "rules_setup_held_skills") return { skills: [
+        { name: "pr-review", description: null, store: "personal", scope: { kind: "every" } },
+      ] };
+      return undefined;
+    });
+    setup({ section: "skills" });
+    expect(await screen.findByText("PR Review")).toBeVisible();
+    expect(screen.queryByText("Loading skills…")).toBeNull();
+  });
+
   it("UX-SKILL-42: the Skills page says it is loading skills, not pages", async () => {
     active.mockReturnValue(new Promise(() => {}));
     setup({ section: "skills" });

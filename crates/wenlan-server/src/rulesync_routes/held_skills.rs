@@ -1570,30 +1570,16 @@ pub(super) async fn list(headers: HeaderMap) -> Result<Json<HeldSkillsList>, Ser
     // the durable Undo receipts, so opening Skills can never initiate writes.
     let auto_shared = if crate::memory_routes::caller_is_person(&headers) {
         let receipts = tokio::task::spawn_blocking(|| {
-            let (_, enrolled) =
-                crate::rulesync_routes::unreasoned_unshared_skill_names().map_err(|error| {
-                    ServerError::Internal(format!("could not read skill share state: {error:#}"))
-                })?;
-            let names = crate::rulesync_routes::pending_skill_share_names().map_err(|error| {
+            let setup = Setup::system_read_only().map_err(|error| {
                 ServerError::Internal(format!("could not read skill share state: {error:#}"))
             })?;
-            let receipts = each_receipt(names, |name| {
-                let tools = crate::rulesync_routes::skill_holders(std::slice::from_ref(&name))
-                    .remove(&name)
-                    .unwrap_or_default();
-                let source = crate::rulesync_routes::skill_share_source_tool(&name)
-                    .map_err(|error| format!("{error:#}"))?
-                    .ok_or_else(|| "the skill share has no undo source".to_owned())?;
-                crate::skill_registry_routes::auto_share_receipt(
-                    name,
-                    tools,
-                    source,
-                    enrolled.len(),
-                    None,
-                )
-                .map_err(|error| error.to_string())
-            });
-            Ok::<_, ServerError>(receipts)
+            let manifest = setup.load_if_present().map_err(|error| {
+                ServerError::Internal(format!("could not read skill share state: {error:#}"))
+            })?;
+            let Some(manifest) = manifest else {
+                return Ok(Vec::new());
+            };
+            Ok::<_, ServerError>(auto_share_receipts(&setup, &manifest))
         })
         .await
         .map_err(|error| error.to_string())
@@ -1632,6 +1618,30 @@ pub(super) async fn list(headers: HeaderMap) -> Result<Json<HeldSkillsList>, Ser
         list.connectors = connectors;
     }
     Ok(Json(list))
+}
+
+/// Builds all person-facing Undo receipts from the one manifest snapshot used
+/// by the Skills list. Per-skill receipt failures leave the remaining rows.
+pub(super) fn auto_share_receipts(
+    setup: &Setup,
+    manifest: &super::Manifest,
+) -> Vec<HeldSkillsAutoShare> {
+    let names = super::pending_skill_share_names_from_manifest(manifest);
+    let holders = super::skill_holders_in(&setup.home, manifest, &names);
+    let enrolled_count = PERSONAL_TARGETS
+        .iter()
+        .filter(|target| manifest.master.enrolls_target(target.id))
+        .count();
+    each_receipt(names, |name| {
+        let tools = holders.get(&name).cloned().unwrap_or_default();
+        let source = manifest
+            .skill_share_undo
+            .get(&name)
+            .map(|undo| undo.source_tool.clone())
+            .ok_or_else(|| "the skill share has no undo source".to_owned())?;
+        crate::skill_registry_routes::auto_share_receipt(name, tools, source, enrolled_count, None)
+            .map_err(|error| error.to_string())
+    })
 }
 
 /// The skills found in a tool's folder that are not held, each once by name
