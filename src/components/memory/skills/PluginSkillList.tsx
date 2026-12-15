@@ -30,7 +30,7 @@ function pluginsById(rows: readonly PluginSkills[]): Plugin[] {
 
 const titles: Record<string, string> = {
   browsermcp: "Browser MCP", keywordtool: "Keyword Tool", browser: "Browser", chrome: "Chrome", exa: "Exa", openseo: "OpenSEO", openai: "OpenAI", openaiDeveloperDocs: "OpenAI Developer Docs",
-  gpt: "GPT", eli5: "ELI5", acpx: "ACPX", cli: "CLI", api: "API", ai: "AI", seo: "SEO", mcp: "MCP", css: "CSS", pdf: "PDF", repl: "REPL",
+  pr: "PR", gpt: "GPT", eli5: "ELI5", acpx: "ACPX", cli: "CLI", api: "API", ai: "AI", seo: "SEO", mcp: "MCP", css: "CSS", pdf: "PDF", repl: "REPL",
   wenlan: "Wenlan", github: "GitHub", notion: "Notion", "google-drive": "Google Drive", gmail: "Gmail",
   vercel: "Vercel", supabase: "Supabase", codex: "Codex", slack: "Slack", context7: "Context7",
 };
