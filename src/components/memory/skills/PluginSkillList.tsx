@@ -250,14 +250,13 @@ export function PluginView({ rows, groupKey, highlight }: { readonly rows: reado
   const description = packages.find(plugin => plugin.description)?.description;
   return <div className="plugin-view">
     <div className="plugin-view-heading"><DirectoryMark name={first.displayName ?? first.plugin.split("@")[0]} iconPng={packages.find(p => p.iconPng)?.iconPng} />
-      <div><h1>{label}</h1><p>{summary}</p></div></div>
-    {description && <p className="plugin-view-description">{description}</p>}
+      <div><h1>{label}</h1><p>{summary}</p>{description && <p>{description}</p>}</div></div>
     {skills.length > 0 && <section><h2>{t("sidebar.skills")}</h2><div className="plugin-directory">{skills.map(skill => {
       const isSelected = skill.name.toLowerCase() === highlight?.toLowerCase();
       const detail = skill.sources.map(source => source.plugin.skillDescriptions.get(source.name.toLowerCase())).find(Boolean);
       return <div ref={isSelected ? selected : undefined} tabIndex={isSelected ? -1 : undefined} data-highlighted={isSelected || undefined} className="plugin-view-tile" key={skill.name.toLowerCase()}>
         <strong>{readableName(skill.name)}</strong>{detail && <span>{detail}</span>}
-        {skillTools(skill).length < allTools.size && <span>{skillTools(skill).join(", ")}</span>}
+        {skillTools(skill).length < allTools.size && <span>{t("rulesSetup.skillList.tagOnly", { name: skillTools(skill).join(", ") })}</span>}
       </div>;
     })}</div></section>}
     {declared.length > 0 && <section><h2>{t("sections.connectors")}</h2><div className="plugin-directory">{declared.map(name => <div className="plugin-view-tile" key={name.toLowerCase()}><strong>{directoryName(name)}</strong></div>)}</div></section>}

@@ -39,7 +39,7 @@
 .plugin-directory-button, .bundled-skill { border: 0; padding: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 .plugin-directory-button:hover strong, .bundled-skill:hover strong { color: var(--mem-accent-indigo); }
 .plugin-directory-button:focus-visible, .bundled-skill:focus-visible { outline: 2px solid currentColor; outline-offset: 6px; border-radius: var(--mem-r-4); }
-.plugin-view-heading { display: flex; align-items: center; gap: 14px; }
+.plugin-view-heading { display: flex; align-items: flex-start; gap: 14px; }
 .plugin-view-heading h1 { margin: 0; font-size: 22px; }
 .plugin-view-heading p, .plugin-view-description { margin: 4px 0 0; color: var(--mem-text-secondary); }
 .plugin-view section { margin-top: 28px; }
