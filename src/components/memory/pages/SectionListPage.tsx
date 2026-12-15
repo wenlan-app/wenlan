@@ -16,7 +16,7 @@ import { howIWorkPageTitle, howIWorkSpaceName, isHowIWorkPage } from "../skills/
 import { RulesSetupSettings } from "../skills/RulesSetupSettings";
 import { isSkillItem, SpaceRulesWaiting, useSpaceRulesWaiting } from "../skills/RulesNeedYou";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "../skills/FindSkillsView";
-import { PluginDirectory } from "../skills/PluginSkillList";
+import { PluginDirectory, PluginView } from "../skills/PluginSkillList";
 import { TileSearch } from "../skills/TileSearch";
 import { useTileListState } from "../skills/tileListMemory";
 import { useRemovedNote } from "../skills/SkillsNeedYou";
@@ -392,6 +392,12 @@ export function SectionListPage({
   const SectionBody = ownSkills ? "div" : Fragment;
   const [localTab, setLocalTab] = useState<DirectoryTab>("skills");
   const [directoryQuery, setDirectoryQuery] = useState("");
+  const directorySection = useRef<HTMLElement>(null);
+  const savedScroll = useRef<{ element: Element; top: number } | null>(null);
+  const pluginTrigger = useRef<HTMLElement | null>(null);
+  const pluginBack = useRef<HTMLButtonElement>(null);
+  const [openPlugin, setOpenPlugin] = useState<{ key: string; from: DirectoryTab; skill?: string; query: string } | null>(null);
+
   const tab = ownSkills ? directoryTab ?? localTab : "skills";
   const directory = ownSkills && tab !== "skills";
   const selectTab = (next: DirectoryTab) => {
@@ -401,6 +407,39 @@ export function SectionListPage({
     (onDirectoryTabChange ?? setLocalTab)(next);
   };
   const labels = { plugins: t("sections.plugins"), skills: t("sidebar.skills"), connectors: t("sections.connectors") };
+  const showPlugin = (key: string, skill?: string) => {
+    pluginTrigger.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    let element: Element | null = directorySection.current?.parentElement ?? null;
+    while (element && !/(auto|scroll)/.test(getComputedStyle(element).overflowY)) element = element.parentElement;
+    element ??= document.scrollingElement;
+    if (element) savedScroll.current = { element, top: element.scrollTop };
+    setOpenPlugin({ key, from: tab, skill, query: tab === "skills" ? skillListState.query : directoryQuery });
+    if (element) element.scrollTop = 0;
+  };
+  const closePlugin = () => {
+    if (!openPlugin) return;
+    if (openPlugin.from === "skills") skillListState.setQuery(openPlugin.query);
+    else setDirectoryQuery(openPlugin.query);
+    setOpenPlugin(null);
+  };
+  useLayoutEffect(() => {
+    if (openPlugin) pluginBack.current?.focus({ preventScroll: true });
+    else if (pluginTrigger.current) {
+      pluginTrigger.current.focus({ preventScroll: true });
+      pluginTrigger.current = null;
+      if (savedScroll.current) savedScroll.current.element.scrollTop = savedScroll.current.top;
+      savedScroll.current = null;
+    }
+  }, [openPlugin]);
+  useEffect(() => {
+    if (!openPlugin) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closePlugin(); }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  });
+
   const pluginSkills = ownSkills ? heldSkills.data?.pluginSkills?.filter(row => row.names.length) : undefined;
   const showSkillList = ownSkills && (pluginSkills?.length ?? 0) + heldRows.length + localLeft.length + extraUpdates.size + teamSkillTiles.length > 0;
   const skillSearch = showSkillList ? {
@@ -429,14 +468,14 @@ export function SectionListPage({
 
   // The skill tiles are the "Skills" region; the page does not name a second one.
   return (
-    <section className="section-list" data-section={section} data-testid="section-list" data-keeps-group-focus="" aria-busy={(sections.pending && !showSkillList) || (section === "docs" && folders.isPending)} aria-labelledby={showSkillList ? undefined : `${id}-title`}>
+    <section ref={directorySection} className="section-list" data-section={section} data-testid="section-list" data-keeps-group-focus="" aria-busy={(sections.pending && !showSkillList) || (section === "docs" && folders.isPending)} aria-labelledby={showSkillList ? undefined : `${id}-title`}>
       {folder !== null && (
         <button type="button" className="section-list-back" onClick={() => onBrowseFolder(parentPath)}>
           <CaretLeft aria-hidden="true" size={12} />
           <span>{parentName}</span>
         </button>
       )}
-      <header className={ownSkills ? "section-list-header directory-header" : "section-list-header"}>
+      <header style={openPlugin ? { display: "none" } : undefined} className={ownSkills ? "section-list-header directory-header" : "section-list-header"}>
         <h1 id={`${id}-title`} className={ownSkills ? "sr-only" : undefined}>{directory ? labels[tab] : title}</h1>
         {ownSkills && <div role="tablist" className="directory-tabs" aria-label={labels.plugins}>
           {directoryTabs.map((key, index) => (
@@ -506,7 +545,11 @@ export function SectionListPage({
         </div>}
       </header>
 
-      <SectionBody {...(ownSkills ? { className: "directory-panel", id: `${id}-panel`, role: "tabpanel", "aria-labelledby": `${id}-${tab}` } : {})}>
+      {openPlugin && <>
+        <button ref={pluginBack} type="button" className="section-list-back" onClick={closePlugin}>{t(openPlugin.from === "plugins" ? "rulesSetup.skillList.backPlugins" : openPlugin.from === "skills" ? "rulesSetup.skillList.backSkills" : "rulesSetup.skillList.backConnectors")}</button>
+        <PluginView rows={heldSkills.data?.pluginSkills ?? []} connectors={heldSkills.data?.connectors ?? []} groupKey={openPlugin.key} highlight={openPlugin.skill} />
+      </>}
+      <SectionBody {...(ownSkills ? { style: openPlugin ? { display: "none" } : undefined, className: "directory-panel", id: `${id}-panel`, role: "tabpanel", "aria-labelledby": `${id}-${tab}` } : {})}>
       {directory ? (
         heldSkills.isPending ? <p role="status" className="section-list-state">{t("rulesSetup.skillList.directoryLoading")}</p>
           : heldSkills.isError || (tab === "plugins" ? !heldSkills.data.pluginSkills : !heldSkills.data.connectors) ? (
@@ -515,7 +558,7 @@ export function SectionListPage({
               <button type="button" onClick={() => void heldSkills.refetch()}>{t("pageDetail.retry")}</button>
             </div>
           ) : <PluginDirectory key={tab} rows={heldSkills.data.pluginSkills ?? []} connectors={heldSkills.data.connectors ?? []}
-            kind={tab} query={directoryQuery} />
+            kind={tab} query={directoryQuery} onOpen={showPlugin} />
       ) : <>
       {rulesSetup && <RulesSetupSettings onSkills={section === "skills"} skillSearch={skillSearch} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
         onOpenSkills={onOpenSkills} />}
@@ -540,7 +583,7 @@ export function SectionListPage({
       )}
 
       {/* The directory is independent of the library pages that follow it. */}
-      {showSkillList && <SkillsList pluginSkills={pluginSkills} listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} sharedCount={heldSkills.data?.sharedCount} autoShared={heldSkills.data?.autoShared} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup}
+      {showSkillList && <SkillsList pluginSkills={pluginSkills} onOpenPlugin={showPlugin} listState={skillListState} onOpen={(name) => onOpenSkill?.(name)} held={heldRows} local={localLeft} shareable={localHeld} toolIds={rulesSetup?.tools?.map((tool) => tool.id)} sharedCount={heldSkills.data?.sharedCount} autoShared={heldSkills.data?.autoShared} canUse={rulesRead.hasData && (!rulesSetup || rulesSetup.adopted)} reviewEnabled={!!rulesSetup}
         team={{ name: hostSkills.team, shared: hostSkills.rows, tiles: teamSkillTiles, received: receivedSkills }} />}
       {sections.pending ? (
         !showSkillList && <p className="section-list-state" role="status">{t(section === "skills" ? "rulesSetup.loadingSkills" : "pages.overview.loading")}</p>

@@ -176,6 +176,12 @@ pub struct PluginSkills {
     /// The plugin name, qualified with `@market` when multiple markets have
     /// a plugin with the same name in another observed market.
     pub plugin: String,
+    /// The catalog the cached package came from, a folder name in the host's cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub market: Option<String>,
+    /// Safe, one-line description from the plugin manifest.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     /// The validated display label of an opaque app id. Never a package identifier.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub display_name: Option<String>,
@@ -188,6 +194,12 @@ pub struct PluginSkills {
     /// Per-skill artwork declared by this package, keyed by skill name.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub skill_icons: std::collections::BTreeMap<String, String>,
+    /// Safe one-line descriptions from bundled skill front matter.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub skill_descriptions: std::collections::BTreeMap<String, String>,
+    /// Safe connector names declared by this plugin.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connectors: Vec<String>,
     pub names: Vec<String>,
 }
 
@@ -304,10 +316,14 @@ mod tests {
         list.plugin_skills = Some(vec![PluginSkills {
             tool: "codexcli".into(),
             plugin: "writer@market".into(),
+            market: None,
+            description: None,
             display_name: None,
             configured_enabled: Some(false),
             icon_png: Some("thumbnail".into()),
             skill_icons: Default::default(),
+            skill_descriptions: Default::default(),
+            connectors: vec![],
             names: vec!["draft".into()],
         }]);
         list.connectors = Some(vec![LocalConnector {

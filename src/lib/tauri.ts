@@ -1623,12 +1623,17 @@ export interface HeldSkill {
 export interface PluginSkills {
   tool: string;
   plugin: string;
+  /** The catalog folder the cached package came from. */
+  market?: string;
   displayName?: string;
   /** Only explicit user settings, independent of the cached version. */
   configuredEnabled?: boolean;
   /** Base64-encoded local thumbnail. Never a source URL or file path. */
   iconPng?: string;
   skillIcons?: Record<string, string>;
+  description?: string;
+  skillDescriptions?: Record<string, string>;
+  connectors?: string[];
   names: string[];
 }
 

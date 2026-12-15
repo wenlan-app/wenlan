@@ -511,6 +511,7 @@ const PLUGIN_WORD_ALLOWLIST = new Set([
   "rulesSetup.skillList.searchPlugins",
   "rulesSetup.skillList.directoryEmptyPlugins",
   "rulesSetup.skillList.fromPlugins",
+  "rulesSetup.skillList.backPlugins",
   "rulesSetup.skillList.bundledSource",
   "intelligence.synthesisBetaHelp", // Wenlan's actual plugin/MCP integration, not the app's identity
   "connectMatrix.claudeCodeCommand1",
