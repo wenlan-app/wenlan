@@ -20,9 +20,11 @@ use crate::WenlanError;
 const FOLLOW_KEY: &str = "ai_memory_import_v1";
 /// Set once the person was told that following brought something in.
 const TOLD_KEY: &str = "ai_memory_told_v1";
-/// The rule holds are judged by. 2: a hold marked 1 by a pass whose model
-/// calls all failed is judged again.
-pub const HOLD_RULE: u32 = 2;
+/// The rule holds are judged by. Raised whenever holds made or kept by an
+/// earlier build have to be judged once more: 2 after passes whose model
+/// calls all failed, 3 after holds came back for notes that were set aside
+/// as not knowledge.
+pub const HOLD_RULE: u32 = 3;
 
 /// The ledger's source id in `source_sync_state`.
 pub(crate) const LEDGER: &str = "ai-memory";

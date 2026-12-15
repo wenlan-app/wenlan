@@ -799,8 +799,11 @@ struct KeepAnswer {
 /// What to do with one memory after the questions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Keep {
-    /// Not knowledge, about other people, unsure, or not answered.
+    /// Not knowledge, about other people, or unsure.
     Drop,
+    /// The answer left this memory out, named it twice, or did not parse:
+    /// nothing is decided and it is asked again on a later pass.
+    Unanswered,
     /// Knowledge about the person's work.
     Work,
     /// About the person's own private life: kept, but filed away from any
@@ -812,9 +815,9 @@ pub enum Keep {
 /// only those it answered for, with "useful" and "alone" yes and "tool",
 /// "expires", "others" and "id" no; "personal" decides where a kept one is filed. A memory
 /// missing from the answer, answered twice, or an answer that does not parse
-/// keeps nothing.
+/// is left unanswered.
 pub fn parse_keep(raw: &str, count: usize) -> Vec<Keep> {
-    let mut keep = vec![Keep::Drop; count];
+    let mut keep = vec![Keep::Unanswered; count];
     let Some(answers) = json_object::<KeepAnswers>(raw) else {
         return keep;
     };
@@ -825,7 +828,7 @@ pub fn parse_keep(raw: &str, count: usize) -> Vec<Keep> {
         };
         if !seen.insert(i) {
             // Two answers for one memory: trust neither.
-            keep[i] = Keep::Drop;
+            keep[i] = Keep::Unanswered;
             continue;
         }
         let knowledge = a.useful == Some(true)
