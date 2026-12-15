@@ -237,6 +237,8 @@ fn safe_description(value: &str, max_bytes: usize) -> Option<String> {
         || line.chars().any(char::is_control)
         || line.contains('<')
         || line.contains("://")
+        // A Markdown link can hide a path from the word check.
+        || line.contains("](")
         || line.split_whitespace().any(looks_like_path)
     {
         return None;
@@ -963,6 +965,7 @@ enabled = false
             "Opens C:\\Users\\a",
             "See C:/Users/a.md",
             "Run ./private.md",
+            "See [x](C:/Users/alice/a.md)",
         ] {
             assert_eq!(safe_description(text, 200), None, "{text}");
         }
