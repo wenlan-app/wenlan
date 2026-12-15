@@ -10,7 +10,6 @@ import {
 import { RulesAppliedLine } from "./RulesAppliedLine";
 import { RulesNeedYou, answerableRows, isSkillItem, needRows, skillAnswersHoldingRules, skillNeedRows, useSpaceRulesWaiting, type NeedRow, type NeedToolRow } from "./RulesNeedYou";
 import { RulesReadState } from "./RulesReadState";
-import { UpdatedLines } from "./SkillsNeedYou";
 import { RuleLinesShared } from "./RuleLinesShared";
 import { ConfirmDialog } from "../../ConfirmDialog";
 import { Button } from "../settings/primitives";
@@ -234,7 +233,6 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
     {rulesPage && <RulesAppliedLine lines={reviewData?.applied ?? []} onUndone={() => setUndone((count) => count + 1)} />}
     <RulesNeedYou rows={rows} review={reviewData} focusTool={focusTool} onFocused={focused}
       onOpenPage={onOpenPageId ?? (() => undefined)} skillTools={skillHold?.tools} clearNote={undone} />
-    {!rulesPage && <UpdatedLines lines={reviewData?.updated ?? []} sent={reviewData?.sent ?? []} />}
     {rulesPage && <RuleLinesShared lines={reviewData?.shared_lines ?? []} />}
   </>;
   const skillLine = !!skillHold?.count && (
@@ -267,8 +265,9 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
       </div>}
       {/* One quiet line: which tools use the rules and whether they are current.
           The tools' names and details open on request. */}
-      <div className="rules-setup-line">
-        <button type="button" className="rules-setup-line-toggle" aria-expanded={showTools} onClick={() => setShowTools(!showTools)}
+      <div className="rules-setup-line" style={onSkills && !problems.length && !showSync && menuSlot ? { display: "none" } : undefined}>
+        {/* The Skills tab starts at its filters and tiles, like Plugins and Connectors; the line shows there only for a tool with a problem (UX-SKILL-42). */}
+        {(!onSkills || problems.length > 0) && <button type="button" className="rules-setup-line-toggle" aria-expanded={showTools} onClick={() => setShowTools(!showTools)}
           aria-label={pill > 0 ? `${toolsLine} · ${t("rulesSetup.need.pill", { count: pill })}` : undefined}>
           {tools.length > 0 && <span className="rules-setup-line-logos" aria-hidden="true">
             {(status.adopted && managed.length > 0 ? managed : tools).map((tool) => <ToolMark key={tool.id} id={tool.id} badge={(rulesSetupName(tool.name) || "?").slice(0, 1)} />)}
@@ -279,7 +278,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
           <svg className="rules-setup-line-caret" aria-hidden="true" focusable="false" viewBox="0 0 12 12" width="12" height="12">
             <path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
           </svg>
-        </button>
+        </button>}
         {showSync && <Button type="button" size="sm" disabled={busy}
           onClick={() => void run(syncRulesSetup, t("rulesSetup.syncDone"))}>{t("rulesSetup.sync")}</Button>}
         {/* On the Rules page the "⋯" sits beside New in the page header. */}

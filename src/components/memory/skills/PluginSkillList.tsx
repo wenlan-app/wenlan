@@ -210,7 +210,6 @@ export function PluginDirectory({ rows, connectors, query, kind, onOpen }: {
     .filter(([name, tools]) => [...tools].some((tool) => matchesQuery(query, name, directoryName(name), targetDisplayName(tool))));
   if (!shown.length) return <p className="plugin-directory-empty">{t(connectorGroups.size ? "rulesSetup.skillList.directoryNoMatches" : "rulesSetup.skillList.directoryEmptyConnectors")}</p>;
   return <>
-    <p className="plugin-directory-scope">{t("rulesSetup.skillList.connectorScope")}</p>
     <div className="plugin-directory">{shown.map(([name, tools]) => {
       const group = soleDeclarer(grouped, name, tools);
       const content = <><DirectoryMark name={name} connector iconPng={group?.packages.find(plugin => plugin.iconPng)?.iconPng} /><span className="plugin-directory-copy">
@@ -220,7 +219,8 @@ export function PluginDirectory({ rows, connectors, query, kind, onOpen }: {
       </span></>;
       return group ? <button type="button" className="plugin-directory-entry plugin-directory-button" key={name} onClick={() => onOpen?.(group.key)}>{content}</button>
         : <div className="plugin-directory-entry plugin-directory-connector" key={name}>{content}</div>;
-    })}</div></>;
+    })}</div>
+    <p className="plugin-directory-scope">{t("rulesSetup.skillList.connectorScope")}</p></>;
 }
 
 // The one plugin of a configuring tool that declares this connector name, or none when several do: a shared name can mean another service.

@@ -302,12 +302,6 @@ function daysSince(at: number): number {
 }
 
 /** What Wenlan did by itself (UX-SKILL-43, UX-SKILL-44): one line each, with Undo, never counted with what needs the person. */
-export function UpdatedLines({ lines, sent = [] }: { readonly lines: readonly SkillUpdatedLine[]; readonly sent?: readonly ToolChangeSentLine[] }) {
-  const { t } = useTranslation();
-  const count = new Set([...lines, ...sent].filter((line) => daysSince(line.at) === 0).map((line) => line.name)).size;
-  return count ? <p className="find-skills-muted">{t("rulesSetup.skillList.updatedSummary", { count })}</p> : null;
-}
-
 export function TileUpdate({ line: raw, onNote }: { readonly line: DoneLine; readonly onNote: (note: ReviewNote) => void }) {
   const { t } = useTranslation();
   // An AI tool's save is named as its card names it ("Muse delegate"), never by its slug.

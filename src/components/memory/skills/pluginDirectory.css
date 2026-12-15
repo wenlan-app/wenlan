@@ -31,8 +31,7 @@
 .plugin-directory-copy strong { font: 580 16px/1.35 var(--mem-font-body); overflow-wrap: anywhere; }
 .plugin-directory-copy strong::first-letter, .directory-panel li[data-skill] .skills-tile-title::first-letter { text-transform: uppercase; }
 .plugin-directory-copy > span, .plugin-directory-source { color: var(--mem-text-secondary, #62666f); font-size: 13px; line-height: 1.4; overflow-wrap: anywhere; }
-.plugin-directory-scope { margin: 0; color: var(--mem-text-secondary); }
-.plugin-directory-scope + .plugin-directory { padding-top: 8px; }
+.plugin-directory-scope { margin: 24px 0 0; color: var(--mem-text-secondary); font-size: 13px; }
 .plugin-directory-empty { color: var(--mem-text-secondary, #62666f); }
 .bundled-skills { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 48px; }
 
