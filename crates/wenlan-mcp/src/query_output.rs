@@ -119,7 +119,11 @@ impl From<&SearchResult> for QueryHit {
             content: {
                 let (excerpt, cut) = hit_excerpt(hit);
                 if cut {
-                    format!("{excerpt} [shortened; read_page reads the whole page]")
+                    if hit.source == "page" {
+                        format!("{excerpt} [shortened; read_page reads the whole page]")
+                    } else {
+                        format!("{excerpt} [shortened; read_memory reads the whole memory]")
+                    }
                 } else {
                     excerpt
                 }
@@ -587,6 +591,23 @@ mod space_rules_tests {
         assert_eq!(projected.lines[0].source, "written_by_you");
         assert_eq!(projected.lines[0].source_page_title, "Git");
     }
+}
+
+#[cfg(test)]
+#[test]
+fn shortened_hits_name_the_right_full_read_tool() {
+    let mut hit = wenlan_types::SearchResult {
+        source: "memory".into(),
+        content: "x".repeat(EXCERPT_CHARS + 1),
+        ..Default::default()
+    };
+    assert!(QueryHit::from(&hit)
+        .content
+        .contains("read_memory reads the whole memory"));
+    hit.source = "page".into();
+    assert!(QueryHit::from(&hit)
+        .content
+        .contains("read_page reads the whole page"));
 }
 
 #[cfg(test)]

@@ -104,6 +104,11 @@ pub enum BasisAction {
 
 #[derive(Subcommand, Debug)]
 pub enum MemoryAction {
+    /// Show a memory and its original note when available.
+    Show {
+        /// The memory's id.
+        id: String,
+    },
     /// Decide what to keep when AI tools disagree.
     Decide,
     /// List captures waiting for review (the list_pending tool).
@@ -611,6 +616,9 @@ pub fn run_memories(
     let mut session = Session::start(caller)?;
     let text = match action {
         MemoryAction::Decide => unreachable!("handled before tool-backed commands"),
+        MemoryAction::Show { id } => {
+            session.call_text("read_memory", json!({ "memory_id": id }))?
+        }
         MemoryAction::Pending { limit } => {
             let mut arguments = json!({ "limit": limit });
             if let Some(space) = &caller.space {

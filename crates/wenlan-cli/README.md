@@ -1803,6 +1803,18 @@ Options:
 - `--pending`: Only pending captures (not yet confirmed; what the MCP list_pending tool returns).
 - `--held`: Only memories on hold: an AI tool's note disagrees with them, so no AI tool is given them until you decide.
 
+#### `wenlan memories show`
+
+Show a memory and its original note when available.
+
+```text
+wenlan memories show [OPTIONS] <ID>
+```
+
+Arguments:
+
+- `<ID>`: The memory's id.
+
 #### `wenlan memories decide`
 
 Decide what to keep when AI tools disagree.

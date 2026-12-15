@@ -42,6 +42,102 @@ fn write(path: &Path, text: &str) {
     fs::write(path, text).unwrap();
 }
 
+fn note_key(tool: MemoryTool, item: &str) -> String {
+    format!(
+        "{}\t\t{}",
+        tool.as_str(),
+        text_hash(&cut(item.trim(), MAX_MEMORY_CHARS))
+    )
+}
+
+#[test]
+fn original_note_returns_complete_long_item() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join(".claude/projects/p/memory/topic.md");
+    let item = format!("{} phrase beyond 3500", "long words ".repeat(400));
+    write(&file, &item);
+    assert_eq!(
+        original_note(
+            &roots(tmp.path()),
+            &note_key(MemoryTool::ClaudeCode, &item),
+            &file
+        ),
+        OriginalNote::Whole(item)
+    );
+}
+
+#[test]
+fn original_note_distinguishes_edit_and_deletion() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join(".codex/memories/MEMORY.md");
+    let key = note_key(MemoryTool::Codex, "Original remembered statement.");
+    write(&file, "A different remembered statement.");
+    assert_eq!(
+        original_note(&roots(tmp.path()), &key, &file),
+        OriginalNote::Changed
+    );
+    fs::remove_file(&file).unwrap();
+    assert_eq!(
+        original_note(&roots(tmp.path()), &key, &file),
+        OriginalNote::Gone
+    );
+}
+
+#[test]
+fn original_note_refuses_outside_root() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join("outside.md");
+    write(&file, "A remembered statement outside the root.");
+    assert_eq!(
+        original_note(
+            &roots(tmp.path()),
+            &note_key(
+                MemoryTool::Codex,
+                "A remembered statement outside the root."
+            ),
+            &file
+        ),
+        OriginalNote::Refused
+    );
+}
+
+#[test]
+fn original_note_refuses_sensitive_uncut_item() {
+    let tmp = tempfile::tempdir().unwrap();
+    let file = tmp.path().join(".codex/memories/MEMORY.md");
+    let item = format!("{} password: hunter2hunter2", "long words ".repeat(400));
+    write(&file, &item);
+    assert_eq!(
+        original_note(
+            &roots(tmp.path()),
+            &note_key(MemoryTool::Codex, &item),
+            &file
+        ),
+        OriginalNote::Refused
+    );
+}
+
+#[test]
+fn original_note_selects_only_requested_list_item() {
+    let tmp = tempfile::tempdir().unwrap();
+    let a = "First remembered statement is here.";
+    let b = "Second remembered statement is here.";
+    for (tool, relative) in [
+        (
+            MemoryTool::ClaudeCode,
+            ".claude/projects/p/memory/MEMORY.md",
+        ),
+        (MemoryTool::Codex, ".codex/memories/MEMORY.md"),
+    ] {
+        let file = tmp.path().join(relative);
+        write(&file, &format!("- {a}\n- {b}\n"));
+        assert_eq!(
+            original_note(&roots(tmp.path()), &note_key(tool, a), &file),
+            OriginalNote::Whole(a.into())
+        );
+    }
+}
+
 #[test]
 fn scan_reads_claude_code_topic_files_and_index_facts_and_codex_items() {
     let tmp = tempfile::tempdir().unwrap();

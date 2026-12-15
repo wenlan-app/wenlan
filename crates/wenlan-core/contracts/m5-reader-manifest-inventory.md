@@ -652,6 +652,7 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `GET` | `/api/memory/unconfirmed` | main | yes | automatic | `none` | `handle_list_unconfirmed_memories` | RecentActivityItem.title/snippet via revision card |
 | `POST` | `/api/memory/{id}/correct` | main | yes | automatic | `none` | `handle_correct_memory` | opaque response type — fail-closed |
 | `GET` | `/api/memory/{id}/detail` | main | yes | automatic | `none` | `handle_get_memory_detail` | MemoryItem.title/content via dismissed card |
+| `GET` | `/api/memory/{id}/whole` | main | yes | automatic | `none` | `handle_get_memory_whole` | scoped MemoryItem and original tool note |
 | `GET` | `/api/memory/{id}/detail` | repair | yes | automatic | `none` | `handle_get_repair_memory_detail` | exact durable pending repair target memory |
 | `POST` | `/api/memory/{id}/pin` | main | no | not_applicable | `none` | — | no prose fields |
 | `GET` | `/api/memory/{id}/revisions` | main | yes | automatic | `none` | `handle_get_memory_revisions` | MemoryRevisionEntry.title/content_preview via card |
@@ -1092,6 +1093,7 @@ must be demoted individually with a recorded reason. **Every MCP tool is
 | `page_basis` | yes | automatic | `none` | tool handler |
 | `page_code_basis` | yes | automatic | `none` | tool handler |
 | `propose_note_change` | no | not_applicable | `none` | — |
+| `read_memory` | yes | automatic | `none` | tool handler |
 | `read_page` | yes | automatic | `none` | tool handler |
 | `read_page_look` | yes | automatic | `none` | tool handler |
 | `recall` | yes | automatic | `none` | tool handler |

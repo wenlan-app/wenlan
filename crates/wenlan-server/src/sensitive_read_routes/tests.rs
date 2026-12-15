@@ -46,6 +46,7 @@ fn canonical_matrix_is_unique_and_matches_observed_handler_contracts() {
 
     for (path, gate) in [
         ("/api/memory/{id}/detail", SelectionGate::SingleId404),
+        ("/api/memory/{id}/whole", SelectionGate::SingleId404),
         ("/api/memory/by-ids", SelectionGate::BatchFiltered),
         ("/api/memory/{id}/versions", SelectionGate::SingleId404),
         ("/api/chunks/{source_id}", SelectionGate::SingleId404),
@@ -245,6 +246,7 @@ fn canonical_matrix_freezes_exact_global_and_scoped_keys() {
         (Method::Post, "/api/documents/{source_id}/tags"),
         (Method::Get, "/api/suggest-tags"),
         (Method::Get, "/api/memory/{id}/detail"),
+        (Method::Get, "/api/memory/{id}/whole"),
         (Method::Get, "/api/memory/by-ids"),
         (Method::Get, "/api/memory/{id}/versions"),
         (Method::Get, "/api/decisions"),

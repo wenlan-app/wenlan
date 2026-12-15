@@ -208,3 +208,115 @@ async fn moved_memory_detail_handlers_preserve_typed_contracts() {
         assert_eq!(error.error, "Database not initialized");
     }
 }
+
+#[tokio::test]
+async fn whole_memory_reads_the_tool_note_and_hides_holds_from_tools() {
+    let (router, _tmp, db) = common::test_app_no_gate().await;
+    db.create_space("work", None, false).await.unwrap();
+    db.create_space("personal", None, false).await.unwrap();
+    common::insert_memory(
+        &db,
+        "held-whole",
+        "A held memory.",
+        "memory",
+        None,
+        None,
+        false,
+        100,
+    )
+    .await;
+    db.update_memory_space("held-whole", "personal")
+        .await
+        .unwrap();
+    let (status, whole): (StatusCode, wenlan_types::responses::MemoryWholeResponse) =
+        request_typed(
+            &router,
+            Method::GET,
+            "/api/memory/held-whole/whole",
+            Some("personal"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(whole.memory.source_id, "held-whole");
+    assert!(whole.note.is_none());
+    // Point to a scratch Claude directory for the full original-note read.
+    let claude = _tmp.path().join("scratch-claude");
+    let file = claude.join("projects/p/memory/topic.md");
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    let text = format!("{} end of original", "long words ".repeat(400));
+    std::fs::write(&file, &text).unwrap();
+    let roots = wenlan_types::session_context::TranscriptRoots {
+        claude_dir: Some(claude.clone()),
+        codex_dir: None,
+    };
+    let found = wenlan_core::ai_memory_import::scan(&roots);
+    let key = wenlan_core::ai_memory_import::memory_key(&found[0]);
+    let stored = serde_json::json!({"f": file.to_str().unwrap(), "o": "point", "id": "held-whole", "hash": "unused"});
+    db.upsert_sync_state("ai-memory", &key, 0, &stored.to_string())
+        .await
+        .unwrap();
+    struct RestoreEnv(Option<std::ffi::OsString>);
+    impl Drop for RestoreEnv {
+        fn drop(&mut self) {
+            if let Some(value) = &self.0 {
+                std::env::set_var("CLAUDE_CONFIG_DIR", value);
+            } else {
+                std::env::remove_var("CLAUDE_CONFIG_DIR");
+            }
+        }
+    }
+    let _restore = RestoreEnv(std::env::var_os("CLAUDE_CONFIG_DIR"));
+    std::env::set_var("CLAUDE_CONFIG_DIR", &claude);
+    let (status, whole): (StatusCode, wenlan_types::responses::MemoryWholeResponse) =
+        request_typed(
+            &router,
+            Method::GET,
+            "/api/memory/held-whole/whole",
+            Some("personal"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        matches!(whole.note.unwrap().state, wenlan_types::responses::ToolNoteState::Whole { text: actual } if actual == text)
+    );
+    db.hold_memory("held-whole", "A tool disagrees", 100)
+        .await
+        .unwrap();
+    let (status, _): (StatusCode, ErrorEnvelope) = request_typed(
+        &router,
+        Method::GET,
+        "/api/memory/held-whole/whole",
+        Some("personal"),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri("/api/memory/held-whole/whole")
+                .header("x-wenlan-space", "personal")
+                .header(
+                    wenlan_types::requests::CALLER_HEADER,
+                    wenlan_types::requests::PERSON_CALLER_VALUE,
+                )
+                .header(
+                    wenlan_types::requests::PERSON_KEY_HEADER,
+                    common::person_key(),
+                )
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 256 * 1024)
+        .await
+        .unwrap();
+    let whole: wenlan_types::responses::MemoryWholeResponse =
+        serde_json::from_slice(&body).unwrap();
+    assert!(
+        matches!(whole.note.unwrap().state, wenlan_types::responses::ToolNoteState::Whole { text: actual } if actual == text)
+    );
+}
