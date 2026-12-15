@@ -517,22 +517,18 @@ describe("section list page", () => {
     expect(screen.getAllByText("ELI5")).toHaveLength(1);
   });
 
-  it("UX-SKILL-42: a skill tile ends at the last sentence that fits and keeps the full description on hover", ({ onTestFinished }) => {
-    const first = "Sorts moonstones.";
-    const description = `${first} Groups them by colour.`;
-    onTestFinished(() => { vi.restoreAllMocks(); });
-    vi.spyOn(HTMLSpanElement.prototype, "clientHeight", "get").mockImplementation(function (this: HTMLSpanElement) {
-      return this.classList.contains("skills-tile-description") ? 40 : 0;
-    });
-    vi.spyOn(HTMLSpanElement.prototype, "scrollHeight", "get").mockImplementation(function (this: HTMLSpanElement) {
-      return this.textContent === description ? 60 : this.clientHeight;
-    });
+  it("UX-SKILL-42: a skill tile shows its name and one line, and keeps its description for screen readers only", () => {
+    const description = "Sorts moonstones. Groups them by colour.";
     render(<QueryClientProvider client={new QueryClient()}>
       <SkillsList reviewEnabled={false} onOpen={vi.fn()} held={[
-        { name: "moonstone-sorter", description, store: "personal", scope: { kind: "every" } },
+        { name: "moonstone-sorter", description, store: "personal", scope: { kind: "tools", tools: ["codexcli"] }, setBy: { kind: "person_in_tool", tool: "codexcli" } },
       ]} />
     </QueryClientProvider>);
-    expect(screen.getByTitle(description).textContent).toBe(first);
+    const tile = screen.getByRole("button", { name: "Open moonstone-sorter" });
+    expect(tile).toHaveAccessibleDescription(expect.stringContaining(description));
+    expect(screen.getByText(description)).toHaveClass("sr-only");
+    expect(tile.querySelector(".skills-tile-description")).toBeNull();
+    expect(tile.querySelector(".skills-tile-line")).toHaveTextContent("Added by you in Codex");
   });
 
   it("UX-SKILL-42: ready skills appear while the library pages are still loading", async () => {

@@ -208,7 +208,8 @@
 .directory-panel .skills-list-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px 48px; }
 .directory-panel .skills-list-tiles:not(:empty) { padding-top: 12px; }
 .directory-panel .bundled-skills { padding-block: 12px 24px; }
-.directory-panel .skills-list-tiles:not(:empty) + .bundled-skills { padding-top: 4px; }
+/* Own tiles and From plugins tiles read as one grid: with the list's own 4px gap, the same 24px row gap between them. */
+.directory-panel .skills-list-tiles:not(:empty) + .bundled-skills { padding-top: 20px; }
 @container (max-width: 830px) {
   .directory-header .skills-list-search { order: 3; flex-basis: 100%; min-width: 0; }
 }

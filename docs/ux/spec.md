@@ -4007,9 +4007,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   and versions. Press a selected filter again to return to both sources.
   The tab's header reads "Skills" with New and "⋯" (Bring in, Restore) and
   no total; without plugin files the total shows once, on the "All · 37"
-  chip, and with them on the two filters. A tile's description ends at the
-  last whole sentence that fits its two lines (the first sentence, cut, when
-  even that one does not); the opened skill shows all of it. The tab starts at its
+  chip, and with them on the two filters. A tile of the person's own skill
+  shows its name and one line (who set it, then the tools that hold it), the
+  same shape as a From plugins tile; its description shows in the opened
+  skill, and a line with Undo or "Needs your answer" stays under it when
+  there is one (Qi-Xuan chose "One line under the name", 2026-12-15 22:51Z).
+  The tab starts at its
   filters and tiles, like Plugins and Connectors: no tools line ("Used by 8
   tools"), no "N need you" pill and no "Wenlan updated N skills today" line
   above them; the tools' status stays on Rules, and what Wenlan updated shows
@@ -4083,7 +4086,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   or "Too large for Wenlan" when it has no tool. One refused at the press says why
   ("last30days is too large for Wenlan, so it stays only in this tool.") and
   is not offered again. Under the list is one grid of tiles sorted by name,
-  each with its name, a description of up to two lines, and a chip saying
+  each with its name and one line under it holding who set it and a chip saying
   where it applies: the Space's name for a skill kept for one Space; a
   shared skill (every tool, every Space) carries no chip, as shared is the
   normal case. A skill limited to some tools, a skill Wenlan does not hold
