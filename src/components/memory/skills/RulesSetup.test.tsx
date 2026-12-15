@@ -137,20 +137,6 @@ it("names a known proposer the way the tool chips do", async () => {
   expect(await screen.findByText("Proposed by Codex")).toBeInTheDocument();
 });
 
-it("on the Skills page a delivered tool reads up to date, not rules delivered", async () => {
-  const tool = { id: "claude-code", display_name: "Claude Code", connected: true, method: "file", state: "delivered", rule_count: 1 };
-  mock.mockImplementation(async (command) => {
-    if (command === "rules_setup_status") return status;
-    if (command === "get_rules_delivery") return { tools: [tool] };
-    return undefined;
-  });
-  mount(<RulesSetupSettings onSkills />);
-  await openToolsLine();
-  const tip = await screen.findByRole("tooltip", { hidden: true });
-  expect(tip).toHaveTextContent("connected, up to date");
-  expect(tip).not.toHaveTextContent("rules delivered");
-});
-
 it("UX-SKILL-42: explains what skipping a skill update does, with the same word on its button", async () => {
   mount(<RulesSetupReviews review={{ items: [{ id: "update-one", kind: "skill_update", answers: ["dismiss"],
     update: { name: "Example skill", status: { state: "available", revision: "v2" }, upstream: { kind: "github", repo: "example/repo" } },
@@ -1215,7 +1201,7 @@ describe("setup settings", () => {
     ["en", "To review", "2 need you", "3 need you"],
     ["zh-Hant", "待確認", "2 項等你決定", "3 項等你決定"],
     ["zh-Hans", "待确认", "2 项等你决定", "3 项等你决定"],
-  ] as const)("UX-SKILL-25, UX-SKILL-42: the merged 5-item queue splits into 2 rows on Rules and 3 on Skills, each under a pill that counts them, in %s", async (locale, review, rulesPill, skillsPill) => {
+  ] as const)("UX-SKILL-25, UX-SKILL-42: the merged 5-item queue splits into 2 rows on Rules and 3 on Skills, the pill only on Rules, in %s", async (locale, review, rulesPill, skillsPill) => {
     await i18n.changeLanguage(locale);
     const fixture = createRulesSetupFixture();
     mock.mockImplementation(async (command) => fixture(command, undefined, "merged"));
@@ -1238,7 +1224,7 @@ describe("setup settings", () => {
     // the new skill and the new version.
     mount(<RulesSetupSettings onSkills />);
     const skills = await screen.findByRole("region", { name: review });
-    expect(await screen.findByText(skillsPill)).toBeInTheDocument();
+    expect(screen.queryByText(skillsPill)).toBeNull();
     expect(skills.querySelectorAll(".rules-need-row")).toHaveLength(3);
     expect(skills.querySelector('[data-row="updates"]')).not.toBeNull();
     expect(screen.queryByText(/changes are waiting|改動待確認|改动待确认/)).toBeNull();
@@ -1514,7 +1500,8 @@ describe("setup settings", () => {
     view.unmount();
     // Skills reads the same: no row that points nowhere, and no Sync now.
     mount(<RulesSetupSettings onSkills />);
-    expect(await screen.findByText(i18n.t("rulesSetup.line.usedBy", { count: 2 }))).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "More skills actions" })).toBeInTheDocument();
+    expect(screen.queryByText(i18n.t("rulesSetup.line.usedBy", { count: 2 }))).toBeNull();
     expect(screen.queryByText("Needs review · Nothing to answer yet")).toBeNull();
     expect(screen.queryByRole("region", { name: "To review" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Sync now" })).toBeNull();

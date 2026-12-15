@@ -265,9 +265,9 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
       </div>}
       {/* One quiet line: which tools use the rules and whether they are current.
           The tools' names and details open on request. */}
-      <div className="rules-setup-line" style={onSkills && !problems.length && !showSync && menuSlot ? { display: "none" } : undefined}>
-        {/* The Skills tab starts at its filters and tiles, like Plugins and Connectors; the line shows there only for a tool with a problem (UX-SKILL-42). */}
-        {(!onSkills || problems.length > 0) && <button type="button" className="rules-setup-line-toggle" aria-expanded={showTools} onClick={() => setShowTools(!showTools)}
+      <div className="rules-setup-line" style={onSkills && !showSync && menuSlot ? { display: "none" } : undefined}>
+        {/* The Skills tab starts at its filters and tiles, like Plugins and Connectors (UX-SKILL-42); the tools' status is on Rules. */}
+        {!onSkills && <button type="button" className="rules-setup-line-toggle" aria-expanded={showTools} onClick={() => setShowTools(!showTools)}
           aria-label={pill > 0 ? `${toolsLine} · ${t("rulesSetup.need.pill", { count: pill })}` : undefined}>
           {tools.length > 0 && <span className="rules-setup-line-logos" aria-hidden="true">
             {(status.adopted && managed.length > 0 ? managed : tools).map((tool) => <ToolMark key={tool.id} id={tool.id} badge={(rulesSetupName(tool.name) || "?").slice(0, 1)} />)}
@@ -293,7 +293,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
         {status.mcp_key_notices.map((notice, index) => <p key={index}>{notice}</p>)}
       </details>}
       {showTools && <div className="rules-setup-tools-detail">
-        <RulesToolsHeader delivers setupOnly quiet onSkills={onSkills} reviewCount={pill} onReview={openReview} opensSkills={onlySkills} />
+        <RulesToolsHeader delivers setupOnly quiet reviewCount={pill} onReview={openReview} opensSkills={onlySkills} />
         {lastCheck && <p className="rules-setup-status">{t("rulesSetup.lastCheck", { date: new Intl.DateTimeFormat(i18n.resolvedLanguage, {
           dateStyle: "medium", timeStyle: "short",
         }).format(lastCheck) })}</p>}

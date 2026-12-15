@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import {
   daemonErrorMessage, dismissRulesSkillUpdate, planRulesSkillUpdate, takeRulesSkillUpdate, undoRulesSkillUpdate,
-  type RulesReviewItem, type RulesReviewList, type SkillUpdatedLine, type ToolChangeSentLine, type SkillUpdatePlan,
+  type RulesReviewItem, type RulesReviewList, type SkillUpdatePlan,
   type HeldSkill, type LocalSkill,
 } from "../../../lib/tauri";
 import { Button } from "../settings/primitives";

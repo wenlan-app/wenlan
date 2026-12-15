@@ -156,8 +156,8 @@ type ShownTool = { readonly tool: ToolRulesDelivery; readonly standing: ToolStan
  *  delivered, when. A click or a tap pins the card open until the next click
  *  or a press elsewhere; Escape closes it however it opened. The pointer can
  *  move into the card, and the card stays inside the window. */
-function ToolChip({ shown, review, onReview, onSkills = false, opensSkills = false }: {
-  readonly shown: ShownTool; readonly review: boolean; readonly onReview?: (toolId: string) => void; readonly onSkills?: boolean;
+function ToolChip({ shown, review, onReview, opensSkills = false }: {
+  readonly shown: ShownTool; readonly review: boolean; readonly onReview?: (toolId: string) => void;
   /** Everything this tool waits on is answered on Skills, so the chip opens Skills. */
   readonly opensSkills?: boolean;
 }) {
@@ -244,7 +244,7 @@ function ToolChip({ shown, review, onReview, onSkills = false, opensSkills = fal
               <span className="rules-tools-card-state" data-dot="problem"><ToolDotMark dot="problem" /><span className="rules-tools-card-state-text">{t("howIWork.tools.waiting")}</span></span>
               {dot === "problem" ? <span className="rules-tools-card-detail">{t(`howIWork.tools.${standing}`)}</span> : null}
             </>
-            : <span className="rules-tools-card-state" data-dot={dot}><ToolDotMark dot={dot} /><span className="rules-tools-card-state-text">{t(onSkills && standing === "delivered" ? "howIWork.tools.deliveredSkills" : `howIWork.tools.${standing}`)}</span></span>}
+            : <span className="rules-tools-card-state" data-dot={dot}><ToolDotMark dot={dot} /><span className="rules-tools-card-state-text">{t(`howIWork.tools.${standing}`)}</span></span>}
           {detail ? <span className="rules-tools-card-detail">{detail}</span> : null}
           {review && opensSkills ? <span className="rules-tools-card-detail">{t("rulesSetup.chipOnSkills")}</span> : null}
         </span>
@@ -259,11 +259,10 @@ function ToolChip({ shown, review, onReview, onSkills = false, opensSkills = fal
  *  whether this page gives any; without one, each connected tool reads
  *  "connected" and nothing more. Nothing shows until the daemon answers; an
  *  older daemon that cannot answer shows nothing. */
-export function RulesToolsHeader({ delivers, setupOnly = false, quiet = false, reviewCount, skillUpdates, onReview, onSkills = false, opensSkills }: {
+export function RulesToolsHeader({ delivers, setupOnly = false, quiet = false, reviewCount, skillUpdates, onReview, opensSkills }: {
   readonly delivers: boolean;
   /** The caller already says whether a sync is needed; show only the tools. */
   readonly quiet?: boolean;
-  readonly onSkills?: boolean;
   readonly setupOnly?: boolean;
   readonly reviewCount?: number | null;
   readonly skillUpdates?: number;
@@ -315,7 +314,7 @@ export function RulesToolsHeader({ delivers, setupOnly = false, quiet = false, r
       ) : (
         <div className="rules-tools-row">
           <ul className="rules-tools-list">
-            {shown.map((item) => <li key={item.tool.id}><ToolChip shown={item} review={pendingToolIds.has(item.tool.id)} onReview={onReview} onSkills={onSkills} opensSkills={opensSkills?.has(item.tool.id)} /></li>)}
+            {shown.map((item) => <li key={item.tool.id}><ToolChip shown={item} review={pendingToolIds.has(item.tool.id)} onReview={onReview} opensSkills={opensSkills?.has(item.tool.id)} /></li>)}
           </ul>
           {others.length > 0 && <button type="button" className="rules-tools-other" aria-expanded={showOthers} onClick={() => setShowOthers(!showOthers)}>{t("howIWork.tools.otherConnections", { count: others.length })}</button>}
           {showOthers && <><p className="rules-tools-other-note">{t("howIWork.tools.otherConnectionsNote")}</p><ul className="rules-tools-other-list">{others.map(({ tool }) => <li key={tool.id}>{otherConnectionName(tool.id, rulesSetupName(tool.display_name))}</li>)}</ul></>}

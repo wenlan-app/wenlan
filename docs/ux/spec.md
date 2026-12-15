@@ -4006,9 +4006,15 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   no total; without plugin files the total shows once, on the "All · 37"
   chip, and with them on the two filters. A tile's description ends at the
   last whole sentence that fits its two lines (the first sentence, cut, when
-  even that one does not); the opened skill shows all of it. Under it the same status line: the tools' logos,
-  "Used by 8 tools" and a pill "N need you" that counts exactly the rows of
-  the one list under it, with no tool rows and no banner. The shared count is
+  even that one does not); the opened skill shows all of it. The tab starts at its
+  filters and tiles, like Plugins and Connectors: no tools line ("Used by 8
+  tools"), no "N need you" pill and no "Wenlan updated N skills today" line
+  above them; the tools' status stays on Rules, and what Wenlan updated shows
+  on its tile with Undo. On Connectors the note about local settings sits
+  under the grid. Above the tiles is only the one list of what waits, shown
+  when something does, with no tool rows and no banner.
+  原文（2026-12-15 19:21Z）：「the skill are still having some words on top of it … inconsistent with two other tabs」（解讀待 Qi-Xuan 確認）
+  The shared count is
   based on skills the daemon confirms are present in every managed tool's
   folder; a withheld or failed delivery does not count as shared. The list holds only
   what waits on skills, moved off Rules: a new skill (UX-SKILL-16), a tool's

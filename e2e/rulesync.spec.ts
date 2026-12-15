@@ -51,7 +51,7 @@ async function openSkills(page: Page) {
   return directory.getByRole("region", { name: "Rules and skills setup" });
 }
 
-test("UX-SKILL-25, UX-SKILL-42 the shared queue splits: Rules lists the rule rows, Skills the skill rows, each pill counting its own", async ({ page }) => {
+test("UX-SKILL-25, UX-SKILL-42 the shared queue splits: Rules lists the rule rows, Skills the skill rows, the pill only on Rules", async ({ page }) => {
   const errors = collectBrowserErrors(page);
   const setup = await openSetup(page, "merged");
   const list = setup.getByRole("region", { name: "To review" });
@@ -95,7 +95,8 @@ test("UX-SKILL-25, UX-SKILL-42 the shared queue splits: Rules lists the rule row
   await expect(skillRows.locator(".rules-need-title")).toHaveText([
     "Cursor changed the command Release", "New skill: Summarize", "1 skill has a new version",
   ]);
-  await expect(skills.locator(".rules-setup-line-toggle")).toContainText("3 need you");
+  // The tab starts at its filters and tiles, like Plugins and Connectors: no tools line and no pill.
+  await expect(skills.locator(".rules-setup-line-toggle")).toHaveCount(0);
   await expect(skills).not.toContainText(/changes are waiting/);
   // No on a tool's change asks first, then Restore puts the shared text back and the row leaves.
   const release = skillRows.filter({ hasText: "Cursor changed the command Release" });
@@ -105,7 +106,6 @@ test("UX-SKILL-25, UX-SKILL-42 the shared queue splits: Rules lists the rule row
   await expect(dialog.getByRole("button", { name: "Restore" })).toBeVisible();
   await dialog.getByRole("button", { name: "Restore" }).click();
   await expect(skillRows).toHaveCount(2);
-  await expect(skills.locator(".rules-setup-line-toggle")).toContainText("2 need you");
   expect(errors.pageErrors).toEqual([]);
 });
 
@@ -166,7 +166,7 @@ test("UX-SKILL-42 the Skills page on a real-shape setup: skill rows, a new versi
   await expect(rows.locator(".rules-need-title")).toHaveText([
     "Claude Code changed the skill Harness retro", "The command Standup is missing from Claude Code", "New skill: Ship", "3 skills have new versions",
   ]);
-  await expect(setup.getByRole("button", { name: "Used by 8 tools · 4 need you" })).toBeVisible();
+  await expect(setup.locator(".rules-setup-line-toggle")).toHaveCount(0);
   const ship = rows.filter({ hasText: "New skill: Ship" });
   await expect(ship).toContainText("Replaces Cursor’s own version of Ship");
   await expect(ship.getByRole("button", { name: "Leave it out" })).toBeEnabled();
