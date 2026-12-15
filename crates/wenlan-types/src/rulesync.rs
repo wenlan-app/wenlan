@@ -1037,6 +1037,10 @@ pub struct AiToolRuleReview {
     /// shared rules (the terminal says so too).
     #[serde(default)]
     pub tool_only_moves: bool,
+    /// `before` and `after` hold only the changed lines, not whole texts,
+    /// so the question cannot say where they sit.
+    #[serde(default)]
+    pub only_changed_lines: bool,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

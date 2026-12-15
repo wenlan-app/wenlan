@@ -306,11 +306,11 @@ fn review_choices(card: &AiToolRuleReview) -> Vec<(String, PullbackAction)> {
 
 fn review_question(card: &AiToolRuleReview) -> Option<String> {
     let mut lines = vec![card.reason.clone()];
-    lines.extend(
-        wenlan_types::personal_rules::shown_text_lines(&card.before, &card.after)?
-            .iter()
-            .map(ShownRuleLine::asked),
-    );
+    lines.extend(wenlan_types::personal_rules::review_question_lines(
+        &card.before,
+        &card.after,
+        !card.only_changed_lines,
+    )?);
     if card.leaves_shared {
         lines.push(format!(
             "Keeping this version means Wenlan stops updating {}'s rules file.",

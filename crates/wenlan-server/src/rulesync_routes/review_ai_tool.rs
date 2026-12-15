@@ -2,7 +2,7 @@
 //! Rule-file review questions answered in the host's own question box.
 
 use axum::http::HeaderMap;
-use wenlan_types::personal_rules::{shown_text_lines, AiToolAnswerSource, ShownRuleLine};
+use wenlan_types::personal_rules::{review_question_lines, AiToolAnswerSource};
 use wenlan_types::rulesync::{
     AiToolRuleReview, AiToolRuleReviewAnswer, AiToolRuleReviews, RulesReviewContent,
     RulesReviewItem,
@@ -164,6 +164,27 @@ fn reason(item: &RulesReviewItem) -> String {
     }
 }
 
+/// The lines a card's diff takes out and puts in, each side joined: shown
+/// as one changed run.
+fn diff_sides(diff: &str) -> (String, String) {
+    let (mut before, mut after) = (String::new(), String::new());
+    // The file names come before the first `@@`; after it a `---` line is
+    // a removed line like any other.
+    for line in diff.lines().skip_while(|line| !line.starts_with("@@")) {
+        if line.starts_with("@@") {
+            continue;
+        }
+        if let Some(text) = line.strip_prefix('-') {
+            before.push_str(text);
+            before.push('\n');
+        } else if let Some(text) = line.strip_prefix('+') {
+            after.push_str(text);
+            after.push('\n');
+        }
+    }
+    (before, after)
+}
+
 fn card_at(setup: &Setup, item: &RulesReviewItem) -> Result<Option<AiToolRuleReview>> {
     let RulesReviewContent::ToolEdit { card } = &item.content else {
         return Ok(None);
@@ -189,13 +210,19 @@ fn card_at(setup: &Setup, item: &RulesReviewItem) -> Result<Option<AiToolRuleRev
     let Kind::Rule { base, .. } = &delivery.kind else {
         return Ok(None);
     };
+    let mut only_changed_lines = false;
     let (before, after) = if let Some(scope) = manifest.scope_reviews.get(&item.id) {
         if item.answers.contains(&PullbackAction::Revert)
             && rulesync_layers::only_personal(base)? != scope.before
         {
-            return Ok(None);
+            // The shared rules moved on since the card was made, so the
+            // recorded texts no longer say what Put back does: show the
+            // card's own lines, as the Rules screen and the terminal do.
+            only_changed_lines = true;
+            diff_sides(&card.diff)
+        } else {
+            (scope.before.clone(), scope.after.clone())
         }
-        (scope.before.clone(), scope.after.clone())
     } else {
         let root = setup.home_files()?;
         let current = read_rule(&root, path, Some(&delivery.kind))?;
@@ -206,24 +233,15 @@ fn card_at(setup: &Setup, item: &RulesReviewItem) -> Result<Option<AiToolRuleRev
             rulesync_layers::only_personal(text(&current)?)?,
         )
     };
-    let Some(lines) = shown_text_lines(&before, &after) else {
+    let Some(lines) = review_question_lines(&before, &after, !only_changed_lines) else {
         return Ok(None);
     };
-    if !lines.iter().any(ShownRuleLine::is_change)
-        || lines.iter().any(|line| {
-            let text = line.text();
-            let upper = text.to_ascii_uppercase();
-            text.contains(['/', '\\', '~', '$'])
-                || ["%HOME%", "%USERPROFILE%", "%HOMEPATH%", "%HOMEDRIVE%"]
-                    .iter()
-                    .any(|name| upper.contains(name))
-        })
-        || SHOWN_LAYER_WORDS
-            + lines
-                .iter()
-                .map(|line| SHOWN_LINE_WORDS + line.text().chars().count())
-                .sum::<usize>()
-            > MOST_ASKED_TEXT
+    if SHOWN_LAYER_WORDS
+        + lines
+            .iter()
+            .map(|line| SHOWN_LINE_WORDS + line.chars().count())
+            .sum::<usize>()
+        > MOST_ASKED_TEXT
     {
         return Ok(None);
     }
@@ -252,6 +270,7 @@ fn card_at(setup: &Setup, item: &RulesReviewItem) -> Result<Option<AiToolRuleRev
         answers,
         leaves_shared: card.leaves_shared.contains(&card.files[0]),
         tool_only_moves,
+        only_changed_lines,
     }))
 }
 
@@ -363,6 +382,54 @@ mod tests {
         );
     }
 
+    /// The usual hand edit, a new group with its own heading, is asked too:
+    /// the box shows its lines even where no kept line names the spot.
+    #[test]
+    fn ux_chat_21_a_new_group_added_by_hand_is_asked() {
+        let fixture = Fixture::new();
+        fixture.adopt_from_plan();
+        fixture.write(
+            CLAUDE,
+            &format!(
+                "{}\n## Guard\n- Never push to main.\n",
+                fixture.text(CLAUDE)
+            ),
+        );
+        fixture.sync_with("");
+        let waiting = waiting_reviews(&fixture.setup).unwrap();
+        assert!(waiting.first_askable, "{waiting:?}");
+        let lines =
+            review_question_lines(&waiting.cards[0].before, &waiting.cards[0].after, true).unwrap();
+        assert!(
+            lines
+                .iter()
+                .any(|line| line.ends_with("- Never push to main.")),
+            "{lines:?}"
+        );
+    }
+
+    /// When the shared rules moved on since a card was made, the box shows
+    /// the card's own lines (a removed `---` line is a line) and names no
+    /// spot.
+    #[test]
+    fn ux_chat_21_a_card_older_than_the_shared_rules_shows_its_own_lines() {
+        let (before, after) = diff_sides(
+            "--- .claude/CLAUDE.md\n+++ .claude/CLAUDE.md\n@@ -5,2 +5,1 @@\n-- Say which file.\n--- \n+- Always say which file.\n",
+        );
+        assert_eq!(before, "- Say which file.\n-- \n");
+        assert_eq!(after, "- Always say which file.\n");
+        // A dash line could read as an underline: not asked in the box.
+        assert!(review_question_lines(&before, &after, false).is_none());
+        let lines = review_question_lines("- Say which file.\n", &after, false).unwrap();
+        assert_eq!(
+            lines,
+            [
+                "  remove: - Say which file.",
+                "  add: - Always say which file."
+            ]
+        );
+    }
+
     #[test]
     fn ux_chat_21_ai_tool_refuses_stale_or_non_box_answers() {
         let fixture = waiting_scope();
@@ -424,10 +491,19 @@ mod tests {
             fixture.adopt_from_plan();
             fixture.write(CODEX, &fixture.text(CODEX).replace("Second rule.\n", ""));
             fixture.sync_with("");
+            // The box then shows only the changed line, never the path.
             let waiting = waiting_reviews(&fixture.setup).unwrap();
             assert_eq!(waiting.count, 1);
-            assert!(!waiting.first_askable);
-            assert!(waiting.cards.is_empty());
+            let card = &waiting.cards[0];
+            let lines = review_question_lines(&card.before, &card.after, true).unwrap();
+            assert!(
+                lines.iter().all(|line| !line.contains(private)),
+                "{lines:?}"
+            );
+            assert!(
+                lines.iter().any(|line| line.contains("Second rule.")),
+                "{lines:?}"
+            );
         }
     }
 }
