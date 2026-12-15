@@ -349,6 +349,7 @@ pub const DAILY_TOOL_NAMES: &[&str] = &[
     "recall",
     "list_pages",
     "read_page",
+    "read_memory",
     "get_page_sources",
     "read_space_rules",
     "read_personal_rules",
@@ -518,9 +519,10 @@ const OWNER_ONLY_WEB_TOOL_NAMES: &[&str] = &[
 /// then by `ask_to_sync_rules`'s (165) and `answer_rule_plan`'s (68),
 /// then by `offer_team_rule_change`'s (403),
 /// then by `offer_team_skill_change`'s (363), `ai_memory`'s (84),
-/// and `decide_held_memory`'s (61), then by `withdraw_skill`'s (214).
+/// and `decide_held_memory`'s (61), then by `withdraw_skill`'s (214),
+/// then by `read_memory`'s (101).
 #[cfg(test)]
-const DESCRIPTION_BUDGET_CHARS: usize = 25083;
+const DESCRIPTION_BUDGET_CHARS: usize = 25182;
 const QUERY_ONLY_REFUSAL_MESSAGE: &str =
     "This tool is not available in the query-only profile. Allowed tools: brief, recall, get_page_sources, read_space_rules.";
 const WEB_WRITE_REFUSAL_MESSAGE: &str =
@@ -2082,6 +2084,12 @@ pub struct KeepOriginalParams {
     )]
     #[serde(default)]
     pub session: Option<String>,
+}
+
+#[derive(Debug, Deserialize, schemars::JsonSchema)]
+pub struct ReadMemoryParams {
+    #[schemars(description = "The exact source_id of a memory returned by recall.")]
+    pub memory_id: String,
 }
 
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
@@ -4643,7 +4651,7 @@ impl WenlanMcpServer {
         if shown.iter().any(|hit| hit.shortened) {
             output.push_str(
                 "\n\n`content` is an excerpt (`shortened: true` when cut). read_page with a \
-                 page's source_id reads the whole page.",
+                 page's source_id reads the whole page; read_memory with a memory's source_id reads the whole memory.",
             );
         }
 
@@ -6920,6 +6928,66 @@ impl WenlanMcpServer {
         ))]))
     }
 
+    pub async fn read_memory_impl(&self, memory_id: &str) -> Result<CallToolResult, McpError> {
+        // Encode the id as one path segment; source IDs can contain paths.
+        let mut url = reqwest::Url::parse("http://localhost/api/memory/").expect("static URL");
+        url.path_segments_mut()
+            .expect("base URL")
+            .pop_if_empty()
+            .push(memory_id)
+            .push("whole");
+        let client = self.session_client(None).await;
+        let response: wenlan_types::responses::MemoryWholeResponse =
+            match client.get(url.path()).await {
+                Ok(response) => response,
+                Err(crate::client::WenlanError::Api { status: 404, .. }) => {
+                    return Ok(CallToolResult::error(vec![ContentBlock::text(
+                        "No memory with that id. Search again to find it.",
+                    )]))
+                }
+                Err(error) => return Ok(tool_error(error, "read memory")),
+            };
+        if let Some(reason) = &response.on_hold {
+            return Ok(CallToolResult::success(vec![ContentBlock::text(
+                wenlan_types::memory::on_hold_line(reason, None),
+            )]));
+        }
+        let Some(memory) = response.memory else {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(
+                "No memory with that id. Search again to find it.",
+            )]));
+        };
+        let mut output = format!("{}\n\n{}", memory.title, memory.content);
+        // A tool's own note is read only for a caller on this computer; over
+        // a network connection Wenlan's copy is all that is sent.
+        if let Some(note) = response
+            .note
+            .filter(|_| self.transport == TransportMode::Stdio)
+        {
+            use wenlan_types::responses::ToolNoteState;
+            let name = &note.tool_name;
+            let mut show_file = false;
+            let message = match note.state {
+                ToolNoteState::Whole { text } if text.chars().count() > memory.content.chars().count() => {
+                    show_file = true;
+                    format!("{name}'s original note, as it is now:\n{text}")
+                },
+                ToolNoteState::Whole { .. } => String::new(),
+                ToolNoteState::Changed => format!("{name}'s original note has changed since Wenlan copied it, so only Wenlan's copy is shown. Open the note in {name} to read what it says now."),
+                ToolNoteState::Gone => format!("{name}'s original note is gone; Wenlan's copy above is all that is left."),
+                ToolNoteState::Refused => format!("Wenlan did not open {name}'s original note: it may hold a secret or personal data, is too large, or is not in {name}'s memory folder. Open it in {name} to read it."),
+            };
+            if !message.is_empty() {
+                output.push_str("\n\n");
+                output.push_str(&message);
+            }
+            if show_file {
+                output.push_str(&format!("\nFile: {}", note.file));
+            }
+        }
+        Ok(CallToolResult::success(vec![ContentBlock::text(output)]))
+    }
+
     pub async fn read_page_impl(&self, page_id: &str) -> Result<CallToolResult, McpError> {
         self.read_page_for_session(page_id, None, false).await
     }
@@ -8773,6 +8841,23 @@ impl WenlanMcpServer {
         Parameters(params): Parameters<GetPageSourcesParams>,
     ) -> Result<CallToolResult, McpError> {
         self.get_page_sources_impl(&params.page_id).await
+    }
+
+    #[tool(
+        description = "Read one memory in full by its source_id from recall, and the state of the AI tool note it came from.",
+        annotations(
+            title = "Read memory",
+            read_only_hint = true,
+            destructive_hint = false,
+            idempotent_hint = true,
+            open_world_hint = false
+        )
+    )]
+    async fn read_memory(
+        &self,
+        Parameters(params): Parameters<ReadMemoryParams>,
+    ) -> Result<CallToolResult, McpError> {
+        self.read_memory_impl(&params.memory_id).await
     }
 
     #[tool(
@@ -15917,7 +16002,63 @@ mod tests {
         assert!(text.contains("\"source_id\": \"page_0\""));
         assert!(text.contains("\"shortened\": true"));
         assert!(text.contains("read_page"), "{text}");
+        assert!(
+            text.contains("read_memory with a memory's source_id"),
+            "{text}"
+        );
         assert!(!text.contains(&"x".repeat(crate::query_output::EXCERPT_CHARS + 2)));
+    }
+
+    #[tokio::test]
+    async fn read_memory_shows_full_copy_and_original_state() {
+        use wiremock::matchers::{method, path};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+        let _pin = pin_space(None).await;
+        let mock = MockServer::start().await;
+        let memory = serde_json::json!({
+            "source_id": "mem_1", "title": "Title", "content": "copy",
+            "summary": null, "memory_type": null, "space": null, "source_agent": null,
+            "confidence": null, "confirmed": false, "pinned": false, "supersedes": null,
+            "last_modified": 0, "chunk_count": 1, "enrichment_status": "done",
+            "supersede_mode": "archive", "access_count": 0
+        });
+        Mock::given(method("GET")).and(path("/api/memory/mem_1/whole"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "memory": memory, "note": {"tool": "test", "tool_name": "Test", "file": "/private/note", "state": {"state": "changed"}}
+            }))).mount(&mock).await;
+        let server = stdio_server(mock.uri());
+        let text = text_of(&server.read_memory_impl("mem_1").await.unwrap());
+        assert!(text.contains("Title\n\ncopy"), "{text}");
+        assert!(text.contains("Test's original note has changed since Wenlan copied it, so only Wenlan's copy is shown. Open the note in Test to read what it says now."), "{text}");
+        assert!(!text.contains("/private/note"), "{text}");
+        Mock::given(method("GET")).and(path("/api/memory/mem_2/whole"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "memory": memory, "note": {"tool": "test", "tool_name": "Test", "file": "/private/note", "state": {"state": "whole", "text": "full original"}}
+            }))).mount(&mock).await;
+        let text = text_of(&server.read_memory_impl("mem_2").await.unwrap());
+        assert!(
+            text.contains("Test's original note, as it is now:\nfull original"),
+            "{text}"
+        );
+        assert!(text.contains("/private/note"), "{text}");
+        let remote = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Http,
+            "agent".into(),
+            None,
+        );
+        let remote_text = text_of(&remote.read_memory_impl("mem_2").await.unwrap());
+        assert!(remote_text.contains("Title\n\ncopy"), "{remote_text}");
+        assert!(!remote_text.contains("full original"), "{remote_text}");
+        assert!(!remote_text.contains("/private/note"), "{remote_text}");
+        Mock::given(method("GET")).and(path("/api/memory/mem_3/whole"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "memory": null, "on_hold": "Codex remembers it differently: other words", "note": null
+            }))).mount(&mock).await;
+        let held = text_of(&server.read_memory_impl("mem_3").await.unwrap());
+        assert!(held.contains("wenlan memories decide"), "{held}");
+        let missing = text_of(&server.read_memory_impl("missing").await.unwrap());
+        assert_eq!(missing, "No memory with that id. Search again to find it.");
     }
 
     /// UX-CHAT-1/2 for tools without hooks: `check_reply` posts the reply to
@@ -19856,6 +19997,7 @@ mod tests {
             ("page_code_basis", (false, false, false)),
             ("propose_note_change", (false, false, false)),
             ("check_reply", (false, false, false)),
+            ("read_memory", (true, false, false)),
             ("read_page", (true, false, false)),
             ("read_space_rules", (true, false, false)),
             ("read_personal_rules", (true, false, false)),
@@ -20301,6 +20443,7 @@ mod tests {
             "page_code_basis",
             "propose_note_change",
             "read_entity",
+            "read_memory",
             "read_page",
             "read_personal_rules",
             "read_skill",

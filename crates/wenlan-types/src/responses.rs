@@ -1353,6 +1353,33 @@ pub struct MemoryDetailResponse {
     pub also_from: Vec<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MemoryWholeResponse {
+    /// `None` when the memory is on hold and the caller is not the person.
+    pub memory: Option<MemoryItem>,
+    /// Why the memory is on hold, when it is kept from this caller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub on_hold: Option<String>,
+    pub note: Option<ToolNote>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct ToolNote {
+    pub tool: String,
+    pub tool_name: String,
+    pub file: String,
+    pub state: ToolNoteState,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum ToolNoteState {
+    Whole { text: String },
+    Changed,
+    Gone,
+    Refused,
+}
+
 /// Detailed chunk-level view of a stored memory, returned by `/api/chunks/{source_id}`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MemoryDetail {

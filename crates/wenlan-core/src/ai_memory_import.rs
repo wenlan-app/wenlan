@@ -183,22 +183,9 @@ fn read_folder(
     folder: &Path,
     out: &mut Vec<FoundMemory>,
 ) {
-    let Ok(entries) = std::fs::read_dir(folder) else {
+    let Some(files) = memory_files(folder) else {
         return;
     };
-    let mut files: Vec<PathBuf> = entries
-        .flatten()
-        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
-        .map(|e| e.path())
-        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("md")))
-        .filter(|p| {
-            std::fs::metadata(p)
-                .map(|m| m.len() <= MAX_FILE_BYTES)
-                .unwrap_or(false)
-        })
-        .collect();
-    files.sort();
-    files.truncate(MAX_FILES_PER_DIR);
     let names: HashSet<String> = files
         .iter()
         .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
@@ -212,26 +199,16 @@ fn read_folder(
         let Ok(raw) = std::fs::read_to_string(&path) else {
             continue;
         };
-        let index = path
-            .file_name()
-            .is_some_and(|n| n.eq_ignore_ascii_case("MEMORY.md"));
         // Claude Code keeps one fact per file under a short header, with
         // MEMORY.md as the index; Codex and an index hold many facts per
         // file, one per list item or paragraph.
-        let items = if tool == MemoryTool::Codex {
-            codex_items(&raw, &names)
-        } else {
-            let texts = if index {
-                split_items(&raw, &names)
-            } else {
-                topic_memories(&raw)
-            };
-            texts
-                .into_iter()
-                .map(|text| (text, project_cwd.clone()))
-                .collect()
-        };
+        let items = file_items(tool, &path, &raw, &names);
         for (text, cwd) in items {
+            let cwd = if tool == MemoryTool::ClaudeCode {
+                project_cwd.clone()
+            } else {
+                cwd
+            };
             let sensitive = looks_sensitive(&text);
             let whole = text.trim().chars().count() <= MAX_MEMORY_CHARS;
             let text = cut(text.trim(), MAX_MEMORY_CHARS);
@@ -253,6 +230,114 @@ fn read_folder(
                 });
             }
         }
+    }
+}
+
+fn memory_files(folder: &Path) -> Option<Vec<PathBuf>> {
+    let entries = std::fs::read_dir(folder).ok()?;
+    let mut files: Vec<PathBuf> = entries
+        .flatten()
+        .filter(|e| e.file_type().map(|t| t.is_file()).unwrap_or(false))
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|x| x.eq_ignore_ascii_case("md")))
+        .filter(|p| {
+            std::fs::metadata(p)
+                .map(|m| m.len() <= MAX_FILE_BYTES)
+                .unwrap_or(false)
+        })
+        .collect();
+    files.sort();
+    files.truncate(MAX_FILES_PER_DIR);
+    Some(files)
+}
+
+fn file_items(
+    tool: MemoryTool,
+    path: &Path,
+    raw: &str,
+    names: &HashSet<String>,
+) -> Vec<(String, Option<PathBuf>)> {
+    if tool == MemoryTool::Codex {
+        return codex_items(raw, names);
+    }
+    let index = path
+        .file_name()
+        .is_some_and(|n| n.eq_ignore_ascii_case("MEMORY.md"));
+    let items = if index {
+        split_items(raw, names)
+    } else {
+        topic_memories(raw)
+    };
+    items.into_iter().map(|text| (text, None)).collect()
+}
+
+/// What a memory's tool note holds now ([`original_note`]).
+#[derive(Debug, PartialEq, Eq)]
+pub enum OriginalNote {
+    /// The note's item, uncut.
+    Whole(String),
+    /// The file no longer has the item Wenlan copied.
+    Changed,
+    /// The file is gone.
+    Gone,
+    Refused,
+}
+
+/// The whole item a memory was copied from, read again from its one file:
+/// the item whose cut text has the memory's fingerprint (the last part of its
+/// [`memory_key`]), and never another item of that file. Read only. Refused
+/// outside the folders [`scan`] reads, past [`MAX_FILE_BYTES`], or when the
+/// item looks sensitive.
+pub fn original_note(roots: &TranscriptRoots, key: &str, file: &Path) -> OriginalNote {
+    let (Some(tool), Some((_, hash))) = (key_tool(key), key.rsplit_once('\t')) else {
+        return OriginalNote::Refused;
+    };
+    if !file.exists() {
+        return OriginalNote::Gone;
+    }
+    let (Ok(path), Some(dir)) = (file.canonicalize(), file.parent()) else {
+        return OriginalNote::Refused;
+    };
+    let root = match tool {
+        MemoryTool::Codex => roots.codex_dir.as_ref().map(|d| d.join("memories")),
+        MemoryTool::ClaudeCode => roots.claude_dir.as_ref().map(|d| d.join("projects")),
+    };
+    let Some(root) = root.and_then(|r| r.canonicalize().ok()) else {
+        return OriginalNote::Refused;
+    };
+    let parent = path.parent();
+    let inside = match tool {
+        MemoryTool::Codex => parent == Some(root.as_path()),
+        MemoryTool::ClaudeCode => {
+            parent
+                .and_then(Path::file_name)
+                .is_some_and(|n| n == "memory")
+                && parent.and_then(Path::parent).and_then(Path::parent) == Some(root.as_path())
+        }
+    };
+    let is_md = path
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("md"));
+    let small = std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() <= MAX_FILE_BYTES);
+    if !inside || !is_md || !small {
+        return OriginalNote::Refused;
+    }
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return OriginalNote::Refused;
+    };
+    let names = memory_files(dir)
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .collect();
+    let item = file_items(tool, &path, &raw, &names)
+        .into_iter()
+        .map(|(item, _)| item.trim().to_string())
+        .find(|item| text_hash(&cut(item, MAX_MEMORY_CHARS)) == hash);
+    match item {
+        None => OriginalNote::Changed,
+        Some(item) if looks_sensitive(&item) => OriginalNote::Refused,
+        Some(item) => OriginalNote::Whole(item),
     }
 }
 

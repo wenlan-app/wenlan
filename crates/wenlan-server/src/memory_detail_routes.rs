@@ -13,6 +13,7 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
     router
         .route("/api/capture-stats", get(handle_capture_stats))
         .route("/api/memory/{id}/detail", get(handle_get_memory_detail))
+        .route("/api/memory/{id}/whole", get(handle_get_memory_whole))
         .route("/api/memory/by-ids", get(handle_get_memories_by_ids))
 }
 
@@ -57,6 +58,78 @@ pub async fn handle_get_memory_detail(
     Ok(Json(wenlan_types::responses::MemoryDetailResponse {
         memory: Some(memory),
         also_from,
+    }))
+}
+
+/// GET /api/memory/{id}/whole
+pub async fn handle_get_memory_whole(
+    State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    headers: axum::http::HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<wenlan_types::responses::MemoryWholeResponse>, ServerError> {
+    use wenlan_core::ai_memory_import::{key_tool, original_note, OriginalNote};
+    use wenlan_core::db::ai_memory_import::Decided;
+    use wenlan_types::responses::{MemoryWholeResponse, ToolNote, ToolNoteState};
+
+    let db = {
+        let s = state.read().await;
+        s.db.clone().ok_or(ServerError::DbNotInitialized)?
+    };
+    let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    let memory = db
+        .get_memory_detail_scoped(&id, &scope)
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?
+        .ok_or_else(|| ServerError::NotFound("memory not found".to_string()))?;
+    // A memory on hold is kept from AI callers; they are told it is on
+    // hold and why (UX-MEM-7), and neither its words nor its note are read.
+    if let Some(reason) = &memory.on_hold {
+        if !crate::memory_routes::caller_is_person(&headers) {
+            return Ok(Json(MemoryWholeResponse {
+                memory: None,
+                on_hold: Some(reason.clone()),
+                note: None,
+            }));
+        }
+    }
+    let row = db
+        .ai_memory_ledger()
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?
+        .into_iter()
+        .find(|row| matches!(&row.decided, Decided::Point { id: point_id, .. } if point_id == &id));
+    let note = if let Some((row, tool)) =
+        row.and_then(|row| key_tool(&row.key).map(|tool| (row, tool)))
+    {
+        let key = row.key;
+        let file = row.file;
+        let path = std::path::PathBuf::from(&file);
+        let result = tokio::task::spawn_blocking(move || {
+            let roots = wenlan_types::session_context::TranscriptRoots::from_env(dirs::home_dir());
+            original_note(&roots, &key, &path)
+        })
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?;
+        let state = match result {
+            OriginalNote::Whole(text) => ToolNoteState::Whole { text },
+            OriginalNote::Changed => ToolNoteState::Changed,
+            OriginalNote::Gone => ToolNoteState::Gone,
+            OriginalNote::Refused => ToolNoteState::Refused,
+        };
+        Some(ToolNote {
+            tool: tool.as_str().into(),
+            tool_name: tool.display_name().into(),
+            file,
+            state,
+        })
+    } else {
+        None
+    };
+    Ok(Json(MemoryWholeResponse {
+        memory: Some(memory),
+        on_hold: None,
+        note,
     }))
 }
 
