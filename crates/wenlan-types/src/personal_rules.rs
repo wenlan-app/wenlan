@@ -508,6 +508,69 @@ impl PersonalRulePlanChange {
     }
 }
 
+/// The lines a rule review question shows for a tool's hand edit, as asked:
+/// in place when the texts are whole and [`shown_text_lines`] can name every
+/// spot, otherwise the one changed run as "remove:" and "add:" lines (a new heading or blank
+/// line is fine there; where it goes is the file the person edited). `None`
+/// when a changed line could hide or shape text, or nothing changed.
+pub fn review_question_lines(before: &str, after: &str, whole_texts: bool) -> Option<Vec<String>> {
+    if let Some(lines) = whole_texts
+        .then(|| shown_text_lines(before, after))
+        .flatten()
+    {
+        let lines: Vec<String> = lines.iter().map(ShownRuleLine::asked).collect();
+        // A kept line that names the spot can hold a path (a tool's
+        // `@~/...` import); then only the changed lines are shown.
+        if !lines.iter().any(|line| names_a_path(line)) {
+            return (lines
+                .iter()
+                .any(|line| line.starts_with("  remove: ") || line.starts_with("  add: ")))
+            .then_some(lines);
+        }
+    }
+    let before: Vec<&str> = before.lines().collect();
+    let after: Vec<&str> = after.lines().collect();
+    let start = before
+        .iter()
+        .zip(&after)
+        .take_while(|(a, b)| a == b)
+        .count();
+    let end = before[start..]
+        .iter()
+        .rev()
+        .zip(after[start..].iter().rev())
+        .take_while(|(a, b)| a == b)
+        .count();
+    let removed = &before[start..before.len() - end];
+    let added = &after[start..after.len() - end];
+    if removed
+        .iter()
+        .chain(added)
+        .any(|line| shapes_the_text(line) || line.chars().any(hidden_char))
+    {
+        return None;
+    }
+    let lines: Vec<String> = removed
+        .iter()
+        .filter(|line| !line.trim().is_empty())
+        .map(|line| format!("  remove: {line}"))
+        .chain(
+            added
+                .iter()
+                .filter(|line| !line.trim().is_empty())
+                .map(|line| format!("  add: {line}")),
+        )
+        .collect();
+    (!lines.is_empty() && !lines.iter().any(|line| names_a_path(line))).then_some(lines)
+}
+
+/// Whether a shown line could name a place on this computer.
+pub fn names_a_path(line: &str) -> bool {
+    // Any slash, tilde, dollar or home variable counts: a rule that only
+    // looks like one (`pnpm/yarn`) is then answered in Wenlan instead.
+    line.contains(['/', '\\', '~', '$']) || line.to_ascii_uppercase().contains('%')
+}
+
 /// [`PersonalRulePlanChange::shown_lines`] for any two texts: every line
 /// taken out or put in, in its place, or `None` when a plain question cannot
 /// show the change whole and safely.

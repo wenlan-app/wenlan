@@ -1232,3 +1232,45 @@ async fn ux_mem_7_only_the_host_sees_and_decides_the_two_versions() {
     assert!(!text.contains("Monday") && !text.contains("Friday") && !text.contains("mem_held"));
     daemon.verify().await;
 }
+
+#[tokio::test]
+async fn ux_chat_21_without_a_box_rule_reviews_are_not_called_empty() {
+    let daemon = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path(WAITING))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .mount(&daemon)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/api/rules/review/ai-tool/waiting"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "count": 2, "first_reason": "Codex changed a shared rule in its own file.",
+            "first_askable": true, "cards": [{
+                "id": "review-id", "token": "review-token",
+                "reason": "Codex changed a shared rule in its own file.",
+                "tool": "Codex", "before": "Old rule.\n", "after": "New rule.\n",
+                "answers": ["all_tools", "tool_only"], "leaves_shared": false
+            }]
+        })))
+        .mount(&daemon)
+        .await;
+    let (mut client, _, _task) = McpTestClient::connect(server(daemon.uri()), client_info()).await;
+    let reply = client
+        .request(
+            "tools/call",
+            json!({"name": ASK_TOOL_NAME, "arguments": {}}),
+        )
+        .await;
+    let said = text_of(&reply);
+    assert!(said.contains("2 rule questions wait"), "{said}");
+    assert!(
+        said.contains("Codex changed a shared rule in its own file."),
+        "{said}"
+    );
+    assert!(said.contains("Only you can answer this."), "{said}");
+    assert!(
+        said.contains("Rules screen") && said.contains("wenlan rules review"),
+        "{said}"
+    );
+    assert!(!said.contains("No rule change is waiting"), "{said}");
+}

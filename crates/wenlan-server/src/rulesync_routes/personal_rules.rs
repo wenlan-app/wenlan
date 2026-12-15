@@ -3208,6 +3208,7 @@ pub(super) fn stage_master_cleanup_history(
 #[derive(Clone, Copy)]
 pub(super) enum MasterChangeOrigin<'a> {
     Person,
+    AiTool,
     ToolEdit(&'a str),
     Source,
 }
@@ -3300,7 +3301,11 @@ fn stage_master_history_with_origin(
     }
     let changes = preview_personal_rule_edits(&manifest.master, &edits)?;
     let at = chrono::Utc::now().timestamp();
-    let confirmer = matches!(origin, MasterChangeOrigin::Person).then(|| "person".to_owned());
+    let confirmer = matches!(
+        origin,
+        MasterChangeOrigin::Person | MasterChangeOrigin::AiTool
+    )
+    .then(|| "person".to_owned());
     let proposer = match origin {
         MasterChangeOrigin::ToolEdit(tool) => {
             let name = personal_target(tool).map_or(tool, |target| target.tool.display_name());
@@ -3351,7 +3356,8 @@ fn stage_master_history_with_origin(
             author: confirmer.clone(),
             proposer,
             confirmer,
-            answered_via: None,
+            answered_via: matches!(origin, MasterChangeOrigin::AiTool)
+                .then_some(AnsweredVia::AiTool),
             layers: changes.iter().map(|change| change.layer.clone()).collect(),
         },
     );

@@ -1022,6 +1022,43 @@ pub struct PullbackDecision {
     pub file: Option<String>,
 }
 
+/// A rule review that a host's question box can show whole.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiToolRuleReview {
+    pub id: String,
+    pub token: String,
+    pub reason: String,
+    pub tool: String,
+    pub before: String,
+    pub after: String,
+    pub answers: Vec<PullbackAction>,
+    pub leaves_shared: bool,
+    /// Keeping it in its tool only moves the tool's added lines below the
+    /// shared rules (the terminal says so too).
+    #[serde(default)]
+    pub tool_only_moves: bool,
+    /// `before` and `after` hold only the changed lines, not whole texts,
+    /// so the question cannot say where they sit.
+    #[serde(default)]
+    pub only_changed_lines: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiToolRuleReviews {
+    pub count: usize,
+    pub first_reason: Option<String>,
+    pub first_askable: bool,
+    pub cards: Vec<AiToolRuleReview>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiToolRuleReviewAnswer {
+    pub id: String,
+    pub token: String,
+    pub choice: PullbackAction,
+    pub source: crate::personal_rules::AiToolAnswerSource,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum PullbackAction {

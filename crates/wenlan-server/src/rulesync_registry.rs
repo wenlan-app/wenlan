@@ -14,6 +14,7 @@ mod saved_skills;
 #[cfg(test)]
 pub(crate) use saved_skills::ai_tool as skill_ai_tool;
 pub(crate) use saved_skills::remove_saved_source_in;
+pub(crate) use saved_skills::require_personal_scope;
 #[cfg(test)]
 pub(crate) use saved_skills::{
     accept_only_tool_proposal, flow_agent_save_where, hold_for_test, ignore_for_test,
