@@ -28,7 +28,7 @@ import "./rulesSetup.css";
 interface RulesSetupSettingsProps {
   readonly onSkills?: boolean;
   /** Skills: the list's search, which narrows these cards too while its box is on screen. */
-  readonly skillSearch?: { readonly query: string; readonly clear: () => void; readonly describe: (name: string) => string | null | undefined };
+  readonly skillSearch?: { readonly query: string; readonly describe: (name: string) => string | null | undefined };
   /** Where the "⋯" menu goes, beside New in the page header. */
   readonly menuSlot?: HTMLElement | null;
   /** Rules page: opens a page a Space's suggested rule came from. */
@@ -188,7 +188,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
     if (row.kind === "updates") { const items = row.items.filter(shows); return items.length ? [{ ...row, items }] : []; }
     return [row];
   });
-  // The pill keeps counting everything that waits, whatever the search shows.
+  // The Rules pill counts everything that waits there.
   const pill = statusStale ? 0 : answerableRows(allRows);
   // A rules change held back by a skill answer says so once, and opens Skills.
   const skillHold = rulesPage ? skillAnswersHoldingRules(reviewData) : undefined;
@@ -221,11 +221,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
   }
   const openReview = (toolId?: string) => {
     if (toolId && onlySkills.has(toolId) && onOpenSkills) onOpenSkills();
-    else {
-      // A tool's review opens its card, so a search that hides it is cleared first.
-      if (skillQuery.trim()) skillSearch?.clear();
-      setFocusTool(toolId ?? null);
-    }
+    else setFocusTool(toolId ?? null);
   };
   const [undone, setUndone] = useState(0);
   const focused = useCallback(() => setFocusTool(null), []);
@@ -273,7 +269,6 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
             {(status.adopted && managed.length > 0 ? managed : tools).map((tool) => <ToolMark key={tool.id} id={tool.id} badge={(rulesSetupName(tool.name) || "?").slice(0, 1)} />)}
           </span>}
           <span>{toolsLine}</span>
-          {/* The pill counts every row that waits, also while the Skills search narrows the list below it. */}
           {pill > 0 && <span className="rules-need-pill">{t("rulesSetup.need.pill", { count: pill })}</span>}
           <svg className="rules-setup-line-caret" aria-hidden="true" focusable="false" viewBox="0 0 12 12" width="12" height="12">
             <path d="M4.5 2.5 8 6l-3.5 3.5" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />

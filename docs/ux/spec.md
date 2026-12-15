@@ -3309,8 +3309,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   too), then the list, the status and the rules are read again; an answered
   skill proposal is not checked again. With saved rules that can't be read, the list still shows
   what doesn't need them, such as the Spaces row. With nothing waiting,
-  nothing shows. The Skills page has the same status line, pill and one list
-  for its own rows (UX-SKILL-42), and no banner.
+  nothing shows. The Skills page has the same one list for its own rows,
+  with no status line, pill or banner (UX-SKILL-42).
   Qi-Xuan chose Build it on the revised Rules page sketch, 2026-12-02 06:08Z;
   the row titles, buttons on rows and 400px fit follow the first-time-user
   review of the shots, 2026-12-02.
@@ -4114,8 +4114,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   “<words>”." with a Clear search button beside it. The same words also
   narrow the cards that need the person above the tiles, by each card's
   title and by the name and description of the skill it is about, so a tile
-  the search keeps keeps its card and one search reads the whole page. The
-  "needs you" count stays the full count.
+  the search keeps keeps its card and one search reads the whole page.
   It searches only the skills the person has; Find skills stays the way to
   look for new ones ("We also need a search in the skill/rule page",
   Qi-Xuan 2026-12-09). The tag
@@ -4177,8 +4176,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   without a question. When Wenlan can download the version itself
   (UX-SKILL-41), it writes it to every tool that has the skill and the review
   list records what Wenlan did. The skill tile shows when it was updated
-  and offers Undo, without a version or commit id. One quiet line counts
-  updated skills above the list; neither counts as a question. Undo puts back every
+  and offers Undo, without a version or commit id; it does not count as a question. Undo puts back every
   file that version replaced, in every tool, and leaves that version out
   like Skip; only the person undoes (one press on the page;
   `wenlan rules review <id>` asks one question), and an AI tool's read of
@@ -4366,7 +4364,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   plain change an AI tool saved for a skill the person already holds asks
   nothing. Every save an AI tool makes of one skill is the same item: the
   newest save replaces the older ones, also the ones stored before this rule,
-  so the Skills page, the "need you" count, `wenlan skills review`, `wenlan
+  so the Skills page, `wenlan skills review`, `wenlan
   rules review` and what an AI tool can list show one item for the skill and
   agree on the number. The same text from two tools is one item. Saves are
   grouped by skill name and scope. Two tools' different texts of a skill the

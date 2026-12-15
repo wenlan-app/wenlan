@@ -206,6 +206,7 @@ describe("personal rules setup in the section lists", () => {
       return undefined;
     });
     setup({ section: "skills" });
+    await screen.findByRole("button", { name: "More skills actions" });
     await calledWith("rules_setup_review_list");
     expect(document.querySelector(".rules-setup-line-toggle")).toBeNull();
     expect(screen.queryByText(/Used by|need you|needs you/)).toBeNull();
@@ -313,6 +314,7 @@ describe("personal rules setup in the section lists", () => {
     expect(screen.getByRole("button", { name: "Codex" }).querySelector('.rules-tools-dot')).toBeNull();
     cleanup();
     setup({ section: "skills" });
+    await screen.findByRole("button", { name: "More skills actions" });
     await calledWith("rules_setup_review_list");
     expect(screen.queryByText("1 change to review")).toBeNull();
     expect(screen.queryByRole("article")).not.toBeInTheDocument();
@@ -1076,7 +1078,7 @@ describe("rules every tool gets on the Rules page", () => {
   it("does not show the store list on Skills", async () => {
     mockRules();
     setup({ section: "skills" });
-    await calledWith("rules_setup_status");
+    await screen.findByRole("button", { name: "More skills actions" });
     expect(screen.getByTestId("section-list").querySelector(".rules-tiles")).toBeNull();
     expect(vi.mocked(invoke).mock.calls.some(([command]) => command === "rules_setup_personal_overview")).toBe(false);
   });
