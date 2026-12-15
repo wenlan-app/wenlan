@@ -14,7 +14,7 @@ const connectors = [{ tool: "codexcli", name: "Drive" }, { tool: "claudecode", n
 describe("plugin directory", () => {
   it("ux_skill_42_groups_skills_and_sources_in_the_plugin_view", () => {
     const items = [
-      { tool: "codexcli", plugin: "weather@openai-bundled", names: ["forecast"], description: "Weather help", skillDescriptions: { forecast: "Forecast weather" } },
+      { tool: "codexcli", plugin: "weather@openai-bundled", market: "openai-bundled", names: ["forecast"], description: "Weather help", skillDescriptions: { forecast: "Forecast weather" } },
       { tool: "claudecode", plugin: "weather@claude-plugins-official", names: ["forecast", "wind"] },
     ];
     const open = vi.fn();
@@ -25,6 +25,8 @@ describe("plugin directory", () => {
     expect(screen.getByRole("heading", { name: "weather" })).toBeVisible();
     expect(screen.getByRole("heading", { name: "rulesSetup.skillList.pluginSources" })).toBeVisible();
     expect(screen.getByText("Forecast weather")).toBeVisible();
+    expect(directoryName("deployments-cicd")).toBe("Deployments CI/CD");
+    expect(screen.getByText("OpenAI Bundled")).toBeVisible();
     expect(screen.getAllByText("Forecast")).toHaveLength(1);
     expect(screen.queryByRole("heading", { name: "sections.connectors" })).toBeNull();
     expect(bundledCount(items)).toBe(2);

@@ -168,9 +168,10 @@ fn scan_plugin_caches(roots: &[PluginCache]) -> Vec<PluginSkills> {
             .entry((tool.clone(), key.clone()))
             .or_insert_with(|| {
                 let meta = metadata
-                    .remove(&(tool.clone(), market, plugin))
+                    .remove(&(tool.clone(), market.clone(), plugin))
                     .unwrap_or_default();
                 PluginSkills {
+                    market: Some(market),
                     description: meta.description,
                     display_name: meta.label,
                     configured_enabled: meta.enabled,
@@ -217,12 +218,21 @@ fn interface(value: &serde_json::Value) -> Option<&serde_json::Value> {
     value.pointer(field)
 }
 
+// A description that names a file on someone's machine is not shown.
+fn looks_like_path(word: &str) -> bool {
+    let word = word.trim_start_matches(['(', '"', '\'', '`']);
+    word.starts_with("~/")
+        || word.contains('\\')
+        || (word.starts_with('/') && word[1..].contains('/'))
+}
+
 fn safe_description(value: &str, max_bytes: usize) -> Option<String> {
     let line = value.lines().next()?.trim();
     if line.is_empty()
         || line.chars().any(char::is_control)
         || line.contains('<')
         || line.contains("://")
+        || line.split_whitespace().any(looks_like_path)
     {
         return None;
     }
@@ -645,6 +655,7 @@ mod tests {
                 PluginSkills {
                     tool: "claudecode".into(),
                     plugin: "wenlan".into(),
+                    market: Some("acme".into()),
                     description: None,
                     display_name: None,
                     configured_enabled: None,
@@ -660,6 +671,7 @@ mod tests {
                 PluginSkills {
                     tool: "claudecode".into(),
                     plugin: "writer@acme".into(),
+                    market: Some("acme".into()),
                     description: None,
                     display_name: None,
                     configured_enabled: None,
@@ -675,6 +687,7 @@ mod tests {
                 PluginSkills {
                     tool: "claudecode".into(),
                     plugin: "writer@other".into(),
+                    market: Some("other".into()),
                     description: None,
                     display_name: None,
                     configured_enabled: None,
@@ -690,6 +703,7 @@ mod tests {
                 PluginSkills {
                     tool: "codexcli".into(),
                     plugin: "empty".into(),
+                    market: Some("acme".into()),
                     description: None,
                     display_name: None,
                     configured_enabled: None,
@@ -702,6 +716,7 @@ mod tests {
                 PluginSkills {
                     tool: "codexcli".into(),
                     plugin: "writer@acme".into(),
+                    market: Some("acme".into()),
                     description: None,
                     display_name: None,
                     configured_enabled: None,
@@ -929,6 +944,18 @@ enabled = false
             Some("Build and…")
         );
         assert_eq!(safe_description("Short", 12).as_deref(), Some("Short"));
+    }
+
+    #[test]
+    fn a_description_naming_a_local_file_is_not_shown() {
+        for text in [
+            "Reads /Users/alice/notes.md",
+            "Uses ~/notes",
+            "Opens C:\\Users\\a",
+        ] {
+            assert_eq!(safe_description(text, 200), None, "{text}");
+        }
+        assert!(safe_description("Node.js/Bun runtimes, @vercel/otel and /plugin", 200).is_some());
     }
 
     #[test]

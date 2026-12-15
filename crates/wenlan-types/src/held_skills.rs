@@ -176,6 +176,9 @@ pub struct PluginSkills {
     /// The plugin name, qualified with `@market` when multiple markets have
     /// a plugin with the same name in another observed market.
     pub plugin: String,
+    /// The catalog the cached package came from, a folder name in the host's cache.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub market: Option<String>,
     /// Safe, one-line description from the plugin manifest.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
@@ -313,6 +316,7 @@ mod tests {
         list.plugin_skills = Some(vec![PluginSkills {
             tool: "codexcli".into(),
             plugin: "writer@market".into(),
+            market: None,
             description: None,
             display_name: None,
             configured_enabled: Some(false),

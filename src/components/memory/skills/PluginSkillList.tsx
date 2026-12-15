@@ -33,7 +33,7 @@ function pluginsById(rows: readonly PluginSkills[]): Plugin[] {
 
 const titles: Record<string, string> = {
   browsermcp: "Browser MCP", keywordtool: "Keyword Tool", browser: "Browser", chrome: "Chrome", exa: "Exa", openseo: "OpenSEO", openai: "OpenAI", openaiDeveloperDocs: "OpenAI Developer Docs",
-  sdk: "SDK", cdn: "CDN", ui: "UI", ux: "UX", ci: "CI", url: "URL", html: "HTML", sql: "SQL", llm: "LLM",
+  sdk: "SDK", cdn: "CDN", cicd: "CI/CD", ui: "UI", ux: "UX", ci: "CI", url: "URL", html: "HTML", sql: "SQL", llm: "LLM",
   pr: "PR", gpt: "GPT", eli5: "ELI5", acpx: "ACPX", cli: "CLI", api: "API", ai: "AI", seo: "SEO", mcp: "MCP", css: "CSS", pdf: "PDF", repl: "REPL",
   wenlan: "Wenlan", github: "GitHub", notion: "Notion", "google-drive": "Google Drive", gmail: "Gmail",
   vercel: "Vercel", supabase: "Supabase", codex: "Codex", slack: "Slack", context7: "Context7",
@@ -229,13 +229,17 @@ export function PluginDirectory({ rows, connectors, query, kind, onOpen }: {
 export function PluginView({ rows, groupKey, highlight }: { readonly rows: readonly PluginSkills[]; readonly groupKey: string; readonly highlight?: string }) {
   const { t } = useTranslation();
   const selected = useRef<HTMLDivElement>(null);
-  useEffect(() => { if (highlight) selected.current?.scrollIntoView?.({ block: "center" }); }, [highlight]);
+  useEffect(() => {
+    if (!highlight) return;
+    selected.current?.scrollIntoView?.({ block: "center" });
+    selected.current?.focus({ preventScroll: true });
+  }, [highlight]);
   const includes: Includes = (name) => name ? t("rulesSetup.skillList.pluginIncludes", { name }) : t("rulesSetup.skillList.unnamedPlugin");
   const group = pluginGroups(rows, includes).find(item => item.key === groupKey);
   if (!group) return null;
   const { packages, label } = group;
   const first = packages[0];
-  const sources = packages.flatMap(plugin => [...plugin.sources].map(([id]) => ({ id, plugin: plugin.plugin, enabled: plugin.settings.get(id) })));
+  const sources = packages.flatMap(plugin => [...plugin.sources].map(([id]) => ({ id, plugin: plugin.plugin, market: rows.find(row => row.tool === id && row.plugin === plugin.plugin)?.market, enabled: plugin.settings.get(id) })));
   const tools = [...new Set(sources.map(source => targetDisplayName(source.id)))];
   const summary = sources.every(source => source.enabled === sources[0].enabled) ? t(statusKey(sources[0].enabled), { tool: tools.join(", ") }) : tools.join(", ");
   const skills = groupSkills(group);
@@ -251,15 +255,15 @@ export function PluginView({ rows, groupKey, highlight }: { readonly rows: reado
     {skills.length > 0 && <section><h2>{t("sidebar.skills")}</h2><div className="plugin-directory">{skills.map(skill => {
       const isSelected = skill.name.toLowerCase() === highlight?.toLowerCase();
       const detail = skill.sources.map(source => source.plugin.skillDescriptions.get(source.name.toLowerCase())).find(Boolean);
-      return <div ref={isSelected ? selected : undefined} data-highlighted={isSelected || undefined} className="plugin-view-tile" key={skill.name.toLowerCase()}>
+      return <div ref={isSelected ? selected : undefined} tabIndex={isSelected ? -1 : undefined} data-highlighted={isSelected || undefined} className="plugin-view-tile" key={skill.name.toLowerCase()}>
         <strong>{readableName(skill.name)}</strong>{detail && <span>{detail}</span>}
         {skillTools(skill).length < allTools.size && <span>{skillTools(skill).join(", ")}</span>}
       </div>;
     })}</div></section>}
     {declared.length > 0 && <section><h2>{t("sections.connectors")}</h2><div className="plugin-directory">{declared.map(name => <div className="plugin-view-tile" key={name.toLowerCase()}><strong>{directoryName(name)}</strong></div>)}</div></section>}
     {sources.length > 0 && <section><h2>{t("rulesSetup.skillList.pluginSources")}</h2>{sources.length > 1 && <p className="plugin-view-description">{t("rulesSetup.skillList.pluginEvidence")}</p>}
-      <div className="plugin-directory">{sources.map(({ plugin, id, enabled }) => <div className="plugin-view-tile" key={JSON.stringify([plugin, id])}>
-        <strong>{t(statusKey(enabled), { tool: targetDisplayName(id) })}</strong>{plugin.includes("@") && <span>{directoryName(plugin.split("@").slice(1).join("@"))}</span>}
+      <div className="plugin-directory">{sources.map(({ plugin, id, market, enabled }) => <div className="plugin-view-tile" key={JSON.stringify([plugin, id])}>
+        <strong>{t(statusKey(enabled), { tool: targetDisplayName(id) })}</strong>{market && <span>{directoryName(market)}</span>}
       </div>)}</div></section>}
   </div>;
 }
