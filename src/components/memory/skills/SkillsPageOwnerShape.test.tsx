@@ -117,11 +117,11 @@ describe("UX-SKILL-42: the Skills page", () => {
     const fromPlugins = skillTiles().getByRole("button", { name: "From plugins · 3" });
     await user.click(fromPlugins);
     expect(skillTiles().queryByRole("button", { name: "Open hooks-setup" })).toBeNull();
-    expect(skillTiles().getAllByText("tides")).toHaveLength(2);
+    expect(skillTiles().getAllByText("Tides")).toHaveLength(2);
     await user.click(fromPlugins);
     expect(openSkill("hooks-setup")).toBeVisible();
     await user.type(screen.getByPlaceholderText("Search skills"), "codex tides");
-    expect(skillTiles().getByText("tides")).toBeVisible();
+    expect(skillTiles().getByText("Tides")).toBeVisible();
     expect(skillTiles().queryByText("outlook")).toBeNull();
     expect(skillTiles().queryByRole("button", { name: "Open tides" })).toBeNull();
     expect(screen.queryByText(/No skills match/)).toBeNull();
@@ -137,11 +137,11 @@ describe("UX-SKILL-42: the Skills page", () => {
       ] };
       return owner(command, args, clear);
     });
-    await screen.findByText("tides");
+    await screen.findByText("Tides");
     const list = skillTiles();
     await userEvent.click(list.getByRole("button", { name: "Tools" }));
     await userEvent.click(list.getByRole("button", { name: "Codex" }));
-    expect(list.getByText("tides")).toBeInTheDocument();
+    expect(list.getByText("Tides")).toBeInTheDocument();
     expect(list.queryByText("rail")).toBeNull();
     expect(list.queryByText("All · 0")).toBeNull();
   });

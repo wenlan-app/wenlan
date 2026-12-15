@@ -209,9 +209,16 @@ fn read_interface(root: &FileRoot, path: &Path) -> Option<serde_json::Value> {
     Some(value.pointer_mut(field)?.take())
 }
 
+// A manifest's own readable name may be in any language ("savoir · MCP 試接"):
+// letters, digits, spaces and a few joining marks, with the same secret checks.
 fn display_label(interface: &serde_json::Value) -> Option<String> {
     let title = interface.get("displayName")?.as_str()?.trim();
-    is_safe_label(&title.replace(' ', "-")).then(|| title.to_owned())
+    let readable = title.len() <= MAX_LABEL_BYTES
+        && title.chars().next().is_some_and(char::is_alphanumeric)
+        && title
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, ' ' | '·' | '.' | '_' | '-' | '&' | '+'));
+    (readable && !looks_secret(title)).then(|| title.to_owned())
 }
 
 fn scan_one_cache(
@@ -370,7 +377,11 @@ fn is_safe_label(value: &str) -> bool {
     {
         return false;
     }
-    let lower = value.to_ascii_lowercase();
+    !looks_secret(value)
+}
+
+fn looks_secret(value: &str) -> bool {
+    let lower = value.to_lowercase();
     if [
         "secret",
         "token",
@@ -384,9 +395,9 @@ fn is_safe_label(value: &str) -> bool {
     .iter()
     .any(|marker| lower.contains(marker))
     {
-        return false;
+        return true;
     }
-    !wenlan_core::rulesync_personal::credentials::contains_credential_bytes(value.as_bytes())
+    wenlan_core::rulesync_personal::credentials::contains_credential_bytes(value.as_bytes())
 }
 
 fn real_directory_without_symlink_ancestors(root: &Path, path: &Path) -> bool {
@@ -689,6 +700,20 @@ enabled = false
         )
         .unwrap();
         assert!(scan()[0].get("displayName").is_none());
+        fs::write(
+            package.join("plugin.json"),
+            r#"{"interface":{"displayName":"savoir · MCP 試接"}}"#,
+        )
+        .unwrap();
+        assert_eq!(scan()[0]["displayName"], "savoir · MCP 試接");
+        for unsafe_name in ["https://example.com", "<b>x</b>", "My Token box"] {
+            fs::write(
+                package.join("plugin.json"),
+                serde_json::json!({"interface": {"displayName": unsafe_name}}).to_string(),
+            )
+            .unwrap();
+            assert!(scan()[0].get("displayName").is_none(), "{unsafe_name}");
+        }
     }
 
     #[test]

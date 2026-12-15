@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string, values?: Record<string, unknown>) => `${key}${values?.count ? ` ${values.count}` : ""}${values?.name ? ` ${values.name}` : ""}${values?.tool ? ` ${values.tool}` : ""}${values?.plugin ? ` ${values.plugin}` : ""}` }) }));
-import { BundledSkills, PluginDirectory } from "./PluginSkillList";
+import { BundledSkills, bundledCount, PluginDirectory } from "./PluginSkillList";
 const rows = [
   { tool: "codexcli", plugin: "notes@market", names: ["capture", "recall"] },
   { tool: "codexcli", plugin: "notes@market", names: ["recall"] },
@@ -17,7 +17,7 @@ describe("plugin directory", () => {
     expect(screen.getByText("notes (market)")).toBeTruthy();
     expect(screen.queryByText("notes (other)")).toBeNull();
     fireEvent.click(screen.getByText("notes (market)"));
-    expect(screen.getAllByText("recall")).toHaveLength(2);
+    expect(screen.getByText("Recall · Codex, Claude Code")).toBeVisible();
     expect(screen.getByText(/pluginCached Codex · market/)).toBeVisible();
     rerender(<PluginDirectory rows={rows} connectors={connectors} query="" kind="plugins" />);
     expect(screen.getByText("notes (other)").closest("summary")).toHaveTextContent("pluginCached Claude Code");
@@ -28,8 +28,8 @@ describe("plugin directory", () => {
     ]} connectors={[]} query="" kind="plugins" />);
     expect(screen.getAllByText(/^exa$/i)).toHaveLength(1);
     fireEvent.click(screen.getByText(/^exa$/i));
-    expect(screen.getByText("search")).toBeVisible();
-    expect(screen.getByText("find")).toBeVisible();
+    expect(screen.getByText("Search · Claude Code")).toBeVisible();
+    expect(screen.getByText("Find · Codex")).toBeVisible();
     rerender(<PluginDirectory rows={[
       { tool: "codexcli", plugin: "exa", names: ["search"], configuredEnabled: true },
       { tool: "codexcli", plugin: "app-0123456789abcdef01234567", displayName: "Exa", names: ["find"], configuredEnabled: false },
@@ -51,7 +51,7 @@ describe("plugin directory", () => {
     rerender(<PluginDirectory rows={github} connectors={[]} query="curated-remote" kind="plugins" />);
     expect(screen.getByText("GitHub")).toBeVisible();
   });
-  it("counts a repeated skill once per package across bundled and official catalogs", () => {
+  it("counts a repeated skill once per plugin across tools, catalogs and letter case", () => {
     const items = [
       { tool: "codexcli", plugin: "weather@openai-bundled", names: ["forecast"] },
       { tool: "codexcli", plugin: "weather@openai-curated-remote", names: ["forecast"] },
@@ -59,10 +59,31 @@ describe("plugin directory", () => {
     ];
     const { container, rerender } = render(<PluginDirectory rows={items} connectors={[]} query="" kind="plugins" />);
     expect(container.querySelectorAll("summary")).toHaveLength(1);
-    expect(container.querySelector("summary")).toHaveTextContent("skillsN 4");
+    expect(container.querySelector("summary")).toHaveTextContent("skillsN 2");
     expect(container.querySelectorAll(".plugin-directory-source")).toHaveLength(3);
+    expect(bundledCount(items)).toBe(2);
     rerender(<BundledSkills rows={items} query="weather" tool={null} />);
-    expect(container.querySelectorAll(".bundled-skill")).toHaveLength(4);
+    expect(container.querySelectorAll(".bundled-skill")).toHaveLength(2);
+    expect(screen.getByText("Forecast").closest(".bundled-skill")).toHaveTextContent("bundledSource Claude Code, Codex Weather");
+    expect(container).not.toHaveTextContent("openai");
+    const exa = [
+      { tool: "claudecode", plugin: "exa", names: ["exa-agent", "search"] },
+      { tool: "codexcli", plugin: "exa", names: ["Search"] },
+    ];
+    rerender(<PluginDirectory rows={exa} connectors={[]} query="" kind="plugins" />);
+    expect(container.querySelector("summary")).toHaveTextContent("skillsN 2");
+    expect(bundledCount(exa)).toBe(2);
+    rerender(<BundledSkills rows={exa} query="" tool={null} />);
+    expect(screen.getAllByText("Search")).toHaveLength(1);
+    expect(screen.getByText("Search").closest(".bundled-skill")).toHaveTextContent("Claude Code, Codex");
+  });
+  it("shows readable skill and plugin names, never raw folder ids", () => {
+    const items = [{ tool: "codexcli", plugin: "remotion", names: ["codex-cli-runtime"] }];
+    const { container, rerender } = render(<PluginDirectory rows={items} connectors={[]} query="" kind="plugins" />);
+    fireEvent.click(screen.getByText("remotion"));
+    expect(container.querySelector(".plugin-directory-detail li")).toHaveTextContent(/^Codex CLI Runtime$/);
+    rerender(<BundledSkills rows={items} query="" tool={null} />);
+    expect(screen.getByText("Codex CLI Runtime").closest(".bundled-skill")).toHaveTextContent("bundledSource Codex Remotion");
   });
   it("finds readable labels and raw IDs, and keeps missing names separate", () => {
     const items = ["app-0123456789abcdef01234567", "dev-0123456789abcdef01234567", "build-web-apps"]
@@ -143,8 +164,8 @@ describe("plugin directory", () => {
   });
   it("filters bundled skills by tool and search while keeping their source", () => {
     render(<BundledSkills rows={rows} query="recall" tool="Codex" />);
-    expect(screen.getAllByText("recall")).toHaveLength(1);
-    expect(screen.getByText(/notes \(market\)/)).toBeTruthy();
-    expect(screen.queryByText("review")).toBeNull();
+    expect(screen.getAllByText("Recall")).toHaveLength(1);
+    expect(screen.getByText(/Notes \(market\)/)).toBeTruthy();
+    expect(screen.queryByText("Review")).toBeNull();
   });
 });
