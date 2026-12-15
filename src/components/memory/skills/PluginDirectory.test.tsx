@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string, values?: Record<string, unknown>) => `${key}${values?.name ? ` ${values.name}` : ""}${values?.tool ? ` ${values.tool}` : ""}${values?.plugin ? ` ${values.plugin}` : ""}` }) }));
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string, values?: Record<string, unknown>) => `${key}${values?.count ? ` ${values.count}` : ""}${values?.name ? ` ${values.name}` : ""}${values?.tool ? ` ${values.tool}` : ""}${values?.plugin ? ` ${values.plugin}` : ""}` }) }));
 import { BundledSkills, PluginDirectory } from "./PluginSkillList";
 const rows = [
   { tool: "codexcli", plugin: "notes@market", names: ["capture", "recall"] },
@@ -50,6 +50,19 @@ describe("plugin directory", () => {
     expect(screen.getByText(/pluginOn Codex · openai-curated-remote/)).toBeVisible();
     rerender(<PluginDirectory rows={github} connectors={[]} query="curated-remote" kind="plugins" />);
     expect(screen.getByText("GitHub")).toBeVisible();
+  });
+  it("counts a repeated skill once per package across bundled and official catalogs", () => {
+    const items = [
+      { tool: "codexcli", plugin: "weather@openai-bundled", names: ["forecast"] },
+      { tool: "codexcli", plugin: "weather@openai-curated-remote", names: ["forecast"] },
+      { tool: "claudecode", plugin: "weather@claude-plugins-official", names: ["forecast", "wind"] },
+    ];
+    const { container, rerender } = render(<PluginDirectory rows={items} connectors={[]} query="" kind="plugins" />);
+    expect(container.querySelectorAll("summary")).toHaveLength(1);
+    expect(container.querySelector("summary")).toHaveTextContent("skillsN 4");
+    expect(container.querySelectorAll(".plugin-directory-source")).toHaveLength(3);
+    rerender(<BundledSkills rows={items} query="weather" tool={null} />);
+    expect(container.querySelectorAll(".bundled-skill")).toHaveLength(4);
   });
   it("finds readable labels and raw IDs, and keeps missing names separate", () => {
     const items = ["app-0123456789abcdef01234567", "dev-0123456789abcdef01234567", "build-web-apps"]

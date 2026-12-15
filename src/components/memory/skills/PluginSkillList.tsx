@@ -47,6 +47,9 @@ export function directoryName(name: string) {
   return words.map(part => word(part) ?? part[0].toUpperCase() + part.slice(1)).join(" ");
 }
 
+// These catalog names only control presentation. Other marketplaces retain
+// their own heading, and no shared name confers trust or an enabled setting.
+const groupedCatalogs = new Set(["openai-curated", "openai-curated-remote", "openai-bundled", "claude-plugins-official"]);
 const opaqueId = /^(app|dev)-[0-9a-f]{24,}$/i;
 
 function pluginLabel({ plugin: id, displayName: title }: Plugin, names: readonly string[], includes: (name: string | undefined) => string, showMarket = true): string {
@@ -127,11 +130,11 @@ export function PluginDirectory({ rows, connectors, query, kind }: {
     for (const plugin of pluginsById(rows)) {
       const [name, ...suffix] = plugin.plugin.split("@");
       const market = suffix.join("@");
-      const curated = market === "openai-curated" || market === "openai-curated-remote";
+      const curated = groupedCatalogs.has(market);
       const label = pluginLabel(plugin, [...plugin.sources.values()].flat(), (name) =>
         name ? t("rulesSetup.skillList.pluginIncludes", { name }) : t("rulesSetup.skillList.unnamedPlugin"), !curated);
       const key = market || (!plugin.displayName && opaqueId.test(name))
-        ? JSON.stringify([name, curated ? "openai-curated" : market])
+        ? JSON.stringify([name, curated ? null : market])
         : JSON.stringify([(plugin.displayName ?? name).toLowerCase()]);
       const group = grouped.get(key) ?? { label, packages: [] };
       group.packages.push(plugin);
@@ -150,7 +153,8 @@ export function PluginDirectory({ rows, connectors, query, kind }: {
         return { id, names, tool, status, plugin: plugin.plugin };
       }));
       const tools = [...new Set(sources.map(source => source.tool))];
-      const count = new Set(sources.flatMap(source => source.names)).size;
+      // Match the Skills tab: repeated tools count once inside each package.
+      const count = packages.reduce((sum, plugin) => sum + new Set([...plugin.sources.values()].flat()).size, 0);
       const first = packages[0];
       return <details className="plugin-directory-entry" key={key}>
         <summary>
