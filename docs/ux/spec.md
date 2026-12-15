@@ -4086,7 +4086,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   or "Too large for Wenlan" when it has no tool. One refused at the press says why
   ("last30days is too large for Wenlan, so it stays only in this tool.") and
   is not offered again. Under the list is one grid of tiles sorted by name,
-  each with its name, a description of up to two lines, and a chip saying
+  each with its name and one line under it holding who set it and a chip saying
   where it applies: the Space's name for a skill kept for one Space; a
   shared skill (every tool, every Space) carries no chip, as shared is the
   normal case. A skill limited to some tools, a skill Wenlan does not hold
