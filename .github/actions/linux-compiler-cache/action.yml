@@ -1,0 +1,56 @@
+name: Restore the Linux compiler cache
+description: >-
+  Restores one bundled sccache folder for Linux Rust jobs, so a run reads its
+  compiled dependencies from local disk instead of asking GitHub's cache for
+  each object. See the comment in ci.yml above the linux-nextest-build job.
+
+outputs:
+  key:
+    description: The exact key for the current toolchain and dependency set.
+    value: ${{ steps.key.outputs.key }}
+  cache-hit:
+    description: true when a folder for exactly this key was restored.
+    value: ${{ steps.restore.outputs.cache-hit }}
+
+runs:
+  using: composite
+  steps:
+    # The key changes with the toolchain and third-party dependencies only.
+    # Workspace crates (and so a version bump) are left out on purpose: their
+    # objects come from the GitHub cache level behind this folder.
+    - name: Compute the compiler cache key
+      id: key
+      shell: bash
+      run: |
+        deps=$(python3 - <<'PY'
+        import hashlib, re
+        text = open("Cargo.lock", encoding="utf-8").read()
+        blocks = text.split("[[package]]")
+        third_party = [b for b in blocks[1:] if re.search(r'^source = ', b, re.M)]
+        print(hashlib.sha256("[[package]]".join(third_party).encode()).hexdigest()[:16])
+        PY
+        )
+        toolchain=$(sha256sum rust-toolchain.toml | cut -c1-8)
+        echo "prefix=sccache-linux-v1-${toolchain}-" >> "$GITHUB_OUTPUT"
+        echo "key=sccache-linux-v1-${toolchain}-${deps}" >> "$GITHUB_OUTPUT"
+    - name: Restore the compiler cache folder
+      id: restore
+      uses: actions/cache/restore@caa296126883cff596d87d8935842f9db880ef25 # v5
+      with:
+        path: ~/.cache/sccache-ci
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: |
+          ${{ steps.key.outputs.prefix }}
+    # Local disk first, the GitHub cache second: a disk hit makes no request,
+    # and a GitHub cache hit is copied to disk. Writes to the GitHub cache
+    # still follow SCCACHE_GHA_RW_MODE (main only).
+    - name: Read the local folder before the GitHub cache
+      shell: bash
+      run: |
+        mkdir -p "$HOME/.cache/sccache-ci"
+        {
+          echo "SCCACHE_DIR=$HOME/.cache/sccache-ci"
+          echo "SCCACHE_CACHE_SIZE=6G"
+          echo "SCCACHE_MULTILEVEL_CHAIN=disk,gha"
+        } >> "$GITHUB_ENV"
+        du -sh "$HOME/.cache/sccache-ci" || true

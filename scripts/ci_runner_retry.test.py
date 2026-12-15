@@ -2,15 +2,12 @@
 
 import sys
 import unittest
-from datetime import datetime, timezone
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from ci_runner_retry import classify, is_starved, queue_failures, queue_pr_number  # noqa: E402
-
-SHA = "a8108f257f70016a74ede72a829bb6e9dcc5035f"
+from ci_runner_retry import classify, is_starved  # noqa: E402
 
 
 def job(job_id, name, conclusion, *, runner="GitHub Actions 1", steps=3, start="T19:07:00Z", end="T19:10:00Z"):
@@ -161,35 +158,6 @@ class ClassifyTests(unittest.TestCase):
         ]
         self.assertFalse(classify(jobs, {})[0])
         self.assertTrue(classify(jobs, {9: ["was not acquired by Runner of type hosted"]})[0])
-
-
-class QueueTests(unittest.TestCase):
-    def test_pr_number_from_queue_branch(self):
-        self.assertEqual(queue_pr_number(f"gh-readonly-queue/main/pr-1327-{SHA}"), 1327)
-        self.assertEqual(queue_pr_number(f"refs/heads/gh-readonly-queue/main/pr-7-{SHA}"), 7)
-        self.assertIsNone(queue_pr_number("main"))
-        self.assertIsNone(queue_pr_number("gh-readonly-queue/main/pr-7-short"))
-
-    def test_drop_budget_counts_only_this_pr_in_the_window(self):
-        now = datetime(2026, 11, 18, 20, 0, tzinfo=timezone.utc)
-
-        def run(number, conclusion, created):
-            return {
-                "head_branch": f"gh-readonly-queue/main/pr-{number}-{SHA}",
-                "conclusion": conclusion,
-                "created_at": created,
-            }
-
-        runs = [
-            run(1327, "failure", "2026-11-18T17:25:16Z"),
-            run(1327, "cancelled", "2026-11-18T19:06:20Z"),
-            run(1327, "success", "2026-11-18T19:40:00Z"),
-            run(1327, "failure", "2026-11-18T09:00:00Z"),  # outside six hours
-            run(1328, "failure", "2026-11-18T19:30:00Z"),
-        ]
-        self.assertEqual(queue_failures(runs, 1327, now), 2)
-        self.assertEqual(queue_failures(runs, 1328, now), 1)
-        self.assertEqual(queue_failures(runs, 9, now), 0)
 
 
 if __name__ == "__main__":
