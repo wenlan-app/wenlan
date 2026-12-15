@@ -387,7 +387,7 @@ describe("personal rules setup in the section lists", () => {
       return undefined;
     });
     setup({ section: "skills" });
-    expect(await screen.findByText("pr-review")).toBeInTheDocument();
+    expect(await screen.findByText("PR Review")).toHaveAttribute("title", "pr-review");
     expect(screen.getByRole("heading", { level: 1, name: "Skills" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Open Release notes" })).toBeVisible();
     expect(screen.getAllByRole("button", { name: "Open pr-review" })).toHaveLength(1);
@@ -406,9 +406,9 @@ describe("personal rules setup in the section lists", () => {
     expect(tiles.getByRole("button", { name: "Open draft-guide" })).toBeVisible();
     await userEvent.click(tiles.getByRole("button", { name: /^All · \d+$/ }));
     expect(tiles.getByRole("button", { name: "Open undelivered" })).toHaveTextContent(/Not in any tool['’]s folder/);
-    expect(tiles.getByText("deploy-notes").closest("li")).toHaveTextContent(/Only in Codex · too large|Too large for Wenlan/);
-    expect(screen.getAllByText("warned-skill")).toHaveLength(1);
-    expect(screen.getAllByText("acpx")).toHaveLength(1);
+    expect(tiles.getByText("Deploy Notes").closest("li")).toHaveTextContent(/Only in Codex · too large|Too large for Wenlan/);
+    expect(screen.getAllByText("Warned Skill")).toHaveLength(1);
+    expect(screen.getAllByText("ACPX")).toHaveLength(1);
     expect(tiles.getByRole("button", { name: "Use lint-notes in all tools" })).toBeInTheDocument();
     // A skill two tools have names both tools, not only the first one found.
     expect(within(tiles.getByRole("button", { name: "Open lint-notes" })).getByRole("img", { name: "Only in Codex and Claude Code" })).toBeInTheDocument();
@@ -420,14 +420,14 @@ describe("personal rules setup in the section lists", () => {
     await userEvent.click(tiles.getByRole("button", { name: /^Codex · \d+$/ }));
     // Each tool chip counts the tiles it shows.
     expect(tiles.getByRole("button", { pressed: true, name: /^Codex/ })).toHaveAccessibleName(`Codex · ${tiles.getAllByRole("listitem").length}`);
-    expect(tiles.queryByText("draft-guide")).toBeNull();
+    expect(tiles.queryByText("Draft Guide")).toBeNull();
     expect(tiles.queryByText("undelivered")).toBeNull();
-    expect(tiles.getByText("deploy-notes")).toBeVisible();
-    expect(tiles.getByText("three-tools")).toBeVisible();
+    expect(tiles.getByText("Deploy Notes")).toBeVisible();
+    expect(tiles.getByText("Three Tools")).toBeVisible();
     await userEvent.click(tiles.getByRole("button", { name: /^Cursor · \d+$/ }));
     expect(tiles.getByRole("button", { pressed: true, name: /^Cursor/ })).toHaveAccessibleName(`Cursor · ${tiles.getAllByRole("listitem").length}`);
-    expect(tiles.queryByText("lint-notes")).toBeNull();
-    expect(tiles.getByText("three-tools")).toBeVisible();
+    expect(tiles.queryByText("Lint Notes")).toBeNull();
+    expect(tiles.getByText("Three Tools")).toBeVisible();
   });
 });
 
@@ -491,7 +491,7 @@ describe("section list page", () => {
     setup({ section: "skills" });
     expect(await screen.findByRole("button", { name: "All · 3" })).toBeInTheDocument();
     expect(screen.getByRole("heading", { level: 1, name: "Skills" })).toBeInTheDocument();
-    expect(screen.getAllByText("eli5")).toHaveLength(1);
+    expect(screen.getAllByText("ELI5")).toHaveLength(1);
   });
 
   it("UX-SKILL-42: a skill tile ends at the last sentence that fits and keeps the full description on hover", ({ onTestFinished }) => {

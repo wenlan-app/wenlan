@@ -136,13 +136,13 @@ button.skills-tile-state { cursor: pointer; }
 .skills-list-tile:has(> .skills-list-use) > .skills-tile-button:hover { background: transparent; }
 @container (max-width: 520px) { .skills-list-tiles { grid-template-columns: 1fr; } }
 /* Personal skills use the same unboxed mark and text alignment as the directory. */
-.directory-panel .skills-list-tiles > li[data-skill] > .skills-tile-button { display: flex; flex-direction: row; align-items: flex-start; gap: 20px; padding: 0; }
-.directory-panel li[data-skill] .skills-tile-copy { display: grid; gap: 4px; min-width: 0; flex: 1; }
-.directory-panel li[data-skill] .skills-tile-title { font: 600 22px/1.15 var(--mem-font-heading, Georgia, serif); }
-.directory-panel li[data-skill] > p { padding: 4px 0 0 72px; }
+.directory-panel .skills-list-tiles > li[data-skill] > .skills-tile-button { display: flex; flex-direction: row; align-items: center; gap: 14px; min-height: 44px; padding: 0; }
+.directory-panel li[data-skill] .skills-tile-copy { display: grid; gap: 2px; min-width: 0; flex: 1; }
+.directory-panel li[data-skill] .skills-tile-title { font: 580 16px/1.35 var(--mem-font-body); }
+.directory-panel li[data-skill] > p { padding: 4px 0 0 50px; }
 .directory-panel li[data-skill] > .skills-tile-state,
 .directory-panel li[data-skill] > .find-skills-link-button:not(.skills-list-use),
-.directory-panel li[data-skill] > .skills-list-use { margin: 4px 0 0 72px; }
+.directory-panel li[data-skill] > .skills-list-use { margin: 4px 0 0 50px; }
 .directory-panel li[data-skill]:has(> .skills-list-use):hover { background: transparent; }
 .directory-panel li[data-skill] > .skills-tile-button:hover { background: transparent; }
 /* On a phone the chips wrap onto more lines, so none is cut off without a hint (UX-SKILL-55). */

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string, values?: Record<string, unknown>) => `${key}${values?.name ? ` ${values.name}` : ""}${values?.tool ? ` ${values.tool}` : ""}${values?.plugin ? ` ${values.plugin}` : ""}` }) }));
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string, values?: Record<string, unknown>) => `${key}${values?.count ? ` ${values.count}` : ""}${values?.name ? ` ${values.name}` : ""}${values?.tool ? ` ${values.tool}` : ""}${values?.plugin ? ` ${values.plugin}` : ""}` }) }));
 import { BundledSkills, PluginDirectory } from "./PluginSkillList";
 const rows = [
   { tool: "codexcli", plugin: "notes@market", names: ["capture", "recall"] },
@@ -18,7 +18,7 @@ describe("plugin directory", () => {
     expect(screen.queryByText("notes (other)")).toBeNull();
     fireEvent.click(screen.getByText("notes (market)"));
     expect(screen.getAllByText("recall")).toHaveLength(2);
-    expect(screen.getByText("Codex")).toBeTruthy();
+    expect(screen.getByText(/pluginCached Codex · market/)).toBeVisible();
     rerender(<PluginDirectory rows={rows} connectors={connectors} query="" kind="plugins" />);
     expect(screen.getByText("notes (other)").closest("summary")).toHaveTextContent("pluginCached Claude Code");
     expect(screen.getByText("empty (market)")).toBeTruthy();
@@ -34,8 +34,45 @@ describe("plugin directory", () => {
       { tool: "codexcli", plugin: "exa", names: ["search"], configuredEnabled: true },
       { tool: "codexcli", plugin: "app-0123456789abcdef01234567", displayName: "Exa", names: ["find"], configuredEnabled: false },
     ]} connectors={[]} query="" kind="plugins" />);
-    expect(screen.getByText(/pluginCached Codex/)).toBeVisible();
-    expect(screen.queryByText(/pluginOn Codex|pluginOff Codex/)).toBeNull();
+    expect(screen.getByText(/^exa$/i).closest("summary")).not.toHaveTextContent(/pluginOn|pluginOff|pluginCached/);
+    expect(screen.getByText(/pluginOn Codex/)).toBeVisible();
+    expect(screen.getByText(/pluginOff Codex/)).toBeVisible();
+  });
+  it("keeps both GitHub catalogs inspectable and searchable under one heading", () => {
+    const github = [
+      { tool: "codexcli", plugin: "github@openai-curated", names: [] },
+      { tool: "codexcli", plugin: "github@openai-curated-remote", names: [], configuredEnabled: true },
+    ];
+    const { container, rerender } = render(<PluginDirectory rows={github} connectors={[]} query="" kind="plugins" />);
+    expect(container.querySelectorAll("summary")).toHaveLength(1);
+    fireEvent.click(screen.getByText("GitHub"));
+    expect(screen.getByText(/pluginCached Codex · openai-curated$/)).toBeVisible();
+    expect(screen.getByText(/pluginOn Codex · openai-curated-remote/)).toBeVisible();
+    rerender(<PluginDirectory rows={github} connectors={[]} query="curated-remote" kind="plugins" />);
+    expect(screen.getByText("GitHub")).toBeVisible();
+  });
+  it("counts a repeated skill once per package across bundled and official catalogs", () => {
+    const items = [
+      { tool: "codexcli", plugin: "weather@openai-bundled", names: ["forecast"] },
+      { tool: "codexcli", plugin: "weather@openai-curated-remote", names: ["forecast"] },
+      { tool: "claudecode", plugin: "weather@claude-plugins-official", names: ["forecast", "wind"] },
+    ];
+    const { container, rerender } = render(<PluginDirectory rows={items} connectors={[]} query="" kind="plugins" />);
+    expect(container.querySelectorAll("summary")).toHaveLength(1);
+    expect(container.querySelector("summary")).toHaveTextContent("skillsN 4");
+    expect(container.querySelectorAll(".plugin-directory-source")).toHaveLength(3);
+    rerender(<BundledSkills rows={items} query="weather" tool={null} />);
+    expect(container.querySelectorAll(".bundled-skill")).toHaveLength(4);
+  });
+  it("finds readable labels and raw IDs, and keeps missing names separate", () => {
+    const items = ["app-0123456789abcdef01234567", "dev-0123456789abcdef01234567", "build-web-apps"]
+      .map(plugin => ({ tool: "codexcli", plugin, names: [] }));
+    const { container, rerender } = render(<PluginDirectory rows={items} connectors={[]} query="" kind="plugins" />);
+    expect(container.querySelectorAll("summary")).toHaveLength(3);
+    for (const query of ["build web", "build-web"]) {
+      rerender(<PluginDirectory rows={items} connectors={[]} query={query} kind="plugins" />);
+      expect(screen.getByText("Build Web Apps")).toBeVisible();
+    }
   });
   it("shows configured connectors with tool sources and handles empty and no matches", () => {
     const { rerender } = render(<PluginDirectory rows={rows} connectors={connectors} query="" kind="connectors" />);
@@ -66,9 +103,12 @@ describe("plugin directory", () => {
       connectors={[{ tool: "codexcli", name: "Unknown Connector" }]} query="" kind="connectors" />);
     expect(container.querySelector(".plugin-directory-mark svg")).toHaveAttribute("data-fallback", "connector");
     rerender(<PluginDirectory rows={[]} connectors={[{ tool: "codexcli", name: "browser-tools" },
-      { tool: "codexcli", name: "developerDocs" }]} query="" kind="connectors" />);
+      { tool: "codexcli", name: "node_repl" }, { tool: "codexcli", name: "openseo" }, { tool: "codexcli", name: "developerDocs" }]} query="" kind="connectors" />);
     expect(container.querySelector('svg[data-fallback="browser"]')).toBeVisible();
     expect(container.querySelector('svg[data-fallback="docs"]')).toBeVisible();
+    expect(screen.getByText("Node REPL")).toBeVisible();
+    expect(container.querySelector('svg[data-fallback="terminal"]')).toBeVisible();
+    expect(container.querySelector('svg[data-fallback="analytics"]')).toBeVisible();
     rerender(<BundledSkills rows={[{ tool: "codexcli", plugin: "unknown-plugin", names: ["video-edit"] }]}
       query="" tool={null} />);
     const skillMark = container.querySelector(".plugin-directory-mark svg");
@@ -78,6 +118,7 @@ describe("plugin directory", () => {
     const iconPng = "iVBORw0KGgo=";
     const sources = [{ ...rows[0], iconPng, configuredEnabled: true }, { ...rows[3], configuredEnabled: false }];
     const { container, rerender } = render(<PluginDirectory rows={sources} connectors={[]} query="" kind="plugins" />);
+    fireEvent.click(screen.getByText("notes (market)"));
     expect(screen.getByText(/pluginOn Codex/)).toBeVisible();
     expect(screen.getByText(/pluginOff Claude Code/)).toBeVisible();
     expect(container.querySelector("summary img")).toHaveAttribute("src", "data:image/png;base64," + iconPng);

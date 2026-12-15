@@ -42,6 +42,10 @@ export async function installTauriMock(
   );
   const rulesSetup = options.rulesSetup && createRulesSetupFixture();
   await page.exposeBinding("__wenlanTauriInvoke", (_source, command: string, args?: unknown) => {
+    if (options.skillDirectory) {
+      if (command === "rules_setup_held_skills") return options.skillDirectory;
+      if (command === "skills_installed" || command === "skills_scan_local") return [];
+    }
     const response = rulesSetup && rulesSetup(command, args as Record<string, unknown> | undefined, options.rulesSetup ?? null);
     return response !== undefined ? response : runtime.invoke(command, args);
   });

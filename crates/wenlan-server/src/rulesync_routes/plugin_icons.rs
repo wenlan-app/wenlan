@@ -14,6 +14,8 @@ use crate::rulesync_apply::{FileRoot, Snapshot};
 
 const MAX_INPUT: usize = 1024 * 1024;
 const MAX_DIMENSION: u32 = 2048;
+// More than three device pixels per CSS pixel at the 36px directory size.
+const ICON_SIZE: u32 = 128;
 const MAX_OUTPUT: usize = 64 * 1024;
 
 pub(super) fn icon_png(
@@ -146,7 +148,7 @@ fn thumbnail(path: &Path, bytes: &[u8]) -> Option<String> {
 
 fn render_thumbnail(svg: bool, bytes: &[u8]) -> Option<String> {
     if svg {
-        if let Some(png) = render_mark(bytes) {
+        if let Some(png) = render_mark(bytes).filter(|png| png.len() <= MAX_OUTPUT) {
             return Some(base64::engine::general_purpose::STANDARD.encode(png));
         }
         return None;
@@ -170,17 +172,21 @@ fn render_thumbnail(svg: bool, bytes: &[u8]) -> Option<String> {
     let Ok(decoded) = reader.decode() else {
         return None;
     };
-    let mut output = Cursor::new(Vec::new());
-    if decoded
-        .thumbnail(64, 64)
-        .write_to(&mut output, ImageFormat::Png)
-        .is_err()
-    {
-        return None;
-    }
-    let output = output.into_inner();
-    if output.len() <= MAX_OUTPUT {
-        return Some(base64::engine::general_purpose::STANDARD.encode(output));
+    // Keep small originals native. Retry noisy artwork within the same byte budget.
+    for size in [ICON_SIZE, 96] {
+        let mut output = Cursor::new(Vec::new());
+        let resized;
+        let image = if width.max(height) > size {
+            resized = decoded.resize(size, size, image::imageops::FilterType::Lanczos3);
+            &resized
+        } else {
+            &decoded
+        };
+        image.write_to(&mut output, ImageFormat::Png).ok()?;
+        let output = output.into_inner();
+        if output.len() <= MAX_OUTPUT {
+            return Some(base64::engine::general_purpose::STANDARD.encode(output));
+        }
     }
     None
 }
@@ -234,11 +240,12 @@ fn render_mark(bytes: &[u8]) -> Option<Vec<u8>> {
     resolvers.image_href.resolve_string = Box::new(|_, _, _| None);
     let tree = usvg::Tree::from_xmltree(&doc, &options, &resolvers).ok()?;
     let size = tree.size();
-    let scale = 64.0 / size.width().max(size.height());
-    let mut image = tiny_skia::Pixmap::new(64, 64)?;
+    let edge = ICON_SIZE as f32;
+    let scale = edge / size.width().max(size.height());
+    let mut image = tiny_skia::Pixmap::new(ICON_SIZE, ICON_SIZE)?;
     let transform = tiny_skia::Transform::from_scale(scale, scale).post_translate(
-        (64.0 - size.width() * scale) * 0.5,
-        (64.0 - size.height() * scale) * 0.5,
+        (edge - size.width() * scale) * 0.5,
+        (edge - size.height() * scale) * 0.5,
     );
     resvg::render(&tree, transform, &mut image.as_mut());
     if image.pixels().iter().all(|px| px.alpha() == 0) {
@@ -304,7 +311,7 @@ mod tests {
         let root_path = fs::canonicalize(temp.path()).unwrap();
         let package = root_path.join("market/plugin/1");
         fs::create_dir_all(&package).unwrap();
-        image::RgbaImage::from_pixel(128, 32, image::Rgba([12, 34, 56, 255]))
+        image::RgbaImage::from_pixel(256, 64, image::Rgba([12, 34, 56, 255]))
             .save(package.join("icon.png"))
             .unwrap();
         let root = FileRoot::open(&root_path).unwrap();
@@ -313,7 +320,15 @@ mod tests {
             .decode(result)
             .unwrap();
         let image = image::load_from_memory(&decoded).unwrap();
-        assert_eq!((image.width(), image.height()), (64, 16));
+        assert_eq!((image.width(), image.height()), (128, 32));
+        image::RgbaImage::from_pixel(32, 32, image::Rgba([12, 34, 56, 255]))
+            .save(package.join("small.png"))
+            .unwrap();
+        let small = icon_png(&root, &package, &serde_json::json!({"logo":"./small.png"})).unwrap();
+        let decoded = base64::engine::general_purpose::STANDARD
+            .decode(small)
+            .unwrap();
+        assert_eq!(image::load_from_memory(&decoded).unwrap().width(), 32);
         for path in [
             "../icon.png",
             "./../icon.png",
@@ -385,6 +400,7 @@ mod tests {
             .decode(thumbnail)
             .unwrap();
         assert!(static_png(&bytes));
+        assert_eq!(image::load_from_memory(&bytes).unwrap().width(), 128);
         assert_eq!(
             image::load_from_memory(&bytes)
                 .unwrap()
