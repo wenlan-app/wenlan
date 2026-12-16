@@ -17,6 +17,11 @@ from typing import Iterable
 
 API_VERSION = "2026-03-10"
 DEFAULT_PROTECTED_PREFIXES = ("fastembed-bge-base-en-v1.5-q-v3-portable",)
+# Only main's newest entry of each is kept. Windows and macOS tests read their
+# build cache only when native code changes, so it is often the least recently
+# used entry, but rebuilding it cold takes longer than the queue allows
+# (2026-12-16: PR 1750 timed out twice after it was evicted).
+KEEP_NEWEST_PREFIXES = ("v0-rust-test-Windows_NT-", "v0-rust-test-macOS-")
 
 
 class MaintenanceError(RuntimeError):
@@ -79,8 +84,20 @@ def build_prune_plan(
     selected: list[dict] = []
     protected_bytes = 0
     candidates = []
+    newest: dict[str, dict] = {}
     for cache in caches:
-        if any(cache["key"].startswith(prefix) for prefix in protected_prefixes):
+        if cache["ref"] != "refs/heads/main":
+            continue
+        for prefix in KEEP_NEWEST_PREFIXES:
+            if cache["key"].startswith(prefix):
+                best = newest.get(prefix)
+                if best is None or (cache["created_at"], cache["id"]) > (best["created_at"], best["id"]):
+                    newest[prefix] = cache
+    kept_ids = {cache["id"] for cache in newest.values()}
+    for cache in caches:
+        if cache["id"] in kept_ids or any(
+            cache["key"].startswith(prefix) for prefix in protected_prefixes
+        ):
             protected_bytes += cache["size_in_bytes"]
         else:
             candidates.append(cache)

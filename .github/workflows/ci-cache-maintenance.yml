@@ -2,7 +2,7 @@ name: CI Cache Maintenance
 
 on:
   schedule:
-    - cron: '17 5 * * *'
+    - cron: '17 */6 * * *'
   workflow_dispatch:
     inputs:
       dry_run:
@@ -42,6 +42,24 @@ jobs:
             args+=(--dry-run)
           fi
           python3 scripts/ci-cache-maintenance.py "${args[@]}"
+      # GitHub also evicts on its own past 10 GB. Windows tests run on main
+      # only when native code changes, so an evicted Windows build cache stays
+      # gone, and a cold Windows build cannot finish inside a PR's or the
+      # queue's 60 minutes. Rebuild it with a manual CI run on main, where
+      # Windows gets 90 minutes and saves its cache.
+      - name: Warm the Windows build cache on main when it is gone
+        if: github.event_name == 'schedule' || !inputs.dry_run
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          kept=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&key=v0-rust-test-Windows_NT-&per_page=1" --jq .total_count)
+          running=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=workflow_dispatch&branch=main&per_page=20" \
+            --jq '[.workflow_runs[] | select(.status != "completed")] | length')
+          echo "Windows build caches on main: $kept; manual CI runs in progress: $running"
+          if [ "$kept" = "0" ] && [ "$running" = "0" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/dispatches" -f ref=main
+            echo "Started a CI run on main to rebuild it."
+          fi
       - name: Upload cache maintenance receipt
         if: always()
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6

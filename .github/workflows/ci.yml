@@ -1902,8 +1902,9 @@ jobs:
     # backstop because its Vulkan/native bootstrap plus integration suite can
     # exceed 30 minutes on a cold hosted runner. macOS's broad no-feature
     # suite moved to the build-once archive fanout, leaving only bounded direct
-    # feature/compile controls here.
-    timeout-minutes: ${{ (matrix.os == 'windows-2022' || github.event_name != 'pull_request') && 60 || 30 }}
+    # feature/compile controls here. Windows on main gets 90 minutes so a
+    # build with no cache still finishes and saves one for PRs and the queue.
+    timeout-minutes: ${{ matrix.os == 'windows-2022' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 90 || (matrix.os == 'windows-2022' || github.event_name != 'pull_request') && 60 || 30 }}
     strategy:
       # Cancel the sibling platform when one platform owner fails.
       fail-fast: true

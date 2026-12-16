@@ -3088,10 +3088,10 @@ fn ci_routing_contract_violations(
         }
     }
     let differential_timeout =
-        "${{ (matrix.os == 'windows-2022' || github.event_name != 'pull_request') && 60 || 30 }}";
+        "${{ matrix.os == 'windows-2022' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 90 || (matrix.os == 'windows-2022' || github.event_name != 'pull_request') && 60 || 30 }}";
     if ci["jobs"]["test"]["timeout-minutes"].as_str() != Some(differential_timeout) {
         violations.push(
-            "test does not enforce the 30-minute macOS PR budget while allowing a 60-minute Windows/non-PR backstop".into(),
+            "test does not enforce the 30-minute macOS PR budget while allowing a 60-minute Windows/non-PR backstop and 90 minutes for a cold Windows build on main".into(),
         );
     }
     let release_preflight_condition = ci["jobs"]["release-preflight"]["if"]
