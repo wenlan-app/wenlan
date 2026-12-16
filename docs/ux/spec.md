@@ -5082,13 +5082,17 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   says "read", never "used", and a tool saying a rule changed its approach stands
   only under Reported by a tool. A change also has the receipt's Open line where
   the item has an address, and its Undo line (UX-CLI-19) only on the exact change
-  that code undoes. The same item read again by the same tool within a minute is
+  that code undoes; when two changes cannot be told apart, the Undo line stands
+  on a line of its own. A change to a rule or skill shows while Wenlan keeps its
+  undo, and a longer span says so. The same item read again by the same tool within a minute is
   one line, and nothing is counted. It shows today; `--days N` (1 to 90, today
   included) and `--kind page|rule|skill|memory` change that. An empty result says
   what would show there and how to look further back; what could not be read, or
   is too much to list, is said. Tests
   `ux_cli_20_sections_are_split_and_newest_first`,
   `ux_cli_20_undo_stands_only_on_the_change_it_undoes`,
+  `ux_cli_20_a_doubtful_undo_is_not_put_on_another_tools_change`,
+  `ux_cli_20_an_archived_page_has_no_open_line`,
   `ux_cli_20_the_same_read_again_is_one_line`,
   `ux_cli_20_kind_shows_only_that_kind`,
   `ux_cli_20_an_empty_result_says_what_shows_here`.

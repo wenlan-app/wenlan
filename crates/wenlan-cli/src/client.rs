@@ -36,6 +36,9 @@ use wenlan_types::{
     PageSourceWithMemory, SessionRef, SESSION_HEADER,
 };
 
+/// The most pages the daemon lists as changed lately.
+pub(crate) const RECENT_PAGES: usize = 100;
+
 mod lint;
 pub(crate) mod recovery;
 pub use lint::origin_host_from_env;
@@ -1025,11 +1028,13 @@ impl WenlanClient {
         Ok(())
     }
 
-    /// Pages changed lately, newest first, archived ones included. The daemon
-    /// serves at most 100.
+    /// Pages changed lately, newest first, archived ones included.
     pub(crate) async fn recent_page_changes(&self) -> Result<Vec<wenlan_types::PageChange>> {
-        self.get_json("/api/pages/recent-changes?limit=100", true)
-            .await
+        self.get_json(
+            &format!("/api/pages/recent-changes?limit={RECENT_PAGES}"),
+            true,
+        )
+        .await
     }
 
     /// A page's versions with their text.

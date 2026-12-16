@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `wenlan activity`: what changed and what AI tools read, in the terminal.
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use chrono::{Local, TimeZone};
@@ -17,6 +17,8 @@ use crate::output::ResolvedFormat;
 
 /// The most rows `/api/activities` returns.
 const ROWS: usize = 1000;
+const RULES_KEPT_DAYS: u32 = (wenlan_core::rule_auto::SHOWN_FOR_SECS / 86_400) as u32;
+const SKILLS_KEPT_DAYS: u64 = wenlan_types::rulesync::UNDO_KEPT_SECS / 86_400;
 /// An activity row is written just after the change it names.
 const SAME_CHANGE_SECS: i64 = 5;
 /// The web Activity screen folds the same read within this time too.
@@ -93,9 +95,16 @@ pub async fn run(
     let rules = WenlanClient::for_local_rules_with_identity(agent_name, session);
     let mut changes = Vec::new();
     match super::undo::changes(client, rules.as_ref().ok()).await {
-        Ok((found, missing)) => {
-            changes = found;
-            not_read.extend(missing);
+        Ok(found) => {
+            changes = found.changes;
+            not_read.extend(found.not_read);
+            let pages = matches!(kind, None | Some(Kind::Page));
+            if let Some(from) = found.pages_since.filter(|from| pages && *from > since) {
+                not_read.push(format!(
+                    "every page update, with its Undo, from before {} (too many pages changed)",
+                    clock(from, true)
+                ));
+            }
         }
         Err(error) => not_read.push(format!("changes that can be undone ({error:#})")),
     }
@@ -105,6 +114,9 @@ pub async fn run(
     }
     if matches!(kind, Some(Kind::Page | Kind::Memory)) {
         not_read.retain(|part| !part.contains("rules and skills"));
+    }
+    if days > RULES_KEPT_DAYS && !matches!(kind, Some(Kind::Page | Kind::Memory)) {
+        not_read.push(format!("every older change to rules and skills: Wenlan keeps a rule change for {RULES_KEPT_DAYS} days and a skill change for {SKILLS_KEPT_DAYS}"));
     }
     changes.retain(|change| change.at >= since);
     let mut found = gather(
@@ -149,21 +161,50 @@ fn gather(
             _ => found.changed.extend(one_item(row, tools, opener)),
         }
     }
-    for change in changes {
-        let mut entry = from_change(&change, tools, opener);
-        // The row the daemon wrote for this same change, if it wrote one.
-        let row = found
-            .changed
-            .iter_mut()
-            .filter(|row| {
-                row.undo.is_none()
-                    && row.id == entry.id
-                    && same_change(&change.change, row.what)
-                    && (row.at - entry.at).abs() <= SAME_CHANGE_SECS
-            })
-            .min_by_key(|row| (row.at - entry.at).abs());
+    // Whatever closed an older undo, an archived page has no address.
+    let archived: HashSet<String> = changes
+        .iter()
+        .filter(|change| change.closed.is_none())
+        .filter_map(|change| match &change.change {
+            Change::ArchivedPage { id, .. } => Some(id.clone()),
+            _ => None,
+        })
+        .collect();
+    let mut entries: Vec<_> = changes
+        .iter()
+        .map(|change| {
+            let mut entry = from_change(change, tools, opener);
+            if archived.contains(&entry.id) && entry.open.take().is_some() {
+                entry.lines.remove(0);
+            }
+            (entry, &change.change)
+        })
+        .collect();
+    let near = |one: &Entry, other: &Entry| {
+        one.id == other.id && (one.at - other.at).abs() <= SAME_CHANGE_SECS
+    };
+    // The row the daemon wrote for the same change, if it wrote one. A row
+    // does not say which version it is about, so a doubt leaves both lines.
+    let rows: Vec<Option<usize>> = entries
+        .iter()
+        .map(|(entry, change)| {
+            let same = |row: &Entry| near(row, entry) && same_change(change, row.what);
+            let mut rows = (0..found.changed.len()).filter(|at| same(&found.changed[*at]));
+            let row = rows.next().filter(|_| rows.next().is_none())?;
+            let alone = entries
+                .iter()
+                .filter(|(other, _)| other.what == entry.what && near(other, entry))
+                .count()
+                == 1;
+            // Wenlan's own writing names the tool it came from in the row.
+            let by = entry.tool == found.changed[row].tool || entry.tool == "Wenlan";
+            (alone && by).then_some(row)
+        })
+        .collect();
+    for ((mut entry, _), row) in entries.drain(..).zip(rows) {
         match row {
             Some(row) => {
+                let row = &mut found.changed[row];
                 row.undo = entry.undo.take();
                 row.lines
                     .extend(entry.lines.pop().filter(|_| row.undo.is_some()));
@@ -395,7 +436,7 @@ fn tool_name(agent: Option<&str>, tools: &HashMap<String, String>) -> String {
         }
         "person" | "human" | "manual_edit" | "fs_edit" | "own_device" => return "you".into(),
         "wenlan" | "origin" | "daemon" | "auto" | "steep" | "refinery" | "distill"
-        | "re_distill" | "re-distill" => return "Wenlan".into(),
+        | "re_distill" | "re-distill" | "page_growth" => return "Wenlan".into(),
         // Wenlan's own workers, such as `wenlan-skills`.
         _ if slug.starts_with("wenlan-") && slug != "wenlan-cli" => return "Wenlan".into(),
         _ => {}
@@ -501,11 +542,11 @@ fn shown(
 
 fn nothing(days: u32, kind: Option<Kind>) -> String {
     let (about, here) = match kind {
-        None => ("", "Pages, memories, rules and skills"),
-        Some(Kind::Page) => (" for pages", "Pages"),
-        Some(Kind::Rule) => (" for rules", "Rules"),
-        Some(Kind::Skill) => (" for skills", "Skills"),
-        Some(Kind::Memory) => (" for memories", "Memories"),
+        None => ("", "Pages, memories, rules and skills show here when they change or an AI tool reads them."),
+        Some(Kind::Page) => (" for pages", "Pages show here when they change or an AI tool reads them."),
+        Some(Kind::Rule) => (" for rules", "Rules show here when an AI tool reads them, and a change to them while it can be undone."),
+        Some(Kind::Skill) => (" for skills", "Skills show here when an AI tool reads them, and a change to them while it can be undone."),
+        Some(Kind::Memory) => (" for memories", "Memories show here when they change or an AI tool reads them."),
     };
     let (span, next) = match days {
         1 => (
@@ -518,7 +559,7 @@ fn nothing(days: u32, kind: Option<Kind>) -> String {
             " Use a larger `--days` to look further back.",
         ),
     };
-    format!("Nothing{about} {span}. {here} show here when they change or an AI tool reads them.{next}\n")
+    format!("Nothing{about} {span}. {here}{next}\n")
 }
 
 #[cfg(test)]
@@ -605,7 +646,13 @@ mod tests {
         let out = text(
             &[
                 row(1_000, "codex", "page_grow", "page_a", "Harbour lamp rota"),
-                row(9_000, "codex", "page_grow", "page_a", "Harbour lamp rota"),
+                row(
+                    9_000,
+                    "claude-code",
+                    "page_grow",
+                    "page_a",
+                    "Harbour lamp rota",
+                ),
                 row(9_001, "codex", "page_create", "page_a", ""),
             ],
             vec![
@@ -622,6 +669,40 @@ mod tests {
             out.contains("page created · ChatGPT / Codex\n      \"Harbour lamp rota\""),
             "a lost name comes from the item's other rows: {out}"
         );
+    }
+
+    #[test]
+    fn ux_cli_20_a_doubtful_undo_is_not_put_on_another_tools_change() {
+        let rows = [row(
+            9_000,
+            "codex",
+            "page_update",
+            "page_a",
+            "Harbour lamp rota",
+        )];
+        let out = text(&rows, vec![page_change(9_001, "new222", None)], None);
+        let codex = out
+            .split("page updated")
+            .find(|part| part.contains("ChatGPT / Codex"))
+            .unwrap();
+        assert!(!codex.contains("Undo"), "{out}");
+        assert!(out.contains("Undo wenlan undo new222"), "{out}");
+    }
+
+    #[test]
+    fn ux_cli_20_an_archived_page_has_no_open_line() {
+        let archive = Candidate {
+            what: "page archived",
+            change: Change::ArchivedPage {
+                id: "page_a".into(),
+                version: 3,
+            },
+            ..page_change(9_000, "arc333", None)
+        };
+        let undone = page_change(5_000, "old111", Some(Closed::AlreadyUndone));
+        let out = text(&[], vec![archive, undone], None);
+        assert!(!out.contains("Open "), "{out}");
+        assert!(out.contains("Undo wenlan undo arc333"), "{out}");
     }
 
     #[test]
@@ -668,7 +749,7 @@ mod tests {
         );
         assert_eq!(
             nothing(7, Some(Kind::Skill)),
-            "Nothing for skills in the last 7 days. Skills show here when they change or an AI tool reads them. Use a larger `--days` to look further back.\n"
+            "Nothing for skills in the last 7 days. Skills show here when an AI tool reads them, and a change to them while it can be undone. Use a larger `--days` to look further back.\n"
         );
     }
 }

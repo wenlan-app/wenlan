@@ -17,7 +17,7 @@ use wenlan_types::{PageChange, PageChangeKind};
 use super::rulesync;
 use super::skills::one_line;
 use super::tool::{Caller, Session};
-use crate::client::WenlanClient;
+use crate::client::{WenlanClient, RECENT_PAGES};
 use crate::output::ResolvedFormat;
 
 /// The only activity rows that can represent an undoable forgotten memory.
@@ -108,7 +108,11 @@ pub async fn run(
     quiet: bool,
 ) -> Result<()> {
     let rules = WenlanClient::for_local_rules_with_identity(caller.agent_name.as_deref(), session);
-    let (found, mut not_read) = changes(client, rules.as_ref().ok()).await?;
+    let Found {
+        changes: found,
+        mut not_read,
+        ..
+    } = changes(client, rules.as_ref().ok()).await?;
     let person = caller.agent_name.is_none() && session.is_none();
     if !person {
         // The daemon answers an AI tool with an empty list, not a refusal.
@@ -176,16 +180,25 @@ fn confirm_undo_person(person: bool, input: bool, output: bool, code: &str) -> R
     Ok(())
 }
 
-/// Every change the daemon still holds an undo for, newest first, and the
-/// parts that could not be read.
-pub(super) async fn changes(
-    client: &WenlanClient,
-    rules: Option<&WenlanClient>,
-) -> Result<(Vec<Candidate>, Vec<String>)> {
+/// Every change the daemon still holds an undo for, newest first.
+pub(super) struct Found {
+    pub(super) changes: Vec<Candidate>,
+    /// The parts that could not be read.
+    pub(super) not_read: Vec<String>,
+    /// Unix seconds: the daemon lists only so many pages, so the changes of a
+    /// page that last changed before this are not here.
+    pub(super) pages_since: Option<i64>,
+}
+
+pub(super) async fn changes(client: &WenlanClient, rules: Option<&WenlanClient>) -> Result<Found> {
     let mut found = Vec::new();
     let mut not_read = Vec::new();
     // The first read also says when Wenlan is not running.
-    for page in client.recent_page_changes().await? {
+    let pages = client.recent_page_changes().await?;
+    let pages_since = (pages.len() >= RECENT_PAGES)
+        .then(|| pages.iter().map(|page| page.changed_at_ms / 1000).min())
+        .flatten();
+    for page in pages {
         if page.change_kind == PageChangeKind::Created {
             continue;
         }
@@ -206,7 +219,11 @@ pub(super) async fn changes(
         None => not_read.push("rules and skills (undo them on the computer running Wenlan)".into()),
     }
     found.sort_by_key(|change| std::cmp::Reverse(change.at));
-    Ok((found, not_read))
+    Ok(Found {
+        changes: found,
+        not_read,
+        pages_since,
+    })
 }
 
 /// One candidate for each version an AI tool wrote, and one for each time the
