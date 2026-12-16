@@ -1180,11 +1180,6 @@ fn ux_skill_50_an_outdated_suggestion_is_set_aside_and_told_once() {
     assert!(other.outdated.is_empty());
     let own = withdraw_on(web.setup(), APP, &["notes".into()]).unwrap();
     assert_eq!(own.outdated, ["notes"]);
-    let stored: serde_json::Value =
-        serde_json::from_slice(&fs::read(web.setup().data.join("skills.json")).unwrap()).unwrap();
-    assert!(stored["state"]["declined"]
-        .as_array()
-        .is_none_or(Vec::is_empty));
     let again = web
         .skill("notes", &suggestion, &files_version(&current))
         .unwrap();

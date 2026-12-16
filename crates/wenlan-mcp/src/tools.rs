@@ -9140,6 +9140,17 @@ impl WenlanMcpServer {
         let replaces = still_replaced(replaces, &result);
         if result.is_error != Some(true) && !replaces.is_empty() {
             let said = match self.withdraw_skills(&replaces, &extensions).await {
+                Ok(done) if !done.withdrawn.is_empty() && !done.outdated.is_empty() => format!(
+                    "Took back your earlier suggestion{} {}{} Your earlier suggestion for {} was outdated, so Wenlan had already set it aside.",
+                    if done.withdrawn.len() == 1 { "" } else { "s" },
+                    done.withdrawn.join(", "),
+                    if saved {
+                        "."
+                    } else {
+                        ": only this one waits now."
+                    },
+                    done.outdated.join(", ")
+                ),
                 Ok(done) if !done.withdrawn.is_empty() => format!(
                     "Took back your earlier suggestion{} {}{}",
                     if done.withdrawn.len() == 1 { "" } else { "s" },

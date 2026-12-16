@@ -48,8 +48,8 @@ not what this skill describes, stop and tell the person. Change nothing.
 1. Read Wenlan: `read_personal_rules` with layer `{"kind":"shared"}`, and
    `read_skill` with no name. Each item has `version` and `last_suggestion`
    (`null`, or `{content_hash, status}` with status `pending`, `accepted` or
-   `declined`). If any call fails or an answer looks incomplete, stop and
-   change nothing.
+   `declined`; it may also have an optional `told` line). If any call fails or
+   an answer looks incomplete, stop and change nothing.
 2. Check the rules markers in `~/AGENTS.md`:
    - Neither marker, and no `.wenlan-rules` state yet (first run): append the
      two marker lines with Wenlan's text between them at the end of the file.

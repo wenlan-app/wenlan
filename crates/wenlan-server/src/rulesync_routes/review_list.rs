@@ -399,12 +399,14 @@ pub(super) async fn list(
     Ok(Json(queue))
 }
 
-/// Undo is the person's: an AI tool is not shown what it cannot answer.
+/// Undo is the person's: an AI tool is not shown what it cannot answer, nor
+/// the notes about suggestions set aside.
 pub(super) fn for_an_ai_tool(queue: &mut RulesReviewList) {
     queue.updated.clear();
     queue.sent.clear();
     queue.removed.clear();
     queue.shared_lines.clear();
+    queue.set_aside.clear();
 }
 
 pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
