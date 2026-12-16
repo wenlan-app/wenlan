@@ -615,6 +615,18 @@ fn kept_skill_error(error: anyhow::Error) -> ServerError {
     ))
 }
 
+/// Where a removed skill was, as the person is told it: each folder of its
+/// name, and a tool's single-file copy that is in none of them.
+fn removed_places(delivered: Vec<PathBuf>, name: &str) -> Vec<PathBuf> {
+    let (folders, rest): (Vec<_>, Vec<_>) =
+        delivered.into_iter().partition(|path| path.ends_with(name));
+    let single: Vec<_> = rest
+        .into_iter()
+        .filter(|path| path.is_file() && !folders.iter().any(|folder| path.starts_with(folder)))
+        .collect();
+    folders.into_iter().chain(single).collect()
+}
+
 async fn remove_in(
     world: &World,
     headers: &HeaderMap,
@@ -716,6 +728,7 @@ async fn remove_in(
                 } else {
                     Vec::new()
                 };
+                let delivered = removed_places(delivered, &name);
                 let legacy_removed = match rulesync_registry::with_sources_lock(|| {
                     registry::remove(&root, &name, &[])
                 })
@@ -784,7 +797,6 @@ async fn remove_in(
                 }
                 delivered
                     .iter()
-                    .filter(|path| path.ends_with(&name))
                     .map(|path| path.display().to_string())
                     .collect()
             }
