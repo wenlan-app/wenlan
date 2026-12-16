@@ -1453,10 +1453,12 @@ export default function Main({
 
   const memoryImport = useQuery({ queryKey: ["aiMemoryImport"], queryFn: getAiMemoryImport, enabled: isMemories && !exampleWiki, retry: false, refetchInterval: (query) => query.state.data?.reading ? 2000 : false });
   const sourceTiles = !memoryImport.isError && !!memoryImport.data?.import;
-  const memorySources = useQuery({ queryKey: ["memories", "sources"], queryFn: getAiMemorySources, enabled: isMemories && sourceTiles && !exampleWiki, refetchInterval: 5000 });
+  const memorySources = useQuery({ queryKey: ["memories", "sources"], queryFn: getAiMemorySources, enabled: isMemories && !exampleWiki, refetchInterval: 5000 });
+  // Projects cover every memory, so they do not wait for an import.
+  const byProjectOffered = !exampleWiki && !!memorySources.data;
   const sourcesRefused = usePersonReadRefused(memorySources.error);
   const memoryProject = memoriesByProject && openMemoryProject ? memorySources.data?.projects?.find((item) => projectKey(item.project) === projectKey(openMemoryProject)) : undefined;
-  const projectTiles = memoriesByProject && sourceTiles && !!memorySources.data && !memoryProject;
+  const projectTiles = memoriesByProject && byProjectOffered && !!memorySources.data?.projects?.length && !memoryProject;
   const shownSources = memorySources.data && memoryProject ? sourcesIn(memorySources.data, memoryProject) : memorySources.data;
   const showMemoryProjects = (byProject: boolean, project: MemoryProject | null = null) => {
     setMemoriesByProject(byProject);
@@ -1468,10 +1470,10 @@ export default function Main({
   // count is the one its chip shows. Unknown (a tool taken back) reads as All.
   const onlyTool = shownSources?.tools.find((tool) => memorySourceFilter === `only:${tool.tool}`);
   const filterCount = memorySourceFilter === "held" ? shownSources?.held : memorySourceFilter === "several" ? shownSources?.both : onlyTool?.only;
-  const effectiveMemorySourceFilter = filterCount && filterCount > 0 ? memorySourceFilter : "all";
+  const effectiveMemorySourceFilter = sourceTiles && filterCount && filterCount > 0 ? memorySourceFilter : "all";
   const effectiveOnlyTool = shownSources?.tools.find((tool) => effectiveMemorySourceFilter === `only:${tool.tool}`);
   const effectiveFilterCount = effectiveMemorySourceFilter === "held" ? shownSources?.held : effectiveMemorySourceFilter === "several" ? shownSources?.both : effectiveOnlyTool?.only ?? memoryProject?.count;
-  const filtering = sourceTiles && !exampleWiki && !projectTiles && (effectiveMemorySourceFilter !== "all" || !!memoryProject);
+  const filtering = byProjectOffered && !projectTiles && (effectiveMemorySourceFilter !== "all" || !!memoryProject);
   // A project can hold thousands: its newest first, all of them to search.
   const notedLimit = memoryProject && !memorySearch ? Math.min(effectiveFilterCount ?? 0, memoryListLimit) : effectiveFilterCount;
   const openProjectKey = memoryProject && projectKey(memoryProject.project);
@@ -1903,11 +1905,11 @@ export default function Main({
                     memories={filtering ? notedMemories.data ?? [] : memories}
                     loading={filtering && !notedMemories.data}
                     toolsByMemory={toolsByMemory}
-                    viewSwitch={sourceTiles && memorySources.data ? <MemoryViewSwitch byProject={memoriesByProject} onChange={(byProject) => byProject !== memoriesByProject && showMemoryProjects(byProject)} /> : null}
+                    viewSwitch={byProjectOffered ? <MemoryViewSwitch byProject={memoriesByProject} onChange={(byProject) => byProject !== memoriesByProject && showMemoryProjects(byProject)} /> : null}
                     filterLabel={projectTiles ? t("sourceAccess.aiMemoryProjectsFilter") : undefined}
-                    filterControls={sourceTiles && shownSources ? <>
+                    filterControls={byProjectOffered && shownSources ? <>
                       {memoryProject && <MemoryProjectHeading project={memoryProject} onBack={() => showMemoryProjects(true)} />}
-                      <MemorySourceFilters sources={shownSources} filter={effectiveMemorySourceFilter} onChange={setMemorySourceFilter} />
+                      {sourceTiles && <MemorySourceFilters sources={shownSources} filter={effectiveMemorySourceFilter} onChange={setMemorySourceFilter} />}
                     </> : null}
                     body={projectTiles && memorySources.data ? <MemoryProjectTiles sources={memorySources.data} filter={effectiveMemorySourceFilter} search={memorySearch} onClearSearch={() => setMemoryCollectionFilter("")} onOpen={(project) => showMemoryProjects(true, project)} /> : undefined}
                     selectedDomain={null}
@@ -1921,7 +1923,7 @@ export default function Main({
                     onFilterChange={setMemoryCollectionFilter}
                   />
                   {!memorySearch && !projectTiles && (memoryProject ? (effectiveFilterCount ?? 0) > memoryListLimit : !filtering && memories.length === memoryListLimit) && <p className="memory-list-notice">{t("sourceAccess.aiMemoryListLimit", { count: memoryListLimit })}</p>}
-                  {sourceTiles && memorySources.isError && !sourcesRefused && <p role="alert" className="memory-list-notice">{t("sourceAccess.aiMemoryListLoadError")} <button type="button" className="page-editor-action" onClick={() => void memorySources.refetch()}>{t("sourceAccess.retry")}</button></p>}
+                  {memorySources.isError && !sourcesRefused && <p role="alert" className="memory-list-notice">{t("sourceAccess.aiMemoryListLoadError")} <button type="button" className="page-editor-action" onClick={() => void memorySources.refetch()}>{t("sourceAccess.retry")}</button></p>}
                   {filtering && notedMemories.isError && <p role="alert" className="memory-list-notice">{t("sourceAccess.aiMemoryListLoadError")} <button type="button" className="page-editor-action" onClick={() => void notedMemories.refetch()}>{t("sourceAccess.retry")}</button></p>}
                   {sourceTiles && memorySources.data && <MemoryLeftOut sources={memorySources.data} />}
                 </div>

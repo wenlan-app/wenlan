@@ -596,7 +596,7 @@ describe("Main search", () => {
     const project = (named: string, count: number, only: number) => ({ project: { named }, count, held: 0, both: count - only, only: { codex: only }, tools: ["codex"], newest: [] });
     vi.mocked(getAiMemorySources).mockResolvedValue({ tools: [{ tool: "codex", tool_name: "Codex", folder: "/notes", only: 304 }], memories: {}, both: 2, held: 0, left_out: [], projects: [project("shop", 302, 300), project("garden", 4, 4)] });
     vi.mocked(listMemoriesRich).mockClear();
-    renderMain({ initialView: { kind: "settings", section: "memories" } });
+    const { queryClient } = renderMain({ initialView: { kind: "settings", section: "memories" } });
     fireEvent.click(await screen.findByRole("button", { name: "By project" }));
     fireEvent.change(screen.getByLabelText("Memory search"), { target: { value: "sho" } });
     expect(screen.queryByRole("button", { name: /^garden/ })).not.toBeInTheDocument();
@@ -612,6 +612,13 @@ describe("Main search", () => {
     fireEvent.click(screen.getByRole("button", { name: "All projects" }));
     expect(screen.getByRole("button", { name: /^shop\s*2 memories/ })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /^garden/ })).not.toBeInTheDocument();
+    // With import off, every memory still has a project; only the tool filters go.
+    vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [], ready: true, import: null });
+    await queryClient.invalidateQueries({ queryKey: ["aiMemoryImport"] });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "All" })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "By project" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: /^garden\s*4 memories/ }));
+    await waitFor(() => expect(listMemoriesRich).toHaveBeenCalledWith(undefined, undefined, undefined, 4, false, undefined, { named: "garden" }));
   });
 
   it("UX-MEM-10 searches all memories instead of the newest 200", async () => {

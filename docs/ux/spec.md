@@ -1309,8 +1309,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   noted belongs to its Space's project; with neither it is under "No project".
   Noted in two projects, it is in both and counted once in the page's total. A
   project is remembered after its folder is deleted. The tool filters and the
-  filter box work inside a project. Only the person sees this, also in
-  `wenlan memories --by-project`.
+  filter box work inside a project. It is there with AI memory import off too.
+  Only the person sees this, also in `wenlan memories --by-project`.
   原文：選擇卡「Projects now, real topics next」（2026-12-16 08:35Z）。
 
 ## Sharing pages with a team
