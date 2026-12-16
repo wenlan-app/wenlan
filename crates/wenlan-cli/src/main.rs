@@ -50,6 +50,17 @@ struct Cli {
 enum Commands {
     /// Check whether Wenlan is running, and which Space this folder uses.
     Status,
+    /// Undo one change by the code on its receipt, or list what can be undone.
+    Undo {
+        /// The code a receipt shows. Leave it out to list the changes that can still be undone.
+        code: Option<String>,
+        /// List only changes whose name or kind has this text.
+        #[arg(long, value_name = "TEXT", conflicts_with = "code")]
+        find: Option<String>,
+        /// How many changes to list.
+        #[arg(long, default_value_t = 20, value_name = "N", conflicts_with = "code")]
+        limit: usize,
+    },
     /// Start Wenlan if it is off, then open it.
     Open {
         /// Open page/<id>, memory/<id>, skill/<name>, rule/<key>, review, search, capture, activity, or skills (e.g. --target 'rule/shared-h:My rule', where 'My rule' is the rule's heading).
@@ -312,7 +323,8 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
         "More",
         &[
             "skills", "memories", "sources", "follow", "unfollow", "follows", "spaces", "repo",
-            "curate", "lint", "models", "keys", "steep", "outbox", "export", "entities", "tool",
+            "undo", "curate", "lint", "models", "keys", "steep", "outbox", "export", "entities",
+            "tool",
         ],
     ),
 ];
@@ -1016,6 +1028,26 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
     let format = cli.format.resolve();
     match cli.command {
         Commands::Status => return commands::status::run(&client, format, cli.quiet).await,
+        Commands::Undo { code, find, limit } => {
+            let caller = commands::tool::Caller {
+                host: std::env::var("WENLAN_HOST")
+                    .ok()
+                    .filter(|host| !host.is_empty()),
+                agent_name,
+                space: None,
+            };
+            commands::undo::run(
+                &client,
+                &caller,
+                session.as_ref(),
+                code.as_deref(),
+                find.as_deref(),
+                limit,
+                format,
+                cli.quiet,
+            )
+            .await?
+        }
         Commands::Open {
             target,
             default: Some(default),

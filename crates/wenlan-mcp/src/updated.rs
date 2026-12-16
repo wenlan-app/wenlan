@@ -48,6 +48,8 @@ pub enum CardNote {
         title: Option<String>,
         change: wenlan_types::SavedPageChange,
         space: Option<String>,
+        /// The version this change wrote, when an undo of it exists.
+        version: Option<i64>,
     },
     Memory {
         gated: bool,

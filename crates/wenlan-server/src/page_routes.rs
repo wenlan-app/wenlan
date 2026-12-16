@@ -3243,6 +3243,7 @@ async fn handle_refresh_page_inner(
         return Ok((
             wenlan_core::post_write::WriteOutcome::Gated,
             wenlan_types::responses::PageWriteResponse {
+                version: None,
                 write_outcome: Some(page_refresh_outcome(result.outcome)),
                 code_basis: db.list_page_code_basis(&id).await?,
                 basis: crate::page_basis_routes::written_basis(&db, &scope, &id, private).await?,
@@ -3419,6 +3420,7 @@ async fn handle_refresh_page_inner(
     Ok((
         result.outcome,
         wenlan_types::responses::PageWriteResponse {
+            version: result.version,
             write_outcome: Some(page_refresh_outcome(result.outcome)),
             code_basis: if private {
                 db.list_page_code_basis(&id).await?

@@ -532,6 +532,12 @@
         }
         bottom.appendChild(fullView(item, preview));
       }
+      if (item.undo_command) {
+        var undo = document.createElement("span");
+        undo.className = "from";
+        undo.textContent = "Undo: " + item.undo_command;
+        bottom.appendChild(undo);
+      }
       if (item.from && (!pendingRules || i === updated.items.length - 1 ||
           !updated.items.every(function (it) { return it && it.from === item.from; }))) {
         var from = document.createElement("span");

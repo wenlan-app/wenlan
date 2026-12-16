@@ -59,6 +59,10 @@ pub struct UpdatedItem {
     pub open_url: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_line: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_code: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_command: Option<String>,
     pub from: String,
     pub sent_to: Vec<UpdatedToolTarget>,
     /// Nothing changed yet: the change waits for the person's OK in Wenlan
@@ -102,10 +106,19 @@ impl UpdatedItem {
             scope: None,
             open_url: None,
             open_line: None,
+            undo_code: None,
+            undo_command: None,
             from: from.into(),
             sent_to: Vec::new(),
             waiting: false,
             not_for_ai_tools: false,
+        }
+    }
+
+    pub fn set_undo(&mut self, opener: &Opener<'_>, code: String) {
+        if !opener.team_member && !self.waiting {
+            self.undo_command = Some(opener.terminal(&format!("wenlan undo {code}")));
+            self.undo_code = Some(code);
         }
     }
 
@@ -282,6 +295,15 @@ pub fn format_updated_text(card: &UpdatedCard) -> String {
         if !removed || item.waiting {
             lines.extend(item.open_line.iter().map(|line| format!("  {line}")));
         }
+        if !item.waiting {
+            if let Some(code) = &item.undo_code {
+                let command = item
+                    .undo_command
+                    .clone()
+                    .unwrap_or_else(|| format!("wenlan undo {code}"));
+                lines.push(format!("  Undo {command}"));
+            }
+        }
     }
     lines.join("\n")
 }
@@ -395,6 +417,13 @@ impl Opener<'_> {
         }
         let sep = if url.is_some() { "" } else { ":" };
         (url, place.map(|place| format!("Open{sep} {place}")))
+    }
+
+    /// The line a plain tool reply ends with when the change has an undo. A
+    /// team member has none: the code works on the owner's computer.
+    pub fn undo_line(&self, code: &str) -> Option<String> {
+        (!self.team_member)
+            .then(|| format!("Undo {}", self.terminal(&format!("wenlan undo {code}"))))
     }
 
     /// The terminal command that answers what waits. The CLI takes it only for
@@ -563,6 +592,56 @@ pub fn memory_stored(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ux_cli_19_receipt_shows_undo_only_when_available() {
+        let opener = Opener {
+            base_url: "http://localhost:9000",
+            over_web: false,
+            team_member: false,
+        };
+        let mut item = page_saved(
+            "p1",
+            "Plan",
+            Some("updated"),
+            None,
+            false,
+            "Terminal",
+            &opener,
+        );
+        assert!(!format_updated_text(&UpdatedCard::new(vec![item.clone()])).contains("Undo"));
+        item.set_undo(&opener, "abcdef".into());
+        assert!(format_updated_text(&UpdatedCard::new(vec![item.clone()]))
+            .contains("  Undo WENLAN_HOST=http://localhost:9000 wenlan undo abcdef"));
+        item.action = Some("removed".into());
+        assert!(format_updated_text(&UpdatedCard::new(vec![item])).contains("  Undo "));
+        let mut waiting = page_saved(
+            "p1",
+            "Plan",
+            Some("updated"),
+            None,
+            true,
+            "Terminal",
+            &opener,
+        );
+        waiting.set_undo(&opener, "abcdef".into());
+        assert!(waiting.undo_code.is_none());
+        let member = Opener {
+            team_member: true,
+            ..opener
+        };
+        let mut item = page_saved(
+            "p1",
+            "Plan",
+            Some("updated"),
+            None,
+            false,
+            "Terminal",
+            &member,
+        );
+        item.set_undo(&member, "abcdef".into());
+        assert!(item.undo_code.is_none());
+    }
 
     #[test]
     fn ux_cli_18_receipts_have_one_wording() {

@@ -862,7 +862,7 @@ and wait for evidence that people need them.
   to the person's own rules (`propose_personal_rules`), a plain change goes on
   by itself with no question (2026-12-11, see UX-SKILL-36): the reply says
   "Changed your rules in N tools. The person can undo it on the Rules page or
-  with `wenlan rules review <id> undo`.", the Rules page says "<tool> changed
+  with `wenlan undo CODE`.", the Rules page says "<tool> changed
   your rules" with Undo, and a newer waiting change from the same tool replaces
   an older one. Only what needs the person waits, with the reason in the reply
   (a change that takes out the person's lines with nothing in their place:
@@ -3771,7 +3771,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   reaches every connected AI tool, the Rules page says "<app> changed your
   rules" with the lines and Undo, `wenlan rules review <id> undo` does the same,
   and the app's reply says in one line "Changed your rules in N tools. The
-  person can undo it on the Rules page or with `wenlan rules review <id> undo`."
+  person can undo it on the Rules page or with `wenlan undo CODE`."
   The lines are recorded as Wenlan's, never the person's. Undo is the person's
   alone, puts back each layer of the rules the change rewrote while that
   layer still reads as the change left it (a later edit to another layer or
@@ -5016,8 +5016,27 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   (UX-CHAT-16, UX-CHAT-22). Open uses the connected web address or
   `wenlan open --target` for another computer. Removed items have no Open line.
   JSON keeps its shape. Applying a whole reviewed rules plan, team decisions,
-  locks, source imports and undoing a change keep their own output. Tests
+  locks and source imports keep their own output; undoing a change is
+  UX-CLI-19. Tests
   `ux_cli_18_receipts_have_one_wording` and `ux_cli_18_terminal_receipts_match_the_ai_tool`.
+  原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
+
+- **UX-CLI-19** `shipped` A receipt ends with `Undo wenlan undo CODE` when that
+  exact change has an undo today: a page an AI tool or the terminal updated, an
+  archived page, a forgotten memory, a removed skill, a rule an AI tool
+  changed. New items, waiting changes, page text
+  the person asked for in their own words (UX-WHO-2) and changes without an undo show no such line. `wenlan undo CODE` runs the undo
+  the item already had, with its questions and person-only checks, and prints a
+  receipt ("page put back"). The code is made from the item and the change;
+  nothing new is stored. `wenlan undo` alone lists what can still be undone,
+  newest first, with its name and how long; `--find TEXT` narrows it. It covers the
+  100 pages changed last, forgotten memories, and the rules and skills changes
+  `wenlan rules review` lists. A change that was already undone, changed again or
+  is not found says so with the next step, and nothing is undone. No AI tool (MCP)
+  has an undo tool. Tests `ux_cli_19_receipt_shows_undo_only_when_available`,
+  `ux_cli_19_only_the_newest_page_change_is_undone`,
+  `ux_cli_19_forgotten_memory_is_listed_until_it_is_back`,
+  `ux_cli_19_codes_are_never_guessed_and_the_list_says_the_next_step`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
 
 ## Adding to Wenlan

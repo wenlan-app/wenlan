@@ -938,16 +938,19 @@ pub(crate) enum AiPlanOutcome {
 impl AiPlanOutcome {
     /// The one plain line the AI tool and the app are told.
     pub(crate) fn told(&self) -> String {
+        use wenlan_types::undo::undo_code;
         let command = wenlan_types::rulesync::TO_REVIEW_COMMAND;
         match self {
             Self::Applied { id, tools } if tools.is_empty() => format!(
-                "Changed your rules. The person can undo it on the Rules page or with `{command} {id} undo`."
+                "Changed your rules. The person can undo it on the Rules page or with `wenlan undo {}`.",
+                undo_code("rules", id, 0)
             ),
             Self::Applied { id, tools } => {
                 let n = tools.len();
                 format!(
-                    "Changed your rules in {n} tool{}. The person can undo it on the Rules page or with `{command} {id} undo`.",
+                    "Changed your rules in {n} tool{}. The person can undo it on the Rules page or with `wenlan undo {}`.",
                     if n == 1 { "" } else { "s" },
+                    undo_code("rules", id, 0)
                 )
             }
             Self::Waits(why) => format!(

@@ -418,6 +418,13 @@ fn caller_host(caller: &Caller) -> &str {
         .unwrap_or(crate::client::DEFAULT_HOST)
 }
 
+/// The code in the Undo line a tool's reply ends with, if it has one.
+fn undo_code_in(text: &str) -> Option<String> {
+    let line = text.lines().rev().find(|line| line.starts_with("Undo "))?;
+    line.rsplit_once(" undo ")
+        .map(|(_, code)| code.trim().to_owned())
+}
+
 pub(super) fn page_receipt(
     caller: &Caller,
     id: &str,
@@ -596,11 +603,23 @@ pub fn run_pages(
                 && format == ResolvedFormat::Table
                 && !text.contains("is not active; nothing was archived")
             {
-                println!(
-                    "{}",
-                    page_receipt(caller, &id, title_of(&current), "removed", None, None)
+                let opener = super::receipt::opener(caller_host(caller));
+                let mut item = wenlan_types::receipt::page_saved(
+                    &id,
+                    title_of(&current),
+                    Some("removed"),
+                    None,
+                    false,
+                    "Terminal",
+                    &opener,
                 );
-                if text.contains("Its history is kept") {
+                let code = undo_code_in(&text);
+                let undoable = code.is_some();
+                if let Some(code) = code {
+                    item.set_undo(&opener, code);
+                }
+                println!("{}", super::receipt::text(vec![item]));
+                if !undoable && text.contains("Its history is kept") {
                     println!("Its history is kept; you can restore it from the archive.");
                 }
             } else {
@@ -746,14 +765,26 @@ pub fn run_pages(
     Ok(())
 }
 
+/// `forgotten` is true when the memory can still come back.
+fn memory_removed(base: &str, id: &str, content: &str, forgotten: bool) -> String {
+    use wenlan_types::receipt::{memory_title, UpdatedItem, UpdatedKind};
+    let mut item = UpdatedItem::new(UpdatedKind::Memory, memory_title(content), "Terminal");
+    item.action = Some("removed".into());
+    if forgotten {
+        item.set_undo(
+            &super::receipt::opener(base),
+            wenlan_types::undo::undo_code("memory", id, 0),
+        );
+    }
+    super::receipt::text(vec![item])
+}
+
 fn memory_receipt(base: &str, id: &str, content: &str, action: &str) -> String {
     use wenlan_types::receipt::{memory_title, OpenItem, UpdatedItem, UpdatedKind};
     let mut item = UpdatedItem::new(UpdatedKind::Memory, memory_title(content), "Terminal");
     item.action = Some(action.into());
-    if action != "removed" {
-        (item.open_url, item.open_line) =
-            super::receipt::opener(base).open_parts(&OpenItem::Memory(id));
-    }
+    (item.open_url, item.open_line) =
+        super::receipt::opener(base).open_parts(&OpenItem::Memory(id));
     super::receipt::text(vec![item])
 }
 
@@ -818,16 +849,10 @@ pub fn run_memories(
                 None
             };
             let text = session.call_text("forget", json!({ "memory_id": id }))?;
-            if matches!(
-                text.as_str(),
-                "Memory deleted"
-                    | "Memory forgotten: it is out of search and pages, and can be restored"
-            ) {
+            let forgotten = text.starts_with("Memory forgotten:");
+            if forgotten || text == "Memory deleted" {
                 if let Some(title) = title {
-                    let mut receipt = memory_receipt(caller_host(caller), &id, &title, "removed");
-                    if text.starts_with("Memory forgotten:") {
-                        receipt.push_str("\nIt is out of search and pages, and can be restored.");
-                    }
+                    let receipt = memory_removed(caller_host(caller), &id, &title, forgotten);
                     return show(format, quiet, &receipt);
                 }
             }
@@ -1041,12 +1066,7 @@ pub async fn decide_memories(
                     writeln!(
                         output,
                         "{}\nPress u to undo, or Enter to go on.",
-                        memory_receipt(
-                            client.base_url(),
-                            &item.source_id,
-                            &memory.content,
-                            "removed"
-                        )
+                        memory_removed(client.base_url(), &item.source_id, &memory.content, true)
                     )?;
                     output.flush()?;
                     let mut undo = String::new();

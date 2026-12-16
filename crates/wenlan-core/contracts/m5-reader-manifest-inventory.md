@@ -1162,6 +1162,7 @@ the projection-directory reader.
 | `wenlan capture` | yes | automatic | `none` | subcommand renderer |
 | `wenlan memories` | yes | automatic | `none` | subcommand renderer |
 | `wenlan curate` | yes | automatic | `none` | subcommand renderer |
+| `wenlan undo` | yes | automatic | `none` | subcommand renderer |
 | `wenlan agents` | yes | automatic | `none` | subcommand renderer |
 | `wenlan spaces` | yes | automatic | `none` | subcommand renderer |
 | `wenlan outbox` | yes | automatic | `none` | subcommand renderer |
@@ -2080,7 +2081,7 @@ carrying the authority of agreement.
 | `server/team_library_routes.rs::build_draft` | `pub(super)` | no | no | `server/team_library_routes.rs::draft` | `core/db.rs::get_page` |
 | `server/team_library_routes.rs::check_originals` | `private` | no | no | `server/team_library_routes.rs::terminal_action` | `core/db.rs::get_page` |
 | `server/things_intake.rs::dream_once` | `private` | no | no | `server/things_intake.rs::look_once` | `server/things_intake.rs::dream_with` |
-| `server/things_read_pages.rs::candidate` | `private` | no | no | `server/things_read_pages.rs::check_read_pages` | `core/db.rs::get_page` |
+| `server/things_read_pages.rs::candidate` | `private` | no | no | `cli/commands/undo.rs::page_changes`, `server/things_read_pages.rs::check_read_pages` | `core/db.rs::get_page` |
 | `server/things_read_pages.rs::change_in_place` | `private` | no | no | `server/things_read_pages.rs::check_page` | `core/db.rs::get_page` |
 | `server/things_routes.rs::handle_connect_night_points` | `pub` | no | no | — | `server/things_intake.rs::connect_old_night_points` |
 

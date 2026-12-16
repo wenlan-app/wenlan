@@ -12,7 +12,6 @@ use clap::{Args, Subcommand, ValueEnum};
 use wenlan_types::held_skills::HeldSkillSummary;
 use wenlan_types::held_skills::{HeldSkillScope, HeldSkillStore, HeldSkillsList, SkillSetBy};
 use wenlan_types::receipt::{UpdatedItem, UpdatedToolState, UpdatedToolTarget};
-use wenlan_types::rulesync::TO_REVIEW_COMMAND;
 use wenlan_types::rulesync_skill::{
     SaveSkillRequest, SaveSkillResult, SavedSkillFile, SavedSkillScope, SavedSkillTool,
     SkillDeliveryPreview, SkillHold, SkillProposal, SkillProposalChanges, SkillProposalOrigin,
@@ -2059,10 +2058,14 @@ async fn import(
 
 fn removed_for_a_person(removed: &SkillRemoveResponse, base: &str) -> String {
     let name = one_line(&removed.removed);
-    let mut out = format!(
-        "{}\n",
-        super::receipt::text(vec![skill_receipt(&name, Some("removed"), &[], base)])
-    );
+    let mut item = skill_receipt(&name, Some("removed"), &[], base);
+    if let Some(id) = &removed.undo_id {
+        item.set_undo(
+            &super::receipt::opener(base),
+            wenlan_types::undo::undo_code("rules", id, 0),
+        );
+    }
+    let mut out = format!("{}\n", super::receipt::text(vec![item]));
     if removed.undo_id.is_none() {
         out.push_str("Your own folders were left alone.\n");
     }
@@ -2077,9 +2080,6 @@ fn removed_for_a_person(removed: &SkillRemoveResponse, base: &str) -> String {
             "A copy you changed was kept in {}.\n",
             tool_names(&removed.kept)
         ));
-    }
-    if let Some(id) = &removed.undo_id {
-        out.push_str(&format!("To undo: {TO_REVIEW_COMMAND} {}\n", one_line(id)));
     }
     out
 }
@@ -4074,6 +4074,7 @@ mod tests {
     /// UX-SKILL-42: the result names a copy that stayed and how to undo.
     #[test]
     fn ux_skill_42_a_removal_result_names_kept_copies_and_the_undo() {
+        let code = wenlan_types::undo::undo_code("rules", "removed:skill:1-abc", 0);
         let removed = SkillRemoveResponse {
             removed: "forget".into(),
             undo_id: Some("removed:skill:1-abc".into()),
@@ -4085,11 +4086,11 @@ mod tests {
         };
         assert_eq!(
             removed_for_a_person(&removed, "http://127.0.0.1:7878"),
-            "Wenlan · skill removed\n\"forget\"\nRemoved from:\n\
+            "Wenlan · skill removed\n\"forget\"\n  Undo wenlan undo CODE\nRemoved from:\n\
              \x20\x20/home/me/.agents/skills/forget\n\
              \x20\x20/home/me/.codex/skills/forget\n\
-             A copy you changed was kept in Claude Code and Cursor.\n\
-             To undo: wenlan rules review removed:skill:1-abc\n"
+             A copy you changed was kept in Claude Code and Cursor.\n"
+                .replace("CODE", &code)
         );
         let tool_only = SkillRemoveResponse {
             kept: Vec::new(),
@@ -4097,7 +4098,8 @@ mod tests {
         };
         assert_eq!(
             removed_for_a_person(&tool_only, "http://127.0.0.1:7878"),
-            "Wenlan · skill removed\n\"forget\"\nRemoved from:\n  /home/me/.agents/skills/forget\n  /home/me/.codex/skills/forget\nTo undo: wenlan rules review removed:skill:1-abc\n"
+            "Wenlan · skill removed\n\"forget\"\n  Undo wenlan undo CODE\nRemoved from:\n  /home/me/.agents/skills/forget\n  /home/me/.codex/skills/forget\n"
+                .replace("CODE", &code)
         );
     }
 

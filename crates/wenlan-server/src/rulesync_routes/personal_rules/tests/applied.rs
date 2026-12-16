@@ -1612,7 +1612,10 @@ fn ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back() {
     let told = outcome.told();
     assert!(told.starts_with("Changed your rules in "), "{told}");
     assert!(
-        told.contains(&format!("wenlan rules review {id} undo")),
+        told.contains(&format!(
+            "wenlan undo {}",
+            wenlan_types::undo::undo_code("rules", id, 0)
+        )),
         "{told}"
     );
     assert!(shared(&f).contains("Say what you changed."));

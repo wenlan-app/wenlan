@@ -149,6 +149,7 @@ pub(super) async fn write_document_source_page_impl(
         log::warn!("[document_source_page] activity log failed: {error}");
     }
     Ok(WriteResult {
+        version: None,
         basis_confirm: None,
         id: page_id.to_string(),
         attached_to: None,
@@ -212,6 +213,7 @@ pub(super) async fn replace_source_page_impl(
         && stored_sources == incoming_sources
     {
         return Ok(WriteResult {
+            version: None,
             basis_confirm: None,
             id: page_id.to_string(),
             attached_to: None,
@@ -246,6 +248,7 @@ pub(super) async fn replace_source_page_impl(
         log::warn!("[replace_source_page] activity log failed: {error}");
     }
     Ok(WriteResult {
+        version: None,
         basis_confirm: None,
         id: page_id.to_string(),
         attached_to: None,
@@ -283,6 +286,7 @@ pub(super) async fn attach_page_sources_checked(
     }
     log_activity_best_effort(db, agent, "page_attach", page_id).await;
     Ok(WriteResult {
+        version: None,
         basis_confirm: None,
         id: page_id.to_string(),
         attached_to: Some(page_id.to_string()),
@@ -439,6 +443,7 @@ pub(super) async fn create_page_impl(
             }
             if skip_protected_title_match && existing.protected {
                 return Ok(WriteResult {
+                    version: None,
                     basis_confirm: None,
                     id: existing.page_id,
                     attached_to: None,
@@ -472,6 +477,7 @@ pub(super) async fn create_page_impl(
                 .await;
             }
             return Ok(WriteResult {
+                version: None,
                 basis_confirm: None,
                 id: existing.page_id,
                 attached_to: None,
@@ -680,6 +686,7 @@ pub(super) async fn create_page_impl(
     }
 
     Ok(WriteResult {
+        version: None,
         basis_confirm: None,
         id,
         attached_to: None,

@@ -1387,21 +1387,11 @@ async fn run_inner(
                 });
             };
             if let Some(line) = updated_line(&review, id).filter(|_| answer.is_none()) {
-                if !confirm(&format!(
-                    "Undo the update of {} to {}?",
-                    one_line(&line.name),
-                    one_line(&line.to)
-                ))? {
+                if !confirm(&updated_undo_question(line))? {
                     return Ok(());
                 }
                 let undone = client.undo_rules_skill_update(&line.id).await?;
-                return show(format, quiet, &undone, |undone| {
-                    format!(
-                        "Put {} back to {}. This new version is skipped.\n",
-                        one_line(&undone.name),
-                        one_line(&undone.to)
-                    )
-                });
+                return show(format, quiet, &undone, updated_undone);
             }
             if answer.is_none() {
                 refuse_mixed_id(&review, id)?;
@@ -1416,39 +1406,12 @@ async fn run_inner(
                 return show(format, quiet, &undone, shared_undone);
             }
             if let Some(line) = sent_line(&review, id).filter(|_| answer.is_none()) {
-                let tools = tool_names(&line.tools);
-                if line.from_ai_tool {
-                    if !confirm(&format!(
-                        "Put {} back to the text from before an AI tool changed it, in {tools}? Wenlan will ask again if the same text is saved.",
-                        one_line(&line.name)
-                    ))? {
-                        return Ok(());
-                    }
-                    let undone = client.undo_rules_skill_update(&line.id).await?;
-                    return show(format, quiet, &undone, |undone| {
-                        format!(
-                            "{} is back to the earlier text in {}.\n",
-                            one_line(&undone.name),
-                            tool_names(&undone.tools)
-                        )
-                    });
-                }
-                if !confirm(&format!(
-                    "Give {tools} the earlier {} back? Your change stays in {}.",
-                    one_line(&line.name),
-                    one_line(&line.tool)
-                ))? {
+                if !confirm(&sent_undo_question(line))? {
                     return Ok(());
                 }
                 let undone = client.undo_rules_skill_update(&line.id).await?;
                 return show(format, quiet, &undone, |undone| {
-                    format!(
-                        "{} now ha{} the earlier {} again. Your change stays in {}.\n",
-                        tool_names(&undone.tools),
-                        if undone.tools.len() == 1 { "s" } else { "ve" },
-                        one_line(&undone.name),
-                        one_line(&undone.to)
-                    )
+                    sent_undone(line.from_ai_tool, undone)
                 });
             }
             if id == SPACES_ID && review.items.iter().all(|item| !item.id.starts_with(id)) {
@@ -1473,18 +1436,11 @@ async fn run_inner(
                 return show(format, quiet, &undone, undone_message);
             }
             if let Some(line) = removed_line(&review, id).filter(|_| answer.is_none()) {
-                let tools = removed_from(&line.tools);
-                if !confirm(&format!("Put {} back in {tools}?", one_line(&line.name)))? {
+                if !confirm(&removed_undo_question(line))? {
                     return Ok(());
                 }
                 let undone = client.undo_rules_skill_update(&line.id).await?;
-                return show(format, quiet, &undone, |undone| {
-                    format!(
-                        "Put {} back in {}.\n",
-                        one_line(&undone.name),
-                        removed_from(&undone.tools)
-                    )
-                });
+                return show(format, quiet, &undone, removed_undone);
             }
             if answer.is_none() && unlisted_shared_id(&review, id) {
                 // Not on the list: the daemon knows whether the record is
@@ -1719,7 +1675,7 @@ fn applied_line<'a>(review: &'a RulesReviewList, id: &str) -> Option<&'a Applied
 }
 
 /// `3 rules added from your pages`, `Wenlan stopped sending 2 rules that weren't your own words`.
-fn applied_result_line(line: &AppliedChangeLine) -> String {
+pub(super) fn applied_result_line(line: &AppliedChangeLine) -> String {
     // The weekly pass says what it did in plain words, with no number.
     if let (Some(words), false) = (line.from.weekly_line(), line.waiting) {
         return words.to_owned();
@@ -1774,7 +1730,7 @@ fn applied_for_a_person(applied: &[AppliedChangeLine]) -> String {
 }
 
 /// What an Undo of a change Wenlan made says, in the web app's words.
-fn undone_message(undone: &wenlan_types::rulesync::AppliedChangeUndone) -> String {
+pub(super) fn undone_message(undone: &wenlan_types::rulesync::AppliedChangeUndone) -> String {
     let mut out = match undone.kind {
         // Nothing was written yet, so nothing was taken out or put back.
         AppliedChangeKind::TakenOut if undone.waiting && undone.count == 1 => {
@@ -1906,8 +1862,67 @@ fn removed_line<'a>(
     (line.id == id || found.next().is_none()).then_some(line)
 }
 
+pub(super) fn updated_undo_question(line: &wenlan_types::rulesync::SkillUpdatedLine) -> String {
+    format!(
+        "Undo the update of {} to {}?",
+        one_line(&line.name),
+        one_line(&line.to)
+    )
+}
+
+pub(super) fn updated_undone(undone: &wenlan_types::rulesync::SkillUpdateTaken) -> String {
+    format!(
+        "Put {} back to {}. This new version is skipped.\n",
+        one_line(&undone.name),
+        one_line(&undone.to)
+    )
+}
+
+pub(super) fn sent_undo_question(line: &wenlan_types::rulesync::ToolChangeSentLine) -> String {
+    let (name, tools) = (one_line(&line.name), tool_names(&line.tools));
+    if line.from_ai_tool {
+        format!("Put {name} back to the text from before an AI tool changed it, in {tools}? Wenlan will ask again if the same text is saved.")
+    } else {
+        format!(
+            "Give {tools} the earlier {name} back? Your change stays in {}.",
+            one_line(&line.tool)
+        )
+    }
+}
+
+pub(super) fn sent_undone(
+    from_ai_tool: bool,
+    undone: &wenlan_types::rulesync::SkillUpdateTaken,
+) -> String {
+    let (name, tools) = (one_line(&undone.name), tool_names(&undone.tools));
+    if from_ai_tool {
+        return format!("{name} is back to the earlier text in {tools}.\n");
+    }
+    format!(
+        "{tools} now ha{} the earlier {name} again. Your change stays in {}.\n",
+        if undone.tools.len() == 1 { "s" } else { "ve" },
+        one_line(&undone.to)
+    )
+}
+
+pub(super) fn removed_undo_question(line: &wenlan_types::rulesync::SkillRemovedLine) -> String {
+    format!(
+        "Put {} back in {}?",
+        one_line(&line.name),
+        removed_from(&line.tools)
+    )
+}
+
+pub(super) fn removed_undone(undone: &wenlan_types::rulesync::SkillUpdateTaken) -> String {
+    format!(
+        "Put {} back in {}.\n",
+        one_line(&undone.name),
+        removed_from(&undone.tools)
+    )
+}
+
 /// The one question before shared rule lines leave every tool.
-fn shared_undo_question(line: &wenlan_types::rulesync::RuleLinesSharedLine) -> String {
+pub(super) fn shared_undo_question(line: &wenlan_types::rulesync::RuleLinesSharedLine) -> String {
     let rule = line
         .lines
         .iter()
@@ -1930,7 +1945,7 @@ fn shared_undo_question(line: &wenlan_types::rulesync::RuleLinesSharedLine) -> S
 
 /// What Undo of shared rule lines did. A tool whose rules file has an edit
 /// waiting for review is never written, so it still has the line.
-fn shared_undone(undone: &wenlan_types::rulesync::SkillUpdateTaken) -> String {
+pub(super) fn shared_undone(undone: &wenlan_types::rulesync::SkillUpdateTaken) -> String {
     let rule = one_line(&undone.name);
     if undone.waiting.is_empty() {
         return format!(
@@ -3162,7 +3177,7 @@ mod bring_in_undo_tests {
     }
 }
 
-fn confirm(question: &str) -> Result<bool> {
+pub(super) fn confirm(question: &str) -> Result<bool> {
     let answered = person_says_yes(&mut io::stdin().lock(), &mut io::stdout(), question)?;
     if !answered {
         println!("Cancelled.");
@@ -4572,6 +4587,7 @@ mod tests {
                 base_conflict: false,
                 told: None,
                 applied: false,
+                undo_code: None,
             },
         };
         let skill = |can_update| RulesReviewContent::SkillUpdate {
@@ -4707,6 +4723,7 @@ mod tests {
             base_conflict: false,
             told: None,
             applied: false,
+            undo_code: None,
         };
         let review = RulesReviewList {
             items: vec![RulesReviewItem {
@@ -4773,6 +4790,7 @@ mod tests {
                     base_conflict: false,
                     told: None,
                     applied: false,
+                    undo_code: None,
                 },
             },
         };
@@ -5266,6 +5284,7 @@ mod tests {
             base_conflict: false,
             told: None,
             applied: false,
+            undo_code: None,
         };
         let shown = personal_rule_plan(&plan);
         assert!(
@@ -5297,6 +5316,7 @@ mod tests {
             base_conflict: false,
             told: None,
             applied: false,
+            undo_code: None,
         };
         let shown = personal_rule_plan(&plan);
         assert!(
@@ -5358,6 +5378,7 @@ mod tests {
             base_conflict: false,
             told: None,
             applied: false,
+            undo_code: None,
         };
         let shown = personal_rule_plan(&plan);
         assert!(
@@ -5431,6 +5452,7 @@ mod tests {
             base_conflict: false,
             told: None,
             applied: false,
+            undo_code: None,
         };
         assert_eq!(plan_choice(&plan), PlanChoice::DropHeading);
         let listed = review_for_a_person(&RulesReviewList {
@@ -6038,6 +6060,7 @@ mod tests {
             base_conflict: false,
             told: None,
             applied: false,
+            undo_code: None,
         };
         let item = || RulesReviewItem {
             id: "p1".into(),

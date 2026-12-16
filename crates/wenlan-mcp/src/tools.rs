@@ -5429,16 +5429,19 @@ impl WenlanMcpServer {
 
         let resp: ForgetMemoryResponse = try_call!(self.client.delete(&path), "delete");
 
-        Ok(CallToolResult::success(vec![ContentBlock::text(
-            match (resp.deleted, resp.restorable) {
-                (true, true) => {
-                    "Memory forgotten: it is out of search and pages, and can be restored"
-                }
-                (true, false) => "Memory deleted",
-                (false, _) => "Memory not found",
+        let mut text = match (resp.deleted, resp.restorable) {
+            (true, true) => "Memory forgotten: it is out of search and pages, and can be restored",
+            (true, false) => "Memory deleted",
+            (false, _) => "Memory not found",
+        }
+        .to_string();
+        if resp.deleted && resp.restorable {
+            let code = wenlan_types::undo::undo_code("memory", memory_id, 0);
+            if let Some(line) = self.client.opener().undo_line(&code) {
+                text.push_str(&format!("\n{line}"));
             }
-            .to_string(),
-        )]))
+        }
+        Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
     }
 
     pub async fn distill_impl(&self, params: DistillParams) -> Result<CallToolResult, McpError> {
@@ -5931,6 +5934,7 @@ impl WenlanMcpServer {
                         title: None,
                         change,
                         space: None,
+                        version: resp.version,
                     });
                 }
                 let held_back = !resp.gated
@@ -6017,6 +6021,7 @@ impl WenlanMcpServer {
                         title: title.clone(),
                         change,
                         space: resp.space.clone(),
+                        version: None,
                     });
                 }
                 let text = format_create_page_response(resp);
@@ -6900,7 +6905,7 @@ impl WenlanMcpServer {
                     .unwrap_or_else(|| tool_error(error, "delete_page")));
             }
         };
-        let text = match (resp.status, resp.restorable) {
+        let mut text = match (resp.status, resp.restorable) {
             (PageRemovalStatus::Archived, true) => format!(
                 "{title} archived. Its history is kept, and the person can restore it \
                  from the archive."
@@ -6913,6 +6918,15 @@ impl WenlanMcpServer {
             }
             (PageRemovalStatus::Deleted, _) => format!("{title} deleted."),
         };
+        // The version comes only when this call archived the page.
+        if let (PageRemovalStatus::Archived, true, Some(version)) =
+            (resp.status, resp.restorable, resp.version)
+        {
+            let code = wenlan_types::undo::undo_code("page-archived", page_id, version);
+            if let Some(line) = self.client.opener().undo_line(&code) {
+                text.push_str(&format!("\n{line}"));
+            }
+        }
         Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
     }
 
@@ -8702,6 +8716,9 @@ impl WenlanMcpServer {
         Parameters(params): Parameters<WritePageParams>,
     ) -> Result<CallToolResult, McpError> {
         let session = params.session.clone();
+        // What the person asked for becomes their own text, which no undo
+        // by code takes away.
+        let persons_text = params.person_asked.is_some();
         let (result, note) = crate::updated::with_card_note(self.write_page_impl(params)).await;
         let mut result = result?;
         if let Some(crate::updated::CardNote::Page {
@@ -8709,6 +8726,7 @@ impl WenlanMcpServer {
             title,
             change,
             space,
+            version,
         }) = note
         {
             let title = match title.filter(|title| !title.trim().is_empty()) {
@@ -8723,7 +8741,7 @@ impl WenlanMcpServer {
                 wenlan_types::SavedPageChange::Updated => Some("updated"),
                 wenlan_types::SavedPageChange::Proposal => None,
             };
-            let item = wenlan_types::receipt::page_saved(
+            let mut item = wenlan_types::receipt::page_saved(
                 &page_id,
                 title,
                 action,
@@ -8732,6 +8750,14 @@ impl WenlanMcpServer {
                 self.updated_from(&peer),
                 &self.client.opener(),
             );
+            if let Some(version) = version
+                .filter(|_| change == wenlan_types::SavedPageChange::Updated && !persons_text)
+            {
+                item.set_undo(
+                    &self.client.opener(),
+                    wenlan_types::undo::undo_code("page", &page_id, version),
+                );
+            }
             crate::updated::attach_updated(
                 &mut result,
                 &crate::updated::UpdatedCard::new(vec![item]),
@@ -9505,7 +9531,7 @@ impl WenlanMcpServer {
             }
             let from = self.updated_from(&peer);
             let kept = crate::updated::kept_tools_sentence(&plan.kept_tools);
-            let items: Vec<_> = plan
+            let mut items: Vec<_> = plan
                 .changes
                 .into_iter()
                 .map(|change| {
@@ -9552,6 +9578,10 @@ impl WenlanMcpServer {
                     item
                 })
                 .collect();
+            // One undo takes back the whole plan, so it is said once, last.
+            if let (Some(item), Some(code)) = (items.last_mut(), plan.undo_code) {
+                item.set_undo(&self.client.opener(), code);
+            }
             if !items.is_empty() {
                 crate::updated::attach_updated(
                     &mut result,
@@ -10758,6 +10788,8 @@ mod tests {
                 .into_iter()
                 .map(|tool| tool.name.to_string())
                 .collect();
+        // UX-CLI-19: `wenlan undo` is the person's, so no AI tool gets it.
+        assert!(all.iter().all(|name| !name.contains("undo")), "{all:?}");
         let plugin = make_server_with_profile(
             TransportMode::Stdio,
             "claude-code",
@@ -12549,10 +12581,9 @@ mod tests {
         .with_tool_profile(ToolProfile::WebWrite);
 
         let result = server.forget_impl("mem_work").await.unwrap();
-        assert_eq!(
-            text_of(&result),
-            "Memory forgotten: it is out of search and pages, and can be restored"
-        );
+        assert!(text_of(&result).starts_with(
+            "Memory forgotten: it is out of search and pages, and can be restored\nUndo "
+        ));
     }
 
     #[tokio::test]
@@ -17543,6 +17574,7 @@ mod tests {
         let text = format_update_page_response(
             "page_x",
             wenlan_types::responses::PageWriteResponse {
+                version: None,
                 write_outcome: None,
                 basis: Vec::new(),
                 code_basis: Vec::new(),
@@ -17885,6 +17917,7 @@ mod tests {
         let text = format_update_page_response(
             "page_x",
             wenlan_types::responses::PageWriteResponse {
+                version: None,
                 write_outcome: None,
                 basis: Vec::new(),
                 code_basis: Vec::new(),

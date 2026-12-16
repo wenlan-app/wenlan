@@ -144,6 +144,16 @@ wenlan memories confirm <id>
 wenlan memories forget <id>
 ```
 
+**`wenlan undo`**
+
+```bash
+wenlan undo                  # what can still be undone, newest first
+wenlan undo --find roadmap   # only changes with this text
+wenlan undo k7m2qp           # undo one, by the code on its receipt
+```
+
+A change that can be undone shows its code where Wenlan tells you about it, in the terminal and in an AI tool. This covers updated and archived pages, forgotten memories, and the skill and rule changes in `wenlan rules review`. Only the newest change of a page can be undone this way; for older ones use `wenlan pages history` and `wenlan pages restore`. Apart from a page's text, only you can undo, from your own terminal.
+
 **`wenlan tool`**
 
 The full tool list the MCP server offers, callable by name. Use it for anything that has no command of its own yet.
@@ -2277,6 +2287,23 @@ Options:
 - `--agent <AGENT>`: The AI tool the workflow runs. Possible values: `claude`, `codex`, `cursor`, `copilot`. Default: `claude`.
 - `--utc-hour <UTC_HOUR>`: The hour (0-23, UTC) it runs every day. Default: `1`.
 - `--write`: Write it into the repository's GitHub workflows folder, as wenlan-wiki.yml, instead of printing it.
+
+### `wenlan undo`
+
+Undo one change by the code on its receipt, or list what can be undone.
+
+```text
+wenlan undo [OPTIONS] [CODE]
+```
+
+Arguments:
+
+- `[CODE]`: The code a receipt shows. Leave it out to list the changes that can still be undone.
+
+Options:
+
+- `--find <TEXT>`: List only changes whose name or kind has this text.
+- `--limit <N>`: How many changes to list. Default: `20`.
 
 ### `wenlan curate`
 

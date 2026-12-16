@@ -1069,6 +1069,7 @@ impl Setup {
                 base_conflict: false,
                 told: None,
                 applied: false,
+                undo_code: None,
             },
             operations,
             next_master,
@@ -1492,7 +1493,10 @@ pub(super) async fn propose(
                             }
                         })?;
                     plan.told = Some(outcome.told());
-                    plan.applied = matches!(outcome, applied::AiPlanOutcome::Applied { .. });
+                    if let applied::AiPlanOutcome::Applied { id, .. } = &outcome {
+                        plan.applied = true;
+                        plan.undo_code = Some(wenlan_types::undo::undo_code("rules", id, 0));
+                    }
                     shared.1 = shared_now(&setup);
                 }
                 Ok((plan, shared))

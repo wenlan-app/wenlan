@@ -643,6 +643,7 @@ async fn ux_chat_19_a_change_the_daemon_applied_is_not_asked_about_or_shown_as_w
     let mut body = proposed_plan_body();
     body["applied"] = json!(true);
     body["told"] = json!("Changed your rules in 2 tools.");
+    body["undo_code"] = json!("k7m2qx");
     Mock::given(method("POST"))
         .and(path("/api/rules/personal/propose"))
         .respond_with(ResponseTemplate::new(200).set_body_json(body))
@@ -654,6 +655,9 @@ async fn ux_chat_19_a_change_the_daemon_applied_is_not_asked_about_or_shown_as_w
         !card_waits(&reply),
         "an applied change is not shown as waiting"
     );
+    // UX-CLI-19: the change that went on says how to undo it, once.
+    let said = text_of(&reply);
+    assert_eq!(said.matches("undo k7m2qx").count(), 1, "{said}");
 }
 
 /// UX-RULE-SHARE-1: a yes in the AI tool changes the person's own rules

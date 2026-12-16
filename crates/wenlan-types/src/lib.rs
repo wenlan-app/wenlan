@@ -68,7 +68,10 @@ pub mod team_library;
 pub mod theme;
 pub mod things;
 pub mod trust_scan;
+pub mod undo;
 pub mod zotero;
+
+pub use undo::undo_code;
 
 // Re-export commonly used types at crate root for convenience.
 pub use brief::*;

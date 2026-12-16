@@ -1025,6 +1025,48 @@ impl WenlanClient {
         Ok(())
     }
 
+    /// Pages changed lately, newest first, archived ones included. The daemon
+    /// serves at most 100.
+    pub(crate) async fn recent_page_changes(&self) -> Result<Vec<wenlan_types::PageChange>> {
+        self.get_json("/api/pages/recent-changes?limit=100", true)
+            .await
+    }
+
+    /// A page's versions with their text.
+    pub(crate) async fn page_revisions(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::responses::ListPageRevisionsResponse> {
+        let url = self.team_url(&["api", "pages", id, "revisions"], &[("include", "text")])?;
+        self.team_call(reqwest::Method::GET, url, None).await
+    }
+
+    pub(crate) async fn activities(
+        &self,
+        limit: usize,
+    ) -> Result<Vec<wenlan_types::AgentActivityRow>> {
+        let found: wenlan_types::responses::ActivityResponse = self
+            .get_json(&format!("/api/activities?limit={limit}"), true)
+            .await?;
+        Ok(found.activities)
+    }
+
+    /// Put an archived page back, as the person does in the app.
+    pub(crate) async fn restore_archived_page(
+        &self,
+        id: &str,
+        version: i64,
+    ) -> Result<wenlan_types::responses::RestorePageResponse> {
+        let url = self.team_url(&["api", "pages", id, "restore"], &[])?;
+        self.post_url_as_person(
+            &url,
+            &serde_json::json!({ "expected_version": version }),
+            None,
+            false,
+        )
+        .await
+    }
+
     pub(crate) async fn restore_memory(&self, id: &str) -> Result<bool> {
         anyhow::ensure!(
             self.is_local(),
