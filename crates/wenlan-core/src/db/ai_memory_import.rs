@@ -355,7 +355,9 @@ impl MemoryDB {
 
     /// Save what a running pass did, only while following is still on: one
     /// step, so the person turning it off at the same moment is never
-    /// overruled by the pass's own write. Returns whether it was saved.
+    /// overruled by the pass's own write. Which tools the person stopped
+    /// following is theirs alone, so the stored list is kept and the pass's
+    /// copy of it is never written. Returns whether it was saved.
     pub async fn save_ai_memory_progress(
         &self,
         pass: &AiMemoryImport,
@@ -365,7 +367,9 @@ impl MemoryDB {
         let conn = self.conn.lock().await;
         let changed = conn
             .execute(
-                "UPDATE app_metadata SET value = ?2
+                "UPDATE app_metadata
+                    SET value = json_set(?2, '$.stopped',
+                        json(COALESCE(json_extract(value, '$.stopped'), '[]')))
                   WHERE key = ?1 AND json_extract(value, '$.off_at') IS NULL",
                 libsql::params![FOLLOW_KEY, value],
             )

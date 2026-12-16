@@ -2564,6 +2564,14 @@ async fn ux_mem_9_a_pass_saving_progress_does_not_overrule_turn_off() {
     let record = db.ai_memory_import().await.unwrap().unwrap();
     assert!(db.save_ai_memory_progress(&record).await.unwrap());
 
+    // Nor does it follow again a tool the person took back while it ran.
+    db.undo_ai_memory_tool(MemoryTool::Codex).await.unwrap();
+    assert!(db.save_ai_memory_progress(&record).await.unwrap());
+    assert_eq!(
+        db.ai_memory_import().await.unwrap().unwrap().stopped,
+        vec!["codex".to_string()]
+    );
+
     db.undo_ai_memory_import().await.unwrap();
     assert!(!db.save_ai_memory_progress(&record).await.unwrap());
     assert_eq!(
@@ -3290,6 +3298,8 @@ async fn ux_mem_9_undo_tool_route_is_the_persons_and_says_what_is_left() {
     .unwrap()
     .0;
     assert_eq!((undone.tool.as_str(), undone.taken_back), ("codex", 1));
+    // The other tool's notes are read again at once.
+    assert!(super::reading_now());
     let import = undone.import.unwrap();
     assert_eq!(import.stopped, vec!["codex".to_string()]);
     assert_eq!(
