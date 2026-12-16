@@ -107,6 +107,10 @@ pub struct PersonalRuleShow {
 pub struct WebSuggestionState {
     pub content_hash: String,
     pub status: WebSuggestionStatus,
+    /// Said when Wenlan set a pending suggestion aside as outdated. Not a
+    /// status of its own: an older client could not read it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

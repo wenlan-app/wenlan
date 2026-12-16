@@ -107,7 +107,7 @@ pub(crate) fn require_personal_scope(headers: &HeaderMap) -> Result<(), ServerEr
     Ok(())
 }
 
-enum Submitter {
+pub(crate) enum Submitter {
     Person,
     Agent(String),
 }
@@ -141,54 +141,72 @@ async fn save_skill(
 ) -> Result<Json<SaveSkillResult>, ServerError> {
     require_personal_scope(&headers)?;
     let caller = submitter(&headers)?;
-    work_on_disk(move || {
-        let files = skills::uploaded_files(&request).map_err(validation)?;
-        let setup = Setup::system().map_err(validation)?;
-        let lock = setup.lock().map_err(failed_store)?;
-        let mut store = SkillStore::open(&setup.data).map_err(failed_store)?;
-        let result = match caller {
-            Submitter::Person => {
-                store.state.flowed.retain(|old| old.name != request.name);
-                refuse_installed_name(&request.name).map_err(conflict)?;
-                if store.state.review_holds.contains_key(&request.name) {
-                    return Err(conflict(anyhow::anyhow!(
+    work_on_disk(move || save_skill_on(&Setup::system().map_err(validation)?, caller, request))
+        .await
+}
+
+/// The save behind `save_skill`, on any setup.
+pub(crate) fn save_skill_on(
+    setup: &Setup,
+    caller: Submitter,
+    request: SaveSkillRequest,
+) -> Result<SaveSkillResult, ServerError> {
+    let files = skills::uploaded_files(&request).map_err(validation)?;
+    let lock = setup.lock().map_err(failed_store)?;
+    let mut store = SkillStore::open(&setup.data).map_err(failed_store)?;
+    let outdated = matches!(&caller, Submitter::Agent(agent) if store.state.tell_outdated(agent, &request.name, false));
+    let result = match caller {
+        Submitter::Person => {
+            store.state.flowed.retain(|old| old.name != request.name);
+            refuse_installed_name(&request.name).map_err(conflict)?;
+            if store.state.review_holds.contains_key(&request.name) {
+                return Err(conflict(anyhow::anyhow!(
                         "Finish the interrupted skill review listed by `{PENDING_SKILLS_COMMAND}` before saving this skill."
                     )));
-                }
-                let unchanged = store.state.keep_person_save(&request.name, request.scope, files);
-                store.save().map_err(failed_store)?;
-                drop(lock);
-                // The person's own edit through Wenlan: a skill they share
-                // with their team takes the team's copy along.
-                crate::team_routes::skills::follow_person_edit(&request.name);
-                saved(request.name, unchanged)
             }
-            Submitter::Agent(agent) => {
-                // The same skill under another name is the one already
-                // there: no second card for it (UX-SKILL-50).
-                if let Some(same) = store.state.same_skill_elsewhere(&request.name, &files) {
-                    return Ok(same);
+            let unchanged = store
+                .state
+                .keep_person_save(&request.name, request.scope, files);
+            store.save().map_err(failed_store)?;
+            drop(lock);
+            // The person's own edit through Wenlan: a skill they share
+            // with their team takes the team's copy along.
+            crate::team_routes::skills::follow_person_edit(&request.name);
+            saved(request.name, unchanged)
+        }
+        Submitter::Agent(agent) => {
+            // The same skill under another name is the one already
+            // there: no second card for it (UX-SKILL-50).
+            if let Some(same) = store.state.same_skill_elsewhere(&request.name, &files) {
+                if outdated {
+                    store.save().map_err(failed_store)?;
                 }
-                let draft = Draft {
-                    base: store.state.revision(&request.name).map_err(failed_store)?,
-                    name: request.name,
-                    scope: request.scope,
-                    source: Candidate::Agent { agent, files },
-                    web: None,
-                    twin: None,
-                    same: Vec::new(),
-                };
-                let proposal = store.state.propose_agent(draft).map_err(conflict)?;
-                store.save().map_err(failed_store)?;
-                drop(lock);
-                // A plain change to a skill the person holds goes on by
-                // itself and is listed with Undo (UX-SKILL-50).
-                let session = RenderSession::new(&setup.binary);
-                match sent::flow_agent_save(&setup, &proposal.id, |target, skills| {
-                    setup.render_skills(&session, target, skills)
-                }) {
-                    Ok(written) => {
-                        let message = written.as_ref().map_or_else(|| SKILL_UNCHANGED.to_owned(), |sent| sent.told(&proposal.name));
+                return Ok(with_outdated(same, outdated));
+            }
+            let draft = Draft {
+                base: store.state.revision(&request.name).map_err(failed_store)?,
+                name: request.name,
+                scope: request.scope,
+                source: Candidate::Agent { agent, files },
+                web: None,
+                twin: None,
+                same: Vec::new(),
+            };
+            let proposal = store.state.propose_agent(draft).map_err(conflict)?;
+            store.save().map_err(failed_store)?;
+            drop(lock);
+            // A plain change to a skill the person holds goes on by
+            // itself and is listed with Undo (UX-SKILL-50).
+            let session = RenderSession::new(&setup.binary);
+            match sent::flow_agent_save(setup, &proposal.id, |target, skills| {
+                setup.render_skills(&session, target, skills)
+            }) {
+                Ok(written) => {
+                    let message = written.as_ref().map_or_else(
+                        || SKILL_UNCHANGED.to_owned(),
+                        |sent| sent.told(&proposal.name),
+                    );
+                    with_outdated(
                         saved_with_delivery(
                             proposal.name,
                             RulesSyncReport {
@@ -201,38 +219,47 @@ async fn save_skill(
                                 bring_in_undo_id: None,
                                 message,
                             },
-                        )
+                        ),
+                        outdated,
+                    )
+                }
+                Err(error) => {
+                    tracing::debug!(%error, "An AI tool's skill save stays a question");
+                    // The question as the person sees it, with any other
+                    // version waiting beside it.
+                    let shown = SkillStore::open(&setup.data)
+                        .and_then(|store| {
+                            let enrolled = setup.enrolled_target_ids()?;
+                            let draft = store
+                                .state
+                                .proposals
+                                .get(&proposal.id)
+                                .context("this skill proposal is no longer current")?;
+                            store.state.show(
+                                setup,
+                                &proposal.id,
+                                draft,
+                                &enrolled,
+                                &HeldSkills::default(),
+                            )
+                        })
+                        .unwrap_or(proposal);
+                    // Why it asks is for the person's list: the AI tool
+                    // that saved is only told a question waits.
+                    let mut shown = shown;
+                    shown.hold = None;
+                    for other in &mut shown.other_versions {
+                        other.hold = None;
                     }
-                    Err(error) => {
-                        tracing::debug!(%error, "An AI tool's skill save stays a question");
-                        // The question as the person sees it, with any other
-                        // version waiting beside it.
-                        let shown = SkillStore::open(&setup.data)
-                            .and_then(|store| {
-                                let enrolled = setup.enrolled_target_ids()?;
-                                let draft = store
-                                    .state
-                                    .proposals
-                                    .get(&proposal.id)
-                                    .context("this skill proposal is no longer current")?;
-                                store.state.show(&setup, &proposal.id, draft, &enrolled, &HeldSkills::default())
-                            })
-                            .unwrap_or(proposal);
-                        // Why it asks is for the person's list: the AI tool
-                        // that saved is only told a question waits.
-                        let mut shown = shown;
-                        shown.hold = None;
-                        for other in &mut shown.other_versions {
-                            other.hold = None;
-                        }
-                        SaveSkillResult::Proposed { proposal: shown }
+                    SaveSkillResult::Proposed {
+                        outdated,
+                        proposal: shown,
                     }
                 }
             }
-        };
-        Ok(result)
-    })
-    .await
+        }
+    };
+    Ok(result)
 }
 
 /// SKILL.md without its frontmatter or trailing blank space, when it has text.
@@ -298,6 +325,44 @@ pub(crate) fn skill_proposal_ids(data: &Path) -> Result<BTreeSet<String>> {
         .proposals
         .into_keys()
         .filter(|id| !state.quiet.contains(id))
+        .collect())
+}
+
+/// Suggestions Wenlan set aside because the saved skill changed after them:
+/// one line for each skill (UX-SKILL-50).
+pub(crate) fn outdated_skill_lines(
+    data: &Path,
+) -> Result<Vec<wenlan_types::rulesync::SkillSetAsideLine>> {
+    if !data.try_exists()? {
+        return Ok(Vec::new());
+    }
+    let mut lines = Vec::<wenlan_types::rulesync::SkillSetAsideLine>::new();
+    for item in SkillStore::open(data)?.state.outdated {
+        if let Some(line) = lines.iter_mut().find(|line| line.name == item.name) {
+            // The newest one names the line: an older one leaving the list
+            // does not tell it again.
+            line.id = item.id;
+            line.count += 1;
+        } else {
+            lines.push(wenlan_types::rulesync::SkillSetAsideLine {
+                id: item.id,
+                name: item.name,
+                count: 1,
+            });
+        }
+    }
+    Ok(lines)
+}
+
+pub(crate) fn outdated_web_ids(data: &Path) -> Result<BTreeSet<String>> {
+    if !data.try_exists()? {
+        return Ok(BTreeSet::new());
+    }
+    Ok(SkillStore::open(data)?
+        .state
+        .outdated
+        .into_iter()
+        .filter_map(|item| item.web.then_some(item.id))
         .collect())
 }
 
@@ -445,8 +510,9 @@ pub(crate) fn discard_web_skill(setup: &Setup, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// Take back skills `agent` suggested that still wait for the person
-/// (`web`: suggested from a web app). Nothing reaches or leaves any tool.
+/// Take back waiting skills or tell `agent` once that an outdated suggestion
+/// has already been set aside (`web`: suggested from a web app). Nothing
+/// reaches or leaves any tool.
 pub(crate) fn withdraw_ai_skills(
     setup: &Setup,
     agent: &str,
@@ -456,18 +522,28 @@ pub(crate) fn withdraw_ai_skills(
     let _lock = setup.lock()?;
     let mut store = SkillStore::open(&setup.data)?;
     let withdrawn = store.state.withdraw_agent(agent, web, names);
-    if !withdrawn.is_empty() {
-        store.save()?;
+    let mut outdated: Vec<String> = Vec::new();
+    for name in names {
+        if !withdrawn.contains(name)
+            && !outdated.contains(name)
+            && store.state.tell_outdated(agent, name, web)
+        {
+            outdated.push(name.clone());
+        }
     }
     let mut not_waiting: Vec<String> = Vec::new();
     for name in names {
-        if !withdrawn.contains(name) && !not_waiting.contains(name) {
+        if !withdrawn.contains(name) && !outdated.contains(name) && !not_waiting.contains(name) {
             not_waiting.push(name.clone());
         }
+    }
+    if !withdrawn.is_empty() || !outdated.is_empty() {
+        store.save()?;
     }
     Ok(WithdrawSkillsResponse {
         withdrawn,
         not_waiting,
+        outdated,
     })
 }
 
@@ -916,6 +992,7 @@ pub(crate) fn accept_skill_review(
     store.state.review_holds.remove(&name);
     store.save().map_err(failed_store)?;
     Ok(SaveSkillResult::Saved {
+        outdated: false,
         name,
         delivery: Some(delivery),
     })
@@ -971,9 +1048,23 @@ fn saved(name: String, unchanged: bool) -> SaveSkillResult {
 
 fn saved_with_delivery(name: String, delivery: RulesSyncReport) -> SaveSkillResult {
     SaveSkillResult::Saved {
+        outdated: false,
         name,
         delivery: Some(delivery),
     }
+}
+
+fn with_outdated(mut result: SaveSkillResult, outdated: bool) -> SaveSkillResult {
+    match &mut result {
+        SaveSkillResult::Saved {
+            outdated: value, ..
+        }
+        | SaveSkillResult::Proposed {
+            outdated: value, ..
+        } => *value = outdated,
+        _ => {}
+    }
+    result
 }
 
 fn validation(error: anyhow::Error) -> ServerError {
@@ -1342,6 +1433,9 @@ struct SkillState<Content = Vec<u8>> {
     /// newest of them up (UX-SKILL-50).
     #[serde(default = "BTreeMap::new", skip_serializing_if = "BTreeMap::is_empty")]
     parked: BTreeMap<String, Draft<Content>>,
+    /// Old suggestions set aside without an answer from the person.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    outdated: Vec<OutdatedSkill>,
     /// AI tool saves Wenlan sent on by itself, kept for Undo (UX-SKILL-50).
     #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
     flowed: Vec<sent::FlowedSave<Content>>,
@@ -1363,6 +1457,19 @@ struct DeclinedText {
     key: String,
     /// Seconds since 1970.
     at: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct OutdatedSkill {
+    id: String,
+    name: String,
+    agent: String,
+    web: bool,
+    /// Seconds since 1970, when Wenlan set the old suggestion aside.
+    at: u64,
+    /// Said to the AI tool with its next save of this skill.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    told: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -1392,6 +1499,7 @@ impl<Content> Default for SkillState<Content> {
             quiet: BTreeSet::new(),
             saved: BTreeMap::new(),
             parked: BTreeMap::new(),
+            outdated: Vec::new(),
             flowed: Vec::new(),
             declined: Vec::new(),
             kept_twins: BTreeSet::new(),
@@ -1436,6 +1544,57 @@ fn same_change_key(
 }
 
 impl SkillState<Vec<u8>> {
+    /// True once: the next matching save or withdrawal can tell the AI tool
+    /// whose suggestion for this skill was set aside.
+    fn tell_outdated(&mut self, agent: &str, name: &str, web: bool) -> bool {
+        let mut tell = false;
+        for item in &mut self.outdated {
+            if item.agent == agent && item.name == name && item.web == web && !item.told {
+                item.told = true;
+                tell = true;
+            }
+        }
+        tell
+    }
+
+    /// An AI suggestion made from an older version of the saved skill can
+    /// never be accepted, so it never waits: Wenlan sets it aside and keeps a
+    /// note of it. Nobody declined it, so its text may be suggested again.
+    fn set_aside_outdated(&mut self) -> Result<()> {
+        let now = sent::now();
+        self.outdated
+            .retain(|item| now.saturating_sub(item.at) < sent::LISTED_FOR);
+        let mut old = Vec::new();
+        for (id, draft) in self.proposals.iter().chain(&self.parked) {
+            if let Candidate::Agent { agent, .. } = &draft.source {
+                if !self.review_holds.contains_key(&draft.name)
+                    && draft.base != self.revision(&draft.name)?
+                {
+                    old.push(OutdatedSkill {
+                        id: id.clone(),
+                        name: draft.name.clone(),
+                        agent: agent.clone(),
+                        web: draft.web.is_some(),
+                        at: now,
+                        told: false,
+                    });
+                }
+            }
+        }
+        if old.is_empty() {
+            return Ok(());
+        }
+        for item in &old {
+            self.proposals.remove(&item.id);
+            self.parked.remove(&item.id);
+            self.saved.remove(&item.id);
+            self.quiet.remove(&item.id);
+        }
+        self.outdated.extend(old);
+        self.collapse_agent_drafts();
+        Ok(())
+    }
+
     fn revision(&self, name: &str) -> Result<String> {
         fingerprint(&self.kept.get(name).map(|skill| {
             (
@@ -1576,6 +1735,8 @@ impl SkillState<Vec<u8>> {
             draft.name
         );
         let id = fingerprint(&draft)?;
+        // The saved skill is again as it was when this text was set aside.
+        self.outdated.retain(|item| item.id != id);
         if let Some(parked) = self.parked.remove(&id) {
             self.proposals.insert(id.clone(), parked);
         }
@@ -2615,6 +2776,7 @@ fn map_skill_state<From, To>(
         quiet: state.quiet,
         saved: state.saved,
         parked,
+        outdated: state.outdated,
         flowed,
         declined: state.declined,
         kept_twins: state.kept_twins,
@@ -2690,6 +2852,7 @@ impl SkillStore {
             Snapshot::Absent => SkillState::default(),
             _ => bail!("unexpected personal skill store file type"),
         };
+        state.set_aside_outdated()?;
         // 0.23.0 stored one card for every save of the same skill, with no
         // save time: they become one card that asks.
         state.collapse_agent_drafts();
@@ -2699,7 +2862,9 @@ impl SkillStore {
         Ok(Self { root, seen, state })
     }
 
-    fn save(self) -> Result<Snapshot> {
+    fn save(mut self) -> Result<Snapshot> {
+        // This save may change the skill others were suggested for.
+        self.state.set_aside_outdated()?;
         let mut saved = BTreeSet::new();
         let mut added_blob = false;
         let state = StoredSkillState {

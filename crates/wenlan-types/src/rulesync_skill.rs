@@ -310,10 +310,14 @@ pub enum SkillProposalOrigin {
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum SaveSkillResult {
     Saved {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        outdated: bool,
         name: String,
         delivery: Option<RulesSyncReport>,
     },
     Proposed {
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        outdated: bool,
         proposal: SkillProposal,
     },
     ReviewPreview {
@@ -542,6 +546,8 @@ pub struct WithdrawSkillsRequest {
 pub struct WithdrawSkillsResponse {
     pub withdrawn: Vec<String>,
     pub not_waiting: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outdated: Vec<String>,
 }
 
 #[cfg(test)]

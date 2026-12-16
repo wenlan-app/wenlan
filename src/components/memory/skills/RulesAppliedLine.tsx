@@ -9,8 +9,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
-import { daemonErrorMessage, undoRulesApplied, type AppliedChangeLine } from "../../../lib/tauri";
+import { daemonErrorMessage, undoRulesApplied, type AppliedChangeLine, type SetAsideSkillSuggestion } from "../../../lib/tauri";
 import { isRulesBusy, refreshRulesSetup } from "./useRulesSetup";
+import { humanName } from "./rulesSetupText";
 import "./findSkills.css";
 
 /** The words of a result line. The weekly pass is said with no number (UX-SKILL-54). */
@@ -88,7 +89,11 @@ function oneLinePerKind(lines: readonly AppliedChangeLine[]): ShownLine[] {
   return [merged, ...rest];
 }
 
-export function RulesAppliedLine({ lines, onUndone }: { readonly lines: readonly AppliedChangeLine[]; readonly onUndone?: () => void }) {
+export function RulesAppliedLine({ lines, setAside = [], onUndone }: {
+  readonly lines: readonly AppliedChangeLine[];
+  readonly setAside?: readonly SetAsideSkillSuggestion[];
+  readonly onUndone?: () => void;
+}) {
   const { t, i18n } = useTranslation();
   const client = useQueryClient();
   const [busy, setBusy] = useState<string | null>(null);
@@ -103,11 +108,12 @@ export function RulesAppliedLine({ lines, onUndone }: { readonly lines: readonly
     return () => window.removeEventListener(AGAIN_EVENT, again);
   }, []);
   const shown = useMemo(() => oneLinePerKind(lines.filter((line) => line.waiting || !shownBefore.has(line.id))), [lines, shownBefore]);
+  const shownSetAside = useMemo(() => setAside.filter((entry) => !shownBefore.has(entry.id)), [setAside, shownBefore]);
   useEffect(() => {
-    const fresh = shown.flatMap((line) => line.waiting ? [] : line.changes.map((change) => change.id));
+    const fresh = [...shown.flatMap((line) => line.waiting ? [] : line.changes.map((change) => change.id)), ...shownSetAside.map((entry) => entry.id)];
     if (fresh.length) rememberSeen(fresh);
-  }, [shown]);
-  if (!shown.length && !note) return null;
+  }, [shown, shownSetAside]);
+  if (!shown.length && !shownSetAside.length && !note) return null;
 
   async function undo(changes: readonly AppliedChangeLine[]) {
     if (busy) return;
@@ -141,6 +147,9 @@ export function RulesAppliedLine({ lines, onUndone }: { readonly lines: readonly
 
   const dateTime = new Intl.DateTimeFormat(i18n.resolvedLanguage, { dateStyle: "medium", timeStyle: "short" });
   return <div className="rules-applied" data-testid="rules-applied">
+    {shownSetAside.map((entry) => <p key={entry.id} className="find-skills-muted rules-applied-line">
+      <span>{t("rulesSetup.need.setAsideSkill", { count: entry.count, name: humanName(entry.name) })}</span>
+    </p>)}
     {shown.map((line) => {
       const folded = line.kind === "changed" && line.changes.length > 1;
       const key = folded ? `changed:${line.by ?? ""}` : line.id;

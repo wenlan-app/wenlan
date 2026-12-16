@@ -3311,7 +3311,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Plain / Exact switch applies to the whole opened area; Exact shows each file
   under its tool and base file name, with home paths shortened. Plain omits
   front matter, headings, markup and paths, and shows description changes as
-  a sentence. If no readable text remains, localized notes explain the change.
+  a sentence. A long changed line shows only its changed words in
+  place, the old ones struck through, with the unchanged words far from them
+  left out; a table row reads as its cells, an empty cell as a dash, a pipe inside code kept. An opened
+  card reads on the page, not in a box that scrolls inside it. If no readable text remains, localized notes explain the change.
   See changes also shows the
   text, each part under where it goes ("Shared rules", "Claude Code only",
   "Read when needed", with each read-when-needed rule named once by its short
@@ -4508,7 +4511,17 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   thing differently, something that runs or holds a key, a delete, and a
   first skill from a new author), 2026-12-09.
   Qi-Xuan chose new text-only skills from AI apps go in by themselves, told after with Undo, 2026-12-12.
-  Tests named `ux_skill_50_*`.
+  An AI tool's suggestion made from an older version of the saved skill can
+  not be applied, so it never waits for the person: Wenlan sets it aside and
+  says so once on the Skills tab, in one quiet line ("Wenlan set aside 8
+  outdated suggestions for Muse delegate."). The AI tool is told when it next
+  saves or takes back that skill: read the skill again and suggest anew. It is
+  not a no, so the same text may be suggested again. A suggestion that can
+  still be applied keeps waiting, also when the skill changed since it was
+  read. Tests named `ux_skill_50_*`, including
+  `ux_skill_50_an_outdated_suggestion_is_set_aside_and_told_once` and
+  `ux_skill_50_a_suggestion_still_accepted_with_base_changed_keeps_waiting`,
+  and `UX-SKILL-50: an outdated suggestion set aside is told once`.
 - **UX-SKILL-51** `shipped` Rules from the person's pages reach their AI
   tools only when they are the person's own words, and Wenlan tells the
   person after, with Undo; it does not ask first. A line passes when every
@@ -4724,7 +4737,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   about a conflict, a removal, a permission change or a blocked tool, and no line
   about what the skill does; the rest is under See changes. The yes is off until what it changes is known, and is not
   offered, with one line saying why, for a
-  change made from an older version of the skill. `wenlan rules
+  change made from an older version of the skill, seen only until the list
+  refreshes (UX-SKILL-50 sets it aside). `wenlan rules
   review` words the Spaces item and a waiting change as the web app does.
   Tests `UX-SKILL-55: an AI tool's waiting skill is answered on its row, without opening it`,
   `UX-SKILL-55: a skill made from an older version can only be left out, and the row says why`,

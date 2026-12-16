@@ -1262,6 +1262,7 @@ fn held_skill_ux_skill_36_versions_follow_files_and_the_state_follows_the_name()
     let state = WebSuggestionState {
         content_hash: "0123456789abcdef".into(),
         status: WebSuggestionStatus::Pending,
+        told: None,
     };
     let clean = list("One.", BTreeMap::from([("other".into(), state.clone())]));
     let pending = list("One.", BTreeMap::from([("writer".into(), state.clone())]));

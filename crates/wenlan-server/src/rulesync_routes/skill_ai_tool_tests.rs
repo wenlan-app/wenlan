@@ -4,7 +4,9 @@
 
 use super::tests::{allow_fixture_tool_folders, fixture_skill_renderer, Fixture};
 use super::*;
-use crate::rulesync_registry::{keep_for_test, propose_for_test, skill_ai_tool};
+use crate::rulesync_registry::{
+    keep_for_test, propose_for_test, save_skill_on, skill_ai_tool, Submitter,
+};
 use wenlan_types::personal_rules::AiToolAnswerSource;
 use wenlan_types::rulesync_skill::{
     AiToolSkillAnswerRequest, AiToolWaitingSkill, SaveSkillRequest, SaveSkillResult,
@@ -133,6 +135,7 @@ fn ux_chat_20_ai_tool_lists_and_accepts_a_new_skill_md() {
     let SaveSkillResult::Saved {
         name,
         delivery: Some(report),
+        ..
     } = saved
     else {
         panic!("expected a saved skill: {saved:?}");
@@ -200,7 +203,8 @@ fn ux_chat_20_ai_tool_answer_is_refused_unless_it_is_the_skill_shown() {
     assert!(stale.to_string().contains("not the one that was shown"));
     assert!(still_waiting(&fixture, &proposal.id));
 
-    // The person saves the skill themselves after it was shown.
+    // The person saves the skill themselves after it was shown: the old
+    // suggestion is set aside (UX-SKILL-50) and a yes for it is refused.
     keep_for_test(
         &fixture.setup,
         NAME,
@@ -211,7 +215,39 @@ fn ux_chat_20_ai_tool_answer_is_refused_unless_it_is_the_skill_shown() {
         )]),
     )
     .unwrap();
-    in_wenlan_only(&fixture, &proposal);
+    assert!(listed(&fixture).is_empty());
+    answer(
+        &fixture,
+        &proposal.id,
+        &token,
+        AiToolAnswerSource::HostPrompt,
+    )
+    .unwrap_err();
+    assert!(!still_waiting(&fixture, &proposal.id));
+
+    let stored: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(fixture.setup.data.join("skills.json")).unwrap())
+            .unwrap();
+    assert!(stored["state"]["declined"]
+        .as_array()
+        .is_none_or(Vec::is_empty));
+
+    let save = || {
+        save_skill_on(
+            &fixture.setup,
+            Submitter::Agent("codex".into()),
+            request(BODY, &[]),
+        )
+        .unwrap()
+    };
+    let outdated = |result| match result {
+        SaveSkillResult::Proposed { outdated, .. } | SaveSkillResult::Saved { outdated, .. } => {
+            outdated
+        }
+        _ => panic!("save did not return a proposal or saved skill"),
+    };
+    assert!(outdated(save()));
+    assert!(!outdated(save()));
 }
 
 /// UX-CHAT-20: a script or other file that is not Markdown, a change too

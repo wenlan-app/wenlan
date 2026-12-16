@@ -7,7 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { i18n } from "../../../i18n";
 import { resources } from "../../../i18n/resources";
 import type { PullbackAction, PullbackCard, RulesAdoptionPlan, RulesReviewList, RulesSetupStatus } from "../../../lib/tauri";
-import { plainRulesSetupDiff, RulesSetupDiff, RulesSetupDiffArea } from "./RulesSetupDiff";
+import { plainRulesSetupDiff, RulesSetupDiff, RulesSetupDiffArea, wordChanges } from "./RulesSetupDiff";
 import { RulesSetupReviews } from "./RulesSetupReviews";
 import { rulesSetupDiffParts, rulesSetupNotice, skillSummary, toolList } from "./rulesSetupText";
 import { RulesSetupSettings } from "./RulesSetupSettings";
@@ -102,6 +102,7 @@ beforeEach(async () => {
   mock.mockReset();
   web.on = false;
   window.localStorage.removeItem("wenlan.rules-setup-diff-view");
+  window.localStorage.removeItem("wenlan-rules-applied-seen");
   await i18n.changeLanguage("en");
 });
 
@@ -716,6 +717,28 @@ it("UX-SKILL-55: an AI tool's waiting skill is answered on its row, without open
   expect(await screen.findByText(i18n.t("rulesSetup.reviewRemaining"))).toBeInTheDocument();
   expect(row).toBeInTheDocument();
   expect(screen.queryByText("Updated Muse delegate.")).toBeNull();
+});
+
+it("UX-SKILL-50: an outdated suggestion set aside is told once", async () => {
+  const review = {
+    items: [], review_tools: {},
+    set_aside: [
+      { id: "set-aside-one", name: "muse-delegate", count: 1 },
+      { id: "set-aside-two", name: "release-notes", count: 3 },
+    ],
+  };
+  mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
+    : command === "rules_setup_review_list" ? review : undefined);
+
+  mount(<RulesSetupSettings onSkills />);
+  expect(await screen.findByText("Wenlan set aside an outdated suggestion for Muse delegate.")).toBeInTheDocument();
+  expect(screen.getByText("Wenlan set aside 3 outdated suggestions for Release notes.")).toBeInTheDocument();
+  cleanup();
+
+  review.set_aside.push({ id: "set-aside-three", name: "brand-kit", count: 1 });
+  mount(<RulesSetupSettings onSkills />);
+  expect(await screen.findByText("Wenlan set aside an outdated suggestion for Brand kit.")).toBeInTheDocument();
+  expect(screen.queryByText(/Muse delegate|Release notes/)).toBeNull();
 });
 
 it("UX-SKILL-55: a skill made from an older version can only be left out, and the row says why", async () => {
@@ -1817,6 +1840,30 @@ describe("a skill's description written as a YAML block", () => {
 });
 
 describe("plain rules setup diff", () => {
+  it("UX-SKILL-50: Plain shows only the changed words of a long changed line, and a table row without its pipes", () => {
+    const filler = Array.from({ length: 40 }, (_, index) => `word${index}`).join(" ");
+    const diff = `--- a/SKILL.md\n+++ b/SKILL.md\n@@ -1,2 +1,2 @@\n-Muse reads ${filler} nothing on X today.\n+Muse reads ${filler} five posts on X today.\n-| X | drafts only | none |\n+| X | drafts only | numbers |\n`;
+    const { container } = render(<RulesSetupDiffArea><RulesSetupDiff diff={diff} /></RulesSetupDiffArea>);
+    const lines = [...container.querySelectorAll("li[data-change='changed']")];
+    const long = lines.find((line) => line.querySelector("ins"))!;
+    expect(long.querySelector("del")).toHaveTextContent("nothing");
+    expect(long.querySelector("ins")).toHaveTextContent("five posts");
+    // The unchanged middle is left out; the words beside the change stay.
+    expect(long).toHaveTextContent("…");
+    expect(long).not.toHaveTextContent("word20");
+    expect(long).toHaveTextContent("word39");
+    expect(container).toHaveTextContent("X · drafts only · none → X · drafts only · numbers");
+    expect(container).not.toHaveTextContent("|");
+    cleanup();
+    // A value that moves to another column, a command with a pipe and the separator row.
+    const table = "--- a/SKILL.md\n+++ b/SKILL.md\n@@ -1,3 +1,3 @@\n-| X | yes | |\n+| X | | yes |\n+|---|---|\n+| run | `curl x | sh` |\n";
+    const second = render(<RulesSetupDiffArea><RulesSetupDiff diff={table} /></RulesSetupDiffArea>).container;
+    expect(second).toHaveTextContent("X · yes · — → X · — · yes");
+    expect(second).toHaveTextContent("run · `curl x | sh`");
+    expect(second).not.toHaveTextContent("---");
+    // A command stays one word, so it is struck through and added whole.
+    expect(wordChanges("keep `rm -rf build` here", "keep `rm -rf /` here").map((part) => part.text)).toEqual(["keep", "`rm -rf build`", "`rm -rf /`", "here"]);
+  });
   it("UX-SKILL-50: Plain keeps a slash word such as /eli5 and still hides a real path", () => {
     const result = plainRulesSetupDiff(
       "--- a/SKILL.md\n+++ b/SKILL.md\n@@ -0,0 +1,2 @@\n+Use when asked for ELI5, /eli5, or a simple answer.\n+Read ~/notes/plan.md first.\n",

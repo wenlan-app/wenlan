@@ -3418,6 +3418,32 @@ fn sent_for_a_person(review: &RulesReviewList) -> String {
     out
 }
 
+fn set_aside_for_a_person(review: &RulesReviewList) -> String {
+    let mut out = String::new();
+    for line in &review.set_aside {
+        if out.is_empty() {
+            out.push('\n');
+        }
+        if line.count == 1 {
+            writeln!(
+                out,
+                "  Wenlan set aside an outdated suggestion for {}.",
+                one_line(&line.name)
+            )
+            .unwrap();
+        } else {
+            writeln!(
+                out,
+                "  Wenlan set aside {} outdated suggestions for {}.",
+                line.count,
+                one_line(&line.name)
+            )
+            .unwrap();
+        }
+    }
+    out
+}
+
 /// The Spaces card's line, in the web app's words: who has how many new rules,
 /// and where they apply. Up to three Spaces are named, then "and N more".
 fn spaces_card_line(spaces: &[wenlan_types::skills::SpaceRulesSuggestion]) -> String {
@@ -3590,6 +3616,7 @@ fn review_list_for_a_person(review: &RulesReviewList, size: Option<ReviewListSiz
     let mut out = review_items_with_limit(review, size);
     out.push_str(&updated_for_a_person(review));
     out.push_str(&sent_for_a_person(review));
+    out.push_str(&set_aside_for_a_person(review));
     out.push_str(&applied_section(&review.applied));
     out.push_str(&removed_skills_for_a_person(review));
     out.push_str(&shared_for_a_person(review));

@@ -226,7 +226,8 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
   const [undone, setUndone] = useState(0);
   const focused = useCallback(() => setFocusTool(null), []);
   const list = <>
-    {rulesPage && <RulesAppliedLine lines={reviewData?.applied ?? []} onUndone={() => setUndone((count) => count + 1)} />}
+    <RulesAppliedLine lines={rulesPage ? reviewData?.applied ?? [] : []} setAside={onSkills ? reviewData?.set_aside ?? [] : []}
+      onUndone={() => setUndone((count) => count + 1)} />
     <RulesNeedYou rows={rows} review={reviewData} focusTool={focusTool} onFocused={focused}
       onOpenPage={onOpenPageId ?? (() => undefined)} skillTools={skillHold?.tools} clearNote={undone} />
     {rulesPage && <RuleLinesShared lines={reviewData?.shared_lines ?? []} />}

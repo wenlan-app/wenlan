@@ -1278,7 +1278,7 @@ fn saved_skill_result_for_a_person(
     action: Option<&str>,
 ) -> String {
     match result {
-        SaveSkillResult::Saved { name, delivery } => {
+        SaveSkillResult::Saved { name, delivery, .. } => {
             let unchanged = delivery.as_ref().is_some_and(|d| {
                 d.message
                     .starts_with(wenlan_types::rulesync_skill::SKILL_UNCHANGED)
@@ -4390,6 +4390,7 @@ mod receipt_tests {
         assert_eq!(removed_rule_for_a_person(&removed, base),
             "Wenlan · rule removed\n\"Ship on Tuesdays\" · from Rules\nSkipped Cursor. Review its file.\n");
         let skill = SaveSkillResult::Saved {
+            outdated: false,
             name: "notes".into(),
             delivery: None,
         };
