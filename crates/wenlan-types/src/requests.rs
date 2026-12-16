@@ -111,17 +111,16 @@ pub enum NotedBy {
 }
 
 /// The project a memory belongs to, read from the folder its AI tool's note
-/// was made in (UX-MEM-11).
+/// was made in, or its Space's when no tool noted it (UX-MEM-11).
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum MemoryProject {
     Named(String),
     /// Folders Codex makes for chats held outside any project.
     CodexChats,
-    /// The home folder, a folder that only holds projects, or no folder.
+    /// The home folder, a folder that only holds projects, or no folder; and
+    /// a memory no tool noted that is in no Space.
     NoProject,
-    /// No AI tool's note is tied to the memory.
-    NoToolNote,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

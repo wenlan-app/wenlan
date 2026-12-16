@@ -11,45 +11,111 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use wenlan_types::requests::MemoryProject;
 
-/// The projects of each memory an AI tool's note is tied to, by memory id.
+/// Where every memory belongs, and what to remember about it.
+pub struct MemoryProjects {
+    noted: BTreeMap<String, BTreeMap<MemoryProject, BTreeSet<String>>>,
+    /// Ledger rows, by key, whose folder was seen to belong to a repository
+    /// or a Space, where the row does not say so yet.
+    pub learned: Vec<(String, String)>,
+}
+
+impl MemoryProjects {
+    /// The projects of memory `id` with the tools that noted it in each. One
+    /// no tool noted is in its Space's project.
+    pub fn of(&self, id: &str, space: Option<&str>) -> BTreeMap<MemoryProject, BTreeSet<String>> {
+        self.noted.get(id).cloned().unwrap_or_else(|| {
+            let project = match space {
+                Some(space) => MemoryProject::Named(space.into()),
+                None => MemoryProject::NoProject,
+            };
+            BTreeMap::from([(project, BTreeSet::new())])
+        })
+    }
+}
+
 /// `spaces` are the registered Spaces' names.
 pub fn memory_projects(
     rows: &[LedgerRow],
     facts: &SpaceFacts,
     spaces: &BTreeSet<String>,
     home: Option<&Path>,
-) -> BTreeMap<String, BTreeSet<MemoryProject>> {
+) -> MemoryProjects {
     let known = facts.known_folders();
-    let mut resolved = BTreeMap::<(&str, &str), MemoryProject>::new();
-    let mut out = BTreeMap::<String, BTreeSet<MemoryProject>>::new();
+    let place = |row: &LedgerRow| {
+        let tool = key_tool(&row.key)?;
+        Some((tool.as_str(), row.key.split('\t').nth(1)?.to_string()))
+    };
+    let remembered: BTreeMap<_, _> = rows
+        .iter()
+        .filter_map(|row| Some((place(row)?, row.project.clone()?)))
+        .collect();
+    let mut resolved = BTreeMap::<(&str, String), Found>::new();
+    let mut out = MemoryProjects {
+        noted: BTreeMap::new(),
+        learned: Vec::new(),
+    };
     for row in rows {
         let (Decided::Point { id, .. } | Decided::Same { id }) = &row.decided else {
             continue;
         };
-        let Some(tool) = key_tool(&row.key) else {
+        let (Some(tool), Some(place)) = (key_tool(&row.key), place(row)) else {
             continue;
         };
-        let folder = row.key.split('\t').nth(1).unwrap_or_default();
-        let project = resolved
-            .entry((tool.as_str(), folder))
-            .or_insert_with(|| match tool {
-                _ if folder.is_empty() => MemoryProject::NoProject,
-                MemoryTool::Codex => project_of(Path::new(folder), facts, spaces, home),
+        let found = resolved.entry(place.clone()).or_insert_with(|| {
+            let kept = Path::new(&place.1);
+            let (folder, home) = match tool {
+                _ if place.1.is_empty() => return Found::other(MemoryProject::NoProject),
+                MemoryTool::Codex => (kept.to_path_buf(), home),
                 MemoryTool::ClaudeCode => {
-                    let kept = Path::new(folder);
                     let cwd = match claude_cwd(kept) {
                         LoggedCwd::One(cwd) => Some(cwd),
                         _ => claude_cwd_from_known(kept, &known)
                             .or_else(|| unread_claude_folder(kept)),
                     };
-                    let cwd = cwd.as_deref().unwrap_or(kept);
                     let home = kept.ancestors().nth(3).or(home);
-                    project_of(cwd, facts, spaces, home)
+                    (cwd.unwrap_or_else(|| kept.to_path_buf()), home)
                 }
-            });
-        out.entry(id.clone()).or_default().insert(project.clone());
+            };
+            let found = project_of(&folder, facts, spaces, home);
+            match remembered.get(&place) {
+                Some(project) if found.guessed && !folder.exists() => {
+                    Found::other(MemoryProject::Named(project.clone()))
+                }
+                _ => found,
+            }
+        });
+        if let (true, MemoryProject::Named(name)) = (found.lasting, &found.project) {
+            if row.project.as_ref() != Some(name) {
+                out.learned.push((row.key.clone(), name.clone()));
+            }
+        }
+        out.noted
+            .entry(id.clone())
+            .or_default()
+            .entry(found.project.clone())
+            .or_default()
+            .insert(tool.as_str().into());
     }
     out
+}
+
+struct Found {
+    project: MemoryProject,
+    /// Read from a repository or a Space: worth remembering for when the
+    /// folder is gone.
+    lasting: bool,
+    /// Only the folder's own name.
+    guessed: bool,
+}
+
+impl Found {
+    fn other(project: MemoryProject) -> Self {
+        Self {
+            project,
+            lasting: false,
+            guessed: false,
+        }
+    }
 }
 
 /// The folder of a Claude Code project whose conversations are gone, spelled
@@ -90,22 +156,25 @@ fn project_of(
     facts: &SpaceFacts,
     spaces: &BTreeSet<String>,
     home: Option<&Path>,
-) -> MemoryProject {
+) -> Found {
     // First: what needs no look at the folder itself.
     if is_codex_chat(folder) && facts.mapped_space(folder).is_none() {
-        return MemoryProject::CodexChats;
+        return Found::other(MemoryProject::CodexChats);
     }
     if home == Some(folder) {
-        return MemoryProject::NoProject;
+        return Found::other(MemoryProject::NoProject);
     }
     let root = checkout_of(folder).filter(|root| home != Some(root));
-    if let Some(space) = facts.folder_space(folder, root.as_deref(), spaces) {
-        return MemoryProject::Named(space);
+    let name = facts
+        .folder_space(folder, root.as_deref(), spaces)
+        .or_else(|| root.as_deref().map(last_name));
+    if name.is_none() && only_holds_projects(folder) {
+        return Found::other(MemoryProject::NoProject);
     }
-    match root {
-        Some(root) => MemoryProject::Named(last_name(&root)),
-        None if only_holds_projects(folder) => MemoryProject::NoProject,
-        None => MemoryProject::Named(last_name(folder)),
+    Found {
+        lasting: name.is_some(),
+        guessed: name.is_none(),
+        project: MemoryProject::Named(name.unwrap_or_else(|| last_name(folder))),
     }
 }
 
@@ -164,6 +233,10 @@ fn last_name(folder: &Path) -> String {
 mod tests {
     use super::*;
 
+    fn projects(found: &MemoryProjects, id: &str) -> Vec<MemoryProject> {
+        found.of(id, None).into_keys().collect()
+    }
+
     #[test]
     fn ux_mem_11_a_folder_names_its_project() {
         let tmp = tempfile::tempdir().unwrap();
@@ -208,6 +281,7 @@ mod tests {
             file: "file".into(),
             decided: Decided::Same { id: id.into() },
             gone: false,
+            project: None,
         };
         let kept = |folder: &str| {
             let folder = home.components().chain(Path::new(folder).components());
@@ -233,12 +307,7 @@ mod tests {
             (kept(""), MemoryProject::NoProject),
         ] {
             let found = memory_projects(&[row(&folder, "one")], &facts, &spaces, Some(&home));
-            assert_eq!(
-                found["one"],
-                BTreeSet::from([expected]),
-                "{}",
-                folder.display()
-            );
+            assert_eq!(projects(&found, "one"), [expected], "{}", folder.display());
         }
         // Noted in two projects: in both.
         let rows = [
@@ -246,8 +315,28 @@ mod tests {
             row(&kept("code/garden-app"), "one"),
         ];
         assert_eq!(
-            memory_projects(&rows, &facts, &spaces, Some(&home))["one"],
-            BTreeSet::from([named("Garden"), named("shop")])
+            projects(&memory_projects(&rows, &facts, &spaces, Some(&home)), "one"),
+            [named("Garden"), named("shop")]
         );
+        // A worktree seen once keeps its project after it is deleted, also
+        // for a note read later. A plain folder is not remembered.
+        let mut seen = row(&repos.join("shop-fix"), "one");
+        let found = memory_projects(
+            &[seen.clone(), row(&repos.join("plain"), "two")],
+            &facts,
+            &spaces,
+            Some(&home),
+        );
+        assert_eq!(found.learned, [(seen.key.clone(), "shop".to_string())]);
+        seen.project = Some("shop".into());
+        std::fs::remove_dir_all(repos.join("shop-fix")).unwrap();
+        let rows = [seen, row(&repos.join("shop-fix"), "later")];
+        let found = memory_projects(&rows, &facts, &spaces, Some(&home));
+        assert_eq!(projects(&found, "one"), [named("shop")]);
+        assert_eq!(projects(&found, "later"), [named("shop")]);
+        // No tool noted it: its Space, else no project.
+        let untied = |space| found.of("own", space).into_keys().collect::<Vec<_>>();
+        assert_eq!(untied(Some("Garden")), [named("Garden")]);
+        assert_eq!(untied(None), [MemoryProject::NoProject]);
     }
 }

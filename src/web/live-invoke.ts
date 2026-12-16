@@ -1341,7 +1341,8 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       confirmed: a?.confirmed ?? null,
       held: a?.held ?? false,
       ...(a?.notedBy != null ? { noted_by: a.notedBy } : {}),
-    }, a?.notedBy != null ? AS_PERSON : undefined).then((r) =>
+      ...(a?.project != null ? { project: a.project } : {}),
+    }, a?.notedBy != null || a?.project != null ? AS_PERSON : undefined).then((r) =>
       (r.memories ?? []).map((info: any) => ({
         supersedes: null,
         entity_id: null,

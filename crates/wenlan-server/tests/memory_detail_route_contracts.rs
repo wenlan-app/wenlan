@@ -502,14 +502,14 @@ async fn whole_memory_reads_the_tool_note_and_hides_holds_from_tools() {
     for (project, id) in [
         (MemoryProject::Named("shop".into()), "held-whole"),
         (MemoryProject::Named("garden".into()), "held-whole"),
-        (MemoryProject::NoToolNote, "held-own"),
+        (MemoryProject::Named("personal".into()), "held-own"),
     ] {
         let group = sources
             .projects
             .iter()
             .find(|group| group.project == project)
             .unwrap();
-        assert!(group.newest.contains(&id.to_string()));
+        assert!(group.newest.iter().any(|newest| newest.source_id == id));
         let body = serde_json::json!({"project": project}).to_string();
         let list: wenlan_types::responses::ListMemoriesResponse = serde_json::from_slice(
             &read(person(

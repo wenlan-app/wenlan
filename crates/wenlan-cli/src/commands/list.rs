@@ -77,7 +77,6 @@ fn project_label(project: &MemoryProject) -> &str {
         MemoryProject::Named(name) => name,
         MemoryProject::CodexChats => "Codex chats",
         MemoryProject::NoProject => "No project",
-        MemoryProject::NoToolNote => "No AI tool note",
     }
 }
 
@@ -223,22 +222,22 @@ mod tests {
     fn ux_mem_11_projects_print_under_the_name_that_opens_them() {
         let group = |project: serde_json::Value, count: usize, tools: &[&str]| {
             serde_json::json!({"project": project, "count": count, "held": 0, "tools": tools,
-                "newest": [], "memories": []})
+                "newest": [], "both": 0, "only": {}})
         };
         let sources = serde_json::from_value(serde_json::json!({
             "tools": [{"tool": "codex", "tool_name": "Codex", "folder": "", "only": 2}],
             "memories": {}, "both": 0, "held": 0, "left_out": [], "total": 7,
-            "projects": [group("no_tool_note".into(), 5, &[]),
+            "projects": [group("no_project".into(), 5, &[]),
                 group(serde_json::json!({"named": "Shop"}), 2, &["codex"])]
         }))
         .unwrap();
         assert_eq!(
             projects_text(&sources),
-            "7 memories by project\n      5  No AI tool note\n      2  Shop (Codex)\nSee one with `wenlan memories --project <name>`.\n"
+            "7 memories by project\n      5  No project\n      2  Shop (Codex)\nSee one with `wenlan memories --project <name>`.\n"
         );
         let found = |name| named_project(&sources.projects, name);
         assert_eq!(found("shop").unwrap(), MemoryProject::Named("Shop".into()));
-        assert_eq!(found("no ai tool note").unwrap(), MemoryProject::NoToolNote);
+        assert_eq!(found("no project").unwrap(), MemoryProject::NoProject);
         assert!(found("x").unwrap_err().to_string().contains("--by-project"));
     }
 }

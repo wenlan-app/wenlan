@@ -203,17 +203,11 @@ pub async fn handle_get_memory_notes(
     Ok(Json(MemoryNotesResponse { notes }))
 }
 
-/// The projects of each memory an AI tool's note is tied to (UX-MEM-11).
+/// The projects of every memory (UX-MEM-11).
 pub(crate) async fn memory_projects(
     db: &wenlan_core::db::MemoryDB,
     rows: Vec<wenlan_core::db::ai_memory_import::LedgerRow>,
-) -> Result<
-    std::collections::BTreeMap<
-        String,
-        std::collections::BTreeSet<wenlan_types::requests::MemoryProject>,
-    >,
-    ServerError,
-> {
+) -> Result<wenlan_core::memory_projects::MemoryProjects, ServerError> {
     let spaces = db
         .list_spaces_without_private_counts()
         .await
@@ -239,9 +233,11 @@ pub async fn handle_get_ai_memory_sources(
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     headers: axum::http::HeaderMap,
 ) -> Result<Json<wenlan_types::ai_memory_import::AiMemorySources>, ServerError> {
-    use std::collections::{BTreeMap, BTreeSet};
+    use std::collections::BTreeMap;
     use wenlan_core::db::ai_memory_import::{ai_memory_left_out, ai_memory_sources};
-    use wenlan_types::ai_memory_import::{AiMemoryProject, AiMemorySourceTool, AiMemorySources};
+    use wenlan_types::ai_memory_import::{
+        AiMemoryNewest, AiMemoryProject, AiMemorySourceTool, AiMemorySources,
+    };
     use wenlan_types::requests::MemoryProject;
     require_person(&headers)?;
     let db = {
@@ -275,34 +271,42 @@ pub async fn handle_get_ai_memory_sources(
     let held = list.iter().filter(|item| item.on_hold.is_some()).count();
     let total = list.len();
     let of = memory_projects(&db, rows.clone()).await?;
-    let untied = BTreeSet::from([MemoryProject::NoToolNote]);
     let mut groups = BTreeMap::<MemoryProject, AiMemoryProject>::new();
     // Newest first, as the list comes.
     for item in &list {
-        for project in of.get(&item.source_id).unwrap_or(&untied) {
+        let noted_by = sources.get(&item.source_id);
+        for (project, tools) in of.of(&item.source_id, item.space.as_deref()) {
             let group = groups
                 .entry(project.clone())
                 .or_insert_with(|| AiMemoryProject {
                     project: project.clone(),
                     count: 0,
                     held: 0,
-                    tools: Vec::new(),
+                    both: 0,
+                    only: BTreeMap::new(),
+                    tools: Default::default(),
                     newest: Vec::new(),
-                    memories: Vec::new(),
                 });
             group.count += 1;
             group.held += usize::from(item.on_hold.is_some());
             if group.newest.len() < 2 {
-                group.newest.push(item.source_id.clone());
+                let line = item.content.lines().find(|line| !line.trim().is_empty());
+                group.newest.push(AiMemoryNewest {
+                    source_id: item.source_id.clone(),
+                    line: line.unwrap_or(&item.title).chars().take(300).collect(),
+                    held: item.on_hold.is_some(),
+                });
             }
-            if *project != MemoryProject::NoToolNote {
-                group.memories.push(item.source_id.clone());
-            }
-            for tool in sources.get(&item.source_id).into_iter().flatten() {
-                if !group.tools.contains(tool) {
-                    group.tools.push(tool.clone());
+            match noted_by.map_or(0, |all| all.len()) {
+                0 => {}
+                1 => {
+                    for tool in noted_by.into_iter().flatten() {
+                        *group.only.entry(tool.clone()).or_default() += 1;
+                    }
                 }
+                _ => group.both += 1,
             }
+            group.tools.extend(tools);
         }
     }
     let mut projects: Vec<_> = groups.into_values().collect();

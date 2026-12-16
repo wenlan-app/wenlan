@@ -4987,6 +4987,22 @@ export interface AiMemorySources {
   both: number;
   held: number;
   left_out: { reason: string; notes: number }[];
+  /** Every memory on the page, each counted once. */
+  total?: number;
+  /** Most memories first (UX-MEM-11). */
+  projects?: AiMemoryProject[];
+}
+
+export type MemoryProject = { named: string } | "codex_chats" | "no_project";
+
+export interface AiMemoryProject {
+  project: MemoryProject;
+  count: number;
+  held: number;
+  both: number;
+  only: Record<string, number>;
+  tools: string[];
+  newest: { source_id: string; line: string; held: boolean }[];
 }
 
 export type ToolNoteState =
@@ -5016,6 +5032,7 @@ export async function listMemoriesRich(
   limit?: number,
   held?: boolean,
   notedBy?: "several" | { only: string },
+  project?: MemoryProject,
 ): Promise<MemoryItem[]> {
   const memories = await invoke<MemoryItem[]>("list_memories_cmd", {
     domain: domain ?? null,
@@ -5024,6 +5041,7 @@ export async function listMemoriesRich(
     limit: limit ?? null,
     held: held ?? null,
     ...(notedBy !== undefined ? { notedBy } : {}),
+    ...(project !== undefined ? { project } : {}),
   });
   return withDomainArray(memories);
 }

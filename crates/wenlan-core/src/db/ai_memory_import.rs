@@ -119,6 +119,9 @@ pub struct LedgerRow {
     /// memory is the record); the row is kept so Undo still finds the point
     /// and the memory coming back is known, not new.
     pub gone: bool,
+    /// The project its folder was last seen to belong to (UX-MEM-11), for
+    /// when the folder is gone.
+    pub project: Option<String>,
 }
 
 /// Tool sources for each memory, including notes that have since gone away.
@@ -177,6 +180,7 @@ mod sources_tests {
             file: "file".into(),
             decided,
             gone,
+            project: None,
         };
         let rows = vec![
             row(
@@ -224,6 +228,8 @@ struct Stored {
     d: Decided,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     g: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    p: Option<String>,
 }
 
 pub(super) fn conflict_ledger_value(file: &str, source_id: &str) -> Result<String, WenlanError> {
@@ -234,6 +240,7 @@ pub(super) fn conflict_ledger_value(file: &str, source_id: &str) -> Result<Strin
             rule: HOLD_RULE,
         },
         g: false,
+        p: None,
     })
     .map_err(|e| WenlanError::Generic(format!("ai memory ledger: {e}")))
 }
@@ -416,6 +423,7 @@ impl MemoryDB {
                     file: stored.f,
                     decided: stored.d,
                     gone: stored.g,
+                    project: stored.p,
                 });
             }
         }
@@ -468,14 +476,34 @@ impl MemoryDB {
         file: &str,
         decided: &Decided,
     ) -> Result<(), WenlanError> {
-        self.set_ai_memory_row(key, file, decided, false).await
+        self.set_ai_memory_row(key, file, decided, false, None)
+            .await
     }
 
     /// Note whether the tool's copy still has one memory, keeping what was
     /// decided about it.
     pub async fn set_ai_memory_gone(&self, row: &LedgerRow, gone: bool) -> Result<(), WenlanError> {
-        self.set_ai_memory_row(&row.key, &row.file, &row.decided, gone)
+        self.set_ai_memory_row(&row.key, &row.file, &row.decided, gone, row.project.clone())
             .await
+    }
+
+    /// Note the project of each row in `projects`, by key. Only that is
+    /// written, so a decision made meanwhile stays.
+    pub async fn set_ai_memory_projects(
+        &self,
+        projects: &[(String, String)],
+    ) -> Result<(), WenlanError> {
+        let conn = self.conn.lock().await;
+        for (key, project) in projects {
+            conn.execute(
+                "UPDATE source_sync_state SET content_hash = json_set(content_hash, '$.p', ?3)
+                 WHERE source_id = ?1 AND file_path = ?2",
+                libsql::params![LEDGER, key.as_str(), project.as_str()],
+            )
+            .await
+            .map_err(db_err("ai memory project"))?;
+        }
+        Ok(())
     }
 
     async fn set_ai_memory_row(
@@ -484,11 +512,13 @@ impl MemoryDB {
         file: &str,
         decided: &Decided,
         gone: bool,
+        project: Option<String>,
     ) -> Result<(), WenlanError> {
         let value = serde_json::to_string(&Stored {
             f: file.to_string(),
             d: decided.clone(),
             g: gone,
+            p: project,
         })
         .map_err(|e| WenlanError::Generic(format!("ai memory ledger: {e}")))?;
         self.upsert_sync_state(LEDGER, key, 0, &value).await

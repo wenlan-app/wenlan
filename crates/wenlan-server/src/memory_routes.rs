@@ -2043,9 +2043,9 @@ pub async fn handle_list_memories(
             .await
             .map_err(|e| ServerError::Internal(e.to_string()))?;
         let of = crate::memory_detail_routes::memory_projects(&db, rows).await?;
-        memories.retain(|item| match of.get(&item.source_id) {
-            Some(projects) => projects.contains(project),
-            None => *project == wenlan_types::requests::MemoryProject::NoToolNote,
+        memories.retain(|item| {
+            of.of(&item.source_id, item.space.as_deref())
+                .contains_key(project)
         });
         memories.truncate(req.limit);
     }
