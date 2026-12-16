@@ -189,7 +189,8 @@ export function PluginDirectory({ rows, connectors, query, kind, onOpen }: {
   const chips = (all: number, toolsOf: readonly (readonly string[])[]) => {
     const counts = new Map<string, { id: string; count: number }>();
     for (const ids of toolsOf) for (const [name, id] of new Map(ids.map(id => [targetDisplayName(id), id]))) counts.set(name, { id, count: (counts.get(name)?.count ?? 0) + 1 });
-    const shownTool = tool !== null && counts.has(tool) ? tool : null;
+    // A chosen tool narrows the list only while there is another tool to choose.
+    const shownTool = tool !== null && counts.size > 1 && counts.has(tool) ? tool : null;
     // "All" is the pressed chip only while no tool narrows the list; one tool alone needs no Tools chip.
     return { shownTool, row: all > 0 && <ToolFilterChips all={all} everywhere={0} some={0} spaces={[]} place={shownTool === null ? ALL_PLACES : { kind: "some" }} onPlace={() => setTool(null)}
       tools={counts.size > 1 ? [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([name, { id, count }]) => ({ name, id, count })) : []}

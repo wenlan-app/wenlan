@@ -127,6 +127,9 @@ describe("plugin directory", () => {
     expect(screen.queryByText("Mail")).toBeNull();
     // "All" is not pressed while a tool narrows the list.
     expect(screen.getByRole("button", { name: /skillList.all 2/ })).toHaveAttribute("aria-pressed", "false");
+    // The chosen tool becomes the only one left: "All" is the pressed chip again.
+    rerender(<PluginDirectory rows={[]} connectors={[{ tool: "claudecode", name: "Drive" }]} query="" kind="connectors" />);
+    expect(screen.getByRole("button", { name: /skillList.all 1/ })).toHaveAttribute("aria-pressed", "true");
     // One tool only: the row stays, so the list starts where the other tabs' lists start, with nothing to choose.
     rerender(<PluginDirectory rows={[]} connectors={[{ tool: "codexcli", name: "Mail" }]} query="" kind="connectors" />);
     expect(container.querySelectorAll(".skills-list-filters button")).toHaveLength(1);
