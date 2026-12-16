@@ -21,7 +21,7 @@ describe("UX-SKILL-50: a waiting skill is worded plainly", () => {
   });
   it("says another tool saved a different version", () => {
     expect(skillSavedLines(t, proposal({ also_saved_by: ["codex"] }))).toEqual([
-      "From an AI tool on this computer.", "Another version of this skill is waiting. See changes shows it too, or leave this one out to bring it up.",
+      "From an AI tool on this computer.", "Another version of this skill is waiting too.",
     ]);
   });
   it("UX-SKILL-53: a tool's own different copy of a held skill is a copy that differs, and each other version says who made it", () => {

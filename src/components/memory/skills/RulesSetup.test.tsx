@@ -705,7 +705,7 @@ it("UX-SKILL-55: an AI tool's waiting skill is answered on its row, without open
   expect(buttons.map((button) => button.textContent)).toEqual(["Update in all tools", "See changes", "Leave it out"]);
   expect(within(row).queryByRole("button", { name: "Review" })).toBeNull();
   expect(row).toHaveTextContent("It adds a line that can run a command.");
-  expect(row).toHaveTextContent("Another version of this skill is waiting.");
+  expect(row).toHaveTextContent("Another version of this skill is waiting too.");
   expect(buttons[0]).toBeDisabled();
   expect(buttons[2]).toBeEnabled();
   resolvePreview({ status: "review_preview", proposal: {}, delivery: { token: "preview-token", files: [{ path: ".claude/skills/muse-delegate/SKILL.md", after: { permissions: "0600" } }], blocked: [], cleared_overrides: [] } });
@@ -726,8 +726,9 @@ it("UX-SKILL-55: a skill made from an older version can only be left out, and th
   });
   mount(<RulesSetupSettings onSkills />);
   const row = await needRow("Muse delegate: change suggested by an AI tool");
-  await within(row).findByText("Update in all tools is off: this was made from an older version of the skill and can't be applied anymore. You can leave it out.");
-  expect(within(row).getByRole("button", { name: "Update in all tools" })).toBeDisabled();
+  await within(row).findByText("Made from an older version of this skill, so it can't be applied anymore.");
+  expect(within(row).queryByRole("button", { name: "Update in all tools" })).toBeNull();
+  expect(within(row).getByRole("button", { name: "See changes" })).toBeEnabled();
   expect(within(row).getByRole("button", { name: "Leave it out" })).toBeEnabled();
   expect(within(row).queryByRole("button", { name: "Try again" })).toBeNull();
 });
@@ -754,7 +755,7 @@ it("UX-SKILL-55: a yes turned off as outdated stays off while it is checked agai
   await within(row).findByText(/can't be applied anymore/u);
   void client.refetchQueries({ queryKey: ["rules-skill-preview"] });
   await waitFor(() => expect(previews).toBe(3));
-  expect(yes).toBeDisabled();
+  expect(within(row).queryByRole("button", { name: "Update in all tools" })).toBeNull();
 });
 
 it("UX-SKILL-50: a held change says why it asks once, reads as an update, and keeps code and the other version in the same view", async () => {

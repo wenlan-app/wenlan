@@ -600,6 +600,8 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   const [keep, setKeep] = useState<SkillPreview | null>(null);
   const summary = skillSummary(proposal.files.find((file) => /(?:^|[\\/])SKILL\.md$/iu.test(file.path))?.text ?? proposal.files[0]?.text);
   const consequences = preview ? skillConsequences(t, i18n.resolvedLanguage, name, preview, update ? "rulesSetup.need.updates" : undefined) : undefined;
+  // "Update in all tools" already says each listed tool's copy is replaced; said in full under See changes.
+  const each = update ? [t("rulesSetup.need.skillReplacesEach"), t("rulesSetup.need.skillPermissionsEach")] : [];
   const toolScope = { kind: "tool" as const, tool: origin ?? "" };
   async function answer(action: PullbackAction | "keep_confirmed") {
     setBusy(true);
@@ -654,25 +656,25 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   // The three answers; on a row too narrow for them, "Use in all tools" and
   // "Claude Code only" read "All tools" and "This tool only".
   const answers = (allTools: string, toolOnly: string) => <>
-    {offersAll && <Button type="button" size="sm" variant="primary" disabled={busy || !preview} onClick={() => void answer("all_tools")}>{allTools}</Button>}
-    {item.answers.includes("tool_only") && origin && <Button type="button" size="sm" disabled={busy || loading || outdated} onClick={() => void answer("tool_only")}>{toolOnly}</Button>}
+    {offersAll && !outdated && <Button type="button" size="sm" variant="primary" disabled={busy || !preview} onClick={() => void answer("all_tools")}>{allTools}</Button>}
+    {item.answers.includes("tool_only") && origin && !outdated && <Button type="button" size="sm" disabled={busy || loading} onClick={() => void answer("tool_only")}>{toolOnly}</Button>}
     {agent && <Button type="button" size="sm" aria-expanded={open} onClick={onToggle}>{t(open ? "rulesSetup.need.hideChanges" : "rulesSetup.need.seeChanges")}</Button>}
     {item.answers.includes("dismiss") && <Button type="button" size="sm" variant="ghost" disabled={busy || (loading && !agent)} onClick={() => void answer("dismiss")}>{t("rulesSetup.need.leaveOut")}</Button>}
   </>;
   return (
     <Row rowKey={rowKey} titleId={titleId} title={skillProposalTitle(t, proposal)} open={open}
       extra={<>
-        {summary && <p className="rules-need-sub rules-need-summary">{summary}</p>}
+        {/* An AI tool's card stays short: what the skill does and the finer points are under See changes. */}
+        {summary && !agent && <p className="rules-need-sub rules-need-summary">{summary}</p>}
         {/* The changed-copy title names its source. Keep the list when it names additional tools. */}
         {(!proposal.changes || proposal.origin.kind !== "tool" || sameIn.length > 1) &&
           <FitText className="rules-need-sub rules-need-why" texts={[proposal.origin.kind === "agent" ? skillSavedLines(t, proposal).join(t("rulesSetup.need.sentenceGap")) : t("rulesSetup.need.whySkillFrom", { tool })]} />}
-        {proposal.origin.kind === "agent" && proposal.base_changed && <p className="rules-need-sub">{t("rulesSetup.need.skillBaseChanged", { agent: toolDisplayName(proposal.origin.agent) })}</p>}
         {agent && proposal.base_conflict && <p className="rules-need-sub">{t("rulesSetup.need.skillConflict")}</p>}
         {consequences?.reaches.length ? <FitText className="rules-need-sub rules-need-effect" texts={agent ? consequences.reaches.slice(0, 1) : consequences.reaches} /> : null}
-        {consequences?.lines.map((line) => <p key={line} className="rules-need-sub rules-need-effect">{line}</p>)}
+        {consequences?.lines.filter((line) => !agent || !each.includes(line)).map((line) => <p key={line} className="rules-need-sub rules-need-effect">{line}</p>)}
         {blocked && <FitText className="rules-need-sub rules-need-effect" texts={blocked} />}
         {offersAll && !loaded && (loading ? <p className="rules-need-sub" role="status">{t("rulesSetup.need.skillChecking")}</p>
-          : outdated ? <p className="rules-need-sub">{t("rulesSetup.need.skillOutdated", { button: yes })}</p>
+          : outdated ? <p className="rules-need-sub">{t("rulesSetup.need.skillOutdated")}</p>
           : <RulesReadState health={health === "stillBusy" ? health : "failed"} retry={() => void shared.refetch()}
             failed={t("rulesSetup.need.skillCheckFailed", { button: yes })} className="rules-need-sub" />)}
         {!agent && <button type="button" className="rules-need-link" aria-expanded={open} onClick={onToggle}>
@@ -691,6 +693,8 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
       {/* The skill as it reads, not as a diff: the lines above already say
           what each tool gets, so they are not listed again. */}
       {agent ? <article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
+        {proposal.origin.kind === "agent" && proposal.base_changed && <p className="rules-need-sub">{t("rulesSetup.need.skillBaseChanged", { agent: toolDisplayName(proposal.origin.agent) })}</p>}
+        {consequences?.lines.filter((line) => each.includes(line)).map((line) => <p key={line} className="rules-need-sub rules-need-effect">{line}</p>)}
         <SkillProposalDetails proposal={proposal} inRow />
       </article> : <RulesSetupDiffArea><article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
         {proposal.files.map((file) => <section key={file.path} className="rules-need-change">
