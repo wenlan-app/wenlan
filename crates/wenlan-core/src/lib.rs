@@ -63,6 +63,7 @@ pub mod llm_provider;
 pub mod maintenance;
 pub mod member_view;
 pub mod memory_projects;
+pub mod memory_topics;
 pub mod menubar;
 pub mod migrate_rename;
 pub mod migrations;

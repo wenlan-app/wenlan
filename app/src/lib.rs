@@ -2145,6 +2145,7 @@ pub fn run() {
             search::stop_ai_memory_import,
             search::undo_ai_memory_tool,
             search::follow_ai_memory_tool,
+            search::sort_memory_topics,
             search::tell_ai_memory_import,
             search::answer_thing_map_proposal,
             search::move_session_thing,

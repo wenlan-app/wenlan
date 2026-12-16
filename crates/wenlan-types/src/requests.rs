@@ -123,6 +123,14 @@ pub enum MemoryProject {
     NoProject,
 }
 
+/// Where a memory sits among the topics of a sorted project (UX-MEM-12).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryTopic {
+    Named(String),
+    NotFiledYet,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ListMemoriesRequest {
     #[serde(default)]
@@ -140,6 +148,9 @@ pub struct ListMemoriesRequest {
     pub noted_by: Option<NotedBy>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<MemoryProject>,
+    /// One topic of `project`, which it needs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topic: Option<MemoryTopic>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1317,6 +1328,7 @@ mod list_memories_confirmed_test {
             held: false,
             noted_by: None,
             project: None,
+            topic: None,
         };
         let s = serde_json::to_string(&req).unwrap();
         assert!(s.contains("\"confirmed\":false"), "got: {s}");
@@ -1332,6 +1344,7 @@ mod list_memories_confirmed_test {
             held: false,
             noted_by: None,
             project: None,
+            topic: None,
         };
         let s = serde_json::to_string(&req).unwrap();
         assert!(!s.contains("confirmed"), "got: {s}");

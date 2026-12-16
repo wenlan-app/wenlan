@@ -43,6 +43,7 @@ mod member_view;
 pub mod memory_detail_routes;
 pub mod memory_revision_routes;
 pub mod memory_routes;
+pub mod memory_topics;
 pub mod note_routes;
 pub mod onboarding_routes;
 pub mod original_routes;

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use crate::error::ServerError;
-use crate::route_registry::{get, TrackedRouter};
+use crate::route_registry::{get, post, TrackedRouter};
 use crate::state::{ServerState, SharedState};
 use axum::{
     extract::{Path, State},
@@ -16,6 +16,10 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route("/api/memory/{id}/whole", get(handle_get_memory_whole))
         .route("/api/memory/{id}/notes", get(handle_get_memory_notes))
         .route("/api/memory/noted-by", get(handle_get_ai_memory_sources))
+        .route(
+            "/api/memory/sort-topics",
+            post(crate::memory_topics::handle_sort_topics),
+        )
         .route("/api/memory/by-ids", get(handle_get_memories_by_ids))
 }
 
@@ -233,6 +237,50 @@ pub(crate) fn is_old_recap(source_id: &str) -> bool {
     source_id.starts_with("recap_")
 }
 
+/// Count one memory in a project or topic; they come newest first.
+fn add_to_group(
+    group: &mut wenlan_types::ai_memory_import::AiMemoryGroup,
+    item: &wenlan_types::memory::IndexedFileInfo,
+    sources: &std::collections::BTreeMap<String, std::collections::BTreeSet<String>>,
+) {
+    group.count += 1;
+    group.held += usize::from(item.on_hold.is_some());
+    // Two for each filter: what it can tell apart is the hold and which
+    // tools noted it.
+    let kind = |id: &str, held: bool| {
+        let tools = sources.get(id).filter(|tools| !tools.is_empty());
+        (
+            held,
+            tools.map(|tools| (tools.len() > 1, tools.first().filter(|_| tools.len() == 1))),
+        )
+    };
+    let this = kind(&item.source_id, item.on_hold.is_some());
+    let alike = group
+        .newest
+        .iter()
+        .filter(|newest| kind(&newest.source_id, newest.held) == this);
+    if alike.count() < 2 {
+        let line = item.content.lines().find(|line| !line.trim().is_empty());
+        group
+            .newest
+            .push(wenlan_types::ai_memory_import::AiMemoryNewest {
+                source_id: item.source_id.clone(),
+                line: line.unwrap_or(&item.title).chars().take(300).collect(),
+                held: item.on_hold.is_some(),
+            });
+    }
+    let noted_by = sources.get(&item.source_id);
+    match noted_by.map_or(0, |all| all.len()) {
+        0 => {}
+        1 => {
+            for tool in noted_by.into_iter().flatten() {
+                *group.only.entry(tool.clone()).or_default() += 1;
+            }
+        }
+        _ => group.both += 1,
+    }
+}
+
 pub async fn handle_get_ai_memory_sources(
     State(state): State<Arc<RwLock<ServerState>>>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
@@ -241,17 +289,14 @@ pub async fn handle_get_ai_memory_sources(
     use std::collections::BTreeMap;
     use wenlan_core::db::ai_memory_import::{ai_memory_left_out, ai_memory_sources};
     use wenlan_types::ai_memory_import::{
-        AiMemoryNewest, AiMemoryProject, AiMemorySourceTool, AiMemorySources,
+        AiMemoryGroup, AiMemoryProject, AiMemorySourceTool, AiMemorySources, AiMemoryTopic,
     };
-    use wenlan_types::requests::MemoryProject;
+    use wenlan_types::requests::{MemoryProject, MemoryTopic};
     require_person(&headers)?;
-    let db = {
-        state
-            .read()
-            .await
-            .db
-            .clone()
-            .ok_or(ServerError::DbNotInitialized)?
+    let (db, sorts) = {
+        let state = state.read().await;
+        let db = state.db.clone().ok_or(ServerError::DbNotInitialized)?;
+        (db, state.topic_sorts.clone())
     };
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     let rows = db
@@ -278,61 +323,49 @@ pub async fn handle_get_ai_memory_sources(
     let held = list.iter().filter(|item| item.on_hold.is_some()).count();
     let total = list.len();
     let of = memory_projects(&db, rows.clone()).await?;
+    let homes = db
+        .memory_topic_homes()
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?;
     let mut groups = BTreeMap::<MemoryProject, AiMemoryProject>::new();
+    let mut topics = BTreeMap::<MemoryProject, BTreeMap<MemoryTopic, AiMemoryGroup>>::new();
     // Newest first, as the list comes.
     for item in &list {
-        let noted_by = sources.get(&item.source_id);
         for (project, tools) in of.of(&item.source_id, item.space.as_deref()) {
-            let group = groups
+            if let Some(homes) = homes.get(&project) {
+                let topic = crate::memory_topics::topic_of(homes, &item.source_id);
+                let topics = topics.entry(project.clone()).or_default();
+                add_to_group(topics.entry(topic).or_default(), item, &sources);
+            }
+            let entry = groups
                 .entry(project.clone())
                 .or_insert_with(|| AiMemoryProject {
-                    project: project.clone(),
-                    count: 0,
-                    held: 0,
-                    both: 0,
-                    only: BTreeMap::new(),
+                    sort: sorts.of(&project),
+                    project,
+                    group: AiMemoryGroup::default(),
                     tools: Default::default(),
-                    newest: Vec::new(),
+                    topics: Vec::new(),
                 });
-            group.count += 1;
-            group.held += usize::from(item.on_hold.is_some());
-            // Two for each filter: what it can tell apart is the hold and
-            // which tools noted it.
-            let kind = |id: &str, held: bool| {
-                let tools = sources.get(id).filter(|tools| !tools.is_empty());
-                (
-                    held,
-                    tools
-                        .map(|tools| (tools.len() > 1, tools.first().filter(|_| tools.len() == 1))),
-                )
-            };
-            let this = kind(&item.source_id, item.on_hold.is_some());
-            let alike = group
-                .newest
-                .iter()
-                .filter(|newest| kind(&newest.source_id, newest.held) == this);
-            if alike.count() < 2 {
-                let line = item.content.lines().find(|line| !line.trim().is_empty());
-                group.newest.push(AiMemoryNewest {
-                    source_id: item.source_id.clone(),
-                    line: line.unwrap_or(&item.title).chars().take(300).collect(),
-                    held: item.on_hold.is_some(),
-                });
-            }
-            match noted_by.map_or(0, |all| all.len()) {
-                0 => {}
-                1 => {
-                    for tool in noted_by.into_iter().flatten() {
-                        *group.only.entry(tool.clone()).or_default() += 1;
-                    }
-                }
-                _ => group.both += 1,
-            }
-            group.tools.extend(tools);
+            add_to_group(&mut entry.group, item, &sources);
+            entry.tools.extend(tools);
         }
     }
     let mut projects: Vec<_> = groups.into_values().collect();
-    projects.sort_by_key(|group| std::cmp::Reverse(group.count));
+    for project in &mut projects {
+        project.topics = topics
+            .remove(&project.project)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|(topic, group)| AiMemoryTopic { topic, group })
+            .collect();
+        project.topics.sort_by_key(|topic| {
+            (
+                topic.topic == MemoryTopic::NotFiledYet,
+                std::cmp::Reverse(topic.group.count),
+            )
+        });
+    }
+    projects.sort_by_key(|project| std::cmp::Reverse(project.group.count));
     let memories: BTreeMap<String, Vec<String>> = list
         .into_iter()
         .filter_map(|item| {

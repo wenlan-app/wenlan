@@ -3071,6 +3071,7 @@ pub(crate) fn build_list_request(
         held,
         noted_by: None,
         project: None,
+        topic: None,
     }
 }
 

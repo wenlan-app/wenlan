@@ -8,7 +8,7 @@ import { i18n } from "../../i18n";
 import { RECENT_PAGES_STORAGE_KEY } from "../../lib/recentPages";
 import { RECENT_SPACES_STORAGE_KEY } from "../../lib/recentSpaces";
 import type { Page, SearchResult, Space } from "../../lib/tauri";
-import { createPageDraft, getPage, getAiMemoryImport, getAiMemorySources, listMemoriesRich, publishPageDraft, searchPages, updatePageDraft } from "../../lib/tauri";
+import { createPageDraft, getPage, getAiMemoryImport, getAiMemorySources, listMemoriesRich, publishPageDraft, searchPages, sortMemoryTopics, updatePageDraft } from "../../lib/tauri";
 import { clearPendingPairingCode } from "../../lib/pairingLink";
 import Main from "./Main";
 import { editorViewFromTextbox, installCodeMirrorDomPolyfills, replaceDocument } from "./editor/editorTestUtils";
@@ -102,6 +102,7 @@ vi.mock("../../lib/tauri", () => ({
   listMemoriesRich: vi.fn().mockResolvedValue([]),
   agentDisplayName: (tool: string) => tool,
   getAiMemoryImport: vi.fn().mockResolvedValue(undefined),
+  sortMemoryTopics: vi.fn().mockResolvedValue({ done: 0, total: 30 }),
   getAiMemorySources: vi.fn().mockResolvedValue({ tools: [], memories: {}, both: 0, held: 0, left_out: [] }),
   startAiMemoryImport: vi.fn(),
   getMemoryStats: vi.fn().mockResolvedValue({ total: 0, new_today: 0, confirmed: 0, domains: [] }),
@@ -662,6 +663,48 @@ describe("Main search", () => {
     expect(screen.getByRole("button", { name: "By project" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(screen.getByRole("button", { name: /^garden\s*4 memories/ }));
     await waitFor(() => expect(listMemoriesRich).toHaveBeenCalledWith(undefined, undefined, undefined, 4, false, undefined, { named: "garden" }));
+  });
+
+  it("UX-MEM-12 sorts a project into topics and opens one", async () => {
+    vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [{ tool: "codex", memories: 3 }], ready: true, import: { at: 1, last_at: 1, counts: {} as never, by_tool: [], brought_in: [{ tool: "codex", memories: 3 }], stopped: [] } });
+    const group = (count: number, only: number, line?: string) => ({ count, held: 0, both: count - only, only: { codex: only }, newest: line ? [{ source_id: line, line, held: false }] : [] });
+    const sources = (shop: object) => ({ tools: [{ tool: "codex", tool_name: "Codex", folder: "/notes", only: 24 }], memories: {}, both: 6, held: 0, left_out: [], projects: [{ project: { named: "shop" }, tools: ["codex"], ...group(30, 24), ...shop }, { project: { named: "garden" }, tools: [], ...group(19, 19) }] });
+    const show = async (shop: object) => {
+      vi.mocked(getAiMemorySources).mockResolvedValue(sources(shop));
+      await queryClient.invalidateQueries({ queryKey: ["memories", "sources"] });
+    };
+    vi.mocked(getAiMemorySources).mockResolvedValue(sources({}));
+    vi.mocked(listMemoriesRich).mockClear();
+    const { queryClient } = renderMain({ initialView: { kind: "settings", section: "memories" } });
+    fireEvent.click(await screen.findByRole("button", { name: "By project" }));
+    // Too few memories for topics.
+    fireEvent.click(screen.getByRole("button", { name: /^garden/ }));
+    expect(screen.queryByRole("button", { name: "Sort into topics" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "All projects" }));
+    fireEvent.click(screen.getByRole("button", { name: /^shop/ }));
+    vi.mocked(getAiMemorySources).mockResolvedValue(sources({ sort: { done: 10, total: 30 } }));
+    fireEvent.click(screen.getByRole("button", { name: "Sort into topics" }));
+    expect(await screen.findByText(/10 of 30 memories sorted/)).toBeInTheDocument();
+    expect(sortMemoryTopics).toHaveBeenCalledWith({ named: "shop" });
+    await show({ sort: { done: 0, total: 30, problem: "no_model" } });
+    expect(await screen.findByRole("button", { name: "Choose an AI" })).toBeInTheDocument();
+    // "Not filed yet" stays last, whatever its size.
+    await show({ topics: [{ topic: { named: "Tills" }, ...group(8, 8, "Till two sticks") }, { topic: { named: "Opening hours" }, ...group(2, 2) }, { topic: "not_filed_yet", ...group(20, 14) }] });
+    const tiles = () => screen.getAllByRole("listitem").map((item) => item.textContent);
+    await waitFor(() => expect(tiles()).toEqual(["Tills8 memoriesTill two sticks", "Opening hours2 memories", "Not filed yet20 memories"]));
+    fireEvent.click(screen.getByRole("button", { name: /^Tills/ }));
+    await waitFor(() => expect(listMemoriesRich).toHaveBeenCalledWith(undefined, undefined, undefined, 8, false, undefined, { named: "shop" }, { named: "Tills" }));
+    expect(screen.queryByRole("button", { name: "All projects" })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "All topics in shop" }));
+    fireEvent.click(screen.getByRole("button", { name: "From more than one tool (6)" }));
+    expect(tiles()).toEqual(["Not filed yet6 memories"]);
+    // Sorting again asks first.
+    vi.mocked(sortMemoryTopics).mockClear();
+    fireEvent.click(screen.getByRole("button", { name: "Sort again" }));
+    const ask = await screen.findByRole("alertdialog");
+    expect(sortMemoryTopics).not.toHaveBeenCalled();
+    fireEvent.click(within(ask).getByRole("button", { name: "Sort again" }));
+    await waitFor(() => expect(sortMemoryTopics).toHaveBeenCalledTimes(1));
   });
 
   it("UX-MEM-10 searches all memories instead of the newest 200", async () => {

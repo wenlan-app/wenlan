@@ -29,12 +29,12 @@
 use std::collections::{HashMap, HashSet};
 
 use wenlan_core::ai_memory_import::{
-    self as gates, Candidate, CandidateKind, FoundMemory, ImportCounts, MatchItem, MemoryTool,
+    self as gates, ask, Candidate, CandidateKind, FoundMemory, ImportCounts, MatchItem, MemoryTool,
     Verdict,
 };
 use wenlan_core::db::ai_memory_import::{AiMemoryImport, Decided, LedgerRow};
 use wenlan_core::db::MemoryDB;
-use wenlan_core::llm_provider::{LlmProvider, LlmRequest};
+use wenlan_core::llm_provider::LlmProvider;
 use wenlan_core::read_scope::ReadScope;
 use wenlan_types::requests::StoreMemoryRequest;
 use wenlan_types::session_context::TranscriptRoots;
@@ -1080,29 +1080,6 @@ fn point_request(memory: &FoundMemory, space: WriteSpaceTarget) -> StoreMemoryRe
         structured_fields: None,
         retrieval_cue: None,
         said: None,
-    }
-}
-
-async fn ask(model: &dyn LlmProvider, prompt: String, label: &str) -> Option<String> {
-    match model
-        .generate(LlmRequest {
-            system_prompt: Some(
-                "You sort an AI tool's memories for a person's knowledge base, keeping only what you are sure of. Answer with JSON only."
-                    .into(),
-            ),
-            user_prompt: prompt,
-            max_tokens: 3_000,
-            temperature: 0.0,
-            label: Some(label.into()),
-            timeout_secs: Some(300),
-        })
-        .await
-    {
-        Ok(text) => Some(text),
-        Err(error) => {
-            tracing::warn!("[ai-memory] {label} call failed: {error}");
-            None
-        }
     }
 }
 

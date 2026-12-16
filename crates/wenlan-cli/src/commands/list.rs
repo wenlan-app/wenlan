@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! `wenlan memories [--limit N] [--type X] [--pending] [--held] [--project NAME]`: POST /api/memory/list.
-//! `wenlan memories --by-project`: GET /api/memory/noted-by.
+//! `wenlan memories --by-project` and `--project NAME --topics`: GET /api/memory/noted-by.
 
 use anyhow::{Context, Result};
-use wenlan_types::ai_memory_import::{AiMemoryProject, AiMemorySources};
-use wenlan_types::requests::MemoryProject;
+use wenlan_types::ai_memory_import::{AiMemoryProject, AiMemorySources, MIN_MEMORIES_TO_SORT};
+use wenlan_types::requests::{MemoryProject, MemoryTopic};
 use wenlan_types::responses::ListMemoriesResponse;
 
 use crate::client::{build_list_request, WenlanClient};
@@ -20,6 +20,7 @@ pub async fn run(
     pending: bool,
     held: bool,
     project: Option<String>,
+    topic: Option<String>,
 ) -> Result<()> {
     anyhow::ensure!(
         limit > 0,
@@ -31,13 +32,13 @@ pub async fn run(
     let in_project = project.is_some();
     let mut resp = match project {
         Some(name) => {
-            let project = named_project(&client.memory_sources().await?.projects, &name)?;
-            client
-                .list_project(
-                    build_list_request(ask, memory_type, unconfirmed, held),
-                    project,
-                )
-                .await?
+            let sources = client.memory_sources().await?;
+            let project = named_project(&sources.projects, &name)?;
+            let mut req = build_list_request(ask, memory_type, unconfirmed, held);
+            req.topic = topic
+                .map(|topic| named_topic(project, &topic))
+                .transpose()?;
+            client.list_project(req, project.project.clone()).await?
         }
         None => client.list(ask, memory_type, unconfirmed, held).await?,
     };
@@ -72,6 +73,77 @@ pub async fn run_by_project(
     Ok(())
 }
 
+/// One project's topics (UX-MEM-12).
+pub async fn run_topics(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    quiet: bool,
+    project: &str,
+) -> Result<()> {
+    let sources = client.memory_sources().await?;
+    let project = named_project(&sources.projects, project)?;
+    if quiet {
+        return Ok(());
+    }
+    match format {
+        ResolvedFormat::Json => print_json(&project.topics)?,
+        ResolvedFormat::Table => print!("{}", topics_text(project)),
+    }
+    Ok(())
+}
+
+fn topic_label(topic: &MemoryTopic) -> &str {
+    match topic {
+        MemoryTopic::Named(name) => name,
+        MemoryTopic::NotFiledYet => "Not filed yet",
+    }
+}
+
+fn named_topic(project: &AiMemoryProject, name: &str) -> Result<MemoryTopic> {
+    let wanted = name.trim().to_lowercase();
+    project
+        .topics
+        .iter()
+        .map(|topic| &topic.topic)
+        .find(|topic| topic_label(topic).to_lowercase() == wanted)
+        .cloned()
+        .with_context(|| {
+            let project = project_label(&project.project);
+            format!("No topic called \"{name}\" in {project}. Run `wenlan memories --project \"{project}\" --topics` to see them.")
+        })
+}
+
+fn topics_text(project: &AiMemoryProject) -> String {
+    use std::fmt::Write;
+    let name = project_label(&project.project);
+    if project.topics.is_empty() {
+        if let Some(sort) = project.sort.as_ref().filter(|sort| sort.problem.is_none()) {
+            return format!(
+                "{name} is being sorted into topics: {} of {} memories so far.\n",
+                sort.done, sort.total
+            );
+        }
+        if project.group.count < MIN_MEMORIES_TO_SORT {
+            return format!("{name} has too few memories for topics: {}, and they need {MIN_MEMORIES_TO_SORT}. See them with `wenlan memories --project \"{name}\"`.\n", project.group.count);
+        }
+        return format!("{name} is not sorted into topics yet. To sort it, run `wenlan open`, go to Settings, Memories, By project, open it and press Sort into topics.\n");
+    }
+    let mut out = format!("{name}: {} memories by topic\n", project.group.count);
+    for topic in &project.topics {
+        let _ = writeln!(
+            out,
+            "  {:>5}  {}",
+            topic.group.count,
+            topic_label(&topic.topic)
+        );
+    }
+    let _ = writeln!(
+        out,
+        "See one with `wenlan memories --project \"{name}\" --topic <name>`."
+    );
+    out
+}
+
 fn project_label(project: &MemoryProject) -> &str {
     match project {
         MemoryProject::Named(name) => name,
@@ -82,25 +154,21 @@ fn project_label(project: &MemoryProject) -> &str {
 
 /// The project printed as `name`; a folder called like one of the other
 /// groups comes before that group.
-fn named_project(projects: &[AiMemoryProject], name: &str) -> Result<MemoryProject> {
+fn named_project<'a>(projects: &'a [AiMemoryProject], name: &str) -> Result<&'a AiMemoryProject> {
     let wanted = name.trim().to_lowercase();
     let mut found: Vec<_> = projects
         .iter()
-        .map(|group| &group.project)
-        .filter(|project| project_label(project).to_lowercase() == wanted)
+        .filter(|group| project_label(&group.project).to_lowercase() == wanted)
         .collect();
-    found.sort_by_key(|project| {
+    found.sort_by_key(|group| {
         (
-            !matches!(project, MemoryProject::Named(_)),
-            project_label(project) != name.trim(),
+            !matches!(group.project, MemoryProject::Named(_)),
+            project_label(&group.project) != name.trim(),
         )
     });
-    found
-        .first()
-        .map(|project| (*project).clone())
-        .with_context(|| {
-            format!("No project called \"{name}\". Run `wenlan memories --by-project` to see them.")
-        })
+    found.first().copied().with_context(|| {
+        format!("No project called \"{name}\". Run `wenlan memories --by-project` to see them.")
+    })
 }
 
 fn projects_text(sources: &AiMemorySources) -> String {
@@ -119,7 +187,7 @@ fn projects_text(sources: &AiMemorySources) -> String {
         let _ = write!(
             out,
             "  {:>5}  {}",
-            group.count,
+            group.group.count,
             project_label(&group.project)
         );
         if !tools.is_empty() {
@@ -130,7 +198,7 @@ fn projects_text(sources: &AiMemorySources) -> String {
     if sources
         .projects
         .iter()
-        .map(|group| group.count)
+        .map(|group| group.group.count)
         .sum::<usize>()
         > sources.total
     {
@@ -187,8 +255,9 @@ fn table_text(resp: &ListMemoriesResponse, more: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{named_project, projects_text, run, table_text};
-    use wenlan_types::requests::MemoryProject;
+    use super::{named_project, named_topic, projects_text, run, table_text, topics_text};
+    use wenlan_types::ai_memory_import::AiMemoryProject;
+    use wenlan_types::requests::{MemoryProject, MemoryTopic};
     use wenlan_types::responses::ListMemoriesResponse;
 
     #[tokio::test]
@@ -202,6 +271,7 @@ mod tests {
             None,
             false,
             false,
+            None,
             None,
         )
         .await
@@ -255,9 +325,34 @@ mod tests {
             projects_text(&sources),
             "7 memories by project\n      5  No project\n      2  Shop (Codex)\nSee one with `wenlan memories --project <name>`.\n"
         );
-        let found = |name| named_project(&sources.projects, name);
+        let sources: wenlan_types::ai_memory_import::AiMemorySources = sources;
+        let found =
+            |name| named_project(&sources.projects, name).map(|group| group.project.clone());
         assert_eq!(found("shop").unwrap(), MemoryProject::Named("Shop".into()));
         assert_eq!(found("no project").unwrap(), MemoryProject::NoProject);
         assert!(found("x").unwrap_err().to_string().contains("--by-project"));
+    }
+
+    #[test]
+    fn ux_mem_12_topics_print_under_the_name_that_opens_them() {
+        let group = |topic: serde_json::Value, count: usize| serde_json::json!({"topic": topic, "count": count, "held": 0, "newest": [], "both": 0, "only": {}});
+        let mut project: AiMemoryProject = serde_json::from_value(serde_json::json!({
+            "project": {"named": "Shop"}, "count": 24, "held": 0, "tools": [], "newest": [],
+            "both": 0, "only": {},
+            "topics": [group(serde_json::json!({"named": "Tills"}), 20), group("not_filed_yet".into(), 4)]
+        }))
+        .unwrap();
+        assert_eq!(
+            topics_text(&project),
+            "Shop: 24 memories by topic\n     20  Tills\n      4  Not filed yet\nSee one with `wenlan memories --project \"Shop\" --topic <name>`.\n"
+        );
+        let found = |name| named_topic(&project, name);
+        assert_eq!(found("tills").unwrap(), MemoryTopic::Named("Tills".into()));
+        assert_eq!(found("not filed yet").unwrap(), MemoryTopic::NotFiledYet);
+        assert!(found("x").unwrap_err().to_string().contains("--topics"));
+        project.topics.clear();
+        assert!(topics_text(&project).contains("`wenlan open`"));
+        project.group.count = 19;
+        assert!(topics_text(&project).contains("too few"));
     }
 }

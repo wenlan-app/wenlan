@@ -93,6 +93,7 @@ pub struct ServerState {
     /// Port of this daemon's bound listener for loopback durable workers.
     pub bound_port: u16,
     pub db: Option<Arc<MemoryDB>>,
+    pub topic_sorts: Arc<crate::memory_topics::TopicSorts>,
     /// One-way, human-readable projection of the daemon-owned Space Brief.
     /// `None` disables projection without affecting the authoritative DB state.
     pub brief_status_root: Option<PathBuf>,
@@ -233,6 +234,7 @@ impl Default for ServerState {
             runtime_instance_id: uuid::Uuid::new_v4().to_string(),
             bound_port: 0,
             db: None,
+            topic_sorts: Arc::default(),
             brief_status_root: None,
             brief_projection_lock: Arc::new(Mutex::new(())),
             outbox_drain_lock: Arc::new(Mutex::new(())),

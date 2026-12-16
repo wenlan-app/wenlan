@@ -2116,6 +2116,7 @@ pub async fn list_memories_cmd(
     held: Option<bool>,
     noted_by: Option<requests::NotedBy>,
     project: Option<requests::MemoryProject>,
+    topic: Option<requests::MemoryTopic>,
 ) -> Result<Vec<MemoryItem>, String> {
     let client = daemon_client(&state).await;
     let daemon_req = requests::ListMemoriesRequest {
@@ -2126,6 +2127,7 @@ pub async fn list_memories_cmd(
         held: held.unwrap_or(false),
         noted_by,
         project,
+        topic,
     };
     // The filters by AI tool and by project are the person's own reads.
     let own = daemon_req.noted_by.is_some() || daemon_req.project.is_some();
@@ -7391,6 +7393,16 @@ pub async fn follow_ai_memory_tool(
 ) -> Result<wenlan_types::ai_memory_import::AiMemoryImportSummary, String> {
     let client = { state.read().await.client.clone() };
     client.follow_ai_memory_tool(&tool).await
+}
+
+/// The person has a project's memories sorted into topics (UX-MEM-12).
+#[tauri::command]
+pub async fn sort_memory_topics(
+    state: tauri::State<'_, State>,
+    project: requests::MemoryProject,
+) -> Result<wenlan_types::ai_memory_import::MemoryTopicSort, String> {
+    let client = { state.read().await.client.clone() };
+    client.sort_memory_topics(project).await
 }
 
 /// Move a conversation between things (UX-THING-1): into `to_thing_id`, or
