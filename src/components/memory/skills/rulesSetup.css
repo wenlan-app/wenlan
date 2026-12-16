@@ -101,7 +101,7 @@
 .rules-setup-diff .rules-setup-diff-group li[data-change="removed"][data-whole] { text-decoration: none; }
 /* A long changed line shows its changed words in place. */
 .rules-setup-diff-group li del { color: var(--mem-text-secondary); text-decoration: line-through; }
-.rules-setup-diff-group li ins { border-radius: 3px; background: color-mix(in srgb, var(--mem-accent-sage) 22%, transparent); text-decoration: none; }
+.rules-setup-diff-group li ins { border-radius: var(--mem-r-4); background: color-mix(in srgb, var(--mem-accent-sage) 22%, transparent); text-decoration: none; }
 .rules-setup-plain-text { margin: 0; padding: 8px 12px 8px 30px; border-radius: var(--mem-radius-md); background: var(--mem-detail-surface-raised); color: var(--mem-text); font: 13px/1.5 var(--mem-font-body); list-style: disc; overflow-wrap: anywhere; }
 .rules-setup-diff [data-code="true"] { white-space: pre; overflow-x: auto; overflow-wrap: normal; }
 .rules-setup-exact-skill { display: grid; gap: 8px; min-width: 0; }
