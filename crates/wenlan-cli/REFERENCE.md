@@ -12,6 +12,8 @@ When `WENLAN_BUNDLE_DIR` is unset or empty, discovery starts with the current ex
 
 `WENLAN_MCP_BIN` names the `wenlan-mcp` to start instead. It is for tests, which point it at a stand-in; when set, that path is started as given and the sibling is not looked for.
 
+`WENLAN_MCP_IN_TERMINAL` is set by the CLI on the `wenlan-mcp` child it starts for these commands, and never by an AI tool's own MCP server. It tells the child that its receipt is printed in a terminal, so the Open and Undo lines are written for someone already at a prompt. It is internal process wiring, not a user configuration setting.
+
 ## Tray helper, start and stop signaling
 
 `WENLAN_TRAY_STOP_URL` is set by the tray process on CLI child commands. `wenlan service stop` uses this URL as the health endpoint to identify the daemon instance that owns that tray, so stopping one custom instance does not signal the default daemon. It is internal process wiring, not a user configuration setting.

@@ -629,7 +629,7 @@ async fn t8_forget_roundtrip() {
         .mount(&deleted_mock)
         .await;
 
-    let deleted_server = make_server(deleted_client);
+    let deleted_server = make_server(deleted_client.with_in_terminal(true));
     let deleted_result = deleted_server
         .forget_impl("mem_xyz")
         .await
@@ -637,8 +637,17 @@ async fn t8_forget_roundtrip() {
 
     let deleted_text = text_of(&deleted_result);
     assert_eq!(
-        deleted_text,
-        "Memory forgotten: it is out of search and pages, and can be restored"
+        deleted_text.split_once("\nUndo ").map(|(said, command)| (
+            said,
+            command.ends_with(&format!(
+                "wenlan undo {}",
+                wenlan_types::undo::undo_code("memory", "mem_xyz", 0)
+            ))
+        )),
+        Some((
+            "Memory forgotten: it is out of search and pages, and can be restored",
+            true
+        ))
     );
 
     let (missing_mock, missing_client) = setup().await;

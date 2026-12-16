@@ -5,6 +5,7 @@ import { useTranslation } from "react-i18next";
 import { ArrowRight, NotePencil, ShieldCheck } from "@phosphor-icons/react";
 import type { TFunction } from "i18next";
 import {
+  listHeldSkills,
   listAgentActivity,
   listAgents,
   type AgentActivityItem,
@@ -18,6 +19,7 @@ import ActivitySetAside from "./activity/ActivitySetAside";
 import "./activity/activityVisual.css";
 import "./activity/KnowledgeCheck.css";
 import { Select } from "./settings/primitives";
+import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 
 const KnowledgeCheck = lazy(() => import("./activity/KnowledgeCheck"));
 
@@ -25,6 +27,8 @@ interface ActivityFeedProps {
   onNavigateMemory: (sourceId: string) => void;
   onOpenReview?: (reviewId?: string) => void;
   onOpenPage?: (id: string) => void;
+  onOpenSkill?: (name: string) => void;
+  onOpenRules?: () => void;
   /** Navigates to Settings, Intelligence from the Now section's models line. */
   onOpenIntelligence?: () => void;
   /** What home held, where there is no home (UX-HOME-8). */
@@ -60,6 +64,7 @@ function accentColor(action: string): string {
       return "var(--mem-accent-warm)"; // destructive
     case "page_create":
     case "page_grow":
+    case "page_update":
     case "page_attach":
       return "var(--mem-accent-page)"; // knowledge compilation
     case "steep":
@@ -166,6 +171,8 @@ function localizedSteepHeadline(detail: string, t: TFunction, language: string):
 
 function naturalLanguage(item: AgentActivityItem, t: TFunction, language: string): string {
   const count = item.memory_titles.length;
+  const pageTitle = item.opens?.find((target) => target.kind === "page")?.title;
+  const detail = jsonRecord(item.detail);
 
   switch (item.action) {
     case "read":
@@ -201,6 +208,8 @@ function naturalLanguage(item: AgentActivityItem, t: TFunction, language: string
       // Page title carried in `detail` (pages aren't in the memories table,
       // so the title lookup in list_agent_activity won't find them).
       return t("activity.natural.pageGrow");
+    case "page_update":
+      return t("activity.natural.pageUpdate");
     case "page_create":
       return count > 0
         ? t("activity.natural.pageCreateWithMemories", { count })
@@ -244,12 +253,24 @@ function naturalLanguage(item: AgentActivityItem, t: TFunction, language: string
       return t("activity.natural.contradictionDismiss");
     case "skill_read":
     case "skill_reported": {
-      const title = stringField(jsonRecord(item.detail), "page_title");
+      const title = pageTitle ?? stringField(detail, "page_title");
       const key = item.action === "skill_read" ? "skillRead" : "skillReported";
       return title
         ? t(`activity.natural.${key}`, { title: truncate(title, 40) })
         : t(`activity.natural.${key}Untitled`);
     }
+    case "page_read":
+      return pageTitle || stringField(detail, "page_title")
+        ? t("activity.natural.pageRead", { title: truncate(pageTitle ?? stringField(detail, "page_title")!, 40) })
+        : t("activity.natural.pageReadUntitled");
+    case "held_skill_read": {
+      const name = stringField(detail, "skill_name");
+      return name
+        ? t("activity.natural.heldSkillRead", { name: truncate(name, 40) })
+        : t("activity.natural.heldSkillReadUntitled");
+    }
+    case "personal_rules_read":
+      return t("activity.natural.personalRulesRead");
     default:
       // A detail written as JSON is for the program, never for a person.
       return language.startsWith("en") && item.detail && !jsonRecord(item.detail)
@@ -281,7 +302,8 @@ function sentenceCaseForLocale(s: string, language: string): string {
 function extractPageTitle(detail: string | null): string | null {
   if (!detail) return null;
   const m = detail.match(/"([^"]+)"/);
-  return m ? m[1] : null;
+  if (m) return m[1];
+  return detail.match(/^title=(.+), sources=\d+$/)?.[1] ?? null;
 }
 
 /// Short, human-readable label for the action — used in filter pills and as
@@ -302,6 +324,8 @@ function actionLabel(action: string, t: TFunction): string {
       return t("activity.actions.pageCreate");
     case "page_grow":
       return t("activity.actions.pageGrow");
+    case "page_update":
+      return t("activity.actions.pageUpdate");
     case "page_attach":
       return t("activity.actions.pageAttach");
     case "page_skip_user_edited":
@@ -327,7 +351,12 @@ function actionLabel(action: string, t: TFunction): string {
     case "contradiction_dismiss":
       return t("activity.actions.contradictionDismiss");
     case "skill_read":
-      return t("activity.actions.skillRead");
+    case "personal_rules_read":
+      return t("activity.actions.rulesRead");
+    case "held_skill_read":
+      return t("activity.actions.heldSkillRead");
+    case "page_read":
+      return t("activity.actions.pageRead");
     case "skill_reported":
       return t("activity.actions.skillReported");
     default:
@@ -349,10 +378,44 @@ function groupActivities(items: AgentActivityItem[]): [TimeGroup, AgentActivityI
   return order.filter((g) => groups.has(g)).map((g) => [g, groups.get(g)!]);
 }
 
-// Parse comma-separated memory_ids string into array
-function parseMemoryIds(memoryIds: string | null): string[] {
-  if (!memoryIds) return [];
-  return memoryIds.split(",").map((s) => s.trim()).filter(Boolean);
+const foldableReadActions = new Set([
+  "skill_read",
+  "page_read",
+  "held_skill_read",
+  "personal_rules_read",
+]);
+
+function readItemKey(item: AgentActivityItem): string | null {
+  const target = item.opens?.find((open) => open.kind === "page");
+  if (target) return `page:${target.id}`;
+  const detail = jsonRecord(item.detail);
+  const title = stringField(detail, "page_title");
+  if (title) return `page-title:${title}`;
+  const skill = stringField(detail, "skill_name");
+  if (skill) return `skill:${skill}`;
+  return item.action === "personal_rules_read" ? "rules" : null;
+}
+
+function foldReadEvents(
+  items: AgentActivityItem[],
+  sameTool: (a: string, b: string) => boolean,
+): AgentActivityItem[] {
+  const folded: AgentActivityItem[] = [];
+  for (const item of items) {
+    const previous = folded[folded.length - 1];
+    const key = readItemKey(item);
+    if (
+      previous &&
+      foldableReadActions.has(item.action) &&
+      previous.action === item.action &&
+      key !== null &&
+      readItemKey(previous) === key &&
+      sameTool(previous.agent_name, item.agent_name) &&
+      Math.abs(previous.timestamp - item.timestamp) <= 60
+    ) continue;
+    folded.push(item);
+  }
+  return folded;
 }
 
 // ── Filter dropdown ───────────────────────────────────────────────────
@@ -397,6 +460,8 @@ export default function ActivityFeed({
   onNavigateMemory,
   onOpenReview,
   onOpenPage,
+  onOpenSkill,
+  onOpenRules,
   onOpenIntelligence,
   lead,
 }: ActivityFeedProps) {
@@ -409,6 +474,13 @@ export default function ActivityFeed({
     staleTime: 30000,
   });
   const activities = activityQuery.data ?? [];
+  const hasHeldSkillReads = activities.some((item) => item.action === "held_skill_read");
+  const { data: heldSkills = [] } = useQuery({
+    queryKey: HELD_SKILLS_KEY,
+    queryFn: listHeldSkills,
+    enabled: hasHeldSkillReads,
+    retry: false,
+  });
 
   // Connected Agents — used to resolve friendly display names. User overrides
   // here always beat the built-in KNOWN_CLIENTS registry.
@@ -481,12 +553,13 @@ export default function ActivityFeed({
   const actions = useMemo(() => {
     const counts = new Map<string, number>();
     for (const a of activities) {
-      counts.set(a.action, (counts.get(a.action) ?? 0) + 1);
+      const label = actionLabel(a.action, t);
+      counts.set(label, (counts.get(label) ?? 0) + 1);
     }
     return [...counts.entries()]
       .sort((a, b) => b[1] - a[1])
-      .map(([name]) => name);
-  }, [activities]);
+      .map(([label]) => label);
+  }, [activities, t]);
 
   // Reset filters if their selected value no longer appears in the feed
   // (e.g., paginated out after a refetch).
@@ -508,9 +581,10 @@ export default function ActivityFeed({
 
   const visibleActivities = activities.filter((a) => {
     if (agentFilter && !sameTool(a.agent_name, agentFilter)) return false;
-    if (actionFilter && a.action !== actionFilter) return false;
+    if (actionFilter && actionLabel(a.action, t) !== actionFilter) return false;
     return true;
   });
+  const foldedActivities = foldReadEvents(visibleActivities, sameTool);
 
   const pageTitle = (
     <h1
@@ -614,7 +688,7 @@ export default function ActivityFeed({
     );
   }
 
-  const grouped = groupActivities(visibleActivities);
+  const grouped = groupActivities(foldedActivities);
 
   const agentLabelForMessage = agentFilter
     ? resolveAgentDisplayName(agentFilter, connectedAgents)
@@ -622,11 +696,11 @@ export default function ActivityFeed({
   const emptyReason = actionFilter
     ? agentLabelForMessage
       ? t("activity.empty.noActionFrom", {
-          action: actionLabel(actionFilter, t).toLocaleLowerCase(i18n.language),
+          action: actionFilter.toLocaleLowerCase(i18n.language),
           agent: agentLabelForMessage,
         })
       : t("activity.empty.noAction", {
-          action: actionLabel(actionFilter, t).toLocaleLowerCase(i18n.language),
+          action: actionFilter.toLocaleLowerCase(i18n.language),
         })
     : agentLabelForMessage
       ? t("activity.empty.noAgent", { agent: agentLabelForMessage })
@@ -654,7 +728,7 @@ export default function ActivityFeed({
               label={t("activity.filters.action")}
               items={actions}
               selected={actionFilter}
-              renderLabel={(action) => actionLabel(action, t)}
+              renderLabel={(label) => label}
               onSelect={setActionFilter}
             />
           )}
@@ -726,6 +800,10 @@ export default function ActivityFeed({
                 index={i}
                 connectedAgents={connectedAgents}
                 onNavigateMemory={onNavigateMemory}
+                onOpenPage={onOpenPage}
+                onOpenSkill={onOpenSkill}
+                onOpenRules={onOpenRules}
+                heldSkillNames={heldSkills.map((skill) => skill.name)}
               />
             ))}
           </div>
@@ -751,18 +829,44 @@ function ActivityEntry({
   index,
   connectedAgents,
   onNavigateMemory,
+  onOpenPage,
+  onOpenSkill,
+  onOpenRules,
+  heldSkillNames,
 }: {
   item: AgentActivityItem;
   index: number;
   connectedAgents: import("../../lib/tauri").AgentConnection[];
   onNavigateMemory: (sourceId: string) => void;
+  onOpenPage?: (id: string) => void;
+  onOpenSkill?: (name: string) => void;
+  onOpenRules?: () => void;
+  heldSkillNames: string[];
 }) {
   const { t, i18n } = useTranslation();
   const color = accentColor(item.action);
-  const memoryIds = parseMemoryIds(item.memory_ids);
-  const isPageEvent =
-    item.action === "page_create" || item.action === "page_grow";
-  const pageTitle = isPageEvent ? extractPageTitle(item.detail) : null;
+  const isPageEvent = ["page_create", "page_grow", "page_update"].includes(item.action);
+  const pageTarget = item.opens?.find((target) => target.kind === "page");
+  const pageTitle = isPageEvent ? (pageTarget?.title ?? extractPageTitle(item.detail)) : null;
+  const detail = jsonRecord(item.detail);
+  const sentencePageTarget = isPageEvent ? undefined : pageTarget;
+  const skillName = item.action === "held_skill_read" ? stringField(detail, "skill_name") : null;
+  const heldSkillIsAvailable = !!skillName && heldSkillNames.includes(skillName);
+  const memoryOpens = item.opens?.filter((target) => target.kind === "memory") ?? [];
+  const memoryEntries: { title: string; id?: string }[] = [
+    ...memoryOpens,
+    ...item.memory_titles
+      .filter((title) => !memoryOpens.some((target) => target.title === title))
+      .map((title) => ({ title })),
+  ];
+  const openRead = item.action === "personal_rules_read"
+    ? onOpenRules
+    : item.action === "held_skill_read" && heldSkillIsAvailable && onOpenSkill
+      ? () => onOpenSkill(skillName!)
+      : sentencePageTarget && onOpenPage
+        ? () => onOpenPage(sentencePageTarget.id)
+        : undefined;
+  const PageTag = pageTarget && onOpenPage ? "button" : "span";
   const agentDisplay = resolveAgentDisplayName(item.agent_name, connectedAgents);
 
   return (
@@ -811,7 +915,10 @@ function ActivityEntry({
         </div>
 
         {/* Action phrase — the sentence the user reads first. */}
-        <span
+        {openRead ? <button
+          type="button"
+          className="mem-activity-open-text"
+          onClick={openRead}
           style={{
             fontFamily: "var(--mem-font-body)",
             fontSize: "14px",
@@ -821,7 +928,17 @@ function ActivityEntry({
           }}
         >
           {sentenceCaseForLocale(naturalLanguage(item, t, i18n.language), i18n.language)}
-        </span>
+        </button> : <span
+          style={{
+            fontFamily: "var(--mem-font-body)",
+            fontSize: "14px",
+            fontWeight: 500,
+            color: "var(--mem-text)",
+            lineHeight: 1.4,
+          }}
+        >
+          {sentenceCaseForLocale(naturalLanguage(item, t, i18n.language), i18n.language)}
+        </span>}
 
         {/* Agent attribution — secondary. Shows the friendly display name
             (e.g. "Claude Code") while the filter still matches the canonical
@@ -857,13 +974,15 @@ function ActivityEntry({
             distilled-bg so it's unmistakable amongst the grey memory pills. */}
         {pageTitle && (
           <div className="flex flex-wrap gap-1.5" style={{ marginTop: 4 }}>
-            <span
+            <PageTag
               className="inline-flex items-center gap-2 rounded-full"
+              {...(pageTarget && onOpenPage ? { type: "button", onClick: () => onOpenPage(pageTarget.id) } : {})}
               style={{
                 padding: "5px 12px 5px 10px",
                 backgroundColor: "var(--mem-distilled-bg)",
                 border: "1px solid var(--mem-accent-page)",
                 boxShadow: "0 0 12px var(--mem-shimmer-color)",
+                ...(pageTarget && onOpenPage ? { cursor: "pointer" } : {}),
               }}
             >
               <span
@@ -892,28 +1011,27 @@ function ActivityEntry({
               >
                 {truncate(displayTitle(pageTitle), 48)}
               </span>
-            </span>
+            </PageTag>
           </div>
         )}
 
         {/* Memory title pills — the source memories that drove the action.
             For page events these are the seed memories. */}
-        {item.memory_titles.length > 0 && (
+        {memoryEntries.length > 0 && (
           <div className="flex flex-wrap gap-1.5" style={{ marginTop: 2 }}>
-            {item.memory_titles.map((title, ti) => {
-              const memId = memoryIds[ti];
+            {memoryEntries.map(({ title, id: memId }, ti) => {
+              const MemoryTitle = memId ? "button" : "span";
               return (
-                <button
+                <MemoryTitle
                   key={ti}
-                  onClick={memId ? () => onNavigateMemory(memId) : undefined}
-                  className="rounded-full px-2.5 py-0.5 transition-colors duration-150"
+                  {...(memId ? { type: "button", onClick: () => onNavigateMemory(memId) } : {})}
+                  className={memId ? "rounded-full px-2.5 py-0.5 transition-colors duration-150 cursor-pointer" : "rounded-full px-2.5 py-0.5"}
                   style={{
                     fontFamily: "var(--mem-font-body)",
                     fontSize: "11px",
                     color: "var(--mem-text-secondary)",
                     backgroundColor: "var(--mem-surface)",
                     border: "1px solid var(--mem-border)",
-                    cursor: memId ? "pointer" : "default",
                   }}
                   onMouseEnter={(e) => {
                     if (memId) {
@@ -927,7 +1045,7 @@ function ActivityEntry({
                   }}
                 >
                   {truncate(displayTitle(title), 50)}
-                </button>
+                </MemoryTitle>
               );
             })}
           </div>

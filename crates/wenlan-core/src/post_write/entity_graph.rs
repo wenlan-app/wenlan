@@ -53,6 +53,7 @@ pub async fn create_entity(
         .await?;
     if !created {
         return Ok(WriteResult {
+            version: None,
             basis_confirm: None,
             id,
             attached_to: None,
@@ -134,6 +135,7 @@ pub async fn create_entity(
     }
 
     Ok(WriteResult {
+        version: None,
         basis_confirm: None,
         id,
         attached_to: None,
@@ -201,6 +203,7 @@ pub async fn create_relation_with_span(
         {
             if let Some((existing_id, _)) = existing.into_iter().find(|(_, t)| t == rt) {
                 return Ok(WriteResult {
+                    version: None,
                     basis_confirm: None,
                     id: existing_id,
                     attached_to: None,
@@ -338,6 +341,7 @@ pub async fn create_relation_with_span(
     }
 
     Ok(WriteResult {
+        version: None,
         basis_confirm: None,
         id,
         attached_to: None,
@@ -424,6 +428,7 @@ pub async fn add_observation(
     }
 
     Ok(WriteResult {
+        version: None,
         basis_confirm: None,
         id,
         attached_to: None,

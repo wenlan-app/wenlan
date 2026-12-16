@@ -52,6 +52,7 @@ import { HoldReason } from "./HoldReason";
 import "./memoryDetailReading.css";
 
 interface MemoryDetailProps {
+  onGone?: () => void;
   onRegisterFlush?: (flush: (() => Promise<boolean>) | null) => void;
   sourceId: string;
   onBack: () => void;
@@ -139,6 +140,7 @@ function displayTitle(content: string, title: string | null | undefined, fallbac
 
 export default function MemoryDetail({
   onRegisterFlush,
+  onGone,
   sourceId,
   onBack,
   onNavigateEntity,
@@ -192,6 +194,8 @@ export default function MemoryDetail({
     data: fetchedMemory,
     isError: memoryLoadFailed,
     isPending: memoryPending,
+    isFetching: memoryFetching,
+    isSuccess: memorySuccess,
   } = useQuery({
     queryKey: ["memoryDetail", sourceId],
     queryFn: () => getMemoryDetail(sourceId),
@@ -201,6 +205,9 @@ export default function MemoryDetail({
   const lastMemory = useRef(fetchedMemory);
   if (fetchedMemory) lastMemory.current = fetchedMemory;
   const memory = fetchedMemory ?? (lastMemory.current?.source_id === sourceId ? lastMemory.current : null);
+  useEffect(() => {
+    if (memorySuccess && !memoryFetching && fetchedMemory === null && !lastMemory.current) onGone?.();
+  }, [memorySuccess, memoryFetching, fetchedMemory, onGone]);
 
   const { data: memoryNotesData, isPending: memoryNotesPending, error: memoryNotesError } = useQuery({
     queryKey: ["memories", "notes", sourceId],

@@ -312,40 +312,93 @@ pub async fn page_write_permit(
     })
 }
 
-/// Blank activity detail that names a page but carries no page id.
-///
-/// `agent_activity` is `id, timestamp, agent_name, action, memory_ids, query,
-/// detail` -- no page reference anywhere, and `memory_ids` holds memory ids.
-/// Four write sites format a page title straight into the free-text `detail`
-/// (`post_write.rs` x3, `post_ingest.rs` x1), so by the time a reader asks, the
-/// title is a sentence and the identity that would let `page_visibility` rule on
-/// it is gone.
-///
-/// There is nothing to key the decision on, so the only fail-closed answer is to
-/// refuse the whole sentence rather than guess which page it names. The prefix
-/// test is `page_`, not an enumerated list of the four actions, so an action
-/// added later is covered by default rather than leaking until someone
-/// remembers to extend a match arm.
-///
-/// **Coarse on purpose, and it takes no grant.** A reader holding a marker loses
-/// the detail line too, because "which page is this about" is not a question the
-/// row can answer -- no grant can be applied to an unidentified subject. The
-/// alternative considered was a `page_id` column plus a migration nulling
-/// historical `detail`; it was rejected because it destroys existing activity
-/// text and still leaves every row written before it shipped.
-///
-/// Inert at generation 0, like the other four operations.
+/// Blank page activity detail after cutover and remove page opens that the
+/// request's grant cannot see in full. Historical detail is still ambiguous,
+/// even when a matching page can be found, so it remains conservatively blanked.
+/// Inert at generation 0, like the other operations.
 pub async fn redact_page_activity_detail(
     db: &MemoryDB,
+    grant: &TruthGrant,
     mut rows: Vec<wenlan_types::memory::AgentActivityRow>,
 ) -> Result<Vec<wenlan_types::memory::AgentActivityRow>, WenlanError> {
     if db.truth_cutover_generation().await? < 1 {
         return Ok(rows);
     }
+    let mut ids: Vec<String> = rows
+        .iter()
+        .flat_map(|row| row.opens.iter())
+        .filter(|item| item.kind == wenlan_types::memory::ActivityOpenKind::Page)
+        .map(|item| item.id.clone())
+        .collect();
+    for row in &rows {
+        if matches!(
+            row.action.as_str(),
+            "page_read" | "skill_read" | "skill_reported"
+        ) {
+            ids.extend(
+                row.memory_ids
+                    .as_deref()
+                    .unwrap_or_default()
+                    .split(',')
+                    .map(str::trim)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned),
+            );
+        }
+    }
+    let mut possible_page_ids = Vec::new();
+    for row in &rows {
+        if matches!(
+            row.action.as_str(),
+            "page_create" | "page_update" | "page_grow"
+        ) {
+            if let Some(id) = row
+                .memory_ids
+                .as_deref()
+                .and_then(|ids| ids.split(',').next())
+                .map(str::trim)
+            {
+                if !id.is_empty() {
+                    possible_page_ids.push(id.to_owned());
+                }
+            }
+        }
+    }
+    let page_ids = db.existing_browse_page_ids(&possible_page_ids).await?;
+    ids.extend(page_ids);
+    let visibility = db.page_visibility(grant, &ids).await?;
+    let hidden: std::collections::HashSet<String> = ids
+        .iter()
+        .filter(|id| visibility.get(*id) != Some(&Visibility::Full))
+        .cloned()
+        .collect();
     for row in &mut rows {
+        if !hidden.is_empty() {
+            let has_hidden_id = row
+                .memory_ids
+                .as_deref()
+                .unwrap_or_default()
+                .split(',')
+                .any(|id| hidden.contains(id.trim()));
+            if let Some(ids) = &row.memory_ids {
+                let retained = ids
+                    .split(',')
+                    .filter(|id| !hidden.contains(id.trim()))
+                    .collect::<Vec<_>>()
+                    .join(",");
+                row.memory_ids = (!retained.is_empty()).then_some(retained);
+            }
+            if matches!(row.action.as_str(), "skill_read" | "skill_reported") && has_hidden_id {
+                row.detail = None;
+            }
+        }
         if row.action.starts_with("page_") {
             row.detail = None;
         }
+        row.opens.retain(|item| {
+            item.kind != wenlan_types::memory::ActivityOpenKind::Page
+                || visibility.get(&item.id) == Some(&Visibility::Full)
+        });
     }
     Ok(rows)
 }

@@ -370,9 +370,11 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "status": "removed",
             "id": "rule0123456789abcdef",
+            "text": "Ship on Tuesdays",
             "page_id": "page_1",
             "page_title": "Rules I saved — Clinic",
-            "message": "Removed."
+            "message": "Removed.",
+            "sent_to": [{"tool": "Claude Code"}]
         })))
         .mount(&mock)
         .await;
@@ -476,7 +478,7 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
     assert_eq!(card.items[0].from, "Claude Code chat");
     assert!(card.items[0].sent_to.is_empty());
 
-    // 2. remove_rule omits `after` when unknown.
+    // 2. remove_rule names the removed rule without an `after` line.
     let removed = client
         .call_tool(
             "remove_rule",
@@ -489,13 +491,13 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
     let card: UpdatedCard =
         serde_json::from_value(removed["result"]["_meta"]["wenlan/updated"].clone()).unwrap();
     assert_eq!(card.items[0].kind, UpdatedKind::Rule);
-    assert_eq!(
-        card.items[0].title,
-        "Removed a rule from Rules I saved — Clinic"
-    );
+    assert_eq!(card.items[0].title, "Ship on Tuesdays");
     assert_eq!(card.items[0].after, None);
     assert!(!card.items[0].waiting);
-    assert!(card.items[0].sent_to.is_empty());
+    assert_eq!(
+        removed["result"]["content"].as_array().unwrap().last().unwrap()["text"].as_str().unwrap(),
+        "Wenlan · rule removed\n\"Ship on Tuesdays\" · from Rules I saved — Clinic\n  sent to: ✓ Claude Code"
+    );
 
     // 3. save_skill is a proposal: it waits for the person and reaches no tool yet.
     let skill = client
@@ -519,6 +521,9 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
     assert_eq!(card.items[0].title, "meeting-notes");
     assert!(card.items[0].waiting);
     assert!(card.items[0].sent_to.is_empty());
+    // The reply gives the Skills page link once, on the receipt's Open line.
+    let said = skill["result"]["content"].to_string();
+    assert_eq!(said.matches("/#/skills").count(), 1, "{said}");
 
     // 4. propose_personal_rules produces one Rule item per proposed change,
     // and the plan is still one thing to answer.
@@ -731,11 +736,15 @@ async fn ux_chat_16_updated_plain_text_describes_only_the_change() {
     let summary = blocks[1]["text"].as_str().unwrap();
     assert_eq!(
         summary,
-        "Wenlan · 1 thing updated\nRule: Ship on Tuesdays\n  now: Ship on Tuesdays\n  from: Claude Code chat"
+        &format!(
+            "Wenlan · rule created\n\"Ship on Tuesdays\" · Space: Clinic\n  Open {}/#/page/page_1",
+            mock.uri()
+        )
     );
     // Tool chips print only when a reply names the tools that got the change.
     let mut item =
         crate::updated::UpdatedItem::new(UpdatedKind::Rule, "Ship on Tuesdays", "Claude Code chat");
+    item.action = Some("created".into());
     item.sent_to = vec![
         crate::updated::UpdatedToolTarget {
             tool: "Claude Code".into(),
@@ -748,7 +757,7 @@ async fn ux_chat_16_updated_plain_text_describes_only_the_change() {
     ];
     assert_eq!(
         crate::updated::format_updated_text(&UpdatedCard::new(vec![item])),
-        "Wenlan · 1 thing updated\nRule: Ship on Tuesdays\n  sent to: ✓ Claude Code, ! Codex needs review\n  from: Claude Code chat"
+        "Wenlan · rule created\n\"Ship on Tuesdays\"\n  sent to: ✓ Claude Code, ! Codex needs review"
     );
     let lower = summary.to_lowercase();
     for forbidden in [
@@ -757,7 +766,6 @@ async fn ux_chat_16_updated_plain_text_describes_only_the_change() {
         "render",
         "widget",
         "rule0123",
-        "page_1",
     ] {
         assert!(
             !lower.contains(forbidden),
@@ -838,7 +846,7 @@ async fn ux_chat_15_a_change_that_waits_or_changed_nothing_is_not_called_updated
         .unwrap()
         .to_string();
     assert!(
-        text.starts_with("Wenlan · 1 thing waits for your OK\n"),
+        text.starts_with("Wenlan · rule waits for your OK\n"),
         "{text}"
     );
     assert!(
@@ -981,10 +989,10 @@ async fn ux_chat_15_a_rule_kept_from_ai_tools_or_a_pending_change_is_never_claim
     let card: UpdatedCard =
         serde_json::from_value(removed["result"]["_meta"]["wenlan/updated"].clone()).unwrap();
     assert!(card.items[0].waiting);
-    assert_eq!(
-        card.items[0].title,
-        "Remove a rule from Rules I saved — Clinic"
-    );
+    assert_eq!(card.items[0].title, "a rule from Rules I saved — Clinic");
+    assert!(last_text(&removed).starts_with(
+        "Wenlan · rule removal waits for your OK\na rule from Rules I saved — Clinic"
+    ));
     assert!(!last_text(&removed).contains("Removed"));
 
     // A write that landed on a page already there may have changed nothing.
@@ -1015,7 +1023,7 @@ async fn ux_chat_15_a_rule_kept_from_ai_tools_or_a_pending_change_is_never_claim
             .unwrap_or_else(|e| panic!("{e}: {proposed}"));
     assert!(card.items[0].waiting);
     assert!(
-        last_text(&proposed).starts_with("Wenlan · 1 thing waits for your OK\n"),
+        last_text(&proposed).starts_with("Wenlan · page waits for your OK\n"),
         "{proposed}"
     );
 

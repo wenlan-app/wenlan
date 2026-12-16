@@ -10,6 +10,9 @@ pub const MAX_SAVED_SKILL_FILE_BYTES: usize = 256 * 1024;
 pub const MAX_SAVED_SKILL_BYTES: usize = 512 * 1024;
 pub const PENDING_SKILLS_COMMAND: &str = crate::rulesync::TO_REVIEW_COMMAND;
 
+/// What a save says when the skill already held exactly that text.
+pub const SKILL_UNCHANGED: &str = "Already the same as the saved skill; nothing changed.";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct SaveSkillRequest {

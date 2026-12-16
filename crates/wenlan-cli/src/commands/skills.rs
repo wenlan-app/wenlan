@@ -11,7 +11,7 @@ use clap::{Args, Subcommand, ValueEnum};
 #[cfg(test)]
 use wenlan_types::held_skills::HeldSkillSummary;
 use wenlan_types::held_skills::{HeldSkillScope, HeldSkillStore, HeldSkillsList, SkillSetBy};
-use wenlan_types::rulesync::TO_REVIEW_COMMAND;
+use wenlan_types::receipt::{UpdatedItem, UpdatedToolState, UpdatedToolTarget};
 use wenlan_types::rulesync_skill::{
     SaveSkillRequest, SaveSkillResult, SavedSkillFile, SavedSkillScope, SavedSkillTool,
     SkillDeliveryPreview, SkillHold, SkillProposal, SkillProposalChanges, SkillProposalOrigin,
@@ -201,7 +201,14 @@ pub async fn run_skills(
                 .await
                 .map_err(terminal_error)?;
             show(format, quiet, &undone, |result| {
-                format!("Keep in {} only: {}\n", result.kept_only_tool, result.name)
+                let mut item = skill_receipt(
+                    &result.name,
+                    Some("sharing stopped"),
+                    &[],
+                    client.base_url(),
+                );
+                item.scope = Some(format!("only in {}", result.kept_only_tool));
+                format!("{}\n", super::receipt::text(vec![item]))
             })
         }
         SkillsCmd::Share { name } => {
@@ -214,7 +221,9 @@ pub async fn run_skills(
                 .share_skill(name.trim())
                 .await
                 .map_err(terminal_error)?;
-            show(format, quiet, &shared, skill_share_result_for_a_person)
+            show(format, quiet, &shared, |v| {
+                skill_share_result_for_a_person(v, client.base_url())
+            })
         }
         SkillsCmd::Search { query, warnings } => {
             let query = query.join(" ");
@@ -270,6 +279,20 @@ pub async fn run_skills(
         SkillsCmd::Save(args) => {
             let local = personal_skill_client(client)?;
             let request = skill_save_request(args).map_err(terminal_error)?;
+            // Only the receipt's "created" or "updated" depends on this.
+            let action = if !quiet && format == ResolvedFormat::Table {
+                local.held_skills_as_person().await.ok().map(|held| {
+                    if held.skills.iter().any(|skill| {
+                        skill.name == request.name && is_saved_skill_store(skill.store)
+                    }) {
+                        "updated"
+                    } else {
+                        "created"
+                    }
+                })
+            } else {
+                None
+            };
             let saved = local
                 .save_personal_skill(&request)
                 .await
@@ -278,7 +301,9 @@ pub async fn run_skills(
                 matches!(saved, SaveSkillResult::Saved { .. }),
                 "Wenlan returned a proposal instead of saving your skill."
             );
-            show(format, quiet, &saved, saved_skill_result_for_a_person)
+            show(format, quiet, &saved, |v| {
+                saved_skill_result_for_a_person(v, client.base_url(), action)
+            })
         }
         SkillsCmd::Pending
         | SkillsCmd::Review {
@@ -344,13 +369,36 @@ fn require_undo_share_terminal(
     Ok(())
 }
 
+fn skill_receipt(name: &str, action: Option<&str>, tools: &[String], base: &str) -> UpdatedItem {
+    let mut item = wenlan_types::receipt::skill_saved(
+        name,
+        action,
+        false,
+        "Terminal",
+        &super::receipt::opener(base),
+    );
+    item.sent_to = tools
+        .iter()
+        .map(|tool| UpdatedToolTarget {
+            tool: tool.clone(),
+            state: UpdatedToolState::UpToDate,
+        })
+        .collect();
+    item
+}
+
 fn skill_share_result_for_a_person(
     result: &wenlan_types::skill_registry::SkillShareResult,
+    base: &str,
 ) -> String {
     format!(
-        "{} is in {}. Run `wenlan rules status` for delivery details. Undo: wenlan skills undo-share {}\n",
-        one_line(&result.name),
-        tool_names(&result.tools),
+        "{}\nRun `wenlan rules status` for delivery details. Undo: wenlan skills undo-share {}\n",
+        super::receipt::text(vec![skill_receipt(
+            &result.name,
+            Some("shared"),
+            &result.tools,
+            base
+        )]),
         one_line(&result.name)
     )
 }
@@ -753,6 +801,10 @@ pub(super) async fn review_saved_skill(
         skill_review_for_a_person(&proposal, delivery.as_ref())
     );
     let held_change = is_held_change(&proposal);
+    // A delivery card is about a skill Wenlan already has.
+    let receipt_changed = proposal.twin.is_some()
+        || proposal.changes.is_some()
+        || matches!(proposal.origin, SkillProposalOrigin::Delivery { .. });
     // What "Use the newer one everywhere" did, and how to undo it.
     let twin_note = (accept && proposal.twin.is_some() && scope == Some(proposal.scope))
         .then(|| twin_used_line(&proposal));
@@ -823,10 +875,18 @@ pub(super) async fn review_saved_skill(
             format!("Left out the change to {}.\n", one_line(name))
         });
     }
-    if let Some(note) = twin_note {
-        return show(format, quiet, &result, |_| note.clone());
-    }
-    show(format, quiet, &result, saved_skill_result_for_a_person)
+    show(format, quiet, &result, |v| {
+        let action = if receipt_changed {
+            "updated"
+        } else {
+            "created"
+        };
+        let mut out = saved_skill_result_for_a_person(v, client.base_url(), Some(action));
+        if let Some(note) = twin_note {
+            out.push_str(&note);
+        }
+        out
+    })
 }
 
 /// "Now using the newer Eli5 in Claude Code and Codex. Restore brings back the older one."
@@ -1212,10 +1272,50 @@ fn pending_skills_for_a_person(pending: &SkillProposalsResponse) -> String {
     out
 }
 
-fn saved_skill_result_for_a_person(result: &SaveSkillResult) -> String {
+fn saved_skill_result_for_a_person(
+    result: &SaveSkillResult,
+    base: &str,
+    action: Option<&str>,
+) -> String {
     match result {
         SaveSkillResult::Saved { name, delivery, .. } => {
-            let mut out = format!("Saved {}.\n", one_line(name));
+            let unchanged = delivery.as_ref().is_some_and(|d| {
+                d.message
+                    .starts_with(wenlan_types::rulesync_skill::SKILL_UNCHANGED)
+            });
+            let mut out = if unchanged {
+                String::new() // The message below says nothing changed.
+            } else {
+                let mut item = skill_receipt(name, action, &[], base);
+                if let Some(report) = delivery {
+                    // A sync can report unrelated files. Count this skill once per tool.
+                    for target in PERSONAL_TARGETS {
+                        let blocked = report.blocked.iter().any(|line| {
+                            let path = line
+                                .split_once(": ")
+                                .map_or(line.as_str(), |(path, _)| path);
+                            target
+                                .skill_roots()
+                                .any(|root| Path::new(path).starts_with(Path::new(root).join(name)))
+                        });
+                        let state = if blocked {
+                            UpdatedToolState::NeedsReview
+                        } else if target.skill_roots().any(|root| {
+                            let file = Path::new(root).join(name).join("SKILL.md");
+                            report.written.iter().any(|path| Path::new(path) == file)
+                        }) {
+                            UpdatedToolState::UpToDate
+                        } else {
+                            continue;
+                        };
+                        item.sent_to.push(UpdatedToolTarget {
+                            tool: target.tool.display_name().into(),
+                            state,
+                        });
+                    }
+                }
+                format!("{}\n", super::receipt::text(vec![item]))
+            };
             if let Some(delivery) = delivery {
                 out.push_str(&format!("{}\n", printable(&delivery.message)));
                 for path in &delivery.blocked {
@@ -1224,9 +1324,8 @@ fn saved_skill_result_for_a_person(result: &SaveSkillResult) -> String {
             }
             out
         }
-        SaveSkillResult::Proposed { proposal, .. } => skill_proposal_summary(proposal),
-        SaveSkillResult::ReviewPreview { proposal, delivery } => {
-            skill_review_for_a_person(proposal, Some(delivery))
+        SaveSkillResult::Proposed { .. } | SaveSkillResult::ReviewPreview { .. } => {
+            unreachable!("only completed saves and dismissals are shown")
         }
         SaveSkillResult::Dismissed { name } => {
             format!("Dismissed the proposal for {}.\n", one_line(name))
@@ -1686,12 +1785,21 @@ fn local_for_a_person(found: &LocalSkillsResponse) -> String {
     out
 }
 
-fn install_result_for_a_person(result: &SkillInstallResult) -> String {
-    let mut out = match result.tools.len() {
-        0 => "Kept in Wenlan. No AI tool found on this computer yet.\n".to_string(),
-        1 => "Installed for 1 AI tool:\n".to_string(),
-        count => format!("Installed for {count} AI tools:\n"),
-    };
+fn install_result_for_a_person(result: &SkillInstallResult, base: &str) -> String {
+    let mut out = format!(
+        "{}\n",
+        super::receipt::text(vec![skill_receipt(
+            &result.skill.name,
+            Some("installed"),
+            &[],
+            base
+        )])
+    );
+    if result.tools.is_empty() {
+        out.push_str("Kept in Wenlan. No AI tool found on this computer yet.\n");
+    } else {
+        out.push_str("Copied to:\n");
+    }
     for path in &result.tools {
         out.push_str(&format!("  {}\n", one_line(path)));
     }
@@ -1705,11 +1813,24 @@ fn install_result_for_a_person(result: &SkillInstallResult) -> String {
     out
 }
 
-fn import_result_for_a_person(result: &SkillImportResult) -> String {
-    let mut out = match result.imported.len() {
-        0 => String::new(),
-        1 => "Took in 1 skill.\n".to_string(),
-        count => format!("Took in {count} skills.\n"),
+fn import_result_for_a_person(result: &SkillImportResult, base: &str) -> String {
+    let items = result
+        .imported
+        .iter()
+        .map(|name| {
+            // One tool is the one it came from: nothing was sent.
+            let tools = result
+                .now_in
+                .get(name)
+                .filter(|tools| tools.len() > 1)
+                .map_or(&[][..], Vec::as_slice);
+            skill_receipt(name, Some("saved"), tools, base)
+        })
+        .collect::<Vec<_>>();
+    let mut out = if items.is_empty() {
+        String::new()
+    } else {
+        format!("{}\n", super::receipt::text(items))
     };
     // Which tools hold each one now, as read back from their folders.
     for name in &result.imported {
@@ -1721,7 +1842,7 @@ fn import_result_for_a_person(result: &SkillImportResult) -> String {
             [] => format!("{} is in Wenlan, but no AI tool has it yet. Run `wenlan rules status` to see why.\n", one_line(name)),
             // One tool is the one it came from: nothing was copied.
             [only] => format!("{} is still only in {only}. Run `wenlan rules status` to see why.\n", one_line(name)),
-            tools => format!("{} is now in {}.\n", one_line(name), tools.join(", ")),
+            _ => String::new(),
         });
     }
     for (name, reason) in &result.failed {
@@ -1865,7 +1986,9 @@ async fn install(
         scope,
     };
     let result = client.install_skill_as_person(&request).await?;
-    show(format, quiet, &result, install_result_for_a_person)
+    show(format, quiet, &result, |v| {
+        install_result_for_a_person(v, client.base_url())
+    })
 }
 
 async fn import(
@@ -1928,15 +2051,27 @@ async fn import(
         println!("Copying to your AI tools. This can take up to half a minute…");
     }
     let result = client.import_local_skills_as_person(taken).await?;
-    show(format, quiet, &result, import_result_for_a_person)
+    show(format, quiet, &result, |v| {
+        import_result_for_a_person(v, client.base_url())
+    })
 }
 
-fn removed_for_a_person(removed: &SkillRemoveResponse) -> String {
+fn removed_for_a_person(removed: &SkillRemoveResponse, base: &str) -> String {
     let name = one_line(&removed.removed);
-    let mut out = match removed.undo_id {
-        Some(_) => format!("Removed {name}.\n"),
-        None => format!("Removed {name}. Your own folders were left alone.\n"),
-    };
+    let mut item = skill_receipt(&name, Some("removed"), &[], base);
+    if let Some(id) = &removed.undo_id {
+        item.set_undo(
+            &super::receipt::opener(base),
+            wenlan_types::undo::undo_code("rules", id, 0),
+        );
+    }
+    let mut out = format!("{}\n", super::receipt::text(vec![item]));
+    if removed.undo_id.is_none() && removed.folders.is_empty() {
+        out.push_str("Your own folders were left alone.\n");
+    }
+    if !removed.folders.is_empty() {
+        out.push_str("Removed from:\n");
+    }
     for folder in &removed.folders {
         out.push_str(&format!("  {}\n", one_line(folder)));
     }
@@ -1945,9 +2080,6 @@ fn removed_for_a_person(removed: &SkillRemoveResponse) -> String {
             "A copy you changed was kept in {}.\n",
             tool_names(&removed.kept)
         ));
-    }
-    if let Some(id) = &removed.undo_id {
-        out.push_str(&format!("To undo: {TO_REVIEW_COMMAND} {}\n", one_line(id)));
     }
     out
 }
@@ -2199,7 +2331,9 @@ async fn remove(
             plan.expected_folders.as_deref(),
         )
         .await?;
-    show(format, quiet, &removed, removed_for_a_person)
+    show(format, quiet, &removed, |v| {
+        removed_for_a_person(v, client.base_url())
+    })
 }
 
 /// `wenlan rules`: read the rules, or save and remove one of your own.
@@ -2338,7 +2472,9 @@ pub async fn run_rules(
             let saved = client
                 .save_rule(&save_rule_request(&text, every_space, kind))
                 .await?;
-            show(format, quiet, &saved, saved_for_a_person)
+            show(format, quiet, &saved, |saved| {
+                saved_for_a_person(saved, &text, client.base_url())
+            })
         }
         Some(RulesCmd::Remove { id }) => {
             let removed = client
@@ -2349,65 +2485,50 @@ pub async fn run_rules(
                     },
                 )
                 .await?;
-            show(format, quiet, &removed, removed_rule_for_a_person)
+            show(format, quiet, &removed, |removed| {
+                removed_rule_for_a_person(removed, client.base_url())
+            })
         }
         Some(RulesCmd::Setup(_)) => unreachable!("personal setup runs before Space commands"),
     }
 }
 
-fn saved_for_a_person(saved: &SaveRuleResponse) -> String {
-    format!("{}\n{}", saved.message, tools_reached_lines(&saved.sent_to))
-}
-
-fn removed_rule_for_a_person(removed: &RemoveRuleResponse) -> String {
-    format!(
-        "{}\n{}",
-        removed.message,
-        tools_reached_lines(&removed.sent_to)
-    )
-}
-
-/// The AI tools the change reached, in the in-tool card's words.
-fn tools_reached_lines(reached: &[wenlan_types::RuleToolReached]) -> String {
-    if reached.is_empty() {
-        return String::new();
+fn saved_for_a_person(saved: &SaveRuleResponse, text: &str, base_url: &str) -> String {
+    let item = wenlan_types::receipt::rule_saved(
+        text.trim(),
+        saved,
+        "Terminal",
+        &super::receipt::opener(base_url),
+    );
+    let mut note = saved.message.as_str();
+    if !item.waiting {
+        if let Some(start) = note.find("To remove it: `wenlan rules remove ") {
+            note = &note[start..];
+        }
     }
-    let tools: Vec<String> = reached
-        .iter()
-        .map(|tool| {
-            if tool.needs_review {
-                format!("! {} needs review", tool.tool)
-            } else {
-                format!("✓ {}", tool.tool)
-            }
-        })
-        .collect();
-    format!("Sent to: {}\n", tools.join(", "))
+    let mut output = super::receipt::text(vec![item]);
+    if !note.is_empty() {
+        output.push_str(&format!("\n{note}"));
+    }
+    output.push('\n');
+    output
 }
 
-#[cfg(test)]
-mod tools_reached_tests {
-    use super::tools_reached_lines;
-    use wenlan_types::RuleToolReached;
-
-    #[test]
-    fn ux_chat_18_the_terminal_names_the_tools_a_rule_reached() {
-        assert_eq!(tools_reached_lines(&[]), "");
-        let reached = [
-            RuleToolReached {
-                tool: "Claude Code".into(),
-                needs_review: false,
-            },
-            RuleToolReached {
-                tool: "Codex".into(),
-                needs_review: true,
-            },
-        ];
-        assert_eq!(
-            tools_reached_lines(&reached),
-            "Sent to: ✓ Claude Code, ! Codex needs review\n"
-        );
+fn removed_rule_for_a_person(removed: &RemoveRuleResponse, base_url: &str) -> String {
+    let item =
+        wenlan_types::receipt::rule_removed(removed, "Terminal", &super::receipt::opener(base_url));
+    let mut note = removed.message.as_str();
+    if !item.waiting {
+        if let Some((_, tail)) = note.split_once("whose history keeps it.") {
+            note = tail.trim_start();
+        }
     }
+    let mut output = super::receipt::text(vec![item]);
+    if !note.is_empty() {
+        output.push_str(&format!("\n{note}"));
+    }
+    output.push('\n');
+    output
 }
 
 pub async fn read_space_rules(
@@ -2575,8 +2696,8 @@ mod tests {
             skill_share_result_for_a_person(&wenlan_types::skill_registry::SkillShareResult {
                 name: "example".into(),
                 tools: vec!["Claude Code".into(), "Codex".into()],
-            }),
-            "example is in Claude Code and Codex. Run `wenlan rules status` for delivery details. Undo: wenlan skills undo-share example\n"
+            }, "http://127.0.0.1:7878"),
+            "Wenlan · skill shared\n\"example\"\n  sent to: ✓ Claude Code, ✓ Codex\n  Open http://127.0.0.1:7878/#/skill/example\nRun `wenlan rules status` for delivery details. Undo: wenlan skills undo-share example\n"
         );
     }
 
@@ -3713,8 +3834,8 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(
-            removed_for_a_person(&removed),
-            "Removed meeting-notes. Your own folders were left alone.\n"
+            removed_for_a_person(&removed, "http://127.0.0.1:7878"),
+            "Wenlan · skill removed\n\"meeting-notes\"\nYour own folders were left alone.\n"
         );
         let sent = served.join().unwrap();
         assert!(
@@ -3950,9 +4071,26 @@ mod tests {
             .starts_with("Wenlan holds no skill named \"forget\" and none of your AI tools"));
     }
 
+    /// A skill saved straight into Wenlan has no Undo, but its copies did leave
+    /// the tools: the result names them and never says they were left alone.
+    #[test]
+    fn a_removed_saved_skill_names_the_tool_copies_it_took() {
+        let removed = SkillRemoveResponse {
+            removed: "forget".into(),
+            undo_id: None,
+            kept: Vec::new(),
+            folders: vec!["/home/me/.claude/skills/forget".into()],
+        };
+        assert_eq!(
+            removed_for_a_person(&removed, "http://127.0.0.1:7878"),
+            "Wenlan · skill removed\n\"forget\"\nRemoved from:\n  /home/me/.claude/skills/forget\n"
+        );
+    }
+
     /// UX-SKILL-42: the result names a copy that stayed and how to undo.
     #[test]
     fn ux_skill_42_a_removal_result_names_kept_copies_and_the_undo() {
+        let code = wenlan_types::undo::undo_code("rules", "removed:skill:1-abc", 0);
         let removed = SkillRemoveResponse {
             removed: "forget".into(),
             undo_id: Some("removed:skill:1-abc".into()),
@@ -3963,20 +4101,21 @@ mod tests {
             ],
         };
         assert_eq!(
-            removed_for_a_person(&removed),
-            "Removed forget.\n\
+            removed_for_a_person(&removed, "http://127.0.0.1:7878"),
+            "Wenlan · skill removed\n\"forget\"\n  Undo wenlan undo CODE\nRemoved from:\n\
              \x20\x20/home/me/.agents/skills/forget\n\
              \x20\x20/home/me/.codex/skills/forget\n\
-             A copy you changed was kept in Claude Code and Cursor.\n\
-             To undo: wenlan rules review removed:skill:1-abc\n"
+             A copy you changed was kept in Claude Code and Cursor.\n"
+                .replace("CODE", &code)
         );
         let tool_only = SkillRemoveResponse {
             kept: Vec::new(),
             ..removed
         };
         assert_eq!(
-            removed_for_a_person(&tool_only),
-            "Removed forget.\n  /home/me/.agents/skills/forget\n  /home/me/.codex/skills/forget\nTo undo: wenlan rules review removed:skill:1-abc\n"
+            removed_for_a_person(&tool_only, "http://127.0.0.1:7878"),
+            "Wenlan · skill removed\n\"forget\"\n  Undo wenlan undo CODE\nRemoved from:\n  /home/me/.agents/skills/forget\n  /home/me/.codex/skills/forget\n"
+                .replace("CODE", &code)
         );
     }
 
@@ -4006,14 +4145,35 @@ mod tests {
 
     #[test]
     fn results_say_where_a_skill_went_and_what_was_left_alone() {
+        let mut saved: SaveSkillResult = serde_json::from_value(serde_json::json!({
+            "status": "saved", "name": "notes", "delivery": {
+                "message": "Checked installed skills", "proposals": [],
+                "written": [".claude/skills/notes/SKILL.md", ".cursor/skills/other/SKILL.md"],
+                "blocked": [".codex/skills/notes: Review this copy first."]
+            }
+        }))
+        .unwrap();
+        assert_eq!(saved_skill_result_for_a_person(&saved, "http://localhost:7901", Some("updated")),
+            "Wenlan · skill updated\n\"notes\"\n  sent to: ✓ Claude Code, ! Codex needs review\n  Open http://localhost:7901/#/skill/notes\nChecked installed skills\nBlocked .codex/skills/notes: Review this copy first.\n");
+        if let SaveSkillResult::Saved {
+            delivery: Some(report),
+            ..
+        } = &mut saved
+        {
+            report.message = wenlan_types::rulesync_skill::SKILL_UNCHANGED.into();
+        }
+        assert!(
+            saved_skill_result_for_a_person(&saved, "http://localhost:7901", Some("updated"))
+                .starts_with("Already the same as the saved skill; nothing changed.\n")
+        );
         let result = SkillInstallResult {
             skill: held("meeting-notes", "o/r", Scope::All, "").skill,
             tools: vec!["/home/me/.claude/skills/meeting-notes".into()],
             skipped: vec!["/home/me/.agents/skills/meeting-notes".into()],
         };
         assert_eq!(
-            install_result_for_a_person(&result),
-            "Installed for 1 AI tool:\n  /home/me/.claude/skills/meeting-notes\n\
+            install_result_for_a_person(&result, "http://127.0.0.1:7878"),
+            "Wenlan · skill installed\n\"meeting-notes\"\n  Open http://127.0.0.1:7878/#/skill/meeting-notes\nCopied to:\n  /home/me/.claude/skills/meeting-notes\n\
              /home/me/.agents/skills/meeting-notes is your own folder, so it was left alone.\n\
              This version is kept. It won't change by itself.\n"
         );
@@ -4032,8 +4192,8 @@ mod tests {
         };
         // UX-SKILL-42: the answer names the tools that hold each skill now.
         assert_eq!(
-            import_result_for_a_person(&imported),
-            "Took in 3 skills.\na is now in Claude Code, Codex.\n\
+            import_result_for_a_person(&imported, "http://127.0.0.1:7878"),
+            "Wenlan · 3 things updated\nSkill saved: \"a\"\n  sent to: ✓ Claude Code, ✓ Codex\n  Open http://127.0.0.1:7878/#/skill/a\nSkill saved: \"b\"\n  Open http://127.0.0.1:7878/#/skill/b\nSkill saved: \"d\"\n  Open http://127.0.0.1:7878/#/skill/d\n\
              b is in Wenlan, but no AI tool has it yet. Run `wenlan rules status` to see why.\n\
              d is still only in Cursor. Run `wenlan rules status` to see why.\n\
              Couldn't take in c: too large\n"
@@ -4202,5 +4362,103 @@ mod tests {
             .unwrap_err()
             .to_string();
         assert!(refusal.contains("running as an AI tool"), "{refusal}");
+    }
+}
+
+#[cfg(test)]
+mod receipt_tests {
+    use super::super::{page_tools::page_receipt, store::capture_receipt, tool::Caller};
+    use super::*;
+
+    #[test]
+    fn ux_cli_18_terminal_receipts_match_the_ai_tool() {
+        let base = "http://127.0.0.1:7878";
+        let saved = SaveRuleResponse {
+            status: wenlan_types::SavedRuleStatus::Saved,
+            rule_id: Some("r1".into()),
+            space_name: String::new(),
+            page_id: "page_1".into(),
+            page_title: "Rules".into(),
+            saved_from: "Terminal".into(),
+            revision_card_id: None,
+            message:
+                "Saved. To remove it: `wenlan rules remove r1`. Skipped Cursor. Review its file."
+                    .into(),
+            not_for_ai_tools: false,
+            sent_to: vec![wenlan_types::RuleToolReached {
+                tool: "Codex".into(),
+                needs_review: true,
+            }],
+        };
+        assert_eq!(saved_for_a_person(&saved, "Ship on\nTuesdays", base),
+            "Wenlan · rule created\n\"Ship on Tuesdays\" · every Space\n  sent to: ! Codex needs review\n  Open http://127.0.0.1:7878/#/page/page_1\nTo remove it: `wenlan rules remove r1`. Skipped Cursor. Review its file.\n");
+        let removed = RemoveRuleResponse {
+            status: wenlan_types::SavedRuleStatus::Removed,
+            id: "r1".into(),
+            text: Some("Ship on Tuesdays".into()),
+            page_id: "page_1".into(),
+            page_title: "Rules".into(),
+            revision_card_id: None,
+            message: "Removed from Rules, whose history keeps it. Skipped Cursor. Review its file."
+                .into(),
+            sent_to: vec![],
+        };
+        assert_eq!(removed_rule_for_a_person(&removed, base),
+            "Wenlan · rule removed\n\"Ship on Tuesdays\" · from Rules\nSkipped Cursor. Review its file.\n");
+        let skill = SaveSkillResult::Saved {
+            outdated: false,
+            name: "notes".into(),
+            delivery: None,
+        };
+        assert_eq!(
+            saved_skill_result_for_a_person(&skill, base, Some("created")),
+            "Wenlan · skill created\n\"notes\"\n  Open http://127.0.0.1:7878/#/skill/notes\n"
+        );
+        assert_eq!(
+            saved_skill_result_for_a_person(&skill, base, Some("updated")),
+            "Wenlan · skill updated\n\"notes\"\n  Open http://127.0.0.1:7878/#/skill/notes\n"
+        );
+        assert_eq!(
+            saved_skill_result_for_a_person(&skill, base, None),
+            "Wenlan · skill saved\n\"notes\"\n  Open http://127.0.0.1:7878/#/skill/notes\n"
+        );
+        assert_eq!(page_receipt(&Caller::default(), "page_1", "Plan", "created", None, Some("Space: Work".into())),
+            "Wenlan · page created\n\"Plan\" · Space: Work\n  Open http://127.0.0.1:7878/#/page/page_1");
+        assert_eq!(page_receipt(&Caller::default(), "page_1", "Plan", "renamed", Some("old\nvalue"), None),
+            "Wenlan · page renamed\n\"Plan\"\n  before: old value\n  Open http://127.0.0.1:7878/#/page/page_1");
+        let stored = serde_json::from_value(serde_json::json!({
+            "source_id": "m1", "chunks_created": 1, "memory_type": "fact", "space": "Work"
+        }))
+        .unwrap();
+        assert_eq!(capture_receipt("A note", &stored, base),
+            "Wenlan · memory created\n\"A note\" · Space: Work\n  Open http://127.0.0.1:7878/#/memory/m1");
+    }
+
+    #[test]
+    fn ux_chat_18_the_terminal_names_the_tools_a_rule_reached() {
+        let saved = SaveRuleResponse {
+            status: wenlan_types::SavedRuleStatus::Saved,
+            rule_id: Some("r1".into()),
+            space_name: String::new(),
+            page_id: "page_1".into(),
+            page_title: "Rules".into(),
+            saved_from: "Terminal".into(),
+            revision_card_id: None,
+            message: "Review Codex.".into(),
+            not_for_ai_tools: false,
+            sent_to: vec![
+                wenlan_types::RuleToolReached {
+                    tool: "Claude Code".into(),
+                    needs_review: false,
+                },
+                wenlan_types::RuleToolReached {
+                    tool: "Codex".into(),
+                    needs_review: true,
+                },
+            ],
+        };
+        let text = saved_for_a_person(&saved, "A rule", "http://127.0.0.1:7878");
+        assert!(text.contains("sent to: ✓ Claude Code, ! Codex needs review"));
+        assert!(text.ends_with("Review Codex.\n"));
     }
 }

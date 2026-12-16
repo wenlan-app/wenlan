@@ -689,8 +689,9 @@ and wait for evidence that people need them.
   tool's plugin, so every AI tool gets the same result.
   原文：檢查的規則寫在文瀾本身，不寫在各家外掛裡；換哪個 AI 工具結果都一樣。
 - **UX-CHAT-7** `shipped` The AI tool tells you in one quiet line, with a
-  link that opens it in the Wenlan app, only when Wenlan did something you
-  can't see from the chat but may want to look at:
+  link that opens it (a page's web address on this computer when there is
+  one, else the Wenlan app), only when Wenlan did something you can't see
+  from the chat but may want to look at:
   1. the conversation is first saved into a thing, or moves to another one
      ("Saved in Wenlan: Plan the Lisbon trip");
   2. the AI wrote a new page;
@@ -800,11 +801,12 @@ and wait for evidence that people need them.
   `ux_chat_15_a_change_that_waits_or_changed_nothing_is_not_called_updated` and
   `ux_chat_15_a_rule_kept_from_ai_tools_or_a_pending_change_is_never_claimed_done`.
   原文：Qi-Xuan 2026-11-29（in-chat proof card）。
-- **UX-CHAT-16** `shipped` On success, those six tools also return one plain-text
-  content block with the same lines as the card (`Wenlan · N thing(s) updated`,
-  or `… wait(s) for your OK`), describing
-  only the change and never mentioning host drawing capability. Test
-  `ux_chat_16_updated_plain_text_describes_only_the_change`.
+- **UX-CHAT-16** `shipped` On success, those six tools return a plain-text
+  receipt naming what happened and the item; waiting items say they wait for
+  your OK. Multi-layer plans keep the count header and describe each layer.
+  When its wording is available, a removed rule is named in quotes.
+  It describes only the change and never mentions host drawing capability.
+  Test `ux_chat_16_updated_plain_text_describes_only_the_change`.
   原文：Qi-Xuan 2026-11-29（in-chat proof card）。
 - **UX-CHAT-17** `shipped` When Wenlan offers to send the rules from the
   person's pages to their AI tools and keep them in sync, and the offer waits
@@ -859,8 +861,8 @@ and wait for evidence that people need them.
 - **UX-CHAT-19** `shipped` When an AI tool on this computer proposes a change
   to the person's own rules (`propose_personal_rules`), a plain change goes on
   by itself with no question (2026-12-11, see UX-SKILL-36): the reply says
-  "Changed your rules in N tools. The person can undo it on the Rules page or
-  with `wenlan rules review <id> undo`.", the Rules page says "<tool> changed
+  "Changed your rules in N tools. The person can undo it on the Rules page." and
+  ends with the receipt's Undo line (UX-CLI-19), the Rules page says "<tool> changed
   your rules" with Undo, and a newer waiting change from the same tool replaces
   an older one. Only what needs the person waits, with the reason in the reply
   (a change that takes out the person's lines with nothing in their place:
@@ -980,6 +982,16 @@ and wait for evidence that people need them.
   `ux_chat_21_ai_tool_lists_and_applies_a_scope_review`,
   `ux_chat_21_ai_tool_refuses_stale_or_non_box_answers`, and
   `ux_chat_21_without_a_box_rule_reviews_are_not_called_empty`.
+
+- **UX-CHAT-22** `shipped` Each receipt says what happened and where to open
+  the item: a web address on this computer, otherwise a terminal command that
+  reaches the same Wenlan. A web AI tool's receipt says it opens on the
+  computer running Wenlan, with no link. Items already removed, team
+  connections and items without their own address have no Open line. A memory
+  correction that waits opens Review. A rule change that waits for an answer says where to answer it.
+  The card links the item when there is a web address.
+  The rule text was written by AI. Owner words: 「Sounds good, let's go build, you as the lead」(2026-12-16).
+  Tests `ux_chat_22_open_item_addresses_match_core` and `ux_chat_16_updated_plain_text_describes_only_the_change`.
 
 ## The big map
 
@@ -1106,6 +1118,44 @@ and wait for evidence that people need them.
   comes along too, after the real page hits and under the same Space and
   permission rules.
   原文：「所以我們切段的，不是也會在向量用上？這樣可以不只找頁，一次也能先找到段？」（2026-11-22 01:30Z）「那繼續」（2026-11-22 02:31Z）
+- **UX-FIND-8** `shipped` In the browser, every page, memory, skill and rule,
+  and the Activity screen, has an address that opens it directly: `#/page/ID`,
+  `#/memory/ID`, `#/skill/NAME`, `#/rule/KEY` and `#/activity`. It works when
+  the tab loads and when the address changes in a tab already open. An old
+  address of a memory, skill or rule that is gone opens that kind's list
+  (Memories in Settings, Skills, or Rules) with one plain line saying it is no longer here, never a blank screen; when the
+  list could not be read, Wenlan says that instead of calling the item gone.
+  Tests `UX-FIND-8 opens %s at load and clears the address`, `UX-FIND-8
+  switches on hashchange and clears the address`, `UX-FIND-8 returns a
+  missing %s to its list`, `UX-FIND-8 tells a memory that is gone from one
+  that could not be read`, `UX-FIND-8: a rule's address waits for the hosted
+  team's Rules before it can be called gone (%s)`, `UX-FIND-8: a rule's address whose
+  team Rules cannot be read says it could not load, not that the rule is gone`
+  and `UX-FIND-8: a skill's address whose folder scan fails says it could not
+  load, not that the skill is gone`.
+  原文：「Sounds good, let's go build, you as the lead」（2026-12-16 08:29Z，同意專案討論串「Show people when Wenlan updates and is used」的做法；本條文字由 AI 寫）
+- **UX-FIND-9** `shipped` Activity says what an AI tool read in plain words.
+  A memory title is a link only when the daemon returned an address for that
+  memory. A page tag on a created, grown or updated page is a link only when
+  the daemon returned that page's address; otherwise it keeps its plain title.
+  That address comes from the page id the row stored, never from its title.
+  Any other row about a page, such as a page read, rules read or reported
+  rule, opens the addressed page from its sentence. A forgotten memory, an
+  archived page, and a later page that only took an earlier one's title are
+  never opened. Rules handed to a tool while it connects are not a read.
+  Reading held skills opens the skill only while that skill is in the held
+  skills list; reading personal rules opens Rules. Every row opens only an
+  address returned for it, and the same item has one control in a row.
+  Reads of the person's own rules and skills belong to no Space, so they appear
+  in Activity only when no Space is chosen.
+  Adjacent reads of the same item by the same tool within a minute appear once.
+  Action labels and sentences are localized in English, Simplified Chinese and
+  Traditional Chinese. The feed never shows a raw action key, identifier or
+  stored JSON. Tests `UX-FIND-9 opens only daemon-addressed memories, pages
+  and Rules`, `UX-FIND-9 keeps unavailable addresses plain`, `UX-FIND-9 opens
+  a held skill only while it is held`, `UX-FIND-9 folds adjacent reads by the
+  same tool`, and `UX-FIND-9 uses localized plain words for a rules read`.
+  原文：「Sounds good, let's go build, you as the lead」（2026-12-16 08:29Z，同意專案討論串「Show people when Wenlan updates and is used」的做法；本條文字由 AI 寫）
 - **UX-FIND-6** `shipped` Any page of your own can be pinned to the left
   side from its More menu, or by right-clicking it in a section's list
   ("Pin", 釘選, 固定). Pinned
@@ -3736,7 +3786,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   reaches every connected AI tool, the Rules page says "<app> changed your
   rules" with the lines and Undo, `wenlan rules review <id> undo` does the same,
   and the app's reply says in one line "Changed your rules in N tools. The
-  person can undo it on the Rules page or with `wenlan rules review <id> undo`."
+  person can undo it on the Rules page. Or with `wenlan undo CODE`."
   The lines are recorded as Wenlan's, never the person's. Undo is the person's
   alone, puts back each layer of the rules the change rewrote while that
   layer still reads as the change left it (a later edit to another layer or
@@ -4740,8 +4790,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   app's by the name the relay vouches for, a tool on this computer by its
   connection's name), never another tool's, a tool's own copy, or a card whose
   review the person left half done; nothing in any AI tool changes. When the AI
-  tool has no question box to ask in (UX-CHAT-20), its reply gives the link to
-  Wenlan's Skills page on this computer (`http://127.0.0.1:7878/#/skills`),
+  tool has no question box to ask in (UX-CHAT-20), its receipt's Open line gives
+  the link to Wenlan's Skills page on this computer once (`http://127.0.0.1:7878/#/skills`),
   where the person's own click answers it, and says the AI tool cannot answer
   it. The row (or the confirm, where one shows) before Use in all tools names
   the tools a skill reaches and
@@ -4977,6 +5027,52 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   service keeps trying to show the icon; Wenlan itself keeps running.
   原文：「the icon could not start: timed out after 5 seconds」誤報（2026-12-09，
   經協調者轉述）。
+- **UX-CLI-17** `shipped` `wenlan open --target` takes the same addresses as
+  the browser (UX-FIND-8): `page/ID`, `memory/ID`, `skill/NAME`, `rule/KEY`,
+  `activity`, `skills`, `review`, `search` and `capture`. A name or key may
+  hold spaces and any language; anything it cannot open is refused with the
+  list of what it takes. Test
+  `ux_cli_17_target_parsing_and_url_fragments`.
+  原文：同 UX-FIND-8（2026-12-16）。
+
+- **UX-CLI-18** `shipped` Terminal receipts cover `capture`, `rules add/remove`,
+  `pages write/rename/move/restore/delete`, `memories confirm/forget/decide`,
+  `skills save/install/import/share/undo-share/remove` and `skills review … accept`.
+  Saves of rules, pages, skills and memories use the AI tool's wording
+  (UX-CHAT-16, UX-CHAT-22). Open uses the connected web address; for another
+  computer it gives a plain address to open on the computer running Wenlan.
+  Removed items have no Open line. JSON receipts carry the undo code when available.
+  Applying a whole reviewed rules plan, team decisions,
+  locks and source imports keep their own output; undoing a change is
+  UX-CLI-19. Tests
+  `ux_cli_18_receipts_have_one_wording` and `ux_cli_18_terminal_receipts_match_the_ai_tool`.
+  原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
+
+- **UX-CLI-19** `shipped` A receipt ends with `Undo wenlan undo CODE` when that
+  exact change has an undo today: a page an AI tool or the terminal updated, an
+  archived page, a forgotten memory, a removed skill, a rule an AI tool
+  changed. New items, waiting changes, page text
+  the person asked for in their own words (UX-WHO-2) and changes without an undo show no such line. `wenlan undo CODE` runs the undo
+  the item already had, with its questions and person-only checks, and prints a
+  receipt ("page put back"). The code is made from the item and the change;
+  nothing new is stored. `wenlan undo` alone lists what can still be undone,
+  newest first, with its name and how long; `--find TEXT` narrows it. It covers the
+  100 pages changed last, forgotten memories, and the rules and skills changes
+  `wenlan rules review` lists. A change that was already undone, changed again or
+  is not found says so with the next step, and nothing is undone. One with only an
+  archive and a put back after it says that. No AI tool (MCP)
+  has an undo tool. Receipts show a command only when it can reach the local
+  daemon from that terminal, so an AI tool connected to another address on this
+  computer shows none; remote daemons, team members and waiting items
+  have no Undo line. Restoring a forgotten memory or archived page requires the
+  person at a terminal, with no AI identity or session and both input and output
+  connected to a terminal. Forgotten memories remain findable regardless of the
+  general Activity limit, which is between 1 and 1000. Tests
+  `ux_cli_19_receipt_shows_undo_only_when_available`,
+  `ux_cli_19_only_the_newest_page_change_is_undone`,
+  `ux_cli_19_forgotten_memory_is_listed_until_it_is_back`,
+  `ux_cli_19_codes_are_never_guessed_and_the_list_says_the_next_step`.
+  原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
 
 ## Adding to Wenlan
 

@@ -66,6 +66,75 @@ async fn set_stored_kind(tmp: &tempfile::TempDir, id: &str, kind: &str) {
 }
 
 #[tokio::test]
+async fn page_read_activity_requires_the_tool_read_query_and_excludes_person_reads() {
+    let (_tmp, db, root, page, _) = project_active_page(
+        "page_00000000-0000-4000-8000-000000000ff1",
+        "Read activity page",
+        "ReadActivity",
+    )
+    .await;
+    let state = Arc::new(RwLock::new(ServerState {
+        db: Some(db.clone()),
+        lint_config: LintServerConfig::new(vec![], Some(root)),
+        ..Default::default()
+    }));
+
+    let mut tool_headers = axum::http::HeaderMap::new();
+    tool_headers.insert("x-agent-name", "codex".parse().unwrap());
+    handle_get_page(
+        State(state.clone()),
+        tool_headers.clone(),
+        SpaceHeader(None),
+        TruthView::automatic(),
+        Path(page.id.clone()),
+        axum::extract::Query(ToolReadQuery::default()),
+    )
+    .await
+    .unwrap();
+    let mut person_headers = axum::http::HeaderMap::new();
+    person_headers.insert(
+        wenlan_types::requests::CALLER_HEADER,
+        axum::http::HeaderValue::from_static(wenlan_types::requests::PERSON_CALLER_VALUE),
+    );
+    handle_get_page(
+        State(state.clone()),
+        person_headers,
+        SpaceHeader(None),
+        TruthView::automatic(),
+        Path(page.id.clone()),
+        axum::extract::Query(ToolReadQuery { read: true }),
+    )
+    .await
+    .unwrap();
+    assert!(db
+        .list_agent_activity(20, None, None)
+        .await
+        .unwrap()
+        .is_empty());
+
+    handle_get_page(
+        State(state),
+        tool_headers,
+        SpaceHeader(None),
+        TruthView::automatic(),
+        Path(page.id.clone()),
+        axum::extract::Query(ToolReadQuery { read: true }),
+    )
+    .await
+    .unwrap();
+    let rows = db.list_agent_activity(20, None, None).await.unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].agent_name, "codex");
+    assert_eq!(rows[0].action, "page_read");
+    assert_eq!(rows[0].memory_ids.as_deref(), Some(page.id.as_str()));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(rows[0].detail.as_deref().unwrap()).unwrap()
+            ["page_title"],
+        "Read activity page"
+    );
+}
+
+#[tokio::test]
 async fn publish_reports_committed_page_with_pending_projection_and_retains_intent() {
     let tmp = tempfile::tempdir().unwrap();
     let db = Arc::new(
@@ -101,6 +170,7 @@ async fn publish_reports_committed_page_with_pending_projection_and_retains_inte
         SpaceHeader(None),
         TruthView::automatic(),
         Path(id.into()),
+        axum::extract::Query(crate::page_routes::ToolReadQuery::default()),
     )
     .await
     .unwrap()
@@ -273,6 +343,7 @@ async fn detail_resolves_a_live_file_when_stored_kind_is_stale_overview() {
         SpaceHeader(Some("work".into())),
         TruthView::automatic(),
         Path(page.id),
+        axum::extract::Query(crate::page_routes::ToolReadQuery::default()),
     )
     .await
     .unwrap()
@@ -331,6 +402,7 @@ async fn move_accepts_a_live_file_when_stored_kind_is_stale_overview() {
         SpaceHeader(Some("work".into())),
         TruthView::automatic(),
         Path(page.id),
+        axum::extract::Query(crate::page_routes::ToolReadQuery::default()),
     )
     .await
     .unwrap()
@@ -359,6 +431,7 @@ async fn overview_title_with_stale_concept_kind_has_no_file_path() {
         SpaceHeader(Some("work".into())),
         TruthView::automatic(),
         Path(page.id),
+        axum::extract::Query(crate::page_routes::ToolReadQuery::default()),
     )
     .await
     .unwrap()
@@ -513,6 +586,7 @@ async fn page_selection_impacts_respect_scope_truth_and_hide_aliases() {
         SpaceHeader(Some("work".into())),
         TruthView::automatic(),
         Path(id.into()),
+        axum::extract::Query(crate::page_routes::ToolReadQuery::default()),
     )
     .await
     .unwrap()
@@ -531,6 +605,7 @@ async fn page_selection_impacts_respect_scope_truth_and_hide_aliases() {
         SpaceHeader(Some("work".into())),
         TruthView::automatic(),
         Path(id.into()),
+        axum::extract::Query(crate::page_routes::ToolReadQuery::default()),
     )
     .await
     .unwrap()
@@ -549,6 +624,7 @@ async fn page_selection_impacts_respect_scope_truth_and_hide_aliases() {
         SpaceHeader(Some("work".into())),
         TruthView::automatic(),
         Path(id.into()),
+        axum::extract::Query(crate::page_routes::ToolReadQuery::default()),
     )
     .await
     .unwrap()
@@ -565,6 +641,7 @@ async fn page_selection_impacts_respect_scope_truth_and_hide_aliases() {
         SpaceHeader(Some("foreign".into())),
         TruthView::automatic(),
         Path(id.into()),
+        axum::extract::Query(crate::page_routes::ToolReadQuery::default()),
     )
     .await;
     assert!(matches!(foreign, Err(ServerError::NotFound(_))));
@@ -582,6 +659,7 @@ async fn page_selection_impacts_respect_scope_truth_and_hide_aliases() {
             grant: TruthGrant::CollectionEntries,
         },
         Path(id.into()),
+        axum::extract::Query(crate::page_routes::ToolReadQuery::default()),
     )
     .await
     .unwrap()

@@ -436,7 +436,9 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
   });
 
   it("UX-SKILL-19: a rules tile opened as a tab that is no longer there says so once and offers the way back to the list", async () => {
-    const { onBackToList } = mountRuleTab("shared-h:Removed long ago", "Removed long ago");
+    const owner = createOwnerRulesFixture();
+    const { onBackToList } = mountRuleTab("shared-h:Removed long ago", "Removed long ago", (command, args, clear) =>
+      command === "team_status" ? { team: null, listening: null, spaces: [], people: [], joined: [] } : owner(command, args, clear));
     expect(await screen.findByText("This rule is no longer here.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Back to Rules" }));
     expect(onBackToList).toHaveBeenCalledOnce();
@@ -1980,6 +1982,29 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     render(<QueryClientProvider client={client}><RuleTabView tileKey="team-everyone-h:Shared practice" title="Shared practice" onBackToList={vi.fn()} /></QueryClientProvider>);
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the rules every tool gets.");
     expect(screen.queryByText("This rule is no longer here.")).toBeNull();
+  });
+
+  // A hosted team's Rules change how the person's rules split: a repeated heading's key, and a short rule's own tile.
+  const placedRule = (tileKey: string, shared: () => unknown) => {
+    const fixture = hosting([]);
+    const onGone = vi.fn();
+    mock.mockImplementation(async (command, args) => command === "rules_setup_personal_overview" ? { shared: "## Style\n\n- One.\n\n## Style\n\n- Two.\n\n## PR proof\n\nscreenshots\n", tools: [] }
+      : command === "team_rules_shared" ? shared() : fixture(command, args as Record<string, unknown> | undefined, false));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><RuleTabView tileKey={tileKey} title="" onBackToList={vi.fn()} onGone={onGone} /></QueryClientProvider>);
+    return onGone;
+  };
+
+  it.each([["shared-o:1", "Style"], ["shared-h:PR proof", "PR proof"]])("UX-FIND-8: a rule's address waits for the hosted team's Rules before it can be called gone (%s)", async (key, name) => {
+    const onGone = placedRule(key, async () => { await new Promise((done) => setTimeout(done, 150)); return { team: "Fixture team", scopes: [{ space: "everyone", markdown: TEAM_TEXT, head: null }] }; });
+    expect(await screen.findByRole("heading", { level: 1, name })).toBeInTheDocument();
+    expect(onGone).not.toHaveBeenCalled();
+  });
+
+  it("UX-FIND-8: a rule's address whose team Rules cannot be read says it could not load, not that the rule is gone", async () => {
+    const onGone = placedRule("shared-h:PR proof", () => { throw new Error("daemon unreachable"); });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the rules every tool gets.");
+    expect(onGone).not.toHaveBeenCalled();
   });
 
   it("UX-RULE-SHARE-1: a host with team rules and none of its own shows the team tiles with no empty filter chips", async () => {

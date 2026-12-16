@@ -1583,7 +1583,11 @@ fn ux_cli_1_rules_add_matches_add_rule() {
         .args(["rules", "add", "We release on Tuesdays."])
         .assert()
         .success()
-        .stdout("Saved for the Space \"Clinic\". Your AI tools are told this rule from now on.\n");
+        .stdout(format!(
+            "Wenlan · rule created\n\"We release on Tuesdays.\" · Space: Clinic\n  \
+             Open {base}/#/page/page_1\nSaved for the Space \"Clinic\". Your AI tools are \
+             told this rule from now on.\n"
+        ));
     assert_eq!(
         sent(&received),
         vec![(
@@ -1727,6 +1731,7 @@ fn ux_skill_14_rules_remove_asks_the_daemon_to_remove_that_rule() {
     let removed = json!({
         "status": "removed",
         "id": "rule0123456789abcdef",
+        "text": "We release on Tuesdays.",
         "page_id": "page_1",
         "page_title": "Rules I saved — Clinic",
         "message": "Removed. Your AI tools are no longer told this rule.",
@@ -1744,7 +1749,10 @@ fn ux_skill_14_rules_remove_asks_the_daemon_to_remove_that_rule() {
         .args(["rules", "remove", "rule0123456789abcdef"])
         .assert()
         .success()
-        .stdout("Removed. Your AI tools are no longer told this rule.\n");
+        .stdout(
+            "Wenlan · rule removed\n\"We release on Tuesdays.\" · from Rules I saved — Clinic\n\
+             Removed. Your AI tools are no longer told this rule.\n",
+        );
     assert_eq!(
         sent(&received),
         vec![(

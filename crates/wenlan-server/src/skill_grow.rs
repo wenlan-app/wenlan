@@ -1305,10 +1305,13 @@ pub async fn handle_read_rules(
     // The person looking at their own rules in the app is not an AI tool
     // reading them: only a tool's read is recorded.
     let by_tool = !crate::memory_routes::caller_is_person(&headers);
+    let record = by_tool
+        && feature_enabled()
+        && !headers.contains_key(wenlan_types::sessions::CONNECTING_HEADER);
     if !private {
         let space = resolved_space(&db, &headers, query.space.as_deref()).await?;
         let lines = shared_rule_lines(&state, &db, &space).await?;
-        if by_tool && feature_enabled() && !lines.is_empty() {
+        if record && !lines.is_empty() {
             db.record_skill_rules_read(&tool, &space.id, &lines).await?;
         }
         return Ok(PageResponse::Member(
@@ -1335,8 +1338,13 @@ pub async fn handle_read_rules(
         } else {
             general_lines(&db, &own, None, by_tool).await?
         };
-        if by_tool {
+        if record {
             record_general_reads(&db, &tool, &general).await?;
+        }
+        if let Some(lines) = projected.as_ref().filter(|_| record) {
+            if let Err(error) = db.record_skill_rules_read(&tool, "", lines).await {
+                tracing::warn!(%error, "could not record general rules read");
+            }
         }
         return Ok(PageResponse::Local(SpaceRulesResponse {
             space_id: String::new(),
@@ -1365,10 +1373,17 @@ pub async fn handle_read_rules(
             .map(|line| (line.text.trim(), line.kind.as_str()))
             .collect();
         projected.retain(|line| !known.contains(&(line.text.trim(), line.kind.as_str())));
+        if record {
+            for (space_id, lines) in [(space.id.as_str(), &response.lines), ("", &projected)] {
+                if let Err(error) = db.record_skill_rules_read(&tool, space_id, lines).await {
+                    tracing::warn!(%error, "could not record Space rules read");
+                }
+            }
+        }
         response.lines.extend(projected);
         return Ok(PageResponse::Local(response));
     }
-    if by_tool && feature_enabled() && !response.lines.is_empty() {
+    if record && !response.lines.is_empty() {
         db.record_skill_rules_read(&tool, &space.id, &response.lines)
             .await?;
     }
@@ -1383,7 +1398,7 @@ pub async fn handle_read_rules(
         .into_iter()
         .filter(|(_, line)| !known.contains(&(line.text.trim().to_lowercase(), line.kind.as_str())))
         .collect();
-    if by_tool {
+    if record {
         record_general_reads(&db, &tool, &general).await?;
     }
     response

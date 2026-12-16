@@ -391,6 +391,22 @@ pub struct AgentActivityRow {
     pub query: Option<String>,
     pub detail: Option<String>,
     pub memory_titles: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub opens: Vec<ActivityOpenItem>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ActivityOpenItem {
+    pub kind: ActivityOpenKind,
+    pub id: String,
+    pub title: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityOpenKind {
+    Page,
+    Memory,
 }
 
 /// A space (domain grouping).

@@ -3,7 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { useState, type ComponentProps } from "react";
+import { useEffect, useState, type ComponentProps } from "react";
 import { i18n } from "../../i18n";
 import { RECENT_PAGES_STORAGE_KEY } from "../../lib/recentPages";
 import { RECENT_SPACES_STORAGE_KEY } from "../../lib/recentSpaces";
@@ -28,6 +28,12 @@ async function setDraftBody(value: string): Promise<void> {
 }
 import ActivityStatus from "./activity/ActivityStatus";
 
+const addressTest = vi.hoisted(() => ({ web: false, gone: false }));
+vi.mock("../../web/runtime", () => ({ isWebBuild: () => addressTest.web }));
+vi.mock("./skills/TileTabView", () => ({
+  SkillTabView: ({ name, onGone }: { name: string; onGone?: () => void }) => { useEffect(() => { if (addressTest.gone) onGone?.(); }, [onGone]); return <div data-testid="skill-address">{name}</div>; },
+  RuleTabView: ({ tileKey, onGone }: { tileKey: string; onGone?: () => void }) => { useEffect(() => { if (addressTest.gone) onGone?.(); }, [onGone]); return <div data-testid="rule-address">{tileKey}</div>; },
+}));
 const eventListeners = vi.hoisted(
   () => new Map<string, (payload?: unknown) => void>(),
 );
@@ -72,7 +78,7 @@ const homeRetiredState = vi.hoisted(() => ({ retired: false }));
 vi.mock("./pages/homeRetired", async original => ({ ...await original<typeof import("./pages/homeRetired")>(), useHomeRetired: () => homeRetiredState.retired }));
 // Only a library without a home asks what waits on Activity. Every pages view (Docs, Rules, Skills) gets the section-list stub: its reads are not this suite's subject.
 vi.mock("./activity/ActivityAsks", () => ({ ActivityAsks: () => null, useActivityNeedsYou: () => false }));
-vi.mock("./pages/SectionListPage", () => ({ SectionListPage: (props: { section: string }) => <div data-testid="section-list" data-section={props.section} /> }));
+vi.mock("./pages/SectionListPage", () => ({ SectionListPage: (props: { section: string; gone?: boolean }) => <div data-testid="section-list" data-section={props.section}>{props.gone && <p role="status">{i18n.t(props.section === "skills" ? "rulesSetup.tile.skillGone" : "rulesSetup.tile.ruleGone")}</p>}</div> }));
 vi.mock("@tauri-apps/api/event", () => ({
   listen: vi.fn((event: string, handler: (payload?: unknown) => void) => {
     eventListeners.set(event, handler);
@@ -161,7 +167,7 @@ vi.mock("./MemorySearchResult", () => ({
     </button>
   ),
 }));
-vi.mock("./MemoryDetail", () => ({ default: () => <div data-testid="memory-detail" /> }));
+vi.mock("./MemoryDetail", () => ({ default: ({ sourceId, onGone }: { sourceId: string; onGone?: () => void }) => { useEffect(() => { if (addressTest.gone) onGone?.(); }, [onGone]); return <div data-testid="memory-detail">{sourceId}</div>; } }));
 vi.mock("./things/ThingDetail", () => ({ ThingDetail: ({ thingId }: { thingId: string }) => <div data-testid="thing-detail" data-thing-id={thingId} /> }));
 vi.mock("./PageDetail", () => ({
   default: (props: {
@@ -529,7 +535,44 @@ function getSearchInput() {
 }
 
 describe("Main search", () => {
+  it.each([
+    ["activity", "activity-feed", ""],
+    ["memory/m1", "memory-detail", "m1"],
+    ["skill/s1", "skill-address", "s1"],
+    ["rule/r1", "rule-address", "r1"],
+  ])("UX-FIND-8 opens %s at load and clears the address", async (address, id, value) => {
+    addressTest.web = true;
+    window.history.replaceState(null, "", `#/${address}`);
+    renderMain();
+    expect(await screen.findByTestId(id)).toHaveTextContent(value);
+    expect(window.location.hash).toBe("");
+  });
+
+  it("UX-FIND-8 switches on hashchange and clears the address", async () => {
+    addressTest.web = true;
+    renderMain();
+    act(() => { window.history.replaceState(null, "", "#/memory/m1"); window.dispatchEvent(new HashChangeEvent("hashchange")); });
+    expect(await screen.findByTestId("memory-detail")).toHaveTextContent("m1");
+    expect(window.location.hash).toBe("");
+  });
+
+  it.each([
+    ["skill/missing", "rulesSetup.tile.skillGone"],
+    ["rule/missing", "rulesSetup.tile.ruleGone"],
+    ["memory/missing", "memoryDetail.gone"],
+  ] as const)("UX-FIND-8 returns a missing %s to its list", async (address, key) => {
+    addressTest.web = true;
+    addressTest.gone = true;
+    window.history.replaceState(null, "", `#/${address}`);
+    renderMain();
+    expect(await screen.findByText(i18n.t(key))).toBeInTheDocument();
+    if (address === "memory/missing") expect(screen.getByLabelText("Memory search")).toBeInTheDocument();
+  });
+
   beforeEach(async () => {
+    addressTest.web = false;
+    addressTest.gone = false;
+    window.history.replaceState(null, "", window.location.pathname);
     realDraftEditor.enabled = false;
     vi.mocked(createPageDraft).mockReset();
     vi.mocked(getPage).mockReset();

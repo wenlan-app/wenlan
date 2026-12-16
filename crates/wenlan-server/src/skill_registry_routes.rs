@@ -633,7 +633,7 @@ async fn remove_in(
     }
     let _one_at_a_time = SKILLS_CHANGE_LOCK.lock().await;
     on_disk(move || {
-        match delivery {
+        let folders = match delivery {
             Delivery::Legacy(_) if tool.is_some() => {
                 return Err(ServerError::Conflict(
                     "Removing a skill from one tool needs Wenlan's personal rules.".into(),
@@ -709,6 +709,13 @@ async fn remove_in(
                         .map_err(removal_error)?;
                     }
                 }
+                // The copies Wenlan put in the tools: the delivery below takes
+                // them out, and the answer names them.
+                let delivered = if home.is_some() {
+                    crate::rulesync_routes::registry_pending_paths(&name).map_err(internal)?
+                } else {
+                    Vec::new()
+                };
                 let legacy_removed = match rulesync_registry::with_sources_lock(|| {
                     registry::remove(&root, &name, &[])
                 })
@@ -775,13 +782,18 @@ async fn remove_in(
                         ));
                     }
                 }
+                delivered
+                    .iter()
+                    .filter(|path| path.ends_with(&name))
+                    .map(|path| path.display().to_string())
+                    .collect()
             }
-        }
+        };
         Ok(SkillRemoveResponse {
             removed: name,
             undo_id: None,
             kept: Vec::new(),
-            folders: Vec::new(),
+            folders,
         })
     })
     .await?

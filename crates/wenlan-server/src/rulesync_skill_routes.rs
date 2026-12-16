@@ -29,6 +29,7 @@ use wenlan_types::rulesync_skill::{
     SkillDeliveryFile, SkillDeliveryPreview, SkillPermissionChange, SkillProposal,
     SkillProposalChanges, SkillProposalOrigin, SkillProposalsResponse, SkillReviewAction,
     SkillReviewRequest, WithdrawSkillsRequest, WithdrawSkillsResponse, PENDING_SKILLS_COMMAND,
+    SKILL_UNCHANGED,
 };
 use wenlan_types::skill_registry::{InstalledSkill, InstalledSkillRow, Scope, Verdict};
 
@@ -163,15 +164,15 @@ pub(crate) fn save_skill_on(
                         "Finish the interrupted skill review listed by `{PENDING_SKILLS_COMMAND}` before saving this skill."
                     )));
             }
-            store
+            let unchanged = store
                 .state
-                .keep(&request.name, request.scope, files, SkillModes::default());
+                .keep_person_save(&request.name, request.scope, files);
             store.save().map_err(failed_store)?;
             drop(lock);
             // The person's own edit through Wenlan: a skill they share
             // with their team takes the team's copy along.
             crate::team_routes::skills::follow_person_edit(&request.name);
-            saved(request.name)
+            saved(request.name, unchanged)
         }
         Submitter::Agent(agent) => {
             // The same skill under another name is the one already
@@ -202,13 +203,13 @@ pub(crate) fn save_skill_on(
             }) {
                 Ok(written) => {
                     let message = written.as_ref().map_or_else(
-                        || "Already the same as the saved skill; nothing changed.".to_owned(),
+                        || SKILL_UNCHANGED.to_owned(),
                         |sent| sent.told(&proposal.name),
                     );
                     with_outdated(
                         saved_with_delivery(
                             proposal.name,
-                            Ok(RulesSyncReport {
+                            RulesSyncReport {
                                 written: written.map_or_else(Vec::new, |sent| sent.written),
                                 blocked: Vec::new(),
                                 blocked_codes: Vec::new(),
@@ -217,7 +218,7 @@ pub(crate) fn save_skill_on(
                                 proposals: Vec::new(),
                                 bring_in_undo_id: None,
                                 message,
-                            }),
+                            },
                         ),
                         outdated,
                     )
@@ -1016,13 +1017,14 @@ fn refuse_installed_name(name: &str) -> Result<()> {
     })?
 }
 
-fn saved(name: String) -> SaveSkillResult {
-    saved_with_delivery(name, super::invoke_delivery())
-}
-
-fn saved_with_delivery(name: String, delivery: Result<RulesSyncReport>) -> SaveSkillResult {
-    let delivery = match delivery {
-        Ok(report) => report,
+fn saved(name: String, unchanged: bool) -> SaveSkillResult {
+    let delivery = match super::invoke_delivery() {
+        Ok(mut report) => {
+            if unchanged {
+                report.message = SKILL_UNCHANGED.into();
+            }
+            report
+        }
         Err(error) => RulesSyncReport {
             written: Vec::new(),
             blocked: Vec::new(),
@@ -1032,10 +1034,19 @@ fn saved_with_delivery(name: String, delivery: Result<RulesSyncReport>) -> SaveS
             proposals: Vec::new(),
             bring_in_undo_id: None,
             message: format!(
-                "The skill is saved. Run `wenlan rules status --sync` to retry delivery. {error:#}"
+                "{} Run `wenlan rules status --sync` to retry delivery. {error:#}",
+                if unchanged {
+                    SKILL_UNCHANGED
+                } else {
+                    "The skill is saved."
+                }
             ),
         },
     };
+    saved_with_delivery(name, delivery)
+}
+
+fn saved_with_delivery(name: String, delivery: RulesSyncReport) -> SaveSkillResult {
     SaveSkillResult::Saved {
         outdated: false,
         name,
@@ -1595,6 +1606,27 @@ impl SkillState<Vec<u8>> {
         }))
     }
 
+    /// Save the person's skill, or leave an identical one and its approved
+    /// deliveries as they are. True when nothing changed.
+    fn keep_person_save(&mut self, name: &str, scope: SavedSkillScope, files: SkillFiles) -> bool {
+        let same = self.kept.get(name).is_some_and(|kept| match scope {
+            SavedSkillScope::Shared => {
+                kept.shared.as_ref() == Some(&files) && kept.tools.values().all(|own| *own == files)
+            }
+            SavedSkillScope::Tool { tool } => kept.tools.get(&tool) == Some(&files),
+        });
+        // A folder an earlier removal left alone is taken back by a save.
+        let released = self
+            .released
+            .iter()
+            .any(|folder| folder.file_name().is_some_and(|leaf| leaf == name));
+        if same && !released {
+            return true;
+        }
+        self.keep(name, scope, files, SkillModes::default());
+        false
+    }
+
     fn keep(&mut self, name: &str, scope: SavedSkillScope, files: SkillFiles, modes: SkillModes) {
         let now = chrono::Utc::now().timestamp();
         // A skill of this name is Wenlan's again: what it writes from here
@@ -1825,7 +1857,7 @@ impl SkillState<Vec<u8>> {
         };
         Some(saved_with_delivery(
             other,
-            Ok(RulesSyncReport {
+            RulesSyncReport {
                 written: Vec::new(),
                 blocked: Vec::new(),
                 blocked_codes: Vec::new(),
@@ -1834,7 +1866,7 @@ impl SkillState<Vec<u8>> {
                 proposals: Vec::new(),
                 bring_in_undo_id: None,
                 message,
-            }),
+            },
         ))
     }
 
@@ -4168,7 +4200,23 @@ mod tests {
             approved_skill_sources(&data, "claudecode").unwrap()[name],
             files
         );
-        assert!(SkillStore::open(&data).unwrap().state.proposals.is_empty());
+        let mut store = SkillStore::open(&data).unwrap();
+        assert!(store.state.proposals.is_empty());
+        let approved = BTreeSet::from([SavedSkillTool::ClaudeCode]);
+        store
+            .state
+            .mark_reviewed(name, SavedSkillScope::Shared, approved.clone());
+        assert!(store
+            .state
+            .keep_person_save(name, SavedSkillScope::Shared, files.clone()));
+        assert_eq!(store.state.kept[name].shared_reviewed, approved);
+        assert!(!store.state.keep_person_save(
+            name,
+            SavedSkillScope::Tool {
+                tool: SavedSkillTool::Codex
+            },
+            files
+        ));
         assert!(fs::read_dir(&home).unwrap().next().is_none());
     }
 

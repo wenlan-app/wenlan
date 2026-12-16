@@ -239,6 +239,9 @@ async fn links_to_retitled_page(
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct WriteResult {
     pub id: String,
+    /// Version assigned by the committed page write, never a later read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub attached_to: Option<String>,
     pub warnings: Vec<String>,

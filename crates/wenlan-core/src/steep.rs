@@ -1623,6 +1623,7 @@ pub async fn commit(
             ));
         }
         let response = serde_json::to_string(&WriteResult {
+            version: None,
             id: page_id.clone(),
             attached_to: None,
             warnings: Vec::new(),

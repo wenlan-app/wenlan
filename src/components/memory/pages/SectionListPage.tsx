@@ -46,6 +46,7 @@ const directoryTabs = ["plugins", "skills", "connectors"] as const;
 export type DirectoryTab = typeof directoryTabs[number];
 
 export interface SectionListPageProps {
+  readonly gone?: true;
   readonly directoryTab?: DirectoryTab;
   readonly onDirectoryTabChange?: (tab: DirectoryTab) => void;
   readonly section: PageSection;
@@ -88,6 +89,7 @@ function changedAt(page: Page): number {
  *  cards and then pages with when each last changed; for Skills and Rules,
  *  their pages. The left side never lists pages itself (UX-FIND-4). */
 export function SectionListPage({
+  gone,
   section,
   directoryTab,
   onDirectoryTabChange,
@@ -469,6 +471,7 @@ export function SectionListPage({
   // The skill tiles are the "Skills" region; the page does not name a second one.
   return (
     <section ref={directorySection} className="section-list" data-section={section} data-testid="section-list" data-keeps-group-focus="" aria-busy={(sections.pending && !showSkillList) || (section === "docs" && folders.isPending)} aria-labelledby={showSkillList ? undefined : `${id}-title`}>
+      {gone && <p className="section-list-state" role="status">{t(section === "skills" ? "rulesSetup.tile.skillGone" : "rulesSetup.tile.ruleGone")}</p>}
       {folder !== null && (
         <button type="button" className="section-list-back" onClick={() => onBrowseFolder(parentPath)}>
           <CaretLeft aria-hidden="true" size={12} />

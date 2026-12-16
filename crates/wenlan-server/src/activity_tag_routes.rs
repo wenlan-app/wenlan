@@ -31,30 +31,48 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
 pub async fn handle_list_activities(
     State(state): State<Arc<RwLock<ServerState>>>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    view: crate::truth_guard::TruthView,
     axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
 ) -> Result<Json<wenlan_types::responses::ActivityResponse>, ServerError> {
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    let limit: usize = params
+    let requested_limit: usize = params
         .get("limit")
         .and_then(|v| v.parse().ok())
         .unwrap_or(50);
+    let actions: Vec<String> = params
+        .get("actions")
+        .into_iter()
+        .flat_map(|value| value.split(','))
+        .map(str::trim)
+        .filter(|action| !action.is_empty())
+        .map(str::to_owned)
+        .collect();
+    let filtered = !actions.is_empty();
+    let limit = if filtered {
+        usize::MAX
+    } else {
+        requested_limit.clamp(1, 1000)
+    };
     let agent_name = params.get("agent_name").cloned();
     let since: Option<i64> = params.get("since").and_then(|v| v.parse().ok());
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     let activities = db
-        .list_agent_activity_scoped(limit, agent_name.as_deref(), since, &scope)
+        .list_agent_activity_filtered_scoped(
+            limit,
+            agent_name.as_deref(),
+            since,
+            &scope,
+            filtered.then_some(actions.as_slice()),
+        )
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
-    // Page-bearing through `detail`, which four write sites format a page title
-    // into at write time. The row keeps no page id, so the adapter refuses the
-    // sentence rather than ruling on a subject it cannot name — which is also
-    // why no grant is threaded here.
-    let activities = wenlan_core::truth_adapter::redact_page_activity_detail(&db, activities)
-        .await
-        .map_err(|e| ServerError::Internal(e.to_string()))?;
+    let activities =
+        wenlan_core::truth_adapter::redact_page_activity_detail(&db, &view.grant, activities)
+            .await
+            .map_err(|e| ServerError::Internal(e.to_string()))?;
     Ok(Json(wenlan_types::responses::ActivityResponse {
         activities,
     }))
@@ -210,6 +228,45 @@ mod tag_route_tests {
         http::{Request, StatusCode},
     };
     use tower::ServiceExt;
+
+    #[tokio::test]
+    async fn activity_limit_is_clamped_for_zero_and_large_values() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(
+            wenlan_core::db::MemoryDB::new(dir.path(), Arc::new(wenlan_core::events::NoopEmitter))
+                .await
+                .unwrap(),
+        );
+        for _ in 0..1001 {
+            db.log_agent_activity("test", "search", &[], None, "")
+                .await
+                .unwrap();
+        }
+        let app = crate::router::build_router(Arc::new(RwLock::new(ServerState {
+            db: Some(db),
+            ..Default::default()
+        })));
+
+        for (limit, expected) in [("0", 1), ("5000", 1000)] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/api/activities?limit={limit}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 1_048_576)
+                .await
+                .unwrap();
+            let payload: wenlan_types::responses::ActivityResponse =
+                serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(payload.activities.len(), expected);
+        }
+    }
 
     async fn patch_fixture() -> (
         tempfile::TempDir,

@@ -139,13 +139,17 @@ pub(super) async fn write_document_source_page_impl(
         "page_create"
     };
     let detail = format!("title={title}, sources={}", source_memory_ids.len());
+    let ids = std::iter::once(page_id.to_string())
+        .chain(source_memory_ids.iter().cloned())
+        .collect::<Vec<_>>();
     if let Err(error) = db
-        .log_agent_activity(agent, action, source_memory_ids, None, &detail)
+        .log_agent_activity(agent, action, &ids, None, &detail)
         .await
     {
         log::warn!("[document_source_page] activity log failed: {error}");
     }
     Ok(WriteResult {
+        version: None,
         basis_confirm: None,
         id: page_id.to_string(),
         attached_to: None,
@@ -209,6 +213,7 @@ pub(super) async fn replace_source_page_impl(
         && stored_sources == incoming_sources
     {
         return Ok(WriteResult {
+            version: None,
             basis_confirm: None,
             id: page_id.to_string(),
             attached_to: None,
@@ -233,13 +238,17 @@ pub(super) async fn replace_source_page_impl(
         )));
     }
     let detail = format!("title={title}, sources={}", source_memory_ids.len());
+    let ids = std::iter::once(page_id.to_string())
+        .chain(source_memory_ids.iter().cloned())
+        .collect::<Vec<_>>();
     if let Err(error) = db
-        .log_agent_activity(agent, "page_update", source_memory_ids, None, &detail)
+        .log_agent_activity(agent, "page_update", &ids, None, &detail)
         .await
     {
         log::warn!("[replace_source_page] activity log failed: {error}");
     }
     Ok(WriteResult {
+        version: None,
         basis_confirm: None,
         id: page_id.to_string(),
         attached_to: None,
@@ -277,6 +286,7 @@ pub(super) async fn attach_page_sources_checked(
     }
     log_activity_best_effort(db, agent, "page_attach", page_id).await;
     Ok(WriteResult {
+        version: None,
         basis_confirm: None,
         id: page_id.to_string(),
         attached_to: Some(page_id.to_string()),
@@ -433,6 +443,7 @@ pub(super) async fn create_page_impl(
             }
             if skip_protected_title_match && existing.protected {
                 return Ok(WriteResult {
+                    version: None,
                     basis_confirm: None,
                     id: existing.page_id,
                     attached_to: None,
@@ -466,6 +477,7 @@ pub(super) async fn create_page_impl(
                 .await;
             }
             return Ok(WriteResult {
+                version: None,
                 basis_confirm: None,
                 id: existing.page_id,
                 attached_to: None,
@@ -657,20 +669,24 @@ pub(super) async fn create_page_impl(
         }
     }
 
-    // 2. Activity log (matches synthesis/distill.rs:498 shape — source ids as the memory ids list)
+    // 2. Activity log: page first, followed by source ids.
     let detail = format!(
         "title={}, sources={}",
         req.title,
         req.source_memory_ids.len()
     );
+    let ids = std::iter::once(id.clone())
+        .chain(req.source_memory_ids.iter().cloned())
+        .collect::<Vec<_>>();
     if let Err(e) = db
-        .log_agent_activity(agent, "page_create", &req.source_memory_ids, None, &detail)
+        .log_agent_activity(agent, "page_create", &ids, None, &detail)
         .await
     {
         log::warn!("[create_page] activity log failed: {e}");
     }
 
     Ok(WriteResult {
+        version: None,
         basis_confirm: None,
         id,
         attached_to: None,

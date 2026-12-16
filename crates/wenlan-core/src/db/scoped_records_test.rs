@@ -250,6 +250,237 @@ async fn scoped_activity_searches_past_the_initial_candidate_window() {
 }
 
 #[tokio::test]
+async fn activity_opens_keep_page_ids_when_titles_change() {
+    let (db, _temp) = test_db().await;
+    let mut memory_b = activity_memory("mem-b", "work");
+    memory_b.title = "Memory B".into();
+    let mut memory_a = activity_memory("mem-a", "work");
+    memory_a.title = "Memory A".into();
+    db.upsert_documents(vec![memory_b, memory_a]).await.unwrap();
+    let created = chrono::Utc::now();
+    let now = created.to_rfc3339();
+    for (id, title) in [
+        ("created-page", "Created page"),
+        ("archived-page", "Archived page"),
+        ("other-page", "Other page"),
+    ] {
+        db.insert_page_with_kind(
+            id,
+            title,
+            None,
+            "activity opens test",
+            None,
+            None,
+            &[],
+            &now,
+            "authored",
+            "confirmed",
+            Some("work"),
+            None,
+        )
+        .await
+        .unwrap();
+    }
+    let conn = db.conn.lock().await;
+    for (id, source, title, space) in [
+        ("file-work", "file", "File work", "work"),
+        ("web-work", "webpage", "Web work", "work"),
+        ("file-personal", "file", "File personal", "personal"),
+        ("episode-work", "episode", "Episode work", "work"),
+        ("forgotten", "memory", "Forgotten", "work"),
+    ] {
+        conn.execute(
+            "INSERT INTO memories
+                 (id, content, source, source_id, title, chunk_index, last_modified,
+                  chunk_type, space, pending_revision)
+             VALUES (?1, ?1, ?2, ?1, ?3, 0, 1, 'text', ?4, 0)",
+            libsql::params![id, source, title, space],
+        )
+        .await
+        .unwrap();
+    }
+    conn.execute(
+        "UPDATE memories SET supersede_mode = 'evicted' WHERE source_id = 'forgotten'",
+        (),
+    )
+    .await
+    .unwrap();
+    // A different page takes the title recorded by the earlier activity.
+    conn.execute(
+        "UPDATE pages SET title = 'Renamed page' WHERE id = 'created-page'",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "UPDATE pages SET title = 'Created page' WHERE id = 'other-page'",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+         VALUES (?1, 'codex', 'page_create', 'mem-a', 'earlier-page', 'title=Created page, sources=0')",
+        libsql::params![created.timestamp() - 60],
+    )
+    .await
+    .unwrap();
+    // Three rules read from one page at once, and one from another.
+    for page in [
+        "created-page",
+        "created-page",
+        "created-page",
+        "archived-page",
+    ] {
+        conn.execute(
+            "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+             VALUES (12, 'codex', 'skill_read', ?1, NULL, '{}')",
+            libsql::params![page],
+        )
+        .await
+        .unwrap();
+    }
+    conn.execute(
+        "UPDATE pages SET status = 'archived' WHERE id = 'archived-page'",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+         VALUES (?1, 'codex', 'page_create',
+                 'created-page,mem-b,file-work,forgotten,missing,mem-a,web-work,file-personal,episode-work', 'global-case',
+                 'title=Created page, sources=2')",
+        libsql::params![created.timestamp()],
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+         VALUES (?1, 'codex', 'page_create', 'created-page,mem-b,file-work,mem-a,web-work', 'scoped-case',
+                 'title=Created page, sources=2')",
+        libsql::params![created.timestamp()],
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+         VALUES (9, 'codex', 'search', 'archived-page', NULL, NULL)",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+         VALUES (8, 'codex', 'search', NULL, NULL, NULL)",
+        (),
+    )
+    .await
+    .unwrap();
+    drop(conn);
+
+    let global = db.list_agent_activity(10, None, None).await.unwrap();
+    let scoped = db
+        .list_agent_activity_scoped(10, None, None, &ReadScope::Space("work".into()))
+        .await
+        .unwrap();
+    let filtered = db
+        .list_agent_activity_filtered_scoped(
+            usize::MAX,
+            None,
+            None,
+            &ReadScope::Space("work".into()),
+            Some(&["search".to_owned()]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].action, "search");
+    assert!(filtered[0].memory_titles.is_empty());
+    assert!(filtered[0].opens.is_empty());
+    let global_filtered = db
+        .list_agent_activity_filtered_scoped(
+            usize::MAX,
+            None,
+            None,
+            &ReadScope::Global,
+            Some(&["search".to_owned()]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(global_filtered.len(), 2);
+    assert!(global_filtered.iter().all(|row| row.opens.is_empty()));
+    let expected = vec![
+        wenlan_types::ActivityOpenItem {
+            kind: wenlan_types::ActivityOpenKind::Page,
+            id: "created-page".into(),
+            title: "Renamed page".into(),
+        },
+        wenlan_types::ActivityOpenItem {
+            kind: wenlan_types::ActivityOpenKind::Memory,
+            id: "mem-b".into(),
+            title: "Memory B".into(),
+        },
+        wenlan_types::ActivityOpenItem {
+            kind: wenlan_types::ActivityOpenKind::Memory,
+            id: "mem-a".into(),
+            title: "Memory A".into(),
+        },
+    ];
+    let global_missing = global
+        .iter()
+        .find(|row| row.query.as_deref() == Some("global-case"))
+        .unwrap();
+    let scoped_create = scoped
+        .iter()
+        .find(|row| row.query.as_deref() == Some("scoped-case"))
+        .unwrap();
+    let earlier = global
+        .iter()
+        .find(|row| row.query.as_deref() == Some("earlier-page"))
+        .unwrap();
+    assert!(
+        earlier
+            .opens
+            .iter()
+            .all(|item| item.kind != wenlan_types::ActivityOpenKind::Page),
+        "{:?}",
+        earlier.opens
+    );
+    let rules_read = global.iter().filter(|row| row.action == "skill_read");
+    assert_eq!(rules_read.count(), 2);
+    assert_eq!(global_missing.opens, expected);
+    assert_eq!(scoped_create.opens, expected);
+    let global_archived = global.iter().find(|row| row.action == "search").unwrap();
+    assert!(global_archived.opens.is_empty());
+    if let Some(scoped_archived) = scoped.iter().find(|row| row.action == "search") {
+        assert!(scoped_archived.opens.is_empty());
+    }
+}
+
+#[tokio::test]
+async fn ux_find_9_personal_reads_only_show_without_a_space() {
+    let (db, _temp) = test_db().await;
+    let conn = db.conn.lock().await;
+    for action in ["held_skill_read", "personal_rules_read"] {
+        conn.execute(
+            "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids) VALUES (1, 'codex', ?1, '')",
+            libsql::params![action],
+        )
+        .await
+        .unwrap();
+    }
+    drop(conn);
+    let global = db.list_agent_activity(10, None, None).await.unwrap();
+    let scoped = db
+        .list_agent_activity_scoped(10, None, None, &ReadScope::Space("work".into()))
+        .await
+        .unwrap();
+    assert_eq!(global.len(), 2);
+    assert!(scoped.is_empty());
+}
+
+#[tokio::test]
 async fn malformed_activity_owner_is_a_controlled_error() {
     let (db, _temp) = test_db().await;
     db.upsert_documents(vec![activity_memory("corrupt-owner", "work")])

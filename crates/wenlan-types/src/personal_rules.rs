@@ -291,6 +291,9 @@ pub struct PersonalRulePlan {
     /// is left waiting under this plan's id.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub applied: bool,
+    /// The `wenlan undo` code of a change that went on by itself.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub undo_code: Option<String>,
 }
 
 /// A tool a rule change leaves unchanged until the person reviews it.

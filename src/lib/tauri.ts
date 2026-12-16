@@ -6737,6 +6737,8 @@ export interface AgentActivityItem {
   query: string | null;
   detail: string | null;
   memory_titles: string[];
+  /** Links that the daemon could resolve when it listed this activity. */
+  opens?: { kind: "memory" | "page"; id: string; title: string }[];
 }
 
 export async function listAgentActivity(

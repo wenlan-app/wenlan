@@ -546,6 +546,139 @@ fn parse_activity_ids(ids_csv: &str) -> Vec<String> {
         .collect()
 }
 
+/// A rules read is stored once per rule. Activity lists one row per page read,
+/// so a long rules page does not push everything else past the row limit.
+/// The `+` keeps SQLite on the timestamp index; the agent one is far slower.
+const ONE_ROW_PER_RULES_READ: &str = " AND NOT (action = 'skill_read' AND EXISTS (
+    SELECT 1 FROM agent_activity later
+     WHERE later.timestamp = agent_activity.timestamp
+       AND later.id > agent_activity.id
+       AND later.action = 'skill_read'
+       AND +later.agent_name = agent_activity.agent_name
+       AND later.memory_ids = agent_activity.memory_ids))";
+
+async fn resolve_activity_opens(
+    conn: &libsql::Connection,
+    activities: &mut [AgentActivityRow],
+    scope: Option<&ReadScope>,
+) -> Result<(), WenlanError> {
+    let mut all_ids = Vec::new();
+    let mut seen_ids = HashSet::new();
+    for activity in activities.iter() {
+        for id in activity
+            .memory_ids
+            .as_deref()
+            .map(parse_activity_ids)
+            .unwrap_or_default()
+        {
+            if seen_ids.insert(id.clone()) {
+                all_ids.push(id);
+            }
+        }
+    }
+
+    let ids_json = serde_json::to_string(&all_ids)
+        .map_err(|e| WenlanError::VectorDb(format!("serialize activity opens: {e}")))?;
+    let memory_scope = match scope {
+        Some(ReadScope::Space(_)) => " AND m.space = ?2",
+        Some(ReadScope::Uncategorized) => {
+            " AND (m.space IS NULL OR m.space = '00000000-0000-4000-8000-000000000001')"
+        }
+        Some(ReadScope::Global) | None => "",
+    };
+    let memory_sql = format!(
+        "WITH refs(id) AS (SELECT CAST(value AS TEXT) FROM json_each(?1))
+         SELECT m.source_id, m.title FROM memories m
+         JOIN refs ON refs.id = m.source_id
+         WHERE m.pending_revision = 0 AND m.source = 'memory'
+           AND COALESCE(m.supersede_mode, '') <> 'evicted'{memory_scope}
+         GROUP BY m.source_id"
+    );
+    let mut memory_params = vec![libsql::Value::Text(ids_json)];
+    if let Some(ReadScope::Space(space)) = scope {
+        memory_params.push(libsql::Value::Text(space.clone()));
+    }
+    let mut rows = conn
+        .query(&memory_sql, libsql::params_from_iter(memory_params))
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("resolve activity memory opens: {e}")))?;
+    let mut memories = HashMap::new();
+    while let Some(row) = rows
+        .next()
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("resolve activity memory row: {e}")))?
+    {
+        let id = row.get::<String>(0).unwrap_or_default();
+        let title = row
+            .get::<Option<String>>(1)
+            .unwrap_or(None)
+            .unwrap_or_default();
+        memories.insert(id, crate::chunker::markdown::strip_section_label(&title));
+    }
+
+    let ids_json = serde_json::to_string(&all_ids)
+        .map_err(|e| WenlanError::VectorDb(format!("serialize activity page opens: {e}")))?;
+    let page_scope = match scope {
+        Some(ReadScope::Space(_)) => " AND p.workspace = ?2",
+        Some(ReadScope::Uncategorized) => {
+            " AND (p.workspace IS NULL OR p.workspace = '00000000-0000-4000-8000-000000000001')"
+        }
+        Some(ReadScope::Global) | None => "",
+    };
+    let page_sql = format!(
+        "WITH refs(id) AS (SELECT CAST(value AS TEXT) FROM json_each(?1))
+         SELECT p.id, p.title, p.status FROM refs JOIN pages p ON p.id = refs.id
+         WHERE 1 = 1{page_scope}"
+    );
+    let mut page_params = vec![libsql::Value::Text(ids_json)];
+    if let Some(ReadScope::Space(space)) = scope {
+        page_params.push(libsql::Value::Text(space.clone()));
+    }
+    let mut rows = conn
+        .query(&page_sql, libsql::params_from_iter(page_params))
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("resolve activity page opens: {e}")))?;
+    let mut pages = HashMap::new();
+    while let Some(row) = rows
+        .next()
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("resolve activity page row: {e}")))?
+    {
+        let id = row.get::<String>(0).unwrap_or_default();
+        if row.get::<String>(2).unwrap_or_default() != "archived" {
+            if let Ok(title) = row.get::<String>(1) {
+                pages.insert(id, title);
+            }
+        }
+    }
+
+    for activity in activities {
+        let mut opens = Vec::new();
+        for id in activity
+            .memory_ids
+            .as_deref()
+            .map(parse_activity_ids)
+            .unwrap_or_default()
+        {
+            if let Some(title) = memories.get(&id) {
+                opens.push(ActivityOpenItem {
+                    kind: ActivityOpenKind::Memory,
+                    id,
+                    title: title.clone(),
+                });
+            } else if let Some(title) = pages.get(&id) {
+                opens.push(ActivityOpenItem {
+                    kind: ActivityOpenKind::Page,
+                    id,
+                    title: title.clone(),
+                });
+            }
+        }
+        activity.opens = opens;
+    }
+    Ok(())
+}
+
 fn scoped_activity_batch_size(limit: usize) -> i64 {
     let widened = limit
         .saturating_mul(10)
@@ -4050,9 +4183,10 @@ fn cluster_distillation_rows(
 // working.
 
 pub use wenlan_types::{
-    AgentActivityRow, AgentConnection, DomainInfo, Entity, EntityDetail, EntitySearchResult,
-    HomeStats, IndexedFileInfo, MemoryItem, MemoryStats, MemoryVersionItem, Observation, Profile,
-    RejectionRecord, Relation, RelationWithEntity, SearchResult, Space, TopMemory, TypeBreakdown,
+    ActivityOpenItem, ActivityOpenKind, AgentActivityRow, AgentConnection, DomainInfo, Entity,
+    EntityDetail, EntitySearchResult, HomeStats, IndexedFileInfo, MemoryItem, MemoryStats,
+    MemoryVersionItem, Observation, Profile, RejectionRecord, Relation, RelationWithEntity,
+    SearchResult, Space, TopMemory, TypeBreakdown,
 };
 
 // Re-export wire type from wenlan-types so existing consumers keep working.
@@ -54358,6 +54492,7 @@ impl MemoryDB {
             "SELECT id, timestamp, agent_name, action, memory_ids, query, detail
              FROM agent_activity WHERE 1=1",
         );
+        sql.push_str(ONE_ROW_PER_RULES_READ);
         let mut params: Vec<libsql::Value> = Vec::new();
         let mut param_idx = 1;
 
@@ -54396,6 +54531,7 @@ impl MemoryDB {
                 query: row.get::<String>(5).ok().filter(|s| !s.is_empty()),
                 detail: row.get::<String>(6).ok().filter(|s| !s.is_empty()),
                 memory_titles: Vec::new(), // resolved below
+                opens: Vec::new(),
             });
         }
         drop(rows);
@@ -54439,6 +54575,8 @@ impl MemoryDB {
             }
         }
 
+        resolve_activity_opens(&conn, &mut activities, None).await?;
+
         Ok(activities)
     }
 
@@ -54449,7 +54587,22 @@ impl MemoryDB {
         since: Option<i64>,
         scope: &ReadScope,
     ) -> Result<Vec<AgentActivityRow>, WenlanError> {
-        if matches!(scope, ReadScope::Global) {
+        self.list_agent_activity_filtered_scoped(limit, agent_name, since, scope, None)
+            .await
+    }
+
+    /// List activity with an optional SQL-side action filter. Filtered reads
+    /// omit title and open resolution because callers such as undo only need
+    /// the raw activity fields.
+    pub async fn list_agent_activity_filtered_scoped(
+        &self,
+        limit: usize,
+        agent_name: Option<&str>,
+        since: Option<i64>,
+        scope: &ReadScope,
+        actions: Option<&[String]>,
+    ) -> Result<Vec<AgentActivityRow>, WenlanError> {
+        if matches!(scope, ReadScope::Global) && actions.is_none() {
             return self.list_agent_activity(limit, agent_name, since).await;
         }
         if limit == 0 {
@@ -54462,6 +54615,7 @@ impl MemoryDB {
                FROM agent_activity
               WHERE 1=1",
         );
+        sql.push_str(ONE_ROW_PER_RULES_READ);
         let mut values = Vec::new();
         if let Some(agent) = agent_name {
             sql.push_str(" AND agent_name = ?");
@@ -54470,6 +54624,13 @@ impl MemoryDB {
         if let Some(timestamp) = since {
             sql.push_str(" AND timestamp >= ?");
             values.push(libsql::Value::Integer(timestamp));
+        }
+        if let Some(actions) = actions.filter(|actions| !actions.is_empty()) {
+            let placeholders = std::iter::repeat_n("?", actions.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            sql.push_str(&format!(" AND action IN ({placeholders})"));
+            values.extend(actions.iter().cloned().map(libsql::Value::Text));
         }
         sql.push_str(" ORDER BY timestamp DESC, id DESC LIMIT ? OFFSET ?");
         let batch_limit = scoped_activity_batch_size(limit);
@@ -54509,6 +54670,7 @@ impl MemoryDB {
                         query: row.get::<String>(5).ok().filter(|value| !value.is_empty()),
                         detail: row.get::<String>(6).ok().filter(|value| !value.is_empty()),
                         memory_titles: Vec::new(),
+                        opens: Vec::new(),
                     },
                     ids,
                 ));
@@ -54518,16 +54680,26 @@ impl MemoryDB {
             if batch_len == 0 {
                 break;
             }
-            let owners = activity_owners(&conn, &all_ids).await?;
+            let owners = if matches!(scope, ReadScope::Global) {
+                HashMap::new()
+            } else {
+                activity_owners(&conn, &all_ids).await?
+            };
 
+            let batch_start = activities.len();
             for (mut activity, ids) in raw {
                 if activities.len() >= limit {
                     break;
                 }
-                if !all_ids_match_scope(&ids, &owners, scope) {
+                if !matches!(scope, ReadScope::Global) && !all_ids_match_scope(&ids, &owners, scope)
+                {
                     continue;
                 }
 
+                if actions.is_some() {
+                    activities.push(activity);
+                    continue;
+                }
                 let placeholders = ids.iter().map(|_| "?").collect::<Vec<_>>().join(",");
                 let (scope_sql, scope_value) = match scope {
                     ReadScope::Space(space) => {
@@ -54570,6 +54742,9 @@ impl MemoryDB {
                     }
                 }
                 activities.push(activity);
+            }
+            if actions.is_none() {
+                resolve_activity_opens(&conn, &mut activities[batch_start..], Some(scope)).await?;
             }
             if activities.len() >= limit || batch_len < batch_limit as usize {
                 break;
@@ -56045,6 +56220,45 @@ impl MemoryDB {
     /// (`get_page`).
     pub async fn get_page_browse(&self, id: &str) -> Result<Option<Page>, WenlanError> {
         self.get_page_inner(id, false).await
+    }
+
+    /// Return the IDs that are present in the browse-facing page table.
+    /// Callers that only need to distinguish page IDs from other memory IDs
+    /// should use this batch lookup instead of loading each page individually.
+    pub async fn existing_browse_page_ids(
+        &self,
+        page_ids: &[String],
+    ) -> Result<HashSet<String>, WenlanError> {
+        let mut existing = HashSet::new();
+        if page_ids.is_empty() {
+            return Ok(existing);
+        }
+        let conn = self.conn.lock().await;
+        for batch in page_ids.chunks(500) {
+            let placeholders = std::iter::repeat_n("?", batch.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!("SELECT id FROM pages WHERE id IN ({placeholders})");
+            let values = batch
+                .iter()
+                .cloned()
+                .map(libsql::Value::Text)
+                .collect::<Vec<_>>();
+            let mut rows = conn
+                .query(&sql, libsql::params_from_iter(values))
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("existing browse page IDs: {e}")))?;
+            while let Some(row) = rows
+                .next()
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("existing browse page ID row: {e}")))?
+            {
+                if let Ok(id) = row.get::<String>(0) {
+                    existing.insert(id);
+                }
+            }
+        }
+        Ok(existing)
     }
 
     async fn get_page_inner(

@@ -568,6 +568,23 @@ impl MemoryDB {
         Ok(())
     }
 
+    /// Record a tool's read of an item in `agent_activity`. Reads with no
+    /// identified tool are not attributable and are left out.
+    pub async fn record_tool_read(
+        &self,
+        tool: &str,
+        action: &str,
+        memory_ids: &[String],
+        detail: &str,
+    ) -> Result<(), WenlanError> {
+        let tool = tool.trim();
+        if tool.is_empty() || tool.eq_ignore_ascii_case("unknown") {
+            return Ok(());
+        }
+        self.log_agent_activity(tool, action, memory_ids, None, detail)
+            .await
+    }
+
     pub async fn record_skill_self_report(
         &self,
         tool: &str,

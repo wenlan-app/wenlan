@@ -47,7 +47,7 @@ pub async fn run(
         anyhow::bail!("Empty content. Provide text, --file, or pipe content via stdin.");
     }
     let request = WenlanClient::store_request(content.clone(), memory_type.clone());
-    let resp = match client.store(content, memory_type).await {
+    let resp = match client.store(content.clone(), memory_type).await {
         Ok(response) => response,
         Err(error) if client.is_local() && outbox::is_daemon_unreachable(&error) => {
             let operation_id = uuid::Uuid::new_v4().to_string();
@@ -86,11 +86,7 @@ pub async fn run(
     match format {
         ResolvedFormat::Json => print_json(&resp)?,
         ResolvedFormat::Table => {
-            let destination = resp.space.as_deref().unwrap_or("Uncategorized");
-            println!(
-                "Stored memory {} in {} ({} chunk(s))",
-                resp.source_id, destination, resp.chunks_created
-            );
+            println!("{}", capture_receipt(&content, &resp, client.base_url()));
             // On demand, nothing turns this into pages until someone steeps:
             // say so here too, not only in the JSON reply.
             if resp.enrichment == "off" && !resp.hint.trim().is_empty() {
@@ -99,4 +95,21 @@ pub async fn run(
         }
     }
     Ok(())
+}
+
+pub(super) fn capture_receipt(
+    content: &str,
+    resp: &wenlan_types::responses::StoreMemoryResponse,
+    base: &str,
+) -> String {
+    let item = wenlan_types::receipt::memory_stored(
+        content,
+        resp.gated,
+        false,
+        &resp.source_id,
+        resp.space.clone(),
+        "Terminal",
+        &super::receipt::opener(base),
+    );
+    super::receipt::text(vec![item])
 }

@@ -7,6 +7,20 @@ button.mem-activity-review-link {
   color: var(--mem-text);
   font-weight: 600;
 }
+
+button.mem-activity-open-text {
+  width: fit-content;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  text-align: start;
+  cursor: pointer;
+  text-decoration: none;
+}
+button.mem-activity-open-text:hover,
+button.mem-activity-open-text:focus-visible { text-decoration: underline; }
 button.mem-activity-review-link > svg:first-child { color: var(--mem-accent-indigo); }
 button.mem-activity-review-link > svg:last-child { color: var(--mem-text-secondary); }
 button.mem-activity-review-link:hover {
