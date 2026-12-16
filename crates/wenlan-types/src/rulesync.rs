@@ -905,6 +905,9 @@ pub struct ToolChangeSentLine {
     /// `tool` is empty and Undo gives every tool the earlier text.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_ai_tool: bool,
+    /// A person answered a skill card: accepted, added, or dismissed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<String>,
     /// Seconds since 1970.
     pub at: u64,
 }

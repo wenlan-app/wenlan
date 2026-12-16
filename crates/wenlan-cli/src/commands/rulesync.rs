@@ -1411,6 +1411,27 @@ async fn run_inner(
                 return show(format, quiet, &undone, shared_undone);
             }
             if let Some(line) = sent_line(&review, id).filter(|_| answer.is_none()) {
+                let tools = tool_names(&line.tools);
+                if let Some(answer) = line.answer.as_deref() {
+                    let name = one_line(&line.name);
+                    let question = match answer {
+                        "dismissed" => format!("Bring back the suggestion for {name}?"),
+                        "added" => format!("Remove {name} from {tools} and bring back the suggestion?"),
+                        _ => format!("Put {name} back to the text from before an AI tool changed it, in {tools}? Wenlan will ask again if the same text is saved."),
+                    };
+                    if !confirm(&question)? {
+                        return Ok(());
+                    }
+                    let undone = client.undo_rules_skill_update(&line.id).await?;
+                    return show(format, quiet, &undone, |undone| {
+                        let name = one_line(&undone.name);
+                        if answer == "accepted" {
+                            format!("{name} is back to the earlier text in {}. {name} is waiting again.\n", tool_names(&undone.tools))
+                        } else {
+                            format!("{name} is waiting again.\n")
+                        }
+                    });
+                }
                 if !confirm(&sent_undo_question(line))? {
                     return Ok(());
                 }
@@ -3399,6 +3420,33 @@ fn sent_for_a_person(review: &RulesReviewList) -> String {
     }
     out.push_str("\nSent to your other tools\n");
     for line in &review.sent {
+        if line.answer.as_deref() == Some("dismissed") {
+            writeln!(
+                out,
+                "  {} left out.  Undo: {TO_REVIEW_COMMAND} {}",
+                one_line(&line.name),
+                one_line(&line.id)
+            )
+            .unwrap();
+            continue;
+        }
+        if matches!(line.answer.as_deref(), Some("accepted" | "added")) {
+            let verb = if line.answer.as_deref() == Some("added") {
+                "added to"
+            } else {
+                "updated in"
+            };
+            writeln!(
+                out,
+                "  {} {} {}.  Undo: {TO_REVIEW_COMMAND} {}",
+                one_line(&line.name),
+                verb,
+                tool_names(&line.tools),
+                one_line(&line.id)
+            )
+            .unwrap();
+            continue;
+        }
         if line.from_ai_tool {
             writeln!(
                 out,
@@ -6297,6 +6345,7 @@ mod tests {
                 tool: "Codex".into(),
                 tools: vec!["Cursor".into()],
                 from_ai_tool: false,
+                answer: None,
                 at: 0,
             }],
             ..RulesReviewList::default()
@@ -6348,6 +6397,7 @@ mod tests {
                 tool: "Claude Code".into(),
                 tools: vec!["Codex".into(), "Cursor".into(), "OpenCode".into()],
                 from_ai_tool: false,
+                answer: None,
                 at: 0,
             }],
             ..RulesReviewList::default()
@@ -6360,6 +6410,16 @@ mod tests {
         assert!(sent_line(&review, "").is_none());
         assert!(updated_line(&review, "sent:a").is_none());
         assert_eq!(tool_names(&["Codex".into()]), "Codex");
+        let mut dismissed = review.clone();
+        dismissed.sent[0].answer = Some("dismissed".into());
+        assert!(sent_for_a_person(&dismissed)
+            .contains("standup left out.  Undo: wenlan rules review sent:abc"));
+        for (answer, words) in [("accepted", "updated in"), ("added", "added to")] {
+            dismissed.sent[0].answer = Some(answer.into());
+            assert!(sent_for_a_person(&dismissed).contains(&format!(
+                "standup {words} Codex, Cursor and OpenCode.  Undo: wenlan rules review sent:abc"
+            )));
+        }
     }
 
     /// UX-SKILL-42: a skill the person removed is a line with its undo, and

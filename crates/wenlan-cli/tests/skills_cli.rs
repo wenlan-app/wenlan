@@ -249,8 +249,10 @@ fn ux_skill_12_skills_show_prints_the_files_before_any_install() {
         "version": "v1",
     })
     .to_string();
+    let (_root, health) = person_key_health();
     let (base, received) = spawn_stub(vec![
         ("GET /api/skills/registry/installed", local.clone()),
+        ("GET /api/health", health),
         ("POST /api/rules/personal/skills/read", copy),
     ]);
     cli(&base)
@@ -265,7 +267,7 @@ fn ux_skill_12_skills_show_prints_the_files_before_any_install() {
             "Other files in this skill, kept with it by Wenlan: notes.md",
         ));
     assert_eq!(
-        received.try_iter().map(|r| r.0).collect::<Vec<_>>(),
+        asked(&received),
         vec![
             "GET /api/skills/registry/installed",
             "POST /api/rules/personal/skills/read"

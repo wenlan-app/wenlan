@@ -123,6 +123,7 @@
 /* Everywhere is the usual case and stays quiet; one Space stands out. */
 .skills-tile-where[data-where="space"] { background: var(--mem-hover-strong); color: var(--mem-text); font-weight: 600; }
 .skills-tile-state { align-self: flex-start; margin: 0 16px 16px; padding: 3px 8px; border: 0; border-radius: var(--mem-r-6); background: var(--mem-hover); color: var(--mem-text-secondary); font: 12px/1.4 var(--mem-font-body); }
+.skills-list > .skills-tile-state { justify-self: start; margin: 0 0 8px; }
 button.skills-tile-state { cursor: pointer; }
 .skills-tile-attention { color: var(--mem-status-warning-text); }
 .skills-tile-state:focus-visible { outline: 2px solid var(--mem-focus-ring); outline-offset: 2px; }

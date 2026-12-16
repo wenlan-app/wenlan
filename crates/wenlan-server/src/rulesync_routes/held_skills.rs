@@ -821,6 +821,7 @@ pub(super) fn read_held(
         files: summary.files,
         version: summary.version,
         last_suggestion: summary.last_suggestion,
+        set_aside: None,
     })
 }
 
@@ -1742,10 +1743,24 @@ pub(super) async fn read(
     Json(request): Json<HeldSkillReadRequest>,
 ) -> Result<Json<HeldSkillRead>, ServerError> {
     let (skills, _) = gathered_with(&headers, true).await?;
-    let answer = read_held(&skills, request).map(Json)?;
+    let mut skill = read_held(&skills, request)?;
+    if skill.file == "SKILL.md" && super::require_local_person(&headers).is_ok() {
+        let name = skill.name.clone();
+        skill.set_aside = tokio::task::spawn_blocking(move || {
+            let setup = Setup::system_read_only()?;
+            crate::rulesync_registry::outdated_skill_for(&setup, &name)
+        })
+        .await
+        .map_err(|_| ServerError::Internal(UNAVAILABLE.into()))?
+        // An extra line: the skill itself still opens without it.
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "[rules] could not read set-aside skill suggestions");
+            None
+        });
+    }
     if !crate::memory_routes::caller_is_person(&headers) {
         let tool = crate::memory_routes::extract_agent_name(&headers, None);
-        let detail = serde_json::json!({"skill_name": answer.0.name}).to_string();
+        let detail = serde_json::json!({"skill_name": skill.name}).to_string();
         let db = {
             let state = state.read().await;
             state.db.clone()
@@ -1759,7 +1774,7 @@ pub(super) async fn read(
             }
         }
     }
-    Ok(answer)
+    Ok(Json(skill))
 }
 
 #[cfg(test)]

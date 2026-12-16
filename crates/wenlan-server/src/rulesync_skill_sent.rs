@@ -9,6 +9,7 @@
 //! way, with one line and an Undo that restores the text from before the first
 //! such save (UX-SKILL-50).
 
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 
 use wenlan_types::personal_rules::WebSuggestionStatus;
@@ -68,6 +69,29 @@ pub(super) struct FlowedSave<Content = Vec<u8>> {
     pub texts: Vec<String>,
     /// Seconds since 1970.
     pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answer: Option<AnsweredCard<Content>>,
+}
+
+/// The card and prior state needed to undo a person's answer.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(bound(deserialize = "Content: Deserialize<'de>"))]
+pub(super) struct AnsweredCard<Content = Vec<u8>> {
+    pub card_id: String,
+    pub dismissed: bool,
+    /// Original card and same-name versions parked when it was answered.
+    pub drafts: BTreeMap<String, Draft<Content>>,
+    pub parked: BTreeMap<String, Draft<Content>>,
+    /// Original save times and ordering, preserved on reopening.
+    pub saved: BTreeMap<String, SavedNote>,
+    pub previous: Option<Variants<Content>>,
+    /// Original adopted folders when the skill had no saved variants.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    pub adopted: BTreeSet<PathBuf>,
+    /// Only remove a decline if this answer inserted it.
+    pub decline_added: bool,
+    /// Revision checked before restoring the card.
+    pub after_revision: String,
 }
 
 const ID: &str = "sent:skill:";
@@ -75,6 +99,159 @@ const ID: &str = "sent:skill:";
 pub(super) const LISTED_FOR: u64 = wenlan_types::rulesync::UNDO_KEPT_SECS;
 const NOT_UNDOABLE: &str = "This change can no longer be undone";
 const MOST_REFUSED: usize = 256;
+static LAST_ANSWER_AT: AtomicU64 = AtomicU64::new(0);
+
+fn answer_refusal(state: &SkillState, flowed: &FlowedSave) -> Result<Option<&'static str>> {
+    let Some(answer) = &flowed.answer else {
+        return Ok(None);
+    };
+    let Some(draft) = answer.drafts.get(&answer.card_id) else {
+        return Ok(Some(NOT_UNDOABLE));
+    };
+    if now().saturating_sub(flowed.at) >= LISTED_FOR {
+        return Ok(Some(NOT_UNDOABLE));
+    }
+    let previous_revision = fingerprint(&answer.previous.as_ref().map(|skill| {
+        (
+            &skill.shared,
+            &skill.tools,
+            &skill.shared_modes,
+            &skill.tool_modes,
+        )
+    }))?;
+    if state.review_holds.contains_key(&flowed.name)
+        || state.revision(&flowed.name)? != answer.after_revision
+        || draft.base
+            != if answer.dismissed {
+                answer.after_revision.clone()
+            } else {
+                previous_revision
+            }
+    {
+        return Ok(Some(
+            "The skill changed since, so this change can no longer be undone",
+        ));
+    }
+    if state
+        .proposals
+        .iter()
+        .chain(&state.parked)
+        .any(|(id, other)| {
+            other.name == flowed.name
+                && matches!(other.source, Candidate::Agent { .. })
+                && !answer.parked.contains_key(id)
+                && !(answer.dismissed && other.web.is_some())
+        })
+    {
+        return Ok(Some(
+            "Another suggestion for this skill is waiting. Answer it first, then undo.",
+        ));
+    }
+    Ok(None)
+}
+
+pub(super) fn capture_answer(
+    state: &SkillState,
+    id: &str,
+    dismissed: bool,
+) -> Option<AnsweredCard> {
+    let draft = state.proposals.get(id)?;
+    if !matches!(draft.source, Candidate::Agent { .. }) {
+        return None;
+    }
+    let drafts = BTreeMap::from([(id.to_owned(), draft.clone())]);
+    let parked: BTreeMap<_, _> = state
+        .parked
+        .iter()
+        .filter(|(_, d)| d.name == draft.name)
+        .map(|(id, d)| (id.clone(), d.clone()))
+        .collect();
+    let saved = state
+        .saved
+        .iter()
+        .filter(|(id, _)| drafts.contains_key(*id) || parked.contains_key(*id))
+        .map(|(id, note)| (id.clone(), note.clone()))
+        .collect();
+    Some(AnsweredCard {
+        card_id: id.to_owned(),
+        dismissed,
+        drafts,
+        parked,
+        saved,
+        previous: state.kept.get(&draft.name).cloned(),
+        adopted: BTreeSet::new(),
+        decline_added: false,
+        after_revision: String::new(),
+    })
+}
+
+pub(super) fn record_answer(
+    state: &mut SkillState,
+    mut answer: AnsweredCard,
+    tools: Vec<SavedSkillTool>,
+) -> Result<()> {
+    let draft = &answer.drafts[&answer.card_id];
+    let Candidate::Agent { agent, files } = &draft.source else {
+        unreachable!()
+    };
+    let name = draft.name.clone();
+    let key = text_key(&name, files)?;
+    answer.after_revision = state.revision(&name)?;
+    let previous = answer
+        .previous
+        .as_ref()
+        .and_then(|v| v.shared.clone())
+        .unwrap_or_default();
+    let before_modes = answer
+        .previous
+        .as_ref()
+        .map_or_else(SkillModes::default, |v| v.shared_modes.clone());
+    let after_modes = state
+        .kept
+        .get(&name)
+        .map_or_else(SkillModes::default, |v| v.shared_modes.clone());
+    let reviewed = answer
+        .previous
+        .as_ref()
+        .map_or_else(BTreeSet::new, |v| v.shared_reviewed.clone());
+    let clock = now();
+    let last_at = LAST_ANSWER_AT
+        .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
+            Some(clock.max(last.saturating_add(1)))
+        })
+        .expect("answer clock always updates");
+    let mut at = clock.max(last_at.saturating_add(1));
+    while state
+        .flowed
+        .iter()
+        .any(|old| old.id == format!("{ID}answer:{}:{at}", answer.card_id))
+    {
+        at += 1;
+    }
+    LAST_ANSWER_AT.fetch_max(at, Ordering::Relaxed);
+    state.flowed.retain(|old| {
+        old.answer
+            .as_ref()
+            .is_none_or(|previous| previous.card_id != answer.card_id)
+            && now().saturating_sub(old.at) < LISTED_FOR
+    });
+    state.flowed.push(FlowedSave {
+        id: format!("{ID}answer:{}:{at}", answer.card_id),
+        name,
+        agent: agent.clone(),
+        web_card: draft.web.map(|_| answer.card_id.clone()),
+        tools,
+        before: previous,
+        before_modes,
+        reviewed,
+        after: files.clone(),
+        after_modes,
+        texts: vec![key],
+        at,
+        answer: Some(answer),
+    });
+    Ok(())
+}
 
 /// Cards Wenlan tried to send and could not; they stay questions.
 static REFUSED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
@@ -114,6 +291,21 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
     };
     let state = decode_skill_state(&bytes)?.state;
     let now = now();
+    let full = if state
+        .flowed
+        .iter()
+        .any(|f| now.saturating_sub(f.at) < LISTED_FOR && f.answer.is_some())
+    {
+        match SkillStore::open(data) {
+            Ok(store) => Some(store.state),
+            Err(error) => {
+                tracing::warn!(%error, "Could not read skill answers");
+                None
+            }
+        }
+    } else {
+        None
+    };
     Ok(state
         .sent
         .iter()
@@ -133,6 +325,7 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
             tool: sent.tool.display_name().to_owned(),
             tools: names(&sent.tools),
             from_ai_tool: false,
+            answer: None,
             at: sent.at,
         })
         .chain(
@@ -142,6 +335,16 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
                 .rev()
                 .filter(|flowed| now.saturating_sub(flowed.at) < LISTED_FOR)
                 .filter(|flowed| {
+                    if flowed.answer.is_some() {
+                        return full.as_ref().is_some_and(|full| {
+                            full.flowed
+                                .iter()
+                                .find(|item| item.id == flowed.id)
+                                .is_some_and(|item| {
+                                    answer_refusal(full, item).is_ok_and(|reason| reason.is_none())
+                                })
+                        });
+                    }
                     still_holds(&state, &flowed.name, &flowed.after, |kept, after| {
                         same_stored_files(&root, kept, after)
                     })
@@ -152,6 +355,16 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
                     tool: String::new(),
                     tools: names(&flowed.tools),
                     from_ai_tool: true,
+                    answer: flowed.answer.as_ref().map(|answer| {
+                        if answer.dismissed {
+                            "dismissed"
+                        } else if answer.previous.is_none() && answer.adopted.is_empty() {
+                            "added"
+                        } else {
+                            "accepted"
+                        }
+                        .to_owned()
+                    }),
                     at: flowed.at,
                 }),
         )
@@ -1054,7 +1267,7 @@ pub(crate) fn flow_agent_save_where(
         .state
         .flowed
         .iter()
-        .position(|old| old.name == name)
+        .position(|old| old.name == name && old.answer.is_none())
         .map(|index| store.state.flowed.remove(index))
         // Several saves in a row undo as one, to the text before the first.
         .filter(|old| {
@@ -1076,6 +1289,7 @@ pub(crate) fn flow_agent_save_where(
         after_modes,
         texts: vec![text],
         at,
+        answer: None,
     };
     if let Some(old) = earlier {
         if record.web_card.is_none() {
@@ -1249,6 +1463,9 @@ pub(super) fn save_hold(
     if !state.saved_alone_with_a_time(id) && !newest {
         return Ok(Some(SkillHold::NoSaveTime));
     }
+    if note.is_some_and(|note| note.reopened) {
+        return Ok(Some(SkillHold::UnderReview));
+    }
     Ok(None)
 }
 
@@ -1280,6 +1497,78 @@ fn holders_hold(
         }))
 }
 
+fn check_new_skill_copies(
+    setup: &Setup,
+    name: &str,
+    tools: &[SavedSkillTool],
+    missing_ok: &BTreeSet<SavedSkillTool>,
+) -> Result<()> {
+    for tool in tools {
+        let mut found = false;
+        for target in rulesync_personal::PERSONAL_TARGETS
+            .iter()
+            .filter(|t| t.tool == *tool)
+        {
+            for root in target.skill_roots() {
+                let folder = Path::new(root).join(name);
+                let path = setup.home.join(&folder);
+                if std::fs::symlink_metadata(&path).is_err_and(|e| e.kind() == ErrorKind::NotFound)
+                {
+                    continue;
+                }
+                let same = std::fs::symlink_metadata(&path).is_ok_and(|m| m.file_type().is_dir())
+                    && crate::rulesync_routes::skill_copy_matches_delivery(setup, &folder)
+                        .unwrap_or(false);
+                ensure!(
+                    same,
+                    "A tool changed its copy since, so {NOT_UNDOABLE} ({})",
+                    folder.display()
+                );
+                found = true;
+            }
+        }
+        ensure!(
+            found || missing_ok.contains(tool),
+            "A tool changed its copy since, so {NOT_UNDOABLE} ({tool:?})"
+        );
+    }
+    Ok(())
+}
+
+fn check_new_skill_leftovers(
+    setup: &Setup,
+    name: &str,
+    tools: &[SavedSkillTool],
+    original: &BTreeSet<PathBuf>,
+) -> Result<()> {
+    // Only this skill's own folders count: another skill blocked in the
+    // same sync says nothing about this Undo. A copy left here means a
+    // tool changed it in the meantime, and the sync kept it.
+    let left: BTreeSet<String> = rulesync_personal::PERSONAL_TARGETS
+        .iter()
+        .filter(|target| tools.contains(&target.tool))
+        .filter(|target| {
+            target.skill_roots().any(|root| {
+                let folder = Path::new(root).join(name);
+                !original.contains(&folder)
+                    && std::fs::symlink_metadata(setup.home.join(folder)).is_ok()
+            })
+        })
+        .map(|target| target.tool.display_name().to_owned())
+        .collect();
+    ensure!(
+            left.is_empty(),
+            "Wenlan no longer keeps {name}, but {tools} changed {its} copy since, so {stays}. Delete the {name} folder in {whose} {folders} if you don't want it.",
+            name = name,
+            its = if left.len() == 1 { "its" } else { "their" },
+            stays = if left.len() == 1 { "that copy stays" } else { "those copies stay" },
+            folders = if left.len() == 1 { "skills folder" } else { "skills folders" },
+            whose = left.iter().map(|tool| format!("{tool}'s")).collect::<Vec<_>>().join(" and "),
+            tools = left.iter().cloned().collect::<Vec<_>>().join(" and ")
+        );
+    Ok(())
+}
+
 /// Give every tool the text from before an AI tool's saves went on by
 /// themselves, and remember those texts as declined.
 fn undo_flowed(
@@ -1292,6 +1581,10 @@ fn undo_flowed(
     let Some(at) = store.state.flowed.iter().position(|saved| saved.id == id) else {
         return Ok(None);
     };
+    if store.state.flowed[at].answer.is_some() {
+        drop(_lock);
+        return undo_answer(setup, id, render).map(Some);
+    }
     let flowed = store.state.flowed.remove(at);
     ensure!(
         still_holds(
@@ -1303,37 +1596,7 @@ fn undo_flowed(
         "The skill changed since, so {NOT_UNDOABLE}"
     );
     if flowed.before.is_empty() {
-        for tool in &flowed.tools {
-            let mut found = false;
-            for target in rulesync_personal::PERSONAL_TARGETS
-                .iter()
-                .filter(|t| t.tool == *tool)
-            {
-                for root in target.skill_roots() {
-                    let folder = Path::new(root).join(&flowed.name);
-                    let path = setup.home.join(&folder);
-                    if std::fs::symlink_metadata(&path)
-                        .is_err_and(|e| e.kind() == ErrorKind::NotFound)
-                    {
-                        continue;
-                    }
-                    let same = std::fs::symlink_metadata(&path)
-                        .is_ok_and(|m| m.file_type().is_dir())
-                        && crate::rulesync_routes::skill_copy_matches_delivery(setup, &folder)
-                            .unwrap_or(false);
-                    ensure!(
-                        same,
-                        "A tool changed its copy since, so {NOT_UNDOABLE} ({})",
-                        folder.display()
-                    );
-                    found = true;
-                }
-            }
-            ensure!(
-                found,
-                "A tool changed its copy since, so {NOT_UNDOABLE} ({tool:?})"
-            );
-        }
+        check_new_skill_copies(setup, &flowed.name, &flowed.tools, &BTreeSet::new())?;
         store.state.remove_kept(&flowed.name)?;
         let at = now();
         store
@@ -1347,32 +1610,10 @@ fn undo_flowed(
         store.save()?;
         drop(_lock);
         crate::rulesync_routes::sync_registry_in(setup, &render, || Ok(()))?;
-        // Only this skill's own folders count: another skill blocked in the
-        // same sync says nothing about this Undo. A copy left here means a
-        // tool changed it in the meantime, and the sync kept it.
-        let left: BTreeSet<String> = rulesync_personal::PERSONAL_TARGETS
-            .iter()
-            .filter(|target| flowed.tools.contains(&target.tool))
-            .filter(|target| {
-                target.skill_roots().any(|root| {
-                    std::fs::symlink_metadata(setup.home.join(root).join(&flowed.name)).is_ok()
-                })
-            })
-            .map(|target| target.tool.display_name().to_owned())
-            .collect();
         if let Some(card) = &flowed.web_card {
             crate::rulesync_routes::web_suggestions::settle_undone(setup, card);
         }
-        ensure!(
-            left.is_empty(),
-            "Wenlan no longer keeps {name}, but {tools} changed {its} copy since, so {stays}. Delete the {name} folder in {whose} {folders} if you don't want it.",
-            name = flowed.name,
-            its = if left.len() == 1 { "its" } else { "their" },
-            stays = if left.len() == 1 { "that copy stays" } else { "those copies stay" },
-            folders = if left.len() == 1 { "skills folder" } else { "skills folders" },
-            whose = left.iter().map(|tool| format!("{tool}'s")).collect::<Vec<_>>().join(" and "),
-            tools = left.iter().cloned().collect::<Vec<_>>().join(" and ")
-        );
+        check_new_skill_leftovers(setup, &flowed.name, &flowed.tools, &BTreeSet::new())?;
         return Ok(Some(SkillUpdateTaken {
             name: flowed.name,
             to: String::new(),
@@ -1442,6 +1683,177 @@ fn undo_flowed(
         tools: names(&flowed.tools),
         waiting: Vec::new(),
     }))
+}
+
+fn undo_answer(
+    setup: &Setup,
+    id: &str,
+    render: impl Fn(&str, &SkillPackages) -> Result<SkillFiles>,
+) -> Result<SkillUpdateTaken> {
+    let lock = setup.lock()?;
+    let mut store = SkillStore::open(&setup.data)?;
+    let at = store
+        .state
+        .flowed
+        .iter()
+        .position(|saved| saved.id == id)
+        .context(NOT_UNDOABLE)?;
+    let flowed = store.state.flowed.remove(at);
+    let answer = flowed.answer.as_ref().context(NOT_UNDOABLE)?;
+    let draft = &answer.drafts[&answer.card_id];
+    if let Some(reason) = answer_refusal(&store.state, &flowed)? {
+        bail!("{reason}");
+    }
+    if !answer.dismissed {
+        let missing_ok = flowed
+            .tools
+            .iter()
+            .copied()
+            .filter(|tool| {
+                answer
+                    .previous
+                    .as_ref()
+                    .is_some_and(|previous| !previous.applies_to(*tool))
+            })
+            .collect();
+        check_new_skill_copies(setup, &flowed.name, &flowed.tools, &missing_ok)?;
+        if let Some(previous) = &answer.previous {
+            store
+                .state
+                .kept
+                .insert(flowed.name.clone(), previous.clone());
+            ensure!(
+                store.state.revision(&flowed.name)? == draft.base,
+                "The skill changed since, so {NOT_UNDOABLE}"
+            );
+            let sources = rulesync_personal::PERSONAL_TARGETS
+                .iter()
+                .filter(|target| flowed.tools.contains(&target.tool))
+                .map(|target| {
+                    (
+                        target.tool,
+                        store
+                            .state
+                            .sources_matching(target.tool, Some(&flowed.name)),
+                    )
+                })
+                .collect();
+            let mut delivery = setup.plan_skill_review(
+                &sources,
+                &store.state.approved_local,
+                &BTreeSet::new(),
+                &render,
+            )?;
+            let missing: BTreeSet<_> = rulesync_personal::PERSONAL_TARGETS
+                .iter()
+                .filter(|target| {
+                    flowed.tools.contains(&target.tool) && !previous.applies_to(target.tool)
+                })
+                .flat_map(|target| {
+                    target
+                        .skill_roots()
+                        .map(|root| Path::new(root).join(&flowed.name))
+                })
+                .collect();
+            setup.plan_skill_undo_removals(&mut delivery, &flowed.name, &missing)?;
+            ensure!(
+                delivery.report.blocked.is_empty(),
+                "A tool changed its copy since, so {NOT_UNDOABLE} ({})",
+                delivery.report.blocked.join("; ")
+            );
+            setup.apply_skill_review(delivery)?;
+        } else {
+            let declines: Vec<_> = store
+                .state
+                .declined
+                .iter()
+                .filter(|old| old.name == flowed.name)
+                .cloned()
+                .collect();
+            store.state.remove_kept(&flowed.name)?;
+            store.state.declined.extend(declines);
+        }
+    }
+    if !answer.dismissed {
+        for key in &flowed.texts {
+            if !store
+                .state
+                .declined
+                .iter()
+                .any(|old| old.name == flowed.name && old.key == *key)
+            {
+                store.state.declined.push(DeclinedText {
+                    name: flowed.name.clone(),
+                    key: key.clone(),
+                    at: now(),
+                });
+            }
+        }
+    }
+    if answer.dismissed && answer.decline_added {
+        if let Some(other) = store.state.flowed.iter_mut().find(|other| {
+            other.name == flowed.name
+                && other.answer.as_ref().is_some_and(|answer| answer.dismissed)
+                && other.texts.iter().any(|key| flowed.texts.contains(key))
+        }) {
+            if let Some(other_answer) = &mut other.answer {
+                other_answer.decline_added = true;
+            }
+        } else {
+            store
+                .state
+                .declined
+                .retain(|old| old.name != flowed.name || !flowed.texts.contains(&old.key));
+        }
+    }
+    if answer.dismissed {
+        for id in answer.parked.keys() {
+            if let Some(promoted) = store.state.proposals.remove(id) {
+                store.state.parked.insert(id.clone(), promoted);
+            }
+        }
+        if let Some(note) = answer.saved.get(&answer.card_id) {
+            store
+                .state
+                .saved
+                .insert(answer.card_id.clone(), note.clone());
+        }
+    } else {
+        store
+            .state
+            .proposals
+            .retain(|id, _| !answer.parked.contains_key(id));
+        store.state.parked.extend(answer.parked.clone());
+        store.state.saved.extend(answer.saved.clone());
+    }
+    store.state.proposals.extend(answer.drafts.clone());
+    for id in answer.drafts.keys().chain(answer.parked.keys()) {
+        if store.state.proposals.contains_key(id) || store.state.parked.contains_key(id) {
+            store.state.outdated.retain(|item| &item.id != id);
+            store.state.outdated_drafts.remove(id);
+        }
+    }
+    store
+        .state
+        .saved
+        .entry(answer.card_id.clone())
+        .or_default()
+        .reopened = true;
+    store.save()?;
+    drop(lock);
+    if let Some(card) = &flowed.web_card {
+        crate::rulesync_routes::web_suggestions::reopen(setup, card, answer.dismissed);
+    }
+    if !answer.dismissed && answer.previous.is_none() {
+        crate::rulesync_routes::sync_registry_in(setup, &render, || Ok(()))?;
+        check_new_skill_leftovers(setup, &flowed.name, &flowed.tools, &answer.adopted)?;
+    }
+    Ok(SkillUpdateTaken {
+        name: flowed.name,
+        to: String::new(),
+        tools: names(&flowed.tools),
+        waiting: Vec::new(),
+    })
 }
 
 /// Give the other tools the earlier skill back. The edit stays in the tool

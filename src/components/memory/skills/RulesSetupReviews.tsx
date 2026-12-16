@@ -26,7 +26,12 @@ const SKIPPED_CHANGED_AFTER_PREVIEW = "A tool was reviewed after this preview";
 type OtherReviewItem = Exclude<RulesReviewItem, { kind: "tool_edit" | "personal_plan" }>;
 
 /** What an answer did, or why it failed, for a list that shows it where the answered row was. */
-export interface ReviewNote { readonly failed: boolean; readonly message: string }
+export interface ReviewNote {
+  readonly failed: boolean;
+  readonly message: string;
+  /** The skill the note says is waiting again: the note goes once it is answered. */
+  readonly waitingSkill?: string;
+}
 
 /** A card opened in place inside a row of the Rules page's one list (UX-SKILL-25):
  *  the row's own title names it, and what an answer did goes to the list. */
@@ -843,7 +848,7 @@ export function SettingsChanges({ plan, area = false }: { readonly plan: RulesSe
   return area ? <RulesSetupDiffArea>{content}</RulesSetupDiffArea> : content;
 }
 
-export function SkillProposalDetails({ proposal, inRow }: { readonly proposal: RulesSkillProposal; readonly inRow?: boolean }) {
+export function SkillProposalDetails({ proposal, inRow, hypothetical }: { readonly proposal: RulesSkillProposal; readonly inRow?: boolean; readonly hypothetical?: boolean }) {
   const { t } = useTranslation();
   const exact = proposal.origin.kind === "agent";
   const shown = (files: RulesSkillProposal["files"], exactText: boolean) => files.map((file) => file.diff ? <RulesSetupDiff key={file.path} diff={file.diff} exact={exactText} />
@@ -860,7 +865,7 @@ export function SkillProposalDetails({ proposal, inRow }: { readonly proposal: R
   ));
   const content = proposal.files.length || others?.length ? <>{shown(proposal.files, exact)}{others}</> : null;
   return <>
-    {inRow && content ? <RulesSetupDiffArea>{content}</RulesSetupDiffArea> : content}
+    {inRow && content ? <RulesSetupDiffArea hypothetical={hypothetical}>{content}</RulesSetupDiffArea> : content}
     {proposal.changes?.removed.map((path) => <p key={path}>{rulesSetupMessage(t, "remove_copy")}</p>)}
     {!!proposal.changes?.oversized?.length && <p>{rulesSetupMessage(t)}</p>}
   </>;

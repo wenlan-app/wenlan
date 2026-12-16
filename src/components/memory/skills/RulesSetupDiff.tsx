@@ -13,7 +13,7 @@ type Row = { readonly text: string; readonly change: "added" | "removed"; readon
 export type PlainRow = { readonly text: string; readonly change: "added" | "removed" | "changed"; readonly before?: string; readonly after?: string; readonly file?: string;
   /** A whole file going away: its name is what is struck through, its description stays readable. */
   readonly name?: string };
-type ViewContextValue = { readonly view: View; readonly setView: (view: View) => void };
+type ViewContextValue = { readonly view: View; readonly hypothetical?: boolean; readonly setView: (view: View) => void };
 const ViewContext = createContext<ViewContextValue | null>(null);
 
 /** Parse the changed lines and their source-file labels once for every diff view. */
@@ -391,10 +391,10 @@ function writeView(view: View) {
 }
 
 /** One shared, persisted Plain/Exact choice for all diffs in an opened area. */
-export function RulesSetupDiffArea({ children }: { readonly children: ReactNode }) {
+export function RulesSetupDiffArea({ children, hypothetical }: { readonly children: ReactNode; readonly hypothetical?: boolean }) {
   const [view, setView] = useState<View>(readView);
   const choose = (next: View) => { setView(next); writeView(next); };
-  return <ViewContext.Provider value={{ view, setView: choose }}>
+  return <ViewContext.Provider value={{ view, setView: choose, hypothetical }}>
     <div className="rules-setup-diff-area">
       <ViewSwitch view={view} onChange={choose} />
       {children}
@@ -479,7 +479,7 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exac
             {plain ? plainGroups.map((kind) => {
               const matching = fileRows.filter((row) => row.change === kind);
               if (!matching.length) return null;
-              const label = kind === "added" ? t("rulesSetup.diffAdditions") : kind === "removed" ? t("rulesSetup.diffRemovals") : t("rulesSetup.diffChanges");
+              const label = inherited?.hypothetical ? (kind === "added" ? t("rulesSetup.diffWouldAdd") : kind === "removed" ? t("rulesSetup.diffWouldRemove") : t("rulesSetup.diffWouldChange")) : (kind === "added" ? t("rulesSetup.diffAdditions") : kind === "removed" ? t("rulesSetup.diffRemovals") : t("rulesSetup.diffChanges"));
               return <div key={kind} className="rules-setup-diff-group"><strong>{label}</strong><ul>{matching.map((row, index) => {
                 const name = "name" in row ? row.name : undefined;
                 return <li key={index} data-change={kind} data-whole={name ? true : undefined} dir="auto">

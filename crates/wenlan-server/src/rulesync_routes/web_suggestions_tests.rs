@@ -782,6 +782,97 @@ fn ux_skill_36_a_skill_suggestion_shows_its_diff_and_tools_and_records_the_answe
 }
 
 #[test]
+fn ux_skill_55_undo_answer_returns_web_card_to_pending() {
+    let web = Web::new();
+    let saved = files(&[("SKILL.md", &skill_md("notes", "Keep notes."))]);
+    web.keep("notes", &saved);
+    let response = web
+        .skill(
+            "notes",
+            &skill_md("notes", "Keep short notes."),
+            &files_version(&saved),
+        )
+        .unwrap();
+    let SaveSkillResult::ReviewPreview { delivery, .. } =
+        web.review(&response.card_id, SkillReviewAction::Preview, None)
+    else {
+        panic!("expected preview")
+    };
+    web.review(
+        &response.card_id,
+        SkillReviewAction::Accept,
+        Some(delivery.token),
+    );
+    assert_eq!(
+        web.skill_state("notes").unwrap().status,
+        WebSuggestionStatus::Accepted
+    );
+    let id = crate::rulesync_registry::sent_edit_lines(&web.setup().data)
+        .unwrap()
+        .into_iter()
+        .find(|line| line.name == "notes")
+        .unwrap()
+        .id;
+    crate::rulesync_registry::undo_sent_edit(web.setup(), &id, fixture_skill_renderer).unwrap();
+    assert_eq!(
+        web.skill_state("notes").unwrap().status,
+        WebSuggestionStatus::Pending
+    );
+    web.review(&response.card_id, SkillReviewAction::Dismiss, None);
+    assert_eq!(
+        web.skill_state("notes").unwrap().status,
+        WebSuggestionStatus::Declined
+    );
+    let id = crate::rulesync_registry::sent_edit_lines(&web.setup().data)
+        .unwrap()
+        .into_iter()
+        .find(|line| line.name == "notes")
+        .unwrap()
+        .id;
+    crate::rulesync_registry::undo_sent_edit(web.setup(), &id, fixture_skill_renderer).unwrap();
+    assert_eq!(
+        web.skill_state("notes").unwrap().status,
+        WebSuggestionStatus::Pending
+    );
+    assert_eq!(web.proposals()[0].id, response.card_id);
+}
+
+#[test]
+fn ux_skill_55_new_web_suggestion_does_not_block_undo_of_dismissal() {
+    let web = Web::new();
+    let saved = files(&[("SKILL.md", &skill_md("notes", "Keep notes."))]);
+    web.keep("notes", &saved);
+    let first = web
+        .skill(
+            "notes",
+            &skill_md("notes", "First suggestion."),
+            &files_version(&saved),
+        )
+        .unwrap();
+    web.review(&first.card_id, SkillReviewAction::Dismiss, None);
+    let id = crate::rulesync_registry::sent_edit_lines(&web.setup().data)
+        .unwrap()
+        .into_iter()
+        .find(|line| line.name == "notes")
+        .unwrap()
+        .id;
+    let second = web
+        .skill(
+            "notes",
+            &skill_md("notes", "Second suggestion."),
+            &files_version(&saved),
+        )
+        .unwrap();
+    assert_ne!(first.card_id, second.card_id);
+    crate::rulesync_registry::undo_sent_edit(web.setup(), &id, fixture_skill_renderer).unwrap();
+    assert!(web.proposals().iter().any(|card| card.id == first.card_id
+        || card
+            .other_versions
+            .iter()
+            .any(|other| other.id == first.card_id)));
+}
+
+#[test]
 fn ux_skill_36_a_new_skill_is_shared_and_holds_only_skill_md() {
     let web = Web::new();
     let response = web
@@ -1171,6 +1262,24 @@ fn ux_skill_50_an_outdated_suggestion_is_set_aside_and_told_once() {
     let lines = crate::rulesync_registry::outdated_skill_lines(&web.setup().data).unwrap();
     assert_eq!(lines.len(), 1);
     assert_eq!((&*lines[0].name, lines[0].count), ("notes", 1));
+    let aside = crate::rulesync_registry::outdated_skill_for(web.setup(), "notes")
+        .unwrap()
+        .unwrap();
+    assert_eq!(aside.count, 1);
+    let proposal = aside.newest.unwrap();
+    assert_eq!(proposal.id, card.card_id);
+    assert!(proposal.files.iter().any(|file| file
+        .diff
+        .as_deref()
+        .is_some_and(|diff| diff.contains("A suggested change"))));
+    crate::rulesync_registry::forget_outdated_content_for_test(&web.setup().data).unwrap();
+    assert!(
+        crate::rulesync_registry::outdated_skill_for(web.setup(), "notes")
+            .unwrap()
+            .unwrap()
+            .newest
+            .is_none()
+    );
     assert_eq!(
         lines,
         crate::rulesync_registry::outdated_skill_lines(&web.setup().data).unwrap()
@@ -1200,6 +1309,12 @@ fn ux_skill_50_an_outdated_suggestion_is_set_aside_and_told_once() {
     assert_eq!((back.duplicate, &back.card_id), (false, &card.card_id));
     assert_eq!(web.skill_state("notes").unwrap().told, None);
     assert_eq!(web.proposals().len(), 1);
+    crate::rulesync_registry::expire_outdated_for_test(&web.setup().data).unwrap();
+    assert!(
+        crate::rulesync_registry::outdated_skill_for(web.setup(), "notes")
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

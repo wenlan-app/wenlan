@@ -23,6 +23,7 @@ import { targetDisplayName } from "./RulesToolsHeader";
 import { REMOVED_NOTE_KEY, type RemovedNote } from "./SkillsNeedYou";
 import { RULES_REVIEW_QUERY_KEY, useRulesSetup, useRulesSetupRead, useRulesSetupReview, readHealth, refreshRulesSetup } from "./useRulesSetup";
 import { TileMarkdown } from "./TileMarkdown";
+import { SkillProposalDetails } from "./RulesSetupReviews";
 import { isTeamSkillTile, TeamSkillTabView, useTeamSkillShare } from "./TeamSkills";
 import { WhereChip } from "./WhereChip";
 import "./findSkills.css";
@@ -171,6 +172,7 @@ function OwnSkillTabView({ name, onBackToList, onTitle, onGone }: { readonly nam
   const leftOut = !!skill?.leftOut?.length && skill.store === "personal";
   const autoShared = leftOut ? undefined : held.data?.autoShared?.find((receipt) => receipt.name === name);
   const [used, setUsed] = useState<{ readonly reached?: readonly string[] } | false>(false);
+  const [showAside, setShowAside] = useState(false);
   const use = useInAllTools(name, (reached) => setUsed({ reached }), !!skill?.onlyToolId || leftOut);
   // On the computer that hosts a team: share it with the team, update the team's copy, or stop (UX-SKILL-SHARE-3).
   const team = useTeamSkillShare(name, true);
@@ -254,6 +256,11 @@ function OwnSkillTabView({ name, onBackToList, onTitle, onGone }: { readonly nam
       {!skill.oldCopy && <AutoShareNotice name={name} onlyTool={skill.onlyTool} receipt={autoShared} pending={waiting} />}
       {read.isPending && <p className="find-skills-muted" role="status">{t("findSkills.opening")}</p>}
       {read.isError && <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.readFailed")}</p>}
+      {read.data?.set_aside && <div>
+        <p className="skills-detail-from">{t("rulesSetup.skillList.setAside", { count: read.data.set_aside.count, date: new Date(read.data.set_aside.at * 1000).toLocaleDateString(i18n.resolvedLanguage, { year: "numeric", month: "short", day: "numeric" }) })}{" "}
+        {read.data.set_aside.newest && <button type="button" className="rules-need-link" aria-expanded={showAside} onClick={() => setShowAside(!showAside)}>{t(showAside ? "rulesSetup.need.hideChanges" : "rulesSetup.need.seeChanges")}</button>}</p>
+        {showAside && read.data.set_aside.newest && <SkillProposalDetails proposal={read.data.set_aside.newest} inRow hypothetical />}
+      </div>}
       {read.data && <TileMarkdown text={skillBodyText(read.data.text)} name={name} />}
       {more > 0 && <p className="find-skills-muted">{t("rulesSetup.skillList.moreFiles", { count: more })}</p>}
     </TileFrame>

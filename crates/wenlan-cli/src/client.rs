@@ -1667,8 +1667,24 @@ impl WenlanClient {
             name: name.to_owned(),
             file: None,
         };
-        self.post_json("/api/rules/personal/skills/read", &request)
-            .await
+        let person_copy = if self.is_local() && !self.names_an_agent() && self.session().is_none() {
+            self.post_json_as_person("/api/rules/personal/skills/read", &request, None, false)
+                .await
+                .ok()
+        } else {
+            None
+        };
+        let mut copy: wenlan_types::held_skills::HeldSkillRead = match person_copy {
+            Some(copy) => copy,
+            None => {
+                self.post_json("/api/rules/personal/skills/read", &request)
+                    .await?
+            }
+        };
+        if let Some(aside) = &mut copy.set_aside {
+            aside.newest = None;
+        }
+        Ok(copy)
     }
 
     /// GET /api/skills/registry/search — skills.sh results with their checks.

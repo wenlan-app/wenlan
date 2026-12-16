@@ -260,6 +260,17 @@ pub struct HeldSkillRead {
     /// The last web-app suggestion for this skill and what became of it.
     #[serde(default)]
     pub last_suggestion: Option<crate::personal_rules::WebSuggestionState>,
+    /// Set-aside suggestions visible only to the local person.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub set_aside: Option<HeldSkillSetAside>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HeldSkillSetAside {
+    pub count: usize,
+    pub at: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub newest: Option<crate::rulesync_skill::SkillProposal>,
 }
 
 #[cfg(test)]

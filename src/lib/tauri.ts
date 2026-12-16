@@ -1529,6 +1529,7 @@ export interface ToolChangeSentLine {
   tools: string[];
   /** An AI tool's save Wenlan sent on by itself (UX-SKILL-50): `tool` is empty. */
   from_ai_tool?: boolean;
+  answer?: "accepted" | "added" | "dismissed";
   at: number;
 }
 export interface SkillUpdatedLine {
@@ -1737,6 +1738,7 @@ export interface HeldSkillRead {
   file: string;
   text: string;
   files: { path: string; readable: boolean }[];
+  set_aside?: { count: number; at: number; newest?: RulesSkillProposal };
 }
 export const readHeldSkill = (name: string, file?: string) =>
   invoke<HeldSkillRead>("rules_setup_read_held_skill", { name, ...(file ? { file } : {}) });

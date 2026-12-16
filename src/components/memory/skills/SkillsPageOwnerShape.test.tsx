@@ -13,7 +13,7 @@ import { SectionListPage } from "../pages/SectionListPage";
 import { RuleTabView, SkillTabView } from "./TileTabView";
 import { readRecentPlaces } from "../../../lib/recentPlaces";
 import { createOwnerRulesFixture } from "../../../../preview/rulesOwnerFixture";
-import { shortVersion } from "./SkillsNeedYou";
+import { shortVersion, TileUpdate } from "./SkillsNeedYou";
 import { reviewItemTitles } from "./RulesSetupReviews";
 import { targetDisplayName } from "./RulesToolsHeader";
 import type { PullbackCard, RulesReviewItem, RulesReviewList } from "../../../lib/tauri";
@@ -71,6 +71,44 @@ beforeEach(async () => {
   mock.mockReset();
   localStorage.clear();
   await i18n.changeLanguage("en");
+});
+
+it.each([
+  ["accepted", "Example updated"],
+  ["dismissed", "Left Example out"],
+] as const)("UX-SKILL-55: an answered skill offers Undo and waits again (%s)", async (answer, text) => {
+  mock.mockResolvedValue({});
+  const note = vi.fn();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><TileUpdate line={{ id: "sent:skill:answer:one", name: "Example", at: 1, from_ai_tool: true, answer }} onNote={note} /></QueryClientProvider>);
+  expect(screen.getByText(/Example/)).toHaveTextContent(text);
+  await userEvent.click(screen.getByRole("button", { name: /undo/i }));
+  await waitFor(() => expect(note).toHaveBeenCalledWith({ failed: false, message: "Example is waiting again.", waitingSkill: "Example" }));
+});
+
+it("UX-SKILL-55: recent and older dismissed cards each show Undo once", async () => {
+  const owner = createOwnerRulesFixture();
+  const now = Math.floor(Date.now() / 1000);
+  mount(async (command, args, clear) => {
+    const result = await owner(command, args, clear);
+    if (command !== "rules_setup_review_list") return result;
+    const list = result as RulesReviewList;
+    return { ...list, sent: [...list.sent ?? [],
+      { id: "sent:skill:answer:fresh", name: "fresh", tool: "", tools: [], from_ai_tool: true, answer: "dismissed", at: now + 1 },
+      { id: "sent:skill:answer:added", name: "newthing", tool: "", tools: [], from_ai_tool: true, answer: "added", at: now + 1 },
+      { id: "sent:skill:answer:accepted", name: "orca-cli", tool: "", tools: [], from_ai_tool: true, answer: "accepted", at: now + 1 },
+      { id: "sent:skill:answer:old-accepted", name: "brainstorming", tool: "", tools: [], from_ai_tool: true, answer: "accepted", at: now - 86400 },
+      { id: "sent:skill:answer:older", name: "older", tool: "", tools: [], from_ai_tool: true, answer: "dismissed", at: now - 86400 },
+    ] };
+  });
+  const recent = await screen.findByRole("button", { name: "Undo leaving Fresh out" });
+  expect(skillTiles().getByRole("button", { name: "Undo leaving Fresh out" })).toBe(recent);
+  expect(skillTiles().getByRole("button", { name: "Undo adding Newthing" })).toBeVisible();
+  expect(skillTiles().getByRole("button", { name: "Undo the update of Orca CLI" })).toBeVisible();
+  expect(within(skillTiles().getByRole("button", { name: "Open brainstorming" }).closest("li")!).getByRole("button", { name: "Undo the update of Brainstorming" })).toBeVisible();
+  const older = screen.getByRole("list", { name: "Other updates" });
+  expect(within(older).getByRole("button", { name: "Undo leaving Older out" })).toBeVisible();
+  expect(screen.getAllByRole("button", { name: /Undo leaving (Fresh|Older) out/ })).toHaveLength(2);
 });
 
 describe("UX-SKILL-42: the Skills page", () => {
@@ -1186,6 +1224,33 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     expect(tile.closest("li")).not.toHaveAttribute("data-open");
     expect(document.querySelector(".skills-list-tiles .skills-list-expanded, .tile-panel")).toBeNull();
     expect(calls("rules_setup_read_held_skill")).toEqual([]);
+  });
+
+  it("UX-SKILL-50: the opened skill shows dated set-aside suggestions and read-only changes", async () => {
+    const owner = createOwnerRulesFixture();
+    mountTab("orca-cli", async (command, args, clear) => {
+      const result = await owner(command, args, clear);
+      if (command !== "rules_setup_read_held_skill") return result;
+      return { ...(result as object), set_aside: { count: 2, at: 1797033600, newest: {
+        id: "aside", name: "orca-cli", origin: { kind: "agent", agent: "Example" }, scope: { kind: "shared" },
+        files: [{ path: "SKILL.md", text: "New suggestion", diff: "--- SKILL.md\n+++ SKILL.md\n@@ -1,1 +1,1 @@\n-old\n+New suggestion\n" }],
+      } } };
+    });
+    expect(await screen.findByText(/2 suggestions were set aside on/)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "See changes" }));
+    expect(screen.getByText(/New suggestion/)).toBeVisible();
+    expect(screen.getByText("Would have been added")).toBeVisible();
+    expect(screen.getByText("Would have been removed")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /accept|leave it out/i })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Hide changes" }));
+    expect(screen.queryByText(/New suggestion/)).toBeNull();
+    cleanup();
+    mountTab("orca-cli", async (command, args, clear) => {
+      const result = await owner(command, args, clear);
+      return command === "rules_setup_read_held_skill" ? { ...(result as object), set_aside: { count: 1, at: 1797033600 } } : result;
+    });
+    expect(await screen.findByText(/tool’s suggestion was set aside on/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "See changes" })).toBeNull();
   });
 
   it("UX-SKILL-42: a skill opened as a tab shows what it does, where it applies and its text read as Markdown, laid out as a doc page", async () => {
