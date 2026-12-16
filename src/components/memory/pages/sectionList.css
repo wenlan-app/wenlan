@@ -177,9 +177,12 @@
   color: var(--mem-text);
 }
 .directory-tabs button:focus-visible { outline: 2px solid var(--mem-focus-ring); outline-offset: 4px; }
+/* Search keeps its place on every tab; the Skills tab's New and "⋯" sit before it. */
+.directory-tabs { margin-inline-end: auto; }
+.directory-header .section-list-header-actions { order: 1; }
 .directory-header .skills-list-search {
+  order: 2;
   margin: 0;
-  margin-inline-start: auto;
   flex: 0 1 264px;
   border: 0;
   background: var(--mem-hover);

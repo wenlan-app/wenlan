@@ -112,13 +112,17 @@ describe("plugin directory", () => {
     const entry = (name: string) => screen.getByText(name).closest(".plugin-directory-entry")!;
     expect(entry("notes (market)").querySelector(".skills-tile-marks")).toHaveAttribute("title", "rulesSetup.skillList.configuredIn Codex and Claude Code");
     expect(entry("notes (market)")).not.toHaveTextContent("Claude Code");
+    expect(entry("notes (market)").querySelector(".plugin-directory-line")?.lastElementChild).toHaveClass("skills-tile-marks");
+    // The Skills tab's own filter: Tools opens one chip per tool.
+    fireEvent.click(screen.getByRole("button", { name: /rulesSetup.where.tools/ }));
     fireEvent.click(screen.getByRole("button", { name: /toolChip 2 Claude Code/ }));
     expect(screen.queryByText(/^empty/i)).toBeNull();
     expect(screen.getByText("notes (other)")).toBeVisible();
-    fireEvent.click(screen.getByRole("button", { name: /skillList.all 3/ }));
+    fireEvent.click(screen.getByRole("button", { name: "rulesSetup.where.allTools" }));
     expect(screen.getByText(/^empty/i)).toBeVisible();
     rerender(<PluginDirectory rows={[]} connectors={[...connectors, { tool: "codexcli", name: "Mail" }]} query="" kind="connectors" />);
     expect(entry("Drive").querySelector(".skills-tile-marks")).toHaveAttribute("title", "rulesSetup.skillList.configuredIn Codex and Claude Code");
+    expect(entry("Drive")).toHaveTextContent("rulesSetup.skillList.listedIn");
     fireEvent.click(screen.getByRole("button", { name: /toolChip 1 Claude Code/ }));
     expect(screen.queryByText("Mail")).toBeNull();
     // One tool only: nothing to filter by, so no chips.
@@ -152,8 +156,7 @@ describe("plugin directory", () => {
   it("shows configured connectors with tool sources and handles empty and no matches", () => {
     const { rerender } = render(<PluginDirectory rows={rows} connectors={connectors} query="" kind="connectors" />);
     expect(screen.getByText("Drive")).toBeTruthy();
-    expect(screen.getByText(/Codex/)).toBeTruthy();
-    expect(screen.getByText(/Claude Code/)).toBeTruthy();
+    expect(screen.getByRole("img", { name: "rulesSetup.skillList.configuredIn Codex and Claude Code" })).toBeTruthy();
     rerender(<PluginDirectory rows={[]} connectors={[]} query="" kind="connectors" />);
     expect(screen.getByText("rulesSetup.skillList.directoryEmptyConnectors")).toBeTruthy();
     rerender(<PluginDirectory rows={rows} connectors={connectors} query="missing" kind="plugins" />);

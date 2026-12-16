@@ -3986,13 +3986,17 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Show Enabled or Disabled only for an explicit match in the app’s user settings.
   Otherwise show Cached. Neither label confirms a running connection.
   All three tabs share the same search position, spacing and icon size.
-  A plugin, a connector and a From plugins skill show the tools that have
-  them as the tools' logos, as a skill tile does, never as a list of tool
-  names; the row's name and hover say the tools in words. When more than one
-  tool has plugins or connectors, that tab has the Skills tab's filter row:
-  "All · N" and one chip with its logo and count for each tool. The filter
-  rows and the first row of entries sit at the same height on all three
-  tabs, and the tab labels do not move when one is chosen
+  A plugin, a connector and a From plugins skill show one line under the
+  name as a skill tile does: the words first (a plugin's state and skill
+  count, a connector's "From <plugin>" or "Listed in", a skill's plugin),
+  then the tools that have it as the tools' logos, never as a list of tool
+  names; the logos' name and hover say the tools in words. When more than
+  one tool has plugins or connectors, that tab has the Skills tab's filter:
+  "All · N" and "Tools", which opens one chip with its logo and count for
+  each tool. The filter rows, the first row of entries and the search box
+  sit at the same place on all three tabs (the Skills tab's New and "⋯"
+  come before the search), the tab labels do not move when one is chosen,
+  and a name that opens something takes the same hover colour on all three
   (the owner: "still seeing connector/plugin nothing like skills?
   especilly across ai tools?", 2026-12-16).
   Group matching plugin names across tools and the built-in and curated
