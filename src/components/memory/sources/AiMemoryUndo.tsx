@@ -50,6 +50,7 @@ export function useAiMemoryUndo({
 export function AiMemoryUndoControl({
   tool,
   memories,
+  stays,
   reading = false,
   busy = false,
   asking,
@@ -60,6 +61,7 @@ export function AiMemoryUndoControl({
 }: {
   tool: string;
   memories: number;
+  stays: boolean;
   reading?: boolean;
   busy?: boolean;
   asking: boolean;
@@ -71,9 +73,9 @@ export function AiMemoryUndoControl({
   const { t } = useTranslation();
   const name = aiToolName(tool);
   return <>
-    {memories > 0 && !asking && <button type="button" className="page-editor-action" disabled={busy} data-focus-key={`undo:${tool}`} aria-label={t("sourceAccess.aiMemoryUndoToolLabel", { tool: name, count: memories })} onClick={onAsk}>{t("sourceAccess.aiMemoryUndoToolCount", { count: memories })}</button>}
+    {memories > 0 && !asking && <button type="button" className="page-editor-action" disabled={busy} data-focus-key={`undo:${tool}`} aria-label={t("sourceAccess.aiMemoryUndoToolLabel", { tool: name })} onClick={onAsk}>{t("sourceAccess.aiMemoryUndoTool")}</button>}
     {memories === 0 && !reading && <button type="button" className="page-editor-action" disabled={busy} data-focus-key={`undo:${tool}`} aria-label={t("sourceAccess.aiMemoryStopToolLabel", { tool: name })} onClick={onDirectUndo}>{t("sourceAccess.aiMemoryStopTool")}</button>}
-    {asking && <div className="basis-full"><InlineConfirm message={t("sourceAccess.aiMemoryUndoToolConfirm", { tool: name, count: memories })} confirmLabel={t("sourceAccess.aiMemoryUndoTool")} busy={busy} onConfirm={onConfirm} onCancel={onCancel} /></div>}
+    {asking && <div className="basis-full"><InlineConfirm message={t("sourceAccess.aiMemoryUndoToolConfirm", { tool: name, count: memories }) + (stays ? t("sourceAccess.aiMemoryUndoToolStays") : "")} confirmLabel={t("sourceAccess.aiMemoryUndoTool")} busy={busy} onConfirm={onConfirm} onCancel={onCancel} /></div>}
   </>;
 }
 

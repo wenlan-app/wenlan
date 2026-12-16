@@ -6,7 +6,7 @@ import { useTranslation } from "react-i18next";
 import { followAiMemoryTool, getAiMemoryImport, getAiMemorySources, listMemoriesRich, startAiMemoryImport, stopAiMemoryImport } from "../../../lib/tauri";
 import { NotePathAction } from "../NotePathAction";
 import SourceDialog from "./SourceDialog";
-import { aiToolName as toolName, followedAiTools } from "./aiMemoryFollowed";
+import { aiToolName as toolName, followedAiTools, memoriesFrom } from "./aiMemoryFollowed";
 import { AiMemoryTookBackMessage, AiMemoryUndoControl, useAiMemoryUndo } from "./AiMemoryUndo";
 
 /** What your AI tools remember, in one place: the tools on this computer
@@ -53,7 +53,7 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
 
   const found = status.data?.found ?? [];
   const following = status.data?.import != null;
-  const sources = useQuery({ queryKey: ["memories", "sources"], queryFn: getAiMemorySources, enabled: following });
+  const sources = useQuery({ queryKey: ["memories", "sources"], queryFn: getAiMemorySources, enabled: following, refetchInterval: 5000 });
   const folderOf = (tool: string) => sources.data?.tools.find((s) => s.tool === tool)?.folder;
   // Off is only ever the person's; otherwise it is on by itself and may
   // still wait for something to read or an AI to read it (UX-MEM-9).
@@ -73,18 +73,13 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
   const nothingIn = (tool: string) => reading ? t("sourceAccess.aiMemoryToolReading", { tool: toolName(tool) })
     : waitingFor(tool) > 0 ? t("sourceAccess.aiMemoryToolWaiting", { tool: toolName(tool), count: waitingFor(tool) })
     : t(readTools.includes(tool) ? "sourceAccess.aiMemoryToolNothingKept" : "sourceAccess.aiMemoryToolNotRead", { tool: toolName(tool) });
-  // Take back names what came in; the row adds what the last read left waiting
-  // (not while a read runs: it may read them now).
-  const broughtInLine = (tool: string) => !reading && waitingFor(tool) > 0
-    ? t("sourceAccess.aiMemoryToolWaiting", { tool: toolName(tool), count: waitingFor(tool) })
-    : toolName(tool);
   const followed = followedAiTools(status.data);
   return <SourceDialog title={t("sourceAccess.aiMemory")} onClose={onClose}>
     <section className="source-ai-memory" data-testid="ai-memory-here" ref={here}>
       <h3>{t("sourceAccess.aiMemoryHere")}</h3>
       {status.isPending ? null : <>
         {found.length === 0 ? <p>{t("sourceAccess.aiMemoryNone")}</p> : <>
-          <p>{found.map((f) => t("sourceAccess.aiMemoryToolCount", { tool: toolName(f.tool), count: f.memories })).join(t("sourceAccess.aiMemoryListJoin"))}</p>
+          {!following && <p>{found.map((f) => t("sourceAccess.aiMemoryToolCount", { tool: toolName(f.tool), count: f.memories })).join(t("sourceAccess.aiMemoryListJoin"))}</p>}
           <p>{t("sourceAccess.aiMemoryFollows")}</p>
         </>}
         {/* One line for where it stands, with its one switch: Turn off while
@@ -102,15 +97,18 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
             <button type="button" className="page-editor-action" disabled={busy} onClick={() => stop.mutate()}>{t("sourceAccess.aiMemoryStop")}</button></div>}
         {/* Each tool's block spans the dialog, so every tool's button sits at
             the same right edge however long its line is. */}
-        {following && followed.map((b) => <div key={b.tool} className="source-ai-memory-tool" data-testid="ai-memory-brought-in">
+        {following && followed.map((b) => {
+          const from = sources.data ? memoriesFrom(sources.data, b.tool) : 0;
+          return <div key={b.tool} className="source-ai-memory-tool" data-testid="ai-memory-brought-in">
           <div className="source-ai-memory-row">
-            <span>{b.memories > 0 ? broughtInLine(b.tool) : nothingIn(b.tool)}</span>
+            <span>{from > 0 ? t("sourceAccess.aiMemoryToolFrom", { tool: toolName(b.tool), count: from }) : b.memories > 0 ? toolName(b.tool) : nothingIn(b.tool)}</span>
             {folderOf(b.tool) && <NotePathAction path={folderOf(b.tool)!} desktopLabel={t("sourceAccess.aiMemoryOpenNotes")} />}
-            <AiMemoryUndoControl tool={b.tool} memories={b.memories} reading={reading} busy={busy} asking={undo.asking === b.tool}
+            <AiMemoryUndoControl tool={b.tool} memories={b.memories} stays={from > b.memories} reading={reading} busy={busy} asking={undo.asking === b.tool}
               onAsk={() => undo.ask(b.tool)} onConfirm={() => undo.confirm(b.tool)}
               onCancel={() => { undo.cancel(); setFocusOn(`undo:${b.tool}`); }} onDirectUndo={() => undo.undo(b.tool)} />
           </div>
-        </div>)}
+          {(from > 0 || b.memories > 0) && !reading && waitingFor(b.tool) > 0 && <p>{t("sourceAccess.aiMemoryToolWaiting", { tool: toolName(b.tool), count: waitingFor(b.tool) })}</p>}
+        </div>; })}
         {held > 0 && <>
           <div className="source-ai-memory-row">
             <span>{t("sourceAccess.aiMemoryHeld", { count: held })}</span>

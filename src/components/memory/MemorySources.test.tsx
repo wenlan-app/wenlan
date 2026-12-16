@@ -30,12 +30,12 @@ describe("UX-MEM-10 memory sources", () => {
   it("shows filter counts and treats a selected zero filter as All", () => {
     const onChange = vi.fn();
     const { rerender } = render(<MemorySourceFilters sources={sources} filter="all" onChange={onChange} />);
-    for (const [label, filter] of [["In both tools (2)", "several"], ["Only Codex (3)", "only:codex"], ["On hold (1)", "held"], ["All", "all"]]) {
+    for (const [label, filter] of [["From more than one tool (2)", "several"], ["Only from Codex (3)", "only:codex"], ["On hold (1)", "held"], ["All", "all"]]) {
       fireEvent.click(screen.getByRole("button", { name: label }));
       expect(onChange).toHaveBeenLastCalledWith(filter);
     }
     rerender(<MemorySourceFilters sources={{ ...sources, both: 0 }} filter="several" onChange={onChange} />);
-    expect(screen.queryByRole("button", { name: "In both tools (0)" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "From more than one tool (0)" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "false");
   });
   it("shows only counts for what was left out", () => {

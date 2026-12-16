@@ -92,6 +92,7 @@
 .source-ai-memory-row:has(> .basis-full) { flex-wrap:wrap; }
 /* One tool's row and its question: as wide as the dialog, not as its words,
    so the rows' buttons line up (a block here shrank to its text). */
+.source-dialog:has(.source-ai-memory-tool) { width:520px; }
 .source-ai-memory-tool { display:flex; flex-direction:column; align-self:stretch; gap:8px; }
 /* The row's words wrap; its buttons keep one line, so every tool's button looks the same. */
 .source-ai-memory-row > span { flex:1 1 auto; min-width:0; }

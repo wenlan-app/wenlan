@@ -4,6 +4,7 @@ import { useTranslation } from "react-i18next";
 import type { AiMemorySources, AiMemoryStatus } from "../../lib/tauri";
 import { ToolMark } from "./assets/toolMarks";
 import AiMemoryDialog from "./sources/AiMemoryDialog";
+import { memoriesFrom } from "./sources/aiMemoryFollowed";
 import { aiMemoryLine } from "./sources/AiMemoryRow";
 import "./memorySources.css";
 
@@ -13,7 +14,7 @@ export default function MemorySources({ status, sources, loading = false }: {
   const { t } = useTranslation();
   const [open, setOpen] = useState(false);
   if (!status) return null;
-  const tools = sources?.tools.map((tool) => ({ ...tool, count: Object.values(sources.memories).filter((memory) => memory.includes(tool.tool)).length })).filter((tool) => tool.count > 0) ?? [];
+  const tools = sources?.tools.map((tool) => ({ ...tool, count: memoriesFrom(sources, tool.tool) })).filter((tool) => tool.count > 0) ?? [];
   const parts = !status.import || (!loading && tools.length === 0) ? [<span>{aiMemoryLine(status, t)}{!!status.held && t("sourceAccess.aiMemoryRowHeld", { count: status.held })}</span>] : [
     ...tools.map((tool) => <span className="memory-summary-tool"><ToolMark tool={tool.tool} /> {tool.tool_name} {tool.count.toLocaleString()}</span>),
     !!sources?.both && <span>{t("sourceAccess.aiMemorySummaryKeptOnce", { count: sources.both })}</span>,

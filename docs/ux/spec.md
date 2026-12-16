@@ -1294,8 +1294,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 
 - **UX-MEM-10** `shipped` Memories shows each AI tool's notes as sources and
   Wenlan's one deduplicated copy. Its top is one line: how many
-  memories each tool holds, how many were kept once and how many are on hold,
-  with Manage for everything else. Filters cover all memories; each memory
+  memories came from each tool, how many were kept once and how many are on hold,
+  with Manage for everything else. Manage shows the same number for each tool.
+  Filters cover all memories; each memory
   shows where it comes from. What was left out is shown in counts, never text or names.
   It is its own page in Settings, right after Sources; that is the only way in.
   原文：選擇卡「Yes, build it as sketched」（2026-12-15 22:51Z，問「Build the Memories view as in the sketch?」）。「memories can be one tab/page of the setting there」（2026-12-16 04:44Z）。選擇卡「Yes, one summary line」（2026-12-16 05:09Z，問「Shrink the three boxes on top of Memories to one summary line?」）。

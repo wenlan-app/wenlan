@@ -315,9 +315,8 @@ describe("SourcesSection", () => {
       expect(within(row).queryByRole("button", { name: /Take back|Follow again|Turn off/ })).not.toBeInTheDocument();
       fireEvent.click(within(row).getByRole("button", { name: "Open What your AI tools remember" }));
       const dialog = await screen.findByRole("dialog", { name: "What your AI tools remember" });
-      expect(within(dialog).getByText("Take back 12")).toBeInTheDocument();
-      expect(within(dialog).getByText("Take back 2")).toBeInTheDocument();
-      expect(within(dialog).getByRole("button", { name: /^Take back [\d,]+ from Codex$/ })).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Take back from Claude Code" })).toBeInTheDocument();
+      expect(within(dialog).getByRole("button", { name: "Take back from Codex" })).toBeInTheDocument();
     });
 
     it("UX-MEM-9 says the row in Chinese in the same voice", async () => {

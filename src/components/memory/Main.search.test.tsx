@@ -571,8 +571,8 @@ describe("Main search", () => {
     vi.mocked(getAiMemorySources).mockResolvedValue({ tools: [{ tool: "codex", tool_name: "Codex", folder: "/notes", only: 3 }], memories: { one: ["codex"] }, both: 2, held: 1, left_out: [] });
     vi.mocked(listMemoriesRich).mockClear();
     renderMain({ initialView: { kind: "settings", section: "memories" } });
-    await screen.findByRole("button", { name: "In both tools (2)" });
-    for (const [label, count, held, noted] of [["In both tools (2)", 2, false, "several"], ["Only Codex (3)", 3, false, { only: "codex" }], ["On hold (1)", 1, true, undefined]] as const) {
+    await screen.findByRole("button", { name: "From more than one tool (2)" });
+    for (const [label, count, held, noted] of [["From more than one tool (2)", 2, false, "several"], ["Only from Codex (3)", 3, false, { only: "codex" }], ["On hold (1)", 1, true, undefined]] as const) {
       fireEvent.click(screen.getByRole("button", { name: label }));
       await waitFor(() => expect(listMemoriesRich).toHaveBeenCalledWith(undefined, undefined, undefined, count, held, noted));
     }
@@ -583,7 +583,7 @@ describe("Main search", () => {
     vi.mocked(getAiMemorySources).mockResolvedValue({ tools: [{ tool: "codex", tool_name: "Codex", folder: "/notes", only: 3 }], memories: { one: ["codex"] }, both: 2, held: 0, left_out: [] });
     vi.mocked(listMemoriesRich).mockResolvedValue([{ source_id: "one" }] as never);
     const { queryClient } = renderMain({ initialView: { kind: "settings", section: "memories" } });
-    fireEvent.click(await screen.findByRole("button", { name: "In both tools (2)" }));
+    fireEvent.click(await screen.findByRole("button", { name: "From more than one tool (2)" }));
     vi.mocked(getAiMemorySources).mockResolvedValue({ tools: [{ tool: "codex", tool_name: "Codex", folder: "/notes", only: 3 }], memories: { one: ["codex"] }, both: 0, held: 0, left_out: [] });
     await queryClient.invalidateQueries({ queryKey: ["memories", "sources"] });
     await waitFor(() => expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true"));
