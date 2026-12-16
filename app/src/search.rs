@@ -2106,6 +2106,7 @@ pub async fn reclassify_memory_cmd(
 // ── Memory detail / list ──────────────────────────────────────────────
 
 #[tauri::command]
+#[allow(clippy::too_many_arguments)]
 pub async fn list_memories_cmd(
     state: tauri::State<'_, State>,
     domain: Option<String>,
