@@ -629,7 +629,7 @@ async fn t8_forget_roundtrip() {
         .mount(&deleted_mock)
         .await;
 
-    let deleted_server = make_server(deleted_client);
+    let deleted_server = make_server(deleted_client.with_in_terminal(true));
     let deleted_result = deleted_server
         .forget_impl("mem_xyz")
         .await

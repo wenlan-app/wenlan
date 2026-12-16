@@ -12613,9 +12613,11 @@ mod tests {
         .with_tool_profile(ToolProfile::WebWrite);
 
         let result = server.forget_impl("mem_work").await.unwrap();
-        assert!(text_of(&result).starts_with(
-            "Memory forgotten: it is out of search and pages, and can be restored\nUndo "
-        ));
+        // Not the usual address, so a plain command would miss this Wenlan.
+        assert_eq!(
+            text_of(&result),
+            "Memory forgotten: it is out of search and pages, and can be restored"
+        );
     }
 
     #[tokio::test]

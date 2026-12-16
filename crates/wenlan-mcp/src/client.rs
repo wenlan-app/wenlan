@@ -121,6 +121,7 @@ pub struct WenlanClient {
     agent_identity: Option<AgentIdentity>,
     /// Answers go to a web AI tool, whose person may be on another device.
     over_web: bool,
+    in_terminal: bool,
     /// The AI session this clone writes for, sent as `x-wenlan-session`.
     session: Option<SessionRef>,
     /// Sessions the daemon has been told about, shared by every clone.
@@ -148,7 +149,7 @@ impl WenlanClient {
             base_url: &self.base_url,
             over_web: self.over_web,
             team_member: self.is_team_member(),
-            in_terminal: false,
+            in_terminal: self.in_terminal,
         }
     }
     fn is_team_member(&self) -> bool {
@@ -170,6 +171,12 @@ impl WenlanClient {
         self.opener().answer_rule_line()
     }
 
+    /// The CLI started this server, so its terminal already reaches this
+    /// Wenlan and a plain `wenlan undo CODE` works there.
+    pub fn with_in_terminal(mut self, in_terminal: bool) -> Self {
+        self.in_terminal = in_terminal;
+        self
+    }
     pub fn with_over_web(mut self, over_web: bool) -> Self {
         self.over_web = over_web;
         self
@@ -188,6 +195,7 @@ impl WenlanClient {
             base_url,
             agent_identity: None,
             over_web: false,
+            in_terminal: false,
             session: None,
             announced: Arc::default(),
         }

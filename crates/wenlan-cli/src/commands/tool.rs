@@ -299,6 +299,7 @@ impl Session {
             command.env("WENLAN_DEFAULT_SPACE", space);
         }
         let mut child = command
+            .env("WENLAN_MCP_IN_TERMINAL", "1")
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

@@ -202,7 +202,8 @@ async fn run_stdio(
     let base_url = discover_origin_url(origin_url);
     tracing::info!("Connecting to Wenlan at {}", base_url);
 
-    let client = WenlanClient::new(base_url);
+    let client = WenlanClient::new(base_url)
+        .with_in_terminal(std::env::var_os("WENLAN_MCP_IN_TERMINAL").is_some());
 
     if let Some(msg) = client.version_handshake().await {
         tracing::warn!("{msg}");

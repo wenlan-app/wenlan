@@ -230,7 +230,10 @@ fn page_changes(page: &PageChange, revisions: &ListPageRevisionsResponse) -> Vec
                     return None;
                 }
                 let closed = match page_undo(history, revisions.current_version, version) {
-                    Ok(_) if archived_now => Some(Closed::Archived),
+                    // No version of an archived page can be put back.
+                    Ok(_) | Err(Closed::ChangedAgain | Closed::PutBack) if archived_now => {
+                        Some(Closed::Archived)
+                    }
                     Ok(_) => None,
                     Err(closed) => Some(closed),
                 };

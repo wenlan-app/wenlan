@@ -861,8 +861,8 @@ and wait for evidence that people need them.
 - **UX-CHAT-19** `shipped` When an AI tool on this computer proposes a change
   to the person's own rules (`propose_personal_rules`), a plain change goes on
   by itself with no question (2026-12-11, see UX-SKILL-36): the reply says
-  "Changed your rules in N tools. The person can undo it on the Rules page or
-  with `wenlan undo CODE`.", the Rules page says "<tool> changed
+  "Changed your rules in N tools. The person can undo it on the Rules page." and
+  ends with the receipt's Undo line (UX-CLI-19), the Rules page says "<tool> changed
   your rules" with Undo, and a newer waiting change from the same tool replaces
   an older one. Only what needs the person waits, with the reason in the reply
   (a change that takes out the person's lines with nothing in their place:
@@ -3786,7 +3786,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   reaches every connected AI tool, the Rules page says "<app> changed your
   rules" with the lines and Undo, `wenlan rules review <id> undo` does the same,
   and the app's reply says in one line "Changed your rules in N tools. The
-  person can undo it on the Rules page or with `wenlan undo CODE`."
+  person can undo it on the Rules page. Or with `wenlan undo CODE`."
   The lines are recorded as Wenlan's, never the person's. Undo is the person's
   alone, puts back each layer of the rules the change rewrote while that
   layer still reads as the change left it (a later edit to another layer or
@@ -5062,7 +5062,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   is not found says so with the next step, and nothing is undone. One with only an
   archive and a put back after it says that. No AI tool (MCP)
   has an undo tool. Receipts show a command only when it can reach the local
-  daemon from that terminal; remote daemons, team members and waiting items
+  daemon from that terminal, so an AI tool connected to another address on this
+  computer shows none; remote daemons, team members and waiting items
   have no Undo line. Restoring a forgotten memory or archived page requires the
   person at a terminal, with no AI identity or session and both input and output
   connected to a terminal. Forgotten memories remain findable regardless of the
