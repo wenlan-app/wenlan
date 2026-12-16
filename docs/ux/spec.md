@@ -1085,9 +1085,10 @@ and wait for evidence that people need them.
   only with Restore. Topics have no entry of their own, since few open them:
   a topic opens from a page, the graph or search, and the list of every topic
   from the graph's top corner.
-  Activity stays at the bottom. There is no Memories page and no
-  Sources page: a source is what a sentence cites, so a source shows which
-  pages cite it, and the list of added files and links opens from Settings.
+  Activity stays at the bottom. There is no Memories row and no
+  Sources row on the left side: a source is what a sentence cites, so a source
+  shows which pages cite it, and the list of added files and links, and
+  Memories, open from Settings.
   When a source can't be reached (moved, or its drive unplugged), Activity says
   so in its own place at the bottom left, not on Home, and opens that source.
   原文：「do we still need those numbers there from best UI/UX」（2026-12-12 01:11Z，指左欄 Rules／Skills／Docs 的總數）「yes」（2026-12-12 01:11Z，回答：拿掉總數，只有等他處理的事才顯示數字或圓點）
