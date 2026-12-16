@@ -1351,6 +1351,18 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   It is its own page in Settings, right after Sources; that is the only way in.
   原文：選擇卡「Yes, build it as sketched」（2026-12-15 22:51Z，問「Build the Memories view as in the sketch?」）。「memories can be one tab/page of the setting there」（2026-12-16 04:44Z）。選擇卡「Yes, one summary line」（2026-12-16 05:09Z，問「Shrink the three boxes on top of Memories to one summary line?」）。
 
+- **UX-MEM-11** `shipped` Memories can also be read by project: one tile per
+  project, most memories first, with its count, the tools it came from and the
+  first line of its two newest memories. A memory belongs to the project its AI
+  tool's note was made in: a copy of a repository counts as that repository, a
+  folder a Space covers as that Space, and Codex chats are one group. One no tool
+  noted belongs to its Space's project; with neither it is under "No project".
+  Noted in two projects, it is in both and counted once in the page's total. A
+  project is remembered after its folder is deleted. The tool filters and the
+  filter box work inside a project. It is there with AI memory import off too.
+  Only the person sees this, also in `wenlan memories --by-project`.
+  原文：選擇卡「Projects now, real topics next」（2026-12-16 08:35Z）。
+
 ## Sharing pages with a team
 
 - **UX-SHARE-1** `shipped` On the computer running a team's server, Share on a

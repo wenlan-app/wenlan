@@ -160,6 +160,36 @@ pub struct AiMemorySources {
     pub both: usize,
     pub held: usize,
     pub left_out: Vec<AiMemoryLeftOut>,
+    /// Every memory, each counted once.
+    #[serde(default)]
+    pub total: usize,
+    /// Every memory by project, most memories first. One noted in two
+    /// projects is in both.
+    #[serde(default)]
+    pub projects: Vec<AiMemoryProject>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMemoryProject {
+    pub project: crate::requests::MemoryProject,
+    pub count: usize,
+    pub held: usize,
+    /// How many of them more than one tool noted.
+    pub both: usize,
+    /// How many of them only this tool noted, by tool.
+    pub only: std::collections::BTreeMap<String, usize>,
+    /// The tools whose notes put a memory here.
+    pub tools: std::collections::BTreeSet<String>,
+    /// Its newest memories, newest first: enough for two under every filter.
+    pub newest: Vec<AiMemoryNewest>,
+}
+
+/// One of a project's newest memories, by its first line.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMemoryNewest {
+    pub source_id: String,
+    pub line: String,
+    pub held: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

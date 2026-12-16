@@ -203,6 +203,36 @@ pub async fn handle_get_memory_notes(
     Ok(Json(MemoryNotesResponse { notes }))
 }
 
+/// The projects of every memory (UX-MEM-11).
+pub(crate) async fn memory_projects(
+    db: &wenlan_core::db::MemoryDB,
+    rows: Vec<wenlan_core::db::ai_memory_import::LedgerRow>,
+) -> Result<wenlan_core::memory_projects::MemoryProjects, ServerError> {
+    let spaces = db
+        .list_spaces_without_private_counts()
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?
+        .into_iter()
+        .map(|space| space.name)
+        .collect();
+    // Reads folders and files: not on the async thread.
+    tokio::task::spawn_blocking(move || {
+        wenlan_core::memory_projects::memory_projects(
+            &rows,
+            &wenlan_core::db::derived_space::SpaceFacts::here(),
+            &spaces,
+            dirs::home_dir().as_deref(),
+        )
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))
+}
+
+/// A retired recap row, by the id the app's memory list hides it by.
+pub(crate) fn is_old_recap(source_id: &str) -> bool {
+    source_id.starts_with("recap_")
+}
+
 pub async fn handle_get_ai_memory_sources(
     State(state): State<Arc<RwLock<ServerState>>>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
@@ -210,7 +240,10 @@ pub async fn handle_get_ai_memory_sources(
 ) -> Result<Json<wenlan_types::ai_memory_import::AiMemorySources>, ServerError> {
     use std::collections::BTreeMap;
     use wenlan_core::db::ai_memory_import::{ai_memory_left_out, ai_memory_sources};
-    use wenlan_types::ai_memory_import::{AiMemorySourceTool, AiMemorySources};
+    use wenlan_types::ai_memory_import::{
+        AiMemoryNewest, AiMemoryProject, AiMemorySourceTool, AiMemorySources,
+    };
+    use wenlan_types::requests::MemoryProject;
     require_person(&headers)?;
     let db = {
         state
@@ -226,34 +259,80 @@ pub async fn handle_get_ai_memory_sources(
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
     let sources = ai_memory_sources(&rows);
-    let ids: Vec<_> = sources.keys().cloned().collect();
-    let list = db
+    let mut list = db
         .list_filtered_held_scoped(
             Some("memory"),
             None,
             &scope,
             None,
             false,
-            Some(&ids),
+            None,
             i64::MAX as usize,
         )
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
+    // The list never shows old recaps, so no count includes them.
+    list.retain(|item| !is_old_recap(&item.source_id));
     // A hold can sit on a memory no tool's note points at, so it is counted
     // over every memory, as the On hold filter lists them.
-    let held = db
-        .list_filtered_held_scoped(
-            Some("memory"),
-            None,
-            &scope,
-            None,
-            true,
-            None,
-            i64::MAX as usize,
-        )
-        .await
-        .map_err(|e| ServerError::Internal(e.to_string()))?
-        .len();
+    let held = list.iter().filter(|item| item.on_hold.is_some()).count();
+    let total = list.len();
+    let of = memory_projects(&db, rows.clone()).await?;
+    let mut groups = BTreeMap::<MemoryProject, AiMemoryProject>::new();
+    // Newest first, as the list comes.
+    for item in &list {
+        let noted_by = sources.get(&item.source_id);
+        for (project, tools) in of.of(&item.source_id, item.space.as_deref()) {
+            let group = groups
+                .entry(project.clone())
+                .or_insert_with(|| AiMemoryProject {
+                    project: project.clone(),
+                    count: 0,
+                    held: 0,
+                    both: 0,
+                    only: BTreeMap::new(),
+                    tools: Default::default(),
+                    newest: Vec::new(),
+                });
+            group.count += 1;
+            group.held += usize::from(item.on_hold.is_some());
+            // Two for each filter: what it can tell apart is the hold and
+            // which tools noted it.
+            let kind = |id: &str, held: bool| {
+                let tools = sources.get(id).filter(|tools| !tools.is_empty());
+                (
+                    held,
+                    tools
+                        .map(|tools| (tools.len() > 1, tools.first().filter(|_| tools.len() == 1))),
+                )
+            };
+            let this = kind(&item.source_id, item.on_hold.is_some());
+            let alike = group
+                .newest
+                .iter()
+                .filter(|newest| kind(&newest.source_id, newest.held) == this);
+            if alike.count() < 2 {
+                let line = item.content.lines().find(|line| !line.trim().is_empty());
+                group.newest.push(AiMemoryNewest {
+                    source_id: item.source_id.clone(),
+                    line: line.unwrap_or(&item.title).chars().take(300).collect(),
+                    held: item.on_hold.is_some(),
+                });
+            }
+            match noted_by.map_or(0, |all| all.len()) {
+                0 => {}
+                1 => {
+                    for tool in noted_by.into_iter().flatten() {
+                        *group.only.entry(tool.clone()).or_default() += 1;
+                    }
+                }
+                _ => group.both += 1,
+            }
+            group.tools.extend(tools);
+        }
+    }
+    let mut projects: Vec<_> = groups.into_values().collect();
+    projects.sort_by_key(|group| std::cmp::Reverse(group.count));
     let memories: BTreeMap<String, Vec<String>> = list
         .into_iter()
         .filter_map(|item| {
@@ -315,6 +394,8 @@ pub async fn handle_get_ai_memory_sources(
         both,
         held,
         left_out,
+        total,
+        projects,
     }))
 }
 

@@ -239,6 +239,12 @@ enum Commands {
         /// Only memories on hold: an AI tool's note disagrees with them, so no AI tool is given them until you decide.
         #[arg(long)]
         held: bool,
+        /// Only one project's memories, by the name --by-project shows.
+        #[arg(long, value_name = "NAME")]
+        project: Option<String>,
+        /// List your projects and how many memories each has.
+        #[arg(long, conflicts_with_all = ["limit", "memory_type", "pending", "held", "project"])]
+        by_project: bool,
     },
     /// List changes waiting for review, or dismiss one. Accepting is done in the Wenlan app.
     Curate {
@@ -846,6 +852,27 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 | commands::ingest::SourcesCommand::Save { .. }
         }
     );
+    if let Commands::Memories {
+        project: Some(_), ..
+    }
+    | Commands::Memories {
+        by_project: true, ..
+    } = &cli.command
+    {
+        let strict_space =
+            std::env::var("WENLAN_SPACE").is_ok_and(|space| !space.trim().is_empty());
+        if cli.space.is_some() || strict_space {
+            anyhow::bail!(
+                "Projects are read across every Space. Run without --space or WENLAN_SPACE."
+            );
+        }
+        if agent_name.is_some() || session.is_some() {
+            anyhow::bail!("Only you can read memories by project. Run this in your own terminal, outside an AI tool.");
+        }
+        if !base_client.is_local() {
+            anyhow::bail!("WENLAN_HOST points at another computer, and projects can only be read on the computer Wenlan runs on. Run this there, or clear WENLAN_HOST to read the ones on this computer.");
+        }
+    }
     let mut effective_cli_space = cli.space.clone();
     let client = if is_outbox {
         if cli.space.is_some() || cli.all_spaces {
@@ -1227,11 +1254,16 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             .await?
         }
         Commands::Memories {
+            by_project: true, ..
+        } => commands::list::run_by_project(&client, format, cli.quiet).await?,
+        Commands::Memories {
             action: _,
             limit,
             memory_type,
             pending,
             held,
+            project,
+            by_project: false,
         } => {
             commands::list::run(
                 &client,
@@ -1241,6 +1273,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 memory_type,
                 pending,
                 held,
+                project,
             )
             .await?
         }

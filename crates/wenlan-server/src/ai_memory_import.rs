@@ -760,6 +760,15 @@ async fn finish(
     by_tool: Vec<(String, usize)>,
     waiting_by_tool: Vec<(String, usize)>,
 ) -> Result<AiMemoryImport, String> {
+    // While their folders are still here, remember what projects they are.
+    let rows = db.ai_memory_ledger().await.map_err(|e| e.to_string())?;
+    let learned = crate::memory_detail_routes::memory_projects(db, rows)
+        .await
+        .map_err(|e| e.to_string())?
+        .learned;
+    db.set_ai_memory_projects(&learned)
+        .await
+        .map_err(|e| e.to_string())?;
     let record = save_counts(db, counts, by_tool, waiting_by_tool, true).await?;
     tracing::info!("[ai-memory] pass done: {:?}", record.counts);
     Ok(record)

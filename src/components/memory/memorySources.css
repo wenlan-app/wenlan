@@ -19,3 +19,24 @@
 .memory-note-text, .memory-note-path { overflow-wrap: anywhere; }
 
 .memory-settings > :is(.memory-list-shell, .memory-summary, .memory-list-notice, .memory-left-out) { width: 100%; min-width: 0; }
+
+.memory-view-switch { display: inline-flex; flex: 0 0 auto; gap: 2px; box-sizing: border-box; padding: 2px; border: 1px solid var(--mem-border); border-radius: var(--mem-r-8); }
+.memory-view-switch button { height: 30px; padding: 0 12px; border: 0; border-radius: var(--mem-r-5); background: transparent; color: var(--mem-text-secondary); cursor: pointer; font: 400 14px/1.2 var(--mem-font-body); white-space: nowrap; }
+.memory-view-switch button:hover { background: var(--mem-hover); color: var(--mem-text); }
+.memory-view-switch button[aria-pressed="true"] { background: var(--mem-hover-strong); color: var(--mem-text); }
+
+.memory-project-heading { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin-bottom: 20px; font-size: 14px; color: var(--mem-text-secondary); }
+.memory-project-heading h2 { min-width: 0; font-size: 16px; font-weight: 600; color: var(--mem-text); overflow-wrap: anywhere; }
+
+.memory-project-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 12px; }
+.memory-project-tiles > li { min-width: 0; }
+.memory-project-tile { display: flex; flex-direction: column; align-items: stretch; gap: 8px; width: 100%; height: 100%; padding: 16px; border: 0; border-radius: var(--mem-r-10); background: var(--mem-card-surface); color: var(--mem-text-secondary); cursor: pointer; font: 400 14px/1.5 var(--mem-font-body); text-align: left; transition: background-color 150ms ease; }
+.memory-project-tile:hover { background: var(--mem-card-hover); }
+.memory-project-tile:focus-visible { outline: 2px solid var(--mem-accent-indigo); outline-offset: 2px; }
+.memory-project-name { font-size: 16px; font-weight: 600; color: var(--mem-text); overflow-wrap: anywhere; }
+.memory-project-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; }
+.memory-project-line { overflow: hidden; color: var(--mem-text); text-overflow: ellipsis; white-space: nowrap; }
+
+@media (pointer: coarse), (max-width: 639px) {
+  .memory-view-switch button { height: 44px; }
+}

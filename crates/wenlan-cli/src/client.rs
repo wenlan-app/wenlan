@@ -16,9 +16,9 @@ use wenlan_types::{
     repo_wiki::ProjectRuleProposal,
     requests::{
         AddEntityAliasRequest, ArchiveEntitiesRequest, EntitySelection, ExportFormat,
-        ExportPagesRequest, ListEntitiesRequest, ListMemoriesRequest, MergeEntityRequest,
-        RestoreEntitiesRequest, SearchMemoryRequest, SetDefaultSpaceRequest, StoreMemoryRequest,
-        UpdateAgentRequest,
+        ExportPagesRequest, ListEntitiesRequest, ListMemoriesRequest, MemoryProject,
+        MergeEntityRequest, RestoreEntitiesRequest, SearchMemoryRequest, SetDefaultSpaceRequest,
+        StoreMemoryRequest, UpdateAgentRequest,
     },
     responses::{
         AgentResponse, DefaultSpaceResponse, EntityAliasesResponse, EntityBulkResponse,
@@ -746,6 +746,23 @@ impl WenlanClient {
     ) -> Result<ListMemoriesResponse> {
         let req = build_list_request(limit, memory_type, confirmed, held);
         self.post_json("/api/memory/list", &req).await
+    }
+
+    /// The memories of one project, as the person.
+    pub async fn list_project(
+        &self,
+        mut req: ListMemoriesRequest,
+        project: MemoryProject,
+    ) -> Result<ListMemoriesResponse> {
+        req.project = Some(project);
+        self.post_json_as_person("/api/memory/list", &req, None, true)
+            .await
+    }
+
+    /// GET /api/memory/noted-by: every memory by AI tool and by project, as
+    /// the person.
+    pub async fn memory_sources(&self) -> Result<wenlan_types::ai_memory_import::AiMemorySources> {
+        self.get_local_as_person("/api/memory/noted-by").await
     }
 
     /// GET /api/import/ai-memory — what AI tools remember on this computer,
@@ -3024,7 +3041,7 @@ fn daemon_supports_okf_export(version: &str) -> bool {
     parse(version).is_some_and(|candidate| candidate >= floor)
 }
 
-fn build_list_request(
+pub(crate) fn build_list_request(
     limit: Option<usize>,
     memory_type: Option<String>,
     confirmed: Option<bool>,
@@ -3037,6 +3054,7 @@ fn build_list_request(
         confirmed,
         held,
         noted_by: None,
+        project: None,
     }
 }
 

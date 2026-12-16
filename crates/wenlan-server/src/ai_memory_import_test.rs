@@ -1205,7 +1205,8 @@ async fn mapped_folder_matches_only_in_its_space_and_detail_reports_sources() {
     );
     db.create_space("orchard", None, false).await.unwrap();
     let cwd = dir.path().join("project");
-    std::fs::create_dir_all(&cwd).unwrap();
+    std::fs::create_dir_all(cwd.join(".git")).unwrap();
+    std::fs::write(cwd.join(".git/HEAD"), "ref: refs/heads/main\n").unwrap();
     let mapping = dir.path().join("spaces.toml");
     std::fs::write(
         &mapping,
@@ -1234,6 +1235,7 @@ async fn mapped_folder_matches_only_in_its_space_and_detail_reports_sources() {
     .unwrap();
     on(&db).await;
     let mut item = memory("Releases only go out through the merge queue, never by hand.");
+    item.tool = MemoryTool::Codex;
     item.cwd = Some(cwd.clone());
     let key = gates::memory_key(&item);
     let mut new_item = memory("Lore requires checking licenses before borrowing outside code.");
@@ -1261,6 +1263,8 @@ async fn mapped_folder_matches_only_in_its_space_and_detail_reports_sources() {
         .unwrap()
         .iter()
         .any(|row| row.key == key
+            // Remembered for when the folder is gone (UX-MEM-11).
+            && row.project.as_deref() == Some("project")
             && matches!(&row.decided, Decided::Same { id } if id == "existing")));
 
     let state = crate::state::ServerState {
@@ -1275,12 +1279,9 @@ async fn mapped_folder_matches_only_in_its_space_and_detail_reports_sources() {
     )
     .await
     .unwrap();
-    assert_eq!(response.also_from, vec!["claude-code", "person"]);
+    assert_eq!(response.also_from, vec!["codex", "person"]);
     let json = serde_json::to_value(response).unwrap();
-    assert_eq!(
-        json["also_from"],
-        serde_json::json!(["claude-code", "person"])
-    );
+    assert_eq!(json["also_from"], serde_json::json!(["codex", "person"]));
 }
 
 #[tokio::test]
@@ -3998,6 +3999,7 @@ async fn ux_mem_7_the_persons_search_finds_held_memories_and_ai_tools_never_do()
             confirmed: None,
             held: true,
             noted_by: None,
+            project: None,
         }),
     )
     .await

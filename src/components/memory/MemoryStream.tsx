@@ -42,6 +42,11 @@ interface MemoryStreamProps {
   toolsByMemory?: Record<string, { tool: string; name: string }[]>;
   loading?: boolean;
   filterControls?: ReactNode;
+  /** Sits beside the filter box. */
+  viewSwitch?: ReactNode;
+  filterLabel?: string;
+  /** Shown in place of the memories. */
+  body?: ReactNode;
 }
 
 const STABILITY_RANK: Record<string, number> = { confirmed: 3, learned: 2, new: 1 };
@@ -89,6 +94,9 @@ export default function MemoryStream({
   toolsByMemory,
   loading = false,
   filterControls,
+  viewSwitch,
+  filterLabel,
+  body,
 }: MemoryStreamProps) {
   const queryClient = useQueryClient();
   const { t, i18n } = useTranslation();
@@ -267,12 +275,13 @@ export default function MemoryStream({
             type="search"
             value={collectionFilter}
             onChange={(event) => updateCollectionFilter(event.target.value)}
-            placeholder={t("memoryList.filterLabel")}
-            aria-label={t("memoryList.filterLabel")}
+            placeholder={filterLabel ?? t("memoryList.filterLabel")}
+            aria-label={filterLabel ?? t("memoryList.filterLabel")}
           />
         </label>
       )}
-      <div className={isCollection ? "collection-toolbar-actions" : "flex items-center gap-2"}>
+      {viewSwitch}
+      {!body && <div className={isCollection ? "collection-toolbar-actions" : "flex items-center gap-2"}>
         {isCollection && (
           <AssetLensToggle
             value={viewMode === "list" ? "rows" : "cards"}
@@ -345,7 +354,7 @@ export default function MemoryStream({
             )}
           </button>
         )}
-      </div>
+      </div>}
     </div>
   );
 
@@ -366,6 +375,7 @@ export default function MemoryStream({
         filterActive={!!collectionNeedle}
         onClearFilter={() => updateCollectionFilter("")}
         renderMemory={renderCollectionMemory}
+        body={body}
         undoPending={undoItem !== null}
         onUndo={handleUndo}
       />

@@ -137,7 +137,7 @@ vi.mock("./PairingApprovalDialog", async () => {
 });
 vi.mock("./RemoteAccessNotifier", () => ({ default: () => <div data-testid="remote-access-notifier" /> }));
 vi.mock("./IdentityDetail", () => ({ default: () => <div /> }));
-vi.mock("./MemoryStream", () => ({ default: ({ toolbarActions, filterControls, filter = "", onFilterChange, memories = [] }: { toolbarActions?: import("react").ReactNode; filterControls?: import("react").ReactNode; filter?: string; onFilterChange?: (value: string) => void; memories?: unknown[] }) => <div><input aria-label="Memory search" value={filter} onChange={(event) => onFilterChange?.(event.target.value)} />{memories.length ? <p>Memory rows</p> : <p>No memories yet.</p>}{toolbarActions}{filterControls}</div> }));
+vi.mock("./MemoryStream", () => ({ default: ({ toolbarActions, filterControls, viewSwitch, body, filter = "", onFilterChange, memories = [] }: { toolbarActions?: import("react").ReactNode; viewSwitch?: import("react").ReactNode; body?: import("react").ReactNode; filterControls?: import("react").ReactNode; filter?: string; onFilterChange?: (value: string) => void; memories?: unknown[] }) => <div><input aria-label="Memory search" value={filter} onChange={(event) => onFilterChange?.(event.target.value)} />{viewSwitch}{body ? body : memories.length ? <p>Memory rows</p> : <p>No memories yet.</p>}{toolbarActions}{filterControls}</div> }));
 vi.mock("./AtlasView", () => ({
   default: (props: {
     onBack?: () => void;
@@ -632,6 +632,36 @@ describe("Main search", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "All" })).toHaveAttribute("aria-pressed", "true"));
     expect(screen.getByText("Memory rows")).toBeInTheDocument();
     expect(screen.queryByText("No memories yet.")).not.toBeInTheDocument();
+  });
+
+  it("UX-MEM-11 opens a project with its own counts and keeps the tool filter in it", async () => {
+    vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [{ tool: "codex", memories: 3 }], ready: true, import: { at: 1, last_at: 1, counts: {} as never, by_tool: [], brought_in: [{ tool: "codex", memories: 3 }], stopped: [] } });
+    const project = (named: string, count: number, only: number) => ({ project: { named }, count, held: 0, both: count - only, only: { codex: only }, tools: ["codex"], newest: [] });
+    vi.mocked(getAiMemorySources).mockResolvedValue({ tools: [{ tool: "codex", tool_name: "Codex", folder: "/notes", only: 304 }], memories: {}, both: 2, held: 0, left_out: [], projects: [project("shop", 302, 300), project("garden", 4, 4)] });
+    vi.mocked(listMemoriesRich).mockClear();
+    const { queryClient } = renderMain({ initialView: { kind: "settings", section: "memories" } });
+    fireEvent.click(await screen.findByRole("button", { name: "By project" }));
+    fireEvent.change(screen.getByLabelText("Memory search"), { target: { value: "sho" } });
+    expect(screen.queryByRole("button", { name: /^garden/ })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^shop/ }));
+    // Its newest 200; all of them once something is typed.
+    await waitFor(() => expect(listMemoriesRich).toHaveBeenCalledWith(undefined, undefined, undefined, 200, false, undefined, { named: "shop" }));
+    expect(screen.getByLabelText("Memory search")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("Memory search"), { target: { value: "old" } });
+    await waitFor(() => expect(listMemoriesRich).toHaveBeenCalledWith(undefined, undefined, undefined, 302, false, undefined, { named: "shop" }));
+    fireEvent.click(screen.getByRole("button", { name: "From more than one tool (2)" }));
+    await waitFor(() => expect(listMemoriesRich).toHaveBeenCalledWith(undefined, undefined, undefined, 2, false, "several", { named: "shop" }));
+    // Back at the projects, the filter counts in each of them.
+    fireEvent.click(screen.getByRole("button", { name: "All projects" }));
+    expect(screen.getByRole("button", { name: /^shop\s*2 memories/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /^garden/ })).not.toBeInTheDocument();
+    // With import off, every memory still has a project; only the tool filters go.
+    vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [], ready: true, import: null });
+    await queryClient.invalidateQueries({ queryKey: ["aiMemoryImport"] });
+    await waitFor(() => expect(screen.queryByRole("button", { name: "All" })).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "By project" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: /^garden\s*4 memories/ }));
+    await waitFor(() => expect(listMemoriesRich).toHaveBeenCalledWith(undefined, undefined, undefined, 4, false, undefined, { named: "garden" }));
   });
 
   it("UX-MEM-10 searches all memories instead of the newest 200", async () => {

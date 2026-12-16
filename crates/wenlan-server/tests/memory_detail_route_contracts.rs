@@ -470,4 +470,86 @@ async fn whole_memory_reads_the_tool_note_and_hides_holds_from_tools() {
     }
     assert_eq!(sources.both, 1);
     assert_eq!(sources.held, 2);
+    // UX-MEM-11: noted in two projects, so in both groups and counted once.
+    use wenlan_types::requests::MemoryProject;
+    for folder in ["/gone/shop", "/gone/garden"] {
+        db.upsert_sync_state(
+            "ai-memory",
+            &format!("codex\t{folder}\thash"),
+            0,
+            &same.to_string(),
+        )
+        .await
+        .unwrap();
+    }
+    // An old recap row, which the list hides, is in no count.
+    common::insert_memory(
+        &db,
+        "recap_old",
+        "What happened that week.",
+        "memory",
+        None,
+        None,
+        false,
+        200,
+    )
+    .await;
+    db.update_memory_space("recap_old", "personal")
+        .await
+        .unwrap();
+    let total = sources.total;
+    let read = |request| async {
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        axum::body::to_bytes(response.into_body(), 256 * 1024)
+            .await
+            .unwrap()
+    };
+    let sources: wenlan_types::ai_memory_import::AiMemorySources = serde_json::from_slice(
+        &read(person(
+            Method::GET,
+            "/api/memory/noted-by",
+            "personal",
+            Body::empty(),
+        ))
+        .await,
+    )
+    .unwrap();
+    assert_eq!(sources.total, total);
+    for (project, id) in [
+        (MemoryProject::Named("shop".into()), "held-whole"),
+        (MemoryProject::Named("garden".into()), "held-whole"),
+        (MemoryProject::Named("personal".into()), "held-own"),
+    ] {
+        let group = sources
+            .projects
+            .iter()
+            .find(|group| group.project == project)
+            .unwrap();
+        assert!(group.newest.iter().any(|newest| newest.source_id == id));
+        let body = serde_json::json!({"project": project}).to_string();
+        let list: wenlan_types::responses::ListMemoriesResponse = serde_json::from_slice(
+            &read(person(
+                Method::POST,
+                "/api/memory/list",
+                "personal",
+                Body::from(body.clone()),
+            ))
+            .await,
+        )
+        .unwrap();
+        assert_eq!(list.memories.len(), group.count);
+        assert!(list.memories.iter().all(|m| m.source_id != "recap_old"));
+        assert!(list.memories.iter().any(|memory| memory.source_id == id));
+        let unmarked = Request::builder()
+            .method(Method::POST)
+            .uri("/api/memory/list")
+            .header("content-type", "application/json")
+            .body(Body::from(body))
+            .unwrap();
+        let response = router.clone().oneshot(unmarked).await.unwrap();
+        assert!(!response.status().is_success());
+    }
+    let counted: usize = sources.projects.iter().map(|group| group.count).sum();
+    assert!(counted > sources.total);
 }

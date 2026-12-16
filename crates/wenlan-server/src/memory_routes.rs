@@ -1987,7 +1987,7 @@ pub async fn handle_list_memories(
     headers: HeaderMap,
     Json(req): Json<ListMemoriesRequest>,
 ) -> Result<Json<ListMemoriesResponse>, ServerError> {
-    if req.noted_by.is_some() {
+    if req.noted_by.is_some() || req.project.is_some() {
         crate::memory_detail_routes::require_person(&headers)?;
     }
     let db = {
@@ -2020,7 +2020,12 @@ pub async fn handle_list_memories(
     } else {
         None
     };
-    let memories = db
+    let limit = if req.project.is_some() {
+        i64::MAX as usize
+    } else {
+        req.limit
+    };
+    let mut memories = db
         .list_filtered_held_scoped(
             Some("memory"),
             req.memory_type.as_deref(),
@@ -2028,10 +2033,25 @@ pub async fn handle_list_memories(
             req.confirmed,
             req.held,
             ids.as_deref(),
-            req.limit,
+            limit,
         )
         .await
         .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
+    if let Some(project) = &req.project {
+        let rows = db
+            .ai_memory_ledger()
+            .await
+            .map_err(|e| ServerError::Internal(e.to_string()))?;
+        let of = crate::memory_detail_routes::memory_projects(&db, rows).await?;
+        memories.retain(|item| {
+            // Old recaps are in no project's count, so not in its list.
+            !crate::memory_detail_routes::is_old_recap(&item.source_id)
+                && of
+                    .of(&item.source_id, item.space.as_deref())
+                    .contains_key(project)
+        });
+        memories.truncate(req.limit);
+    }
     Ok(Json(ListMemoriesResponse { memories }))
 }
 
