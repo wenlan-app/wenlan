@@ -7238,6 +7238,62 @@ impl Setup {
             .then_some(first.files))
     }
 
+    pub(crate) fn adopted_skill_folders(&self, name: &str) -> Result<BTreeSet<PathBuf>> {
+        if self.adopted_skill_source(name)?.is_none() {
+            return Ok(BTreeSet::new());
+        }
+        Ok(self
+            .load()?
+            .into_iter()
+            .flat_map(|manifest| manifest.master.skills)
+            .filter(|skill| skill.name == name)
+            .flat_map(|skill| skill.locations.into_values().flatten())
+            .collect())
+    }
+
+    pub(crate) fn plan_skill_undo_removals(
+        &self,
+        review: &mut SkillReviewDelivery,
+        name: &str,
+        folders: &BTreeSet<PathBuf>,
+    ) -> Result<()> {
+        if folders.is_empty() {
+            return Ok(());
+        }
+        let Some(delivery) = &mut review.delivery else {
+            return Ok(());
+        };
+        let active = delivery
+            .manifest
+            .active_deliveries()
+            .filter_map(|(_, record)| match &record.kind {
+                Kind::RegistryDirectory { name: other }
+                | Kind::RegistryAssetDirectory { name: other }
+                | Kind::RegistrySkill { name: other }
+                    if other != name =>
+                {
+                    Some(other.clone())
+                }
+                _ => None,
+            })
+            .collect();
+        let removals = registry_removals(
+            &delivery.root,
+            &delivery.manifest,
+            &BTreeMap::new(),
+            &active,
+            &BTreeSet::new(),
+            &mut review.report,
+            false,
+        )?;
+        review.delivery.as_mut().unwrap().plan.removals.extend(
+            removals
+                .into_iter()
+                .filter(|op| folders.iter().any(|folder| op.path.starts_with(folder))),
+        );
+        Ok(())
+    }
+
     /// Whether the skill of this name came from an author: one the person
     /// installed, or one brought in from a tool that follows a source.
     pub(crate) fn skill_from_an_author(&self, name: &str) -> Result<bool> {

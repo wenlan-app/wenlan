@@ -274,6 +274,18 @@ pub(crate) fn settle_undone(setup: &Setup, card_id: &str) {
     }
 }
 
+/// Return an undone answer to pending without changing a newer status.
+pub(crate) fn reopen(setup: &Setup, card_id: &str, dismissed: bool) {
+    let from = if dismissed {
+        WebSuggestionStatus::Declined
+    } else {
+        WebSuggestionStatus::Accepted
+    };
+    if let Err(error) = settle_from(setup, card_id, from, WebSuggestionStatus::Pending) {
+        tracing::warn!(%error, "[rules] could not reopen the web suggestion");
+    }
+}
+
 fn try_settle(setup: &Setup, card_id: &str, status: WebSuggestionStatus) -> Result<()> {
     settle_from(setup, card_id, WebSuggestionStatus::Pending, status)
 }

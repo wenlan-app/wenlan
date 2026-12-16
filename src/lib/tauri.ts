@@ -1529,6 +1529,7 @@ export interface ToolChangeSentLine {
   tools: string[];
   /** An AI tool's save Wenlan sent on by itself (UX-SKILL-50): `tool` is empty. */
   from_ai_tool?: boolean;
+  answer?: "accepted" | "added" | "dismissed";
   at: number;
 }
 export interface SkillUpdatedLine {

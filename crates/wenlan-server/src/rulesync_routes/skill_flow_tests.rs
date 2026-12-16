@@ -394,8 +394,275 @@ fn ux_skill_50_leaving_a_version_out_brings_the_other_up() {
     assert!(!flow(&f));
     assert!(!flow(&f));
     assert!(copy(&f).contains(FIRST));
-    assert!(lines(&f).is_empty());
+    assert_eq!(lines(&f)[0].answer.as_deref(), Some("dismissed"));
     assert_eq!(pending(&f).len(), 1);
+}
+
+#[test]
+fn ux_skill_55_accept_undo_restores_skill_and_waiting_card() {
+    use wenlan_types::rulesync_skill::SkillReviewAction::Accept;
+    let f = held_with_notes();
+    save(&f, "codex", "First suggestion.\n");
+    save(&f, "other", "Second suggestion.\n");
+    let card = pending(&f).remove(0);
+    review(&f, &card.id, Accept);
+    let receipt = lines(&f).remove(0);
+    skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap();
+    assert!(copy(&f).contains(FIRST));
+    let restored = pending(&f);
+    assert_eq!(restored[0].id, card.id);
+    assert_eq!(restored[0].other_versions.len(), 1);
+    assert!(!flow(&f));
+    assert_eq!(pending(&f)[0].id, card.id);
+}
+
+#[test]
+fn ux_skill_55_leave_out_undo_reopens_card() {
+    use wenlan_types::rulesync_skill::SkillReviewAction::Dismiss;
+    let f = held();
+    save(&f, "codex", "First suggestion.\n");
+    save(&f, "other", "Second suggestion.\n");
+    let card = pending(&f).remove(0);
+    review(&f, &card.id, Dismiss);
+    let receipt = lines(&f).remove(0);
+    skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap();
+    assert_eq!(pending(&f)[0].id, card.id);
+    assert!(!flow(&f));
+}
+
+#[test]
+fn ux_skill_55_new_skill_undo_removes_copies_and_reopens_card() {
+    use wenlan_types::rulesync_skill::SkillReviewAction::Accept;
+    let f = held();
+    let mut new = request("A new skill.\n", &[]);
+    new.name = "brand-new".into();
+    skills::propose_for_test(&f.setup, "codex", &new).unwrap();
+    let card = pending(&f).remove(0);
+    review(&f, &card.id, Accept);
+    let receipt = lines(&f)
+        .into_iter()
+        .find(|line| line.name == "brand-new")
+        .unwrap();
+    assert!(f
+        .setup
+        .home
+        .join(".agents/skills/brand-new/SKILL.md")
+        .exists());
+    skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap();
+    assert!(!f.setup.home.join(".agents/skills/brand-new").exists());
+    assert_eq!(pending(&f)[0].id, card.id);
+    assert!(!flow(&f));
+}
+
+#[test]
+fn ux_skill_55_decline_is_forgotten_when_dismissal_is_undone() {
+    use wenlan_types::rulesync_skill::SkillReviewAction::Dismiss;
+    let f = held();
+    let text = "A declined suggestion.\n";
+    save(&f, "codex", text);
+    let card = pending(&f).remove(0);
+    review(&f, &card.id, Dismiss);
+    let receipt = lines(&f).remove(0);
+    save(&f, "codex", text);
+    assert_eq!(pending(&f)[0].hold, Some(SkillHold::UndoneBefore));
+    skills::withdraw_ai_skills(&f.setup, "codex", false, &[NAME.into()]).unwrap();
+    skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap();
+    assert_eq!(pending(&f)[0].hold, Some(SkillHold::UnderReview));
+    save(&f, "codex", text);
+    assert!(flow(&f));
+}
+
+#[test]
+fn ux_skill_55_undo_one_dismissal_does_not_restore_a_later_dismissal() {
+    use wenlan_types::rulesync_skill::SkillReviewAction::Dismiss;
+    let f = held();
+    save(&f, "codex", "First suggestion.\n");
+    save(&f, "other", "Second suggestion.\n");
+    let first = pending(&f).remove(0);
+    review(&f, &first.id, Dismiss);
+    let first_receipt = lines(&f).remove(0);
+    let second = pending(&f).remove(0);
+    review(&f, &second.id, Dismiss);
+    skills::undo_sent_edit(&f.setup, &first_receipt.id, fixture_skill_renderer).unwrap();
+    let waiting = pending(&f);
+    assert_eq!(waiting.len(), 1);
+    assert_eq!(waiting[0].id, first.id);
+    assert!(waiting[0].other_versions.is_empty());
+}
+
+#[test]
+fn ux_skill_55_answer_undo_refuses_a_later_change() {
+    use wenlan_types::rulesync_skill::SkillReviewAction::Accept;
+    let f = held();
+    save(&f, "codex", "First suggestion.\n");
+    save(&f, "other", "Second suggestion.\n");
+    let card = pending(&f).remove(0);
+    review(&f, &card.id, Accept);
+    let receipt = lines(&f).remove(0);
+    save(&f, "codex", "Later version.\n");
+    let error = skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap_err();
+    assert!(error
+        .to_string()
+        .contains("Another suggestion for this skill is waiting. Answer it first, then undo."));
+    assert!(!lines(&f).iter().any(|line| line.id == receipt.id));
+    assert!(flow(&f));
+    assert!(!lines(&f).iter().any(|line| line.id == receipt.id));
+    let error = skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap_err();
+    assert!(error.to_string().contains("changed since"), "{error:?}");
+    assert!(copy(&f).contains("Later version."));
+}
+
+#[test]
+fn ux_skill_55_undo_shared_answer_removes_new_tool_copies() {
+    use wenlan_types::rulesync_skill::{SavedSkillTool, SkillReviewAction::Accept};
+    let f = Fixture::new();
+    f.adopt_from_plan();
+    let original = wenlan_core::rulesync_skill::uploaded_files(&request(FIRST, &[])).unwrap();
+    skills::keep_for_test(
+        &f.setup,
+        NAME,
+        SavedSkillScope::Tool {
+            tool: SavedSkillTool::ClaudeCode,
+        },
+        original,
+    )
+    .unwrap();
+    f.sync_with("");
+    save(&f, "codex", "Shared new version.\n");
+    let card = pending(&f)
+        .into_iter()
+        .find(|card| {
+            matches!(
+                card.origin,
+                wenlan_types::rulesync_skill::SkillProposalOrigin::Agent { .. }
+            )
+        })
+        .unwrap();
+    review(&f, &card.id, Accept);
+    let receipt = lines(&f).remove(0);
+    assert!(f
+        .setup
+        .home
+        .join(format!(".agents/skills/{NAME}/SKILL.md"))
+        .exists());
+    skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap();
+    assert!(!f
+        .setup
+        .home
+        .join(format!(".agents/skills/{NAME}/SKILL.md"))
+        .exists());
+    assert!(f
+        .text(&format!(".claude/skills/{NAME}/SKILL.md"))
+        .contains(FIRST));
+}
+
+#[test]
+fn ux_skill_55_undo_adopted_skill_restores_original_folder() {
+    use wenlan_types::rulesync_skill::SkillReviewAction::Accept;
+    let f = Fixture::new();
+    let original = format!(".claude/skills/{NAME}/SKILL.md");
+    fs::create_dir_all(f.setup.home.join(&original).parent().unwrap()).unwrap();
+    f.write(&original, &skill_md(FIRST));
+    f.adopt_from_plan();
+    f.sync_with("");
+    save(&f, "codex", "Updated skill.\n");
+    let card = pending(&f).remove(0);
+    review(&f, &card.id, Accept);
+    let receipt = lines(&f).remove(0);
+    assert_eq!(receipt.answer.as_deref(), Some("accepted"));
+    skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap();
+    assert!(f.text(&original).contains(FIRST));
+    assert_eq!(pending(&f)[0].id, card.id);
+}
+
+#[test]
+fn ux_skill_55_undo_refuses_a_changed_tool_copy() {
+    use wenlan_types::rulesync_skill::SkillReviewAction::Accept;
+    let f = held();
+    save(&f, "codex", "Updated skill.\n");
+    let card = pending(&f).remove(0);
+    review(&f, &card.id, Accept);
+    let receipt = lines(&f).remove(0);
+    let path = format!(".agents/skills/{NAME}/SKILL.md");
+    f.write(&path, &skill_md("Changed by the person.\n"));
+    assert!(skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).is_err());
+    assert!(f.text(&path).contains("Changed by the person."));
+}
+
+#[test]
+fn ux_skill_55_undo_new_skill_preserves_other_declined_text() {
+    use wenlan_types::rulesync_skill::SkillReviewAction::{Accept, Dismiss};
+    let f = Fixture::new();
+    f.adopt_from_plan();
+    let first = "Earlier declined text.\n";
+    save(&f, "first", first);
+    let card = pending(&f).remove(0);
+    review(&f, &card.id, Dismiss);
+    save(&f, "second", "Accepted text.\n");
+    let card = pending(&f).remove(0);
+    review(&f, &card.id, Accept);
+    let receipt = lines(&f)
+        .into_iter()
+        .find(|line| line.answer.as_deref() == Some("added"))
+        .unwrap();
+    skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap();
+    skills::withdraw_ai_skills(&f.setup, "second", false, &[NAME.into()]).unwrap();
+    save(&f, "first", first);
+    assert_eq!(pending(&f)[0].hold, Some(SkillHold::UndoneBefore));
+}
+
+#[test]
+fn ux_skill_55_two_dismissals_of_one_text_keep_the_decline_until_both_are_undone() {
+    use wenlan_types::rulesync_skill::SkillReviewAction::Dismiss;
+    let f = held();
+    let text = "The same suggestion.\n";
+    save(&f, "first", text);
+    let first = pending(&f).remove(0);
+    review(&f, &first.id, Dismiss);
+    let first_id = lines(&f).remove(0).id;
+    save(&f, "second", text);
+    let second = pending(&f).remove(0);
+    review(&f, &second.id, Dismiss);
+    let second_id = lines(&f)
+        .into_iter()
+        .find(|line| line.id != first_id)
+        .unwrap()
+        .id;
+    skills::undo_sent_edit(&f.setup, &first_id, fixture_skill_renderer).unwrap();
+    skills::withdraw_ai_skills(&f.setup, "first", false, &[NAME.into()]).unwrap();
+    save(&f, "first", text);
+    assert_eq!(pending(&f)[0].hold, Some(SkillHold::UndoneBefore));
+    skills::withdraw_ai_skills(&f.setup, "first", false, &[NAME.into()]).unwrap();
+    skills::undo_sent_edit(&f.setup, &second_id, fixture_skill_renderer).unwrap();
+    save(&f, "second", text);
+    assert!(flow(&f));
+}
+
+#[test]
+fn ux_skill_55_reanswering_the_same_card_gets_a_new_receipt_id() {
+    use wenlan_types::rulesync_skill::SkillReviewAction::Dismiss;
+    let f = held();
+    save(&f, "first", "A suggestion.\n");
+    let card = pending(&f).remove(0);
+    review(&f, &card.id, Dismiss);
+    let first = lines(&f).remove(0).id;
+    skills::undo_sent_edit(&f.setup, &first, fixture_skill_renderer).unwrap();
+    review(&f, &card.id, Dismiss);
+    let second = lines(&f).remove(0).id;
+    assert_ne!(first, second);
+}
+
+#[test]
+fn ux_skill_55_reopened_card_keeps_its_content_warning() {
+    use wenlan_types::rulesync_skill::SkillReviewAction::Accept;
+    let f = held();
+    save(&f, "codex", "Run ./scripts/check.sh before starting.\n");
+    let card = pending(&f).remove(0);
+    review(&f, &card.id, Accept);
+    let id = lines(&f).remove(0).id;
+    skills::undo_sent_edit(&f.setup, &id, fixture_skill_renderer).unwrap();
+    assert_eq!(pending(&f)[0].hold, Some(SkillHold::RunsCommand));
+    assert!(!flow(&f));
 }
 
 fn review(f: &Fixture, id: &str, action: wenlan_types::rulesync_skill::SkillReviewAction) {
@@ -440,7 +707,7 @@ fn ux_skill_50_accepting_the_card_clears_the_other_versions_and_sends_nothing() 
     assert!(!flow(&f));
     assert!(!flow(&f));
     assert!(pending(&f).is_empty());
-    assert!(lines(&f).is_empty());
+    assert_eq!(lines(&f)[0].answer.as_deref(), Some("accepted"));
     assert!(copy(&f).contains("Hand job two to a helper."));
 }
 

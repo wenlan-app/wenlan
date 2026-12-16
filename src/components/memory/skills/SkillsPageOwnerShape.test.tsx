@@ -13,7 +13,7 @@ import { SectionListPage } from "../pages/SectionListPage";
 import { RuleTabView, SkillTabView } from "./TileTabView";
 import { readRecentPlaces } from "../../../lib/recentPlaces";
 import { createOwnerRulesFixture } from "../../../../preview/rulesOwnerFixture";
-import { shortVersion } from "./SkillsNeedYou";
+import { shortVersion, TileUpdate } from "./SkillsNeedYou";
 import { reviewItemTitles } from "./RulesSetupReviews";
 import { targetDisplayName } from "./RulesToolsHeader";
 import type { PullbackCard, RulesReviewItem, RulesReviewList } from "../../../lib/tauri";
@@ -71,6 +71,44 @@ beforeEach(async () => {
   mock.mockReset();
   localStorage.clear();
   await i18n.changeLanguage("en");
+});
+
+it.each([
+  ["accepted", "Example updated"],
+  ["dismissed", "Left Example out"],
+] as const)("UX-SKILL-55: an answered skill offers Undo and waits again (%s)", async (answer, text) => {
+  mock.mockResolvedValue({});
+  const note = vi.fn();
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><TileUpdate line={{ id: "sent:skill:answer:one", name: "Example", at: 1, from_ai_tool: true, answer }} onNote={note} /></QueryClientProvider>);
+  expect(screen.getByText(/Example/)).toHaveTextContent(text);
+  await userEvent.click(screen.getByRole("button", { name: /undo/i }));
+  await waitFor(() => expect(note).toHaveBeenCalledWith({ failed: false, message: "Example is waiting again.", waitingSkill: "Example" }));
+});
+
+it("UX-SKILL-55: recent and older dismissed cards each show Undo once", async () => {
+  const owner = createOwnerRulesFixture();
+  const now = Math.floor(Date.now() / 1000);
+  mount(async (command, args, clear) => {
+    const result = await owner(command, args, clear);
+    if (command !== "rules_setup_review_list") return result;
+    const list = result as RulesReviewList;
+    return { ...list, sent: [...list.sent ?? [],
+      { id: "sent:skill:answer:fresh", name: "fresh", tool: "", tools: [], from_ai_tool: true, answer: "dismissed", at: now + 1 },
+      { id: "sent:skill:answer:added", name: "newthing", tool: "", tools: [], from_ai_tool: true, answer: "added", at: now + 1 },
+      { id: "sent:skill:answer:accepted", name: "orca-cli", tool: "", tools: [], from_ai_tool: true, answer: "accepted", at: now + 1 },
+      { id: "sent:skill:answer:old-accepted", name: "brainstorming", tool: "", tools: [], from_ai_tool: true, answer: "accepted", at: now - 86400 },
+      { id: "sent:skill:answer:older", name: "older", tool: "", tools: [], from_ai_tool: true, answer: "dismissed", at: now - 86400 },
+    ] };
+  });
+  const recent = await screen.findByRole("button", { name: "Undo leaving Fresh out" });
+  expect(skillTiles().getByRole("button", { name: "Undo leaving Fresh out" })).toBe(recent);
+  expect(skillTiles().getByRole("button", { name: "Undo adding Newthing" })).toBeVisible();
+  expect(skillTiles().getByRole("button", { name: "Undo the update of Orca CLI" })).toBeVisible();
+  expect(within(skillTiles().getByRole("button", { name: "Open brainstorming" }).closest("li")!).getByRole("button", { name: "Undo the update of Brainstorming" })).toBeVisible();
+  const older = screen.getByRole("list", { name: "Other updates" });
+  expect(within(older).getByRole("button", { name: "Undo leaving Older out" })).toBeVisible();
+  expect(screen.getAllByRole("button", { name: /Undo leaving (Fresh|Older) out/ })).toHaveLength(2);
 });
 
 describe("UX-SKILL-42: the Skills page", () => {

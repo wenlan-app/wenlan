@@ -170,6 +170,7 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
   const { t, i18n } = useTranslation();
   const ownState = useTileListState("skills");
   const { filter, setFilter, place, setPlace, query, setQuery } = listState ?? ownState;
+  const [openedAt] = useState(() => Math.floor(Date.now() / 1000));
   const [used, setUsed] = useState<readonly string[]>([]);
   const [reachedBy, setReachedBy] = useState<ReadonlyMap<string, readonly string[]>>(new Map());
   const [note, setNote] = useState<import("./RulesSetupReviews").ReviewNote>();
@@ -178,7 +179,7 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
   const waiting = (name: string) => waitingReview(data, name);
   // What Wenlan did by itself for a skill: a new version taken, or an edit sent to the other tools.
   const done: readonly import("./SkillsNeedYou").DoneLine[] = [...data?.updated ?? [], ...data?.sent ?? []];
-  const updated = (name: string) => done.filter((line) => line.name === name).sort((a, b) => b.at - a.at)[0];
+  const updated = (name: string) => done.filter((line) => line.name === name && line.answer !== "dismissed" && !(line.answer && line.at >= openedAt)).sort((a, b) => b.at - a.at)[0];
   // What the person just removed, then what the review list still holds Undo for (a skill that is back has no line).
   const removedNote = useRemovedNote();
   // A skill removed from one tool may still be in another: its line goes only once it is back where it was removed from.
@@ -205,7 +206,8 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
     ...local.map((skill) => ({ kind: "local" as const, skill })),
   ].sort((a, b) => a.skill.name.localeCompare(b.skill.name));
   // A skill with no tile of its own, or whose tile shows it waits for an answer, keeps its Undo here.
-  const otherUpdates = done.filter((line) => !!waiting(line.name) || !held.some((skill) => skill.name === line.name));
+  const recentAnswers = done.filter((line) => !!line.answer && line.at >= openedAt);
+  const otherUpdates = done.filter((line) => line.answer && line.at >= openedAt ? false : line.answer === "dismissed" ? true : !!waiting(line.name) || !held.some((skill) => skill.name === line.name));
   // A tool's chip shows the skills that tool has; an every-tool skill counts for every tool.
   const has = (tool: string) => (entry: typeof entries[number]) => {
     if (entry.kind === "local") return entry.skill.tools.some((id) => targetDisplayName(id) === tool);
@@ -244,8 +246,9 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
   return (
     <><section className="skills-list" aria-label={t("sidebar.skills")}>
       {usedNotes}
+      {recentAnswers.map((line) => <TileUpdate key={line.id} line={line} otherWaiting={!!waiting(line.name)} onNote={setNote} />)}
       {removedLines.map((line) => <TileRemoved key={line.id} name={line.name} undoId={line.undoId} kept={line.kept} folders={line.folders} undoUnavailable={line.undoUnavailable} recoveryPending={!!line.recoveryPending} onNote={setNote} />)}
-      {note && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}
+      {note && (!note.waitingSkill || waiting(note.waitingSkill)) && <p className="rules-setup-note" role={note.failed ? "alert" : "status"}>{note.message}</p>}
       {!listState && <TileSearch value={query} onChange={setQuery} label={t("rulesSetup.skillList.search")} />}
       {/* Cached files can be filtered by tool without counting as personal tiles. */}
       {(entries.length > 0 || pluginSkills.length > 0 || !team?.tiles.length) && <ToolFilterChips bundled={bundled} all={!entries.length && pluginSkills.length ? null : entries.length} active={shownFilter} onChange={setFilter} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.skillList.filterLabel")}
@@ -273,7 +276,7 @@ export function SkillsList({ onOpen, onOpenPlugin, held, pluginSkills = [], loca
       {!shownFilter && shownPlace.kind === "all" && !query.trim() && otherUpdates.length > 0 && <ul className="skills-list-tiles skills-other-updates" aria-label={t("rulesSetup.skillList.otherUpdates")}>
         {otherUpdates.map((line) => <li key={line.id} className="skills-list-tile">
           <div className="skills-tile-content"><span className="skills-tile-title">{line.name}</span></div>
-          <TileUpdate line={line} onNote={setNote} />
+          <TileUpdate line={line} otherWaiting={!!waiting(line.name)} onNote={setNote} />
         </li>)}
       </ul>}
     </>

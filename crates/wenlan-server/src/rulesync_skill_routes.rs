@@ -618,6 +618,8 @@ fn review_locked(
     };
     let mut store = SkillStore::open(&setup.data).map_err(failed_store)?;
     if request.action == SkillReviewAction::Dismiss {
+        let mut answer = sent::capture_answer(&store.state, &request.id, true);
+        let declined_before = store.state.declined.len();
         let name = store
             .state
             .review(
@@ -628,9 +630,14 @@ fn review_locked(
                 check_name,
             )
             .map_err(conflict)?;
+        if let Some(mut receipt) = answer.take() {
+            receipt.decline_added = store.state.declined.len() > declined_before;
+            sent::record_answer(&mut store.state, receipt, Vec::new()).map_err(failed_store)?;
+        }
         store.save().map_err(failed_store)?;
         return Ok(SaveSkillResult::Dismissed { name });
     }
+    let answer = sent::capture_answer(&store.state, &request.id, false);
     let approved = prepare_skill_review(
         setup,
         &mut store,
@@ -650,7 +657,20 @@ fn review_locked(
     store
         .state
         .flowed
-        .retain(|old| old.name != approved.proposal.name);
+        .retain(|old| old.name != approved.proposal.name || old.answer.is_some());
+    if let Some(mut receipt) = answer.filter(|_| approved.scope == SavedSkillScope::Shared) {
+        if receipt.previous.is_none() {
+            receipt.adopted = setup
+                .adopted_skill_folders(&approved.proposal.name)
+                .map_err(failed_store)?;
+        }
+        sent::record_answer(
+            &mut store.state,
+            receipt,
+            approved.delivery.tools.iter().copied().collect(),
+        )
+        .map_err(failed_store)?;
+    }
     accept_skill_review(setup, store, approved, request.token.as_deref())
 }
 
@@ -1111,7 +1131,7 @@ impl ManagedSkill<Vec<u8>> {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(bound(deserialize = "Content: Deserialize<'de>"))]
 enum Candidate<Content = Vec<u8>> {
     Agent {
@@ -1198,7 +1218,7 @@ impl HeldSkills {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Draft<Content = Vec<u8>> {
     name: String,
     scope: SavedSkillScope,
@@ -1331,7 +1351,7 @@ pub(crate) struct SavedSkillDeliveries {
     pub names: BTreeMap<SavedSkillTool, BTreeSet<String>>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Variants<Content = Vec<u8>> {
     shared: Option<BTreeMap<PathBuf, Content>>,
     tools: BTreeMap<SavedSkillTool, BTreeMap<PathBuf, Content>>,
@@ -1473,6 +1493,9 @@ struct SavedNote {
     /// was left out: it always asks and is never sent on alone.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     from_parked: bool,
+    /// An undone answer waits until the AI tool saves again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    reopened: bool,
 }
 
 impl<Content> Default for SkillState<Content> {
@@ -1553,6 +1576,8 @@ impl SkillState<Vec<u8>> {
         let now = sent::now();
         self.outdated
             .retain(|item| now.saturating_sub(item.at) < sent::LISTED_FOR);
+        self.flowed
+            .retain(|item| item.answer.is_none() || now.saturating_sub(item.at) < sent::LISTED_FOR);
         let mut old = Vec::new();
         for (id, draft) in self.proposals.iter().chain(&self.parked) {
             if let Candidate::Agent { agent, .. } = &draft.source {
@@ -1731,6 +1756,7 @@ impl SkillState<Vec<u8>> {
         let note = self.saved.entry(id).or_default();
         note.at = now.max(latest + 1);
         note.from_parked = false;
+        note.reopened = false;
         self.collapse_agent_drafts();
         Ok(proposal)
     }
@@ -2656,6 +2682,30 @@ fn map_drafts<From, To>(
         .collect()
 }
 
+fn map_variants<From, To>(
+    variants: Variants<From>,
+    map: &mut impl FnMut(From) -> Result<To>,
+) -> Result<Variants<To>> {
+    Ok(Variants {
+        shared: variants
+            .shared
+            .map(|files| map_skill_files(files, map))
+            .transpose()?,
+        tools: variants
+            .tools
+            .into_iter()
+            .map(|(tool, files)| Ok((tool, map_skill_files(files, map)?)))
+            .collect::<Result<_>>()?,
+        shared_modes: variants.shared_modes,
+        tool_modes: variants.tool_modes,
+        shared_reviewed: variants.shared_reviewed,
+        reviewed_tools: variants.reviewed_tools,
+        written_in: variants.written_in,
+        installed_at: variants.installed_at,
+        updated_at: variants.updated_at,
+    })
+}
+
 fn map_skill_state<From, To>(
     state: SkillState<From>,
     map: &mut impl FnMut(From) -> Result<To>,
@@ -2665,29 +2715,7 @@ fn map_skill_state<From, To>(
     let kept = state
         .kept
         .into_iter()
-        .map(|(name, variants)| {
-            Ok((
-                name,
-                Variants {
-                    shared: variants
-                        .shared
-                        .map(|files| map_skill_files(files, map))
-                        .transpose()?,
-                    tools: variants
-                        .tools
-                        .into_iter()
-                        .map(|(tool, files)| Ok((tool, map_skill_files(files, map)?)))
-                        .collect::<Result<_>>()?,
-                    shared_modes: variants.shared_modes,
-                    tool_modes: variants.tool_modes,
-                    shared_reviewed: variants.shared_reviewed,
-                    reviewed_tools: variants.reviewed_tools,
-                    written_in: variants.written_in,
-                    installed_at: variants.installed_at,
-                    updated_at: variants.updated_at,
-                },
-            ))
-        })
+        .map(|(name, variants)| Ok((name, map_variants(variants, map)?)))
         .collect::<Result<_>>()?;
     let approved_local = state
         .approved_local
@@ -2730,6 +2758,22 @@ fn map_skill_state<From, To>(
                 after_modes: flowed.after_modes,
                 texts: flowed.texts,
                 at: flowed.at,
+                answer: flowed
+                    .answer
+                    .map(|answer| {
+                        Ok::<_, anyhow::Error>(sent::AnsweredCard {
+                            card_id: answer.card_id,
+                            dismissed: answer.dismissed,
+                            drafts: map_drafts(answer.drafts, map)?,
+                            parked: map_drafts(answer.parked, map)?,
+                            saved: answer.saved,
+                            previous: answer.previous.map(|v| map_variants(v, map)).transpose()?,
+                            adopted: answer.adopted,
+                            decline_added: answer.decline_added,
+                            after_revision: answer.after_revision,
+                        })
+                    })
+                    .transpose()?,
             })
         })
         .collect::<Result<_>>()?;

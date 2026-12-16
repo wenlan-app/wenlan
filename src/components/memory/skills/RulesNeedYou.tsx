@@ -637,7 +637,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
       await client.cancelQueries({ queryKey: [...SKILL_PREVIEW_KEY, proposal.id] });
       client.removeQueries({ queryKey: [...SKILL_PREVIEW_KEY, proposal.id] });
       await dropAnswered(client, (other) => other.id === item.id);
-      onNote({ failed: false, message: action === "dismiss" ? t(agent ? (othersWait ? "rulesSetup.need.skillLeftOutNext" : "rulesSetup.need.skillLeftOutAgent") : sameIn.length ? "rulesSetup.need.skillLeftOutSame" : "rulesSetup.need.skillLeftOut", { name, tool }) : t(update ? "rulesSetup.need.skillUpdated" : "rulesSetup.need.skillSaved", { name }) });
+      if (!(agent && (action === "dismiss" || action === "all_tools"))) onNote({ failed: false, message: action === "dismiss" ? t(agent ? (othersWait ? "rulesSetup.need.skillLeftOutNext" : "rulesSetup.need.skillLeftOutAgent") : sameIn.length ? "rulesSetup.need.skillLeftOutSame" : "rulesSetup.need.skillLeftOut", { name, tool }) : t(update ? "rulesSetup.need.skillUpdated" : "rulesSetup.need.skillSaved", { name }) });
     } catch (error) {
       setKeep(null);
       setFailed(t(isRulesBusy(error) ? "rulesSetup.busyNothingChanged" : isSkillReviewStale(error) ? "rulesSetup.need.skillChanged" : "rulesSetup.changeFailed"));

@@ -26,7 +26,12 @@ const SKIPPED_CHANGED_AFTER_PREVIEW = "A tool was reviewed after this preview";
 type OtherReviewItem = Exclude<RulesReviewItem, { kind: "tool_edit" | "personal_plan" }>;
 
 /** What an answer did, or why it failed, for a list that shows it where the answered row was. */
-export interface ReviewNote { readonly failed: boolean; readonly message: string }
+export interface ReviewNote {
+  readonly failed: boolean;
+  readonly message: string;
+  /** The skill the note says is waiting again: the note goes once it is answered. */
+  readonly waitingSkill?: string;
+}
 
 /** A card opened in place inside a row of the Rules page's one list (UX-SKILL-25):
  *  the row's own title names it, and what an answer did goes to the list. */

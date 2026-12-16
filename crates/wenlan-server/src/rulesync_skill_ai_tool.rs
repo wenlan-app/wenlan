@@ -127,6 +127,7 @@ pub(crate) fn answer_shown(
     if request.source != AiToolAnswerSource::HostPrompt {
         return Err(ServerError::ValidationError(ANSWER_IN_WENLAN.into()));
     }
+    let answer = sent::capture_answer(&store.state, &request.id, false);
     let Some((_, prepared)) =
         askable(setup, &mut store, &request.id, check_name, &render).map_err(failed_store)?
     else {
@@ -134,6 +135,19 @@ pub(crate) fn answer_shown(
     };
     if prepared.preview.token != request.token {
         return Err(ServerError::Conflict(NOT_SHOWN.into()));
+    }
+    if let Some(mut receipt) = answer {
+        if receipt.previous.is_none() {
+            receipt.adopted = setup
+                .adopted_skill_folders(&prepared.proposal.name)
+                .map_err(failed_store)?;
+        }
+        sent::record_answer(
+            &mut store.state,
+            receipt,
+            prepared.delivery.tools.iter().copied().collect(),
+        )
+        .map_err(failed_store)?;
     }
     let name = prepared.proposal.name.clone();
     let result = accept_skill_review(setup, store, prepared, Some(&request.token));

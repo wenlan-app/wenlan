@@ -4690,7 +4690,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   about what the skill does; the rest is under See changes. The yes is off until what it changes is known, and is not
   offered, with one line saying why, for a
   change made from an older version of the skill, seen only until the list
-  refreshes (UX-SKILL-50 sets it aside). `wenlan rules
+  refreshes (UX-SKILL-50 sets it aside). For 14 days after a shared yes or Leave it out,
+  Undo returns the card to waiting; each recent answer shows above the tiles once, and shared yes also restores the
+  earlier skill in the tools. Undo refuses a later skill change or a new
+  waiting suggestion. `wenlan rules
   review` words the Spaces item and a waiting change as the web app does.
   Tests `UX-SKILL-55: an AI tool's waiting skill is answered on its row, without opening it`,
   `UX-SKILL-55: a skill made from an older version can only be left out, and the row says why`,
@@ -4698,6 +4701,15 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `UX-SKILL-55: rule counts and de-duplication` (`rulesCount.test.tsx`),
   `UX-SKILL-55: the same proposal made twice is one row, and No leaves both out`,
   `UX-SKILL-55: No on the Spaces card leaves every Space's new rules out`,
+  `UX-SKILL-55: an answered skill offers Undo and waits again`,
+  `UX-SKILL-55: recent and older dismissed cards each show Undo once`,
+  `ux_skill_55_accept_undo_restores_skill_and_waiting_card`,
+  `ux_skill_55_leave_out_undo_reopens_card`,
+  `ux_skill_55_answer_undo_refuses_a_later_change`,
+  `ux_skill_55_new_skill_undo_removes_copies_and_reopens_card`,
+  `ux_skill_55_decline_is_forgotten_when_dismissal_is_undone`,
+  `ux_skill_55_undo_one_dismissal_does_not_restore_a_later_dismissal`,
+  `ux_skill_55_undo_answer_returns_web_card_to_pending`,
   `UX-SKILL-55: on a phone the filter chips wrap`, `UX-SKILL-55: a change held
   for a tool's file review shows Undo too` and
   `ux_skill_52_review_lists_waiting_space_rules_as_one_item`,
