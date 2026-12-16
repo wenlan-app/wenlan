@@ -25,6 +25,7 @@ echo 'DPkg::Lock::Timeout "300";' | "${sudo_cmd[@]}" tee /etc/apt/apt.conf.d/99w
 
 shopt -s nullglob
 for source in /etc/apt/sources.list.d/*.list /etc/apt/sources.list.d/*.sources; do
+  # Moves the whole file aside; on the runner image it holds only that source.
   if grep -q 'packages\.microsoft\.com' "$source"; then
     "${sudo_cmd[@]}" mv "$source" "$source.wenlan-off"
     echo "turned off apt source $source (packages.microsoft.com is not needed here)"

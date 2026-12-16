@@ -294,6 +294,8 @@ jobs:
               - 'vite.config.ts'
               - 'tooling/**'
               - 'vitest.config.ts'
+              # Readies apt before the Playwright browser install.
+              - 'scripts/ci-apt-prepare.sh'
               - 'playwright.config.ts'
               - 'scripts/prepare-sidecars.sh'
               - 'scripts/prepare-tauri-build-sidecars.sh'
