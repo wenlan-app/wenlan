@@ -258,6 +258,7 @@ impl WenlanMcpServer {
             limit: i64::MAX as usize,
             confirmed: None,
             held: true,
+            noted_by: None,
         };
         let list: ListMemoriesResponse = match self
             .client

@@ -25443,6 +25443,33 @@ async fn list_filtered_confirmed_false_agrees_with_unconfirmed_reader_on_decisio
     );
 }
 
+/// A long memory is listed by how it starts, not by whichever later part
+/// sorts last.
+#[tokio::test]
+async fn list_shows_the_start_of_a_long_memory() {
+    let (db, _dir) = test_db().await;
+    let content = (1..=40)
+        .map(|n| format!("Step {n}: build the garden site, then wait for the link check."))
+        .collect::<Vec<_>>()
+        .join(" ");
+    db.upsert_documents(vec![RawDocument {
+        source: "memory".to_string(),
+        source_id: "long".to_string(),
+        title: "Steps".to_string(),
+        content,
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+
+    let rows = db
+        .list_filtered(Some("memory"), None, None, 10)
+        .await
+        .unwrap();
+    assert!(rows[0].chunk_count > 1, "the fixture must be split");
+    assert!(rows[0].content.starts_with("Step 1:"));
+}
+
 /// `apply_merge_with_title` stamps EVERY original it folds away with
 /// `supersede_mode = 'archive'`, but it writes a `supersedes` link for
 /// `source_ids[0]` alone. Production always calls it with a whole cluster

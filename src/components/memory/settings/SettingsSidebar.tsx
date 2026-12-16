@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, ArrowSquareOut, ShieldCheck } from "@phosphor-icons/react";
+import { ArrowLeft, ArrowSquareOut, Brain, ShieldCheck } from "@phosphor-icons/react";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import { ICONS_SIDEBAR_WIDTH, type SidebarMode } from "../navigation/navigationPreferences";
 import { isWebBuild } from "../../../web/runtime";
@@ -17,6 +17,7 @@ import { getDaemonVersion } from "../../../lib/tauri";
 
 export type SettingsSection =
   | "sources"
+  | "memories"
   | "agents"
   | "intelligence"
   | "diagnostics"
@@ -34,6 +35,7 @@ type SettingsGroupLabelKey =
   | "settings.groups.agents.label"
   | "settings.groups.sync.label"
   | "settings.groups.sources.label"
+  | "settings.groups.memories.label"
   | "settings.groups.team.label"
   | "settings.groups.experiments.label";
 
@@ -45,6 +47,7 @@ type SettingsGroupHintKey =
   | "settings.groups.agents.hint"
   | "settings.groups.sync.hint"
   | "settings.groups.sources.hint"
+  | "settings.groups.memories.hint"
   | "settings.groups.team.hint"
   | "settings.groups.experiments.hint";
 
@@ -146,6 +149,13 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         <path d="M3 12c0 1.7 4 3 9 3s9-1.3 9-3" />
       </svg>
     ),
+  },
+  {
+    id: "memories",
+    labelKey: "settings.groups.memories.label",
+    hintKey: "settings.groups.memories.hint",
+    // The app's own mark for a memory (links, Activity), not a page.
+    icon: <Brain size={14} weight="regular" aria-hidden="true" focusable="false" />,
   },
   {
     id: "team",

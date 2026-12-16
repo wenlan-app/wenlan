@@ -653,6 +653,8 @@ load-bearing: the shape gate holds even when this one is bypassed.
 | `POST` | `/api/memory/{id}/correct` | main | yes | automatic | `none` | `handle_correct_memory` | opaque response type — fail-closed |
 | `GET` | `/api/memory/{id}/detail` | main | yes | automatic | `none` | `handle_get_memory_detail` | MemoryItem.title/content via dismissed card |
 | `GET` | `/api/memory/{id}/whole` | main | yes | automatic | `none` | `handle_get_memory_whole` | scoped MemoryItem and original tool note |
+| `GET` | `/api/memory/{id}/notes` | main | yes | automatic | `none` | `handle_get_memory_notes` | original tool notes |
+| `GET` | `/api/memory/noted-by` | main | no | not_applicable | `none` | — | counts and ids only |
 | `GET` | `/api/memory/{id}/detail` | repair | yes | automatic | `none` | `handle_get_repair_memory_detail` | exact durable pending repair target memory |
 | `POST` | `/api/memory/{id}/pin` | main | no | not_applicable | `none` | — | no prose fields |
 | `GET` | `/api/memory/{id}/revisions` | main | yes | automatic | `none` | `handle_get_memory_revisions` | MemoryRevisionEntry.title/content_preview via card |

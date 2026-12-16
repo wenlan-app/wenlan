@@ -2776,6 +2776,7 @@ const en = {
         label: "Sources",
         hint: "Connected files and imports",
       },
+      memories: { label: "Memories", hint: "What your AI tools saved, kept once" },
       team: { label: "Team", hint: "This computer as a team server" },
       experiments: {
         label: "Experiments",
@@ -7452,6 +7453,7 @@ const zhHans = {
         label: "来源",
         hint: "已连接文件和导入",
       },
+      memories: { label: "记忆", hint: "AI 工具记下的内容，每条只留一份" },
       team: { label: "团队", hint: "这台电脑当团队服务器" },
       experiments: {
         label: "实验功能",
@@ -12095,6 +12097,7 @@ const zhHant = {
         label: "來源",
         hint: "已連接檔案和匯入",
       },
+      memories: { label: "記憶", hint: "AI 工具記下的內容，每條只留一份" },
       team: { label: "團隊", hint: "這台電腦當團隊伺服器" },
       experiments: {
         label: "實驗功能",

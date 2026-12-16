@@ -27,9 +27,10 @@ function renderDialog(onClose = vi.fn()) {
 
 beforeEach(() => {
   vi.resetAllMocks();
+  vi.mocked(tauri.getAiMemorySources).mockResolvedValue({ tools: [], memories: {}, both: 0, held: 0, left_out: [] });
 });
 
-const UNDO_QUESTION = "Take back what came in from Codex? Wenlan also stops reading what Codex remembers. Memories you edited stay, and your other AI tools are still read.";
+const UNDO_QUESTION = "Take back the 3 memories Codex brought in? Wenlan also stops reading what Codex remembers. Memories you edited stay, and your other AI tools are still read.";
 
 /** The question Undo asks, inside the dialog (not a second modal on top). */
 function question() {
@@ -44,10 +45,10 @@ describe("AiMemoryDialog", () => {
     vi.mocked(tauri.undoAiMemoryTool).mockResolvedValue({ tool: "codex", taken_back: 3, import: null });
     const onClose = vi.fn();
     renderDialog(onClose);
-    expect(await screen.findByText("Claude Code: 12 brought in")).toBeInTheDocument();
-    expect(screen.getByText("Codex: 3 brought in")).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Take back from Claude Code" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Take back from Codex" })).toBeInTheDocument();
 
-    const undo = screen.getByRole("button", { name: "Take back what came in from Codex" });
+    const undo = screen.getByRole("button", { name: "Take back from Codex" });
     expect(undo).toHaveTextContent(/^Take back$/);
     fireEvent.click(undo);
     expect(tauri.undoAiMemoryTool).not.toHaveBeenCalled();
@@ -55,8 +56,8 @@ describe("AiMemoryDialog", () => {
     await vi.waitFor(() => expect(tauri.undoAiMemoryTool).toHaveBeenCalledExactlyOnceWith("codex"));
     expect(await screen.findByText("Codex: not followed")).toBeInTheDocument();
     expect(screen.getByTestId("ai-memory-took-back")).toHaveTextContent("Took back 3 memories from Codex.");
-    expect(screen.queryByText("Codex: 3 brought in")).not.toBeInTheDocument();
-    expect(screen.getByText("Claude Code: 12 brought in")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Take back from Codex" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Take back from Claude Code" })).toBeInTheDocument();
     expect(tauri.stopAiMemoryImport).not.toHaveBeenCalled();
     expect(screen.getByText("1 on hold: two versions disagree")).toBeVisible();
     vi.mocked(tauri.listMemoriesRich).mockResolvedValue([{ source_id: "mem-1", title: "", content: "Release policy\nMore detail" } as tauri.MemoryItem]);
@@ -67,10 +68,22 @@ describe("AiMemoryDialog", () => {
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
   });
 
+  it("shows the source count and explains memories that stay", async () => {
+    vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(following([{ tool: "claude-code", memories: 5 }]));
+    vi.mocked(tauri.getAiMemorySources).mockResolvedValue({ tools: [], memories: Object.fromEntries(Array.from({ length: 6 }, (_, i) => [String(i), ["claude-code"]])), both: 0, held: 0, left_out: [] });
+    renderDialog();
+    expect(await screen.findByText("Claude Code · 6 memories")).toBeInTheDocument();
+    const button = screen.getByRole("button", { name: "Take back from Claude Code" });
+    expect(button).toHaveTextContent(/^Take back$/);
+    expect(screen.queryByText(/keeps \d/)).not.toBeInTheDocument();
+    fireEvent.click(button);
+    expect(screen.getByRole("group", { name: /Take back the 5 memories Claude Code brought in.*Memories already in Wenlan from elsewhere stay too\./ })).toBeInTheDocument();
+  });
+
   it("takes nothing back when the person says no", async () => {
     vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(following([{ tool: "codex", memories: 3 }]));
     renderDialog();
-    fireEvent.click(await screen.findByRole("button", { name: "Take back what came in from Codex" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Take back from Codex" }));
     fireEvent.click(within(question()).getByRole("button", { name: "Cancel" }));
     expect(tauri.undoAiMemoryTool).not.toHaveBeenCalled();
     expect(screen.queryByTestId("ai-memory-took-back")).not.toBeInTheDocument();
@@ -88,8 +101,8 @@ describe("AiMemoryDialog", () => {
     vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(following([{ tool: "codex", memories: 1 }]));
     vi.mocked(tauri.undoAiMemoryTool).mockRejectedValue(new Error("What your AI tools remember is off."));
     renderDialog();
-    fireEvent.click(await screen.findByRole("button", { name: "Take back what came in from Codex" }));
-    fireEvent.click(within(screen.getByRole("group", { name: /Take back what came in from Codex/ })).getByRole("button", { name: "Take back" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Take back from Codex" }));
+    fireEvent.click(within(screen.getByRole("group", { name: /Take back the 1 memory Codex brought in/ })).getByRole("button", { name: "Take back" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("What your AI tools remember is off.");
   });
 
@@ -104,7 +117,7 @@ describe("AiMemoryDialog", () => {
         .mockResolvedValue(following([], ["codex"]));
       vi.mocked(tauri.undoAiMemoryTool).mockResolvedValue({ tool: "codex", taken_back: 3, import: null });
       renderDialog();
-      const undo = await screen.findByRole("button", { name: "Take back what came in from Codex" });
+      const undo = await screen.findByRole("button", { name: "Take back from Codex" });
       undo.focus();
       fireEvent.click(undo);
       expect(screen.getAllByRole("dialog")).toHaveLength(1);
@@ -112,9 +125,9 @@ describe("AiMemoryDialog", () => {
       expect(within(question()).getByRole("button", { name: "Take back" })).toHaveFocus();
       fireEvent.click(within(question()).getByRole("button", { name: "Cancel" }));
       expect(screen.queryByRole("group", { name: UNDO_QUESTION })).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Take back what came in from Codex" })).toHaveFocus();
+      expect(screen.getByRole("button", { name: "Take back from Codex" })).toHaveFocus();
 
-      fireEvent.click(screen.getByRole("button", { name: "Take back what came in from Codex" }));
+      fireEvent.click(screen.getByRole("button", { name: "Take back from Codex" }));
       fireEvent.click(within(question()).getByRole("button", { name: "Take back" }));
       await vi.waitFor(() => expect(tauri.undoAiMemoryTool).toHaveBeenCalledExactlyOnceWith("codex"));
       expect(await screen.findByTestId("ai-memory-took-back")).toHaveTextContent("Took back 3 memories from Codex.");
@@ -132,14 +145,16 @@ describe("AiMemoryDialog", () => {
       .mockResolvedValueOnce(following([{ tool: "claude-code", memories: 12 }], ["codex"]))
       .mockResolvedValueOnce(following([{ tool: "claude-code", memories: 12 }], [], true))
       .mockResolvedValue(following([{ tool: "claude-code", memories: 12 }, { tool: "codex", memories: 1 }]));
+    const sources = { tools: [], memories: {}, both: 0, held: 0, left_out: [] };
+    vi.mocked(tauri.getAiMemorySources).mockResolvedValueOnce(sources).mockResolvedValue({ ...sources, memories: { one: ["codex"] } });
     vi.mocked(tauri.followAiMemoryTool).mockResolvedValue(following([{ tool: "claude-code", memories: 12 }]).import!);
     renderDialog();
     fireEvent.click(await screen.findByRole("button", { name: "Follow again: Codex" }));
     expect(await screen.findByText("Codex: reading…")).toBeInTheDocument();
     expect(screen.queryByText("Codex: not followed")).not.toBeInTheDocument();
-    expect(await screen.findByText("Codex: 1 brought in", {}, { timeout: 5000 })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Take back what came in from Codex" })).toBeInTheDocument();
-  });
+    expect(await screen.findByRole("button", { name: "Take back from Codex" }, { timeout: 5000 })).toBeInTheDocument();
+    expect(await screen.findByText("Codex · 1 memory", {}, { timeout: 8000 })).toBeInTheDocument();
+  }, 15000);
 
   it("UX-MEM-9 a followed tool with nothing in says the truth: not read yet, reading, or nothing kept", async () => {
     const notReadYet = following([{ tool: "claude-code", memories: 12 }]);
@@ -153,7 +168,7 @@ describe("AiMemoryDialog", () => {
     await client.invalidateQueries({ queryKey: ["aiMemoryImport"] });
     expect(await screen.findByText("Codex: read, nothing kept")).toBeInTheDocument();
     expect(screen.queryByText(/nothing brought in yet/)).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Take back what came in from Codex" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Take back from Codex" })).not.toBeInTheDocument();
     expect(screen.getAllByTestId("ai-memory-brought-in")).toHaveLength(2);
   });
 
@@ -166,7 +181,7 @@ describe("AiMemoryDialog", () => {
     renderDialog();
     expect(await screen.findByText("Codex: 12 waiting for background AI")).toBeInTheDocument();
     expect(screen.queryByText("Codex: read, nothing kept")).not.toBeInTheDocument();
-    expect(screen.getByText("Claude Code: 12 brought in")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Take back from Claude Code" })).toBeInTheDocument();
     expect(screen.getByTestId("ai-memory-no-model")).toHaveTextContent("Choose an AI in Settings to read the 12 waiting memories.");
     expect(screen.getByRole("button", { name: "Stop following Codex" })).toBeInTheDocument();
   });
@@ -175,23 +190,24 @@ describe("AiMemoryDialog", () => {
     const both = following([{ tool: "claude-code", memories: 12 }, { tool: "codex", memories: 2 }]);
     both.import!.waiting_by_tool = [{ tool: "codex", memories: 5 }];
     vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(both);
+    vi.mocked(tauri.getAiMemorySources).mockResolvedValue({ tools: [], memories: { one: ["codex"], two: ["codex"] }, both: 0, held: 0, left_out: [] });
     renderDialog();
-    expect(await screen.findByText("Codex: 2 brought in · 5 waiting for background AI")).toBeInTheDocument();
-    expect(screen.getByText("Claude Code: 12 brought in")).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Take back what came in from Codex" })).toBeInTheDocument();
+    expect(await screen.findByText("Codex: 5 waiting for background AI")).toBeInTheDocument();
+    expect(await screen.findByText("Codex · 2 memories")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Take back from Claude Code" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Take back from Codex" })).toBeInTheDocument();
   });
 
   it("UX-MEM-9 names what the counts on this computer count, so they do not read against what came in", async () => {
-    vi.mocked(tauri.getAiMemoryImport).mockResolvedValue({ ...following([{ tool: "codex", memories: 2 }]), found: [{ tool: "claude-code", memories: 4 }, { tool: "codex", memories: 1 }] });
+    vi.mocked(tauri.getAiMemoryImport).mockResolvedValue({ ...following([{ tool: "codex", memories: 2 }]), import: null, found: [{ tool: "claude-code", memories: 4 }, { tool: "codex", memories: 1 }] });
     renderDialog();
     expect(await screen.findByText("Claude Code keeps 4 memories, Codex keeps 1 memory")).toBeInTheDocument();
   });
 
   it("UX-MEM-9 writes large counts the way the person reads numbers", async () => {
-    vi.mocked(tauri.getAiMemoryImport).mockResolvedValue({ ...following([{ tool: "codex", memories: 1234 }]), found: [{ tool: "claude-code", memories: 1665 }, { tool: "codex", memories: 2482 }] });
+    vi.mocked(tauri.getAiMemoryImport).mockResolvedValue({ ...following([{ tool: "codex", memories: 1234 }]), import: null, found: [{ tool: "claude-code", memories: 1665 }, { tool: "codex", memories: 2482 }] });
     renderDialog();
     expect(await screen.findByText("Claude Code keeps 1,665 memories, Codex keeps 2,482 memories")).toBeInTheDocument();
-    expect(screen.getByText("Codex: 1,234 brought in")).toBeInTheDocument();
   });
 
   it("UX-MEM-9 with a model set up, waiting memories still keep their tool from looking read, with no setup step", async () => {
@@ -240,13 +256,13 @@ describe("AiMemoryDialog", () => {
     const onClose = vi.fn();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     render(<QueryClientProvider client={client}><AiMemoryDialog onClose={onClose} /></QueryClientProvider>);
-    fireEvent.click(await screen.findByRole("button", { name: "Take back what came in from Codex" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Take back from Codex" }));
     fireEvent.keyDown(within(question()).getByRole("button", { name: "Take back" }), { key: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.queryByRole("group", { name: UNDO_QUESTION })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Take back what came in from Codex" })).toHaveFocus();
+    expect(screen.getByRole("button", { name: "Take back from Codex" })).toHaveFocus();
     expect(tauri.undoAiMemoryTool).not.toHaveBeenCalled();
-    fireEvent.keyDown(screen.getByRole("button", { name: "Take back what came in from Codex" }), { key: "Escape" });
+    fireEvent.keyDown(screen.getByRole("button", { name: "Take back from Codex" }), { key: "Escape" });
     expect(onClose).toHaveBeenCalledOnce();
   });
   it("UX-MEM-9 has no Start step: on by itself it offers Turn off; only after the person turned it off does it offer Turn on", async () => {
