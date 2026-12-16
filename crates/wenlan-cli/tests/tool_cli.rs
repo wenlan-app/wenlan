@@ -201,7 +201,7 @@ fn pages_rename_finds_the_page_by_title_and_sends_its_current_version() {
         ])
         .assert()
         .success()
-        .stdout(predicate::str::contains("Renamed page page_a"));
+        .stdout(predicate::str::contains("Wenlan · page renamed\n\"Install guide\"\n  before: Install notes\n  Open http://127.0.0.1:9/#/page/page_a"));
 
     let sent = calls(dir.path());
     let names: Vec<&str> = sent
@@ -218,6 +218,11 @@ fn pages_rename_finds_the_page_by_title_and_sends_its_current_version() {
 #[test]
 fn pages_write_on_an_existing_page_keeps_its_sources_and_version() {
     let dir = tempfile::tempdir().unwrap();
+    let mut reply = text("Refreshed page page_a\nwarning: Source missing.\nsentence_proposals: 1 (waiting)\nedits_not_applied: 1 (kept)\n- kept \"old\"; you wanted \"new\"; waits for the person as proposal sp_1\nnext_step: Review.");
+    reply["_meta"] = json!({"wenlan/updated": {"count": 1, "items": [{
+        "kind": "page", "title": "Install notes", "action": "updated", "from": "Terminal",
+        "sent_to": [], "open_line": "Open http://127.0.0.1:9/#/page/page_a"
+    }]}});
     let mcp = stand_in(
         dir.path(),
         &[
@@ -228,14 +233,15 @@ fn pages_write_on_an_existing_page_keeps_its_sources_and_version() {
             }, "sources": [] })
                 .to_string(),
             ),
-            text("Refreshed page page_a"),
+            reply,
         ],
     );
     cli(&mcp)
-        .args(["pages", "write", "page_a"])
+        .args(["--format", "table", "pages", "write", "page_a"])
         .write_stdin("New text.\n")
         .assert()
-        .success();
+        .success()
+        .stdout("Wenlan · page updated\n\"Install notes\"\n  Open http://127.0.0.1:9/#/page/page_a\nWarning: Source missing.\nSentence changes waiting for your OK: 1.\nChanges not applied: 1. Your sentences were kept.\n- kept \"old\"; you wanted \"new\". Waiting for your OK.\n");
 
     let sent = calls(dir.path());
     assert_eq!(sent[1]["name"], "write_page");
@@ -253,12 +259,17 @@ fn pages_write_on_an_existing_page_keeps_its_sources_and_version() {
 #[test]
 fn pages_write_without_a_page_creates_one_in_the_named_space() {
     let dir = tempfile::tempdir().unwrap();
-    let mcp = stand_in(dir.path(), &[text("Created page page_n")]);
+    let mut reply = text("Created page page_n");
+    reply["_meta"] = json!({"wenlan/updated": {"unreadable": true}});
+    let mcp = stand_in(dir.path(), &[reply]);
     cli(&mcp)
-        .args(["--space", "Product", "pages", "write", "--title", "Roadmap"])
+        .args([
+            "--format", "table", "--space", "Product", "pages", "write", "--title", "Roadmap",
+        ])
         .write_stdin("Body.\n")
         .assert()
-        .success();
+        .success()
+        .stdout("Created the page.\n");
     assert_eq!(
         calls(dir.path())[0]["arguments"],
         json!({ "content": "Body.\n", "title": "Roadmap", "space": "Product" })
@@ -317,7 +328,7 @@ fn pages_move_makes_the_missing_folder_first() {
         .args(["--format", "table", "pages", "move", "page_a", "guides/mac"])
         .assert()
         .success()
-        .stdout("Moved \"Install notes\" to guides/mac/install-notes.md\n");
+        .stdout("Wenlan · page moved\n\"Install notes\" · to guides/mac/install-notes.md\n  Open http://127.0.0.1:9/#/page/page_a\n");
 
     let sent = calls(dir.path());
     let names: Vec<&str> = sent
@@ -360,6 +371,25 @@ fn memories_forget_asks_and_confirm_does_not() {
         calls(dir.path())[0]["arguments"],
         json!({ "memory_id": "mem_1" })
     );
+
+    let dir = tempfile::tempdir().unwrap();
+    let mcp = stand_in(
+        dir.path(),
+        &[
+            text("A memory\n\nA memory body"),
+            text("Memory mem_1 confirmed."),
+        ],
+    );
+    cli(&mcp)
+        .args(["--format", "table", "memories", "confirm", "mem_1"])
+        .assert()
+        .success()
+        .stdout(
+            "Wenlan · memory confirmed\n\"A memory\"\n  Open http://127.0.0.1:9/#/memory/mem_1\n",
+        );
+    let sent = calls(dir.path());
+    assert_eq!(sent[0]["name"], "read_memory");
+    assert_eq!(sent[1]["name"], "confirm_memory");
 }
 
 #[test]

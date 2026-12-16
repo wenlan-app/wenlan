@@ -8287,7 +8287,7 @@ impl WenlanMcpServer {
         peer: Peer<RoleServer>,
         Parameters(params): Parameters<CaptureParams>,
     ) -> Result<CallToolResult, McpError> {
-        let title = crate::updated::memory_title(&params.content);
+        let content = params.content.clone();
         let (result, note) = crate::updated::with_card_note(self.capture_impl(params)).await;
         let mut result = result?;
         if let Some(crate::updated::CardNote::Memory {
@@ -8297,19 +8297,15 @@ impl WenlanMcpServer {
             updated,
         }) = note
         {
-            let mut item = crate::updated::UpdatedItem::new(
-                crate::updated::UpdatedKind::Memory,
-                title,
+            let item = wenlan_types::receipt::memory_stored(
+                &content,
+                gated,
+                updated,
+                &source_id,
+                space,
                 self.updated_from(&peer),
+                &self.client.opener(),
             );
-            item.waiting = gated;
-            item.action = Some(if updated { "updated" } else { "created" }.into());
-            item.scope = space.map(|space| format!("Space: {space}"));
-            (item.open_url, item.open_line) = self.client.open_parts(&if gated {
-                OpenItem::Review
-            } else {
-                OpenItem::Memory(&source_id)
-            });
             crate::updated::attach_updated(
                 &mut result,
                 &crate::updated::UpdatedCard::new(vec![item]),
@@ -8720,19 +8716,20 @@ impl WenlanMcpServer {
                     .await
                     .unwrap_or_else(|| "A page".into()),
             };
-            let mut item = crate::updated::UpdatedItem::new(
-                crate::updated::UpdatedKind::Page,
-                title,
-                self.updated_from(&peer),
-            );
-            item.scope = space.map(|space| format!("Space: {space}"));
-            item.waiting = change == wenlan_types::SavedPageChange::Proposal;
-            item.action = match change {
-                wenlan_types::SavedPageChange::New => Some("created".into()),
-                wenlan_types::SavedPageChange::Updated => Some("updated".into()),
+            let action = match change {
+                wenlan_types::SavedPageChange::New => Some("created"),
+                wenlan_types::SavedPageChange::Updated => Some("updated"),
                 wenlan_types::SavedPageChange::Proposal => None,
             };
-            (item.open_url, item.open_line) = self.client.open_parts(&OpenItem::Page(&page_id));
+            let item = wenlan_types::receipt::page_saved(
+                &page_id,
+                title,
+                action,
+                space.map(|space| format!("Space: {space}")),
+                change == wenlan_types::SavedPageChange::Proposal,
+                self.updated_from(&peer),
+                &self.client.opener(),
+            );
             crate::updated::attach_updated(
                 &mut result,
                 &crate::updated::UpdatedCard::new(vec![item]),
@@ -9001,34 +8998,12 @@ impl WenlanMcpServer {
         let rule_text = params.text.trim().to_string();
         let mut result = self.add_rule_impl(params).await?;
         if let Some(response) = typed_structured::<wenlan_types::SaveRuleResponse>(&result) {
-            let mut item = crate::updated::UpdatedItem::new(
-                crate::updated::UpdatedKind::Rule,
-                rule_text.clone(),
+            let item = wenlan_types::receipt::rule_saved(
+                &rule_text,
+                &response,
                 self.updated_from(&peer),
+                &self.client.opener(),
             );
-            item.after = Some(rule_text);
-            item.action = Some("created".into());
-            item.scope = Some(if response.space_name.is_empty() {
-                "every Space".into()
-            } else {
-                format!("Space: {}", response.space_name)
-            });
-            // A rule waiting in a rule plan is not on its page yet.
-            if response.status != wenlan_types::SavedRuleStatus::Waiting
-                || response.revision_card_id.is_some()
-            {
-                (item.open_url, item.open_line) =
-                    self.client.open_parts(&OpenItem::Page(&response.page_id));
-            } else {
-                item.open_line = self.client.answer_rule_line();
-            }
-            if response.not_for_ai_tools
-                && response.status != wenlan_types::SavedRuleStatus::Waiting
-            {
-                item.not_for_ai_tools = true;
-            } else {
-                Self::finish_rule_item(&mut item, response.status, &response.sent_to);
-            }
             crate::updated::attach_updated(
                 &mut result,
                 &crate::updated::UpdatedCard::new(vec![item]),
@@ -9054,29 +9029,11 @@ impl WenlanMcpServer {
     ) -> Result<CallToolResult, McpError> {
         let mut result = self.remove_rule_impl(params).await?;
         if let Some(response) = typed_structured::<wenlan_types::RemoveRuleResponse>(&result) {
-            // Older daemons return only the page, not the removed sentence.
-            let text = response
-                .text
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty());
-            let mut item = crate::updated::UpdatedItem::new(
-                crate::updated::UpdatedKind::Rule,
-                text.map(str::to_owned)
-                    .unwrap_or_else(|| format!("a rule from {}", response.page_title.trim())),
+            let item = wenlan_types::receipt::rule_removed(
+                &response,
                 self.updated_from(&peer),
+                &self.client.opener(),
             );
-            if text.is_some() {
-                item.scope = Some(format!("from {}", response.page_title.trim()));
-            }
-            item.action = Some("removed".into());
-            if response.revision_card_id.is_some() {
-                (item.open_url, item.open_line) =
-                    self.client.open_parts(&OpenItem::Page(&response.page_id));
-            } else if response.status == wenlan_types::SavedRuleStatus::Waiting {
-                item.open_line = self.client.answer_rule_line();
-            }
-            Self::finish_rule_item(&mut item, response.status, &response.sent_to);
             crate::updated::attach_updated(
                 &mut result,
                 &crate::updated::UpdatedCard::new(vec![item]),
@@ -9231,19 +9188,13 @@ impl WenlanMcpServer {
             result.content.push(ContentBlock::text(said));
         }
         if result.is_error != Some(true) && !unchanged {
-            let mut item = crate::updated::UpdatedItem::new(
-                crate::updated::UpdatedKind::Skill,
+            let item = wenlan_types::receipt::skill_saved(
                 skill_name,
+                (skill_action != "saved").then_some(skill_action),
+                !saved,
                 self.updated_from(&peer),
+                &self.client.opener(),
             );
-            item.waiting = !saved;
-            item.action = (skill_action != "saved").then(|| skill_action.into());
-            let destination = if saved {
-                OpenItem::Skill(&item.title)
-            } else {
-                OpenItem::Skills
-            };
-            (item.open_url, item.open_line) = self.client.open_parts(&destination);
             crate::updated::attach_updated(
                 &mut result,
                 &crate::updated::UpdatedCard::new(vec![item]),
@@ -10265,30 +10216,6 @@ impl WenlanMcpServer {
             }
             _ => None,
         }
-    }
-
-    /// A rule on a locked page waits for the person; a saved or removed one
-    /// lists the tools the daemon's own reply says it reached.
-    fn finish_rule_item(
-        item: &mut crate::updated::UpdatedItem,
-        status: wenlan_types::SavedRuleStatus,
-        reached: &[wenlan_types::RuleToolReached],
-    ) {
-        if status == wenlan_types::SavedRuleStatus::Waiting {
-            item.waiting = true;
-            return;
-        }
-        item.sent_to = reached
-            .iter()
-            .map(|reached| crate::updated::UpdatedToolTarget {
-                tool: reached.tool.clone(),
-                state: if reached.needs_review {
-                    crate::updated::UpdatedToolState::NeedsReview
-                } else {
-                    crate::updated::UpdatedToolState::UpToDate
-                },
-            })
-            .collect();
     }
 }
 

@@ -41,7 +41,7 @@ pub(crate) mod recovery;
 pub use lint::origin_host_from_env;
 pub use recovery::{connect_failure_line, is_connect_failure};
 
-const DEFAULT_HOST: &str = "http://127.0.0.1:7878";
+pub(crate) const DEFAULT_HOST: &str = "http://127.0.0.1:7878";
 
 /// Local mirror of the daemon's `SyncStatsResponse` (defined in `wenlan-server`,
 /// which the CLI must not depend on). Typed so envelope drift fails loud rather

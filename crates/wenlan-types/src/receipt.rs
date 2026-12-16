@@ -1,0 +1,650 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Shared plain-text receipts.
+use serde::{Deserialize, Serialize};
+
+pub const UPDATED_RESULT_META_KEY: &str = "wenlan/updated";
+
+const MEMORY_TITLE_MAX_CHARS: usize = 80;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdatedKind {
+    Rule,
+    Skill,
+    Page,
+    Memory,
+}
+
+impl UpdatedKind {
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Rule => "Rule",
+            Self::Skill => "Skill",
+            Self::Page => "Page",
+            Self::Memory => "Memory",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdatedToolState {
+    UpToDate,
+    NeedsReview,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdatedToolTarget {
+    pub tool: String,
+    pub state: UpdatedToolState,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdatedItem {
+    pub kind: UpdatedKind,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub after: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub changes: Option<Vec<String>>,
+    /// What happened: "created", "updated" or "removed", where the save says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    /// Where it applies, as shown: "Space: Clinic" or "every Space".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_line: Option<String>,
+    pub from: String,
+    pub sent_to: Vec<UpdatedToolTarget>,
+    /// Nothing changed yet: the change waits for the person's OK in Wenlan
+    /// (a locked page, a skill or rules proposal, a gated memory or page edit).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub waiting: bool,
+    /// Saved, but on a page marked not for AI tools: no tool is told it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_for_ai_tools: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdatedCard {
+    pub count: usize,
+    pub items: Vec<UpdatedItem>,
+    /// A rule change waiting for the person's answer, which the card asks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_plan: Option<WaitingPlanQuestion>,
+}
+
+/// What the card needs to ask about a waiting rule change. Only `question`
+/// is shown; the id and fingerprint go back unchanged with the button's call.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingPlanQuestion {
+    pub question: String,
+    pub plan_id: String,
+    pub fingerprint: String,
+    /// The card-only tool the "Turn on" button calls.
+    pub answer_tool: String,
+}
+
+impl UpdatedItem {
+    pub fn new(kind: UpdatedKind, title: impl Into<String>, from: impl Into<String>) -> Self {
+        Self {
+            kind,
+            title: title.into(),
+            before: None,
+            after: None,
+            changes: None,
+            action: None,
+            scope: None,
+            open_url: None,
+            open_line: None,
+            from: from.into(),
+            sent_to: Vec::new(),
+            waiting: false,
+            not_for_ai_tools: false,
+        }
+    }
+
+    /// Keep the original text for details and summarize the already-sanitized preview.
+    pub fn set_rule_change(&mut self, before: String, after: String, diff: &str) {
+        // One-line proposals can contain hidden characters too. Only the
+        // daemon's preview makes these visible to the person deciding.
+        let ending_changed = !before.is_empty()
+            && !after.is_empty()
+            && before.ends_with('\n') != after.ends_with('\n');
+        self.changes = Some(rule_changes(diff, ending_changed));
+        self.before = (!before.is_empty()).then_some(before);
+        self.after = (!after.is_empty()).then_some(after);
+    }
+}
+
+impl UpdatedCard {
+    pub fn new(items: Vec<UpdatedItem>) -> Self {
+        Self {
+            count: items.len(),
+            items,
+            waiting_plan: None,
+        }
+    }
+
+    /// One rule plan: every change in it is answered with one yes, so the
+    /// card counts it as one thing, however many lines it changes.
+    pub fn one_plan(items: Vec<UpdatedItem>) -> Self {
+        Self {
+            count: usize::from(!items.is_empty()),
+            items,
+            waiting_plan: None,
+        }
+    }
+}
+
+pub fn short_first_line(content: &str, max_chars: usize) -> String {
+    let first = content
+        .lines()
+        .map(str::trim)
+        .find(|line| !line.is_empty())
+        .unwrap_or("");
+    if first.is_empty() {
+        return "Memory".to_string();
+    }
+    let count = first.chars().count();
+    if count <= max_chars {
+        return first.to_string();
+    }
+    let keep = max_chars.saturating_sub(1);
+    let mut clipped: String = first.chars().take(keep).collect();
+    clipped.push('…');
+    clipped
+}
+
+pub fn memory_title(content: &str) -> String {
+    short_first_line(content, MEMORY_TITLE_MAX_CHARS)
+}
+
+/// "Wenlan · 1 thing updated", or "… waits for your OK" when nothing in the
+/// card has changed yet. One tool call never mixes the two.
+pub fn card_header(card: &UpdatedCard) -> String {
+    let waiting = !card.items.is_empty() && card.items.iter().all(|item| item.waiting);
+    let noun = if card.count == 1 { "thing" } else { "things" };
+    let verb = match (waiting, card.count == 1) {
+        (false, _) => "updated",
+        (true, true) => "waits for your OK",
+        (true, false) => "wait for your OK",
+    };
+    format!("Wenlan · {} {noun} {verb}", card.count)
+}
+
+// The daemon already redacts secrets and marks invisible characters in the
+// plan diff. Keep its signed lines in order, including moves and repeated rules.
+// Empty means the host must offer the full text instead of guessing a change.
+#[doc(hidden)]
+pub fn rule_changes(diff: &str, ending_changed: bool) -> Vec<String> {
+    let mut changes: Vec<String> = Vec::new();
+    for line in diff.lines().skip_while(|line| !line.starts_with("@@ ")) {
+        if line.starts_with("@@ ") {
+            continue;
+        }
+        if line == "\\ No newline at end of file" {
+            if let Some(last) = changes.last_mut().filter(|_| ending_changed) {
+                last.push_str(" [no final newline]");
+            }
+            continue;
+        }
+        if !line.starts_with(['-', '+']) {
+            return Vec::new();
+        }
+        let (sign, text) = line.split_at(1);
+        changes.push(if text.trim().is_empty() {
+            format!("{sign}[whitespace: {text:?}]")
+        } else {
+            line.to_owned()
+        });
+    }
+    changes
+}
+
+pub fn format_updated_text(card: &UpdatedCard) -> String {
+    let single = card.items.len() == 1;
+    let mut lines = Vec::new();
+    if !single {
+        lines.push(card_header(card));
+    }
+    for item in &card.items {
+        let removed = item.action.as_deref() == Some("removed");
+        let action = match (item.waiting, removed) {
+            (true, true) => "removal waits for your OK",
+            (true, false) => "waits for your OK",
+            (false, _) => item.action.as_deref().unwrap_or("saved"),
+        };
+        if single {
+            lines.push(format!(
+                "Wenlan · {} {action}",
+                item.kind.label().to_lowercase()
+            ));
+            let scope = item
+                .scope
+                .as_ref()
+                .map(|s| format!(" · {s}"))
+                .unwrap_or_default();
+            // Older servers identify a removed rule only by its page.
+            let quote = if removed && item.kind == UpdatedKind::Rule && item.scope.is_none() {
+                ""
+            } else {
+                "\""
+            };
+            lines.push(format!("{quote}{}{quote}{scope}", item.title));
+        } else {
+            lines.push(format!(
+                "{} {action}: \"{}\"",
+                item.kind.label(),
+                item.title
+            ));
+            if let Some(scope) = &item.scope {
+                lines.push(format!("  {scope}"));
+            }
+        }
+        if let Some(changes) = &item.changes {
+            if changes.is_empty() {
+                lines.push("  See the full change in Wenlan.".into());
+            } else {
+                lines.extend(changes.iter().map(|line| format!("  {line}")));
+            }
+        } else {
+            if let Some(before) = &item.before {
+                lines.push(format!("  before: {before}"));
+            }
+            if let Some(after) = &item.after {
+                if after != &item.title {
+                    lines.push(format!(
+                        "  {}: {after}",
+                        if item.waiting { "proposed" } else { "now" }
+                    ));
+                }
+            }
+        }
+        if !item.waiting && item.not_for_ai_tools {
+            lines.push("  not sent to AI tools: its page is marked not for AI tools".into());
+        } else if !item.waiting && !item.sent_to.is_empty() {
+            let chips: Vec<_> = item
+                .sent_to
+                .iter()
+                .map(|target| match target.state {
+                    UpdatedToolState::UpToDate => format!("✓ {}", target.tool),
+                    UpdatedToolState::NeedsReview => format!("! {} needs review", target.tool),
+                })
+                .collect();
+            lines.push(format!("  sent to: {}", chips.join(", ")));
+        }
+        if !removed || item.waiting {
+            lines.extend(item.open_line.iter().map(|line| format!("  {line}")));
+        }
+    }
+    lines.join("\n")
+}
+
+/// One thing a receipt can open, by the addresses `wenlan open --target` takes.
+#[derive(Debug, Clone)]
+pub enum OpenItem<'a> {
+    Page(&'a str),
+    Memory(&'a str),
+    Skill(&'a str),
+    Rule(&'a str),
+    Skills,
+    /// Where changes that wait for the person's OK are answered.
+    Review,
+}
+
+impl OpenItem<'_> {
+    /// `kind/value` as the terminal takes it, or none where
+    /// `wenlan_core::browser_open::OpenTarget` would refuse it.
+    pub fn target(&self) -> Option<String> {
+        let (kind, value, id) = match self {
+            Self::Page(v) => ("page", *v, true),
+            Self::Memory(v) => ("memory", *v, true),
+            Self::Skill(v) => ("skill", *v, false),
+            Self::Rule(v) => ("rule", *v, false),
+            Self::Skills => return Some("skills".into()),
+            Self::Review => return Some("review".into()),
+        };
+        let valid = if id {
+            (1..=128).contains(&value.len())
+                && value
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'))
+        } else {
+            (1..=512).contains(&value.encode_utf16().count())
+                && !value.chars().any(char::is_control)
+        };
+        valid.then(|| format!("{kind}/{value}"))
+    }
+}
+
+/// One argument as a POSIX shell takes it.
+fn shell_word(value: &str) -> String {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-' | b':');
+    if value.bytes().all(plain) {
+        value.to_string()
+    } else {
+        format!("'{}'", value.replace('\'', "'\\''"))
+    }
+}
+
+pub struct Opener<'a> {
+    pub base_url: &'a str,
+    pub over_web: bool,
+    pub team_member: bool,
+}
+
+impl Opener<'_> {
+    /// The item's web address on this computer, where one can work.
+    pub fn web_address(&self, item: &OpenItem<'_>) -> Option<String> {
+        use std::fmt::Write;
+        let target = item.target()?;
+        let base = self.base_url.trim_end_matches('/');
+        let host = base.strip_prefix("http://")?.split('/').next()?;
+        let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
+        if !matches!(name, "127.0.0.1" | "localhost" | "[::1]") {
+            return None;
+        }
+        let (prefix, value) = target.split_once('/').unwrap_or((&target, ""));
+        let mut fragment = prefix.to_string();
+        if !value.is_empty() {
+            fragment.push('/');
+            for byte in value.bytes() {
+                if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+                    fragment.push(char::from(byte));
+                } else {
+                    write!(fragment, "%{byte:02X}").expect("string write");
+                }
+            }
+        }
+        Some(format!("{base}/#/{fragment}"))
+    }
+
+    /// A terminal command that reaches this connection's Wenlan: the CLI
+    /// does not know this server's own address, so one it would miss is named.
+    fn terminal(&self, command: &str) -> String {
+        let base = self.base_url.trim_end_matches('/');
+        if matches!(base, "http://127.0.0.1:7878" | "http://localhost:7878") {
+            command.to_string()
+        } else {
+            format!("WENLAN_HOST={} {command}", shell_word(base))
+        }
+    }
+
+    /// The address a card or chat may link, and the receipt's Open line. A
+    /// team member's connection has neither: both would open this computer's
+    /// own library. Over the web the person may be on another device, so the
+    /// line names the computer and nothing is linked.
+    pub fn open_parts(&self, item: &OpenItem<'_>) -> (Option<String>, Option<String>) {
+        if self.team_member {
+            return (None, None);
+        }
+        let url = self.web_address(item);
+        let place = url.clone().or_else(|| {
+            let target = shell_word(&item.target()?);
+            Some(self.terminal(&format!("wenlan open --target {target}")))
+        });
+        if self.over_web {
+            let line = place.map(|place| format!("Open on the computer running Wenlan: {place}"));
+            return (None, line);
+        }
+        let sep = if url.is_some() { "" } else { ":" };
+        (url, place.map(|place| format!("Open{sep} {place}")))
+    }
+
+    /// The terminal command that answers what waits. The CLI takes it only for
+    /// a Wenlan on its own computer, so a remote one has none.
+    pub fn review_command(&self) -> Option<String> {
+        self.web_address(&OpenItem::Skills)?;
+        Some(self.terminal(crate::rulesync_skill::PENDING_SKILLS_COMMAND))
+    }
+
+    /// Where a waiting rule change is answered; it has no address of its own.
+    pub fn answer_rule_line(&self) -> Option<String> {
+        if self.team_member {
+            return None;
+        }
+        let page = "Answer it on Wenlan's Rules page";
+        Some(match self.review_command() {
+            Some(command) => format!("{page}, or run: {command}"),
+            None => page.to_string(),
+        })
+    }
+}
+
+/// A rule on a locked page waits for the person; a saved or removed one
+/// lists the tools the daemon's own reply says it reached.
+fn finish_rule_item(
+    item: &mut UpdatedItem,
+    status: crate::SavedRuleStatus,
+    reached: &[crate::RuleToolReached],
+) {
+    if status == crate::SavedRuleStatus::Waiting {
+        item.waiting = true;
+        return;
+    }
+    item.sent_to = reached
+        .iter()
+        .map(|reached| UpdatedToolTarget {
+            tool: reached.tool.clone(),
+            state: if reached.needs_review {
+                UpdatedToolState::NeedsReview
+            } else {
+                UpdatedToolState::UpToDate
+            },
+        })
+        .collect();
+}
+
+pub fn page_saved(
+    id: &str,
+    title: impl Into<String>,
+    action: Option<&str>,
+    scope: Option<String>,
+    waiting: bool,
+    from: impl Into<String>,
+    opener: &Opener<'_>,
+) -> UpdatedItem {
+    let mut item = UpdatedItem::new(UpdatedKind::Page, title, from);
+    item.action = action.map(str::to_owned);
+    item.scope = scope;
+    item.waiting = waiting;
+    if action != Some("removed") {
+        (item.open_url, item.open_line) = opener.open_parts(&OpenItem::Page(id));
+    }
+    item
+}
+
+pub fn skill_saved(
+    name: impl Into<String>,
+    action: Option<&str>,
+    waiting: bool,
+    from: impl Into<String>,
+    opener: &Opener<'_>,
+) -> UpdatedItem {
+    let mut item = UpdatedItem::new(UpdatedKind::Skill, name, from);
+    item.action = action.map(str::to_owned);
+    item.waiting = waiting;
+    if action != Some("removed") {
+        let destination = if waiting {
+            OpenItem::Skills
+        } else {
+            OpenItem::Skill(&item.title)
+        };
+        (item.open_url, item.open_line) = opener.open_parts(&destination);
+    }
+    item
+}
+
+pub fn rule_saved(
+    text: &str,
+    response: &crate::SaveRuleResponse,
+    from: impl Into<String>,
+    opener: &Opener<'_>,
+) -> UpdatedItem {
+    let mut item = UpdatedItem::new(UpdatedKind::Rule, text.to_string(), from);
+    item.after = Some(text.to_string());
+    item.action = Some("created".into());
+    item.scope = Some(if response.space_name.is_empty() {
+        "every Space".into()
+    } else {
+        format!("Space: {}", response.space_name)
+    });
+    // A rule waiting in a rule plan is not on its page yet.
+    if response.status != crate::SavedRuleStatus::Waiting || response.revision_card_id.is_some() {
+        (item.open_url, item.open_line) = opener.open_parts(&OpenItem::Page(&response.page_id));
+    } else {
+        item.open_line = opener.answer_rule_line();
+    }
+    if response.not_for_ai_tools && response.status != crate::SavedRuleStatus::Waiting {
+        item.not_for_ai_tools = true;
+    } else {
+        finish_rule_item(&mut item, response.status, &response.sent_to);
+    }
+    item
+}
+
+pub fn rule_removed(
+    response: &crate::RemoveRuleResponse,
+    from: impl Into<String>,
+    opener: &Opener<'_>,
+) -> UpdatedItem {
+    // Older daemons return only the page, not the removed sentence.
+    let text = response
+        .text
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let mut item = UpdatedItem::new(
+        UpdatedKind::Rule,
+        text.map(str::to_owned)
+            .unwrap_or_else(|| format!("a rule from {}", response.page_title.trim())),
+        from,
+    );
+    if text.is_some() {
+        item.scope = Some(format!("from {}", response.page_title.trim()));
+    }
+    item.action = Some("removed".into());
+    if response.revision_card_id.is_some() {
+        (item.open_url, item.open_line) = opener.open_parts(&OpenItem::Page(&response.page_id));
+    } else if response.status == crate::SavedRuleStatus::Waiting {
+        item.open_line = opener.answer_rule_line();
+    }
+    finish_rule_item(&mut item, response.status, &response.sent_to);
+    item
+}
+
+pub fn memory_stored(
+    content: &str,
+    gated: bool,
+    updated: bool,
+    source_id: &str,
+    space: Option<String>,
+    from: impl Into<String>,
+    opener: &Opener<'_>,
+) -> UpdatedItem {
+    let mut item = UpdatedItem::new(UpdatedKind::Memory, memory_title(content), from);
+    item.waiting = gated;
+    item.action = Some(if updated { "updated" } else { "created" }.into());
+    item.scope = space.map(|space| format!("Space: {space}"));
+    (item.open_url, item.open_line) = opener.open_parts(&if gated {
+        OpenItem::Review
+    } else {
+        OpenItem::Memory(source_id)
+    });
+    item
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ux_cli_18_receipts_have_one_wording() {
+        let opener = Opener {
+            base_url: "http://127.0.0.1:7878",
+            over_web: false,
+            team_member: false,
+        };
+        let text = |item| format_updated_text(&UpdatedCard::new(vec![item]));
+        let page = |action, waiting| {
+            page_saved(
+                "page_1",
+                "Plan",
+                action,
+                Some("Space: Work".into()),
+                waiting,
+                "Terminal",
+                &opener,
+            )
+        };
+        assert_eq!(text(page(Some("created"), false)), "Wenlan · page created\n\"Plan\" · Space: Work\n  Open http://127.0.0.1:7878/#/page/page_1");
+        assert_eq!(text(page(None, true)), "Wenlan · page waits for your OK\n\"Plan\" · Space: Work\n  Open http://127.0.0.1:7878/#/page/page_1");
+        let skill = |action, waiting| skill_saved("notes", action, waiting, "Terminal", &opener);
+        assert_eq!(
+            text(skill(Some("created"), false)),
+            "Wenlan · skill created\n\"notes\"\n  Open http://127.0.0.1:7878/#/skill/notes"
+        );
+        assert_eq!(
+            text(skill(Some("updated"), false)),
+            "Wenlan · skill updated\n\"notes\"\n  Open http://127.0.0.1:7878/#/skill/notes"
+        );
+        assert_eq!(
+            text(skill(None, true)),
+            "Wenlan · skill waits for your OK\n\"notes\"\n  Open http://127.0.0.1:7878/#/skills"
+        );
+        let saved = crate::SaveRuleResponse {
+            status: crate::SavedRuleStatus::Saved,
+            rule_id: Some("r1".into()),
+            space_name: String::new(),
+            page_id: "page_1".into(),
+            page_title: "Rules".into(),
+            saved_from: "Terminal".into(),
+            revision_card_id: None,
+            message: String::new(),
+            not_for_ai_tools: false,
+            sent_to: vec![crate::RuleToolReached {
+                tool: "Codex".into(),
+                needs_review: true,
+            }],
+        };
+        let card = UpdatedCard::new(vec![rule_saved(
+            "Ship on Tuesdays",
+            &saved,
+            "Terminal",
+            &opener,
+        )]);
+        assert_eq!(format_updated_text(&card), "Wenlan · rule created\n\"Ship on Tuesdays\" · every Space\n  sent to: ! Codex needs review\n  Open http://127.0.0.1:7878/#/page/page_1");
+        let memory = memory_stored(
+            "A note",
+            false,
+            false,
+            "m1",
+            Some("Work".into()),
+            "Terminal",
+            &opener,
+        );
+        assert_eq!(format_updated_text(&UpdatedCard::new(vec![memory])), "Wenlan · memory created\n\"A note\" · Space: Work\n  Open http://127.0.0.1:7878/#/memory/m1");
+        let removed = crate::RemoveRuleResponse {
+            status: crate::SavedRuleStatus::Removed,
+            id: "r1".into(),
+            text: Some("Ship on Tuesdays".into()),
+            page_id: "page_1".into(),
+            page_title: "Rules".into(),
+            revision_card_id: None,
+            message: String::new(),
+            sent_to: vec![],
+        };
+        assert_eq!(
+            format_updated_text(&UpdatedCard::new(vec![rule_removed(
+                &removed, "Terminal", &opener
+            )])),
+            "Wenlan · rule removed\n\"Ship on Tuesdays\" · from Rules"
+        );
+    }
+}

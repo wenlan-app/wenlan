@@ -389,6 +389,15 @@ impl Session {
     /// Call a tool and return its text. A tool that reports an error becomes
     /// an `Err` carrying the tool's own sentence.
     pub fn call_text(&mut self, name: &str, arguments: Value) -> Result<String> {
+        self.call_text_and_card(name, arguments)
+            .map(|(text, _)| text)
+    }
+
+    pub fn call_text_and_card(
+        &mut self,
+        name: &str,
+        arguments: Value,
+    ) -> Result<(String, Option<wenlan_types::receipt::UpdatedCard>)> {
         let Value::Object(arguments) = arguments else {
             bail!("tool arguments must be an object");
         };
@@ -404,7 +413,11 @@ impl Session {
                 }
             );
         }
-        Ok(text)
+        let card = result
+            .get("_meta")
+            .and_then(|meta| meta.get(wenlan_types::receipt::UPDATED_RESULT_META_KEY))
+            .and_then(|value| serde_json::from_value(value.clone()).ok());
+        Ok((text, card))
     }
 
     /// Call a tool whose answer is JSON, skipping any prose line before it.

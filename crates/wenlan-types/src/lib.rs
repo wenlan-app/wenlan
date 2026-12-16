@@ -408,3 +408,5 @@ pub mod research;
 pub mod research_disputes;
 
 pub mod source_lifecycle;
+
+pub mod receipt;

@@ -4989,6 +4989,17 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_cli_17_target_parsing_and_url_fragments`.
   原文：同 UX-FIND-8（2026-12-16）。
 
+- **UX-CLI-18** `shipped` Terminal receipts cover `capture`, `rules add/remove`,
+  `pages write/rename/move/restore/delete`, `memories confirm/forget/decide`,
+  `skills save/install/import/share/undo-share/remove` and `skills review … accept`.
+  Saves of rules, pages, skills and memories use the AI tool's wording
+  (UX-CHAT-16, UX-CHAT-22). Open uses the connected web address or
+  `wenlan open --target` for another computer. Removed items have no Open line.
+  JSON keeps its shape. Applying a whole reviewed rules plan, team decisions,
+  locks, source imports and undoing a change keep their own output. Tests
+  `ux_cli_18_receipts_have_one_wording` and `ux_cli_18_terminal_receipts_match_the_ai_tool`.
+  原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
+
 ## Adding to Wenlan
 
 - **UX-ADD-1** `planned` There is one "Add to Wenlan" in the app; the shortcut,
