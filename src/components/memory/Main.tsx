@@ -1453,7 +1453,7 @@ export default function Main({
 
   const memoryImport = useQuery({ queryKey: ["aiMemoryImport"], queryFn: getAiMemoryImport, enabled: isMemories && !exampleWiki, retry: false, refetchInterval: (query) => query.state.data?.reading ? 2000 : false });
   const sourceTiles = !memoryImport.isError && !!memoryImport.data?.import;
-  const memorySources = useQuery({ queryKey: ["memories", "sources"], queryFn: getAiMemorySources, enabled: isMemories && !exampleWiki, refetchInterval: 5000 });
+  const memorySources = useQuery({ queryKey: ["memories", "sources"], queryFn: getAiMemorySources, enabled: isMemories && !exampleWiki, refetchInterval: sourceTiles || memoriesByProject ? 5000 : false });
   // Projects cover every memory, so they do not wait for an import.
   const byProjectOffered = !exampleWiki && !!memorySources.data;
   const sourcesRefused = usePersonReadRefused(memorySources.error);
