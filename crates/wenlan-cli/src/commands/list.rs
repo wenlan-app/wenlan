@@ -127,6 +127,15 @@ fn projects_text(sources: &AiMemorySources) -> String {
         }
         out.push('\n');
     }
+    if sources
+        .projects
+        .iter()
+        .map(|group| group.count)
+        .sum::<usize>()
+        > sources.total
+    {
+        out.push_str("A memory noted in two projects is listed under both.\n");
+    }
     out.push_str("See one with `wenlan memories --project <name>`.\n");
     out
 }

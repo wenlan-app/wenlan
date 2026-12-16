@@ -67,21 +67,37 @@ pub fn memory_projects(
                 _ if place.1.is_empty() => return Found::other(MemoryProject::NoProject),
                 MemoryTool::Codex => (kept.to_path_buf(), home),
                 MemoryTool::ClaudeCode => {
-                    let cwd = match claude_cwd(kept) {
+                    let logged = claude_cwd(kept);
+                    let several = matches!(logged, LoggedCwd::Several);
+                    let cwd = match logged {
                         LoggedCwd::One(cwd) => Some(cwd),
                         _ => claude_cwd_from_known(kept, &known),
                     };
                     let home = kept.ancestors().nth(3).or(home);
-                    match (cwd, remembered.get(&place)) {
-                        (Some(cwd), _) => (cwd, home),
-                        (None, Some(project)) => {
-                            return Found::other(MemoryProject::Named(project.clone()))
-                        }
-                        (None, None) => match unread_claude_folder(kept) {
-                            Some(folder) => (folder, home),
-                            // Outside home: nothing says which folder it was.
-                            None => return Found::other(MemoryProject::NoProject),
-                        },
+                    if let Some(cwd) = cwd {
+                        (cwd, home)
+                    } else {
+                        let there = match several {
+                            true => Vec::new(),
+                            false => standing_claude_folders(kept),
+                        };
+                        let folder = match (there.as_slice(), remembered.get(&place)) {
+                            ([folder], _) => Some(folder.clone()),
+                            (_, Some(project)) => {
+                                return Found::other(MemoryProject::Named(project.clone()))
+                            }
+                            ([], None) if !several => gone_claude_folder(kept),
+                            _ => None,
+                        };
+                        // Read from a name that can stand for another folder
+                        // too: shown, never remembered.
+                        return match folder {
+                            Some(folder) => Found {
+                                lasting: false,
+                                ..project_of(&folder, facts, spaces, home)
+                            },
+                            None => Found::other(MemoryProject::NoProject),
+                        };
                     }
                 }
             };
@@ -127,55 +143,76 @@ impl Found {
     }
 }
 
-/// The folder of a Claude Code project whose conversations are gone, spelled
-/// back from the name Claude Code gave it: `<home>/.claude/projects/<name>`
-/// says where home is. One that is gone is told apart only from a folder in
-/// home that holds projects.
-fn unread_claude_folder(kept: &Path) -> Option<PathBuf> {
+/// Home, and what Claude Code's name for a project says after it:
+/// `<home>/.claude/projects/<name>` says where home is.
+fn name_in_home(kept: &Path) -> Option<(&Path, String)> {
     let home = kept.ancestors().nth(3)?;
     let name = last_name(kept);
     let rest = name.strip_prefix(&claude_project_name(home))?;
     // Claude Code's own worktrees are inside the repository.
     let rest = rest.split("--claude-worktrees-").next()?;
     if rest.is_empty() {
-        return Some(home.to_path_buf());
+        return Some((home, String::new()));
     }
-    let rest = rest.strip_prefix('-')?;
-    if let Some(folder) = folder_called(home, rest) {
-        return Some(folder);
+    Some((home, rest.strip_prefix('-')?.to_string()))
+}
+
+/// Every folder that is there and that Claude Code would give this name.
+fn standing_claude_folders(kept: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    match name_in_home(kept) {
+        Some((home, rest)) if rest.is_empty() => found.push(home.to_path_buf()),
+        Some((home, rest)) => folders_called(home, &rest, &mut found),
+        None => {}
     }
+    found
+}
+
+/// Not looked for inside a checkout or worktree: `app-web` is more likely a
+/// project that is gone than the folder `web` of `app`.
+fn folders_called(dir: &Path, name: &str, found: &mut Vec<PathBuf>) {
+    for path in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let path = path.path();
+        let Some(rest) = name.strip_prefix(&encoded(&path)) else {
+            continue;
+        };
+        if rest.is_empty() && path.is_dir() {
+            found.push(path);
+        } else if let Some(rest) = rest.strip_prefix('-') {
+            if !is_checkout(&path) && !path.join(".git").is_file() {
+                folders_called(&path, rest, found);
+            }
+        }
+    }
+}
+
+/// A project folder that is gone, told apart only from a folder in home that
+/// holds projects.
+fn gone_claude_folder(kept: &Path) -> Option<PathBuf> {
+    let (home, rest) = name_in_home(kept)?;
     let parent = std::fs::read_dir(home)
         .into_iter()
         .flatten()
         .flatten()
         .map(|entry| entry.path())
-        .filter(|parent| {
-            rest.strip_prefix(&claude_project_name(Path::new(&last_name(parent))))
-                .is_some_and(|rest| rest.is_empty() || rest.starts_with('-'))
-        })
-        .find(|parent| !is_checkout(parent) && only_holds_projects(parent));
-    Some(match parent {
-        Some(parent) => {
-            let inside = rest[last_name(&parent).len()..].trim_start_matches('-');
-            parent.join(inside)
-        }
-        None => home.join(rest),
-    })
+        .find(|parent| {
+            rest.strip_prefix(&encoded(parent))
+                .is_some_and(|rest| rest.starts_with('-'))
+                && !is_checkout(parent)
+                && only_holds_projects(parent)
+        });
+    let (parent, name) = match &parent {
+        Some(parent) => (parent.as_path(), &rest[encoded(parent).len()..]),
+        None => (home, rest.as_str()),
+    };
+    let name = name.trim_start_matches('-');
+    // Nothing is left of a name in Chinese, say.
+    (!name.is_empty()).then(|| parent.join(name))
 }
 
-/// The folder in `dir` that Claude Code would call `name`. Not looked for
-/// inside a checkout: `app-web` is more likely a project that is gone than
-/// the folder `web` of `app`.
-fn folder_called(dir: &Path, name: &str) -> Option<PathBuf> {
-    let entries = std::fs::read_dir(dir).ok()?.flatten();
-    entries.map(|entry| entry.path()).find_map(|path| {
-        let rest = name.strip_prefix(&claude_project_name(Path::new(&last_name(&path))))?;
-        if rest.is_empty() {
-            return path.is_dir().then_some(path);
-        }
-        let rest = rest.strip_prefix('-')?;
-        (!is_checkout(&path)).then(|| folder_called(&path, rest))?
-    })
+/// What Claude Code makes of a folder's own name.
+fn encoded(folder: &Path) -> String {
+    claude_project_name(Path::new(&last_name(folder)))
 }
 
 fn project_of(
@@ -319,6 +356,13 @@ mod tests {
         std::fs::create_dir_all(repos.join("shop/web")).unwrap();
         let outside = home.join(".claude/projects/-Volumes-disk-shop");
         std::fs::create_dir_all(&outside).unwrap();
+        // Two folders Claude Code names alike, and a name it cannot spell.
+        for folder in ["work/a/b", "work/a-b", "專案/live/.git"] {
+            std::fs::create_dir_all(home.join(folder)).unwrap();
+        }
+        std::fs::write(home.join("專案/live/.git/HEAD"), "ref: x").unwrap();
+        // The folder `web` of a worktree is not the project `shop-fix-web`.
+        std::fs::create_dir_all(repos.join("shop-fix/web")).unwrap();
         for (folder, expected) in [
             (repos.join("shop"), named("shop")),
             (repos.join("shop-fix"), named("shop")),
@@ -338,6 +382,10 @@ mod tests {
             (kept(""), MemoryProject::NoProject),
             (kept("work/client/big-shop"), named("big-shop")),
             (kept("code/shop-web"), named("shop-web")),
+            (kept("code/shop-fix-web"), named("shop-fix-web")),
+            (kept("work/a/b"), MemoryProject::NoProject),
+            (kept("專案/gone"), named("gone")),
+            (kept("專案/日記"), MemoryProject::NoProject),
             (outside.clone(), MemoryProject::NoProject),
         ] {
             let found = memory_projects(&[row(&folder, "one")], &facts, &spaces, Some(&home));
