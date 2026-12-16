@@ -9054,12 +9054,21 @@ impl WenlanMcpServer {
     ) -> Result<CallToolResult, McpError> {
         let mut result = self.remove_rule_impl(params).await?;
         if let Some(response) = typed_structured::<wenlan_types::RemoveRuleResponse>(&result) {
-            // The daemon does not return the removed sentence, only where it was.
+            // Older daemons return only the page, not the removed sentence.
+            let text = response
+                .text
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
             let mut item = crate::updated::UpdatedItem::new(
                 crate::updated::UpdatedKind::Rule,
-                format!("a rule from {}", response.page_title.trim()),
+                text.map(str::to_owned)
+                    .unwrap_or_else(|| format!("a rule from {}", response.page_title.trim())),
                 self.updated_from(&peer),
             );
+            if text.is_some() {
+                item.scope = Some(format!("from {}", response.page_title.trim()));
+            }
             item.action = Some("removed".into());
             if response.revision_card_id.is_some() {
                 (item.open_url, item.open_line) =

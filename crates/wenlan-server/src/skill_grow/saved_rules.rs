@@ -737,6 +737,7 @@ pub(super) async fn remove_rule_in(
         return Ok(RemoveRuleResponse {
             status: SavedRuleStatus::Waiting,
             id: id.to_string(),
+            text: Some(line.text.clone()),
             page_id: page.id,
             page_title: page.title,
             revision_card_id: None,
@@ -773,6 +774,7 @@ pub(super) async fn remove_rule_in(
         Landed::Card(card) => Ok(RemoveRuleResponse {
             status: SavedRuleStatus::Waiting,
             id: id.to_string(),
+            text: Some(line.text.clone()),
             page_id: page.id.clone(),
             message: format!(
                 "Not removed yet: the page {:?} is locked, so the removal waits as a card for \
@@ -812,6 +814,7 @@ pub(super) async fn remove_rule_in(
                     SavedRuleStatus::Removed
                 },
                 id: id.to_string(),
+                text: Some(line.text.clone()),
                 page_id: written.id,
                 message: {
                     let message = removed_message(&written.title, pending.as_deref(), skipped);

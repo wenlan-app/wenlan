@@ -245,6 +245,9 @@ pub struct RemoveRuleRequest {
 pub struct RemoveRuleResponse {
     pub status: SavedRuleStatus,
     pub id: String,
+    /// The removed line's wording; a server from before this field sends none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
     pub page_id: String,
     pub page_title: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]

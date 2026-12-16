@@ -804,6 +804,7 @@ and wait for evidence that people need them.
 - **UX-CHAT-16** `shipped` On success, those six tools return a plain-text
   receipt naming what happened and the item; waiting items say they wait for
   your OK. Multi-layer plans keep the count header and describe each layer.
+  When its wording is available, a removed rule is named in quotes.
   It describes only the change and never mentions host drawing capability.
   Test `ux_chat_16_updated_plain_text_describes_only_the_change`.
   原文：Qi-Xuan 2026-11-29（in-chat proof card）。

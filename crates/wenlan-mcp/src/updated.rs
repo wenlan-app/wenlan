@@ -499,8 +499,12 @@ pub fn format_updated_text(card: &UpdatedCard) -> String {
                 .as_ref()
                 .map(|s| format!(" · {s}"))
                 .unwrap_or_default();
-            // What is gone has no name to quote: "a rule from Rules I saved".
-            let quote = if removed { "" } else { "\"" };
+            // Older servers identify a removed rule only by its page.
+            let quote = if removed && item.scope.is_none() {
+                ""
+            } else {
+                "\""
+            };
             lines.push(format!("{quote}{}{quote}{scope}", item.title));
         } else {
             lines.push(format!(

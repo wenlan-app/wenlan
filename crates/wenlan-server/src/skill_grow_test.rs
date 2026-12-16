@@ -5517,6 +5517,10 @@ async fn skill_grow_saved_global_rule_waits_for_a_person_and_local_remove_lands(
     .await
     .unwrap();
     assert_eq!(removed.status, wenlan_types::SavedRuleStatus::Removed);
+    assert_eq!(
+        removed.text.as_deref(),
+        Some("Finish the active check first.")
+    );
     let (_, shared) = page_rule_api(
         &scratch,
         "POST",

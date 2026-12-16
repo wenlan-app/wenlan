@@ -370,9 +370,11 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({
             "status": "removed",
             "id": "rule0123456789abcdef",
+            "text": "Ship on Tuesdays",
             "page_id": "page_1",
             "page_title": "Rules I saved — Clinic",
-            "message": "Removed."
+            "message": "Removed.",
+            "sent_to": [{"tool": "Claude Code"}]
         })))
         .mount(&mock)
         .await;
@@ -476,7 +478,7 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
     assert_eq!(card.items[0].from, "Claude Code chat");
     assert!(card.items[0].sent_to.is_empty());
 
-    // 2. remove_rule omits `after` when unknown.
+    // 2. remove_rule names the removed rule without an `after` line.
     let removed = client
         .call_tool(
             "remove_rule",
@@ -489,10 +491,13 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
     let card: UpdatedCard =
         serde_json::from_value(removed["result"]["_meta"]["wenlan/updated"].clone()).unwrap();
     assert_eq!(card.items[0].kind, UpdatedKind::Rule);
-    assert_eq!(card.items[0].title, "a rule from Rules I saved — Clinic");
+    assert_eq!(card.items[0].title, "Ship on Tuesdays");
     assert_eq!(card.items[0].after, None);
     assert!(!card.items[0].waiting);
-    assert!(card.items[0].sent_to.is_empty());
+    assert_eq!(
+        removed["result"]["content"].as_array().unwrap().last().unwrap()["text"].as_str().unwrap(),
+        "Wenlan · rule removed\n\"Ship on Tuesdays\" · from Rules I saved — Clinic\n  sent to: ✓ Claude Code"
+    );
 
     // 3. save_skill is a proposal: it waits for the person and reaches no tool yet.
     let skill = client
@@ -985,6 +990,9 @@ async fn ux_chat_15_a_rule_kept_from_ai_tools_or_a_pending_change_is_never_claim
         serde_json::from_value(removed["result"]["_meta"]["wenlan/updated"].clone()).unwrap();
     assert!(card.items[0].waiting);
     assert_eq!(card.items[0].title, "a rule from Rules I saved — Clinic");
+    assert!(last_text(&removed).starts_with(
+        "Wenlan · rule removal waits for your OK\na rule from Rules I saved — Clinic"
+    ));
     assert!(!last_text(&removed).contains("Removed"));
 
     // A write that landed on a page already there may have changed nothing.
