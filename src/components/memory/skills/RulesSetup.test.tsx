@@ -1817,6 +1817,21 @@ describe("a skill's description written as a YAML block", () => {
 });
 
 describe("plain rules setup diff", () => {
+  it("UX-SKILL-50: Plain shows only the changed words of a long changed line, and a table row without its pipes", () => {
+    const filler = Array.from({ length: 40 }, (_, index) => `word${index}`).join(" ");
+    const diff = `--- a/SKILL.md\n+++ b/SKILL.md\n@@ -1,2 +1,2 @@\n-Muse reads ${filler} nothing on X today.\n+Muse reads ${filler} five posts on X today.\n-| X | drafts only | none |\n+| X | drafts only | numbers |\n`;
+    const { container } = render(<RulesSetupDiffArea><RulesSetupDiff diff={diff} /></RulesSetupDiffArea>);
+    const lines = [...container.querySelectorAll("li[data-change='changed']")];
+    const long = lines.find((line) => line.querySelector("ins"))!;
+    expect(long.querySelector("del")).toHaveTextContent("nothing");
+    expect(long.querySelector("ins")).toHaveTextContent("five posts");
+    // The unchanged middle is left out; the words beside the change stay.
+    expect(long).toHaveTextContent("…");
+    expect(long).not.toHaveTextContent("word20");
+    expect(long).toHaveTextContent("word39");
+    expect(container).toHaveTextContent("X · drafts only · none → X · drafts only · numbers");
+    expect(container).not.toHaveTextContent("|");
+  });
   it("UX-SKILL-50: Plain keeps a slash word such as /eli5 and still hides a real path", () => {
     const result = plainRulesSetupDiff(
       "--- a/SKILL.md\n+++ b/SKILL.md\n@@ -0,0 +1,2 @@\n+Use when asked for ELI5, /eli5, or a simple answer.\n+Read ~/notes/plan.md first.\n",

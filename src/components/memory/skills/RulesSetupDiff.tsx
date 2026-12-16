@@ -215,7 +215,9 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
     } else source.push({ ...row });
     previous = row;
   }
-  const plainText = (text: string) => tidy(cleanPlainLine(removePlainPaths(text), true));
+  // A table row reads as its cells, never as raw pipes.
+  const cells = (text: string) => /^\s*\|.*\|\s*$/u.test(text) ? text.trim().slice(1, -1).split("|").map((cell) => cell.trim()).filter(Boolean).join(" · ") : text;
+  const plainText = (text: string) => tidy(cleanPlainLine(removePlainPaths(cells(text)), true));
   // A run of removed lines then a run of added lines in one hunk is an edit: pair each
   // removed line with the added line most like it, never two unrelated lines.
   for (let index = 0; index < source.length;) {
@@ -262,6 +264,51 @@ export function PlainInline({ text }: { readonly text: string }) {
     // A full-width colon needs no space after it.
     return <span key={index}>{label}{label.endsWith(":") ? " " : ""}<code className="rules-setup-inline-code">{part.slice(2, -1)}</code></span>;
   })}</>;
+}
+
+/** Past this many words on either side, a changed line shows only what changed in it. */
+const LONG_CHANGE = 30;
+const KEPT_AROUND = 6;
+type WordPart = { readonly kind: "same" | "added" | "removed"; readonly text: string };
+
+/** The words two versions of a line share, and the ones only one of them has. */
+export function wordChanges(before: string, after: string): WordPart[] {
+  const a = before.split(/\s+/u).filter(Boolean);
+  const b = after.split(/\s+/u).filter(Boolean);
+  const size = b.length + 1;
+  const table = new Uint16Array((a.length + 1) * size);
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) {
+    table[i * size + j] = a[i] === b[j] ? table[(i + 1) * size + j + 1] + 1 : Math.max(table[(i + 1) * size + j], table[i * size + j + 1]);
+  }
+  const parts: { kind: WordPart["kind"]; words: string[] }[] = [];
+  const push = (kind: WordPart["kind"], word: string) => {
+    const last = parts[parts.length - 1];
+    if (last?.kind === kind) last.words.push(word); else parts.push({ kind, words: [word] });
+  };
+  let i = 0, j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { push("same", a[i]); i++; j++; }
+    else if (table[(i + 1) * size + j] >= table[i * size + j + 1]) push("removed", a[i++]);
+    else push("added", b[j++]);
+  }
+  while (i < a.length) push("removed", a[i++]);
+  while (j < b.length) push("added", b[j++]);
+  // Unchanged words far from any change are left out, so the change itself is what shows.
+  return parts.map(({ kind, words }, at) => {
+    if (kind !== "same" || words.length <= KEPT_AROUND * 2) return { kind, text: words.join(" ") };
+    const head = at === 0 ? [] : words.slice(0, KEPT_AROUND);
+    const tail = at === parts.length - 1 ? [] : words.slice(-KEPT_AROUND);
+    return { kind, text: [...head, "…", ...tail].join(" ") };
+  });
+}
+
+/** A changed line: short ones read "old → new"; a long one shows its changed words in place. */
+function ChangedLine({ row }: { readonly row: PlainRow }) {
+  const { before = "", after = "" } = row;
+  const words = (text: string) => text.split(/\s+/u).filter(Boolean).length;
+  if (Math.max(words(before), words(after)) <= LONG_CHANGE) return <PlainInline text={row.text} />;
+  return <>{wordChanges(before, after).map((part, index) => <span key={index}>{index > 0 && " "}
+    {part.kind === "removed" ? <del><PlainInline text={part.text} /></del> : part.kind === "added" ? <ins><PlainInline text={part.text} /></ins> : <PlainInline text={part.text} />}</span>)}</>;
 }
 
 /** What Plain left out because it is code, so a script is never approved unseen. */
@@ -422,7 +469,7 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exac
               return <div key={kind} className="rules-setup-diff-group"><strong>{label}</strong><ul>{matching.map((row, index) => {
                 const name = "name" in row ? row.name : undefined;
                 return <li key={index} data-change={kind} data-whole={name ? true : undefined} dir="auto">
-                  {name ? <><s>{name}</s>{row.text.slice(name.length)}</> : <PlainInline text={row.text} />}</li>;
+                  {name ? <><s>{name}</s>{row.text.slice(name.length)}</> : kind === "changed" ? <ChangedLine row={row} /> : <PlainInline text={row.text} />}</li>;
               })}</ul></div>;
             }) : fileRows.map(({ text, change }, index) => (
               <div key={index} data-change={change} data-code={view === "exact" && isExactCodeRow(text, fileRows, index, path) || undefined} dir="auto">

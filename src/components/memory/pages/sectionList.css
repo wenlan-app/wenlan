@@ -199,8 +199,8 @@
 .directory-panel .rules-need-list { max-height: max(240px, 30dvh); overflow-y: auto; padding: 2px; container-type: inline-size; }
 /* A narrow page stacks each card's buttons under its lines, so two cards need more room. */
 @media (max-width: 1099px) { .directory-panel .rules-need-list { max-height: max(240px, 60dvh); } }
-/* Give an opened review room to read without growing the closed queue. */
-.directory-panel .rules-need-list:has(> [data-open]) { max-height: 65dvh; }
+/* An opened review reads on the page itself, never in a small box that scrolls inside it. */
+.directory-panel .rules-need-list:has(> [data-open]) { max-height: none; overflow-y: visible; }
 /* A closed card keeps its answers beside its lines. An opened one, and a narrow list, use the full width. */
 .directory-panel .rules-need-row:has(> .rules-need-actions > button[aria-expanded="false"]:only-child) {
   grid-template-columns: minmax(0, 1fr) auto;
