@@ -3998,6 +3998,7 @@ async fn ux_mem_7_the_persons_search_finds_held_memories_and_ai_tools_never_do()
             confirmed: None,
             held: true,
             noted_by: None,
+            project: None,
         }),
     )
     .await

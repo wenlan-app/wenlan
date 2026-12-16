@@ -2114,6 +2114,7 @@ pub async fn list_memories_cmd(
     limit: Option<usize>,
     held: Option<bool>,
     noted_by: Option<requests::NotedBy>,
+    project: Option<requests::MemoryProject>,
 ) -> Result<Vec<MemoryItem>, String> {
     let client = daemon_client(&state).await;
     let daemon_req = requests::ListMemoriesRequest {
@@ -2123,9 +2124,11 @@ pub async fn list_memories_cmd(
         confirmed,
         held: held.unwrap_or(false),
         noted_by,
+        project,
     };
-    // Only the filter by AI tool is the person's own read.
-    let resp: responses::ListMemoriesResponse = if daemon_req.noted_by.is_some() {
+    // The filters by AI tool and by project are the person's own reads.
+    let own = daemon_req.noted_by.is_some() || daemon_req.project.is_some();
+    let resp: responses::ListMemoriesResponse = if own {
         client
             .post_json_as_person("/api/memory/list", &daemon_req)
             .await?

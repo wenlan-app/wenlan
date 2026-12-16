@@ -110,6 +110,20 @@ pub enum NotedBy {
     Only(String),
 }
 
+/// The project a memory belongs to, read from the folder its AI tool's note
+/// was made in (UX-MEM-11).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryProject {
+    Named(String),
+    /// Folders Codex makes for chats held outside any project.
+    CodexChats,
+    /// The home folder, a folder that only holds projects, or no folder.
+    NoProject,
+    /// No AI tool's note is tied to the memory.
+    NoToolNote,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ListMemoriesRequest {
     #[serde(default)]
@@ -125,6 +139,8 @@ pub struct ListMemoriesRequest {
     pub held: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub noted_by: Option<NotedBy>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project: Option<MemoryProject>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1301,6 +1317,7 @@ mod list_memories_confirmed_test {
             confirmed: Some(false),
             held: false,
             noted_by: None,
+            project: None,
         };
         let s = serde_json::to_string(&req).unwrap();
         assert!(s.contains("\"confirmed\":false"), "got: {s}");
@@ -1315,6 +1332,7 @@ mod list_memories_confirmed_test {
             confirmed: None,
             held: false,
             noted_by: None,
+            project: None,
         };
         let s = serde_json::to_string(&req).unwrap();
         assert!(!s.contains("confirmed"), "got: {s}");

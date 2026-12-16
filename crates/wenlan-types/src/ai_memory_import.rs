@@ -160,6 +160,26 @@ pub struct AiMemorySources {
     pub both: usize,
     pub held: usize,
     pub left_out: Vec<AiMemoryLeftOut>,
+    /// Every memory, each counted once.
+    #[serde(default)]
+    pub total: usize,
+    /// Every memory by project, most memories first. One noted in two
+    /// projects is in both.
+    #[serde(default)]
+    pub projects: Vec<AiMemoryProject>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMemoryProject {
+    pub project: crate::requests::MemoryProject,
+    pub count: usize,
+    pub held: usize,
+    /// The tools whose notes put a memory here.
+    pub tools: Vec<String>,
+    /// The ids of its two newest memories.
+    pub newest: Vec<String>,
+    /// The ids of its memories; left empty for those with no tool note.
+    pub memories: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -435,6 +435,13 @@ pub fn topic_memories(raw: &str) -> Vec<String> {
 /// Claude Code names it after the path, every character other than an ASCII
 /// letter or digit turned into `-`.
 pub fn is_claude_project_of(project: &Path, cwd: &Path) -> bool {
+    project
+        .file_name()
+        .is_some_and(|name| name == claude_project_name(cwd).as_str())
+}
+
+/// The name Claude Code gives the folder it keeps for work in `cwd`.
+pub(crate) fn claude_project_name(cwd: &Path) -> String {
     let cwd = cwd.to_string_lossy();
     // A folder stored after `canonicalize` on Windows starts `\\?\`, which
     // the folder Claude Code named was never given.
@@ -442,13 +449,9 @@ pub fn is_claude_project_of(project: &Path, cwd: &Path) -> bool {
         .strip_prefix(r"\\?\UNC\")
         .map(|rest| format!(r"\\{rest}"))
         .unwrap_or_else(|| cwd.strip_prefix(r"\\?\").unwrap_or(&cwd).to_string());
-    let encoded: String = cwd
-        .chars()
+    cwd.chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
-        .collect();
-    project
-        .file_name()
-        .is_some_and(|name| name == encoded.as_str())
+        .collect()
 }
 
 /// A Claude Code project whose conversations are gone (Claude Code removes
@@ -464,7 +467,7 @@ pub fn claude_cwd_from_known(project: &Path, known: &[PathBuf]) -> Option<PathBu
 }
 
 /// The folder a Claude Code project's conversations were held in.
-enum LoggedCwd {
+pub(crate) enum LoggedCwd {
     /// No conversation names one (none left, or none readable).
     None,
     One(PathBuf),
@@ -473,7 +476,7 @@ enum LoggedCwd {
     Several,
 }
 
-fn claude_cwd(project: &Path) -> LoggedCwd {
+pub(crate) fn claude_cwd(project: &Path) -> LoggedCwd {
     use std::io::{BufRead, BufReader};
     let Ok(entries) = std::fs::read_dir(project) else {
         return LoggedCwd::None;

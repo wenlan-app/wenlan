@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
-//! `wenlan memories [--limit N] [--type X] [--pending] [--held]` — POST /api/memory/list.
+//! `wenlan memories [--limit N] [--type X] [--pending] [--held] [--project NAME]`: POST /api/memory/list.
+//! `wenlan memories --by-project`: GET /api/memory/noted-by.
 
-use anyhow::Result;
+use anyhow::{Context, Result};
+use wenlan_types::ai_memory_import::{AiMemoryProject, AiMemorySources};
+use wenlan_types::requests::MemoryProject;
 use wenlan_types::responses::ListMemoriesResponse;
 
-use crate::client::WenlanClient;
+use crate::client::{build_list_request, WenlanClient};
 use crate::output::{print_json, ResolvedFormat};
 
+#[allow(clippy::too_many_arguments)]
 pub async fn run(
     client: &WenlanClient,
     format: ResolvedFormat,
@@ -15,20 +19,28 @@ pub async fn run(
     memory_type: Option<String>,
     pending: bool,
     held: bool,
+    project: Option<String>,
 ) -> Result<()> {
     anyhow::ensure!(
         limit > 0,
         "--limit must be at least 1. Leave it out to see the latest 20."
     );
     // Ask for one more than shown, to know whether the list was cut short.
-    let mut resp = client
-        .list(
-            Some(limit.saturating_add(1)),
-            memory_type,
-            pending.then_some(false),
-            held,
-        )
-        .await?;
+    let ask = Some(limit.saturating_add(1));
+    let unconfirmed = pending.then_some(false);
+    let in_project = project.is_some();
+    let mut resp = match project {
+        Some(name) => {
+            let project = named_project(&client.memory_sources().await?.projects, &name)?;
+            client
+                .list_project(
+                    build_list_request(ask, memory_type, unconfirmed, held),
+                    project,
+                )
+                .await?
+        }
+        None => client.list(ask, memory_type, unconfirmed, held).await?,
+    };
     let more = resp.memories.len() > limit;
     resp.memories.truncate(limit);
     if quiet {
@@ -36,12 +48,88 @@ pub async fn run(
     }
     match format {
         ResolvedFormat::Json => print_json(&resp)?,
-        ResolvedFormat::Table if held && resp.memories.is_empty() => {
+        ResolvedFormat::Table if held && !in_project && resp.memories.is_empty() => {
             println!("No memories are on hold: Wenlan gives every memory to your AI tools.")
         }
         ResolvedFormat::Table => print!("{}", table_text(&resp, more)),
     }
     Ok(())
+}
+
+pub async fn run_by_project(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    quiet: bool,
+) -> Result<()> {
+    let sources = client.memory_sources().await?;
+    if quiet {
+        return Ok(());
+    }
+    match format {
+        ResolvedFormat::Json => print_json(&sources.projects)?,
+        ResolvedFormat::Table => print!("{}", projects_text(&sources)),
+    }
+    Ok(())
+}
+
+fn project_label(project: &MemoryProject) -> &str {
+    match project {
+        MemoryProject::Named(name) => name,
+        MemoryProject::CodexChats => "Codex chats",
+        MemoryProject::NoProject => "No project",
+        MemoryProject::NoToolNote => "No AI tool note",
+    }
+}
+
+/// The project printed as `name`; a folder called like one of the other
+/// groups comes before that group.
+fn named_project(projects: &[AiMemoryProject], name: &str) -> Result<MemoryProject> {
+    let wanted = name.trim().to_lowercase();
+    let mut found: Vec<_> = projects
+        .iter()
+        .map(|group| &group.project)
+        .filter(|project| project_label(project).to_lowercase() == wanted)
+        .collect();
+    found.sort_by_key(|project| {
+        (
+            !matches!(project, MemoryProject::Named(_)),
+            project_label(project) != name.trim(),
+        )
+    });
+    found
+        .first()
+        .map(|project| (*project).clone())
+        .with_context(|| {
+            format!("No project called \"{name}\". Run `wenlan memories --by-project` to see them.")
+        })
+}
+
+fn projects_text(sources: &AiMemorySources) -> String {
+    use std::fmt::Write;
+    if sources.projects.is_empty() {
+        return "(no memories)\n".into();
+    }
+    let mut out = format!("{} memories by project\n", sources.total);
+    for group in &sources.projects {
+        let tools: Vec<&str> = sources
+            .tools
+            .iter()
+            .filter(|tool| group.tools.contains(&tool.tool))
+            .map(|tool| tool.tool_name.as_str())
+            .collect();
+        let _ = write!(
+            out,
+            "  {:>5}  {}",
+            group.count,
+            project_label(&group.project)
+        );
+        if !tools.is_empty() {
+            let _ = write!(out, " ({})", tools.join(", "));
+        }
+        out.push('\n');
+    }
+    out.push_str("See one with `wenlan memories --project <name>`.\n");
+    out
 }
 
 /// What the table prints; `more` says the daemon holds more than shown.
@@ -91,7 +179,8 @@ fn table_text(resp: &ListMemoriesResponse, more: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{run, table_text};
+    use super::{named_project, projects_text, run, table_text};
+    use wenlan_types::requests::MemoryProject;
     use wenlan_types::responses::ListMemoriesResponse;
 
     #[tokio::test]
@@ -105,6 +194,7 @@ mod tests {
             None,
             false,
             false,
+            None,
         )
         .await
         .unwrap_err();
@@ -128,5 +218,27 @@ mod tests {
             "{text}"
         );
         assert!(!table_text(&one, false).contains("--limit"));
+    }
+    #[test]
+    fn ux_mem_11_projects_print_under_the_name_that_opens_them() {
+        let group = |project: serde_json::Value, count: usize, tools: &[&str]| {
+            serde_json::json!({"project": project, "count": count, "held": 0, "tools": tools,
+                "newest": [], "memories": []})
+        };
+        let sources = serde_json::from_value(serde_json::json!({
+            "tools": [{"tool": "codex", "tool_name": "Codex", "folder": "", "only": 2}],
+            "memories": {}, "both": 0, "held": 0, "left_out": [], "total": 7,
+            "projects": [group("no_tool_note".into(), 5, &[]),
+                group(serde_json::json!({"named": "Shop"}), 2, &["codex"])]
+        }))
+        .unwrap();
+        assert_eq!(
+            projects_text(&sources),
+            "7 memories by project\n      5  No AI tool note\n      2  Shop (Codex)\nSee one with `wenlan memories --project <name>`.\n"
+        );
+        let found = |name| named_project(&sources.projects, name);
+        assert_eq!(found("shop").unwrap(), MemoryProject::Named("Shop".into()));
+        assert_eq!(found("no ai tool note").unwrap(), MemoryProject::NoToolNote);
+        assert!(found("x").unwrap_err().to_string().contains("--by-project"));
     }
 }

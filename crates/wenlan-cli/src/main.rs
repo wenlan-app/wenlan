@@ -228,6 +228,12 @@ enum Commands {
         /// Only memories on hold: an AI tool's note disagrees with them, so no AI tool is given them until you decide.
         #[arg(long)]
         held: bool,
+        /// Only one project's memories, by the name --by-project shows.
+        #[arg(long, value_name = "NAME")]
+        project: Option<String>,
+        /// List your projects and how many memories each has.
+        #[arg(long, conflicts_with_all = ["limit", "memory_type", "pending", "held", "project"])]
+        by_project: bool,
     },
     /// List changes waiting for review, or dismiss one. Accepting is done in the Wenlan app.
     Curate {
@@ -1195,11 +1201,16 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             .await?
         }
         Commands::Memories {
+            by_project: true, ..
+        } => commands::list::run_by_project(&client, format, cli.quiet).await?,
+        Commands::Memories {
             action: _,
             limit,
             memory_type,
             pending,
             held,
+            project,
+            by_project: false,
         } => {
             commands::list::run(
                 &client,
@@ -1209,6 +1220,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 memory_type,
                 pending,
                 held,
+                project,
             )
             .await?
         }

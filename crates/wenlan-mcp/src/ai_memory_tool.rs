@@ -259,6 +259,7 @@ impl WenlanMcpServer {
             confirmed: None,
             held: true,
             noted_by: None,
+            project: None,
         };
         let list: ListMemoriesResponse = match self
             .client

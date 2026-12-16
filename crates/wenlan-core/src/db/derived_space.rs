@@ -124,6 +124,36 @@ impl SpaceFacts {
         &self.bindings
     }
 
+    /// The registered Space of a folder in the repository `root` (if any), in
+    /// the order [`MemoryDB::derived_folder_space`] asks: the repository's
+    /// binding, `spaces.toml`, the repository's name. Runs no program.
+    pub(crate) fn folder_space(
+        &self,
+        folder: &Path,
+        root: Option<&Path>,
+        spaces: &std::collections::BTreeSet<String>,
+    ) -> Option<String> {
+        let known = |name: &String| spaces.contains(name);
+        let bound = root.and_then(|root| {
+            let binding = self.bindings.iter().find(|(b, _)| same_path(b, root))?;
+            Some(binding.1.clone()).filter(known)
+        });
+        if bound.is_some() {
+            return bound;
+        }
+        if let Some(mapped) = self.mapped_space(folder) {
+            return Some(mapped).filter(known);
+        }
+        let name = root?.file_name()?.to_string_lossy().into_owned();
+        Some(name).filter(known)
+    }
+
+    /// The Space `spaces.toml` gives a folder.
+    pub(crate) fn mapped_space(&self, folder: &Path) -> Option<String> {
+        let file = self.spaces_file.as_deref()?;
+        wenlan_types::folder_space::mapped_space(folder, file, self.home.as_deref())
+    }
+
     /// Whether the person's own setup puts a conversation that ran in `cwd`
     /// in `space`: its repository is tied to the Space, `spaces.toml` maps
     /// its folder to the Space, its repository's folder is named like the

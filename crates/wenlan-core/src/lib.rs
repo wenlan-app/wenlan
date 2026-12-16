@@ -62,6 +62,7 @@ pub mod lint;
 pub mod llm_provider;
 pub mod maintenance;
 pub mod member_view;
+pub mod memory_projects;
 pub mod menubar;
 pub mod migrate_rename;
 pub mod migrations;
