@@ -28,6 +28,8 @@ if [[ "$(id -u)" -ne 0 ]]; then
   sudo_cmd=(sudo)
 fi
 
+bash "$(dirname "${BASH_SOURCE[0]}")/ci-apt-prepare.sh"
+
 attempt=1
 # A hung mirror once held a release build for 57 min; each try is capped.
 until "${sudo_cmd[@]}" timeout -k 30 300 apt-get update -q; do

@@ -359,6 +359,7 @@ jobs:
               # app/src/agent_skills_bundle.rs include_str!s these skill files.
               - 'plugin-agents/skills/**'
               - 'scripts/setup-linux-app-deps.sh'
+              - 'scripts/ci-apt-prepare.sh'
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'rust-toolchain.toml'
@@ -3022,6 +3023,7 @@ jobs:
         if: runner.os == 'Linux'
         shell: bash
         run: |
+          bash scripts/ci-apt-prepare.sh
           sudo apt-get update
           sudo apt-get install -y libayatana-appindicator3-dev
       - name: Build and smoke shipped release binaries
@@ -3870,11 +3872,10 @@ jobs:
       # web bundle on Linux so a src/web break cannot wait for main.
       - name: Web bundle builds
         run: pnpm build:web
-      # A timed-out install attempt can leave its apt-get running (a slow
-      # Ubuntu mirror) and holding the dpkg lock; apt then waits for it
-      # instead of failing the next attempt at once.
-      - name: Let apt wait for a held lock
-        run: echo 'DPkg::Lock::Timeout "300";' | sudo tee /etc/apt/apt.conf.d/99wenlan-lock-timeout
+      # Lock wait + turn off the runner's unused Microsoft apt source (its 403
+      # failed every apt-get update on 12-16); see the script.
+      - name: Prepare apt
+        run: bash scripts/ci-apt-prepare.sh
       - name: Install Playwright Chromium
         run: bash scripts/ci-retry.sh 3 300 pnpm exec playwright install --with-deps chromium
       - name: Review e2e
@@ -3913,11 +3914,10 @@ jobs:
         run: pnpm install
       # --with-deps adds the system libraries and fonts (CJK included) that a
       # bare Ubuntu image lacks.
-      # A timed-out install attempt can leave its apt-get running (a slow
-      # Ubuntu mirror) and holding the dpkg lock; apt then waits for it
-      # instead of failing the next attempt at once.
-      - name: Let apt wait for a held lock
-        run: echo 'DPkg::Lock::Timeout "300";' | sudo tee /etc/apt/apt.conf.d/99wenlan-lock-timeout
+      # Lock wait + turn off the runner's unused Microsoft apt source (its 403
+      # failed every apt-get update on 12-16); see the script.
+      - name: Prepare apt
+        run: bash scripts/ci-apt-prepare.sh
       - name: Install Playwright Chromium
         run: bash scripts/ci-retry.sh 3 300 pnpm exec playwright install --with-deps chromium
       - name: Frontend e2e
