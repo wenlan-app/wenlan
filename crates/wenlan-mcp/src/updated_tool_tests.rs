@@ -516,6 +516,9 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
     assert_eq!(card.items[0].title, "meeting-notes");
     assert!(card.items[0].waiting);
     assert!(card.items[0].sent_to.is_empty());
+    // The reply gives the Skills page link once, on the receipt's Open line.
+    let said = skill["result"]["content"].to_string();
+    assert_eq!(said.matches("/#/skills").count(), 1, "{said}");
 
     // 4. propose_personal_rules produces one Rule item per proposed change,
     // and the plan is still one thing to answer.

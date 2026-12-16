@@ -188,13 +188,6 @@ impl WenlanClient {
         self.session.as_ref()
     }
 
-    /// The Wenlan web page where waiting skills are answered, on this
-    /// computer: only a loopback daemon has one a person's browser can open,
-    /// and a web AI tool's person may be on another device.
-    pub fn skills_page_link(&self) -> Option<String> {
-        self.open_parts(&OpenItem::Skills).0
-    }
-
     /// The item's web address on this computer, where one can work.
     pub fn web_address(&self, item: &OpenItem<'_>) -> Option<String> {
         use std::fmt::Write;

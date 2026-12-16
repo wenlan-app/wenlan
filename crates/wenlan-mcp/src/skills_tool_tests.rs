@@ -1226,11 +1226,12 @@ async fn ux_skill_57_withdraw_skill_takes_back_only_what_the_daemon_found_waitin
 #[test]
 fn ux_skill_57_a_waiting_skill_names_the_skills_page_the_person_opens() {
     let local = server("http://127.0.0.1:7878".into(), TransportMode::Stdio);
-    let said = local.skill_waits_here();
-    assert!(said.contains("http://127.0.0.1:7878/#/skills"), "{said}");
-    assert!(said.contains("You cannot answer it for them."), "{said}");
     let elsewhere = server("https://wenlan.example".into(), TransportMode::Stdio);
-    assert!(!elsewhere.skill_waits_here().contains("http"));
+    for said in [local.skill_waits_here(), elsewhere.skill_waits_here()] {
+        assert!(said.contains("Wenlan's Skills page"), "{said}");
+        assert!(!said.contains("http"), "{said}");
+        assert!(said.contains("You cannot answer it for them."), "{said}");
+    }
 }
 
 /// UX-SKILL-57: a save that the daemon keeps as a waiting suggestion of the

@@ -4074,22 +4074,20 @@ impl WenlanMcpServer {
         query_success(result)
     }
 
-    /// Where a waiting skill is answered, said to the AI tool so it can
-    /// hand the person the link: only the person's own click there counts.
+    /// Tell the AI tool where the person can answer a waiting skill. The
+    /// receipt after it has the link, where one can work.
     fn skill_waits_here(&self) -> String {
-        let place = match self.client.skills_page_link() {
-            Some(link) => format!(
-                ". Give them this link to answer it on Wenlan's Skills page on this computer: {link}"
-            ),
-            None => " on Wenlan's Skills page".to_string(),
-        };
         let terminal = self
             .client
             .review_command()
             .map(|command| format!(" (or `{command}` in a terminal)"))
             .unwrap_or_default();
+        let there = match self.client.open_parts(&OpenItem::Skills).1 {
+            Some(_) => format!(" Give them the Open line below to get there{terminal}."),
+            None => String::new(),
+        };
         format!(
-            "Waiting for the person: nothing changes until they say yes{place}{terminal}. You cannot answer it for them."
+            "Waiting for the person: nothing changes until they say yes on Wenlan's Skills page.{there} You cannot answer it for them."
         )
     }
 
