@@ -819,7 +819,7 @@ const en = {
   },
   rulesSetup: {
     where: { clearSearch: "Clear search", everywhere: "Shared", some: "Only some tools", pages: "Pages", tools: "Tools", allTools: "All tools", none: "Nothing matches these filters.", appliesHere: "Applies here", spaceRules: "Rules for this Space", skillTag: "Skill", yours: "Yours, everywhere", yoursWhat: "Your rules and skills for every Space. Opens Rules.", rulesN_one: "{{count}} rule", rulesN_other: "{{count}} rules", skillsN_one: "{{count}} skill", skillsN_other: "{{count}} skills", placeLabel: "Filter by where it applies", everywhereHint: "In every tool and every Space", onlyIn: "Only in {{tools}}", spaceHint: "Applies only in {{space}}" },
-    tile: { skillGone: "This skill is no longer here.", backToSkills: "Back to Skills", ruleGone: "This rule is no longer here.", backToRules: "Back to Rules" },
+    tile: { ruleUnreadable: "This tab can't read your rules, so it can't show this one.", skillGone: "This skill is no longer here.", backToSkills: "Back to Skills", ruleGone: "This rule is no longer here.", backToRules: "Back to Rules" },
     skillList: {
       oldCopy: "An old copy from an earlier Wenlan. Open it to remove it if you don't need it.",
       oldCopyTab: "An old copy from an earlier Wenlan. Remove it if you don't need it.",
@@ -912,7 +912,7 @@ const en = {
       removeManagedCheckFailed: "Couldn't check whether this skill is a managed copy. Try again; nothing was removed.",
       removedLine: "Removed {{name}}",
       removedKeptLine: "Removed {{name}}. A changed copy stays in {{tools}}.",
-      removedFolders: "Folders: {{folders}}",
+      removedFolders: "Removed from: {{folders}}",
       recoveryPendingLine: "Wenlan couldn't finish removing {{name}}. Use Undo to restore what it can.",
       undoCannotRestore: "Nothing left to restore for {{name}}.",
       undoCollision: "Something is already at {{path}}. Move or rename that folder, then try Undo again.",
@@ -5518,7 +5518,7 @@ const zhHans = {
   },
   rulesSetup: {
     where: { clearSearch: "清除搜索", everywhere: "共用", some: "只在部分工具", pages: "页面", tools: "工具", allTools: "全部工具", none: "没有符合这些筛选的内容。", appliesHere: "在这里适用", spaceRules: "这个空间的规则", skillTag: "技能", yours: "你的，适用于所有地方", yoursWhat: "你的规则和技能，每个空间都适用。点开看规则。", rulesN_one: "{{count}} 条规则", rulesN_other: "{{count}} 条规则", skillsN_one: "{{count}} 个技能", skillsN_other: "{{count}} 个技能", placeLabel: "按适用的地方筛选", everywhereHint: "每个工具、每个空间都适用", onlyIn: "只在 {{tools}}", spaceHint: "只在 {{space}} 适用" },
-    tile: { skillGone: "这个技能已经不在了。", backToSkills: "回到技能", ruleGone: "这条规则已经不在了。", backToRules: "回到规则" },
+    tile: { ruleUnreadable: "这个标签页无法读取你的规则，所以无法显示这条规则。", skillGone: "这个技能已经不在了。", backToSkills: "回到技能", ruleGone: "这条规则已经不在了。", backToRules: "回到规则" },
     skillList: {
       oldCopy: "这是早先版本的 Wenlan 留下的旧副本。不需要的话，打开后删除。",
       oldCopyTab: "这是早先版本的 Wenlan 留下的旧副本。不需要的话可以删除。",
@@ -5611,7 +5611,7 @@ const zhHans = {
       removeManagedCheckFailed: "无法确认这个技能是不是文澜管理的副本。请重试；没有移除任何内容。",
       removedLine: "已移除 {{name}}",
       removedKeptLine: "已移除 {{name}}。改动过的那份会留在 {{tools}}。",
-      removedFolders: "文件夹：{{folders}}",
+      removedFolders: "移除自：{{folders}}",
       recoveryPendingLine: "文澜未能完成移除 {{name}}。请用「撤销」恢复能还原的内容。",
       undoCannotRestore: "{{name}} 已没有可恢复的内容。",
       undoCollision: "{{path}} 已有内容。请移动或重命名该文件夹，然后再按「撤销」。",
@@ -10172,7 +10172,7 @@ const zhHant = {
   },
   rulesSetup: {
     where: { clearSearch: "清除搜尋", everywhere: "共用", some: "只在部分工具", pages: "頁面", tools: "工具", allTools: "全部工具", none: "沒有符合這些篩選的內容。", appliesHere: "在這裡適用", spaceRules: "這個空間的規則", skillTag: "技能", yours: "你的，適用於所有地方", yoursWhat: "你的規則和技能，每個空間都適用。點開看規則。", rulesN_one: "{{count}} 條規則", rulesN_other: "{{count}} 條規則", skillsN_one: "{{count}} 個技能", skillsN_other: "{{count}} 個技能", placeLabel: "依適用的地方篩選", everywhereHint: "每個工具、每個空間都適用", onlyIn: "只在 {{tools}}", spaceHint: "只在 {{space}} 適用" },
-    tile: { skillGone: "這個技能已經不在了。", backToSkills: "回到技能", ruleGone: "這條規則已經不在了。", backToRules: "回到規則" },
+    tile: { ruleUnreadable: "這個分頁無法讀取你的規則，所以無法顯示這條規則。", skillGone: "這個技能已經不在了。", backToSkills: "回到技能", ruleGone: "這條規則已經不在了。", backToRules: "回到規則" },
     skillList: {
       oldCopy: "這是早先版本的 Wenlan 留下的舊副本。不需要的話，打開後刪除。",
       oldCopyTab: "這是早先版本的 Wenlan 留下的舊副本。不需要的話可以刪除。",
@@ -10265,7 +10265,7 @@ const zhHant = {
       removeManagedCheckFailed: "無法確認這個技能是不是文瀾管理的副本。請再試一次；沒有移除任何內容。",
       removedLine: "已移除 {{name}}",
       removedKeptLine: "已移除 {{name}}。改動過的那份會留在 {{tools}}。",
-      removedFolders: "資料夾：{{folders}}",
+      removedFolders: "移除自：{{folders}}",
       recoveryPendingLine: "文瀾未能完成移除 {{name}}。請用「復原」還原可復原的內容。",
       undoCannotRestore: "{{name}} 已沒有可還原的內容。",
       undoCollision: "{{path}} 已有內容。請移動或重新命名該資料夾，然後再按「復原」。",

@@ -1979,9 +1979,12 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
       return fixture(command, args as Record<string, unknown> | undefined, false);
     });
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={client}><RuleTabView tileKey="team-everyone-h:Shared practice" title="Shared practice" onBackToList={vi.fn()} /></QueryClientProvider>);
-    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the rules every tool gets.");
+    const onBack = vi.fn();
+    render(<QueryClientProvider client={client}><RuleTabView tileKey="team-everyone-h:Shared practice" title="Shared practice" onBackToList={onBack} /></QueryClientProvider>);
+    expect(await screen.findByRole("alert")).toHaveTextContent("This tab can't read your rules, so it can't show this one.");
     expect(screen.queryByText("This rule is no longer here.")).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Back to Rules" }));
+    expect(onBack).toHaveBeenCalledOnce();
   });
 
   // A hosted team's Rules change how the person's rules split: a repeated heading's key, and a short rule's own tile.
@@ -2003,7 +2006,7 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
 
   it("UX-FIND-8: a rule's address whose team Rules cannot be read says it could not load, not that the rule is gone", async () => {
     const onGone = placedRule("shared-h:PR proof", () => { throw new Error("daemon unreachable"); });
-    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load the rules every tool gets.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("This tab can't read your rules, so it can't show this one.");
     expect(onGone).not.toHaveBeenCalled();
   });
 
