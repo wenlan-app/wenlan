@@ -7,7 +7,7 @@ import AiMemoryDialog from "./AiMemoryDialog";
 import { aiToolName, followedAiTools } from "./aiMemoryFollowed";
 
 /** The shared entry row for reviewing what AI tools remember. */
-export default function AiMemoryRow({ onPaste, onOpenMemories }: { onPaste?: () => void; onOpenMemories?: () => void }) {
+export default function AiMemoryRow({ onPaste }: { onPaste?: () => void }) {
   const { t } = useTranslation();
   const queryClient = useQueryClient();
   const [open, setOpen] = useState(false);
@@ -55,7 +55,6 @@ export default function AiMemoryRow({ onPaste, onOpenMemories }: { onPaste?: () 
           </p>
         </div>
         <div className="flex items-center gap-2 ml-3">
-          {onOpenMemories && broughtIn > 0 && <button type="button" onClick={onOpenMemories} className={buttonClass}>{t("sourceAccess.aiMemorySeeMemories")}</button>}
           {!off ? <button type="button" onClick={() => setOpen(true)} aria-label={t("sourceAccess.aiMemoryOpenLabel")} className={buttonClass}>{t("sourceAccess.aiMemoryOpen")}</button>
             : found && aiMemory.data?.ready ? <button type="button" onClick={() => start.mutate()} disabled={start.isPending} aria-label={t("sourceAccess.aiMemoryTurnOnLabel")} className={buttonClass}>{t("sourceAccess.aiMemoryStart")}</button>
             : null}

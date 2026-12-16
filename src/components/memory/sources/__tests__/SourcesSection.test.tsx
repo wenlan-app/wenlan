@@ -203,15 +203,6 @@ describe("SourcesSection", () => {
       expect(screen.getByRole("button", { name: "Add source…" })).toBeInTheDocument();
     });
 
-    it("UX-MEM-10 opens Memories from the row once something came in", async () => {
-      vi.mocked(tauri.listRegisteredSources).mockResolvedValue([folder]);
-      vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(status());
-      const onOpenMemories = vi.fn();
-      render(<SourcesSection onOpenMemories={onOpenMemories} />, { wrapper });
-      fireEvent.click(await screen.findByRole("button", { name: "See memories" }));
-      expect(onOpenMemories).toHaveBeenCalledTimes(1);
-    });
-
     it("UX-MEM-9 the row says reading… while a read runs, and leaves out a stopped tool and its count", async () => {
       vi.mocked(tauri.listRegisteredSources).mockResolvedValue([folder]);
       vi.mocked(tauri.getAiMemoryImport).mockResolvedValueOnce(status({ reading: true }))

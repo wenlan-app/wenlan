@@ -17,6 +17,7 @@ import { getDaemonVersion } from "../../../lib/tauri";
 
 export type SettingsSection =
   | "sources"
+  | "memories"
   | "agents"
   | "intelligence"
   | "diagnostics"
@@ -34,6 +35,7 @@ type SettingsGroupLabelKey =
   | "settings.groups.agents.label"
   | "settings.groups.sync.label"
   | "settings.groups.sources.label"
+  | "settings.groups.memories.label"
   | "settings.groups.team.label"
   | "settings.groups.experiments.label";
 
@@ -45,6 +47,7 @@ type SettingsGroupHintKey =
   | "settings.groups.agents.hint"
   | "settings.groups.sync.hint"
   | "settings.groups.sources.hint"
+  | "settings.groups.memories.hint"
   | "settings.groups.team.hint"
   | "settings.groups.experiments.hint";
 
@@ -144,6 +147,17 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
         <ellipse cx="12" cy="5" rx="9" ry="3" />
         <path d="M3 5v14c0 1.7 4 3 9 3s9-1.3 9-3V5" />
         <path d="M3 12c0 1.7 4 3 9 3s9-1.3 9-3" />
+      </svg>
+    ),
+  },
+  {
+    id: "memories",
+    labelKey: "settings.groups.memories.label",
+    hintKey: "settings.groups.memories.hint",
+    icon: (
+      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M5 3h9l5 5v13H5z" />
+        <path d="M14 3v5h5M8 12h8M8 16h8" />
       </svg>
     ),
   },

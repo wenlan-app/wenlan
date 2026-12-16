@@ -25,3 +25,5 @@
 .memory-note-state, .memory-note-path { color: var(--mem-text-secondary); }
 .memory-note-text { white-space: pre-wrap; }
 .memory-note-text, .memory-note-path { overflow-wrap: anywhere; }
+
+.memory-settings > :is(.memory-list-shell, .memory-sources, .memory-list-notice, .memory-left-out) { width: 100%; min-width: 0; }

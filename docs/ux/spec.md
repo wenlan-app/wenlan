@@ -1294,9 +1294,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 - **UX-MEM-10** `shipped` Memories shows each AI tool's notes as sources and
   Wenlan's one deduplicated copy. Filters cover all memories; each memory shows
   where it comes from. What was left out is shown in counts, never text or names.
-  It opens from "See memories" beside What your AI tools remember in Settings,
-  Sources; there is no tab or sidebar entry for it.
-  原文：選擇卡「Yes, build it as sketched」（2026-12-15 22:51Z，問「Build the Memories view as in the sketch?」）。
+  It is its own page in Settings, right after Sources; that is the only way in.
+  原文：選擇卡「Yes, build it as sketched」（2026-12-15 22:51Z，問「Build the Memories view as in the sketch?」）。「memories can be one tab/page of the setting there」（2026-12-16 04:44Z）。
 
 ## Sharing pages with a team
 

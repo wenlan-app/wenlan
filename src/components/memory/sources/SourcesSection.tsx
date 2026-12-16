@@ -20,7 +20,7 @@ import { isWebBuild } from "../../../web/runtime";
 
 /** `onQuickChats`: where the quick paste of what an AI remembers is offered
  *  under past AI chats, as on home. */
-export default function SourcesSection({ onQuickChats, onOpenMemories }: { onQuickChats?: () => void; onOpenMemories?: () => void } = {}) {
+export default function SourcesSection({ onQuickChats }: { onQuickChats?: () => void } = {}) {
   const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -115,7 +115,7 @@ export default function SourcesSection({ onQuickChats, onOpenMemories }: { onQui
               {t("settings.sources.addFirst")}
             </Button>
           </div>
-          <AiMemoryRow onPaste={onQuickChats} onOpenMemories={onOpenMemories} />
+          <AiMemoryRow onPaste={onQuickChats} />
         </div>
       ) : (
         <div className="space-y-2">
@@ -263,7 +263,7 @@ export default function SourcesSection({ onQuickChats, onOpenMemories }: { onQui
               </div>
             );
           })}
-          <AiMemoryRow onPaste={onQuickChats} onOpenMemories={onOpenMemories} />
+          <AiMemoryRow onPaste={onQuickChats} />
           <button
             onClick={() => setDialogOpen(true)}
             className="inline-flex w-full items-center justify-center gap-1.5 rounded-[var(--mem-radius-lg)] border border-dashed border-[var(--mem-border)] py-2 text-xs text-[var(--mem-text-tertiary)] hover:border-[var(--mem-accent-indigo)] hover:text-[var(--mem-accent-indigo)] transition-colors"

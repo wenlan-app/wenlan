@@ -131,7 +131,7 @@ vi.mock("./PairingApprovalDialog", async () => {
 });
 vi.mock("./RemoteAccessNotifier", () => ({ default: () => <div data-testid="remote-access-notifier" /> }));
 vi.mock("./IdentityDetail", () => ({ default: () => <div /> }));
-vi.mock("./MemoryStream", () => ({ default: ({ toolbarActions, filterControls, filter = "", onFilterChange, memories = [] }: { toolbarActions?: import("react").ReactNode; filterControls?: import("react").ReactNode; filter?: string; onFilterChange?: (value: string) => void; memories?: unknown[] }) => <div><h2>Memories</h2><input aria-label="Memory search" value={filter} onChange={(event) => onFilterChange?.(event.target.value)} />{memories.length ? <p>Memory rows</p> : <p>No memories yet.</p>}{toolbarActions}{filterControls}</div> }));
+vi.mock("./MemoryStream", () => ({ default: ({ toolbarActions, filterControls, filter = "", onFilterChange, memories = [] }: { toolbarActions?: import("react").ReactNode; filterControls?: import("react").ReactNode; filter?: string; onFilterChange?: (value: string) => void; memories?: unknown[] }) => <div><input aria-label="Memory search" value={filter} onChange={(event) => onFilterChange?.(event.target.value)} />{memories.length ? <p>Memory rows</p> : <p>No memories yet.</p>}{toolbarActions}{filterControls}</div> }));
 vi.mock("./AtlasView", () => ({
   default: (props: {
     onBack?: () => void;
@@ -188,11 +188,12 @@ vi.mock("./PageDetail", () => ({
 }));
 vi.mock("./DistillReviewPanel", () => ({ default: () => <div /> }));
 vi.mock("./SettingsPage", () => ({
-  default: (props: { onSetupAgent?: () => void; onImport?: () => void; section?: string; onBack?: () => void }) => (
+  default: (props: { onSetupAgent?: () => void; onImport?: () => void; section?: string; onBack?: () => void; memories?: import("react").ReactNode }) => (
     <div data-testid="settings-page" data-section={props.section}>
       <button type="button" onClick={props.onSetupAgent}>Connect agent</button>
       <button type="button" onClick={props.onBack}>Settings back</button>
       <button type="button" onClick={props.onImport}>Settings import</button>
+      {props.section === "memories" && <><h1>Memories</h1>{props.memories}</>}
     </div>
   ),
 }));
@@ -569,7 +570,7 @@ describe("Main search", () => {
     vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [{ tool: "codex", memories: 3 }], ready: true, import: { at: 1, last_at: 1, counts: {} as never, by_tool: [], brought_in: [{ tool: "codex", memories: 3 }], stopped: [] } });
     vi.mocked(getAiMemorySources).mockResolvedValue({ tools: [{ tool: "codex", tool_name: "Codex", folder: "/notes", only: 3 }], memories: { one: ["codex"] }, both: 2, held: 1, left_out: [] });
     vi.mocked(listMemoriesRich).mockClear();
-    renderMain({ initialView: { kind: "stream" } });
+    renderMain({ initialView: { kind: "settings", section: "memories" } });
     await screen.findByRole("button", { name: "In both tools (2)" });
     for (const [label, count, held, noted] of [["In both tools (2)", 2, false, "several"], ["Only Codex (3)", 3, false, { only: "codex" }], ["On hold (1)", 1, true, undefined]] as const) {
       fireEvent.click(screen.getByRole("button", { name: label }));
@@ -581,7 +582,7 @@ describe("Main search", () => {
     vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [{ tool: "codex", memories: 3 }], ready: true, import: { at: 1, last_at: 1, counts: {} as never, by_tool: [], brought_in: [{ tool: "codex", memories: 3 }], stopped: [] } });
     vi.mocked(getAiMemorySources).mockResolvedValue({ tools: [{ tool: "codex", tool_name: "Codex", folder: "/notes", only: 3 }], memories: { one: ["codex"] }, both: 2, held: 0, left_out: [] });
     vi.mocked(listMemoriesRich).mockResolvedValue([{ source_id: "one" }] as never);
-    const { queryClient } = renderMain({ initialView: { kind: "stream" } });
+    const { queryClient } = renderMain({ initialView: { kind: "settings", section: "memories" } });
     fireEvent.click(await screen.findByRole("button", { name: "In both tools (2)" }));
     vi.mocked(getAiMemorySources).mockResolvedValue({ tools: [{ tool: "codex", tool_name: "Codex", folder: "/notes", only: 3 }], memories: { one: ["codex"] }, both: 0, held: 0, left_out: [] });
     await queryClient.invalidateQueries({ queryKey: ["memories", "sources"] });
@@ -592,7 +593,7 @@ describe("Main search", () => {
 
   it("UX-MEM-10 searches all memories instead of the newest 200", async () => {
     vi.mocked(listMemoriesRich).mockClear().mockResolvedValue([{ source_id: "older" }] as never);
-    renderMain({ initialView: { kind: "stream" } });
+    renderMain({ initialView: { kind: "settings", section: "memories" } });
     fireEvent.change(screen.getByLabelText("Memory search"), { target: { value: "older" } });
     await waitFor(() => expect(listMemoriesRich).toHaveBeenCalledWith(undefined, undefined, undefined, Number.MAX_SAFE_INTEGER));
   });
@@ -892,8 +893,10 @@ describe("Main search", () => {
     expect(screen.getByTestId("import-view")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Finish import" }));
     expect(screen.getByRole("heading", { name: "Memories" })).toBeVisible();
-    expect(screen.getByRole("complementary")).toHaveAttribute("data-active", "memories");
-    await user.click(screen.getByRole("button", { name: "Open home" }));
+    expect(screen.getByTestId("settings-page")).toHaveAttribute("data-section", "memories");
+    await user.click(screen.getByRole("button", { name: "Settings back" }));
+    expect(screen.getByTestId("settings-page")).toHaveAttribute("data-section", "general");
+    await user.click(screen.getByRole("button", { name: "Settings back" }));
     expect(screen.getByTestId("pages-overview")).toBeVisible();
   });
 
