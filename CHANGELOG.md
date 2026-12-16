@@ -1,5 +1,21 @@
 # Changelog
 
+## [0.23.5](https://github.com/wenlan-app/wenlan/compare/v0.23.4...v0.23.5) (2026-12-16)
+
+
+### Features
+
+* **memory:** an AI tool can read a memory whole and its tool's original note ([#1743](https://github.com/wenlan-app/wenlan/issues/1743)) ([680b6ce](https://github.com/wenlan-app/wenlan/commit/680b6ce6014dcccaae9bb8a309976a4463df07a7))
+* **skills:** a skill tile shows its name and one line, like the other tabs' entries ([#1748](https://github.com/wenlan-app/wenlan/issues/1748)) ([711e5e3](https://github.com/wenlan-app/wenlan/commit/711e5e345d51f15eb6b436ed8bf4efbaf5fa1497))
+* **skills:** answer an AI tool's waiting skill on its card ([#1754](https://github.com/wenlan-app/wenlan/issues/1754)) ([edaa25a](https://github.com/wenlan-app/wenlan/commit/edaa25a795dfde72700cb53ac0d5be72a89b0ab9))
+* **skills:** open a plugin as its own view, each skill once with readable names ([#1742](https://github.com/wenlan-app/wenlan/issues/1742)) ([0e394d0](https://github.com/wenlan-app/wenlan/commit/0e394d06332090a50e48048d147dfe6b6b82ddf6))
+
+
+### Bug Fixes
+
+* **skills:** plugins and connectors show their tools as logos and filter by tool, like skills ([#1751](https://github.com/wenlan-app/wenlan/issues/1751)) ([bdec2d3](https://github.com/wenlan-app/wenlan/commit/bdec2d3fa9cb49c7751c4c432c299ef4532d3a2d))
+* **skills:** the Skills tab starts at its filters and tiles, like Plugins and Connectors ([#1747](https://github.com/wenlan-app/wenlan/issues/1747)) ([c144754](https://github.com/wenlan-app/wenlan/commit/c14475498f6fbd015c3cb3749277aeea05092ee2))
+
 ## [0.23.4](https://github.com/wenlan-app/wenlan/compare/v0.23.3...v0.23.4) (2026-12-15)
 
 
