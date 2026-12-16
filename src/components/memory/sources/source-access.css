@@ -89,10 +89,20 @@
 .source-ai-memory h3 { margin:0; font-size:12px; font-weight:500; color:var(--mem-text-tertiary); }
 .source-ai-memory p { margin:0; }
 .source-ai-memory-row { display:flex; align-self:stretch; align-items:center; gap:12px; font-size:13px; color:var(--mem-text-secondary); }
+.source-ai-memory-row:has(> .basis-full) { flex-wrap:wrap; }
 /* One tool's row and its question: as wide as the dialog, not as its words,
    so the rows' buttons line up (a block here shrank to its text). */
+.source-dialog:has(.source-ai-memory-tool) { width:520px; }
 .source-ai-memory-tool { display:flex; flex-direction:column; align-self:stretch; gap:8px; }
 /* The row's words wrap; its buttons keep one line, so every tool's button looks the same. */
 .source-ai-memory-row > span { flex:1 1 auto; min-width:0; }
 .source-ai-memory-row > button { flex:none; white-space:nowrap; }
 .source-ai-memory-row > .page-info-source-button { flex:1; white-space:normal; }
+
+.source-ai-memory-tool .source-ai-memory-row { flex-wrap:wrap; }
+/* A long line wraps beside its buttons; the buttons stay on one row. */
+.source-ai-memory-tool .source-ai-memory-row > span { flex-basis:120px; }
+.source-ai-memory-tool .memory-note-path-action { display:contents; }
+.source-ai-memory-tool .memory-note-path-action > button:first-child { flex:none; white-space:nowrap; }
+.source-ai-memory-tool .memory-note-path { flex:1 1 calc(100% - 80px); min-width:0; overflow-wrap:anywhere; }
+.source-ai-memory-tool .memory-note-path, .source-ai-memory-tool .memory-note-path + button, .source-ai-memory-tool .memory-note-path-action > [role="alert"] { order:1; }

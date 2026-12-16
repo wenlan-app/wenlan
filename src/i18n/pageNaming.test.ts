@@ -56,6 +56,13 @@ const KEPT: Record<Rule, Record<string, string>> = {
     "memoryDetail.holdToolPreview": "the AI tool's own note",
     "memoryDetail.holdToolUnknown": "the AI tool's own note",
     "memoryDetail.holdNewer": "the AI tool's own note",
+    "sourceAccess.aiMemoryOpenNotes": "the AI tool's own note",
+    "sourceAccess.aiMemoryLeftOut": "the AI tool's own note",
+    "sourceAccess.notePathOpenTheNote": "the AI tool's own note",
+    "sourceAccess.memoryNoteGone": "the AI tool's own note",
+    "sourceAccess.memoryNoteStart": "the AI tool's own note",
+    "sourceAccess.memoryNoteRefused": "the AI tool's own note",
+    "sourceAccess.memoryNotesFailed": "the AI tool's own note",
   },
   wiki: {
     "repoWiki.docs.notChecked": "names the /wenlan wiki command",

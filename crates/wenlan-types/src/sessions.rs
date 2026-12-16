@@ -10,6 +10,9 @@ use serde::{Deserialize, Serialize};
 /// Header a client sends on a write to name the session it came from.
 pub const SESSION_HEADER: &str = "x-wenlan-session";
 
+/// Sent when a connecting AI tool is handed the rules: nothing was read yet.
+pub const CONNECTING_HEADER: &str = "x-wenlan-connecting";
+
 const MAX_TOOL_LEN: usize = 32;
 const MAX_EXTERNAL_ID_LEN: usize = 128;
 

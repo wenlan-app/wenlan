@@ -1285,6 +1285,16 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     expect(onBackToList).toHaveBeenCalledOnce();
   });
 
+  it("UX-FIND-8: a skill's address whose folder scan fails says it could not load, not that the skill is gone", async () => {
+    const fixture = createOwnerRulesFixture();
+    mountTab("renamed-away", (command, args, clear) => {
+      if (command === "skills_scan_local") throw new Error("daemon unreachable");
+      return fixture(command, args, clear);
+    });
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.queryByText("This skill is no longer here.")).toBeNull();
+  });
+
   it("UX-SKILL-42: an installed skill opens with the person's additions and Remove, which asks first", async () => {
     const owner = createOwnerRulesFixture();
     mountTab("frontend-design", (command, args, clear) => {

@@ -2387,7 +2387,7 @@ mod tests {
         assert!(
             activity.iter().any(|entry| {
                 entry.action == "page_create"
-                    && entry.memory_ids.as_deref() == Some(&outcome.chunk_ids.join(","))
+                    && entry.memory_ids.as_deref() == Some(&std::iter::once(outcome.page_id.clone()).chain(outcome.chunk_ids.iter().cloned()).collect::<Vec<_>>().join(","))
             }),
             "document source-page creation must route through PageWrite and log page_create with chunk provenance, got {activity:?}"
         );

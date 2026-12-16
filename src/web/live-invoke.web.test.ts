@@ -14,6 +14,20 @@ describe("production browser adapter", () => {
     expect(fetch).toHaveBeenCalledWith("/api/config", expect.objectContaining({ method: "GET" }));
   });
 
+  it("reads memory sources and notes as the person", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ notes: [] })));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("get_ai_memory_sources");
+    await liveInvoke("get_memory_notes", { sourceId: "a/b" });
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([url]) => url)).toEqual(["/api/memory/noted-by", "/api/memory/a%2Fb/notes"]);
+    for (const [, init] of calls) {
+      expect(init.method).toBe("GET");
+      expect(new Headers(init.headers).get("x-wenlan-caller")).toBe("person");
+    }
+  });
+
   it("returns the version array for an encoded memory source ID", async () => {
     vi.stubGlobal("__WENLAN_WEB__", true);
     const versions = [{ source_id: "mem/one", title: "Earlier note" }];
@@ -27,6 +41,15 @@ describe("production browser adapter", () => {
       "/api/memory/mem%2Fa%20b/versions",
       expect.objectContaining({ method: "GET" }),
     );
+  });
+
+  it("UX-FIND-8 tells a memory that is gone from one that could not be read", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const answer = (status: number) => vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status })));
+    answer(404);
+    await expect(liveInvoke("get_memory_detail", { sourceId: "mem_gone" })).resolves.toBeNull();
+    answer(500);
+    await expect(liveInvoke("get_memory_detail", { sourceId: "mem_gone" })).rejects.toThrow();
   });
 
   it("stores distinct manual captures with the authored body and returns the chunk count", async () => {

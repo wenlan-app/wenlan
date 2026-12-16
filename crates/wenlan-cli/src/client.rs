@@ -41,7 +41,7 @@ pub(crate) mod recovery;
 pub use lint::origin_host_from_env;
 pub use recovery::{connect_failure_line, is_connect_failure};
 
-const DEFAULT_HOST: &str = "http://127.0.0.1:7878";
+pub(crate) const DEFAULT_HOST: &str = "http://127.0.0.1:7878";
 
 /// Local mirror of the daemon's `SyncStatsResponse` (defined in `wenlan-server`,
 /// which the CLI must not depend on). Typed so envelope drift fails loud rather
@@ -1025,6 +1025,48 @@ impl WenlanClient {
         Ok(())
     }
 
+    /// Pages changed lately, newest first, archived ones included. The daemon
+    /// serves at most 100.
+    pub(crate) async fn recent_page_changes(&self) -> Result<Vec<wenlan_types::PageChange>> {
+        self.get_json("/api/pages/recent-changes?limit=100", true)
+            .await
+    }
+
+    /// A page's versions with their text.
+    pub(crate) async fn page_revisions(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::responses::ListPageRevisionsResponse> {
+        let url = self.team_url(&["api", "pages", id, "revisions"], &[("include", "text")])?;
+        self.team_call(reqwest::Method::GET, url, None).await
+    }
+
+    pub(crate) async fn activities(
+        &self,
+        actions: &str,
+    ) -> Result<Vec<wenlan_types::AgentActivityRow>> {
+        let found: wenlan_types::responses::ActivityResponse = self
+            .get_json(&format!("/api/activities?actions={actions}"), true)
+            .await?;
+        Ok(found.activities)
+    }
+
+    /// Put an archived page back, as the person does in the app.
+    pub(crate) async fn restore_archived_page(
+        &self,
+        id: &str,
+        version: i64,
+    ) -> Result<wenlan_types::responses::RestorePageResponse> {
+        let url = self.team_url(&["api", "pages", id, "restore"], &[])?;
+        self.post_url_as_person(
+            &url,
+            &serde_json::json!({ "expected_version": version }),
+            None,
+            false,
+        )
+        .await
+    }
+
     pub(crate) async fn restore_memory(&self, id: &str) -> Result<bool> {
         anyhow::ensure!(
             self.is_local(),
@@ -1312,7 +1354,8 @@ impl WenlanClient {
         &self,
         request: &wenlan_types::personal_rules::PersonalRuleShowRequest,
     ) -> Result<wenlan_types::personal_rules::PersonalRuleShow> {
-        self.post_json("/api/rules/personal/show", request).await
+        self.post_json("/api/rules/personal/show?read=true", request)
+            .await
     }
 
     pub(crate) async fn personal_rules_overview(
@@ -3009,6 +3052,7 @@ fn build_list_request(
         limit: limit.unwrap_or(100),
         confirmed,
         held,
+        noted_by: None,
     }
 }
 

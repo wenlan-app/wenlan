@@ -68,7 +68,10 @@ pub mod team_library;
 pub mod theme;
 pub mod things;
 pub mod trust_scan;
+pub mod undo;
 pub mod zotero;
+
+pub use undo::undo_code;
 
 // Re-export commonly used types at crate root for convenience.
 pub use brief::*;
@@ -91,11 +94,11 @@ pub use entities::{
 };
 pub use lint::{LintCheckResult, LintQuery, LintReport};
 pub use memory::{
-    ActivityBadge, ActivityKind, AgentActivityRow, AgentConnection, DomainInfo,
-    EnrichmentStatusResponse, EnrichmentStepStatus, HomeStats, IndexedFileInfo, MemoryItem,
-    MemoryStats, MemoryVersionItem, PageChange, PageChangeKind, Profile, RecentActivityItem,
-    RejectionRecord, RetrievalEvent, SearchResult, SessionSnapshot, SnapshotCapture,
-    SnapshotCaptureWithContent, Space, TopMemory, TypeBreakdown,
+    ActivityBadge, ActivityKind, ActivityOpenItem, ActivityOpenKind, AgentActivityRow,
+    AgentConnection, DomainInfo, EnrichmentStatusResponse, EnrichmentStepStatus, HomeStats,
+    IndexedFileInfo, MemoryItem, MemoryStats, MemoryVersionItem, PageChange, PageChangeKind,
+    Profile, RecentActivityItem, RejectionRecord, RetrievalEvent, SearchResult, SessionSnapshot,
+    SnapshotCapture, SnapshotCaptureWithContent, Space, TopMemory, TypeBreakdown,
 };
 pub use memory_type::{MEMORY_TYPE_CAPTURE_DESCRIPTION, MEMORY_TYPE_FILTER_DESCRIPTION};
 pub use narrative::NarrativeResponse;
@@ -408,3 +411,5 @@ pub mod research;
 pub mod research_disputes;
 
 pub mod source_lifecycle;
+
+pub mod receipt;

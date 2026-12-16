@@ -709,6 +709,7 @@ async fn stage_page_revision_card_inner(
         ..Default::default()
     };
     let result = WriteResult {
+        version: None,
         basis_confirm: None,
         id: page.id.clone(),
         attached_to: None,
@@ -1387,6 +1388,7 @@ async fn update_page_db_impl(
     // and yielding is the safe answer.
     const MAX_CAS_ATTEMPTS: usize = 3;
     let no_op = |outcome: WriteOutcome, warnings: Vec<String>| WriteResult {
+        version: None,
         id: page_id.to_string(),
         attached_to: None,
         warnings,
@@ -2158,6 +2160,7 @@ async fn update_page_db_impl(
             // reconstruction. It commits inside the write's own transaction.
             let receipt_response = match retry {
                 Some(_) => Some(serde_json::to_string(&WriteResult {
+                    version: Some(new_version),
                     id: page_id.to_string(),
                     attached_to: None,
                     warnings: write_warnings(&delta_summary, current_version, new_version),
@@ -2428,6 +2431,7 @@ async fn update_page_db_impl(
     };
 
     Ok(WriteResult {
+        version: Some(new_version),
         id: page_id.to_string(),
         attached_to: None,
         warnings,

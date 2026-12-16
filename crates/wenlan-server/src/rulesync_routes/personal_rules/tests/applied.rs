@@ -1612,8 +1612,16 @@ fn ux_chat_19_a_local_proposal_goes_on_by_itself_and_undo_puts_it_back() {
     let told = outcome.told();
     assert!(told.starts_with("Changed your rules in "), "{told}");
     assert!(
-        told.contains(&format!("wenlan rules review {id} undo")),
+        told.ends_with("The person can undo it on the Rules page."),
         "{told}"
+    );
+    assert!(!told.contains("wenlan undo"), "{told}");
+    let code = wenlan_types::undo::undo_code("rules", id, 0);
+    let with_undo = outcome.told_with_undo();
+    assert!(
+        with_undo.matches("wenlan undo").count() == 1
+            && with_undo.contains(&format!("wenlan undo {code}")),
+        "{with_undo}"
     );
     assert!(shared(&f).contains("Say what you changed."));
     // The line is Wenlan's, recorded with the tool's own name, and no card waits.

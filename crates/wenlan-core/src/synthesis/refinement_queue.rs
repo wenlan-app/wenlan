@@ -75,6 +75,7 @@ pub async fn resolve_proposal(
     }
 
     Ok(WriteResult {
+        version: None,
         basis_confirm: None,
         id: id.to_string(),
         attached_to: None,

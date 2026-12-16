@@ -2,7 +2,7 @@
 // A Skills or Rules tile opened as a tab, laid out as a doc page is
 // (UX-SKILL-42, UX-SKILL-19): its name as the title, where it applies, what it
 // says, where it came from, its actions, then its text read as Markdown.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
@@ -15,7 +15,7 @@ import { DetailReadingFrame } from "../DetailLayout";
 import { HELD_SKILLS_KEY, INSTALLED_SKILLS_KEY, LOCAL_SKILLS_KEY, refusalText } from "./FindSkillsView";
 import { skillBodyText } from "./RulesNeedYou";
 import { AutoShareNotice, InstalledParts, KeepOnlyAction, localSkillsByName, localSkillTag, SkillTags, skillOrigin, skillSetByText, toolNames, useInAllTools, usedNoteText, waitingReview, placed } from "./SkillsList";
-import { lockedLine, offerKey, offerRuleEntries, offersTouching, offerTouchLine, ReceivedStateLines, receivedRuleEntries, receivedUpdated, rulesStoreReadable, storeRuleEntries, teamRuleEntries, useReceivedTeamRules, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, ruleLayerText, ruleSetByText, sharedWithTeamText } from "./RulesStoreList";
+import { lockedLine, offerKey, offerRuleEntries, offersTouching, offerTouchLine, ReceivedStateLines, receivedRuleEntries, receivedUpdated, rulesStoreReadable, storeRuleEntries, teamRuleEntries, useReceivedTeamRules, receivedTeamUnreachable, useRulesOverview, useRulesStoreShown, useTeamRuleShare, rulePreview, ruleLayerText, ruleSetByText, sharedWithTeamText } from "./RulesStoreList";
 import { LockCoveredText, teamLockLine, useTeamRuleLocks } from "./TeamRuleLocks";
 import { useOfferDecision } from "./TeamOfferTab";
 import { ReceivedEverywhereSwitch } from "./ReceivedEverywhereSwitch";
@@ -139,14 +139,14 @@ function RemoveSkill({ name, tool, getPlan, onRemoved }: {
 /** A skill, opened as a tab: what it says it does, where it came from, Use in
  *  all tools, the person's additions and Remove, then its text. A skill only
  *  one tool has shows what the scan knows of it, with Use in all tools and Remove. */
-export function SkillTabView(props: { readonly name: string; readonly onBackToList: () => void; readonly onTitle?: (title: string) => void }) {
+export function SkillTabView(props: { readonly name: string; readonly onBackToList: () => void; readonly onGone?: () => void; readonly onTitle?: (title: string) => void }) {
   // A team's skill (UX-SKILL-SHARE-3): read only, or one the owner no longer holds.
-  if (isTeamSkillTile(props.name)) return <TeamSkillTabView tileKey={props.name} onBackToList={props.onBackToList} onTitle={props.onTitle}
+  if (isTeamSkillTile(props.name)) return <TeamSkillTabView tileKey={props.name} onBackToList={props.onBackToList} onTitle={props.onTitle} onGone={props.onGone}
     frame={({ title, chips, description, notes, actions, children }) => <TileFrame title={title} chips={chips} description={description} notes={notes} actions={actions}>{children}</TileFrame>} />;
   return <OwnSkillTabView {...props} />;
 }
 
-function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: string; readonly onBackToList: () => void; readonly onTitle?: (title: string) => void }) {
+function OwnSkillTabView({ name, onBackToList, onTitle, onGone }: { readonly name: string; readonly onBackToList: () => void; readonly onGone?: () => void; readonly onTitle?: (title: string) => void }) {
   const { t, i18n } = useTranslation();
   const held = useQuery({ queryKey: HELD_SKILLS_KEY, queryFn: listHeldSkills, retry: false });
   const skill: HeldSkill | undefined = held.data?.find((item) => item.name === name);
@@ -158,7 +158,10 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
   // The scan also lists a held skill's own folders, so it is read as this only once Wenlan's list is in.
   // Two tools can have the same skill: the tile names every tool with a copy.
   const localSkill = held.isSuccess && !skill ? localSkillsByName((local.data ?? []).filter((item) => item.name === name))[0] : undefined;
-  const gone = held.isSuccess && !skill && !localSkill && !local.isPending;
+  const gone = held.isSuccess && !skill && !localSkill && local.isSuccess;
+  const seen = useRef(false);
+  if ((skill || localSkill) && !held.isFetching && !local.isFetching) seen.current = true;
+  useEffect(() => { if (gone && !held.isFetching && !local.isFetching && !seen.current) onGone?.(); }, [gone, held.isFetching, local.isFetching, onGone]);
   const canUse = rulesRead.hasData && (!rulesSetup || rulesSetup.adopted);
   const source = canUse ? local.data?.find((item) => item.name === name && !item.tooLarge) : undefined;
   const waiting = !!waitingReview(readHealth(review) === "failed" ? undefined : review.data, name);
@@ -199,7 +202,7 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
     );
   }
   if (!skill) return <div className="page-detail tile-tab"><DetailReadingFrame className="page-detail-document">
-    {held.isError ? <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.readFailed")}</p> : <p className="find-skills-muted" role="status">{t("findSkills.opening")}</p>}
+    {held.isError || (held.isSuccess && local.isError) ? <p className="find-skills-note" role="alert">{t("rulesSetup.skillList.readFailed")}</p> : <p className="find-skills-muted" role="status">{t("findSkills.opening")}</p>}
   </DetailReadingFrame></div>;
   const description = read.data?.description ?? skill.description;
   const more = (read.data?.files.length ?? 1) - 1;
@@ -271,7 +274,7 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
  *  from here (UX-RULE-SHARE-1): the actions sit with the tab's other actions,
  *  and the page's notice shows under them, in the tab it came from only, as
  *  it does atop the Rules list. */
-export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile }: { readonly tileKey: string; readonly title: string; readonly onBackToList: () => void; readonly onTitle?: (title: string) => void;
+export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile, onGone }: { readonly tileKey: string; readonly title: string; readonly onBackToList: () => void; readonly onGone?: () => void; readonly onTitle?: (title: string) => void;
   /** Opens another Rules tile as its tab: a team rule's tab opens the offer that changes it. */
   readonly onOpenTile?: (key: string, title: string) => void }) {
   const { t, i18n } = useTranslation();
@@ -308,14 +311,19 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile 
   // A query that is off (a team's side, the example wiki) with nothing cached
   // never loads: that is "not here", not "loading".
   const offer = useOfferDecision(entry?.offer, setDecided);
-  const gone = offerTile
-    ? !shown || (storeKnown && (!showStore || (share.offersSettled && !share.offersFailed && !entry)))
-    : receivedTile
-    ? !shown || (storeKnown && (!showStore || (receivedRead.settled && !receivedRead.failed && !entry)))
-    : teamTile
-    ? !shown || (storeKnown && (!showStore || (share.settled && !share.failed && !entry)))
-    : (overview.isSuccess && !entry) || (overview.isPending && overview.fetchStatus === "idle");
-  const failed = offerTile ? share.offersFailed || setupFailed : receivedTile ? receivedRead.failed || setupFailed : teamTile ? share.failed || setupFailed : overview.isError;
+  const ownTile = !offerTile && !receivedTile && !teamTile;
+  // The hosted team's Rules decide how the person's shared rules split into tiles, so those wait for them.
+  const teamDecides = !ownTile || tileKey.startsWith("shared-");
+  const settled = !shown || !teamDecides || (storeKnown && (!showStore || (offerTile ? share.offersSettled : receivedTile ? receivedRead.settled : share.settled)));
+  // What decides whether the tile exists could not be read: that is "could not load", never "gone".
+  const unread = shown && teamDecides && (setupFailed || (storeKnown && !!setup && !showStore) || (offerTile ? share.offersFailed || share.offersUnread
+    : receivedTile ? receivedRead.failed || receivedTeamUnreachable(received, tileKey, "received-", "-")
+    : share.failed || share.unread));
+  const failed = !entry && (ownTile ? overview.isError || (overview.isSuccess && unread) : unread);
+  const gone = !entry && !failed && settled && (!ownTile || overview.isSuccess || (overview.isPending && overview.fetchStatus === "idle"));
+  const seen = useRef(false);
+  if (entry && !overview.isFetching) seen.current = true;
+  useEffect(() => { if (gone && !overview.isFetching && !seen.current) onGone?.(); }, [gone, overview.isFetching, onGone]);
   const heading = entry ? rulePreview(entry.title) : title;
   const liveTitle = entry ? rulePreview(entry.title) : undefined;
   useEffect(() => { if (liveTitle) onTitle?.(liveTitle); }, [liveTitle]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -325,7 +333,7 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile 
   // says what happened, with its Undo, above the way back.
   const notice = share.noticeIn(tileKey) ?? locks.noticeIn(tileKey);
   // An answered offer leaves the list: the tab says what the answer did, with the way back.
-  if (gone && decided) return <TileGone message={decided} back={t("rulesSetup.tile.backToRules")} onBack={onBackToList} />;
+  if (!entry && decided) return <TileGone message={decided} back={t("rulesSetup.tile.backToRules")} onBack={onBackToList} />;
   if (gone) return <>{notice && <div className="page-detail tile-tab tile-tab-notice"><DetailReadingFrame className="page-detail-document">{notice}</DetailReadingFrame></div>}
     <TileGone message={t("rulesSetup.tile.ruleGone")} back={t("rulesSetup.tile.backToRules")} onBack={onBackToList} /></>;
   if (!entry) return <div className="page-detail tile-tab"><DetailReadingFrame className="page-detail-document">

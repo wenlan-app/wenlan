@@ -911,7 +911,7 @@ pub(super) fn suggest_on(
                     super::personal_rules::discard_plan(setup, &plan.id)?;
                     return Err(WebRefusal::DECLINED.into());
                 }
-                told = Some(outcome.told());
+                told = Some(outcome.told_with_undo());
                 applied = matches!(
                     outcome,
                     super::personal_rules::applied::AiPlanOutcome::Applied { .. }

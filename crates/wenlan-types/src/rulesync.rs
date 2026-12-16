@@ -12,6 +12,10 @@ pub const SYNC_COMMAND: &str = "wenlan rules status --sync";
 pub const TO_REVIEW_COMMAND: &str = "wenlan rules review";
 pub const RESTORE_COMMAND: &str = "wenlan rules restore";
 
+/// How long a skill update, a sent or shared change and a removed skill can
+/// be undone.
+pub const UNDO_KEPT_SECS: u64 = 14 * 24 * 60 * 60;
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct SharedEditWaiting {
     pub id: String,

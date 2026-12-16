@@ -243,7 +243,7 @@ export function useHostTeamRules(showStore: boolean): TeamRulesShared | undefine
  *  `settled` once the team's status (and, when hosting, its Rules) has
  *  answered; `failed` when the Rules could not be read. */
 function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | undefined; hosting: boolean; settled: boolean; failed: boolean; noTeam: boolean;
-  offers: TeamRulesHostProposal[] | undefined; offersSettled: boolean; offersFailed: boolean } {
+  offers: TeamRulesHostProposal[] | undefined; offersSettled: boolean; offersFailed: boolean; unread: boolean; offersUnread: boolean } {
   const host = useTeamStatus({ enabled: showStore });
   // Only the computer that hosts the team keeps its Rules pages; a team
   // managed on a server elsewhere shares from there.
@@ -268,6 +268,9 @@ function useHostTeamRulesState(showStore: boolean): { team: TeamRulesShared | un
     failed: showStore && hosting && shared.isError && shared.data === undefined,
     // The status has answered (now or earlier) and no team is hosted here.
     noTeam: statusSettled && !hosting,
+    // The team's status, or who decides its offers, could not be read: nothing missing here is known to be gone.
+    unread: showStore && host.isError && host.data === undefined,
+    offersUnread: showStore && !hosting && ((host.isError && host.data === undefined) || (memberships.isError && memberships.data === undefined)),
   };
 }
 
@@ -294,6 +297,12 @@ export function useReceivedTeamRules(showStore: boolean): { received: TeamRulesR
     settled: !showStore || query.data !== undefined || query.isError,
     failed: showStore && query.isError && query.data === undefined,
   };
+}
+
+/** The team server this tile's address names (`prefix` up to the address) has
+ *  not answered: its tile missing here is not known to be gone. */
+export function receivedTeamUnreachable(received: TeamRulesReceived | undefined, tileKey: string, prefix: string, after: string): boolean {
+  return (received?.teams ?? []).some((team) => !team.reachable && tileKey.startsWith(`${prefix}${team.url}${after}`));
 }
 
 /** True when the received team Rules hold at least one rule tile. */
@@ -1052,7 +1061,7 @@ export function useTeamRuleShare(showStore: boolean) {
     onShare={(space) => share(sharing.from, sharing.heading, sharing.text, space, sharing.team)} /> : null;
   /** The notice in a rule's tab: only the tab it came from shows it. */
   const noticeIn = (tileKey: string): ReactNode => notice?.from === tileKey ? noticeView : null;
-  return { team, settled: host.settled, failed: host.failed, offers: host.offers, offersSettled: host.offersSettled, offersFailed: host.offersFailed,
+  return { team, settled: host.settled, failed: host.failed, offers: host.offers, offersSettled: host.offersSettled, offersFailed: host.offersFailed, unread: host.unread, offersUnread: host.offersUnread,
     actionsFor, noticeView, noticeIn, dialog, clearNotice: () => setNotice(null) };
 }
 

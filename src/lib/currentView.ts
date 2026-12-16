@@ -8,7 +8,7 @@ import type { IndexedFileInfo } from "./tauri";
 
 // A Record, so a new Settings section that is not listed here fails the type check.
 const SETTINGS_SECTION_SET: Record<SettingsSection, true> = {
-  sources: true, agents: true, intelligence: true, diagnostics: true, general: true,
+  sources: true, memories: true, agents: true, intelligence: true, diagnostics: true, general: true,
   appearance: true, sync: true, team: true, experiments: true,
 };
 const SETTINGS_SECTIONS = Object.keys(SETTINGS_SECTION_SET) as SettingsSection[];
@@ -105,8 +105,6 @@ export function storableView(view: View, draftId?: string): View {
     case "sources":
     case "skills":
     case "home":
-    case "recaps":
-    case "stream":
     case "connect-agent":
       return { kind: view.kind };
   }
@@ -215,8 +213,6 @@ function parse(raw: unknown): View | null {
     case "sources":
     case "skills":
     case "home":
-    case "recaps":
-    case "stream":
     case "connect-agent":
       return { kind: value.kind } as View;
     default:

@@ -10,6 +10,11 @@ pub enum OpenTarget {
     Review,
     Search,
     Capture,
+    Activity,
+    Skills,
+    Memory(String),
+    Skill(String),
+    Rule(String),
 }
 
 impl std::str::FromStr for OpenTarget {
@@ -19,12 +24,34 @@ impl std::str::FromStr for OpenTarget {
             "review" => Ok(Self::Review),
             "search" => Ok(Self::Search),
             "capture" => Ok(Self::Capture),
-            _ => match value.strip_prefix("page/") {
-                Some(id) if valid_page_id(id) => Ok(Self::Page(id.to_owned())),
-                _ => Err("expected page/<id>, review, search, or capture; page IDs use 1–128 ASCII letters, numbers, '.', '_' or '-'".into()),
+            "activity" => Ok(Self::Activity),
+            "skills" => Ok(Self::Skills),
+            _ => match value.split_once('/') {
+                Some(("page", id)) if valid_page_id(id) => Ok(Self::Page(id.to_owned())),
+                Some(("memory", id)) if valid_page_id(id) => Ok(Self::Memory(id.to_owned())),
+                Some(("skill", name)) if valid_name(name) => Ok(Self::Skill(name.to_owned())),
+                Some(("rule", key)) if valid_name(key) => Ok(Self::Rule(key.to_owned())),
+                _ => Err("expected page/<id>, memory/<id>, skill/<name>, rule/<key>, review, search, capture, activity, or skills; IDs use 1–128 ASCII letters, numbers, '.', '_' or '-'; names and keys are 1–512 characters on one line".into()),
             },
         }
     }
+}
+fn valid_name(value: &str) -> bool {
+    let len = value.encode_utf16().count();
+    (1..=512).contains(&len) && !value.chars().any(char::is_control)
+}
+
+fn encode_fragment(value: &str) -> String {
+    use std::fmt::Write;
+    let mut encoded = String::new();
+    for byte in value.bytes() {
+        if byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'.' | b'_' | b'~') {
+            encoded.push(char::from(byte));
+        } else {
+            write!(encoded, "%{byte:02X}").expect("writing to a string cannot fail");
+        }
+    }
+    encoded
 }
 /// A page id as it may appear in an address: 1-128 ASCII letters, digits,
 /// '.', '_' or '-'. Nothing in it needs escaping.
@@ -45,6 +72,12 @@ impl OpenTarget {
             Self::Review => "#/review".into(),
             Self::Search => "#/search".into(),
             Self::Capture => "#/capture".into(),
+            Self::Activity => "#/activity".into(),
+            Self::Skills => "#/skills".into(),
+            Self::Memory(id) if valid_page_id(id) => format!("#/memory/{id}"),
+            Self::Skill(name) if valid_name(name) => format!("#/skill/{}", encode_fragment(name)),
+            Self::Rule(key) if valid_name(key) => format!("#/rule/{}", encode_fragment(key)),
+            Self::Memory(_) | Self::Skill(_) | Self::Rule(_) => String::new(),
         }
     }
 }
@@ -224,13 +257,18 @@ mod tests {
     }
 
     #[test]
-    fn target_parsing_and_url_fragments() {
+    fn ux_cli_17_target_parsing_and_url_fragments() {
         use super::*;
         for (input, fragment) in [
             ("page/abc-1_.", "#/page/abc-1_."),
             ("review", "#/review"),
             ("search", "#/search"),
             ("capture", "#/capture"),
+            ("activity", "#/activity"),
+            ("skills", "#/skills"),
+            ("memory/abc-1", "#/memory/abc-1"),
+            ("skill/a/b", "#/skill/a%2Fb"),
+            ("rule/a :\"%中文", "#/rule/a%20%3A%22%25%E4%B8%AD%E6%96%87"),
         ] {
             let target: OpenTarget = input.parse().unwrap();
             assert_eq!(
@@ -248,13 +286,30 @@ mod tests {
             "page/a?b",
             "page/é",
             "other",
+            "memory/a/b",
+            "skill/",
+            "rule/a\n",
             &format!("page/{}", "a".repeat(129)),
+            &format!("skill/{}", "😀".repeat(257)),
         ] {
             assert!(invalid.parse::<OpenTarget>().is_err(), "{invalid}");
         }
         assert!(format!("page/{}", "a".repeat(128))
             .parse::<OpenTarget>()
             .is_ok());
+        assert!(format!("skill/{}", "😀".repeat(256))
+            .parse::<OpenTarget>()
+            .is_ok());
+        for target in [
+            OpenTarget::Memory("a/b".into()),
+            OpenTarget::Skill("\n".into()),
+            OpenTarget::Rule(String::new()),
+        ] {
+            assert_eq!(
+                browser_url("http://localhost", Some(&target)),
+                "http://localhost/"
+            );
+        }
         // Built directly, a bad id never reaches the address: Home opens.
         let unparsed = OpenTarget::Page("\"><script>".into());
         assert_eq!(

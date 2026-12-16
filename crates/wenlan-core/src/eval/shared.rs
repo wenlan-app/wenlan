@@ -2761,7 +2761,7 @@ mod tests {
             activity.iter().any(|a| {
                 a.action == "page_create"
                     && a.memory_ids.as_deref()
-                        == Some("mem-eval-pagewrite-a,mem-eval-pagewrite-b,mem-eval-pagewrite-c")
+                        == Some(format!("{page_id},mem-eval-pagewrite-a,mem-eval-pagewrite-b,mem-eval-pagewrite-c").as_str())
             }),
             "expected PageWrite page_create provenance row, got: {activity:?}"
         );

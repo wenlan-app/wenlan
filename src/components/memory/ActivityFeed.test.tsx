@@ -12,9 +12,11 @@ const agentsMock = vi.hoisted(() => vi.fn());
 // The Now section mounts inside the feed and reads get_activity. Mock plumbing
 // only: no assertion in this file changes.
 const getActivityMock = vi.hoisted(() => vi.fn());
+const heldSkillsMock = vi.hoisted(() => vi.fn());
 
 vi.mock("../../lib/tauri", () => ({
   getActivity: getActivityMock,
+  listHeldSkills: heldSkillsMock,
   distillReview: vi.fn().mockResolvedValue({ pending: [], orphan_topics: [] }),
   listRefinements: vi.fn().mockResolvedValue({ proposals: [] }),
   listAgentActivity: activityMock,
@@ -46,13 +48,14 @@ const activity = (item: Partial<AgentActivityItem>): AgentActivityItem => ({
   query: item.query ?? null,
   detail: item.detail ?? null,
   memory_titles: item.memory_titles ?? [],
+  opens: item.opens,
 });
 
-function renderActivityFeed(onOpenReview?: () => void) {
+function renderActivityFeed(onOpenReview?: () => void, props: Partial<React.ComponentProps<typeof ActivityFeed>> = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return render(
     <QueryClientProvider client={queryClient}>
-      <ActivityFeed onNavigateMemory={vi.fn()} onOpenReview={onOpenReview} />
+      <ActivityFeed onNavigateMemory={vi.fn()} onOpenReview={onOpenReview} {...props} />
     </QueryClientProvider>,
   );
 }
@@ -61,6 +64,8 @@ describe("ActivityFeed i18n", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     activityMock.mockReset();
+    heldSkillsMock.mockReset();
+    heldSkillsMock.mockResolvedValue([]);
     getActivityMock.mockResolvedValue({
       state: "up_to_date",
       last_activity_at: null,
@@ -212,8 +217,148 @@ describe("ActivityFeed i18n", () => {
 
     renderActivityFeed();
 
-    expect(await screen.findByText("使用了「How I work」中的一條規則")).toBeInTheDocument();
+    expect(await screen.findByText("讀取了「How I work」中的規則")).toBeInTheDocument();
     expect(screen.queryByText(/spc_|rule_id|skill_read|\{/)).not.toBeInTheDocument();
+  });
+
+  it("UX-FIND-9 opens only daemon-addressed memories, pages and Rules", async () => {
+    await i18n.changeLanguage("en");
+    const onNavigateMemory = vi.fn();
+    const onOpenPage = vi.fn();
+    const onOpenRules = vi.fn();
+    activityMock.mockResolvedValue([
+      activity({ id: 1, action: "store", memory_ids: "legacy-memory", memory_titles: ["Open note"], opens: [{ kind: "memory", id: "mem-1", title: "Open note" }] }),
+      activity({ id: 2, action: "page_create", detail: 'created "New page" from 1 memory', opens: [{ kind: "page", id: "page-1", title: "New page" }] }),
+      activity({ id: 3, action: "page_read", detail: JSON.stringify({ page_title: "Read page" }), opens: [{ kind: "page", id: "page-2", title: "Read page" }] }),
+      activity({ id: 4, action: "skill_read", detail: JSON.stringify({ page_title: "Read rules" }), opens: [{ kind: "page", id: "page-3", title: "Read rules" }] }),
+      activity({ id: 5, action: "skill_reported", detail: JSON.stringify({ page_title: "Reported rules" }), opens: [{ kind: "page", id: "page-4", title: "Reported rules" }] }),
+      activity({ id: 6, action: "personal_rules_read", detail: JSON.stringify({ layer: "personal" }) }),
+      activity({ id: 7, action: "page_attach", opens: [{ kind: "page", id: "page-5", title: "Attached page" }] }),
+    ]);
+
+    renderActivityFeed(undefined, { onNavigateMemory, onOpenPage, onOpenRules });
+
+    await userEvent.click(await screen.findByRole("button", { name: "Open note" }));
+    await userEvent.click(screen.getByRole("button", { name: /New page/ }));
+    await userEvent.click(screen.getByRole("button", { name: /read “Read page”/i }));
+    await userEvent.click(screen.getByRole("button", { name: /read rules from “Read rules”/i }));
+    await userEvent.click(screen.getByRole("button", { name: /Reported rules/ }));
+    await userEvent.click(screen.getByRole("button", { name: /read your rules/i }));
+    await userEvent.click(screen.getByRole("button", { name: /added to an existing page/i }));
+
+    expect(onNavigateMemory).toHaveBeenCalledExactlyOnceWith("mem-1");
+    expect(onOpenPage.mock.calls).toEqual([["page-1"], ["page-2"], ["page-3"], ["page-4"], ["page-5"]]);
+    expect(onOpenRules).toHaveBeenCalledOnce();
+    expect(screen.getAllByRole("button", { name: "Open note" })).toHaveLength(1);
+  });
+
+  it("UX-FIND-9 keeps separate memory opens when their titles match", async () => {
+    const onNavigateMemory = vi.fn();
+    activityMock.mockResolvedValue([
+      activity({
+        id: 1,
+        action: "store",
+        memory_titles: ["Same title", "Same title", "No address"],
+        opens: [
+          { kind: "memory", id: "mem-1", title: "Same title" },
+          { kind: "memory", id: "mem-2", title: "Same title" },
+        ],
+      }),
+    ]);
+
+    renderActivityFeed(undefined, { onNavigateMemory });
+
+    const chips = await screen.findAllByRole("button", { name: "Same title" });
+    expect(chips).toHaveLength(2);
+    expect(screen.getByText("No address").closest("button")).toBeNull();
+    await userEvent.click(chips[0]);
+    await userEvent.click(chips[1]);
+    expect(onNavigateMemory.mock.calls).toEqual([["mem-1"], ["mem-2"]]);
+  });
+
+  it("UX-FIND-9 keeps unavailable addresses plain", async () => {
+    await i18n.changeLanguage("en");
+    const onOpenSkill = vi.fn();
+    const onOpenPage = vi.fn();
+    activityMock.mockResolvedValue([
+      activity({ id: 1, action: "store", memory_titles: ["No address"] }),
+      activity({ id: 2, action: "page_grow", detail: 'grew "Gone page"', opens: [{ kind: "memory", id: "mem-old", title: "Old source" }] }),
+      activity({ id: 4, action: "page_update", detail: "title=Fallback page, sources=2" }),
+      activity({ id: 3, action: "held_skill_read", detail: JSON.stringify({ skill_name: "orca-cli" }) }),
+    ]);
+
+    renderActivityFeed(undefined, { onOpenSkill, onOpenPage });
+
+    const skillText = await screen.findByText(/the skill “orca-cli”/i);
+    expect(skillText.closest("button")).toBeNull();
+    expect(screen.getByText("No address").closest("button")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Gone page/ })).toBeNull();
+    expect(screen.getByText(/grew a page/i).closest("button")).toBeNull();
+    expect(screen.getByText("Fallback page").closest("button")).toBeNull();
+    expect(heldSkillsMock).toHaveBeenCalledOnce();
+    expect(onOpenSkill).not.toHaveBeenCalled();
+  });
+
+  it("UX-FIND-9 opens a held skill only while it is held", async () => {
+    await i18n.changeLanguage("en");
+    const onOpenSkill = vi.fn();
+    heldSkillsMock.mockResolvedValue([{ name: "orca-cli" }]);
+    activityMock.mockResolvedValue([
+      activity({ id: 1, action: "held_skill_read", detail: JSON.stringify({ skill_name: "orca-cli" }) }),
+    ]);
+
+    renderActivityFeed(undefined, { onOpenSkill });
+
+    await userEvent.click(await screen.findByRole("button", { name: /the skill “orca-cli”/i }));
+    expect(onOpenSkill).toHaveBeenCalledExactlyOnceWith("orca-cli");
+  });
+
+  it("UX-FIND-9 folds adjacent reads by the same tool", async () => {
+    await i18n.changeLanguage("en");
+    const now = Math.floor(Date.now() / 1000);
+    activityMock.mockResolvedValue([
+      activity({ id: 1, timestamp: now - 30, action: "page_read", agent_name: "codex", detail: JSON.stringify({ page_title: "Same page" }), opens: [{ kind: "page", id: "page-1", title: "Same page" }] }),
+      activity({ id: 2, timestamp: now - 10, action: "page_read", agent_name: "codex", detail: JSON.stringify({ page_title: "Same page" }), opens: [{ kind: "page", id: "page-1", title: "Same page" }] }),
+      activity({ id: 3, timestamp: now - 5, action: "page_read", agent_name: "claude-code", detail: JSON.stringify({ page_title: "Same page" }), opens: [{ kind: "page", id: "page-1", title: "Same page" }] }),
+    ]);
+
+    renderActivityFeed();
+
+    expect(await screen.findAllByText(/read “Same page”/i)).toHaveLength(2);
+  });
+
+  it("UX-FIND-9 folds back-to-back reads of the personal rules", async () => {
+    await i18n.changeLanguage("en");
+    const now = Math.floor(Date.now() / 1000);
+    activityMock.mockResolvedValue([
+      activity({ id: 1, timestamp: now - 30, action: "personal_rules_read", detail: JSON.stringify({ layer: { kind: "shared" } }) }),
+      activity({ id: 2, timestamp: now - 20, action: "personal_rules_read", detail: JSON.stringify({ layer: { kind: "shared" } }) }),
+      activity({ id: 3, timestamp: now - 10, action: "personal_rules_read", detail: JSON.stringify({ layer: { kind: "tool", tool: "codex" } }) }),
+    ]);
+
+    renderActivityFeed(undefined, { onOpenRules: vi.fn() });
+
+    expect(await screen.findAllByRole("button", { name: "Read your rules" })).toHaveLength(1);
+  });
+
+  it.each([
+    { language: "en", label: "Rules read", sentence: "Read rules from “A rule page”" },
+    { language: "zh-Hans", label: "读取规则", sentence: "读取了「A rule page」中的规则" },
+    { language: "zh-Hant", label: "讀取規則", sentence: "讀取了「A rule page」中的規則" },
+  ])("UX-FIND-9 uses localized plain words for a rules read in $language", async ({ language, label, sentence }) => {
+    await i18n.changeLanguage(language);
+    const onOpenPage = vi.fn();
+    activityMock.mockResolvedValue([
+      activity({ id: 1, action: "skill_read", detail: JSON.stringify({ page_title: "A rule page" }), opens: [{ kind: "page", id: "page-1", title: "A rule page" }] }),
+      activity({ id: 2, action: "personal_rules_read" }),
+      activity({ id: 3, action: "store" }),
+    ]);
+
+    renderActivityFeed(undefined, { onOpenPage });
+
+    expect(await screen.findAllByRole("option", { name: label })).toHaveLength(1);
+    expect(screen.getByRole("button", { name: sentence })).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/skill_read|rule_id|"layer"|\{/);
   });
 
   it("lists one tool once in the agent filter, whatever session id its name carries", async () => {

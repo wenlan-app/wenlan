@@ -46,7 +46,7 @@ const COPIED_FORMAT: u32 = 1;
 const AREA: &str = "skills-removed";
 const HELD: &str = "held";
 /// How long a removal can be undone.
-const KEPT_FOR_SECS: u64 = 14 * 24 * 60 * 60;
+const KEPT_FOR_SECS: u64 = wenlan_types::rulesync::UNDO_KEPT_SECS;
 /// The record now holds paths and the names of held bytes, not the skill;
 /// only removals an earlier Wenlan copied in can make it large. Wenlan reads
 /// no private file over 32 MiB back, so it never writes one.

@@ -411,6 +411,92 @@ fn show(format: ResolvedFormat, quiet: bool, text: &str) -> Result<()> {
     Ok(())
 }
 
+fn caller_host(caller: &Caller) -> &str {
+    caller
+        .host
+        .as_deref()
+        .unwrap_or(crate::client::DEFAULT_HOST)
+}
+
+/// The code in the Undo line a tool's reply ends with, if it has one.
+fn undo_code_in(text: &str) -> Option<String> {
+    let line = text.lines().rev().find(|line| line.starts_with("Undo "))?;
+    line.rsplit_once(" undo ")
+        .map(|(_, code)| code.trim().to_owned())
+}
+
+pub(super) fn page_receipt(
+    caller: &Caller,
+    id: &str,
+    title: &str,
+    action: &str,
+    before: Option<&str>,
+    scope: Option<String>,
+) -> String {
+    let mut item = wenlan_types::receipt::page_saved(
+        id,
+        title,
+        Some(action),
+        scope,
+        false,
+        "Terminal",
+        &super::receipt::opener(caller_host(caller)),
+    );
+    item.before = before.map(str::to_owned);
+    super::receipt::text(vec![item])
+}
+
+fn write_receipt(text: &str, card: Option<wenlan_types::receipt::UpdatedCard>) -> String {
+    let mut out = card
+        .map(|card| super::receipt::text(card.items))
+        .unwrap_or_else(|| written_line(text));
+    if out == text {
+        return out;
+    }
+    let count = |value: &str| value.split_whitespace().next()?.parse::<usize>().ok();
+    let held = ["\nsentence_proposals: ", "\nedits_not_applied: "]
+        .iter()
+        .any(|field| text.contains(field));
+    if held && text.starts_with("Page unchanged") {
+        out = "Nothing changed yet.".into();
+    }
+    for line in text
+        .lines()
+        .take_while(|line| !line.starts_with("Wenlan · "))
+    {
+        if let Some(warning) = line.strip_prefix("warning: ") {
+            // The edits themselves are listed below.
+            if text.contains("\nedits_not_applied: ")
+                && warning.contains("were not applied because they touch the person's sentences")
+            {
+                continue;
+            }
+            out.push_str(&format!("\nWarning: {}", super::skills::one_line(warning)));
+        } else if let Some(n) = line.strip_prefix("sentence_proposals: ").and_then(count) {
+            out.push_str(&format!("\nSentence changes waiting for your OK: {n}."));
+        } else if let Some(n) = line.strip_prefix("edits_not_applied: ").and_then(count) {
+            out.push_str(&format!(
+                "\nChanges not applied: {n}. Your sentences were kept."
+            ));
+        } else if line.starts_with("- kept ") {
+            let detail = line
+                .rsplit_once("; waits for the person as proposal ")
+                .map_or_else(
+                    || {
+                        line.replace(
+                            "; dropped: a rewording is never proposed",
+                            ". Rewordings are left out.",
+                        )
+                    },
+                    |(edit, _)| format!("{edit}. Waiting for your OK."),
+                );
+            out.push('\n');
+            out.push_str(&super::skills::one_line(&detail));
+        }
+    }
+    out
+}
+
 pub fn run_pages(
     action: PageToolAction,
     caller: &Caller,
@@ -464,9 +550,9 @@ pub fn run_pages(
                     }
                 }
             }
-            let text = session.call_text("write_page", arguments)?;
+            let (text, card) = session.call_text_and_card("write_page", arguments)?;
             match format {
-                ResolvedFormat::Table => show(format, quiet, &written_line(&text))?,
+                ResolvedFormat::Table => show(format, quiet, &write_receipt(&text, card))?,
                 ResolvedFormat::Json => show(format, quiet, &text)?,
             }
         }
@@ -477,7 +563,27 @@ pub fn run_pages(
                 "rename_page",
                 json!({ "page_id": id, "title": title, "expected_version": version_of(&current)? }),
             )?;
-            show(format, quiet, &text)?;
+            if !quiet && format == ResolvedFormat::Table && title.trim() != title_of(&current) {
+                println!(
+                    "{}",
+                    page_receipt(
+                        caller,
+                        &id,
+                        title.trim(),
+                        "renamed",
+                        Some(title_of(&current)),
+                        None
+                    )
+                );
+                // Only the part after the title can contain link counts.
+                if let Some((_, details)) = text.rsplit_once("\" (version ") {
+                    if let Some((_, extra)) = details.rsplit_once("). Other pages ") {
+                        println!("Other pages {}", extra.lines().next().unwrap_or_default());
+                    }
+                }
+            } else {
+                show(format, quiet, &text)?;
+            }
         }
         PageToolAction::Delete { page, yes } => {
             let id = resolve_page(&mut session, caller, &page)?;
@@ -493,7 +599,32 @@ pub fn run_pages(
                 return Ok(());
             }
             let text = session.call_text("delete_page", json!({ "page_id": id }))?;
-            show(format, quiet, &text)?;
+            if !quiet
+                && format == ResolvedFormat::Table
+                && !text.contains("is not active; nothing was archived")
+            {
+                let opener = super::receipt::opener(caller_host(caller));
+                let mut item = wenlan_types::receipt::page_saved(
+                    &id,
+                    title_of(&current),
+                    Some("removed"),
+                    None,
+                    false,
+                    "Terminal",
+                    &opener,
+                );
+                let code = undo_code_in(&text);
+                let undoable = code.is_some();
+                if let Some(code) = code {
+                    item.set_undo(&opener, code);
+                }
+                println!("{}", super::receipt::text(vec![item]));
+                if !undoable && text.contains("Its history is kept") {
+                    println!("Its history is kept; you can restore it from the archive.");
+                }
+            } else {
+                show(format, quiet, &text)?;
+            }
         }
         PageToolAction::Move { page, folder } => {
             let id = resolve_page(&mut session, caller, &page)?;
@@ -529,7 +660,20 @@ pub fn run_pages(
                         .map(str::to_string)
                 });
                 match now {
-                    Some(path) => println!("Moved \"{}\" to {path}", title_of(&current)),
+                    Some(path) if path == storage_path => {
+                        println!("Moved \"{}\" to {path}", title_of(&current))
+                    }
+                    Some(path) => println!(
+                        "{}",
+                        page_receipt(
+                            caller,
+                            &id,
+                            title_of(&current),
+                            "moved",
+                            None,
+                            Some(format!("to {path}"))
+                        )
+                    ),
                     None => println!("{text}"),
                 }
             } else {
@@ -556,7 +700,21 @@ pub fn run_pages(
                 "restore_page_version",
                 json!({ "page_id": id, "version": version, "expected_version": version_of(&current)? }),
             )?;
-            show(format, quiet, &text)?;
+            if !quiet && format == ResolvedFormat::Table && text.starts_with("Restored version ") {
+                println!(
+                    "{}",
+                    page_receipt(
+                        caller,
+                        &id,
+                        title_of(&current),
+                        "restored",
+                        None,
+                        Some(format!("version {version}"))
+                    )
+                );
+            } else {
+                show(format, quiet, &text)?;
+            }
         }
         PageToolAction::Basis {
             action,
@@ -607,6 +765,29 @@ pub fn run_pages(
     Ok(())
 }
 
+/// `forgotten` is true when the memory can still come back.
+fn memory_removed(base: &str, id: &str, content: &str, forgotten: bool) -> String {
+    use wenlan_types::receipt::{memory_title, UpdatedItem, UpdatedKind};
+    let mut item = UpdatedItem::new(UpdatedKind::Memory, memory_title(content), "Terminal");
+    item.action = Some("removed".into());
+    if forgotten {
+        item.set_undo(
+            &super::receipt::opener(base),
+            wenlan_types::undo::undo_code("memory", id, 0),
+        );
+    }
+    super::receipt::text(vec![item])
+}
+
+fn memory_receipt(base: &str, id: &str, content: &str, action: &str) -> String {
+    use wenlan_types::receipt::{memory_title, OpenItem, UpdatedItem, UpdatedKind};
+    let mut item = UpdatedItem::new(UpdatedKind::Memory, memory_title(content), "Terminal");
+    item.action = Some(action.into());
+    (item.open_url, item.open_line) =
+        super::receipt::opener(base).open_parts(&OpenItem::Memory(id));
+    super::receipt::text(vec![item])
+}
+
 pub fn run_memories(
     action: MemoryAction,
     caller: &Caller,
@@ -632,7 +813,25 @@ pub fn run_memories(
             text
         }
         MemoryAction::Confirm { id } => {
-            session.call_text("confirm_memory", json!({ "memory_id": id }))?
+            let title = if !quiet && format == ResolvedFormat::Table {
+                session
+                    .call_text("read_memory", json!({ "memory_id": id }))
+                    .ok()
+                    .and_then(|v| v.split_once("\n\n").map(|(title, _)| title.to_string()))
+            } else {
+                None
+            };
+            let text = session.call_text("confirm_memory", json!({ "memory_id": id }))?;
+            if text == format!("Memory {id} confirmed.") {
+                if let Some(title) = title {
+                    return show(
+                        format,
+                        quiet,
+                        &memory_receipt(caller_host(caller), &id, &title, "confirmed"),
+                    );
+                }
+            }
+            text
         }
         MemoryAction::Forget { id, yes } => {
             if !confirm(&format!("Delete the memory {id}?"), yes, "delete")? {
@@ -641,7 +840,23 @@ pub fn run_memories(
                 }
                 return Ok(());
             }
-            session.call_text("forget", json!({ "memory_id": id }))?
+            let title = if !quiet && format == ResolvedFormat::Table {
+                session
+                    .call_text("read_memory", json!({ "memory_id": id }))
+                    .ok()
+                    .and_then(|v| v.split_once("\n\n").map(|(title, _)| title.to_string()))
+            } else {
+                None
+            };
+            let text = session.call_text("forget", json!({ "memory_id": id }))?;
+            let forgotten = text.starts_with("Memory forgotten:");
+            if forgotten || text == "Memory deleted" {
+                if let Some(title) = title {
+                    let receipt = memory_removed(caller_host(caller), &id, &title, forgotten);
+                    return show(format, quiet, &receipt);
+                }
+            }
+            text
         }
         MemoryAction::History { id } => {
             session.call_text("get_memory_revisions", json!({ "memory_id": id }))?
@@ -795,7 +1010,16 @@ pub async fn decide_memories(
                     {
                         Ok(()) => {
                             decided += 1;
-                            writeln!(output, "Kept the newer note.")?;
+                            writeln!(
+                                output,
+                                "{}\n",
+                                memory_receipt(
+                                    client.base_url(),
+                                    &item.source_id,
+                                    note.unwrap(),
+                                    "updated"
+                                )
+                            )?;
                         }
                         Err(error) => {
                             left += 1;
@@ -813,7 +1037,16 @@ pub async fn decide_memories(
                                 );
                             }
                             decided += 1;
-                            writeln!(output, "Kept what Wenlan has.")?;
+                            writeln!(
+                                output,
+                                "{}\n",
+                                memory_receipt(
+                                    client.base_url(),
+                                    &item.source_id,
+                                    &memory.content,
+                                    "confirmed"
+                                )
+                            )?;
                         }
                         Err(error) => {
                             left += 1;
@@ -830,7 +1063,11 @@ pub async fn decide_memories(
                         writeln!(output, "{error}")?;
                         break;
                     }
-                    writeln!(output, "Forgot it. Press u to undo, or Enter to go on.")?;
+                    writeln!(
+                        output,
+                        "{}\nPress u to undo, or Enter to go on.",
+                        memory_removed(client.base_url(), &item.source_id, &memory.content, true)
+                    )?;
                     output.flush()?;
                     let mut undo = String::new();
                     input.read_line(&mut undo)?;
@@ -895,6 +1132,7 @@ pub fn confirm_is_the_persons(
 pub struct PersonConfirm {
     pub said: String,
     pub confirmed: bool,
+    receipt: Option<String>,
 }
 
 /// The person confirms a memory from their own terminal: they see all of
@@ -910,6 +1148,7 @@ pub async fn confirm_memory_as_person(
     let not_found = || PersonConfirm {
         said: format!("Memory {id} not found."),
         confirmed: false,
+        receipt: None,
     };
     let memory = match client.get_memory_detail(id).await {
         Ok(detail) => detail.memory,
@@ -937,6 +1176,7 @@ pub async fn confirm_memory_as_person(
         return Ok(PersonConfirm {
             said: format!("Memory {id} is already confirmed."),
             confirmed: true,
+            receipt: None,
         });
     }
     let preference = memory.memory_type.as_deref() == Some("preference");
@@ -955,6 +1195,7 @@ pub async fn confirm_memory_as_person(
         return Ok(PersonConfirm {
             said: "Nothing confirmed.".into(),
             confirmed: false,
+            receipt: None,
         });
     }
     let answer = match client.confirm_memory_as_person(id).await {
@@ -974,10 +1215,13 @@ pub async fn confirm_memory_as_person(
                  with `wenlan rules shared apply {plan}`."
             ),
             confirmed: false,
+            receipt: None,
         },
         None => PersonConfirm {
             said: format!("Memory {id} confirmed."),
             confirmed: true,
+            receipt: (answer.confirmed && answer.updated)
+                .then(|| memory_receipt(client.base_url(), id, &memory.content, "confirmed")),
         },
     })
 }
@@ -1001,7 +1245,7 @@ pub fn show_person_confirm(
                 "text": result.said,
             }))?
         ),
-        ResolvedFormat::Table => println!("{}", result.said),
+        ResolvedFormat::Table => println!("{}", result.receipt.as_deref().unwrap_or(&result.said)),
     }
     Ok(())
 }
@@ -1218,6 +1462,15 @@ fn pending_as_text(answer: &Value) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_write_whose_edits_were_all_held_back_never_says_the_text_is_the_same() {
+        let text = "Page unchanged: page_a\nwarning: 1 change(s) were not applied because they touch the person's sentences, which were kept as written: \"old\" (waits as proposal sp_1)\nedits_not_applied: 1 (kept)\n- kept \"old\"; you wanted \"new\"; waits for the person as proposal sp_1";
+        assert_eq!(
+            write_receipt(text, None),
+            "Nothing changed yet.\nChanges not applied: 1. Your sentences were kept.\n- kept \"old\"; you wanted \"new\". Waiting for your OK."
+        );
+    }
 
     #[test]
     fn a_write_reply_becomes_one_line_for_a_person() {

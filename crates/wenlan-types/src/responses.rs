@@ -1188,6 +1188,9 @@ pub enum PageWriteOutcome {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PageWriteResponse {
     pub ok: bool,
+    /// Version committed by this write, when a page was updated.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<i64>,
     /// Absent on older daemons; consumers retain their legacy fallback.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub write_outcome: Option<PageWriteOutcome>,
@@ -1361,6 +1364,18 @@ pub struct MemoryWholeResponse {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub on_hold: Option<String>,
     pub note: Option<ToolNote>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MemoryNotesResponse {
+    pub notes: Vec<MemoryNote>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MemoryNote {
+    #[serde(flatten)]
+    pub note: ToolNote,
+    pub copied: bool,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

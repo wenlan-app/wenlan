@@ -383,6 +383,7 @@ pub async fn handle_get_repair_page(
         space,
         view,
         Path(id),
+        axum::extract::Query(crate::page_routes::ToolReadQuery::default()),
     )
     .await?;
     match result {

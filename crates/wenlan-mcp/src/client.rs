@@ -119,6 +119,9 @@ pub struct WenlanClient {
     in_process: Option<InProcessTransport>,
     base_url: String,
     agent_identity: Option<AgentIdentity>,
+    /// Answers go to a web AI tool, whose person may be on another device.
+    over_web: bool,
+    in_terminal: bool,
     /// The AI session this clone writes for, sent as `x-wenlan-session`.
     session: Option<SessionRef>,
     /// Sessions the daemon has been told about, shared by every clone.
@@ -133,20 +136,50 @@ const BACKOFF_BASE: Duration = Duration::from_secs(1);
 /// How long a session start waits for the person's working rules.
 const STARTUP_RULES_TIMEOUT: Duration = Duration::from_secs(5);
 
+pub use wenlan_types::receipt::OpenItem;
+
 impl WenlanClient {
     /// The AI session this clone writes for, if one resolved.
     pub fn session(&self) -> Option<&SessionRef> {
         self.session.as_ref()
     }
 
-    /// The Wenlan web page where waiting skills are answered, on this
-    /// computer: only a loopback daemon has one a person's browser can open.
-    pub fn skills_page_link(&self) -> Option<String> {
-        let base = self.base_url.trim_end_matches('/');
-        let host = base.strip_prefix("http://")?;
-        let host = host.split('/').next()?;
-        let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
-        matches!(name, "127.0.0.1" | "localhost" | "[::1]").then(|| format!("{base}/#/skills"))
+    pub fn opener(&self) -> wenlan_types::receipt::Opener<'_> {
+        wenlan_types::receipt::Opener {
+            base_url: &self.base_url,
+            over_web: self.over_web,
+            team_member: self.is_team_member(),
+            in_terminal: self.in_terminal,
+        }
+    }
+    fn is_team_member(&self) -> bool {
+        self.agent_identity
+            .as_ref()
+            .and_then(AgentIdentity::team_member)
+            .is_some()
+    }
+    pub fn web_address(&self, item: &OpenItem<'_>) -> Option<String> {
+        self.opener().web_address(item)
+    }
+    pub fn open_parts(&self, item: &OpenItem<'_>) -> (Option<String>, Option<String>) {
+        self.opener().open_parts(item)
+    }
+    pub fn review_command(&self) -> Option<String> {
+        self.opener().review_command()
+    }
+    pub fn answer_rule_line(&self) -> Option<String> {
+        self.opener().answer_rule_line()
+    }
+
+    /// The CLI started this server, so its terminal already reaches this
+    /// Wenlan and a plain `wenlan undo CODE` works there.
+    pub fn with_in_terminal(mut self, in_terminal: bool) -> Self {
+        self.in_terminal = in_terminal;
+        self
+    }
+    pub fn with_over_web(mut self, over_web: bool) -> Self {
+        self.over_web = over_web;
+        self
     }
 
     pub fn new(base_url: String) -> Self {
@@ -161,6 +194,8 @@ impl WenlanClient {
             in_process: None,
             base_url,
             agent_identity: None,
+            over_web: false,
+            in_terminal: false,
             session: None,
             announced: Arc::default(),
         }
@@ -278,6 +313,7 @@ impl WenlanClient {
         }
         let response = self
             .attach_common_headers(request)
+            .header(wenlan_types::sessions::CONNECTING_HEADER, "1")
             .timeout(STARTUP_RULES_TIMEOUT)
             .send()
             .await
@@ -1106,5 +1142,64 @@ mod tests {
             .attach_common_headers(client.get("http://127.0.0.1:7878/api/health"));
         let req = builder.build().unwrap();
         assert!(req.headers().get(SPACE_HEADER).is_none());
+    }
+}
+
+#[cfg(test)]
+mod open_item_tests {
+    use super::*;
+    use wenlan_core::browser_open::{browser_url, OpenTarget};
+
+    #[test]
+    fn ux_chat_22_open_item_addresses_match_core() {
+        let client = WenlanClient::new("http://127.0.0.1:7878".into());
+        for item in [
+            OpenItem::Page("page_1"),
+            OpenItem::Memory("m-1"),
+            OpenItem::Skill("write notes"),
+            OpenItem::Rule("shared-h:你好, it's me"),
+            OpenItem::Skills,
+            OpenItem::Review,
+        ] {
+            let target = item.target().unwrap();
+            let parsed: OpenTarget = target.parse().unwrap();
+            assert_eq!(
+                client.web_address(&item).unwrap(),
+                browser_url("http://127.0.0.1:7878", Some(&parsed))
+            );
+        }
+        let remote = WenlanClient::new("https://example.com".into());
+        assert_eq!(
+            remote
+                .open_parts(&OpenItem::Rule("shared-h:你好, it's me"))
+                .1
+                .unwrap(),
+            "Open on the computer running Wenlan: https://example.com/#/rule/shared-h%3A%E4%BD%A0%E5%A5%BD%2C%20it%27s%20me"
+        );
+        // `wenlan rules review` refuses a Wenlan on another computer.
+        assert_eq!(
+            remote.answer_rule_line().unwrap(),
+            "Answer it on Wenlan's Rules page"
+        );
+        assert!(client
+            .answer_rule_line()
+            .unwrap()
+            .ends_with("or run: wenlan rules review"));
+        assert!(client.web_address(&OpenItem::Page("../bad")).is_none());
+        // Over the web the person may be on a phone: name the computer, link nothing.
+        assert_eq!(
+            client
+                .clone()
+                .with_over_web(true)
+                .open_parts(&OpenItem::Skills),
+            (
+                None,
+                Some("Open on the computer running Wenlan: http://127.0.0.1:7878/#/skills".into())
+            )
+        );
+        let team = client.with_agent_identity(
+            AgentIdentity::new("codex".into(), true).for_team_member("member".into()),
+        );
+        assert!(team.open_parts(&OpenItem::Skills) == (None, None));
     }
 }

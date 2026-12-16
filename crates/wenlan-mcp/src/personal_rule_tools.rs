@@ -330,7 +330,7 @@ impl WenlanMcpServer {
         }
         match self
             .client
-            .post::<_, PersonalRuleShow>("/api/rules/personal/show", &request)
+            .post::<_, PersonalRuleShow>("/api/rules/personal/show?read=true", &request)
             .await
         {
             Ok(value) => {
@@ -704,6 +704,7 @@ mod tests {
         let mock = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/api/rules/personal/show"))
+            .and(wiremock::matchers::query_param("read", "true"))
             .and(header("x-agent-name", "codex"))
             .and(body_json(
                 serde_json::json!({"layer":{"kind":"tool","tool":"claude"}}),
@@ -1225,6 +1226,7 @@ mod tests {
             .await;
         Mock::given(method("POST"))
             .and(path("/api/rules/personal/show"))
+            .and(wiremock::matchers::query_param("read", "true"))
             .and(body_json(
                 serde_json::json!({"layer":{"kind":"read_when_needed","name":"pr-proof"}}),
             ))

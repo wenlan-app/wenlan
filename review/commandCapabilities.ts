@@ -195,6 +195,8 @@ export const REVIEW_COMMAND_CAPABILITIES = {
     "get_old_memory_pass",
     "undo_old_memory_pass",
     "get_ai_memory_import",
+    "get_ai_memory_sources",
+    "get_memory_notes",
     "start_ai_memory_import",
     "stop_ai_memory_import",
     "undo_ai_memory_tool",

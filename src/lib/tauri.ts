@@ -4983,12 +4983,41 @@ export async function storeMemory(req: StoreMemoryRequest): Promise<StoreMemoryR
 
 // Memories
 
+export interface AiMemorySources {
+  tools: { tool: string; tool_name: string; folder: string; only: number }[];
+  memories: Record<string, string[]>;
+  both: number;
+  held: number;
+  left_out: { reason: string; notes: number }[];
+}
+
+export type ToolNoteState =
+  | { state: "whole"; text: string }
+  | { state: "changed" | "gone" | "refused" };
+
+export type MemoryNote = {
+  tool: string;
+  tool_name: string;
+  file: string;
+  state: ToolNoteState;
+  copied: boolean;
+};
+
+export async function getAiMemorySources(): Promise<AiMemorySources> {
+  return invoke("get_ai_memory_sources");
+}
+
+export async function getMemoryNotes(sourceId: string): Promise<{ notes: MemoryNote[] }> {
+  return invoke("get_memory_notes", { sourceId });
+}
+
 export async function listMemoriesRich(
   domain?: string,
   memoryType?: string,
   confirmed?: boolean,
   limit?: number,
   held?: boolean,
+  notedBy?: "several" | { only: string },
 ): Promise<MemoryItem[]> {
   const memories = await invoke<MemoryItem[]>("list_memories_cmd", {
     domain: domain ?? null,
@@ -4996,6 +5025,7 @@ export async function listMemoriesRich(
     confirmed: confirmed ?? null,
     limit: limit ?? null,
     held: held ?? null,
+    ...(notedBy !== undefined ? { notedBy } : {}),
   });
   return withDomainArray(memories);
 }
@@ -6709,6 +6739,8 @@ export interface AgentActivityItem {
   query: string | null;
   detail: string | null;
   memory_titles: string[];
+  /** Links that the daemon could resolve when it listed this activity. */
+  opens?: { kind: "memory" | "page"; id: string; title: string }[];
 }
 
 export async function listAgentActivity(

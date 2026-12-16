@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { useState } from "react";
+import SettingsPage from "../SettingsPage";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import SettingsSidebar from "./SettingsSidebar";
+
+vi.mock("./sections/AppearanceSection", () => ({ default: () => null }));
 
 vi.mock("@tauri-apps/api/app", () => ({
   getVersion: vi.fn(() => new Promise(() => {})),
@@ -16,7 +20,7 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
   getDaemonVersion,
 }));
 
-const ALL_GROUPS = ["General", "Appearance", "Intelligence", "Diagnostics", "Connections", "Sync", "Sources", "Team", "Experiments"];
+const ALL_GROUPS = ["General", "Appearance", "Intelligence", "Diagnostics", "Connections", "Sync", "Sources", "Memories", "Team", "Experiments"];
 
 function renderSettingsSidebar(extraProps: Partial<React.ComponentProps<typeof SettingsSidebar>> = {}) {
   return render(
@@ -43,6 +47,24 @@ describe("SettingsSidebar", () => {
     const nav = screen.getByRole("navigation", { name: "Settings" });
     expect(within(nav).getAllByRole("button").map((button) => button.getAttribute("aria-label"))).toEqual(ALL_GROUPS);
     expect(await screen.findByText("v0.30.1")).toBeInTheDocument();
+  });
+
+  it("UX-MEM-10 lists Memories after Sources and opens its page", () => {
+    function Settings() {
+      const [section, setSection] = useState<"sources" | "memories">("sources");
+      return <>
+        <SettingsSidebar hidden={false} mode="labels" active={section} onSelect={(next) => { if (next === "memories") setSection(next); }} />
+        {section === "memories" && <SettingsPage section={section} onBack={() => {}} onImport={() => {}} memories={<div>Memory view content</div>} />}
+      </>;
+    }
+    render(<Settings />);
+    const nav = screen.getByRole("navigation", { name: "Settings" });
+    const buttons = within(nav).getAllByRole("button");
+    const sources = within(nav).getByRole("button", { name: "Sources" });
+    expect(buttons[buttons.indexOf(sources) + 1]).toHaveAccessibleName("Memories");
+    fireEvent.click(within(nav).getByRole("button", { name: "Memories" }));
+    expect(screen.getByRole("heading", { name: "Memories", level: 1 })).toBeVisible();
+    expect(screen.getByText("Memory view content")).toBeVisible();
   });
 
   it("shows a team member only General and Appearance", () => {

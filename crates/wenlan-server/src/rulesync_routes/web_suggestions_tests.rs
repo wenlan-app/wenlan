@@ -382,7 +382,7 @@ fn ux_skill_36_a_plain_rules_suggestion_goes_on_by_itself_and_undo_puts_it_back(
     assert!(pending_page_plans(web.setup()).unwrap().is_empty());
     let told = response.told.unwrap();
     assert!(told.starts_with("Changed your rules in "), "{told}");
-    assert!(told.contains("wenlan rules review"), "{told}");
+    assert!(told.contains("wenlan undo "), "{told}");
     let after = web.shared();
     assert!(after.text.contains("Reply in plain words."));
     assert_eq!(
@@ -403,7 +403,9 @@ fn ux_skill_36_a_plain_rules_suggestion_goes_on_by_itself_and_undo_puts_it_back(
 
     // The lines are Wenlan's, never the person's own.
     let id = changes_of_setup(&web)[0].id.clone();
-    assert!(told.contains(&id));
+    let code = wenlan_types::undo::undo_code("rules", &id, 0);
+    assert!(told.contains(&format!("wenlan undo {code}")), "{told}");
+    assert_eq!(told.matches("wenlan undo").count(), 1, "{told}");
 
     // Undo is the person's: the rules are back as they were.
     undo(&web, &id).unwrap();

@@ -31,16 +31,14 @@ export type View =
   | { readonly kind: "rule-tile"; readonly key: string; readonly title: string }
   /** The list page of one section (Docs when none is named); with a folder
    *  scope, that folder inside Docs. */
-  | { readonly kind: "pages"; readonly section?: PageSection; readonly directoryTab?: "plugins" | "connectors"; readonly inventoryScope?: WikiInventoryScope }
-  | { readonly kind: "recaps" }
-  | { readonly kind: "settings"; readonly section?: SettingsSection }
+  | { readonly kind: "pages"; readonly section?: PageSection; readonly directoryTab?: "plugins" | "connectors"; readonly inventoryScope?: WikiInventoryScope; readonly gone?: true }
+  | { readonly kind: "settings"; readonly section?: SettingsSection; readonly gone?: true }
   /** Skills › Find skills: find and install other people's skills (skills.sh). */
   | { readonly kind: "skills" }
   | { readonly kind: "sources" }
   | { readonly kind: "source-document"; readonly file: IndexedFileInfo }
   | { readonly kind: "space"; readonly spaceId: string | null; readonly spaceName: string }
   | { readonly kind: "spaces"; readonly create?: boolean }
-  | { readonly kind: "stream" }
   | { readonly kind: "thing"; readonly thingId: string };
 
 /** `pages` is the Docs section; Skills and Rules are its two siblings. */
@@ -63,8 +61,6 @@ export function activeNavigationForView(view: View): GlobalNavigation | null {
     case "activity":
       return null;
     case "memory":
-    case "recaps":
-    case "stream":
       return "memories";
     // An open page lights its own section once the shell knows the page
     // (see Main); until then it counts as Docs.

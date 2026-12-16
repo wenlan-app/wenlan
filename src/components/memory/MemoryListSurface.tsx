@@ -6,6 +6,7 @@ import type { MemoryItem } from "../../lib/tauri";
 
 interface MemoryListSurfaceProps {
   toolbar: ReactNode;
+  loading?: boolean;
   memories: readonly MemoryItem[];
   filteredToEmpty: boolean;
   filterActive?: boolean;
@@ -17,6 +18,7 @@ interface MemoryListSurfaceProps {
 
 export default function MemoryListSurface({
   toolbar,
+  loading = false,
   memories,
   filteredToEmpty,
   filterActive = false,
@@ -31,7 +33,7 @@ export default function MemoryListSurface({
     <section className="memory-list-shell" aria-label={t("memoryList.label")}>
       {toolbar}
 
-      {memories.length > 0 ? (
+      {loading ? null : memories.length > 0 ? (
         <div className="memory-list-rows">
           {memories.map((memory, index) => renderMemory(memory, index))}
         </div>

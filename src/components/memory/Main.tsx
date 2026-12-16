@@ -5,13 +5,15 @@ import { SearchModal } from "./SearchModal";
 import { isInputCompositionActive } from "../../lib/inputComposition";
 import { RecentlyOpened, type RecentSearchItem } from "./RecentlyOpened";
 import { ArrowLeft, ArrowRight, X } from "@phosphor-icons/react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import type { TrayPanelTarget } from "../TrayPanel";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
   listMemoriesRich,
+  getAiMemoryImport,
+  getAiMemorySources,
   getSpaceFolders,
   listSpaces,
   listThings,
@@ -35,6 +37,7 @@ import ActivityFeed from "./ActivityFeed";
 import { useSearch } from "../../hooks/useSearch";
 import EntityDetail from "./EntityDetail";
 import MemoryStream from "./MemoryStream";
+import MemorySources, { MemorySourceFilters, MemoryLeftOut } from "./MemorySources";
 import type { SortMode } from "./MemoryStream";
 import { FirstUseGuide } from "../onboarding/FirstUseGuide";
 import { useGettingStartedState } from "../onboarding/useGettingStartedState";
@@ -99,7 +102,10 @@ import { activeNavigationForView, navigationForSection, type View } from "./navi
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import QuickCaptureScrim from "./QuickCaptureScrim";
 import QuickCapture from "../QuickCapture";
+import { usePersonReadRefused } from "../../web/NotConnectedNote";
 import { parseOpenTarget } from "../../web/openTarget";
+import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "./skills/FindSkillsView";
+import { RULES_OVERVIEW_QUERY_KEY } from "./skills/useRulesSetup";
 import { useResponsiveSidebar } from "./navigation/useResponsiveSidebar";
 import { SidebarResizeHandle } from "./navigation/SidebarResizeHandle";
 import { useAutoCompactSidebar } from "./navigation/useAutoCompactSidebar";
@@ -115,7 +121,7 @@ import type { MarkdownEditorSelection } from "./editor/MarkdownEditor";
 import { NoteTabDragProvider } from "./pages/NoteTabDragProvider";
 import type { NoteTabDrop } from "./pages/noteTabDragContext";
 import { useViewScroll } from "./navigation/useViewScroll";
-import { WorkspaceBackButton, WorkspaceNavigationProvider } from "./navigation/WorkspaceNavigation";
+import { WorkspaceNavigationProvider } from "./navigation/WorkspaceNavigation";
 import { WorkspacePaneHostContext, WorkspaceDocumentToolsHostContext, SharedWikiInspectorContext } from "./navigation/WorkspacePaneHost";
 import { ReferenceNavigationProvider } from "./links/ReferenceNavigationContext";
 import "./navigation/navigation-shell.css";
@@ -221,7 +227,6 @@ function navigationSettlement(callback?: () => void) {
 
 /** The tabs that get a one-line explanation the first time a new user opens them. */
 const INTRO_TABS: Partial<Record<View["kind"], IntroTab>> = {
-  stream: "memories",
   sources: "sources",
   entities: "topics",
   graph: "graph",
@@ -809,7 +814,7 @@ export default function Main({
     const space = here && scope.teamWritable.includes(here) ? here : scope.teamWritable[0];
     return space ? { ...next, space } : next;
   };
-  const navigateTo = (requested: View, onRefused?: () => void, preview?: { title?: string }) => {
+  const navigateTo = (requested: View, onRefused?: () => void, preview?: { title?: string }, onAccepted?: () => void) => {
     let next = onSide(requested);
     if (movingNoteRef.current) return;
     if (exampleWikiActive() && next.kind === "page-draft") { showExampleWikiReadOnly(); onRefused?.(); return; }
@@ -826,8 +831,8 @@ export default function Main({
       if (open?.view.kind === "page-draft") next = { ...next, sessionKey: open.view.sessionKey };
     }
     if (sameDestination(viewRef.current, next)) {
-      if (query || pendingDraftSearchQuery || mobileSearchOpen) {
-        afterNavigationGuards(dismissSearch, onRefused);
+      if (onAccepted || query || pendingDraftSearchQuery || mobileSearchOpen) {
+        afterNavigationGuards(() => { onAccepted?.(); dismissSearch(); }, onRefused);
       }
       return;
     }
@@ -837,9 +842,12 @@ export default function Main({
       // A tab may be closed while the current editor's asynchronous save runs.
       // Completion must not resurrect that explicitly closed destination.
       if (existingTab && !noteTabsRef.current.some(tab => tab.key === existingTab.key)) return;
+      onAccepted?.();
       // A skill or rule tab that was closed (it is gone) is not a place to come back to.
       const sourceGone = isTileView(sourceView) && !noteTabsRef.current.some(tab => tab.key === tileTabKey(sourceView));
-      updateHistory(sourceGone ? viewHistoryRef.current : [...viewHistoryRef.current, sourceView], []);
+      // The "no longer here" line answers one address: Back shows the list without it.
+      const source = "gone" in sourceView ? { ...sourceView, gone: undefined } : sourceView;
+      updateHistory(sourceGone ? viewHistoryRef.current : [...viewHistoryRef.current, source], []);
       // Allocate only after the current editor's save guard succeeds.
       showView(existingTab?.view ?? (next.kind === "page-draft" && next.sessionKey == null
         ? { ...next, sessionKey: ++nextDraftSessionRef.current }
@@ -967,6 +975,8 @@ export default function Main({
   const navigateHome = () => navigateTo({ kind: "home" });
   // Every import finish inside this window hands new material on through
   // these. Stable, so the cards under it do not re-render with the shell.
+  const addressRef = useRef<string | null>(null);
+  const [addressVisit, setAddressVisit] = useState(0);
   const navigateToRef = useRef(navigateTo);
   navigateToRef.current = navigateTo;
   const organizeActions = useMemo<OrganizeActions>(() => ({
@@ -993,13 +1003,15 @@ export default function Main({
   const openSkillTile = (name: string) => navigateTo({ kind: "skill-tile", name });
   const openRuleTile = (key: string, title: string) => navigateTo({ kind: "rule-tile", key, title });
   // A tab whose skill or rule has gone: close it and show the list it came from.
-  const leaveTile = (tile: TileView) => {
+  const leaveTile = (tile: TileView, gone = false) => {
     const key = tileTabKey(tile);
     updateNoteTabs(noteTabsRef.current.filter(tab => tab.key !== key));
     // Back must not re-show the tile that is gone, as with a deleted page.
     const isTile = (candidate: View) => isTileView(candidate) && tileTabKey(candidate) === key;
     updateHistory(viewHistoryRef.current.filter(candidate => !isTile(candidate)), viewForwardRef.current.filter(candidate => !isTile(candidate)));
-    navigateSection(tile.kind === "skill-tile" ? "skills" : "rules");
+    const destination: View = { kind: "pages", section: tile.kind === "skill-tile" ? "skills" : "rules", ...(gone ? { gone: true as const } : {}) };
+    if (gone) showView(destination);
+    else navigateTo(destination);
   };
   const navigateSection = (section: PageSection) => navigateTo(section === "docs" ? { kind: "pages" } : { kind: "pages", section });
   // Existing Skills links and Back open the Skills tab. The rail opens Plugins.
@@ -1059,6 +1071,7 @@ export default function Main({
   };
   const [sortMode, setSortMode] = useState<SortMode>("recent");
   const [memoryCollectionFilter, setMemoryCollectionFilter] = useState("");
+  const [memorySourceFilter, setMemorySourceFilter] = useState("all");
   const [stabilityFilter, setStabilityFilter] = useState<string | null>(null);
   const [sidebarPreferences, setSidebarPreferences] = useState<SidebarPreferences>(readSidebarPreferences);
   useEffect(() => writeSidebarPreferences(sidebarPreferences), [sidebarPreferences]);
@@ -1433,11 +1446,36 @@ export default function Main({
     deleteRecentSpace(spaceId, runtime);
   }, [spaces]);
 
+  const isMemories = view.kind === "settings" && view.section === "memories";
+  const memorySearch = memoryCollectionFilter.trim();
+  const memoryListLimit = memorySearch ? Number.MAX_SAFE_INTEGER : 200;
   const { data: memories = [] } = useQuery({
-    queryKey: ["memories"],
-    queryFn: () => listMemoriesRich(undefined, undefined, undefined, 200),
-    refetchInterval: view.kind === "stream" ? 5000 : false,
+    queryKey: memorySearch ? ["memories", "all"] : ["memories"],
+    queryFn: () => listMemoriesRich(undefined, undefined, undefined, memoryListLimit),
+    placeholderData: keepPreviousData,
+    refetchInterval: isMemories && !memorySearch ? 5000 : false,
   });
+
+  const memoryImport = useQuery({ queryKey: ["aiMemoryImport"], queryFn: getAiMemoryImport, enabled: isMemories && !exampleWiki, retry: false, refetchInterval: (query) => query.state.data?.reading ? 2000 : false });
+  const sourceTiles = !memoryImport.isError && !!memoryImport.data?.import;
+  const memorySources = useQuery({ queryKey: ["memories", "sources"], queryFn: getAiMemorySources, enabled: isMemories && sourceTiles && !exampleWiki, refetchInterval: 5000 });
+  const sourcesRefused = usePersonReadRefused(memorySources.error);
+  // The chosen filter, asked of the daemon so it covers every memory; its
+  // count is the one its chip shows. Unknown (a tool taken back) reads as All.
+  const onlyTool = memorySources.data?.tools.find((tool) => memorySourceFilter === `only:${tool.tool}`);
+  const filterCount = memorySourceFilter === "held" ? memorySources.data?.held : memorySourceFilter === "several" ? memorySources.data?.both : onlyTool?.only;
+  const effectiveMemorySourceFilter = filterCount && filterCount > 0 ? memorySourceFilter : "all";
+  const effectiveOnlyTool = memorySources.data?.tools.find((tool) => effectiveMemorySourceFilter === `only:${tool.tool}`);
+  const effectiveFilterCount = effectiveMemorySourceFilter === "held" ? memorySources.data?.held : effectiveMemorySourceFilter === "several" ? memorySources.data?.both : effectiveOnlyTool?.only;
+  const filtering = sourceTiles && !exampleWiki && effectiveMemorySourceFilter !== "all";
+  const notedMemories = useQuery({
+    queryKey: ["memories", "noted", effectiveMemorySourceFilter, effectiveFilterCount],
+    queryFn: () => listMemoriesRich(undefined, undefined, undefined, effectiveFilterCount, effectiveMemorySourceFilter === "held", effectiveMemorySourceFilter === "several" ? "several" : effectiveOnlyTool ? { only: effectiveOnlyTool.tool } : undefined),
+    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[2] === effectiveMemorySourceFilter ? previous : undefined,
+    enabled: isMemories && filtering,
+    refetchInterval: 5000,
+  });
+  const toolsByMemory = Object.fromEntries(Object.entries(memorySources.data?.memories ?? {}).map(([id, tools]) => [id, tools.map((tool) => ({ tool, name: memorySources.data?.tools.find((item) => item.tool === tool)?.tool_name ?? tool }))]));
 
   // Listen for capture events
   useEffect(() => {
@@ -1504,18 +1542,37 @@ export default function Main({
     const unlistenMemory = web && listen<{ sourceId: string }>("navigate-to-memory", ({ payload }) => {
       navigateToRef.current({ kind: "memory", sourceId: payload.sourceId });
     });
-    if (web) {
+    const openAddress = () => {
       const target = parseOpenTarget(window.location.hash);
-      if (target) {
-        window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
-        if (target.kind === "page") navigateToRef.current({ kind: "page", pageId: target.pageId });
-        else if (target.kind === "review") navigateToRef.current({ kind: "distill-review" });
-        else if (target.kind === "search") focusSearch();
-        else if (target.kind === "skills") navigateToRef.current({ kind: "pages", section: "skills" });
-        else setWebCaptureOpen(true);
-      }
+      if (!target) return;
+      window.history.replaceState(window.history.state, "", window.location.pathname + window.location.search);
+      const open = (destination: View, address: string | null = null, keys: readonly (readonly unknown[])[] = []) => {
+        navigateToRef.current(destination, undefined, undefined, () => {
+          addressRef.current = address;
+          setAddressVisit(visit => visit + 1);
+          for (const queryKey of keys) void queryClient.resetQueries({ queryKey, exact: true });
+        });
+      };
+      if (target.kind === "page") open({ kind: "page", pageId: target.pageId });
+      else if (target.kind === "review") open({ kind: "distill-review" });
+      else if (target.kind === "search") focusSearch();
+      else if (target.kind === "skills") open({ kind: "pages", section: "skills" });
+      else if (target.kind === "activity") open({ kind: "activity" });
+      else if (target.kind === "memory") {
+        open({ kind: "memory", sourceId: target.sourceId }, `memory:${target.sourceId}`, [["memoryDetail", target.sourceId]]);
+      } else if (target.kind === "skill" || target.kind === "rule") {
+        const destination: TileView = target.kind === "skill"
+          ? { kind: "skill-tile", name: target.name }
+          : { kind: "rule-tile", key: target.key, title: t("sidebar.rules") };
+        open(destination, tileTabKey(destination), [RULES_OVERVIEW_QUERY_KEY, HELD_SKILLS_KEY, LOCAL_SKILLS_KEY, ["team"], ["team-memberships"], ["team-rules-shared"], ["team-rules-received"], ["team-rules-offers"], ["team-skills-shared"]]);
+      } else setWebCaptureOpen(true);
+    };
+    if (web) {
+      openAddress();
+      window.addEventListener("hashchange", openAddress);
     }
     return () => {
+      if (web) window.removeEventListener("hashchange", openAddress);
       unlisten.then((f) => f());
       if (unlistenMemory) unlistenMemory.then((f) => f());
     };
@@ -1816,8 +1873,8 @@ export default function Main({
         )}
 
         {/* Main content */}
-        <main ref={mainContentRef} className={`flex-1 ${view.kind === "graph" || view.kind === "sources" || view.kind === "connect-agent" ? "min-w-0 overflow-hidden p-0" : isWikiWorkspaceView ? "memory-main-content memory-main-content--wiki overflow-hidden" : `memory-main-content overflow-y-auto${view.kind === "memory" || view.kind === "source-document" || view.kind === "entity" || view.kind === "thing" ? " memory-main-content--page" : ["spaces", "entities", "stream", "team"].includes(view.kind) ? " memory-main-content--collection" : ""}`}`}>
-          <TabIntro tab={INTRO_TABS[view.kind] ?? null} newUser={gettingStarted.newLibrary} areaRef={mainContentRef} />
+        <main ref={mainContentRef} className={`flex-1 ${view.kind === "graph" || view.kind === "sources" || view.kind === "connect-agent" ? "min-w-0 overflow-hidden p-0" : isWikiWorkspaceView ? "memory-main-content memory-main-content--wiki overflow-hidden" : `memory-main-content overflow-y-auto${view.kind === "memory" || view.kind === "source-document" || view.kind === "entity" || view.kind === "thing" ? " memory-main-content--page" : ["spaces", "entities", "team"].includes(view.kind) ? " memory-main-content--collection" : ""}`}`}>
+          <TabIntro tab={isMemories ? "memories" : INTRO_TABS[view.kind] ?? null} newUser={gettingStarted.newLibrary} areaRef={mainContentRef} />
           {view.kind === "import" ? (
             <ImportView
               onBack={navigateBack}
@@ -1836,7 +1893,7 @@ export default function Main({
                   });
                   updateHistory([{ kind: "home" }], []);
                 } else {
-                  replaceView({ kind: "stream" });
+                  replaceView({ kind: "settings", section: "memories" });
                 }
               }}
             />
@@ -1851,6 +1908,31 @@ export default function Main({
               onOpenActivity={() => navigateTo({ kind: "activity" })}
               onImport={() => navigateTo({ kind: "import" })}
               onOpenLibrary={() => navigateTo({ kind: "sources" })}
+              memories={
+                <div className="memory-settings">
+                  {view.gone && <p role="status" className="memory-list-notice">{t("memoryDetail.gone")}</p>}
+                  {!exampleWiki && <MemorySources status={memoryImport.data} sources={memorySources.data} loading={memorySources.isLoading} />}
+                  <MemoryStream
+                    memories={filtering ? notedMemories.data ?? [] : memories}
+                    loading={filtering && !notedMemories.data}
+                    toolsByMemory={toolsByMemory}
+                    filterControls={sourceTiles && memorySources.data ? <MemorySourceFilters sources={memorySources.data} filter={effectiveMemorySourceFilter} onChange={setMemorySourceFilter} /> : null}
+                    selectedDomain={null}
+                    sortMode={sortMode}
+                    onSortChange={setSortMode}
+                    stabilityFilter={stabilityFilter}
+                    onStabilityFilterChange={setStabilityFilter}
+                    onSelectMemory={(sid) => navigateTo({ kind: "memory", sourceId: sid })}
+                    presentation="parent-list"
+                    filter={memoryCollectionFilter}
+                    onFilterChange={setMemoryCollectionFilter}
+                  />
+                  {!memorySearch && !filtering && memories.length === memoryListLimit && <p className="memory-list-notice">{t("sourceAccess.aiMemoryListLimit", { count: memoryListLimit })}</p>}
+                  {sourceTiles && memorySources.isError && !sourcesRefused && <p role="alert" className="memory-list-notice">{t("sourceAccess.aiMemoryListLoadError")} <button type="button" className="page-editor-action" onClick={() => void memorySources.refetch()}>{t("sourceAccess.retry")}</button></p>}
+                  {filtering && notedMemories.isError && <p role="alert" className="memory-list-notice">{t("sourceAccess.aiMemoryListLoadError")} <button type="button" className="page-editor-action" onClick={() => void notedMemories.refetch()}>{t("sourceAccess.retry")}</button></p>}
+                  {sourceTiles && memorySources.data && <MemoryLeftOut sources={memorySources.data} />}
+                </div>
+              }
             />
           ) : (view.kind === "pages" || view.kind === "home") ? (
             <WikiWorkspace key={exampleWiki ? "example" : "own"}
@@ -1881,6 +1963,7 @@ export default function Main({
               {view.kind === "pages" ? <SectionListPage
                 key={`${view.section ?? "docs"}:${view.inventoryScope ?? "all"}`}
                 section={view.section ?? "docs"}
+                gone={view.gone}
                 directoryTab={view.directoryTab ?? "skills"}
                 onDirectoryTabChange={openDirectory}
                 folderPath={inventoryFolderPath(view.inventoryScope ?? "all")}
@@ -1977,9 +2060,15 @@ export default function Main({
             <TeamJoinedPage teamId={view.teamId} pageId={view.pageId} onBack={navigateBack} />
           ) : view.kind === "memory" ? (
             <MemoryDetail
-              key={view.sourceId}
+              key={`${view.sourceId}:${addressRef.current === `memory:${view.sourceId}` ? addressVisit : ""}`}
               onRegisterFlush={registerMemoryFlush}
               sourceId={view.sourceId}
+              onGone={addressRef.current === `memory:${view.sourceId}` ? () => {
+                addressRef.current = null;
+                const matches = (candidate: View) => candidate.kind === "memory" && candidate.sourceId === view.sourceId;
+                updateHistory(viewHistoryRef.current.filter(candidate => !matches(candidate)), viewForwardRef.current.filter(candidate => !matches(candidate)));
+                showView({ kind: "settings", section: "memories", gone: true });
+              } : undefined}
               onBack={navigateBack}
               onNavigateEntity={handleEntityClick}
               onNavigateMemory={(sid) => navigateTo({ kind: "memory", sourceId: sid })}
@@ -2142,8 +2231,8 @@ export default function Main({
               onRestorePage={handlePageRestored}
             >
               {view.kind === "skill-tile"
-                ? <SkillTabView key={view.name} name={view.name} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} />
-                : <RuleTabView key={view.key} tileKey={view.key} title={view.title} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} onOpenTile={openRuleTile} />}
+                ? <SkillTabView key={`${view.name}:${addressRef.current === tileTabKey(view) ? addressVisit : ""}`} name={view.name} onGone={addressRef.current === tileTabKey(view) ? () => { addressRef.current = null; leaveTile(view, true); } : undefined} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} />
+                : <RuleTabView key={`${view.key}:${addressRef.current === tileTabKey(view) ? addressVisit : ""}`} tileKey={view.key} title={view.title} onGone={addressRef.current === tileTabKey(view) ? () => { addressRef.current = null; leaveTile(view, true); } : undefined} onBackToList={() => leaveTile(view)} onTitle={(title) => handleTileTitle(tileTabKey(view), title)} onOpenTile={openRuleTile} />}
             </WikiWorkspace>
           ) : view.kind === "distill-review" ? (
             <DistillReviewPanel
@@ -2173,6 +2262,8 @@ export default function Main({
             <ActivityFeed
               onOpenReview={(reviewItemId) => navigateTo({ kind: "distill-review", reviewItemId })}
               onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })}
+              onOpenSkill={openSkillTile}
+              onOpenRules={() => navigateSection("rules")}
               onNavigateMemory={(sid) => navigateTo({ kind: "memory", sourceId: sid })}
               onOpenIntelligence={() => navigateTo({ kind: "settings", section: "intelligence" })}
               lead={noHome ? (
@@ -2225,25 +2316,7 @@ export default function Main({
                 onOpenTopics={() => navigateTo({ kind: "entities" })}
               />
             </div>
-          ) : (
-            <>
-              <WorkspaceBackButton onClick={() => navigateTo({ kind: "pages" })} className="p-1.5 -ml-1.5 rounded-md transition-colors duration-150 hover:bg-[var(--mem-hover)] mb-3" style={{ color: "var(--mem-text-tertiary)", background: "none", border: "none", cursor: "pointer", lineHeight: 0 }}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
-              </WorkspaceBackButton>
-              <MemoryStream
-                memories={memories}
-                selectedDomain={null}
-                sortMode={sortMode}
-                onSortChange={setSortMode}
-                stabilityFilter={stabilityFilter}
-                onStabilityFilterChange={setStabilityFilter}
-                onSelectMemory={(sid) => navigateTo({ kind: "memory", sourceId: sid })}
-                presentation="parent-list"
-                filter={memoryCollectionFilter}
-                onFilterChange={setMemoryCollectionFilter}
-              />
-            </>
-          )}
+          ) : null}
         </main>
       </div>
       {/* While the example wiki is open, one line says so and leads back. */}

@@ -96,7 +96,7 @@ pub(super) struct AnsweredCard<Content = Vec<u8>> {
 
 const ID: &str = "sent:skill:";
 /// How long a sent edit stays listed.
-pub(super) const LISTED_FOR: u64 = 14 * 24 * 60 * 60;
+pub(super) const LISTED_FOR: u64 = wenlan_types::rulesync::UNDO_KEPT_SECS;
 const NOT_UNDOABLE: &str = "This change can no longer be undone";
 const MOST_REFUSED: usize = 256;
 static LAST_ANSWER_AT: AtomicU64 = AtomicU64::new(0);

@@ -6,14 +6,20 @@ use std::future::Future;
 
 use rmcp::model::{CallToolResult, ContentBlock, InitializeRequestParams, Meta, Resource, Tool};
 use rmcp::ErrorData as McpError;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use wenlan_types::personal_rules::PersonalRuleLayer;
+#[cfg(test)]
+use wenlan_types::receipt::rule_changes;
+pub use wenlan_types::receipt::{
+    card_header, format_updated_text, memory_title, short_first_line, UpdatedCard, UpdatedItem,
+    UpdatedKind, UpdatedToolState, UpdatedToolTarget, WaitingPlanQuestion,
+};
 
 pub const MCP_APP_EXTENSION_KEY: &str = "io.modelcontextprotocol/ui";
 pub const MCP_APP_MIME_TYPE: &str = "text/html;profile=mcp-app";
 /// Where every result carries the card, for hosts and the card to read.
-pub const UPDATED_RESULT_META_KEY: &str = "wenlan/updated";
+pub use wenlan_types::receipt::UPDATED_RESULT_META_KEY;
 pub const UPDATED_CARD_URI: &str = "ui://wenlan/updated.html";
 pub const UPDATED_CARD_NAME: &str = "Wenlan updated";
 pub const UPDATED_CARD_HTML: &str = include_str!("updated_card.html");
@@ -32,130 +38,6 @@ pub const UPDATED_CARD_TOOL_NAMES: &[&str] = &[
 /// Listed with `ui.visibility: ["app"]` and no card of their own.
 pub const APP_ONLY_TOOL_NAMES: &[&str] = &[crate::plan_answer::CARD_ANSWER_TOOL_NAME];
 
-const MEMORY_TITLE_MAX_CHARS: usize = 80;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UpdatedKind {
-    Rule,
-    Skill,
-    Page,
-    Memory,
-}
-
-impl UpdatedKind {
-    pub const fn label(self) -> &'static str {
-        match self {
-            Self::Rule => "Rule",
-            Self::Skill => "Skill",
-            Self::Page => "Page",
-            Self::Memory => "Memory",
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum UpdatedToolState {
-    UpToDate,
-    NeedsReview,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UpdatedToolTarget {
-    pub tool: String,
-    pub state: UpdatedToolState,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UpdatedItem {
-    pub kind: UpdatedKind,
-    pub title: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub before: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub after: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub changes: Option<Vec<String>>,
-    pub from: String,
-    pub sent_to: Vec<UpdatedToolTarget>,
-    /// Nothing changed yet: the change waits for the person's OK in Wenlan
-    /// (a locked page, a skill or rules proposal, a gated memory or page edit).
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub waiting: bool,
-    /// Saved, but on a page marked not for AI tools: no tool is told it.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub not_for_ai_tools: bool,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct UpdatedCard {
-    pub count: usize,
-    pub items: Vec<UpdatedItem>,
-    /// A rule change waiting for the person's answer, which the card asks.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub waiting_plan: Option<WaitingPlanQuestion>,
-}
-
-/// What the card needs to ask about a waiting rule change. Only `question`
-/// is shown; the id and fingerprint go back unchanged with the button's call.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct WaitingPlanQuestion {
-    pub question: String,
-    pub plan_id: String,
-    pub fingerprint: String,
-    /// The card-only tool the "Turn on" button calls.
-    pub answer_tool: String,
-}
-
-impl UpdatedItem {
-    pub fn new(kind: UpdatedKind, title: impl Into<String>, from: impl Into<String>) -> Self {
-        Self {
-            kind,
-            title: title.into(),
-            before: None,
-            after: None,
-            changes: None,
-            from: from.into(),
-            sent_to: Vec::new(),
-            waiting: false,
-            not_for_ai_tools: false,
-        }
-    }
-
-    /// Keep the original text for details and summarize the already-sanitized preview.
-    pub fn set_rule_change(&mut self, before: String, after: String, diff: &str) {
-        // One-line proposals can contain hidden characters too. Only the
-        // daemon's preview makes these visible to the person deciding.
-        let ending_changed = !before.is_empty()
-            && !after.is_empty()
-            && before.ends_with('\n') != after.ends_with('\n');
-        self.changes = Some(rule_changes(diff, ending_changed));
-        self.before = (!before.is_empty()).then_some(before);
-        self.after = (!after.is_empty()).then_some(after);
-    }
-}
-
-impl UpdatedCard {
-    pub fn new(items: Vec<UpdatedItem>) -> Self {
-        Self {
-            count: items.len(),
-            items,
-            waiting_plan: None,
-        }
-    }
-
-    /// One rule plan: every change in it is answered with one yes, so the
-    /// card counts it as one thing, however many lines it changes.
-    pub fn one_plan(items: Vec<UpdatedItem>) -> Self {
-        Self {
-            count: usize::from(!items.is_empty()),
-            items,
-            waiting_plan: None,
-        }
-    }
-}
-
 /// What a write tool learned about its own change, noted from inside its
 /// impl where the typed daemon response is at hand, so the card never
 /// re-reads the tool's text.
@@ -165,9 +47,15 @@ pub enum CardNote {
         page_id: String,
         title: Option<String>,
         change: wenlan_types::SavedPageChange,
+        space: Option<String>,
+        /// The version this change wrote, when an undo of it exists.
+        version: Option<i64>,
     },
     Memory {
         gated: bool,
+        source_id: String,
+        space: Option<String>,
+        updated: bool,
     },
 }
 
@@ -286,42 +174,6 @@ pub fn personal_rule_layer_title(layer: &PersonalRuleLayer) -> String {
     }
 }
 
-pub fn short_first_line(content: &str, max_chars: usize) -> String {
-    let first = content
-        .lines()
-        .map(str::trim)
-        .find(|line| !line.is_empty())
-        .unwrap_or("");
-    if first.is_empty() {
-        return "Memory".to_string();
-    }
-    let count = first.chars().count();
-    if count <= max_chars {
-        return first.to_string();
-    }
-    let keep = max_chars.saturating_sub(1);
-    let mut clipped: String = first.chars().take(keep).collect();
-    clipped.push('…');
-    clipped
-}
-
-pub fn memory_title(content: &str) -> String {
-    short_first_line(content, MEMORY_TITLE_MAX_CHARS)
-}
-
-/// "Wenlan · 1 thing updated", or "… waits for your OK" when nothing in the
-/// card has changed yet. One tool call never mixes the two.
-pub fn card_header(card: &UpdatedCard) -> String {
-    let waiting = !card.items.is_empty() && card.items.iter().all(|item| item.waiting);
-    let noun = if card.count == 1 { "thing" } else { "things" };
-    let verb = match (waiting, card.count == 1) {
-        (false, _) => "updated",
-        (true, true) => "waits for your OK",
-        (true, false) => "wait for your OK",
-    };
-    format!("Wenlan · {} {noun} {verb}", card.count)
-}
-
 /// "Claude Code and Codex keep their own version and were not changed." for a
 /// rule plan's `kept_tools`, by the names the person sees.
 pub fn kept_tools_sentence(tools: &[String]) -> Option<String> {
@@ -361,71 +213,80 @@ pub fn kept_tools_sentence(tools: &[String]) -> Option<String> {
     })
 }
 
-// The daemon already redacts secrets and marks invisible characters in the
-// plan diff. Keep its signed lines in order, including moves and repeated rules.
-// Empty means the host must offer the full text instead of guessing a change.
-fn rule_changes(diff: &str, ending_changed: bool) -> Vec<String> {
-    let mut changes: Vec<String> = Vec::new();
-    for line in diff.lines().skip_while(|line| !line.starts_with("@@ ")) {
-        if line.starts_with("@@ ") {
-            continue;
+/// Return a shared heading only when its changed group definitely has a tile.
+pub fn shared_changed_heading(before: &str, after: &str) -> Option<String> {
+    fn groups(text: &str) -> Option<Vec<(String, String)>> {
+        if text.contains("<!--") {
+            return None;
         }
-        if line == "\\ No newline at end of file" {
-            if let Some(last) = changes.last_mut().filter(|_| ending_changed) {
-                last.push_str(" [no final newline]");
+        let mut groups: Vec<(String, String)> = Vec::new();
+        let mut fence: Option<(char, usize)> = None;
+        for line in text.lines() {
+            let trimmed = line.trim_start();
+            let marker = trimmed.chars().next().filter(|c| *c == '`' || *c == '~');
+            let count = marker
+                .map(|c| trimmed.chars().take_while(|v| *v == c).count())
+                .unwrap_or(0);
+            if count >= 3 {
+                if fence.is_some_and(|(c, n)| marker == Some(c) && count >= n) {
+                    fence = None;
+                } else if fence.is_none() {
+                    fence = Some((marker?, count));
+                }
+                if let Some((_, body)) = groups.last_mut() {
+                    body.push_str(line);
+                    body.push('\n');
+                }
+                continue;
             }
+            let after = |marks: &str| {
+                line.strip_prefix(marks)
+                    .filter(|rest| fence.is_none() && rest.starts_with(char::is_whitespace))
+            };
+            // The file's own title is not a rule.
+            if after("#").is_some() {
+                continue;
+            }
+            if let Some(heading) = after("##").map(str::trim) {
+                if heading.is_empty()
+                    || heading.contains("<!--")
+                    || groups.iter().any(|(h, _)| h == heading)
+                {
+                    return None;
+                }
+                groups.push((heading.into(), String::new()));
+            } else if let Some((_, body)) = groups.last_mut() {
+                body.push_str(line);
+                body.push('\n');
+            }
+        }
+        Some(groups)
+    }
+    let old = groups(before)?;
+    let new = groups(after)?;
+    for (heading, body) in new {
+        let previous = old
+            .iter()
+            .find(|(h, _)| h == &heading)
+            .map(|(_, b)| b.trim())
+            .unwrap_or("");
+        if previous == body.trim() {
             continue;
         }
-        if !line.starts_with(['-', '+']) {
-            return Vec::new();
-        }
-        let (sign, text) = line.split_at(1);
-        changes.push(if text.trim().is_empty() {
-            format!("{sign}[whitespace: {text:?}]")
-        } else {
-            line.to_owned()
+        let body = body.trim();
+        let list = body.lines().any(|line| {
+            let line = line.trim_start();
+            line.strip_prefix("- ")
+                .or_else(|| line.strip_prefix("* "))
+                .or_else(|| line.strip_prefix("+ "))
+                .is_some_and(|v| !v.trim().is_empty())
         });
-    }
-    changes
-}
-
-pub fn format_updated_text(card: &UpdatedCard) -> String {
-    let mut lines = vec![card_header(card)];
-    for item in &card.items {
-        lines.push(format!("{}: {}", item.kind.label(), item.title));
-        if let Some(changes) = &item.changes {
-            if changes.is_empty() {
-                lines.push("  See the full change in Wenlan.".to_string());
-            } else {
-                lines.extend(changes.iter().map(|line| format!("  {line}")));
-            }
-        } else {
-            if let Some(before) = &item.before {
-                lines.push(format!("  before: {before}"));
-            }
-            if let Some(after) = &item.after {
-                let label = if item.waiting { "proposed" } else { "now" };
-                lines.push(format!("  {label}: {after}"));
-            }
+        if body.is_empty() || (!body.contains('\n') && !list && body.chars().count() <= 32) {
+            return None;
         }
-        if item.waiting {
-            lines.push("  waits for your OK in Wenlan".to_string());
-        } else if item.not_for_ai_tools {
-            lines.push("  not sent to AI tools: its page is marked not for AI tools".to_string());
-        } else if !item.sent_to.is_empty() {
-            let chips: Vec<String> = item
-                .sent_to
-                .iter()
-                .map(|target| match target.state {
-                    UpdatedToolState::UpToDate => format!("✓ {}", target.tool),
-                    UpdatedToolState::NeedsReview => format!("! {} needs review", target.tool),
-                })
-                .collect();
-            lines.push(format!("  sent to: {}", chips.join(", ")));
-        }
-        lines.push(format!("  from: {}", item.from));
+        return Some(heading);
     }
-    lines.join("\n")
+    None
 }
 
 /// Put a waiting rule change on the card, for the card to ask about. The
@@ -525,6 +386,68 @@ mod compact_rule_change_tests {
         assert!(text.contains("+Read<U+200B> notes"));
         assert!(!text.contains('\u{200b}'));
         assert!(!text.contains("no final newline"));
+    }
+
+    #[test]
+    fn shared_heading_choice_and_removed_receipt() {
+        let before = "## First\n- Keep\n## 寫作, 好的!\n- Old\n";
+        let after = "## First\n- Keep\n## 寫作, 好的!\n- New\n";
+        assert_eq!(
+            shared_changed_heading(before, after).as_deref(),
+            Some("寫作, 好的!")
+        );
+        assert_eq!(
+            shared_changed_heading(before, "## First\n- Keep\n## 寫作, 好的!\nLabel\n"),
+            None
+        );
+        assert_eq!(
+            shared_changed_heading(before, "## First\n- Keep\n## First\n- New\n"),
+            None
+        );
+        let mut item = UpdatedItem::new(UpdatedKind::Rule, "Old", "chat");
+        item.action = Some("removed".into());
+        item.open_line = Some("Open x".into());
+        assert_eq!(
+            format_updated_text(&UpdatedCard::new(vec![item.clone()])),
+            "Wenlan · rule removed\nOld"
+        );
+        // A removal that waits still says it is a removal, and opens its page.
+        item.waiting = true;
+
+        assert_eq!(
+            format_updated_text(&UpdatedCard::new(vec![item.clone()])),
+            "Wenlan · rule removal waits for your OK\nOld\n  Open x"
+        );
+    }
+
+    #[test]
+    fn shared_heading_matches_the_rules_page_heading_samples() {
+        let samples = [
+            (
+                "## First\n- Keep\n## 寫作, 好的!\n- Old\n",
+                "## First\n- Keep\n## 寫作, 好的!\n- New\n",
+                Some("寫作, 好的!"),
+            ),
+            ("##\tNotes\n- Old\n", "##\tNotes\n- New\n", Some("Notes")),
+            (
+                "##\u{00a0}Notes\n- Old\n",
+                "##\u{00a0}Notes\n- New\n",
+                Some("Notes"),
+            ),
+            ("## First\n- Keep\n", "## First\n- Keep\n# Title\n", None),
+            (
+                "## First\n- Keep\n",
+                "## First\n- Keep\n## New\nLabel\n",
+                None,
+            ),
+        ];
+        for (before, after, heading) in samples {
+            assert_eq!(
+                shared_changed_heading(before, after).as_deref(),
+                heading,
+                "after: {after}"
+            );
+        }
     }
 
     #[test]

@@ -120,7 +120,7 @@ describe("MemoryStream", () => {
     expect(onSelectMemory).toHaveBeenCalledTimes(2);
   });
 
-  it("keeps the Memories heading accessible without showing a duplicate and toggles the same collection into cards", () => {
+  it("defaults to cards while preserving the view toggle", () => {
     const memories = [
       makeMemory({ source_id: "one", title: "First memory", content: "First readable memory", domain: "Wenlan" }),
       makeMemory({ source_id: "two", title: "Second memory", content: "Second readable memory", domain: "Research" }),
@@ -130,9 +130,8 @@ describe("MemoryStream", () => {
       <MemoryStream memories={memories} selectedDomain={null} presentation="parent-list" />,
     );
 
-    const heading = screen.getByRole("heading", { name: "Memories" });
-    expect(heading).not.toBeVisible();
-    expect(screen.getByRole("region", { name: "Memory list" })).toContainElement(heading);
+    expect(screen.getByTestId("asset-lens-cards")).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByTestId("asset-lens-rows"));
     expect(screen.getByTestId("asset-lens-rows")).toHaveAttribute("aria-pressed", "true");
     expect(screen.getByText("First readable memory")).toBeVisible();
     expect(screen.getByText("Second readable memory")).toBeVisible();

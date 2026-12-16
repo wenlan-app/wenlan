@@ -95,7 +95,7 @@ pub(super) struct Flowed<Content = Vec<u8>> {
 }
 
 /// How long an update Wenlan took stays listed.
-const LISTED_FOR: u64 = 14 * 24 * 60 * 60;
+const LISTED_FOR: u64 = wenlan_types::rulesync::UNDO_KEPT_SECS;
 const NOT_UNDOABLE: &str = "This update can no longer be undone";
 
 fn now() -> u64 {

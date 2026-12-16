@@ -1325,12 +1325,17 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   get_memory_detail: (a) => {
     const sourceId = a.sourceId as string;
     if (PREVIEW_PROBES.has(sourceId)) return Promise.resolve(PREVIEW_PROBES.get(sourceId));
-    return get(`/api/memory/${enc(sourceId)}/detail`).then((r) => r?.memory ?? null);
+    return get(`/api/memory/${enc(sourceId)}/detail`).then((r) => r?.memory ?? null, (error) => {
+      if (error instanceof HttpError && error.status === 404) return null;
+      throw error;
+    });
   },
   list_memories_by_ids: (a) =>
     get(`/api/memory/by-ids?ids=${(a.ids as string[]).map(enc).join(",")}`).then(
       (r) => r.memories ?? r,
     ),
+  get_ai_memory_sources: () => get("/api/memory/noted-by", AS_PERSON),
+  get_memory_notes: (a) => get(`/api/memory/${enc(String(a.sourceId))}/notes`, AS_PERSON),
   list_memories_cmd: (a) =>
     post("/api/memory/list", {
       memory_type: a?.memoryType ?? null,
@@ -1338,7 +1343,8 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       limit: a?.limit ?? 200,
       confirmed: a?.confirmed ?? null,
       held: a?.held ?? false,
-    }).then((r) =>
+      ...(a?.notedBy != null ? { noted_by: a.notedBy } : {}),
+    }, a?.notedBy != null ? AS_PERSON : undefined).then((r) =>
       (r.memories ?? []).map((info: any) => ({
         supersedes: null,
         entity_id: null,
