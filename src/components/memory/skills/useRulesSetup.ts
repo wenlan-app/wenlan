@@ -28,6 +28,13 @@ export function isSkillReviewStale(error: unknown): boolean {
   return /changed or hasn't been previewed|Review (?:it|this proposal|this skill) again/iu.test(text);
 }
 
+/** The daemon can't take this proposal any more: it was made from an older
+ *  version of the skill, so checking again gives the same answer. */
+export function isSkillOutdated(error: unknown): boolean {
+  const text = error instanceof Error ? error.message : String(error ?? "");
+  return /saved skill changed after this proposal/iu.test(text);
+}
+
 /** The query key of a skill proposal's delivery preview, by proposal and scope. */
 export const SKILL_PREVIEW_KEY = ["rules-skill-preview"] as const;
 

@@ -659,12 +659,13 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
   expect(screen.queryByText("New skill: Release notes")).toBeNull();
   cleanup();
   mount(<RulesSetupSettings onSkills />);
-  await openNeedRow("New skill: Release notes");
+  const skillRow = await needRow("New skill: Release notes");
+  await userEvent.click(within(skillRow).getByRole("button", { name: "See changes" }));
   const proposal = await screen.findByRole("article", { name: "New skill: Release notes" });
   // Said once, on the row: the opened card does not repeat it (UX-SKILL-50).
   expect(screen.getAllByText("From a web AI app.")).toHaveLength(1);
-  expect(proposal).toHaveTextContent("Wenlan also changed since Muse last read it.");
-  expect(proposal).toHaveTextContent("Will reach 2 AI tools");
+  expect(skillRow).toHaveTextContent("Wenlan also changed since Muse last read it.");
+  expect(skillRow).not.toHaveTextContent("Will reach 2 AI tools");
   expect(proposal).toHaveTextContent("Link each change.");
   expect(proposal).toHaveTextContent("Link each change to its pull request.");
   // Plain keeps the instruction while hiding the path an AI wrote.
@@ -691,11 +692,78 @@ const heldChange = (hold: string) => {
   } };
 };
 
+it("UX-SKILL-55: an AI tool's waiting skill is answered on its row, without opening it", async () => {
+  let resolvePreview!: (value: unknown) => void;
+  const preview = new Promise((resolve) => { resolvePreview = resolve; });
+  mock.mockImplementation(async (command, args) => command === "rules_setup_status" ? status
+    : command === "rules_setup_review_list" ? { items: [heldChange("runs_command")], review_tools: {} }
+      : command === "rules_setup_skill_review" ? (args as { request: { action: string } }).request.action === "preview" ? preview
+        : { status: "saved", delivery: { blocked: [".claude/skills/muse-delegate/SKILL.md"] } } : undefined);
+  mount(<RulesSetupSettings onSkills />);
+  const row = await needRow("Muse delegate: change suggested by an AI tool");
+  const buttons = within(row).getAllByRole("button");
+  expect(buttons.map((button) => button.textContent)).toEqual(["Update in all tools", "See changes", "Leave it out"]);
+  expect(within(row).queryByRole("button", { name: "Review" })).toBeNull();
+  expect(row).toHaveTextContent("It adds a line that can run a command.");
+  expect(row).toHaveTextContent("Another version of this skill is waiting too.");
+  expect(buttons[0]).toBeDisabled();
+  expect(buttons[2]).toBeEnabled();
+  resolvePreview({ status: "review_preview", proposal: {}, delivery: { token: "preview-token", files: [{ path: ".claude/skills/muse-delegate/SKILL.md", after: { permissions: "0600" } }], blocked: [], cleared_overrides: [] } });
+  await waitFor(() => expect(buttons[0]).toBeEnabled());
+  expect(row).toHaveTextContent("Updates Claude Code");
+  await userEvent.click(buttons[0]);
+  await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_skill_review", { request: { id: "held", action: "accept", scope: { kind: "shared" }, token: "preview-token" } }));
+  expect(await screen.findByText(i18n.t("rulesSetup.reviewRemaining"))).toBeInTheDocument();
+  expect(row).toBeInTheDocument();
+  expect(screen.queryByText("Updated Muse delegate.")).toBeNull();
+});
+
+it("UX-SKILL-55: a skill made from an older version can only be left out, and the row says why", async () => {
+  mock.mockImplementation(async (command, args) => {
+    if (command === "rules_setup_status") return status;
+    if (command === "rules_setup_review_list") return { items: [heldChange("skill_changed")], review_tools: {} };
+    if (command === "rules_setup_skill_review" && (args as { request: { action: string } }).request.action === "preview") throw new Error("the saved skill changed after this proposal. Review a current proposal");
+  });
+  mount(<RulesSetupSettings onSkills />);
+  const row = await needRow("Muse delegate: change suggested by an AI tool");
+  await within(row).findByText("Made from an older version of this skill, so it can't be applied anymore.");
+  expect(within(row).queryByRole("button", { name: "Update in all tools" })).toBeNull();
+  expect(within(row).getByRole("button", { name: "See changes" })).toBeEnabled();
+  expect(within(row).getByRole("button", { name: "Leave it out" })).toBeEnabled();
+  expect(within(row).queryByRole("button", { name: "Try again" })).toBeNull();
+});
+
+it("UX-SKILL-55: a yes turned off as outdated stays off while it is checked again", async () => {
+  let previews = 0;
+  mock.mockImplementation(async (command, args) => {
+    if (command === "rules_setup_status") return status;
+    if (command === "rules_setup_review_list") return { items: [heldChange("skill_changed")], review_tools: {} };
+    if (command !== "rules_setup_skill_review") return undefined;
+    if ((args as { request: { action: string } }).request.action === "preview") {
+      previews += 1;
+      if (previews === 1) return { status: "review_preview", proposal: {}, delivery: { token: "t", files: [], blocked: [], cleared_overrides: [] } };
+      if (previews > 2) return new Promise(() => {});
+    }
+    throw new Error("the saved skill changed after this proposal. Review a current proposal");
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><RulesSetupSettings onSkills /></QueryClientProvider>);
+  const row = await needRow("Muse delegate: change suggested by an AI tool");
+  const yes = within(row).getByRole("button", { name: "Update in all tools" });
+  await waitFor(() => expect(yes).toBeEnabled());
+  void client.refetchQueries({ queryKey: ["rules-skill-preview"] });
+  await within(row).findByText(/can't be applied anymore/u);
+  void client.refetchQueries({ queryKey: ["rules-skill-preview"] });
+  await waitFor(() => expect(previews).toBe(3));
+  expect(within(row).queryByRole("button", { name: "Update in all tools" })).toBeNull();
+});
+
 it("UX-SKILL-50: a held change says why it asks once, reads as an update, and keeps code and the other version in the same view", async () => {
   mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
     : command === "rules_setup_review_list" ? { items: [heldChange("runs_command")], review_tools: {} } : undefined);
   mount(<RulesSetupSettings onSkills />);
-  const row = await openNeedRow("Muse delegate: change suggested by an AI tool");
+  const row = await needRow("Muse delegate: change suggested by an AI tool");
+  await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
   // Why it asks, and where it came from, are each said once.
   expect(within(row).getAllByText(/It adds a line that can run a command\./u)).toHaveLength(1);
   expect(within(row).getAllByText(/From an AI tool on this computer\./u)).toHaveLength(1);
@@ -727,7 +795,8 @@ it("UX-SKILL-50: a held change's buttons and reason are worded in Chinese too", 
     cleanup();
     await i18n.changeLanguage(language);
     mount(<RulesSetupSettings onSkills />);
-    const row = await openNeedRow(/Muse delegate/u);
+    const row = await needRow(/Muse delegate/u);
+    await userEvent.click(within(row).getByRole("button", { name: i18n.t("rulesSetup.need.seeChanges") }));
     expect(within(row).getByRole("button", { name: update })).toBeInTheDocument();
     expect(within(row).getAllByText(new RegExp(reason, "u"))).toHaveLength(1);
   }
