@@ -4995,14 +4995,31 @@ export interface AiMemorySources {
 
 export type MemoryProject = { named: string } | "codex_chats" | "no_project";
 
-export interface AiMemoryProject {
-  project: MemoryProject;
+export type MemoryTopic = { named: string } | "not_filed_yet";
+
+export interface AiMemoryGroup {
   count: number;
   held: number;
   both: number;
   only: Record<string, number>;
-  tools: string[];
   newest: { source_id: string; line: string; held: boolean }[];
+}
+
+export type AiMemoryTopic = AiMemoryGroup & { topic: MemoryTopic };
+
+export interface AiMemoryProject extends AiMemoryGroup {
+  project: MemoryProject;
+  tools: string[];
+  /** Once the project is sorted (UX-MEM-12). */
+  topics?: AiMemoryTopic[];
+  /** A sort that runs now, or could not finish. */
+  sort?: MemoryTopicSort;
+}
+
+export interface MemoryTopicSort {
+  done: number;
+  total: number;
+  problem?: "no_model" | "no_answer" | "not_saved" | null;
 }
 
 export type ToolNoteState =
@@ -5021,6 +5038,10 @@ export async function getAiMemorySources(): Promise<AiMemorySources> {
   return invoke("get_ai_memory_sources");
 }
 
+export async function sortMemoryTopics(project: MemoryProject): Promise<MemoryTopicSort> {
+  return invoke("sort_memory_topics", { project });
+}
+
 export async function getMemoryNotes(sourceId: string): Promise<{ notes: MemoryNote[] }> {
   return invoke("get_memory_notes", { sourceId });
 }
@@ -5033,6 +5054,7 @@ export async function listMemoriesRich(
   held?: boolean,
   notedBy?: "several" | { only: string },
   project?: MemoryProject,
+  topic?: MemoryTopic,
 ): Promise<MemoryItem[]> {
   const memories = await invoke<MemoryItem[]>("list_memories_cmd", {
     domain: domain ?? null,
@@ -5042,6 +5064,7 @@ export async function listMemoriesRich(
     held: held ?? null,
     ...(notedBy !== undefined ? { notedBy } : {}),
     ...(project !== undefined ? { project } : {}),
+    ...(topic !== undefined ? { topic } : {}),
   });
   return withDomainArray(memories);
 }

@@ -161,6 +161,8 @@ export function baseResponse(command: string, args: unknown, context: BaseRespon
     case "tell_ai_memory_import": return { notice: null };
     // Following is off in the fixture, so there is no tool to undo or follow.
     case "undo_ai_memory_tool": case "follow_ai_memory_tool": throw new TauriMockArgumentError(command, "tool");
+    // The fixture has no projects to sort.
+    case "sort_memory_topics": throw new TauriMockArgumentError(command, "project");
     case "move_session_thing": throw new TauriMockArgumentError(command, "fromThingId");
     case "list_communities": return { schema_version: COMMUNITY_READ_SCHEMA_VERSION, communities: [], next_cursor: null };
     case "list_community_members": return { schema_version: COMMUNITY_READ_SCHEMA_VERSION, members: [], next_cursor: null };

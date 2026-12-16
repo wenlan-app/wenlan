@@ -187,6 +187,10 @@ async fn follow_ai_memory(db: &MemoryDB, group: &dyn LlmProvider, shared: &Share
             tracing::warn!("[ai-memory] background pass: {error}");
         }
     }
+    let sorts = shared.read().await.topic_sorts.clone();
+    if let Err(error) = crate::memory_topics::file_later_memories(db, group, &sorts).await {
+        tracing::warn!("[memory-topics] filing later memories: {error}");
+    }
 }
 
 /// The computer can still spare light background work right now: read

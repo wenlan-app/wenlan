@@ -1987,8 +1987,13 @@ pub async fn handle_list_memories(
     headers: HeaderMap,
     Json(req): Json<ListMemoriesRequest>,
 ) -> Result<Json<ListMemoriesResponse>, ServerError> {
-    if req.noted_by.is_some() || req.project.is_some() {
+    if req.noted_by.is_some() || req.project.is_some() || req.topic.is_some() {
         crate::memory_detail_routes::require_person(&headers)?;
+    }
+    if req.topic.is_some() && req.project.is_none() {
+        return Err(ServerError::ValidationError(
+            "A topic is inside a project; name the project too".into(),
+        ));
     }
     let db = {
         let s = state.read().await;
@@ -2043,12 +2048,21 @@ pub async fn handle_list_memories(
             .await
             .map_err(|e| ServerError::Internal(e.to_string()))?;
         let of = crate::memory_detail_routes::memory_projects(&db, rows).await?;
+        let homes = match req.topic {
+            Some(_) => db.memory_topic_homes().await?.remove(project),
+            None => None,
+        };
         memories.retain(|item| {
             // Old recaps are in no project's count, so not in its list.
             !crate::memory_detail_routes::is_old_recap(&item.source_id)
                 && of
                     .of(&item.source_id, item.space.as_deref())
                     .contains_key(project)
+                && req.topic.as_ref().is_none_or(|topic| {
+                    homes.as_ref().is_some_and(|homes| {
+                        crate::memory_topics::topic_of(homes, &item.source_id) == *topic
+                    })
+                })
         });
         memories.truncate(req.limit);
     }

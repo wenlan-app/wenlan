@@ -5,7 +5,7 @@ use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
 use wenlan_core::ai_memory_import::MemoryTool;
 use wenlan_core::events::NoopEmitter;
-use wenlan_core::llm_provider::{LlmBackend, LlmError};
+use wenlan_core::llm_provider::{LlmBackend, LlmError, LlmRequest};
 
 /// Answers each step from what its prompt shows, the way a careful model
 /// would, and keeps every prompt.
@@ -4000,6 +4000,7 @@ async fn ux_mem_7_the_persons_search_finds_held_memories_and_ai_tools_never_do()
             held: true,
             noted_by: None,
             project: None,
+            topic: None,
         }),
     )
     .await

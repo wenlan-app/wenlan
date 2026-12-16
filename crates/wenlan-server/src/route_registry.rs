@@ -531,6 +531,9 @@ const NON_SENSITIVE_PATHS: &[&str] = &[
     // stopped tool again, or reads whether it stands; counts only.
     "/api/import/ai-memory", "/api/import/ai-memory/undo",
     "/api/import/ai-memory/undo-tool", "/api/import/ai-memory/follow-tool",
+    // The person has one project's memories sorted into topics (UX-MEM-12);
+    // counts only.
+    "/api/memory/sort-topics",
     // A surface asks whether it is the one to tell the person, once, that
     // following brought something in; counts and tool names only.
     "/api/import/ai-memory/told",

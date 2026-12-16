@@ -31,6 +31,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
+use crate::llm_provider::{LlmProvider, LlmRequest};
 use serde::Deserialize;
 use wenlan_types::session_context::TranscriptRoots;
 
@@ -713,7 +714,7 @@ fn only_points_at_a_file(text: &str, files_here: &HashSet<String>) -> bool {
     }) && text.lines().count() == 1
 }
 
-fn cut(text: &str, max: usize) -> String {
+pub(crate) fn cut(text: &str, max: usize) -> String {
     if text.chars().count() <= max {
         return text.to_string();
     }
@@ -805,7 +806,7 @@ pub fn looks_sensitive(text: &str) -> bool {
 
 /// A memory's later lines, indented under its `M<n>:` line, so a line of
 /// the memory never reads as the start of another one.
-fn indented(text: &str) -> String {
+pub(crate) fn indented(text: &str) -> String {
     text.lines().collect::<Vec<_>>().join("\n    ")
 }
 
@@ -1084,9 +1085,42 @@ fn index(label: &str, prefix: char) -> Option<usize> {
 
 /// The first JSON object in a model's answer, which may come wrapped in a
 /// code fence or a sentence.
-fn json_object<T: serde::de::DeserializeOwned>(raw: &str) -> Option<T> {
+pub(crate) fn json_object<T: serde::de::DeserializeOwned>(raw: &str) -> Option<T> {
     let start = raw.find('{')?;
     let end = raw.rfind('}')?;
+    (end > start)
+        .then(|| serde_json::from_str(&raw[start..=end]).ok())
+        .flatten()
+}
+
+/// One question to the background model, the same way for every step that
+/// reads the tools' memories. `None` when it did not answer.
+pub async fn ask(model: &dyn LlmProvider, prompt: String, label: &str) -> Option<String> {
+    match model
+        .generate(LlmRequest {
+            system_prompt: Some(
+                "You sort an AI tool's memories for a person's knowledge base, keeping only what you are sure of. Answer with JSON only."
+                    .into(),
+            ),
+            user_prompt: prompt,
+            max_tokens: 3_000,
+            temperature: 0.0,
+            label: Some(label.into()),
+            timeout_secs: Some(300),
+        })
+        .await
+    {
+        Ok(text) => Some(text),
+        Err(error) => {
+            log::warn!("[ai-memory] {label} call failed: {error}");
+            None
+        }
+    }
+}
+
+/// The first JSON array in a model's answer, read the same way.
+pub(crate) fn json_array<T: serde::de::DeserializeOwned>(raw: &str) -> Option<Vec<T>> {
+    let (start, end) = (raw.find('[')?, raw.rfind(']')?);
     (end > start)
         .then(|| serde_json::from_str(&raw[start..=end]).ok())
         .flatten()

@@ -1335,6 +1335,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       (r) => r.memories ?? r,
     ),
   get_ai_memory_sources: () => get("/api/memory/noted-by", AS_PERSON),
+  sort_memory_topics: (a) => post("/api/memory/sort-topics", { project: a.project }, AS_PERSON),
   get_memory_notes: (a) => get(`/api/memory/${enc(String(a.sourceId))}/notes`, AS_PERSON),
   list_memories_cmd: (a) =>
     post("/api/memory/list", {
@@ -1345,6 +1346,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       held: a?.held ?? false,
       ...(a?.notedBy != null ? { noted_by: a.notedBy } : {}),
       ...(a?.project != null ? { project: a.project } : {}),
+      ...(a?.topic != null ? { topic: a.topic } : {}),
     }, a?.notedBy != null || a?.project != null ? AS_PERSON : undefined).then((r) =>
       (r.memories ?? []).map((info: any) => ({
         supersedes: null,

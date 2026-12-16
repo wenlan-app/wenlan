@@ -172,14 +172,66 @@ pub struct AiMemorySources {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AiMemoryProject {
     pub project: crate::requests::MemoryProject,
+    #[serde(flatten)]
+    pub group: AiMemoryGroup,
+    /// The tools whose notes put a memory here.
+    pub tools: std::collections::BTreeSet<String>,
+    /// Its topics once the person had it sorted, most memories first and
+    /// those not filed yet last; empty until then (UX-MEM-12).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub topics: Vec<AiMemoryTopic>,
+    /// The sort running now, or why the last one stopped.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sort: Option<MemoryTopicSort>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMemoryTopic {
+    pub topic: crate::requests::MemoryTopic,
+    #[serde(flatten)]
+    pub group: AiMemoryGroup,
+}
+
+/// `POST /api/memory/sort-topics`: sort this project's memories into topics.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SortTopicsRequest {
+    pub project: crate::requests::MemoryProject,
+}
+
+/// Sorting one project into topics.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemoryTopicSort {
+    /// Memories read so far, of `total`.
+    pub done: usize,
+    pub total: usize,
+    /// Why it stopped. Nothing was changed then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<MemoryTopicProblem>,
+}
+
+/// A project with fewer memories is not sorted: its topics came out thin.
+pub const MIN_MEMORIES_TO_SORT: usize = 20;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryTopicProblem {
+    /// No AI model is set up to sort with.
+    NoModel,
+    /// The model did not answer, or not in a way that could be used.
+    NoAnswer,
+    /// The topics could not be written down.
+    NotSaved,
+}
+
+/// The memories of one project, or of one topic in it.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMemoryGroup {
     pub count: usize,
     pub held: usize,
     /// How many of them more than one tool noted.
     pub both: usize,
     /// How many of them only this tool noted, by tool.
     pub only: std::collections::BTreeMap<String, usize>,
-    /// The tools whose notes put a memory here.
-    pub tools: std::collections::BTreeSet<String>,
     /// Its newest memories, newest first: enough for two under every filter.
     pub newest: Vec<AiMemoryNewest>,
 }

@@ -1363,6 +1363,21 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Only the person sees this, also in `wenlan memories --by-project`.
   原文：選擇卡「Projects now, real topics next」（2026-12-16 08:35Z）。
 
+- **UX-MEM-12** `shipped` A project with at least 20 memories can be sorted into
+  topics: the person's AI names a short list, and each memory gets one topic in
+  that project or is "Not filed yet". Only the person starts it, with "Sort into
+  topics" on the opened project or `wenlan memories --project <name> --sort-topics`; it runs in the background and shows how far it
+  is. Opening a sorted project shows one tile per topic, most memories first and
+  "Not filed yet" last, each with its count and the first line of its two newest
+  memories; a tile opens that topic's list, with one way back to the project. The
+  tool filters work in both, and typing searches the whole project. Later memories
+  join the topics already there. "Sort again" asks first, then rebuilds them. When
+  no AI is ready or it fails, the page says what to do and nothing changes. The memories
+  are never rewritten, and one on hold or with personal details is never shown to
+  the AI. Only the person sees topics, also in
+  `wenlan memories --project <name> --topics`.
+  原文：選擇卡「Yes, measure first, then build」（2026-12-16 08:24Z）。選擇卡「Projects now, real topics next」（2026-12-16 08:35Z）。
+
 ## Sharing pages with a team
 
 - **UX-SHARE-1** `shipped` On the computer running a team's server, Share on a

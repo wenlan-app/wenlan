@@ -27,7 +27,7 @@ import {
   type Page,
   type SearchResult,
   type Space,
-  type MemoryProject,
+  type MemoryProject, type MemoryTopic,
 } from "../../lib/tauri";
 import { reloadWindow } from "../../lib/reloadWindow";
 import { useExperiment } from "../../lib/experiments";
@@ -38,7 +38,7 @@ import ActivityFeed from "./ActivityFeed";
 import { useSearch } from "../../hooks/useSearch";
 import EntityDetail from "./EntityDetail";
 import MemoryStream from "./MemoryStream";
-import { MemoryProjectHeading, MemoryProjectTiles, MemoryViewSwitch, projectKey, sourcesIn } from "./MemoryProjects";
+import { MemoryProjectHeading, MemoryProjectTiles, MemoryTopicTiles, MemoryViewSwitch, projectKey, sourcesIn } from "./MemoryProjects";
 import MemorySources, { MemorySourceFilters, MemoryLeftOut } from "./MemorySources";
 import type { SortMode } from "./MemoryStream";
 import { FirstUseGuide } from "../onboarding/FirstUseGuide";
@@ -1076,6 +1076,7 @@ export default function Main({
   const [memorySourceFilter, setMemorySourceFilter] = useState("all");
   const [memoriesByProject, setMemoriesByProject] = useState(false);
   const [openMemoryProject, setOpenMemoryProject] = useState<MemoryProject | null>(null);
+  const [openMemoryTopic, setOpenMemoryTopic] = useState<MemoryTopic | null>(null);
   const [stabilityFilter, setStabilityFilter] = useState<string | null>(null);
   const [sidebarPreferences, setSidebarPreferences] = useState<SidebarPreferences>(readSidebarPreferences);
   useEffect(() => writeSidebarPreferences(sidebarPreferences), [sidebarPreferences]);
@@ -1462,16 +1463,21 @@ export default function Main({
 
   const memoryImport = useQuery({ queryKey: ["aiMemoryImport"], queryFn: getAiMemoryImport, enabled: isMemories && !exampleWiki, retry: false, refetchInterval: (query) => query.state.data?.reading ? 2000 : false });
   const sourceTiles = !memoryImport.isError && !!memoryImport.data?.import;
-  const memorySources = useQuery({ queryKey: ["memories", "sources"], queryFn: getAiMemorySources, enabled: isMemories && !exampleWiki, refetchInterval: sourceTiles || memoriesByProject ? 5000 : false });
+  const memorySources = useQuery({ queryKey: ["memories", "sources"], queryFn: getAiMemorySources, enabled: isMemories && !exampleWiki, refetchInterval: (query) => memoriesByProject && query.state.data?.projects?.some((project) => project.sort && !project.sort.problem) ? 2000 : sourceTiles || memoriesByProject ? 5000 : false });
   // Projects cover every memory, so they do not wait for an import.
   const byProjectOffered = !exampleWiki && !!memorySources.data;
   const sourcesRefused = usePersonReadRefused(memorySources.error);
   const memoryProject = memoriesByProject && openMemoryProject ? memorySources.data?.projects?.find((item) => projectKey(item.project) === projectKey(openMemoryProject)) : undefined;
   const projectTiles = memoriesByProject && byProjectOffered && !!memorySources.data?.projects?.length && !memoryProject;
-  const shownSources = memorySources.data && memoryProject ? sourcesIn(memorySources.data, memoryProject) : memorySources.data;
-  const showMemoryProjects = (byProject: boolean, project: MemoryProject | null = null) => {
+  const memoryTopic = openMemoryTopic ? memoryProject?.topics?.find((item) => JSON.stringify(item.topic) === JSON.stringify(openMemoryTopic)) : undefined;
+  // Typing in a sorted project searches all of its memories.
+  const topicTiles = !!memoryProject?.topics?.length && !memoryTopic && !memorySearch;
+  const openGroup = memoryTopic ?? memoryProject;
+  const shownSources = memorySources.data && openGroup ? sourcesIn(memorySources.data, openGroup) : memorySources.data;
+  const showMemoryProjects = (byProject: boolean, project: MemoryProject | null = null, topic: MemoryTopic | null = null) => {
     setMemoriesByProject(byProject);
     setOpenMemoryProject(project);
+    setOpenMemoryTopic(topic);
     // What was typed narrowed the other list.
     setMemoryCollectionFilter("");
   };
@@ -1481,14 +1487,14 @@ export default function Main({
   const filterCount = memorySourceFilter === "held" ? shownSources?.held : memorySourceFilter === "several" ? shownSources?.both : onlyTool?.only;
   const effectiveMemorySourceFilter = sourceTiles && filterCount && filterCount > 0 ? memorySourceFilter : "all";
   const effectiveOnlyTool = shownSources?.tools.find((tool) => effectiveMemorySourceFilter === `only:${tool.tool}`);
-  const effectiveFilterCount = effectiveMemorySourceFilter === "held" ? shownSources?.held : effectiveMemorySourceFilter === "several" ? shownSources?.both : effectiveOnlyTool?.only ?? memoryProject?.count;
-  const filtering = byProjectOffered && !projectTiles && (effectiveMemorySourceFilter !== "all" || !!memoryProject);
+  const effectiveFilterCount = effectiveMemorySourceFilter === "held" ? shownSources?.held : effectiveMemorySourceFilter === "several" ? shownSources?.both : effectiveOnlyTool?.only ?? openGroup?.count;
+  const filtering = byProjectOffered && !projectTiles && !topicTiles && (effectiveMemorySourceFilter !== "all" || !!memoryProject);
   // A project can hold thousands: its newest first, all of them to search.
   const notedLimit = memoryProject && !memorySearch ? Math.min(effectiveFilterCount ?? 0, memoryListLimit) : effectiveFilterCount;
-  const openProjectKey = memoryProject && projectKey(memoryProject.project);
+  const openProjectKey = memoryProject && projectKey(memoryProject.project) + JSON.stringify(memoryTopic?.topic ?? null);
   const notedMemories = useQuery({
     queryKey: ["memories", "noted", effectiveMemorySourceFilter, openProjectKey, notedLimit, effectiveFilterCount],
-    queryFn: () => listMemoriesRich(undefined, undefined, undefined, notedLimit, effectiveMemorySourceFilter === "held", effectiveMemorySourceFilter === "several" ? "several" : effectiveOnlyTool ? { only: effectiveOnlyTool.tool } : undefined, ...(memoryProject ? [memoryProject.project] : [])),
+    queryFn: () => listMemoriesRich(undefined, undefined, undefined, notedLimit, effectiveMemorySourceFilter === "held", effectiveMemorySourceFilter === "several" ? "several" : effectiveOnlyTool ? { only: effectiveOnlyTool.tool } : undefined, ...(memoryProject ? [memoryProject.project] : []), ...(memoryTopic ? [memoryTopic.topic] : [])),
     placeholderData: (previous, previousQuery) => previousQuery?.queryKey[2] === effectiveMemorySourceFilter && previousQuery.queryKey[3] === openProjectKey ? previous : undefined,
     enabled: isMemories && filtering,
     refetchInterval: 5000,
@@ -1937,10 +1943,11 @@ export default function Main({
                     viewSwitch={byProjectOffered ? <MemoryViewSwitch byProject={memoriesByProject} onChange={(byProject) => byProject !== memoriesByProject && showMemoryProjects(byProject)} /> : null}
                     filterLabel={projectTiles ? t("sourceAccess.aiMemoryProjectsFilter") : undefined}
                     filterControls={byProjectOffered && shownSources ? <>
-                      {memoryProject && <MemoryProjectHeading project={memoryProject} onBack={() => showMemoryProjects(true)} />}
+                      {memoryProject && <MemoryProjectHeading project={memoryProject} topic={memoryTopic} onBack={() => showMemoryProjects(true, memoryTopic ? memoryProject.project : null)} onOpenSettings={() => navigateTo({ kind: "settings", section: "intelligence" })} />}
                       {sourceTiles && <MemorySourceFilters sources={shownSources} filter={effectiveMemorySourceFilter} onChange={setMemorySourceFilter} />}
                     </> : null}
-                    body={projectTiles && memorySources.data ? <MemoryProjectTiles sources={memorySources.data} filter={effectiveMemorySourceFilter} search={memorySearch} onClearSearch={() => setMemoryCollectionFilter("")} onOpen={(project) => showMemoryProjects(true, project)} /> : undefined}
+                    body={projectTiles && memorySources.data ? <MemoryProjectTiles sources={memorySources.data} filter={effectiveMemorySourceFilter} search={memorySearch} onClearSearch={() => setMemoryCollectionFilter("")} onOpen={(project) => showMemoryProjects(true, project)} />
+                      : topicTiles && memorySources.data && memoryProject?.topics ? <MemoryTopicTiles sources={memorySources.data} filter={effectiveMemorySourceFilter} topics={memoryProject.topics} onOpen={(topic) => showMemoryProjects(true, memoryProject.project, topic)} /> : undefined}
                     selectedDomain={null}
                     sortMode={sortMode}
                     onSortChange={setSortMode}
@@ -1951,7 +1958,7 @@ export default function Main({
                     filter={memoryCollectionFilter}
                     onFilterChange={setMemoryCollectionFilter}
                   />
-                  {!memorySearch && !projectTiles && (memoryProject ? (effectiveFilterCount ?? 0) > memoryListLimit : !filtering && memories.length === memoryListLimit) && <p className="memory-list-notice">{t("sourceAccess.aiMemoryListLimit", { count: memoryListLimit })}</p>}
+                  {!memorySearch && !projectTiles && !topicTiles && (memoryProject ? (effectiveFilterCount ?? 0) > memoryListLimit : !filtering && memories.length === memoryListLimit) && <p className="memory-list-notice">{t("sourceAccess.aiMemoryListLimit", { count: memoryListLimit })}</p>}
                   {memorySources.isError && !sourcesRefused && <p role="alert" className="memory-list-notice">{t("sourceAccess.aiMemoryListLoadError")} <button type="button" className="page-editor-action" onClick={() => void memorySources.refetch()}>{t("sourceAccess.retry")}</button></p>}
                   {filtering && notedMemories.isError && <p role="alert" className="memory-list-notice">{t("sourceAccess.aiMemoryListLoadError")} <button type="button" className="page-editor-action" onClick={() => void notedMemories.refetch()}>{t("sourceAccess.retry")}</button></p>}
                   {sourceTiles && memorySources.data && <MemoryLeftOut sources={memorySources.data} />}

@@ -2542,6 +2542,19 @@ impl WenlanClient {
         .await
     }
 
+    /// `POST /api/memory/sort-topics`: the person has a project's memories
+    /// sorted into topics (UX-MEM-12).
+    pub async fn sort_memory_topics(
+        &self,
+        project: wenlan_types::requests::MemoryProject,
+    ) -> Result<wenlan_types::ai_memory_import::MemoryTopicSort, String> {
+        self.post_json_as_person(
+            "/api/memory/sort-topics",
+            &wenlan_types::ai_memory_import::SortTopicsRequest { project },
+        )
+        .await
+    }
+
     /// `POST /api/things/nights/undo`: the person takes back the whole night
     /// on the big map, every thing whose newest night ran at or after `since`
     /// (UX-GRAPH-5).

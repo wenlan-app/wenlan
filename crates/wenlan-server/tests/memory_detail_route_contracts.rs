@@ -526,7 +526,11 @@ async fn whole_memory_reads_the_tool_note_and_hides_holds_from_tools() {
             .iter()
             .find(|group| group.project == project)
             .unwrap();
-        assert!(group.newest.iter().any(|newest| newest.source_id == id));
+        assert!(group
+            .group
+            .newest
+            .iter()
+            .any(|newest| newest.source_id == id));
         let body = serde_json::json!({"project": project}).to_string();
         let list: wenlan_types::responses::ListMemoriesResponse = serde_json::from_slice(
             &read(person(
@@ -538,7 +542,7 @@ async fn whole_memory_reads_the_tool_note_and_hides_holds_from_tools() {
             .await,
         )
         .unwrap();
-        assert_eq!(list.memories.len(), group.count);
+        assert_eq!(list.memories.len(), group.group.count);
         assert!(list.memories.iter().all(|m| m.source_id != "recap_old"));
         assert!(list.memories.iter().any(|memory| memory.source_id == id));
         let unmarked = Request::builder()
@@ -550,6 +554,78 @@ async fn whole_memory_reads_the_tool_note_and_hides_holds_from_tools() {
         let response = router.clone().oneshot(unmarked).await.unwrap();
         assert!(!response.status().is_success());
     }
-    let counted: usize = sources.projects.iter().map(|group| group.count).sum();
+    let counted: usize = sources.projects.iter().map(|group| group.group.count).sum();
     assert!(counted > sources.total);
+
+    // UX-MEM-12: topics are the person's to start, and only in a project with
+    // enough memories.
+    let shop = MemoryProject::Named("shop".into());
+    let sort = serde_json::json!({"project": shop}).to_string();
+    let unmarked = Request::builder()
+        .method(Method::POST)
+        .uri("/api/memory/sort-topics")
+        .header("content-type", "application/json")
+        .header("x-agent-name", "codex")
+        .body(Body::from(sort.clone()))
+        .unwrap();
+    let small = person(
+        Method::POST,
+        "/api/memory/sort-topics",
+        "personal",
+        Body::from(sort),
+    );
+    for (request, why) in [(unmarked, "Only the person"), (small, "at least 20")] {
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let body = axum::body::to_bytes(response.into_body(), 256 * 1024)
+            .await
+            .unwrap();
+        assert!(String::from_utf8_lossy(&body).contains(why));
+    }
+    // A topic's count is what its list shows, in each project of its own; a
+    // memory the sort has not read is not filed yet.
+    for (project, id, topic) in [
+        ("shop", "held-whole", "Tills"),
+        ("garden", "held-whole", "Pumps"),
+        ("personal", "recap_old", "Weeks"),
+    ] {
+        let homes = [(id.to_string(), Some(topic.to_string()))].into();
+        db.set_memory_topic_homes(&MemoryProject::Named(project.into()), &homes, true)
+            .await
+            .unwrap();
+    }
+    let sources: wenlan_types::ai_memory_import::AiMemorySources = serde_json::from_slice(
+        &read(person(
+            Method::GET,
+            "/api/memory/noted-by",
+            "personal",
+            Body::empty(),
+        ))
+        .await,
+    )
+    .unwrap();
+    let mut seen = Vec::new();
+    for project in &sources.projects {
+        let counted: usize = project.topics.iter().map(|topic| topic.group.count).sum();
+        assert!(project.topics.is_empty() || counted == project.group.count);
+        for topic in &project.topics {
+            let body = serde_json::json!({"project": project.project, "topic": topic.topic});
+            let list: wenlan_types::responses::ListMemoriesResponse = serde_json::from_slice(
+                &read(person(
+                    Method::POST,
+                    "/api/memory/list",
+                    "personal",
+                    Body::from(body.to_string()),
+                ))
+                .await,
+            )
+            .unwrap();
+            assert_eq!(list.memories.len(), topic.group.count);
+            if let wenlan_types::requests::MemoryTopic::Named(name) = &topic.topic {
+                seen.push(name.clone());
+            }
+        }
+    }
+    seen.sort();
+    assert_eq!(seen, ["Pumps", "Tills"]);
 }

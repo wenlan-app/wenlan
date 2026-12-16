@@ -762,6 +762,16 @@ impl WenlanClient {
             .await
     }
 
+    /// POST /api/memory/sort-topics: start sorting one project, as the person.
+    pub async fn sort_topics(
+        &self,
+        project: MemoryProject,
+    ) -> Result<wenlan_types::ai_memory_import::MemoryTopicSort> {
+        let req = wenlan_types::ai_memory_import::SortTopicsRequest { project };
+        self.post_json_as_person("/api/memory/sort-topics", &req, None, true)
+            .await
+    }
+
     /// GET /api/memory/noted-by: every memory by AI tool and by project, as
     /// the person.
     pub async fn memory_sources(&self) -> Result<wenlan_types::ai_memory_import::AiMemorySources> {
@@ -3091,6 +3101,7 @@ pub(crate) fn build_list_request(
         held,
         noted_by: None,
         project: None,
+        topic: None,
     }
 }
 

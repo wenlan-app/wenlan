@@ -251,6 +251,15 @@ enum Commands {
         /// Only one project's memories, by the name --by-project shows.
         #[arg(long, value_name = "NAME")]
         project: Option<String>,
+        /// List the topics --project is sorted into, and how many memories each has.
+        #[arg(long, requires = "project", conflicts_with_all = ["limit", "memory_type", "pending", "held", "topic"])]
+        topics: bool,
+        /// Sort --project into topics now, with your AI. Topics need at least 20 memories.
+        #[arg(long, requires = "project", conflicts_with_all = ["limit", "memory_type", "pending", "held", "topic", "topics"])]
+        sort_topics: bool,
+        /// Only one topic of --project, by the name --topics shows.
+        #[arg(long, value_name = "NAME", requires = "project")]
+        topic: Option<String>,
         /// List your projects and how many memories each has.
         #[arg(long, conflicts_with_all = ["limit", "memory_type", "pending", "held", "project"])]
         by_project: bool,
@@ -1278,12 +1287,25 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             by_project: true, ..
         } => commands::list::run_by_project(&client, format, cli.quiet).await?,
         Commands::Memories {
+            topics: true,
+            project: Some(project),
+            ..
+        } => commands::list::run_topics(&client, format, cli.quiet, &project).await?,
+        Commands::Memories {
+            sort_topics: true,
+            project: Some(project),
+            ..
+        } => commands::list::run_sort_topics(&client, format, cli.quiet, &project).await?,
+        Commands::Memories {
             action: _,
             limit,
             memory_type,
             pending,
             held,
             project,
+            topic,
+            topics: _,
+            sort_topics: _,
             by_project: false,
         } => {
             commands::list::run(
@@ -1295,6 +1317,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 pending,
                 held,
                 project,
+                topic,
             )
             .await?
         }

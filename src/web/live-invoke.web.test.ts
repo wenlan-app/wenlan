@@ -20,9 +20,11 @@ describe("production browser adapter", () => {
     vi.stubGlobal("fetch", fetch);
     await liveInvoke("get_ai_memory_sources");
     await liveInvoke("get_memory_notes", { sourceId: "a/b" });
-    await liveInvoke("list_memories_cmd", { project: "no_project" });
+    await liveInvoke("list_memories_cmd", { project: "no_project", topic: "not_filed_yet" });
+    await liveInvoke("sort_memory_topics", { project: "no_project" });
     const calls = fetch.mock.calls as unknown as [string, RequestInit][];
-    expect(calls.map(([url]) => url)).toEqual(["/api/memory/noted-by", "/api/memory/a%2Fb/notes", "/api/memory/list"]);
+    expect(calls.map(([url]) => url)).toEqual(["/api/memory/noted-by", "/api/memory/a%2Fb/notes", "/api/memory/list", "/api/memory/sort-topics"]);
+    expect(JSON.parse(String(calls[2][1].body))).toMatchObject({ project: "no_project", topic: "not_filed_yet" });
     for (const [, init] of calls) {
       expect(new Headers(init.headers).get("x-wenlan-caller")).toBe("person");
     }
