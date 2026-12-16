@@ -264,7 +264,7 @@ pub async fn handle_get_ai_memory_sources(
         .collect();
     let both = memories.values().filter(|v| v.len() >= 2).count();
     let mut tools = BTreeMap::<String, (String, std::path::PathBuf)>::new();
-    let scoped = header_space.is_some();
+    let scoped = !matches!(scope, wenlan_core::read_scope::ReadScope::Global);
     let left_out = if scoped {
         Vec::new()
     } else {

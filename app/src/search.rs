@@ -2124,9 +2124,14 @@ pub async fn list_memories_cmd(
         held: held.unwrap_or(false),
         noted_by,
     };
-    let resp: responses::ListMemoriesResponse = client
-        .post_json_as_person("/api/memory/list", &daemon_req)
-        .await?;
+    // Only the filter by AI tool is the person's own read.
+    let resp: responses::ListMemoriesResponse = if daemon_req.noted_by.is_some() {
+        client
+            .post_json_as_person("/api/memory/list", &daemon_req)
+            .await?
+    } else {
+        client.post_json("/api/memory/list", &daemon_req).await?
+    };
 
     // The daemon returns IndexedFileInfo; the UI expects MemoryItem.
     // Keep the client-side filter as a defensive fallback for older daemons.

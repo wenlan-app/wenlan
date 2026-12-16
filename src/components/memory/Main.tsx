@@ -1444,7 +1444,7 @@ export default function Main({
     queryKey: memorySearch ? ["memories", "all"] : ["memories"],
     queryFn: () => listMemoriesRich(undefined, undefined, undefined, memoryListLimit),
     placeholderData: keepPreviousData,
-    refetchInterval: view.kind === "stream" ? 5000 : false,
+    refetchInterval: view.kind === "stream" && !memorySearch ? 5000 : false,
   });
 
   const memoryImport = useQuery({ queryKey: ["aiMemoryImport"], queryFn: getAiMemoryImport, enabled: view.kind === "stream" && !exampleWiki, retry: false, refetchInterval: (query) => query.state.data?.reading ? 2000 : false });

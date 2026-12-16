@@ -4,7 +4,7 @@ import { useTranslation } from "react-i18next";
 import { clipboardWrite, openFile } from "../../lib/tauri";
 import { isWebBuild } from "../../web/runtime";
 
-/** A note path action shared by memory and other note surfaces. */
+/** Where a tool keeps its notes: opens it in the app, shows the path with Copy on the web. */
 export function NotePathAction({ path, desktopLabel }: { readonly path: string; readonly desktopLabel: string }) {
   const { t } = useTranslation();
   const [copied, setCopied] = useState(false);
