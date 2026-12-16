@@ -608,6 +608,23 @@ fn activity(action: &str, detail: &str) -> wenlan_types::memory::AgentActivityRo
         query: None,
         detail: Some(detail.into()),
         memory_titles: Vec::new(),
+        opens: vec![
+            wenlan_types::memory::ActivityOpenItem {
+                kind: wenlan_types::memory::ActivityOpenKind::Page,
+                id: "p1".into(),
+                title: "Visible".into(),
+            },
+            wenlan_types::memory::ActivityOpenItem {
+                kind: wenlan_types::memory::ActivityOpenKind::Page,
+                id: "p2".into(),
+                title: "Hidden".into(),
+            },
+            wenlan_types::memory::ActivityOpenItem {
+                kind: wenlan_types::memory::ActivityOpenKind::Memory,
+                id: "m1".into(),
+                title: "Memory".into(),
+            },
+        ],
     }
 }
 
@@ -629,18 +646,21 @@ async fn page_activity_detail_survives_at_zero_and_is_refused_at_one() {
     };
 
     db.set_truth_cutover_generation(0).await.unwrap();
-    let kept = crate::truth_adapter::redact_page_activity_detail(&db, rows())
-        .await
-        .unwrap();
+    let kept =
+        crate::truth_adapter::redact_page_activity_detail(&db, &TruthGrant::Automatic, rows())
+            .await
+            .unwrap();
     assert!(
         kept.iter().all(|r| r.detail.is_some()),
         "generation 0 must not redact anything"
     );
+    assert_eq!(kept[0].opens.len(), 3);
 
     db.set_truth_cutover_generation(1).await.unwrap();
-    let redacted = crate::truth_adapter::redact_page_activity_detail(&db, rows())
-        .await
-        .unwrap();
+    let redacted =
+        crate::truth_adapter::redact_page_activity_detail(&db, &TruthGrant::Automatic, rows())
+            .await
+            .unwrap();
     assert_eq!(
         redacted[0].detail, None,
         "a page title reached a reader through agent_activity.detail"
@@ -653,6 +673,31 @@ async fn page_activity_detail_survives_at_zero_and_is_refused_at_one() {
         redacted[2].detail.is_some(),
         "a non-page activity lost its detail — the adapter is nulling blindly"
     );
+    assert_eq!(
+        redacted[0]
+            .opens
+            .iter()
+            .map(|item| item.id.as_str())
+            .collect::<Vec<_>>(),
+        vec!["p1", "m1"]
+    );
+    let named = crate::truth_adapter::redact_page_activity_detail(
+        &db,
+        &TruthGrant::NamedPages(vec!["p2".into()]),
+        rows(),
+    )
+    .await
+    .unwrap();
+    assert!(named[0].opens.iter().any(|item| item.id == "p2"));
+    let mut skill = activity("skill_read", "{\"page_title\":\"Hidden\"}");
+    skill.memory_ids = Some("p2,m1".into());
+    skill.opens.retain(|item| item.id != "p2");
+    let redacted =
+        crate::truth_adapter::redact_page_activity_detail(&db, &TruthGrant::Automatic, vec![skill])
+            .await
+            .unwrap();
+    assert_eq!(redacted[0].detail, None);
+    assert_eq!(redacted[0].memory_ids.as_deref(), Some("m1"));
 }
 
 /// The prefix test, not an enumerated list. A page action added after this ships
@@ -664,6 +709,7 @@ async fn an_unknown_page_action_is_covered_by_the_prefix() {
     db.set_truth_cutover_generation(1).await.unwrap();
     let redacted = crate::truth_adapter::redact_page_activity_detail(
         &db,
+        &TruthGrant::Automatic,
         vec![activity(
             "page_something_invented_later",
             "title=Secret Page",

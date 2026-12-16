@@ -1160,18 +1160,37 @@ pub(super) fn preview_error(error: anyhow::Error) -> ServerError {
 }
 
 pub(super) async fn show(
+    axum::extract::State(state): axum::extract::State<SharedState>,
     headers: HeaderMap,
+    axum::extract::Query(query): axum::extract::Query<crate::page_routes::ToolReadQuery>,
     Json(request): Json<PersonalRuleShowRequest>,
 ) -> Result<Json<PersonalRuleShow>, ServerError> {
     require_local_reader(&headers)?;
-    tokio::task::spawn_blocking(move || {
+    let layer = canonical_layer(request.layer).map_err(server_error)?;
+    let shown = tokio::task::spawn_blocking(move || {
         let setup = Setup::system()?;
-        show_for_setup(&setup, &canonical_layer(request.layer)?)
+        show_for_setup(&setup, &layer)
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?
-    .map(Json)
-    .map_err(server_error)
+    .map_err(server_error)?;
+    if query.read && !crate::memory_routes::caller_is_person(&headers) {
+        let tool = crate::memory_routes::extract_agent_name(&headers, None);
+        let detail = serde_json::json!({"layer": shown.layer}).to_string();
+        let db = {
+            let state = state.read().await;
+            state.db.clone()
+        };
+        if let Some(db) = db {
+            if let Err(error) = db
+                .record_tool_read(&tool, "personal_rules_read", &[], &detail)
+                .await
+            {
+                tracing::warn!(%error, "could not record personal rules read");
+            }
+        }
+    }
+    Ok(Json(shown))
 }
 
 pub(super) fn show_for_setup(setup: &Setup, layer: &PersonalRuleLayer) -> Result<PersonalRuleShow> {

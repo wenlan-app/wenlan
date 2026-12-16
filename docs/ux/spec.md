@@ -1133,6 +1133,25 @@ and wait for evidence that people need them.
   and `UX-FIND-8: a skill's address whose folder scan fails says it could not
   load, not that the skill is gone`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16 08:29Z，同意專案討論串「Show people when Wenlan updates and is used」的做法；本條文字由 AI 寫）
+- **UX-FIND-9** `shipped` Activity says what an AI tool read in plain words.
+  A memory title is a link only when the daemon returned an address for that
+  memory. A page tag on a created, grown or updated page is a link only when
+  the daemon returned that page's address; otherwise it keeps its plain title.
+  Any other row about a page, such as a page read, rules read or reported
+  rule, opens the addressed page from its sentence. A forgotten memory, an
+  archived page, and a later page that only took an earlier one's title are
+  never opened. Rules handed to a tool while it connects are not a read.
+  Reading held skills opens the skill only while that skill is in the held
+  skills list; reading personal rules opens Rules. Every row opens only an
+  address returned for it, and the same item has one control in a row.
+  Adjacent reads of the same item by the same tool within a minute appear once.
+  Action labels and sentences are localized in English, Simplified Chinese and
+  Traditional Chinese. The feed never shows a raw action key, identifier or
+  stored JSON. Tests `UX-FIND-9 opens only daemon-addressed memories, pages
+  and Rules`, `UX-FIND-9 keeps unavailable addresses plain`, `UX-FIND-9 opens
+  a held skill only while it is held`, `UX-FIND-9 folds adjacent reads by the
+  same tool`, and `UX-FIND-9 uses localized plain words for a rules read`.
+  原文：「Sounds good, let's go build, you as the lead」（2026-12-16 08:29Z，同意專案討論串「Show people when Wenlan updates and is used」的做法；本條文字由 AI 寫）
 - **UX-FIND-6** `shipped` Any page of your own can be pinned to the left
   side from its More menu, or by right-clicking it in a section's list
   ("Pin", 釘選, 固定). Pinned

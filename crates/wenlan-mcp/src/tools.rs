@@ -7037,8 +7037,10 @@ impl WenlanMcpServer {
                 try_call!(client.get(&format!("/api/pages/{page_id}")), "read_page");
             return query_success(HostedPageRead::from(page));
         }
-        let mut page: wenlan_types::responses::PageReadResponse =
-            try_call!(client.get(&format!("/api/pages/{page_id}")), "read_page");
+        let mut page: wenlan_types::responses::PageReadResponse = try_call!(
+            client.get(&format!("/api/pages/{page_id}?read=true")),
+            "read_page"
+        );
         // Only the note read itself is listed on the session card; the
         // sources fetch rides on the same client without adding an entry.
         let sources: Vec<PageSourceWithMemory> =
@@ -14384,11 +14386,12 @@ mod tests {
     /// list the rules; the session start still gets them.
     #[tokio::test]
     async fn startup_rules_wait_for_a_slow_daemon() {
-        use wiremock::matchers::{method, path};
+        use wiremock::matchers::{header, method, path};
         use wiremock::{Mock, MockServer, ResponseTemplate};
         let mock = MockServer::start().await;
         Mock::given(method("GET"))
             .and(path("/api/skills/rules"))
+            .and(header(wenlan_types::sessions::CONNECTING_HEADER, "1"))
             .respond_with(
                 ResponseTemplate::new(200)
                     .set_delay(std::time::Duration::from_millis(1_500))
@@ -15642,7 +15645,7 @@ mod tests {
     /// though the Page wire omits an unset lock.
     #[tokio::test]
     async fn read_page_states_review_lock_explicitly() {
-        use wiremock::matchers::{method, path};
+        use wiremock::matchers::{method, path, query_param};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
         let _pin = pin_space(None).await;
@@ -15663,6 +15666,7 @@ mod tests {
         }
         Mock::given(method("GET"))
             .and(path("/api/pages/page_open"))
+            .and(query_param("read", "true"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "page": page
             })))

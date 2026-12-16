@@ -5431,6 +5431,106 @@ async fn skill_grow_saved_global_rule_waits_for_a_person_and_local_remove_lands(
         .as_str()
         .unwrap()
         .contains("Finish the active check first."));
+    // Only an AI tool's own read is activity: not a person's, and not the copy
+    // Wenlan hands over while a tool connects.
+    for (path, agent) in [
+        ("/api/rules/personal/show?read=true", None),
+        ("/api/rules/personal/show", Some("codex")),
+        ("/api/rules/personal/show?read=true", Some("codex")),
+    ] {
+        let layer = serde_json::json!({"layer":{"kind":"shared"}});
+        page_rule_api(&scratch, "POST", path, layer, agent).await;
+    }
+    let read = scratch
+        .db
+        .list_agent_activity(20, None, None)
+        .await
+        .unwrap();
+    let read: Vec<_> = read
+        .iter()
+        .filter(|row| row.action == "personal_rules_read")
+        .map(|row| row.agent_name.as_str())
+        .collect();
+    assert_eq!(read, ["codex"]);
+    let text =
+        b"---\nname: tea-order\ndescription: Use when ordering tea.\n---\nAsk who is coming.\n";
+    let mut stored = b"SKILL.md\0".to_vec();
+    stored.extend((text.len() as u64).to_le_bytes());
+    stored.extend(text);
+    let registry = wenlan_core::skill_registry::default_wenlan_root();
+    assert!(registry.starts_with(&scratch.data), "{registry:?}");
+    wenlan_core::skill_registry::store_skill(
+        &registry,
+        &wenlan_core::skill_registry::FetchedSkill {
+            source: "example/tea".into(),
+            skill_id: "tea-order".into(),
+            commit: "a".repeat(40),
+            repo_path: String::new(),
+            hash: hex::encode(<sha2::Sha256 as sha2::Digest>::digest(&stored)),
+            files: vec![wenlan_core::skill_registry::SkillFile {
+                path: "SKILL.md".into(),
+                bytes: text.to_vec(),
+            }],
+        },
+        wenlan_core::skill_registry::Verdict::Pass,
+        wenlan_core::skill_registry::Scope::All,
+        1,
+    )
+    .unwrap();
+    wenlan_core::config::update_config(|config| {
+        config.skills_from_library = true;
+        Ok(())
+    })
+    .unwrap();
+    for agent in [None, Some("codex")] {
+        let named = serde_json::json!({"name": "tea-order"});
+        let (status, answer) = page_rule_api(
+            &scratch,
+            "POST",
+            "/api/rules/personal/skills/read",
+            named,
+            agent,
+        )
+        .await;
+        assert_eq!(status, axum::http::StatusCode::OK, "{answer}");
+        page_rule_api(
+            &scratch,
+            "GET",
+            "/api/skills/rules",
+            serde_json::Value::Null,
+            agent,
+        )
+        .await;
+    }
+    let mut connecting = HeaderMap::new();
+    connecting.insert("x-agent-name", HeaderValue::from_static("codex"));
+    connecting.insert(
+        wenlan_types::sessions::CONNECTING_HEADER,
+        HeaderValue::from_static("1"),
+    );
+    handle_read_rules(
+        axum::extract::State(scratch.shared.clone()),
+        connecting,
+        Query(RulesQuery { space: None }),
+    )
+    .await
+    .unwrap();
+    let rows = scratch
+        .db
+        .list_agent_activity(50, None, None)
+        .await
+        .unwrap();
+    let skill_reads: Vec<_> = rows
+        .iter()
+        .filter(|row| row.action == "held_skill_read")
+        .map(|row| (row.agent_name.as_str(), row.detail.as_deref()))
+        .collect();
+    assert_eq!(
+        skill_reads,
+        [("codex", Some(r#"{"skill_name":"tea-order"}"#))]
+    );
+    let rules_reads = rows.iter().filter(|row| row.action == "skill_read");
+    assert_eq!(rules_reads.count(), 1, "{rows:?}");
     let mut agent = HeaderMap::new();
     agent.insert("x-agent-name", HeaderValue::from_static("codex"));
     let text = "Use the first-party run log.";

@@ -31,6 +31,7 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
 pub async fn handle_list_activities(
     State(state): State<Arc<RwLock<ServerState>>>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    view: crate::truth_guard::TruthView,
     axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
 ) -> Result<Json<wenlan_types::responses::ActivityResponse>, ServerError> {
     let db = {
@@ -48,13 +49,10 @@ pub async fn handle_list_activities(
         .list_agent_activity_scoped(limit, agent_name.as_deref(), since, &scope)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
-    // Page-bearing through `detail`, which four write sites format a page title
-    // into at write time. The row keeps no page id, so the adapter refuses the
-    // sentence rather than ruling on a subject it cannot name — which is also
-    // why no grant is threaded here.
-    let activities = wenlan_core::truth_adapter::redact_page_activity_detail(&db, activities)
-        .await
-        .map_err(|e| ServerError::Internal(e.to_string()))?;
+    let activities =
+        wenlan_core::truth_adapter::redact_page_activity_detail(&db, &view.grant, activities)
+            .await
+            .map_err(|e| ServerError::Internal(e.to_string()))?;
     Ok(Json(wenlan_types::responses::ActivityResponse {
         activities,
     }))

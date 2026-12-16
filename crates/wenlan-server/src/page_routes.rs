@@ -5,7 +5,7 @@ use crate::route_registry::{get, member_get, member_post, member_put, post, put,
 use crate::state::{ServerState, SharedState};
 use crate::telemetry::TelemetryEvent;
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::HeaderMap,
     response::Json,
 };
@@ -279,6 +279,14 @@ pub async fn handle_list_pages(
     }))
 }
 
+/// `read=true` marks an AI tool reading the item itself. Wenlan also fetches
+/// the same routes for a title or while connecting, and those are not reads.
+#[derive(Debug, Default, serde::Deserialize)]
+pub struct ToolReadQuery {
+    #[serde(default)]
+    pub read: bool,
+}
+
 /// GET /api/pages/:id
 pub async fn handle_get_page(
     State(state): State<Arc<RwLock<ServerState>>>,
@@ -286,6 +294,7 @@ pub async fn handle_get_page(
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     view: crate::truth_guard::TruthView,
     Path(id): Path<String>,
+    Query(query): Query<ToolReadQuery>,
 ) -> Result<PageResponse<PageReadResponse, MemberPageDetail>, ServerError> {
     let private = crate::team_actor::can_read_private_memories(&headers);
     let (db, page_root) = {
@@ -485,7 +494,8 @@ pub async fn handle_get_page(
                 }
             }
             let body = Some(wenlan_core::page_body::body_parts(&page.content));
-            Ok(PageResponse::Local(PageReadResponse {
+            let page_title = page.title.clone();
+            let response = PageReadResponse {
                 selection_impacts,
                 code_basis: db.list_page_code_basis(&id).await?,
                 basis,
@@ -507,7 +517,18 @@ pub async fn handle_get_page(
                     folder_path,
                 },
                 okf,
-            }))
+            };
+            if query.read && !crate::memory_routes::caller_is_person(&headers) {
+                let tool = extract_agent_name(&headers, None);
+                let detail = serde_json::json!({"page_title": page_title}).to_string();
+                if let Err(error) = db
+                    .record_tool_read(&tool, "page_read", std::slice::from_ref(&id), &detail)
+                    .await
+                {
+                    tracing::warn!(%error, "could not record page read");
+                }
+            }
+            Ok(PageResponse::Local(response))
         }
         // A hidden page 404s rather than 200-ing empty: for this caller it is
         // not there, and the existing not-found answer is the honest one.

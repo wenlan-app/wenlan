@@ -1297,6 +1297,9 @@ async fn held_skill_routes_refuse_a_team_caller() {
         "{listed:?}"
     );
     let refused = read(
+        axum::extract::State(std::sync::Arc::new(tokio::sync::RwLock::new(
+            crate::state::ServerState::default(),
+        ))),
         headers,
         Json(HeldSkillReadRequest {
             name: "writer".into(),

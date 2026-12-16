@@ -2208,6 +2208,8 @@ export default function Main({
             <ActivityFeed
               onOpenReview={(reviewItemId) => navigateTo({ kind: "distill-review", reviewItemId })}
               onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })}
+              onOpenSkill={openSkillTile}
+              onOpenRules={() => navigateSection("rules")}
               onNavigateMemory={(sid) => navigateTo({ kind: "memory", sourceId: sid })}
               onOpenIntelligence={() => navigateTo({ kind: "settings", section: "intelligence" })}
               lead={noHome ? (

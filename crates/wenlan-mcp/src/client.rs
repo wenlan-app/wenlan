@@ -304,6 +304,7 @@ impl WenlanClient {
         }
         let response = self
             .attach_common_headers(request)
+            .header(wenlan_types::sessions::CONNECTING_HEADER, "1")
             .timeout(STARTUP_RULES_TIMEOUT)
             .send()
             .await

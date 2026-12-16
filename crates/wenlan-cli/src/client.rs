@@ -1312,7 +1312,8 @@ impl WenlanClient {
         &self,
         request: &wenlan_types::personal_rules::PersonalRuleShowRequest,
     ) -> Result<wenlan_types::personal_rules::PersonalRuleShow> {
-        self.post_json("/api/rules/personal/show", request).await
+        self.post_json("/api/rules/personal/show?read=true", request)
+            .await
     }
 
     pub(crate) async fn personal_rules_overview(

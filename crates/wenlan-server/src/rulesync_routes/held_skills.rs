@@ -1737,11 +1737,29 @@ fn skills_list(
 }
 
 pub(super) async fn read(
+    axum::extract::State(state): axum::extract::State<crate::state::SharedState>,
     headers: HeaderMap,
     Json(request): Json<HeldSkillReadRequest>,
 ) -> Result<Json<HeldSkillRead>, ServerError> {
     let (skills, _) = gathered_with(&headers, true).await?;
-    read_held(&skills, request).map(Json)
+    let answer = read_held(&skills, request).map(Json)?;
+    if !crate::memory_routes::caller_is_person(&headers) {
+        let tool = crate::memory_routes::extract_agent_name(&headers, None);
+        let detail = serde_json::json!({"skill_name": answer.0.name}).to_string();
+        let db = {
+            let state = state.read().await;
+            state.db.clone()
+        };
+        if let Some(db) = db {
+            if let Err(error) = db
+                .record_tool_read(&tool, "held_skill_read", &[], &detail)
+                .await
+            {
+                tracing::warn!(%error, "could not record held skill read");
+            }
+        }
+    }
+    Ok(answer)
 }
 
 #[cfg(test)]
