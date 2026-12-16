@@ -17,12 +17,14 @@ sys.modules[SPEC.name] = MODULE
 SPEC.loader.exec_module(MODULE)
 
 
-def cache(cache_id: int, size: int, *, key: str = "rust", accessed: int = 1) -> dict:
+def cache(
+    cache_id: int, size: int, *, key: str = "rust", accessed: int = 1, ref: str = "refs/heads/main"
+) -> dict:
     timestamp = f"2026-08-{accessed:02d}T00:00:00Z"
     return {
         "id": cache_id,
         "key": key,
-        "ref": "refs/heads/main",
+        "ref": ref,
         "size_in_bytes": size,
         "last_accessed_at": timestamp,
         "created_at": timestamp,
@@ -70,6 +72,30 @@ class CacheMaintenanceTests(unittest.TestCase):
             target_bytes=50,
         )
         self.assertEqual(plan["status"], "insufficient_candidates")
+
+    def test_newest_main_windows_test_cache_is_kept(self) -> None:
+        windows = "v0-rust-test-Windows_NT-x64-a4e8c249-"
+        plan = MODULE.build_prune_plan(
+            [
+                cache(1, 30, key=windows + "old", accessed=1),
+                cache(2, 30, key=windows + "new", accessed=2),
+                cache(3, 30, key=windows + "pr", accessed=3, ref="refs/pull/7/merge"),
+                cache(4, 30, accessed=4),
+            ],
+            usage_bytes=120,
+            target_bytes=10,
+        )
+        self.assertEqual([row["id"] for row in plan["deletions"]], [1, 3, 4])
+        self.assertEqual(plan["protected_bytes"], 30)
+
+    def test_newest_main_macos_test_cache_is_kept(self) -> None:
+        macos = "v0-rust-test-Darwin-arm64-0f1e2d3c-"
+        plan = MODULE.build_prune_plan(
+            [cache(1, 30, key=macos + "old", accessed=1), cache(2, 30, key=macos + "new", accessed=2)],
+            usage_bytes=60,
+            target_bytes=10,
+        )
+        self.assertEqual([row["id"] for row in plan["deletions"]], [1])
 
     def test_duplicate_ids_are_rejected(self) -> None:
         with self.assertRaisesRegex(MODULE.MaintenanceError, "duplicate ids"):
