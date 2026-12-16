@@ -1137,6 +1137,7 @@ and wait for evidence that people need them.
   A memory title is a link only when the daemon returned an address for that
   memory. A page tag on a created, grown or updated page is a link only when
   the daemon returned that page's address; otherwise it keeps its plain title.
+  That address comes from the page id the row stored, never from its title.
   Any other row about a page, such as a page read, rules read or reported
   rule, opens the addressed page from its sentence. A forgotten memory, an
   archived page, and a later page that only took an earlier one's title are

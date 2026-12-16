@@ -282,7 +282,7 @@ describe("ActivityFeed i18n", () => {
     const onOpenPage = vi.fn();
     activityMock.mockResolvedValue([
       activity({ id: 1, action: "store", memory_titles: ["No address"] }),
-      activity({ id: 2, action: "page_grow", detail: 'grew "Gone page"' }),
+      activity({ id: 2, action: "page_grow", detail: 'grew "Gone page"', opens: [{ kind: "memory", id: "mem-old", title: "Old source" }] }),
       activity({ id: 4, action: "page_update", detail: "title=Fallback page, sources=2" }),
       activity({ id: 3, action: "held_skill_read", detail: JSON.stringify({ skill_name: "orca-cli" }) }),
     ]);
@@ -293,6 +293,7 @@ describe("ActivityFeed i18n", () => {
     expect(skillText.closest("button")).toBeNull();
     expect(screen.getByText("No address").closest("button")).toBeNull();
     expect(screen.queryByRole("button", { name: /Gone page/ })).toBeNull();
+    expect(screen.getByText(/grew a page/i).closest("button")).toBeNull();
     expect(screen.getByText("Fallback page").closest("button")).toBeNull();
     expect(heldSkillsMock).toHaveBeenCalledOnce();
     expect(onOpenSkill).not.toHaveBeenCalled();

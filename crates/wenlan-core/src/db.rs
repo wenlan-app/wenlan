@@ -557,20 +557,6 @@ const ONE_ROW_PER_RULES_READ: &str = " AND NOT (action = 'skill_read' AND EXISTS
        AND +later.agent_name = agent_activity.agent_name
        AND later.memory_ids = agent_activity.memory_ids))";
 
-fn activity_page_title(detail: Option<&str>) -> Option<String> {
-    let detail = detail?;
-    if let Some(value) = detail.strip_prefix("title=") {
-        if let Some((title, sources)) = value.rsplit_once(", sources=") {
-            if sources.parse::<usize>().is_ok() && !title.trim().is_empty() {
-                return Some(title.to_string());
-            }
-        }
-    }
-    let first = detail.find('"')?;
-    let last = detail.rfind('"')?;
-    (last > first + 1).then(|| detail[first + 1..last].to_string())
-}
-
 async fn resolve_activity_opens(
     conn: &libsql::Connection,
     activities: &mut [AgentActivityRow],
@@ -578,8 +564,6 @@ async fn resolve_activity_opens(
 ) -> Result<(), WenlanError> {
     let mut all_ids = Vec::new();
     let mut seen_ids = HashSet::new();
-    let mut titles = Vec::new();
-    let mut seen_titles = HashSet::new();
     for activity in activities.iter() {
         for id in activity
             .memory_ids
@@ -589,16 +573,6 @@ async fn resolve_activity_opens(
         {
             if seen_ids.insert(id.clone()) {
                 all_ids.push(id);
-            }
-        }
-        if matches!(
-            activity.action.as_str(),
-            "page_create" | "page_grow" | "page_update"
-        ) {
-            if let Some(title) = activity_page_title(activity.detail.as_deref()) {
-                if seen_titles.insert(title.clone()) {
-                    titles.push(title);
-                }
             }
         }
     }
@@ -665,64 +639,15 @@ async fn resolve_activity_opens(
         .await
         .map_err(|e| WenlanError::VectorDb(format!("resolve activity page opens: {e}")))?;
     let mut pages = HashMap::new();
-    let mut page_ids = HashSet::new();
     while let Some(row) = rows
         .next()
         .await
         .map_err(|e| WenlanError::VectorDb(format!("resolve activity page row: {e}")))?
     {
         let id = row.get::<String>(0).unwrap_or_default();
-        page_ids.insert(id.clone());
         if row.get::<String>(2).unwrap_or_default() != "archived" {
             if let Ok(title) = row.get::<String>(1) {
                 pages.insert(id, title);
-            }
-        }
-    }
-
-    let mut unique_titles = HashMap::new();
-    if !titles.is_empty() {
-        let titles_json = serde_json::to_string(&titles)
-            .map_err(|e| WenlanError::VectorDb(format!("serialize activity page titles: {e}")))?;
-        let title_scope = match scope {
-            Some(ReadScope::Space(_)) => " AND p.workspace = ?2",
-            Some(ReadScope::Uncategorized) => {
-                " AND (p.workspace IS NULL OR p.workspace = '00000000-0000-4000-8000-000000000001')"
-            }
-            Some(ReadScope::Global) | None => "",
-        };
-        let title_sql = format!(
-            "WITH wanted(title) AS (SELECT CAST(value AS TEXT) FROM json_each(?1)),
-             candidates AS (
-                 SELECT wanted.title, p.id, p.status, p.created_at,
-                        COUNT(*) OVER (PARTITION BY wanted.title) AS matches
-                 FROM wanted JOIN pages p ON p.title = wanted.title
-                 WHERE 1 = 1{title_scope}
-             )
-             SELECT title, id, created_at FROM candidates
-             WHERE matches = 1 AND status != 'archived'"
-        );
-        let mut title_params = vec![libsql::Value::Text(titles_json)];
-        if let Some(ReadScope::Space(space)) = scope {
-            title_params.push(libsql::Value::Text(space.clone()));
-        }
-        let mut rows = conn
-            .query(&title_sql, libsql::params_from_iter(title_params))
-            .await
-            .map_err(|e| WenlanError::VectorDb(format!("resolve activity page titles: {e}")))?;
-        while let Some(row) = rows
-            .next()
-            .await
-            .map_err(|e| WenlanError::VectorDb(format!("resolve activity page title row: {e}")))?
-        {
-            if let (Ok(title), Ok(id), Ok(created_at)) = (
-                row.get::<String>(0),
-                row.get::<String>(1),
-                row.get::<String>(2),
-            ) {
-                if let Ok(created_at) = chrono::DateTime::parse_from_rfc3339(&created_at) {
-                    unique_titles.insert(title, (id, created_at.timestamp()));
-                }
             }
         }
     }
@@ -747,32 +672,6 @@ async fn resolve_activity_opens(
                     id,
                     title: title.clone(),
                 });
-            }
-        }
-        if !activity
-            .memory_ids
-            .as_deref()
-            .map(parse_activity_ids)
-            .unwrap_or_default()
-            .iter()
-            .any(|id| page_ids.contains(id))
-            && matches!(
-                activity.action.as_str(),
-                "page_create" | "page_grow" | "page_update"
-            )
-        {
-            if let Some(title) = activity_page_title(activity.detail.as_deref()) {
-                // A page made after this event only shares the title.
-                if let Some((id, _)) = unique_titles
-                    .get(&title)
-                    .filter(|(_, created_at)| *created_at <= activity.timestamp)
-                {
-                    opens.push(ActivityOpenItem {
-                        kind: ActivityOpenKind::Page,
-                        id: id.clone(),
-                        title,
-                    });
-                }
             }
         }
         activity.opens = opens;

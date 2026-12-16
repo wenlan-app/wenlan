@@ -689,6 +689,14 @@ async fn page_activity_detail_survives_at_zero_and_is_refused_at_one() {
     .await
     .unwrap();
     assert!(named[0].opens.iter().any(|item| item.id == "p2"));
+    let mut page = activity("page_grow", "grew hidden page");
+    page.memory_ids = Some("p2,m1".into());
+    page.opens.retain(|item| item.id != "p2");
+    let page =
+        crate::truth_adapter::redact_page_activity_detail(&db, &TruthGrant::Automatic, vec![page])
+            .await
+            .unwrap();
+    assert_eq!(page[0].memory_ids.as_deref(), Some("m1"));
     let mut skill = activity("skill_read", "{\"page_title\":\"Hidden\"}");
     skill.memory_ids = Some("p2,m1".into());
     skill.opens.retain(|item| item.id != "p2");

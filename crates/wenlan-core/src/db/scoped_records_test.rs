@@ -250,7 +250,7 @@ async fn scoped_activity_searches_past_the_initial_candidate_window() {
 }
 
 #[tokio::test]
-async fn activity_opens_keep_live_id_title_pairs_and_resolve_unique_page_titles() {
+async fn activity_opens_keep_page_ids_when_titles_change() {
     let (db, _temp) = test_db().await;
     let mut memory_b = activity_memory("mem-b", "work");
     memory_b.title = "Memory B".into();
@@ -262,6 +262,7 @@ async fn activity_opens_keep_live_id_title_pairs_and_resolve_unique_page_titles(
     for (id, title) in [
         ("created-page", "Created page"),
         ("archived-page", "Archived page"),
+        ("other-page", "Other page"),
     ] {
         db.insert_page_with_kind(
             id,
@@ -304,10 +305,22 @@ async fn activity_opens_keep_live_id_title_pairs_and_resolve_unique_page_titles(
     )
     .await
     .unwrap();
-    // This page took the title of one that was made, and deleted, before it.
+    // A different page takes the title recorded by the earlier activity.
+    conn.execute(
+        "UPDATE pages SET title = 'Renamed page' WHERE id = 'created-page'",
+        (),
+    )
+    .await
+    .unwrap();
+    conn.execute(
+        "UPDATE pages SET title = 'Created page' WHERE id = 'other-page'",
+        (),
+    )
+    .await
+    .unwrap();
     conn.execute(
         "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
-         VALUES (?1, 'codex', 'page_create', '', 'earlier-page', 'title=Created page, sources=0')",
+         VALUES (?1, 'codex', 'page_create', 'mem-a', 'earlier-page', 'title=Created page, sources=0')",
         libsql::params![created.timestamp() - 60],
     )
     .await
@@ -336,7 +349,7 @@ async fn activity_opens_keep_live_id_title_pairs_and_resolve_unique_page_titles(
     conn.execute(
         "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
          VALUES (?1, 'codex', 'page_create',
-                 'mem-b,file-work,forgotten,missing,mem-a,web-work,file-personal,episode-work', 'global-case',
+                 'created-page,mem-b,file-work,forgotten,missing,mem-a,web-work,file-personal,episode-work', 'global-case',
                  'title=Created page, sources=2')",
         libsql::params![created.timestamp()],
     )
@@ -344,7 +357,7 @@ async fn activity_opens_keep_live_id_title_pairs_and_resolve_unique_page_titles(
     .unwrap();
     conn.execute(
         "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
-         VALUES (?1, 'codex', 'page_create', 'mem-b,file-work,mem-a,web-work', 'scoped-case',
+         VALUES (?1, 'codex', 'page_create', 'created-page,mem-b,file-work,mem-a,web-work', 'scoped-case',
                  'title=Created page, sources=2')",
         libsql::params![created.timestamp()],
     )
@@ -366,6 +379,11 @@ async fn activity_opens_keep_live_id_title_pairs_and_resolve_unique_page_titles(
         .unwrap();
     let expected = vec![
         wenlan_types::ActivityOpenItem {
+            kind: wenlan_types::ActivityOpenKind::Page,
+            id: "created-page".into(),
+            title: "Renamed page".into(),
+        },
+        wenlan_types::ActivityOpenItem {
             kind: wenlan_types::ActivityOpenKind::Memory,
             id: "mem-b".into(),
             title: "Memory B".into(),
@@ -374,11 +392,6 @@ async fn activity_opens_keep_live_id_title_pairs_and_resolve_unique_page_titles(
             kind: wenlan_types::ActivityOpenKind::Memory,
             id: "mem-a".into(),
             title: "Memory A".into(),
-        },
-        wenlan_types::ActivityOpenItem {
-            kind: wenlan_types::ActivityOpenKind::Page,
-            id: "created-page".into(),
-            title: "Created page".into(),
         },
     ];
     let global_missing = global
@@ -393,7 +406,14 @@ async fn activity_opens_keep_live_id_title_pairs_and_resolve_unique_page_titles(
         .iter()
         .find(|row| row.query.as_deref() == Some("earlier-page"))
         .unwrap();
-    assert!(earlier.opens.is_empty(), "{:?}", earlier.opens);
+    assert!(
+        earlier
+            .opens
+            .iter()
+            .all(|item| item.kind != wenlan_types::ActivityOpenKind::Page),
+        "{:?}",
+        earlier.opens
+    );
     let rules_read = global.iter().filter(|row| row.action == "skill_read");
     assert_eq!(rules_read.count(), 2);
     assert_eq!(global_missing.opens, expected);

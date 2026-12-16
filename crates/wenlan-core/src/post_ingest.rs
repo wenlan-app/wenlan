@@ -512,7 +512,7 @@ pub async fn run_page_growth_slice(
             .ok()
             .flatten()
             .unwrap_or_else(|| "system".to_string());
-        let source_ids = vec![input.source_id.clone()];
+        let source_ids = vec![page.id.clone(), input.source_id.clone()];
         if let Err(error) = db
             .log_agent_activity(
                 &agent,
@@ -1399,7 +1399,7 @@ pub(crate) async fn grow_page(
         .flatten()
         .unwrap_or_else(|| "system".to_string());
     let detail = format!("grew \"{}\"", page.title);
-    let ids = vec![source_id.to_string()];
+    let ids = vec![page.id.clone(), source_id.to_string()];
     if let Err(e) = db
         .log_agent_activity(&agent, "page_grow", &ids, None, &detail)
         .await

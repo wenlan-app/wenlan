@@ -346,6 +346,23 @@ pub async fn redact_page_activity_detail(
             );
         }
     }
+    for row in &rows {
+        if matches!(
+            row.action.as_str(),
+            "page_create" | "page_update" | "page_grow"
+        ) {
+            if let Some(id) = row
+                .memory_ids
+                .as_deref()
+                .and_then(|ids| ids.split(',').next())
+                .map(str::trim)
+            {
+                if db.get_page_browse(id).await?.is_some() {
+                    ids.push(id.to_owned());
+                }
+            }
+        }
+    }
     let visibility = db.page_visibility(grant, &ids).await?;
     let hidden: std::collections::HashSet<String> = ids
         .iter()
