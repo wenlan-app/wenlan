@@ -100,11 +100,11 @@ pub async fn run(
         Err(error) => not_read.push(format!("changes that can be undone ({error:#})")),
     }
     if agent_name.is_some() || session.is_some() {
-        // The daemon answers an AI tool with an empty list, not a refusal.
-        not_read.push("rules and skills that changed: only you can see those, from your own terminal outside an AI session".into());
+        // The daemon leaves these out for an AI tool without saying so.
+        not_read.push("every change to rules and skills: only you can see them all, from your own terminal outside an AI session".into());
     }
     if matches!(kind, Some(Kind::Page | Kind::Memory)) {
-        not_read.retain(|part| !part.starts_with("rules and skills"));
+        not_read.retain(|part| !part.contains("rules and skills"));
     }
     changes.retain(|change| change.at >= since);
     let mut found = gather(
@@ -171,9 +171,25 @@ fn gather(
             None => found.changed.push(entry),
         }
     }
+    // A forgotten memory's own rows have lost its name; its undo still has it.
+    let names: HashMap<String, String> = found
+        .changed
+        .iter()
+        .filter(|entry| !entry.id.is_empty() && !entry.name.is_empty())
+        .map(|entry| (entry.id.clone(), entry.name.clone()))
+        .collect();
+    for entry in &mut found.changed {
+        if let Some(name) = names.get(&entry.id).filter(|_| entry.name.is_empty()) {
+            entry.name.clone_from(name);
+        }
+    }
     for list in [&mut found.changed, &mut found.read, &mut found.reported] {
         list.retain(|entry| kind.is_none_or(|kind| entry.kind == kind));
-        list.sort_by_key(|entry| std::cmp::Reverse(entry.at));
+        // Within one second, an item was made before it changed.
+        list.sort_by_key(|entry| {
+            let made = matches!(entry.what, "page created" | "memory saved");
+            (std::cmp::Reverse(entry.at), made)
+        });
     }
     let mut last: HashMap<(Kind, String, String), i64> = HashMap::new();
     found.read.retain(|entry| {
@@ -380,6 +396,8 @@ fn tool_name(agent: Option<&str>, tools: &HashMap<String, String>) -> String {
         "person" | "human" | "manual_edit" | "fs_edit" | "own_device" => return "you".into(),
         "wenlan" | "origin" | "daemon" | "auto" | "steep" | "refinery" | "distill"
         | "re_distill" | "re-distill" => return "Wenlan".into(),
+        // Wenlan's own workers, such as `wenlan-skills`.
+        _ if slug.starts_with("wenlan-") && slug != "wenlan-cli" => return "Wenlan".into(),
         _ => {}
     }
     if let Some(name) = tools.get(&agent).or_else(|| tools.get(slug)) {
@@ -588,6 +606,7 @@ mod tests {
             &[
                 row(1_000, "codex", "page_grow", "page_a", "Harbour lamp rota"),
                 row(9_000, "codex", "page_grow", "page_a", "Harbour lamp rota"),
+                row(9_001, "codex", "page_create", "page_a", ""),
             ],
             vec![
                 page_change(9_001, "new222", None),
@@ -599,6 +618,10 @@ mod tests {
         assert_eq!(out.matches("Undo ").count(), 1, "{out}");
         let newest = out.split("page updated").nth(1).unwrap();
         assert!(newest.contains("Undo wenlan undo new222"), "{out}");
+        assert!(
+            out.contains("page created · ChatGPT / Codex\n      \"Harbour lamp rota\""),
+            "a lost name comes from the item's other rows: {out}"
+        );
     }
 
     #[test]
