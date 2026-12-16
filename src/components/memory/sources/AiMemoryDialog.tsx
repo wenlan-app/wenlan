@@ -122,7 +122,10 @@ export default function AiMemoryDialog({ onClose, onPaste }: {
         </>}
         {following && waitingForModel && <p data-testid="ai-memory-no-model">{t("sourceAccess.aiMemoryNoModelWaiting", { count: waitingTotal })}</p>}
         {following && stopped.map((tool) => <div key={tool} className="source-ai-memory-row" data-testid="ai-memory-stopped">
-          <span>{t("sourceAccess.aiMemoryToolStopped", { tool: toolName(tool) })}</span>
+          {/* Memories the person edited stay after Take back, so the page line
+              still counts them: the row says the same number. */}
+          <span>{t("sourceAccess.aiMemoryToolStopped", { tool: sources.data && memoriesFrom(sources.data, tool) > 0
+            ? t("sourceAccess.aiMemoryToolFrom", { tool: toolName(tool), count: memoriesFrom(sources.data, tool) }) : toolName(tool) })}</span>
           <button type="button" className="page-editor-action" disabled={busy} data-focus-key={`follow:${tool}`} aria-label={t("sourceAccess.aiMemoryFollowAgainLabel", { tool: toolName(tool) })} onClick={() => followTool.mutate(tool)}>{t("sourceAccess.aiMemoryFollowAgain")}</button>
         </div>)}
       </>}
