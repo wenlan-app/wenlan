@@ -4678,6 +4678,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   review` words the Spaces item and a waiting change as the web app does.
   Tests `UX-SKILL-55: an AI tool's waiting skill is answered on its row, without opening it`,
   `UX-SKILL-55: a skill made from an older version can only be left out, and the row says why`,
+  `UX-SKILL-55: a yes turned off as outdated stays off while it is checked again`,
   `UX-SKILL-55: rule counts and de-duplication` (`rulesCount.test.tsx`),
   `UX-SKILL-55: the same proposal made twice is one row, and No leaves both out`,
   `UX-SKILL-55: No on the Spaces card leaves every Space's new rules out`,

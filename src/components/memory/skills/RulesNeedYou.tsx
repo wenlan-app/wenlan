@@ -589,7 +589,9 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   });
   const sharedFailed = readHealth(shared) === "failed";
   const data = shared.data;
-  const loaded = isSkillPreview(data) && !sharedFailed ? data : undefined;
+  // A refetch keeps the last preview: an outdated answer still turns the yes off.
+  const outdated = agent && isSkillOutdated(shared.error);
+  const loaded = isSkillPreview(data) && !sharedFailed && !outdated ? data : undefined;
   const blocked = loaded?.delivery.blocked.length ? skillBlockedLines(t, i18n.resolvedLanguage, loaded.delivery.blocked, loaded.delivery.blocked_own_copy, name, item.answers.includes("tool_only") && !!origin, yes) : undefined;
   const preview: SkillPreview | undefined = loaded && !blocked ? loaded : undefined;
   const [busy, setBusy] = useState(false);
@@ -647,7 +649,6 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   // can't be known, Use in all tools stays off and the other answers work. An
   // AI tool's skill can be left out at once, and no tool takes an outdated one.
   const health = readHealth(shared);
-  const outdated = agent && isSkillOutdated(shared.error);
   const loading = offersAll && shared.data === undefined && (health === "ok" || health === "busy");
   const only = sameIn.length ? t("rulesSetup.need.skillOnlyThese") : tool.length > SHORT_TOOL_NAME ? t("rulesSetup.need.skillOnlyThis") : t("rulesSetup.need.skillOnly", { tool });
   // The three answers; on a row too narrow for them, "Use in all tools" and
@@ -665,7 +666,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
         {/* The changed-copy title names its source. Keep the list when it names additional tools. */}
         {(!proposal.changes || proposal.origin.kind !== "tool" || sameIn.length > 1) &&
           <FitText className="rules-need-sub rules-need-why" texts={[proposal.origin.kind === "agent" ? skillSavedLines(t, proposal).join(t("rulesSetup.need.sentenceGap")) : t("rulesSetup.need.whySkillFrom", { tool })]} />}
-        {agent && proposal.base_changed && proposal.hold !== "skill_changed" && <p className="rules-need-sub">{t("rulesSetup.need.hold.skill_changed")}</p>}
+        {proposal.origin.kind === "agent" && proposal.base_changed && <p className="rules-need-sub">{t("rulesSetup.need.skillBaseChanged", { agent: toolDisplayName(proposal.origin.agent) })}</p>}
         {agent && proposal.base_conflict && <p className="rules-need-sub">{t("rulesSetup.need.skillConflict")}</p>}
         {consequences?.reaches.length ? <FitText className="rules-need-sub rules-need-effect" texts={agent ? consequences.reaches.slice(0, 1) : consequences.reaches} /> : null}
         {consequences?.lines.map((line) => <p key={line} className="rules-need-sub rules-need-effect">{line}</p>)}
@@ -690,8 +691,6 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
       {/* The skill as it reads, not as a diff: the lines above already say
           what each tool gets, so they are not listed again. */}
       {agent ? <article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
-        {/* The row says the skill changed; which text the change is shown against belongs with the change. */}
-        {proposal.base_changed && proposal.origin.kind === "agent" && <p className="rules-need-sub">{t("rulesSetup.baseChanged", { agent: toolDisplayName(proposal.origin.agent) })}</p>}
         <SkillProposalDetails proposal={proposal} inRow />
       </article> : <RulesSetupDiffArea><article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
         {proposal.files.map((file) => <section key={file.path} className="rules-need-change">

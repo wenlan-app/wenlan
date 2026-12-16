@@ -732,6 +732,31 @@ it("UX-SKILL-55: a skill made from an older version can only be left out, and th
   expect(within(row).queryByRole("button", { name: "Try again" })).toBeNull();
 });
 
+it("UX-SKILL-55: a yes turned off as outdated stays off while it is checked again", async () => {
+  let previews = 0;
+  mock.mockImplementation(async (command, args) => {
+    if (command === "rules_setup_status") return status;
+    if (command === "rules_setup_review_list") return { items: [heldChange("skill_changed")], review_tools: {} };
+    if (command !== "rules_setup_skill_review") return undefined;
+    if ((args as { request: { action: string } }).request.action === "preview") {
+      previews += 1;
+      if (previews === 1) return { status: "review_preview", proposal: {}, delivery: { token: "t", files: [], blocked: [], cleared_overrides: [] } };
+      if (previews > 2) return new Promise(() => {});
+    }
+    throw new Error("the saved skill changed after this proposal. Review a current proposal");
+  });
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(<QueryClientProvider client={client}><RulesSetupSettings onSkills /></QueryClientProvider>);
+  const row = await needRow("Muse delegate: change suggested by an AI tool");
+  const yes = within(row).getByRole("button", { name: "Update in all tools" });
+  await waitFor(() => expect(yes).toBeEnabled());
+  void client.refetchQueries({ queryKey: ["rules-skill-preview"] });
+  await within(row).findByText(/can't be applied anymore/u);
+  void client.refetchQueries({ queryKey: ["rules-skill-preview"] });
+  await waitFor(() => expect(previews).toBe(3));
+  expect(yes).toBeDisabled();
+});
+
 it("UX-SKILL-50: a held change says why it asks once, reads as an update, and keeps code and the other version in the same view", async () => {
   mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
     : command === "rules_setup_review_list" ? { items: [heldChange("runs_command")], review_tools: {} } : undefined);
