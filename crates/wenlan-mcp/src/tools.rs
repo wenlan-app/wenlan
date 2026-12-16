@@ -1,4 +1,4 @@
-use crate::client::{AgentIdentity, WenlanClient, WenlanError};
+use crate::client::{AgentIdentity, OpenItem, WenlanClient, WenlanError};
 use crate::query_output;
 use crate::types::*;
 use rmcp::{
@@ -4077,16 +4077,20 @@ impl WenlanMcpServer {
     /// Where a waiting skill is answered, said to the AI tool so it can
     /// hand the person the link: only the person's own click there counts.
     fn skill_waits_here(&self) -> String {
-        match self.client.skills_page_link() {
+        let place = match self.client.skills_page_link() {
             Some(link) => format!(
-                "Waiting for the person: nothing changes until they say yes. Give them this link to answer it on Wenlan's Skills page on this computer: {link} (or `{}` in a terminal). You cannot answer it for them.",
-                wenlan_types::rulesync_skill::PENDING_SKILLS_COMMAND
+                ". Give them this link to answer it on Wenlan's Skills page on this computer: {link}"
             ),
-            None => format!(
-                "Waiting for the person: nothing changes until they say yes on Wenlan's Skills page, or with `{}` in a terminal. You cannot answer it for them.",
-                wenlan_types::rulesync_skill::PENDING_SKILLS_COMMAND
-            ),
-        }
+            None => " on Wenlan's Skills page".to_string(),
+        };
+        let terminal = self
+            .client
+            .review_command()
+            .map(|command| format!(" (or `{command}` in a terminal)"))
+            .unwrap_or_default();
+        format!(
+            "Waiting for the person: nothing changes until they say yes{place}{terminal}. You cannot answer it for them."
+        )
     }
 
     /// Take back this AI tool's own waiting skill suggestions. A web app is
@@ -4349,7 +4353,10 @@ impl WenlanMcpServer {
                     .filter(|title| !title.trim().is_empty())
                     .map(|title| SavedPage {
                         title,
-                        link: format!("wenlan://page/{page_id}"),
+                        link: client
+                            .open_parts(&OpenItem::Page(page_id))
+                            .0
+                            .unwrap_or_else(|| format!("wenlan://page/{page_id}")),
                         change,
                     })
             }
@@ -4421,7 +4428,12 @@ impl WenlanMcpServer {
 
         let resp: StoreMemoryResponse =
             try_call!(client.post_save("/api/memory/store", &req), "memory store");
-        crate::updated::note_change(crate::updated::CardNote::Memory { gated: resp.gated });
+        crate::updated::note_change(crate::updated::CardNote::Memory {
+            gated: resp.gated,
+            source_id: resp.source_id.clone(),
+            space: resp.space.clone(),
+            updated: req.supersedes.is_some(),
+        });
 
         // A capture that replaces a memory can leave notes waiting for steep.
         let output = self
@@ -4613,11 +4625,16 @@ impl WenlanMcpServer {
         } else {
             "Already kept from this conversation"
         };
-        Ok(CallToolResult::success(vec![ContentBlock::text(format!(
+        let mut text = format!(
             "{kept} as the page \"{title}\" (page_id {id}). Wenlan shows it exactly as it is, with this conversation as its source, and never rewrites it; its structure is kept as a memory of this conversation. To add a later fact, write_page with the page's content unchanged and your note after it. To keep a changed version, pass replaces with this title: it gets its own page, and this one stays and points to it.",
             title = resp.title,
             id = resp.page_id,
-        ))]))
+        );
+        if let Some(line) = self.client.open_parts(&OpenItem::Page(&resp.page_id)).1 {
+            text.push('\n');
+            text.push_str(&line);
+        }
+        Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
     }
 
     pub async fn recall_impl(&self, params: RecallParams) -> Result<CallToolResult, McpError> {
@@ -5915,6 +5932,7 @@ impl WenlanMcpServer {
                         page_id: page_id.clone(),
                         title: None,
                         change,
+                        space: None,
                     });
                 }
                 let held_back = !resp.gated
@@ -6000,6 +6018,7 @@ impl WenlanMcpServer {
                         page_id: page_id.clone(),
                         title: title.clone(),
                         change,
+                        space: resp.space.clone(),
                     });
                 }
                 let text = format_create_page_response(resp);
@@ -6600,8 +6619,8 @@ impl WenlanMcpServer {
         let resp: wenlan_types::responses::RenamePageResponse =
             try_call!(self.client.post(&path, &req), "rename_page");
         let mut text = format!(
-            "Renamed page {} to \"{}\" (version {}).",
-            resp.id, resp.title, resp.version
+            "Renamed page to \"{}\" (version {}).",
+            resp.title, resp.version
         );
         // The daemon also rewrote other pages' [[links]] to the old title.
         for (count, what) in [
@@ -6618,6 +6637,10 @@ impl WenlanMcpServer {
             if count > 0 {
                 text.push_str(&format!(" Other pages that {what}: {count}."));
             }
+        }
+        if let Some(line) = self.client.open_parts(&OpenItem::Page(&resp.id)).1 {
+            text.push('\n');
+            text.push_str(&line);
         }
         Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
     }
@@ -6866,6 +6889,10 @@ impl WenlanMcpServer {
         // an AI tool. The daemon refuses a page holding the person's work.
         // Through the session client, so the archive's history row names the
         // AI session that asked for it.
+        let title = self.page_title_for_card(page_id, None).await.map_or_else(
+            || "The page".to_string(),
+            |title| format!("Page \"{title}\""),
+        );
         let path = format!("/api/pages/{}", page_id);
         let client = self.session_client(None).await;
         let resp: PageRemovalResponse = match client.delete(&path).await {
@@ -6877,16 +6904,16 @@ impl WenlanMcpServer {
         };
         let text = match (resp.status, resp.restorable) {
             (PageRemovalStatus::Archived, true) => format!(
-                "Page {page_id} archived. Its history is kept, and the person can restore it \
+                "{title} archived. Its history is kept, and the person can restore it \
                  from the archive."
             ),
             // A missing page is a 404 and arrives above as an error; an
             // already archived one is still restorable and lands in the arm
             // above. What is left exists but is neither active nor archived.
             (PageRemovalStatus::Archived, false) => {
-                format!("Page {page_id} is not active; nothing was archived.")
+                format!("{title} is not active; nothing was archived.")
             }
-            (PageRemovalStatus::Deleted, _) => format!("Page {page_id} deleted."),
+            (PageRemovalStatus::Deleted, _) => format!("{title} deleted."),
         };
         Ok(CallToolResult::success(vec![ContentBlock::text(text)]))
     }
@@ -8173,7 +8200,9 @@ impl WenlanMcpServer {
     ) -> Self {
         Self {
             tool_router: Self::tool_router(),
-            client: client.with_agent_identity(agent_identity.clone()),
+            client: client
+                .with_agent_identity(agent_identity.clone())
+                .with_over_web(transport == TransportMode::Http),
             transport,
             tool_profile: ToolProfile::Standard,
             agent_identity,
@@ -8263,13 +8292,26 @@ impl WenlanMcpServer {
         let title = crate::updated::memory_title(&params.content);
         let (result, note) = crate::updated::with_card_note(self.capture_impl(params)).await;
         let mut result = result?;
-        if let Some(crate::updated::CardNote::Memory { gated }) = note {
+        if let Some(crate::updated::CardNote::Memory {
+            gated,
+            source_id,
+            space,
+            updated,
+        }) = note
+        {
             let mut item = crate::updated::UpdatedItem::new(
                 crate::updated::UpdatedKind::Memory,
                 title,
                 self.updated_from(&peer),
             );
             item.waiting = gated;
+            item.action = Some(if updated { "updated" } else { "created" }.into());
+            item.scope = space.map(|space| format!("Space: {space}"));
+            (item.open_url, item.open_line) = self.client.open_parts(&if gated {
+                OpenItem::Review
+            } else {
+                OpenItem::Memory(&source_id)
+            });
             crate::updated::attach_updated(
                 &mut result,
                 &crate::updated::UpdatedCard::new(vec![item]),
@@ -8670,18 +8712,29 @@ impl WenlanMcpServer {
             page_id,
             title,
             change,
+            space,
         }) = note
         {
             let title = match title.filter(|title| !title.trim().is_empty()) {
                 Some(title) => title.trim().to_string(),
-                None => self.page_title_for_card(&page_id, session.as_deref()).await,
+                None => self
+                    .page_title_for_card(&page_id, session.as_deref())
+                    .await
+                    .unwrap_or_else(|| "A page".into()),
             };
             let mut item = crate::updated::UpdatedItem::new(
                 crate::updated::UpdatedKind::Page,
                 title,
                 self.updated_from(&peer),
             );
+            item.scope = space.map(|space| format!("Space: {space}"));
             item.waiting = change == wenlan_types::SavedPageChange::Proposal;
+            item.action = match change {
+                wenlan_types::SavedPageChange::New => Some("created".into()),
+                wenlan_types::SavedPageChange::Updated => Some("updated".into()),
+                wenlan_types::SavedPageChange::Proposal => None,
+            };
+            (item.open_url, item.open_line) = self.client.open_parts(&OpenItem::Page(&page_id));
             crate::updated::attach_updated(
                 &mut result,
                 &crate::updated::UpdatedCard::new(vec![item]),
@@ -8956,6 +9009,21 @@ impl WenlanMcpServer {
                 self.updated_from(&peer),
             );
             item.after = Some(rule_text);
+            item.action = Some("created".into());
+            item.scope = Some(if response.space_name.is_empty() {
+                "every Space".into()
+            } else {
+                format!("Space: {}", response.space_name)
+            });
+            // A rule waiting in a rule plan is not on its page yet.
+            if response.status != wenlan_types::SavedRuleStatus::Waiting
+                || response.revision_card_id.is_some()
+            {
+                (item.open_url, item.open_line) =
+                    self.client.open_parts(&OpenItem::Page(&response.page_id));
+            } else {
+                item.open_line = self.client.answer_rule_line();
+            }
             if response.not_for_ai_tools
                 && response.status != wenlan_types::SavedRuleStatus::Waiting
             {
@@ -8989,16 +9057,18 @@ impl WenlanMcpServer {
         let mut result = self.remove_rule_impl(params).await?;
         if let Some(response) = typed_structured::<wenlan_types::RemoveRuleResponse>(&result) {
             // The daemon does not return the removed sentence, only where it was.
-            let verb = if response.status == wenlan_types::SavedRuleStatus::Waiting {
-                "Remove"
-            } else {
-                "Removed"
-            };
             let mut item = crate::updated::UpdatedItem::new(
                 crate::updated::UpdatedKind::Rule,
-                format!("{verb} a rule from {}", response.page_title.trim()),
+                format!("a rule from {}", response.page_title.trim()),
                 self.updated_from(&peer),
             );
+            item.action = Some("removed".into());
+            if response.revision_card_id.is_some() {
+                (item.open_url, item.open_line) =
+                    self.client.open_parts(&OpenItem::Page(&response.page_id));
+            } else if response.status == wenlan_types::SavedRuleStatus::Waiting {
+                item.open_line = self.client.answer_rule_line();
+            }
             Self::finish_rule_item(&mut item, response.status, &response.sent_to);
             crate::updated::attach_updated(
                 &mut result,
@@ -9087,8 +9157,15 @@ impl WenlanMcpServer {
         // Wenlan, or in this app's own question box on this computer
         // (UX-CHAT-20).
         let mut saved = false;
+        let mut unchanged = false;
+        let mut skill_action = "saved";
         match typed_structured::<wenlan_types::rulesync_skill::SaveSkillResult>(&result) {
             Some(wenlan_types::rulesync_skill::SaveSkillResult::Proposed { proposal }) => {
+                skill_action = if proposal.changes.is_some() {
+                    "updated"
+                } else {
+                    "saved"
+                };
                 if let Some(answer) = self.ask_about_proposed_skill(&peer, &proposal.id).await {
                     saved = answer == Ok(rule_answer_tool::SKILL_SAVED);
                     let (Ok(words) | Err(words)) = answer;
@@ -9116,6 +9193,10 @@ impl WenlanMcpServer {
             // The daemon says what happened: sent on, or already the same.
             Some(wenlan_types::rulesync_skill::SaveSkillResult::Saved { delivery, .. }) => {
                 saved = true;
+                skill_action = "updated";
+                unchanged = delivery.as_ref().is_some_and(|report| {
+                    report.message == wenlan_types::rulesync_skill::SKILL_UNCHANGED
+                });
                 let said = delivery
                     .map(|report| report.message)
                     .filter(|message| !message.is_empty())
@@ -9142,13 +9223,20 @@ impl WenlanMcpServer {
             };
             result.content.push(ContentBlock::text(said));
         }
-        if result.is_error != Some(true) {
+        if result.is_error != Some(true) && !unchanged {
             let mut item = crate::updated::UpdatedItem::new(
                 crate::updated::UpdatedKind::Skill,
                 skill_name,
                 self.updated_from(&peer),
             );
             item.waiting = !saved;
+            item.action = (skill_action != "saved").then(|| skill_action.into());
+            let destination = if saved {
+                OpenItem::Skill(&item.title)
+            } else {
+                OpenItem::Skills
+            };
+            (item.open_url, item.open_line) = self.client.open_parts(&destination);
             crate::updated::attach_updated(
                 &mut result,
                 &crate::updated::UpdatedCard::new(vec![item]),
@@ -9466,6 +9554,39 @@ impl WenlanMcpServer {
                         crate::updated::personal_rule_layer_title(&change.layer),
                         from.clone(),
                     );
+                    item.action = Some(
+                        if change.before.is_empty() {
+                            "created"
+                        } else if change.after.is_empty() {
+                            "removed"
+                        } else {
+                            "updated"
+                        }
+                        .into(),
+                    );
+                    if !applied {
+                        item.open_line = self.client.answer_rule_line();
+                    } else if item.action.as_deref() != Some("removed") {
+                        let key = match &change.layer {
+                            wenlan_types::personal_rules::PersonalRuleLayer::Tool { tool } => {
+                                Some(format!("tool-{tool}"))
+                            }
+                            wenlan_types::personal_rules::PersonalRuleLayer::ReadWhenNeeded {
+                                name,
+                            } => Some(format!("read-{name}")),
+                            wenlan_types::personal_rules::PersonalRuleLayer::Shared => {
+                                crate::updated::shared_changed_heading(
+                                    &change.before,
+                                    &change.after,
+                                )
+                                .map(|heading| format!("shared-h:{heading}"))
+                            }
+                        };
+                        if let Some(key) = key {
+                            (item.open_url, item.open_line) =
+                                self.client.open_parts(&OpenItem::Rule(&key));
+                        }
+                    }
                     item.set_rule_change(change.before, change.after, &change.diff);
                     item.waiting = !applied;
                     item
@@ -10123,7 +10244,7 @@ impl WenlanMcpServer {
         )
     }
 
-    async fn page_title_for_card(&self, page_id: &str, session: Option<&str>) -> String {
+    async fn page_title_for_card(&self, page_id: &str, session: Option<&str>) -> Option<String> {
         let client = self.session_client(session).await;
         let fetched = tokio::time::timeout(
             OPTIONAL_LINE_DEADLINE,
@@ -10133,9 +10254,9 @@ impl WenlanMcpServer {
         .await;
         match fetched {
             Ok(Ok(read)) if !read.page.page.title.trim().is_empty() => {
-                read.page.page.title.trim().to_string()
+                Some(read.page.page.title.trim().to_string())
             }
-            _ => "A page".to_string(),
+            _ => None,
         }
     }
 
@@ -12010,7 +12131,7 @@ mod tests {
         let forget = server.forget_impl("mem_1").await.unwrap();
         assert_eq!(text_of(&forget), "Memory deleted");
         let delete = server.delete_page_impl("page_1").await.unwrap();
-        assert!(text_of(&delete).contains("page_1 archived"), "{delete:?}");
+        assert!(text_of(&delete).contains("archived"), "{delete:?}");
         let rename = server
             .rename_page_impl(RenamePageParams {
                 page_id: "page_1".into(),
@@ -12019,10 +12140,7 @@ mod tests {
             })
             .await
             .unwrap();
-        assert!(
-            text_of(&rename).contains("Renamed page page_1"),
-            "{rename:?}"
-        );
+        assert!(text_of(&rename).contains("Renamed page to"), "{rename:?}");
         assert!(
             text_of(&rename)
                 .contains("Other pages that had their [[links]] updated to the new title: 2."),
@@ -12034,11 +12152,12 @@ mod tests {
         let refreshed = server.write_page_impl(refresh).await.unwrap();
         assert_eq!(refreshed.is_error, Some(false), "{refreshed:?}");
 
-        // A whole-library connection has no pin, so no pre-check read.
+        // The only read is the best-effort title for the deletion receipt.
         assert_eq!(
             received(&mock).await,
             [
                 ("DELETE".to_string(), "/api/memory/delete/mem_1".to_string()),
+                ("GET".to_string(), "/api/pages/page_1".to_string()),
                 ("DELETE".to_string(), "/api/pages/page_1".to_string()),
                 ("POST".to_string(), "/api/pages/page_1/rename".to_string()),
                 ("PUT".to_string(), "/api/pages/page_1".to_string()),
@@ -12568,7 +12687,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
                 "page": page_wire_json("page_work", 2, false)
             })))
-            .expect(1)
+            .expect(2)
             .mount(&mock)
             .await;
         Mock::given(method("DELETE"))
@@ -12584,7 +12703,7 @@ mod tests {
 
         let result = server.delete_page_impl("page_work").await.unwrap();
         assert_eq!(result.is_error, Some(false), "{result:?}");
-        assert!(text_of(&result).contains("page_work archived"));
+        assert!(text_of(&result).contains("Page \"Conversation notes\" archived"));
     }
 
     #[tokio::test]
@@ -12987,9 +13106,10 @@ mod tests {
             calls,
             [
                 ("DELETE".to_string(), "/api/memory/delete/mem_1".to_string()),
+                ("GET".to_string(), "/api/pages/page_1".to_string()),
                 ("DELETE".to_string(), "/api/pages/page_1".to_string()),
             ],
-            "the standard profile must behave exactly as before"
+            "the only extra read obtains the title for the receipt"
         );
     }
 

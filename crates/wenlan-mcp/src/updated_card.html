@@ -51,6 +51,7 @@
   }
   .header, .bottom { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 12px; flex-wrap: wrap; }
   .header, .title { font-weight: 600; overflow-wrap: anywhere; }
+  a.title { color: var(--accent); }
   .heading { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 10px; }
   .heading svg { flex: none; margin-top: 1px; }
   .header { flex: 1; min-width: 0; font: 600 16px/1.3 "Fraunces", Georgia, serif; }
@@ -79,7 +80,7 @@
   summary { cursor: pointer; color: var(--accent); font-weight: 500; font-size: 12px; }
   summary:hover { color: var(--text); }
   summary:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
-  .text-button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; }
+  .text-button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; cursor: pointer; text-decoration: none; }
   .text-button:hover { color: var(--text); }
   .text-button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
   details > .full-view { margin-top: 8px; }
@@ -168,6 +169,8 @@
 <script>
 (function () {
   var initializedSent = false;
+  var opensLinks = false;
+  var linkRequest = 1;
 
   function kindLabel(kind) {
     switch (kind) {
@@ -388,6 +391,32 @@
     row.appendChild(diff);
   }
 
+  function safeOpen(url) {
+    try {
+      var parsed = new URL(url);
+      return parsed.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(parsed.hostname) ? parsed.href : null;
+    } catch (_) { return null; }
+  }
+
+  // An embedded card often may not open a new tab itself: ask the host to.
+  document.addEventListener("click", function (event) {
+    var link = event.target.closest && event.target.closest("a[href]");
+    if (!link) return;
+    if (window.openai && typeof window.openai.openExternal === "function") {
+      event.preventDefault();
+      window.openai.openExternal({ href: link.href });
+    } else if (opensLinks) {
+      event.preventDefault();
+      postToParent({ jsonrpc: "2.0", id: ++linkRequest, method: "ui/open-link", params: { url: link.href } });
+    }
+  });
+
+  // The server names what is gone; the card says that it went.
+  function titleOf(item) {
+    if (!item.title || item.action !== "removed") return item.title;
+    return (item.waiting === true ? "Remove " : "Removed ") + item.title;
+  }
+
   var renderedResult;
   function render(updated) {
     if (!updated) return;
@@ -424,7 +453,7 @@
     var singleRule = pendingRules && updated.items.length === 1;
     if (pendingRules && !singleRule) itemsEl.classList.add("group");
     if (pendingRules) {
-      header.textContent = singleRule ? updated.items[0].title : "Rule changes";
+      header.textContent = singleRule ? titleOf(updated.items[0]) : "Rule changes";
       var status = document.createElement("span");
       status.className = "status";
       status.textContent = "Review in Wenlan → Rules";
@@ -439,12 +468,15 @@
       var row = document.createElement("div");
       row.className = "item";
 
-      if (!singleRule && !(item.kind === "rule" && item.title === item.after)) {
+      var openUrl = safeOpen(item.open_url);
+      var hasTitle = !!item.title && !singleRule && !(item.kind === "rule" && item.title === item.after);
+      if (hasTitle) {
         var top = document.createElement("div");
         top.className = "item-top";
-        var title = document.createElement("span");
+        var title = document.createElement(openUrl ? "a" : "span");
+        if (openUrl) { title.href = openUrl; title.target = "_blank"; title.rel = "noopener noreferrer"; }
         title.className = "title";
-        title.textContent = item.title || kindLabel(item.kind);
+        title.textContent = titleOf(item) || kindLabel(item.kind);
         top.appendChild(title);
         if (item.kind !== "rule" && item.title) {
           var kind = document.createElement("span");
@@ -487,6 +519,12 @@
 
       var bottom = document.createElement("div");
       bottom.className = "bottom";
+      if (openUrl && !hasTitle) {
+        var open = document.createElement("a");
+        open.className = "text-button"; open.textContent = "Open";
+        open.href = openUrl; open.target = "_blank"; open.rel = "noopener noreferrer";
+        bottom.appendChild(open);
+      }
       if (Array.isArray(item.changes) || /\n/.test(item.before || "") || /\n/.test(item.after || "")) {
         var preview = row.querySelector(".diff");
         if (!preview) {
@@ -567,6 +605,7 @@
       var dimensions = msg.result && msg.result.hostContext && msg.result.hostContext.containerDimensions;
       if (dimensions) setMaxHeight(dimensions.maxHeight);
       initializedSent = true;
+      opensLinks = !!(msg.result && msg.result.hostCapabilities && msg.result.hostCapabilities.openLinks);
       postToParent({
         jsonrpc: "2.0",
         method: "ui/notifications/initialized"

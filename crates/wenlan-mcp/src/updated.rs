@@ -77,6 +77,16 @@ pub struct UpdatedItem {
     pub after: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changes: Option<Vec<String>>,
+    /// What happened: "created", "updated" or "removed", where the save says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
+    /// Where it applies, as shown: "Space: Clinic" or "every Space".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scope: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_url: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub open_line: Option<String>,
     pub from: String,
     pub sent_to: Vec<UpdatedToolTarget>,
     /// Nothing changed yet: the change waits for the person's OK in Wenlan
@@ -116,6 +126,10 @@ impl UpdatedItem {
             before: None,
             after: None,
             changes: None,
+            action: None,
+            scope: None,
+            open_url: None,
+            open_line: None,
             from: from.into(),
             sent_to: Vec::new(),
             waiting: false,
@@ -165,9 +179,13 @@ pub enum CardNote {
         page_id: String,
         title: Option<String>,
         change: wenlan_types::SavedPageChange,
+        space: Option<String>,
     },
     Memory {
         gated: bool,
+        source_id: String,
+        space: Option<String>,
+        updated: bool,
     },
 }
 
@@ -389,13 +407,114 @@ fn rule_changes(diff: &str, ending_changed: bool) -> Vec<String> {
     changes
 }
 
+/// Return a shared heading only when its changed group definitely has a tile.
+pub fn shared_changed_heading(before: &str, after: &str) -> Option<String> {
+    fn groups(text: &str) -> Option<Vec<(String, String)>> {
+        if text.contains("<!--") {
+            return None;
+        }
+        let mut groups: Vec<(String, String)> = Vec::new();
+        let mut fence: Option<(char, usize)> = None;
+        for line in text.lines() {
+            let trimmed = line.trim_start();
+            let marker = trimmed.chars().next().filter(|c| *c == '`' || *c == '~');
+            let count = marker
+                .map(|c| trimmed.chars().take_while(|v| *v == c).count())
+                .unwrap_or(0);
+            if count >= 3 {
+                if fence.is_some_and(|(c, n)| marker == Some(c) && count >= n) {
+                    fence = None;
+                } else if fence.is_none() {
+                    fence = Some((marker?, count));
+                }
+                if let Some((_, body)) = groups.last_mut() {
+                    body.push_str(line);
+                    body.push('\n');
+                }
+                continue;
+            }
+            if fence.is_none() && line.starts_with("## ") {
+                let heading = line[3..].trim();
+                if heading.is_empty()
+                    || heading.contains("<!--")
+                    || groups.iter().any(|(h, _)| h == heading)
+                {
+                    return None;
+                }
+                groups.push((heading.into(), String::new()));
+            } else if let Some((_, body)) = groups.last_mut() {
+                body.push_str(line);
+                body.push('\n');
+            }
+        }
+        Some(groups)
+    }
+    let old = groups(before)?;
+    let new = groups(after)?;
+    for (heading, body) in new {
+        let previous = old
+            .iter()
+            .find(|(h, _)| h == &heading)
+            .map(|(_, b)| b.trim())
+            .unwrap_or("");
+        if previous == body.trim() {
+            continue;
+        }
+        let body = body.trim();
+        let list = body.lines().any(|line| {
+            let line = line.trim_start();
+            line.strip_prefix("- ")
+                .or_else(|| line.strip_prefix("* "))
+                .or_else(|| line.strip_prefix("+ "))
+                .is_some_and(|v| !v.trim().is_empty())
+        });
+        if body.is_empty() || (!body.contains('\n') && !list && body.chars().count() <= 32) {
+            return None;
+        }
+        return Some(heading);
+    }
+    None
+}
+
 pub fn format_updated_text(card: &UpdatedCard) -> String {
-    let mut lines = vec![card_header(card)];
+    let single = card.items.len() == 1;
+    let mut lines = Vec::new();
+    if !single {
+        lines.push(card_header(card));
+    }
     for item in &card.items {
-        lines.push(format!("{}: {}", item.kind.label(), item.title));
+        let removed = item.action.as_deref() == Some("removed");
+        let action = match (item.waiting, removed) {
+            (true, true) => "removal waits for your OK",
+            (true, false) => "waits for your OK",
+            (false, _) => item.action.as_deref().unwrap_or("saved"),
+        };
+        if single {
+            lines.push(format!(
+                "Wenlan · {} {action}",
+                item.kind.label().to_lowercase()
+            ));
+            let scope = item
+                .scope
+                .as_ref()
+                .map(|s| format!(" · {s}"))
+                .unwrap_or_default();
+            // What is gone has no name to quote: "a rule from Rules I saved".
+            let quote = if removed { "" } else { "\"" };
+            lines.push(format!("{quote}{}{quote}{scope}", item.title));
+        } else {
+            lines.push(format!(
+                "{} {action}: \"{}\"",
+                item.kind.label(),
+                item.title
+            ));
+            if let Some(scope) = &item.scope {
+                lines.push(format!("  {scope}"));
+            }
+        }
         if let Some(changes) = &item.changes {
             if changes.is_empty() {
-                lines.push("  See the full change in Wenlan.".to_string());
+                lines.push("  See the full change in Wenlan.".into());
             } else {
                 lines.extend(changes.iter().map(|line| format!("  {line}")));
             }
@@ -404,16 +523,18 @@ pub fn format_updated_text(card: &UpdatedCard) -> String {
                 lines.push(format!("  before: {before}"));
             }
             if let Some(after) = &item.after {
-                let label = if item.waiting { "proposed" } else { "now" };
-                lines.push(format!("  {label}: {after}"));
+                if after != &item.title {
+                    lines.push(format!(
+                        "  {}: {after}",
+                        if item.waiting { "proposed" } else { "now" }
+                    ));
+                }
             }
         }
-        if item.waiting {
-            lines.push("  waits for your OK in Wenlan".to_string());
-        } else if item.not_for_ai_tools {
-            lines.push("  not sent to AI tools: its page is marked not for AI tools".to_string());
-        } else if !item.sent_to.is_empty() {
-            let chips: Vec<String> = item
+        if !item.waiting && item.not_for_ai_tools {
+            lines.push("  not sent to AI tools: its page is marked not for AI tools".into());
+        } else if !item.waiting && !item.sent_to.is_empty() {
+            let chips: Vec<_> = item
                 .sent_to
                 .iter()
                 .map(|target| match target.state {
@@ -423,7 +544,9 @@ pub fn format_updated_text(card: &UpdatedCard) -> String {
                 .collect();
             lines.push(format!("  sent to: {}", chips.join(", ")));
         }
-        lines.push(format!("  from: {}", item.from));
+        if !removed || item.waiting {
+            lines.extend(item.open_line.iter().map(|line| format!("  {line}")));
+        }
     }
     lines.join("\n")
 }
@@ -525,6 +648,38 @@ mod compact_rule_change_tests {
         assert!(text.contains("+Read<U+200B> notes"));
         assert!(!text.contains('\u{200b}'));
         assert!(!text.contains("no final newline"));
+    }
+
+    #[test]
+    fn shared_heading_choice_and_removed_receipt() {
+        let before = "## First\n- Keep\n## 寫作, 好的!\n- Old\n";
+        let after = "## First\n- Keep\n## 寫作, 好的!\n- New\n";
+        assert_eq!(
+            shared_changed_heading(before, after).as_deref(),
+            Some("寫作, 好的!")
+        );
+        assert_eq!(
+            shared_changed_heading(before, "## First\n- Keep\n## 寫作, 好的!\nLabel\n"),
+            None
+        );
+        assert_eq!(
+            shared_changed_heading(before, "## First\n- Keep\n## First\n- New\n"),
+            None
+        );
+        let mut item = UpdatedItem::new(UpdatedKind::Rule, "Old", "chat");
+        item.action = Some("removed".into());
+        item.open_line = Some("Open x".into());
+        assert_eq!(
+            format_updated_text(&UpdatedCard::new(vec![item.clone()])),
+            "Wenlan · rule removed\nOld"
+        );
+        // A removal that waits still says it is a removal, and opens its page.
+        item.waiting = true;
+
+        assert_eq!(
+            format_updated_text(&UpdatedCard::new(vec![item.clone()])),
+            "Wenlan · rule removal waits for your OK\nOld\n  Open x"
+        );
     }
 
     #[test]

@@ -189,7 +189,7 @@ async fn save_skill(
                     setup.render_skills(&session, target, skills)
                 }) {
                     Ok(written) => {
-                        let message = written.as_ref().map_or_else(|| "Already the same as the saved skill; nothing changed.".to_owned(), |sent| sent.told(&proposal.name));
+                        let message = written.as_ref().map_or_else(|| wenlan_types::rulesync_skill::SKILL_UNCHANGED.to_owned(), |sent| sent.told(&proposal.name));
                         saved_with_delivery(
                             proposal.name,
                             Ok(RulesSyncReport {

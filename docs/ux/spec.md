@@ -689,8 +689,9 @@ and wait for evidence that people need them.
   tool's plugin, so every AI tool gets the same result.
   原文：檢查的規則寫在文瀾本身，不寫在各家外掛裡；換哪個 AI 工具結果都一樣。
 - **UX-CHAT-7** `shipped` The AI tool tells you in one quiet line, with a
-  link that opens it in the Wenlan app, only when Wenlan did something you
-  can't see from the chat but may want to look at:
+  link that opens it (a page's web address on this computer when there is
+  one, else the Wenlan app), only when Wenlan did something you can't see
+  from the chat but may want to look at:
   1. the conversation is first saved into a thing, or moves to another one
      ("Saved in Wenlan: Plan the Lisbon trip");
   2. the AI wrote a new page;
@@ -800,11 +801,11 @@ and wait for evidence that people need them.
   `ux_chat_15_a_change_that_waits_or_changed_nothing_is_not_called_updated` and
   `ux_chat_15_a_rule_kept_from_ai_tools_or_a_pending_change_is_never_claimed_done`.
   原文：Qi-Xuan 2026-11-29（in-chat proof card）。
-- **UX-CHAT-16** `shipped` On success, those six tools also return one plain-text
-  content block with the same lines as the card (`Wenlan · N thing(s) updated`,
-  or `… wait(s) for your OK`), describing
-  only the change and never mentioning host drawing capability. Test
-  `ux_chat_16_updated_plain_text_describes_only_the_change`.
+- **UX-CHAT-16** `shipped` On success, those six tools return a plain-text
+  receipt naming what happened and the item; waiting items say they wait for
+  your OK. Multi-layer plans keep the count header and describe each layer.
+  It describes only the change and never mentions host drawing capability.
+  Test `ux_chat_16_updated_plain_text_describes_only_the_change`.
   原文：Qi-Xuan 2026-11-29（in-chat proof card）。
 - **UX-CHAT-17** `shipped` When Wenlan offers to send the rules from the
   person's pages to their AI tools and keep them in sync, and the offer waits
@@ -980,6 +981,16 @@ and wait for evidence that people need them.
   `ux_chat_21_ai_tool_lists_and_applies_a_scope_review`,
   `ux_chat_21_ai_tool_refuses_stale_or_non_box_answers`, and
   `ux_chat_21_without_a_box_rule_reviews_are_not_called_empty`.
+
+- **UX-CHAT-22** `shipped` Each receipt says what happened and where to open
+  the item: a web address on this computer, otherwise a terminal command that
+  reaches the same Wenlan. A web AI tool's receipt says it opens on the
+  computer running Wenlan, with no link. Items already removed, team
+  connections and items without their own address have no Open line. A memory
+  correction that waits opens Review. A rule change that waits for an answer says where to answer it.
+  The card links the item when there is a web address.
+  The rule text was written by AI. Owner words: 「Sounds good, let's go build, you as the lead」(2026-12-16).
+  Tests `ux_chat_22_open_item_addresses_match_core` and `ux_chat_16_updated_plain_text_describes_only_the_change`.
 
 ## The big map
 
