@@ -1095,7 +1095,7 @@ class PlatformPlanTests(unittest.TestCase):
 
         self.assertLess(canonical_index, platform_index)
         self.assertIn(
-            "CHANGED_FILES_JSON: ${{ steps.filter.outputs.impact_files }}",
+            "CHANGED_FILES_JSON: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push') && steps.filter.outputs.impact_files || '[]' }}",
             canonical_body,
         )
         self.assertIn(release_guard, canonical_body)
