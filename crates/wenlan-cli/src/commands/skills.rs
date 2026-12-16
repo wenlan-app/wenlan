@@ -1214,7 +1214,7 @@ fn pending_skills_for_a_person(pending: &SkillProposalsResponse) -> String {
 
 fn saved_skill_result_for_a_person(result: &SaveSkillResult) -> String {
     match result {
-        SaveSkillResult::Saved { name, delivery } => {
+        SaveSkillResult::Saved { name, delivery, .. } => {
             let mut out = format!("Saved {}.\n", one_line(name));
             if let Some(delivery) = delivery {
                 out.push_str(&format!("{}\n", printable(&delivery.message)));
@@ -1224,7 +1224,7 @@ fn saved_skill_result_for_a_person(result: &SaveSkillResult) -> String {
             }
             out
         }
-        SaveSkillResult::Proposed { proposal } => skill_proposal_summary(proposal),
+        SaveSkillResult::Proposed { proposal, .. } => skill_proposal_summary(proposal),
         SaveSkillResult::ReviewPreview { proposal, delivery } => {
             skill_review_for_a_person(proposal, Some(delivery))
         }

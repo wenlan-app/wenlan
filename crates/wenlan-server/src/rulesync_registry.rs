@@ -37,6 +37,9 @@ pub(crate) use saved_skills::{
 pub(crate) use saved_skills::{
     flow_agent_save, is_sent_edit, may_send_edit, send_tool_edits, sent_edit_lines, undo_sent_edit,
 };
+pub(crate) use saved_skills::{outdated_skill_lines, outdated_web_ids};
+#[cfg(test)]
+pub(crate) use saved_skills::{save_skill_on, Submitter};
 
 // The registry swaps source directories in place. A snapshot taken during
 // the swap could mistake an in-progress update for a removal. Release this
