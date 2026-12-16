@@ -289,7 +289,22 @@ pub async fn handle_get_ai_memory_sources(
                 });
             group.count += 1;
             group.held += usize::from(item.on_hold.is_some());
-            if group.newest.len() < 2 {
+            // Two for each filter: what it can tell apart is the hold and
+            // which tools noted it.
+            let kind = |id: &str, held: bool| {
+                let tools = sources.get(id).filter(|tools| !tools.is_empty());
+                (
+                    held,
+                    tools
+                        .map(|tools| (tools.len() > 1, tools.first().filter(|_| tools.len() == 1))),
+                )
+            };
+            let this = kind(&item.source_id, item.on_hold.is_some());
+            let alike = group
+                .newest
+                .iter()
+                .filter(|newest| kind(&newest.source_id, newest.held) == this);
+            if alike.count() < 2 {
                 let line = item.content.lines().find(|line| !line.trim().is_empty());
                 group.newest.push(AiMemoryNewest {
                     source_id: item.source_id.clone(),

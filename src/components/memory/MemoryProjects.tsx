@@ -71,7 +71,7 @@ export function MemoryProjectTiles({ sources, filter, search, onClearSearch, onO
         <span>{t("sourceAccess.aiMemoryProjectCount", { count: project.shown })}</span>
         {project.tools.map((tool) => <span key={tool} className="memory-summary-tool"><ToolMark tool={tool} /> {sources.tools.find((item) => item.tool === tool)?.tool_name ?? tool}</span>)}
       </span>
-      {project.newest.filter(matches).map((memory) => <span key={memory.source_id} className="memory-project-line">{plain(memory.line)}</span>)}
+      {project.newest.filter(matches).slice(0, 2).map((memory) => <span key={memory.source_id} className="memory-project-line">{plain(memory.line)}</span>)}
     </button></li>)}
   </ul>;
 }

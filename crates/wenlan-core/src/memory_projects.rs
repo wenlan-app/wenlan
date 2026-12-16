@@ -69,11 +69,20 @@ pub fn memory_projects(
                 MemoryTool::ClaudeCode => {
                     let cwd = match claude_cwd(kept) {
                         LoggedCwd::One(cwd) => Some(cwd),
-                        _ => claude_cwd_from_known(kept, &known)
-                            .or_else(|| unread_claude_folder(kept)),
+                        _ => claude_cwd_from_known(kept, &known),
                     };
                     let home = kept.ancestors().nth(3).or(home);
-                    (cwd.unwrap_or_else(|| kept.to_path_buf()), home)
+                    match (cwd, remembered.get(&place)) {
+                        (Some(cwd), _) => (cwd, home),
+                        (None, Some(project)) => {
+                            return Found::other(MemoryProject::Named(project.clone()))
+                        }
+                        (None, None) => match unread_claude_folder(kept) {
+                            Some(folder) => (folder, home),
+                            // Outside home: nothing says which folder it was.
+                            None => return Found::other(MemoryProject::NoProject),
+                        },
+                    }
                 }
             };
             let found = project_of(&folder, facts, spaces, home);
@@ -120,8 +129,8 @@ impl Found {
 
 /// The folder of a Claude Code project whose conversations are gone, spelled
 /// back from the name Claude Code gave it: `<home>/.claude/projects/<name>`
-/// says where home is, and a folder in home that only holds projects is told
-/// apart from the project's own name.
+/// says where home is. One that is gone is told apart only from a folder in
+/// home that holds projects.
 fn unread_claude_folder(kept: &Path) -> Option<PathBuf> {
     let home = kept.ancestors().nth(3)?;
     let name = last_name(kept);
@@ -132,6 +141,9 @@ fn unread_claude_folder(kept: &Path) -> Option<PathBuf> {
         return Some(home.to_path_buf());
     }
     let rest = rest.strip_prefix('-')?;
+    if let Some(folder) = folder_called(home, rest) {
+        return Some(folder);
+    }
     let parent = std::fs::read_dir(home)
         .into_iter()
         .flatten()
@@ -148,6 +160,21 @@ fn unread_claude_folder(kept: &Path) -> Option<PathBuf> {
             parent.join(inside)
         }
         None => home.join(rest),
+    })
+}
+
+/// The folder in `dir` that Claude Code would call `name`. Not looked for
+/// inside a checkout: `app-web` is more likely a project that is gone than
+/// the folder `web` of `app`.
+fn folder_called(dir: &Path, name: &str) -> Option<PathBuf> {
+    let entries = std::fs::read_dir(dir).ok()?.flatten();
+    entries.map(|entry| entry.path()).find_map(|path| {
+        let rest = name.strip_prefix(&claude_project_name(Path::new(&last_name(&path))))?;
+        if rest.is_empty() {
+            return path.is_dir().then_some(path);
+        }
+        let rest = rest.strip_prefix('-')?;
+        (!is_checkout(&path)).then(|| folder_called(&path, rest))?
     })
 }
 
@@ -288,6 +315,10 @@ mod tests {
             home.join(".claude/projects")
                 .join(claude_project_name(&folder.collect::<PathBuf>()))
         };
+        std::fs::create_dir_all(home.join("work/client/big-shop")).unwrap();
+        std::fs::create_dir_all(repos.join("shop/web")).unwrap();
+        let outside = home.join(".claude/projects/-Volumes-disk-shop");
+        std::fs::create_dir_all(&outside).unwrap();
         for (folder, expected) in [
             (repos.join("shop"), named("shop")),
             (repos.join("shop-fix"), named("shop")),
@@ -305,6 +336,9 @@ mod tests {
             (kept("code/removed-app"), named("removed-app")),
             (kept("code/shop/.claude/worktrees/fix"), named("shop")),
             (kept(""), MemoryProject::NoProject),
+            (kept("work/client/big-shop"), named("big-shop")),
+            (kept("code/shop-web"), named("shop-web")),
+            (outside.clone(), MemoryProject::NoProject),
         ] {
             let found = memory_projects(&[row(&folder, "one")], &facts, &spaces, Some(&home));
             assert_eq!(projects(&found, "one"), [expected], "{}", folder.display());
@@ -334,6 +368,11 @@ mod tests {
         let found = memory_projects(&rows, &facts, &spaces, Some(&home));
         assert_eq!(projects(&found, "one"), [named("shop")]);
         assert_eq!(projects(&found, "later"), [named("shop")]);
+        // So does a project outside home whose conversations are gone.
+        let mut seen = row(&outside, "far");
+        seen.project = Some("shop".into());
+        let far = memory_projects(&[seen], &facts, &spaces, Some(&home));
+        assert_eq!(projects(&far, "far"), [named("shop")]);
         // No tool noted it: its Space, else no project.
         let untied = |space| found.of("own", space).into_keys().collect::<Vec<_>>();
         assert_eq!(untied(Some("Garden")), [named("Garden")]);

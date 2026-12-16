@@ -840,6 +840,24 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 | commands::ingest::SourcesCommand::Save { .. }
         }
     );
+    if let Commands::Memories {
+        project: Some(_), ..
+    }
+    | Commands::Memories {
+        by_project: true, ..
+    } = &cli.command
+    {
+        let strict_space =
+            std::env::var("WENLAN_SPACE").is_ok_and(|space| !space.trim().is_empty());
+        if cli.space.is_some() || strict_space {
+            anyhow::bail!(
+                "Projects are read across every Space. Run without --space or WENLAN_SPACE."
+            );
+        }
+        if agent_name.is_some() || session.is_some() {
+            anyhow::bail!("Only you can read memories by project. Run this in your own terminal, outside an AI tool.");
+        }
+    }
     let mut effective_cli_space = cli.space.clone();
     let client = if is_outbox {
         if cli.space.is_some() || cli.all_spaces {

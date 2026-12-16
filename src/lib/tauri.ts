@@ -4987,8 +4987,6 @@ export interface AiMemorySources {
   both: number;
   held: number;
   left_out: { reason: string; notes: number }[];
-  /** Every memory on the page, each counted once. */
-  total?: number;
   /** Most memories first (UX-MEM-11). */
   projects?: AiMemoryProject[];
 }

@@ -180,7 +180,7 @@ pub struct AiMemoryProject {
     pub only: std::collections::BTreeMap<String, usize>,
     /// The tools whose notes put a memory here.
     pub tools: std::collections::BTreeSet<String>,
-    /// Its two newest memories.
+    /// Its newest memories, newest first: enough for two under every filter.
     pub newest: Vec<AiMemoryNewest>,
 }
 
