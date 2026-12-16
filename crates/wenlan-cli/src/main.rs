@@ -857,6 +857,9 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         if agent_name.is_some() || session.is_some() {
             anyhow::bail!("Only you can read memories by project. Run this in your own terminal, outside an AI tool.");
         }
+        if !base_client.is_local() {
+            anyhow::bail!("WENLAN_HOST points at another computer, and projects can only be read on the computer Wenlan runs on. Run this there, or run `unset WENLAN_HOST` to read the ones on this computer.");
+        }
     }
     let mut effective_cli_space = cli.space.clone();
     let client = if is_outbox {

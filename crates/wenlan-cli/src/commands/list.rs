@@ -106,7 +106,7 @@ fn named_project(projects: &[AiMemoryProject], name: &str) -> Result<MemoryProje
 fn projects_text(sources: &AiMemorySources) -> String {
     use std::fmt::Write;
     if sources.projects.is_empty() {
-        return "(no memories)\n".into();
+        return "No memories yet. Your AI tools save them as you work. `wenlan sources ai-memory start` brings in what Claude Code and Codex already remember, and `wenlan capture \"<text>\"` saves one yourself.\n".into();
     }
     let mut out = format!("{} memories by project\n", sources.total);
     for group in &sources.projects {
@@ -233,6 +233,17 @@ mod tests {
             serde_json::json!({"project": project, "count": count, "held": 0, "tools": tools,
                 "newest": [], "both": 0, "only": {}})
         };
+        let empty = projects_text(
+            &serde_json::from_value(serde_json::json!({
+                "tools": [], "memories": {}, "both": 0, "held": 0, "left_out": []
+            }))
+            .unwrap(),
+        );
+        assert!(empty.starts_with("No memories yet."), "{empty}");
+        assert!(
+            empty.contains("`wenlan sources ai-memory start`"),
+            "{empty}"
+        );
         let sources = serde_json::from_value(serde_json::json!({
             "tools": [{"tool": "codex", "tool_name": "Codex", "folder": "", "only": 2}],
             "memories": {}, "both": 0, "held": 0, "left_out": [], "total": 7,
