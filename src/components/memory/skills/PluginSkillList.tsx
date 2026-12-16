@@ -190,8 +190,9 @@ export function PluginDirectory({ rows, connectors, query, kind, onOpen }: {
     const counts = new Map<string, { id: string; count: number }>();
     for (const ids of toolsOf) for (const [name, id] of new Map(ids.map(id => [targetDisplayName(id), id]))) counts.set(name, { id, count: (counts.get(name)?.count ?? 0) + 1 });
     const shownTool = tool !== null && counts.has(tool) ? tool : null;
-    return { shownTool, row: counts.size > 1 && <ToolFilterChips all={all} everywhere={0} some={0} spaces={[]} place={ALL_PLACES} onPlace={() => setTool(null)}
-      tools={[...counts].sort(([a], [b]) => a.localeCompare(b)).map(([name, { id, count }]) => ({ name, id, count }))}
+    // "All" is the pressed chip only while no tool narrows the list; one tool alone needs no Tools chip.
+    return { shownTool, row: all > 0 && <ToolFilterChips all={all} everywhere={0} some={0} spaces={[]} place={shownTool === null ? ALL_PLACES : { kind: "some" }} onPlace={() => setTool(null)}
+      tools={counts.size > 1 ? [...counts].sort(([a], [b]) => a.localeCompare(b)).map(([name, { id, count }]) => ({ name, id, count })) : []}
       active={shownTool} onChange={setTool} label={t("rulesSetup.where.placeLabel")} toolsLabel={t("rulesSetup.skillList.filterLabel")} /> };
   };
   if (kind === "plugins") {
@@ -237,7 +238,7 @@ export function PluginDirectory({ rows, connectors, query, kind, onOpen }: {
       const twin = group ?? (declarers(grouped, name, tools).length ? undefined : sameNamed(grouped, name, tools));
       const content = <><DirectoryMark name={name} connector iconPng={twin?.packages.find(plugin => plugin.iconPng)?.iconPng} /><span className="plugin-directory-copy">
         <strong title={name}>{directoryName(name)}</strong>
-        <span className="plugin-directory-line"><span>{group ? t("rulesSetup.skillList.fromPlugin", { name: group.label }) : t("rulesSetup.skillList.listedIn")}</span>
+        <span className="plugin-directory-line"><span>{group ? t("rulesSetup.skillList.fromPlugin", { name: group.label }) : t("rulesSetup.skillList.fromSettings")}</span>
           <ToolMarks tools={[...tools].map(id => ({ id, name: targetDisplayName(id) }))} label={listedIn} /></span>
       </span></>;
       return group ? <button type="button" className="plugin-directory-entry plugin-directory-button" key={name} onClick={() => onOpen?.(group.key)}>{content}</button>

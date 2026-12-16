@@ -496,10 +496,8 @@ export function SectionListPage({
             </button>
           ))}
         </div>}
-        {directory ? <TileSearch key={tab} value={directoryQuery} onChange={setDirectoryQuery}
-          label={t(tab === "plugins" ? "rulesSetup.skillList.searchPlugins" : "rulesSetup.skillList.searchConnectors")} />
-          : showSkillList && <TileSearch key="skills" value={skillListState.query} onChange={skillListState.setQuery}
-            label={t("rulesSetup.skillList.search")} />}
+        {!ownSkills && showSkillList && <TileSearch key="skills" value={skillListState.query} onChange={skillListState.setQuery}
+          label={t("rulesSetup.skillList.search")} />}
         {!directory && <div className="section-list-header-actions">
         {canWrite && (
           <div className="section-list-new" ref={newRef}>
@@ -543,6 +541,11 @@ export function SectionListPage({
         {/* The rules setup's "⋯" (Restore, Bring in) sits here, beside New. */}
         {section !== "docs" && rulesSetup && <span className="section-list-more" ref={setMenuSlot} />}
         </div>}
+        {/* On the directory the search comes last, so it keeps its place on every tab and the Tab key follows what is seen. */}
+        {ownSkills && (directory ? <TileSearch key={tab} value={directoryQuery} onChange={setDirectoryQuery}
+          label={t(tab === "plugins" ? "rulesSetup.skillList.searchPlugins" : "rulesSetup.skillList.searchConnectors")} />
+          : showSkillList && <TileSearch key="skills" value={skillListState.query} onChange={skillListState.setQuery}
+            label={t("rulesSetup.skillList.search")} />)}
       </header>
 
       {openPlugin && <>

@@ -85,7 +85,7 @@ describe("plugin directory", () => {
     fireEvent.click(screen.getByRole("button", { name: /rulesSetup.skillList.fromPlugin/ }));
     expect(open).toHaveBeenCalledOnce();
     rerender(<PluginDirectory rows={plugins} connectors={[{ tool: "codexcli", name: "Exa" }]} query="" kind="connectors" onOpen={open} />);
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(document.querySelector("button.plugin-directory-entry")).toBeNull();
   });
   it("gives a connector its plugin's icon only when that one plugin declares it", () => {
     const iconPng = "iVBORw0KGgo=";
@@ -122,12 +122,14 @@ describe("plugin directory", () => {
     expect(screen.getByText(/^empty/i)).toBeVisible();
     rerender(<PluginDirectory rows={[]} connectors={[...connectors, { tool: "codexcli", name: "Mail" }]} query="" kind="connectors" />);
     expect(entry("Drive").querySelector(".skills-tile-marks")).toHaveAttribute("title", "rulesSetup.skillList.configuredIn Codex and Claude Code");
-    expect(entry("Drive")).toHaveTextContent("rulesSetup.skillList.listedIn");
+    expect(entry("Drive")).toHaveTextContent("rulesSetup.skillList.fromSettings");
     fireEvent.click(screen.getByRole("button", { name: /toolChip 1 Claude Code/ }));
     expect(screen.queryByText("Mail")).toBeNull();
-    // One tool only: nothing to filter by, so no chips.
+    // "All" is not pressed while a tool narrows the list.
+    expect(screen.getByRole("button", { name: /skillList.all 2/ })).toHaveAttribute("aria-pressed", "false");
+    // One tool only: the row stays, so the list starts where the other tabs' lists start, with nothing to choose.
     rerender(<PluginDirectory rows={[]} connectors={[{ tool: "codexcli", name: "Mail" }]} query="" kind="connectors" />);
-    expect(container.querySelector(".skills-list-filters")).toBeNull();
+    expect(container.querySelectorAll(".skills-list-filters button")).toHaveLength(1);
   });
   it("UX-SKILL-42: a connector carries the mark of the one same-named plugin in a tool that lists it, and no link to it", () => {
     const iconPng = "iVBORw0KGgo=";
@@ -135,7 +137,7 @@ describe("plugin directory", () => {
     const src = (c: Element) => [...c.querySelectorAll(".plugin-directory-mark img")].map(img => img.getAttribute("src"));
     const { container, rerender } = render(<PluginDirectory rows={rows} connectors={[{ tool: "codexcli", name: "computer_use" }]} query="" kind="connectors" />);
     expect(src(container)).toEqual(["data:image/png;base64," + iconPng]);
-    expect(screen.queryByRole("button")).toBeNull();
+    expect(document.querySelector("button.plugin-directory-entry")).toBeNull();
     // Another tool's connector of that name may be another service: it keeps the plain mark.
     rerender(<PluginDirectory rows={rows} connectors={[{ tool: "claudecode", name: "computer-use" }]} query="" kind="connectors" />);
     expect(src(container)).toEqual([]);
