@@ -50,6 +50,8 @@ struct Entry {
     /// The receipt's lines for `open` and `undo`.
     #[serde(skip)]
     lines: Vec<String>,
+    #[serde(skip)]
+    action: String,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -58,6 +60,9 @@ struct Activity {
     read: Vec<Entry>,
     reported: Vec<Entry>,
     not_read: Vec<String>,
+    /// There was too much to list, so an empty result is not "nothing".
+    #[serde(skip)]
+    cut: bool,
 }
 
 /// `wenlan activity`.
@@ -71,20 +76,15 @@ pub async fn run(
     quiet: bool,
 ) -> Result<()> {
     let since = since(days);
-    let rows = client.activities_since(since, ROWS).await?;
-    let mut not_read = Vec::new();
-    if rows.len() >= ROWS {
-        let oldest = rows.iter().map(|row| row.timestamp).min().unwrap_or(since);
-        let shorter = if days > 1 {
-            "; use a smaller --days"
-        } else {
-            ""
-        };
-        not_read.push(format!(
-            "what happened before {} (there is too much to list{shorter})",
-            clock(oldest, true)
-        ));
-    }
+    let actions = match kind {
+        Some(Kind::Rule) => "&actions=skill_read,personal_rules_read,skill_reported",
+        Some(Kind::Skill) => "&actions=held_skill_read",
+        _ => "",
+    };
+    let rows = client.activities_since(since, ROWS, actions).await?;
+    let (since, note) = cut(&rows, since, days, kind);
+    let was_cut = note.is_some();
+    let mut not_read: Vec<String> = note.into_iter().collect();
     let tools = match client.list_agents().await {
         Ok(agents) => agents
             .into_iter()
@@ -112,8 +112,15 @@ pub async fn run(
         // The daemon leaves these out for an AI tool without saying so.
         not_read.push("every change to rules and skills: only you can see them all, from your own terminal outside an AI session".into());
     }
-    if matches!(kind, Some(Kind::Page | Kind::Memory)) {
-        not_read.retain(|part| !part.contains("rules and skills"));
+    if let Some(kind) = kind {
+        not_read.retain(|part| {
+            (!part.starts_with("the page ") || kind == Kind::Page)
+                && (!part.starts_with("forgotten memories") || kind == Kind::Memory)
+                && (!part.starts_with("rules and skills")
+                    || matches!(kind, Kind::Rule | Kind::Skill))
+                && (!part.starts_with("every change to rules and skills")
+                    || matches!(kind, Kind::Rule | Kind::Skill))
+        });
     }
     if days > RULES_KEPT_DAYS && !matches!(kind, Some(Kind::Page | Kind::Memory)) {
         not_read.push(format!("every older change to rules and skills: Wenlan keeps a rule change for {RULES_KEPT_DAYS} days and a skill change for {SKILLS_KEPT_DAYS}"));
@@ -127,10 +134,42 @@ pub async fn run(
         kind,
     );
     found.not_read = not_read;
+    found.cut = was_cut;
     if !quiet {
         print!("{}", shown(&found, days, kind, format)?);
     }
     Ok(())
+}
+
+fn cut(
+    rows: &[AgentActivityRow],
+    since: i64,
+    days: u32,
+    kind: Option<Kind>,
+) -> (i64, Option<String>) {
+    if rows.len() < ROWS {
+        return (since, None);
+    }
+    let oldest = rows
+        .iter()
+        .map(|row| row.timestamp)
+        .min()
+        .unwrap_or(since)
+        .max(since);
+    let hint = if days > 1 {
+        "; use a smaller --days"
+    } else if kind.is_none() {
+        "; use --kind rule or --kind skill to list those alone"
+    } else {
+        "; `wenlan undo` lists what can still be undone"
+    };
+    (
+        oldest,
+        Some(format!(
+            "what happened before {} (there is too much to list{hint})",
+            clock(oldest, true)
+        )),
+    )
 }
 
 /// Local midnight `days - 1` days ago, so one day is today.
@@ -200,7 +239,8 @@ fn gather(
                 .count()
                 == 1;
             // Wenlan's own writing names the tool it came from in the row.
-            let by = entry.tool == found.changed[row].tool || entry.tool == "Wenlan";
+            let by = entry.tool == found.changed[row].tool
+                || (entry.tool == "Wenlan" && found.changed[row].action == "page_grow");
             (alone && by).then_some(row)
         })
         .collect();
@@ -273,6 +313,7 @@ fn looked_up(row: &AgentActivityRow, tools: &HashMap<String, String>) -> Vec<Ent
                 undo: None,
                 id: item.id.clone(),
                 lines: Vec::new(),
+                action: row.action.clone(),
             }
         })
         .collect()
@@ -330,6 +371,7 @@ fn one_item(
         undo: None,
         id: id.to_owned(),
         lines: Vec::new(),
+        action: row.action.clone(),
     };
     let reads = row.action.ends_with("_read") || row.action == "skill_reported";
     if let Some(item) = item.filter(|_| !reads) {
@@ -407,6 +449,7 @@ fn from_change(
         undo: None,
         id: id.clone(),
         lines: Vec::new(),
+        action: String::new(),
     };
     // A page archived since has no address that shows it.
     let archived = change.closed == Some(super::undo::Closed::Archived) || archived.contains(id);
@@ -539,7 +582,7 @@ fn shown(
         }
         parts.push(part);
     }
-    if parts.is_empty() {
+    if parts.is_empty() && !found.cut {
         parts.push(nothing(days, kind));
     }
     for part in &found.not_read {
@@ -619,6 +662,38 @@ mod tests {
     }
 
     #[test]
+    fn ux_cli_20_today_and_cut_note() {
+        let start = since(1);
+        assert_eq!(
+            Local.timestamp_opt(start, 0).single().unwrap().date_naive(),
+            Local::now().date_naive()
+        );
+        assert_eq!(
+            Local.timestamp_opt(start, 0).single().unwrap().time(),
+            chrono::NaiveTime::from_hms_opt(0, 0, 0).unwrap()
+        );
+        let rows = vec![row(start + 10, "codex", "store", "mem_1", "Name"); ROWS];
+        let (cutoff, note) = cut(&rows, start, 1, None);
+        assert_eq!(cutoff, start + 10);
+        assert!(note.unwrap().contains("--kind rule or --kind skill"));
+        assert!(cut(&rows, start, 2, None)
+            .1
+            .unwrap()
+            .contains("smaller --days"));
+        let (_, note) = cut(&rows, start, 1, Some(Kind::Page));
+        let found = Activity {
+            not_read: note.into_iter().collect(),
+            cut: true,
+            ..Activity::default()
+        };
+        let out = shown(&found, 1, Some(Kind::Page), ResolvedFormat::Table).unwrap();
+        assert!(
+            out.contains("`wenlan undo`") && !out.contains("Nothing"),
+            "{out}"
+        );
+    }
+
+    #[test]
     fn ux_cli_20_sections_are_split_and_newest_first() {
         let out = text(
             &[
@@ -644,6 +719,32 @@ mod tests {
         .map(|part| out.find(part).unwrap_or_else(|| panic!("{part} in {out}")))
         .collect();
         assert!(places.is_sorted(), "{out}");
+        let found = gather(
+            &[row(1000, "codex", "store", "mem_1", "Gate code")],
+            vec![],
+            &HashMap::new(),
+            &OPENER,
+            None,
+        );
+        let value = serde_json::to_value(found).unwrap();
+        assert_eq!(
+            value
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            vec!["changed", "not_read", "read", "reported"]
+        );
+        assert_eq!(
+            value["changed"][0]
+                .as_object()
+                .unwrap()
+                .keys()
+                .map(String::as_str)
+                .collect::<Vec<_>>(),
+            vec!["at", "kind", "name", "open", "tool", "undo", "what"]
+        );
         for never in ["used", "Hidden", "vocab", "page_read", "skill_reported"] {
             assert!(!out.contains(never), "{never} in {out}");
         }
@@ -695,6 +796,21 @@ mod tests {
             .unwrap();
         assert!(!codex.contains("Undo"), "{out}");
         assert!(out.contains("Undo wenlan undo new222"), "{out}");
+
+        let mut automatic = page_change(9_001, "auto22", None);
+        automatic.by = Some("wenlan".into());
+        let out = text(&rows, vec![automatic.clone()], None);
+        assert_eq!(out.matches("page updated").count(), 2, "{out}");
+        let growth = [row(
+            9_000,
+            "codex",
+            "page_grow",
+            "page_a",
+            "Harbour lamp rota",
+        )];
+        let out = text(&growth, vec![automatic], None);
+        assert_eq!(out.matches("page updated").count(), 1, "{out}");
+        assert!(out.contains("Undo wenlan undo auto22"), "{out}");
 
         // One row between two changes of the same tool belongs to neither.
         let rows = [row(

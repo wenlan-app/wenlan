@@ -5089,6 +5089,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   included) and `--kind page|rule|skill|memory` change that. An empty result says
   what would show there and how to look further back; what could not be read, or
   is too much to list, is said. Tests
+  `ux_cli_20_today_and_cut_note`,
   `ux_cli_20_sections_are_split_and_newest_first`,
   `ux_cli_20_undo_stands_only_on_the_change_it_undoes`,
   `ux_cli_20_a_doubtful_undo_is_not_put_on_another_tools_change`,

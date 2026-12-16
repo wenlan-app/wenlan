@@ -1060,10 +1060,11 @@ impl WenlanClient {
         &self,
         since: i64,
         limit: usize,
+        actions: &str,
     ) -> Result<Vec<wenlan_types::AgentActivityRow>> {
         let found: wenlan_types::responses::ActivityResponse = self
             .get_json(
-                &format!("/api/activities?since={since}&limit={limit}"),
+                &format!("/api/activities?since={since}&limit={limit}{actions}"),
                 true,
             )
             .await?;

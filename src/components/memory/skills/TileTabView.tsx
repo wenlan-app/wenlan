@@ -309,7 +309,8 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile,
   const teamDecides = !ownTile || tileKey.startsWith("shared-");
   const settled = !shown || !teamDecides || (storeKnown && (!showStore || (offerTile ? share.offersSettled : receivedTile ? receivedRead.settled : share.settled)));
   // What decides whether the tile exists could not be read: that is "could not load", never "gone".
-  const unread = shown && teamDecides && (setupFailed || (storeKnown && !!setup && !showStore) || (offerTile ? share.offersFailed || share.offersUnread
+  const storeUnreadable = shown && teamDecides && storeKnown && !!setup && !showStore;
+  const unread = shown && teamDecides && (setupFailed || storeUnreadable || (offerTile ? share.offersFailed || share.offersUnread
     : receivedTile ? receivedRead.failed || receivedTeamUnreachable(received, tileKey, "received-", "-")
     : share.failed || share.unread));
   const failed = !entry && (ownTile ? overview.isError || (overview.isSuccess && unread) : unread);
@@ -329,7 +330,7 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile,
   if (!entry && decided) return <TileGone message={decided} back={t("rulesSetup.tile.backToRules")} onBack={onBackToList} />;
   if (gone) return <>{notice && <div className="page-detail tile-tab tile-tab-notice"><DetailReadingFrame className="page-detail-document">{notice}</DetailReadingFrame></div>}
     <TileGone message={t("rulesSetup.tile.ruleGone")} back={t("rulesSetup.tile.backToRules")} onBack={onBackToList} /></>;
-  if (failed) return <TileGone message={t("rulesSetup.tile.ruleUnreadable")} back={t("rulesSetup.tile.backToRules")} onBack={onBackToList} alert />;
+  if (failed) return <TileGone message={t(storeUnreadable ? "rulesSetup.tile.ruleUnreadable" : "rulesSetup.store.loadFailed")} back={t("rulesSetup.tile.backToRules")} onBack={onBackToList} alert />;
   if (!entry) return <div className="page-detail tile-tab"><DetailReadingFrame className="page-detail-document">
     <p className="find-skills-muted" role="status">{t("rulesSetup.loadingRules")}</p>
   </DetailReadingFrame></div>;
