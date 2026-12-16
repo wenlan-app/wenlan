@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Subcommand implementations for the origin CLI.
 
+pub mod activity;
 pub mod agents;
 pub mod ai_memory;
 pub mod brief;

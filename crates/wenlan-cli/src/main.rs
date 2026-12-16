@@ -61,6 +61,15 @@ enum Commands {
         #[arg(long, default_value_t = 20, value_name = "N", conflicts_with = "code")]
         limit: usize,
     },
+    /// See what changed and what your AI tools read, today or over some days.
+    Activity {
+        /// How many days to show, counting today (1 to 90).
+        #[arg(long, default_value_t = 1, value_parser = clap::value_parser!(u32).range(1..=90))]
+        days: u32,
+        /// Show only one kind of item.
+        #[arg(long, value_enum)]
+        kind: Option<commands::activity::Kind>,
+    },
     /// Start Wenlan if it is off, then open it.
     Open {
         /// Open page/<id>, memory/<id>, skill/<name>, rule/<key>, review, search, capture, activity, or skills (e.g. --target 'rule/shared-h:My rule', where 'My rule' is the rule's heading).
@@ -323,8 +332,8 @@ const HELP_GROUPS: &[(&str, &[&str])] = &[
         "More",
         &[
             "skills", "memories", "sources", "follow", "unfollow", "follows", "spaces", "repo",
-            "undo", "curate", "lint", "models", "keys", "steep", "outbox", "export", "entities",
-            "tool",
+            "undo", "activity", "curate", "lint", "models", "keys", "steep", "outbox", "export",
+            "entities", "tool",
         ],
     ),
 ];
@@ -1043,6 +1052,18 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
                 code.as_deref(),
                 find.as_deref(),
                 limit,
+                format,
+                cli.quiet,
+            )
+            .await?
+        }
+        Commands::Activity { days, kind } => {
+            commands::activity::run(
+                &client,
+                agent_name.as_deref(),
+                session.as_ref(),
+                days,
+                kind,
                 format,
                 cli.quiet,
             )

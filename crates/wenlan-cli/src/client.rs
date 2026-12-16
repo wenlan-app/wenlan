@@ -1051,6 +1051,20 @@ impl WenlanClient {
         Ok(found.activities)
     }
 
+    pub(crate) async fn activities_since(
+        &self,
+        since: i64,
+        limit: usize,
+    ) -> Result<Vec<wenlan_types::AgentActivityRow>> {
+        let found: wenlan_types::responses::ActivityResponse = self
+            .get_json(
+                &format!("/api/activities?since={since}&limit={limit}"),
+                true,
+            )
+            .await?;
+        Ok(found.activities)
+    }
+
     /// Put an archived page back, as the person does in the app.
     pub(crate) async fn restore_archived_page(
         &self,

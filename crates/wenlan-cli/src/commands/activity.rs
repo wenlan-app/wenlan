@@ -1,0 +1,651 @@
+// SPDX-License-Identifier: Apache-2.0
+//! `wenlan activity`: what changed and what AI tools read, in the terminal.
+use std::collections::HashMap;
+
+use anyhow::Result;
+use chrono::{Local, TimeZone};
+use serde::Serialize;
+use wenlan_types::personal_rules::PersonalRuleLayer;
+use wenlan_types::receipt::{OpenItem, Opener};
+use wenlan_types::sessions::SessionRef;
+use wenlan_types::{ActivityOpenKind, AgentActivityRow};
+
+use super::skills::one_line;
+use super::undo::{short, Candidate, Change};
+use crate::client::WenlanClient;
+use crate::output::ResolvedFormat;
+
+/// The most rows `/api/activities` returns.
+const ROWS: usize = 1000;
+/// An activity row is written just after the change it names.
+const SAME_CHANGE_SECS: i64 = 5;
+/// The web Activity screen folds the same read within this time too.
+const SAME_READ_SECS: i64 = 60;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, clap::ValueEnum)]
+#[serde(rename_all = "snake_case")]
+pub enum Kind {
+    Page,
+    Rule,
+    Skill,
+    Memory,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct Entry {
+    what: &'static str,
+    /// Empty when Wenlan kept no name for it.
+    name: String,
+    kind: Kind,
+    tool: String,
+    /// Unix seconds.
+    at: i64,
+    open: Option<String>,
+    undo: Option<String>,
+    /// The item's id, to tell two with one title apart.
+    #[serde(skip)]
+    id: String,
+    /// The receipt's lines for `open` and `undo`.
+    #[serde(skip)]
+    lines: Vec<String>,
+}
+
+#[derive(Debug, Default, Serialize)]
+struct Activity {
+    changed: Vec<Entry>,
+    read: Vec<Entry>,
+    reported: Vec<Entry>,
+    not_read: Vec<String>,
+}
+
+/// `wenlan activity`.
+pub async fn run(
+    client: &WenlanClient,
+    agent_name: Option<&str>,
+    session: Option<&SessionRef>,
+    days: u32,
+    kind: Option<Kind>,
+    format: ResolvedFormat,
+    quiet: bool,
+) -> Result<()> {
+    let since = since(days);
+    let rows = client.activities_since(since, ROWS).await?;
+    let mut not_read = Vec::new();
+    if rows.len() >= ROWS {
+        let oldest = rows.iter().map(|row| row.timestamp).min().unwrap_or(since);
+        let shorter = if days > 1 {
+            "; use a smaller --days"
+        } else {
+            ""
+        };
+        not_read.push(format!(
+            "what happened before {} (there is too much to list{shorter})",
+            clock(oldest, true)
+        ));
+    }
+    let tools = match client.list_agents().await {
+        Ok(agents) => agents
+            .into_iter()
+            .filter_map(|agent| Some((agent.name.to_lowercase(), agent.display_name?)))
+            .collect(),
+        Err(_) => HashMap::new(),
+    };
+    let rules = WenlanClient::for_local_rules_with_identity(agent_name, session);
+    let mut changes = Vec::new();
+    match super::undo::changes(client, rules.as_ref().ok()).await {
+        Ok((found, missing)) => {
+            changes = found;
+            not_read.extend(missing);
+        }
+        Err(error) => not_read.push(format!("changes that can be undone ({error:#})")),
+    }
+    if agent_name.is_some() || session.is_some() {
+        // The daemon answers an AI tool with an empty list, not a refusal.
+        not_read.push("rules and skills that changed: only you can see those, from your own terminal outside an AI session".into());
+    }
+    if matches!(kind, Some(Kind::Page | Kind::Memory)) {
+        not_read.retain(|part| !part.starts_with("rules and skills"));
+    }
+    changes.retain(|change| change.at >= since);
+    let mut found = gather(
+        &rows,
+        changes,
+        &tools,
+        &super::receipt::opener(client.base_url()),
+        kind,
+    );
+    found.not_read = not_read;
+    if !quiet {
+        print!("{}", shown(&found, days, kind, format)?);
+    }
+    Ok(())
+}
+
+/// Local midnight `days - 1` days ago, so one day is today.
+fn since(days: u32) -> i64 {
+    let first = Local::now().date_naive() - chrono::Days::new(u64::from(days.max(1) - 1));
+    // Where the clocks change at midnight, the day starts an hour later.
+    (0..=1)
+        .filter_map(|hour| first.and_hms_opt(hour, 0, 0))
+        .find_map(|start| Local.from_local_datetime(&start).earliest())
+        .map_or(0, |start| start.timestamp())
+}
+
+fn gather(
+    rows: &[AgentActivityRow],
+    changes: Vec<Candidate>,
+    tools: &HashMap<String, String>,
+    opener: &Opener<'_>,
+    kind: Option<Kind>,
+) -> Activity {
+    let mut found = Activity::default();
+    for row in rows {
+        match row.action.as_str() {
+            "read" | "search" => found.read.extend(looked_up(row, tools)),
+            "skill_reported" => found.reported.extend(one_item(row, tools, opener)),
+            "page_read" | "skill_read" | "held_skill_read" | "personal_rules_read" => {
+                found.read.extend(one_item(row, tools, opener))
+            }
+            _ => found.changed.extend(one_item(row, tools, opener)),
+        }
+    }
+    for change in changes {
+        let mut entry = from_change(&change, tools, opener);
+        // The row the daemon wrote for this same change, if it wrote one.
+        let row = found
+            .changed
+            .iter_mut()
+            .filter(|row| {
+                row.undo.is_none()
+                    && row.id == entry.id
+                    && same_change(&change.change, row.what)
+                    && (row.at - entry.at).abs() <= SAME_CHANGE_SECS
+            })
+            .min_by_key(|row| (row.at - entry.at).abs());
+        match row {
+            Some(row) => {
+                row.undo = entry.undo.take();
+                row.lines
+                    .extend(entry.lines.pop().filter(|_| row.undo.is_some()));
+            }
+            None => found.changed.push(entry),
+        }
+    }
+    for list in [&mut found.changed, &mut found.read, &mut found.reported] {
+        list.retain(|entry| kind.is_none_or(|kind| entry.kind == kind));
+        list.sort_by_key(|entry| std::cmp::Reverse(entry.at));
+    }
+    let mut last: HashMap<(Kind, String, String), i64> = HashMap::new();
+    found.read.retain(|entry| {
+        let item = if entry.id.is_empty() {
+            &entry.name
+        } else {
+            &entry.id
+        };
+        let key = (entry.kind, item.clone(), entry.tool.clone());
+        let again = last
+            .get(&key)
+            .is_some_and(|newer| newer - entry.at <= SAME_READ_SECS);
+        if !again {
+            last.insert(key, entry.at);
+        }
+        !again
+    });
+    found
+}
+
+/// The memories and pages one search or lookup gave a tool.
+fn looked_up(row: &AgentActivityRow, tools: &HashMap<String, String>) -> Vec<Entry> {
+    row.opens
+        .iter()
+        .map(|item| {
+            let (what, kind) = match item.kind {
+                ActivityOpenKind::Page => ("page read", Kind::Page),
+                ActivityOpenKind::Memory => ("memory read", Kind::Memory),
+            };
+            Entry {
+                what,
+                name: item.title.clone(),
+                kind,
+                tool: tool_name(Some(&row.agent_name), tools),
+                at: row.timestamp,
+                open: None,
+                undo: None,
+                id: item.id.clone(),
+                lines: Vec::new(),
+            }
+        })
+        .collect()
+}
+
+/// A row about one item, or none for what only Wenlan itself needs to know.
+fn one_item(
+    row: &AgentActivityRow,
+    tools: &HashMap<String, String>,
+    opener: &Opener<'_>,
+) -> Option<Entry> {
+    let id = row
+        .memory_ids
+        .as_deref()
+        .and_then(|ids| ids.split(',').next())
+        .unwrap_or_default()
+        .trim();
+    let item = row.opens.iter().find(|item| item.id == id);
+    let on_page = item.map_or(id.starts_with("page_"), |item| {
+        item.kind == ActivityOpenKind::Page
+    });
+    let detail = row.detail.as_deref().unwrap_or_default();
+    let (what, kind) = match row.action.as_str() {
+        "store" => ("memory saved", Kind::Memory),
+        "refine" => ("memory updated", Kind::Memory),
+        "forget" if detail.starts_with("destroyed") => ("memory deleted for good", Kind::Memory),
+        "forget" => ("memory forgotten", Kind::Memory),
+        "memory_restore" => ("memory put back", Kind::Memory),
+        "page_create" => ("page created", Kind::Page),
+        "page_update" | "page_grow" | "page_attach" => ("page updated", Kind::Page),
+        "page_archive" => ("page archived", Kind::Page),
+        "page_delete" => ("page deleted", Kind::Page),
+        "revision_accept" if on_page => ("page change accepted", Kind::Page),
+        "revision_accept" => ("memory change accepted", Kind::Memory),
+        "revision_dismiss" if on_page => ("page change turned down", Kind::Page),
+        "revision_dismiss" => ("memory change turned down", Kind::Memory),
+        "page_read" => ("page read", Kind::Page),
+        "held_skill_read" => ("skill read", Kind::Skill),
+        "skill_read" | "personal_rules_read" => ("rules read", Kind::Rule),
+        "skill_reported" => ("said it changed its approach after reading", Kind::Rule),
+        _ => return None,
+    };
+    let name = item
+        .map(|item| item.title.clone())
+        .filter(|title| !title.is_empty())
+        .or_else(|| name_in(detail))
+        .unwrap_or_default();
+    let mut entry = Entry {
+        what,
+        name,
+        kind,
+        tool: tool_name(Some(&row.agent_name), tools),
+        at: row.timestamp,
+        open: None,
+        undo: None,
+        id: id.to_owned(),
+        lines: Vec::new(),
+    };
+    let reads = row.action.ends_with("_read") || row.action == "skill_reported";
+    if let Some(item) = item.filter(|_| !reads) {
+        let target = match item.kind {
+            ActivityOpenKind::Page => OpenItem::Page(&item.id),
+            ActivityOpenKind::Memory => OpenItem::Memory(&item.id),
+        };
+        entry.set_open(opener, &target);
+    }
+    Some(entry)
+}
+
+/// The name the daemon wrote in a row's detail, in each form it writes.
+fn name_in(detail: &str) -> Option<String> {
+    if let Ok(detail) = serde_json::from_str::<serde_json::Value>(detail) {
+        if let Some(name) = ["page_title", "skill_name"]
+            .iter()
+            .find_map(|key| detail.get(key)?.as_str())
+        {
+            return Some(name.to_owned());
+        }
+        let layer: PersonalRuleLayer = serde_json::from_value(detail.get("layer")?.clone()).ok()?;
+        return Some(match layer {
+            PersonalRuleLayer::Shared => "Shared rules".into(),
+            PersonalRuleLayer::Tool { tool } => {
+                format!("{} rules", tool_name(Some(&tool), &HashMap::new()))
+            }
+            PersonalRuleLayer::ReadWhenNeeded { name } => name,
+        });
+    }
+    if let Some(rest) = detail.strip_prefix("title=") {
+        return rest.rsplit_once(", sources=").map(|(name, _)| name.into());
+    }
+    let (_, rest) = detail.split_once('"')?;
+    rest.rsplit_once('"').map(|(name, _)| name.into())
+}
+
+impl Entry {
+    fn set_open(&mut self, opener: &Opener<'_>, item: &OpenItem<'_>) {
+        let (url, line) = opener.open_parts(item);
+        self.open = url;
+        self.lines.extend(line);
+    }
+}
+
+/// A change `wenlan undo` knows, as its own entry. Its Undo line is last.
+fn from_change(change: &Candidate, tools: &HashMap<String, String>, opener: &Opener<'_>) -> Entry {
+    let (id, kind, open) = match &change.change {
+        Change::Page { id, .. } => (id, Kind::Page, Some(OpenItem::Page(id))),
+        Change::ArchivedPage { id, .. } => (id, Kind::Page, None),
+        Change::Memory { id } => (id, Kind::Memory, None),
+        Change::SkillUpdated(line) => (&line.id, Kind::Skill, Some(OpenItem::Skill(&line.name))),
+        // A command or a subagent has no page of its own.
+        Change::SkillSent(line) => (
+            &line.id,
+            Kind::Skill,
+            line.from_ai_tool.then_some(OpenItem::Skill(&line.name)),
+        ),
+        Change::SkillRemoved(line) => (&line.id, Kind::Skill, None),
+        Change::RuleShared(line) => (&line.id, Kind::Rule, None),
+        Change::RuleApplied(line) => (&line.id, Kind::Rule, None),
+    };
+    let mut entry = Entry {
+        what: change.what,
+        name: change.name.clone(),
+        kind,
+        tool: tool_name(change.by.as_deref(), tools),
+        at: change.at,
+        open: None,
+        undo: None,
+        id: id.clone(),
+        lines: Vec::new(),
+    };
+    // A page archived since has no address that shows it.
+    let archived = change.closed == Some(super::undo::Closed::Archived);
+    if let Some(open) = open.filter(|_| !archived) {
+        entry.set_open(opener, &open);
+    }
+    if change.closed.is_none() {
+        if let Some(line) = opener.undo_line(&change.code) {
+            entry.undo = Some(change.code.clone());
+            entry.lines.push(line);
+        }
+    }
+    entry
+}
+
+fn same_change(change: &Change, what: &str) -> bool {
+    match change {
+        Change::Page { .. } => what == "page updated",
+        Change::ArchivedPage { .. } => what == "page archived",
+        Change::Memory { .. } => matches!(what, "memory forgotten" | "memory deleted for good"),
+        _ => false,
+    }
+}
+
+/// The tool as the person knows it.
+fn tool_name(agent: Option<&str>, tools: &HashMap<String, String>) -> String {
+    let agent = agent.unwrap_or_default().trim().to_lowercase();
+    if agent.starts_with("shared_person:") {
+        return "a team member".into();
+    }
+    let slug = without_session(&agent);
+    match slug {
+        "" | "api" | "unknown" | "system" | "test-agent" | "smoke-test" | "agent_refresh" => {
+            return "no tool named".into()
+        }
+        "person" | "human" | "manual_edit" | "fs_edit" | "own_device" => return "you".into(),
+        "wenlan" | "origin" | "daemon" | "auto" | "steep" | "refinery" | "distill"
+        | "re_distill" | "re-distill" => return "Wenlan".into(),
+        _ => {}
+    }
+    if let Some(name) = tools.get(&agent).or_else(|| tools.get(slug)) {
+        return name.clone();
+    }
+    if let Some(name) = wenlan_core::db::known_client_display_name(slug) {
+        return name.into();
+    }
+    slug.split(['-', '_', ' '])
+        .filter(|word| !word.is_empty())
+        .map(|word| match word {
+            "mcp" | "cli" | "api" | "ai" => word.to_uppercase(),
+            _ => {
+                let mut letters = word.chars();
+                let first = letters.next().map(|c| c.to_uppercase().to_string());
+                first.unwrap_or_default() + letters.as_str()
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `claude-code` for `claude-code:<session id>`.
+fn without_session(agent: &str) -> &str {
+    let Some(cut) = agent.len().checked_sub(36) else {
+        return agent;
+    };
+    match (agent.get(..cut), agent.get(cut..)) {
+        (Some(slug), Some(id))
+            if id.bytes().enumerate().all(|(at, byte)| match at {
+                8 | 13 | 18 | 23 => byte == b'-',
+                _ => byte.is_ascii_hexdigit(),
+            }) =>
+        {
+            slug.trim_end_matches([':', '-', '_', ' '])
+        }
+        _ => agent,
+    }
+}
+
+fn clock(at: i64, with_day: bool) -> String {
+    let form = if with_day { "%b %-d, %H:%M" } else { "%H:%M" };
+    chrono::DateTime::from_timestamp(at, 0)
+        .map(|time| time.with_timezone(&Local).format(form).to_string())
+        .unwrap_or_default()
+}
+
+fn shown(
+    found: &Activity,
+    days: u32,
+    kind: Option<Kind>,
+    format: ResolvedFormat,
+) -> Result<String> {
+    if format == ResolvedFormat::Json {
+        return Ok(format!("{}\n", serde_json::to_string_pretty(found)?));
+    }
+    let mut parts = Vec::new();
+    for (title, entries) in [
+        ("Changed", &found.changed),
+        ("Read", &found.read),
+        ("Reported by a tool", &found.reported),
+    ] {
+        if entries.is_empty() {
+            continue;
+        }
+        let mut part = format!("{title}\n");
+        let mut above = String::new();
+        for entry in entries {
+            let head = format!(
+                "  {}  {} · {}\n",
+                clock(entry.at, days > 1),
+                entry.what,
+                one_line(&entry.tool)
+            );
+            // What one lookup read stands under one line.
+            if head != above || !entry.lines.is_empty() || entry.name.is_empty() {
+                part.push_str(&head);
+            }
+            if !entry.name.is_empty() {
+                part.push_str(&format!("      \"{}\"\n", short(&one_line(&entry.name))));
+            }
+            for line in &entry.lines {
+                part.push_str(&format!("      {}\n", one_line(line)));
+            }
+            above = if entry.lines.is_empty() {
+                head
+            } else {
+                String::new()
+            };
+        }
+        parts.push(part);
+    }
+    if parts.is_empty() {
+        parts.push(nothing(days, kind));
+    }
+    for part in &found.not_read {
+        parts.push(format!("Could not read {}.\n", one_line(part)));
+    }
+    Ok(parts.join("\n"))
+}
+
+fn nothing(days: u32, kind: Option<Kind>) -> String {
+    let (about, here) = match kind {
+        None => ("", "Pages, memories, rules and skills"),
+        Some(Kind::Page) => (" for pages", "Pages"),
+        Some(Kind::Rule) => (" for rules", "Rules"),
+        Some(Kind::Skill) => (" for skills", "Skills"),
+        Some(Kind::Memory) => (" for memories", "Memories"),
+    };
+    let (span, next) = match days {
+        1 => (
+            "today".to_owned(),
+            " Run `wenlan activity --days 7` to look further back.",
+        ),
+        90 => ("in the last 90 days".to_owned(), ""),
+        _ => (
+            format!("in the last {days} days"),
+            " Use a larger `--days` to look further back.",
+        ),
+    };
+    format!("Nothing{about} {span}. {here} show here when they change or an AI tool reads them.{next}\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::undo::{Closed, Until};
+    use super::*;
+    use serde_json::json;
+
+    const OPENER: Opener<'static> = Opener {
+        base_url: "http://127.0.0.1:7878",
+        over_web: false,
+        team_member: false,
+        in_terminal: true,
+    };
+
+    fn row(at: i64, agent: &str, action: &str, id: &str, title: &str) -> AgentActivityRow {
+        let kind = if id.starts_with("page_") {
+            "page"
+        } else {
+            "memory"
+        };
+        serde_json::from_value(json!({
+            "id": at, "timestamp": at, "agent_name": agent, "action": action,
+            "memory_ids": id, "query": null, "detail": null, "memory_titles": [],
+            "opens": [{"kind": kind, "id": id, "title": title}],
+        }))
+        .unwrap()
+    }
+
+    fn page_change(at: i64, code: &str, closed: Option<Closed>) -> Candidate {
+        Candidate {
+            code: code.into(),
+            what: "page updated",
+            name: "Harbour lamp rota".into(),
+            by: Some("claude-code".into()),
+            at,
+            until: Until::ChangesAgain,
+            change: Change::Page {
+                id: "page_a".into(),
+                version: 2,
+            },
+            closed,
+        }
+    }
+
+    fn text(rows: &[AgentActivityRow], changes: Vec<Candidate>, kind: Option<Kind>) -> String {
+        let found = gather(rows, changes, &HashMap::new(), &OPENER, kind);
+        shown(&found, 1, kind, ResolvedFormat::Table).unwrap()
+    }
+
+    #[test]
+    fn ux_cli_20_sections_are_split_and_newest_first() {
+        let out = text(
+            &[
+                row(1_000, "codex", "store", "mem_1", "Gate code"),
+                row(2_000, "claude-code", "page_create", "page_b", "Tide table"),
+                row(3_000, "api", "page_read", "page_b", "Tide table"),
+                row(4_000, "codex", "skill_reported", "page_c", "How I work"),
+                row(5_000, "origin", "vocab_heal_receipt", "mem_9", "Hidden"),
+            ],
+            vec![],
+            None,
+        );
+        let places: Vec<_> = [
+            "Changed\n",
+            "page created · Claude Code\n      \"Tide table\"\n      Open http://127.0.0.1:7878/#/page/page_b\n",
+            "memory saved · ChatGPT / Codex\n      \"Gate code\"",
+            "\nRead\n",
+            "page read · no tool named\n      \"Tide table\"\n",
+            "\nReported by a tool\n",
+            "said it changed its approach after reading · ChatGPT / Codex\n      \"How I work\"",
+        ]
+        .iter()
+        .map(|part| out.find(part).unwrap_or_else(|| panic!("{part} in {out}")))
+        .collect();
+        assert!(places.is_sorted(), "{out}");
+        for never in ["used", "Hidden", "vocab", "page_read", "skill_reported"] {
+            assert!(!out.contains(never), "{never} in {out}");
+        }
+    }
+
+    #[test]
+    fn ux_cli_20_undo_stands_only_on_the_change_it_undoes() {
+        let out = text(
+            &[
+                row(1_000, "codex", "page_grow", "page_a", "Harbour lamp rota"),
+                row(9_000, "codex", "page_grow", "page_a", "Harbour lamp rota"),
+            ],
+            vec![
+                page_change(9_001, "new222", None),
+                page_change(5_000, "old111", Some(Closed::ChangedAgain)),
+            ],
+            None,
+        );
+        assert_eq!(out.matches("page updated").count(), 3, "{out}");
+        assert_eq!(out.matches("Undo ").count(), 1, "{out}");
+        let newest = out.split("page updated").nth(1).unwrap();
+        assert!(newest.contains("Undo wenlan undo new222"), "{out}");
+    }
+
+    #[test]
+    fn ux_cli_20_the_same_read_again_is_one_line() {
+        let read = |at, agent| row(at, agent, "page_read", "page_a", "Harbour lamp rota");
+        let out = text(
+            &[
+                read(1_000, "codex"),
+                read(1_050, "codex"),
+                read(1_050, "cursor"),
+                read(5_000, "codex"),
+            ],
+            vec![],
+            None,
+        );
+        assert_eq!(out.matches("page read").count(), 3, "{out}");
+    }
+
+    #[test]
+    fn ux_cli_20_kind_shows_only_that_kind() {
+        let rows = [
+            row(1_000, "codex", "search", "mem_1", "Gate code"),
+            row(2_000, "codex", "skill_read", "page_c", "How I work"),
+        ];
+        let rules = text(
+            &rows,
+            vec![page_change(3_000, "new222", None)],
+            Some(Kind::Rule),
+        );
+        assert!(rules.contains("rules read"), "{rules}");
+        assert!(
+            !rules.contains("Gate code") && !rules.contains("Harbour"),
+            "{rules}"
+        );
+        let memories = text(&rows, vec![], Some(Kind::Memory));
+        assert!(memories.contains("\"Gate code\"") && !memories.contains("How I work"));
+    }
+
+    #[test]
+    fn ux_cli_20_an_empty_result_says_what_shows_here() {
+        assert_eq!(
+            text(&[], vec![], None),
+            "Nothing today. Pages, memories, rules and skills show here when they change or an AI tool reads them. Run `wenlan activity --days 7` to look further back.\n"
+        );
+        assert_eq!(
+            nothing(7, Some(Kind::Skill)),
+            "Nothing for skills in the last 7 days. Skills show here when they change or an AI tool reads them. Use a larger `--days` to look further back.\n"
+        );
+    }
+}

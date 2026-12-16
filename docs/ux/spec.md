@@ -5075,6 +5075,24 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_cli_19_forgotten_memory_is_listed_until_it_is_back`,
   `ux_cli_19_codes_are_never_guessed_and_the_list_says_the_next_step`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
+- **UX-CLI-20** `shipped` `wenlan activity` shows in the terminal what the web
+  Activity screen shows: Changed, Read, and Reported by a tool, newest first
+  in each, and a part with nothing is left out. An entry says what happened, the
+  item's name in quotes, the tool as the person knows it and the time; a read
+  says "read", never "used", and a tool saying a rule changed its approach stands
+  only under Reported by a tool. A change also has the receipt's Open line where
+  the item has an address, and its Undo line (UX-CLI-19) only on the exact change
+  that code undoes. The same item read again by the same tool within a minute is
+  one line, and nothing is counted. It shows today; `--days N` (1 to 90, today
+  included) and `--kind page|rule|skill|memory` change that. An empty result says
+  what would show there and how to look further back; what could not be read, or
+  is too much to list, is said. Tests
+  `ux_cli_20_sections_are_split_and_newest_first`,
+  `ux_cli_20_undo_stands_only_on_the_change_it_undoes`,
+  `ux_cli_20_the_same_read_again_is_one_line`,
+  `ux_cli_20_kind_shows_only_that_kind`,
+  `ux_cli_20_an_empty_result_says_what_shows_here`.
+  原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
 
 ## Adding to Wenlan
 

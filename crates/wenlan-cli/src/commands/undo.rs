@@ -24,7 +24,7 @@ use crate::output::ResolvedFormat;
 const ACTIVITY_ACTIONS: &str = "forget,memory_restore";
 
 #[derive(Debug, Clone)]
-enum Change {
+pub(super) enum Change {
     Page { id: String, version: i64 },
     ArchivedPage { id: String, version: i64 },
     Memory { id: String },
@@ -37,7 +37,7 @@ enum Change {
 
 /// Why a change that has a code cannot be undone any more.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Closed {
+pub(super) enum Closed {
     AlreadyUndone,
     ChangedAgain,
     /// Nothing but an archive and a put back came after it.
@@ -50,22 +50,24 @@ enum Closed {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Until {
+pub(super) enum Until {
     ChangesAgain,
     NoLimit,
     Time(i64),
 }
 
 #[derive(Debug, Clone)]
-struct Candidate {
-    code: String,
-    what: &'static str,
-    name: String,
+pub(super) struct Candidate {
+    pub(super) code: String,
+    pub(super) what: &'static str,
+    pub(super) name: String,
+    /// Who made the change, as the daemon names it.
+    pub(super) by: Option<String>,
     /// Unix seconds.
-    at: i64,
-    until: Until,
-    change: Change,
-    closed: Option<Closed>,
+    pub(super) at: i64,
+    pub(super) until: Until,
+    pub(super) change: Change,
+    pub(super) closed: Option<Closed>,
 }
 
 #[derive(Serialize)]
@@ -176,7 +178,7 @@ fn confirm_undo_person(person: bool, input: bool, output: bool, code: &str) -> R
 
 /// Every change the daemon still holds an undo for, newest first, and the
 /// parts that could not be read.
-async fn changes(
+pub(super) async fn changes(
     client: &WenlanClient,
     rules: Option<&WenlanClient>,
 ) -> Result<(Vec<Candidate>, Vec<String>)> {
@@ -217,11 +219,12 @@ fn page_changes(page: &PageChange, revisions: &ListPageRevisionsResponse) -> Vec
         .filter(|item| item.kind == PageHistoryKind::Archived)
         .map(|item| item.at)
         .max();
-    let candidate = |change, what, at, until, closed, code| Candidate {
+    let candidate = |change, what, item: &PageHistoryItem, until, closed, code| Candidate {
         code,
         what,
         name: page.title.clone(),
-        at,
+        by: item.agent.clone().or_else(|| item.edited_by.clone()),
+        at: item.at,
         until,
         change,
         closed,
@@ -250,7 +253,7 @@ fn page_changes(page: &PageChange, revisions: &ListPageRevisionsResponse) -> Vec
                         version,
                     },
                     "page updated",
-                    item.at,
+                    item,
                     Until::ChangesAgain,
                     closed,
                     undo_code("page", &page.page_id, version),
@@ -265,7 +268,7 @@ fn page_changes(page: &PageChange, revisions: &ListPageRevisionsResponse) -> Vec
                         version: revisions.current_version,
                     },
                     "page archived",
-                    item.at,
+                    item,
                     Until::NoLimit,
                     (!open).then_some(Closed::AlreadyUndone),
                     undo_code("page-archived", &page.page_id, version),
@@ -364,6 +367,7 @@ fn memory_changes(rows: &[wenlan_types::AgentActivityRow]) -> Vec<Candidate> {
                 "a memory" => "A memory".into(),
                 title => title.trim_matches('"').to_owned(),
             },
+            by: Some(row.agent_name.clone()),
             at: row.timestamp,
             until: Until::NoLimit,
             change: Change::Memory { id: id.to_owned() },
@@ -378,11 +382,12 @@ fn memory_changes(rows: &[wenlan_types::AgentActivityRow]) -> Vec<Candidate> {
 
 fn rule_changes(review: RulesReviewList) -> Vec<Candidate> {
     let mut found = Vec::new();
-    let mut add = |id: &str, at: u64, kept: u64, what, name: String, change| {
+    let mut add = |id: &str, at: u64, kept: u64, what, name: String, by: Option<String>, change| {
         found.push(Candidate {
             code: undo_code("rules", id, 0),
             what,
             name,
+            by,
             at: at as i64,
             until: Until::Time((at + kept) as i64),
             change,
@@ -397,6 +402,7 @@ fn rule_changes(review: RulesReviewList) -> Vec<Candidate> {
             UNDO_KEPT_SECS,
             "skill updated",
             name,
+            None,
             Change::SkillUpdated(line),
         );
     }
@@ -408,6 +414,7 @@ fn rule_changes(review: RulesReviewList) -> Vec<Candidate> {
             UNDO_KEPT_SECS,
             "skill change sent",
             name,
+            (!line.tool.is_empty()).then(|| line.tool.clone()),
             Change::SkillSent(line),
         );
     }
@@ -419,6 +426,7 @@ fn rule_changes(review: RulesReviewList) -> Vec<Candidate> {
             UNDO_KEPT_SECS,
             "skill removed",
             name,
+            None,
             Change::SkillRemoved(line),
         );
     }
@@ -430,6 +438,7 @@ fn rule_changes(review: RulesReviewList) -> Vec<Candidate> {
             UNDO_KEPT_SECS,
             "rule shared",
             name,
+            Some(line.tool.clone()),
             Change::RuleShared(line),
         );
     }
@@ -451,6 +460,10 @@ fn rule_changes(review: RulesReviewList) -> Vec<Candidate> {
             kept,
             what,
             name,
+            match line.kind {
+                AppliedChangeKind::Changed => line.by.clone(),
+                _ => Some("wenlan".into()),
+            },
             Change::RuleApplied(line),
         );
     }
@@ -693,7 +706,7 @@ fn listed(
     Ok(out)
 }
 
-fn short(name: &str) -> String {
+pub(super) fn short(name: &str) -> String {
     const WIDTH: usize = 80;
     if name.chars().count() <= WIDTH {
         return name.to_owned();

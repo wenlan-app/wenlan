@@ -154,6 +154,18 @@ wenlan undo k7m2qp           # undo one, by the code on its receipt
 
 A change that can be undone shows its code where Wenlan tells you about it, in the terminal and in an AI tool. This covers updated and archived pages, forgotten memories, and the skill and rule changes in `wenlan rules review`. Only the newest change of a page can be undone this way; for older ones use `wenlan pages history` and `wenlan pages restore`. Apart from a page's text, only you can undo, from your own terminal.
 
+**`wenlan activity`**
+
+See what changed and what your AI tools read, newest first.
+
+```bash
+wenlan activity                  # today
+wenlan activity --days 7         # the last 7 days, today included
+wenlan activity --kind page      # only pages; also rule, skill or memory
+```
+
+It has up to three parts: Changed, Read, and Reported by a tool (a tool said it changed its approach after reading). Each line names the item, the tool and the time. A change also shows where to open it, and its undo code while it can still be undone.
+
 **`wenlan tool`**
 
 The full tool list the MCP server offers, callable by name. Use it for anything that has no command of its own yet.
@@ -2304,6 +2316,19 @@ Options:
 
 - `--find <TEXT>`: List only changes whose name or kind has this text.
 - `--limit <N>`: How many changes to list. Default: `20`.
+
+### `wenlan activity`
+
+See what changed and what your AI tools read, today or over some days.
+
+```text
+wenlan activity [OPTIONS]
+```
+
+Options:
+
+- `--days <DAYS>`: How many days to show, counting today (1 to 90). Default: `1`.
+- `--kind <KIND>`: Show only one kind of item. Possible values: `page`, `rule`, `skill`, `memory`.
 
 ### `wenlan curate`
 
