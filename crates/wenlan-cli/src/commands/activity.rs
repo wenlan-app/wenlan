@@ -173,11 +173,10 @@ fn gather(
     let mut entries: Vec<_> = changes
         .iter()
         .map(|change| {
-            let mut entry = from_change(change, tools, opener);
-            if archived.contains(&entry.id) && entry.open.take().is_some() {
-                entry.lines.remove(0);
-            }
-            (entry, &change.change)
+            (
+                from_change(change, tools, opener, &archived),
+                &change.change,
+            )
         })
         .collect();
     let near = |one: &Entry, other: &Entry| {
@@ -191,9 +190,13 @@ fn gather(
             let same = |row: &Entry| near(row, entry) && same_change(change, row.what);
             let mut rows = (0..found.changed.len()).filter(|at| same(&found.changed[*at]));
             let row = rows.next().filter(|_| rows.next().is_none())?;
+            // Counted around the row, so no two changes take the same one.
             let alone = entries
                 .iter()
-                .filter(|(other, _)| other.what == entry.what && near(other, entry))
+                .filter(|(other, change)| {
+                    let row = &found.changed[row];
+                    near(other, row) && same_change(change, row.what)
+                })
                 .count()
                 == 1;
             // Wenlan's own writing names the tool it came from in the row.
@@ -373,7 +376,12 @@ impl Entry {
 }
 
 /// A change `wenlan undo` knows, as its own entry. Its Undo line is last.
-fn from_change(change: &Candidate, tools: &HashMap<String, String>, opener: &Opener<'_>) -> Entry {
+fn from_change(
+    change: &Candidate,
+    tools: &HashMap<String, String>,
+    opener: &Opener<'_>,
+    archived: &HashSet<String>,
+) -> Entry {
     let (id, kind, open) = match &change.change {
         Change::Page { id, .. } => (id, Kind::Page, Some(OpenItem::Page(id))),
         Change::ArchivedPage { id, .. } => (id, Kind::Page, None),
@@ -401,7 +409,7 @@ fn from_change(change: &Candidate, tools: &HashMap<String, String>, opener: &Ope
         lines: Vec::new(),
     };
     // A page archived since has no address that shows it.
-    let archived = change.closed == Some(super::undo::Closed::Archived);
+    let archived = change.closed == Some(super::undo::Closed::Archived) || archived.contains(id);
     if let Some(open) = open.filter(|_| !archived) {
         entry.set_open(opener, &open);
     }
@@ -687,6 +695,22 @@ mod tests {
             .unwrap();
         assert!(!codex.contains("Undo"), "{out}");
         assert!(out.contains("Undo wenlan undo new222"), "{out}");
+
+        // One row between two changes of the same tool belongs to neither.
+        let rows = [row(
+            1_004,
+            "claude-code",
+            "page_update",
+            "page_a",
+            "Harbour lamp rota",
+        )];
+        let changes = vec![
+            page_change(1_008, "new222", None),
+            page_change(1_000, "old111", Some(Closed::ChangedAgain)),
+        ];
+        let out = text(&rows, changes, None);
+        assert_eq!(out.matches("page updated").count(), 3, "{out}");
+        assert_eq!(out.matches("Undo ").count(), 1, "{out}");
     }
 
     #[test]
@@ -700,9 +724,21 @@ mod tests {
             ..page_change(9_000, "arc333", None)
         };
         let undone = page_change(5_000, "old111", Some(Closed::AlreadyUndone));
-        let out = text(&[], vec![archive, undone], None);
+        let changes = vec![archive, undone];
+        let out = text(&[], changes.clone(), None);
         assert!(!out.contains("Open "), "{out}");
         assert!(out.contains("Undo wenlan undo arc333"), "{out}");
+        let elsewhere = Opener {
+            base_url: "http://wenlan.example:7878",
+            ..OPENER
+        };
+        let found = gather(&[], changes, &HashMap::new(), &elsewhere, None);
+        let lines: Vec<_> = found
+            .changed
+            .iter()
+            .flat_map(|entry| &entry.lines)
+            .collect();
+        assert!(!lines.iter().any(|line| line.contains("Open")), "{lines:?}");
     }
 
     #[test]
