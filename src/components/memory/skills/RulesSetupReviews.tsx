@@ -841,6 +841,29 @@ export function SettingsChanges({ plan, area = false }: { readonly plan: RulesSe
   return area ? <RulesSetupDiffArea>{content}</RulesSetupDiffArea> : content;
 }
 
+export function SkillProposalDetails({ proposal, inRow }: { readonly proposal: RulesSkillProposal; readonly inRow?: boolean }) {
+  const { t } = useTranslation();
+  const exact = proposal.origin.kind === "agent";
+  const shown = (files: RulesSkillProposal["files"], exactText: boolean) => files.map((file) => file.diff ? <RulesSetupDiff key={file.path} diff={file.diff} exact={exactText} />
+    : file.text !== null && <RulesSetupDiff key={file.path} diff={addedTextDiff(file.text.trimEnd().split("\n"))} exact={exactText} />);
+  // The other version follows the same Plain or Exact choice as the main text.
+  // A reason is said once: a version repeats no reason the one before it gave.
+  const others = proposal.other_versions?.map((other, index, all) => (
+    <div key={other.id} className="rules-setup-other-version">
+      {index === 0 && <h3 className="rules-setup-files">{t("rulesSetup.need.otherVersions")}</h3>}
+      <p className="rules-setup-files">{skillVersionMaker(t, other)}</p>
+      {other.hold && other.hold !== "other_version" && other.hold !== (index === 0 ? proposal.hold : all[index - 1]?.hold) && <p className="rules-setup-files">{t(`rulesSetup.need.hold.${other.hold}`)}</p>}
+      {shown(other.files, true)}
+    </div>
+  ));
+  const content = proposal.files.length || others?.length ? <>{shown(proposal.files, exact)}{others}</> : null;
+  return <>
+    {inRow && content ? <RulesSetupDiffArea>{content}</RulesSetupDiffArea> : content}
+    {proposal.changes?.removed.map((path) => <p key={path}>{rulesSetupMessage(t, "remove_copy")}</p>)}
+    {!!proposal.changes?.oversized?.length && <p>{rulesSetupMessage(t)}</p>}
+  </>;
+}
+
 function OtherReviewCard({ item, toolName, toolIds, busy, onChoice, labelledBy }: {
   readonly item: OtherReviewItem;
   readonly toolName?: string;
@@ -875,25 +898,7 @@ function OtherReviewCard({ item, toolName, toolIds, busy, onChoice, labelledBy }
       {proposal?.base_changed && <p>{t("rulesSetup.baseChanged", { agent: proposal.origin.kind === "agent" ? toolDisplayName(proposal.origin.agent) : "" })}</p>}
       {proposal?.base_conflict && <p>{t("rulesSetup.baseConflict")}</p>}
       {!!proposal?.reaches_tools?.length && <p className="rules-setup-files">{t("rulesSetup.reachesTools", { count: proposal.reaches_tools.length })}</p>}
-      {proposal && (() => {
-        const exact = proposal.origin.kind === "agent";
-        const shown = (files: RulesSkillProposal["files"], exactText: boolean) => files.map((file) => file.diff ? <RulesSetupDiff key={file.path} diff={file.diff} exact={exactText} />
-          : file.text !== null && <RulesSetupDiff key={file.path} diff={addedTextDiff(file.text.trimEnd().split("\n"))} exact={exactText} />);
-        // The other version follows the same Plain or Exact choice as the main text.
-        // A reason is said once: a version repeats no reason the one before it gave.
-        const others = proposal.other_versions?.map((other, index, all) => (
-          <div key={other.id} className="rules-setup-other-version">
-            {index === 0 && <h3 className="rules-setup-files">{t("rulesSetup.need.otherVersions")}</h3>}
-            <p className="rules-setup-files">{skillVersionMaker(t, other)}</p>
-            {other.hold && other.hold !== "other_version" && other.hold !== (index === 0 ? proposal.hold : all[index - 1]?.hold) && <p className="rules-setup-files">{t(`rulesSetup.need.hold.${other.hold}`)}</p>}
-            {shown(other.files, true)}
-          </div>
-        ));
-        if (!proposal.files.length && !others?.length) return null;
-        return labelledBy ? <RulesSetupDiffArea>{shown(proposal.files, exact)}{others}</RulesSetupDiffArea> : <>{shown(proposal.files, exact)}{others}</>;
-      })()}
-      {proposal?.changes?.removed.map((path) => <p key={path}>{rulesSetupMessage(t, "remove_copy")}</p>)}
-      {!!proposal?.changes?.oversized?.length && <p>{rulesSetupMessage(t)}</p>}
+      {proposal && <SkillProposalDetails proposal={proposal} inRow={!!labelledBy} />}
       <div className="rules-setup-actions">
         {item.answers.map((action) => (
           <Button key={action} type="button" disabled={busy} onClick={() => onChoice(action, label(action))}>{label(action)}</Button>

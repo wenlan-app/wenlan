@@ -4415,8 +4415,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Undo ("Muse delegate"; the skill's own tile keeps its name as every tile
   on the page does), says where it came from once,
   and is answered with "Update in all tools" and "Leave it out" (`update` and
-  `leave-out` in the terminal), not "Use in all tools" and "Dismiss", which stay
-  for a new skill. In Plain view a line that runs reads "Runs:" with the command shown as
+  `leave-out` in the terminal). A new skill reads "Use in all tools" and
+  "Leave it out" in the app; the terminal's words stay the same. In Plain view a line that runs reads "Runs:" with the command shown as
   code, its characters and spaces intact, and the other version follows the same Plain or
   Exact choice as the shown one. A change to a held skill reads "<Skill name>: change
   suggested by an AI tool" and shows only the lines that change ("Will be
@@ -4670,9 +4670,15 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   suggests 1 change to your shared rules"); the tools it reaches are named under
   it. The same proposal made twice is one row, and an answer covers both. A change
   that waits for a tool's rule file shows Undo like one that went through. On a
-  phone the filter chips wrap onto more lines; none is cut off. `wenlan rules
+  phone the filter chips wrap onto more lines; none is cut off. An AI tool's
+  waiting skill has Update in all tools or Use in all tools, See changes, and
+  Leave it out on its own row, with its reason, what it changes and the
+  also-waiting line above them; the yes is off until what it changes is known, and stays off, saying why, for a
+  change made from an older version of the skill. `wenlan rules
   review` words the Spaces item and a waiting change as the web app does.
-  Tests `UX-SKILL-55: rule counts and de-duplication` (`rulesCount.test.tsx`),
+  Tests `UX-SKILL-55: an AI tool's waiting skill is answered on its row, without opening it`,
+  `UX-SKILL-55: a skill made from an older version can only be left out, and the row says why`,
+  `UX-SKILL-55: rule counts and de-duplication` (`rulesCount.test.tsx`),
   `UX-SKILL-55: the same proposal made twice is one row, and No leaves both out`,
   `UX-SKILL-55: No on the Spaces card leaves every Space's new rules out`,
   `UX-SKILL-55: on a phone the filter chips wrap`, `UX-SKILL-55: a change held
@@ -4710,7 +4716,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   tool has no question box to ask in (UX-CHAT-20), its reply gives the link to
   Wenlan's Skills page on this computer (`http://127.0.0.1:7878/#/skills`),
   where the person's own click answers it, and says the AI tool cannot answer
-  it. The confirm before Use in all tools names the tools a skill reaches and
+  it. The row (or the confirm, where one shows) before Use in all tools names
+  the tools a skill reaches and
   what it replaces or removes, in the words of the Rules page, never a file
   mode or a line per file (UX-SKILL-16).
   Tests `ux_skill_57_an_ai_tool_withdraws_only_its_own_waiting_skills`,
