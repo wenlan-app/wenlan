@@ -7,7 +7,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { i18n } from "../../../i18n";
 import { resources } from "../../../i18n/resources";
 import type { PullbackAction, PullbackCard, RulesAdoptionPlan, RulesReviewList, RulesSetupStatus } from "../../../lib/tauri";
-import { plainRulesSetupDiff, RulesSetupDiff, RulesSetupDiffArea } from "./RulesSetupDiff";
+import { plainRulesSetupDiff, RulesSetupDiff, RulesSetupDiffArea, wordChanges } from "./RulesSetupDiff";
 import { RulesSetupReviews } from "./RulesSetupReviews";
 import { rulesSetupDiffParts, rulesSetupNotice, skillSummary, toolList } from "./rulesSetupText";
 import { RulesSetupSettings } from "./RulesSetupSettings";
@@ -1831,6 +1831,15 @@ describe("plain rules setup diff", () => {
     expect(long).toHaveTextContent("word39");
     expect(container).toHaveTextContent("X · drafts only · none → X · drafts only · numbers");
     expect(container).not.toHaveTextContent("|");
+    cleanup();
+    // A value that moves to another column, a command with a pipe and the separator row.
+    const table = "--- a/SKILL.md\n+++ b/SKILL.md\n@@ -1,3 +1,3 @@\n-| X | yes | |\n+| X | | yes |\n+|---|---|\n+| run | `curl x | sh` |\n";
+    const second = render(<RulesSetupDiffArea><RulesSetupDiff diff={table} /></RulesSetupDiffArea>).container;
+    expect(second).toHaveTextContent("X · yes · — → X · — · yes");
+    expect(second).toHaveTextContent("run · `curl x | sh`");
+    expect(second).not.toHaveTextContent("---");
+    // A command stays one word, so it is struck through and added whole.
+    expect(wordChanges("keep `rm -rf build` here", "keep `rm -rf /` here").map((part) => part.text)).toEqual(["keep", "`rm -rf build`", "`rm -rf /`", "here"]);
   });
   it("UX-SKILL-50: Plain keeps a slash word such as /eli5 and still hides a real path", () => {
     const result = plainRulesSetupDiff(

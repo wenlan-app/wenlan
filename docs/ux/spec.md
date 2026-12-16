@@ -3265,7 +3265,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   front matter, headings, markup and paths, and shows description changes as
   a sentence. A long changed line shows only its changed words in
   place, the old ones struck through, with the unchanged words far from them
-  left out; a table row reads as its cells, never with its pipes. An opened
+  left out; a table row reads as its cells, an empty cell as a dash, a pipe inside code kept. An opened
   card reads on the page, not in a box that scrolls inside it. If no readable text remains, localized notes explain the change.
   See changes also shows the
   text, each part under where it goes ("Shared rules", "Claude Code only",
