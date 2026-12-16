@@ -2066,7 +2066,7 @@ fn removed_for_a_person(removed: &SkillRemoveResponse, base: &str) -> String {
         );
     }
     let mut out = format!("{}\n", super::receipt::text(vec![item]));
-    if removed.undo_id.is_none() {
+    if removed.undo_id.is_none() && removed.folders.is_empty() {
         out.push_str("Your own folders were left alone.\n");
     }
     if !removed.folders.is_empty() {
@@ -4069,6 +4069,22 @@ mod tests {
             .unwrap_err()
             .to_string()
             .starts_with("Wenlan holds no skill named \"forget\" and none of your AI tools"));
+    }
+
+    /// A skill saved straight into Wenlan has no Undo, but its copies did leave
+    /// the tools: the result names them and never says they were left alone.
+    #[test]
+    fn a_removed_saved_skill_names_the_tool_copies_it_took() {
+        let removed = SkillRemoveResponse {
+            removed: "forget".into(),
+            undo_id: None,
+            kept: Vec::new(),
+            folders: vec!["/home/me/.claude/skills/forget".into()],
+        };
+        assert_eq!(
+            removed_for_a_person(&removed, "http://127.0.0.1:7878"),
+            "Wenlan · skill removed\n\"forget\"\nRemoved from:\n  /home/me/.claude/skills/forget\n"
+        );
     }
 
     /// UX-SKILL-42: the result names a copy that stayed and how to undo.
