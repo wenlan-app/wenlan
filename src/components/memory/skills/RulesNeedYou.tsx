@@ -24,7 +24,7 @@ import { RulesReadState } from "./RulesReadState";
 import { RulesSetupDiff, RulesSetupDiffArea, RulesSetupFileLabel, RulesSetupSkillText } from "./RulesSetupDiff";
 import { UpdatesRow, type SkillUpdateItem } from "./SkillsNeedYou";
 import { plainWikiLinks, useRulesOverview } from "./RulesStoreList";
-import { BUSY_RETRY, SKILL_PREVIEW_KEY, dropAnswered, isRulesBusy, isSkillOutdated, isSkillReviewStale, readHealth, refreshRulesSetup, type ReadHealth } from "./useRulesSetup";
+import { BUSY_RETRY, RULES_REVIEW_QUERY_KEY, SKILL_PREVIEW_KEY, dropAnswered, isRulesBusy, isSkillOutdated, isSkillReviewStale, readHealth, refreshRulesSetup, type ReadHealth } from "./useRulesSetup";
 import { targetAgentId, targetDisplayName, toolDisplayName } from "./RulesToolsHeader";
 import { humanName, latinGap, rulesSetupMessage, rulesSetupName, skillPathTool, skillSummary, toolItemKind, toolList } from "./rulesSetupText";
 import "./rulesSetup.css";
@@ -607,6 +607,8 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
     setBusy(true);
     setFailed(null);
     let answered = true;
+    let dismissed = false;
+    const sentBefore = new Set((review.sent ?? []).map((line) => line.id));
     try {
       let result: Awaited<ReturnType<typeof reviewRulesSkill>> | undefined;
       if (action === "dismiss") await reviewRulesSkill({ id: proposal.id, action: "dismiss" });
@@ -627,6 +629,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
         }
         result = await reviewRulesSkill({ id: proposal.id, action: "accept", scope: toolScope, token: toolPreview.delivery.token });
       }
+      dismissed = agent && action === "dismiss";
       setKeep(null);
       if (agent && result && "delivery" in result && result.delivery?.blocked.length) {
         // Said by the list: the refreshed row can be a new one.
@@ -644,6 +647,10 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
       void shared.refetch();
     } finally {
       if (answered) await refreshRulesSetup(client, true);
+      if (dismissed) {
+        const after = client.getQueryData<RulesReviewList>(RULES_REVIEW_QUERY_KEY);
+        if (!after?.sent?.some((line) => line.name === proposal.name && line.answer === "dismissed" && !sentBefore.has(line.id))) onNote({ failed: false, message: t(othersWait ? "rulesSetup.need.skillLeftOutNext" : "rulesSetup.need.skillLeftOutAgent", { name }) });
+      }
       setBusy(false);
     }
   }

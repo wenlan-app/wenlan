@@ -4696,7 +4696,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   change made from an older version of the skill, seen only until the list
   refreshes (UX-SKILL-50 sets it aside). For 14 days after a shared yes or Leave it out,
   Undo returns the card to waiting; each recent answer shows above the tiles once, and shared yes also restores the
-  earlier skill in the tools. Undo refuses a later skill change or a new
+  earlier skill in the tools; the same text saved again waits for an answer. Undo refuses a later skill change or a new
   waiting suggestion. `wenlan rules
   review` words the Spaces item and a waiting change as the web app does.
   Tests `UX-SKILL-55: an AI tool's waiting skill is answered on its row, without opening it`,
@@ -4706,6 +4706,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `UX-SKILL-55: the same proposal made twice is one row, and No leaves both out`,
   `UX-SKILL-55: No on the Spaces card leaves every Space's new rules out`,
   `UX-SKILL-55: an answered skill offers Undo and waits again`,
+  `ux_skill_55_accepted_undo_same_text_waits_and_can_be_accepted`,
+  `UX-SKILL-55: leaving out a skill shows a note only without a new receipt`,
   `UX-SKILL-55: recent and older dismissed cards each show Undo once`,
   `ux_skill_55_accept_undo_restores_skill_and_waiting_card`,
   `ux_skill_55_leave_out_undo_reopens_card`,

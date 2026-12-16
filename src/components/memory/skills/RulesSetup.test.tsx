@@ -719,6 +719,32 @@ it("UX-SKILL-55: an AI tool's waiting skill is answered on its row, without open
   expect(screen.queryByText("Updated Muse delegate.")).toBeNull();
 });
 
+it.each([false, true])("UX-SKILL-55: leaving out a skill shows a note only without a new receipt (%s)", async (receipt) => {
+  let dismissed = false;
+  let relisted = 0;
+  mock.mockImplementation(async (command, args) => {
+    if (command === "rules_setup_status") return status;
+    if (command === "rules_setup_review_list") {
+      if (dismissed) relisted += 1;
+      return { items: dismissed ? [] : [heldChange("runs_command")], review_tools: {}, sent: [
+        { id: "old", name: "muse-delegate", answer: "dismissed" },
+        ...(dismissed && receipt ? [{ id: "new", name: "muse-delegate", answer: "dismissed" }] : []),
+      ] };
+    }
+    if (command === "rules_setup_skill_review") {
+      if ((args as { request: { action: string } }).request.action === "dismiss") dismissed = true;
+      return { status: "saved" };
+    }
+    return undefined;
+  });
+  mount(<RulesSetupSettings onSkills />);
+  const row = await needRow("Muse delegate: change suggested by an AI tool");
+  await userEvent.click(within(row).getByRole("button", { name: "Leave it out" }));
+  await waitFor(() => expect(relisted).toBeGreaterThan(0));
+  await act(() => new Promise((done) => setTimeout(done, 50)));
+  expect(screen.queryAllByText(/Left out that version of Muse delegate/)).toHaveLength(receipt ? 0 : 1);
+});
+
 it("UX-SKILL-50: an outdated suggestion set aside is told once", async () => {
   const review = {
     items: [], review_tools: {},

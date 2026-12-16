@@ -848,7 +848,7 @@ export function SettingsChanges({ plan, area = false }: { readonly plan: RulesSe
   return area ? <RulesSetupDiffArea>{content}</RulesSetupDiffArea> : content;
 }
 
-export function SkillProposalDetails({ proposal, inRow }: { readonly proposal: RulesSkillProposal; readonly inRow?: boolean }) {
+export function SkillProposalDetails({ proposal, inRow, hypothetical }: { readonly proposal: RulesSkillProposal; readonly inRow?: boolean; readonly hypothetical?: boolean }) {
   const { t } = useTranslation();
   const exact = proposal.origin.kind === "agent";
   const shown = (files: RulesSkillProposal["files"], exactText: boolean) => files.map((file) => file.diff ? <RulesSetupDiff key={file.path} diff={file.diff} exact={exactText} />
@@ -865,7 +865,7 @@ export function SkillProposalDetails({ proposal, inRow }: { readonly proposal: R
   ));
   const content = proposal.files.length || others?.length ? <>{shown(proposal.files, exact)}{others}</> : null;
   return <>
-    {inRow && content ? <RulesSetupDiffArea>{content}</RulesSetupDiffArea> : content}
+    {inRow && content ? <RulesSetupDiffArea hypothetical={hypothetical}>{content}</RulesSetupDiffArea> : content}
     {proposal.changes?.removed.map((path) => <p key={path}>{rulesSetupMessage(t, "remove_copy")}</p>)}
     {!!proposal.changes?.oversized?.length && <p>{rulesSetupMessage(t)}</p>}
   </>;

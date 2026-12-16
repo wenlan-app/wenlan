@@ -256,7 +256,7 @@ function OwnSkillTabView({ name, onBackToList, onTitle }: { readonly name: strin
       {read.data?.set_aside && <div>
         <p className="skills-detail-from">{t("rulesSetup.skillList.setAside", { count: read.data.set_aside.count, date: new Date(read.data.set_aside.at * 1000).toLocaleDateString(i18n.resolvedLanguage, { year: "numeric", month: "short", day: "numeric" }) })}{" "}
         {read.data.set_aside.newest && <button type="button" className="rules-need-link" aria-expanded={showAside} onClick={() => setShowAside(!showAside)}>{t(showAside ? "rulesSetup.need.hideChanges" : "rulesSetup.need.seeChanges")}</button>}</p>
-        {showAside && read.data.set_aside.newest && <SkillProposalDetails proposal={read.data.set_aside.newest} inRow />}
+        {showAside && read.data.set_aside.newest && <SkillProposalDetails proposal={read.data.set_aside.newest} inRow hypothetical />}
       </div>}
       {read.data && <TileMarkdown text={skillBodyText(read.data.text)} name={name} />}
       {more > 0 && <p className="find-skills-muted">{t("rulesSetup.skillList.moreFiles", { count: more })}</p>}

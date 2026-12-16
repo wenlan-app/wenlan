@@ -1239,6 +1239,8 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     expect(await screen.findByText(/2 suggestions were set aside on/)).toBeVisible();
     await userEvent.click(screen.getByRole("button", { name: "See changes" }));
     expect(screen.getByText(/New suggestion/)).toBeVisible();
+    expect(screen.getByText("Would have been added")).toBeVisible();
+    expect(screen.getByText("Would have been removed")).toBeVisible();
     expect(screen.queryByRole("button", { name: /accept|leave it out/i })).toBeNull();
     await userEvent.click(screen.getByRole("button", { name: "Hide changes" }));
     expect(screen.queryByText(/New suggestion/)).toBeNull();

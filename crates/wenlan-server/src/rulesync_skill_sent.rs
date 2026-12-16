@@ -290,8 +290,22 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
         return Ok(Vec::new());
     };
     let state = decode_skill_state(&bytes)?.state;
-    let full = SkillStore::open(data)?.state;
     let now = now();
+    let full = if state
+        .flowed
+        .iter()
+        .any(|f| now.saturating_sub(f.at) < LISTED_FOR && f.answer.is_some())
+    {
+        match SkillStore::open(data) {
+            Ok(store) => Some(store.state),
+            Err(error) => {
+                tracing::warn!(%error, "Could not read skill answers");
+                None
+            }
+        }
+    } else {
+        None
+    };
     Ok(state
         .sent
         .iter()
@@ -322,13 +336,14 @@ pub(crate) fn sent_edit_lines(data: &Path) -> Result<Vec<ToolChangeSentLine>> {
                 .filter(|flowed| now.saturating_sub(flowed.at) < LISTED_FOR)
                 .filter(|flowed| {
                     if flowed.answer.is_some() {
-                        return full
-                            .flowed
-                            .iter()
-                            .find(|item| item.id == flowed.id)
-                            .is_some_and(|item| {
-                                answer_refusal(&full, item).is_ok_and(|reason| reason.is_none())
-                            });
+                        return full.as_ref().is_some_and(|full| {
+                            full.flowed
+                                .iter()
+                                .find(|item| item.id == flowed.id)
+                                .is_some_and(|item| {
+                                    answer_refusal(full, item).is_ok_and(|reason| reason.is_none())
+                                })
+                        });
                     }
                     still_holds(&state, &flowed.name, &flowed.after, |kept, after| {
                         same_stored_files(&root, kept, after)
@@ -1482,7 +1497,12 @@ fn holders_hold(
         }))
 }
 
-fn check_new_skill_copies(setup: &Setup, name: &str, tools: &[SavedSkillTool]) -> Result<()> {
+fn check_new_skill_copies(
+    setup: &Setup,
+    name: &str,
+    tools: &[SavedSkillTool],
+    missing_ok: &BTreeSet<SavedSkillTool>,
+) -> Result<()> {
     for tool in tools {
         let mut found = false;
         for target in rulesync_personal::PERSONAL_TARGETS
@@ -1508,7 +1528,7 @@ fn check_new_skill_copies(setup: &Setup, name: &str, tools: &[SavedSkillTool]) -
             }
         }
         ensure!(
-            found,
+            found || missing_ok.contains(tool),
             "A tool changed its copy since, so {NOT_UNDOABLE} ({tool:?})"
         );
     }
@@ -1576,7 +1596,7 @@ fn undo_flowed(
         "The skill changed since, so {NOT_UNDOABLE}"
     );
     if flowed.before.is_empty() {
-        check_new_skill_copies(setup, &flowed.name, &flowed.tools)?;
+        check_new_skill_copies(setup, &flowed.name, &flowed.tools, &BTreeSet::new())?;
         store.state.remove_kept(&flowed.name)?;
         let at = now();
         store
@@ -1685,7 +1705,18 @@ fn undo_answer(
         bail!("{reason}");
     }
     if !answer.dismissed {
-        check_new_skill_copies(setup, &flowed.name, &flowed.tools)?;
+        let missing_ok = flowed
+            .tools
+            .iter()
+            .copied()
+            .filter(|tool| {
+                answer
+                    .previous
+                    .as_ref()
+                    .is_some_and(|previous| !previous.applies_to(*tool))
+            })
+            .collect();
+        check_new_skill_copies(setup, &flowed.name, &flowed.tools, &missing_ok)?;
         if let Some(previous) = &answer.previous {
             store
                 .state
@@ -1743,6 +1774,22 @@ fn undo_answer(
             store.state.declined.extend(declines);
         }
     }
+    if !answer.dismissed {
+        for key in &flowed.texts {
+            if !store
+                .state
+                .declined
+                .iter()
+                .any(|old| old.name == flowed.name && old.key == *key)
+            {
+                store.state.declined.push(DeclinedText {
+                    name: flowed.name.clone(),
+                    key: key.clone(),
+                    at: now(),
+                });
+            }
+        }
+    }
     if answer.dismissed && answer.decline_added {
         if let Some(other) = store.state.flowed.iter_mut().find(|other| {
             other.name == flowed.name
@@ -1794,14 +1841,12 @@ fn undo_answer(
         .reopened = true;
     store.save()?;
     drop(lock);
+    if let Some(card) = &flowed.web_card {
+        crate::rulesync_routes::web_suggestions::reopen(setup, card, answer.dismissed);
+    }
     if !answer.dismissed && answer.previous.is_none() {
         crate::rulesync_routes::sync_registry_in(setup, &render, || Ok(()))?;
-        if let Some(card) = &flowed.web_card {
-            crate::rulesync_routes::web_suggestions::reopen(setup, card, answer.dismissed);
-        }
         check_new_skill_leftovers(setup, &flowed.name, &flowed.tools, &answer.adopted)?;
-    } else if let Some(card) = &flowed.web_card {
-        crate::rulesync_routes::web_suggestions::reopen(setup, card, answer.dismissed);
     }
     Ok(SkillUpdateTaken {
         name: flowed.name,

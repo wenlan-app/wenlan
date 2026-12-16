@@ -417,6 +417,23 @@ fn ux_skill_55_accept_undo_restores_skill_and_waiting_card() {
 }
 
 #[test]
+fn ux_skill_55_accepted_undo_same_text_waits_and_can_be_accepted() {
+    use wenlan_types::rulesync_skill::SkillReviewAction::Accept;
+    let f = held();
+    save(&f, "codex", "First suggestion.\n");
+    let card = pending(&f).remove(0);
+    review(&f, &card.id, Accept);
+    let receipt = lines(&f).remove(0);
+    skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap();
+    save(&f, "codex", "First suggestion.\n");
+    assert!(!flow(&f));
+    let card = pending(&f).remove(0);
+    assert_eq!(card.hold, Some(SkillHold::UndoneBefore));
+    assert!(copy(&f).contains(FIRST));
+    review(&f, &card.id, Accept);
+}
+
+#[test]
 fn ux_skill_55_leave_out_undo_reopens_card() {
     use wenlan_types::rulesync_skill::SkillReviewAction::Dismiss;
     let f = held();
@@ -545,6 +562,7 @@ fn ux_skill_55_undo_shared_answer_removes_new_tool_copies() {
         .home
         .join(format!(".agents/skills/{NAME}/SKILL.md"))
         .exists());
+    let saved_state = fs::read(f.setup.data.join("skills.json")).unwrap();
     skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap();
     assert!(!f
         .setup
@@ -554,6 +572,9 @@ fn ux_skill_55_undo_shared_answer_removes_new_tool_copies() {
     assert!(f
         .text(&format!(".claude/skills/{NAME}/SKILL.md"))
         .contains(FIRST));
+    fs::write(f.setup.data.join("skills.json"), saved_state).unwrap();
+    skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap();
+    assert!(!pending(&f).is_empty());
 }
 
 #[test]

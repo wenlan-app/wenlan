@@ -3409,6 +3409,23 @@ fn sent_for_a_person(review: &RulesReviewList) -> String {
             .unwrap();
             continue;
         }
+        if matches!(line.answer.as_deref(), Some("accepted" | "added")) {
+            let verb = if line.answer.as_deref() == Some("added") {
+                "added to"
+            } else {
+                "updated in"
+            };
+            writeln!(
+                out,
+                "  {} {} {}.  Undo: {TO_REVIEW_COMMAND} {}",
+                one_line(&line.name),
+                verb,
+                tool_names(&line.tools),
+                one_line(&line.id)
+            )
+            .unwrap();
+            continue;
+        }
         if line.from_ai_tool {
             writeln!(
                 out,
@@ -6350,6 +6367,12 @@ mod tests {
         dismissed.sent[0].answer = Some("dismissed".into());
         assert!(sent_for_a_person(&dismissed)
             .contains("standup left out.  Undo: wenlan rules review sent:abc"));
+        for (answer, words) in [("accepted", "updated in"), ("added", "added to")] {
+            dismissed.sent[0].answer = Some(answer.into());
+            assert!(sent_for_a_person(&dismissed).contains(&format!(
+                "standup {words} Codex, Cursor and OpenCode.  Undo: wenlan rules review sent:abc"
+            )));
+        }
     }
 
     /// UX-SKILL-42: a skill the person removed is a line with its undo, and
