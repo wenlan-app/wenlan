@@ -661,7 +661,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
         {/* The changed-copy title names its source. Keep the list when it names additional tools. */}
         {(!proposal.changes || proposal.origin.kind !== "tool" || sameIn.length > 1) &&
           <FitText className="rules-need-sub rules-need-why" texts={[proposal.origin.kind === "agent" ? skillSavedLines(t, proposal).join(t("rulesSetup.need.sentenceGap")) : t("rulesSetup.need.whySkillFrom", { tool })]} />}
-        {agent && proposal.base_changed && <p className="rules-need-sub">{t("rulesSetup.baseChanged", { agent: toolDisplayName(proposal.origin.kind === "agent" ? proposal.origin.agent : "") })}</p>}
+        {agent && proposal.base_changed && proposal.hold !== "skill_changed" && <p className="rules-need-sub">{t("rulesSetup.need.hold.skill_changed")}</p>}
         {agent && proposal.base_conflict && <p className="rules-need-sub">{t("rulesSetup.need.skillConflict")}</p>}
         {consequences?.reaches.length ? <FitText className="rules-need-sub rules-need-effect" texts={consequences.reaches} /> : null}
         {consequences?.lines.map((line) => <p key={line} className="rules-need-sub rules-need-effect">{line}</p>)}
@@ -685,7 +685,11 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
       narrowActions={keep ? undefined : answers(agent ? yes : t("rulesSetup.need.allToolsShort"), t(sameIn.length ? "rulesSetup.need.skillOnlyThese" : "rulesSetup.need.skillOnlyThis"))}>
       {/* The skill as it reads, not as a diff: the lines above already say
           what each tool gets, so they are not listed again. */}
-      {agent ? <article className="rules-setup-review is-embedded" aria-labelledby={titleId}><SkillProposalDetails proposal={proposal} inRow /></article> : <RulesSetupDiffArea><article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
+      {agent ? <article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
+        {/* The row says the skill changed; which text the change is shown against belongs with the change. */}
+        {proposal.base_changed && proposal.origin.kind === "agent" && <p className="rules-need-sub">{t("rulesSetup.baseChanged", { agent: toolDisplayName(proposal.origin.agent) })}</p>}
+        <SkillProposalDetails proposal={proposal} inRow />
+      </article> : <RulesSetupDiffArea><article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
         {proposal.files.map((file) => <section key={file.path} className="rules-need-change">
           {proposal.files.length > 1 && <h3><RulesSetupFileLabel path={file.path} /></h3>}
           {file.diff ? <RulesSetupDiff diff={file.diff} exact />

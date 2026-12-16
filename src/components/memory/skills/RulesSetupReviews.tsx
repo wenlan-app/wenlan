@@ -664,10 +664,12 @@ export function skillConsequences(t: TFunction, language: string | undefined, na
       lines: [t("rulesSetup.need.skillReplacesEach"), t("rulesSetup.need.skillPermissionsEach")],
     };
   }
+  // An update that replaces the copy in every tool it names says the names once.
+  const replacesEach = reachKey === "rulesSetup.need.updates" && reaches.length > 1 && sameTools(replacedTools);
   return {
-    reaches: toolsLine(t, language, reachKey, reaches),
+    reaches: replacesEach ? [t(reachKey, { tools: list(reaches) })] : toolsLine(t, language, reachKey, reaches),
     lines: [
-      ...(replacedTools.length ? [t("rulesSetup.need.skillReplaces", { count: replacedTools.length, tools: list(replacedTools), name })] : []),
+      ...(replacesEach ? [t("rulesSetup.need.skillReplacesEach")] : replacedTools.length ? [t("rulesSetup.need.skillReplaces", { count: replacedTools.length, tools: list(replacedTools), name })] : []),
       ...(removed.length ? [t("rulesSetup.need.skillRemoves", { tools: list(removed) })] : []),
       ...(permissions.length ? [t("rulesSetup.need.skillPermissions", { tools: list(permissions) })] : []),
     ],
