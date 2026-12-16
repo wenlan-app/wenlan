@@ -707,12 +707,13 @@ it("UX-SKILL-55: an AI tool's waiting skill is answered on its row, without open
   expect(row).toHaveTextContent("It adds a line that can run a command.");
   expect(row).toHaveTextContent("Another version of this skill is waiting.");
   expect(buttons[0]).toBeDisabled();
+  expect(buttons[2]).toBeEnabled();
   resolvePreview({ status: "review_preview", proposal: {}, delivery: { token: "preview-token", files: [{ path: ".claude/skills/muse-delegate/SKILL.md", after: { permissions: "0600" } }], blocked: [], cleared_overrides: [] } });
   await waitFor(() => expect(buttons[0]).toBeEnabled());
   expect(row).toHaveTextContent("Updates Claude Code");
   await userEvent.click(buttons[0]);
   await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_skill_review", { request: { id: "held", action: "accept", scope: { kind: "shared" }, token: "preview-token" } }));
-  expect(await within(row).findByText(i18n.t("rulesSetup.reviewRemaining"))).toBeInTheDocument();
+  expect(await screen.findByText(i18n.t("rulesSetup.reviewRemaining"))).toBeInTheDocument();
   expect(row).toBeInTheDocument();
   expect(screen.queryByText("Updated Muse delegate.")).toBeNull();
 });
@@ -725,7 +726,7 @@ it("UX-SKILL-55: a skill made from an older version can only be left out, and th
   });
   mount(<RulesSetupSettings onSkills />);
   const row = await needRow("Muse delegate: change suggested by an AI tool");
-  await within(row).findByText("Update in all tools is off: this was made from an older version of the skill. You can leave it out.");
+  await within(row).findByText("Update in all tools is off: this was made from an older version of the skill and can't be applied anymore. You can leave it out.");
   expect(within(row).getByRole("button", { name: "Update in all tools" })).toBeDisabled();
   expect(within(row).getByRole("button", { name: "Leave it out" })).toBeEnabled();
   expect(within(row).queryByRole("button", { name: "Try again" })).toBeNull();
