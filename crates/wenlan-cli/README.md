@@ -1802,6 +1802,8 @@ Options:
 - `-t, --type <MEMORY_TYPE>`: Filter by memory type.
 - `--pending`: Only pending captures (not yet confirmed; what the MCP list_pending tool returns).
 - `--held`: Only memories on hold: an AI tool's note disagrees with them, so no AI tool is given them until you decide.
+- `--project <NAME>`: Only one project's memories, by the name --by-project shows.
+- `--by-project`: List your projects and how many memories each has.
 
 #### `wenlan memories show`
 
