@@ -8,7 +8,7 @@
 import { useEffect, useRef, useState } from "react";
 import { getVersion } from "@tauri-apps/api/app";
 import { useTranslation } from "react-i18next";
-import { ArrowLeft, ArrowSquareOut, ShieldCheck } from "@phosphor-icons/react";
+import { ArrowLeft, ArrowSquareOut, Brain, ShieldCheck } from "@phosphor-icons/react";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import { ICONS_SIDEBAR_WIDTH, type SidebarMode } from "../navigation/navigationPreferences";
 import { isWebBuild } from "../../../web/runtime";
@@ -154,12 +154,8 @@ export const SETTINGS_GROUPS: SettingsGroup[] = [
     id: "memories",
     labelKey: "settings.groups.memories.label",
     hintKey: "settings.groups.memories.hint",
-    icon: (
-      <svg aria-hidden="true" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">
-        <path d="M5 3h9l5 5v13H5z" />
-        <path d="M14 3v5h5M8 12h8M8 16h8" />
-      </svg>
-    ),
+    // The app's own mark for a memory (links, Activity), not a page.
+    icon: <Brain size={14} weight="regular" aria-hidden="true" focusable="false" />,
   },
   {
     id: "team",
