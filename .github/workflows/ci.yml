@@ -1346,7 +1346,10 @@ jobs:
         id: test-plan
         if: steps.release-proof.outputs.verified-release-merge != 'true' && steps.queue-proof.outputs.verified-release-merge != 'true'
         env:
-          CHANGED_FILES_JSON: ${{ steps.filter.outputs.impact_files }}
+          # A manual or release run plans the full suite whatever changed, and
+          # its inventory is every file in the repository: too long for one
+          # environment variable ("Argument list too long", 2026-12-16).
+          CHANGED_FILES_JSON: ${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push') && steps.filter.outputs.impact_files || '[]' }}
           CI_EVENT_NAME: ${{ github.event_name }}
         run: |
           cargo metadata --format-version 1 --locked --no-deps > "$RUNNER_TEMP/cargo-metadata.json"

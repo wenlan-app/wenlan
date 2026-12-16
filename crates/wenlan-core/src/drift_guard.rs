@@ -2492,7 +2492,7 @@ fn ci_routing_contract_violations(
         || !planner_run.contains("--changed-files-json \"$CHANGED_FILES_JSON\"")
         || !planner_run.contains("--event-name \"$CI_EVENT_NAME\"")
         || !planner_run.contains("--github-output \"$GITHUB_OUTPUT\"")
-        || changed_files != "${{ steps.filter.outputs.impact_files }}"
+        || changed_files != "${{ (github.event_name == 'pull_request' || github.event_name == 'merge_group' || github.event_name == 'push') && steps.filter.outputs.impact_files || '[]' }}"
         || event_name != "${{ github.event_name }}"
     {
         violations.push(
