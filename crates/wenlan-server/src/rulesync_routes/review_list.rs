@@ -344,6 +344,7 @@ pub(super) async fn list(
         queue
             .sent
             .extend(rulesync_registry::sent_edit_lines(&setup.data)?);
+        queue.set_aside = rulesync_registry::outdated_skill_lines(&setup.data)?;
         queue.sent.sort_by_key(|line| std::cmp::Reverse(line.at));
         // A skill the person removed, with Undo (UX-SKILL-42). A record
         // Wenlan cannot read hides the lines, not the list.
@@ -490,6 +491,7 @@ pub(super) fn local_queue(setup: &Setup) -> Result<RulesReviewList> {
         updated: Vec::new(),
         shared_lines: Vec::new(),
         sent: Vec::new(),
+        set_aside: Vec::new(),
         applied: Vec::new(),
         removed: Vec::new(),
     })

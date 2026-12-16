@@ -152,6 +152,7 @@ impl Record {
         WebSuggestionState {
             content_hash: self.content_hash.clone(),
             status: self.status,
+            told: None,
         }
     }
 }
@@ -234,12 +235,17 @@ pub(super) fn skill_states(setup: &Setup) -> Result<BTreeMap<String, WebSuggesti
         return Ok(BTreeMap::new());
     }
     let live = crate::rulesync_registry::skill_proposal_ids(&setup.data)?;
+    let outdated = crate::rulesync_registry::outdated_web_ids(&setup.data)?;
     Ok(records
         .iter()
         .filter_map(|(key, record)| {
             let name = key.strip_prefix(SKILL_KEY_PREFIX)?;
-            let shown =
-                record.status != WebSuggestionStatus::Pending || live.contains(&record.card_id);
+            if record.status == WebSuggestionStatus::Pending && outdated.contains(&record.card_id) {
+                let mut state = record.state();
+                state.told = Some("The saved skill changed after your suggestion, so Wenlan set it aside. Read the skill again and suggest anew.".into());
+                return Some((name.to_owned(), state));
+            }
+            let shown = record.status != WebSuggestionStatus::Pending || live.contains(&record.card_id);
             shown.then(|| (name.to_owned(), record.state()))
         })
         .collect())
@@ -809,12 +815,25 @@ pub(super) fn suggest_on(
         .lock()
         .unwrap_or_else(|error| error.into_inner());
     let (mut records, seen) = load(setup)?;
+    // Read before the waiting cards: one set aside in between then counts as
+    // gone, never as still waiting.
+    let outdated = crate::rulesync_registry::outdated_web_ids(&setup.data)?;
     let live = LiveCards::read(setup)?;
-    // A pending record whose card is gone answers nothing: drop it.
-    records.retain(|key, record| live.keeps(key, record));
+    let earlier_outdated = records
+        .get(&key)
+        .is_some_and(|record| record.app == app && outdated.contains(&record.card_id));
+    // A pending record whose card is gone answers nothing: drop it, unless
+    // its app is still to be told, or it holds a text the person turned down.
+    records.retain(|key, record| {
+        live.keeps(key, record)
+            || outdated.contains(&record.card_id)
+            || (key != RULES_KEY && !record.declined.is_empty())
+    });
     if let Some(existing) = records.get(&key) {
         match existing.status {
-            WebSuggestionStatus::Pending if existing.content_hash == hash => {
+            WebSuggestionStatus::Pending
+                if existing.content_hash == hash && live.keeps(&key, existing) =>
+            {
                 return Ok(WebSuggestResponse {
                     content_hash: existing.content_hash.clone(),
                     status: existing.status,
@@ -981,6 +1000,9 @@ pub(super) fn suggest_on(
             }
             Err(_) => {}
         }
+    }
+    if earlier_outdated {
+        told.get_or_insert_with(String::new).push_str(" Your earlier suggestion was outdated and set aside. Check that you read the current skill.");
     }
     Ok(WebSuggestResponse {
         content_hash: hash,

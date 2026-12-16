@@ -246,6 +246,7 @@ fn ux_skill_36_a_rules_suggestion_waits_without_expiry_and_reads_show_only_its_a
         Some(WebSuggestionState {
             content_hash: response.content_hash.clone(),
             status: WebSuggestionStatus::Pending,
+            told: None,
         })
     );
 
@@ -286,6 +287,7 @@ fn ux_skill_36_a_declined_rules_suggestion_is_not_sent_again() {
         Some(WebSuggestionState {
             content_hash: first.content_hash.clone(),
             status: WebSuggestionStatus::Declined,
+            told: None,
         })
     );
     assert_eq!(refusal(web.rules(&block, &base)), WebRefusal::DECLINED);
@@ -540,6 +542,7 @@ fn ux_skill_36_a_rules_edit_against_an_older_version_keeps_wenlans_newer_lines()
         Some(WebSuggestionState {
             content_hash: content_hash(muse),
             status: WebSuggestionStatus::Accepted,
+            told: None,
         })
     );
 }
@@ -728,6 +731,7 @@ fn ux_skill_36_a_skill_suggestion_shows_its_diff_and_tools_and_records_the_answe
         Some(WebSuggestionState {
             content_hash: response.content_hash.clone(),
             status: WebSuggestionStatus::Pending,
+            told: None,
         })
     );
 
@@ -766,6 +770,7 @@ fn ux_skill_36_a_skill_suggestion_shows_its_diff_and_tools_and_records_the_answe
         Some(WebSuggestionState {
             content_hash: next.content_hash,
             status: WebSuggestionStatus::Declined,
+            told: None,
         })
     );
     assert_eq!(
@@ -1146,4 +1151,85 @@ fn ux_skill_36_an_undone_text_the_record_forgot_is_refused_not_filed() {
     );
     assert!(pending_page_plans(web.setup()).unwrap().is_empty());
     assert_eq!(web.shared().text, back.text);
+}
+
+#[test]
+fn ux_skill_50_an_outdated_suggestion_is_set_aside_and_told_once() {
+    let web = Web::new();
+    let before = files(&[("SKILL.md", &notes("Original."))]);
+    web.keep("notes", &before);
+    let suggestion = notes("A suggested change.");
+    let card = web
+        .skill("notes", &suggestion, &files_version(&before))
+        .unwrap();
+    assert_eq!(web.proposals().len(), 1);
+    let current = files(&[("SKILL.md", &notes("Saved later."))]);
+    web.keep("notes", &current);
+    assert!(web.proposals().is_empty());
+    let lines = crate::rulesync_registry::outdated_skill_lines(&web.setup().data).unwrap();
+    assert_eq!(lines.len(), 1);
+    assert_eq!((&*lines[0].name, lines[0].count), ("notes", 1));
+    assert_eq!(
+        lines,
+        crate::rulesync_registry::outdated_skill_lines(&web.setup().data).unwrap()
+    );
+    let state = web.skill_state("notes").unwrap();
+    assert_eq!(state.status, WebSuggestionStatus::Pending);
+    assert!(state.told.unwrap().contains("Read the skill again"));
+    let other = withdraw_on(web.setup(), "Other", &["notes".into()]).unwrap();
+    assert!(other.outdated.is_empty());
+    let own = withdraw_on(web.setup(), APP, &["notes".into()]).unwrap();
+    assert_eq!(own.outdated, ["notes"]);
+    let stored: serde_json::Value =
+        serde_json::from_slice(&fs::read(web.setup().data.join("skills.json")).unwrap()).unwrap();
+    assert!(stored["state"]["declined"]
+        .as_array()
+        .is_none_or(Vec::is_empty));
+    let again = web
+        .skill("notes", &suggestion, &files_version(&current))
+        .unwrap();
+    assert!(!again.duplicate);
+    assert_ne!(card.card_id, again.card_id);
+    assert!(again
+        .told
+        .unwrap()
+        .contains("earlier suggestion was outdated"));
+    // The saved skill goes back to what the first suggestion was made from:
+    // sent again, it waits like any other.
+    web.keep("notes", &before);
+    let back = web
+        .skill("notes", &suggestion, &files_version(&before))
+        .unwrap();
+    assert_eq!((back.duplicate, &back.card_id), (false, &card.card_id));
+    assert_eq!(web.skill_state("notes").unwrap().told, None);
+    assert_eq!(web.proposals().len(), 1);
+}
+
+#[test]
+fn ux_skill_50_a_suggestion_still_accepted_with_base_changed_keeps_waiting() {
+    let web = Web::new();
+    let older = files(&[("SKILL.md", &notes("Before."))]);
+    web.keep("notes", &older);
+    let current = files(&[("SKILL.md", &notes("Current."))]);
+    web.keep("notes", &current);
+    let response = web
+        .skill("notes", &notes("Suggested."), &files_version(&older))
+        .unwrap();
+    assert!(response.base_changed);
+    assert_eq!(web.proposals().len(), 1);
+    let SaveSkillResult::ReviewPreview { delivery, .. } =
+        web.review(&response.card_id, SkillReviewAction::Preview, None)
+    else {
+        panic!("expected preview")
+    };
+    assert!(delivery.blocked.is_empty(), "{delivery:?}");
+    assert!(matches!(
+        web.review(
+            &response.card_id,
+            SkillReviewAction::Accept,
+            Some(delivery.token)
+        ),
+        SaveSkillResult::Saved { .. }
+    ));
+    assert!(web.proposals().is_empty());
 }

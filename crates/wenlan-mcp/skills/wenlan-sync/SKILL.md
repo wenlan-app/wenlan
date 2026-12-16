@@ -64,6 +64,9 @@ not what this skill describes, stop and tell the person. Change nothing.
      write Wenlan's text, the pristine copy and the new version. Else nothing.
    - **Copy edited here** (differs from pristine):
      - `suggested` equals `last_suggestion.content_hash`:
+       - `pending` with a `told` line: Wenlan set it aside because the saved
+         skill changed. Nobody said no. Set `suggested: null` and follow
+         "Otherwise" below.
        - `pending`: the person has not answered. Keep this app's copy.
        - `accepted`: write Wenlan's current text, the pristine copy and the new
          version; set `suggested: null`.

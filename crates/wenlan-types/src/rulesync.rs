@@ -716,6 +716,10 @@ pub struct RulesReviewList {
     /// itself. They need nothing from the person; each can be undone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sent: Vec<ToolChangeSentLine>,
+    /// AI suggestions Wenlan set aside because the saved skill changed after
+    /// them (UX-SKILL-50): told once, nothing to answer.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub set_aside: Vec<SkillSetAsideLine>,
     /// Rules Wenlan added to, or took out of, the person's tools by itself
     /// (UX-SKILL-51, UX-SKILL-52). One quiet line each, never a row and
     /// never counted with what needs the person; each can be undone.
@@ -728,6 +732,14 @@ pub struct RulesReviewList {
     /// itself. They need nothing from the person; each can be undone.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub shared_lines: Vec<RuleLinesSharedLine>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkillSetAsideLine {
+    /// Another one when more are set aside.
+    pub id: String,
+    pub name: String,
+    pub count: usize,
 }
 
 /// `<name> removed from <tools>`, with Undo.

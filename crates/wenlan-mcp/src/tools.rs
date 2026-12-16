@@ -9088,7 +9088,13 @@ impl WenlanMcpServer {
         // (UX-CHAT-20).
         let mut saved = false;
         match typed_structured::<wenlan_types::rulesync_skill::SaveSkillResult>(&result) {
-            Some(wenlan_types::rulesync_skill::SaveSkillResult::Proposed { proposal }) => {
+            Some(wenlan_types::rulesync_skill::SaveSkillResult::Proposed {
+                proposal,
+                outdated,
+            }) => {
+                if outdated {
+                    result.content.push(ContentBlock::text("Your earlier suggestion was outdated and set aside. Check that you read the current skill."));
+                }
                 if let Some(answer) = self.ask_about_proposed_skill(&peer, &proposal.id).await {
                     saved = answer == Ok(rule_answer_tool::SKILL_SAVED);
                     let (Ok(words) | Err(words)) = answer;
@@ -9114,7 +9120,14 @@ impl WenlanMcpServer {
             // A plain change to a skill the person already keeps went on to
             // their tools by itself (UX-SKILL-50).
             // The daemon says what happened: sent on, or already the same.
-            Some(wenlan_types::rulesync_skill::SaveSkillResult::Saved { delivery, .. }) => {
+            Some(wenlan_types::rulesync_skill::SaveSkillResult::Saved {
+                delivery,
+                outdated,
+                ..
+            }) => {
+                if outdated {
+                    result.content.push(ContentBlock::text("Your earlier suggestion was outdated and set aside. Check that you read the current skill."));
+                }
                 saved = true;
                 let said = delivery
                     .map(|report| report.message)
@@ -9136,6 +9149,10 @@ impl WenlanMcpServer {
                     } else {
                         ": only this one waits now."
                     }
+                ),
+                Ok(done) if !done.outdated.is_empty() => format!(
+                    "Your earlier suggestion for {} was outdated, so Wenlan had already set it aside.",
+                    done.outdated.join(", ")
                 ),
                 Ok(_) => "None of the skills in replaces had a suggestion of yours waiting.".into(),
                 Err(said) => said,
@@ -9189,6 +9206,9 @@ impl WenlanMcpServer {
                 let mut said: Vec<String> = Vec::new();
                 if !done.withdrawn.is_empty() {
                     said.push(format!("Took back: {}.", done.withdrawn.join(", ")));
+                }
+                if !done.outdated.is_empty() {
+                    said.push(format!("Your suggestion for {} was outdated because the saved skill changed, so Wenlan set it aside. Read the skill again and suggest anew.", done.outdated.join(", ")));
                 }
                 if !done.not_waiting.is_empty() {
                     said.push(format!(

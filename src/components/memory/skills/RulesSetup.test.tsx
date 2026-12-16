@@ -102,6 +102,7 @@ beforeEach(async () => {
   mock.mockReset();
   web.on = false;
   window.localStorage.removeItem("wenlan.rules-setup-diff-view");
+  window.localStorage.removeItem("wenlan-rules-applied-seen");
   await i18n.changeLanguage("en");
 });
 
@@ -716,6 +717,28 @@ it("UX-SKILL-55: an AI tool's waiting skill is answered on its row, without open
   expect(await screen.findByText(i18n.t("rulesSetup.reviewRemaining"))).toBeInTheDocument();
   expect(row).toBeInTheDocument();
   expect(screen.queryByText("Updated Muse delegate.")).toBeNull();
+});
+
+it("UX-SKILL-50: an outdated suggestion set aside is told once", async () => {
+  const review = {
+    items: [], review_tools: {},
+    set_aside: [
+      { id: "set-aside-one", name: "muse-delegate", count: 1 },
+      { id: "set-aside-two", name: "release-notes", count: 3 },
+    ],
+  };
+  mock.mockImplementation(async (command) => command === "rules_setup_status" ? status
+    : command === "rules_setup_review_list" ? review : undefined);
+
+  mount(<RulesSetupSettings onSkills />);
+  expect(await screen.findByText("Wenlan set aside an outdated suggestion for Muse delegate.")).toBeInTheDocument();
+  expect(screen.getByText("Wenlan set aside 3 outdated suggestions for Release notes.")).toBeInTheDocument();
+  cleanup();
+
+  review.set_aside.push({ id: "set-aside-three", name: "brand-kit", count: 1 });
+  mount(<RulesSetupSettings onSkills />);
+  expect(await screen.findByText("Wenlan set aside an outdated suggestion for Brand kit.")).toBeInTheDocument();
+  expect(screen.queryByText(/Muse delegate|Release notes/)).toBeNull();
 });
 
 it("UX-SKILL-55: a skill made from an older version can only be left out, and the row says why", async () => {
