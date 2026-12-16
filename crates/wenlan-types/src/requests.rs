@@ -103,6 +103,13 @@ pub struct SearchMemoryRequest {
     pub rerank: bool,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum NotedBy {
+    Several,
+    Only(String),
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ListMemoriesRequest {
     #[serde(default)]
@@ -116,6 +123,8 @@ pub struct ListMemoriesRequest {
     /// Only memories on hold (UX-MEM-7).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub held: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub noted_by: Option<NotedBy>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -1291,6 +1300,7 @@ mod list_memories_confirmed_test {
             limit: 20,
             confirmed: Some(false),
             held: false,
+            noted_by: None,
         };
         let s = serde_json::to_string(&req).unwrap();
         assert!(s.contains("\"confirmed\":false"), "got: {s}");
@@ -1304,6 +1314,7 @@ mod list_memories_confirmed_test {
             limit: 20,
             confirmed: None,
             held: false,
+            noted_by: None,
         };
         let s = serde_json::to_string(&req).unwrap();
         assert!(!s.contains("confirmed"), "got: {s}");

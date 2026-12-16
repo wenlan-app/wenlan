@@ -152,3 +152,26 @@ pub struct AiMemoryToolUndo {
     /// Following as it stands now.
     pub import: Option<AiMemoryImportSummary>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMemorySources {
+    pub tools: Vec<AiMemorySourceTool>,
+    pub memories: std::collections::BTreeMap<String, Vec<String>>,
+    pub both: usize,
+    pub held: usize,
+    pub left_out: Vec<AiMemoryLeftOut>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMemorySourceTool {
+    pub tool: String,
+    pub tool_name: String,
+    pub folder: String,
+    pub only: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AiMemoryLeftOut {
+    pub reason: String,
+    pub notes: usize,
+}

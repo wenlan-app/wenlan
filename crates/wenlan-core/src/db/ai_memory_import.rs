@@ -8,7 +8,7 @@
 //! per memory (keyed by [`crate::ai_memory_import::memory_key`]); the row's
 //! `content_hash` column holds the [`Decided`] outcome as JSON.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use super::MemoryDB;
 use crate::ai_memory_import::{ImportCounts, MemoryTool};
@@ -119,6 +119,102 @@ pub struct LedgerRow {
     /// memory is the record); the row is kept so Undo still finds the point
     /// and the memory coming back is known, not new.
     pub gone: bool,
+}
+
+/// Tool sources for each memory, including notes that have since gone away.
+pub fn ai_memory_sources(rows: &[LedgerRow]) -> BTreeMap<String, BTreeSet<String>> {
+    let mut sources = BTreeMap::<String, BTreeSet<String>>::new();
+    for row in rows {
+        let id = match &row.decided {
+            Decided::Point { id, .. } | Decided::Same { id } => id,
+            _ => continue,
+        };
+        if let Some(tool) = crate::ai_memory_import::key_tool(&row.key) {
+            sources
+                .entry(id.clone())
+                .or_default()
+                .insert(tool.as_str().into());
+        }
+    }
+    sources
+}
+
+pub fn ai_memory_left_out(
+    rows: &[LedgerRow],
+) -> Vec<wenlan_types::ai_memory_import::AiMemoryLeftOut> {
+    let mut counts = BTreeMap::<&str, usize>::new();
+    for row in rows.iter().filter(|row| !row.gone) {
+        let reason = match row.decided {
+            Decided::NotKnowledge => Some("not_knowledge"),
+            Decided::Sensitive => Some("sensitive"),
+            Decided::Already => Some("already"),
+            Decided::Echo { .. } => Some("echo"),
+            Decided::Refused => Some("refused"),
+            _ => None,
+        };
+        if let Some(reason) = reason {
+            *counts.entry(reason).or_default() += 1;
+        }
+    }
+    counts
+        .into_iter()
+        .map(
+            |(reason, notes)| wenlan_types::ai_memory_import::AiMemoryLeftOut {
+                reason: reason.into(),
+                notes,
+            },
+        )
+        .collect()
+}
+
+#[cfg(test)]
+mod sources_tests {
+    use super::*;
+    #[test]
+    fn ai_memory_sources_and_left_out_include_gone_sources_only() {
+        let row = |tool: &str, decided, gone| LedgerRow {
+            key: format!("{tool}\tkey"),
+            file: "file".into(),
+            decided,
+            gone,
+        };
+        let rows = vec![
+            row(
+                "codex",
+                Decided::Point {
+                    id: "one".into(),
+                    hash: "h".into(),
+                },
+                false,
+            ),
+            row("claude-code", Decided::Same { id: "one".into() }, true),
+            row("codex", Decided::Echo { id: "one".into() }, false),
+            row("codex", Decided::NotKnowledge, false),
+            row("codex", Decided::Sensitive, false),
+            row("codex", Decided::Sensitive, true),
+        ];
+        let sources = ai_memory_sources(&rows);
+        assert_eq!(
+            sources["one"],
+            ["claude-code".to_string(), "codex".to_string()]
+                .into_iter()
+                .collect()
+        );
+        let counts = ai_memory_left_out(&rows);
+        assert_eq!(
+            counts
+                .into_iter()
+                .map(|v| (v.reason, v.notes))
+                .collect::<BTreeMap<_, _>>(),
+            [
+                ("echo".into(), 1),
+                ("not_knowledge".into(), 1),
+                ("sensitive".into(), 1)
+            ]
+            .into_iter()
+            .collect()
+        );
+    }
 }
 
 #[derive(serde::Serialize, serde::Deserialize)]
@@ -471,7 +567,7 @@ impl MemoryDB {
         for row in changed {
             self.set_ai_memory_gone(&row, row.gone).await?;
         }
-        Ok(taken)
+        Ok(taken.len())
     }
 
     /// The rows of `rows` whose point is no longer as following wrote it:
@@ -543,6 +639,15 @@ impl MemoryDB {
         for row in mine.iter().filter(|row| !changed.contains(&row.key)) {
             self.drop_ai_memory_decided(&row.key).await?;
         }
+        // A point another tool's note agreed or disagreed with is now gone,
+        // so that note is read again on the next pass, not trusted as known.
+        for row in others.iter().filter(|row| {
+            matches!(&row.decided,
+                Decided::Same { id } | Decided::Conflict { held: Some(id), .. }
+                    if taken.contains(id))
+        }) {
+            self.drop_ai_memory_decided(&row.key).await?;
+        }
         // A hold this tool's note made and another tool's note keeps: its
         // reason may still name this tool, so it names the one left.
         for row in &mine {
@@ -582,7 +687,7 @@ impl MemoryDB {
         for id in held {
             self.release_hold(&id).await?;
         }
-        Ok(Some(taken))
+        Ok(Some(taken.len()))
     }
 
     /// Follow a tool the person stopped following again. Returns following
@@ -609,7 +714,7 @@ impl MemoryDB {
         &self,
         rows: &[LedgerRow],
         keep_held: &[String],
-    ) -> Result<usize, WenlanError> {
+    ) -> Result<Vec<String>, WenlanError> {
         for row in rows {
             if let Decided::Conflict { held: Some(id), .. } = &row.decided {
                 if !keep_held.contains(id) {
@@ -684,14 +789,14 @@ impl MemoryDB {
     pub async fn forget_ai_memory_rows(
         &self,
         points: &[(String, String)],
-    ) -> Result<usize, WenlanError> {
-        let mut forgotten = 0;
+    ) -> Result<Vec<String>, WenlanError> {
+        let mut forgotten = Vec::new();
         for (id, hash) in points {
             if self.ai_memory_point(id, hash).await? != PointState::Untouched {
                 continue;
             }
             self.delete_by_source_id("memory", id).await?;
-            forgotten += 1;
+            forgotten.push(id.clone());
         }
         Ok(forgotten)
     }

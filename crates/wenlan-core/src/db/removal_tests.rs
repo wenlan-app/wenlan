@@ -182,6 +182,7 @@ async fn listed(db: &MemoryDB, confirmed: Option<bool>) -> bool {
         &ReadScope::Global,
         confirmed,
         false,
+        None,
         50,
     )
     .await

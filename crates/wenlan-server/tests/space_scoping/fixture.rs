@@ -110,6 +110,17 @@ impl ScopeFixture {
         header_space: Option<&str>,
     ) -> Response<Body> {
         let mut builder = Request::builder().method(method).uri(uri);
+        if uri.ends_with("/notes") || uri == "/api/memory/noted-by" {
+            builder = builder
+                .header(
+                    wenlan_types::requests::CALLER_HEADER,
+                    wenlan_types::requests::PERSON_CALLER_VALUE,
+                )
+                .header(
+                    wenlan_types::requests::PERSON_KEY_HEADER,
+                    super::super::common::person_key(),
+                );
+        }
         if let Some(space) = header_space {
             builder = builder.header("x-wenlan-space", space);
         }

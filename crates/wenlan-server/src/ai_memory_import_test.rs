@@ -2714,6 +2714,29 @@ async fn ux_mem_9_undo_for_one_tool_leaves_the_others_followed() {
     }])
     .await
     .unwrap();
+    // Claude Code has its own notes on them: one says the same as each of
+    // Codex's points, one disagrees with the point that is taken back.
+    let shared = memory_in("shared.md", "Lore shares this rule about borrowed code.");
+    let differs = memory_in("differs.md", "Lore has another rule about borrowed code.");
+    let key = wenlan_core::ai_memory_import::memory_key;
+    for (key, id) in [
+        (key(&shared).as_str(), &codex_points[1]),
+        ("claude-code\tunrelated", &codex_points[0]),
+    ] {
+        let same = serde_json::json!({"f": "shared.md", "o": "same", "id": id});
+        db.upsert_sync_state("ai-memory", key, 0, &same.to_string())
+            .await
+            .unwrap();
+    }
+    db.hold_ai_memory_conflict(
+        &key(&differs),
+        "differs.md",
+        &codex_points[1],
+        "differs",
+        100,
+    )
+    .await
+    .unwrap();
 
     assert_eq!(
         db.undo_ai_memory_tool(MemoryTool::Codex).await.unwrap(),
@@ -2731,6 +2754,11 @@ async fn ux_mem_9_undo_for_one_tool_leaves_the_others_followed() {
         .await
         .unwrap()
         .is_none());
+    let ledger = db.ai_memory_ledger().await.unwrap();
+    assert!(ledger
+        .iter()
+        .all(|row| row.key != key(&shared) && row.key != key(&differs)));
+    assert!(ledger.iter().any(|row| row.key == "claude-code\tunrelated"));
     let claude = point_of(&db, &found[0].text).await.unwrap();
     assert!(db.get_memory_detail(&claude).await.unwrap().is_some());
     assert!(
@@ -2756,19 +2784,25 @@ async fn ux_mem_9_undo_for_one_tool_leaves_the_others_followed() {
         vec![("claude-code".to_string(), 1)]
     );
 
-    // Following goes on for Claude Code only.
+    // Following goes on for Claude Code only, and its own notes on the
+    // point taken back come in.
+    found.extend([shared.clone(), differs.clone()]);
     let judge = Judge::new(false);
     let keep = keep_from(&db, 100);
     let pass = follow(&db, Some(judge.as_ref()), &keep, seen(found.clone()))
         .await
         .unwrap();
-    assert!(keep.2.lock().unwrap().is_empty(), "Codex is not read again");
+    for note in [&shared, &differs] {
+        let id = point_for(&db, note).await;
+        assert!(db.get_memory_detail(&id).await.unwrap().is_some());
+    }
+    assert_eq!(keep.2.lock().unwrap().len(), 2, "Codex is not read again");
     assert!(
         pass.by_tool.iter().all(|(tool, _)| tool != "codex"),
         "a stopped tool does not look read: {:?}",
         pass.by_tool
     );
-    assert_eq!(keep_prompt_lines(&judge), 0);
+    assert_eq!(keep_prompt_lines(&judge), 2);
 
     // Followed again, Codex starts over, except for the memory the person
     // edited: it is theirs and is not read as new.
@@ -3946,12 +3980,14 @@ async fn ux_mem_7_the_persons_search_finds_held_memories_and_ai_tools_never_do()
     let held_only = crate::memory_routes::handle_list_memories(
         axum::extract::State(state),
         crate::space_header::SpaceHeader(None),
+        axum::http::HeaderMap::new(),
         axum::Json(wenlan_types::requests::ListMemoriesRequest {
             memory_type: None,
             space: None,
             limit: 20,
             confirmed: None,
             held: true,
+            noted_by: None,
         }),
     )
     .await

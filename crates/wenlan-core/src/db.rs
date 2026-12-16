@@ -37970,12 +37970,13 @@ impl MemoryDB {
         confirmed: Option<bool>,
         limit: usize,
     ) -> Result<Vec<IndexedFileInfo>, WenlanError> {
-        self.list_filtered_held_scoped(source, memory_type, scope, confirmed, false, limit)
+        self.list_filtered_held_scoped(source, memory_type, scope, confirmed, false, None, limit)
             .await
     }
 
     /// As [`Self::list_filtered_confirmed_scoped`]; with `held_only`, only
     /// memories on hold (UX-MEM-7), for the person to decide.
+    #[allow(clippy::too_many_arguments)]
     pub async fn list_filtered_held_scoped(
         &self,
         source: Option<&str>,
@@ -37983,6 +37984,7 @@ impl MemoryDB {
         scope: &ReadScope,
         confirmed: Option<bool>,
         held_only: bool,
+        source_ids: Option<&[String]>,
         limit: usize,
     ) -> Result<Vec<IndexedFileInfo>, WenlanError> {
         let conn = self.conn.lock().await;
@@ -37993,6 +37995,19 @@ impl MemoryDB {
         }
         let mut params: Vec<libsql::Value> = Vec::new();
         let mut idx = 1;
+
+        if let Some(ids) = source_ids {
+            conditions.push(format!(
+                "source_id IN (SELECT value FROM json_each(?{}))",
+                idx
+            ));
+            params.push(
+                serde_json::to_string(ids)
+                    .map_err(|e| WenlanError::Generic(e.to_string()))?
+                    .into(),
+            );
+            idx += 1;
+        }
 
         if let Some(s) = source {
             conditions.push(format!("source = ?{}", idx));
@@ -38074,7 +38089,9 @@ impl MemoryDB {
                     MAX(memory_type), MAX(space), MAX(source_agent),
                     MAX(CAST(confidence AS REAL)), MAX(confirmed), MAX(pinned),
                     MAX(created_at) as created_at,
-                    COALESCE(MAX(authored_content), MAX(content)) as content,
+                    COALESCE(MAX(authored_content),
+                        MAX(CASE WHEN chunk_index = 0 THEN content END),
+                        MAX(content)) as content,
                     {is_archived} AS is_archived,
                     MAX(CASE WHEN semantic_unit = '{chat_turn}' THEN 1 ELSE 0 END)
                         AS conversation_text, MAX(held_reason) AS on_hold

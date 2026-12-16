@@ -94,6 +94,8 @@ pub async fn unknown_selectors_are_rejected() {
         ),
         ("/api/memory/record/detail", "/api/memory/{id}/detail"),
         ("/api/memory/record/whole", "/api/memory/{id}/whole"),
+        ("/api/memory/record/notes", "/api/memory/{id}/notes"),
+        ("/api/memory/noted-by", "/api/memory/noted-by"),
         ("/api/memory/by-ids?ids=record", "/api/memory/by-ids"),
         ("/api/memory/record/versions", "/api/memory/{id}/versions"),
         ("/api/decisions", "/api/decisions"),
@@ -194,6 +196,10 @@ pub async fn direct_routes_do_not_disclose_mismatched_ids() {
         (
             "/api/memory/personal-record/whole",
             "/api/memory/missing/whole",
+        ),
+        (
+            "/api/memory/personal-record/notes",
+            "/api/memory/missing/notes",
         ),
         (
             "/api/memory/detail-collision/detail",
@@ -480,7 +486,7 @@ pub async fn history_and_chunk_source_priority_are_scoped() {
 
 pub fn registry_matches_catalog() {
     super::case_runner::assert_wave_2_records_catalog_contract();
-    assert_eq!(WAVE_2_RECORDS.len(), 15);
+    assert_eq!(WAVE_2_RECORDS.len(), 17);
 }
 
 /// The rules reader and borrowing record both resolve one Space from the

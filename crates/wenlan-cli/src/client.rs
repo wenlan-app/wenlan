@@ -2993,6 +2993,7 @@ fn build_list_request(
         limit: limit.unwrap_or(100),
         confirmed,
         held,
+        noted_by: None,
     }
 }
 

@@ -14,6 +14,8 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route("/api/capture-stats", get(handle_capture_stats))
         .route("/api/memory/{id}/detail", get(handle_get_memory_detail))
         .route("/api/memory/{id}/whole", get(handle_get_memory_whole))
+        .route("/api/memory/{id}/notes", get(handle_get_memory_notes))
+        .route("/api/memory/noted-by", get(handle_get_ai_memory_sources))
         .route("/api/memory/by-ids", get(handle_get_memories_by_ids))
 }
 
@@ -68,9 +70,8 @@ pub async fn handle_get_memory_whole(
     headers: axum::http::HeaderMap,
     Path(id): Path<String>,
 ) -> Result<Json<wenlan_types::responses::MemoryWholeResponse>, ServerError> {
-    use wenlan_core::ai_memory_import::{key_tool, original_note, OriginalNote};
     use wenlan_core::db::ai_memory_import::Decided;
-    use wenlan_types::responses::{MemoryWholeResponse, ToolNote, ToolNoteState};
+    use wenlan_types::responses::MemoryWholeResponse;
 
     let db = {
         let s = state.read().await;
@@ -99,37 +100,221 @@ pub async fn handle_get_memory_whole(
         .map_err(|e| ServerError::Internal(e.to_string()))?
         .into_iter()
         .find(|row| matches!(&row.decided, Decided::Point { id: point_id, .. } if point_id == &id));
-    let note = if let Some((row, tool)) =
-        row.and_then(|row| key_tool(&row.key).map(|tool| (row, tool)))
-    {
-        let key = row.key;
-        let file = row.file;
-        let path = std::path::PathBuf::from(&file);
-        let result = tokio::task::spawn_blocking(move || {
-            let roots = wenlan_types::session_context::TranscriptRoots::from_env(dirs::home_dir());
-            original_note(&roots, &key, &path)
-        })
-        .await
-        .map_err(|e| ServerError::Internal(e.to_string()))?;
-        let state = match result {
-            OriginalNote::Whole(text) => ToolNoteState::Whole { text },
-            OriginalNote::Changed => ToolNoteState::Changed,
-            OriginalNote::Gone => ToolNoteState::Gone,
-            OriginalNote::Refused => ToolNoteState::Refused,
-        };
-        Some(ToolNote {
-            tool: tool.as_str().into(),
-            tool_name: tool.display_name().into(),
-            file,
-            state,
-        })
-    } else {
-        None
+    let note = match row {
+        Some(row) => tool_note(row).await?,
+        None => None,
     };
     Ok(Json(MemoryWholeResponse {
         memory: Some(memory),
         on_hold: None,
         note,
+    }))
+}
+
+pub(crate) fn require_person(headers: &axum::http::HeaderMap) -> Result<(), ServerError> {
+    if !crate::memory_routes::caller_is_person(headers) {
+        return Err(ServerError::ValidationError("Only you can view your tools' notes. Open Wenlan with `wenlan open` in your own terminal.".into()));
+    }
+    Ok(())
+}
+
+async fn tool_note(
+    row: wenlan_core::db::ai_memory_import::LedgerRow,
+) -> Result<Option<wenlan_types::responses::ToolNote>, ServerError> {
+    use wenlan_core::ai_memory_import::{key_tool, original_note, OriginalNote};
+    use wenlan_types::responses::{ToolNote, ToolNoteState};
+    let Some(tool) = key_tool(&row.key) else {
+        return Ok(None);
+    };
+    let file = row.file;
+    let path = std::path::PathBuf::from(&file);
+    let result = tokio::task::spawn_blocking(move || {
+        let roots = wenlan_types::session_context::TranscriptRoots::from_env(dirs::home_dir());
+        original_note(&roots, &row.key, &path)
+    })
+    .await
+    .map_err(|e| ServerError::Internal(e.to_string()))?;
+    let state = match result {
+        OriginalNote::Whole(text) => ToolNoteState::Whole { text },
+        OriginalNote::Changed => ToolNoteState::Changed,
+        OriginalNote::Gone => ToolNoteState::Gone,
+        OriginalNote::Refused => ToolNoteState::Refused,
+    };
+    Ok(Some(ToolNote {
+        tool: tool.as_str().into(),
+        tool_name: tool.display_name().into(),
+        file,
+        state,
+    }))
+}
+
+pub async fn handle_get_memory_notes(
+    State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    headers: axum::http::HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<wenlan_types::responses::MemoryNotesResponse>, ServerError> {
+    use wenlan_core::db::ai_memory_import::Decided;
+    use wenlan_types::responses::{MemoryNote, MemoryNotesResponse};
+    require_person(&headers)?;
+    let db = {
+        state
+            .read()
+            .await
+            .db
+            .clone()
+            .ok_or(ServerError::DbNotInitialized)?
+    };
+    let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    db.get_memory_detail_scoped(&id, &scope)
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?
+        .ok_or_else(|| ServerError::NotFound("memory not found".into()))?;
+    let rows = db
+        .ai_memory_ledger()
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?;
+    let mut notes = Vec::new();
+    for row in &rows {
+        let copied = match &row.decided {
+            Decided::Point { id: target, .. } if target == &id => true,
+            Decided::Same { id: target } if target == &id => false,
+            _ => continue,
+        };
+        if row.gone && rows.iter().any(|live| {
+            !live.gone
+                && live.file == row.file
+                && wenlan_core::ai_memory_import::key_tool(&live.key)
+                    == wenlan_core::ai_memory_import::key_tool(&row.key)
+                && matches!(&live.decided, Decided::Point { id: target, .. } | Decided::Same { id: target } if target == &id)
+        }) {
+            continue;
+        }
+        if let Some(note) = tool_note(row.clone()).await? {
+            notes.push(MemoryNote { note, copied });
+        }
+    }
+    notes.sort_by(|a, b| {
+        b.copied
+            .cmp(&a.copied)
+            .then(a.note.tool.cmp(&b.note.tool))
+            .then(a.note.file.cmp(&b.note.file))
+    });
+    Ok(Json(MemoryNotesResponse { notes }))
+}
+
+pub async fn handle_get_ai_memory_sources(
+    State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    headers: axum::http::HeaderMap,
+) -> Result<Json<wenlan_types::ai_memory_import::AiMemorySources>, ServerError> {
+    use std::collections::BTreeMap;
+    use wenlan_core::db::ai_memory_import::{ai_memory_left_out, ai_memory_sources};
+    use wenlan_types::ai_memory_import::{AiMemorySourceTool, AiMemorySources};
+    require_person(&headers)?;
+    let db = {
+        state
+            .read()
+            .await
+            .db
+            .clone()
+            .ok_or(ServerError::DbNotInitialized)?
+    };
+    let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    let rows = db
+        .ai_memory_ledger()
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?;
+    let sources = ai_memory_sources(&rows);
+    let ids: Vec<_> = sources.keys().cloned().collect();
+    let list = db
+        .list_filtered_held_scoped(
+            Some("memory"),
+            None,
+            &scope,
+            None,
+            false,
+            Some(&ids),
+            i64::MAX as usize,
+        )
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?;
+    // A hold can sit on a memory no tool's note points at, so it is counted
+    // over every memory, as the On hold filter lists them.
+    let held = db
+        .list_filtered_held_scoped(
+            Some("memory"),
+            None,
+            &scope,
+            None,
+            true,
+            None,
+            i64::MAX as usize,
+        )
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))?
+        .len();
+    let memories: BTreeMap<String, Vec<String>> = list
+        .into_iter()
+        .filter_map(|item| {
+            sources
+                .get(&item.source_id)
+                .map(|tools| (item.source_id, tools.iter().cloned().collect()))
+        })
+        .collect();
+    let both = memories.values().filter(|v| v.len() >= 2).count();
+    let mut tools = BTreeMap::<String, (String, std::path::PathBuf)>::new();
+    let scoped = header_space.is_some();
+    let left_out = if scoped {
+        Vec::new()
+    } else {
+        ai_memory_left_out(&rows)
+    };
+    for row in rows.into_iter().filter(|row| {
+        !scoped
+            || match &row.decided {
+                wenlan_core::db::ai_memory_import::Decided::Point { id, .. }
+                | wenlan_core::db::ai_memory_import::Decided::Same { id } => {
+                    memories.contains_key(id)
+                }
+                _ => false,
+            }
+    }) {
+        if let Some(tool) = wenlan_core::ai_memory_import::key_tool(&row.key) {
+            let folder = std::path::Path::new(&row.file)
+                .parent()
+                .unwrap_or_else(|| std::path::Path::new(""));
+            let entry = tools
+                .entry(tool.as_str().into())
+                .or_insert_with(|| (tool.display_name().into(), folder.to_path_buf()));
+            while !folder.starts_with(&entry.1) {
+                if !entry.1.pop() {
+                    break;
+                }
+            }
+        }
+    }
+    let tools = tools
+        .into_iter()
+        .map(|(tool, (tool_name, folder))| {
+            let only = memories
+                .values()
+                .filter(|v| v.len() == 1 && v[0] == tool)
+                .count();
+            AiMemorySourceTool {
+                tool,
+                tool_name,
+                folder: folder.to_string_lossy().into_owned(),
+                only,
+            }
+        })
+        .collect();
+    Ok(Json(AiMemorySources {
+        tools,
+        memories,
+        both,
+        held,
+        left_out,
     }))
 }
 
