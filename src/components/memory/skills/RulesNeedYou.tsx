@@ -668,7 +668,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
         {summary && !agent && <p className="rules-need-sub rules-need-summary">{summary}</p>}
         {/* The changed-copy title names its source. Keep the list when it names additional tools. */}
         {(!proposal.changes || proposal.origin.kind !== "tool" || sameIn.length > 1) &&
-          <FitText className="rules-need-sub rules-need-why" texts={[proposal.origin.kind === "agent" ? skillSavedLines(t, proposal).join(t("rulesSetup.need.sentenceGap")) : t("rulesSetup.need.whySkillFrom", { tool })]} />}
+          <FitText className="rules-need-sub rules-need-why" texts={[proposal.origin.kind === "agent" ? skillSavedLines(t, proposal).filter((line) => !outdated || line !== t("rulesSetup.need.hold.skill_changed")).join(t("rulesSetup.need.sentenceGap")) : t("rulesSetup.need.whySkillFrom", { tool })]} />}
         {agent && proposal.base_conflict && <p className="rules-need-sub">{t("rulesSetup.need.skillConflict")}</p>}
         {consequences?.reaches.length ? <FitText className="rules-need-sub rules-need-effect" texts={agent ? consequences.reaches.slice(0, 1) : consequences.reaches} /> : null}
         {consequences?.lines.filter((line) => !agent || !each.includes(line)).map((line) => <p key={line} className="rules-need-sub rules-need-effect">{line}</p>)}

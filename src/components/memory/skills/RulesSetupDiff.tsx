@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { createContext, useContext, useState, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
 import { blockScalarText, isBlockScalarMarker, rulesSetupDiffParts, rulesSetupMessage } from "./rulesSetupText";
@@ -207,7 +207,7 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
       previous = undefined;
       continue;
     }
-    if (/^#{1,6}\s/u.test(raw) || /^(?:-{3,}|\*{3,}|_{3,})$/u.test(raw) || !raw) { previous = undefined; continue; }
+    if (/^#{1,6}\s/u.test(raw) || /^(?:-{3,}|\*{3,}|_{3,})$/u.test(raw) || /^\|[\s:|-]+\|$/u.test(raw) || !raw) { previous = undefined; continue; }
     const last = source[source.length - 1];
     if (previous && last && previous.change === row.change && previous.hunk === row.hunk && previous.file === row.file
       && !/^\s*(?:[-*+] |\d+[.)] |>|\|)/u.test(row.text)) {
@@ -215,7 +215,12 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
     } else source.push({ ...row });
     previous = row;
   }
-  const plainText = (text: string) => tidy(cleanPlainLine(removePlainPaths(text), true));
+  // A table row reads as its cells, never as raw pipes.
+  // Only a pipe outside code and not escaped ends a cell; an empty cell keeps its place.
+  const cells = (text: string) => !/^\s*\|.*\|\s*$/u.test(text) ? text
+    : (text.trim().slice(1, -1).match(/(?:`[^`]*`|\\.|[^|`\\]|`|\\)*/gu) ?? []).filter((cell, at, all) => cell || !all[at - 1])
+      .map((cell) => cell.trim().replace(/\\\|/gu, "|") || "—").join(" · ");
+  const plainText = (text: string) => tidy(cleanPlainLine(removePlainPaths(cells(text)), true));
   // A run of removed lines then a run of added lines in one hunk is an edit: pair each
   // removed line with the added line most like it, never two unrelated lines.
   for (let index = 0; index < source.length;) {
@@ -262,6 +267,62 @@ export function PlainInline({ text }: { readonly text: string }) {
     // A full-width colon needs no space after it.
     return <span key={index}>{label}{label.endsWith(":") ? " " : ""}<code className="rules-setup-inline-code">{part.slice(2, -1)}</code></span>;
   })}</>;
+}
+
+/** Past this many words on either side, a changed line shows only what changed in it. */
+const LONG_CHANGE = 30;
+const KEPT_AROUND = 6;
+type WordPart = { readonly kind: "same" | "added" | "removed" | "gap"; readonly text: string };
+
+/** Words, with a code span kept whole so a command is never split. */
+const words = (text: string) => text.match(/!?`[^`\n]+`\S*|\S+/gu) ?? [];
+/** Past this many word pairs the line keeps reading "old → new". */
+const MOST_PAIRS = 1_000_000;
+
+/** The words two versions of a line share, and the ones only one of them has. */
+export function wordChanges(before: string, after: string): WordPart[] {
+  const a = words(before);
+  const b = words(after);
+  const size = b.length + 1;
+  const table = new Uint16Array((a.length + 1) * size);
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) {
+    table[i * size + j] = a[i] === b[j] ? table[(i + 1) * size + j + 1] + 1 : Math.max(table[(i + 1) * size + j], table[i * size + j + 1]);
+  }
+  type Kind = "same" | "added" | "removed";
+  const parts: { kind: Kind; words: string[] }[] = [];
+  const push = (kind: Kind, word: string) => {
+    const last = parts[parts.length - 1];
+    if (last?.kind === kind) last.words.push(word); else parts.push({ kind, words: [word] });
+  };
+  let i = 0, j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { push("same", a[i]); i++; j++; }
+    else if (table[(i + 1) * size + j] >= table[i * size + j + 1]) push("removed", a[i++]);
+    else push("added", b[j++]);
+  }
+  while (i < a.length) push("removed", a[i++]);
+  while (j < b.length) push("added", b[j++]);
+  // Unchanged words far from any change are left out, so the change itself is what shows.
+  return parts.flatMap(({ kind, words: run }, at): WordPart[] => {
+    if (kind !== "same" || run.length <= KEPT_AROUND * 2) return [{ kind, text: run.join(" ") }];
+    const head = at === 0 ? [] : run.slice(0, KEPT_AROUND);
+    const tail = at === parts.length - 1 ? [] : run.slice(-KEPT_AROUND);
+    return [...(head.length ? [{ kind, text: head.join(" ") }] : []), { kind: "gap", text: "…" }, ...(tail.length ? [{ kind, text: tail.join(" ") }] : [])];
+  });
+}
+
+/** A changed line: short ones read "old → new"; a long one shows its changed words in place. */
+function ChangedLine({ row }: { readonly row: PlainRow }) {
+  const { t } = useTranslation();
+  const { before = "", after = "" } = row;
+  const parts = useMemo(() => {
+    const a = words(before).length, b = words(after).length;
+    return Math.max(a, b) <= LONG_CHANGE || a * b > MOST_PAIRS ? undefined : wordChanges(before, after);
+  }, [before, after]);
+  if (!parts) return <PlainInline text={row.text} />;
+  return <>{parts.map((part, index) => <span key={index}>{index > 0 && " "}
+    {part.kind === "removed" ? <del><PlainInline text={part.text} /></del> : part.kind === "added" ? <ins><PlainInline text={part.text} /></ins>
+      : part.kind === "gap" ? <span title={t("rulesSetup.diffSameLeftOut")} aria-label={t("rulesSetup.diffSameLeftOut")}>…</span> : <PlainInline text={part.text} />}</span>)}</>;
 }
 
 /** What Plain left out because it is code, so a script is never approved unseen. */
@@ -422,7 +483,7 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exac
               return <div key={kind} className="rules-setup-diff-group"><strong>{label}</strong><ul>{matching.map((row, index) => {
                 const name = "name" in row ? row.name : undefined;
                 return <li key={index} data-change={kind} data-whole={name ? true : undefined} dir="auto">
-                  {name ? <><s>{name}</s>{row.text.slice(name.length)}</> : <PlainInline text={row.text} />}</li>;
+                  {name ? <><s>{name}</s>{row.text.slice(name.length)}</> : kind === "changed" ? <ChangedLine row={row} /> : <PlainInline text={row.text} />}</li>;
               })}</ul></div>;
             }) : fileRows.map(({ text, change }, index) => (
               <div key={index} data-change={change} data-code={view === "exact" && isExactCodeRow(text, fileRows, index, path) || undefined} dir="auto">
