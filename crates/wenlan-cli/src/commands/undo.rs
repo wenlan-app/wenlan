@@ -124,15 +124,12 @@ pub async fn run(
         Change::Memory { .. } | Change::ArchivedPage { .. }
     ) {
         use std::io::IsTerminal;
-        ensure!(
-            super::page_tools::confirm_is_the_persons(
-                !person,
-                std::io::stdin().is_terminal(),
-                std::io::stdout().is_terminal(),
-            ),
-            "Only you can undo this change. Run `wenlan undo {}` from your own terminal outside an AI session.",
-            candidate.code
-        );
+        confirm_undo_person(
+            person,
+            std::io::stdin().is_terminal(),
+            std::io::stdout().is_terminal(),
+            &candidate.code,
+        )?;
     }
     ensure!(
         person || matches!(candidate.change, Change::Page { .. }),
@@ -164,6 +161,16 @@ pub async fn run(
         println!("{}", super::receipt::text(vec![item]));
     }
     print!("{said}");
+    Ok(())
+}
+
+fn confirm_undo_person(person: bool, input: bool, output: bool, code: &str) -> Result<()> {
+    if !super::page_tools::confirm_is_the_persons(!person, input, output) {
+        if person {
+            bail!("This undo works only when you run it in a terminal. Run `wenlan undo {code}` again without a pipe or redirect.");
+        }
+        bail!("Only you can undo this change. Run `wenlan undo {code}` from your own terminal outside an AI session.");
+    }
     Ok(())
 }
 
@@ -717,6 +724,12 @@ fn day(at: i64) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn undo_refusal_names_the_cause() {
+        assert_eq!(confirm_undo_person(true, false, true, "abc").unwrap_err().to_string(), "This undo works only when you run it in a terminal. Run `wenlan undo abc` again without a pipe or redirect.");
+        assert_eq!(confirm_undo_person(false, true, true, "abc").unwrap_err().to_string(), "Only you can undo this change. Run `wenlan undo abc` from your own terminal outside an AI session.");
+    }
 
     fn item(version: i64, kind: &str, text: bool, from: Option<i64>) -> PageHistoryItem {
         serde_json::from_value(json!({

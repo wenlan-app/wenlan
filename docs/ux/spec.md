@@ -5067,7 +5067,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   have no Undo line. Restoring a forgotten memory or archived page requires the
   person at a terminal, with no AI identity or session and both input and output
   connected to a terminal. Forgotten memories remain findable regardless of the
-  general Activity limit, which is between 1 and 1000. Tests
+  general Activity limit, which is between 1 and 1000. For a
+  Wenlan on another address of this computer, the printed command is followed by
+  that address in words. Tests
   `ux_cli_19_receipt_shows_undo_only_when_available`,
   `ux_cli_19_only_the_newest_page_change_is_undone`,
   `ux_cli_19_forgotten_memory_is_listed_until_it_is_back`,
