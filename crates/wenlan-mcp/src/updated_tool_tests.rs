@@ -526,7 +526,7 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
     assert_eq!(said.matches("/#/skills").count(), 1, "{said}");
 
     // 4. propose_personal_rules produces one Rule item per proposed change,
-    // and the plan is still one thing to answer.
+    // and the receipt counts what it lists.
     let proposed = client
         .call_tool(
             "propose_personal_rules",
@@ -540,7 +540,7 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
         .await;
     let card: UpdatedCard =
         serde_json::from_value(proposed["result"]["_meta"]["wenlan/updated"].clone()).unwrap();
-    assert_eq!(card.count, 1);
+    assert_eq!(card.count, 2);
     assert_eq!(card.items.len(), 2);
     assert!(
         proposed["result"]["content"]
@@ -549,7 +549,7 @@ async fn ux_chat_15_successful_save_returns_the_card_and_keeps_the_tools_own_out
             .iter()
             .any(|block| block["text"]
                 .as_str()
-                .is_some_and(|text| text.starts_with("Wenlan · 1 thing waits for your OK\n"))),
+                .is_some_and(|text| text.starts_with("Wenlan · 2 things wait for your OK\n"))),
         "{proposed}"
     );
     assert_eq!(
