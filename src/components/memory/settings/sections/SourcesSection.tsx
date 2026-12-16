@@ -6,14 +6,14 @@ import { Button, Card, SectionHeader } from "../primitives";
 // Past AI chats and everything else come in through the one "Add your
 // material" (its "Add source…" opens it), not separate import blocks here.
 // The quick paste of what an AI remembers is the link under past AI chats.
-export default function SourcesSection({ onImport, onOpenLibrary }: { onImport?: () => void; onOpenLibrary?: () => void }) {
+export default function SourcesSection({ onImport, onOpenLibrary, onOpenMemories }: { onImport?: () => void; onOpenLibrary?: () => void; onOpenMemories?: () => void }) {
   const { t } = useTranslation();
   return (
     <>
       {/* ── Sources ────────────────────────────────────────────── */}
       <section className="mem-fade-up" style={{ animationDelay: "0ms" }}>
         <SectionHeader label={t("settings.sources.connectedTitle")} />
-        <SourcesList onQuickChats={onImport} />
+        <SourcesList onQuickChats={onImport} onOpenMemories={onOpenMemories} />
       </section>
 
       {/* What was added has no place in the navigation: a source is what a

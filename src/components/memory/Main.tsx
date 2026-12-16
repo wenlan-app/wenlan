@@ -5,13 +5,15 @@ import { SearchModal } from "./SearchModal";
 import { isInputCompositionActive } from "../../lib/inputComposition";
 import { RecentlyOpened, type RecentSearchItem } from "./RecentlyOpened";
 import { ArrowLeft, ArrowRight, X } from "@phosphor-icons/react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import type { TrayPanelTarget } from "../TrayPanel";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
   listMemoriesRich,
+  getAiMemoryImport,
+  getAiMemorySources,
   getSpaceFolders,
   listSpaces,
   listThings,
@@ -35,6 +37,7 @@ import ActivityFeed from "./ActivityFeed";
 import { useSearch } from "../../hooks/useSearch";
 import EntityDetail from "./EntityDetail";
 import MemoryStream from "./MemoryStream";
+import MemorySources, { MemorySourceFilters, MemoryLeftOut } from "./MemorySources";
 import type { SortMode } from "./MemoryStream";
 import { FirstUseGuide } from "../onboarding/FirstUseGuide";
 import { useGettingStartedState } from "../onboarding/useGettingStartedState";
@@ -99,6 +102,7 @@ import { activeNavigationForView, navigationForSection, type View } from "./navi
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import QuickCaptureScrim from "./QuickCaptureScrim";
 import QuickCapture from "../QuickCapture";
+import { usePersonReadRefused } from "../../web/NotConnectedNote";
 import { parseOpenTarget } from "../../web/openTarget";
 import { useResponsiveSidebar } from "./navigation/useResponsiveSidebar";
 import { SidebarResizeHandle } from "./navigation/SidebarResizeHandle";
@@ -1059,6 +1063,7 @@ export default function Main({
   };
   const [sortMode, setSortMode] = useState<SortMode>("recent");
   const [memoryCollectionFilter, setMemoryCollectionFilter] = useState("");
+  const [memorySourceFilter, setMemorySourceFilter] = useState("all");
   const [stabilityFilter, setStabilityFilter] = useState<string | null>(null);
   const [sidebarPreferences, setSidebarPreferences] = useState<SidebarPreferences>(readSidebarPreferences);
   useEffect(() => writeSidebarPreferences(sidebarPreferences), [sidebarPreferences]);
@@ -1433,11 +1438,35 @@ export default function Main({
     deleteRecentSpace(spaceId, runtime);
   }, [spaces]);
 
+  const memorySearch = memoryCollectionFilter.trim();
+  const memoryListLimit = memorySearch ? Number.MAX_SAFE_INTEGER : 200;
   const { data: memories = [] } = useQuery({
-    queryKey: ["memories"],
-    queryFn: () => listMemoriesRich(undefined, undefined, undefined, 200),
+    queryKey: memorySearch ? ["memories", "all"] : ["memories"],
+    queryFn: () => listMemoriesRich(undefined, undefined, undefined, memoryListLimit),
+    placeholderData: keepPreviousData,
     refetchInterval: view.kind === "stream" ? 5000 : false,
   });
+
+  const memoryImport = useQuery({ queryKey: ["aiMemoryImport"], queryFn: getAiMemoryImport, enabled: view.kind === "stream" && !exampleWiki, retry: false, refetchInterval: (query) => query.state.data?.reading ? 2000 : false });
+  const sourceTiles = !memoryImport.isError && !!memoryImport.data?.import;
+  const memorySources = useQuery({ queryKey: ["memories", "sources"], queryFn: getAiMemorySources, enabled: view.kind === "stream" && sourceTiles && !exampleWiki, refetchInterval: 5000 });
+  const sourcesRefused = usePersonReadRefused(memorySources.error);
+  // The chosen filter, asked of the daemon so it covers every memory; its
+  // count is the one its chip shows. Unknown (a tool taken back) reads as All.
+  const onlyTool = memorySources.data?.tools.find((tool) => memorySourceFilter === `only:${tool.tool}`);
+  const filterCount = memorySourceFilter === "held" ? memorySources.data?.held : memorySourceFilter === "several" ? memorySources.data?.both : onlyTool?.only;
+  const effectiveMemorySourceFilter = filterCount && filterCount > 0 ? memorySourceFilter : "all";
+  const effectiveOnlyTool = memorySources.data?.tools.find((tool) => effectiveMemorySourceFilter === `only:${tool.tool}`);
+  const effectiveFilterCount = effectiveMemorySourceFilter === "held" ? memorySources.data?.held : effectiveMemorySourceFilter === "several" ? memorySources.data?.both : effectiveOnlyTool?.only;
+  const filtering = sourceTiles && !exampleWiki && effectiveMemorySourceFilter !== "all";
+  const notedMemories = useQuery({
+    queryKey: ["memories", "noted", effectiveMemorySourceFilter, effectiveFilterCount],
+    queryFn: () => listMemoriesRich(undefined, undefined, undefined, effectiveFilterCount, effectiveMemorySourceFilter === "held", effectiveMemorySourceFilter === "several" ? "several" : effectiveOnlyTool ? { only: effectiveOnlyTool.tool } : undefined),
+    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[2] === effectiveMemorySourceFilter ? previous : undefined,
+    enabled: view.kind === "stream" && filtering,
+    refetchInterval: 5000,
+  });
+  const toolsByMemory = Object.fromEntries(Object.entries(memorySources.data?.memories ?? {}).map(([id, tools]) => [id, tools.map((tool) => ({ tool, name: memorySources.data?.tools.find((item) => item.tool === tool)?.tool_name ?? tool }))]));
 
   // Listen for capture events
   useEffect(() => {
@@ -1851,6 +1880,7 @@ export default function Main({
               onOpenActivity={() => navigateTo({ kind: "activity" })}
               onImport={() => navigateTo({ kind: "import" })}
               onOpenLibrary={() => navigateTo({ kind: "sources" })}
+              onOpenMemories={() => navigateTo({ kind: "stream" })}
             />
           ) : (view.kind === "pages" || view.kind === "home") ? (
             <WikiWorkspace key={exampleWiki ? "example" : "own"}
@@ -2230,8 +2260,12 @@ export default function Main({
               <WorkspaceBackButton onClick={() => navigateTo({ kind: "pages" })} className="p-1.5 -ml-1.5 rounded-md transition-colors duration-150 hover:bg-[var(--mem-hover)] mb-3" style={{ color: "var(--mem-text-tertiary)", background: "none", border: "none", cursor: "pointer", lineHeight: 0 }}>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
               </WorkspaceBackButton>
+              {!exampleWiki && <MemorySources status={memoryImport.isError ? undefined : memoryImport.data} sources={memorySources.data} onDecide={() => setMemorySourceFilter("held")} />}
               <MemoryStream
-                memories={memories}
+                memories={filtering ? notedMemories.data ?? [] : memories}
+                loading={filtering && !notedMemories.data}
+                toolsByMemory={toolsByMemory}
+                filterControls={sourceTiles && memorySources.data ? <MemorySourceFilters sources={memorySources.data} filter={effectiveMemorySourceFilter} onChange={setMemorySourceFilter} /> : null}
                 selectedDomain={null}
                 sortMode={sortMode}
                 onSortChange={setSortMode}
@@ -2242,6 +2276,10 @@ export default function Main({
                 filter={memoryCollectionFilter}
                 onFilterChange={setMemoryCollectionFilter}
               />
+              {!memorySearch && !filtering && memories.length === memoryListLimit && <p className="memory-list-notice">{t("sourceAccess.aiMemoryListLimit", { count: memoryListLimit })}</p>}
+              {sourceTiles && memorySources.isError && !sourcesRefused && <p role="alert" className="memory-list-notice">{t("sourceAccess.aiMemoryListLoadError")} <button type="button" className="page-editor-action" onClick={() => void memorySources.refetch()}>{t("sourceAccess.retry")}</button></p>}
+              {filtering && notedMemories.isError && <p role="alert" className="memory-list-notice">{t("sourceAccess.aiMemoryListLoadError")} <button type="button" className="page-editor-action" onClick={() => void notedMemories.refetch()}>{t("sourceAccess.retry")}</button></p>}
+              {sourceTiles && memorySources.data && <MemoryLeftOut sources={memorySources.data} />}
             </>
           )}
         </main>

@@ -102,6 +102,8 @@ function answer(command: string, args: Record<string, unknown> | undefined): unk
       return wiki.registeredSources;
     case "list_indexed_files":
       return typeof args?.space === "string" ? wiki.indexedFiles.filter((file) => file.space === args.space) : wiki.indexedFiles;
+    case "get_ai_memory_sources": return { tools: [], memories: {}, both: 0, held: 0, left_out: [] };
+    case "get_memory_notes": return { notes: [] };
     case "list_memories_cmd":
     case "list_recent_memories":
       return wiki.memories;

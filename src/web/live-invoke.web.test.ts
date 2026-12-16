@@ -14,6 +14,20 @@ describe("production browser adapter", () => {
     expect(fetch).toHaveBeenCalledWith("/api/config", expect.objectContaining({ method: "GET" }));
   });
 
+  it("reads memory sources and notes as the person", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async () => new Response(JSON.stringify({ notes: [] })));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("get_ai_memory_sources");
+    await liveInvoke("get_memory_notes", { sourceId: "a/b" });
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect(calls.map(([url]) => url)).toEqual(["/api/memory/noted-by", "/api/memory/a%2Fb/notes"]);
+    for (const [, init] of calls) {
+      expect(init.method).toBe("GET");
+      expect(new Headers(init.headers).get("x-wenlan-caller")).toBe("person");
+    }
+  });
+
   it("returns the version array for an encoded memory source ID", async () => {
     vi.stubGlobal("__WENLAN_WEB__", true);
     const versions = [{ source_id: "mem/one", title: "Earlier note" }];

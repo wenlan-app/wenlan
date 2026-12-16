@@ -7,6 +7,7 @@ import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import {
   getMemoryDetail,
+  getMemoryNotes,
   getMemoryRevisions,
   getVersionChain,
   listAllTags,
@@ -43,6 +44,7 @@ import KnowledgeContext from "./context/KnowledgeContext";
 import ContentRenderer from "./ContentRenderer";
 import { DisclosureButton, PinIcon, RailPanelTitle } from "./MemoryDetailPrimitives";
 import { MemorySessionSource } from "./sessions/SessionSourceSection";
+import { MemoryNotes } from "./MemoryNotes";
 import { formatRelativeEntityTime } from "./entity-detail/formatEntityMetadata";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
 import { firstWithHeld, holdReasonText, toolDisagreement } from "../../lib/heldResults";
@@ -200,6 +202,14 @@ export default function MemoryDetail({
   if (fetchedMemory) lastMemory.current = fetchedMemory;
   const memory = fetchedMemory ?? (lastMemory.current?.source_id === sourceId ? lastMemory.current : null);
 
+  const { data: memoryNotesData, isPending: memoryNotesPending, error: memoryNotesError } = useQuery({
+    queryKey: ["memories", "notes", sourceId],
+    queryFn: () => getMemoryNotes(sourceId),
+    enabled: !!sourceId && !exampleWiki,
+    retry: false,
+  });
+  const memoryNotes = memoryNotesData?.notes ?? [];
+
   const { data: versionChain = [] } = useQuery({
     queryKey: ["version-chain", sourceId],
     queryFn: () => getVersionChain(sourceId),
@@ -308,6 +318,8 @@ export default function MemoryDetail({
     onSuccess: () => {
       deletedRef.current = true;
       queryClient.invalidateQueries({ queryKey: ["memories"] });
+      queryClient.invalidateQueries({ queryKey: ["aiMemoryImport"] });
+      queryClient.invalidateQueries({ queryKey: ["memories", "sources"] });
       queryClient.invalidateQueries({ queryKey: ["knowledge-graph"] });
       queryClient.invalidateQueries({ queryKey: ["memoryStats"] });
       onBack();
@@ -538,7 +550,7 @@ export default function MemoryDetail({
   );
   const hasLegacyVersionHistory = !hasDaemonRevisionHistory && Boolean(memory.supersedes) && versionChain.length > 0;
   const sourceText = memory.source_text?.trim() ?? "";
-  const hasSourceExcerpt = sourceText.length > 0 && sourceText !== memory.content.trim();
+  const hasSourceExcerpt = sourceText.length > 0 && sourceText !== memory.content.trim() && memoryNotes.length === 0;
   const sourcePreviewLength = 120;
   const sourceClipped = sourceText.length > sourcePreviewLength;
   const visibleSourceText = sourceExpanded || !sourceClipped ? sourceText : `${sourceText.slice(0, sourcePreviewLength)}…`;
@@ -706,6 +718,7 @@ export default function MemoryDetail({
 
       <PageInfoDrawer docked inspector focusOnOpen={false} returnFocusRef={infoToggleRef} open={infoOpen && fetchedMemory !== null} onClose={() => setInfoOpen(false)} title={t("knowledgeContext.memoryPanel")} closeLabel={t("common.close")}>
         <DetailInfoContent className="memory-detail-context-content">
+          {!exampleWiki && <MemoryNotes memoryContent={memory.content} notes={memoryNotes} isPending={memoryNotesPending} error={memoryNotesError} />}
           {!isConversationText && !memory.on_hold && <InfoAction
             label={t(isConfirmed ? "infoActions.contentConfirmed" : "infoActions.confirmContent")}
             description={t(contentBusy ? "infoActions.saveMemoryFirst" : isConfirmed ? "infoActions.contentConfirmedHint" : "infoActions.confirmContentHint")}

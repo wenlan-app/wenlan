@@ -32,6 +32,8 @@ interface SettingsPageProps {
   onImport: () => void;
   /** Opens the list of files and links the person added. */
   onOpenLibrary?: () => void;
+  /** Opens the Memories list, from what the AI tools remember. */
+  onOpenMemories?: () => void;
 }
 
 export default function SettingsPage({
@@ -43,6 +45,7 @@ export default function SettingsPage({
   onOpenActivity,
   onImport,
   onOpenLibrary,
+  onOpenMemories,
   currentSpace,
 }: SettingsPageProps) {
   const { t } = useTranslation();
@@ -57,7 +60,7 @@ export default function SettingsPage({
     <>
       {effectiveSection === "general" && <GeneralSection />}
       {effectiveSection === "appearance" && <AppearanceSection />}
-      {effectiveSection === "sources" && <SourcesSection onImport={onImport} onOpenLibrary={onOpenLibrary} />}
+      {effectiveSection === "sources" && <SourcesSection onImport={onImport} onOpenLibrary={onOpenLibrary} onOpenMemories={onOpenMemories} />}
       {effectiveSection === "agents" && <AgentsSection onSetupAgent={onSetupAgent} currentSpace={currentSpace} />}
       {effectiveSection === "sync" && <SyncSection />}
       {effectiveSection === "intelligence" && <IntelligenceSection delay={0} />}

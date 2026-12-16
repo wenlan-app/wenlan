@@ -1291,6 +1291,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   that already does background reading.
   原文：brief v3 steps 2-4 與 Privacy（2026-12-10）；選擇卡「Yes, on by default」（2026-12-11 19:02Z，問「Make following on by default for everyone with background AI on?」：「No Start step anywhere. You're told once what came in, with Take back and Turn off. Anyone who turned it off stays off.」）
 
+- **UX-MEM-10** `shipped` Memories shows each AI tool's notes as sources and
+  Wenlan's one deduplicated copy. Filters cover all memories; each memory shows
+  where it comes from. What was left out is shown in counts, never text or names.
+  It opens from "See memories" beside What your AI tools remember in Settings,
+  Sources; there is no tab or sidebar entry for it.
+  原文：選擇卡「Yes, build it as sketched」（2026-12-15 22:51Z，問「Build the Memories view as in the sketch?」）。
+
 ## Sharing pages with a team
 
 - **UX-SHARE-1** `shipped` On the computer running a team's server, Share on a
