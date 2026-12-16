@@ -68,7 +68,8 @@ impl MemoryDB {
     }
 
     /// Keep `homes` for `project`, all or none of them. `replace` drops the
-    /// project's earlier ones, as sorting it again does.
+    /// project's earlier ones, as sorting it again does; without it a memory
+    /// that has a home keeps it, since a sort may have finished meanwhile.
     pub async fn set_memory_topic_homes(
         &self,
         project: &MemoryProject,
@@ -90,7 +91,7 @@ impl MemoryDB {
             }
             for (id, topic) in homes {
                 conn.execute(
-                    "INSERT OR REPLACE INTO memory_topic_homes (project, source_id, topic)
+                    "INSERT OR IGNORE INTO memory_topic_homes (project, source_id, topic)
                      VALUES (?1, ?2, ?3)",
                     libsql::params![
                         project.clone(),

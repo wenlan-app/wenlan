@@ -52,7 +52,7 @@ async fn ux_mem_12_only_known_memories_and_listed_topics_are_used() {
         Some(match label {
             "memory_topics_list" => LIST.into(),
             // 99 is no memory, topic 7 is not in the list, 4 is left out.
-            _ => r#"{"1":1,"2":2,"3":7,"99":1}"#.into(),
+            _ => r#"{"1":1,"2":"2","3":7,"99":1}"#.into(),
         })
     });
     let homes = sort_project(&model, &memories(4), &|_| {}).await.unwrap();
@@ -123,6 +123,25 @@ async fn ux_mem_12_a_topic_too_large_for_the_project_is_split_once() {
     assert_eq!(sizes, [79, 79, 2, 0]);
     assert_eq!(*read.lock().unwrap(), [80, 160]);
     assert_eq!(model.asked.lock().unwrap().len(), 6);
+}
+
+#[tokio::test]
+async fn ux_mem_12_a_split_that_files_nothing_leaves_the_topic_whole() {
+    let model = sorter(|label, prompt| {
+        Some(match label {
+            "memory_topics_list" => LIST.into(),
+            "memory_topics_split" => r#"[{"name":"Pumps"},{"name":"Hoses"}]"#.into(),
+            _ => {
+                let topic = u8::from(!prompt.contains("2: Hoses"));
+                let picks: Vec<String> = (1..=BATCH).map(|n| format!("\"{n}\":{topic}")).collect();
+                format!("{{{}}}", picks.join(","))
+            }
+        })
+    });
+    let homes = sort_project(&model, &memories(160), &|_| {}).await.unwrap();
+    assert!(homes
+        .values()
+        .all(|home| home.as_deref() == Some("Watering")));
 }
 
 #[test]

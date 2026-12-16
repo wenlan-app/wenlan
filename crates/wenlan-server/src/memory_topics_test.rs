@@ -87,6 +87,12 @@ async fn ux_mem_12_later_memories_join_the_topics_and_a_failed_sort_changes_noth
     let prompts = later.prompts.lock().unwrap().join("\n");
     assert!(!prompts.contains("at dawn") && !prompts.contains("for sale"));
 
+    // An answer that arrives after a newer sort does not bring old topics back.
+    let late = [("mem_b".to_string(), Some("Old pumps".to_string()))].into();
+    db.set_memory_topic_homes(&project, &late, false)
+        .await
+        .unwrap();
+
     run(&db, &model(true), &sorts, &project, &found().await).await;
     let problem = sorts.of(&project).unwrap().problem;
     assert_eq!(problem, Some(MemoryTopicProblem::NoAnswer));

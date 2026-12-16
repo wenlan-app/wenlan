@@ -1372,7 +1372,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   memories; a tile opens that topic's list, with one way back to the project. The
   tool filters work in both, and typing searches the whole project. Later memories
   join the topics already there. "Sort again" asks first, then rebuilds them. When
-  no AI is set up or it fails, the page says so and nothing changes. The memories
+  no AI is ready or it fails, the page says what to do and nothing changes. The memories
   are never rewritten, and one on hold or with personal details is never shown to
   the AI. Only the person sees topics, also in
   `wenlan memories --project <name> --topics`.

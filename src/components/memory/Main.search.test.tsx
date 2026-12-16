@@ -687,7 +687,7 @@ describe("Main search", () => {
     expect(await screen.findByText(/10 of 30 memories sorted/)).toBeInTheDocument();
     expect(sortMemoryTopics).toHaveBeenCalledWith({ named: "shop" });
     await show({ sort: { done: 0, total: 30, problem: "no_model" } });
-    expect(await screen.findByRole("button", { name: "Choose an AI" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: "Open Settings" })).toBeInTheDocument();
     // "Not filed yet" stays last, whatever its size.
     await show({ topics: [{ topic: { named: "Tills" }, ...group(8, 8, "Till two sticks") }, { topic: { named: "Opening hours" }, ...group(2, 2) }, { topic: "not_filed_yet", ...group(20, 14) }] });
     const tiles = () => screen.getAllByRole("listitem").map((item) => item.textContent);

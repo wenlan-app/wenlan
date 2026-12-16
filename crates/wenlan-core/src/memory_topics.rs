@@ -78,7 +78,7 @@ pub async fn sort_project(
             .collect::<std::collections::BTreeSet<_>>()
             .into_iter()
             .collect();
-        // A split that fails leaves the topic whole.
+        // A split that fails, or files nothing, leaves the topic whole.
         let parts = ask_twice(
             model,
             split_prompt(name, &others, &inside),
@@ -88,7 +88,9 @@ pub async fn sort_project(
         .await;
         if let Some(parts) = parts {
             if let Some(split) = file_all(model, &parts, &inside, &|_| {}).await {
-                homes.extend(split);
+                if split.values().any(Option::is_some) {
+                    homes.extend(split);
+                }
             }
         }
     }
@@ -199,6 +201,7 @@ fn read_homes(answer: &str, topics: &[Topic], batch: &[&TopicMemory]) -> Option<
         known = true;
         let home = topic
             .as_u64()
+            .or_else(|| topic.as_str()?.trim().parse().ok())
             .and_then(|n| topics.get(usize::try_from(n).ok()?.checked_sub(1)?));
         homes.insert(memory.id.clone(), home.map(|topic| topic.name.clone()));
     }
