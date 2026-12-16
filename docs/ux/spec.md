@@ -1105,6 +1105,22 @@ and wait for evidence that people need them.
   comes along too, after the real page hits and under the same Space and
   permission rules.
   原文：「所以我們切段的，不是也會在向量用上？這樣可以不只找頁，一次也能先找到段？」（2026-11-22 01:30Z）「那繼續」（2026-11-22 02:31Z）
+- **UX-FIND-8** `shipped` In the browser, every page, memory, skill and rule,
+  and the Activity screen, has an address that opens it directly: `#/page/ID`,
+  `#/memory/ID`, `#/skill/NAME`, `#/rule/KEY` and `#/activity`. It works when
+  the tab loads and when the address changes in a tab already open. An old
+  address of a memory, skill or rule that is gone opens that kind's list with
+  one plain line saying it is no longer here, never a blank screen; when the
+  list could not be read, Wenlan says that instead of calling the item gone.
+  Tests `UX-FIND-8 opens %s at load and clears the address`, `UX-FIND-8
+  switches on hashchange and clears the address`, `UX-FIND-8 returns a
+  missing %s to its list`, `UX-FIND-8 tells a memory that is gone from one
+  that could not be read`, `UX-FIND-8: a rule's address waits for the hosted
+  team's Rules before it can be called gone (%s)`, `UX-FIND-8: a rule's address whose
+  team Rules cannot be read says it could not load, not that the rule is gone`
+  and `UX-FIND-8: a skill's address whose folder scan fails says it could not
+  load, not that the skill is gone`.
+  原文：「Sounds good, let's go build, you as the lead」（2026-12-16 08:29Z，同意專案討論串「Show people when Wenlan updates and is used」的做法；本條文字由 AI 寫）
 - **UX-FIND-6** `shipped` Any page of your own can be pinned to the left
   side from its More menu, or by right-clicking it in a section's list
   ("Pin", 釘選, 固定). Pinned
@@ -4953,6 +4969,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   service keeps trying to show the icon; Wenlan itself keeps running.
   原文：「the icon could not start: timed out after 5 seconds」誤報（2026-12-09，
   經協調者轉述）。
+- **UX-CLI-17** `shipped` `wenlan open --target` takes the same addresses as
+  the browser (UX-FIND-8): `page/ID`, `memory/ID`, `skill/NAME`, `rule/KEY`,
+  `activity`, `skills`, `review`, `search` and `capture`. A name or key may
+  hold spaces and any language; anything it cannot open is refused with the
+  list of what it takes. Test
+  `ux_cli_17_target_parsing_and_url_fragments`.
+  原文：同 UX-FIND-8（2026-12-16）。
 
 ## Adding to Wenlan
 

@@ -52,7 +52,7 @@ enum Commands {
     Status,
     /// Start Wenlan if it is off, then open it.
     Open {
-        /// Open a specific page, review, search, or capture.
+        /// Open page/<id>, memory/<id>, skill/<name>, rule/<key>, review, search, capture, activity, or skills (e.g. --target 'rule/shared-h:My rule', where 'My rule' is the rule's heading).
         #[arg(long, value_name = "TARGET")]
         target: Option<wenlan_core::browser_open::OpenTarget>,
         /// Choose where the menu bar icon opens Wenlan: auto, app or web.
@@ -1262,6 +1262,10 @@ mod catalog_tests {
         let cli = Cli::try_parse_from(["wenlan", "open", "--target", "page/abc-1"]).unwrap();
         assert!(
             matches!(cli.command, Commands::Open { target: Some(OpenTarget::Page(ref id)), default: None } if id == "abc-1")
+        );
+        let cli = Cli::try_parse_from(["wenlan", "open", "--target", "rule/my rule"]).unwrap();
+        assert!(
+            matches!(cli.command, Commands::Open { target: Some(OpenTarget::Rule(ref key)), default: None } if key == "my rule")
         );
         for invalid in ["page/", "page/a/b", "unknown"] {
             assert!(Cli::try_parse_from(["wenlan", "open", "--target", invalid]).is_err());

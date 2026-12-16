@@ -10,7 +10,7 @@
 // a tile too (UX-SKILL-SHARE-4): its tab shows each file now and after, with
 // Accept and Not now. Once accepted, the owner's skill says whose change the
 // team's copy holds, and Update asks before replacing it.
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { X } from "@phosphor-icons/react";
 import { Button } from "../settings/primitives";
 import type { TFunction } from "i18next";
@@ -27,7 +27,7 @@ import { DetailReadingFrame } from "../DetailLayout";
 import { useTeamStatus } from "../sharing/team";
 import { ReceivedEverywhereSwitch } from "./ReceivedEverywhereSwitch";
 import { skillBodyText } from "./RulesNeedYou";
-import { offeredBy, ReceivedStateLines, receivedUpdated, receivedWhen, useReceivedTeamRules } from "./RulesStoreList";
+import { offeredBy, ReceivedStateLines, receivedUpdated, receivedWhen, useReceivedTeamRules, receivedTeamUnreachable } from "./RulesStoreList";
 import { ShareRuleDialog, teamPlace } from "./ShareRuleDialog";
 import { TileMarkdown } from "./TileMarkdown";
 import { matchesQuery } from "./TileSearch";
@@ -65,7 +65,7 @@ export function teamSkillRefusal(t: TFunction, error: unknown, name: string, spa
 
 /** The team this computer hosts and the skills its owner shares with it.
  *  A team managed on a server elsewhere shares from there: none here. */
-export function useHostTeamSkills(enabled: boolean): { hosting: boolean; team: string | undefined; rows: TeamSkillsSharedRow[] | undefined; offers: TeamSkillHostOffer[] | undefined; spaces: string[]; failed: boolean } {
+export function useHostTeamSkills(enabled: boolean): { hosting: boolean; team: string | undefined; rows: TeamSkillsSharedRow[] | undefined; offers: TeamSkillHostOffer[] | undefined; spaces: string[]; failed: boolean; settled: boolean } {
   const host = useTeamStatus({ enabled });
   const hosting = enabled && Boolean(host.data?.team) && !host.data?.remote;
   const shared = useQuery({ queryKey: TEAM_SKILLS_SHARED_QUERY_KEY, queryFn: teamSkillsShared, enabled: hosting, retry: false });
@@ -75,7 +75,8 @@ export function useHostTeamSkills(enabled: boolean): { hosting: boolean; team: s
     rows: hosting ? shared.data?.skills : undefined,
     offers: hosting ? shared.data ? shared.data.offers ?? [] : undefined : undefined,
     spaces: hosting ? [...host.data?.spaces ?? []].sort((a, b) => a.localeCompare(b)) : [],
-    failed: hosting && shared.isError && shared.data === undefined,
+    failed: host.isError || (hosting && shared.isError && shared.data === undefined),
+    settled: !enabled || (host.isSuccess && (!hosting || shared.data !== undefined)),
   };
 }
 
@@ -343,8 +344,8 @@ function HeldLine({ skill, team }: { readonly skill: TeamRulesReceivedSkill; rea
 /** A team skill's tile opened as a tab: read only on a teammate's computer,
  *  with the team's one switch for an Everywhere skill; on the owner's, one
  *  they no longer hold, with Stop sharing. */
-export function TeamSkillTabView({ tileKey, onBackToList, onTitle, frame }: {
-  readonly tileKey: string; readonly onBackToList: () => void; readonly onTitle?: (title: string) => void;
+export function TeamSkillTabView({ tileKey, onBackToList, onTitle, onGone, frame }: {
+  readonly tileKey: string; readonly onBackToList: () => void; readonly onGone?: () => void; readonly onTitle?: (title: string) => void;
   readonly frame: (props: { title: string; chips?: ReactNode; description?: string; notes?: ReactNode; actions?: ReactNode; children: ReactNode }) => ReactNode;
 }) {
   const { t, i18n } = useTranslation();
@@ -362,8 +363,11 @@ export function TeamSkillTabView({ tileKey, onBackToList, onTitle, frame }: {
     ? offerSkillEntries(host.offers, host.team, t).find((item) => item.key === tileKey)
     : notHeldSkillEntries(host.rows, host.team, t).find((item) => item.key === tileKey);
   const offer = useSkillOfferDecision(entry?.offer, setDecided);
-  const settled = receivedTile ? read.settled && !read.failed : host.rows !== undefined || (!host.hosting && !host.failed);
-  const failed = receivedTile ? read.failed : host.failed;
+  const settled = receivedTile ? read.settled && !read.failed : host.settled;
+  const failed = receivedTile ? read.failed || receivedTeamUnreachable(read.received, tileKey, `${TEAM_SKILL_TILE}received:`, "|") : host.failed;
+  const seen = useRef(false);
+  if (entry) seen.current = true;
+  useEffect(() => { if (!entry && settled && !failed && !seen.current) onGone?.(); }, [entry, settled, failed, onGone]);
   const liveName = entry?.name;
   useEffect(() => { if (liveName) onTitle?.(liveName); }, [liveName]); // eslint-disable-line react-hooks/exhaustive-deps
   const back = <button type="button" className="find-skills-link-button tile-tab-back" onClick={onBackToList}>{t("rulesSetup.tile.backToSkills")}</button>;

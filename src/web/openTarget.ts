@@ -2,7 +2,13 @@
 
 export type OpenTarget =
   | { kind: "page"; pageId: string }
-  | { kind: "review" | "search" | "capture" | "skills" };
+  | { kind: "memory"; sourceId: string }
+  | { kind: "skill"; name: string }
+  | { kind: "rule"; key: string }
+  | { kind: "review" | "search" | "capture" | "skills" | "activity" };
+
+const validId = (id: string) => /^[A-Za-z0-9._-]{1,128}$/.test(id);
+const validName = (name: string) => name.length > 0 && name.length <= 512 && !/\p{Cc}/u.test(name);
 
 export function parseOpenTarget(hash: string): OpenTarget | null {
   if (hash === "#/review") return { kind: "review" };
@@ -10,10 +16,15 @@ export function parseOpenTarget(hash: string): OpenTarget | null {
   if (hash === "#/capture") return { kind: "capture" };
   // An AI tool hands the person this link to answer a skill it suggested.
   if (hash === "#/skills") return { kind: "skills" };
-  if (!hash.startsWith("#/page/")) return null;
+  if (hash === "#/activity") return { kind: "activity" };
+  const match = /^#\/(page|memory|skill|rule)\/(.*)$/.exec(hash);
+  if (!match) return null;
   try {
-    const pageId = decodeURIComponent(hash.slice("#/page/".length));
-    return /^[A-Za-z0-9._-]{1,128}$/.test(pageId) ? { kind: "page", pageId } : null;
+    const value = decodeURIComponent(match[2]);
+    if (match[1] === "page") return validId(value) ? { kind: "page", pageId: value } : null;
+    if (match[1] === "memory") return validId(value) ? { kind: "memory", sourceId: value } : null;
+    if (!validName(value)) return null;
+    return match[1] === "skill" ? { kind: "skill", name: value } : { kind: "rule", key: value };
   } catch {
     return null;
   }

@@ -29,6 +29,15 @@ describe("production browser adapter", () => {
     );
   });
 
+  it("UX-FIND-8 tells a memory that is gone from one that could not be read", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const answer = (status: number) => vi.stubGlobal("fetch", vi.fn(async () => new Response("{}", { status })));
+    answer(404);
+    await expect(liveInvoke("get_memory_detail", { sourceId: "mem_gone" })).resolves.toBeNull();
+    answer(500);
+    await expect(liveInvoke("get_memory_detail", { sourceId: "mem_gone" })).rejects.toThrow();
+  });
+
   it("stores distinct manual captures with the authored body and returns the chunk count", async () => {
     vi.stubGlobal("__WENLAN_WEB__", true);
     const fetch = vi.fn(async () => new Response(JSON.stringify({ chunks_created: 2 })));

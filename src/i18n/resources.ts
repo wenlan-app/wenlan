@@ -2520,6 +2520,7 @@ const en = {
     retry: "Retry",
   },
   memoryDetail: {
+    gone: "This memory is no longer here.",
     onHold: "On hold: {{reason}}. Your AI tools are not given it until you decide.",
     holdDisagreement: "{{tool}} remembers it differently",
     holdWenlanHas: "Wenlan has what is written below.",
@@ -7194,6 +7195,7 @@ const zhHans = {
     retry: "重试",
   },
   memoryDetail: {
+    gone: "这条记忆已经不在了。",
     onHold: "已搁置：{{reason}}。你决定之前不会交给 AI 工具。",
     holdDisagreement: "{{tool}} 记得不一样",
     holdWenlanHas: "文澜记的是下面这段。",
@@ -11834,6 +11836,7 @@ const zhHant = {
     retry: "重試",
   },
   memoryDetail: {
+    gone: "這則記憶已經不在了。",
     onHold: "已擱置：{{reason}}。你決定之前不會交給 AI 工具。",
     holdDisagreement: "{{tool}} 記得不一樣",
     holdWenlanHas: "文瀾記的是下面這段。",

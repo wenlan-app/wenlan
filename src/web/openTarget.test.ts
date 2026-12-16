@@ -6,13 +6,16 @@ describe("parseOpenTarget", () => {
   it("recognizes supported destinations", () => {
     expect(parseOpenTarget("#/page/a%2Db_1.test")).toEqual({ kind: "page", pageId: "a-b_1.test" });
     expect(parseOpenTarget(`#/page/${"a".repeat(128)}`)).toEqual({ kind: "page", pageId: "a".repeat(128) });
-    for (const kind of ["review", "search", "capture", "skills"] as const) {
+    expect(parseOpenTarget("#/memory/a-1")).toEqual({ kind: "memory", sourceId: "a-1" });
+    expect(parseOpenTarget("#/skill/hello%20world")).toEqual({ kind: "skill", name: "hello world" });
+    expect(parseOpenTarget("#/rule/received-https%3A%2F%2F%E4%B8%AD")).toEqual({ kind: "rule", key: "received-https://中" });
+    for (const kind of ["review", "search", "capture", "skills", "activity"] as const) {
       expect(parseOpenTarget(`#/${kind}`)).toEqual({ kind });
     }
   });
 
   it("refuses empty, malformed, unknown and unsafe destinations", () => {
-    for (const hash of ["", "#", "#/unknown", "#/review/extra", "#/page/", "#/page/%", "#/page/%2F", "#/page/%C3%A9", `#/page/${"a".repeat(129)}`]) {
+    for (const hash of ["", "#", "#/unknown", "#/review/extra", "#/page/", "#/page/%", "#/page/%2F", "#/page/%C3%A9", `#/page/${"a".repeat(129)}`, "#/memory/%2F", "#/skill/", "#/rule/%", "#/rule/%0A", `#/skill/${"a".repeat(513)}`]) {
       expect(parseOpenTarget(hash)).toBeNull();
     }
   });
