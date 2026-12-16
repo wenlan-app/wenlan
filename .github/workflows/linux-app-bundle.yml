@@ -28,6 +28,7 @@ on:
       - 'scripts/prepare-tauri-build-sidecars.sh'
       - 'scripts/resolve-backend-dir.sh'
       - 'scripts/setup-linux-app-deps.sh'
+      - 'scripts/ci-apt-prepare.sh'
       - 'scripts/verify-linux-app-bundle.sh'
   workflow_dispatch:
 
