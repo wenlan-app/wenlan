@@ -52,6 +52,8 @@ main|get|/api/memory/{id}/detail|wenlan_server::memory_detail_routes::handle_get
 main|get|/api/memory/{id}/revisions|wenlan_server::memory_revision_routes::handle_get_memory_revisions
 main|get|/api/memory/{id}/versions|wenlan_server::memory_routes::handle_get_version_chain
 main|get|/api/memory/{id}/whole|wenlan_server::memory_detail_routes::handle_get_memory_whole
+main|get|/api/memory/{id}/notes|wenlan_server::memory_detail_routes::handle_get_memory_notes
+main|get|/api/memory/noted-by|wenlan_server::memory_detail_routes::handle_get_ai_memory_sources
 main|get|/api/memory/{source_id}/enrichment-status|wenlan_server::memory_routes::handle_get_enrichment_status
 main|get|/api/on-device-model|wenlan_server::config_routes::handle_get_on_device_model
 main|get|/api/onboarding/milestones|wenlan_server::onboarding_routes::handle_list_milestones

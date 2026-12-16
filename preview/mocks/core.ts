@@ -190,6 +190,8 @@ export async function invoke(
     if (hosted !== undefined) return hosted;
   }
   if (cmd === "team_status") return { team: null, members: [], spaces: [], everyone: [], listening: null, url: null, suggested_urls: [], remote: null };
+  if (cmd === "get_ai_memory_sources") return { tools: [], memories: {}, both: 0, held: 0, left_out: [] };
+  if (cmd === "get_memory_notes") return { notes: [] };
   if (cmd === "get_ai_memory_import") return { found: [], ready: false, import: null };
   const setupState = previewParams.get("mode") === "rules-setup" ? previewParams.get("state") ?? "synced" : null;
   const setupAnswer = rulesSetupInvoke(cmd, args, setupState);

@@ -39,6 +39,9 @@ interface MemoryStreamProps {
   toolbarActions?: ReactNode;
   filter?: string;
   onFilterChange?: (filter: string) => void;
+  toolsByMemory?: Record<string, { tool: string; name: string }[]>;
+  loading?: boolean;
+  filterControls?: ReactNode;
 }
 
 const STABILITY_RANK: Record<string, number> = { confirmed: 3, learned: 2, new: 1 };
@@ -83,13 +86,16 @@ export default function MemoryStream({
   toolbarActions,
   filter,
   onFilterChange,
+  toolsByMemory,
+  loading = false,
+  filterControls,
 }: MemoryStreamProps) {
   const queryClient = useQueryClient();
   const { t, i18n } = useTranslation();
   const [undoItem, setUndoItem] = useState<{ sourceId: string; timer: number } | null>(null);
   const [expandedChain, setExpandedChain] = useState<string | null>(null);
   const [viewMode, setViewMode] = useState<ViewMode>(() =>
-    getStoredViewMode(presentation === "parent-list" ? "list" : "grid"),
+    getStoredViewMode("grid"),
   );
   const [sortOpen, setSortOpen] = useState(false);
   const [localFilter, setLocalFilter] = useState("");
@@ -142,6 +148,8 @@ export default function MemoryStream({
       confirmed ? confirmMemory(sourceId, true) : setStability(sourceId, prevStability === "learned" ? "learned" : "new"),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["memories"] });
+      queryClient.invalidateQueries({ queryKey: ["aiMemoryImport"] });
+      queryClient.invalidateQueries({ queryKey: ["memories", "sources"] });
       queryClient.invalidateQueries({ queryKey: ["memoryStats"] });
       queryClient.invalidateQueries({ queryKey: ["profile-memories"] });
       queryClient.invalidateQueries({ queryKey: ["nurture-cards"] });
@@ -152,6 +160,8 @@ export default function MemoryStream({
     mutationFn: (sourceId: string) => deleteFileChunks("memory", sourceId),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["memories"] });
+      queryClient.invalidateQueries({ queryKey: ["aiMemoryImport"] });
+      queryClient.invalidateQueries({ queryKey: ["memories", "sources"] });
       queryClient.invalidateQueries({ queryKey: ["memoryStats"] });
       queryClient.invalidateQueries({ queryKey: ["profile-memories"] });
     },
@@ -203,6 +213,7 @@ export default function MemoryStream({
     <MemoryCard
       key={mem.source_id}
       memory={mem}
+      tools={toolsByMemory?.[mem.source_id]}
       variant={cardVariant ?? "full"}
       onConfirm={(id, confirmed) => confirmMutation.mutate({ sourceId: id, confirmed, prevStability: mem.stability })}
       onDelete={handleDelete}
@@ -215,7 +226,8 @@ export default function MemoryStream({
       presentation={presentation === "parent-list" ? "parent-list" : "card"}
       style={{
         animation: `mem-fade-up 400ms cubic-bezier(0.16, 1, 0.3, 1) both`,
-        animationDelay: `${delay ?? i * 40}ms`,
+        // One row at a time would leave the end of a long list blank for seconds.
+        animationDelay: `${delay ?? (presentation === "parent-list" ? 0 : i * 40)}ms`,
       }}
     />
   );
@@ -247,24 +259,6 @@ export default function MemoryStream({
         position: "relative",
       }}
     >
-      {isCollection && (
-        <h2
-          style={{
-            position: "absolute",
-            width: 1,
-            height: 1,
-            padding: 0,
-            margin: -1,
-            overflow: "hidden",
-            clip: "rect(0, 0, 0, 0)",
-            whiteSpace: "nowrap",
-            border: 0,
-            opacity: 0,
-          }}
-        >
-          {t("main.memories")}
-        </h2>
-      )}
       {isCollection && (
         <label className="collection-search memory-collection-search">
           <Funnel size={18} aria-hidden="true" />
@@ -365,7 +359,8 @@ export default function MemoryStream({
 
     return (
       <MemoryListSurface
-        toolbar={toolbar}
+        toolbar={<>{toolbar}{filterControls}</>}
+        loading={loading}
         memories={visibleMemories}
         filteredToEmpty={filteredToEmpty}
         filterActive={!!collectionNeedle}

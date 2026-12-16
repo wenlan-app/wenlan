@@ -321,4 +321,153 @@ async fn whole_memory_reads_the_tool_note_and_hides_holds_from_tools() {
     assert!(
         matches!(whole.note.unwrap().state, wenlan_types::responses::ToolNoteState::Whole { text: actual } if actual == text)
     );
+    let codex_file = _tmp.path().join("missing-codex-note.md");
+    let same =
+        serde_json::json!({"f": codex_file.to_str().unwrap(), "o": "same", "id": "held-whole"});
+    db.upsert_sync_state("ai-memory", "codex\tother", 0, &same.to_string())
+        .await
+        .unwrap();
+    let gone = serde_json::json!({"f": file.to_str().unwrap(), "o": "same", "id": "held-whole", "g": true});
+    db.upsert_sync_state("ai-memory", "claude-code\told", 0, &gone.to_string())
+        .await
+        .unwrap();
+    let person = |method: Method, uri: &str, space: &str, body: Body| {
+        Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("x-wenlan-space", space)
+            .header(
+                wenlan_types::requests::CALLER_HEADER,
+                wenlan_types::requests::PERSON_CALLER_VALUE,
+            )
+            .header(
+                wenlan_types::requests::PERSON_KEY_HEADER,
+                common::person_key(),
+            )
+            .header("content-type", "application/json")
+            .body(body)
+            .unwrap()
+    };
+    let response = router
+        .clone()
+        .oneshot(person(
+            Method::GET,
+            "/api/memory/held-whole/notes",
+            "personal",
+            Body::empty(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let notes: wenlan_types::responses::MemoryNotesResponse = serde_json::from_slice(
+        &axum::body::to_bytes(response.into_body(), 256 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(notes.notes.len(), 2);
+    assert!(notes.notes[0].copied && !notes.notes[1].copied);
+    let response = router
+        .clone()
+        .oneshot(person(
+            Method::GET,
+            "/api/memory/held-whole/notes",
+            "work",
+            Body::empty(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    for uri in ["/api/memory/held-whole/notes", "/api/memory/noted-by"] {
+        let response = router
+            .clone()
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert!(!response.status().is_success());
+    }
+    let filter = serde_json::json!({"noted_by":"several", "limit": 100});
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::POST)
+                .uri("/api/memory/list")
+                .header("content-type", "application/json")
+                .body(Body::from(filter.to_string()))
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert!(!response.status().is_success());
+    // A hold on a memory no tool's note points at counts as well.
+    common::insert_memory(
+        &db,
+        "held-own",
+        "My own note.",
+        "memory",
+        None,
+        None,
+        false,
+        100,
+    )
+    .await;
+    db.update_memory_space("held-own", "personal")
+        .await
+        .unwrap();
+    db.hold_memory("held-own", "A tool disagrees", 100)
+        .await
+        .unwrap();
+    let response = router
+        .clone()
+        .oneshot(person(
+            Method::GET,
+            "/api/memory/noted-by",
+            "personal",
+            Body::empty(),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let sources: wenlan_types::ai_memory_import::AiMemorySources = serde_json::from_slice(
+        &axum::body::to_bytes(response.into_body(), 256 * 1024)
+            .await
+            .unwrap(),
+    )
+    .unwrap();
+    assert!(sources.left_out.is_empty());
+    for (filter, count) in [
+        (serde_json::json!("several"), sources.both),
+        (
+            serde_json::json!({"only":"codex"}),
+            sources
+                .tools
+                .iter()
+                .find(|t| t.tool == "codex")
+                .unwrap()
+                .only,
+        ),
+    ] {
+        let body = serde_json::json!({"noted_by":filter, "limit":100});
+        let response = router
+            .clone()
+            .oneshot(person(
+                Method::POST,
+                "/api/memory/list",
+                "personal",
+                Body::from(body.to_string()),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        let list: wenlan_types::responses::ListMemoriesResponse = serde_json::from_slice(
+            &axum::body::to_bytes(response.into_body(), 256 * 1024)
+                .await
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(list.memories.len(), count);
+    }
+    assert_eq!(sources.both, 1);
+    assert_eq!(sources.held, 2);
 }

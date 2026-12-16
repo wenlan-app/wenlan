@@ -1097,9 +1097,10 @@ and wait for evidence that people need them.
   only with Restore. Topics have no entry of their own, since few open them:
   a topic opens from a page, the graph or search, and the list of every topic
   from the graph's top corner.
-  Activity stays at the bottom. There is no Memories page and no
-  Sources page: a source is what a sentence cites, so a source shows which
-  pages cite it, and the list of added files and links opens from Settings.
+  Activity stays at the bottom. There is no Memories row and no
+  Sources row on the left side: a source is what a sentence cites, so a source
+  shows which pages cite it, and the list of added files and links, and
+  Memories, open from Settings.
   When a source can't be reached (moved, or its drive unplugged), Activity says
   so in its own place at the bottom left, not on Home, and opens that source.
   原文：「do we still need those numbers there from best UI/UX」（2026-12-12 01:11Z，指左欄 Rules／Skills／Docs 的總數）「yes」（2026-12-12 01:11Z，回答：拿掉總數，只有等他處理的事才顯示數字或圓點）
@@ -1121,8 +1122,8 @@ and wait for evidence that people need them.
   and the Activity screen, has an address that opens it directly: `#/page/ID`,
   `#/memory/ID`, `#/skill/NAME`, `#/rule/KEY` and `#/activity`. It works when
   the tab loads and when the address changes in a tab already open. An old
-  address of a memory, skill or rule that is gone opens that kind's list with
-  one plain line saying it is no longer here, never a blank screen; when the
+  address of a memory, skill or rule that is gone opens that kind's list
+  (Memories in Settings, Skills, or Rules) with one plain line saying it is no longer here, never a blank screen; when the
   list could not be read, Wenlan says that instead of calling the item gone.
   Tests `UX-FIND-8 opens %s at load and clears the address`, `UX-FIND-8
   switches on hashchange and clears the address`, `UX-FIND-8 returns a
@@ -1340,6 +1341,15 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   nothing is said; status says it is waiting. Notes are judged by the same AI
   that already does background reading.
   原文：brief v3 steps 2-4 與 Privacy（2026-12-10）；選擇卡「Yes, on by default」（2026-12-11 19:02Z，問「Make following on by default for everyone with background AI on?」：「No Start step anywhere. You're told once what came in, with Take back and Turn off. Anyone who turned it off stays off.」）
+
+- **UX-MEM-10** `shipped` Memories shows each AI tool's notes as sources and
+  Wenlan's one deduplicated copy. Its top is one line: how many
+  memories came from each tool, how many were kept once and how many are on hold,
+  with Manage for everything else. Manage shows the same number for each tool.
+  Filters cover all memories; each memory
+  shows where it comes from. What was left out is shown in counts, never text or names.
+  It is its own page in Settings, right after Sources; that is the only way in.
+  原文：選擇卡「Yes, build it as sketched」（2026-12-15 22:51Z，問「Build the Memories view as in the sketch?」）。「memories can be one tab/page of the setting there」（2026-12-16 04:44Z）。選擇卡「Yes, one summary line」（2026-12-16 05:09Z，問「Shrink the three boxes on top of Memories to one summary line?」）。
 
 ## Sharing pages with a team
 

@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import type { ReactNode } from "react";
 import { WorkspaceBackButton } from "./navigation/WorkspaceNavigation";
 import { useTranslation } from "react-i18next";
 import type { SettingsSection } from "./settings/SettingsSidebar";
@@ -32,6 +33,7 @@ interface SettingsPageProps {
   onImport: () => void;
   /** Opens the list of files and links the person added. */
   onOpenLibrary?: () => void;
+  memories?: ReactNode;
 }
 
 export default function SettingsPage({
@@ -43,6 +45,7 @@ export default function SettingsPage({
   onOpenActivity,
   onImport,
   onOpenLibrary,
+  memories,
   currentSpace,
 }: SettingsPageProps) {
   const { t } = useTranslation();
@@ -58,6 +61,7 @@ export default function SettingsPage({
       {effectiveSection === "general" && <GeneralSection />}
       {effectiveSection === "appearance" && <AppearanceSection />}
       {effectiveSection === "sources" && <SourcesSection onImport={onImport} onOpenLibrary={onOpenLibrary} />}
+      {effectiveSection === "memories" && memories}
       {effectiveSection === "agents" && <AgentsSection onSetupAgent={onSetupAgent} currentSpace={currentSpace} />}
       {effectiveSection === "sync" && <SyncSection />}
       {effectiveSection === "intelligence" && <IntelligenceSection delay={0} />}
@@ -83,7 +87,7 @@ export default function SettingsPage({
     <SettingsView
       title={activeGroup ? t(activeGroup.labelKey) : t("settings.title")}
       backButton={backButton}
-      wide={effectiveSection === "appearance"}
+      wide={effectiveSection === "appearance" || effectiveSection === "memories"}
     >
       {content}
     </SettingsView>

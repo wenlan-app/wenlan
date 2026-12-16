@@ -10,6 +10,7 @@ import {
   type PendingRevision,
 } from "../../lib/tauri";
 import ContentRenderer from "./ContentRenderer";
+import { ToolMark } from "./assets/toolMarks";
 import { ARCHIVED_MEMORY_OPACITY } from "./archivedMemoryOpacity";
 import { resolveAgentDisplayName } from "../../lib/agents";
 import { holdReasonText } from "../../lib/heldResults";
@@ -17,6 +18,7 @@ import "./memoryListReading.css";
 
 interface MemoryListRowProps {
   memory: MemoryItem;
+  tools?: { tool: string; name: string }[];
   onConfirm: (sourceId: string, confirmed: boolean) => void;
   onDelete: (sourceId: string) => void;
   onPin?: (sourceId: string) => void;
@@ -27,6 +29,7 @@ interface MemoryListRowProps {
 
 export default function MemoryListRow({
   memory,
+  tools = [],
   onConfirm,
   onDelete,
   onPin,
@@ -150,8 +153,10 @@ export default function MemoryListRow({
           </button>
           {/* Archive-superseded: kept visible but muted, so say why. Opacity
               alone is overloaded here, so the row needs words too. */}
-          {(isConversationText || memory.domain || memory.pinned || memory.is_archived || memory.on_hold) && (
+          {(tools.length > 0 || isConversationText || memory.domain || memory.pinned || memory.is_archived || memory.on_hold) && (
             <div className="memory-list-row-context">
+              {tools.map(({ tool, name }) => <span className="memory-tool-chip" key={tool}><ToolMark tool={tool} /> {name}</span>)}
+              {tools.length >= 2 && <span>{t("sourceAccess.aiMemoryKeptOnce")}</span>}
               {memory.on_hold && (
                 <span className="memory-list-row-archived" title={t("memoryDetail.onHold", { reason: holdReasonText(t, memory.on_hold) })}>{t("memoryList.onHold")}</span>
               )}

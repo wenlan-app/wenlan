@@ -1367,6 +1367,18 @@ pub struct MemoryWholeResponse {
 }
 
 #[derive(Debug, Serialize, Deserialize)]
+pub struct MemoryNotesResponse {
+    pub notes: Vec<MemoryNote>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct MemoryNote {
+    #[serde(flatten)]
+    pub note: ToolNote,
+    pub copied: bool,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
 pub struct ToolNote {
     pub tool: String,
     pub tool_name: String,

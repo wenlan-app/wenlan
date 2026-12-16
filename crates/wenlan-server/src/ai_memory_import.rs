@@ -1419,7 +1419,8 @@ async fn not_on(db: &MemoryDB) -> Result<crate::error::ServerError, crate::error
 ///
 /// Undo for one tool (UX-MEM-9): what following brought in from it is taken
 /// back, except what the person edited since, and that tool is no longer
-/// followed; the other tools still are. Only the person.
+/// followed; the other tools still are, and are read again now for the facts
+/// they shared with it. Only the person.
 pub async fn handle_undo_tool(
     axum::extract::State(state): axum::extract::State<crate::state::SharedState>,
     headers: axum::http::HeaderMap,
@@ -1443,6 +1444,9 @@ pub async fn handle_undo_tool(
         Some(record) => Some(summary_now(&db, &record).await?),
         None => None,
     };
+    if taken_back > 0 {
+        pass_in_background(state, db).await;
+    }
     Ok(axum::Json(
         wenlan_types::ai_memory_import::AiMemoryToolUndo {
             tool: tool.as_str().into(),
