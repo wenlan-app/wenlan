@@ -482,6 +482,22 @@ async fn whole_memory_reads_the_tool_note_and_hides_holds_from_tools() {
         .await
         .unwrap();
     }
+    // An old recap row, which the list hides, is in no count.
+    common::insert_memory(
+        &db,
+        "recap_old",
+        "What happened that week.",
+        "memory",
+        None,
+        None,
+        false,
+        200,
+    )
+    .await;
+    db.update_memory_space("recap_old", "personal")
+        .await
+        .unwrap();
+    let total = sources.total;
     let read = |request| async {
         let response = router.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK);
@@ -499,6 +515,7 @@ async fn whole_memory_reads_the_tool_note_and_hides_holds_from_tools() {
         .await,
     )
     .unwrap();
+    assert_eq!(sources.total, total);
     for (project, id) in [
         (MemoryProject::Named("shop".into()), "held-whole"),
         (MemoryProject::Named("garden".into()), "held-whole"),
@@ -522,6 +539,7 @@ async fn whole_memory_reads_the_tool_note_and_hides_holds_from_tools() {
         )
         .unwrap();
         assert_eq!(list.memories.len(), group.count);
+        assert!(list.memories.iter().all(|m| m.source_id != "recap_old"));
         assert!(list.memories.iter().any(|memory| memory.source_id == id));
         let unmarked = Request::builder()
             .method(Method::POST)

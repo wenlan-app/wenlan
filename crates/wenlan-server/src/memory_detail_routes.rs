@@ -228,6 +228,11 @@ pub(crate) async fn memory_projects(
     .map_err(|e| ServerError::Internal(e.to_string()))
 }
 
+/// A retired recap row, by the id the app's memory list hides it by.
+pub(crate) fn is_old_recap(source_id: &str) -> bool {
+    source_id.starts_with("recap_")
+}
+
 pub async fn handle_get_ai_memory_sources(
     State(state): State<Arc<RwLock<ServerState>>>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
@@ -254,7 +259,7 @@ pub async fn handle_get_ai_memory_sources(
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
     let sources = ai_memory_sources(&rows);
-    let list = db
+    let mut list = db
         .list_filtered_held_scoped(
             Some("memory"),
             None,
@@ -266,6 +271,8 @@ pub async fn handle_get_ai_memory_sources(
         )
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
+    // The list never shows old recaps, so no count includes them.
+    list.retain(|item| !is_old_recap(&item.source_id));
     // A hold can sit on a memory no tool's note points at, so it is counted
     // over every memory, as the On hold filter lists them.
     let held = list.iter().filter(|item| item.on_hold.is_some()).count();

@@ -2044,8 +2044,11 @@ pub async fn handle_list_memories(
             .map_err(|e| ServerError::Internal(e.to_string()))?;
         let of = crate::memory_detail_routes::memory_projects(&db, rows).await?;
         memories.retain(|item| {
-            of.of(&item.source_id, item.space.as_deref())
-                .contains_key(project)
+            // Old recaps are in no project's count, so not in its list.
+            !crate::memory_detail_routes::is_old_recap(&item.source_id)
+                && of
+                    .of(&item.source_id, item.space.as_deref())
+                    .contains_key(project)
         });
         memories.truncate(req.limit);
     }
