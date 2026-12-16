@@ -88,9 +88,8 @@ pub async fn sort_project(
         .await;
         if let Some(parts) = parts {
             if let Some(split) = file_all(model, &parts, &inside, &|_| {}).await {
-                if split.values().any(Option::is_some) {
-                    homes.extend(split);
-                }
+                // What the split did not file stays in the topic it had.
+                homes.extend(split.into_iter().filter(|(_, home)| home.is_some()));
             }
         }
     }
@@ -170,7 +169,19 @@ fn read_topics(answer: &str, most: usize, taken: &[String]) -> Option<Vec<Topic>
             .iter()
             .chain(out.iter().map(|topic| &topic.name))
             .any(|name| name.to_lowercase() == lower);
+        // A name is printed in a terminal too: nothing in it may steer one.
+        let unprintable = |c: char| {
+            c.is_control()
+                || matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}')
+        };
+        topic.holds = topic
+            .holds
+            .chars()
+            .filter(|c| !unprintable(*c))
+            .take(200)
+            .collect();
         if seen
+            || topic.name.chars().any(unprintable)
             || lower.is_empty()
             || lower == "not filed yet"
             || topic.name.chars().count() > MAX_NAME_CHARS
@@ -188,7 +199,7 @@ fn read_topics(answer: &str, most: usize, taken: &[String]) -> Option<Vec<Topic>
 fn read_homes(answer: &str, topics: &[Topic], batch: &[&TopicMemory]) -> Option<Homes> {
     let picks: HashMap<String, serde_json::Value> = json_object(answer)?;
     let mut homes: Homes = batch.iter().map(|m| (m.id.clone(), None)).collect();
-    let mut known = false;
+    let mut known = 0usize;
     for (number, topic) in picks {
         let Some(memory) = number
             .trim()
@@ -198,14 +209,16 @@ fn read_homes(answer: &str, topics: &[Topic], batch: &[&TopicMemory]) -> Option<
         else {
             continue;
         };
-        known = true;
+        known += 1;
         let home = topic
             .as_u64()
             .or_else(|| topic.as_str()?.trim().parse().ok())
             .and_then(|n| topics.get(usize::try_from(n).ok()?.checked_sub(1)?));
         homes.insert(memory.id.clone(), home.map(|topic| topic.name.clone()));
     }
-    known.then_some(homes)
+    // An answer that skips half the batch is no answer: ask again rather than
+    // leave the skipped ones unfiled for good.
+    (known > 0 && known * 2 >= batch.len()).then_some(homes)
 }
 
 fn lines(memories: &[&TopicMemory]) -> String {

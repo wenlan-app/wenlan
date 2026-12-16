@@ -99,6 +99,14 @@ pub async fn handle_sort_topics(
     }
     let model = crate::things_intake::group_model(&state).await;
     let memories = readable(memories);
+    // Memories on hold, or that look like a secret, are never sent to the AI.
+    if memories.len() < MIN_MEMORIES_TO_SORT {
+        return Err(ServerError::ValidationError(format!(
+            "Only {} of this project's memories can be sorted, and topics need at least {}. Memories on hold are left out: decide them first",
+            memories.len(),
+            MIN_MEMORIES_TO_SORT
+        )));
+    }
     let sort = MemoryTopicSort {
         done: 0,
         total: memories.len(),

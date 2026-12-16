@@ -3,7 +3,9 @@
 //! `wenlan memories --by-project` and `--project NAME --topics`: GET /api/memory/noted-by.
 
 use anyhow::{Context, Result};
-use wenlan_types::ai_memory_import::{AiMemoryProject, AiMemorySources, MIN_MEMORIES_TO_SORT};
+use wenlan_types::ai_memory_import::{
+    AiMemoryProject, AiMemorySources, MemoryTopicProblem, MIN_MEMORIES_TO_SORT,
+};
 use wenlan_types::requests::{MemoryProject, MemoryTopic};
 use wenlan_types::responses::ListMemoriesResponse;
 
@@ -92,6 +94,48 @@ pub async fn run_topics(
     Ok(())
 }
 
+/// Start sorting one project into topics (UX-MEM-12). The daemon sorts in
+/// the background; this prints how it stands.
+pub async fn run_sort_topics(
+    client: &WenlanClient,
+    format: ResolvedFormat,
+    quiet: bool,
+    project: &str,
+) -> Result<()> {
+    let sources = client.memory_sources().await?;
+    let project = named_project(&sources.projects, project)?;
+    let name = project_label(&project.project).to_string();
+    let sort = client.sort_topics(project.project.clone()).await?;
+    if quiet {
+        return Ok(());
+    }
+    match format {
+        ResolvedFormat::Json => print_json(&sort)?,
+        ResolvedFormat::Table => match sort.problem {
+            Some(problem) => println!("{name} was not sorted. {}", problem_text(problem)),
+            None => println!(
+                "Sorting {name} into topics: {} memories. See them with `wenlan memories --project \"{name}\" --topics`.",
+                sort.total
+            ),
+        },
+    }
+    Ok(())
+}
+
+fn problem_text(problem: MemoryTopicProblem) -> &'static str {
+    match problem {
+        MemoryTopicProblem::NoModel => {
+            "No AI is set up to sort with. Choose one with `wenlan setup`, then try again."
+        }
+        MemoryTopicProblem::NoAnswer => {
+            "Your AI gave no answer that could be used. Nothing was changed; try again."
+        }
+        MemoryTopicProblem::NotSaved => {
+            "The topics could not be saved. Nothing was changed; try again."
+        }
+    }
+}
+
 fn topic_label(topic: &MemoryTopic) -> &str {
     match topic {
         MemoryTopic::Named(name) => name,
@@ -126,7 +170,11 @@ fn topics_text(project: &AiMemoryProject) -> String {
         if project.group.count < MIN_MEMORIES_TO_SORT {
             return format!("{name} has too few memories for topics: {}, and they need {MIN_MEMORIES_TO_SORT}. See them with `wenlan memories --project \"{name}\"`.\n", project.group.count);
         }
-        return format!("{name} is not sorted into topics yet. To sort it, run `wenlan open`, go to Settings, Memories, By project, open it and press Sort into topics.\n");
+        let why = match project.sort.as_ref().and_then(|sort| sort.problem) {
+            Some(problem) => format!("The last sort did not finish. {} ", problem_text(problem)),
+            None => String::new(),
+        };
+        return format!("{name} is not sorted into topics yet. {why}Sort it with `wenlan memories --project \"{name}\" --sort-topics`.\n");
     }
     let mut out = format!("{name}: {} memories by topic\n", project.group.count);
     for topic in &project.topics {
@@ -351,7 +399,7 @@ mod tests {
         assert_eq!(found("not filed yet").unwrap(), MemoryTopic::NotFiledYet);
         assert!(found("x").unwrap_err().to_string().contains("--topics"));
         project.topics.clear();
-        assert!(topics_text(&project).contains("`wenlan open`"));
+        assert!(topics_text(&project).contains("--sort-topics"));
         project.group.count = 19;
         assert!(topics_text(&project).contains("too few"));
     }

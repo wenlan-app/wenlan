@@ -150,3 +150,36 @@ fn held_and_secret_memories_are_never_shown_to_the_model() {
     assert!(!may_read(true, "The pump runs at dawn"));
     assert!(!may_read(false, "mail jo@example.com about the pump"));
 }
+
+/// A topic's name is printed in a terminal, so one that could steer it is dropped.
+#[test]
+fn ux_mem_12_a_topic_name_with_control_characters_is_dropped() {
+    let answer = r#"[{"name":"Beds\u001b[2J"},{"name":"Water\u202eing"},{"name":"Seeds"}]"#;
+    let names: Vec<String> = read_topics(answer, 15, &[])
+        .unwrap()
+        .into_iter()
+        .map(|topic| topic.name)
+        .collect();
+    assert_eq!(names, ["Seeds"]);
+}
+
+/// An answer that skips most of the batch is asked again, not stored.
+#[test]
+fn ux_mem_12_an_answer_that_skips_most_memories_is_not_used() {
+    let memories: Vec<TopicMemory> = (0..4)
+        .map(|n| TopicMemory {
+            id: format!("m{n}"),
+            text: "x".into(),
+            file: None,
+        })
+        .collect();
+    let batch: Vec<&TopicMemory> = memories.iter().collect();
+    let topics = [Topic {
+        name: "Seeds".into(),
+        holds: String::new(),
+    }];
+    assert!(read_homes(r#"{"1":1}"#, &topics, &batch).is_none());
+    let homes = read_homes(r#"{"1":1,"2":1}"#, &topics, &batch).unwrap();
+    assert_eq!(homes["m0"].as_deref(), Some("Seeds"));
+    assert_eq!(homes["m3"], None);
+}

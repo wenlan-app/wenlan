@@ -245,6 +245,9 @@ enum Commands {
         /// List the topics --project is sorted into, and how many memories each has.
         #[arg(long, requires = "project", conflicts_with_all = ["limit", "memory_type", "pending", "held", "topic"])]
         topics: bool,
+        /// Sort --project into topics now, with your AI. Topics need at least 20 memories.
+        #[arg(long, requires = "project", conflicts_with_all = ["limit", "memory_type", "pending", "held", "topic", "topics"])]
+        sort_topics: bool,
         /// Only one topic of --project, by the name --topics shows.
         #[arg(long, value_name = "NAME", requires = "project")]
         topic: Option<String>,
@@ -1268,6 +1271,11 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             ..
         } => commands::list::run_topics(&client, format, cli.quiet, &project).await?,
         Commands::Memories {
+            sort_topics: true,
+            project: Some(project),
+            ..
+        } => commands::list::run_sort_topics(&client, format, cli.quiet, &project).await?,
+        Commands::Memories {
             action: _,
             limit,
             memory_type,
@@ -1276,6 +1284,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             project,
             topic,
             topics: _,
+            sort_topics: _,
             by_project: false,
         } => {
             commands::list::run(
