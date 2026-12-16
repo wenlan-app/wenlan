@@ -168,6 +168,9 @@
   font: 450 clamp(17px, 4.5cqi, 26px)/1.3 var(--mem-font-heading);
   letter-spacing: -.02em;
 }
+/* Each label keeps the width of its selected weight, so the tabs stay put when one is chosen. */
+.directory-tabs button { display: inline-grid; }
+.directory-tabs button::after { content: attr(data-label); height: 0; overflow: hidden; visibility: hidden; font-weight: 650; }
 .directory-tabs button:hover { color: var(--mem-text); }
 .directory-tabs button[aria-selected="true"] {
   font-weight: 650;
@@ -185,7 +188,10 @@
 }
 .directory-panel { min-width: 0; display: flex; flex-direction: column; gap: 20px; }
 /* The Skills tab starts where the Plugins and Connectors grids start. */
-.directory-panel:has(.skills-list) { padding-top: 12px; }
+.directory-panel:has(.skills-list), .directory-panel:has(> .skills-list-filters) { padding-top: 12px; }
+/* Their tool chips sit where the Skills chips sit, and the first row where the first skill is. */
+.directory-panel:has(> .skills-list-filters) { gap: 0; }
+.directory-panel > .skills-list-filters { margin-bottom: 16px; }
 .directory-panel:has(.skills-list) .rules-need-list { margin-top: -2px; }
 .directory-panel .skills-list-tile { border: 0; background: transparent; }
 /* Keep a long review queue from pushing search and the skills off screen. */

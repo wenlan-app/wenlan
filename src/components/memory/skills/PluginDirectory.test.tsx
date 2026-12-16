@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
-vi.mock("react-i18next", () => ({ useTranslation: () => ({ t: (key: string, values?: Record<string, unknown>) => `${key}${values?.count ? ` ${values.count}` : ""}${values?.name ? ` ${values.name}` : ""}${values?.tool ? ` ${values.tool}` : ""}${values?.plugin ? ` ${values.plugin}` : ""}` }) }));
+vi.mock("react-i18next", () => ({ useTranslation: () => ({ i18n: { resolvedLanguage: "en" }, t: (key: string, values?: Record<string, unknown>) => `${key}${values?.count ? ` ${values.count}` : ""}${values?.name ? ` ${values.name}` : ""}${values?.tool ? ` ${values.tool}` : ""}${values?.plugin ? ` ${values.plugin}` : ""}${values?.tools ? ` ${values.tools}` : ""}` }) }));
 import { BundledSkills, bundledCount, directoryName, PluginDirectory, PluginView } from "./PluginSkillList";
 const rows = [
   { tool: "codexcli", plugin: "notes@market", names: ["capture", "recall"] },
@@ -69,7 +69,7 @@ describe("plugin directory", () => {
     expect(container.querySelector("button.plugin-directory-entry")).toHaveTextContent("skillsN 2");
     rerender(<BundledSkills rows={exa} query="" tool={null} />);
     expect(screen.getAllByText("Search")).toHaveLength(1);
-    expect(screen.getByText("Search").closest(".bundled-skill")).toHaveTextContent("Claude Code, Codex");
+    expect(screen.getByText("Search").closest(".bundled-skill")?.querySelector(".skills-tile-marks")).toHaveAttribute("title", "rulesSetup.skillList.bundledSource Claude Code and Codex Exa");
     expect(screen.getByText("Search").closest(".bundled-skill")?.querySelector("img")).toHaveAttribute("src", "data:image/png;base64,own-mark");
     rerender(<BundledSkills rows={exa} query="codex" tool="Codex" />);
     expect(screen.queryByText("Exa Agent")).toBeNull();
@@ -91,7 +91,7 @@ describe("plugin directory", () => {
     const iconPng = "iVBORw0KGgo=";
     const one: { tool: string; plugin: string; names: string[]; connectors: string[]; iconPng?: string }[] = [{ tool: "claudecode", plugin: "exa", names: ["search"], connectors: ["exa"], iconPng }];
     const src = (c: Element) => [...c.querySelectorAll(".plugin-directory-mark img")].map(img => img.getAttribute("src"));
-    const keyOf = (rows: typeof one) => { const open = vi.fn(); const view = render(<PluginDirectory rows={rows} connectors={[]} query="exa" kind="plugins" onOpen={open} />); fireEvent.click(view.container.querySelector("button")!); view.unmount(); return open.mock.calls[0][0] as string; };
+    const keyOf = (rows: typeof one) => { const open = vi.fn(); const view = render(<PluginDirectory rows={rows} connectors={[]} query="exa" kind="plugins" onOpen={open} />); fireEvent.click(view.container.querySelector("button.plugin-directory-entry")!); view.unmount(); return open.mock.calls[0][0] as string; };
     const { container, rerender } = render(<PluginDirectory rows={one} connectors={[{ tool: "claudecode", name: "exa" }]} query="" kind="connectors" />);
     expect(src(container)).toEqual(["data:image/png;base64," + iconPng]);
     rerender(<PluginView rows={one} groupKey={keyOf(one)} />);
@@ -106,6 +106,24 @@ describe("plugin directory", () => {
     expect(src(container)).toEqual(["data:image/png;base64," + iconPng]);
     rerender(<PluginView rows={otherTool} connectors={[{ tool: "claudecode", name: "exa" }]} groupKey={keyOf(otherTool)} />);
     expect(src(container)).toEqual(["data:image/png;base64," + iconPng, "data:image/png;base64," + iconPng]);
+  });
+  it("UX-SKILL-42: plugins and connectors show their tools as logos and filter by tool, like skills", () => {
+    const { container, rerender } = render(<PluginDirectory rows={rows} connectors={connectors} query="" kind="plugins" />);
+    const entry = (name: string) => screen.getByText(name).closest(".plugin-directory-entry")!;
+    expect(entry("notes (market)").querySelector(".skills-tile-marks")).toHaveAttribute("title", "rulesSetup.skillList.configuredIn Codex and Claude Code");
+    expect(entry("notes (market)")).not.toHaveTextContent("Claude Code");
+    fireEvent.click(screen.getByRole("button", { name: /toolChip 2 Claude Code/ }));
+    expect(screen.queryByText(/^empty/i)).toBeNull();
+    expect(screen.getByText("notes (other)")).toBeVisible();
+    fireEvent.click(screen.getByRole("button", { name: /skillList.all 3/ }));
+    expect(screen.getByText(/^empty/i)).toBeVisible();
+    rerender(<PluginDirectory rows={[]} connectors={[...connectors, { tool: "codexcli", name: "Mail" }]} query="" kind="connectors" />);
+    expect(entry("Drive").querySelector(".skills-tile-marks")).toHaveAttribute("title", "rulesSetup.skillList.configuredIn Codex and Claude Code");
+    fireEvent.click(screen.getByRole("button", { name: /toolChip 1 Claude Code/ }));
+    expect(screen.queryByText("Mail")).toBeNull();
+    // One tool only: nothing to filter by, so no chips.
+    rerender(<PluginDirectory rows={[]} connectors={[{ tool: "codexcli", name: "Mail" }]} query="" kind="connectors" />);
+    expect(container.querySelector(".skills-list-filters")).toBeNull();
   });
   it("UX-SKILL-42: a connector carries the mark of the one same-named plugin in a tool that lists it, and no link to it", () => {
     const iconPng = "iVBORw0KGgo=";

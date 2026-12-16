@@ -480,7 +480,7 @@ export function SectionListPage({
         {ownSkills && <div role="tablist" className="directory-tabs" aria-label={labels.plugins}>
           {directoryTabs.map((key, index) => (
             <button key={key} role="tab" id={`${id}-${key}`} data-directory={key}
-              aria-selected={key === tab} aria-controls={`${id}-panel`} aria-label={labels[key]}
+              aria-selected={key === tab} aria-controls={`${id}-panel`} aria-label={labels[key]} data-label={key === "skills" && tab === key ? title : labels[key]}
               tabIndex={key === tab ? 0 : -1} type="button" onClick={() => selectTab(key)}
               onKeyDown={event => {
                 const last = directoryTabs.length - 1;

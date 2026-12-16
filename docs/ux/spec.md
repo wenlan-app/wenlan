@@ -3986,6 +3986,15 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Show Enabled or Disabled only for an explicit match in the app’s user settings.
   Otherwise show Cached. Neither label confirms a running connection.
   All three tabs share the same search position, spacing and icon size.
+  A plugin, a connector and a From plugins skill show the tools that have
+  them as the tools' logos, as a skill tile does, never as a list of tool
+  names; the row's name and hover say the tools in words. When more than one
+  tool has plugins or connectors, that tab has the Skills tab's filter row:
+  "All · N" and one chip with its logo and count for each tool. The filter
+  rows and the first row of entries sit at the same height on all three
+  tabs, and the tab labels do not move when one is chosen
+  (the owner: "still seeing connector/plugin nothing like skills?
+  especilly across ai tools?", 2026-12-16).
   Group matching plugin names across tools and the built-in and curated
   OpenAI catalogs and official Claude catalog. Count skills per package.
   A plugin opens as its own view with Back and Escape; tabs and search are hidden.
