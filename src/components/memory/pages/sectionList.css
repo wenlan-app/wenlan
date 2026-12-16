@@ -196,12 +196,12 @@
 .directory-panel:has(.skills-list) .rules-need-list { margin-top: -2px; }
 .directory-panel .skills-list-tile { border: 0; background: transparent; }
 /* Keep a long review queue from pushing search and the skills off screen. */
-.directory-panel .rules-need-list { max-height: max(240px, 30dvh); overflow-y: auto; padding: 2px; }
+.directory-panel .rules-need-list { max-height: max(240px, 30dvh); overflow-y: auto; padding: 2px; container-type: inline-size; }
 /* A narrow page stacks each card's buttons under its lines, so two cards need more room. */
-@media (max-width: 899px) { .directory-panel .rules-need-list { max-height: max(240px, 60dvh); } }
+@media (max-width: 1099px) { .directory-panel .rules-need-list { max-height: max(240px, 60dvh); } }
 /* Give an opened review room to read without growing the closed queue. */
 .directory-panel .rules-need-list:has(> [data-open]) { max-height: 65dvh; }
-/* A closed card keeps its answers beside its lines. An opened one, and a narrow page, use the full width. */
+/* A closed card keeps its answers beside its lines. An opened one, and a narrow list, use the full width. */
 .directory-panel .rules-need-row:has(> .rules-need-actions > button[aria-expanded="false"]:only-child) {
   grid-template-columns: minmax(0, 1fr) auto;
   gap: 0 12px;
@@ -213,7 +213,7 @@
   align-self: center;
   margin: 0;
 }
-@media (min-width: 900px) {
+@container (min-width: 800px) {
   .directory-panel .rules-need-row:has(> .rules-need-actions > button[aria-expanded="false"]) {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 0 12px;

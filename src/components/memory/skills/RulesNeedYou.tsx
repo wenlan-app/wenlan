@@ -693,6 +693,7 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
       {/* The skill as it reads, not as a diff: the lines above already say
           what each tool gets, so they are not listed again. */}
       {agent ? <article className="rules-setup-review is-embedded" aria-labelledby={titleId}>
+        {summary && <p className="rules-need-sub rules-need-summary">{summary}</p>}
         {proposal.origin.kind === "agent" && proposal.base_changed && <p className="rules-need-sub">{t("rulesSetup.need.skillBaseChanged", { agent: toolDisplayName(proposal.origin.agent) })}</p>}
         {consequences?.lines.filter((line) => each.includes(line)).map((line) => <p key={line} className="rules-need-sub rules-need-effect">{line}</p>)}
         <SkillProposalDetails proposal={proposal} inRow />
