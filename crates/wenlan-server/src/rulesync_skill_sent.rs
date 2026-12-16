@@ -1780,6 +1780,12 @@ fn undo_answer(
         store.state.saved.extend(answer.saved.clone());
     }
     store.state.proposals.extend(answer.drafts.clone());
+    for id in answer.drafts.keys().chain(answer.parked.keys()) {
+        if store.state.proposals.contains_key(id) || store.state.parked.contains_key(id) {
+            store.state.outdated.retain(|item| &item.id != id);
+            store.state.outdated_drafts.remove(id);
+        }
+    }
     store
         .state
         .saved

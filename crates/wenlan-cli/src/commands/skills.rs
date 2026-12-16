@@ -1551,6 +1551,25 @@ fn found_for_a_person(query: &str, found: &SkillSearchResponse, warnings: bool) 
 
 fn held_copy_for_a_person(copy: &wenlan_types::held_skills::HeldSkillRead) -> String {
     let mut out = format!("Wenlan's copy of {}\n", one_line(&copy.name));
+    if let Some(aside) = &copy.set_aside {
+        let date = i64::try_from(aside.at)
+            .ok()
+            .and_then(|at| chrono::DateTime::from_timestamp(at, 0))
+            .map(|at| {
+                at.with_timezone(&chrono::Local)
+                    .format("%b %-d, %Y")
+                    .to_string()
+            })
+            .unwrap_or_default();
+        let said = if aside.count == 1 {
+            "suggestion was".to_owned()
+        } else {
+            format!("{} suggestions were", aside.count)
+        };
+        out.push_str(&format!(
+            "An AI tool's {said} set aside on {date}: made from an older version of this skill.\n"
+        ));
+    }
     if let Some(description) = copy.description.as_deref().filter(|d| !d.trim().is_empty()) {
         out.push_str(&format!("{}\n", one_line(description)));
     }
@@ -3480,6 +3499,11 @@ mod tests {
     /// that can run, the exact version, and every file's text.
     #[test]
     fn ux_skill_12_show_prints_everything_in_the_skill() {
+        let held: wenlan_types::held_skills::HeldSkillRead = serde_json::from_value(serde_json::json!({
+            "name": "notes", "description": null, "store": "saved", "scope": { "kind": "every" },
+            "file": "SKILL.md", "text": "Notes", "files": [], "set_aside": { "count": 2, "at": 1797033600 }
+        })).unwrap();
+        assert!(held_copy_for_a_person(&held).contains("2 suggestions were set aside on"));
         let text = preview_for_a_person(&preview(Verdict::Pass, 2, "# Notes\nRead it all."));
         assert!(
             text.starts_with("Meeting Notes  (o/r/meeting-notes)\n"),

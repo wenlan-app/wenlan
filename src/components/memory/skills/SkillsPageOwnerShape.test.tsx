@@ -1226,6 +1226,31 @@ describe("UX-SKILL-42: skills on this computer and a skill opened in place", () 
     expect(calls("rules_setup_read_held_skill")).toEqual([]);
   });
 
+  it("UX-SKILL-50: the opened skill shows dated set-aside suggestions and read-only changes", async () => {
+    const owner = createOwnerRulesFixture();
+    mountTab("orca-cli", async (command, args, clear) => {
+      const result = await owner(command, args, clear);
+      if (command !== "rules_setup_read_held_skill") return result;
+      return { ...(result as object), set_aside: { count: 2, at: 1797033600, newest: {
+        id: "aside", name: "orca-cli", origin: { kind: "agent", agent: "Example" }, scope: { kind: "shared" },
+        files: [{ path: "SKILL.md", text: "New suggestion", diff: "--- SKILL.md\n+++ SKILL.md\n@@ -1,1 +1,1 @@\n-old\n+New suggestion\n" }],
+      } } };
+    });
+    expect(await screen.findByText(/2 suggestions were set aside on/)).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "See changes" }));
+    expect(screen.getByText(/New suggestion/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: /accept|leave it out/i })).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Hide changes" }));
+    expect(screen.queryByText(/New suggestion/)).toBeNull();
+    cleanup();
+    mountTab("orca-cli", async (command, args, clear) => {
+      const result = await owner(command, args, clear);
+      return command === "rules_setup_read_held_skill" ? { ...(result as object), set_aside: { count: 1, at: 1797033600 } } : result;
+    });
+    expect(await screen.findByText(/tool’s suggestion was set aside on/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "See changes" })).toBeNull();
+  });
+
   it("UX-SKILL-42: a skill opened as a tab shows what it does, where it applies and its text read as Markdown, laid out as a doc page", async () => {
     mountTab("orca-cli");
     const title = await screen.findByRole("heading", { level: 1, name: "orca-cli" });

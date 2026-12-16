@@ -4470,9 +4470,13 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   saves or takes back that skill: read the skill again and suggest anew. It is
   not a no, so the same text may be suggested again. A suggestion that can
   still be applied keeps waiting, also when the skill changed since it was
-  read. Tests named `ux_skill_50_*`, including
+  read. For 14 days the opened skill and `wenlan skills show` name the count
+  and date; when the newest suggestion is still available, See changes shows it
+  without answer buttons. Older records without saved text show the line alone.
+  Tests named `ux_skill_50_*`, including
   `ux_skill_50_an_outdated_suggestion_is_set_aside_and_told_once` and
   `ux_skill_50_a_suggestion_still_accepted_with_base_changed_keeps_waiting`,
+  `UX-SKILL-50: the opened skill shows dated set-aside suggestions and read-only changes`,
   and `UX-SKILL-50: an outdated suggestion set aside is told once`.
 - **UX-SKILL-51** `shipped` Rules from the person's pages reach their AI
   tools only when they are the person's own words, and Wenlan tells the

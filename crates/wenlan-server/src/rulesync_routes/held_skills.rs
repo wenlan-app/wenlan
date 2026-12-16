@@ -821,6 +821,7 @@ pub(super) fn read_held(
         files: summary.files,
         version: summary.version,
         last_suggestion: summary.last_suggestion,
+        set_aside: None,
     })
 }
 
@@ -1741,7 +1742,22 @@ pub(super) async fn read(
     Json(request): Json<HeldSkillReadRequest>,
 ) -> Result<Json<HeldSkillRead>, ServerError> {
     let (skills, _) = gathered_with(&headers, true).await?;
-    read_held(&skills, request).map(Json)
+    let mut skill = read_held(&skills, request)?;
+    if skill.file == "SKILL.md" && super::require_local_person(&headers).is_ok() {
+        let name = skill.name.clone();
+        skill.set_aside = tokio::task::spawn_blocking(move || {
+            let setup = Setup::system_read_only()?;
+            crate::rulesync_registry::outdated_skill_for(&setup, &name)
+        })
+        .await
+        .map_err(|_| ServerError::Internal(UNAVAILABLE.into()))?
+        // An extra line: the skill itself still opens without it.
+        .unwrap_or_else(|error| {
+            tracing::warn!(%error, "[rules] could not read set-aside skill suggestions");
+            None
+        });
+    }
+    Ok(Json(skill))
 }
 
 #[cfg(test)]

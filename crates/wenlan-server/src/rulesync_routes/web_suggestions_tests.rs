@@ -1260,6 +1260,24 @@ fn ux_skill_50_an_outdated_suggestion_is_set_aside_and_told_once() {
     let lines = crate::rulesync_registry::outdated_skill_lines(&web.setup().data).unwrap();
     assert_eq!(lines.len(), 1);
     assert_eq!((&*lines[0].name, lines[0].count), ("notes", 1));
+    let aside = crate::rulesync_registry::outdated_skill_for(web.setup(), "notes")
+        .unwrap()
+        .unwrap();
+    assert_eq!(aside.count, 1);
+    let proposal = aside.newest.unwrap();
+    assert_eq!(proposal.id, card.card_id);
+    assert!(proposal.files.iter().any(|file| file
+        .diff
+        .as_deref()
+        .is_some_and(|diff| diff.contains("A suggested change"))));
+    crate::rulesync_registry::forget_outdated_content_for_test(&web.setup().data).unwrap();
+    assert!(
+        crate::rulesync_registry::outdated_skill_for(web.setup(), "notes")
+            .unwrap()
+            .unwrap()
+            .newest
+            .is_none()
+    );
     assert_eq!(
         lines,
         crate::rulesync_registry::outdated_skill_lines(&web.setup().data).unwrap()
@@ -1289,6 +1307,12 @@ fn ux_skill_50_an_outdated_suggestion_is_set_aside_and_told_once() {
     assert_eq!((back.duplicate, &back.card_id), (false, &card.card_id));
     assert_eq!(web.skill_state("notes").unwrap().told, None);
     assert_eq!(web.proposals().len(), 1);
+    crate::rulesync_registry::expire_outdated_for_test(&web.setup().data).unwrap();
+    assert!(
+        crate::rulesync_registry::outdated_skill_for(web.setup(), "notes")
+            .unwrap()
+            .is_none()
+    );
 }
 
 #[test]

@@ -208,6 +208,7 @@ impl WenlanMcpServer {
                 files: skill.files,
                 version: skill.version,
                 last_suggestion: skill.last_suggestion,
+                set_aside: None,
             });
         }
         let request = HeldSkillReadRequest {

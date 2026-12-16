@@ -590,6 +590,23 @@ fn ux_skill_55_undo_refuses_a_changed_tool_copy() {
 }
 
 #[test]
+fn ux_skill_50_set_aside_keeps_the_newest_saved_version() {
+    let f = held();
+    save(&f, "first", "Older suggestion.\n");
+    save(&f, "second", "Newest suggestion.\n");
+    let current =
+        wenlan_core::rulesync_skill::uploaded_files(&request("New base.\n", &[])).unwrap();
+    skills::keep_for_test(&f.setup, NAME, SavedSkillScope::Shared, current).unwrap();
+    let aside = skills::outdated_skill_for(&f.setup, NAME).unwrap().unwrap();
+    assert_eq!(aside.count, 2);
+    let newest = aside.newest.unwrap();
+    assert!(newest.files.iter().any(|file| file
+        .diff
+        .as_deref()
+        .is_some_and(|diff| diff.contains("Newest suggestion"))));
+}
+
+#[test]
 fn ux_skill_55_undo_new_skill_preserves_other_declined_text() {
     use wenlan_types::rulesync_skill::SkillReviewAction::{Accept, Dismiss};
     let f = Fixture::new();
