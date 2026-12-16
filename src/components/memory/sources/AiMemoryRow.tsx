@@ -1,10 +1,34 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { getAiMemoryImport, startAiMemoryImport } from "../../../lib/tauri";
+import { getAiMemoryImport, startAiMemoryImport, type AiMemoryStatus } from "../../../lib/tauri";
 import AiMemoryDialog from "./AiMemoryDialog";
 import { aiToolName, followedAiTools } from "./aiMemoryFollowed";
+
+/** Where following stands, in one line; Sources and Memories both say it. */
+export function aiMemoryLine(status: AiMemoryStatus | undefined, t: TFunction, starting = false) {
+  const followed = followedAiTools(status);
+  const tools = followed.map((b) => aiToolName(b.tool)).join(t("sourceAccess.aiMemoryListJoin"));
+  const broughtIn = followed.reduce((sum, b) => sum + b.memories, 0);
+  const on = status?.import != null;
+  const found = (status?.found ?? []).length > 0;
+  const off = !on && status?.off === true;
+  const foundTools = (status?.found ?? []).map((f) => aiToolName(f.tool)).join(t("sourceAccess.aiMemoryListJoin"));
+  return on
+    ? followed.length === 0 ? t("sourceAccess.aiMemoryRowNoTool")
+      : status?.reading ? t("sourceAccess.aiMemoryRowReading", { tools })
+      : t("sourceAccess.aiMemoryRowBroughtIn", { tools, count: broughtIn })
+    : off
+      ? !found ? t("sourceAccess.aiMemoryRowNone")
+        : !status?.ready ? t("sourceAccess.aiMemoryRowNoModel")
+        : starting ? t("sourceAccess.aiMemoryReading")
+        : t("sourceAccess.aiMemoryRowOff")
+      : !found ? t("sourceAccess.aiMemoryRowNothingYet")
+      : !status?.ready ? t("sourceAccess.aiMemoryRowWaitingModel")
+      : t("sourceAccess.aiMemoryRowNotRead", { tools: foundTools });
+}
 
 /** The shared entry row for reviewing what AI tools remember. */
 export default function AiMemoryRow({ onPaste }: { onPaste?: () => void }) {
@@ -18,32 +42,16 @@ export default function AiMemoryRow({ onPaste }: { onPaste?: () => void }) {
     retry: false,
     refetchInterval: (query) => query.state.data?.reading ? 2000 : false,
   });
-  const followed = followedAiTools(aiMemory.data);
-  const tools = followed.map((b) => aiToolName(b.tool)).join(t("sourceAccess.aiMemoryListJoin"));
-  const broughtIn = followed.reduce((sum, b) => sum + b.memories, 0);
-  const on = aiMemory.data?.import != null;
   const held = aiMemory.data?.held ?? 0;
   const found = (aiMemory.data?.found ?? []).length > 0;
-  const off = !on && aiMemory.data?.off === true;
-  const foundTools = (aiMemory.data?.found ?? []).map((f) => aiToolName(f.tool)).join(t("sourceAccess.aiMemoryListJoin"));
+  const off = aiMemory.data?.import == null && aiMemory.data?.off === true;
   const start = useMutation({
     mutationFn: startAiMemoryImport,
     onMutate: () => setFailure(null),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ["aiMemoryImport"] }),
     onError: (error) => setFailure(error instanceof Error ? error.message : String(error)),
   });
-  const line = on
-    ? followed.length === 0 ? t("sourceAccess.aiMemoryRowNoTool")
-      : aiMemory.data?.reading ? t("sourceAccess.aiMemoryRowReading", { tools })
-      : t("sourceAccess.aiMemoryRowBroughtIn", { tools, count: broughtIn })
-    : off
-      ? !found ? t("sourceAccess.aiMemoryRowNone")
-        : !aiMemory.data?.ready ? t("sourceAccess.aiMemoryRowNoModel")
-        : start.isPending ? t("sourceAccess.aiMemoryReading")
-        : t("sourceAccess.aiMemoryRowOff")
-      : !found ? t("sourceAccess.aiMemoryRowNothingYet")
-      : !aiMemory.data?.ready ? t("sourceAccess.aiMemoryRowWaitingModel")
-      : t("sourceAccess.aiMemoryRowNotRead", { tools: foundTools });
+  const line = aiMemoryLine(aiMemory.data, t, start.isPending);
   const buttonClass = "inline-flex items-center gap-1.5 rounded-[var(--mem-radius-sm)] px-3 py-1.5 text-xs font-medium transition-colors border border-[var(--mem-border)] text-[var(--mem-text-secondary)] hover:border-[var(--mem-accent-indigo)] hover:text-[var(--mem-accent-indigo)]";
   return <>
     {aiMemory.data && <div className="rounded-[var(--mem-radius-lg)] border border-[var(--mem-border)] bg-[var(--mem-surface)]" data-testid="sources-ai-memory-row">

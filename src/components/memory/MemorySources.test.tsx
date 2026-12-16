@@ -4,29 +4,28 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import type { AiMemorySources, AiMemoryStatus } from "../../lib/tauri";
 import MemorySources, { MemoryLeftOut, MemorySourceFilters } from "./MemorySources";
 
-vi.mock("./sources/AiMemoryRow", () => ({ default: () => <div>Sources row</div> }));
-vi.mock("./sources/AiMemoryUndo", () => ({ AiMemoryUndoControl: () => <button>Take back</button>, AiMemoryTookBackMessage: () => null, useAiMemoryUndo: () => ({ asking: null }) }));
-vi.mock("./NotePathAction", () => ({ NotePathAction: () => <button>Open its notes</button> }));
+vi.mock("./assets/toolMarks", () => ({ ToolMark: () => null }));
+vi.mock("./sources/AiMemoryDialog", () => ({ default: () => <div>Memory dialog</div> }));
 
 const status = { found: [{ tool: "codex", memories: 4 }], ready: true, import: { brought_in: [{ tool: "codex", memories: 4 }], stopped: [] } } as unknown as AiMemoryStatus;
 const sources: AiMemorySources = { tools: [{ tool: "codex", tool_name: "Codex", folder: "/notes", only: 3 }], memories: { a: ["codex"], b: ["codex"], c: ["codex"], d: ["codex"] }, both: 2, held: 1, left_out: [{ reason: "sensitive", notes: 4 }] };
 
 describe("UX-MEM-10 memory sources", () => {
-  it("shows source and copy counts and lets the person decide held memories", () => {
-    const decide = vi.fn();
-    render(<MemorySources status={status} sources={sources} onDecide={decide} />);
-    expect(screen.getByText(/4 memories brought in/)).toBeInTheDocument();
-    expect(screen.getByText(/2 were in both tools/)).toBeInTheDocument();
-    expect(screen.getByText(/1 on hold/)).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Decide the 1" }));
-    expect(decide).toHaveBeenCalledOnce();
+  it("shows each tool's memory count and the Sources wording when off", () => {
+    const data = { ...sources, tools: [...sources.tools, { tool: "claude", tool_name: "Claude Code", folder: "/claude", only: 0 }], memories: { a: ["codex", "claude"], b: ["codex", "claude"], c: ["codex"] } };
+    const { rerender, container } = render(<MemorySources status={status} sources={data} />);
+    expect(container.querySelector(".memory-summary")).toHaveTextContent("Codex 3· Claude Code 2·2 kept once·1 on hold");
+    rerender(<MemorySources status={status} sources={{ ...data, both: 0, held: 0 }} />);
+    expect(container.querySelector(".memory-summary")).not.toHaveTextContent(/kept once|on hold/);
+    rerender(<MemorySources status={status} sources={undefined} />);
+    expect(screen.getByText("On · Codex · 4 brought in")).toBeInTheDocument();
+    rerender(<MemorySources status={{ ...status, import: null, off: true, held: 1 }} sources={data} />);
+    expect(screen.getByText("Off · nothing is read · 1 on hold")).toBeInTheDocument();
   });
-  it("hides zero copy counts and shows the Sources row when off", () => {
-    const { rerender } = render(<MemorySources status={status} sources={{ ...sources, both: 0, held: 0 }} onDecide={vi.fn()} />);
-    expect(screen.queryByText(/were in both tools/)).not.toBeInTheDocument();
-    expect(screen.queryByText(/on hold/)).not.toBeInTheDocument();
-    rerender(<MemorySources status={{ ...status, import: null, off: true }} sources={sources} onDecide={vi.fn()} />);
-    expect(screen.getByText("Sources row")).toBeInTheDocument();
+  it("opens the dialog with Manage", () => {
+    render(<MemorySources status={status} sources={sources} />);
+    fireEvent.click(screen.getByRole("button", { name: "Manage" }));
+    expect(screen.getByText("Memory dialog")).toBeInTheDocument();
   });
   it("shows filter counts and treats a selected zero filter as All", () => {
     const onChange = vi.fn();

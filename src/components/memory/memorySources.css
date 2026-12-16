@@ -1,17 +1,9 @@
-.memory-sources { display: flex; flex-direction: column; gap: 12px; margin-bottom: 20px; font-size: 14px; color: var(--mem-text-secondary); }
-.memory-sources-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));
-  gap: 12px;
-}
-.memory-source-card, .memory-left-out { font-size: 14px; line-height: 1.5; color: var(--mem-text-secondary); }
-.memory-source-card { display: flex; flex-direction: column; gap: 6px; padding: 16px; }
-.memory-source-card h3 { color: var(--mem-text); font-weight: 500; }
-.memory-source-card h3, .memory-tool-chip, .memory-note-tool { display: flex; align-items: center; gap: 6px; }
-.memory-source-actions, .memory-note-path-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
-.memory-source-actions, .memory-source-card > .page-editor-action { margin-top: auto; align-self: flex-start; }
-.memory-source-card > p:last-of-type { margin-bottom: 4px; }
-.memory-source-card:hover { background: var(--mem-card-surface); }
+.memory-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 16px; font-size: 14px; color: var(--mem-text-secondary); }
+.memory-summary-parts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.memory-summary-tool { display: inline-flex; align-items: center; gap: 6px; }
+.memory-tool-chip, .memory-note-tool { display: flex; align-items: center; gap: 6px; }
+.memory-note-path-action { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.memory-left-out { font-size: 14px; line-height: 1.5; color: var(--mem-text-secondary); }
 
 .memory-list-shell .entities-chip-group { display: flex; flex-wrap: wrap; gap: 8px; }
 .memory-list-shell .entities-chip[aria-pressed="true"] { background: var(--mem-hover); color: var(--mem-text); }
@@ -26,4 +18,4 @@
 .memory-note-text { white-space: pre-wrap; }
 .memory-note-text, .memory-note-path { overflow-wrap: anywhere; }
 
-.memory-settings > :is(.memory-list-shell, .memory-sources, .memory-list-notice, .memory-left-out) { width: 100%; min-width: 0; }
+.memory-settings > :is(.memory-list-shell, .memory-summary, .memory-list-notice, .memory-left-out) { width: 100%; min-width: 0; }

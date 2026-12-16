@@ -1882,7 +1882,7 @@ export default function Main({
               onOpenLibrary={() => navigateTo({ kind: "sources" })}
               memories={
                 <div className="memory-settings">
-                  {!exampleWiki && <MemorySources status={memoryImport.isError ? undefined : memoryImport.data} sources={memorySources.data} onDecide={() => setMemorySourceFilter("held")} />}
+                  {!exampleWiki && <MemorySources status={memoryImport.data} sources={memorySources.data} loading={memorySources.isPending} />}
                   <MemoryStream
                     memories={filtering ? notedMemories.data ?? [] : memories}
                     loading={filtering && !notedMemories.data}

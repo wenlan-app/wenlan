@@ -56,8 +56,6 @@ const KEPT: Record<Rule, Record<string, string>> = {
     "memoryDetail.holdToolPreview": "the AI tool's own note",
     "memoryDetail.holdToolUnknown": "the AI tool's own note",
     "memoryDetail.holdNewer": "the AI tool's own note",
-    "sourceAccess.aiMemorySourceBroughtIn_one": "the AI tool's own note",
-    "sourceAccess.aiMemorySourceBroughtIn_other": "the AI tool's own note",
     "sourceAccess.aiMemoryOpenNotes": "the AI tool's own note",
     "sourceAccess.aiMemoryLeftOut": "the AI tool's own note",
     "sourceAccess.notePathOpenTheNote": "the AI tool's own note",

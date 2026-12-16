@@ -1,49 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useState } from "react";
 import { useTranslation } from "react-i18next";
 import type { AiMemorySources, AiMemoryStatus } from "../../lib/tauri";
 import { ToolMark } from "./assets/toolMarks";
-import AiMemoryRow from "./sources/AiMemoryRow";
-import { AiMemoryUndoControl, AiMemoryTookBackMessage, useAiMemoryUndo } from "./sources/AiMemoryUndo";
-import { aiToolName, followedAiTools } from "./sources/aiMemoryFollowed";
-import { NotePathAction } from "./NotePathAction";
+import AiMemoryDialog from "./sources/AiMemoryDialog";
+import { aiMemoryLine } from "./sources/AiMemoryRow";
 import "./memorySources.css";
 
-export default function MemorySources({ status, sources, onDecide }: {
-  status: AiMemoryStatus | undefined; sources: AiMemorySources | undefined; onDecide: () => void;
+export default function MemorySources({ status, sources, loading = false }: {
+  status: AiMemoryStatus | undefined; sources: AiMemorySources | undefined; loading?: boolean;
 }) {
   const { t } = useTranslation();
-  const [error, setError] = useState<string | null>(null);
-  const [focusOn, setFocusOn] = useState<string | null>(null);
-  const here = useRef<HTMLDivElement>(null);
-  const undo = useAiMemoryUndo({ onMutate: () => setError(null), onSuccess: () => setFocusOn("took-back"), onError: (err) => setError(err instanceof Error ? err.message : String(err)) });
-  useEffect(() => {
-    if (!focusOn) return;
-    const target = here.current?.querySelector<HTMLElement>(`[data-focus-key="${focusOn}"]`);
-    if (target) { target.focus(); setFocusOn(null); }
-  });
+  const [open, setOpen] = useState(false);
   if (!status) return null;
-  const tools = followedAiTools(status).filter((tool) => tool.memories > 0);
-  if (!status.import || tools.length === 0) return <div className="memory-sources" ref={here}><AiMemoryRow /><AiMemoryTookBackMessage result={undo.tookBack} />{error && <p role="alert">{t("sourceAccess.aiMemoryFailed")} {error}</p>}</div>;
-  return <div className="memory-sources" ref={here}><div className="memory-sources-grid">
-    {tools.map(({ tool, memories }) => {
-      const folder = sources?.tools.find((item) => item.tool === tool)?.folder;
-      return <section className="memory-collection-card memory-source-card" key={tool}>
-        <h3><ToolMark tool={tool} /> {aiToolName(tool)}</h3>
-        <p>{t("sourceAccess.aiMemorySourceBroughtIn", { count: memories })}</p>
-        <div className="memory-source-actions">
-          {folder && <NotePathAction path={folder} desktopLabel={t("sourceAccess.aiMemoryOpenNotes")} />}
-          <AiMemoryUndoControl tool={tool} memories={memories} busy={undo.isPending} asking={undo.asking === tool} onAsk={() => undo.ask(tool)} onConfirm={() => undo.confirm(tool)} onCancel={() => { undo.cancel(); setFocusOn(`undo:${tool}`); }} onDirectUndo={() => undo.undo(tool)} />
-        </div>
-      </section>;
-    })}
-    <section className="memory-collection-card memory-source-card">
-      <h3>{t("sourceAccess.aiMemoryWenlanCopy")}</h3>
-      <p>{t("sourceAccess.aiMemoryEachOnce")}</p>
-      {!!sources?.both && <p>{t("sourceAccess.aiMemoryBothKept", { count: sources.both })}</p>}
-      {!!sources?.held && <><p>{t("sourceAccess.aiMemoryHeld", { count: sources.held })}</p><button className="page-editor-action" type="button" onClick={onDecide}>{t("sourceAccess.aiMemoryDecideCount", { count: sources.held })}</button></>}
-    </section>
-  </div><AiMemoryTookBackMessage result={undo.tookBack} />{error && <p role="alert">{t("sourceAccess.aiMemoryFailed")} {error}</p>}</div>;
+  const tools = sources?.tools.map((tool) => ({ ...tool, count: Object.values(sources.memories).filter((memory) => memory.includes(tool.tool)).length })).filter((tool) => tool.count > 0) ?? [];
+  const parts = !status.import || (!loading && tools.length === 0) ? [<span>{aiMemoryLine(status, t)}{!!status.held && t("sourceAccess.aiMemoryRowHeld", { count: status.held })}</span>] : [
+    ...tools.map((tool) => <span className="memory-summary-tool"><ToolMark tool={tool.tool} /> {tool.tool_name} {tool.count.toLocaleString()}</span>),
+    !!sources?.both && <span>{t("sourceAccess.aiMemorySummaryKeptOnce", { count: sources.both })}</span>,
+    !!sources?.held && <span>{t("sourceAccess.aiMemorySummaryHeld", { count: sources.held })}</span>,
+  ].filter(Boolean);
+  return <div className="memory-summary">
+    <span className="memory-summary-parts">{parts.map((part, index) => <Fragment key={index}>{index > 0 && <span aria-hidden="true">·</span>}{part}</Fragment>)}</span>
+    <button type="button" className="page-editor-action" onClick={() => setOpen(true)}>{t("sourceAccess.aiMemoryManage")}</button>
+    {open && <AiMemoryDialog onClose={() => setOpen(false)} />}
+  </div>;
 }
 
 export function MemorySourceFilters({ sources, filter, onChange }: { sources: AiMemorySources; filter: string; onChange: (filter: string) => void }) {

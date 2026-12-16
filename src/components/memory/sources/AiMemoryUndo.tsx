@@ -8,7 +8,7 @@ import { aiToolName } from "./aiMemoryFollowed";
 
 export type AiMemoryUndoResult = { tool: string; count: number };
 
-/** Shared undo state for the dialog and memory tile surfaces. */
+/** Undo state for the dialog. */
 export function useAiMemoryUndo({
   onMutate,
   onSuccess,
@@ -46,7 +46,7 @@ export function useAiMemoryUndo({
   };
 }
 
-/** The per-tool confirmation and action shared by AI memory surfaces. */
+/** The per-tool question and its action. */
 export function AiMemoryUndoControl({
   tool,
   memories,
@@ -71,13 +71,13 @@ export function AiMemoryUndoControl({
   const { t } = useTranslation();
   const name = aiToolName(tool);
   return <>
-    {memories > 0 && !asking && <button type="button" className="page-editor-action" disabled={busy} data-focus-key={`undo:${tool}`} aria-label={t("sourceAccess.aiMemoryUndoToolLabel", { tool: name })} onClick={onAsk}>{t("sourceAccess.aiMemoryUndoTool")}</button>}
+    {memories > 0 && !asking && <button type="button" className="page-editor-action" disabled={busy} data-focus-key={`undo:${tool}`} aria-label={t("sourceAccess.aiMemoryUndoToolLabel", { tool: name, count: memories })} onClick={onAsk}>{t("sourceAccess.aiMemoryUndoToolCount", { count: memories })}</button>}
     {memories === 0 && !reading && <button type="button" className="page-editor-action" disabled={busy} data-focus-key={`undo:${tool}`} aria-label={t("sourceAccess.aiMemoryStopToolLabel", { tool: name })} onClick={onDirectUndo}>{t("sourceAccess.aiMemoryStopTool")}</button>}
-    {asking && <div className="basis-full"><InlineConfirm message={t("sourceAccess.aiMemoryUndoToolConfirm", { tool: name })} confirmLabel={t("sourceAccess.aiMemoryUndoTool")} busy={busy} onConfirm={onConfirm} onCancel={onCancel} /></div>}
+    {asking && <div className="basis-full"><InlineConfirm message={t("sourceAccess.aiMemoryUndoToolConfirm", { tool: name, count: memories })} confirmLabel={t("sourceAccess.aiMemoryUndoTool")} busy={busy} onConfirm={onConfirm} onCancel={onCancel} /></div>}
   </>;
 }
 
 export function AiMemoryTookBackMessage({ result }: { result: AiMemoryUndoResult | null }) {
   const { t } = useTranslation();
-  return result ? <p role="status" tabIndex={-1} data-focus-key="took-back" data-testid="ai-memory-took-back">{t("sourceAccess.aiMemoryTookBack", { tool: aiToolName(result.tool), count: result.count })}</p> : null;
+  return result ? <p role="status" data-testid="ai-memory-took-back">{t("sourceAccess.aiMemoryTookBack", { tool: aiToolName(result.tool), count: result.count })}</p> : null;
 }

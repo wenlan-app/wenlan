@@ -1293,10 +1293,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文：brief v3 steps 2-4 與 Privacy（2026-12-10）；選擇卡「Yes, on by default」（2026-12-11 19:02Z，問「Make following on by default for everyone with background AI on?」：「No Start step anywhere. You're told once what came in, with Take back and Turn off. Anyone who turned it off stays off.」）
 
 - **UX-MEM-10** `shipped` Memories shows each AI tool's notes as sources and
-  Wenlan's one deduplicated copy. Filters cover all memories; each memory shows
-  where it comes from. What was left out is shown in counts, never text or names.
+  Wenlan's one deduplicated copy. Its top is one line: how many
+  memories each tool holds, how many were kept once and how many are on hold,
+  with Manage for everything else. Filters cover all memories; each memory
+  shows where it comes from. What was left out is shown in counts, never text or names.
   It is its own page in Settings, right after Sources; that is the only way in.
-  原文：選擇卡「Yes, build it as sketched」（2026-12-15 22:51Z，問「Build the Memories view as in the sketch?」）。「memories can be one tab/page of the setting there」（2026-12-16 04:44Z）。
+  原文：選擇卡「Yes, build it as sketched」（2026-12-15 22:51Z，問「Build the Memories view as in the sketch?」）。「memories can be one tab/page of the setting there」（2026-12-16 04:44Z）。選擇卡「Yes, one summary line」（2026-12-16 05:09Z，問「Shrink the three boxes on top of Memories to one summary line?」）。
 
 ## Sharing pages with a team
 
