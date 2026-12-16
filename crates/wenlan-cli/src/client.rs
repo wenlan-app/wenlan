@@ -1043,10 +1043,10 @@ impl WenlanClient {
 
     pub(crate) async fn activities(
         &self,
-        limit: usize,
+        actions: &str,
     ) -> Result<Vec<wenlan_types::AgentActivityRow>> {
         let found: wenlan_types::responses::ActivityResponse = self
-            .get_json(&format!("/api/activities?limit={limit}"), true)
+            .get_json(&format!("/api/activities?actions={actions}"), true)
             .await?;
         Ok(found.activities)
     }

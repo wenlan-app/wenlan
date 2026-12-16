@@ -794,7 +794,12 @@ fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> 
     // A change that already went on has nothing to plan or apply: say what
     // happened and how to undo it.
     if let Some(told) = plan.told.as_deref().filter(|_| plan.applied) {
-        return format!("{told}\n");
+        let undo = plan
+            .undo_code
+            .as_deref()
+            .map(|code| format!(" Or with `wenlan undo {code}`."))
+            .unwrap_or_default();
+        return format!("{told}{undo}\n");
     }
     let mut output = format!("Plan {} ({})\n", plan.id, plan_expiry(plan.expires_at));
     output.push_str(&format!(
@@ -4967,20 +4972,38 @@ mod tests {
 
     #[test]
     fn personal_rule_plan_says_what_happened_to_a_change_an_ai_tool_proposed() {
-        let plan = |applied: bool| -> wenlan_types::personal_rules::PersonalRulePlan {
+        let plan = |applied: bool,
+                    undo_code: Option<&str>|
+         -> wenlan_types::personal_rules::PersonalRulePlan {
             serde_json::from_value(serde_json::json!({
                 "id": "plan", "expires_at": 1, "proposer": "codex",
                 "changes": [], "blocked_tools": [], "applied": applied,
-                "told": "Told after."
+                "told": "Changed your rules. The person can undo it on the Rules page.",
+                "undo_code": undo_code
             }))
             .unwrap()
         };
-        // Went on: only what happened, not a plan to apply.
-        assert_eq!(personal_rule_plan(&plan(true)), "Told after.\n");
+        // Went on: the receipt supplies one CLI command, while the told text
+        // stays free of a duplicate command.
+        let applied = personal_rule_plan(&plan(true, Some("k7m2qx")));
+        assert_eq!(applied.matches("wenlan undo").count(), 1, "{applied}");
+        assert!(
+            applied.contains("Rules page. Or with `wenlan undo k7m2qx`."),
+            "{applied}"
+        );
+        // Without a receipt there is no command to append.
+        let without_receipt = personal_rule_plan(&plan(true, None));
+        assert!(
+            !without_receipt.contains("wenlan undo"),
+            "{without_receipt}"
+        );
         // Waits: the plan, then why.
-        let waits = personal_rule_plan(&plan(false));
+        let waits = personal_rule_plan(&plan(false, None));
         assert!(waits.starts_with("Plan plan"), "{waits}");
-        assert!(waits.ends_with("\nTold after.\n"), "{waits}");
+        assert!(
+            waits.ends_with("\nChanged your rules. The person can undo it on the Rules page.\n"),
+            "{waits}"
+        );
     }
 
     #[test]

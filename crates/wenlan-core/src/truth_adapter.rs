@@ -346,6 +346,7 @@ pub async fn redact_page_activity_detail(
             );
         }
     }
+    let mut possible_page_ids = Vec::new();
     for row in &rows {
         if matches!(
             row.action.as_str(),
@@ -357,12 +358,14 @@ pub async fn redact_page_activity_detail(
                 .and_then(|ids| ids.split(',').next())
                 .map(str::trim)
             {
-                if db.get_page_browse(id).await?.is_some() {
-                    ids.push(id.to_owned());
+                if !id.is_empty() {
+                    possible_page_ids.push(id.to_owned());
                 }
             }
         }
     }
+    let page_ids = db.existing_browse_page_ids(&possible_page_ids).await?;
+    ids.extend(page_ids);
     let visibility = db.page_visibility(grant, &ids).await?;
     let hidden: std::collections::HashSet<String> = ids
         .iter()

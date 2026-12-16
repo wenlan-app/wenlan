@@ -1145,6 +1145,8 @@ and wait for evidence that people need them.
   Reading held skills opens the skill only while that skill is in the held
   skills list; reading personal rules opens Rules. Every row opens only an
   address returned for it, and the same item has one control in a row.
+  Reads of the person's own rules and skills belong to no Space, so they appear
+  in Activity only when no Space is chosen.
   Adjacent reads of the same item by the same tool within a minute appear once.
   Action labels and sentences are localized in English, Simplified Chinese and
   Traditional Chinese. The feed never shows a raw action key, identifier or
@@ -5027,9 +5029,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `pages write/rename/move/restore/delete`, `memories confirm/forget/decide`,
   `skills save/install/import/share/undo-share/remove` and `skills review … accept`.
   Saves of rules, pages, skills and memories use the AI tool's wording
-  (UX-CHAT-16, UX-CHAT-22). Open uses the connected web address or
-  `wenlan open --target` for another computer. Removed items have no Open line.
-  JSON keeps its shape. Applying a whole reviewed rules plan, team decisions,
+  (UX-CHAT-16, UX-CHAT-22). Open uses the connected web address; for another
+  computer it gives a plain address to open on the computer running Wenlan.
+  Removed items have no Open line. JSON receipts carry the undo code when available.
+  Applying a whole reviewed rules plan, team decisions,
   locks and source imports keep their own output; undoing a change is
   UX-CLI-19. Tests
   `ux_cli_18_receipts_have_one_wording` and `ux_cli_18_terminal_receipts_match_the_ai_tool`.
@@ -5046,8 +5049,15 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   newest first, with its name and how long; `--find TEXT` narrows it. It covers the
   100 pages changed last, forgotten memories, and the rules and skills changes
   `wenlan rules review` lists. A change that was already undone, changed again or
-  is not found says so with the next step, and nothing is undone. No AI tool (MCP)
-  has an undo tool. Tests `ux_cli_19_receipt_shows_undo_only_when_available`,
+  is not found says so with the next step, and nothing is undone. One with only an
+  archive and a put back after it says that. No AI tool (MCP)
+  has an undo tool. Receipts show a command only when it can reach the local
+  daemon from that terminal; remote daemons, team members and waiting items
+  have no Undo line. Restoring a forgotten memory or archived page requires the
+  person at a terminal, with no AI identity or session and both input and output
+  connected to a terminal. Forgotten memories remain findable regardless of the
+  general Activity limit, which is between 1 and 1000. Tests
+  `ux_cli_19_receipt_shows_undo_only_when_available`,
   `ux_cli_19_only_the_newest_page_change_is_undone`,
   `ux_cli_19_forgotten_memory_is_listed_until_it_is_back`,
   `ux_cli_19_codes_are_never_guessed_and_the_list_says_the_next_step`.

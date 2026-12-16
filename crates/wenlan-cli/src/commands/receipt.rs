@@ -6,6 +6,7 @@ pub(super) fn opener(base_url: &str) -> Opener<'_> {
         base_url,
         over_web: false,
         team_member: false,
+        in_terminal: true,
     }
 }
 

@@ -532,10 +532,10 @@
         }
         bottom.appendChild(fullView(item, preview));
       }
-      if (item.undo_command) {
+      if (item.undo_code) {
         var undo = document.createElement("span");
         undo.className = "from";
-        undo.textContent = "Undo: " + item.undo_command;
+        undo.textContent = "Undo: wenlan undo " + item.undo_code;
         bottom.appendChild(undo);
       }
       if (item.from && (!pendingRules || i === updated.items.length - 1 ||

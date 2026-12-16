@@ -370,6 +370,13 @@ async fn activity_opens_keep_page_ids_when_titles_change() {
     )
     .await
     .unwrap();
+    conn.execute(
+        "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids, query, detail)
+         VALUES (8, 'codex', 'search', NULL, NULL, NULL)",
+        (),
+    )
+    .await
+    .unwrap();
     drop(conn);
 
     let global = db.list_agent_activity(10, None, None).await.unwrap();
@@ -377,6 +384,32 @@ async fn activity_opens_keep_page_ids_when_titles_change() {
         .list_agent_activity_scoped(10, None, None, &ReadScope::Space("work".into()))
         .await
         .unwrap();
+    let filtered = db
+        .list_agent_activity_filtered_scoped(
+            usize::MAX,
+            None,
+            None,
+            &ReadScope::Space("work".into()),
+            Some(&["search".to_owned()]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].action, "search");
+    assert!(filtered[0].memory_titles.is_empty());
+    assert!(filtered[0].opens.is_empty());
+    let global_filtered = db
+        .list_agent_activity_filtered_scoped(
+            usize::MAX,
+            None,
+            None,
+            &ReadScope::Global,
+            Some(&["search".to_owned()]),
+        )
+        .await
+        .unwrap();
+    assert_eq!(global_filtered.len(), 2);
+    assert!(global_filtered.iter().all(|row| row.opens.is_empty()));
     let expected = vec![
         wenlan_types::ActivityOpenItem {
             kind: wenlan_types::ActivityOpenKind::Page,
@@ -423,6 +456,28 @@ async fn activity_opens_keep_page_ids_when_titles_change() {
     if let Some(scoped_archived) = scoped.iter().find(|row| row.action == "search") {
         assert!(scoped_archived.opens.is_empty());
     }
+}
+
+#[tokio::test]
+async fn ux_find_9_personal_reads_only_show_without_a_space() {
+    let (db, _temp) = test_db().await;
+    let conn = db.conn.lock().await;
+    for action in ["held_skill_read", "personal_rules_read"] {
+        conn.execute(
+            "INSERT INTO agent_activity (timestamp, agent_name, action, memory_ids) VALUES (1, 'codex', ?1, '')",
+            libsql::params![action],
+        )
+        .await
+        .unwrap();
+    }
+    drop(conn);
+    let global = db.list_agent_activity(10, None, None).await.unwrap();
+    let scoped = db
+        .list_agent_activity_scoped(10, None, None, &ReadScope::Space("work".into()))
+        .await
+        .unwrap();
+    assert_eq!(global.len(), 2);
+    assert!(scoped.is_empty());
 }
 
 #[tokio::test]

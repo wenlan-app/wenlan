@@ -936,21 +936,19 @@ pub(crate) enum AiPlanOutcome {
 }
 
 impl AiPlanOutcome {
-    /// The one plain line the AI tool and the app are told.
+    /// The one plain line the AI tool and the app are told. A surface that
+    /// carries an Undo receipt adds its own command from that receipt.
     pub(crate) fn told(&self) -> String {
-        use wenlan_types::undo::undo_code;
         let command = wenlan_types::rulesync::TO_REVIEW_COMMAND;
         match self {
-            Self::Applied { id, tools } if tools.is_empty() => format!(
-                "Changed your rules. The person can undo it on the Rules page or with `wenlan undo {}`.",
-                undo_code("rules", id, 0)
-            ),
-            Self::Applied { id, tools } => {
+            Self::Applied { tools, .. } if tools.is_empty() => {
+                "Changed your rules. The person can undo it on the Rules page.".into()
+            }
+            Self::Applied { tools, .. } => {
                 let n = tools.len();
                 format!(
-                    "Changed your rules in {n} tool{}. The person can undo it on the Rules page or with `wenlan undo {}`.",
-                    if n == 1 { "" } else { "s" },
-                    undo_code("rules", id, 0)
+                    "Changed your rules in {n} tool{}. The person can undo it on the Rules page.",
+                    if n == 1 { "" } else { "s" }
                 )
             }
             Self::Waits(why) => format!(
@@ -959,6 +957,18 @@ impl AiPlanOutcome {
             Self::Declined => format!(
                 "This waits for the person: the person undid or declined this same change before. They can answer it on the Rules page or with `{command}`."
             ),
+        }
+    }
+
+    /// [`Self::told`] for an answer with no receipt to carry the Undo line.
+    pub(crate) fn told_with_undo(&self) -> String {
+        match self {
+            Self::Applied { id, .. } => format!(
+                "{} Or with `wenlan undo {}`.",
+                self.told(),
+                wenlan_types::undo::undo_code("rules", id, 0)
+            ),
+            _ => self.told(),
         }
     }
 }

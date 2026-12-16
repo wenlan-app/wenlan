@@ -20,8 +20,8 @@ use super::tool::{Caller, Session};
 use crate::client::WenlanClient;
 use crate::output::ResolvedFormat;
 
-/// Every row of Activity: a forgotten memory has no time limit.
-const ACTIVITY_ROWS: usize = i64::MAX as usize;
+/// The only activity rows that can represent an undoable forgotten memory.
+const ACTIVITY_ACTIONS: &str = "forget,memory_restore";
 
 #[derive(Debug, Clone)]
 enum Change {
@@ -40,6 +40,8 @@ enum Change {
 enum Closed {
     AlreadyUndone,
     ChangedAgain,
+    /// Nothing but an archive and a put back came after it.
+    PutBack,
     Archived,
     NoEarlierText,
     /// The person asked for it in their own words, so it is their text now.
@@ -117,6 +119,21 @@ pub async fn run(
         return Ok(());
     };
     let candidate = pick(&found, code, &not_read)?;
+    if matches!(
+        &candidate.change,
+        Change::Memory { .. } | Change::ArchivedPage { .. }
+    ) {
+        use std::io::IsTerminal;
+        ensure!(
+            super::page_tools::confirm_is_the_persons(
+                !person,
+                std::io::stdin().is_terminal(),
+                std::io::stdout().is_terminal(),
+            ),
+            "Only you can undo this change. Run `wenlan undo {}` from your own terminal outside an AI session.",
+            candidate.code
+        );
+    }
     ensure!(
         person || matches!(candidate.change, Change::Page { .. }),
         "Only you can undo this change. Run `wenlan undo {}` from your own terminal outside an AI session.",
@@ -168,7 +185,7 @@ async fn changes(
             Err(error) => not_read.push(format!("the page \"{}\" ({error:#})", page.title)),
         }
     }
-    match client.activities(ACTIVITY_ROWS).await {
+    match client.activities(ACTIVITY_ACTIONS).await {
         Ok(rows) => found.extend(memory_changes(&rows)),
         Err(error) => not_read.push(format!("forgotten memories ({error:#})")),
     }
@@ -267,8 +284,18 @@ fn page_undo(
             item.version.is_some_and(|newer| newer > version)
                 && item.restored_from.is_some_and(|old| old < version)
         });
+        let edited = history
+            .iter()
+            .filter(written)
+            .any(|item| item.version.is_some_and(|newer| newer > version));
+        let put_back = history.iter().any(|item| {
+            item.kind == PageHistoryKind::Restored
+                && item.version.is_some_and(|newer| newer > version)
+        });
         return Err(if undone {
             Closed::AlreadyUndone
+        } else if put_back && !edited {
+            Closed::PutBack
         } else {
             Closed::ChangedAgain
         });
@@ -451,6 +478,7 @@ fn pick<'a>(found: &'a [Candidate], code: &str, not_read: &[String]) -> Result<&
         None => Ok(change),
         Some(Closed::AlreadyUndone) => bail!("That change to \"{name}\" was already undone. Run `wenlan undo` to see what can be undone."),
         Some(Closed::ChangedAgain) => bail!("\"{name}\" changed again since, so that change can't be undone on its own. See its versions with `wenlan pages history {0}`, then put one back with `wenlan pages restore {0} VERSION`.", page_word(change)),
+        Some(Closed::PutBack) => bail!("\"{name}\" was archived and put back since, so that change can't be undone on its own. See its versions with `wenlan pages history {0}`, then put one back with `wenlan pages restore {0} VERSION`.", page_word(change)),
         Some(Closed::Archived) => bail!("\"{name}\" was archived since. Put it back first: run `wenlan undo` to see its code."),
         Some(Closed::NoEarlierText) => bail!("Wenlan did not keep the text \"{name}\" had before that change, so it can't be undone."),
         Some(Closed::DeletedForGood) => bail!("\"{name}\" was deleted for good, so it can't be undone. Run `wenlan undo` to see what can be undone."),
@@ -715,6 +743,13 @@ mod tests {
         assert_eq!(page_undo(&history, 3, 2), Err(Closed::ChangedAgain));
         history.push(item(4, "ai_edit", true, Some(1)));
         assert_eq!(page_undo(&history, 4, 2), Err(Closed::AlreadyUndone));
+        let put_back = [
+            item(4, "restored", true, None),
+            item(3, "archived", false, None),
+            item(2, "ai_edit", true, None),
+            item(1, "ai_edit", true, None),
+        ];
+        assert_eq!(page_undo(&put_back, 4, 2), Err(Closed::PutBack));
         history[1].person_asked = Some("Put the lamps up.".into());
         assert_eq!(page_undo(&history, 2, 2), Err(Closed::PersonAsked));
         let only = [

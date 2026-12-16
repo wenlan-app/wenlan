@@ -148,6 +148,7 @@ impl WenlanClient {
             base_url: &self.base_url,
             over_web: self.over_web,
             team_member: self.is_team_member(),
+            in_terminal: false,
         }
     }
     fn is_team_member(&self) -> bool {
@@ -1165,7 +1166,7 @@ mod open_item_tests {
                 .open_parts(&OpenItem::Rule("shared-h:你好, it's me"))
                 .1
                 .unwrap(),
-            "Open: WENLAN_HOST=https://example.com wenlan open --target 'rule/shared-h:你好, it'\\''s me'"
+            "Open on the computer running Wenlan: https://example.com/#/rule/shared-h%3A%E4%BD%A0%E5%A5%BD%2C%20it%27s%20me"
         );
         // `wenlan rules review` refuses a Wenlan on another computer.
         assert_eq!(

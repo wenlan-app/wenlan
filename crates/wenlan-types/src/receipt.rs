@@ -61,8 +61,6 @@ pub struct UpdatedItem {
     pub open_line: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo_code: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub undo_command: Option<String>,
     pub from: String,
     pub sent_to: Vec<UpdatedToolTarget>,
     /// Nothing changed yet: the change waits for the person's OK in Wenlan
@@ -107,7 +105,6 @@ impl UpdatedItem {
             open_url: None,
             open_line: None,
             undo_code: None,
-            undo_command: None,
             from: from.into(),
             sent_to: Vec::new(),
             waiting: false,
@@ -116,8 +113,7 @@ impl UpdatedItem {
     }
 
     pub fn set_undo(&mut self, opener: &Opener<'_>, code: String) {
-        if !opener.team_member && !self.waiting {
-            self.undo_command = Some(opener.terminal(&format!("wenlan undo {code}")));
+        if opener.can_undo() && !self.waiting {
             self.undo_code = Some(code);
         }
     }
@@ -297,11 +293,7 @@ pub fn format_updated_text(card: &UpdatedCard) -> String {
         }
         if !item.waiting {
             if let Some(code) = &item.undo_code {
-                let command = item
-                    .undo_command
-                    .clone()
-                    .unwrap_or_else(|| format!("wenlan undo {code}"));
-                lines.push(format!("  Undo {command}"));
+                lines.push(format!("  Undo wenlan undo {code}"));
             }
         }
     }
@@ -345,33 +337,42 @@ impl OpenItem<'_> {
     }
 }
 
-/// One argument as a POSIX shell takes it.
-fn shell_word(value: &str) -> String {
-    let plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'/' | b'-' | b':');
-    if value.bytes().all(plain) {
-        value.to_string()
-    } else {
-        format!("'{}'", value.replace('\'', "'\\''"))
-    }
-}
-
 pub struct Opener<'a> {
     pub base_url: &'a str,
     pub over_web: bool,
     pub team_member: bool,
+    pub in_terminal: bool,
 }
 
 impl Opener<'_> {
+    /// Whether the address is this computer's own.
+    fn is_loopback(&self) -> bool {
+        let Some(rest) = self.base_url.strip_prefix("http://") else {
+            return false;
+        };
+        let host = rest.split('/').next().unwrap_or_default();
+        // `[::1]` has colons and no port.
+        let name = match host.rsplit_once(':') {
+            Some((name, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => {
+                name
+            }
+            _ => host,
+        };
+        matches!(name, "127.0.0.1" | "localhost" | "[::1]")
+    }
+
     /// The item's web address on this computer, where one can work.
     pub fn web_address(&self, item: &OpenItem<'_>) -> Option<String> {
-        use std::fmt::Write;
-        let target = item.target()?;
-        let base = self.base_url.trim_end_matches('/');
-        let host = base.strip_prefix("http://")?.split('/').next()?;
-        let name = host.rsplit_once(':').map_or(host, |(name, _)| name);
-        if !matches!(name, "127.0.0.1" | "localhost" | "[::1]") {
+        if !self.is_loopback() {
             return None;
         }
+        Self::address(self.base_url, item)
+    }
+
+    fn address(base_url: &str, item: &OpenItem<'_>) -> Option<String> {
+        use std::fmt::Write;
+        let target = item.target()?;
+        let base = base_url.trim_end_matches('/');
         let (prefix, value) = target.split_once('/').unwrap_or((&target, ""));
         let mut fragment = prefix.to_string();
         if !value.is_empty() {
@@ -387,15 +388,22 @@ impl Opener<'_> {
         Some(format!("{base}/#/{fragment}"))
     }
 
-    /// A terminal command that reaches this connection's Wenlan: the CLI
-    /// does not know this server's own address, so one it would miss is named.
-    fn terminal(&self, command: &str) -> String {
+    /// A command as any shell takes it, where a plain one reaches this
+    /// connection's Wenlan. An AI tool cannot tell the person's terminal about
+    /// another address, so it names none there.
+    fn terminal(&self, command: &str) -> Option<String> {
         let base = self.base_url.trim_end_matches('/');
-        if matches!(base, "http://127.0.0.1:7878" | "http://localhost:7878") {
-            command.to_string()
+        let is_loopback = self.is_loopback();
+        let default = matches!(base, "http://127.0.0.1:7878" | "http://localhost:7878");
+        if is_loopback && (self.in_terminal || default) {
+            Some(command.to_string())
         } else {
-            format!("WENLAN_HOST={} {command}", shell_word(base))
+            None
         }
+    }
+
+    fn can_undo(&self) -> bool {
+        !self.team_member && self.terminal("wenlan undo CODE").is_some()
     }
 
     /// The address a card or chat may link, and the receipt's Open line. A
@@ -407,30 +415,33 @@ impl Opener<'_> {
             return (None, None);
         }
         let url = self.web_address(item);
-        let place = url.clone().or_else(|| {
-            let target = shell_word(&item.target()?);
-            Some(self.terminal(&format!("wenlan open --target {target}")))
-        });
+        let address = Self::address(self.base_url, item);
         if self.over_web {
-            let line = place.map(|place| format!("Open on the computer running Wenlan: {place}"));
+            let line =
+                address.map(|address| format!("Open on the computer running Wenlan: {address}"));
             return (None, line);
         }
-        let sep = if url.is_some() { "" } else { ":" };
-        (url, place.map(|place| format!("Open{sep} {place}")))
+        if url.is_some() {
+            (url.clone(), url.map(|address| format!("Open {address}")))
+        } else {
+            (
+                None,
+                address.map(|address| format!("Open on the computer running Wenlan: {address}")),
+            )
+        }
     }
 
     /// The line a plain tool reply ends with when the change has an undo. A
     /// team member has none: the code works on the owner's computer.
     pub fn undo_line(&self, code: &str) -> Option<String> {
-        (!self.team_member)
-            .then(|| format!("Undo {}", self.terminal(&format!("wenlan undo {code}"))))
+        self.can_undo().then(|| format!("Undo wenlan undo {code}"))
     }
 
     /// The terminal command that answers what waits. The CLI takes it only for
     /// a Wenlan on its own computer, so a remote one has none.
     pub fn review_command(&self) -> Option<String> {
         self.web_address(&OpenItem::Skills)?;
-        Some(self.terminal(crate::rulesync_skill::PENDING_SKILLS_COMMAND))
+        self.terminal(crate::rulesync_skill::PENDING_SKILLS_COMMAND)
     }
 
     /// Where a waiting rule change is answered; it has no address of its own.
@@ -599,6 +610,7 @@ mod tests {
             base_url: "http://localhost:9000",
             over_web: false,
             team_member: false,
+            in_terminal: true,
         };
         let mut item = page_saved(
             "p1",
@@ -612,7 +624,7 @@ mod tests {
         assert!(!format_updated_text(&UpdatedCard::new(vec![item.clone()])).contains("Undo"));
         item.set_undo(&opener, "abcdef".into());
         assert!(format_updated_text(&UpdatedCard::new(vec![item.clone()]))
-            .contains("  Undo WENLAN_HOST=http://localhost:9000 wenlan undo abcdef"));
+            .contains("  Undo wenlan undo abcdef"));
         item.action = Some("removed".into());
         assert!(format_updated_text(&UpdatedCard::new(vec![item])).contains("  Undo "));
         let mut waiting = page_saved(
@@ -649,6 +661,7 @@ mod tests {
             base_url: "http://127.0.0.1:7878",
             over_web: false,
             team_member: false,
+            in_terminal: true,
         };
         let text = |item| format_updated_text(&UpdatedCard::new(vec![item]));
         let page = |action, waiting| {
@@ -662,8 +675,14 @@ mod tests {
                 &opener,
             )
         };
-        assert_eq!(text(page(Some("created"), false)), "Wenlan · page created\n\"Plan\" · Space: Work\n  Open http://127.0.0.1:7878/#/page/page_1");
-        assert_eq!(text(page(None, true)), "Wenlan · page waits for your OK\n\"Plan\" · Space: Work\n  Open http://127.0.0.1:7878/#/page/page_1");
+        assert_eq!(
+            text(page(Some("created"), false)),
+            "Wenlan · page created\n\"Plan\" · Space: Work\n  Open http://127.0.0.1:7878/#/page/page_1"
+        );
+        assert_eq!(
+            text(page(None, true)),
+            "Wenlan · page waits for your OK\n\"Plan\" · Space: Work\n  Open http://127.0.0.1:7878/#/page/page_1"
+        );
         let skill = |action, waiting| skill_saved("notes", action, waiting, "Terminal", &opener);
         assert_eq!(
             text(skill(Some("created"), false)),
@@ -698,7 +717,10 @@ mod tests {
             "Terminal",
             &opener,
         )]);
-        assert_eq!(format_updated_text(&card), "Wenlan · rule created\n\"Ship on Tuesdays\" · every Space\n  sent to: ! Codex needs review\n  Open http://127.0.0.1:7878/#/page/page_1");
+        assert_eq!(
+            format_updated_text(&card),
+            "Wenlan · rule created\n\"Ship on Tuesdays\" · every Space\n  sent to: ! Codex needs review\n  Open http://127.0.0.1:7878/#/page/page_1"
+        );
         let memory = memory_stored(
             "A note",
             false,
@@ -708,7 +730,10 @@ mod tests {
             "Terminal",
             &opener,
         );
-        assert_eq!(format_updated_text(&UpdatedCard::new(vec![memory])), "Wenlan · memory created\n\"A note\" · Space: Work\n  Open http://127.0.0.1:7878/#/memory/m1");
+        assert_eq!(
+            format_updated_text(&UpdatedCard::new(vec![memory])),
+            "Wenlan · memory created\n\"A note\" · Space: Work\n  Open http://127.0.0.1:7878/#/memory/m1"
+        );
         let removed = crate::RemoveRuleResponse {
             status: crate::SavedRuleStatus::Removed,
             id: "r1".into(),
@@ -725,5 +750,78 @@ mod tests {
             )])),
             "Wenlan · rule removed\n\"Ship on Tuesdays\" · from Rules"
         );
+    }
+
+    #[test]
+    fn opener_commands_and_addresses_follow_connection_context() {
+        let item = OpenItem::Page("page_1");
+        let cases = [
+            (
+                "http://127.0.0.1:7878",
+                true,
+                false,
+                Some("http://127.0.0.1:7878/#/page/page_1"),
+                Some("wenlan rules review"),
+            ),
+            (
+                "http://127.0.0.1:9000",
+                false,
+                false,
+                Some("http://127.0.0.1:9000/#/page/page_1"),
+                None,
+            ),
+            (
+                "http://127.0.0.1:9000",
+                true,
+                false,
+                Some("http://127.0.0.1:9000/#/page/page_1"),
+                Some("wenlan rules review"),
+            ),
+            (
+                "http://[::1]",
+                false,
+                false,
+                Some("http://[::1]/#/page/page_1"),
+                None,
+            ),
+            (
+                "http://[::1]:9000",
+                true,
+                false,
+                Some("http://[::1]:9000/#/page/page_1"),
+                Some("wenlan rules review"),
+            ),
+            ("https://example.com", true, false, None, None),
+            ("https://example.com", true, true, None, None),
+        ];
+        for (base_url, in_terminal, team_member, expected_url, expected_command) in cases {
+            let opener = Opener {
+                base_url,
+                over_web: false,
+                team_member,
+                in_terminal,
+            };
+            let (url, line) = opener.open_parts(&item);
+            assert_eq!(opener.review_command().as_deref(), expected_command);
+            if team_member {
+                assert_eq!((url, line), (None, None));
+                assert_eq!(opener.undo_line("abc"), None);
+            } else if let Some(expected_url) = expected_url {
+                assert_eq!(url.as_deref(), Some(expected_url));
+                assert_eq!(line, Some(format!("Open {expected_url}")));
+                let mut saved = UpdatedItem::new(UpdatedKind::Page, "Page", "Terminal");
+                saved.set_undo(&opener, "abc".into());
+                assert_eq!(saved.undo_code.is_some(), expected_command.is_some());
+            } else {
+                assert_eq!(url, None);
+                let expected_address = format!("{base_url}/#/page/page_1");
+                assert_eq!(
+                    line,
+                    Some(format!(
+                        "Open on the computer running Wenlan: {expected_address}"
+                    ))
+                );
+            }
+        }
     }
 }

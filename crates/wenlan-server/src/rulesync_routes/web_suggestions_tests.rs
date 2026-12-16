@@ -403,7 +403,9 @@ fn ux_skill_36_a_plain_rules_suggestion_goes_on_by_itself_and_undo_puts_it_back(
 
     // The lines are Wenlan's, never the person's own.
     let id = changes_of_setup(&web)[0].id.clone();
-    assert!(told.contains(&wenlan_types::undo::undo_code("rules", &id, 0)));
+    let code = wenlan_types::undo::undo_code("rules", &id, 0);
+    assert!(told.contains(&format!("wenlan undo {code}")), "{told}");
+    assert_eq!(told.matches("wenlan undo").count(), 1, "{told}");
 
     // Undo is the person's: the rules are back as they were.
     undo(&web, &id).unwrap();

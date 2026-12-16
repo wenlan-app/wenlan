@@ -239,8 +239,15 @@ pub fn shared_changed_heading(before: &str, after: &str) -> Option<String> {
                 }
                 continue;
             }
-            if fence.is_none() && line.starts_with("## ") {
-                let heading = line[3..].trim();
+            let after = |marks: &str| {
+                line.strip_prefix(marks)
+                    .filter(|rest| fence.is_none() && rest.starts_with(char::is_whitespace))
+            };
+            // The file's own title is not a rule.
+            if after("#").is_some() {
+                continue;
+            }
+            if let Some(heading) = after("##").map(str::trim) {
                 if heading.is_empty()
                     || heading.contains("<!--")
                     || groups.iter().any(|(h, _)| h == heading)
@@ -411,6 +418,36 @@ mod compact_rule_change_tests {
             format_updated_text(&UpdatedCard::new(vec![item.clone()])),
             "Wenlan · rule removal waits for your OK\nOld\n  Open x"
         );
+    }
+
+    #[test]
+    fn shared_heading_matches_the_rules_page_heading_samples() {
+        let samples = [
+            (
+                "## First\n- Keep\n## 寫作, 好的!\n- Old\n",
+                "## First\n- Keep\n## 寫作, 好的!\n- New\n",
+                Some("寫作, 好的!"),
+            ),
+            ("##\tNotes\n- Old\n", "##\tNotes\n- New\n", Some("Notes")),
+            (
+                "##\u{00a0}Notes\n- Old\n",
+                "##\u{00a0}Notes\n- New\n",
+                Some("Notes"),
+            ),
+            ("## First\n- Keep\n", "## First\n- Keep\n# Title\n", None),
+            (
+                "## First\n- Keep\n",
+                "## First\n- Keep\n## New\nLabel\n",
+                None,
+            ),
+        ];
+        for (before, after, heading) in samples {
+            assert_eq!(
+                shared_changed_heading(before, after).as_deref(),
+                heading,
+                "after: {after}"
+            );
+        }
     }
 
     #[test]
