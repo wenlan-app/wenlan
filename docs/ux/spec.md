@@ -4672,9 +4672,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   that waits for a tool's rule file shows Undo like one that went through. On a
   phone the filter chips wrap onto more lines; none is cut off. An AI tool's
   waiting skill has Update in all tools or Use in all tools, See changes, and
-  Leave it out on its own row, beside its reason, the tools it updates and the
-  also-waiting line, and no line about what the skill does; the rest is under
-  See changes. The yes is off until what it changes is known, and is not
+  Leave it out on its own row, beside its reason, the tools it updates, the also-waiting line and any line
+  about a conflict, a removal, a permission change or a blocked tool, and no line
+  about what the skill does; the rest is under See changes. The yes is off until what it changes is known, and is not
   offered, with one line saying why, for a
   change made from an older version of the skill. `wenlan rules
   review` words the Spaces item and a waiting change as the web app does.

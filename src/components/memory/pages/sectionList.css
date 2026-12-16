@@ -219,9 +219,10 @@
     gap: 0 12px;
     padding-block: 6px;
   }
+  .directory-panel .rules-need-row:has(> .rules-need-actions > button[aria-expanded="false"]) > :not(.rules-need-actions) { grid-column: 1; }
   .directory-panel .rules-need-row > .rules-need-actions:has(> button[aria-expanded="false"]) {
     grid-column: 2;
-    grid-row: 1 / span 4;
+    grid-row: 1 / span 8;
     align-self: center;
     flex-wrap: nowrap;
     margin: 0;

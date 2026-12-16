@@ -600,8 +600,8 @@ function SkillRow({ rowKey, item, review, open, onToggle, onNote }: {
   const [keep, setKeep] = useState<SkillPreview | null>(null);
   const summary = skillSummary(proposal.files.find((file) => /(?:^|[\\/])SKILL\.md$/iu.test(file.path))?.text ?? proposal.files[0]?.text);
   const consequences = preview ? skillConsequences(t, i18n.resolvedLanguage, name, preview, update ? "rulesSetup.need.updates" : undefined) : undefined;
-  // "Update in all tools" already says each listed tool's copy is replaced; said in full under See changes.
-  const each = update ? [t("rulesSetup.need.skillReplacesEach"), t("rulesSetup.need.skillPermissionsEach")] : [];
+  // "Update in all tools" already says each listed tool's copy is replaced, unless a tool's own version goes too.
+  const each = update && !loaded?.delivery.cleared_overrides?.length ? [t("rulesSetup.need.skillReplacesEach")] : [];
   const toolScope = { kind: "tool" as const, tool: origin ?? "" };
   async function answer(action: PullbackAction | "keep_confirmed") {
     setBusy(true);
