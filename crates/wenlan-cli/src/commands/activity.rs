@@ -733,6 +733,8 @@ mod tests {
                 .unwrap()
                 .keys()
                 .map(String::as_str)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
                 .collect::<Vec<_>>(),
             vec!["changed", "not_read", "read", "reported"]
         );
@@ -742,6 +744,8 @@ mod tests {
                 .unwrap()
                 .keys()
                 .map(String::as_str)
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
                 .collect::<Vec<_>>(),
             vec!["at", "kind", "name", "open", "tool", "undo", "what"]
         );
