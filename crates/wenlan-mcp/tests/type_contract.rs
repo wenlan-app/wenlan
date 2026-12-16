@@ -640,8 +640,9 @@ async fn t8_forget_roundtrip() {
         deleted_text.split_once("\nUndo ").map(|(said, command)| (
             said,
             command.ends_with(&format!(
-                "wenlan undo {}",
-                wenlan_types::undo::undo_code("memory", "mem_xyz", 0)
+                "wenlan undo {} (with WENLAN_HOST set to {})",
+                wenlan_types::undo::undo_code("memory", "mem_xyz", 0),
+                deleted_mock.uri()
             ))
         )),
         Some((

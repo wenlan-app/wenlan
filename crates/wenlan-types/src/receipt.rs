@@ -61,6 +61,8 @@ pub struct UpdatedItem {
     pub open_line: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub undo_code: Option<String>,
+    #[serde(skip)]
+    pub undo_context: Option<String>,
     pub from: String,
     pub sent_to: Vec<UpdatedToolTarget>,
     /// Nothing changed yet: the change waits for the person's OK in Wenlan
@@ -105,6 +107,7 @@ impl UpdatedItem {
             open_url: None,
             open_line: None,
             undo_code: None,
+            undo_context: None,
             from: from.into(),
             sent_to: Vec::new(),
             waiting: false,
@@ -115,6 +118,7 @@ impl UpdatedItem {
     pub fn set_undo(&mut self, opener: &Opener<'_>, code: String) {
         if opener.can_undo() && !self.waiting {
             self.undo_code = Some(code);
+            self.undo_context = opener.command_context();
         }
     }
 
@@ -135,16 +139,6 @@ impl UpdatedCard {
     pub fn new(items: Vec<UpdatedItem>) -> Self {
         Self {
             count: items.len(),
-            items,
-            waiting_plan: None,
-        }
-    }
-
-    /// One rule plan: every change in it is answered with one yes, so the
-    /// card counts it as one thing, however many lines it changes.
-    pub fn one_plan(items: Vec<UpdatedItem>) -> Self {
-        Self {
-            count: usize::from(!items.is_empty()),
             items,
             waiting_plan: None,
         }
@@ -293,7 +287,10 @@ pub fn format_updated_text(card: &UpdatedCard) -> String {
         }
         if !item.waiting {
             if let Some(code) = &item.undo_code {
-                lines.push(format!("  Undo wenlan undo {code}"));
+                lines.push(format!(
+                    "  Undo wenlan undo {code}{}",
+                    item.undo_context.as_deref().unwrap_or("")
+                ));
             }
         }
     }
@@ -402,7 +399,8 @@ impl Opener<'_> {
         }
     }
 
-    fn can_undo(&self) -> bool {
+    /// Whether `wenlan undo` can reach this Wenlan from the person's terminal.
+    pub fn can_undo(&self) -> bool {
         !self.team_member && self.terminal("wenlan undo CODE").is_some()
     }
 
@@ -431,10 +429,25 @@ impl Opener<'_> {
         }
     }
 
+    /// Which Wenlan a printed command is for, when it is not the default one.
+    /// In words, so the command itself stays the same in every shell.
+    pub fn command_context(&self) -> Option<String> {
+        let base = self.base_url.trim_end_matches('/');
+        (self.in_terminal
+            && self.is_loopback()
+            && !matches!(base, "http://127.0.0.1:7878" | "http://localhost:7878"))
+        .then(|| format!(" (with WENLAN_HOST set to {base})"))
+    }
+
     /// The line a plain tool reply ends with when the change has an undo. A
     /// team member has none: the code works on the owner's computer.
     pub fn undo_line(&self, code: &str) -> Option<String> {
-        self.can_undo().then(|| format!("Undo wenlan undo {code}"))
+        self.can_undo().then(|| {
+            format!(
+                "Undo wenlan undo {code}{}",
+                self.command_context().unwrap_or_default()
+            )
+        })
     }
 
     /// The terminal command that answers what waits. The CLI takes it only for
@@ -451,7 +464,10 @@ impl Opener<'_> {
         }
         let page = "Answer it on Wenlan's Rules page";
         Some(match self.review_command() {
-            Some(command) => format!("{page}, or run: {command}"),
+            Some(command) => format!(
+                "{page}, or run: {command}{}",
+                self.command_context().unwrap_or_default()
+            ),
             None => page.to_string(),
         })
     }
@@ -757,6 +773,13 @@ mod tests {
         let item = OpenItem::Page("page_1");
         let cases = [
             (
+                "http://localhost:7878",
+                true,
+                false,
+                Some("http://localhost:7878/#/page/page_1"),
+                Some("wenlan rules review"),
+            ),
+            (
                 "http://127.0.0.1:7878",
                 true,
                 false,
@@ -812,6 +835,31 @@ mod tests {
                 let mut saved = UpdatedItem::new(UpdatedKind::Page, "Page", "Terminal");
                 saved.set_undo(&opener, "abc".into());
                 assert_eq!(saved.undo_code.is_some(), expected_command.is_some());
+                if expected_command.is_some() {
+                    let suffix = if in_terminal
+                        && !matches!(base_url, "http://127.0.0.1:7878" | "http://localhost:7878")
+                    {
+                        format!(" (with WENLAN_HOST set to {base_url})")
+                    } else {
+                        String::new()
+                    };
+                    assert_eq!(
+                        opener.undo_line("abc"),
+                        Some(format!("Undo wenlan undo abc{suffix}"))
+                    );
+                    assert!(format_updated_text(&UpdatedCard::new(vec![saved.clone()]))
+                        .contains(&format!("Undo wenlan undo abc{suffix}")));
+                    assert_eq!(
+                        opener.answer_rule_line(),
+                        Some(format!(
+                            "Answer it on Wenlan's Rules page, or run: wenlan rules review{suffix}"
+                        ))
+                    );
+                    assert!(serde_json::to_value(saved)
+                        .unwrap()
+                        .get("undo_context")
+                        .is_none());
+                }
             } else {
                 assert_eq!(url, None);
                 let expected_address = format!("{base_url}/#/page/page_1");

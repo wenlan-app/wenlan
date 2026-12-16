@@ -422,7 +422,7 @@ fn caller_host(caller: &Caller) -> &str {
 fn undo_code_in(text: &str) -> Option<String> {
     let line = text.lines().rev().find(|line| line.starts_with("Undo "))?;
     line.rsplit_once(" undo ")
-        .map(|(_, code)| code.trim().to_owned())
+        .and_then(|(_, code)| code.split_whitespace().next().map(str::to_owned))
 }
 
 pub(super) fn page_receipt(
@@ -1465,6 +1465,11 @@ mod tests {
 
     #[test]
     fn a_write_whose_edits_were_all_held_back_never_says_the_text_is_the_same() {
+        assert_eq!(undo_code_in("Undo wenlan undo abc"), Some("abc".into()));
+        assert_eq!(
+            undo_code_in("Undo wenlan undo abc (with WENLAN_HOST set to http://127.0.0.1:8790)"),
+            Some("abc".into())
+        );
         let text = "Page unchanged: page_a\nwarning: 1 change(s) were not applied because they touch the person's sentences, which were kept as written: \"old\" (waits as proposal sp_1)\nedits_not_applied: 1 (kept)\n- kept \"old\"; you wanted \"new\"; waits for the person as proposal sp_1";
         assert_eq!(
             write_receipt(text, None),

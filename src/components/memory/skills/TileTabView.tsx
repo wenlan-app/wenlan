@@ -45,9 +45,9 @@ function TileFrame({ title, chips, description, origin, notes, actions, children
 }
 
 /** What a tab says when its skill or rule has gone (removed, renamed): one line and the way back. */
-function TileGone({ message, back, onBack }: { readonly message: string; readonly back: string; readonly onBack: () => void }) {
+function TileGone({ message, back, onBack, alert }: { readonly message: string; readonly back: string; readonly onBack: () => void; readonly alert?: boolean }) {
   return <div className="page-detail tile-tab"><DetailReadingFrame className="page-detail-document">
-    <p className="find-skills-muted" role="status">{message}</p>
+    <p className="find-skills-muted" role={alert ? "alert" : "status"}>{message}</p>
     <button type="button" className="find-skills-link-button tile-tab-back" onClick={onBack}>{back}</button>
   </DetailReadingFrame></div>;
 }
@@ -316,7 +316,8 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile,
   const teamDecides = !ownTile || tileKey.startsWith("shared-");
   const settled = !shown || !teamDecides || (storeKnown && (!showStore || (offerTile ? share.offersSettled : receivedTile ? receivedRead.settled : share.settled)));
   // What decides whether the tile exists could not be read: that is "could not load", never "gone".
-  const unread = shown && teamDecides && (setupFailed || (storeKnown && !!setup && !showStore) || (offerTile ? share.offersFailed || share.offersUnread
+  const storeUnreadable = shown && teamDecides && storeKnown && !!setup && !showStore;
+  const unread = shown && teamDecides && (setupFailed || storeUnreadable || (offerTile ? share.offersFailed || share.offersUnread
     : receivedTile ? receivedRead.failed || receivedTeamUnreachable(received, tileKey, "received-", "-")
     : share.failed || share.unread));
   const failed = !entry && (ownTile ? overview.isError || (overview.isSuccess && unread) : unread);
@@ -336,8 +337,9 @@ export function RuleTabView({ tileKey, title, onBackToList, onTitle, onOpenTile,
   if (!entry && decided) return <TileGone message={decided} back={t("rulesSetup.tile.backToRules")} onBack={onBackToList} />;
   if (gone) return <>{notice && <div className="page-detail tile-tab tile-tab-notice"><DetailReadingFrame className="page-detail-document">{notice}</DetailReadingFrame></div>}
     <TileGone message={t("rulesSetup.tile.ruleGone")} back={t("rulesSetup.tile.backToRules")} onBack={onBackToList} /></>;
+  if (failed) return <TileGone message={t(storeUnreadable ? "rulesSetup.tile.ruleUnreadable" : "rulesSetup.store.loadFailed")} back={t("rulesSetup.tile.backToRules")} onBack={onBackToList} alert />;
   if (!entry) return <div className="page-detail tile-tab"><DetailReadingFrame className="page-detail-document">
-    {failed ? <p className="find-skills-note" role="alert">{t("rulesSetup.store.loadFailed")}</p> : <p className="find-skills-muted" role="status">{t("rulesSetup.loadingRules")}</p>}
+    <p className="find-skills-muted" role="status">{t("rulesSetup.loadingRules")}</p>
   </DetailReadingFrame></div>;
   if (entry.received) {
     // The team's own rule: no edit, share or delete here. An Everywhere

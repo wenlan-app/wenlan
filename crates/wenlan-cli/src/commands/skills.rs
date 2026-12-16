@@ -4141,6 +4141,11 @@ mod tests {
             "Wenlan · skill removed\n\"forget\"\n  Undo wenlan undo CODE\nRemoved from:\n  /home/me/.agents/skills/forget\n  /home/me/.codex/skills/forget\n"
                 .replace("CODE", &code)
         );
+        assert!(
+            removed_for_a_person(&tool_only, "http://127.0.0.1:8790").contains(&format!(
+                "Undo wenlan undo {code} (with WENLAN_HOST set to http://127.0.0.1:8790)"
+            ))
+        );
     }
 
     #[test]

@@ -17,14 +17,14 @@ use wenlan_types::{PageChange, PageChangeKind};
 use super::rulesync;
 use super::skills::one_line;
 use super::tool::{Caller, Session};
-use crate::client::WenlanClient;
+use crate::client::{WenlanClient, RECENT_PAGES};
 use crate::output::ResolvedFormat;
 
 /// The only activity rows that can represent an undoable forgotten memory.
 const ACTIVITY_ACTIONS: &str = "forget,memory_restore";
 
 #[derive(Debug, Clone)]
-enum Change {
+pub(super) enum Change {
     Page { id: String, version: i64 },
     ArchivedPage { id: String, version: i64 },
     Memory { id: String },
@@ -37,7 +37,7 @@ enum Change {
 
 /// Why a change that has a code cannot be undone any more.
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Closed {
+pub(super) enum Closed {
     AlreadyUndone,
     ChangedAgain,
     /// Nothing but an archive and a put back came after it.
@@ -50,22 +50,24 @@ enum Closed {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-enum Until {
+pub(super) enum Until {
     ChangesAgain,
     NoLimit,
     Time(i64),
 }
 
 #[derive(Debug, Clone)]
-struct Candidate {
-    code: String,
-    what: &'static str,
-    name: String,
+pub(super) struct Candidate {
+    pub(super) code: String,
+    pub(super) what: &'static str,
+    pub(super) name: String,
+    /// Who made the change, as the daemon names it.
+    pub(super) by: Option<String>,
     /// Unix seconds.
-    at: i64,
-    until: Until,
-    change: Change,
-    closed: Option<Closed>,
+    pub(super) at: i64,
+    pub(super) until: Until,
+    pub(super) change: Change,
+    pub(super) closed: Option<Closed>,
 }
 
 #[derive(Serialize)]
@@ -106,7 +108,11 @@ pub async fn run(
     quiet: bool,
 ) -> Result<()> {
     let rules = WenlanClient::for_local_rules_with_identity(caller.agent_name.as_deref(), session);
-    let (found, mut not_read) = changes(client, rules.as_ref().ok()).await?;
+    let Found {
+        changes: found,
+        mut not_read,
+        ..
+    } = changes(client, rules.as_ref().ok()).await?;
     let person = caller.agent_name.is_none() && session.is_none();
     if !person {
         // The daemon answers an AI tool with an empty list, not a refusal.
@@ -124,15 +130,12 @@ pub async fn run(
         Change::Memory { .. } | Change::ArchivedPage { .. }
     ) {
         use std::io::IsTerminal;
-        ensure!(
-            super::page_tools::confirm_is_the_persons(
-                !person,
-                std::io::stdin().is_terminal(),
-                std::io::stdout().is_terminal(),
-            ),
-            "Only you can undo this change. Run `wenlan undo {}` from your own terminal outside an AI session.",
-            candidate.code
-        );
+        confirm_undo_person(
+            person,
+            std::io::stdin().is_terminal(),
+            std::io::stdout().is_terminal(),
+            &candidate.code,
+        )?;
     }
     ensure!(
         person || matches!(candidate.change, Change::Page { .. }),
@@ -167,16 +170,35 @@ pub async fn run(
     Ok(())
 }
 
-/// Every change the daemon still holds an undo for, newest first, and the
-/// parts that could not be read.
-async fn changes(
-    client: &WenlanClient,
-    rules: Option<&WenlanClient>,
-) -> Result<(Vec<Candidate>, Vec<String>)> {
+fn confirm_undo_person(person: bool, input: bool, output: bool, code: &str) -> Result<()> {
+    if !super::page_tools::confirm_is_the_persons(!person, input, output) {
+        if person {
+            bail!("This undo works only when you run it in a terminal. Run `wenlan undo {code}` again without a pipe or redirect.");
+        }
+        bail!("Only you can undo this change. Run `wenlan undo {code}` from your own terminal outside an AI session.");
+    }
+    Ok(())
+}
+
+/// Every change the daemon still holds an undo for, newest first.
+pub(super) struct Found {
+    pub(super) changes: Vec<Candidate>,
+    /// The parts that could not be read.
+    pub(super) not_read: Vec<String>,
+    /// Unix seconds: the daemon lists only so many pages, so the changes of a
+    /// page that last changed before this are not here.
+    pub(super) pages_since: Option<i64>,
+}
+
+pub(super) async fn changes(client: &WenlanClient, rules: Option<&WenlanClient>) -> Result<Found> {
     let mut found = Vec::new();
     let mut not_read = Vec::new();
     // The first read also says when Wenlan is not running.
-    for page in client.recent_page_changes().await? {
+    let pages = client.recent_page_changes().await?;
+    let pages_since = (pages.len() >= RECENT_PAGES)
+        .then(|| pages.iter().map(|page| page.changed_at_ms / 1000).min())
+        .flatten();
+    for page in pages {
         if page.change_kind == PageChangeKind::Created {
             continue;
         }
@@ -197,7 +219,11 @@ async fn changes(
         None => not_read.push("rules and skills (undo them on the computer running Wenlan)".into()),
     }
     found.sort_by_key(|change| std::cmp::Reverse(change.at));
-    Ok((found, not_read))
+    Ok(Found {
+        changes: found,
+        not_read,
+        pages_since,
+    })
 }
 
 /// One candidate for each version an AI tool wrote, and one for each time the
@@ -210,11 +236,12 @@ fn page_changes(page: &PageChange, revisions: &ListPageRevisionsResponse) -> Vec
         .filter(|item| item.kind == PageHistoryKind::Archived)
         .map(|item| item.at)
         .max();
-    let candidate = |change, what, at, until, closed, code| Candidate {
+    let candidate = |change, what, item: &PageHistoryItem, until, closed, code| Candidate {
         code,
         what,
         name: page.title.clone(),
-        at,
+        by: item.agent.clone().or_else(|| item.edited_by.clone()),
+        at: item.at,
         until,
         change,
         closed,
@@ -243,7 +270,7 @@ fn page_changes(page: &PageChange, revisions: &ListPageRevisionsResponse) -> Vec
                         version,
                     },
                     "page updated",
-                    item.at,
+                    item,
                     Until::ChangesAgain,
                     closed,
                     undo_code("page", &page.page_id, version),
@@ -258,7 +285,7 @@ fn page_changes(page: &PageChange, revisions: &ListPageRevisionsResponse) -> Vec
                         version: revisions.current_version,
                     },
                     "page archived",
-                    item.at,
+                    item,
                     Until::NoLimit,
                     (!open).then_some(Closed::AlreadyUndone),
                     undo_code("page-archived", &page.page_id, version),
@@ -357,6 +384,7 @@ fn memory_changes(rows: &[wenlan_types::AgentActivityRow]) -> Vec<Candidate> {
                 "a memory" => "A memory".into(),
                 title => title.trim_matches('"').to_owned(),
             },
+            by: Some(row.agent_name.clone()),
             at: row.timestamp,
             until: Until::NoLimit,
             change: Change::Memory { id: id.to_owned() },
@@ -371,11 +399,12 @@ fn memory_changes(rows: &[wenlan_types::AgentActivityRow]) -> Vec<Candidate> {
 
 fn rule_changes(review: RulesReviewList) -> Vec<Candidate> {
     let mut found = Vec::new();
-    let mut add = |id: &str, at: u64, kept: u64, what, name: String, change| {
+    let mut add = |id: &str, at: u64, kept: u64, what, name: String, by: Option<String>, change| {
         found.push(Candidate {
             code: undo_code("rules", id, 0),
             what,
             name,
+            by,
             at: at as i64,
             until: Until::Time((at + kept) as i64),
             change,
@@ -390,6 +419,7 @@ fn rule_changes(review: RulesReviewList) -> Vec<Candidate> {
             UNDO_KEPT_SECS,
             "skill updated",
             name,
+            None,
             Change::SkillUpdated(line),
         );
     }
@@ -401,6 +431,7 @@ fn rule_changes(review: RulesReviewList) -> Vec<Candidate> {
             UNDO_KEPT_SECS,
             "skill change sent",
             name,
+            (!line.tool.is_empty()).then(|| line.tool.clone()),
             Change::SkillSent(line),
         );
     }
@@ -412,6 +443,7 @@ fn rule_changes(review: RulesReviewList) -> Vec<Candidate> {
             UNDO_KEPT_SECS,
             "skill removed",
             name,
+            None,
             Change::SkillRemoved(line),
         );
     }
@@ -423,6 +455,7 @@ fn rule_changes(review: RulesReviewList) -> Vec<Candidate> {
             UNDO_KEPT_SECS,
             "rule shared",
             name,
+            Some(line.tool.clone()),
             Change::RuleShared(line),
         );
     }
@@ -444,6 +477,10 @@ fn rule_changes(review: RulesReviewList) -> Vec<Candidate> {
             kept,
             what,
             name,
+            match line.kind {
+                AppliedChangeKind::Changed => line.by.clone(),
+                _ => Some("wenlan".into()),
+            },
             Change::RuleApplied(line),
         );
     }
@@ -686,7 +723,7 @@ fn listed(
     Ok(out)
 }
 
-fn short(name: &str) -> String {
+pub(super) fn short(name: &str) -> String {
     const WIDTH: usize = 80;
     if name.chars().count() <= WIDTH {
         return name.to_owned();
@@ -717,6 +754,12 @@ fn day(at: i64) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn undo_refusal_names_the_cause() {
+        assert_eq!(confirm_undo_person(true, false, true, "abc").unwrap_err().to_string(), "This undo works only when you run it in a terminal. Run `wenlan undo abc` again without a pipe or redirect.");
+        assert_eq!(confirm_undo_person(false, true, true, "abc").unwrap_err().to_string(), "Only you can undo this change. Run `wenlan undo abc` from your own terminal outside an AI session.");
+    }
 
     fn item(version: i64, kind: &str, text: bool, from: Option<i64>) -> PageHistoryItem {
         serde_json::from_value(json!({

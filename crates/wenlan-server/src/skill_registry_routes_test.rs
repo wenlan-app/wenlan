@@ -228,6 +228,26 @@ async fn rulesync_registry_keeps_checked_sources_without_the_legacy_writer() {
 }
 
 #[test]
+fn a_removed_skill_names_a_single_file_copy_once() {
+    let home = tempfile::tempdir().unwrap();
+    let folder = home.path().join(".agents/skills/notes");
+    let inside = folder.join("SKILL.md");
+    let single = home.path().join(".claude/commands/notes.md");
+    for file in [&inside, &single] {
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, "x").unwrap();
+    }
+    assert_eq!(
+        removed_places(vec![single.clone()], "notes"),
+        vec![single.clone()]
+    );
+    assert_eq!(
+        removed_places(vec![single.clone(), inside, folder.clone()], "notes"),
+        vec![folder, single]
+    );
+}
+
+#[test]
 fn managed_registry_removal_over_http_needs_no_folder_list() {
     const CHILD: &str = "WENLAN_TEST_MANAGED_SKILL_REMOVE_HTTP_CHILD";
     if std::env::var_os(CHILD).is_none() {

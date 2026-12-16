@@ -183,7 +183,7 @@ describe("UX-SKILL-42: Remove asks first, in the words of the skill's kind", () 
     mountList(createOwnerRulesFixture(), client);
     await screen.findByRole("heading", { level: 1, name: /Skills/ });
     client.setQueryData(REMOVED_NOTE_KEY, [{ name: "last30days", undoId: UNDO_ID, kept: [], tool: "codexcli", folders: ["~/.agents/skills/last30days", "~/.codex/skills/last30days"] }]);
-    await waitFor(() => expect(removedLine("last30days")).toHaveTextContent("Folders: ~/.agents/skills/last30days, ~/.codex/skills/last30days"));
+    await waitFor(() => expect(removedLine("last30days")).toHaveTextContent("Removed from: ~/.agents/skills/last30days, ~/.codex/skills/last30days"));
   });
 
   it("UX-SKILL-42: an installed copy takes precedence over a same-name personal skill and skips preflight", async () => {

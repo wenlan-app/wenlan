@@ -369,10 +369,16 @@ mod compact_rule_change_tests {
         item.waiting = true;
         assert_eq!(item.before, Some(before));
         assert_eq!(item.after, Some(after));
-        let text = format_updated_text(&UpdatedCard::one_plan(vec![item]));
+        let text = format_updated_text(&UpdatedCard::new(vec![item]));
         assert!(text.contains(&format!("+{rule}")));
         assert!(!text.contains("Keep this."));
         assert!(text.contains("waits for your OK"));
+        let first = UpdatedItem::new(UpdatedKind::Rule, "First", "chat");
+        let second = UpdatedItem::new(UpdatedKind::Rule, "Second", "chat");
+        let card = UpdatedCard::new(vec![first, second]);
+        assert_eq!(card.count, 2);
+        assert!(format_updated_text(&card).contains("2 things updated"));
+        assert_eq!(serde_json::to_value(&card).unwrap()["count"], 2);
     }
 
     #[test]
@@ -382,7 +388,7 @@ mod compact_rule_change_tests {
         item.set_rule_change("Read notes".into(), "Read\u{200b} notes".into(), diff);
         item.waiting = true;
         assert_eq!(item.after.as_deref(), Some("Read\u{200b} notes"));
-        let text = format_updated_text(&UpdatedCard::one_plan(vec![item]));
+        let text = format_updated_text(&UpdatedCard::new(vec![item]));
         assert!(text.contains("+Read<U+200B> notes"));
         assert!(!text.contains('\u{200b}'));
         assert!(!text.contains("no final newline"));

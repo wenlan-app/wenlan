@@ -139,7 +139,7 @@ pub async fn run_personal_rules(
                 println!("There are no page rules waiting to move.");
                 return Ok(());
             };
-            print!("{}", personal_rule_plan(&plan));
+            print!("{}", personal_rule_plan(&plan, client.base_url()));
             require_personal_rule_confirmation(
                 has_ai_identity,
                 io::stdin().is_terminal(),
@@ -210,7 +210,7 @@ async fn run_read_when_needed(
                     edits: vec![edit],
                 })
                 .await?;
-            println!("{}", personal_rule_plan(&plan));
+            println!("{}", personal_rule_plan(&plan, client.base_url()));
             return Ok(());
         }
     };
@@ -319,7 +319,7 @@ async fn run_personal_layer(
                     edits,
                 })
                 .await?;
-            println!("{}", personal_rule_plan(&plan));
+            println!("{}", personal_rule_plan(&plan, client.base_url()));
             Ok(())
         }
         PersonalRulesAction::Apply { plan_id } => {
@@ -329,7 +329,7 @@ async fn run_personal_layer(
                 io::stdout().is_terminal(),
             )?;
             let plan = client.personal_rule_plan(plan_id).await?;
-            print!("{}", personal_rule_plan(&plan));
+            print!("{}", personal_rule_plan(&plan, client.base_url()));
             confirm_and_apply_personal_plan(client, &plan).await
         }
     }
@@ -378,7 +378,7 @@ async fn run_personal_history(
             )?;
             let proposed = client.propose_personal_rule_restore(version_id).await?;
             let plan = client.personal_rule_plan(&proposed.id).await?;
-            print!("{}", personal_rule_plan(&plan));
+            print!("{}", personal_rule_plan(&plan, client.base_url()));
             confirm_and_apply_personal_plan(client, &plan).await
         }
     }
@@ -790,14 +790,19 @@ fn plan_expiry(unix: i64) -> String {
     }
 }
 
-fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan) -> String {
+fn personal_rule_plan(plan: &wenlan_types::personal_rules::PersonalRulePlan, base: &str) -> String {
     // A change that already went on has nothing to plan or apply: say what
     // happened and how to undo it.
     if let Some(told) = plan.told.as_deref().filter(|_| plan.applied) {
+        let opener = super::receipt::opener(base);
         let undo = plan
             .undo_code
             .as_deref()
-            .map(|code| format!(" Or with `wenlan undo {code}`."))
+            .filter(|_| opener.can_undo())
+            .map(|code| {
+                let context = opener.command_context().unwrap_or_default();
+                format!(" Or with `wenlan undo {code}`{context}.")
+            })
             .unwrap_or_default();
         return format!("{told}{undo}\n");
     }
@@ -1388,7 +1393,11 @@ async fn run_inner(
                 // The same Spaces item is in the JSON list, as one more item.
                 let listed = review_json_with_spaces(&review, &spaces)?;
                 return show(format, quiet, &listed, |_| {
-                    with_spaces_item(review_list_for_a_person(&review, size), &review, &spaces)
+                    with_spaces_item(
+                        review_list_for_a_person(&review, size, client.base_url()),
+                        &review,
+                        &spaces,
+                    )
                 });
             };
             if let Some(line) = updated_line(&review, id).filter(|_| answer.is_none()) {
@@ -1493,7 +1502,7 @@ async fn run_inner(
                     ..RulesReviewList::default()
                 };
                 return show(format, quiet, &selected, |list| {
-                    review_items_with_limit(list, None)
+                    review_items_with_limit(list, None, client.base_url())
                 });
             }
             let answer = match answer {
@@ -1508,7 +1517,7 @@ async fn run_inner(
             };
             return match review_step(item, answer, file.as_deref())? {
                 ReviewStep::Plan(plan) => {
-                    print!("{}", personal_rule_plan(&plan));
+                    print!("{}", personal_rule_plan(&plan, client.base_url()));
                     if answer_personal_plan(&client, &plan).await? {
                         // The same suggestion made again is answered with it,
                         // as in the web app, so it does not come back (UX-SKILL-55).
@@ -3662,11 +3671,15 @@ fn removed_from(tools: &[String]) -> String {
 }
 
 fn review_for_a_person(review: &RulesReviewList) -> String {
-    review_list_for_a_person(review, None)
+    review_list_for_a_person(review, None, crate::client::DEFAULT_HOST)
 }
 
-fn review_list_for_a_person(review: &RulesReviewList, size: Option<ReviewListSize>) -> String {
-    let mut out = review_items_with_limit(review, size);
+fn review_list_for_a_person(
+    review: &RulesReviewList,
+    size: Option<ReviewListSize>,
+    base: &str,
+) -> String {
+    let mut out = review_items_with_limit(review, size, base);
     out.push_str(&updated_for_a_person(review));
     out.push_str(&sent_for_a_person(review));
     out.push_str(&set_aside_for_a_person(review));
@@ -3829,7 +3842,11 @@ fn twin_plan_ids(items: &[RulesReviewItem], id: &str) -> Vec<String> {
         .collect()
 }
 
-fn review_items_with_limit(review: &RulesReviewList, limited: Option<ReviewListSize>) -> String {
+fn review_items_with_limit(
+    review: &RulesReviewList,
+    limited: Option<ReviewListSize>,
+    base: &str,
+) -> String {
     let items = distinct_review_items(&review.items);
     if items.is_empty() {
         return "Nothing to review.\n".into();
@@ -3930,7 +3947,7 @@ fn review_items_with_limit(review: &RulesReviewList, limited: Option<ReviewListS
                 out.push('\n');
                 if let Some(size) = limited {
                     let mut shortened = plan.clone();
-                    let rendered = personal_rule_plan(plan);
+                    let rendered = personal_rule_plan(plan, base);
                     let first = rendered.lines().next().unwrap_or("");
                     let total = plan
                         .changes
@@ -3985,12 +4002,12 @@ fn review_items_with_limit(review: &RulesReviewList, limited: Option<ReviewListS
                             change.diff.push('\n');
                         }
                     }
-                    let rendered = personal_rule_plan(&shortened);
+                    let rendered = personal_rule_plan(&shortened, base);
                     let (first, rest) = rendered.split_once('\n').unwrap_or((&rendered, ""));
                     writeln!(out, "{}", bounded_review_line(first, size)).unwrap();
                     out.push_str(rest);
                 } else {
-                    out.push_str(&personal_rule_plan(plan));
+                    out.push_str(&personal_rule_plan(plan, base));
                 }
                 writeln!(out, "  {TO_REVIEW_COMMAND} {}", one_line(&item.id)).unwrap();
             }
@@ -4721,7 +4738,11 @@ mod tests {
         ] {
             let reason = "long rule ".repeat(100);
             let diff = (0..160).map(|i| format!("change {i}\n")).collect();
-            let text = super::review_items_with_limit(&bounded_review(reason, diff), Some(size));
+            let text = super::review_items_with_limit(
+                &bounded_review(reason, diff),
+                Some(size),
+                crate::client::DEFAULT_HOST,
+            );
             let line = text.lines().find(|line| line.starts_with("c1  ")).unwrap();
             assert_eq!(console::measure_text_width(line), size.columns * 2);
             let shown = size.rows - 4;
@@ -4748,6 +4769,7 @@ mod tests {
         let text = super::review_items_with_limit(
             &bounded_review("規則".repeat(200), "change\n".into()),
             Some(size),
+            crate::client::DEFAULT_HOST,
         );
         let line = text.lines().find(|line| line.starts_with("c1  ")).unwrap();
         assert!(console::measure_text_width(line) <= 160, "{line}");
@@ -4756,8 +4778,11 @@ mod tests {
         let diff = (0..40)
             .map(|i| format!("change {i} {}\n", "x".repeat(290)))
             .collect();
-        let text =
-            super::review_items_with_limit(&bounded_review("short".into(), diff), Some(size));
+        let text = super::review_items_with_limit(
+            &bounded_review("short".into(), diff),
+            Some(size),
+            crate::client::DEFAULT_HOST,
+        );
         let shown = text
             .lines()
             .filter(|line| line.starts_with("change "))
@@ -4765,8 +4790,11 @@ mod tests {
         assert_eq!(shown, (24 - 3) / 4, "{text}");
         // Hiding one line would only swap it for the note: it is shown.
         let diff = (0..22).map(|i| format!("change {i}\n")).collect();
-        let text =
-            super::review_items_with_limit(&bounded_review("short".into(), diff), Some(size));
+        let text = super::review_items_with_limit(
+            &bounded_review("short".into(), diff),
+            Some(size),
+            crate::client::DEFAULT_HOST,
+        );
         assert!(!text.contains("more line"), "{text}");
     }
 
@@ -4819,6 +4847,7 @@ mod tests {
                 columns: 80,
                 rows: 24,
             }),
+            crate::client::DEFAULT_HOST,
         );
         let notes: Vec<_> = text
             .match_indices("more lines.")
@@ -4891,7 +4920,11 @@ mod tests {
     fn ux_cli_11_review_of_one_item_is_never_cut() {
         let reason = "規則很長 long rule ".repeat(50);
         let diff = (0..160).map(|i| format!("change {i}\n")).collect();
-        let text = super::review_items_with_limit(&bounded_review(reason.clone(), diff), None);
+        let text = super::review_items_with_limit(
+            &bounded_review(reason.clone(), diff),
+            None,
+            crate::client::DEFAULT_HOST,
+        );
         assert!(text.contains(reason.trim_end()), "{text}");
         assert_eq!(
             text.lines()
@@ -5015,7 +5048,8 @@ mod tests {
                 "unmanaged_tools": ["geminicli"]
             }))
             .unwrap();
-        assert!(personal_rule_plan(&plan).contains("Not delivered to unmanaged tools: geminicli"));
+        assert!(personal_rule_plan(&plan, crate::client::DEFAULT_HOST)
+            .contains("Not delivered to unmanaged tools: geminicli"));
     }
 
     #[test]
@@ -5033,20 +5067,25 @@ mod tests {
         };
         // Went on: the receipt supplies one CLI command, while the told text
         // stays free of a duplicate command.
-        let applied = personal_rule_plan(&plan(true, Some("k7m2qx")));
+        let applied = personal_rule_plan(&plan(true, Some("k7m2qx")), crate::client::DEFAULT_HOST);
         assert_eq!(applied.matches("wenlan undo").count(), 1, "{applied}");
         assert!(
             applied.contains("Rules page. Or with `wenlan undo k7m2qx`."),
             "{applied}"
         );
+        let other = personal_rule_plan(&plan(true, Some("k7m2qx")), "http://127.0.0.1:8790");
+        assert!(
+            other.contains("`wenlan undo k7m2qx` (with WENLAN_HOST set to http://127.0.0.1:8790)"),
+            "{other}"
+        );
         // Without a receipt there is no command to append.
-        let without_receipt = personal_rule_plan(&plan(true, None));
+        let without_receipt = personal_rule_plan(&plan(true, None), crate::client::DEFAULT_HOST);
         assert!(
             !without_receipt.contains("wenlan undo"),
             "{without_receipt}"
         );
         // Waits: the plan, then why.
-        let waits = personal_rule_plan(&plan(false, None));
+        let waits = personal_rule_plan(&plan(false, None), crate::client::DEFAULT_HOST);
         assert!(waits.starts_with("Plan plan"), "{waits}");
         assert!(
             waits.ends_with("\nChanged your rules. The person can undo it on the Rules page.\n"),
@@ -5062,7 +5101,7 @@ mod tests {
                 "changes": [], "blocked_tools": []
             }))
             .unwrap();
-        let first = personal_rule_plan(&plan)
+        let first = personal_rule_plan(&plan, crate::client::DEFAULT_HOST)
             .lines()
             .next()
             .unwrap()
@@ -5096,7 +5135,7 @@ mod tests {
                 "changes": [], "blocked_tools": []
             }))
             .unwrap();
-        let first = personal_rule_plan(&plan)
+        let first = personal_rule_plan(&plan, crate::client::DEFAULT_HOST)
             .lines()
             .next()
             .unwrap()
@@ -5384,7 +5423,7 @@ mod tests {
             applied: false,
             undo_code: None,
         };
-        let shown = personal_rule_plan(&plan);
+        let shown = personal_rule_plan(&plan, crate::client::DEFAULT_HOST);
         assert!(
             shown.contains("Keeps its own version, not changed: Claude Code"),
             "{shown}"
@@ -5416,7 +5455,7 @@ mod tests {
             applied: false,
             undo_code: None,
         };
-        let shown = personal_rule_plan(&plan);
+        let shown = personal_rule_plan(&plan, crate::client::DEFAULT_HOST);
         assert!(
             shown.contains("Codex is not changed by this: it has something to review. Your other tools get the change.\n  .codex/AGENTS.md was removed outside Wenlan. Answer it with `wenlan rules review`.\n"),
             "{shown}"
@@ -5424,7 +5463,7 @@ mod tests {
         let mut card = plan.clone();
         card.skipped_tools[0].reason =
             "It has a change waiting for review. Answer it with `wenlan rules review`.".into();
-        let shown = personal_rule_plan(&card);
+        let shown = personal_rule_plan(&card, crate::client::DEFAULT_HOST);
         assert!(
             shown.contains(
                 "Your other tools get the change.\n  Codex: It has a change waiting for review."
@@ -5478,7 +5517,7 @@ mod tests {
             applied: false,
             undo_code: None,
         };
-        let shown = personal_rule_plan(&plan);
+        let shown = personal_rule_plan(&plan, crate::client::DEFAULT_HOST);
         assert!(
             shown.ends_with(
                 "\nshared\nAffected tools: Claude Code, Codex, Cursor, Gemini CLI, Muse Code\n+ Always run tests before a PR.\n\nAlso does:\n  Codex: puts back .codex/AGENTS.md (it was removed outside Wenlan)\n  Muse Code: puts back .config/muse/AGENTS.md (it was removed outside Wenlan)\n"

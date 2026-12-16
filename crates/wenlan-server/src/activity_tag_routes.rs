@@ -51,7 +51,11 @@ pub async fn handle_list_activities(
         .map(str::to_owned)
         .collect();
     let filtered = !actions.is_empty();
-    let limit = if filtered {
+    let limit = if filtered
+        && actions
+            .iter()
+            .all(|action| matches!(action.as_str(), "forget" | "memory_restore"))
+    {
         usize::MAX
     } else {
         requested_limit.clamp(1, 1000)
@@ -259,6 +263,50 @@ mod tag_route_tests {
                 .await
                 .unwrap();
             assert_eq!(response.status(), StatusCode::OK);
+            let bytes = axum::body::to_bytes(response.into_body(), 1_048_576)
+                .await
+                .unwrap();
+            let payload: wenlan_types::responses::ActivityResponse =
+                serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(payload.activities.len(), expected);
+        }
+    }
+
+    #[tokio::test]
+    async fn activity_limit_only_lifts_for_memory_removal_filters() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = Arc::new(
+            wenlan_core::db::MemoryDB::new(dir.path(), Arc::new(wenlan_core::events::NoopEmitter))
+                .await
+                .unwrap(),
+        );
+        for _ in 0..1001 {
+            db.log_agent_activity("test", "forget", &[], None, "")
+                .await
+                .unwrap();
+            db.log_agent_activity("test", "search", &[], None, "")
+                .await
+                .unwrap();
+        }
+        let app = crate::router::build_router(Arc::new(RwLock::new(ServerState {
+            db: Some(db),
+            ..Default::default()
+        })));
+        for (actions, expected) in [
+            ("forget,memory_restore", 1001),
+            ("forget,search", 1000),
+            ("search", 1000),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::builder()
+                        .uri(format!("/api/activities?limit=5000&actions={actions}"))
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
             let bytes = axum::body::to_bytes(response.into_body(), 1_048_576)
                 .await
                 .unwrap();
