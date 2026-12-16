@@ -1984,8 +1984,12 @@ pub(crate) async fn confirm_memory(
 pub async fn handle_list_memories(
     State(state): State<Arc<RwLock<ServerState>>>,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    headers: HeaderMap,
     Json(req): Json<ListMemoriesRequest>,
 ) -> Result<Json<ListMemoriesResponse>, ServerError> {
+    if req.noted_by.is_some() {
+        crate::memory_detail_routes::require_person(&headers)?;
+    }
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
@@ -1993,6 +1997,29 @@ pub async fn handle_list_memories(
     let scope =
         crate::read_scope::effective_read_scope(&db, req.space.as_deref(), header_space.as_deref())
             .await?;
+    let ids = if let Some(filter) = &req.noted_by {
+        let rows = db
+            .ai_memory_ledger()
+            .await
+            .map_err(|e| ServerError::Internal(e.to_string()))?;
+        let sources = wenlan_core::db::ai_memory_import::ai_memory_sources(&rows);
+        Some(
+            sources
+                .into_iter()
+                .filter_map(|(id, tools)| {
+                    let matches = match filter {
+                        wenlan_types::requests::NotedBy::Several => tools.len() >= 2,
+                        wenlan_types::requests::NotedBy::Only(tool) => {
+                            tools.len() == 1 && tools.contains(tool)
+                        }
+                    };
+                    matches.then_some(id)
+                })
+                .collect::<Vec<_>>(),
+        )
+    } else {
+        None
+    };
     let memories = db
         .list_filtered_held_scoped(
             Some("memory"),
@@ -2000,6 +2027,7 @@ pub async fn handle_list_memories(
             &scope,
             req.confirmed,
             req.held,
+            ids.as_deref(),
             req.limit,
         )
         .await

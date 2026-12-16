@@ -2113,6 +2113,7 @@ pub async fn list_memories_cmd(
     confirmed: Option<bool>,
     limit: Option<usize>,
     held: Option<bool>,
+    noted_by: Option<requests::NotedBy>,
 ) -> Result<Vec<MemoryItem>, String> {
     let client = daemon_client(&state).await;
     let daemon_req = requests::ListMemoriesRequest {
@@ -2121,9 +2122,16 @@ pub async fn list_memories_cmd(
         limit: limit.unwrap_or(200),
         confirmed,
         held: held.unwrap_or(false),
+        noted_by,
     };
-    let resp: responses::ListMemoriesResponse =
-        client.post_json("/api/memory/list", &daemon_req).await?;
+    // Only the filter by AI tool is the person's own read.
+    let resp: responses::ListMemoriesResponse = if daemon_req.noted_by.is_some() {
+        client
+            .post_json_as_person("/api/memory/list", &daemon_req)
+            .await?
+    } else {
+        client.post_json("/api/memory/list", &daemon_req).await?
+    };
 
     // The daemon returns IndexedFileInfo; the UI expects MemoryItem.
     // Keep the client-side filter as a defensive fallback for older daemons.
@@ -2212,6 +2220,28 @@ mod list_memory_item_tests {
         assert!(memory_item_from_list_info(info(true)).conversation_text);
         assert!(!memory_item_from_list_info(info(false)).conversation_text);
     }
+}
+
+#[tauri::command]
+pub async fn get_ai_memory_sources(
+    state: tauri::State<'_, State>,
+) -> Result<wenlan_types::ai_memory_import::AiMemorySources, String> {
+    let client = daemon_client(&state).await;
+    client.get_json_as_person("/api/memory/noted-by").await
+}
+
+#[tauri::command]
+pub async fn get_memory_notes(
+    state: tauri::State<'_, State>,
+    source_id: String,
+) -> Result<responses::MemoryNotesResponse, String> {
+    let client = daemon_client(&state).await;
+    client
+        .get_json_as_person(&format!(
+            "/api/memory/{}/notes",
+            percent_encode_path_segment(&source_id)
+        ))
+        .await
 }
 
 #[tauri::command]

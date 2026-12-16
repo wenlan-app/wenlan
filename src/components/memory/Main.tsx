@@ -5,13 +5,15 @@ import { SearchModal } from "./SearchModal";
 import { isInputCompositionActive } from "../../lib/inputComposition";
 import { RecentlyOpened, type RecentSearchItem } from "./RecentlyOpened";
 import { ArrowLeft, ArrowRight, X } from "@phosphor-icons/react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import type { TrayPanelTarget } from "../TrayPanel";
 import { useTranslation } from "react-i18next";
 import { toast } from "sonner";
 import {
   listMemoriesRich,
+  getAiMemoryImport,
+  getAiMemorySources,
   getSpaceFolders,
   listSpaces,
   listThings,
@@ -35,6 +37,7 @@ import ActivityFeed from "./ActivityFeed";
 import { useSearch } from "../../hooks/useSearch";
 import EntityDetail from "./EntityDetail";
 import MemoryStream from "./MemoryStream";
+import MemorySources, { MemorySourceFilters, MemoryLeftOut } from "./MemorySources";
 import type { SortMode } from "./MemoryStream";
 import { FirstUseGuide } from "../onboarding/FirstUseGuide";
 import { useGettingStartedState } from "../onboarding/useGettingStartedState";
@@ -99,6 +102,7 @@ import { activeNavigationForView, navigationForSection, type View } from "./navi
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import QuickCaptureScrim from "./QuickCaptureScrim";
 import QuickCapture from "../QuickCapture";
+import { usePersonReadRefused } from "../../web/NotConnectedNote";
 import { parseOpenTarget } from "../../web/openTarget";
 import { HELD_SKILLS_KEY, LOCAL_SKILLS_KEY } from "./skills/FindSkillsView";
 import { RULES_OVERVIEW_QUERY_KEY } from "./skills/useRulesSetup";
@@ -117,7 +121,7 @@ import type { MarkdownEditorSelection } from "./editor/MarkdownEditor";
 import { NoteTabDragProvider } from "./pages/NoteTabDragProvider";
 import type { NoteTabDrop } from "./pages/noteTabDragContext";
 import { useViewScroll } from "./navigation/useViewScroll";
-import { WorkspaceBackButton, WorkspaceNavigationProvider } from "./navigation/WorkspaceNavigation";
+import { WorkspaceNavigationProvider } from "./navigation/WorkspaceNavigation";
 import { WorkspacePaneHostContext, WorkspaceDocumentToolsHostContext, SharedWikiInspectorContext } from "./navigation/WorkspacePaneHost";
 import { ReferenceNavigationProvider } from "./links/ReferenceNavigationContext";
 import "./navigation/navigation-shell.css";
@@ -223,7 +227,6 @@ function navigationSettlement(callback?: () => void) {
 
 /** The tabs that get a one-line explanation the first time a new user opens them. */
 const INTRO_TABS: Partial<Record<View["kind"], IntroTab>> = {
-  stream: "memories",
   sources: "sources",
   entities: "topics",
   graph: "graph",
@@ -1068,6 +1071,7 @@ export default function Main({
   };
   const [sortMode, setSortMode] = useState<SortMode>("recent");
   const [memoryCollectionFilter, setMemoryCollectionFilter] = useState("");
+  const [memorySourceFilter, setMemorySourceFilter] = useState("all");
   const [stabilityFilter, setStabilityFilter] = useState<string | null>(null);
   const [sidebarPreferences, setSidebarPreferences] = useState<SidebarPreferences>(readSidebarPreferences);
   useEffect(() => writeSidebarPreferences(sidebarPreferences), [sidebarPreferences]);
@@ -1442,11 +1446,36 @@ export default function Main({
     deleteRecentSpace(spaceId, runtime);
   }, [spaces]);
 
+  const isMemories = view.kind === "settings" && view.section === "memories";
+  const memorySearch = memoryCollectionFilter.trim();
+  const memoryListLimit = memorySearch ? Number.MAX_SAFE_INTEGER : 200;
   const { data: memories = [] } = useQuery({
-    queryKey: ["memories"],
-    queryFn: () => listMemoriesRich(undefined, undefined, undefined, 200),
-    refetchInterval: view.kind === "stream" ? 5000 : false,
+    queryKey: memorySearch ? ["memories", "all"] : ["memories"],
+    queryFn: () => listMemoriesRich(undefined, undefined, undefined, memoryListLimit),
+    placeholderData: keepPreviousData,
+    refetchInterval: isMemories && !memorySearch ? 5000 : false,
   });
+
+  const memoryImport = useQuery({ queryKey: ["aiMemoryImport"], queryFn: getAiMemoryImport, enabled: isMemories && !exampleWiki, retry: false, refetchInterval: (query) => query.state.data?.reading ? 2000 : false });
+  const sourceTiles = !memoryImport.isError && !!memoryImport.data?.import;
+  const memorySources = useQuery({ queryKey: ["memories", "sources"], queryFn: getAiMemorySources, enabled: isMemories && sourceTiles && !exampleWiki, refetchInterval: 5000 });
+  const sourcesRefused = usePersonReadRefused(memorySources.error);
+  // The chosen filter, asked of the daemon so it covers every memory; its
+  // count is the one its chip shows. Unknown (a tool taken back) reads as All.
+  const onlyTool = memorySources.data?.tools.find((tool) => memorySourceFilter === `only:${tool.tool}`);
+  const filterCount = memorySourceFilter === "held" ? memorySources.data?.held : memorySourceFilter === "several" ? memorySources.data?.both : onlyTool?.only;
+  const effectiveMemorySourceFilter = filterCount && filterCount > 0 ? memorySourceFilter : "all";
+  const effectiveOnlyTool = memorySources.data?.tools.find((tool) => effectiveMemorySourceFilter === `only:${tool.tool}`);
+  const effectiveFilterCount = effectiveMemorySourceFilter === "held" ? memorySources.data?.held : effectiveMemorySourceFilter === "several" ? memorySources.data?.both : effectiveOnlyTool?.only;
+  const filtering = sourceTiles && !exampleWiki && effectiveMemorySourceFilter !== "all";
+  const notedMemories = useQuery({
+    queryKey: ["memories", "noted", effectiveMemorySourceFilter, effectiveFilterCount],
+    queryFn: () => listMemoriesRich(undefined, undefined, undefined, effectiveFilterCount, effectiveMemorySourceFilter === "held", effectiveMemorySourceFilter === "several" ? "several" : effectiveOnlyTool ? { only: effectiveOnlyTool.tool } : undefined),
+    placeholderData: (previous, previousQuery) => previousQuery?.queryKey[2] === effectiveMemorySourceFilter ? previous : undefined,
+    enabled: isMemories && filtering,
+    refetchInterval: 5000,
+  });
+  const toolsByMemory = Object.fromEntries(Object.entries(memorySources.data?.memories ?? {}).map(([id, tools]) => [id, tools.map((tool) => ({ tool, name: memorySources.data?.tools.find((item) => item.tool === tool)?.tool_name ?? tool }))]));
 
   // Listen for capture events
   useEffect(() => {
@@ -1844,8 +1873,8 @@ export default function Main({
         )}
 
         {/* Main content */}
-        <main ref={mainContentRef} className={`flex-1 ${view.kind === "graph" || view.kind === "sources" || view.kind === "connect-agent" ? "min-w-0 overflow-hidden p-0" : isWikiWorkspaceView ? "memory-main-content memory-main-content--wiki overflow-hidden" : `memory-main-content overflow-y-auto${view.kind === "memory" || view.kind === "source-document" || view.kind === "entity" || view.kind === "thing" ? " memory-main-content--page" : ["spaces", "entities", "stream", "team"].includes(view.kind) ? " memory-main-content--collection" : ""}`}`}>
-          <TabIntro tab={INTRO_TABS[view.kind] ?? null} newUser={gettingStarted.newLibrary} areaRef={mainContentRef} />
+        <main ref={mainContentRef} className={`flex-1 ${view.kind === "graph" || view.kind === "sources" || view.kind === "connect-agent" ? "min-w-0 overflow-hidden p-0" : isWikiWorkspaceView ? "memory-main-content memory-main-content--wiki overflow-hidden" : `memory-main-content overflow-y-auto${view.kind === "memory" || view.kind === "source-document" || view.kind === "entity" || view.kind === "thing" ? " memory-main-content--page" : ["spaces", "entities", "team"].includes(view.kind) ? " memory-main-content--collection" : ""}`}`}>
+          <TabIntro tab={isMemories ? "memories" : INTRO_TABS[view.kind] ?? null} newUser={gettingStarted.newLibrary} areaRef={mainContentRef} />
           {view.kind === "import" ? (
             <ImportView
               onBack={navigateBack}
@@ -1864,7 +1893,7 @@ export default function Main({
                   });
                   updateHistory([{ kind: "home" }], []);
                 } else {
-                  replaceView({ kind: "stream" });
+                  replaceView({ kind: "settings", section: "memories" });
                 }
               }}
             />
@@ -1879,6 +1908,31 @@ export default function Main({
               onOpenActivity={() => navigateTo({ kind: "activity" })}
               onImport={() => navigateTo({ kind: "import" })}
               onOpenLibrary={() => navigateTo({ kind: "sources" })}
+              memories={
+                <div className="memory-settings">
+                  {view.gone && <p role="status" className="memory-list-notice">{t("memoryDetail.gone")}</p>}
+                  {!exampleWiki && <MemorySources status={memoryImport.data} sources={memorySources.data} loading={memorySources.isLoading} />}
+                  <MemoryStream
+                    memories={filtering ? notedMemories.data ?? [] : memories}
+                    loading={filtering && !notedMemories.data}
+                    toolsByMemory={toolsByMemory}
+                    filterControls={sourceTiles && memorySources.data ? <MemorySourceFilters sources={memorySources.data} filter={effectiveMemorySourceFilter} onChange={setMemorySourceFilter} /> : null}
+                    selectedDomain={null}
+                    sortMode={sortMode}
+                    onSortChange={setSortMode}
+                    stabilityFilter={stabilityFilter}
+                    onStabilityFilterChange={setStabilityFilter}
+                    onSelectMemory={(sid) => navigateTo({ kind: "memory", sourceId: sid })}
+                    presentation="parent-list"
+                    filter={memoryCollectionFilter}
+                    onFilterChange={setMemoryCollectionFilter}
+                  />
+                  {!memorySearch && !filtering && memories.length === memoryListLimit && <p className="memory-list-notice">{t("sourceAccess.aiMemoryListLimit", { count: memoryListLimit })}</p>}
+                  {sourceTiles && memorySources.isError && !sourcesRefused && <p role="alert" className="memory-list-notice">{t("sourceAccess.aiMemoryListLoadError")} <button type="button" className="page-editor-action" onClick={() => void memorySources.refetch()}>{t("sourceAccess.retry")}</button></p>}
+                  {filtering && notedMemories.isError && <p role="alert" className="memory-list-notice">{t("sourceAccess.aiMemoryListLoadError")} <button type="button" className="page-editor-action" onClick={() => void notedMemories.refetch()}>{t("sourceAccess.retry")}</button></p>}
+                  {sourceTiles && memorySources.data && <MemoryLeftOut sources={memorySources.data} />}
+                </div>
+              }
             />
           ) : (view.kind === "pages" || view.kind === "home") ? (
             <WikiWorkspace key={exampleWiki ? "example" : "own"}
@@ -2013,7 +2067,7 @@ export default function Main({
                 addressRef.current = null;
                 const matches = (candidate: View) => candidate.kind === "memory" && candidate.sourceId === view.sourceId;
                 updateHistory(viewHistoryRef.current.filter(candidate => !matches(candidate)), viewForwardRef.current.filter(candidate => !matches(candidate)));
-                showView({ kind: "stream", gone: true });
+                showView({ kind: "settings", section: "memories", gone: true });
               } : undefined}
               onBack={navigateBack}
               onNavigateEntity={handleEntityClick}
@@ -2262,26 +2316,7 @@ export default function Main({
                 onOpenTopics={() => navigateTo({ kind: "entities" })}
               />
             </div>
-          ) : (
-            <>
-              <WorkspaceBackButton onClick={() => navigateTo({ kind: "pages" })} className="p-1.5 -ml-1.5 rounded-md transition-colors duration-150 hover:bg-[var(--mem-hover)] mb-3" style={{ color: "var(--mem-text-tertiary)", background: "none", border: "none", cursor: "pointer", lineHeight: 0 }}>
-                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5"><path d="M19 12H5M12 19l-7-7 7-7" /></svg>
-              </WorkspaceBackButton>
-              {view.kind === "stream" && view.gone && <p role="status" className="mb-4 text-sm text-[var(--mem-text-secondary)]">{t("memoryDetail.gone")}</p>}
-              <MemoryStream
-                memories={memories}
-                selectedDomain={null}
-                sortMode={sortMode}
-                onSortChange={setSortMode}
-                stabilityFilter={stabilityFilter}
-                onStabilityFilterChange={setStabilityFilter}
-                onSelectMemory={(sid) => navigateTo({ kind: "memory", sourceId: sid })}
-                presentation="parent-list"
-                filter={memoryCollectionFilter}
-                onFilterChange={setMemoryCollectionFilter}
-              />
-            </>
-          )}
+          ) : null}
         </main>
       </div>
       {/* While the example wiki is open, one line says so and leads back. */}

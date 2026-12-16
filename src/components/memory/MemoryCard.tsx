@@ -24,6 +24,7 @@ interface MemoryCardProps {
   lineClamp?: number;
   hideBorderBottom?: boolean;
   presentation?: "card" | "parent-list";
+  tools?: { tool: string; name: string }[];
 }
 
 export default function MemoryCard({
@@ -41,6 +42,7 @@ export default function MemoryCard({
   lineClamp,
   hideBorderBottom,
   presentation = "card",
+  tools,
 }: MemoryCardProps) {
   const [deleting, setDeleting] = useState(false);
   const [pendingRevision, setPendingRevision] = useState<PendingRevision | null>(null);
@@ -115,6 +117,7 @@ export default function MemoryCard({
     return (
       <MemoryListRow
         memory={memory}
+        tools={tools}
         onConfirm={onConfirm}
         onDelete={onDelete}
         onPin={onPin}

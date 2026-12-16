@@ -5502,6 +5502,7 @@ impl WenlanMcpServer {
             confirmed: Some(false),
             limit,
             held: false,
+            noted_by: None,
         };
         let resp: ListMemoriesResponse =
             try_call!(self.client.post("/api/memory/list", &req), "list_pending");

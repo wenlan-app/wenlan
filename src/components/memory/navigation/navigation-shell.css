@@ -834,7 +834,7 @@ html[data-theme="light"] .memory-shell {
   padding: 24px var(--collection-gutter) 28px;
   overflow-y: scroll;
 }
-.memory-main-content--collection > :is(.memory-list-shell, .spaces-overview, .entities-view) {
+.memory-main-content--collection > :is(.spaces-overview, .entities-view) {
   width: 100%;
   max-width: var(--collection-reading-width);
   min-width: 0;
