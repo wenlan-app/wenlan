@@ -53,10 +53,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           kept=$(gh api "repos/$GITHUB_REPOSITORY/actions/caches?ref=refs/heads/main&key=v0-rust-test-Windows_NT-&per_page=1" --jq .total_count)
-          running=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=workflow_dispatch&branch=main&per_page=20" \
-            --jq '[.workflow_runs[] | select(.status != "completed")] | length')
-          echo "Windows build caches on main: $kept; manual CI runs in progress: $running"
-          if [ "$kept" = "0" ] && [ "$running" = "0" ]; then
+          # A manual run still going, or one started in the last 24 hours
+          # (it failed to save, or someone is on it), means wait: no loop of
+          # full CI runs every 6 hours.
+          since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          recent=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?event=workflow_dispatch&branch=main&per_page=20" \
+            --jq "[.workflow_runs[] | select(.status != \"completed\" or .created_at >= \"$since\")] | length")
+          echo "Windows build caches on main: $kept; manual CI runs in the last 24 hours or running: $recent"
+          if [ "$kept" = "0" ] && [ "$recent" = "0" ]; then
             gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/dispatches" -f ref=main
             echo "Started a CI run on main to rebuild it."
           fi

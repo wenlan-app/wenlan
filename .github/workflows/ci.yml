@@ -20,7 +20,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # A manual run on main (cache maintenance rebuilding the Windows cache) has
+  # its own group, so it never cancels a pending main push run.
+  group: ${{ github.workflow }}-${{ github.ref }}${{ github.event_name == 'workflow_dispatch' && '-dispatch' || '' }}
   # PRs: cancel superseded pushes to save runner time. main: never cancel, so
   # every fail-closed differential verification runs to completion. The L6 eval canary has its
   # own non-cancelling workflow and never extends this required critical path.
@@ -1906,8 +1908,9 @@ jobs:
     # build with no cache still finishes and saves one for PRs and the queue.
     timeout-minutes: ${{ matrix.os == 'windows-2022' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && 90 || (matrix.os == 'windows-2022' || github.event_name != 'pull_request') && 60 || 30 }}
     strategy:
-      # Cancel the sibling platform when one platform owner fails.
-      fail-fast: true
+      # Cancel the sibling platform when one platform owner fails, except in
+      # a manual run, which exists to finish and save the build caches.
+      fail-fast: ${{ github.event_name != 'workflow_dispatch' }}
       # Built dynamically by detect-changes.test-matrix. Linux fanout is owned
       # by linux-nextest; this matrix contains only affected platform owners.
       matrix: ${{ fromJSON(needs.detect-changes.outputs.test-matrix) }}
@@ -1960,6 +1963,8 @@ jobs:
           shared-key: test
           cache-all-crates: "true"
           cache-targets: "true"
+          # A failing test on main still leaves a good build to keep.
+          cache-on-failure: "true"
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # GitHub's cache refuses downloads past 1,500 a minute per repository
       # and rust-cache then reports "No cache found" without retrying. A

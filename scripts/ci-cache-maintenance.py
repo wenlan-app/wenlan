@@ -17,11 +17,12 @@ from typing import Iterable
 
 API_VERSION = "2026-03-10"
 DEFAULT_PROTECTED_PREFIXES = ("fastembed-bge-base-en-v1.5-q-v3-portable",)
-# Only main's newest entry of each is kept. Windows and macOS tests read their
-# build cache only when native code changes, so it is often the least recently
-# used entry, but rebuilding it cold takes longer than the queue allows
+# Only main's newest entry of each is kept (rust-cache names the OS by
+# os.type(): Windows_NT, Darwin). Windows and macOS tests read their build
+# cache only when native code changes, so it is often the least recently used
+# entry, and a cold Windows build takes longer than PRs and the queue allow
 # (2026-12-16: PR 1750 timed out twice after it was evicted).
-KEEP_NEWEST_PREFIXES = ("v0-rust-test-Windows_NT-", "v0-rust-test-macOS-")
+KEEP_NEWEST_PREFIXES = ("v0-rust-test-Windows_NT-", "v0-rust-test-Darwin-")
 
 
 class MaintenanceError(RuntimeError):
