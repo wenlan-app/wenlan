@@ -205,7 +205,7 @@ pub(crate) async fn sort_in_background(
     let Ok(mut passed_at) = sorts.passed_at.try_lock() else {
         return Ok(());
     };
-    if passed_at.is_some_and(|at| at.elapsed() < PASS_EVERY) {
+    if passed_at.is_some_and(|at| at.elapsed() < PASS_EVERY) || !allowed() {
         return Ok(());
     }
     *passed_at = Some(Instant::now());

@@ -209,8 +209,8 @@ fn still_quiet() -> bool {
     crate::scheduler::light_background_may_run_now()
 }
 
-/// [`still_quiet`] for work that loads no model here, so short memory alone
-/// does not stop it.
+/// [`still_quiet`] for work that loads no model here, so it needs less free
+/// memory.
 fn cloud_work_may_run() -> bool {
     crate::scheduler::light_background_may_run_now_for(Some(
         wenlan_core::refinery::EverydaySource::Anthropic,
