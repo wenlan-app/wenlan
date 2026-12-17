@@ -167,6 +167,9 @@ pub struct AiMemorySources {
     /// projects is in both.
     #[serde(default)]
     pub projects: Vec<AiMemoryProject>,
+    /// Why no project is sorted into topics by itself now (UX-MEM-12).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub topics_wait: Option<MemoryTopicProblem>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -176,7 +179,7 @@ pub struct AiMemoryProject {
     pub group: AiMemoryGroup,
     /// The tools whose notes put a memory here.
     pub tools: std::collections::BTreeSet<String>,
-    /// Its topics once the person had it sorted, most memories first and
+    /// Its topics once it is sorted, most memories first and
     /// those not filed yet last; empty until then (UX-MEM-12).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub topics: Vec<AiMemoryTopic>,
@@ -221,6 +224,10 @@ pub enum MemoryTopicProblem {
     NoAnswer,
     /// The topics could not be written down.
     NotSaved,
+    /// Background work is on demand, so only the person starts a sort.
+    OnDemand,
+    /// Too few are left without those on hold or that look like a secret.
+    TooFew,
 }
 
 /// The memories of one project, or of one topic in it.

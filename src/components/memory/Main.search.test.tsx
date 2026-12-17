@@ -665,12 +665,12 @@ describe("Main search", () => {
     await waitFor(() => expect(listMemoriesRich).toHaveBeenCalledWith(undefined, undefined, undefined, 4, false, undefined, { named: "garden" }));
   });
 
-  it("UX-MEM-12 sorts a project into topics and opens one", async () => {
+  it("UX-MEM-12 topics come by themselves, and one opens", async () => {
     vi.mocked(getAiMemoryImport).mockResolvedValue({ found: [{ tool: "codex", memories: 3 }], ready: true, import: { at: 1, last_at: 1, counts: {} as never, by_tool: [], brought_in: [{ tool: "codex", memories: 3 }], stopped: [] } });
     const group = (count: number, only: number, line?: string) => ({ count, held: 0, both: count - only, only: { codex: only }, newest: line ? [{ source_id: line, line, held: false }] : [] });
-    const sources = (shop: object) => ({ tools: [{ tool: "codex", tool_name: "Codex", folder: "/notes", only: 24 }], memories: {}, both: 6, held: 0, left_out: [], projects: [{ project: { named: "shop" }, tools: ["codex"], ...group(30, 24), ...shop }, { project: { named: "garden" }, tools: [], ...group(19, 19) }] });
-    const show = async (shop: object) => {
-      vi.mocked(getAiMemorySources).mockResolvedValue(sources(shop));
+    const sources = (shop: object, more: object = {}) => ({ ...more, tools: [{ tool: "codex", tool_name: "Codex", folder: "/notes", only: 24 }], memories: {}, both: 6, held: 0, left_out: [], projects: [{ project: { named: "shop" }, tools: ["codex"], ...group(30, 24), ...shop }, { project: { named: "garden" }, tools: [], ...group(19, 19) }] });
+    const show = async (shop: object, more?: object) => {
+      vi.mocked(getAiMemorySources).mockResolvedValue(sources(shop, more));
       await queryClient.invalidateQueries({ queryKey: ["memories", "sources"] });
     };
     vi.mocked(getAiMemorySources).mockResolvedValue(sources({}));
@@ -679,15 +679,23 @@ describe("Main search", () => {
     fireEvent.click(await screen.findByRole("button", { name: "By project" }));
     // Too few memories for topics.
     fireEvent.click(screen.getByRole("button", { name: /^garden/ }));
-    expect(screen.queryByRole("button", { name: "Sort into topics" })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Topics are on their way/)).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "All projects" }));
     fireEvent.click(screen.getByRole("button", { name: /^shop/ }));
+    expect(screen.getByText(/Topics are on their way/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sort into topics" })).not.toBeInTheDocument();
+    await show({ sort: { done: 0, total: 30, problem: "no_answer" } });
+    expect(await screen.findByText(/Nothing was changed\. Wenlan will try again by itself/)).toBeInTheDocument();
+    await show({}, { topics_wait: "no_model" });
+    expect(await screen.findByRole("button", { name: "Open Settings" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Sort into topics" })).not.toBeInTheDocument();
+    // On demand nothing starts by itself, so the person can.
+    await show({}, { topics_wait: "on_demand" });
+    expect(await screen.findByText(/do not come by themselves/)).toBeInTheDocument();
     vi.mocked(getAiMemorySources).mockResolvedValue(sources({ sort: { done: 10, total: 30 } }));
     fireEvent.click(screen.getByRole("button", { name: "Sort into topics" }));
     expect(await screen.findByText(/10 of 30 memories sorted/)).toBeInTheDocument();
     expect(sortMemoryTopics).toHaveBeenCalledWith({ named: "shop" });
-    await show({ sort: { done: 0, total: 30, problem: "no_model" } });
-    expect(await screen.findByRole("button", { name: "Open Settings" })).toBeInTheDocument();
     // "Not filed yet" stays last, whatever its size.
     await show({ topics: [{ topic: { named: "Tills" }, ...group(8, 8, "Till two sticks") }, { topic: { named: "Opening hours" }, ...group(2, 2) }, { topic: "not_filed_yet", ...group(20, 14) }] });
     const tiles = () => screen.getAllByRole("listitem").map((item) => item.textContent);

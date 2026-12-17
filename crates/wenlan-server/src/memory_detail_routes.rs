@@ -290,9 +290,11 @@ pub async fn handle_get_ai_memory_sources(
     use wenlan_core::db::ai_memory_import::{ai_memory_left_out, ai_memory_sources};
     use wenlan_types::ai_memory_import::{
         AiMemoryGroup, AiMemoryProject, AiMemorySourceTool, AiMemorySources, AiMemoryTopic,
+        MemoryTopicProblem, MemoryTopicSort, MIN_MEMORIES_TO_SORT,
     };
     use wenlan_types::requests::{MemoryProject, MemoryTopic};
     require_person(&headers)?;
+    let topics_wait = crate::memory_topics::waits_for(&state).await;
     let (db, sorts) = {
         let state = state.read().await;
         let db = state.db.clone().ok_or(ServerError::DbNotInitialized)?;
@@ -329,6 +331,9 @@ pub async fn handle_get_ai_memory_sources(
         .map_err(|e| ServerError::Internal(e.to_string()))?;
     let mut groups = BTreeMap::<MemoryProject, AiMemoryProject>::new();
     let mut topics = BTreeMap::<MemoryProject, BTreeMap<MemoryTopic, AiMemoryGroup>>::new();
+    // What may be sent to the AI in a project not sorted yet, counted only
+    // until it is enough.
+    let mut readable = BTreeMap::<MemoryProject, usize>::new();
     // Newest first, as the list comes.
     for item in &list {
         for (project, tools) in of.of(&item.source_id, item.space.as_deref()) {
@@ -336,6 +341,13 @@ pub async fn handle_get_ai_memory_sources(
                 let topic = crate::memory_topics::topic_of(homes, &item.source_id);
                 let topics = topics.entry(project.clone()).or_default();
                 add_to_group(topics.entry(topic).or_default(), item, &sources);
+            } else {
+                let readable = readable.entry(project.clone()).or_default();
+                if *readable < MIN_MEMORIES_TO_SORT
+                    && wenlan_core::memory_topics::may_read(item.on_hold.is_some(), &item.content)
+                {
+                    *readable += 1;
+                }
             }
             let entry = groups
                 .entry(project.clone())
@@ -352,6 +364,18 @@ pub async fn handle_get_ai_memory_sources(
     }
     let mut projects: Vec<_> = groups.into_values().collect();
     for project in &mut projects {
+        if project.group.count >= MIN_MEMORIES_TO_SORT {
+            if let Some(&total) = readable
+                .get(&project.project)
+                .filter(|total| **total < MIN_MEMORIES_TO_SORT)
+            {
+                project.sort = Some(MemoryTopicSort {
+                    done: 0,
+                    total,
+                    problem: Some(MemoryTopicProblem::TooFew),
+                });
+            }
+        }
         project.topics = topics
             .remove(&project.project)
             .unwrap_or_default()
@@ -429,6 +453,7 @@ pub async fn handle_get_ai_memory_sources(
         left_out,
         total,
         projects,
+        topics_wait,
     }))
 }
 

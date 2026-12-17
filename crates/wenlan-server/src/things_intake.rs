@@ -188,8 +188,8 @@ async fn follow_ai_memory(db: &MemoryDB, group: &dyn LlmProvider, shared: &Share
         }
     }
     let sorts = shared.read().await.topic_sorts.clone();
-    if let Err(error) = crate::memory_topics::file_later_memories(db, group, &sorts).await {
-        tracing::warn!("[memory-topics] filing later memories: {error}");
+    if let Err(error) = crate::memory_topics::sort_in_background(db, group, &sorts).await {
+        tracing::warn!("[memory-topics] background pass: {error}");
     }
 }
 
@@ -233,10 +233,16 @@ pub(crate) async fn models(shared: &SharedState) -> Option<IntakeModels> {
 /// pass and its "Update now") must not wait for the everyday model, which on
 /// an on-device setup loads only once the computer is idle.
 pub(crate) async fn group_model(shared: &SharedState) -> Option<Arc<dyn LlmProvider>> {
-    let config = wenlan_core::config::load_config();
-    if !config.background_ai_enabled() {
+    if !wenlan_core::config::load_config().background_ai_enabled() {
         return None;
     }
+    asked_group_model(shared).await
+}
+
+/// The model that groups, for work the person starts by hand: theirs to use
+/// with background AI off too.
+pub(crate) async fn asked_group_model(shared: &SharedState) -> Option<Arc<dyn LlmProvider>> {
+    let config = wenlan_core::config::load_config();
     let synthesis =
         wenlan_core::refinery::SynthesisSource::parse(config.synthesis_source.as_deref());
     let state = shared.read().await;

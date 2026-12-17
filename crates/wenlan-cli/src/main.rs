@@ -254,7 +254,7 @@ enum Commands {
         /// List the topics --project is sorted into, and how many memories each has.
         #[arg(long, requires = "project", conflicts_with_all = ["limit", "memory_type", "pending", "held", "topic"])]
         topics: bool,
-        /// Sort --project into topics now, with your AI. Topics need at least 20 memories.
+        /// Sort --project into topics now, with your AI, instead of waiting for Wenlan to do it. Topics need at least 20 memories.
         #[arg(long, requires = "project", conflicts_with_all = ["limit", "memory_type", "pending", "held", "topic", "topics"])]
         sort_topics: bool,
         /// Only one topic of --project, by the name --topics shows.

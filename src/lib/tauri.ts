@@ -4991,6 +4991,8 @@ export interface AiMemorySources {
   left_out: { reason: string; notes: number }[];
   /** Most memories first (UX-MEM-11). */
   projects?: AiMemoryProject[];
+  /** Why no project is sorted into topics by itself now (UX-MEM-12). */
+  topics_wait?: MemoryTopicProblem | null;
 }
 
 export type MemoryProject = { named: string } | "codex_chats" | "no_project";
@@ -5019,8 +5021,10 @@ export interface AiMemoryProject extends AiMemoryGroup {
 export interface MemoryTopicSort {
   done: number;
   total: number;
-  problem?: "no_model" | "no_answer" | "not_saved" | null;
+  problem?: MemoryTopicProblem | null;
 }
+
+export type MemoryTopicProblem = "no_model" | "no_answer" | "not_saved" | "on_demand" | "too_few";
 
 export type ToolNoteState =
   | { state: "whole"; text: string }
