@@ -165,8 +165,21 @@ async fn ux_mem_12_projects_are_sorted_one_after_another_without_being_asked() {
     let problem = sorts.of(&loose).unwrap().problem;
     assert_eq!(problem, Some(MemoryTopicProblem::NoAnswer));
     assert_eq!(sorts.of(&shop), None);
-    // The next pass sorts both, one after the other, the failed one last.
-    let _ = &shop;
+    // Turned off after the first project: the pass stops there, and a sort
+    // the person is running is left to them.
+    *sorts.passed_at.lock().await = None;
+    let model = OneTopic {
+        down: false,
+        prompts: Mutex::default(),
+    };
+    sort_in_background(&db, &model, &sorts, &|| {
+        model.prompts.lock().unwrap().is_empty()
+    })
+    .await
+    .unwrap();
+    let homes = db.memory_topic_homes().await.unwrap();
+    assert_eq!(homes.into_keys().collect::<Vec<_>>(), vec![shop]);
+    // The next pass sorts the one left, the one that failed before.
     assert_eq!(pass(false).await.len(), 2);
     assert_eq!(sorts.of(&loose), None);
 }

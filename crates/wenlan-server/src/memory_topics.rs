@@ -101,7 +101,7 @@ pub async fn handle_sort_topics(
 ) -> Result<Json<MemoryTopicSort>, ServerError> {
     if !crate::memory_routes::caller_is_person(&headers) {
         return Err(ServerError::ValidationError(
-            "Only the person sorts a project into topics, since it uses their AI; Wenlan does it by itself in the background, or ask them to run `wenlan memories --project <name> --sort-topics`".into(),
+            "Only the person sorts a project into topics, since it uses their AI; ask them to run `wenlan memories --project <name> --sort-topics`".into(),
         ));
     }
     let (db, sorts) = {
@@ -230,6 +230,8 @@ async fn sort_next_project(
     let next = projects
         .into_iter()
         .filter(|(project, _)| !sorted.contains_key(project))
+        // One the person is sorting right now is theirs; the others go on.
+        .filter(|(project, _)| !sorts.running(project))
         .map(|(project, memories)| (project, readable(memories)))
         .filter(|(_, memories)| memories.len() >= MIN_MEMORIES_TO_SORT)
         .filter_map(|(project, memories)| Some((sorts.failures(&project)?, project, memories)))
