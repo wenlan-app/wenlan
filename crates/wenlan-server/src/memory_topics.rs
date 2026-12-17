@@ -193,7 +193,7 @@ async fn run(
 }
 
 /// The hourly pass, first soon after the daemon starts: file memories that
-/// came after their project was sorted, then sort one project that never was.
+/// came after their project was sorted, then sort the projects that never were, one after another.
 /// One pass at a time. `allowed` is asked again before each step, since the
 /// person can turn background work off meanwhile.
 pub(crate) async fn sort_in_background(
@@ -210,19 +210,20 @@ pub(crate) async fn sort_in_background(
     }
     *passed_at = Some(Instant::now());
     file_later_memories(db, model, sorts, allowed).await?;
-    if allowed() {
-        sort_next_project(db, model, sorts).await?;
-    }
+    // One project after another until none is left unsorted. A failure ends
+    // the pass, so a model that is down is not asked again for every project.
+    while allowed() && sort_next_project(db, model, sorts).await? {}
     Ok(())
 }
 
 /// The first sort of one project: the one that failed least, then the
 /// largest, so a project that keeps failing does not hold up the others.
+/// `true` when one was sorted, so the pass can go on to the next.
 async fn sort_next_project(
     db: &MemoryDB,
     model: &dyn LlmProvider,
     sorts: &TopicSorts,
-) -> Result<(), ServerError> {
+) -> Result<bool, ServerError> {
     let rows = db.ai_memory_ledger().await?;
     let projects = memories_by_project(db, rows).await?;
     let sorted = db.memory_topic_homes().await?;
@@ -234,23 +235,23 @@ async fn sort_next_project(
         .filter_map(|(project, memories)| Some((sorts.failures(&project)?, project, memories)))
         .min_by_key(|(failures, _, memories)| (*failures, std::cmp::Reverse(memories.len())));
     let Some((_, project, memories)) = next else {
-        return Ok(());
+        return Ok(false);
     };
     let sort = MemoryTopicSort {
         total: memories.len(),
         ..Default::default()
     };
     if sorts.claim(&project, &sort).is_some() {
-        return Ok(());
+        return Ok(false);
     }
     run(db, model, sorts, &project, &memories).await;
-    if sorts
+    let failed = sorts
         .of(&project)
-        .is_some_and(|sort| sort.problem.is_some())
-    {
+        .is_some_and(|sort| sort.problem.is_some());
+    if failed {
         sorts.first_sort_failed(&project);
     }
-    Ok(())
+    Ok(!failed)
 }
 
 /// File memories that came after their project was sorted, one question a

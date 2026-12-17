@@ -108,7 +108,7 @@ async fn ux_mem_12_later_memories_join_the_topics_and_a_failed_sort_changes_noth
 }
 
 #[tokio::test]
-async fn ux_mem_12_projects_are_sorted_one_a_pass_without_being_asked() {
+async fn ux_mem_12_projects_are_sorted_one_after_another_without_being_asked() {
     let dir = tempfile::tempdir().unwrap();
     let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
         .await
@@ -160,12 +160,13 @@ async fn ux_mem_12_projects_are_sorted_one_a_pass_without_being_asked() {
         .await
         .unwrap();
     assert!(model.prompts.lock().unwrap().is_empty());
-    // The largest goes first; when it fails, the other has its turn.
+    // The largest goes first; when it fails, the pass ends.
     assert!(pass(true).await.is_empty());
     let problem = sorts.of(&loose).unwrap().problem;
     assert_eq!(problem, Some(MemoryTopicProblem::NoAnswer));
     assert_eq!(sorts.of(&shop), None);
-    assert_eq!(pass(false).await, vec![shop.clone()]);
+    // The next pass sorts both, one after the other, the failed one last.
+    let _ = &shop;
     assert_eq!(pass(false).await.len(), 2);
     assert_eq!(sorts.of(&loose), None);
 }

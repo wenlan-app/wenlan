@@ -1365,9 +1365,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 
 - **UX-MEM-12** `shipped` A project with at least 20 memories is sorted into
   topics by itself: the person's AI names a short list, and each memory gets one
-  topic in that project or is "Not filed yet". Wenlan sorts one project an hour in
-  the background, the largest first; one that fails is tried again later, after the
-  others. Until then the opened project says its topics are on their way, or how far
+  topic in that project or is "Not filed yet". Wenlan sorts them in
+  the background one after another, the largest first; a failure ends that round, and
+  the project is tried again in a later hour, after the others. Until then the opened project says its topics are on their way, or how far
   the sort is. With Steeping On demand nothing starts by itself: the page says so and
   offers "Sort into topics". `wenlan memories --project <name> --sort-topics` starts
   one now, and only the person can. Opening a sorted project shows one tile per topic, most memories first and
