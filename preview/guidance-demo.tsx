@@ -92,8 +92,8 @@ function GuidanceDemo() {
               <div className={`outcome outcome-${choice}`} role="status" aria-live="polite">
                 <span className="outcome-check">{choice === "review" ? "✎" : "✓"}</span>
                 <div>
-                  <strong>{choice === "follow" ? "The agent will follow the guidance" : choice === "allow" ? "One-task exception recorded" : "A change draft is ready to review"}</strong>
-                  <p>{choice === "follow" ? "It will use the existing export utilities for this task." : choice === "allow" ? "The package is allowed for WEB-284 only. The shared project guidance stays unchanged." : "The current guidance stays active until the team chooses to update it."}</p>
+                  <strong>{choice === "follow" ? "Demo: follow the guidance" : choice === "allow" ? "Demo: one-task exception" : "Demo: guidance change draft"}</strong>
+                  <p>{choice === "follow" ? "The preview shows the agent using existing export utilities for this task." : choice === "allow" ? "The preview shows the package allowed for WEB-284. No exception is saved; shared guidance stays unchanged." : "The preview shows a possible draft. Nothing is saved or sent to the team, and the current guidance stays active."}</p>
                 </div>
               </div>
             )}
