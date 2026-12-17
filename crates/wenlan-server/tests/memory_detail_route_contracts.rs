@@ -557,8 +557,8 @@ async fn whole_memory_reads_the_tool_note_and_hides_holds_from_tools() {
     let counted: usize = sources.projects.iter().map(|group| group.group.count).sum();
     assert!(counted > sources.total);
 
-    // UX-MEM-12: topics are the person's to start, and only in a project with
-    // enough memories.
+    // UX-MEM-12: only the person starts a sort by hand, and only in a project
+    // with enough memories.
     let shop = MemoryProject::Named("shop".into());
     let sort = serde_json::json!({"project": shop}).to_string();
     let unmarked = Request::builder()

@@ -1826,7 +1826,7 @@ Options:
 - `--held`: Only memories on hold: an AI tool's note disagrees with them, so no AI tool is given them until you decide.
 - `--project <NAME>`: Only one project's memories, by the name --by-project shows.
 - `--topics`: List the topics --project is sorted into, and how many memories each has.
-- `--sort-topics`: Sort --project into topics now, with your AI. Topics need at least 20 memories.
+- `--sort-topics`: Sort --project into topics now, with your AI, instead of waiting for Wenlan to do it. Topics need at least 20 memories.
 - `--topic <NAME>`: Only one topic of --project, by the name --topics shows.
 - `--by-project`: List your projects and how many memories each has.
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Sorting one project's memories into topics (UX-MEM-12). The person starts
-//! it; memories that come later are filed into the topics already there.
+//! Sorting each project's memories into topics (UX-MEM-12). It starts by
+//! itself, or by hand; memories that come later are filed into the topics
+//! already there.
 
 use std::collections::BTreeMap;
 use std::sync::Mutex;
@@ -21,15 +22,16 @@ use crate::error::ServerError;
 use crate::memory_detail_routes::{is_old_recap, memory_projects};
 use crate::state::SharedState;
 
-/// How often memories that came after a sort are filed.
-const FILE_EVERY: Duration = Duration::from_secs(60 * 60);
+/// How often the background pass runs.
+const PASS_EVERY: Duration = Duration::from_secs(60 * 60);
 
-/// Sorts running now, or stopped with a problem, and when later memories
-/// were last filed.
+/// Sorts running now, or stopped with a problem, when the background pass
+/// last ran, and its failed first sorts: how many, and when the last was.
 #[derive(Default)]
 pub struct TopicSorts {
     sorts: Mutex<BTreeMap<MemoryProject, MemoryTopicSort>>,
-    filed_at: Mutex<Option<Instant>>,
+    passed_at: tokio::sync::Mutex<Option<Instant>>,
+    failed: Mutex<BTreeMap<MemoryProject, (u32, Instant)>>,
 }
 
 impl TopicSorts {
@@ -49,13 +51,32 @@ impl TopicSorts {
         self.lock().insert(project.clone(), sort);
     }
 
-    fn file_now(&self) -> bool {
-        let mut last = self.filed_at.lock().unwrap_or_else(|e| e.into_inner());
-        let due = last.is_none_or(|at| at.elapsed() >= FILE_EVERY);
-        if due {
-            *last = Some(Instant::now());
+    /// Take the project for a sort. The sort already running, if there is one.
+    fn claim(&self, project: &MemoryProject, sort: &MemoryTopicSort) -> Option<MemoryTopicSort> {
+        let mut all = self.lock();
+        if let Some(running) = all.get(project).filter(|sort| sort.problem.is_none()) {
+            return Some(running.clone());
         }
-        due
+        all.insert(project.clone(), sort.clone());
+        None
+    }
+
+    /// How many first sorts of this project failed, or `None` while it waits:
+    /// the next pass tries again, then every wait doubles, up to a day, so a
+    /// project that keeps failing does not spend the person's AI every hour.
+    fn failures(&self, project: &MemoryProject) -> Option<u32> {
+        let failed = self.failed.lock().unwrap_or_else(|e| e.into_inner());
+        let Some((times, at)) = failed.get(project) else {
+            return Some(0);
+        };
+        let passes = (1u32 << (times - 1).min(5)).min(24) - 1;
+        (at.elapsed() >= PASS_EVERY * passes).then_some(*times)
+    }
+
+    fn first_sort_failed(&self, project: &MemoryProject) {
+        let mut failed = self.failed.lock().unwrap_or_else(|e| e.into_inner());
+        let times = failed.get(project).map_or(0, |&(times, _)| times) + 1;
+        failed.insert(project.clone(), (times, Instant::now()));
     }
 }
 
@@ -70,8 +91,9 @@ pub(crate) fn topic_of(homes: &Homes, id: &str) -> MemoryTopic {
 
 /// POST /api/memory/sort-topics
 ///
-/// Sort a project's memories into topics, in the background. Only the
-/// person: it spends their AI use. The answer is the sort as it stands.
+/// Sort a project's memories into topics now, in the background. Only the
+/// person: it spends their AI use, also when background work is on demand.
+/// The answer is the sort as it stands.
 pub async fn handle_sort_topics(
     State(state): State<SharedState>,
     headers: HeaderMap,
@@ -79,7 +101,7 @@ pub async fn handle_sort_topics(
 ) -> Result<Json<MemoryTopicSort>, ServerError> {
     if !crate::memory_routes::caller_is_person(&headers) {
         return Err(ServerError::ValidationError(
-            "Only the person sorts a project into topics, since it uses their AI; ask them to open Wenlan with `wenlan open` and press Sort into topics under Settings, Memories, By project".into(),
+            "Only the person sorts a project into topics, since it uses their AI; ask them to run `wenlan memories --project <name> --sort-topics`".into(),
         ));
     }
     let (db, sorts) = {
@@ -97,7 +119,7 @@ pub async fn handle_sort_topics(
             MIN_MEMORIES_TO_SORT
         )));
     }
-    let model = crate::things_intake::group_model(&state).await;
+    let model = crate::things_intake::asked_group_model(&state).await;
     let memories = readable(memories);
     // Memories on hold, or that look like a secret, are never sent to the AI.
     if memories.len() < MIN_MEMORIES_TO_SORT {
@@ -107,25 +129,32 @@ pub async fn handle_sort_topics(
             MIN_MEMORIES_TO_SORT
         )));
     }
-    let sort = MemoryTopicSort {
+    let mut sort = MemoryTopicSort {
         done: 0,
         total: memories.len(),
-        problem: model.is_none().then_some(MemoryTopicProblem::NoModel),
+        problem: None,
     };
-    {
-        let mut all = sorts.lock();
-        if let Some(running) = all.get(&req.project).filter(|s| s.problem.is_none()) {
-            return Ok(Json(running.clone()));
-        }
-        all.insert(req.project.clone(), sort.clone());
+    let Some(model) = model else {
+        sort.problem = Some(MemoryTopicProblem::NoModel);
+        return Ok(Json(sort));
+    };
+    if let Some(running) = sorts.claim(&req.project, &sort) {
+        return Ok(Json(running));
     }
-    if let Some(model) = model {
-        let project = req.project;
-        tokio::spawn(async move {
-            run(&db, model.as_ref(), &sorts, &project, &memories).await;
-        });
-    }
+    let project = req.project;
+    tokio::spawn(async move {
+        run(&db, model.as_ref(), &sorts, &project, &memories).await;
+    });
     Ok(Json(sort))
+}
+
+/// Why no project is sorted by itself now, if none is.
+pub(crate) async fn waits_for(state: &SharedState) -> Option<MemoryTopicProblem> {
+    if !wenlan_core::config::load_config().background_ai_enabled() {
+        return Some(MemoryTopicProblem::OnDemand);
+    }
+    let model = crate::things_intake::group_model(state).await;
+    model.is_none().then_some(MemoryTopicProblem::NoModel)
 }
 
 async fn run(
@@ -163,23 +192,85 @@ async fn run(
     );
 }
 
-/// File memories that came after their project was sorted, one question a
-/// project at a time. The topics themselves stay as they are.
-pub(crate) async fn file_later_memories(
+/// The hourly pass, first soon after the daemon starts: file memories that
+/// came after their project was sorted, then sort the projects that never were, one after another.
+/// One pass at a time. `allowed` is asked again before each step, since the
+/// person can turn background work off meanwhile.
+pub(crate) async fn sort_in_background(
     db: &MemoryDB,
     model: &dyn LlmProvider,
     sorts: &TopicSorts,
+    allowed: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), ServerError> {
-    if !sorts.file_now() {
+    let Ok(mut passed_at) = sorts.passed_at.try_lock() else {
+        return Ok(());
+    };
+    if passed_at.is_some_and(|at| at.elapsed() < PASS_EVERY) || !allowed() {
         return Ok(());
     }
+    *passed_at = Some(Instant::now());
+    file_later_memories(db, model, sorts, allowed).await?;
+    // One project after another until none is left unsorted. A failure ends
+    // the pass, so a model that is down is not asked again for every project.
+    while allowed() && sort_next_project(db, model, sorts).await? {}
+    Ok(())
+}
+
+/// The first sort of one project: the one that failed least, then the
+/// largest, so a project that keeps failing does not hold up the others.
+/// `true` when one was sorted, so the pass can go on to the next.
+async fn sort_next_project(
+    db: &MemoryDB,
+    model: &dyn LlmProvider,
+    sorts: &TopicSorts,
+) -> Result<bool, ServerError> {
+    let rows = db.ai_memory_ledger().await?;
+    let projects = memories_by_project(db, rows).await?;
     let sorted = db.memory_topic_homes().await?;
-    if sorted.is_empty() {
-        return Ok(());
+    let next = projects
+        .into_iter()
+        .filter(|(project, _)| !sorted.contains_key(project))
+        // One the person is sorting right now is theirs; the others go on.
+        .filter(|(project, _)| !sorts.running(project))
+        .map(|(project, memories)| (project, readable(memories)))
+        .filter(|(_, memories)| memories.len() >= MIN_MEMORIES_TO_SORT)
+        .filter_map(|(project, memories)| Some((sorts.failures(&project)?, project, memories)))
+        .min_by_key(|(failures, _, memories)| (*failures, std::cmp::Reverse(memories.len())));
+    let Some((_, project, memories)) = next else {
+        return Ok(false);
+    };
+    let sort = MemoryTopicSort {
+        total: memories.len(),
+        ..Default::default()
+    };
+    if sorts.claim(&project, &sort).is_some() {
+        return Ok(false);
     }
+    run(db, model, sorts, &project, &memories).await;
+    let failed = sorts
+        .of(&project)
+        .is_some_and(|sort| sort.problem.is_some());
+    if failed {
+        sorts.first_sort_failed(&project);
+    }
+    Ok(!failed)
+}
+
+/// File memories that came after their project was sorted, one question a
+/// project at a time. The topics themselves stay as they are.
+async fn file_later_memories(
+    db: &MemoryDB,
+    model: &dyn LlmProvider,
+    sorts: &TopicSorts,
+    allowed: &(dyn Fn() -> bool + Sync),
+) -> Result<(), ServerError> {
+    let sorted = db.memory_topic_homes().await?;
     let rows = db.ai_memory_ledger().await?;
     let mut projects = memories_by_project(db, rows).await?;
     for (project, homes) in sorted {
+        if !allowed() {
+            return Ok(());
+        }
         let mut names: Vec<String> = homes.values().flatten().cloned().collect();
         names.sort();
         names.dedup();

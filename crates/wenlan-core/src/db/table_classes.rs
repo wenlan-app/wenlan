@@ -177,7 +177,7 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("narrative_cache", Cache),
         ("briefing_cache", Cache),
         ("source_sync_state", Cache),
-        // Topics inside a project; "Sort into topics" writes them again.
+        // Topics inside a project; sorting it writes them again.
         ("memory_topic_homes", Cache),
         ("import_state", Cache),
         ("document_tags", Cache),

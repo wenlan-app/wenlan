@@ -146,13 +146,11 @@ async fn run(shared: SharedState, mut shutdown: tokio::sync::watch::Receiver<boo
         // battery.
         if !still_quiet() {
             tracing::debug!("[things] look deferred: warm, short of memory or low battery");
-            if crate::scheduler::light_background_may_run_now_for(Some(
-                wenlan_core::refinery::EverydaySource::Anthropic,
-            )) {
+            if cloud_work_may_run() {
                 if let Some(group) = group_model(&shared).await {
                     let db = shared.read().await.db.clone();
                     if let Some(db) = db {
-                        follow_ai_memory(&db, group.as_ref(), &shared).await;
+                        follow_ai_memory(&db, &group, &shared).await;
                     }
                 }
             }
@@ -174,10 +172,13 @@ async fn run(shared: SharedState, mut shutdown: tokio::sync::watch::Receiver<boo
     }
 }
 
-async fn follow_ai_memory(db: &MemoryDB, group: &dyn LlmProvider, shared: &SharedState) {
-    if let Err(error) =
-        crate::ai_memory_import::follow_in_background(db, group, &DaemonWriter(shared.clone()))
-            .await
+async fn follow_ai_memory(db: &Arc<MemoryDB>, group: &Arc<dyn LlmProvider>, shared: &SharedState) {
+    if let Err(error) = crate::ai_memory_import::follow_in_background(
+        db,
+        group.as_ref(),
+        &DaemonWriter(shared.clone()),
+    )
+    .await
     {
         if crate::ai_memory_import::pass_error_level(&error) == tracing::Level::DEBUG {
             tracing::debug!(
@@ -187,16 +188,33 @@ async fn follow_ai_memory(db: &MemoryDB, group: &dyn LlmProvider, shared: &Share
             tracing::warn!("[ai-memory] background pass: {error}");
         }
     }
+    // On its own: a first sort can take many minutes, and the next look at
+    // conversations does not wait for it.
     let sorts = shared.read().await.topic_sorts.clone();
-    if let Err(error) = crate::memory_topics::file_later_memories(db, group, &sorts).await {
-        tracing::warn!("[memory-topics] filing later memories: {error}");
-    }
+    let (db, group) = (db.clone(), group.clone());
+    tokio::spawn(async move {
+        let allowed =
+            || wenlan_core::config::load_config().background_ai_enabled() && cloud_work_may_run();
+        if let Err(error) =
+            crate::memory_topics::sort_in_background(&db, group.as_ref(), &sorts, &allowed).await
+        {
+            tracing::warn!("[memory-topics] background pass: {error}");
+        }
+    });
 }
 
 /// The computer can still spare light background work right now: read
 /// before a look and again between its model calls.
 fn still_quiet() -> bool {
     crate::scheduler::light_background_may_run_now()
+}
+
+/// [`still_quiet`] for work that loads no model here, so it needs less free
+/// memory.
+fn cloud_work_may_run() -> bool {
+    crate::scheduler::light_background_may_run_now_for(Some(
+        wenlan_core::refinery::EverydaySource::Anthropic,
+    ))
 }
 
 /// The models one look uses: the everyday model to label, and the one that
@@ -233,10 +251,16 @@ pub(crate) async fn models(shared: &SharedState) -> Option<IntakeModels> {
 /// pass and its "Update now") must not wait for the everyday model, which on
 /// an on-device setup loads only once the computer is idle.
 pub(crate) async fn group_model(shared: &SharedState) -> Option<Arc<dyn LlmProvider>> {
-    let config = wenlan_core::config::load_config();
-    if !config.background_ai_enabled() {
+    if !wenlan_core::config::load_config().background_ai_enabled() {
         return None;
     }
+    asked_group_model(shared).await
+}
+
+/// The model that groups, for work the person starts by hand: theirs to use
+/// with background AI off too.
+pub(crate) async fn asked_group_model(shared: &SharedState) -> Option<Arc<dyn LlmProvider>> {
+    let config = wenlan_core::config::load_config();
     let synthesis =
         wenlan_core::refinery::SynthesisSource::parse(config.synthesis_source.as_deref());
     let state = shared.read().await;
@@ -367,7 +391,7 @@ pub async fn look_once(
         }
         if still_quiet() {
             if let Some(group) = group_model(shared).await {
-                follow_ai_memory(&db, group.as_ref(), shared).await;
+                follow_ai_memory(&db, &group, shared).await;
             }
         }
         return Ok((handoffs_filled > 0).then_some(LookReport {
@@ -414,7 +438,7 @@ pub async fn look_once(
     }
     // Following AI tools' memory, on by itself unless the person turned it
     // off (UX-MEM-9): same model, same quiet moment, at most once an hour.
-    follow_ai_memory(&db, models.group.as_ref(), shared).await;
+    follow_ai_memory(&db, &models.group, shared).await;
     if NIGHT_HOURS.contains(&local_hour) && still_quiet() {
         crate::skill_grow::spawn_nightly_if_idle(shared.clone(), models.group.clone());
         // After the night's own work, once a week, when the person turned it on.
