@@ -72,9 +72,11 @@ function ProjectTopics({ project, wait, onOpenSettings }: { project: AiMemoryPro
   </p>;
   if (project.count < MIN_TO_SORT) return null;
   const sorted = !!project.topics?.length;
-  const stopped = start.data?.problem ?? sort?.problem;
+  const last = start.data?.problem ?? sort?.problem;
+  // Without an AI nothing is tried again, whatever the last sort said.
+  const stopped = !sorted && wait === "no_model" && last !== "too_few" ? wait : last;
   const failed = start.isError || stopped === "no_answer" || stopped === "not_saved";
-  // A sorted project waits for nothing.
+  // A sorted project does not wait for its first sort.
   const reason = stopped ?? (sorted ? null : wait);
   // Only On demand leaves a first sort to the person.
   const byHand = !sorted && wait === "on_demand" && stopped !== "too_few";

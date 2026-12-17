@@ -137,7 +137,7 @@ fn problem_text(problem: MemoryTopicProblem) -> &'static str {
             "Topics do not come by themselves while Steeping is On demand."
         }
         MemoryTopicProblem::TooFew => {
-            "Memories on hold, or that look like a secret, are never sent to your AI, and too few are left without them."
+            "Memories on hold, or that look like a secret, are never sent to your AI, and too few are left without them. Decide those on hold with `wenlan memories decide` in your own terminal."
         }
     }
 }

@@ -686,7 +686,7 @@ describe("Main search", () => {
     expect(screen.queryByRole("button", { name: "Sort into topics" })).not.toBeInTheDocument();
     await show({ sort: { done: 0, total: 30, problem: "no_answer" } });
     expect(await screen.findByText(/Nothing was changed\. Wenlan will try again by itself/)).toBeInTheDocument();
-    await show({}, { topics_wait: "no_model" });
+    await show({ sort: { done: 0, total: 30, problem: "no_answer" } }, { topics_wait: "no_model" });
     expect(await screen.findByRole("button", { name: "Open Settings" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Sort into topics" })).not.toBeInTheDocument();
     // On demand nothing starts by itself, so the person can.

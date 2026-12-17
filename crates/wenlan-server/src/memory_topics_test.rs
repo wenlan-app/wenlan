@@ -81,7 +81,9 @@ async fn ux_mem_12_later_memories_join_the_topics_and_a_failed_sort_changes_noth
         .await
         .unwrap();
     let later = model(false);
-    sort_in_background(&db, &later, &sorts).await.unwrap();
+    sort_in_background(&db, &later, &sorts, &|| true)
+        .await
+        .unwrap();
     let homes = db
         .memory_topic_homes()
         .await
@@ -117,14 +119,18 @@ async fn ux_mem_12_projects_are_sorted_one_a_pass_without_being_asked() {
     let pass = |down: bool| {
         let (db, sorts) = (&db, &sorts);
         async move {
-            *sorts.passed_at.lock().unwrap() = None;
+            *sorts.passed_at.lock().await = None;
             let model = OneTopic {
                 down,
                 prompts: Mutex::default(),
             };
-            sort_in_background(db, &model, sorts).await.unwrap();
+            sort_in_background(db, &model, sorts, &|| true)
+                .await
+                .unwrap();
             // The same hour brings nothing more.
-            sort_in_background(db, &model, sorts).await.unwrap();
+            sort_in_background(db, &model, sorts, &|| true)
+                .await
+                .unwrap();
             let homes = db.memory_topic_homes().await.unwrap();
             homes.into_keys().collect::<Vec<_>>()
         }
@@ -144,6 +150,16 @@ async fn ux_mem_12_projects_are_sorted_one_a_pass_without_being_asked() {
     add_in(&db, Some("shop"), "mem_shop_19", "Till 19 opens at ten").await;
     add(&db, "mem_19", "Pump 19 runs at dusk").await;
     add(&db, "mem_20", "Pump 20 runs at noon").await;
+    // Turned off by the person since the pass began: nothing is sorted.
+    *sorts.passed_at.lock().await = None;
+    let model = OneTopic {
+        down: false,
+        prompts: Mutex::default(),
+    };
+    sort_in_background(&db, &model, &sorts, &|| false)
+        .await
+        .unwrap();
+    assert!(model.prompts.lock().unwrap().is_empty());
     // The largest goes first; when it fails, the other has its turn.
     assert!(pass(true).await.is_empty());
     let problem = sorts.of(&loose).unwrap().problem;

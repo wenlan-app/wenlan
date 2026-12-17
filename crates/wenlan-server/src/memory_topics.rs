@@ -30,7 +30,7 @@ const PASS_EVERY: Duration = Duration::from_secs(60 * 60);
 #[derive(Default)]
 pub struct TopicSorts {
     sorts: Mutex<BTreeMap<MemoryProject, MemoryTopicSort>>,
-    passed_at: Mutex<Option<Instant>>,
+    passed_at: tokio::sync::Mutex<Option<Instant>>,
     failed: Mutex<BTreeMap<MemoryProject, (u32, Instant)>>,
 }
 
@@ -59,15 +59,6 @@ impl TopicSorts {
         }
         all.insert(project.clone(), sort.clone());
         None
-    }
-
-    fn pass_now(&self) -> bool {
-        let mut last = self.passed_at.lock().unwrap_or_else(|e| e.into_inner());
-        let due = last.is_none_or(|at| at.elapsed() >= PASS_EVERY);
-        if due {
-            *last = Some(Instant::now());
-        }
-        due
     }
 
     /// How many first sorts of this project failed, or `None` while it waits:
@@ -203,21 +194,25 @@ async fn run(
 
 /// The hourly pass, first soon after the daemon starts: file memories that
 /// came after their project was sorted, then sort one project that never was.
+/// One pass at a time. `allowed` is asked again before each step, since the
+/// person can turn background work off meanwhile.
 pub(crate) async fn sort_in_background(
     db: &MemoryDB,
     model: &dyn LlmProvider,
     sorts: &TopicSorts,
+    allowed: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), ServerError> {
-    if !sorts.pass_now() {
+    let Ok(mut passed_at) = sorts.passed_at.try_lock() else {
+        return Ok(());
+    };
+    if passed_at.is_some_and(|at| at.elapsed() < PASS_EVERY) {
         return Ok(());
     }
-    let sorted = db.memory_topic_homes().await?;
-    let rows = db.ai_memory_ledger().await?;
-    let mut projects = memories_by_project(db, rows).await?;
-    let mut unsorted = projects.clone();
-    unsorted.retain(|project, _| !sorted.contains_key(project));
-    file_later_memories(db, model, sorts, sorted, &mut projects).await?;
-    sort_next_project(db, model, sorts, unsorted).await;
+    *passed_at = Some(Instant::now());
+    file_later_memories(db, model, sorts, allowed).await?;
+    if allowed() {
+        sort_next_project(db, model, sorts).await?;
+    }
     Ok(())
 }
 
@@ -227,23 +222,26 @@ async fn sort_next_project(
     db: &MemoryDB,
     model: &dyn LlmProvider,
     sorts: &TopicSorts,
-    unsorted: BTreeMap<MemoryProject, Vec<Found>>,
-) {
-    let next = unsorted
+) -> Result<(), ServerError> {
+    let rows = db.ai_memory_ledger().await?;
+    let projects = memories_by_project(db, rows).await?;
+    let sorted = db.memory_topic_homes().await?;
+    let next = projects
         .into_iter()
+        .filter(|(project, _)| !sorted.contains_key(project))
         .map(|(project, memories)| (project, readable(memories)))
         .filter(|(_, memories)| memories.len() >= MIN_MEMORIES_TO_SORT)
         .filter_map(|(project, memories)| Some((sorts.failures(&project)?, project, memories)))
         .min_by_key(|(failures, _, memories)| (*failures, std::cmp::Reverse(memories.len())));
     let Some((_, project, memories)) = next else {
-        return;
+        return Ok(());
     };
     let sort = MemoryTopicSort {
         total: memories.len(),
         ..Default::default()
     };
     if sorts.claim(&project, &sort).is_some() {
-        return;
+        return Ok(());
     }
     run(db, model, sorts, &project, &memories).await;
     if sorts
@@ -252,6 +250,7 @@ async fn sort_next_project(
     {
         sorts.first_sort_failed(&project);
     }
+    Ok(())
 }
 
 /// File memories that came after their project was sorted, one question a
@@ -260,10 +259,15 @@ async fn file_later_memories(
     db: &MemoryDB,
     model: &dyn LlmProvider,
     sorts: &TopicSorts,
-    sorted: BTreeMap<MemoryProject, Homes>,
-    projects: &mut BTreeMap<MemoryProject, Vec<Found>>,
+    allowed: &(dyn Fn() -> bool + Sync),
 ) -> Result<(), ServerError> {
+    let sorted = db.memory_topic_homes().await?;
+    let rows = db.ai_memory_ledger().await?;
+    let mut projects = memories_by_project(db, rows).await?;
     for (project, homes) in sorted {
+        if !allowed() {
+            return Ok(());
+        }
         let mut names: Vec<String> = homes.values().flatten().cloned().collect();
         names.sort();
         names.dedup();
@@ -284,7 +288,6 @@ async fn file_later_memories(
     Ok(())
 }
 
-#[derive(Clone)]
 struct Found {
     memory: TopicMemory,
     on_hold: bool,
