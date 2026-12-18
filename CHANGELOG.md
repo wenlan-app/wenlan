@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.23.6](https://github.com/wenlan-app/wenlan/compare/v0.23.5...v0.23.6) (2026-12-18)
+
+
+### Features
+
+* **cli:** wenlan activity shows what changed and what AI tools read ([#1767](https://github.com/wenlan-app/wenlan/issues/1767)) ([7bca0e8](https://github.com/wenlan-app/wenlan/commit/7bca0e86eb487e5af3eec378f0dd67995e0e7ff1))
+* **memories:** projects sort into topics by themselves ([#1769](https://github.com/wenlan-app/wenlan/issues/1769)) ([2dfedc4](https://github.com/wenlan-app/wenlan/commit/2dfedc411a9cfa14c5e002e1ebdfbada5a61d5dd))
+* **memories:** read memories by project ([#1764](https://github.com/wenlan-app/wenlan/issues/1764)) ([6a92aa7](https://github.com/wenlan-app/wenlan/commit/6a92aa788cb419431ac663debdeeaa4ee14ddc28))
+* **memories:** sort a project's memories into topics ([#1766](https://github.com/wenlan-app/wenlan/issues/1766)) ([fa6dccc](https://github.com/wenlan-app/wenlan/commit/fa6dccc7c9f37a20349af35c33d1403addea628a))
+* **memory:** the Memories screen shows which AI tools each memory came from ([#1750](https://github.com/wenlan-app/wenlan/issues/1750)) ([0fa48a4](https://github.com/wenlan-app/wenlan/commit/0fa48a4fd015a9a7150feea5139373031ce48214))
+* say where to open and how to undo every change, and show reads in Activity ([#1762](https://github.com/wenlan-app/wenlan/issues/1762)) ([f932642](https://github.com/wenlan-app/wenlan/commit/f9326422c3224829d341358b14f27aa92264895d))
+* **skills:** Undo after answering a skill card, and set-aside suggestions stay findable ([#1763](https://github.com/wenlan-app/wenlan/issues/1763)) ([28d36ef](https://github.com/wenlan-app/wenlan/commit/28d36ef004c9b85f27bdea15686edd87271df26d))
+
+
+### Bug Fixes
+
+* **skills:** See changes shows what changed in a long line, on the page itself ([#1756](https://github.com/wenlan-app/wenlan/issues/1756)) ([3f17fad](https://github.com/wenlan-app/wenlan/commit/3f17fad539acb7bb728b9178a0e11127338ea7cd))
+* **skills:** Wenlan sets aside AI skill suggestions that can no longer be applied ([#1760](https://github.com/wenlan-app/wenlan/issues/1760)) ([a3092ad](https://github.com/wenlan-app/wenlan/commit/a3092adb684a57e22e212082a4b1384f797f004c))
+
 ## [0.23.5](https://github.com/wenlan-app/wenlan/compare/v0.23.4...v0.23.5) (2026-12-16)
 
 
