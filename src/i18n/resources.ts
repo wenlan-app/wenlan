@@ -3611,6 +3611,7 @@ const en = {
     memory_one: "memory",
     memory_other: "memories",
     byAgent: "by {{agent}}",
+    terminal: "the terminal",
     pageTag: "Page",
     groups: {
       today: "Today",
@@ -8295,6 +8296,7 @@ const zhHans = {
     memory_one: "记忆",
     memory_other: "记忆",
     byAgent: "由 {{agent}}",
+    terminal: "终端",
     pageTag: "页面",
     groups: {
       today: "今天",
@@ -12954,6 +12956,7 @@ const zhHant = {
     memory_one: "記憶",
     memory_other: "記憶",
     byAgent: "由 {{agent}}",
+    terminal: "終端機",
     pageTag: "頁面",
     groups: {
       today: "今天",

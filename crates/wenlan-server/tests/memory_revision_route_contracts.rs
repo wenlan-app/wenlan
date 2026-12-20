@@ -478,4 +478,16 @@ async fn page_revisions_name_the_agent_behind_a_refresh() {
     assert_eq!(entry.char_delta, Some(21));
     assert_eq!(entry.sources_added, Some(0));
     assert_eq!(entry.sources_removed, Some(0));
+
+    // The change is listed in Activity under that tool, as a new page is.
+    let rows = db.list_agent_activity(100, None, None).await.unwrap();
+    assert!(
+        rows.iter().any(|row| row.action == "page_update"
+            && row.agent_name == "claude-code"
+            && row
+                .memory_ids
+                .as_deref()
+                .is_some_and(|ids| ids.contains(&page_id))),
+        "{rows:?}"
+    );
 }

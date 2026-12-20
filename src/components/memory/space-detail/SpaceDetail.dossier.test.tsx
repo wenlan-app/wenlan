@@ -157,6 +157,21 @@ describe("SpaceDetail editorial dossier", () => {
     expect(onSelectPage).toHaveBeenCalledWith("a");
   });
 
+  it("marks a page the AI changed today, not one the person just typed", async () => {
+    const now = new Date().toISOString();
+    vi.mocked(listPages).mockResolvedValue([
+      { ...makePage("ai", "AI made", now), user_edited: false },
+      // A page the person typed has no history row naming its writer yet.
+      { ...makePage("typed", "Typed by me", now), user_edited: true },
+    ]);
+    renderDetail();
+
+    const region = await screen.findByRole("region", { name: "Pages" });
+    const row = (title: string) => within(region).getByText(title).closest("button")!;
+    expect(row("AI made").querySelector(".space-dossier-page-fresh")).not.toBeNull();
+    expect(row("Typed by me").querySelector(".space-dossier-page-fresh")).toBeNull();
+  });
+
   it("keeps review in overflow and does not read standalone memories or topics", async () => {
     const onReviewAll = vi.fn();
     renderDetail({ onReviewAll });

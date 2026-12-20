@@ -223,21 +223,45 @@ fn gather(
     };
     // The row the daemon wrote for the same change, if it wrote one. A row
     // does not say which version it is about, so a doubt leaves both lines.
-    let rows: Vec<Option<usize>> = entries
+    let matching: Vec<Vec<usize>> = entries
         .iter()
         .map(|(entry, change)| {
-            let same = |row: &Entry| near(row, entry) && same_change(change, row.what);
-            let mut rows = (0..found.changed.len()).filter(|at| same(&found.changed[*at]));
-            let row = rows.next().filter(|_| rows.next().is_none())?;
-            // Counted around the row, so no two changes take the same one.
+            (0..found.changed.len())
+                .filter(|at| {
+                    let row = &found.changed[*at];
+                    near(row, entry) && same_change(change, row.what)
+                })
+                .collect()
+        })
+        .collect();
+    let rows: Vec<Option<usize>> = entries
+        .iter()
+        .enumerate()
+        .map(|(at, (entry, _))| {
+            // The changes that could take the same rows. When there are as
+            // many rows as changes, each change takes its own row in time
+            // order; otherwise no two changes may take the same one.
+            let mine = &matching[at];
+            let mut rivals: Vec<usize> = (0..entries.len())
+                .filter(|other| !mine.is_empty() && matching[*other] == *mine)
+                .collect();
+            if rivals.len() != mine.len() {
+                return None;
+            }
+            rivals.sort_by_key(|other| (entries[*other].0.at, *other));
+            let mut taken = mine.clone();
+            taken.sort_by_key(|row| (found.changed[*row].at, *row));
+            let rank = rivals.iter().position(|other| *other == at)?;
+            let row = taken[rank];
             let alone = entries
                 .iter()
-                .filter(|(other, change)| {
+                .enumerate()
+                .filter(|(other, (entry, change))| {
                     let row = &found.changed[row];
-                    near(other, row) && same_change(change, row.what)
+                    near(entry, row) && same_change(change, row.what) && matching[*other] != *mine
                 })
                 .count()
-                == 1;
+                == 0;
             // Wenlan's own writing names the tool it came from in the row.
             let by = entry.tool == found.changed[row].tool
                 || (entry.tool == "Wenlan" && found.changed[row].action == "page_grow");
@@ -475,14 +499,16 @@ fn same_change(change: &Change, what: &str) -> bool {
 }
 
 /// The tool as the person knows it.
-fn tool_name(agent: Option<&str>, tools: &HashMap<String, String>) -> String {
+pub(super) fn tool_name(agent: Option<&str>, tools: &HashMap<String, String>) -> String {
     let agent = agent.unwrap_or_default().trim().to_lowercase();
     if agent.starts_with("shared_person:") {
         return "a team member".into();
     }
     let slug = without_session(&agent);
     match slug {
-        "" | "api" | "unknown" | "system" | "test-agent" | "smoke-test" | "agent_refresh" => {
+        // A request with no tool name comes from the bare `wenlan` command.
+        "unknown" => return "the terminal".into(),
+        "" | "api" | "system" | "test-agent" | "smoke-test" | "agent_refresh" => {
             return "no tool named".into()
         }
         "person" | "human" | "manual_edit" | "fs_edit" | "own_device" => return "you".into(),
@@ -831,6 +857,33 @@ mod tests {
         let out = text(&rows, changes, None);
         assert_eq!(out.matches("page updated").count(), 3, "{out}");
         assert_eq!(out.matches("Undo ").count(), 1, "{out}");
+
+        // Two edits by one tool within seconds: each change takes its own row.
+        let rows = [
+            row(
+                1_000,
+                "claude-code",
+                "page_update",
+                "page_a",
+                "Harbour lamp rota",
+            ),
+            row(
+                1_003,
+                "claude-code",
+                "page_update",
+                "page_a",
+                "Harbour lamp rota",
+            ),
+        ];
+        let changes = vec![
+            page_change(1_003, "new222", None),
+            page_change(1_000, "old111", Some(Closed::ChangedAgain)),
+        ];
+        let out = text(&rows, changes, None);
+        assert_eq!(out.matches("page updated").count(), 2, "{out}");
+        assert_eq!(out.matches("Undo ").count(), 1, "{out}");
+        let newest = out.split("page updated").nth(1).unwrap();
+        assert!(newest.contains("Undo wenlan undo new222"), "{out}");
     }
 
     #[test]

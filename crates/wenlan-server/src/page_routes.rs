@@ -3337,6 +3337,27 @@ async fn handle_refresh_page_inner(
     }
     #[cfg(test)]
     refresh_seam::reached(&id).await;
+    // An AI tool's change to an existing page is listed in Activity, as the
+    // pages it creates are.
+    if result.outcome == WriteOutcome::Wrote {
+        let detail = format!(
+            "title={}, sources={}",
+            existing.title,
+            req.source_memory_ids.len()
+        );
+        if let Err(error) = db
+            .log_agent_activity(
+                proposer.unwrap_or("unknown"),
+                "page_update",
+                std::slice::from_ref(&id),
+                None,
+                &detail,
+            )
+            .await
+        {
+            tracing::warn!("[refresh_page] activity log failed: {error}");
+        }
+    }
     if result.outcome == WriteOutcome::Unchanged {
         if let Some(fence) = &research_write {
             db.bind_research_unchanged(fence, &id, &req.source_memory_ids, existing.version)

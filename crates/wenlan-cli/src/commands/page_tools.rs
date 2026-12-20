@@ -1389,8 +1389,15 @@ fn history_as_text(answer: &Value) -> String {
             continue;
         }
         let version = row.get("version").and_then(Value::as_i64).unwrap_or(0);
+        // An AI write names the tool that made it, as the app does; one
+        // with no tool name stays "AI".
+        let named_tool = row
+            .get("agent")
+            .and_then(Value::as_str)
+            .map(|agent| super::activity::tool_name(Some(agent), &Default::default()))
+            .filter(|name| name != "no tool named");
         let who = match kind {
-            "ai_edit" => "AI",
+            "ai_edit" => named_tool.as_deref().unwrap_or("AI"),
             "user_edit" | "human_edit" | "person_edit" => "you",
             other => other,
         };
@@ -1611,6 +1618,12 @@ mod tests {
             text.contains("version 1    AI     3 sentences changed\n"),
             "{text}"
         );
+        // A write by a named tool says which tool, as the app does.
+        let named = history_as_text(&json!({
+            "current_version": 1,
+            "history": [{ "kind": "ai_edit", "version": 1, "agent": "wenlan-cli" }],
+        }));
+        assert!(named.contains("version 1    Wenlan CLI"), "{named}");
     }
 
     #[test]
