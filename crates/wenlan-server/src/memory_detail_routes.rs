@@ -221,11 +221,15 @@ pub(crate) async fn memory_projects(
         .collect();
     // Reads folders and files: not on the async thread.
     tokio::task::spawn_blocking(move || {
+        let home = dirs::home_dir();
+        let codex =
+            wenlan_types::session_context::TranscriptRoots::from_env(home.clone()).codex_dir;
         wenlan_core::memory_projects::memory_projects(
             &rows,
             &wenlan_core::db::derived_space::SpaceFacts::here(),
             &spaces,
-            dirs::home_dir().as_deref(),
+            home.as_deref(),
+            codex.as_deref(),
         )
     })
     .await
