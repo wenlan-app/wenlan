@@ -10,7 +10,7 @@ type Repositories = Arc<BTreeMap<String, String>>;
 type Read = (PathBuf, u64, Option<SystemTime>, Repositories);
 
 /// Work folder to repository name, from `<codex>/state_5.sqlite`. Empty when
-/// the file is missing, busy or has another shape. Read again only when the
+/// the file is missing, cannot be read or has another shape. Read again only when the
 /// file has changed.
 pub(crate) fn repositories(codex: &Path) -> Repositories {
     static LAST: Mutex<Option<Read>> = Mutex::new(None);

@@ -1362,7 +1362,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   under their repository when Codex still remembers it. The tool filters and the
   filter box work inside a project. It is there with AI memory import off too.
   Only the person sees this, also in `wenlan memories --by-project`.
-  原文：選擇卡「Projects now, real topics next」（2026-12-16 08:35Z）。
+  原文：選擇卡「Projects now, real topics next」（2026-12-16 08:35Z）；選擇卡「Yes, read it, read-only」（Let Wenlan read Codex's state file to group deleted work folders? 2026-12-20 08:53Z）。
 
 - **UX-MEM-12** `shipped` A project with at least 20 memories is sorted into
   topics by itself: the person's AI names a short list, and each memory gets one
