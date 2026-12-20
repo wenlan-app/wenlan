@@ -1335,6 +1335,10 @@ async fn a_page_only_the_ai_wrote_has_no_person_edit_time() {
     let last = view.last_ai_update.expect("the AI wrote the page");
     assert_eq!(last.version, page.version);
     assert_eq!(last.changed_sentences, 2, "both sentences are new");
+    // Undoing the write that made the page would empty it, so it is marked
+    // and the app offers no Undo there.
+    assert!(revert_ai_write(&db, "p", page.version, None).await.is_err());
+    assert!(last.created_page, "the AI made this page");
 }
 
 #[tokio::test]

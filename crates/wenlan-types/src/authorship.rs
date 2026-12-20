@@ -320,6 +320,10 @@ pub struct LastAiUpdate {
     /// history on read, never stored.
     #[serde(default)]
     pub changes: Vec<SentenceChange>,
+    /// True when that write is the page's first recorded version (the AI made
+    /// the page): there is no earlier text to put back, so it has no Undo.
+    #[serde(default)]
+    pub created_page: bool,
 }
 
 /// What one AI write did to one sentence.
