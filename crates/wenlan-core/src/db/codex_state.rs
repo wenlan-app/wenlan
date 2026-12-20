@@ -37,8 +37,6 @@ pub(crate) fn repositories(codex: &Path) -> Repositories {
 fn read(path: &Path) -> Option<BTreeMap<String, String>> {
     let mut uri = String::from("file:");
     let path = path.to_str()?;
-    #[cfg(windows)]
-    let path = &path.replace('\\', "/");
     for byte in path.bytes() {
         if byte.is_ascii_alphanumeric() || matches!(byte, b'/' | b':' | b'-' | b'_' | b'.' | b'~') {
             uri.push(char::from(byte));
