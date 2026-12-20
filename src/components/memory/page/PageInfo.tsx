@@ -303,9 +303,9 @@ export default function PageInfo({
                   {embedded ? (
                     <span className="note-info-link-copy">
                       <PageIcon />
-                      <span className="note-info-link-label">{link.label}</span>
+                      <span className="note-info-link-label">{link.source_title || link.label}</span>
                     </span>
-                  ) : link.label}
+                  ) : link.source_title || link.label}
                 </button>
               ))}
             </div>

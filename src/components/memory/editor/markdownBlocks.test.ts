@@ -53,6 +53,19 @@ describe("markdown blocks", () => {
     expect(view.contentDOM.textContent).toContain("|---|:---:|");
   });
 
+  it("shows the Markdown while typing into a table even when an edit lands as focus arrives", async () => {
+    // A click focuses the editor and moves the caret in one go. CodeMirror
+    // drops its focus-change transaction when another edit lands first, so
+    // the table must not depend on that transaction to know the caret is in it.
+    const view = make(TABLE);
+    view.contentDOM.focus();
+    view.dispatch({});
+    selectRange(view, TABLE.indexOf("| 1"));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    expect(view.dom.querySelector("table.cm-md-table")).toBeNull();
+    expect(view.contentDOM.textContent).toContain("|---|:---:|");
+  });
+
   it("leaves an unclosed code fence as text while it is typed", () => {
     const view = make("```\nstill typing");
     expect(findMarkdownBlocks(view.state)).toEqual([]);

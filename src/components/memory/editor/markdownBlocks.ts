@@ -340,7 +340,13 @@ export function markdownBlocks(): Extension {
   return [
     editorFocused,
     markdownBlockDecorations,
-    EditorView.focusChangeEffect.of((_state, focusing) => focusChanged.of(focusing)),
+    // Follow the DOM's focus and blur, not focusChangeEffect: CodeMirror drops
+    // that transaction when another edit lands first (a click that focuses
+    // and moves the caret), and a table then stays drawn while it is typed.
+    EditorView.domEventHandlers({
+      focus: (_event, view) => { view.dispatch({ effects: focusChanged.of(true) }); },
+      blur: (_event, view) => { view.dispatch({ effects: focusChanged.of(false) }); },
+    }),
     markdownBlockTheme,
   ];
 }

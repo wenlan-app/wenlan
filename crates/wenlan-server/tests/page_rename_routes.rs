@@ -239,6 +239,14 @@ async fn page_rename_updates_links_in_the_same_space_and_reports_the_rest() {
         .inbound
         .iter()
         .any(|link| link.source_page_id == linker && link.label == "Wenlan positioning"));
+    // A backlink is named by the page that links here, not by the link text
+    // (which is this page's own title).
+    let backlink = links
+        .inbound
+        .iter()
+        .find(|link| link.source_page_id == linker)
+        .unwrap();
+    assert_eq!(backlink.source_title.as_deref(), Some("Strategy"));
 }
 
 #[tokio::test]
