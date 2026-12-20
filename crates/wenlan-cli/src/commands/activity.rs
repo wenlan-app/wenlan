@@ -506,7 +506,9 @@ pub(super) fn tool_name(agent: Option<&str>, tools: &HashMap<String, String>) ->
     }
     let slug = without_session(&agent);
     match slug {
-        "" | "api" | "unknown" | "system" | "test-agent" | "smoke-test" | "agent_refresh" => {
+        // A request with no tool name comes from the bare `wenlan` command.
+        "unknown" => return "the terminal".into(),
+        "" | "api" | "system" | "test-agent" | "smoke-test" | "agent_refresh" => {
             return "no tool named".into()
         }
         "person" | "human" | "manual_edit" | "fs_edit" | "own_device" => return "you".into(),

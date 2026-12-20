@@ -867,7 +867,10 @@ function ActivityEntry({
         ? () => onOpenPage(sentencePageTarget.id)
         : undefined;
   const PageTag = pageTarget && onOpenPage ? "button" : "span";
-  const agentDisplay = resolveAgentDisplayName(item.agent_name, connectedAgents);
+  // A request with no tool name comes from the bare `wenlan` command.
+  const agentDisplay = item.agent_name === "unknown"
+    ? t("activity.terminal")
+    : resolveAgentDisplayName(item.agent_name, connectedAgents);
 
   return (
     <div
