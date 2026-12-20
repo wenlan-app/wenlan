@@ -1339,6 +1339,19 @@ async fn a_page_only_the_ai_wrote_has_no_person_edit_time() {
     // and the app offers no Undo there.
     assert!(revert_ai_write(&db, "p", page.version, None).await.is_err());
     assert!(last.created_page, "the AI made this page");
+
+    // The oldest row kept is not version 1: earlier versions are missing,
+    // so this AI write did not make the page.
+    ai_page(&db, "q", None).await;
+    db.execute_batch_for_test(
+        "UPDATE page_history SET version = 3 WHERE page_id = 'q';
+         UPDATE pages SET version = 3 WHERE id = 'q';",
+    )
+    .await;
+    let view = page_sentences(&db, "q").await.unwrap();
+    let last = view.last_ai_update.expect("the AI wrote version 3");
+    assert_eq!(last.version, 3);
+    assert!(!last.created_page, "older versions are only missing");
 }
 
 #[tokio::test]

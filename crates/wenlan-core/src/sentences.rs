@@ -1289,7 +1289,9 @@ async fn last_ai_update(db: &MemoryDB, page: &Page) -> Result<Option<LastAiUpdat
         changed_sentences: u32::try_from(changes.len()).unwrap_or(u32::MAX),
         at: history[at].created_at,
         changes,
-        created_page: earlier.is_none(),
+        // Only the page's first version made it: an older row can be missing
+        // because history keeps a window, not because there was none.
+        created_page: earlier.is_none() && history[at].version == 1,
     }))
 }
 
