@@ -177,13 +177,15 @@ fn codex_repositories(codex: &Path) -> BTreeMap<String, String> {
                 .ok()?;
             let conn = db.connect().ok()?;
             let mut rows = conn.query(
-                "SELECT cwd, git_origin_url FROM threads WHERE git_origin_url IS NOT NULL AND git_origin_url <> '' LIMIT 20000",
+                "SELECT cwd, git_origin_url FROM threads WHERE git_origin_url IS NOT NULL AND git_origin_url <> '' ORDER BY rowid DESC LIMIT 20000",
                 (),
             ).await.ok()?;
             let mut projects = BTreeMap::new();
             while let Some(row) = rows.next().await.ok()? {
-                let cwd: String = row.get(0).ok()?;
-                let origin: String = row.get(1).ok()?;
+                // Newest first; a row that is not two texts is passed over.
+                let (Ok(cwd), Ok(origin)) = (row.get::<String>(0), row.get::<String>(1)) else {
+                    continue;
+                };
                 let origin = origin.trim_end_matches('/');
                 let name = origin.rsplit('/').next()?;
                 let name = if origin.contains('/') {
@@ -193,7 +195,7 @@ fn codex_repositories(codex: &Path) -> BTreeMap<String, String> {
                 };
                 let name = name.strip_suffix(".git").unwrap_or(name);
                 if !name.is_empty() {
-                    projects.insert(cwd, name.to_owned());
+                    projects.entry(cwd).or_insert_with(|| name.to_owned());
                 }
             }
             Some(projects)
