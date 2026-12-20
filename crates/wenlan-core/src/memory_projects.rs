@@ -97,13 +97,10 @@ pub fn memory_projects(
                             Some(folder) => {
                                 let found = project_of(&folder, facts, spaces, home);
                                 if found.guessed && !folder.exists() {
-                                    let projects = codex_projects.get_or_insert_with(|| {
-                                        codex.map(codex_repositories).unwrap_or_default()
-                                    });
                                     if let Some(name) =
-                                        projects.get(folder.to_str().unwrap_or_default())
+                                        codex_project(&mut codex_projects, codex, &folder)
                                     {
-                                        return Found::other(MemoryProject::Named(name.clone()));
+                                        return Found::other(MemoryProject::Named(name));
                                     }
                                 }
                                 Found {
@@ -122,13 +119,8 @@ pub fn memory_projects(
                     Found::other(MemoryProject::Named(project.clone()))
                 }
                 _ if found.guessed && !folder.exists() => {
-                    let projects = codex_projects
-                        .get_or_insert_with(|| codex.map(codex_repositories).unwrap_or_default());
-                    projects
-                        .get(folder.to_str().unwrap_or_default())
-                        .map_or(found, |name| {
-                            Found::other(MemoryProject::Named(name.clone()))
-                        })
+                    codex_project(&mut codex_projects, codex, &folder)
+                        .map_or(found, |name| Found::other(MemoryProject::Named(name)))
                 }
                 _ => found,
             }
@@ -148,60 +140,22 @@ pub fn memory_projects(
     out
 }
 
-fn codex_repositories(codex: &Path) -> BTreeMap<String, String> {
-    fn read(codex: &Path) -> Option<BTreeMap<String, String>> {
-        let path = codex.join("state_5.sqlite");
-        let mut uri = String::from("file:");
-        let path = path.to_str()?;
-        #[cfg(windows)]
-        let path = &path.replace('\\', "/");
-        for byte in path.bytes() {
-            if byte.is_ascii_alphanumeric()
-                || matches!(byte, b'/' | b':' | b'-' | b'_' | b'.' | b'~')
-            {
-                uri.push(char::from(byte));
-            } else {
-                use std::fmt::Write;
-                write!(uri, "%{byte:02X}").ok()?;
-            }
-        }
-        uri.push_str("?mode=ro&immutable=1");
-        futures::executor::block_on(async {
-            let flags = libsql::OpenFlags::from_bits_retain(
-                libsql_ffi::SQLITE_OPEN_READONLY | libsql_ffi::SQLITE_OPEN_URI,
-            );
-            let db = libsql::Builder::new_local(uri)
-                .flags(flags)
-                .build()
-                .await
-                .ok()?;
-            let conn = db.connect().ok()?;
-            let mut rows = conn.query(
-                "SELECT cwd, git_origin_url FROM threads WHERE git_origin_url IS NOT NULL AND git_origin_url <> '' ORDER BY rowid DESC LIMIT 20000",
-                (),
-            ).await.ok()?;
-            let mut projects = BTreeMap::new();
-            while let Some(row) = rows.next().await.ok()? {
-                // Newest first; a row that is not two texts is passed over.
-                let (Ok(cwd), Ok(origin)) = (row.get::<String>(0), row.get::<String>(1)) else {
-                    continue;
-                };
-                let origin = origin.trim_end_matches('/');
-                let name = origin.rsplit('/').next()?;
-                let name = if origin.contains('/') {
-                    name
-                } else {
-                    name.rsplit(':').next()?
-                };
-                let name = name.strip_suffix(".git").unwrap_or(name);
-                if !name.is_empty() {
-                    projects.entry(cwd).or_insert_with(|| name.to_owned());
-                }
-            }
-            Some(projects)
-        })
+/// The repository Codex remembers for a folder that is gone.
+fn codex_project(
+    read: &mut Option<std::sync::Arc<BTreeMap<String, String>>>,
+    codex: Option<&Path>,
+    folder: &Path,
+) -> Option<String> {
+    let folder = folder.to_str()?.trim_end_matches(['/', '\\']);
+    if folder.is_empty() {
+        return None;
     }
-    read(codex).unwrap_or_default()
+    let projects = read.get_or_insert_with(|| {
+        codex
+            .map(crate::db::codex_state::repositories)
+            .unwrap_or_default()
+    });
+    projects.get(folder).cloned()
 }
 
 struct Found {
@@ -517,22 +471,27 @@ mod tests {
         let codex = home.join(".codex");
         std::fs::create_dir(&codex).unwrap();
         let folder = home.join("code/gone-fix");
-        futures::executor::block_on(async {
-            let db = libsql::Builder::new_local(codex.join("state_5.sqlite"))
-                .build()
-                .await
-                .unwrap();
-            let conn = db.connect().unwrap();
-            conn.execute("CREATE TABLE threads(cwd TEXT, git_origin_url TEXT)", ())
-                .await
-                .unwrap();
-            conn.execute(
-                "INSERT INTO threads VALUES (?1, ?2)",
-                (folder.to_str().unwrap(), "git@github.com:me/shop.git"),
-            )
-            .await
-            .unwrap();
-        });
+        let other = home.join("code/gone too");
+        let state = crate::db::codex_state::write_for_test(
+            &codex,
+            &[
+                "CREATE TABLE threads(cwd TEXT, git_origin_url TEXT)".into(),
+                // The newest row for a folder wins.
+                format!(
+                    "INSERT INTO threads VALUES ('{}', 'https://example.com/me/old.git')",
+                    folder.display()
+                ),
+                format!(
+                    "INSERT INTO threads VALUES ('{}', 'git@github.com:me/shop.git')",
+                    folder.display()
+                ),
+                format!(
+                    "INSERT INTO threads VALUES ('{}/', 'https://example.com/me/garden/')",
+                    other.display()
+                ),
+            ],
+        );
+        let before = std::fs::read(&state).unwrap();
         let facts = SpaceFacts::read(
             &home.join("no-settings"),
             &home.join("no-store"),
@@ -546,12 +505,28 @@ mod tests {
             gone: false,
             project: None,
         };
-        let found = memory_projects(&[row], &facts, &BTreeSet::new(), Some(&home), Some(&codex));
+        let found = memory_projects(
+            std::slice::from_ref(&row),
+            &facts,
+            &BTreeSet::new(),
+            Some(&home),
+            Some(&codex),
+        );
         assert_eq!(
             projects(&found, "one"),
             [MemoryProject::Named("shop".into())]
         );
         assert!(found.learned.is_empty());
+        let mut row = row;
+        row.key = format!("codex\t{}\thash", other.display());
+        let found = memory_projects(&[row], &facts, &BTreeSet::new(), Some(&home), Some(&codex));
+        assert_eq!(
+            projects(&found, "one"),
+            [MemoryProject::Named("garden".into())]
+        );
+        // Codex's file is as it was, with nothing left beside it.
+        assert_eq!(std::fs::read(&state).unwrap(), before);
+        assert_eq!(std::fs::read_dir(&codex).unwrap().count(), 1);
     }
 
     #[test]
@@ -576,17 +551,10 @@ mod tests {
         };
         for create_table in [false, true] {
             if create_table {
-                futures::executor::block_on(async {
-                    let db = libsql::Builder::new_local(codex.join("state_5.sqlite"))
-                        .build()
-                        .await
-                        .unwrap();
-                    db.connect()
-                        .unwrap()
-                        .execute("CREATE TABLE threads(cwd TEXT)", ())
-                        .await
-                        .unwrap();
-                });
+                crate::db::codex_state::write_for_test(
+                    &codex,
+                    &["CREATE TABLE threads(cwd TEXT)".into()],
+                );
             }
             let found = memory_projects(
                 std::slice::from_ref(&row),
