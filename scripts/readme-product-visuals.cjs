@@ -663,8 +663,7 @@ function documentGlyph({ x, y, color = C.secondary }) {
 }
 
 function memoryGlyph({ x, y, color = C.indigo }) {
-  // Match the memory navigation icon in PrimaryNavigation.tsx. A regression test
-  // compares these paths with the app so the illustration cannot drift silently.
+  // The archived overview preserves the original navigation icon from before #1123.
   const paths = [
     "M15.5 13a3.5 3.5 0 0 0 -3.5 3.5v1a3.5 3.5 0 0 0 7 0v-1.8",
     "M8.5 13a3.5 3.5 0 0 1 3.5 3.5v1a3.5 3.5 0 0 1 -7 0v-1.8",

@@ -34,24 +34,24 @@ const BANNER = {
 
 const BANNER_COPY = {
   en: {
-    title: ["The living library your AI tools work from"],
+    title: ["One brain for you, your team, and your agents."],
     font: BANNER.latin,
     desktopShift: 69,
   },
   "zh-Hant": {
-    title: ["會自己更新的圖書館，你的 AI 工具都拿來做事"],
-    desktopShift: 45,
+    title: ["你、團隊與 AI 代理共用一個大腦。"],
+    desktopShift: 102,
     font: '"PingFang TC", "Noto Sans TC", -apple-system, BlinkMacSystemFont, sans-serif',
   },
   "zh-Hans": {
-    title: ["会自己更新的图书馆，你的 AI 工具都拿来做事"],
-    desktopShift: 45,
+    title: ["你、团队和智能体共用一个大脑。"],
+    desktopShift: 102,
     font: '"PingFang SC", "Noto Sans SC", -apple-system, BlinkMacSystemFont, sans-serif',
   },
   "es-ES": {
-    title: ["La biblioteca viva de tus herramientas de IA"],
+    title: ["Un cerebro para ti, tu equipo y tus agentes."],
     font: BANNER.latin,
-    desktopShift: 47,
+    desktopShift: 80,
   },
 };
 
