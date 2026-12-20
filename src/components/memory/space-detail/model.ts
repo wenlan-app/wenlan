@@ -36,6 +36,8 @@ export function aiUpdatedRecently(page: Page, now = Date.now()): boolean {
   if (!Number.isFinite(at) || now - at > AI_UPDATED_WINDOW_MS) return false;
   if (page.last_edited_by?.startsWith("shared_person:")) return false;
   if (page.last_edited_by === "manual_edit" || page.last_edited_by === "fs_edit") return false;
+  // A page the person made has no history row naming its writer yet.
+  if (page.user_edited && page.last_edited_by == null) return false;
   const human = page.human_edited_at;
   return human == null || human * 1000 < at - 60_000;
 }

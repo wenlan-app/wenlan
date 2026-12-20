@@ -475,7 +475,7 @@ fn same_change(change: &Change, what: &str) -> bool {
 }
 
 /// The tool as the person knows it.
-fn tool_name(agent: Option<&str>, tools: &HashMap<String, String>) -> String {
+pub(super) fn tool_name(agent: Option<&str>, tools: &HashMap<String, String>) -> String {
     let agent = agent.unwrap_or_default().trim().to_lowercase();
     if agent.starts_with("shared_person:") {
         return "a team member".into();
