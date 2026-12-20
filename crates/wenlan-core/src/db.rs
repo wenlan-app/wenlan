@@ -129,6 +129,7 @@ pub(crate) struct PageSpaceWriteContext<'a> {
 }
 pub mod ai_memory_import;
 pub mod citation_provenance;
+pub(crate) mod codex_state;
 pub mod derived_space;
 pub mod memory_topics;
 pub mod night_backlog;

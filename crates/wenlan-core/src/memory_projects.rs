@@ -39,6 +39,7 @@ pub fn memory_projects(
     facts: &SpaceFacts,
     spaces: &BTreeSet<String>,
     home: Option<&Path>,
+    codex: Option<&Path>,
 ) -> MemoryProjects {
     let known = facts.known_folders();
     let place = |row: &LedgerRow| {
@@ -50,6 +51,7 @@ pub fn memory_projects(
         .filter_map(|row| Some((place(row)?, row.project.clone()?)))
         .collect();
     let mut resolved = BTreeMap::<(&str, String), Found>::new();
+    let mut codex_projects = None;
     let mut out = MemoryProjects {
         noted: BTreeMap::new(),
         learned: Vec::new(),
@@ -92,10 +94,20 @@ pub fn memory_projects(
                         // Read from a name that can stand for another folder
                         // too: shown, never remembered.
                         return match folder {
-                            Some(folder) => Found {
-                                lasting: false,
-                                ..project_of(&folder, facts, spaces, home)
-                            },
+                            Some(folder) => {
+                                let found = project_of(&folder, facts, spaces, home);
+                                if found.guessed && !folder.exists() {
+                                    if let Some(name) =
+                                        codex_project(&mut codex_projects, codex, &folder)
+                                    {
+                                        return Found::other(MemoryProject::Named(name));
+                                    }
+                                }
+                                Found {
+                                    lasting: false,
+                                    ..found
+                                }
+                            }
                             None => Found::other(MemoryProject::NoProject),
                         };
                     }
@@ -105,6 +117,10 @@ pub fn memory_projects(
             match remembered.get(&place) {
                 Some(project) if found.guessed && !folder.exists() => {
                     Found::other(MemoryProject::Named(project.clone()))
+                }
+                _ if found.guessed && !folder.exists() => {
+                    codex_project(&mut codex_projects, codex, &folder)
+                        .map_or(found, |name| Found::other(MemoryProject::Named(name)))
                 }
                 _ => found,
             }
@@ -122,6 +138,24 @@ pub fn memory_projects(
             .insert(tool.as_str().into());
     }
     out
+}
+
+/// The repository Codex remembers for a folder that is gone.
+fn codex_project(
+    read: &mut Option<std::sync::Arc<BTreeMap<String, String>>>,
+    codex: Option<&Path>,
+    folder: &Path,
+) -> Option<String> {
+    let folder = folder.to_str()?.trim_end_matches(['/', '\\']);
+    if folder.is_empty() {
+        return None;
+    }
+    let projects = read.get_or_insert_with(|| {
+        codex
+            .map(crate::db::codex_state::repositories)
+            .unwrap_or_default()
+    });
+    projects.get(folder).cloned()
 }
 
 struct Found {
@@ -388,7 +422,7 @@ mod tests {
             (kept("專案/日記"), MemoryProject::NoProject),
             (outside.clone(), MemoryProject::NoProject),
         ] {
-            let found = memory_projects(&[row(&folder, "one")], &facts, &spaces, Some(&home));
+            let found = memory_projects(&[row(&folder, "one")], &facts, &spaces, Some(&home), None);
             assert_eq!(projects(&found, "one"), [expected], "{}", folder.display());
         }
         // Noted in two projects: in both.
@@ -397,7 +431,10 @@ mod tests {
             row(&kept("code/garden-app"), "one"),
         ];
         assert_eq!(
-            projects(&memory_projects(&rows, &facts, &spaces, Some(&home)), "one"),
+            projects(
+                &memory_projects(&rows, &facts, &spaces, Some(&home), None),
+                "one"
+            ),
             [named("Garden"), named("shop")]
         );
         // A worktree seen once keeps its project after it is deleted, also
@@ -408,22 +445,128 @@ mod tests {
             &facts,
             &spaces,
             Some(&home),
+            None,
         );
         assert_eq!(found.learned, [(seen.key.clone(), "shop".to_string())]);
         seen.project = Some("shop".into());
         std::fs::remove_dir_all(repos.join("shop-fix")).unwrap();
         let rows = [seen, row(&repos.join("shop-fix"), "later")];
-        let found = memory_projects(&rows, &facts, &spaces, Some(&home));
+        let found = memory_projects(&rows, &facts, &spaces, Some(&home), None);
         assert_eq!(projects(&found, "one"), [named("shop")]);
         assert_eq!(projects(&found, "later"), [named("shop")]);
         // So does a project outside home whose conversations are gone.
         let mut seen = row(&outside, "far");
         seen.project = Some("shop".into());
-        let far = memory_projects(&[seen], &facts, &spaces, Some(&home));
+        let far = memory_projects(&[seen], &facts, &spaces, Some(&home), None);
         assert_eq!(projects(&far, "far"), [named("shop")]);
         // No tool noted it: its Space, else no project.
         let untied = |space| found.of("own", space).into_keys().collect::<Vec<_>>();
         assert_eq!(untied(Some("Garden")), [named("Garden")]);
         assert_eq!(untied(None), [MemoryProject::NoProject]);
+    }
+    #[test]
+    fn ux_mem_11_deleted_folder_uses_codex_repository() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let codex = home.join(".codex");
+        std::fs::create_dir(&codex).unwrap();
+        let folder = home.join("code/gone-fix");
+        let other = home.join("code/gone too");
+        let state = crate::db::codex_state::write_for_test(
+            &codex,
+            &[
+                "CREATE TABLE threads(cwd TEXT, git_origin_url TEXT)".into(),
+                // The newest row for a folder wins.
+                format!(
+                    "INSERT INTO threads VALUES ('{}', 'https://example.com/me/old.git')",
+                    folder.display()
+                ),
+                format!(
+                    "INSERT INTO threads VALUES ('{}', 'git@github.com:me/shop.git')",
+                    folder.display()
+                ),
+                format!(
+                    "INSERT INTO threads VALUES ('{}/', 'https://example.com/me/garden/')",
+                    other.display()
+                ),
+            ],
+        );
+        let before = std::fs::read(&state).unwrap();
+        let facts = SpaceFacts::read(
+            &home.join("no-settings"),
+            &home.join("no-store"),
+            None,
+            Some(&home),
+        );
+        let row = LedgerRow {
+            key: format!("codex\t{}\thash", folder.display()),
+            file: "file".into(),
+            decided: Decided::Same { id: "one".into() },
+            gone: false,
+            project: None,
+        };
+        let found = memory_projects(
+            std::slice::from_ref(&row),
+            &facts,
+            &BTreeSet::new(),
+            Some(&home),
+            Some(&codex),
+        );
+        assert_eq!(
+            projects(&found, "one"),
+            [MemoryProject::Named("shop".into())]
+        );
+        assert!(found.learned.is_empty());
+        let mut row = row;
+        row.key = format!("codex\t{}\thash", other.display());
+        let found = memory_projects(&[row], &facts, &BTreeSet::new(), Some(&home), Some(&codex));
+        assert_eq!(
+            projects(&found, "one"),
+            [MemoryProject::Named("garden".into())]
+        );
+        // Codex's file is as it was, with nothing left beside it.
+        assert_eq!(std::fs::read(&state).unwrap(), before);
+        assert_eq!(std::fs::read_dir(&codex).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn ux_mem_11_deleted_folder_without_codex_answer_keeps_its_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let codex = home.join(".codex");
+        std::fs::create_dir(&codex).unwrap();
+        let folder = home.join("code/gone-fix");
+        let facts = SpaceFacts::read(
+            &home.join("no-settings"),
+            &home.join("no-store"),
+            None,
+            Some(&home),
+        );
+        let row = LedgerRow {
+            key: format!("codex\t{}\thash", folder.display()),
+            file: "file".into(),
+            decided: Decided::Same { id: "one".into() },
+            gone: false,
+            project: None,
+        };
+        for create_table in [false, true] {
+            if create_table {
+                crate::db::codex_state::write_for_test(
+                    &codex,
+                    &["CREATE TABLE threads(cwd TEXT)".into()],
+                );
+            }
+            let found = memory_projects(
+                std::slice::from_ref(&row),
+                &facts,
+                &BTreeSet::new(),
+                Some(&home),
+                Some(&codex),
+            );
+            assert_eq!(
+                projects(&found, "one"),
+                [MemoryProject::Named("gone-fix".into())]
+            );
+        }
     }
 }
