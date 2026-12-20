@@ -4417,6 +4417,8 @@ export interface LastAiUpdate {
   at: number;
   /** What that write did to each sentence, in page order. */
   changes?: SentenceChange[];
+  /** The AI made the page with that write: nothing earlier to undo to. */
+  created_page?: boolean;
 }
 
 /** One sentence an AI write added, changed or removed. */

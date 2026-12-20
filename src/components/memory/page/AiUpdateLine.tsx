@@ -68,14 +68,16 @@ export function AiUpdateLine({ pageId, update, humanEditedAt, time, disabled, sh
             {t("aiUpdate.updated", { count: update.changed_sentences, time })}
           </button>
         : <span>{t("aiUpdate.updated", { count: update.changed_sentences, time })}</span>}
-      <button
+      {update.created_page
+        ? <span className="ai-update-created">{t("aiUpdate.created")}</span>
+        : <button
         className="ai-update-undo"
         disabled={disabled || undo.isPending}
         onClick={() => { setResult(null); undo.mutate(update.version); }}
         type="button"
       >
         {t("aiUpdate.undo")}
-      </button>
+      </button>}
       {shown && removed.length > 0 && (
         <ul className="ai-update-removed">
           {removed.map((text, index) => (
