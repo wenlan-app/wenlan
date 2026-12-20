@@ -1,15 +1,15 @@
-<!-- README_SYNC: source=README.md sha256=4e7d293bb40bec109afb0cb2d4db32d383abe053cdc706b1344a1fef333eac95 -->
+<!-- README_SYNC: source=README.md sha256=33728849aa03bf4d866187a83e9d94b3c40c03879bc5c78fdc428537e1a5a7ef -->
 
 <p align="center">
   <picture>
     <source media="(max-width: 600px)" srcset="./docs/assets/readme-banner-zh-Hans-mobile.png">
-    <img src="./docs/assets/readme-banner-zh-Hans.png" alt="文澜：会自己更新的图书馆，你的 AI 工具都拿来做事。" width="100%">
+    <img src="./docs/assets/readme-banner-zh-Hans.png" alt="文澜：你、团队和智能体共用一个大脑。" width="100%">
   </picture>
 </p>
 
 <p align="center">
-  <strong>给你、团队和 AI 代理的文档、技能和规则，保持最新，各处同步。</strong><br>
-  把笔记和记忆写成附出处的页面，做过的成果每次都能再用。
+  <strong>让文档保持最新，把规则和技能同步到智能体读取的文件。</strong><br>
+  把笔记和记忆整理成可追溯来源的页面，在下次对话中沿用之前的成果。
 </p>
 
 <p align="center">
@@ -30,34 +30,29 @@
   <a href="#license"><img alt="许可证：Apache-2.0 与 AGPL-3.0" src="https://img.shields.io/badge/license-Apache--2.0%20%2B%20AGPL--3.0-blue.svg"></a>
 </p>
 
-https://github.com/user-attachments/assets/05a32c9d-de71-415d-8474-8354e4a73e81
-
 <a id="why-wenlan"></a>
-
-<br>
 
 ## 为什么用文澜
 
-每个 AI 工具各记各的、规则各一份。文澜把你工作中定下的事写成文档、技能和规则，一直保持最新，你的 AI 工具拿到的都是同一份。
+文澜是 Notion 文档与 Wiki 的免费开源替代方案，在你的电脑上运行。浏览器、桌面版、终端和智能体共用同一个知识库。
 
-免费、开源。给每天用好几个 AI 工具的人，和小团队，全是工程师或混着其他角色都行。
+- **找出过期的答案。** 更新记忆里的发布日期后，文澜会在引用这条记忆的 FAQ 上提醒你。把光标移到引用处，就能核对新日期。
+- **规则改一次就好。** 在个人 `~/.claude/CLAUDE.md` 的末尾加上一行，例如 `- List risks first in code reviews.`。下次同步时，文澜会把它写入其他已连接工具的规则文件。你可以在 **规则** 撤销。
+- **复用技能。** 新增的单一文本文件技能可以自动同步到其他工具。如果建议的技能包含脚本或额外文件，你可以先查看变更再决定。
+- **也留下原因。** 问某个决定为何做出，可以一路追溯到原始笔记。两个工具的笔记有冲突时，文澜可以暂缓采用该记忆，等你决定。
+- **接着修改上次的成果。** 请智能体把一张 SVG 图存成文澜页面。设计变了，再请它把修改后的图存成新版本，原图也能随时打开。
+- **与团队分享。** 把选定的页面、规则和技能发布到你自己搭建的服务器。个人记忆不会进入团队图书馆。
 
-- **有出处的页面。** 保存前，文澜会确认每个引用的来源支持那一句。
-- **技能和规则只有一份。** Claude Code、Codex、Copilot 等工具从自己的文件读到同一份。
-- **整理过的记忆。** 你定下的事会整理进文档、技能和规则，所以它们一直是新的。
-- **你说了算。** 改了什么都看得到、能还原；锁定的页面，AI 会先问你。
-- **文件优先，可以自己架，带得走。** 都是纯 Markdown 文件，数据库只是索引。
-- **人也好读。** 一页可以是文字，也可以请 AI 画成网页。
+**观看演示**
+
+- [核对来源，更新 FAQ（10 秒）](./docs/assets/wenlan-launch.mp4?raw=1)
+- [让 Codex 用 Claude Code 记下的决定制作方案卡（20 秒）](./docs/assets/wenlan-two-agents.mp4?raw=1)
 
 <a id="how-it-compares"></a>
 
 ### 文澜，还是每个工具各放一份规则文件？
 
-只用一个工具、一个仓库时，一份规则文件（AGENTS.md、CLAUDE.md、.cursor/rules）就够了。再多的话：
-
-- **一份，你的工具都用。** 不用每个工具各复制一份、再手动对齐。
-- **旧规则不会一直留着。** 来源变了，你的 AI 工具会更新那一页。
-- **不只规则。** 文档、技能和记忆就放在旁边。
+一个工具、一个仓库，用一份规则文件就够了。文澜让个人指示在各工具间同步，项目指示则留在项目里。例如，它会把仓库的 `AGENTS.md` 当成该项目的规则读取，不会复制到你的全局设置。
 
 跟 Obsidian、Notion AI 和各种记忆工具的比较：[wenlan.app/learn](https://wenlan.app/learn)。
 
@@ -83,35 +78,41 @@ https://github.com/user-attachments/assets/05a32c9d-de71-415d-8474-8354e4a73e81
    npx -y wenlan setup
    ```
 
-   它会问一次要不要带入一个放笔记或文档的文件夹，再问一次要不要让这些工具共用你的规则和技能，按 Enter 跳过。[其他安装方式](docs/setup-and-data.zh-Hans.md#installation)。
+   设置时可以添加笔记文件夹，或按 Enter 跳过。若使用 Codex，请查看设置时提供的 hooks，再到 Codex 用 `/hooks` 信任你想启用的项目。[其他安装方式](docs/setup-and-data.zh-Hans.md#installation)。
 
    之后：`wenlan connect cursor` 再连一个工具，`wenlan sources add ~/notes` 再加一个文件夹。[更多](docs/import-guide.md)。
 
-2. 在一个 AI 工具里说你定下的事，再换另一个工具问，马上问得到。
+2. 请已连接的智能体保存一项决定。接着在同一空间（你的项目工作区）开一个新会话，可以用原来的智能体，也可以换一个。
 
    > 存到文澜：我们每周二发版，测试过了才发。
 
-   > 问文澜：我们什么时候发版？
+   > 请根据文澜里的发版决定，写出发版检查清单的第一项。
 
    装了[插件](docs/setup-with-ai.md)，这两句就是 `/capture` 和 `/recall`。[全部指令](plugin/skills/README.md)。
 
-3. 你的 AI 工具把你定下的事整理成文档和规则，每条都附出处。装了[插件](docs/setup-with-ai.md)的 Claude Code，下次打开时会自己开始；其他情况，跟你的 AI 工具说“帮我写页面”。装了本地模型或 API 密钥，文澜也可以在后台自己做。
+3. 运行 `wenlan open` 浏览图书馆。**规则** 会显示哪些工具收到了你的指示。**技能** 可按工具筛选插件、技能和连接器。打开插件即可查看内容。
 
-   你让 AI 工具存进某个空间的规则马上生效。个人规则（对所有空间都适用）和 AI 自己提议的规则，要等你点一次头：AI 工具能问你时就在工具里，或在 App 的规则页，或用 `wenlan rules review`。之后 Claude Code、Codex 和文澜管理的其他工具，就会在自己的规则文件里读到。
-
-4. 在浏览器里看和改你的页面：`wenlan open`。
+   简单的个人规则和技能变更默认会同步，可用 **撤销**。需要你决定的变更，可以在 AI 工具里或文澜中查看提议的文字。也可以运行 `wenlan rules review`。
 
 想要的话再装：[桌面 App](https://github.com/wenlan-app/wenlan/releases/latest)（macOS、Windows、Linux）多了导入和一键连接 AI 工具。
 
 **团队用。** 架一台文澜服务器。[团队服务器说明](docs/team-server.md)。
 
-- 每个人用自己的密钥连上，每个空间可以设成只能看或可以改。
-- 成员打开邀请链接，用自己的 AI 工具加入，这样连上的 AI 工具只能读：搜索和读页面，不能改。
-- 在 App 里把页面或空间分享给团队，成员在自己的 App 就看得到。
+- 成员可以在文澜读取已发布的页面，或用只读邀请从 AI 工具搜索。
+- 所有者可以把规则和文本技能分享给队友的工具。成员可以提出变更。规则变更由所有者或管理员审核，技能变更由所有者审核。
+- 所有者和管理员可以锁定安全或权限规则，让文澜最后发送。AI 工具仍可能忽略这些规则。请用仓库权限落实访问控制。
 
 https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
 
 支持 Claude Code、Codex、Cursor、GitHub Copilot、Gemini CLI 和其他 MCP 工具：[设置说明](docs/setup-with-ai.md)。`wenlan connect` 没有 GitHub Copilot CLI 的选项，由 App 设置。VS Code 里的 Copilot 用 `wenlan connect vscode`。
+
+### AI 工具记得什么
+
+在链接到空间的文件夹里，Claude Code 和 Codex 最多可以收到两条与消息明确相关的记忆。其他已连接的工具可在需要时查找。
+
+设置后台模型后，文澜默认也会读取 Claude Code 和 Codex 的记忆笔记。运行 `wenlan sources ai-memory` 可查看导入内容及撤回方式。运行 `wenlan sources ai-memory stop` 即可关闭。用 `wenlan memories --held` 查看冲突，再用 `wenlan memories decide` 解决。[记忆分享方式](docs/release-notes/0.23.3.md)。
+
+**在 0.23.5 发布后的 `main` 分支上**，你可以按项目浏览记忆、查看每条记忆来自哪个工具，并请 AI 把至少有 20 条记忆的项目整理成主题。运行 `wenlan activity` 查看变更及工具读取了什么。
 
 <a id="what-can-i-bring-in"></a>
 <a id="sources-and-imports"></a>
@@ -185,7 +186,7 @@ OKF 文件夹也可以。扫描版 PDF 需要先提取文字。[导入指南](do
 - **跟着来源更新：** 来源、记忆或引用的代码变了，依据它们的页面会被标出来等更新。
 - **AI 能改什么由你决定：** 锁定一页，AI 的每个修改都等你点头；也能还原到之前的版本。
 - **两种方式：** 你的 AI 工具边工作边写（默认），或由你选的模型在后台处理。[沉淀指南](docs/steep.md)。
-- **技能：** 把你已有的技能收进来，或找新的来装。共用的技能在一个工具里改了文字，其他工具也会跟着改，可以撤销；更大的改动会先问你。
+- **技能。** 打开建议即可查看变更，选择更新所有工具或略过。[技能与插件控制](docs/release-notes/0.23.5.md)。
 - **在你的 AI 工具里：** 用平常的话说，提到文澜就行。装了插件还有 `/wenlan` 快捷指令。[全部指令](plugin/skills/README.md)。
 - **在 App 里：** 不连 AI 也能加资料、改页面、看你的规则、审核修改建议。在浏览器里，文件夹和文件要从 App 或 `wenlan sources add` 添加。
 
@@ -228,7 +229,7 @@ wenlan init
 
 ## 给技术读者
 
-**共用本地知识库。** App、CLI 与连上的 AI 工具通过文澜的本地服务读写。页面以 Markdown 文件保存；记忆、关系与搜索索引存在本地 libSQL。本地服务、CLI 和 MCP server 用 Rust 写成；桌面 app 用 Tauri，界面是 React 和 TypeScript。团队服务器是在一台共用机器上跑同一个服务，每位成员的文澜和它同步共用的页面。
+**共用本地知识库。** App、CLI 与已连接的 AI 工具通过文澜的本地服务读写。页面是 Markdown 文件。记忆、关系和搜索索引存在本地 libSQL。服务、CLI 和 MCP server 用 Rust 编写。桌面 App 使用 Tauri、React 和 TypeScript。团队知识库直接由团队服务器提供已发布的页面。
 
 <p align="center">
   <img src="./docs/assets/wenlan-architecture-zh-Hans.png" alt="架构示意：App 与 AI 工具共用本地知识库，后台整理模型为可选项。" width="100%">
@@ -267,7 +268,7 @@ wenlan init
 ## 数据与隐私
 
 - 页面是你电脑上的 Markdown 文件，只会去你让它去的地方。
-- 用团队服务器时，只有共用空间里的页面会送过去。记忆、来源和其他空间都留在你的电脑。
+- 团队服务器会收到你分享的页面、规则和技能。个人记忆和原始来源文件不会进入团队知识库。分享前请检查页面内容。
 - 符合条件的页面可以导出为 Open Knowledge Format（OKF）文件夹。
 - 云端 AI 工具可能会把找回的内容传给它的服务商，云端模型也会收到它处理的内容，所以本地存储不代表这些交互都留在本机。
 - 使用统计默认关闭。

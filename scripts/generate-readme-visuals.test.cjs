@@ -19,10 +19,10 @@ const ASSET_DIR = path.resolve(__dirname, "..", "docs", "assets");
 
 test("borderless banners preserve four-locale copy in desktop and mobile layouts", () => {
   const expected = {
-    en: ["The living library your AI tools work from", "The knowledge base"],
-    "zh-Hant": ["會自己更新的圖書館，你的 AI 工具都拿來做事", "不用你維護的知識庫"],
-    "zh-Hans": ["会自己更新的图书馆，你的 AI 工具都拿来做事", "不用你维护的知识库"],
-    "es-ES": ["La biblioteca viva de tus herramientas de IA", "La base de conocimiento"],
+    en: ["One brain for you, your team, and your agents.", "The knowledge base"],
+    "zh-Hant": ["你、團隊與 AI 代理共用一個大腦。", "不用你維護的知識庫"],
+    "zh-Hans": ["你、团队和智能体共用一个大脑。", "不用你维护的知识库"],
+    "es-ES": ["Un cerebro para ti, tu equipo y tus agentes.", "La base de conocimiento"],
   };
 
   for (const [locale, lines] of Object.entries(expected)) {
@@ -98,13 +98,16 @@ test("knowledge-network visual distinguishes entities and relation semantics", (
   assert.doesNotMatch(asset.svg, /IN PROGRESS/u);
 });
 
-test("overview memory icon matches the app navigation brain geometry", () => {
-  const navigation = require("node:fs").readFileSync(
-    path.join(__dirname, "../src/components/memory/navigation/PrimaryNavigation.tsx"), "utf8",
-  );
-  const brain = navigation.match(/data-navigation-icon="brain"[\s\S]*?<\/svg>/u)?.[0];
-  assert.ok(brain, "App memory navigation icon must exist");
-  const appPaths = [...brain.matchAll(/"(M[^"\n]+)"/gu)].map((match) => match[1]);
+test("archived overview preserves the original app navigation brain geometry", () => {
+  // PrimaryNavigation.tsx at 5f4e4c0a2, before #1123 removed this icon from the sidebar.
+  const appPaths = [
+    "M15.5 13a3.5 3.5 0 0 0 -3.5 3.5v1a3.5 3.5 0 0 0 7 0v-1.8",
+    "M8.5 13a3.5 3.5 0 0 1 3.5 3.5v1a3.5 3.5 0 0 1 -7 0v-1.8",
+    "M17.5 16a3.5 3.5 0 0 0 0 -7h-.5",
+    "M19 9.3v-2.8a3.5 3.5 0 0 0 -7 0",
+    "M6.5 16a3.5 3.5 0 0 1 0 -7h.5",
+    "M5 9.3v-2.8a3.5 3.5 0 0 1 7 0v10",
+  ];
   assert.equal(appPaths.length, 6);
   for (const locale of ["en", "zh-Hans", "zh-Hant"]) {
     for (const viewport of ["desktop", "mobile"]) {
