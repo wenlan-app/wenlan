@@ -88,22 +88,24 @@ wins.
   maintainer's words or a measurement the PR cites? Otherwise show everything, or
   ask the maintainer. Does the change add no setting nobody asked for?
 - Long lists: does a list that can outgrow one screen have search or a filter?
-- Navigation: is there one way back, and no two controls on one screen that do the
-  same thing?
+- Navigation: can the person reach the screen from where they already are, with one
+  way back, and no two controls on one screen that do the same thing?
 - Cause: does each message name what actually happened and the right actor? A tool
   is not "deleted" when one file is missing.
 - Next step: does every error, refusal and empty result, in the terminal and in an
   AI tool too, say what to do next without needing the app?
 - Reviews: where the spec does not require the person's own yes, does the change go
   ahead, tell the person after and offer Undo, rather than ask them to review items
-  one by one? Can each ask that remains be judged at a glance?
+  one by one? A button they must press before the work starts is an ask too. Can
+  each ask that remains be judged at a glance?
 - Same everywhere: does the action behave and read the same from the web, the CLI and
   an AI tool? Does it also work on a fresh setup (the shared fake-home helper) that
   has none of the maintainer's own folders?
 - Leftovers: are the old name and screen of anything this replaces gone? Do counts of
   the same thing agree everywhere they are shown?
-- Look: are borders and contrast as quiet as the screens around it, and is everything
-  on screen something the person needs there?
+- Look: shot side by side with the screens and tabs around it, does it match their
+  layout, borders and contrast, and is everything on screen something the person
+  needs there?
 - Words: is the text free of internal ids, paths and jargon, of one tool's name in
   copy meant for any tool, and of "Untitled"? Does English fit as the spec's wrap
   rules allow, at the widths they name and at 1280 and 2000 px?
