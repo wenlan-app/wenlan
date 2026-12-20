@@ -88,8 +88,8 @@ wins.
   maintainer's words or a measurement the PR cites? Otherwise show everything, or
   ask the maintainer. Does the change add no setting nobody asked for?
 - Long lists: does a list that can outgrow one screen have search or a filter?
-- Navigation: can the person reach the screen from where they already are, with one
-  way back, and no two controls on one screen that do the same thing?
+- Navigation: can the person reach the changed screen from where they already are?
+  Is there one way back, and no two controls on one screen that do the same thing?
 - Cause: does each message name what actually happened and the right actor? A tool
   is not "deleted" when one file is missing.
 - Next step: does every error, refusal and empty result, in the terminal and in an
@@ -103,9 +103,9 @@ wins.
   has none of the maintainer's own folders?
 - Leftovers: are the old name and screen of anything this replaces gone? Do counts of
   the same thing agree everywhere they are shown?
-- Look: shot side by side with the screens and tabs around it, does it match their
-  layout, borders and contrast, and is everything on screen something the person
-  needs there?
+- Look: in screenshots placed side by side with the screens and tabs around it, does
+  the changed screen match their layout, borders and contrast, and is everything on
+  screen something the person needs there?
 - Words: is the text free of internal ids, paths and jargon, of one tool's name in
   copy meant for any tool, and of "Untitled"? Does English fit as the spec's wrap
   rules allow, at the widths they name and at 1280 and 2000 px?
