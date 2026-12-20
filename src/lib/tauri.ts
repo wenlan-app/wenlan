@@ -4254,7 +4254,10 @@ export interface PageLinkOutbound {
 
 export interface PageLinkInbound {
   source_page_id: string;
+  /** The link text in the source page; it names this page. */
   label: string;
+  /** Title of the page that links here. */
+  source_title?: string | null;
 }
 
 export interface PageLinksResponse {

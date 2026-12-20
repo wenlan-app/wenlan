@@ -1341,7 +1341,7 @@ carrying the authority of agreement.
 | `core/db.rs::migrate_89_page_kind_fold` | `private` | no | no | — | — |
 | `core/db.rs::oldest_active_page` | `pub` | no | no | — | — |
 | `core/db.rs::page_merge_row` | `private` | no | no | — | — |
-| `core/db.rs::page_titles_by_id` | `pub` | no | **yes** | `server/refinery_routes.rs::handle_list_refinements` | — |
+| `core/db.rs::page_titles_by_id` | `pub` | no | **yes** | `server/page_routes.rs::handle_get_page_links`, `server/refinery_routes.rs::handle_list_refinements` | — |
 | `core/db.rs::query_distillation_ann_neighbors` | `private` | no | no | — | — |
 | `core/db.rs::query_distillation_seed_slice` | `private` | no | no | — | — |
 | `core/db.rs::query_distillation_staging_pool` | `private` | no | no | — | — |
@@ -1623,7 +1623,7 @@ carrying the authority of agreement.
 | `server/page_look_routes.rs::handle_get_page_look_data` | `pub` | no | no | — | `core/db.rs::list_pages_by_space`, `core/db/scoped_pages.rs::get_page_outbound_links_scoped` |
 | `server/page_map_routes.rs::compute_ref_state` | `private` | no | no | `server/page_map_routes.rs::wire_node` | `core/db.rs::get_entity_name_type` |
 | `server/page_map_routes.rs::resolve_outline_links` | `private` | no | no | `server/page_map_routes.rs::handle_get_page_map` | `core/db/scoped_pages.rs::get_page_outbound_links_scoped` |
-| `server/page_routes.rs::handle_get_page_links` | `pub` | no | no | — | `core/db/scoped_pages.rs::get_page_outbound_links_scoped` |
+| `server/page_routes.rs::handle_get_page_links` | `pub` | no | no | — | `core/db.rs::page_titles_by_id`, `core/db/scoped_pages.rs::get_page_outbound_links_scoped` |
 | `server/page_routes.rs::page_related_notes` | `private` | no | no | `server/page_routes.rs::handle_get_page` | `core/db/page_basis.rs::linked_changed` |
 | `server/page_routes.rs::visible_conflict_identity` | `private` | no | no | `server/page_routes.rs::handle_publish_page_draft` | `core/db/truth_exposure.rs::conflict_identity_snapshot` |
 | `server/refinery_routes.rs::handle_list_refinements` | `pub` | no | no | — | `core/db.rs::page_titles_by_id` |

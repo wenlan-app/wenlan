@@ -980,7 +980,12 @@ pub struct PageLinkOutbound {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct PageLinkInbound {
     pub source_page_id: String,
+    /// The link text in the source page, which names THIS page.
     pub label: String,
+    /// Current title of the page that links here. Older serialized responses
+    /// omit it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source_title: Option<String>,
 }
 
 // ===== Import =====

@@ -2534,9 +2534,12 @@ pub async fn handle_get_page_links(
             }
         })
         .collect();
+    let source_ids: Vec<String> = inbound_raw.iter().map(|(src, _)| src.clone()).collect();
+    let source_titles = db.page_titles_by_id(&source_ids, &scope).await?;
     let inbound = inbound_raw
         .into_iter()
         .map(|(src, label)| wenlan_types::responses::PageLinkInbound {
+            source_title: source_titles.get(&src).cloned(),
             source_page_id: src,
             label,
         })
