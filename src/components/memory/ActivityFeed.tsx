@@ -509,6 +509,15 @@ export default function ActivityFeed({
     "smoke-test",
   ]);
 
+  // A tool's spellings ("codex", "codex-mcp-client"; "chatgpt", "chatgpt-mcp")
+  // share one filter entry: same tool family, or the same name to a person.
+  const toolFamily = (name: string) => {
+    const connection = connectedAgents.find((agent) => agent.name === name);
+    return toolFamilyOf({ name, agent_type: connection?.agent_type ?? "" });
+  };
+  const toolKey = (name: string) =>
+    resolveAgentActionName(toolFamily(name), connectedAgents).trim().toLowerCase();
+
   const agents = useMemo(() => {
     const counts = new Map<string, number>();
     // Seed from observed activity (the 100-event window).
@@ -528,8 +537,7 @@ export default function ActivityFeed({
     // ("codex", "codex-mcp-client") share one entry and add their counts.
     const byTool = new Map<string, { name: string; count: number; best: number }>();
     for (const [name, count] of counts) {
-      const connection = connectedAgents.find((agent) => agent.name === name);
-      const key = toolFamilyOf({ name, agent_type: connection?.agent_type ?? "" });
+      const key = toolKey(name);
       const seen = byTool.get(key);
       if (!seen) byTool.set(key, { name, count, best: count });
       else {
@@ -547,10 +555,7 @@ export default function ActivityFeed({
         if (b.count !== a.count) return b.count - a.count;
         return a.name.localeCompare(b.name);
       })
-      .map(({ name }) => {
-        const connection = connectedAgents.find((agent) => agent.name === name);
-        return toolFamilyOf({ name, agent_type: connection?.agent_type ?? "" });
-      });
+      .map(({ name }) => toolFamily(name));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activities, connectedAgents]);
 
@@ -578,11 +583,7 @@ export default function ActivityFeed({
     }
   }, [actionFilter, actions]);
 
-  const sameTool = (a: string, b: string) => {
-    const agentType = (name: string) => connectedAgents.find((agent) => agent.name === name)?.agent_type ?? "";
-    return toolFamilyOf({ name: a, agent_type: agentType(a) }) ===
-      toolFamilyOf({ name: b, agent_type: agentType(b) });
-  };
+  const sameTool = (a: string, b: string) => a === b || toolKey(a) === toolKey(b);
 
   const visibleActivities = activities.filter((a) => {
     if (agentFilter && !sameTool(a.agent_name, agentFilter)) return false;
