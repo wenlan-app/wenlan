@@ -21,6 +21,9 @@ enum State {
 }
 
 static STATES: Mutex<BTreeMap<PathBuf, State>> = Mutex::new(BTreeMap::new());
+/// Outside home, as far down as a person's own folders start when home is
+/// another's or unknown: `/Users/<name>/Documents/<folder>`.
+const BELOW_ROOT: usize = 4;
 /// An area that answered is not asked again for this long.
 const OPEN_FOR: Duration = Duration::from_secs(60);
 
@@ -32,6 +35,8 @@ pub(crate) struct Looks {
     home: Option<PathBuf>,
     probe: Probe,
     limit: Duration,
+    /// How many folders below the root count as areas, outside home.
+    below_root: usize,
     seen: RefCell<BTreeMap<PathBuf, bool>>,
 }
 
@@ -49,17 +54,26 @@ impl Looks {
             home: home.map(Path::to_path_buf),
             probe,
             limit,
+            below_root: BELOW_ROOT,
             seen: RefCell::default(),
         }
     }
 
-    /// Whether a look at `path` would wait: its area, one or two folders
-    /// below home (or below the root, outside home), gave no answer in time.
+    #[cfg(test)]
+    pub(crate) fn below_root(mut self, folders: usize) -> Self {
+        self.below_root = folders;
+        self
+    }
+
+    /// Whether a look at `path` would wait: its area gave no answer in time.
+    /// Areas are the one or two folders below home; for a path outside the
+    /// home given here (a memory noted under another home, a disk), the
+    /// first folders below the root.
     pub(crate) fn held(&self, path: &Path) -> bool {
-        let base = match self.home.as_deref() {
-            Some(home) if path.starts_with(home) => home,
+        let (base, folders) = match self.home.as_deref() {
+            Some(home) if path.starts_with(home) => (home, 2),
             _ => match path.ancestors().last() {
-                Some(root) if !root.as_os_str().is_empty() => root,
+                Some(root) if !root.as_os_str().is_empty() => (root, self.below_root),
                 _ => return false,
             },
         };
@@ -67,7 +81,7 @@ impl Looks {
             return false;
         };
         let mut area = base.to_path_buf();
-        rest.components().take(2).any(|part| {
+        rest.components().take(folders).any(|part| {
             area.push(part);
             self.area_held(&area)
         })
@@ -117,5 +131,34 @@ impl Looks {
             }
             std::thread::sleep(Duration::from_millis(2));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    #[test]
+    fn ux_mem_11_a_held_folder_under_another_home_is_not_looked_into() {
+        let tmp = tempfile::tempdir().unwrap();
+        let real = tmp.path().canonicalize().unwrap();
+        let waiting = Arc::new(AtomicBool::new(true));
+        let probe = {
+            let (waiting, area) = (waiting.clone(), real.join("Papers"));
+            move |path: &Path| {
+                while path == area && waiting.load(Ordering::SeqCst) {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+            }
+        };
+        // A daemon run with a stand-in home, reading folders of the real one.
+        let stand_in = real.join("stand-in");
+        let looks = Looks::with(Some(&stand_in), Arc::new(probe), Duration::from_millis(300))
+            .below_root(real.components().count());
+        assert!(looks.held(&real.join("Papers/shop/docs")));
+        assert!(!looks.held(&real.join("code/garden")));
+        assert!(!looks.held(&stand_in.join("code")));
+        waiting.store(false, Ordering::SeqCst);
     }
 }
