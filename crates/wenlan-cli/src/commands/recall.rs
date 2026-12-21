@@ -2,6 +2,7 @@
 //! `wenlan recall <query>` — POST /api/memory/search.
 
 use anyhow::Result;
+use wenlan_types::receipt::OpenItem;
 use wenlan_types::responses::SearchMemoryResponse;
 
 use crate::client::WenlanClient;
@@ -21,7 +22,7 @@ pub async fn run(
     match format {
         ResolvedFormat::Json => print_json(&response)?,
         ResolvedFormat::Table => {
-            print!("{}", format_table(&response));
+            print!("{}", format_table(&response, client.base_url()));
             if response.results.is_empty()
                 && response
                     .supplemental_pages
@@ -65,15 +66,49 @@ fn other_spaces_hint(query: &str, found: usize) -> Option<String> {
     })
 }
 
-fn format_table(response: &SearchMemoryResponse) -> String {
-    let mut output = super::format_search_titles(&response.results);
-    let pages =
-        super::format_search_titles(response.supplemental_pages.as_deref().unwrap_or_default());
+fn format_table(response: &SearchMemoryResponse, base_url: &str) -> String {
+    let opener = super::receipt::opener(base_url);
+    let mut output = String::new();
+    let titles = super::format_search_titles(&response.results);
+    for (result, title) in response.results.iter().zip(titles.lines()) {
+        output.push_str(title);
+        output.push('\n');
+        let item = match result.source.as_str() {
+            "page" => Some(OpenItem::Page(&result.source_id)),
+            "memory" => Some(OpenItem::Memory(&result.source_id)),
+            _ => None,
+        };
+        if let Some((_, Some(line))) = item.map(|item| opener.open_parts(&item)) {
+            output.push_str("  ");
+            output.push_str(&line);
+            output.push('\n');
+        }
+    }
+    let mut pages = String::new();
+    let supplemental = response.supplemental_pages.as_deref().unwrap_or_default();
+    let titles = super::format_search_titles(supplemental);
+    for (page, title) in supplemental.iter().zip(titles.lines()) {
+        pages.push_str(title);
+        pages.push('\n');
+        if let (_, Some(line)) = opener.open_parts(&OpenItem::Page(&page.source_id)) {
+            pages.push_str("  ");
+            pages.push_str(&line);
+            pages.push('\n');
+        }
+    }
     let linked: String = response
         .linked_pages
         .iter()
         .flatten()
-        .map(|page| format!("{}\n", page.title.lines().next().unwrap_or("(no title)")))
+        .map(|page| {
+            let mut section = format!("{}\n", page.title.lines().next().unwrap_or("(no title)"));
+            if let (_, Some(line)) = opener.open_parts(&OpenItem::Page(&page.id)) {
+                section.push_str("  ");
+                section.push_str(&line);
+                section.push('\n');
+            }
+            section
+        })
         .collect();
     // A label only when there is more than one kind of result to tell apart.
     for (label, section) in [("Pages:", pages), ("Linked pages:", linked)] {
@@ -120,13 +155,18 @@ mod tests {
                 "page-source-1",
             )]),
         };
-        assert_eq!(format_table(&response), "Trip plan\n");
+        assert_eq!(
+            format_table(&response, "http://127.0.0.1:7878"),
+            "Trip plan\n  Open http://127.0.0.1:7878/#/page/page-source-1\n"
+        );
     }
 
     #[test]
     fn ux_find_5_lists_the_pages_compiled_pages_link_to() {
+        let mut memory = super::super::tests::page("Travel dates", "mem_1");
+        memory.source = "memory".to_string();
         let response = SearchMemoryResponse {
-            results: vec![super::super::tests::page("Travel dates", "mem_1")],
+            results: vec![memory],
             took_ms: 3.0,
             supplemental_pages: Some(vec![super::super::tests::page(
                 "Trip plan",
@@ -142,8 +182,8 @@ mod tests {
             }]),
         };
         assert_eq!(
-            format_table(&response),
-            "Travel dates\n\nPages:\nTrip plan\n\nLinked pages:\nTickets\n"
+            format_table(&response, "http://127.0.0.1:7878"),
+            "Travel dates\n  Open http://127.0.0.1:7878/#/memory/mem_1\n\nPages:\nTrip plan\n  Open http://127.0.0.1:7878/#/page/page-source-1\n\nLinked pages:\nTickets\n  Open http://127.0.0.1:7878/#/page/page-tickets\n"
         );
     }
 
@@ -155,6 +195,9 @@ mod tests {
             took_ms: 3.0,
             supplemental_pages: None,
         };
-        assert_eq!(format_table(&response), "(no recalled memories)\n");
+        assert_eq!(
+            format_table(&response, "http://127.0.0.1:7878"),
+            "(no recalled memories)\n"
+        );
     }
 }
