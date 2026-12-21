@@ -402,8 +402,8 @@ describe("ReviewDialog page-target revision card", () => {
 describe("ReviewDialog proposer label", () => {
   it.each([
     ["en", "proposed by Wenlan"],
-    ["zh-Hant", "由 Wenlan 提議"],
-    ["zh-Hans", "由 Wenlan 提议"],
+    ["zh-Hant", "由 文瀾 提議"],
+    ["zh-Hans", "由 文澜 提议"],
   ])("shows the app's own writer id as Wenlan (%s)", async (language, label) => {
     await i18n.changeLanguage(language);
     vi.mocked(getPage).mockResolvedValue({ id: PAGE_ID, title: PAGE_TITLE, summary: "", content: PAGE_BODY } as never);

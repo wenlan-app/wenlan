@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
+import { i18n } from "../i18n";
 import {
+  WENLAN_WORKER_IDS,
   clientTypeFamily,
   familyDisplayName,
   resolveAgentActionName,
@@ -21,6 +23,21 @@ describe("resolveAgentDisplayName", () => {
     expect(resolveAgentDisplayName("chatgpt-mcp")).toBe("ChatGPT");
     expect(resolveAgentDisplayName("claude-ai")).toBe("Claude");
     expect(resolveAgentDisplayName("copilot-cli")).toBe("GitHub Copilot CLI");
+  });
+
+  it("shows Wenlan's localized name for its own background identities", async () => {
+    // The same entries as WENLAN_WORKERS in the terminal's activity command.
+    expect([...WENLAN_WORKER_IDS]).toEqual(["wenlan", "wenlan-app", "origin", "daemon", "auto", "steep", "refinery", "distill", "re_distill", "re-distill", "page_growth", "page-growth", "doc-enrich", "post_ingest", "post-ingest"]);
+    for (const [locale, expected] of [["en", "Wenlan"], ["zh-Hant", "文瀾"]] as const) {
+      await i18n.changeLanguage(locale);
+      for (const id of [...WENLAN_WORKER_IDS, "origin-old", "origin-legacy-worker"]) {
+        expect(resolveAgentDisplayName(id)).toBe(expected);
+        expect(toolFamilyOf({ name: id, agent_type: "" })).toBe("wenlan");
+      }
+      expect(resolveAgentDisplayName("wenlan-cli")).toBe("Wenlan CLI");
+      expect(resolveAgentDisplayName("wenlan-setup")).toBe("Wenlan Setup");
+    }
+    expect(resolveAgentDisplayName("wenlan", [{ name: "wenlan", display_name: "My Wenlan" } as AgentConnection])).toBe("My Wenlan");
   });
 
   it("UX-MEM-1 names a memory followed from a tool's own notes as that tool", () => {

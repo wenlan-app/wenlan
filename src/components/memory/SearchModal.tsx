@@ -132,6 +132,23 @@ export function SearchModal({
             aria-label={t("main.searchButton")}
             autoComplete="off"
             data-wenlan-search-input
+            onKeyDown={(event) => {
+              if (
+                event.key !== "Enter" ||
+                loading ||
+                !event.currentTarget.value.trim() ||
+                event.metaKey || event.ctrlKey || event.altKey || event.shiftKey ||
+                event.nativeEvent.isComposing ||
+                event.keyCode === 229
+              ) return;
+              const firstResult = dialogRef.current?.querySelector<HTMLButtonElement>(
+                ".search-modal-results .search-recent-button:not(:disabled), .search-modal-results .search-result-button:not(:disabled)",
+              );
+              if (firstResult) {
+                event.preventDefault();
+                firstResult.click();
+              }
+            }}
             onChange={(event) => onQueryChange(event.target.value)}
             placeholder={placeholder}
             ref={inputRef}

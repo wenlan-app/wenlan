@@ -498,6 +498,26 @@ fn same_change(change: &Change, what: &str) -> bool {
     }
 }
 
+/// Wenlan's own workers, shown as "Wenlan". Keep in step with
+/// `WENLAN_WORKER_IDS` in `src/lib/agents.ts`; `origin-…` names count too.
+pub(super) const WENLAN_WORKERS: &[&str] = &[
+    "wenlan",
+    "wenlan-app",
+    "origin",
+    "daemon",
+    "auto",
+    "steep",
+    "refinery",
+    "distill",
+    "re_distill",
+    "re-distill",
+    "page_growth",
+    "page-growth",
+    "doc-enrich",
+    "post_ingest",
+    "post-ingest",
+];
+
 /// The tool as the person knows it.
 pub(super) fn tool_name(agent: Option<&str>, tools: &HashMap<String, String>) -> String {
     let agent = agent.unwrap_or_default().trim().to_lowercase();
@@ -512,8 +532,9 @@ pub(super) fn tool_name(agent: Option<&str>, tools: &HashMap<String, String>) ->
             return "no tool named".into()
         }
         "person" | "human" | "manual_edit" | "fs_edit" | "own_device" => return "you".into(),
-        "wenlan" | "origin" | "daemon" | "auto" | "steep" | "refinery" | "distill"
-        | "re_distill" | "re-distill" | "page_growth" => return "Wenlan".into(),
+        _ if WENLAN_WORKERS.contains(&slug) || slug.starts_with("origin-") => {
+            return "Wenlan".into()
+        }
         // Wenlan's own workers, such as `wenlan-skills`.
         _ if slug.starts_with("wenlan-") && slug != "wenlan-cli" => return "Wenlan".into(),
         _ => {}
@@ -641,6 +662,39 @@ fn nothing(days: u32, kind: Option<Kind>) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn every_wenlan_worker_shows_as_wenlan() {
+        // The same entries as WENLAN_WORKER_IDS in the web app (src/lib/agents.ts).
+        assert_eq!(
+            super::WENLAN_WORKERS,
+            &[
+                "wenlan",
+                "wenlan-app",
+                "origin",
+                "daemon",
+                "auto",
+                "steep",
+                "refinery",
+                "distill",
+                "re_distill",
+                "re-distill",
+                "page_growth",
+                "page-growth",
+                "doc-enrich",
+                "post_ingest",
+                "post-ingest"
+            ]
+        );
+        let tools = std::collections::HashMap::new();
+        for worker in super::WENLAN_WORKERS
+            .iter()
+            .copied()
+            .chain(["origin-mcp", "Doc-Enrich"])
+        {
+            assert_eq!(super::tool_name(Some(worker), &tools), "Wenlan", "{worker}");
+        }
+    }
+
     use super::super::undo::{Closed, Until};
     use super::*;
     use serde_json::json;
