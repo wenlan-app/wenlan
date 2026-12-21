@@ -293,8 +293,8 @@ for (const locale of LOCALES) {
         await expect(card).toBeVisible();
         await expect(card.getByRole("heading", { name: NOTE, exact: true })).toBeVisible();
         await expect(card.locator("ins").first()).toBeVisible();
-        // The app's own writer id never shows; the card says "Wenlan".
-        await expect(card).toContainText(t("review.proposedBy", { agent: "Wenlan" }));
+        // The app's own writer id never shows; the card names Wenlan in the locale's word (文瀾 in zh-Hant).
+        await expect(card).toContainText(t("review.proposedBy", { agent: t("team.changes.wenlan") }));
         await expect(card).not.toContainText("wenlan-app");
         await page.screenshot({ path: testInfo.outputPath(`update-preview-${locale}.png`) });
         const unchanged = await page.evaluate(async () =>
