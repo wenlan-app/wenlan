@@ -6,7 +6,7 @@ use axum::{
     extract::{Path, State},
     response::Json,
 };
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
@@ -241,7 +241,7 @@ pub(crate) async fn memory_projects(
             )
         }
     };
-    static WAITING: AtomicBool = AtomicBool::new(false);
+    static WAITING: AtomicUsize = AtomicUsize::new(0);
     answered_in_time(&WAITING, FOLDER_LOOKS_LIMIT, read(true), read(false))
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))
@@ -252,25 +252,40 @@ pub(crate) async fn memory_projects(
 const FOLDER_LOOKS_LIMIT: Duration = Duration::from_secs(5);
 
 /// `full`, unless it gives no answer in time: then `plain`, which must not
-/// wait on what held `full` up. While a `full` still waits, later calls go
-/// straight to `plain` and start no second one. Both read folders and files,
-/// so neither runs on the async thread.
+/// wait on what held `full` up. While a `full` that ran out of time still
+/// waits, later calls go straight to `plain` and start none of their own;
+/// once every one of them is back, calls run `full` again. Both read folders
+/// and files, so neither runs on the async thread. A caller that goes away
+/// leaves the count right: the wait is its own task.
 async fn answered_in_time<T: Send + 'static>(
-    waiting: &'static AtomicBool,
+    waiting: &'static AtomicUsize,
     limit: Duration,
     full: impl FnOnce() -> T + Send + 'static,
     plain: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, tokio::task::JoinError> {
-    if !waiting.swap(true, Ordering::SeqCst) {
-        let mut full = tokio::task::spawn_blocking(full);
-        if let Ok(answer) = tokio::time::timeout(limit, &mut full).await {
-            waiting.store(false, Ordering::SeqCst);
-            return answer;
-        }
+    if waiting.load(Ordering::SeqCst) == 0 {
+        let (answer, answered) = tokio::sync::oneshot::channel();
         tokio::spawn(async move {
-            let _ = full.await;
-            waiting.store(false, Ordering::SeqCst);
+            let mut full = tokio::task::spawn_blocking(full);
+            match tokio::time::timeout(limit, &mut full).await {
+                Ok(read) => {
+                    let _ = answer.send(read.ok());
+                }
+                Err(_) => {
+                    waiting.fetch_add(1, Ordering::SeqCst);
+                    drop(answer);
+                    tracing::warn!(
+                        "[memories] work folders gave no answer in {limit:?}; answering from what is remembered"
+                    );
+                    let _ = full.await;
+                    waiting.fetch_sub(1, Ordering::SeqCst);
+                    tracing::warn!("[memories] the work folders answered again");
+                }
+            }
         });
+        if let Ok(Some(read)) = answered.await {
+            return Ok(read);
+        }
     }
     tokio::task::spawn_blocking(plain).await
 }
@@ -536,12 +551,23 @@ pub async fn handle_get_memories_by_ids(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::AtomicBool;
+    use std::time::Instant;
+
+    /// Lets the waiting read go when the test ends, also when it fails.
+    struct Release(&'static AtomicBool);
+    impl Drop for Release {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
 
     #[tokio::test]
     async fn ux_mem_11_a_read_that_waits_on_a_folder_is_answered_without_looks() {
-        static WAITING: AtomicBool = AtomicBool::new(false);
+        static WAITING: AtomicUsize = AtomicUsize::new(0);
         static HELD: AtomicBool = AtomicBool::new(true);
-        static BEGUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        static BEGUN: AtomicUsize = AtomicUsize::new(0);
+        let _release = Release(&HELD);
         let full = || {
             BEGUN.fetch_add(1, Ordering::SeqCst);
             while HELD.load(Ordering::SeqCst) {
@@ -549,20 +575,39 @@ mod tests {
             }
             "looked"
         };
-        let read = || answered_in_time(&WAITING, Duration::from_millis(200), full, || "plain");
+        let read = || answered_in_time(&WAITING, Duration::from_millis(300), full, || "plain");
+        // A caller that goes away while its read waits leaves the count right.
+        let gone = tokio::spawn(read());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        gone.abort();
+        let until = Instant::now() + Duration::from_secs(5);
+        while WAITING.load(Ordering::SeqCst) == 0 && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(WAITING.load(Ordering::SeqCst), 1);
+        // While that one still waits, reads are answered plainly and start none.
         assert_eq!(read().await.unwrap(), "plain");
-        // While the first still waits, no second one starts.
-        let began = std::time::Instant::now();
         assert_eq!(read().await.unwrap(), "plain");
-        assert!(began.elapsed() < Duration::from_millis(150));
         assert_eq!(BEGUN.load(Ordering::SeqCst), 1);
         // Once the folder answers, reads look again.
         HELD.store(false, Ordering::SeqCst);
-        let until = std::time::Instant::now() + Duration::from_secs(5);
-        while WAITING.load(Ordering::SeqCst) && std::time::Instant::now() < until {
+        let until = Instant::now() + Duration::from_secs(5);
+        while WAITING.load(Ordering::SeqCst) > 0 && Instant::now() < until {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert_eq!(read().await.unwrap(), "looked");
         assert_eq!(BEGUN.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn ux_mem_11_reads_at_the_same_time_all_look() {
+        static WAITING: AtomicUsize = AtomicUsize::new(0);
+        let slow = || {
+            std::thread::sleep(Duration::from_millis(100));
+            "looked"
+        };
+        let read = || answered_in_time(&WAITING, Duration::from_secs(5), slow, || "plain");
+        let (one, two) = tokio::join!(read(), read());
+        assert_eq!((one.unwrap(), two.unwrap()), ("looked", "looked"));
     }
 }

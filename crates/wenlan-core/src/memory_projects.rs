@@ -18,6 +18,9 @@ pub struct MemoryProjects {
     /// Ledger rows, by key, whose folder was seen to belong to a repository
     /// or a Space, where the row does not say so yet.
     pub learned: Vec<(String, String)>,
+    /// Whether work folders were looked into. Without, the names are only
+    /// what is remembered: good to show, not to file memories by.
+    pub looked: bool,
 }
 
 impl MemoryProjects {
@@ -83,6 +86,7 @@ fn memory_projects_with(
     let mut out = MemoryProjects {
         noted: BTreeMap::new(),
         learned: Vec::new(),
+        looked: !looks.is_none(),
     };
     for row in rows {
         let (Decided::Point { id, .. } | Decided::Same { id }) = &row.decided else {

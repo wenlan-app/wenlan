@@ -76,6 +76,10 @@ impl Looks {
         self
     }
 
+    pub(crate) fn is_none(&self) -> bool {
+        self.none
+    }
+
     /// Whether a look at `path` would wait: its area gave no answer in time.
     /// Areas are the one or two folders below home; for a path outside the
     /// home given here (a memory noted under another home, a disk), the

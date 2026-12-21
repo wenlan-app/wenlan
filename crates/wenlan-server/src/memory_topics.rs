@@ -319,6 +319,13 @@ async fn memories_by_project(
         }
     }
     let of = memory_projects(db, rows).await?;
+    // Names read without a look at the work folders can differ from the real
+    // ones: nothing is sorted or filed by them.
+    if !of.looked {
+        return Err(ServerError::Conflict(
+            "Your work folders did not answer just now, so nothing was sorted; try again in a minute".into(),
+        ));
+    }
     let list = db
         .list_filtered_held_scoped(
             Some("memory"),
