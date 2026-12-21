@@ -3157,52 +3157,6 @@ fn add_page_window_totals(
     }
 }
 
-/// The line an ordinary tool reply carries when pages are waiting for steep,
-/// so the AI tool at work hears of them without being asked. A remote
-/// connection cannot steep, so it is only told who will.
-fn steep_waiting_text(total: u32, transport: &TransportMode) -> Option<String> {
-    let (count, it, them) = match total {
-        0 => return None,
-        1 => ("1 page is".to_string(), "it was", "it"),
-        n => (format!("{n} pages are"), "they were", "them"),
-    };
-    Some(match transport {
-        TransportMode::Stdio => format!(
-            "Steep: {count} waiting because what {it} written from changed. \
-             Bring {them} up to date with the `steep` tool (list, claim, commit), or tell \
-             the user that /wenlan steep (Codex: $wenlan steep) does it."
-        ),
-        TransportMode::Http => format!(
-            "Steep: {count} waiting because what {it} written from changed. \
-             A local AI tool or automatic steep brings {them} up to date."
-        ),
-    })
-}
-
-/// Fewest items of new material that earn a line on ordinary replies: one or
-/// two loose items are not worth a reminder on every capture.
-const STEEP_NEW_LINE_MIN: u32 = 3;
-
-/// The line an ordinary tool reply carries when material no page uses yet is
-/// waiting, so a new user's imports become pages without them knowing a
-/// command.
-fn steep_new_text(new_total: u32, transport: &TransportMode) -> Option<String> {
-    if new_total < STEEP_NEW_LINE_MIN {
-        return None;
-    }
-    Some(match transport {
-        TransportMode::Stdio => format!(
-            "Steep: {new_total} items (imported notes, chats, files, saved memories) are in \
-             no page yet. Write pages from them with the `steep` tool (new, claim_new, write), \
-             or tell the user that /wenlan steep (Codex: $wenlan steep) does it."
-        ),
-        TransportMode::Http => format!(
-            "Steep: {new_total} items are in no page yet. A local AI tool or automatic \
-             steep writes pages from them."
-        ),
-    })
-}
-
 /// For `read_page`: what to do about this page when it is waiting for steep.
 fn steep_page_hint(stale_reason: Option<&str>, transport: &TransportMode) -> Option<String> {
     let why = match stale_reason? {
@@ -4269,53 +4223,6 @@ impl WenlanMcpServer {
             .await
     }
 
-    /// How many pages in reach wait for steep, as one reply line. Best effort:
-    /// a failed count adds nothing to the reply it rides on.
-    async fn steep_waiting_line(
-        &self,
-        client: &WenlanClient,
-        space: Option<&str>,
-    ) -> Option<String> {
-        if self.agent_identity.team_member().is_some() {
-            return None;
-        }
-        let mut path = "/api/steep/worklist?limit=1".to_string();
-        if let Some(space) = space.filter(|space| !space.is_empty()) {
-            path.push_str(&format!("&space={}", url_encode_simple(space)));
-        }
-        let list = client
-            .get::<wenlan_types::SteepWorklistResponse>(&path)
-            .await
-            .ok()?;
-        let lines: Vec<String> = [
-            steep_new_text(list.new_total, &self.transport),
-            steep_waiting_text(list.total, &self.transport),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        (!lines.is_empty()).then(|| lines.join("\n"))
-    }
-
-    /// `output` with the steep line appended when pages are waiting.
-    async fn with_steep_line(
-        &self,
-        client: &WenlanClient,
-        space: Option<&str>,
-        mut output: String,
-    ) -> String {
-        if let Ok(Some(line)) = tokio::time::timeout(
-            OPTIONAL_LINE_DEADLINE,
-            self.steep_waiting_line(client, space),
-        )
-        .await
-        {
-            output.push_str("\n\n");
-            output.push_str(&line);
-        }
-        output
-    }
-
     /// The saved-in line for this conversation (UX-CHAT-7), if there is
     /// anything to say. The daemon decides when; this only relays. `page` is
     /// a page this call just changed, with its title when known. Best effort:
@@ -4433,10 +4340,7 @@ impl WenlanMcpServer {
             updated: req.supersedes.is_some(),
         });
 
-        // A capture that replaces a memory can leave notes waiting for steep.
-        let output = self
-            .with_steep_line(&client, space_arg.as_deref(), format_capture_success(&resp))
-            .await;
+        let output = format_capture_success(&resp);
         let output = self.with_saved_in_line(&client, output, None).await;
         Ok(CallToolResult::success(vec![ContentBlock::text(output)]))
     }
@@ -4704,10 +4608,6 @@ impl WenlanMcpServer {
                 output.push_str(&line);
             }
         }
-        let output = self
-            .with_steep_line(&client, req.space.as_deref(), output)
-            .await;
-
         Ok(CallToolResult::success(vec![ContentBlock::text(output)]))
     }
 
@@ -4888,10 +4788,7 @@ impl WenlanMcpServer {
         };
         let mut output = match response.state {
             wenlan_types::BriefReadState::SpaceNotResolved => output,
-            _ => {
-                self.with_steep_line(&client, response.space.as_deref(), output)
-                    .await
-            }
+            _ => output,
         };
         if let Some(getting_started) = response.getting_started.as_ref() {
             output.push_str(&format!("\n\n{}\n", getting_started_lines(getting_started)));
@@ -5947,7 +5844,6 @@ impl WenlanMcpServer {
                     msg.push('\n');
                     msg.push_str(PERSON_ASKED_RETRY_HINT);
                 }
-                let msg = self.with_steep_line(&client, None, msg).await;
                 let msg = self
                     .with_saved_in_line(
                         &client,
@@ -6028,7 +5924,6 @@ impl WenlanMcpServer {
                     });
                 }
                 let text = format_create_page_response(resp);
-                let text = self.with_steep_line(&client, None, text).await;
                 let text = self
                     .with_saved_in_line(
                         &client,
@@ -17988,44 +17883,6 @@ mod tests {
     // ===== Steep =====
 
     #[test]
-    fn new_material_line_waits_for_a_few_items_and_names_the_steep_command() {
-        assert_eq!(steep_new_text(0, &TransportMode::Stdio), None);
-        assert_eq!(steep_new_text(2, &TransportMode::Stdio), None);
-        let local = steep_new_text(45, &TransportMode::Stdio).unwrap();
-        assert!(local.starts_with("Steep: 45 items"), "{local}");
-        assert!(local.contains("in no page yet"), "{local}");
-        assert!(local.contains("/wenlan steep"), "{local}");
-        assert!(local.contains("claim_new"), "{local}");
-        let remote = steep_new_text(45, &TransportMode::Http).unwrap();
-        assert!(!remote.contains("claim_new"), "{remote}");
-        assert!(remote.contains("automatic steep"), "{remote}");
-    }
-
-    #[test]
-    fn steep_line_counts_waiting_notes_and_names_who_updates_them() {
-        assert_eq!(steep_waiting_text(0, &TransportMode::Stdio), None);
-        let one = steep_waiting_text(1, &TransportMode::Stdio).unwrap();
-        assert!(one.starts_with("Steep: 1 page is waiting"), "{one}");
-        assert!(
-            one.contains("because what it was written from changed"),
-            "{one}"
-        );
-        assert!(one.contains("Bring it up to date"), "{one}");
-        assert!(one.contains("`steep` tool"), "{one}");
-        let remote = steep_waiting_text(3, &TransportMode::Http).unwrap();
-        assert!(remote.starts_with("Steep: 3 pages are waiting"), "{remote}");
-        assert!(
-            remote.contains("because what they were written from changed"),
-            "{remote}"
-        );
-        assert!(
-            !remote.contains("`steep` tool"),
-            "a remote connection cannot steep: {remote}"
-        );
-        assert!(!remote.contains("upkeep") && !one.contains("upkeep"));
-    }
-
-    #[test]
     fn a_steep_refusal_tells_the_agent_why_and_a_lost_page_is_skipped() {
         let refused = steep_error_result(
             WenlanError::Api {
@@ -18061,7 +17918,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn capture_reply_carries_the_steep_count_only_when_notes_wait() {
+    async fn capture_reply_carries_no_steep_count() {
         use wiremock::matchers::{method, path, query_param};
         use wiremock::{Mock, MockServer, ResponseTemplate};
 
@@ -18099,25 +17956,13 @@ mod tests {
             .and(query_param("space", "work"))
             .and(query_param("limit", "1"))
             .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
-                "items": [], "total": 2
+                "items": [], "total": 52, "new_total": 501
             })))
-            .expect(1)
+            .expect(0)
             .mount(&mock)
             .await;
         let server = WenlanMcpServer::new(
             WenlanClient::new(mock.uri()),
-            TransportMode::Stdio,
-            "claude".into(),
-            None,
-        );
-        let text = text_of(&server.capture_impl(params()).await.unwrap());
-        assert!(text.contains("Steep: 2 pages are waiting"), "{text}");
-
-        // Nothing waiting, or the count failing, leaves the reply as it was.
-        let quiet = MockServer::start().await;
-        store().mount(&quiet).await;
-        let server = WenlanMcpServer::new(
-            WenlanClient::new(quiet.uri()),
             TransportMode::Stdio,
             "claude".into(),
             None,
