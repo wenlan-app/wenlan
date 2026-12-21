@@ -7,20 +7,26 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 type Probe = Arc<dyn Fn(&Path) + Send + Sync>;
 
+#[derive(Clone, Copy)]
 enum State {
-    /// A look is still waiting.
-    Waiting,
+    /// A look began then and has not come back: the only one for its area,
+    /// however many ask meanwhile.
+    Asking(Instant),
     Open(Instant),
 }
 
 static STATES: Mutex<BTreeMap<PathBuf, State>> = Mutex::new(BTreeMap::new());
 /// An area that answered is not asked again for this long.
 const OPEN_FOR: Duration = Duration::from_secs(60);
+
+fn states() -> std::sync::MutexGuard<'static, BTreeMap<PathBuf, State>> {
+    STATES.lock().unwrap_or_else(|e| e.into_inner())
+}
 
 pub(crate) struct Looks {
     home: Option<PathBuf>,
@@ -77,34 +83,39 @@ impl Looks {
     }
 
     fn ask(&self, area: &Path) -> bool {
-        let states = || STATES.lock().unwrap_or_else(|e| e.into_inner());
-        match states().get(area) {
-            Some(State::Waiting) => return true,
-            Some(State::Open(at)) if at.elapsed() < OPEN_FOR => return false,
-            _ => {}
+        let began = {
+            let mut all = states();
+            match all.get(area).copied() {
+                Some(State::Open(at)) if at.elapsed() < OPEN_FOR => return false,
+                Some(State::Asking(began)) => began,
+                _ => {
+                    let began = Instant::now();
+                    all.insert(area.to_path_buf(), State::Asking(began));
+                    let (probe, asked) = (self.probe.clone(), area.to_path_buf());
+                    let look = std::thread::Builder::new()
+                        .name("folder-look".into())
+                        .spawn(move || {
+                            probe(&asked);
+                            states().insert(asked, State::Open(Instant::now()));
+                        });
+                    if look.is_err() {
+                        // No look could start: not looked into, asked again next time.
+                        all.remove(area);
+                        return true;
+                    }
+                    began
+                }
+            }
+        };
+        // Wait for the one look, whoever began it, until its time is up.
+        loop {
+            if matches!(states().get(area), Some(State::Open(_))) {
+                return false;
+            }
+            if began.elapsed() >= self.limit {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(2));
         }
-        let (done, answer) = mpsc::channel();
-        let (probe, asked) = (self.probe.clone(), area.to_path_buf());
-        let look = std::thread::Builder::new()
-            .name("folder-look".into())
-            .spawn(move || {
-                probe(&asked);
-                STATES
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .insert(asked, State::Open(Instant::now()));
-                let _ = done.send(());
-            });
-        if look.is_err() {
-            return false;
-        }
-        if answer.recv_timeout(self.limit).is_ok() {
-            return false;
-        }
-        let mut states = states();
-        if !matches!(states.get(area), Some(State::Open(_))) {
-            states.insert(area.to_path_buf(), State::Waiting);
-        }
-        true
     }
 }

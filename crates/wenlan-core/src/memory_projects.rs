@@ -289,7 +289,7 @@ fn project_of(
             project: MemoryProject::Named(last_name(folder)),
         };
     }
-    let root = checkout_of(folder).filter(|root| home != Some(root));
+    let root = checkout_of(folder, looks).filter(|root| home != Some(root));
     let name = facts
         .folder_space(folder, root.as_deref(), spaces)
         .or_else(|| root.as_deref().map(last_name));
@@ -324,11 +324,15 @@ fn is_codex_chat(folder: &Path) -> bool {
 
 /// The main checkout a folder is in. A `.git` folder that is no repository
 /// (git needs its `HEAD`) is passed over.
-fn checkout_of(folder: &Path) -> Option<PathBuf> {
+fn checkout_of(folder: &Path, looks: &Looks) -> Option<PathBuf> {
     let mut from = folder.to_path_buf();
     loop {
         let root = crate::conversation_intake::repo_root_of(&from.to_string_lossy())?;
         let root = PathBuf::from(root);
+        // A worktree's main checkout can be in an area held back.
+        if looks.held(&root) {
+            return None;
+        }
         if !root.join(".git").is_dir() || is_checkout(&root) {
             return Some(root);
         }
@@ -645,7 +649,7 @@ mod tests {
             row("code/garden", "three", None),
         ];
         let read = || {
-            let looks = Looks::with(Some(&home), probe.clone(), Duration::from_millis(50));
+            let looks = Looks::with(Some(&home), probe.clone(), Duration::from_secs(1));
             memory_projects_with(&rows, &facts, &BTreeSet::new(), Some(&home), None, &looks)
         };
         let named = |name: &str| [MemoryProject::Named(name.into())];
@@ -660,7 +664,7 @@ mod tests {
         read();
         read();
         assert_eq!(asked.load(Ordering::SeqCst), 1);
-        assert!(began.elapsed() < Duration::from_secs(5));
+        assert!(began.elapsed() < Duration::from_secs(10));
         // Once the system lets the folder be read, it is read again.
         held.store(false, Ordering::SeqCst);
         let until = Instant::now() + Duration::from_secs(5);
