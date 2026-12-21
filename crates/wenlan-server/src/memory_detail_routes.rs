@@ -6,7 +6,9 @@ use axum::{
     extract::{Path, State},
     response::Json,
 };
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::RwLock;
 
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
@@ -212,28 +214,65 @@ pub(crate) async fn memory_projects(
     db: &wenlan_core::db::MemoryDB,
     rows: Vec<wenlan_core::db::ai_memory_import::LedgerRow>,
 ) -> Result<wenlan_core::memory_projects::MemoryProjects, ServerError> {
-    let spaces = db
+    let spaces: std::collections::BTreeSet<String> = db
         .list_spaces_without_private_counts()
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?
         .into_iter()
         .map(|space| space.name)
         .collect();
-    // Reads folders and files: not on the async thread.
-    tokio::task::spawn_blocking(move || {
-        let home = dirs::home_dir();
-        let codex =
-            wenlan_types::session_context::TranscriptRoots::from_env(home.clone()).codex_dir;
-        wenlan_core::memory_projects::memory_projects(
-            &rows,
-            &wenlan_core::db::derived_space::SpaceFacts::here(),
-            &spaces,
-            home.as_deref(),
-            codex.as_deref(),
-        )
-    })
-    .await
-    .map_err(|e| ServerError::Internal(e.to_string()))
+    let (rows, spaces) = (Arc::new(rows), Arc::new(spaces));
+    let read = move |looked: bool| {
+        let (rows, spaces) = (rows.clone(), spaces.clone());
+        move || {
+            let home = dirs::home_dir();
+            let codex =
+                wenlan_types::session_context::TranscriptRoots::from_env(home.clone()).codex_dir;
+            let read = match looked {
+                true => wenlan_core::memory_projects::memory_projects,
+                false => wenlan_core::memory_projects::memory_projects_unlooked,
+            };
+            read(
+                &rows,
+                &wenlan_core::db::derived_space::SpaceFacts::here(),
+                &spaces,
+                home.as_deref(),
+                codex.as_deref(),
+            )
+        }
+    };
+    static WAITING: AtomicBool = AtomicBool::new(false);
+    answered_in_time(&WAITING, FOLDER_LOOKS_LIMIT, read(true), read(false))
+        .await
+        .map_err(|e| ServerError::Internal(e.to_string()))
+}
+
+/// The folder looks of one read get this long. A cold read of a library of
+/// 4,700 memories took 1.4 s.
+const FOLDER_LOOKS_LIMIT: Duration = Duration::from_secs(5);
+
+/// `full`, unless it gives no answer in time: then `plain`, which must not
+/// wait on what held `full` up. While a `full` still waits, later calls go
+/// straight to `plain` and start no second one. Both read folders and files,
+/// so neither runs on the async thread.
+async fn answered_in_time<T: Send + 'static>(
+    waiting: &'static AtomicBool,
+    limit: Duration,
+    full: impl FnOnce() -> T + Send + 'static,
+    plain: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    if !waiting.swap(true, Ordering::SeqCst) {
+        let mut full = tokio::task::spawn_blocking(full);
+        if let Ok(answer) = tokio::time::timeout(limit, &mut full).await {
+            waiting.store(false, Ordering::SeqCst);
+            return answer;
+        }
+        tokio::spawn(async move {
+            let _ = full.await;
+            waiting.store(false, Ordering::SeqCst);
+        });
+    }
+    tokio::task::spawn_blocking(plain).await
 }
 
 /// A retired recap row, by the id the app's memory list hides it by.
@@ -492,4 +531,38 @@ pub async fn handle_get_memories_by_ids(
     Ok(Json(wenlan_types::responses::PinnedMemoriesResponse {
         memories,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn ux_mem_11_a_read_that_waits_on_a_folder_is_answered_without_looks() {
+        static WAITING: AtomicBool = AtomicBool::new(false);
+        static HELD: AtomicBool = AtomicBool::new(true);
+        static BEGUN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+        let full = || {
+            BEGUN.fetch_add(1, Ordering::SeqCst);
+            while HELD.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            "looked"
+        };
+        let read = || answered_in_time(&WAITING, Duration::from_millis(200), full, || "plain");
+        assert_eq!(read().await.unwrap(), "plain");
+        // While the first still waits, no second one starts.
+        let began = std::time::Instant::now();
+        assert_eq!(read().await.unwrap(), "plain");
+        assert!(began.elapsed() < Duration::from_millis(150));
+        assert_eq!(BEGUN.load(Ordering::SeqCst), 1);
+        // Once the folder answers, reads look again.
+        HELD.store(false, Ordering::SeqCst);
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        while WAITING.load(Ordering::SeqCst) && std::time::Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(read().await.unwrap(), "looked");
+        assert_eq!(BEGUN.load(Ordering::SeqCst), 2);
+    }
 }

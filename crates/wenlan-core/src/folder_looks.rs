@@ -37,6 +37,8 @@ pub(crate) struct Looks {
     limit: Duration,
     /// How many folders below the root count as areas, outside home.
     below_root: usize,
+    /// No folder is looked into at all.
+    none: bool,
     seen: RefCell<BTreeMap<PathBuf, bool>>,
 }
 
@@ -55,7 +57,16 @@ impl Looks {
             probe,
             limit,
             below_root: BELOW_ROOT,
+            none: false,
             seen: RefCell::default(),
+        }
+    }
+
+    /// Every folder counts as held back: nothing is looked into.
+    pub(crate) fn none() -> Self {
+        Self {
+            none: true,
+            ..Self::with(None, Arc::new(|_: &Path| {}), Duration::ZERO)
         }
     }
 
@@ -70,6 +81,9 @@ impl Looks {
     /// home given here (a memory noted under another home, a disk), the
     /// first folders below the root.
     pub(crate) fn held(&self, path: &Path) -> bool {
+        if self.none {
+            return true;
+        }
         let (base, folders) = match self.home.as_deref() {
             Some(home) if path.starts_with(home) => (home, 2),
             _ => match path.ancestors().last() {
