@@ -18,6 +18,9 @@ pub struct MemoryProjects {
     /// Ledger rows, by key, whose folder was seen to belong to a repository
     /// or a Space, where the row does not say so yet.
     pub learned: Vec<(String, String)>,
+    /// Whether work folders were looked into. Without, the names are only
+    /// what is remembered: good to show, not to file memories by.
+    pub looked: bool,
 }
 
 impl MemoryProjects {
@@ -45,6 +48,19 @@ pub fn memory_projects(
     memory_projects_with(rows, facts, spaces, home, codex, &Looks::here(home))
 }
 
+/// The same, with no look into any work folder: each memory keeps the
+/// project remembered for it, else what Codex remembers, else its folder's
+/// name. For when the looks themselves give no answer.
+pub fn memory_projects_unlooked(
+    rows: &[LedgerRow],
+    facts: &SpaceFacts,
+    spaces: &BTreeSet<String>,
+    home: Option<&Path>,
+    codex: Option<&Path>,
+) -> MemoryProjects {
+    memory_projects_with(rows, facts, spaces, home, codex, &Looks::none())
+}
+
 /// A folder the system holds back is not looked into: it keeps the project
 /// remembered for it, else its own name, and is looked at again later.
 fn memory_projects_with(
@@ -70,6 +86,7 @@ fn memory_projects_with(
     let mut out = MemoryProjects {
         noted: BTreeMap::new(),
         learned: Vec::new(),
+        looked: !looks.is_none(),
     };
     for row in rows {
         let (Decided::Point { id, .. } | Decided::Same { id }) = &row.decided else {
@@ -674,5 +691,39 @@ mod tests {
         let found = read();
         assert_eq!(projects(&found, "one"), named("shop"));
         assert_eq!(found.learned.len(), 2);
+    }
+
+    #[test]
+    fn ux_mem_11_without_looks_each_memory_keeps_what_is_remembered() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        std::fs::create_dir_all(home.join("code/garden/.git")).unwrap();
+        std::fs::write(home.join("code/garden/.git/HEAD"), "ref: refs/heads/main").unwrap();
+        std::fs::create_dir(home.join("code/garden/beds")).unwrap();
+        let facts = SpaceFacts::read(
+            &home.join("no-settings"),
+            &home.join("no-store"),
+            None,
+            Some(&home),
+        );
+        let row = |folder: &str, id: &str, project: Option<&str>| LedgerRow {
+            key: format!("codex\t{}\t{id}", home.join(folder).display()),
+            file: "file".into(),
+            decided: Decided::Same { id: id.into() },
+            gone: false,
+            project: project.map(str::to_string),
+        };
+        let rows = [
+            row("code/garden/beds", "one", Some("garden")),
+            row("code/garden/beds-two", "two", None),
+        ];
+        let found = memory_projects_unlooked(&rows, &facts, &BTreeSet::new(), Some(&home), None);
+        let named = |name: &str| [MemoryProject::Named(name.into())];
+        assert_eq!(projects(&found, "one"), named("garden"));
+        assert_eq!(projects(&found, "two"), named("beds-two"));
+        assert!(
+            found.learned.is_empty(),
+            "nothing is learned without a look"
+        );
     }
 }
