@@ -50,6 +50,7 @@ pub mod export;
 pub mod extract;
 pub mod faithfulness;
 pub mod folder_check;
+pub(crate) mod folder_looks;
 pub mod folder_read;
 pub mod home_bin;
 pub mod housekeeping;

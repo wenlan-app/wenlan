@@ -7,6 +7,7 @@ use crate::ai_memory_import::{
 };
 use crate::db::ai_memory_import::{Decided, LedgerRow};
 use crate::db::derived_space::SpaceFacts;
+use crate::folder_looks::Looks;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use wenlan_types::requests::MemoryProject;
@@ -41,7 +42,21 @@ pub fn memory_projects(
     home: Option<&Path>,
     codex: Option<&Path>,
 ) -> MemoryProjects {
+    memory_projects_with(rows, facts, spaces, home, codex, &Looks::here(home))
+}
+
+/// A folder the system holds back is not looked into: it keeps the project
+/// remembered for it, else its own name, and is looked at again later.
+fn memory_projects_with(
+    rows: &[LedgerRow],
+    facts: &SpaceFacts,
+    spaces: &BTreeSet<String>,
+    home: Option<&Path>,
+    codex: Option<&Path>,
+    looks: &Looks,
+) -> MemoryProjects {
     let known = facts.known_folders();
+    let gone = |folder: &Path| looks.held(folder) || !folder.exists();
     let place = |row: &LedgerRow| {
         let tool = key_tool(&row.key)?;
         Some((tool.as_str(), row.key.split('\t').nth(1)?.to_string()))
@@ -81,22 +96,22 @@ pub fn memory_projects(
                     } else {
                         let there = match several {
                             true => Vec::new(),
-                            false => standing_claude_folders(kept),
+                            false => standing_claude_folders(kept, looks),
                         };
                         let folder = match (there.as_slice(), remembered.get(&place)) {
                             ([folder], _) => Some(folder.clone()),
                             (_, Some(project)) => {
                                 return Found::other(MemoryProject::Named(project.clone()))
                             }
-                            ([], None) if !several => gone_claude_folder(kept),
+                            ([], None) if !several => gone_claude_folder(kept, looks),
                             _ => None,
                         };
                         // Read from a name that can stand for another folder
                         // too: shown, never remembered.
                         return match folder {
                             Some(folder) => {
-                                let found = project_of(&folder, facts, spaces, home);
-                                if found.guessed && !folder.exists() {
+                                let found = project_of(&folder, facts, spaces, home, looks);
+                                if found.guessed && gone(&folder) {
                                     if let Some(name) =
                                         codex_project(&mut codex_projects, codex, &folder)
                                     {
@@ -113,12 +128,12 @@ pub fn memory_projects(
                     }
                 }
             };
-            let found = project_of(&folder, facts, spaces, home);
+            let found = project_of(&folder, facts, spaces, home, looks);
             match remembered.get(&place) {
-                Some(project) if found.guessed && !folder.exists() => {
+                Some(project) if found.guessed && gone(&folder) => {
                     Found::other(MemoryProject::Named(project.clone()))
                 }
-                _ if found.guessed && !folder.exists() => {
+                _ if found.guessed && gone(&folder) => {
                     codex_project(&mut codex_projects, codex, &folder)
                         .map_or(found, |name| Found::other(MemoryProject::Named(name)))
                 }
@@ -192,11 +207,11 @@ fn name_in_home(kept: &Path) -> Option<(&Path, String)> {
 }
 
 /// Every folder that is there and that Claude Code would give this name.
-fn standing_claude_folders(kept: &Path) -> Vec<PathBuf> {
+fn standing_claude_folders(kept: &Path, looks: &Looks) -> Vec<PathBuf> {
     let mut found = Vec::new();
     match name_in_home(kept) {
         Some((home, rest)) if rest.is_empty() => found.push(home.to_path_buf()),
-        Some((home, rest)) => folders_called(home, &rest, &mut found),
+        Some((home, rest)) => folders_called(home, &rest, &mut found, looks),
         None => {}
     }
     found
@@ -204,17 +219,20 @@ fn standing_claude_folders(kept: &Path) -> Vec<PathBuf> {
 
 /// Not looked for inside a checkout or worktree: `app-web` is more likely a
 /// project that is gone than the folder `web` of `app`.
-fn folders_called(dir: &Path, name: &str, found: &mut Vec<PathBuf>) {
+fn folders_called(dir: &Path, name: &str, found: &mut Vec<PathBuf>, looks: &Looks) {
     for path in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = path.path();
         let Some(rest) = name.strip_prefix(&encoded(&path)) else {
             continue;
         };
+        if looks.held(&path) {
+            continue;
+        }
         if rest.is_empty() && path.is_dir() {
             found.push(path);
         } else if let Some(rest) = rest.strip_prefix('-') {
             if !is_checkout(&path) && !path.join(".git").is_file() {
-                folders_called(&path, rest, found);
+                folders_called(&path, rest, found, looks);
             }
         }
     }
@@ -222,7 +240,7 @@ fn folders_called(dir: &Path, name: &str, found: &mut Vec<PathBuf>) {
 
 /// A project folder that is gone, told apart only from a folder in home that
 /// holds projects.
-fn gone_claude_folder(kept: &Path) -> Option<PathBuf> {
+fn gone_claude_folder(kept: &Path, looks: &Looks) -> Option<PathBuf> {
     let (home, rest) = name_in_home(kept)?;
     let parent = std::fs::read_dir(home)
         .into_iter()
@@ -232,6 +250,7 @@ fn gone_claude_folder(kept: &Path) -> Option<PathBuf> {
         .find(|parent| {
             rest.strip_prefix(&encoded(parent))
                 .is_some_and(|rest| rest.starts_with('-'))
+                && !looks.held(parent)
                 && !is_checkout(parent)
                 && only_holds_projects(parent)
         });
@@ -254,6 +273,7 @@ fn project_of(
     facts: &SpaceFacts,
     spaces: &BTreeSet<String>,
     home: Option<&Path>,
+    looks: &Looks,
 ) -> Found {
     // First: what needs no look at the folder itself.
     if is_codex_chat(folder) && facts.mapped_space(folder).is_none() {
@@ -262,7 +282,14 @@ fn project_of(
     if home == Some(folder) {
         return Found::other(MemoryProject::NoProject);
     }
-    let root = checkout_of(folder).filter(|root| home != Some(root));
+    if looks.held(folder) {
+        return Found {
+            lasting: false,
+            guessed: true,
+            project: MemoryProject::Named(last_name(folder)),
+        };
+    }
+    let root = checkout_of(folder, looks).filter(|root| home != Some(root));
     let name = facts
         .folder_space(folder, root.as_deref(), spaces)
         .or_else(|| root.as_deref().map(last_name));
@@ -297,11 +324,15 @@ fn is_codex_chat(folder: &Path) -> bool {
 
 /// The main checkout a folder is in. A `.git` folder that is no repository
 /// (git needs its `HEAD`) is passed over.
-fn checkout_of(folder: &Path) -> Option<PathBuf> {
+fn checkout_of(folder: &Path, looks: &Looks) -> Option<PathBuf> {
     let mut from = folder.to_path_buf();
     loop {
         let root = crate::conversation_intake::repo_root_of(&from.to_string_lossy())?;
         let root = PathBuf::from(root);
+        // A worktree's main checkout can be in an area held back.
+        if looks.held(&root) {
+            return None;
+        }
         if !root.join(".git").is_dir() || is_checkout(&root) {
             return Some(root);
         }
@@ -568,5 +599,80 @@ mod tests {
                 [MemoryProject::Named("gone-fix".into())]
             );
         }
+    }
+
+    #[test]
+    fn ux_mem_11_a_folder_held_back_keeps_its_name_and_holds_nobody() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        use std::sync::Arc;
+        use std::time::{Duration, Instant};
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        // A checkout in an area the system holds back, and one beside it.
+        for folder in ["Papers/shop", "code/garden"] {
+            std::fs::create_dir_all(home.join(folder).join(".git")).unwrap();
+            std::fs::write(home.join(folder).join(".git/HEAD"), "ref: refs/heads/main").unwrap();
+        }
+        std::fs::create_dir(home.join("Papers/shop/docs")).unwrap();
+        let (held, asked) = (
+            Arc::new(AtomicBool::new(true)),
+            Arc::new(AtomicUsize::new(0)),
+        );
+        let probe = {
+            let (held, asked, area) = (held.clone(), asked.clone(), home.join("Papers"));
+            move |path: &Path| {
+                if path == area {
+                    asked.fetch_add(1, Ordering::SeqCst);
+                    while held.load(Ordering::SeqCst) {
+                        std::thread::sleep(Duration::from_millis(5));
+                    }
+                }
+            }
+        };
+        let probe: Arc<dyn Fn(&Path) + Send + Sync> = Arc::new(probe);
+        let facts = SpaceFacts::read(
+            &home.join("no-settings"),
+            &home.join("no-store"),
+            None,
+            Some(&home),
+        );
+        let row = |folder: &str, id: &str, project: Option<&str>| LedgerRow {
+            key: format!("codex\t{}\t{id}", home.join(folder).display()),
+            file: "file".into(),
+            decided: Decided::Same { id: id.into() },
+            gone: false,
+            project: project.map(str::to_string),
+        };
+        let rows = [
+            row("Papers/shop/docs", "one", None),
+            row("Papers/shop-old", "two", Some("shop")),
+            row("code/garden", "three", None),
+        ];
+        let read = || {
+            let looks = Looks::with(Some(&home), probe.clone(), Duration::from_secs(1));
+            memory_projects_with(&rows, &facts, &BTreeSet::new(), Some(&home), None, &looks)
+        };
+        let named = |name: &str| [MemoryProject::Named(name.into())];
+        let began = Instant::now();
+        let found = read();
+        // Its own name, or the project remembered for it; never learned.
+        assert_eq!(projects(&found, "one"), named("docs"));
+        assert_eq!(projects(&found, "two"), named("shop"));
+        assert_eq!(projects(&found, "three"), named("garden"));
+        assert_eq!(found.learned.len(), 1, "only the folder that answered");
+        // While the look still waits, the next reads start no look of their own.
+        read();
+        read();
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert!(began.elapsed() < Duration::from_secs(10));
+        // Once the system lets the folder be read, it is read again.
+        held.store(false, Ordering::SeqCst);
+        let until = Instant::now() + Duration::from_secs(5);
+        while projects(&read(), "one") != named("shop") && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        let found = read();
+        assert_eq!(projects(&found, "one"), named("shop"));
+        assert_eq!(found.learned.len(), 2);
     }
 }
