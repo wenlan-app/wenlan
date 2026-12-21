@@ -14,6 +14,7 @@
 // **Keep in sync with `crates/origin-core/src/db.rs::KNOWN_CLIENTS`.**
 
 import type { AgentConnection } from "./tauri";
+import { i18n } from "../i18n";
 
 interface ClientNames {
   /** Broad product label used for provenance and connection surfaces. */
@@ -109,6 +110,10 @@ export function resolveAgentDisplayName(
     if (match?.display_name) {
       return match.display_name;
     }
+  }
+
+  if (/^(origin(?:-.+)?|doc-enrich|post[_-]ingest|steep|wenlan|wenlan-app)$/u.test(normalized)) {
+    return i18n.t("team.changes.wenlan");
   }
 
   // 2. Built-in registry.
@@ -222,6 +227,7 @@ export function toolFamilyOf(agent: { name: string; agent_type: string }): strin
   // The setup probe deliberately stays outside Wenlan's own family even
   // though `wenlan` is a known display-name key.
   if (name === "wenlan-setup") return "wenlan-setup";
+  if (/^(origin(?:-.+)?|doc-enrich|post[_-]ingest|steep|wenlan(?:-app)?)$/u.test(name)) return "wenlan";
 
   // (b) exact canonical ID in the registry.
   if (name in KNOWN_CLIENT_DISPLAY_NAMES) return aliasFamily(name);

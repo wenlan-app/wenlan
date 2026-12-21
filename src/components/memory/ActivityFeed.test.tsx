@@ -384,6 +384,29 @@ describe("ActivityFeed i18n", () => {
     expect(labels.filter((l) => l === "Codex")).toHaveLength(1);
   });
 
+  it("deduplicates agent filter entries by tool family and filters every family row", async () => {
+    await i18n.changeLanguage("en");
+    activityMock.mockResolvedValue([
+      activity({ id: 1, agent_name: "codex", action: "store" }),
+      activity({ id: 2, agent_name: "codex-mcp-client", action: "search" }),
+      activity({ id: 3, agent_name: "chatgpt", action: "read" }),
+      activity({ id: 4, agent_name: "openai-mcp", action: "forget" }),
+      activity({ id: 5, agent_name: "cursor", action: "page_create" }),
+      activity({ id: 6, agent_name: "cursor-vscode", action: "page_grow" }),
+    ]);
+
+    renderActivityFeed();
+
+    const select = await screen.findByRole("combobox", { name: "Agent" });
+    const labels = Array.from(select.querySelectorAll("option")).map((o) => o.textContent);
+    expect(labels.filter((label) => ["Codex", "ChatGPT", "Cursor", "ChatGPT / Codex", "Codex MCP Client", "Cursor VS Code"].includes(label ?? "")).sort())
+      .toEqual(["ChatGPT", "Codex", "Cursor"]);
+    await userEvent.selectOptions(select, "codex");
+    expect(await screen.findByText(/stored a memory/i)).toBeInTheDocument();
+    expect(screen.getByText(/searched your memory/i)).toBeInTheDocument();
+    expect(screen.queryByText(/read your memory/i)).not.toBeInTheDocument();
+  });
+
   it("names a page attach and any unknown kind in plain words, never the raw key", async () => {
     activityMock.mockResolvedValue([
       activity({ id: 1, action: "page_attach" }),

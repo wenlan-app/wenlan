@@ -10,7 +10,7 @@ import {
   listAgents,
   type AgentActivityItem,
 } from "../../lib/tauri";
-import { resolveAgentDisplayName } from "../../lib/agents";
+import { resolveAgentActionName, resolveAgentDisplayName, toolFamilyOf } from "../../lib/agents";
 import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
 import ActivityNow from "./activity/ActivityNow";
@@ -528,7 +528,8 @@ export default function ActivityFeed({
     // ("codex", "codex-mcp-client") share one entry and add their counts.
     const byTool = new Map<string, { name: string; count: number; best: number }>();
     for (const [name, count] of counts) {
-      const key = resolveAgentDisplayName(name, connectedAgents).trim().toLowerCase();
+      const connection = connectedAgents.find((agent) => agent.name === name);
+      const key = toolFamilyOf({ name, agent_type: connection?.agent_type ?? "" });
       const seen = byTool.get(key);
       if (!seen) byTool.set(key, { name, count, best: count });
       else {
@@ -546,7 +547,10 @@ export default function ActivityFeed({
         if (b.count !== a.count) return b.count - a.count;
         return a.name.localeCompare(b.name);
       })
-      .map(({ name }) => name);
+      .map(({ name }) => {
+        const connection = connectedAgents.find((agent) => agent.name === name);
+        return toolFamilyOf({ name, agent_type: connection?.agent_type ?? "" });
+      });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activities, connectedAgents]);
 
@@ -574,10 +578,11 @@ export default function ActivityFeed({
     }
   }, [actionFilter, actions]);
 
-  const sameTool = (a: string, b: string) =>
-    a === b ||
-    resolveAgentDisplayName(a, connectedAgents).trim().toLowerCase() ===
-      resolveAgentDisplayName(b, connectedAgents).trim().toLowerCase();
+  const sameTool = (a: string, b: string) => {
+    const agentType = (name: string) => connectedAgents.find((agent) => agent.name === name)?.agent_type ?? "";
+    return toolFamilyOf({ name: a, agent_type: agentType(a) }) ===
+      toolFamilyOf({ name: b, agent_type: agentType(b) });
+  };
 
   const visibleActivities = activities.filter((a) => {
     if (agentFilter && !sameTool(a.agent_name, agentFilter)) return false;
@@ -737,7 +742,7 @@ export default function ActivityFeed({
               label={t("activity.filters.agent")}
               items={agents}
               selected={agentFilter}
-              renderLabel={(id) => resolveAgentDisplayName(id, connectedAgents)}
+              renderLabel={(id) => resolveAgentActionName(id, connectedAgents)}
               onSelect={setAgentFilter}
             />
           )}

@@ -741,6 +741,24 @@ describe("Main search", () => {
     expect(screen.getByTestId("page-detail")).toHaveAttribute("data-page-id", "page-recovery");
   });
 
+  it("opens the first page result when Enter is pressed in search", async () => {
+    vi.mocked(searchPages).mockResolvedValue([{
+      id: "page-recovery", title: "Recovery", domain: "Wenlan", summary: null,
+      content: `${"Introduction. ".repeat(30)}Rollback preserves the original source.`,
+    } as Page]);
+    useSearchMock.mockImplementation(() => {
+      const [query, setQuery] = useState("rollback");
+      setSearchQueryMock.mockImplementation(setQuery);
+      return { query, setQuery: setSearchQueryMock, debouncedQuery: query, results: [] };
+    });
+    const user = userEvent.setup();
+    renderMain();
+    await user.click(screen.getByRole("button", { name: i18n.t("main.searchButton") }));
+    await screen.findByRole("button", { name: /Recovery.*Rollback preserves the original source/ });
+    await user.keyboard("{Enter}");
+    expect(screen.getByTestId("page-detail")).toHaveAttribute("data-page-id", "page-recovery");
+  });
+
   it("keeps the Wiki directory inside the workspace instead of the header", () => {
     renderMain();
     expect(screen.getByTestId("wiki-workspace")).toBeInTheDocument();

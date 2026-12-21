@@ -132,6 +132,16 @@ export function SearchModal({
             aria-label={t("main.searchButton")}
             autoComplete="off"
             data-wenlan-search-input
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || loading) return;
+              const firstResult = dialogRef.current?.querySelector<HTMLButtonElement>(
+                ".search-modal-results .search-recent-button:not(:disabled), .search-modal-results .search-result-button:not(:disabled)",
+              );
+              if (firstResult) {
+                event.preventDefault();
+                firstResult.click();
+              }
+            }}
             onChange={(event) => onQueryChange(event.target.value)}
             placeholder={placeholder}
             ref={inputRef}
