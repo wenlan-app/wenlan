@@ -2,6 +2,7 @@
 import { describe, expect, it } from "vitest";
 import { i18n } from "../i18n";
 import {
+  WENLAN_WORKER_IDS,
   clientTypeFamily,
   familyDisplayName,
   resolveAgentActionName,
@@ -25,9 +26,11 @@ describe("resolveAgentDisplayName", () => {
   });
 
   it("shows Wenlan's localized name for its own background identities", async () => {
+    // The same entries as WENLAN_WORKERS in the terminal's activity command.
+    expect([...WENLAN_WORKER_IDS]).toEqual(["wenlan", "wenlan-app", "origin", "daemon", "auto", "steep", "refinery", "distill", "re_distill", "re-distill", "page_growth", "page-growth", "doc-enrich", "post_ingest", "post-ingest"]);
     for (const [locale, expected] of [["en", "Wenlan"], ["zh-Hant", "文瀾"]] as const) {
       await i18n.changeLanguage(locale);
-      for (const id of ["origin", "origin-old", "origin-legacy-worker", "doc-enrich", "post_ingest", "post-ingest", "steep", "wenlan", "wenlan-app"]) {
+      for (const id of [...WENLAN_WORKER_IDS, "origin-old", "origin-legacy-worker"]) {
         expect(resolveAgentDisplayName(id)).toBe(expected);
         expect(toolFamilyOf({ name: id, agent_type: "" })).toBe("wenlan");
       }

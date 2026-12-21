@@ -754,7 +754,17 @@ describe("Main search", () => {
     const user = userEvent.setup();
     renderMain();
     await user.click(screen.getByRole("button", { name: i18n.t("main.searchButton") }));
+    const input = await screen.findByRole("textbox", { name: i18n.t("main.searchButton") });
+    const opened = () => screen.queryByTestId("page-detail")?.getAttribute("data-page-id") === "page-recovery";
+    // An empty box: Enter does nothing.
+    await user.clear(input);
+    await user.keyboard("{Enter}");
+    expect(opened()).toBe(false);
+    await user.type(input, "rollback");
     await screen.findByRole("button", { name: /Recovery.*Rollback preserves the original source/ });
+    // Enter that confirms an input-method candidate is not a search Enter.
+    fireEvent.keyDown(input, { key: "Enter", keyCode: 229, isComposing: true });
+    expect(opened()).toBe(false);
     await user.keyboard("{Enter}");
     expect(screen.getByTestId("page-detail")).toHaveAttribute("data-page-id", "page-recovery");
   });
