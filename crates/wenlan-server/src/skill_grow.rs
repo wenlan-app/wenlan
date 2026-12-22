@@ -3902,9 +3902,6 @@ async fn apply_space_lines_by_wenlan(
     let Some(page_id) = state.rules_page_id.as_deref() else {
         return;
     };
-    if !wenlan_core::rulesync_personal::enabled() {
-        return;
-    }
     let result = async {
         if !crate::rulesync_routes::personal_rules::page_rules_merged()? {
             return Ok(());
@@ -3944,96 +3941,6 @@ async fn apply_space_lines_by_wenlan(
     if let Err(error) = result {
         tracing::debug!(%error, "[rules] Space lines wait for the next night");
     }
-}
-
-/// Shared lines Wenlan itself sent from this Space's rules page whose line
-/// is no longer on the page: the night's upkeep dropped it, so it stops
-/// reaching the tools too, as one change with Undo (UX-SKILL-51). A line the
-/// person made theirs stays, and so does one whose take-out is still waiting
-/// or was undone.
-async fn take_out_lines_gone_from_page(
-    db: &MemoryDB,
-    page_root: Option<&Path>,
-    state: &SpaceRulesState,
-) {
-    use crate::rulesync_routes::personal_rules::applied;
-    let Some(page_id) = state.rules_page_id.as_deref() else {
-        return;
-    };
-    if !wenlan_core::rulesync_personal::enabled() {
-        return;
-    }
-    let result = async {
-        let Some(merged) = crate::rulesync_routes::personal_rules::merged_page_rules()? else {
-            return Ok(());
-        };
-        // Only a line whose mark is gone from the page: a read that fails
-        // takes nothing out.
-        let Some(page) = db.get_page(page_id).await? else {
-            return Ok(());
-        };
-        let settled = applied::page_dropped_settled()
-            .map_err(crate::rulesync_routes::personal_rules::server_error)?;
-        let lines: Vec<_> = gone_from_page(&merged, page_id, &page.content)
-            .into_iter()
-            .filter(|line| line.rule_id.as_ref().is_none_or(|id| !settled.contains(id)))
-            .collect();
-        if lines.is_empty() {
-            return Ok(());
-        }
-        let generated = crate::rulesync_routes::personal_rules::library_within(
-            crate::rulesync_routes::personal_rules::LIBRARY_WAIT,
-            ToolFileLines::read(db, page_root),
-        )
-        .await?;
-        applied::apply_by_wenlan_with(
-            generated,
-            applied::AutoRequest {
-                caller: wenlan_core::rule_auto::AutoCaller::SpaceNight,
-                target: wenlan_core::rule_auto::AutoTarget::Shared,
-                op: wenlan_core::rule_auto::AutoOp::Remove,
-                lines,
-                waiting_id: None,
-                snapshot: Default::default(),
-            },
-        )
-        .await
-        .map(|_| ())
-    }
-    .await;
-    if let Err(error) = result {
-        tracing::debug!(%error, "[rules] lines gone from a Space page wait for the next night");
-    }
-}
-
-/// The shared lines Wenlan sent from `page_id` whose line, known by its
-/// `wenlan-rule` mark, the page's `content` no longer has.
-fn gone_from_page(
-    merged: &[(String, wenlan_types::personal_rules::PersonalRulePageOrigin)],
-    page_id: &str,
-    content: &str,
-) -> Vec<wenlan_core::rule_auto::AutoLine> {
-    merged
-        .iter()
-        .filter(|(_, origin)| {
-            origin.location.page_id.as_deref() == Some(page_id)
-                && origin.confirmer == "wenlan"
-                && origin.author.is_none()
-                && !origin.rule_id.is_empty()
-                && !content.contains(&format!("<!-- wenlan-rule:{} -->", origin.rule_id))
-        })
-        .map(|(text, origin)| wenlan_core::rule_auto::AutoLine {
-            text: text.clone(),
-            page_id: origin.location.page_id.clone(),
-            line: origin.location.line,
-            rule_id: Some(origin.rule_id.clone()),
-            wenlan_worded: false,
-            person_made: false,
-            source_text: String::new(),
-            memory_ids: Vec::new(),
-            session_ids: Vec::new(),
-        })
-        .collect()
 }
 
 /// A Space nobody looked at, accepted under the library's one yes. Its page
@@ -4496,14 +4403,6 @@ async fn refresh_unlocked(
         }
         report.spaces_considered += 1;
         let previous = states.get(&space.id).cloned();
-        // Every night, before anything can skip this Space: a line an
-        // earlier night took off its page stops reaching the tools too.
-        if let Some(state) = previous
-            .as_ref()
-            .filter(|state| state.status == SpaceRulesStatus::Accepted)
-        {
-            take_out_lines_gone_from_page(&db, page_root.as_deref(), state).await;
-        }
         if previous.as_ref().is_some_and(|state| {
             matches!(
                 state.status,

@@ -790,9 +790,6 @@ pub enum AppliedChangeFrom {
     /// The weekly pass: what went wrong more than once, added to a rule
     /// read when needed. Said without a number.
     WeeklyLessons,
-    /// Lines Wenlan sent from a Space's page that the page no longer has:
-    /// `Wenlan stopped sending N rules no longer on your pages`.
-    PageDropped,
 }
 
 impl AppliedChangeFrom {
@@ -804,7 +801,7 @@ impl AppliedChangeFrom {
     /// line says how many.
     pub fn weekly_line(&self) -> Option<&'static str> {
         match self {
-            Self::Pages | Self::PageDropped => None,
+            Self::Pages => None,
             Self::WeeklyPreferences => {
                 Some("Added to your rules: what you told your tools more than once")
             }

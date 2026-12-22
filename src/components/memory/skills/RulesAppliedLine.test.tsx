@@ -56,12 +56,6 @@ describe("rules applied line", () => {
     expect(api.undo).toHaveBeenNthCalledWith(2, "c4");
   });
 
-  it("a line gone from its page says so, on its own line, not that the words weren't theirs", () => {
-    renderLine([out, { id: "c5", kind: "taken_out", from: "page_dropped", count: 2, at: 4 }]);
-    expect(screen.getByText("Wenlan stopped sending 2 rules no longer on your pages")).toBeTruthy();
-    expect(screen.getByText("Wenlan stopped sending 1 rule that wasn't your own words")).toBeTruthy();
-  });
-
   it("is told once: gone on the next visit, back with its Undo from a tile's not-sent tag", async () => {
     renderLine([out]).unmount();
     const { container } = renderLine([out]);

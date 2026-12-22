@@ -70,7 +70,6 @@ impl AutoUpdate {
                     ..change.clone()
                 };
                 let (texts, memories) = went.remembered();
-                let was_waiting = change.state == AutoState::Waiting;
                 change.state = AutoState::Undone;
                 // Only the undo of an addition says "do not add this
                 // again". Putting back what was taken out remembers
@@ -78,19 +77,6 @@ impl AutoUpdate {
                 if change.op == AutoOp::Add {
                     manifest.auto_undone.extend(texts);
                     manifest.auto_undone.extend(memories);
-                }
-                // A take-out of lines their page dropped that never got
-                // written leaves them Wenlan's: remember them, so the night
-                // does not take them out again. Once written, Undo puts them
-                // back as the person's, which no night takes out.
-                if was_waiting && change.is_page_dropped() {
-                    manifest.auto_undone.extend(
-                        change
-                            .lines
-                            .iter()
-                            .filter_map(|line| line.rule_id.as_deref())
-                            .map(rule_auto::page_dropped_key),
-                    );
                 }
             }
         }
@@ -1303,42 +1289,12 @@ fn kind_of(change: &AutoChange) -> AppliedChangeKind {
     }
 }
 
-const PAGE_DROPPED_PREFIX: &str = "page-dropped:";
-
-/// Rule ids the night's take-out of lines gone from their page must leave
-/// alone: one still waiting to be written, so it is not filed again, and one
-/// whose take-out the person undid.
-pub(crate) fn page_dropped_settled() -> Result<BTreeSet<String>> {
-    Ok(data_only_setup()
-        .load_if_present()?
-        .map(|manifest| page_dropped_settled_in(&manifest))
-        .unwrap_or_default())
-}
-
-pub(super) fn page_dropped_settled_in(manifest: &Manifest) -> BTreeSet<String> {
-    let mut settled: BTreeSet<String> = manifest
-        .auto_changes
-        .iter()
-        .filter(|change| change.is_page_dropped() && change.state != AutoState::Applied)
-        .flat_map(|change| change.lines.iter().filter_map(|line| line.rule_id.clone()))
-        .collect();
-    settled.extend(
-        manifest
-            .auto_undone
-            .iter()
-            .filter_map(|key| key.strip_prefix(PAGE_DROPPED_PREFIX))
-            .map(str::to_string),
-    );
-    settled
-}
-
 fn from_of(change: &AutoChange) -> AppliedChangeFrom {
     match (change.caller, &change.target) {
         (AutoCaller::WeeklyRetro, AutoTarget::ReadWhenNeeded { .. }) => {
             AppliedChangeFrom::WeeklyLessons
         }
         (AutoCaller::WeeklyRetro, _) => AppliedChangeFrom::WeeklyPreferences,
-        _ if change.is_page_dropped() => AppliedChangeFrom::PageDropped,
         _ => AppliedChangeFrom::Pages,
     }
 }
@@ -1386,7 +1342,6 @@ pub(in crate::rulesync_routes) fn changes_of(manifest: &Manifest) -> AppliedChan
     let (memories, texts): (Vec<_>, Vec<_>) = manifest
         .auto_undone
         .iter()
-        .filter(|entry| !entry.starts_with(PAGE_DROPPED_PREFIX))
         .cloned()
         .partition(|entry| entry.starts_with("preference:") || entry.starts_with("lesson:"));
     AppliedChanges {

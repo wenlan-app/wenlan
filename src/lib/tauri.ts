@@ -1489,7 +1489,7 @@ export interface AppliedChangeLine {
   /** For `changed`: the AI app or tool that changed the rules, by its own name. */
   by?: string;
   /** Where the change came from. The weekly kinds are said without a number (UX-SKILL-54). */
-  from?: "weekly_preferences" | "weekly_lessons" | "page_dropped";
+  from?: "weekly_preferences" | "weekly_lessons";
   count: number;
   /** Seconds since 1970. */
   at: number;
