@@ -10,7 +10,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-type Probe = Arc<dyn Fn(&Path) + Send + Sync>;
+/// Looks into a folder. `false`: the system gave the look up with no answer,
+/// so the folder is still held back.
+type Probe = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
 
 #[derive(Clone, Copy)]
 enum State {
@@ -46,7 +48,12 @@ impl Looks {
     /// One second for an area to answer.
     pub(crate) fn here(home: Option<&Path>) -> Self {
         let probe = |area: &Path| {
-            let _ = std::fs::read_dir(area).map(|mut entries| entries.next().is_some());
+            let first = std::fs::read_dir(area)
+                .and_then(|mut entries| entries.next().transpose().map(|_| ()));
+            // macOS ends a look at a folder it holds back with "interrupted"
+            // after some seconds, and opening a file in it would be tried
+            // again with no end. Any other error is an answer.
+            !matches!(first, Err(error) if error.kind() == std::io::ErrorKind::Interrupted)
         };
         Self::with(home, Arc::new(probe), Duration::from_secs(1))
     }
@@ -66,7 +73,7 @@ impl Looks {
     pub(crate) fn none() -> Self {
         Self {
             none: true,
-            ..Self::with(None, Arc::new(|_: &Path| {}), Duration::ZERO)
+            ..Self::with(None, Arc::new(|_: &Path| true), Duration::ZERO)
         }
     }
 
@@ -127,8 +134,12 @@ impl Looks {
                     let look = std::thread::Builder::new()
                         .name("folder-look".into())
                         .spawn(move || {
-                            probe(&asked);
-                            states().insert(asked, State::Open(Instant::now()));
+                            if probe(&asked) {
+                                states().insert(asked, State::Open(Instant::now()));
+                            } else {
+                                // Asked again at the next read.
+                                states().remove(&asked);
+                            }
                         });
                     if look.is_err() {
                         // No look could start: not looked into, asked again next time.
@@ -168,6 +179,7 @@ mod tests {
                 while path == area && waiting.load(Ordering::SeqCst) {
                     std::thread::sleep(Duration::from_millis(5));
                 }
+                true
             }
         };
         // A daemon run with a stand-in home, reading folders of the real one.
@@ -178,5 +190,26 @@ mod tests {
         assert!(!looks.held(&real.join("code/garden")));
         assert!(!looks.held(&stand_in.join("code")));
         waiting.store(false, Ordering::SeqCst);
+    }
+
+    /// macOS gives up a look at `~/Documents` after some seconds while its
+    /// question waits. That is no answer: looking in then never came back.
+    #[test]
+    fn ux_mem_11_a_look_the_system_gave_up_leaves_the_folder_held() {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = tmp.path().canonicalize().unwrap();
+        let allowed = Arc::new(AtomicBool::new(false));
+        let probe: Probe = {
+            let allowed = allowed.clone();
+            Arc::new(move |_: &Path| allowed.load(Ordering::SeqCst))
+        };
+        let held = || {
+            Looks::with(Some(&home), probe.clone(), Duration::from_millis(50))
+                .held(&home.join("Documents/shop"))
+        };
+        assert!(held());
+        assert!(held(), "an interrupted look must not count as an answer");
+        allowed.store(true, Ordering::SeqCst);
+        assert!(!held(), "it is asked again and read once allowed");
     }
 }

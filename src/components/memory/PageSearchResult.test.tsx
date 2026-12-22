@@ -89,4 +89,9 @@ describe("page search previews", () => {
     const row = screen.getByRole("button", { name: "New page" });
     expect(row.children).toHaveLength(1);
   });
+
+  it("starts the excerpt after a heading that repeats the title", () => {
+    render(<PageSearchResult page={{ title: "Compost (section_h1)", summary: null, content: "# Compost\n\nTurn it weekly." } as Page} query="weekly" onClick={vi.fn()} />);
+    expect(screen.getByText(/Turn it/)).toHaveTextContent(/^Turn it weekly\.$/);
+  });
 });

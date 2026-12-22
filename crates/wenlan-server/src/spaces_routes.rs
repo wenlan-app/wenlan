@@ -574,8 +574,12 @@ fn forget_team_access(scope: &wenlan_core::shared_space::Scope) -> Result<(), Se
 pub async fn handle_shared_sync(
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(name): Path<String>,
+    headers: axum::http::HeaderMap,
     Json(req): Json<wenlan_types::shared_space::SharedSyncRequest>,
 ) -> Result<Json<wenlan_types::shared_space::SharedSyncCounts>, ServerError> {
+    if req.host.is_some() {
+        crate::team_routes::joining_person(&headers)?;
+    }
     shared_sync(&state, wenlan_core::shared_space::Scope::Space(name), req).await
 }
 

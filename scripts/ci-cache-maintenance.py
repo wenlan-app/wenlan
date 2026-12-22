@@ -21,8 +21,14 @@ DEFAULT_PROTECTED_PREFIXES = ("fastembed-bge-base-en-v1.5-q-v3-portable",)
 # os.type(): Windows_NT, Darwin). Windows and macOS tests read their build
 # cache only when native code changes, so it is often the least recently used
 # entry, and a cold Windows build takes longer than PRs and the queue allow
-# (2026-12-16: PR 1750 timed out twice after it was evicted).
-KEEP_NEWEST_PREFIXES = ("v0-rust-test-Windows_NT-", "v0-rust-test-Darwin-")
+# (2026-12-16: PR 1750 timed out twice after it was evicted). The Windows
+# release build is read only by release checks, so it went the same way: 11 of
+# 16 release-preflight runs sampled up to 2026-12-21 started without it.
+KEEP_NEWEST_PREFIXES = (
+    "v0-rust-test-Windows_NT-",
+    "v0-rust-test-Darwin-",
+    "v0-rust-release-v4-x86_64-pc-windows-msvc-",
+)
 
 
 class MaintenanceError(RuntimeError):

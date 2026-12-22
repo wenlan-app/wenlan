@@ -137,4 +137,4 @@ case "${path_bin}" in
 esac
 
 # wenlan-mcp-pin: kept in lockstep by scripts/bump-version.sh
-exec npx -y wenlan-mcp@0.23.5 --agent-name "${agent_name}" "$@"
+exec npx -y wenlan-mcp@0.24.0 --agent-name "${agent_name}" "$@"

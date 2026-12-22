@@ -729,9 +729,10 @@ mod tests {
                         std::thread::sleep(Duration::from_millis(5));
                     }
                 }
+                true
             }
         };
-        let probe: Arc<dyn Fn(&Path) + Send + Sync> = Arc::new(probe);
+        let probe: Arc<dyn Fn(&Path) -> bool + Send + Sync> = Arc::new(probe);
         let facts = SpaceFacts::read(
             &home.join("no-settings"),
             &home.join("no-store"),

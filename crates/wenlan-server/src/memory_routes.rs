@@ -5240,20 +5240,6 @@ mod recent_memory_endpoint_tests {
     use crate::state::ServerState;
 
     #[tokio::test]
-    async fn get_recent_memories_route_is_registered() {
-        let state = Arc::new(RwLock::new(ServerState::default()));
-        let app = crate::router::build_router(state);
-        let req = Request::builder()
-            .method("GET")
-            .uri("/api/memory/recent?limit=5")
-            .body(Body::empty())
-            .unwrap();
-        let response = app.oneshot(req).await.unwrap();
-        // Route exists => NOT a 404. With no DB initialised we expect 503.
-        assert_ne!(response.status(), StatusCode::NOT_FOUND);
-    }
-
-    #[tokio::test]
     async fn get_recent_memories_without_db_returns_503() {
         let state = Arc::new(RwLock::new(ServerState::default()));
         let app = crate::router::build_router(state);
@@ -5264,20 +5250,6 @@ mod recent_memory_endpoint_tests {
             .unwrap();
         let response = app.oneshot(req).await.unwrap();
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    }
-
-    #[tokio::test]
-    async fn get_unconfirmed_memories_route_is_registered() {
-        let state = Arc::new(RwLock::new(ServerState::default()));
-        let app = crate::router::build_router(state);
-        let req = Request::builder()
-            .method("GET")
-            .uri("/api/memory/unconfirmed?limit=5")
-            .body(Body::empty())
-            .unwrap();
-        let response = app.oneshot(req).await.unwrap();
-        // Route exists => NOT a 404. With no DB initialised we expect 503.
-        assert_ne!(response.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
@@ -5984,28 +5956,6 @@ mod dismiss_contradiction_tests {
             ..Default::default()
         };
         (Arc::new(RwLock::new(server_state)), tmp)
-    }
-
-    #[tokio::test]
-    async fn dismiss_contradiction_route_is_registered() {
-        let state = Arc::new(RwLock::new(ServerState::default()));
-        let app = crate::router::build_router(state);
-        let resp = app
-            .oneshot(
-                Request::builder()
-                    .method("POST")
-                    .uri("/api/memory/contradiction/mem_nonexistent/dismiss")
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        // Either 2xx (no-op success) or 503 (db not initialized) is OK — just not 404-from-router.
-        assert_ne!(
-            resp.status(),
-            StatusCode::NOT_FOUND,
-            "route must be registered; got 404 which means it is missing from the router"
-        );
     }
 
     #[tokio::test]

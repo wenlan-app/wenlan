@@ -1260,6 +1260,15 @@ impl Setup {
             !operations.is_empty(),
             "{name} stays where it is: your other tools keep their skills inside a Git checkout. Run `wenlan rules share` to see and approve those copies"
         );
+        // A tool connected later gets its copy in a second share. While the
+        // first share can still be undone, this one adds to its record.
+        let mut earlier = manifest.clone();
+        earlier.skill_share_undo.retain(|shared, _| shared == name);
+        let undoable =
+            stale_receipts(&root, &earlier, render_skills).is_ok_and(|stale| stale.is_empty());
+        let earlier = undoable
+            .then(|| earlier.skill_share_undo.remove(name))
+            .flatten();
         let outcomes = self
             .run_batch(&root, &mut manifest, operations, BatchMode::Extend, None)
             .with_context(|| {
@@ -1289,16 +1298,17 @@ impl Setup {
         }
         let source_version =
             super::held_skills::files_version(&manifest.master.skills[source_index].files);
-        manifest.skill_share_undo.insert(
-            name.to_owned(),
-            SkillShareUndo {
-                source_tool,
-                source_version: Some(source_version.clone()),
-                source_folder: Some(source_folder),
-                source_tree_version: Some(source_tree_version),
-                added: undo,
-            },
-        );
+        let mut receipt = earlier.unwrap_or_else(|| SkillShareUndo {
+            source_tool,
+            source_version: Some(source_version.clone()),
+            source_folder: Some(source_folder),
+            source_tree_version: Some(source_tree_version),
+            added: BTreeMap::new(),
+        });
+        for (tool, folders) in undo {
+            receipt.added.entry(tool).or_default().extend(folders);
+        }
+        manifest.skill_share_undo.insert(name.to_owned(), receipt);
         if by == ShareBy::Person {
             manifest.skill_keep_only.remove(name);
         }

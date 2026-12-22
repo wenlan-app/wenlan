@@ -4484,7 +4484,7 @@ pub async fn team_remember_membership(
 ) -> Result<team::TeamMe, String> {
     let client = daemon_client(&state).await;
     client
-        .post_json(
+        .post_json_as_person(
             "/api/team/membership",
             &team::TeamMembershipRequest { code },
         )
@@ -4526,7 +4526,7 @@ pub async fn join_team_space(
         }),
     };
     client
-        .post_json(
+        .post_json_as_person(
             &format!(
                 "/api/spaces/{}/shared/sync",
                 percent_encode_path_segment(&local_space)

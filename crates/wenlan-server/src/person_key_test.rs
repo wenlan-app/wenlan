@@ -1436,6 +1436,17 @@ async fn team_member_routes_refuse_an_ai_tool() {
             r#"{"admin":true}"#,
         ),
         ("DELETE", format!("/api/team/members/{id}"), ""),
+        // Joining a team, both ways.
+        (
+            "POST",
+            "/api/team/membership".to_string(),
+            r#"{"code":"x"}"#,
+        ),
+        (
+            "POST",
+            "/api/spaces/Notes/shared/sync".to_string(),
+            r#"{"folder":"","host":{"code":"x"}}"#,
+        ),
     ];
     let app = crate::router::build_router(state());
     let mut ran = Vec::new();
@@ -1474,6 +1485,8 @@ async fn team_member_routes_refuse_an_ai_tool() {
             let changed = std::fs::read(&path).unwrap() != before;
             let expected = if uri.ends_with("/admin") {
                 crate::team_routes::ONLY_THE_PERSON_GRANTS_ADMIN
+            } else if uri.ends_with("/membership") || uri.ends_with("/shared/sync") {
+                crate::team_routes::ONLY_THE_PERSON_JOINS
             } else {
                 crate::team_routes::ONLY_THE_PERSON_MANAGES
             };
@@ -1524,6 +1537,29 @@ async fn team_member_routes_refuse_an_ai_tool() {
             .unwrap();
         let response = app.clone().oneshot(request).await.unwrap();
         assert_eq!(response.status(), StatusCode::OK, "{uri}");
+    }
+    // The person passes both ways of joining: the bad link is what fails.
+    for (uri, body) in [
+        ("/api/team/membership", r#"{"code":"x"}"#),
+        (
+            "/api/spaces/Notes/shared/sync",
+            r#"{"folder":"","host":{"code":"x"}}"#,
+        ),
+    ] {
+        let request = HttpRequest::builder()
+            .method("POST")
+            .uri(uri)
+            .header("content-type", "application/json")
+            .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+            .header(PERSON_KEY_HEADER, test_key())
+            .body(Body::from(body))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let bytes = axum::body::to_bytes(response.into_body(), 65536)
+            .await
+            .unwrap();
+        let said = String::from_utf8_lossy(&bytes);
+        assert!(!said.contains("Only the person"), "{uri}: {said}");
     }
     let amy = wenlan_core::team::member_by_id(&path, &id)
         .unwrap()

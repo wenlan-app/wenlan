@@ -341,7 +341,18 @@ pub(super) fn restored_rule(manifest: &Manifest, path: &Path, seen: &Snapshot) -
     if seen == original {
         return Ok(original.clone());
     }
-    let latest = &manifest.delivered[path].delivered;
+    let delivery = &manifest.delivered[path];
+    let latest = &delivery.delivered;
+    if *seen == Snapshot::Absent && *latest != Snapshot::Absent {
+        // After Keep it removed, the file from before Wenlan still comes back.
+        // A Put it back that sync could not deliver is not done yet.
+        ensure!(
+            delivery.observed.as_ref() == Some(seen)
+                && !manifest.delivery_issues.contains_key(path),
+            "The file was removed."
+        );
+        return Ok(original.clone());
+    }
     ensure!(
         match (latest, seen) {
             (Snapshot::File { mode: before, .. }, Snapshot::File { mode: after, .. }) =>

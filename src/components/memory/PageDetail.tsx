@@ -65,6 +65,7 @@ import {
 // barrel, and a mocked module would shadow the value this must stay bound to.
 import { PAGE_EDIT_DAEMON_FLOOR } from "../../lib/daemonVersion";
 import { confirmAction } from "../../lib/confirmAction";
+import { withoutSectionLabel } from "../../lib/displayTitle";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
 import { EXPLICIT_BROWSE_QUERY_POLICY, useTruthStatus } from "../../hooks/useTruthStatus";
 import { PageTruthBadges } from "./PageTruthBadges";
@@ -1798,7 +1799,11 @@ export default function PageDetail({
     // it is being retyped; removing the heading hands the name back to the
     // title above the text.
     if (!titleLineRef.current && leadingMarkdownH1MatchesTitle(content, editPageTitleRef.current)) titleLineRef.current = true;
-    if (titleLineRef.current && !leadingMarkdownH1(content)) titleLineRef.current = false;
+    // A page named after its file cannot be renamed here, so a heading that no
+    // longer matches is not its name either.
+    const namedByFile = page?.creation_kind === "source" || page?.creation_kind === "imported";
+    if (titleLineRef.current && (!leadingMarkdownH1(content) ||
+      (namedByFile && !leadingMarkdownH1MatchesTitle(content, editPageTitleRef.current)))) titleLineRef.current = false;
     setEditHasMatchingTitle(titleLineRef.current);
     if (sourceProfile) autosave.setSource(serializeMarkdownSource(content, sourceProfile));
   };
@@ -2535,9 +2540,12 @@ export default function PageDetail({
   };
   // Distilled bodies: drop the leading H1 and a `## Sources` section (the
   // sources are in Page info). Authored bodies drop only an H1 that repeats
-  // the title, which the page heading already shows.
+  // the title, which the page heading already shows. So does a page made from
+  // a file, whose other headings are the person's own.
+  const fileBody = page.creation_kind === "source";
   const cleanedContent = authoredBody
     ? withoutLeadingTitleH1(processed.content, page.title)
+    : fileBody ? withoutLeadingTitleH1(renderWikilinks(processed.content), withoutSectionLabel(page.title)).trim()
     : renderWikilinks(processed.content)
       .replace(/^#\s+.*\n+/, "")
       .replace(/## Sources\n[\s\S]*?(?=\n## |\s*$)/, "")
@@ -2566,7 +2574,9 @@ export default function PageDetail({
   const firstSentenceMarkdown =
     sentenceEnd > 0 ? stripLedeLabel(bodyAfterHeadings.slice(0, sentenceEnd + 1).trim()) : "";
   const firstSentenceText = stripCitationLinks(firstSentenceMarkdown);
-  const tldr = !authoredBody && firstSentenceText.length > 0 && firstSentenceText.length < 400
+  // A file that opens with its own heading keeps its order: no sentence moves
+  // above that heading.
+  const tldr = !authoredBody && !(fileBody && leadingHeadings > 0) && firstSentenceText.length > 0 && firstSentenceText.length < 400
     ? firstSentenceText
     : "";
   // The lede shows the page summary when there is one; the first sentence is
