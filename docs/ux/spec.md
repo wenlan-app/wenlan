@@ -5140,7 +5140,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   request that named no tool, from the bare `wenlan` command, a hook or a
   script alike, reads "a tool with no name" in the terminal and on the web,
   never "the terminal", "API" or "System": the daemon cannot tell them
-  apart; the person's own act reads "you" in both); a read
+  apart; an act recorded as the person's own reads "you" in both); a read
   says "read", never "used", and a tool saying a rule changed its approach stands
   only under Reported by a tool. A change also has the receipt's Open line where
   the item has an address, and its Undo line (UX-CLI-19) only on the exact change
@@ -5159,6 +5159,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_cli_20_an_archived_page_has_no_open_line`,
   `ux_cli_20_a_rename_names_no_tool_and_an_accept_is_yours`,
   `ux_cli_20_the_same_read_again_is_one_line`,
+  `ux_cli_20_the_list_says_where_it_stops`,
   `ux_cli_20_kind_shows_only_that_kind`,
   `ux_cli_20_an_empty_result_says_what_shows_here`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。

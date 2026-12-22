@@ -155,7 +155,7 @@ describe("familyDisplayName", () => {
 
 describe("isThePerson", () => {
   it("matches the person's own acts and no tool", () => {
-    for (const id of ["person", "human", "manual_edit", "fs_edit", "own_device"]) {
+    for (const id of ["person", "human", "manual_edit", "manual-edit", "fs-edit", "own-device"]) {
       expect(isThePerson(id)).toBe(true);
     }
     for (const id of ["codex", "", "unknown"]) expect(isThePerson(id)).toBe(false);

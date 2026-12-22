@@ -197,18 +197,18 @@ describe("ActivityFeed i18n", () => {
     expect(screen.getByText("剛剛")).toBeInTheDocument();
   });
 
-  it("ux_cli_20 says where the list stops only when it is full", async () => {
+  it("ux_cli_20_the_list_says_where_it_stops, only when it is full", async () => {
     await i18n.changeLanguage("en");
     const events = (count: number) => Array.from({ length: count }, (_, i) =>
       activity({ id: i + 1, action: "page_read", detail: JSON.stringify({ page_title: `Page ${i}` }) }));
     activityMock.mockResolvedValue(events(99));
     const { unmount } = renderActivityFeed();
     expect(await screen.findByText(/Page 0\b/)).toBeInTheDocument();
-    expect(screen.queryByText(/Only the newest/)).toBeNull();
+    expect(screen.queryByText(/only the newest/)).toBeNull();
     unmount();
     activityMock.mockResolvedValue(events(100));
     renderActivityFeed();
-    expect(await screen.findByText("Only the newest 100 events are listed here.")).toBeInTheDocument();
+    expect(await screen.findByText("This list covers only the newest 100 events.")).toBeInTheDocument();
   });
 
   it("localizes backend refinement and steep activity details", async () => {

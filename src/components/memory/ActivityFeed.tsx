@@ -812,7 +812,7 @@ export default function ActivityFeed({
         </section>
       ))}
       </div>
-      {activities.length >= NEWEST_EVENTS && (
+      {grouped.length > 0 && activities.length >= NEWEST_EVENTS && (
         <p style={{ fontFamily: "var(--mem-font-body)", fontSize: "13px", color: "var(--mem-text-tertiary)", margin: "28px 0 0" }}>
           {t("activity.newestOnly", { events: NEWEST_EVENTS })}
         </p>

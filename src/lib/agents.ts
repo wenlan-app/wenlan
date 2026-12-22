@@ -141,12 +141,15 @@ export function isUnnamedAgent(canonicalId: string | null | undefined): boolean 
   return UNNAMED_AGENT_IDS.has(withoutId.toLowerCase());
 }
 
-/** Names the daemon records for the person's own act, as `tool_name` in the CLI reads them. */
+/**
+ * Names the daemon records for the person's own act, as `tool_name` in the
+ * CLI reads them. Activity stores them with hyphens.
+ */
 const PERSON_IDS = new Set(["person", "human", "manual_edit", "fs_edit", "own_device"]);
 
 /** Whether `canonicalId` is the person, not a tool. */
 export function isThePerson(canonicalId: string | null | undefined): boolean {
-  return PERSON_IDS.has((canonicalId ?? "").trim().toLowerCase());
+  return PERSON_IDS.has((canonicalId ?? "").trim().toLowerCase().replace(/-/g, "_"));
 }
 
 /**
