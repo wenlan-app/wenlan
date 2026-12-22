@@ -3620,6 +3620,8 @@ const en = {
     memory_other: "memories",
     byAgent: "by {{agent}}",
     unnamedTool: "a tool with no name",
+    you: "you",
+    newestOnly: "This list covers only the newest {{events}} events.",
     pageTag: "Page",
     groups: {
       today: "Today",
@@ -8313,6 +8315,8 @@ const zhHans = {
     memory_other: "记忆",
     byAgent: "由 {{agent}}",
     unnamedTool: "未署名的工具",
+    you: "你",
+    newestOnly: "这个列表只涵盖最近的 {{events}} 个事件。",
     pageTag: "页面",
     groups: {
       today: "今天",
@@ -12981,6 +12985,8 @@ const zhHant = {
     memory_other: "記憶",
     byAgent: "由 {{agent}}",
     unnamedTool: "未署名的工具",
+    you: "你",
+    newestOnly: "這個列表只涵蓋最近的 {{events}} 個事件。",
     pageTag: "頁面",
     groups: {
       today: "今天",

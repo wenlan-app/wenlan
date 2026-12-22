@@ -172,6 +172,13 @@ describe("ActivityFeed i18n", () => {
         action: "page_read",
         detail: JSON.stringify({ page_title: "Script page" }),
       }),
+      activity({
+        id: 5,
+        timestamp: now - 400,
+        agent_name: "person",
+        action: "page_read",
+        detail: JSON.stringify({ page_title: "My page" }),
+      }),
     ]);
 
     renderActivityFeed();
@@ -186,7 +193,22 @@ describe("ActivityFeed i18n", () => {
     expect(screen.getByText("由 Codex")).toBeInTheDocument();
     expect(screen.getAllByText("由 未署名的工具")).toHaveLength(2);
     expect(screen.queryByText("由 API")).toBeNull();
+    expect(screen.getByText("由 你")).toBeInTheDocument();
     expect(screen.getByText("剛剛")).toBeInTheDocument();
+  });
+
+  it("ux_cli_20_the_list_says_where_it_stops, only when it is full", async () => {
+    await i18n.changeLanguage("en");
+    const events = (count: number) => Array.from({ length: count }, (_, i) =>
+      activity({ id: i + 1, action: "page_read", detail: JSON.stringify({ page_title: `Page ${i}` }) }));
+    activityMock.mockResolvedValue(events(99));
+    const { unmount } = renderActivityFeed();
+    expect(await screen.findByText(/Page 0\b/)).toBeInTheDocument();
+    expect(screen.queryByText(/only the newest/)).toBeNull();
+    unmount();
+    activityMock.mockResolvedValue(events(100));
+    renderActivityFeed();
+    expect(await screen.findByText("This list covers only the newest 100 events.")).toBeInTheDocument();
   });
 
   it("localizes backend refinement and steep activity details", async () => {

@@ -1360,8 +1360,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Noted in two projects, it is in both and counted once in the page's total. A
   project is remembered after its folder is deleted. Deleted work folders are grouped
   under their repository when Codex still remembers it. Names that differ only
-  in capitals ("Savoir", "savoir") are one project, spelled as its Space is, else
-  as most of its memories were noted. When the look at the work folders runs
+  in capitals ("Savoir", "savoir") are one project, spelled as its topics were
+  sorted under, else as its Space is, else as most of its memories were noted. When the look at the work folders runs
   out of time, the tiles and the terminal say some names may be wrong or out of
   date. The tool filters and the
   filter box work inside a project. It is there with AI memory import off too.
@@ -5140,7 +5140,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   request that named no tool, from the bare `wenlan` command, a hook or a
   script alike, reads "a tool with no name" in the terminal and on the web,
   never "the terminal", "API" or "System": the daemon cannot tell them
-  apart); a read
+  apart; an act recorded as the person's own reads "you" in both); a read
   says "read", never "used", and a tool saying a rule changed its approach stands
   only under Reported by a tool. A change also has the receipt's Open line where
   the item has an address, and its Undo line (UX-CLI-19) only on the exact change
@@ -5150,7 +5150,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   one line, and nothing is counted. It shows today; `--days N` (1 to 90, today
   included) and `--kind page|rule|skill|memory` change that. An empty result says
   what would show there and how to look further back; what could not be read, or
-  is too much to list, is said. Tests
+  is too much to list, is said, on the web too: its list ends by saying that it
+  holds only the newest events. Tests
   `ux_cli_20_today_and_cut_note`,
   `ux_cli_20_sections_are_split_and_newest_first`,
   `ux_cli_20_undo_stands_only_on_the_change_it_undoes`,
@@ -5158,6 +5159,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_cli_20_an_archived_page_has_no_open_line`,
   `ux_cli_20_a_rename_names_no_tool_and_an_accept_is_yours`,
   `ux_cli_20_the_same_read_again_is_one_line`,
+  `ux_cli_20_the_list_says_where_it_stops`,
   `ux_cli_20_kind_shows_only_that_kind`,
   `ux_cli_20_an_empty_result_says_what_shows_here`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。

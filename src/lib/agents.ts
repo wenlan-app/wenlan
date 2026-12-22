@@ -142,6 +142,17 @@ export function isUnnamedAgent(canonicalId: string | null | undefined): boolean 
 }
 
 /**
+ * Names the daemon records for the person's own act, as `tool_name` in the
+ * CLI reads them. Activity stores them with hyphens.
+ */
+const PERSON_IDS = new Set(["person", "human", "manual_edit", "fs_edit", "own_device"]);
+
+/** Whether `canonicalId` is the person, not a tool. */
+export function isThePerson(canonicalId: string | null | undefined): boolean {
+  return PERSON_IDS.has((canonicalId ?? "").trim().toLowerCase().replace(/-/g, "_"));
+}
+
+/**
  * Resolve a canonical agent ID to a friendly display name.
  *
  * @param canonicalId The raw value from `x-agent-name` / `activity.agent_name` /
