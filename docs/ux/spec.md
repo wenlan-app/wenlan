@@ -1359,7 +1359,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   noted belongs to its Space's project; with neither it is under "No project".
   Noted in two projects, it is in both and counted once in the page's total. A
   project is remembered after its folder is deleted. Deleted work folders are grouped
-  under their repository when Codex still remembers it. The tool filters and the
+  under their repository when Codex still remembers it. Names that differ only
+  in capitals ("Savoir", "savoir") are one project, spelled as its Space is, else
+  as most of its memories were noted. When the look at the work folders runs
+  out of time, the tiles and the terminal say some names may be wrong or out of
+  date. The tool filters and the
   filter box work inside a project. It is there with AI memory import off too.
   Only the person sees this, also in `wenlan memories --by-project`.
   原文：選擇卡「Projects now, real topics next」（2026-12-16 08:35Z）；選擇卡「Yes, read it, read-only」（Let Wenlan read Codex's state file to group deleted work folders? 2026-12-20 08:53Z）。
@@ -5132,7 +5136,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 - **UX-CLI-20** `shipped` `wenlan activity` shows in the terminal what the web
   Activity screen shows: Changed, Read, and Reported by a tool, newest first
   in each, and a part with nothing is left out. An entry says what happened, the
-  item's name in quotes, the tool as the person knows it and the time; a read
+  item's name in quotes, the tool as the person knows it and the time (a
+  request that named no tool, from the bare `wenlan` command, a hook or a
+  script alike, reads "a tool with no name" in the terminal and on the web,
+  never "the terminal", "API" or "System": the daemon cannot tell them
+  apart); a read
   says "read", never "used", and a tool saying a rule changed its approach stands
   only under Reported by a tool. A change also has the receipt's Open line where
   the item has an address, and its Undo line (UX-CLI-19) only on the exact change

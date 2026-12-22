@@ -17,7 +17,7 @@ import { setConfirmPresenter } from "../../../lib/confirmAction";
 import { SectionListPage } from "../pages/SectionListPage";
 import { HELD_SKILLS_KEY } from "./FindSkillsView";
 import { RulesReadState } from "./RulesReadState";
-import { offersTouching, RulesStoreList, storeRuleCount, storeRuleEntries, storeRuleTiles, teamRuleEntries } from "./RulesStoreList";
+import { offersTouching, ruleSetByText, RulesStoreList, storeRuleCount, storeRuleEntries, storeRuleTiles, teamRuleEntries } from "./RulesStoreList";
 import { RuleTabView } from "./TileTabView";
 import { setExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import type { Page } from "../../../lib/tauri";
@@ -2749,5 +2749,14 @@ describe("UX-RULE-SHARE-4: on the team owner's computer each open offer is a til
     expect(offersTouching([lead], general("everyone", mixed), team).map((offer) => offer.id)).toEqual(["lead"]);    // UX-RULE-SHARE-7: an offer to a team hosted elsewhere never marks a
     // tile hosted here, even on a Space of the same name.
     expect(offersTouching([{ ...lead, team: "Other" }], general("everyone", mixed), team)).toEqual([]);
+  });
+});
+
+describe("ruleSetByText", () => {
+  it("keeps the date together when the line wraps", () => {
+    const t = i18n.getFixedT("en");
+    const time = Math.floor(new Date(new Date().getFullYear(), 11, 22).getTime() / 1000);
+    const text = ruleSetByText(t, "en", { author: null, proposer: "Codex rules file", confirmer: null, pages: [], time } as never);
+    expect(text).toBe("Brought in from Codex ·\u00a0Dec\u00a022");
   });
 });
