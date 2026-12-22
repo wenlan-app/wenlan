@@ -435,7 +435,10 @@ fn held_and_key_like(
             if let Some(tool) = skill.targets.first() {
                 first_found.insert(
                     name.clone(),
-                    SkillSetBy::PersonInTool { tool: tool.clone() },
+                    SkillSetBy::PersonInTool {
+                        tool: tool.clone(),
+                        also: Vec::new(),
+                    },
                 );
             }
         }
@@ -1480,16 +1483,27 @@ fn gather_in(
     // from another tool, or left it out there, nothing is said.
     let ignored = crate::rulesync_registry::ignored_skill_folders(&setup.data)?;
     for skill in &mut held {
+        let personal = skill.summary.store == HeldSkillStore::Personal && !skill.wenlan_owned;
         let shared_from = manifest
             .as_ref()
             .and_then(|manifest| manifest.skill_share_undo.get(&skill.summary.name));
-        if let Some(undo) = shared_from
-            .filter(|_| skill.summary.store == HeldSkillStore::Personal && !skill.wenlan_owned)
-        {
+        // Bring in found it in several tools: that says more than which copy a
+        // later share took, or where it is left now.
+        let found_in = manifest
+            .as_ref()
+            .and_then(|manifest| manifest.skill_found_in.get(&skill.summary.name))
+            .and_then(|tools| {
+                let mut tools = tools.iter().cloned();
+                tools.next().map(|tool| (tool, tools.collect()))
+            });
+        if let Some((tool, also)) = found_in.filter(|_| personal) {
+            skill.summary.set_by = Some(SkillSetBy::PersonInTool { tool, also });
+        } else if let Some(undo) = shared_from.filter(|_| personal) {
             skill.summary.set_by = Some(SkillSetBy::PersonInTool {
                 tool: undo.source_tool.clone(),
+                also: Vec::new(),
             });
-        } else if let Some(SkillSetBy::PersonInTool { tool }) = &skill.summary.set_by {
+        } else if let Some(SkillSetBy::PersonInTool { tool, .. }) = &skill.summary.set_by {
             let own: Vec<&str> = PERSONAL_TARGETS
                 .iter()
                 .filter(|target| target.id == tool)

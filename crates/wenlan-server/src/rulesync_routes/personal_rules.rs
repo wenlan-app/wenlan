@@ -23,7 +23,9 @@ use wenlan_core::rulesync_rule_plan::{
     confirmed_personal_rule_origins, personal_rule_content_digest, personal_rule_edit_diffs,
     preview_personal_rule_edits,
 };
-use wenlan_types::personal_rules::refusal;
+use wenlan_types::personal_rules::{
+    newest_origin, refusal, HAND_EDIT_SUFFIX, RULES_FILE_SEPARATOR, RULES_FILE_SUFFIX,
+};
 use wenlan_types::personal_rules::{
     AiToolAnswerRequest, AiToolPlanKind, AiToolWaitingPlan, AlsoStep, AlsoStepKind, AnsweredVia,
 };
@@ -1363,16 +1365,9 @@ fn rules_overview(manifest: &Manifest, home: &Path) -> PersonalRulesOverview {
     }
 }
 
-/// The newest known origin of some lines: the latest time, and among lines
-/// with no time the last one.
+/// The newest known origin of some lines (see [`newest_origin`]).
 fn newest(lines: Vec<Option<PersonalRuleOrigin>>) -> Option<PersonalRuleOrigin> {
-    lines.into_iter().flatten().fold(
-        None,
-        |best: Option<PersonalRuleOrigin>, origin| match &best {
-            Some(old) if old.time > origin.time => best,
-            _ => Some(origin),
-        },
-    )
+    newest_origin(lines.iter().flatten())
 }
 
 /// The newest known origin of each group of the shared rules, by the `##`
@@ -3233,6 +3228,9 @@ pub(super) enum MasterChangeOrigin<'a> {
     Person,
     AiTool,
     ToolEdit(&'a str),
+    /// Brought in from the tools' own rules files: each line, trimmed, and
+    /// the files that held it.
+    BroughtIn(&'a BTreeMap<String, BTreeSet<String>>),
     Source,
 }
 
@@ -3244,6 +3242,107 @@ impl From<bool> for MasterChangeOrigin<'_> {
             Self::Source
         }
     }
+}
+
+fn target_name(tool: &str) -> &str {
+    personal_target(tool).map_or(tool, |target| target.tool.display_name())
+}
+
+/// Name the files that held each line brought in at `at`. A line no file held
+/// stays unknown, and a blank line says nothing.
+fn name_rules_files(
+    record: &mut PersonalRuleLayerOrigins,
+    text: &str,
+    files: &BTreeMap<String, BTreeSet<String>>,
+    at: i64,
+) {
+    let own = match &record.layer {
+        PersonalRuleLayer::Tool { tool } => Some(tool.clone()),
+        _ => None,
+    };
+    for (slot, line) in record.lines.iter_mut().zip(text.split_inclusive('\n')) {
+        let brought_in = slot
+            .as_ref()
+            .is_some_and(|origin| origin.time == Some(at) && origin.is_unknown());
+        if !brought_in {
+            continue;
+        }
+        let line = line.trim();
+        if line.is_empty() {
+            *slot = None;
+        } else if let (Some(origin), Some(files)) = (slot.as_mut(), files.get(line)) {
+            let names: Vec<_> = match &own {
+                Some(tool) if files.contains(tool) => vec![target_name(tool)],
+                _ => files.iter().map(|file| target_name(file)).collect(),
+            };
+            // A file name the saved record could not hold is left out: the
+            // line stays unknown rather than the setup unreadable.
+            let names: Vec<_> = names
+                .into_iter()
+                .filter(|name| {
+                    safe_origin_value(Some(name)) && !name.contains(RULES_FILE_SEPARATOR)
+                })
+                .collect();
+            if !names.is_empty() {
+                let names = names.join(RULES_FILE_SEPARATOR);
+                origin.proposer = Some(format!("{names}{RULES_FILE_SUFFIX}"));
+            }
+        }
+    }
+}
+
+/// Record where the shared and tool rules in `manifest` came from when they
+/// were just brought in: lines `before` already held keep their origin, and
+/// new ones name the files that held them. `before` is none on a first Bring in.
+pub(super) fn record_brought_in(
+    manifest: &mut Manifest,
+    before: Option<&Manifest>,
+    files: &BTreeMap<String, BTreeSet<String>>,
+) {
+    let at = chrono::Utc::now().timestamp();
+    let empty = empty_manifest();
+    let before = before.unwrap_or(&empty);
+    let layers = std::iter::once((PersonalRuleLayer::Shared, &manifest.master.shared)).chain(
+        manifest
+            .master
+            .overlays
+            .iter()
+            .map(|(tool, text)| (PersonalRuleLayer::Tool { tool: tool.clone() }, text)),
+    );
+    let mut records = Vec::new();
+    for (layer, after) in layers.filter(|(_, text)| !text.is_empty()) {
+        let old_text = match &layer {
+            PersonalRuleLayer::Tool { tool } => {
+                before.master.overlays.get(tool).map_or("", String::as_str)
+            }
+            _ => before.master.shared.as_str(),
+        };
+        let old = before
+            .personal_rule_origins
+            .iter()
+            .find(|record| record.layer == layer);
+        let origin = PersonalRuleOrigin {
+            author: None,
+            proposer: None,
+            confirmer: None,
+            layer: layer.clone(),
+            time: Some(at),
+            pages: Vec::new(),
+            kept_shared: false,
+        };
+        // Text the record refuses (UX-SKILL-28) stays unknown; it never stops
+        // the Bring in.
+        if let Ok(mut record) =
+            confirmed_personal_rule_origins(&layer, old_text, after, old, &origin)
+        {
+            name_rules_files(&mut record, after, files, at);
+            records.push(record);
+        }
+    }
+    manifest
+        .personal_rule_origins
+        .retain(|old| !records.iter().any(|record| record.layer == old.layer));
+    manifest.personal_rule_origins.extend(records);
 }
 
 fn stage_master_history_with_origin(
@@ -3331,11 +3430,11 @@ fn stage_master_history_with_origin(
     .then(|| "person".to_owned());
     let proposer = match origin {
         MasterChangeOrigin::ToolEdit(tool) => {
-            let name = personal_target(tool).map_or(tool, |target| target.tool.display_name());
-            Some(format!("{name} hand edit"))
+            Some(format!("{}{HAND_EDIT_SUFFIX}", target_name(tool)))
         }
         _ => None,
     };
+    let change_origin = origin;
     let mut origins = manifest.personal_rule_origins.clone();
     for change in &changes {
         let old = origins.iter().find(|record| record.layer == change.layer);
@@ -3348,13 +3447,16 @@ fn stage_master_history_with_origin(
             pages: Vec::new(),
             kept_shared: false,
         };
-        let record = confirmed_personal_rule_origins(
+        let mut record = confirmed_personal_rule_origins(
             &change.layer,
             &change.before,
             &change.after,
             old,
             &origin,
         )?;
+        if let MasterChangeOrigin::BroughtIn(files) = change_origin {
+            name_rules_files(&mut record, &change.after, files, at);
+        }
         origins.retain(|old| old.layer != change.layer);
         origins.push(record);
     }
@@ -3476,8 +3578,10 @@ pub(super) fn checkpoint_bring_in_share(
     setup: &Setup,
     manifest: &mut Manifest,
     before: Manifest,
+    files: &BTreeMap<String, BTreeSet<String>>,
 ) -> Result<()> {
-    checkpoint_master_change_inner(setup, manifest, before, MasterChangeOrigin::Source, true)
+    let origin = MasterChangeOrigin::BroughtIn(files);
+    checkpoint_master_change_inner(setup, manifest, before, origin, true)
 }
 
 fn checkpoint_master_change_inner(

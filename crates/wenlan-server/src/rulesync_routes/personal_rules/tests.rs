@@ -74,6 +74,30 @@ async fn personal_rule_apply_rejects_named_and_session_ai_callers() {
     );
 }
 
+/// Each shared rule line, without blank lines, and who the record says set it.
+fn shared_set_by(manifest: &Manifest) -> Vec<(String, Option<String>)> {
+    let text = &manifest.master.shared;
+    let origins = origin_lines(manifest, &PersonalRuleLayer::Shared, text).unwrap();
+    text.lines()
+        .zip(origins)
+        .filter(|(line, _)| !line.trim().is_empty())
+        .map(|(line, origin)| (line.to_owned(), origin.and_then(|origin| origin.proposer)))
+        .collect()
+}
+
+fn set_by(manifest: &Manifest, layer: &PersonalRuleLayer, wanted: &str) -> Option<String> {
+    let text = match layer {
+        PersonalRuleLayer::Tool { tool } => &manifest.master.overlays[tool],
+        _ => &manifest.master.shared,
+    };
+    let origins = origin_lines(manifest, layer, text).unwrap();
+    let (_, origin) = text
+        .lines()
+        .zip(origins)
+        .find(|(line, _)| *line == wanted)?;
+    origin?.proposer
+}
+
 fn adopted_fixture() -> Fixture {
     let fixture = Fixture::new();
     fixture.adopt_from_plan();
@@ -1738,8 +1762,8 @@ fn ux_skill_28_plan_applies_shared_and_overlay_with_origins() {
     assert_eq!(applied.summary.confirmer.as_deref(), Some("person"));
     assert_eq!(
         manifest.personal_rule_origins.len(),
-        2,
-        "one origin record is stored for each changed layer"
+        3,
+        "one origin record per layer: two changed, and Codex's from Bring in"
     );
     for layer in [
         PersonalRuleLayer::Shared,
@@ -2364,6 +2388,38 @@ fn ux_skill_56_first_bring_in_shares_portable_claude_rules_and_undo_keeps_them_c
     assert!(fixture
         .text(".gemini/GEMINI.md")
         .contains("Portable personal rule."));
+    // Each rule says which tool's rules file it came from, before and after
+    // the move, so an Undo keeps saying it.
+    let from = |tool: &str| Some(format!("{tool} rules file"));
+    assert_eq!(
+        set_by(
+            &manifest,
+            &PersonalRuleLayer::Shared,
+            "Portable personal rule."
+        ),
+        from("Claude Code")
+    );
+    let claude = PersonalRuleLayer::Tool {
+        tool: CLAUDE_RULES.into(),
+    };
+    assert_eq!(
+        set_by(&manifest, &claude, "Use Claude Code's plan mode."),
+        from("Claude Code")
+    );
+    let before_move = read_version(
+        &fixture.setup,
+        &manifest,
+        &manifest.personal_rule_history[0],
+    )
+    .unwrap();
+    let moved = before_move
+        .rules
+        .iter()
+        .filter(|rule| rule.layer == claude)
+        .flat_map(|rule| rule.text.lines().zip(&rule.origins))
+        .find(|(line, _)| *line == "Portable personal rule.")
+        .and_then(|(_, origin)| origin.clone()?.proposer);
+    assert_eq!(moved, from("Claude Code"));
 
     let baseline_id = manifest.personal_rule_history[0].clone();
     assert_eq!(
@@ -6585,11 +6641,61 @@ fn a_tool_layer_is_found_by_any_spelling_of_its_name() {
     .is_err());
 }
 
+/// UX-SKILL-28: a line in a file a tool imports is credited to the tool that
+/// owns the file, or to the file by name. A name the saved record cannot hold
+/// leaves the line unknown, and the setup still opens.
+#[test]
+fn ux_skill_28_an_imported_file_is_named_not_the_tool_that_imports_it() {
+    let fixture = Fixture::with_tool_files(&[
+        (
+            CLAUDE,
+            "@~/.codex/AGENTS.md\n@~/notes/My-Team.md\n@~/notes/\u{2699}\u{fe0f}odd.md\n- Claude line.\n",
+        ),
+        (CODEX, "- Codex line.\n"),
+        ("notes/My-Team.md", "- Team line.\n"),
+        ("notes/\u{2699}\u{fe0f}odd.md", "- Odd line.\n"),
+    ]);
+    fixture.adopt_from_plan();
+    let manifest = fixture.setup.load().unwrap().unwrap();
+    let who = |line: &str| {
+        let layers = std::iter::once(PersonalRuleLayer::Shared).chain(
+            manifest
+                .master
+                .overlays
+                .keys()
+                .map(|tool| PersonalRuleLayer::Tool { tool: tool.clone() }),
+        );
+        layers
+            .into_iter()
+            .find_map(|layer| set_by(&manifest, &layer, line))
+    };
+    assert_eq!(who("- Codex line."), Some("Codex rules file".into()));
+    assert_eq!(who("- Team line."), Some("My-Team.md rules file".into()));
+    assert_eq!(who("- Claude line."), Some("Claude Code rules file".into()));
+    assert_eq!(who("- Odd line."), None);
+}
+
 #[test]
 fn ux_skill_56_bring_in_later_undo_restores_cursor_only_rule() {
     let fixture = adopted_fixture();
     fixture.sync_generated(&[]);
     std::fs::create_dir_all(fixture.setup.home.join(".cursor/rules")).unwrap();
+    // One shared line changed since, so its own record must survive the move.
+    fixture.write(
+        CLAUDE,
+        &format!("{}Said in Claude.\n", fixture.text(CLAUDE)),
+    );
+    fixture.sync_generated(&[]);
+    let before = fixture.setup.load().unwrap().unwrap();
+    let known = shared_set_by(&before);
+    assert!(
+        !known.is_empty() && known.iter().all(|(_, who)| who.is_some()),
+        "{known:?}"
+    );
+    // Claude Code only imports the shared file, and Codex has the same lines:
+    // the files that hold them are named, not the tool that imports them.
+    let both = Some("AGENTS.md, Codex rules file".to_owned());
+    assert!(known.iter().any(|(_, who)| *who == both), "{known:?}");
     fixture.write(".cursor/rules/wenlan.mdc", "Portable later rule.\n");
     let preview = fixture
         .setup
@@ -6604,6 +6710,14 @@ fn ux_skill_56_bring_in_later_undo_restores_cursor_only_rule() {
         )
         .unwrap();
     let id = result.bring_in_undo_id.expect("undo available");
+    let after = shared_set_by(&fixture.setup.load().unwrap().unwrap());
+    for line in &known {
+        assert!(after.contains(line), "{line:?} lost its record: {after:?}");
+    }
+    assert!(after.contains(&(
+        "Portable later rule.".into(),
+        Some("Cursor rules file".into())
+    )));
     perform_bring_in_undo(
         &fixture.setup,
         &id,

@@ -1395,18 +1395,21 @@ describe("Each item shows its layer and who set it", () => {
   const DEC_9 = new Date(new Date().getFullYear(), 11, 9, 12).getTime() / 1000;
   const person = { author: "person", proposer: null, confirmer: "person", time: DEC_9 };
   const byClaude = { author: "person", proposer: "claude-code", confirmer: "person", time: DEC_9 };
+  const inFiles = [["Evidence and verification", "Codex, My-Team.md rules file"], ["Integration and autonomy", "Claude Code hand edit"]].map(([heading, proposer]) =>
+    ({ heading, origin: { author: null, proposer, confirmer: null, time: DEC_9 } }));
   function withSetBy(): Fixture {
     const owner = createOwnerRulesFixture();
     return async (command, args, clear) => {
       const answer = await owner(command, args, clear);
       if (command === "rules_setup_personal_overview") {
         const overview = answer as { tools: { tool: string }[] };
-        return { ...overview, shared_origins: [{ heading: "Working together", origin: person }],
+        return { ...overview, shared_origins: [{ heading: "Working together", origin: person }, ...inFiles],
           tools: overview.tools.map((tool) => tool.tool === "claude-code" ? { ...tool, origin: byClaude } : tool) };
       }
       if (command !== "rules_setup_held_skills") return answer;
       const held = answer as { skills: { name: string }[] };
-      return { ...held, skills: held.skills.map((skill) => skill.name === "hooks-setup" ? { ...skill, setBy: { kind: "person_in_tool", tool: "claudecode" } } : skill) };
+      return { ...held, skills: held.skills.map((skill) => skill.name === "hooks-setup" ? { ...skill, setBy: { kind: "person_in_tool", tool: "claudecode" } }
+        : skill.name === "orchestration" ? { ...skill, setBy: { kind: "person_in_tool", tool: "claudecode", also: ["codexcli"] } } : skill) };
     };
   }
 
@@ -1416,12 +1419,18 @@ describe("Each item shows its layer and who set it", () => {
     expect(within(tile).getByText("Set by you · Dec 9")).toBeVisible();
     const claude = screen.getByText("Claude Code", { selector: ".skills-tile-title" }).closest("li")!;
     expect(within(claude).getByText("Added by Claude Code · you said yes · Dec 9")).toBeVisible();
+    for (const [heading, said] of [["Evidence and verification", "Brought in from Codex and My-Team.md · Dec 9"], ["Integration and autonomy", "Changed in Claude Code · Dec 9"]]) {
+      const inFile = screen.getByText(heading, { selector: ".skills-tile-title" }).closest("li")!;
+      expect(within(inFile).getByText(said)).toBeVisible();
+    }
     const unknown = screen.getByText("Delegation", { selector: ".skills-tile-title" }).closest("li")!;
     expect(unknown.querySelector(".skills-tile-set-by")).toBeNull();
     cleanup();
     mount(withSetBy());
     const skill = (await waitFor(() => openSkill("hooks-setup"))).closest("li")!;
     expect(within(skill).getByText("Added by you in Claude Code")).toBeVisible();
+    const inBoth = (await waitFor(() => openSkill("orchestration"))).closest("li")!;
+    expect(within(inBoth).getByText("Added by you in Claude Code and Codex")).toBeVisible();
   });
 
   it("a tab names the layer in words with who set it on one line", async () => {

@@ -812,11 +812,42 @@ fn held_skills_say_who_set_each_one() {
             (
                 "ship",
                 Some(SkillSetBy::PersonInTool {
-                    tool: "claudecode".into()
+                    tool: "claudecode".into(),
+                    also: vec![],
                 })
             ),
         ])
     );
+    // Held by two tools when it was brought in: both are named.
+    let f = crate::rulesync_routes::tests::Fixture::new();
+    for folder in [".claude/skills/cite", ".agents/skills/cite"] {
+        std::fs::create_dir_all(f.setup.home.join(folder)).unwrap();
+        f.write(&format!("{folder}/SKILL.md"), &skill_md("cite", "Cite"));
+    }
+    std::fs::create_dir_all(f.setup.home.join(".cursor/rules")).unwrap();
+    f.adopt_from_plan();
+    let registry = tempfile::tempdir().unwrap();
+    let cite = |f: &crate::rulesync_routes::tests::Fixture| {
+        let (held, _, _) = gather_in(&f.setup, registry.path(), false, false).unwrap();
+        held.into_iter()
+            .find(|skill| skill.summary.name == "cite")
+            .and_then(|skill| skill.summary.set_by)
+    };
+    let both = Some(SkillSetBy::PersonInTool {
+        tool: "claudecode".into(),
+        also: vec!["codexcli".into()],
+    });
+    assert_eq!(cite(&f), both);
+    // Still both once it is shared to a third tool from one of them.
+    crate::rulesync_routes::share::auto_share_unreasoned_skills(
+        &f.setup,
+        vec!["cite".into()],
+        crate::rulesync_routes::tests::fixture_skill_renderer,
+    )
+    .unwrap();
+    let shared = f.setup.load().unwrap().unwrap().skill_share_undo;
+    assert!(shared.contains_key("cite"), "{:?}", shared.keys());
+    assert_eq!(cite(&f), both);
     // Found in Claude Code only, but the person removed it from Codex or
     // left it out there: it may have been added in Codex, so nothing is said.
     let f = crate::rulesync_routes::tests::Fixture::new();
@@ -836,7 +867,8 @@ fn held_skills_say_who_set_each_one() {
         (before, ship()),
         (
             Some(SkillSetBy::PersonInTool {
-                tool: "claudecode".into()
+                tool: "claudecode".into(),
+                also: vec![],
             }),
             None
         )
@@ -1612,6 +1644,7 @@ fn ux_skill_42_wenlan_plugin_and_muse_bundle_copy_are_one_shared_skill_row() {
     // As on a walk: found only in Muse Code's folder, so it read as set there.
     no_claude_plugin[0].set_by = Some(wenlan_types::held_skills::SkillSetBy::PersonInTool {
         tool: "musecode".into(),
+        also: vec![],
     });
     std::fs::write(
         home.path().join(".claude/settings.json"),
@@ -1656,6 +1689,7 @@ fn ux_skill_42_wenlan_plugin_and_muse_bundle_copy_are_one_shared_skill_row() {
         reason: None,
         set_by: Some(wenlan_types::held_skills::SkillSetBy::PersonInTool {
             tool: "musecode".into(),
+            also: vec![],
         }),
         ..no_claude_plugin[0].clone()
     }];

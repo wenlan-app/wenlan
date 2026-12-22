@@ -207,6 +207,8 @@ enum Held<Content = Vec<u8>> {
         kept: Vec<Kept>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         skill_share_undo: Option<Box<super::SkillShareUndo>>,
+        #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+        skill_found_in: BTreeSet<String>,
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         skill_keep_only: bool,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -415,6 +417,7 @@ fn map_held<From, To>(
             backup,
             kept,
             skill_share_undo,
+            skill_found_in,
             skill_keep_only,
             skill_share_reason,
         } => Held::Adopted {
@@ -461,6 +464,7 @@ fn map_held<From, To>(
                 .collect::<Result<_>>()?,
             kept: kept.clone(),
             skill_share_undo: skill_share_undo.clone(),
+            skill_found_in: skill_found_in.clone(),
             skill_keep_only: *skill_keep_only,
             skill_share_reason: skill_share_reason.clone(),
         },
@@ -2014,6 +2018,7 @@ impl Setup {
                 backup,
                 kept,
                 skill_share_undo,
+                skill_found_in,
                 skill_keep_only,
                 skill_share_reason,
             },
@@ -2045,6 +2050,11 @@ impl Setup {
             );
         }
         if let Some(skill) = skills.first() {
+            if !skill_found_in.is_empty() {
+                manifest
+                    .skill_found_in
+                    .insert(skill.name.clone(), skill_found_in.clone());
+            }
             if *skill_keep_only {
                 manifest.skill_keep_only.insert(skill.name.clone());
             }
@@ -2236,6 +2246,7 @@ impl Setup {
                 .collect(),
             kept: kept.clone(),
             skill_share_undo: manifest.skill_share_undo.remove(name).map(Box::new),
+            skill_found_in: manifest.skill_found_in.remove(name).unwrap_or_default(),
             skill_keep_only: manifest.skill_keep_only.remove(name),
             skill_share_reason: manifest.skill_share_reasons.remove(name),
         };
@@ -4347,6 +4358,9 @@ mod tests {
         assert_eq!(receipts(&back), receipts(&held));
         assert!(f.setup.removed_lines().unwrap().is_empty());
         assert!(set_aside(&f).is_empty());
+        // Who set it is known again too (UX-SKILL-28).
+        assert_eq!(held.skill_found_in["forget"].len(), 2);
+        assert_eq!(back.skill_found_in, held.skill_found_in);
     }
 
     #[test]

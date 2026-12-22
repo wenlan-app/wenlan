@@ -3257,6 +3257,10 @@ struct Manifest<Content = Vec<u8>> {
     /// safely return the skill to its original tool.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     skill_share_undo: BTreeMap<String, SkillShareUndo>,
+    /// The AI tools whose own skill folders held a skill when Bring in took
+    /// it in, by skill name, when there were several.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    skill_found_in: BTreeMap<String, BTreeSet<String>>,
     /// A person's explicit Keep only answer suppresses automatic re-sharing.
     #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
     skill_keep_only: BTreeSet<String>,
@@ -3463,6 +3467,7 @@ impl Manifest {
         Self {
             master,
             skill_share_undo: BTreeMap::new(),
+            skill_found_in: BTreeMap::new(),
             skill_keep_only: BTreeSet::new(),
             skill_share_reasons: BTreeMap::new(),
             skill_share_reason_versions: BTreeMap::new(),
@@ -4489,6 +4494,8 @@ impl Setup {
         let (master, view) =
             self.settle_brought_in(root, existing.as_ref(), master, &generated, &settled)?;
         let links = adoption.links;
+        let rule_line_files = adoption.rule_line_files;
+        let found_in = skills_found_in(&adoption.skills);
         for (path, change) in adoption.files {
             let personal_file = adoption.personal_files.contains_key(&path);
             let linked = path
@@ -4725,6 +4732,20 @@ impl Setup {
                 ),
             );
         }
+        for (name, tools) in found_in.into_iter().filter(|(_, tools)| tools.len() > 1) {
+            let known = extending
+                && manifest
+                    .master
+                    .skills
+                    .iter()
+                    .any(|skill| skill.name == name);
+            if !known {
+                manifest.skill_found_in.insert(name, tools);
+            }
+        }
+        if !extending {
+            personal_rules::record_brought_in(&mut manifest, None, &rule_line_files);
+        }
         let before_extension = manifest.clone();
         if let Some(master) = extension {
             for tool in master.overlays.keys() {
@@ -4758,12 +4779,29 @@ impl Setup {
         // master. Recovery before this point leaves the previous source intact.
         if extending || setting_count != 0 {
             personal_settings::enroll(&mut manifest, settings);
-            personal_rules::checkpoint_master_change(self, &mut manifest, before_extension, false)?;
+            personal_rules::checkpoint_master_change_with_origin(
+                self,
+                &mut manifest,
+                before_extension.clone(),
+                personal_rules::MasterChangeOrigin::BroughtIn(&rule_line_files),
+            )?;
         }
         if let Some(undo_baseline) = undo_baseline {
             let mut before_share = manifest.clone();
             before_share.master = undo_baseline;
-            personal_rules::checkpoint_bring_in_share(self, &mut manifest, before_share)?;
+            // The lines before the move keep their own origins, not the ones
+            // recorded for the text after it.
+            personal_rules::record_brought_in(
+                &mut before_share,
+                extending.then_some(&before_extension),
+                &rule_line_files,
+            );
+            personal_rules::checkpoint_bring_in_share(
+                self,
+                &mut manifest,
+                before_share,
+                &rule_line_files,
+            )?;
             let history = &manifest.personal_rule_history;
             ensure!(
                 history.len() >= 2,
@@ -5500,6 +5538,7 @@ impl Setup {
             manifest.master.unenrolled_overlays =
                 manifest.master.overlays.keys().cloned().collect();
             manifest.master.skills.clear();
+            manifest.skill_found_in.clear();
             // Older override records do not establish who authored them.
             // Record any canonicalized layer with unknown origin while the
             // prior recovery state is still available for rollback.
@@ -8957,6 +8996,31 @@ fn registry_removals(
         });
     }
     Ok(operations)
+}
+
+/// The tools whose own skill folders hold each skill, by skill name. A folder
+/// several tools read counts for the tool it belongs to.
+fn skills_found_in(skills: &[AdoptedSkill]) -> BTreeMap<String, BTreeSet<String>> {
+    let mut found = BTreeMap::<String, BTreeSet<String>>::new();
+    for skill in skills {
+        let folders = skill
+            .locations
+            .values()
+            .flatten()
+            .filter_map(|at| at.parent());
+        for folder in folders {
+            let owner = PERSONAL_TARGETS
+                .iter()
+                .find(|target| target.skill_roots().any(|root| Path::new(root) == folder));
+            if let Some(owner) = owner {
+                found
+                    .entry(skill.name.clone())
+                    .or_default()
+                    .insert(owner.id.to_owned());
+            }
+        }
+    }
+    found
 }
 
 fn extend_personal_master(master: &mut PersonalMaster, added: PersonalMaster) {
