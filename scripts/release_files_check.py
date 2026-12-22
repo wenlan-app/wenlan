@@ -6,7 +6,8 @@ Claude Code sessions, but cloud project threads do not run repository hooks,
 and most PRs now come from them. CI's `conclusion` job runs this on every
 non-release pull request with the PR's file list from the API.
 
-Owned: CHANGELOG.md, and any line marked `x-release-please-version`.
+Owned: CHANGELOG.md, and Cargo.toml lines marked `x-release-please-version`
+(the same files the hook guards; scripts that mention the marker are fine).
 
 Usage: release_files_check.py <files.json>   (gh api --paginate --slurp .../pulls/N/files,
 a list of pages; a single page is read too)
@@ -25,7 +26,13 @@ def problems(files):
         if name == "CHANGELOG.md" or name.endswith("/CHANGELOG.md"):
             out.append(f"{name} is written by release-please; drop this change.")
             continue
-        for line in (f.get("patch") or "").splitlines():
+        if not (name == "Cargo.toml" or name.endswith("/Cargo.toml")):
+            continue
+        patch = f.get("patch")
+        if patch is None and f.get("changes", 0):
+            out.append(f"{name}: GitHub sent no diff, so its version line could not be checked; split the change.")
+            continue
+        for line in (patch or "").splitlines():
             if line[:1] in "+-" and not line.startswith(("+++", "---")) and MARKER in line:
                 out.append(f"{name} changes a release-please version line; versions move only in the Release PR.")
                 break

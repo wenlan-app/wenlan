@@ -24,6 +24,12 @@ class ReleaseFilesCheck(unittest.TestCase):
         self.assertEqual(check.problems([{"filename": "Cargo.toml", "patch": DEP_EDIT},
                                          {"filename": "docs/release-notes/0.24.0.md"}]), [])
 
+    def test_marker_outside_cargo_toml_passes(self):
+        self.assertEqual(check.problems([{"filename": "scripts/bump-version.sh", "patch": VERSION_BUMP}]), [])
+
+    def test_cargo_toml_without_diff_fails(self):
+        self.assertEqual(len(check.problems([{"filename": "app/Cargo.toml", "changes": 3}])), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
