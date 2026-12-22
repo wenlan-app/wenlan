@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../../i18n";
-import { listShares, teamStatus, type Page, type SharedStatus } from "../../../lib/tauri";
-import { ScopeProvider, useScope, useScopeState, useShownScope } from "./scope";
+import { listShares, teamMemberships, teamStatus, type Page, type SharedStatus } from "../../../lib/tauri";
+import { ScopeBlockedNotice, ScopeProvider, scopeBlocked, useScope, useScopeState, useShownScope } from "./scope";
 import { isWebBuild } from "../../../web/runtime";
 import { ScopeSwitcher } from "./ScopeSwitcher";
 import { scopedFolders } from "../pages/PageInventoryPanel";
@@ -18,7 +18,7 @@ vi.mock("../../../web/runtime", async () => {
 
 vi.mock("../../../lib/tauri", async () => {
   const actual = await vi.importActual<typeof import("../../../lib/tauri")>("../../../lib/tauri");
-  return { ...actual, listShares: vi.fn(), teamStatus: vi.fn(), listSpaces: vi.fn().mockResolvedValue([]) };
+  return { ...actual, listShares: vi.fn(), teamStatus: vi.fn(), teamMemberships: vi.fn().mockResolvedValue([]), listSpaces: vi.fn().mockResolvedValue([]) };
 });
 
 const counts = { exported: 0, applied: 0, conflicts: 0, skipped: 0 };
@@ -32,6 +32,7 @@ function Probe() {
   const scope = useScope();
   return (
     <>
+      <p data-testid="blocked">{String(scopeBlocked(scope))}</p>
       <p data-testid="probe">{["Wedding", "Product", null].map((space) => `${space ?? "none"}:${scope.inScope(space)}`).join(" ")}</p>
       <p data-testid="writable">{scope.teamWritable.join(",")}</p>
     </>
@@ -56,6 +57,7 @@ function wrap(node: React.ReactNode) {
 beforeEach(async () => {
   await i18n.changeLanguage("en");
   vi.mocked(teamStatus).mockRejectedValue(new Error("off"));
+  vi.mocked(teamMemberships).mockResolvedValue([]);
   localStorage.clear();
 });
 afterEach(() => vi.clearAllMocks());
@@ -133,7 +135,7 @@ describe("folders on one side", () => {
 describe("the window's scope", () => {
   function ShownProbe() {
     const scope = useShownScope();
-    return <p data-testid="shown">{["Wedding", "Product"].map((s) => `${s}:${scope.inScope(s)}`).join(" ")}</p>;
+    return <ScopeProvider value={scope}><Probe /><p data-testid="shown">{["Wedding", "Product"].map((s) => `${s}:${scope.inScope(s)}`).join(" ")}</p></ScopeProvider>;
   }
 
   it("shows a joined team's Spaces in a browser, which has no switch", async () => {
@@ -153,6 +155,7 @@ describe("the window's scope", () => {
   it("switches and remembers the side in the person's browser when the experiment is on", async () => {
     vi.mocked(isWebBuild).mockReturnValue(true);
     vi.mocked(listShares).mockResolvedValue([share("Product", { host: "https://team.example.com", team: acme })]);
+    vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [] });
     setExperiment("new-sidebar", true);
     function WebShell() {
       const scope = useShownScope();
@@ -166,5 +169,64 @@ describe("the window's scope", () => {
     view.unmount();
     wrap(<WebShell />);
     expect(await screen.findByRole("button", { name: "Showing Acme. Switch" })).toBeInTheDocument();
+  });
+
+  it("shows a neutral label when the current side is blocked", () => {
+    const scope = { teams: [], team: null, setScope: vi.fn(), teamSpaces: new Set<string>(), inScope: () => false, teamWritable: [], blocked: true };
+    wrap(<ScopeProvider value={scope}><ScopeSwitcher onSwitched={() => undefined} onJoined={() => undefined} /></ScopeProvider>);
+    expect(screen.getByRole("button", { name: /Loading/ })).toBeInTheDocument();
+    expect(screen.queryByText("Private")).not.toBeInTheDocument();
+  });
+
+  it("shows the failed wording when team data fails", () => {
+    const scope = { teams: [], team: null, setScope: vi.fn(), teamSpaces: new Set<string>(), inScope: () => false, teamWritable: [], blocked: true, teamData: { ready: false, error: true, retry: vi.fn(), shares: undefined } };
+    wrap(<ScopeProvider value={scope}><ScopeSwitcher onSwitched={() => undefined} onJoined={() => undefined} /></ScopeProvider>);
+    expect(screen.getByRole("button", { name: /Couldn't load your team's pages/ })).toBeDisabled();
+    expect(screen.queryByText("Loading your Spaces…")).not.toBeInTheDocument();
+  });
+
+  it("blocks the personal web scope until team data loads when the sidebar experiment is on", async () => {
+    vi.mocked(isWebBuild).mockReturnValue(true);
+    setExperiment("new-sidebar", true);
+    vi.mocked(listShares).mockRejectedValue(new Error("offline"));
+    wrap(<ShownProbe />);
+    await waitFor(() => expect(screen.getByTestId("shown")).toHaveTextContent("Wedding:false Product:false"));
+    expect(screen.getByTestId("blocked")).toHaveTextContent("true");
+  });
+
+  it("never waits again once team data has loaded, after a reset or a failed refetch", async () => {
+    vi.mocked(isWebBuild).mockReturnValue(true);
+    setExperiment("new-sidebar", true);
+    vi.mocked(listShares).mockResolvedValue([share("Product", { host: "https://team.example.com", team: acme })]);
+    vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    function ShownWithNotice() {
+      const scope = useShownScope();
+      return <ScopeProvider value={scope}><Probe /><ScopeBlockedNotice scope={scope} /></ScopeProvider>;
+    }
+    render(<QueryClientProvider client={client}><ShownWithNotice /></QueryClientProvider>);
+    await waitFor(() => expect(screen.getByTestId("blocked")).toHaveTextContent("false"));
+    expect(screen.getByTestId("probe")).toHaveTextContent("Wedding:true Product:false");
+    let release!: () => void;
+    vi.mocked(listShares).mockImplementation(() => new Promise((_resolve, reject) => { release = () => reject(new Error("offline")); }));
+    vi.mocked(teamStatus).mockRejectedValue(new Error("offline"));
+    await act(async () => { void client.resetQueries(); });
+    expect(screen.getByTestId("blocked")).toHaveTextContent("false");
+    expect(screen.getByTestId("probe")).toHaveTextContent("Wedding:true Product:false");
+    await act(async () => { release(); });
+    await waitFor(() => expect(vi.mocked(teamStatus).mock.calls.length).toBeGreaterThan(1));
+    expect(screen.getByTestId("blocked")).toHaveTextContent("false");
+    expect(screen.getByTestId("probe")).toHaveTextContent("Wedding:true Product:false");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
+  });
+
+  it("leaves web scope and desktop behavior unchanged when the experiment is off", async () => {
+    vi.mocked(isWebBuild).mockReturnValue(true);
+    setExperiment("new-sidebar", false);
+    vi.mocked(listShares).mockRejectedValue(new Error("offline"));
+    wrap(<ShownProbe />);
+    await waitFor(() => expect(screen.getByTestId("shown")).toHaveTextContent("Wedding:true Product:true"));
+    expect(screen.getByTestId("blocked")).toHaveTextContent("false");
   });
 });

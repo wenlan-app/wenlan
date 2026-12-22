@@ -8,8 +8,9 @@ import { i18n } from "../../i18n";
 import { RECENT_PAGES_STORAGE_KEY } from "../../lib/recentPages";
 import { RECENT_SPACES_STORAGE_KEY } from "../../lib/recentSpaces";
 import type { Page, SearchResult, Space } from "../../lib/tauri";
-import { createPageDraft, getPage, getAiMemoryImport, getAiMemorySources, listMemoriesRich, publishPageDraft, searchPages, sortMemoryTopics, updatePageDraft } from "../../lib/tauri";
+import { createPageDraft, getPage, getAiMemoryImport, getAiMemorySources, listMemoriesRich, listPagesExplicitBrowse, publishPageDraft, searchPages, sortMemoryTopics, updatePageDraft } from "../../lib/tauri";
 import { clearPendingPairingCode } from "../../lib/pairingLink";
+import { setExperiment } from "../../lib/experiments";
 import Main from "./Main";
 import { editorViewFromTextbox, installCodeMirrorDomPolyfills, replaceDocument } from "./editor/editorTestUtils";
 import { toast } from "sonner";
@@ -115,6 +116,7 @@ vi.mock("../../lib/tauri", () => ({
   getMemoryStats: vi.fn().mockResolvedValue({ total: 0, new_today: 0, confirmed: 0, domains: [] }),
   searchEntities: vi.fn().mockResolvedValue([]),
   searchPages: vi.fn().mockResolvedValue([]),
+  listPagesExplicitBrowse: vi.fn().mockResolvedValue([]),
   searchConversations: vi.fn().mockResolvedValue([]),
   listThings: vi.fn().mockResolvedValue([]),
   // Main reads the getting-started state to decide whether the Wiki shows its directory.
@@ -233,8 +235,10 @@ vi.mock("./Sidebar", () => ({
     searchDisabled?: boolean;
     searchOpen?: boolean;
     presentation?: string;
+    newSidebar?: boolean;
   }) => (
     <aside
+      data-new-sidebar={props.newSidebar ? "on" : "off"}
       data-active={props.activeNavigation ?? "none"}
       data-collapsed={props.hidden ? "true" : "false"}
       data-mode={props.mode}
@@ -292,11 +296,12 @@ vi.mock("./pages/WikiWorkspace", () => ({
     children: React.ReactNode;
     tabs?: React.ReactNode;
     currentPageId?: string | null;
+    directoryHidden?: boolean;
     onCreatePage: () => void;
     onOpenDraft: (draftId: string, space: string | null) => void;
     onOpenPage: (page: Page) => void;
   }) => (
-    <div data-current-page={props.currentPageId ?? "none"} data-testid="wiki-workspace">
+    <div data-current-page={props.currentPageId ?? "none"} data-directory-hidden={props.directoryHidden ? "true" : undefined} data-testid="wiki-workspace">
       {props.tabs}{props.children}
       <button type="button" onClick={() => props.onCreatePage()}>New context page</button>
       <button type="button" onClick={() => props.onOpenDraft("draft-a", null)}>Select draft A</button>
@@ -397,6 +402,7 @@ vi.mock("./SpaceDetail", () => ({
     spaceName: string;
   }) => (
     <div data-space-name={props.spaceName} data-testid="space-detail">
+      <textarea aria-label="Space description" />
       <button type="button" onClick={props.onBack}>Space parent</button>
       <button type="button" onClick={() => props.onCreatePage?.(props.spaceName)}>Create Space draft</button>
       <button type="button" onClick={() => props.onSpaceLoaded?.(space("space-1", props.spaceName))}>Finish loading space</button>
@@ -546,6 +552,124 @@ function getSearchInput() {
 }
 
 describe("Main search", () => {
+  // The new sidebar is read once when the app loads: a change in another tab
+  // or in Settings shows after a reload, and nothing open is pulled away.
+  const changeExperimentElsewhere = () => act(() => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    window.dispatchEvent(new StorageEvent("storage", { key: "wenlan-experiment-new-sidebar", newValue: "on" }));
+  });
+  const changeExperimentInSettings = () => act(() => setExperiment("new-sidebar", false));
+  const sidebar = () => document.querySelector("aside[data-new-sidebar]");
+
+  it("keeps an unsaved draft and the loaded sidebar when the experiment changes in another tab and in Settings", async () => {
+    addressTest.web = true;
+    realDraftEditor.enabled = true;
+    vi.mocked(createPageDraft).mockImplementation(async request => draftPage(request.clientDraftId, request.title, request.content));
+    renderMain();
+    await userEvent.click(screen.getByRole("button", { name: "New context page" }));
+    const title = await screen.findByRole("textbox", { name: "Title" }, REAL_EDITOR_WAIT);
+    const body = await screen.findByRole("textbox", { name: "Content" }, REAL_EDITOR_WAIT);
+    fireEvent.change(title, { target: { value: "Unsaved title" } });
+    act(() => replaceDocument(editorViewFromTextbox(body), "Unsaved body"));
+    changeExperimentElsewhere();
+    changeExperimentInSettings();
+    changeExperimentElsewhere();
+    expect(sidebar()).toHaveAttribute("data-new-sidebar", "off");
+    expect(screen.getByRole("textbox", { name: "Title" })).toBe(title);
+    expect(title).toHaveValue("Unsaved title");
+    expect(editorViewFromTextbox(screen.getByRole("textbox", { name: "Content" })).state.doc.toString()).toBe("Unsaved body");
+    await waitFor(() => expect(createPageDraft).toHaveBeenCalledWith(expect.objectContaining({ title: "Unsaved title", content: "Unsaved body" })), REAL_EDITOR_WAIT);
+  }, REAL_EDITOR_TEST_TIMEOUT);
+
+  it.each([
+    ["a Space description being edited", "Open spaces", "Space description"],
+    ["a half-made Space in All Spaces", "Create space", "Space name"],
+  ])("keeps %s and the loaded sidebar when the experiment changes in another tab and in Settings", async (_case, open, field) => {
+    addressTest.web = true;
+    const user = userEvent.setup();
+    renderMain();
+    await user.click(screen.getByRole("button", { name: open }));
+    if (open === "Open spaces") await user.click(screen.getByRole("button", { name: "Open managed space" }));
+    const input = screen.getByRole("textbox", { name: field });
+    await user.type(input, "Half typed");
+    changeExperimentElsewhere();
+    changeExperimentInSettings();
+    changeExperimentElsewhere();
+    expect(sidebar()).toHaveAttribute("data-new-sidebar", "off");
+    expect(screen.getByRole("textbox", { name: field })).toBe(input);
+    expect(input).toHaveValue("Half typed");
+  });
+
+  it("blocks a restored Space list while scope is unknown", async () => {
+    addressTest.web = true;
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    testScope.value = {
+      teams: [], team: null, setScope: vi.fn(), teamSpaces: new Set(), inScope: () => false, teamWritable: [], blocked: true,
+      teamData: { ready: false, error: true, retry: vi.fn(), shares: undefined },
+    };
+    renderMain({ initialView: { kind: "space", spaceId: null, spaceName: "Team" } });
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load your team's pages.");
+    expect(screen.queryByTestId("space-detail")).not.toBeInTheDocument();
+  });
+
+  it("keeps a draft restored by a reload while team data is unknown, and waits to start a new page", async () => {
+    addressTest.web = true;
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    testScope.value = {
+      teams: [], team: null, setScope: vi.fn(), teamSpaces: new Set(), inScope: () => false, teamWritable: [], blocked: true,
+      teamData: { ready: false, error: false, retry: vi.fn(), shares: undefined },
+    };
+    sessionStorage.setItem("wenlan:current-view:v1", JSON.stringify({ kind: "page-draft", space: null, draftId: "restored" }));
+    renderMain();
+    expect(await screen.findByTestId("page-draft-editor")).toHaveAttribute("data-draft-id", "restored");
+    await userEvent.click(screen.getByRole("button", { name: "New context page" }));
+    expect(screen.getByTestId("page-draft-editor")).toHaveAttribute("data-draft-id", "restored");
+    expect(screen.getByRole("button", { name: "New page" })).toBeDisabled();
+  });
+
+  it.each(["home", "pages"] as const)("blocks %s while the personal web scope is unknown", async (kind) => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    const retry = vi.fn();
+    testScope.value = {
+      teams: [], team: null, setScope: vi.fn(), teamSpaces: new Set(), inScope: () => false, teamWritable: [], blocked: true,
+      teamData: { ready: false, error: true, retry, shares: undefined },
+    };
+    renderMain({ initialView: kind === "home" ? { kind: "home" } : { kind: "pages" } });
+    expect(await screen.findByText("Couldn't load your team's pages.")).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Sidebar new page" }));
+    expect(screen.queryByTestId("page-draft-editor")).not.toBeInTheDocument();
+    expect(screen.getByTestId("wiki-workspace")).toHaveAttribute("data-directory-hidden", "true");
+    await userEvent.click(screen.getAllByRole("button", { name: "Retry" })[0]!);
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it("shows the directory on the unblocked Pages view", () => {
+    renderMain({ initialView: { kind: "pages" } });
+    expect(screen.getByTestId("wiki-workspace")).not.toHaveAttribute("data-directory-hidden");
+  });
+
+  it("blocks empty and typed Search states while the personal web scope is unknown", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    testScope.value = {
+      teams: [], team: null, setScope: vi.fn(), teamSpaces: new Set(), inScope: () => false, teamWritable: [], blocked: true,
+      teamData: { ready: false, error: true, retry: vi.fn(), shares: undefined },
+    };
+    const { rerenderMain } = renderMain();
+    const input = getSearchInput();
+    const dialog = screen.getByRole("dialog", { name: "Search" });
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Couldn't load your team's pages.");
+    expect(within(dialog).queryByText("Recently opened")).not.toBeInTheDocument();
+    useSearchMock.mockReturnValue({
+      query: "private page", setQuery: setSearchQueryMock, debouncedQuery: "private page",
+      results: [{ id: "private-search", content: "Private leak", source: "local_files", source_id: "private-source", title: "private.md", url: "/private.md", chunk_index: 0, last_modified: 0, score: 1 }],
+    });
+    rerenderMain();
+    expect(input).toHaveValue("private page");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Couldn't load your team's pages.");
+    expect(within(dialog).queryByText("Recently opened")).not.toBeInTheDocument();
+    expect(within(dialog).queryByText("Private leak")).not.toBeInTheDocument();
+  });
+
   it.each([
     ["activity", "activity-feed", ""],
     ["memory/m1", "memory-detail", "m1"],
@@ -2044,6 +2168,48 @@ describe("Main search", () => {
     await user.click(screen.getByRole("button", { name: "Open Page: Research pages" }));
     expect(await screen.findByTestId("page-detail")).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "Search" })).not.toBeInTheDocument();
+  });
+
+  it("filters recent pages to the selected side in personal web Search", async () => {
+    addressTest.web = true;
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    const team = { key: "team:t1", hosted: false, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
+    testScope.value = { teams: [team], team, setScope: vi.fn(), teamSpaces: new Set(["Team Space"]), inScope: (spaceName) => spaceName === "Team Space", teamWritable: [] };
+    const privatePages = Array.from({ length: 6 }, (_, i) => ({ ...activePage(draftPage(`private-${i}`, `Private ${i}`, ""), 2), space: "Private Space" }));
+    const teamPage = { ...activePage(draftPage("team-page", "Team notes", ""), 2), space: "Team Space" };
+    vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" ? [...privatePages, teamPage] : []);
+    localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({ version: 1, entries: [
+      ...privatePages.map((page, i) => ({ id: page.id, title: page.title, visitedAt: Date.now() - i })),
+      { id: "team-page", title: "Team notes", visitedAt: Date.now() - 10 },
+    ] }));
+    renderMain();
+    await userEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByRole("button", { name: "Open Page: Team notes" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open Page: Private 0" })).not.toBeInTheDocument();
+  });
+
+  it("keeps Private recent pages in desktop Search with a team selected and the experiment off", async () => {
+    const team = { key: "team:t1", hosted: false, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
+    testScope.value = {
+      teams: [team], team, setScope: vi.fn(), teamSpaces: new Set(["Team Space"]),
+      inScope: (spaceName) => spaceName === "Team Space", teamWritable: [],
+    };
+    const privatePage = { ...activePage(draftPage("private-page", "Private notes", ""), 2), space: "Private Space" };
+    const teamPage = { ...activePage(draftPage("team-page", "Team notes", ""), 2), space: "Team Space" };
+    vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" ? [privatePage, teamPage] : []);
+    localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({
+      version: 1,
+      entries: [
+        { id: "private-page", title: "Private notes", visitedAt: Date.now() },
+        { id: "team-page", title: "Team notes", visitedAt: Date.now() - 1 },
+      ],
+    }));
+    const user = userEvent.setup();
+    renderMain();
+    await user.click(screen.getByRole("button", { name: "Search" }));
+
+    expect(await screen.findByRole("button", { name: "Open Page: Team notes" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Open Page: Private notes" })).toBeInTheDocument();
   });
 
   it("opens URL-backed source search results through the file bridge", async () => {

@@ -7,6 +7,9 @@ import Main from "./Main";
 import { toast } from "sonner";
 import { i18n } from "../../i18n";
 import { clearPendingPairingCode, setPendingPairingCode } from "../../lib/pairingLink";
+import { createRef } from "react";
+import { SecondaryNoteGroup, type SecondaryNoteGroupHandle } from "./pages/SecondaryNoteGroup";
+import { ScopeProvider } from "./team/scope";
 
 const archiveHarness = vi.hoisted(() => ({ enabled: true, action: vi.fn<(id:string)=>Promise<boolean>>(), handled: vi.fn() }));
 // These walk the Home row of a library that keeps its home (UX-HOME-8).
@@ -324,6 +327,16 @@ describe("Main published PageDetail navigation guards", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     clearPendingPairingCode();
+  });
+
+  it("keeps a page in the right group and waits to start a new page while the teams load", async () => {
+    const scope = { teams: [], team: null, setScope: vi.fn(), teamSpaces: new Set<string>(), inScope: () => false, teamWritable: [], blocked: true, teamData: { ready: false, error: true, retry: vi.fn(), shares: undefined } };
+    const group = createRef<SecondaryNoteGroupHandle>();
+    render(<ScopeProvider value={scope}><SecondaryNoteGroup ref={group} host={document.body} readingPositions={new Map()} selections={new Map()} onPresenceChange={vi.fn()} onFocus={vi.fn()} onNavigationIntent={vi.fn()} onNavigate={vi.fn()} onOpenNote={vi.fn()} onMove={vi.fn()} allocateDraftSession={() => 1} /></ScopeProvider>);
+    await act(async () => { await group.current!.open({ kind: "page", pageId: "page-one" }); });
+    const right = screen.getByRole("region", { name: "Right pages" });
+    expect(within(right).getByTestId("page-detail")).toBeInTheDocument();
+    expect(within(right).getByRole("button", { name: "New page" })).toBeDisabled();
   });
 
   it("archive browse requests open the directory each time", async () => {

@@ -91,6 +91,25 @@ describe("Sidebar workspace", () => {
     expect(await screen.findByRole("button", { name: "All Spaces" })).toBeVisible();
   });
 
+  it("disables New page and uses the team-page error copy while personal scope is blocked", async () => {
+    const retry = vi.fn();
+    const scope = { teams: [], team: null, setScope: () => {}, teamSpaces: new Set<string>(), inScope: () => false, teamWritable: [], blocked: true, teamData: { ready: false, error: true, retry, shares: undefined } } as import("./team/scope").ScopeState;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><ScopeProvider value={scope}><Sidebar newSidebar mode="labels" hidden={false} onEntityClick={vi.fn()} onCreatePage={vi.fn()} /></ScopeProvider></QueryClientProvider>);
+
+    expect(screen.getByRole("button", { name: "New page" })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load your team's pages.");
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it("focuses an enabled drawer control when the switcher is disabled", () => {
+    const scope = { teams: [], team: null, setScope: vi.fn(), teamSpaces: new Set<string>(), inScope: () => false, teamWritable: [], blocked: true, teamData: { ready: false, error: true, retry: vi.fn(), shares: undefined } };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><ScopeProvider value={scope}><Sidebar newSidebar mode="labels" hidden={false} presentation="overlay" open onEntityClick={vi.fn()} switcher={() => <button disabled>Switcher</button>} /></ScopeProvider></QueryClientProvider>);
+    expect(screen.getByRole("button", { name: "Retry" })).toHaveFocus();
+  });
+
   it("shows a retry on missing team data and retains lists after a failed refetch", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     let fail = true;

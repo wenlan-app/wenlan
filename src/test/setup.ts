@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, vi } from 'vitest';
+import { forgetLoadedExperiments } from '../lib/experiments';
 import '@testing-library/jest-dom/vitest';
 import { initializeI18n } from '../i18n';
 import { setConfirmPresenter } from '../lib/confirmAction';
@@ -52,6 +53,7 @@ await initializeI18n();
 // The open screen and tabs are kept per browser tab so a refresh reopens it; each test
 // starts as a fresh tab, not on the screen the test before it left.
 beforeEach(() => {
+  forgetLoadedExperiments();
   try {
     globalThis.sessionStorage?.removeItem('wenlan:current-view:v1');
     globalThis.sessionStorage?.removeItem('wenlan:open-tabs:v1');

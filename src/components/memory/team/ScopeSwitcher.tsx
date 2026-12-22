@@ -7,7 +7,7 @@ import { useTranslation } from "react-i18next";
 import { CaretUpDown, Check, LockSimple } from "@phosphor-icons/react";
 import { teamLabel } from "../sharing/sharing";
 import { JoinSharedDialog } from "../sharing/JoinSharedDialog";
-import { SCOPE_PRIVATE, useScope } from "./scope";
+import { SCOPE_PRIVATE, scopeBlocked, useScope } from "./scope";
 import { TeamNameDialog, TeamPeopleDialog, useLeaveTeam } from "./TeamPage";
 import "./scope-switcher.css";
 
@@ -45,10 +45,11 @@ export function ScopeSwitcher({ compact = false, titled = false, onSwitched, onJ
     };
   }, [open]);
   const leave = useLeaveTeam(scope.team);
-  if (scope.teams.length === 0) return null;
+  const blocked = scopeBlocked(scope);
+  if (scope.teams.length === 0 && !blocked) return null;
 
   const current = scope.team;
-  const currentName = current ? teamLabel(t, current.team) : t("team.scope.private");
+  const currentName = blocked ? t(scope.teamData?.error ? "sidebar.scopeLoadFailed" : "sidebar.loadingSpaces") : current ? teamLabel(t, current.team) : t("team.scope.private");
   const pick = (key: string) => {
     setOpen(false);
     scope.setScope(key);
@@ -80,13 +81,14 @@ export function ScopeSwitcher({ compact = false, titled = false, onSwitched, onJ
         aria-expanded={open}
         aria-label={t("team.scope.switchLabel", { current: currentName })}
         title={compact || titled ? currentName : undefined}
+        disabled={blocked}
         onClick={() => setOpen(!open)}
       >
-        <Mark name={current ? currentName : null} />
+        {!blocked && <Mark name={current ? currentName : null} />}
         {!compact && <span className="scope-switcher-name">{currentName}</span>}
         {!compact && <CaretUpDown className="scope-switcher-caret" size={14} aria-hidden="true" />}
       </button>
-      {open && (
+      {open && !blocked && (
         <ul className="scope-switcher-menu" role="menu">
           {sides.map((side) => {
             const chosen = (current?.key ?? SCOPE_PRIVATE) === side.key;

@@ -14,6 +14,7 @@ import { useViewScroll } from "../navigation/useViewScroll";
 import { exampleWikiActive, useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { recordRecentPageVisit } from "../../../lib/recentPages";
 import { useTeamAccess } from "../../../web/teamAccess";
+import { scopeBlocked, useScope } from "../team/scope";
 
 // The second group holds pages only, so its tabs are never tile tabs.
 const upsertPageTab = (tabs: readonly PageTab[], view: NoteView) => upsertTab(tabs, view) as PageTab[];
@@ -49,6 +50,7 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
   const { t } = useTranslation();
   const exampleWiki = useExampleWikiActive();
   const teamAccess = useTeamAccess();
+  const scope = useScope();
   const readOnlyMember = teamAccess.member && teamAccess.writable.length === 0;
   const [mount] = useState(() => document.createElement("div"));
   mount.className = "secondary-note-group-mount";
@@ -260,6 +262,7 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
         tabs={tabs} activeKey={tabs.find(tab => matchesNote(tab, view))?.key} contentId="wiki-secondary-note-content"
         groupId="secondary" tabListLabel={t("pages.groups.right")} moveLabel={t("pages.groups.moveToCentral")}
         onMoveToOtherGroup={tab => { if (!movingNote) void transfer(tab); }} onSelect={tab => { if (!movingNote) void open(tab.view); }} onClose={tab => void close(tab)}
+        createDisabled={scopeBlocked(scope)}
         onCreate={exampleWiki || readOnlyMember ? undefined : () => { if (!movingNote) void open({ kind: "page-draft", space: null }); }} />}>
         {view.kind === "page" ? <PageDetail onRegisterArchive={registerArchive} pageId={view.pageId} projectionIssue={view.projectionIssue}
           onDeleted={pageId => onPageDeleted ? onPageDeleted(pageId) : removePage(pageId)}

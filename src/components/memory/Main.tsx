@@ -64,7 +64,7 @@ import SettingsSidebar from "./settings/SettingsSidebar";
 import SpaceDetail from "./SpaceDetail";
 import { ThingDetail } from "./things/ThingDetail";
 import { SpacesOverview } from "./spaces";
-import { ScopeProvider, useShownScope } from "./team/scope";
+import { ScopeBlockedNotice, ScopeProvider, scopeBlocked, useShownScope } from "./team/scope";
 import { shownJoinedTeamPages, useJoinedTeamLibrary } from "./team/joinedLibrary";
 import { ScopeSwitcher } from "./team/ScopeSwitcher";
 import { TeamJoinedPage } from "./team/TeamJoinedPage";
@@ -819,6 +819,9 @@ export default function Main({
   };
   const navigateTo = (requested: View, onRefused?: () => void, preview?: { title?: string }, onAccepted?: () => void) => {
     let next = onSide(requested);
+    // Until the teams load, a new page has no side to go to; a draft already
+    // started has one.
+    if (scopeBlocked(scope) && next.kind === "page-draft" && next.sessionKey == null && !next.draftId) { onRefused?.(); return; }
     if (movingNoteRef.current) return;
     if (exampleWikiActive() && next.kind === "page-draft") { showExampleWikiReadOnly(); onRefused?.(); return; }
     if (isNoteView(next) && secondaryGroupRef.current?.contains(next)) {
@@ -964,6 +967,7 @@ export default function Main({
     onSelect={tab => { focusPrimaryGroup(); navigateTo(tab.view); }} onClose={closeNoteTab} onKeep={tab => keepTab(tab.key)}
     onHome={noHome ? undefined : () => { focusPrimaryGroup(); navigateHome(); }} homeActive={view.kind === "home"}
     onMoveToOtherGroup={moveToSecondary} moveLabel={t("pages.groups.moveToRight")}
+    createDisabled={scopeBlocked(scope)}
     onCreate={exampleWiki || (teamAccess.member && teamAccess.writable.length === 0) ? undefined : () => navigateTo({
       kind: "page-draft",
       space: null,
@@ -1123,7 +1127,9 @@ export default function Main({
   const displayedSearchQuery = pendingDraftSearchQuery ?? query;
   // Memories are the AI's notes, not what was said: search shows the
   // conversation's own words instead (UX-FIND-1), and source passages with them.
-  const { pages: pagesOnSide } = useLibraryInventory();
+  const { pages: inventoryPages } = useLibraryInventory();
+  // Main reads this before it provides ScopeContext to its children.
+  const pagesOnSide = scopeBlocked(scope) ? [] : inventoryPages;
   // Search follows the side shown. A team's side finds only the team's
   // pages: conversations, sources, topics and things are the person's own.
   const split = scope.teams.length > 0;
@@ -1177,10 +1183,11 @@ export default function Main({
   const joinedSearch = useJoinedTeamLibrary({ enabled: newSidebarOn && !!teamSide && !teamSide.hosted && debouncedQuery.trim().length > 0 });
   const joinedResults = !newSidebarOn ? [] : shownJoinedTeamPages(joinedSearch.data, teamSide)
     .filter(({ page }) => matchesAllWords(page.title, debouncedQuery));
-  const pageIdsOnSide = new Set(pagesOnSide.map((page) => page.id));
-  const recentOnSide = split
+  const filterPersonalWebRecent = web && newSidebarOn && !teamAccess.member;
+  const pageIdsOnSide = new Set(pagesOnSide.filter((page) => !filterPersonalWebRecent || scope.inScope(page.space)).map((page) => page.id));
+  const recentOnSide = (split || filterPersonalWebRecent
     ? recentSearchItems.filter((item) => item.kind === "space" ? scope.inScope(item.title) : pageIdsOnSide.has(item.id))
-    : recentSearchItems;
+    : recentSearchItems).slice(0, 6);
 
   const searchLoading = !!displayedSearchQuery.trim() && (
     displayedSearchQuery !== debouncedQuery || memorySearchLoading || entitySearchLoading || conceptSearchLoading || (newSidebarOn && !!teamSide && !teamSide.hosted && joinedSearch.isPending)
@@ -1345,9 +1352,9 @@ export default function Main({
       title: entry.name,
       visitedAt: entry.visitedAt,
     }));
+    // Kept whole: Search filters these to the side shown, then takes six.
     setRecentSearchItems([...pages, ...recentSpaces]
-      .sort((left, right) => right.visitedAt - left.visitedAt || left.kind.localeCompare(right.kind) || left.id.localeCompare(right.id))
-      .slice(0, 6));
+      .sort((left, right) => right.visitedAt - left.visitedAt || left.kind.localeCompare(right.kind) || left.id.localeCompare(right.id)));
   }, [mobileSearchOpen, spaces]);
 
   const loadedPageStatusRef = useRef(new Map<string, Page["status"]>());
@@ -1733,7 +1740,8 @@ export default function Main({
   const docsTreeShown = (view.kind === "pages" && (view.section ?? "docs") === "docs")
     || (view.kind === "page" && (!openPage || pageSection(openPage, shellLayout, savedRulesPages) === "docs"))
     || (view.kind === "page-draft" && folderSection(view.folderPath ?? null, shellLayout) === "docs");
-  const wikiDirectoryTarget = isWikiWorkspaceView && (wikiInventoryMode === "archived" || docsTreeShown) ? workspaceDirectoryHost : null;
+  const wikiDirectoryShown = !scopeBlocked(scope) && (wikiInventoryMode === "archived" || docsTreeShown);
+  const wikiDirectoryTarget = isWikiWorkspaceView && wikiDirectoryShown ? workspaceDirectoryHost : null;
   const wikiDirectory = (
     <WikiDirectory
       key={exampleWiki ? "example" : "own"}
@@ -2005,7 +2013,7 @@ export default function Main({
             <WikiWorkspace key={exampleWiki ? "example" : "own"}
               // Home holds what is in motion; the directory of every page
               // belongs to the Wiki.
-              directoryHidden={!docsTreeShown}
+              directoryHidden={!wikiDirectoryShown}
               tabs={noteTabStrip} onGroupFocus={focusPrimaryGroup} onGlobalToolsHost={setGroupToolsHost}
               onSharedReadingHost={setSharedReadingHost} onSharedToolsHost={setSharedToolsHost}
               secondaryOpen={secondaryOpen} onSecondaryHost={setSecondaryHost}
@@ -2027,7 +2035,7 @@ export default function Main({
               onArchiveOpenPage={archiveOpenPage}
               onRestorePage={handlePageRestored}
             >
-              {view.kind === "pages" ? <SectionListPage
+              {scopeBlocked(scope) ? <ScopeBlockedNotice scope={scope} /> : view.kind === "pages" ? <SectionListPage
                 key={`${view.section ?? "docs"}:${view.inventoryScope ?? "all"}`}
                 section={view.section ?? "docs"}
                 gone={view.gone}
@@ -2090,6 +2098,8 @@ export default function Main({
             <EntitiesView
               onEntityClick={handleEntityClick}
             />
+          ) : view.kind === "spaces" && scopeBlocked(scope) ? (
+            <ScopeBlockedNotice scope={scope} />
           ) : view.kind === "spaces" ? (
             <SpacesOverview
               createIntent={view.create}
@@ -2105,6 +2115,8 @@ export default function Main({
               onSpaceDeleted={handleSpaceDeleted}
               onSpaceRenamed={handleSpaceRenamed}
             />
+          ) : view.kind === "space" && scopeBlocked(scope) ? (
+            <ScopeBlockedNotice scope={scope} />
           ) : view.kind === "space" ? (
             <SpaceDetail
               copy={spaceDetailCopy}
@@ -2180,7 +2192,7 @@ export default function Main({
               onDirectoryHost={setWorkspaceDirectoryHost}
               onInventoryModeChange={setWikiInventoryMode}
               inventoryScope={wikiInventoryScope}
-              directoryHidden={!docsTreeShown}
+              directoryHidden={!wikiDirectoryShown}
               currentPageId={view.draftId ?? null}
               currentFolderPath={view.folderPath}
               filter={pageInventoryFilter}
@@ -2237,7 +2249,7 @@ export default function Main({
               onDirectoryHost={setWorkspaceDirectoryHost}
               onInventoryModeChange={setWikiInventoryMode}
               inventoryScope={wikiInventoryScope}
-              directoryHidden={!docsTreeShown}
+              directoryHidden={!wikiDirectoryShown}
               currentPageId={view.pageId}
               filter={pageInventoryFilter}
               onFilterChange={setPageInventoryFilter}
@@ -2288,7 +2300,7 @@ export default function Main({
               externalDirectory
               onDirectoryHost={setWorkspaceDirectoryHost}
               onInventoryModeChange={setWikiInventoryMode}
-              directoryHidden={!docsTreeShown}
+              directoryHidden={!wikiDirectoryShown}
               filter={pageInventoryFilter}
               onFilterChange={setPageInventoryFilter}
               onBrowse={(scope) => navigateTo({ kind: "pages", inventoryScope: scope })}
@@ -2428,12 +2440,12 @@ export default function Main({
         inputRef={searchInputRef}
         returnFocusRef={searchReturnFocusRef}
         fallbackFocusRef={searchFallbackFocusRef}
-        loading={searchLoading}
-        error={searchError}
+        loading={!scopeBlocked(scope) && searchLoading}
+        error={!scopeBlocked(scope) && searchError}
         onQueryChange={handleSearchQueryChange}
         onClose={dismissSearch}
       >
-        <RecentlyOpened
+        {scopeBlocked(scope) ? <ScopeBlockedNotice scope={scope} /> : <RecentlyOpened
           query={displayedSearchQuery}
           items={recentOnSide}
           onSelect={(item) => {
@@ -2442,8 +2454,8 @@ export default function Main({
               ? { kind: "page", pageId: item.id }
               : { kind: "space", spaceId: item.id, spaceName: item.title });
           }}
-        />
-        <SearchResults
+        />}
+        {!scopeBlocked(scope) && <SearchResults
           query={displayedSearchQuery}
           thingResults={thingResults}
           conceptResults={pageResultsOnSide}
@@ -2463,7 +2475,7 @@ export default function Main({
           onOpenPage={(pageId) => { dismissSearch(); navigateTo({ kind: "page", pageId }); }}
           onOpenTeamPage={(teamId, pageId) => { dismissSearch(); navigateTo({ kind: "team-page", teamId, pageId }); }}
           onOpenEntity={(entityId) => { dismissSearch(); handleEntityClick(entityId); }}
-        />
+        />}
       </SearchModal>
       <NoteTabDragProvider onDrop={dropNoteTab} disabled={movingNote || !isWikiWorkspaceView || mobileSearchOpen} />
     </div>

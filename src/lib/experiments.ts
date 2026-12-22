@@ -20,6 +20,16 @@ function read(name: Experiment): boolean {
   }
 }
 
+// The new sidebar reshapes the whole window, so a running app keeps the value
+// it loaded with: a change, here or in another tab, shows after a reload and
+// never pulls an open editor out from under someone typing.
+let loadedNewSidebar: boolean | undefined;
+
+/** Tests start each case as a fresh load. */
+export function forgetLoadedExperiments(): void {
+  loadedNewSidebar = undefined;
+}
+
 export function setExperiment(name: Experiment, on: boolean): void {
   try {
     if (on) window.localStorage.setItem(KEY_PREFIX + name, "on");
@@ -39,8 +49,21 @@ function subscribe(onChange: () => void): () => void {
   };
 }
 
-/** Whether an experiment is on, and a way to switch it. Off by default. */
+function shown(name: Experiment): boolean {
+  if (name !== "new-sidebar") return read(name);
+  loadedNewSidebar ??= read(name);
+  return loadedNewSidebar;
+}
+
+/** Whether an experiment is on in this running app, and a way to switch it. Off by default. */
 export function useExperiment(name: Experiment): [boolean, (on: boolean) => void] {
+  const on = useSyncExternalStore(subscribe, () => shown(name), () => false);
+  const set = useCallback((next: boolean) => setExperiment(name, next), [name]);
+  return [on, set];
+}
+
+/** The stored choice, which Settings shows; it can be ahead of what is shown until a reload. */
+export function useExperimentChoice(name: Experiment): [boolean, (on: boolean) => void] {
   const on = useSyncExternalStore(subscribe, () => read(name), () => false);
   const set = useCallback((next: boolean) => setExperiment(name, next), [name]);
   return [on, set];

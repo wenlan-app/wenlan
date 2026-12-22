@@ -28,7 +28,7 @@ import { TeamAccountMenu } from "../../web/TeamAccountMenu";
 import { historyRows } from "./page/historyItems";
 import { sharedWriter } from "./sharing/sharing";
 import { WENLAN_WRITERS, writerAgentName } from "./sharing/teamPeople";
-import { useScope } from "./team/scope";
+import { useScope, scopeBlocked } from "./team/scope";
 
 interface SidebarProps {
   readonly activeNavigation?: GlobalNavigation | "activity" | null;
@@ -179,7 +179,9 @@ export default function Sidebar({
   const teamMember = isTeamMemberMode();
   const { t } = useTranslation();
   const useNewSidebar = shouldShowNewSidebar(newSidebar, teamMember);
-  const { teamData } = useScope();
+  const scope = useScope();
+  const { teamData } = scope;
+  const blocked = scopeBlocked(scope);
   const showLists = !useNewSidebar || teamData?.ready !== false;
   const [wideSearchHint, setWideSearchHint] = useState(false);
   useEffect(() => {
@@ -232,7 +234,7 @@ export default function Sidebar({
 
   useEffect(() => {
     if (!overlay || !open) return;
-    const first = asideRef.current?.querySelector<HTMLElement>("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])");
+    const first = asideRef.current?.querySelector<HTMLElement>("button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1']):not(:disabled)");
     first?.focus();
   }, [open, overlay]);
 
@@ -289,7 +291,7 @@ export default function Sidebar({
       >
         {useNewSidebar ? <div className={`notes-new-sidebar-place${compact ? " notes-new-sidebar-place--compact" : ""}`}>
           {switcher?.(compact)}
-          <button aria-label={t("sidebar.newNote")} className="notes-new-sidebar-create" disabled={!onCreatePage} onClick={closeAfterNavigation(onCreatePage, closeOverlay)} title={t("sidebar.newNote")} type="button"><Plus aria-hidden="true" size={20} /></button>
+          <button aria-label={t("sidebar.newNote")} className="notes-new-sidebar-create" disabled={!onCreatePage || blocked} onClick={closeAfterNavigation(onCreatePage, closeOverlay)} title={t("sidebar.newNote")} type="button"><Plus aria-hidden="true" size={20} /></button>
         </div> : !web && switcher?.(compact)}
         {onOpenSearch && (
           <div className={`notes-sidebar-search${compact ? " notes-sidebar-search--compact" : ""}${useNewSidebar ? " notes-sidebar-search--new" : ""}`}>
@@ -297,7 +299,8 @@ export default function Sidebar({
           </div>
         )}
         <div className="notes-icon-rail">
-          {useNewSidebar && teamData?.error && <div role="alert">{t("sidebar.spacesLoadFailed")} <button type="button" onClick={teamData.retry}>{t("sidebar.retry")}</button></div>}
+          {useNewSidebar && teamData?.error && <div role="alert">{t(blocked ? "sidebar.scopeLoadFailed" : "sidebar.spacesLoadFailed")} <button type="button" onClick={teamData.retry}>{t("sidebar.retry")}</button></div>}
+          {useNewSidebar && blocked && !teamData?.error && <div role="status">{t("sidebar.loadingSpaces")}</div>}
           <PrimaryNavigation
             active={activeNavigation}
             compact={compact}
