@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, NotePencil, ShieldCheck } from "@phosphor-icons/react";
@@ -422,6 +422,42 @@ function foldReadEvents(
   return folded;
 }
 
+// Same rule the filter uses to fold names into one tool, so "wenlan-skills"
+// counts as the Wenlan app too.
+const isAppActor = (name: string) => !!name.trim() && toolFamilyOf({ name, agent_type: "" }) === "wenlan";
+// "system" is also the fallback when the writer is unknown, so it stays unnamed.
+const unnamedNames = new Set(["", "api", "unknown", "system", "test-agent", "smoke-test"]);
+// Only the exact "person" is the person; "person:<id>" and the like stay unnamed.
+const unnamedActors = { has: (name: string) => unnamedNames.has(name)
+  || (name !== "person" && toolFamilyOf({ name, agent_type: "" }) === "person") };
+
+function sameActivityItem(a: AgentActivityItem, b: AgentActivityItem): boolean {
+  const targets = (item: AgentActivityItem) => {
+    const pages = item.opens?.filter((target) => target.kind === "page") ?? [];
+    return pages.length ? pages : item.opens?.filter((target) => target.kind === "memory") ?? [];
+  };
+  const left = targets(a);
+  const right = targets(b);
+  // The listed ids are what the event touched; links leave out anything no
+  // longer there, so they decide only when neither event lists ids.
+  if (a.memory_ids || b.memory_ids) return a.memory_ids === b.memory_ids;
+  return (left.length === 1 && right.length === 1
+    && left[0].kind === right[0].kind && left[0].id === right[0].id);
+}
+
+function groupPrivateEvents(items: AgentActivityItem[], sameWho: (a: string, b: string) => boolean): AgentActivityItem[][] {
+  const groups: AgentActivityItem[][] = [];
+  for (const item of items) {
+    const group = groups[groups.length - 1];
+    const first = group?.[0];
+    if (first && !unnamedActors.has(first.agent_name) && !unnamedActors.has(item.agent_name)
+      && sameActivityItem(first, item) && sameWho(first.agent_name, item.agent_name)
+      && first.timestamp - item.timestamp >= 0 && first.timestamp - item.timestamp <= 600) group.push(item);
+    else groups.push([item]);
+  }
+  return groups;
+}
+
 // ── Filter dropdown ───────────────────────────────────────────────────
 // Uses the shared `Select` primitive. `w-fit` wrapper is required: Select's
 // wrapper span and inner <select> are both `w-full`, so it needs a `w-fit`
@@ -433,12 +469,14 @@ function FilterSelect({
   selected,
   renderLabel,
   onSelect,
+  allLabel,
 }: {
   label: string;
   items: string[];
   selected: string | null;
   renderLabel?: (item: string) => string;
   onSelect: (value: string | null) => void;
+  allLabel?: string;
 }) {
   const display = renderLabel ?? ((s: string) => s);
   return (
@@ -449,7 +487,7 @@ function FilterSelect({
         onChange={(e) => onSelect(e.target.value || null)}
         aria-label={label}
       >
-        <option value="">{label}</option>
+        <option value="">{allLabel ?? label}</option>
         {items.map((a) => (
           <option key={a} value={a}>
             {display(a)}
@@ -541,7 +579,7 @@ export default function ActivityFeed({
     const counts = new Map<string, number>();
     // Seed from observed activity (the 100-event window).
     for (const a of activities) {
-      if (FALLBACK_AGENT_NAMES.has(a.agent_name)) continue;
+      if (FALLBACK_AGENT_NAMES.has(a.agent_name) || (privateActivity && (isAppActor(a.agent_name) || unnamedActors.has(a.agent_name)))) continue;
       counts.set(a.agent_name, (counts.get(a.agent_name) ?? 0) + 1);
     }
     // Union with registered agents — ensures agents you've explicitly set up
@@ -549,7 +587,7 @@ export default function ActivityFeed({
     // last 100 events (e.g. Cursor with 2 events from three weeks ago used to
     // disappear from the dropdown because pagination clipped it out).
     for (const c of connectedAgents) {
-      if (FALLBACK_AGENT_NAMES.has(c.name)) continue;
+      if (FALLBACK_AGENT_NAMES.has(c.name) || (privateActivity && (isAppActor(c.name) || unnamedActors.has(c.name)))) continue;
       if (!counts.has(c.name)) counts.set(c.name, 0);
     }
     // One chip per tool: identities that read the same to a person
@@ -576,7 +614,14 @@ export default function ActivityFeed({
       })
       .map(({ name }) => toolFamily(name));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activities, connectedAgents]);
+  }, [activities, connectedAgents, privateActivity]);
+
+  const whoOptions = privateActivity
+    ? [...(activities.some((a) => a.agent_name === "person") ? ["person"] : []), ...agents,
+      ...(activities.some((a) => isAppActor(a.agent_name)) ? ["wenlan"] : [])]
+    : agents;
+  const whoLabel = (id: string) => id === "person" ? t("activityStatus.you")
+    : id === "wenlan" ? t("activityStatus.wenlanApp") : resolveAgentActionName(id, connectedAgents);
 
   const actions = useMemo(() => {
     const counts = new Map<string, number>();
@@ -592,10 +637,11 @@ export default function ActivityFeed({
   // Reset filters if their selected value no longer appears in the feed
   // (e.g., paginated out after a refetch).
   useEffect(() => {
-    if (agentFilter !== null && !agents.includes(agentFilter)) {
+    if (agentFilter !== null && !whoOptions.includes(agentFilter)) {
       setAgentFilter(null);
     }
-  }, [agentFilter, agents]);
+  }, [agentFilter, agents, privateActivity, activities]);
+  useEffect(() => { setAgentFilter(null); }, [privateActivity]);
   useEffect(() => {
     if (actionFilter !== null && !actions.includes(actionFilter)) {
       setActionFilter(null);
@@ -603,6 +649,11 @@ export default function ActivityFeed({
   }, [actionFilter, actions]);
 
   const sameTool = (a: string, b: string) => a === b || toolKey(a) === toolKey(b);
+  const sameWho = (a: string, b: string) => {
+    if (isAppActor(a) || isAppActor(b)) return isAppActor(a) && isAppActor(b);
+    if (a === "person" || b === "person" || unnamedActors.has(a) || unnamedActors.has(b)) return a === b;
+    return sameTool(a, b);
+  };
 
   // What this visit has put on screen counts as seen: the newest event shown,
   // never the clock, so an event that was not shown stays new next time.
@@ -617,7 +668,7 @@ export default function ActivityFeed({
     } catch { /* a convenience only */ }
   }, [newestShown]);
   const visibleActivities = activities.filter((a) => {
-    if (agentFilter && !sameTool(a.agent_name, agentFilter)) return false;
+    if (agentFilter && !(privateActivity ? sameWho(a.agent_name, agentFilter) : sameTool(a.agent_name, agentFilter))) return false;
     if (actionFilter && actionLabel(a.action, t) !== actionFilter) return false;
     return true;
   });
@@ -728,7 +779,7 @@ export default function ActivityFeed({
   const grouped = groupActivities(foldedActivities);
 
   const agentLabelForMessage = agentFilter
-    ? resolveAgentDisplayName(agentFilter, connectedAgents)
+    ? privateActivity ? whoLabel(agentFilter) : resolveAgentDisplayName(agentFilter, connectedAgents)
     : null;
   const emptyReason = actionFilter
     ? agentLabelForMessage
@@ -744,12 +795,17 @@ export default function ActivityFeed({
       : null;
 
   const hasActionFilter = actions.length > 1;
-  const hasAgentFilter = agents.length > 1;
+  const hasAgentFilter = privateActivity ? whoOptions.length > 0 : agents.length > 1;
   const showToolbar = hasActionFilter || hasAgentFilter;
 
-  const renderGroups = (groups: ReturnType<typeof groupActivities>) => (
+  const renderGroups = (groups: ReturnType<typeof groupActivities>) => {
+    const runs = privateActivity ? groupPrivateEvents(groups.flatMap(([, items]) => items), sameWho) : [];
+    const headings = privateActivity ? [...new Set(runs.map(([item]) => getTimeGroup(item.timestamp)))].map((group) =>
+      [group, runs.filter(([item]) => getTimeGroup(item.timestamp) === group)] as const)
+      : groups.map(([group, items]) => [group, items.map((item) => [item])] as const);
+    return (
     <div className="flex flex-col gap-8">
-      {groups.map(([group, items]) => (
+      {headings.map(([group, items]) => (
         <section key={group}>
           <h3
             style={{
@@ -766,11 +822,12 @@ export default function ActivityFeed({
           </h3>
 
           <div className="flex flex-col" style={{ gap: 28 }}>
-            {items.map((item, i) => (
+            {items.map(([item, ...more], i) => (
+              <Fragment key={item.id}>
               <ActivityEntry
-                key={item.id}
                 item={item}
                 index={i}
+                privateActivity={privateActivity}
                 connectedAgents={connectedAgents}
                 onNavigateMemory={onNavigateMemory}
                 onOpenPage={onOpenPage}
@@ -778,12 +835,19 @@ export default function ActivityFeed({
                 onOpenRules={onOpenRules}
                 heldSkillNames={heldSkills.map((skill) => skill.name)}
               />
+              {more.length > 0 && <details><summary>{t("activityStatus.andMore", { count: more.length })}</summary>
+                {more.map((extra) => <ActivityEntry key={extra.id} item={extra} index={0} privateActivity
+                  connectedAgents={connectedAgents} onNavigateMemory={onNavigateMemory} onOpenPage={onOpenPage}
+                  onOpenSkill={onOpenSkill} onOpenRules={onOpenRules} heldSkillNames={heldSkills.map((skill) => skill.name)} />)}
+              </details>}
+              </Fragment>
             ))}
           </div>
         </section>
       ))}
       </div>
-  );
+    );
+  };
 
   const feed = (
     <div className="flex flex-col">
@@ -809,10 +873,11 @@ export default function ActivityFeed({
           )}
           {hasAgentFilter && (
             <FilterSelect
-              label={t("activity.filters.agent")}
-              items={agents}
+              label={t(privateActivity ? "activityStatus.who" : "activity.filters.agent")}
+              allLabel={privateActivity ? t("activityStatus.all") : undefined}
+              items={whoOptions}
               selected={agentFilter}
-              renderLabel={(id) => resolveAgentActionName(id, connectedAgents)}
+              renderLabel={(id) => privateActivity ? whoLabel(id) : resolveAgentActionName(id, connectedAgents)}
               onSelect={setAgentFilter}
             />
           )}
@@ -856,10 +921,10 @@ export default function ActivityFeed({
             <h2 className="mem-activity-section-title">{t("activityStatus.sinceVisit")}</h2>
             {renderGroups(groupActivities(foldedActivities.filter((item) => item.timestamp * 1000 > lastVisit)))}
           </section> : null}
-          <section>
+          {foldedActivities.some((item) => lastVisit === null || item.timestamp * 1000 <= lastVisit) ? <section>
             <h2 className="mem-activity-section-title">{t("activityStatus.earlier")}</h2>
             {renderGroups(groupActivities(foldedActivities.filter((item) => lastVisit === null || item.timestamp * 1000 <= lastVisit)))}
-          </section>
+          </section> : null}
         </div>
       ) : renderGroups(grouped)}
     </div>
@@ -896,6 +961,7 @@ function ActivityEntry({
   onOpenSkill,
   onOpenRules,
   heldSkillNames,
+  privateActivity = false,
 }: {
   item: AgentActivityItem;
   index: number;
@@ -905,6 +971,7 @@ function ActivityEntry({
   onOpenSkill?: (name: string) => void;
   onOpenRules?: () => void;
   heldSkillNames: string[];
+  privateActivity?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const color = accentColor(item.action);
@@ -932,9 +999,12 @@ function ActivityEntry({
   const PageTag = pageTarget && onOpenPage ? "button" : "span";
   // No tool name: the bare `wenlan` command, a hook or a script alike; the
   // daemon cannot tell them apart.
-  const agentDisplay = item.agent_name === "unknown"
+  const agentDisplay = privateActivity && item.agent_name === "person" ? t("activityStatus.you")
+    : privateActivity && isAppActor(item.agent_name) ? t("activityStatus.wenlanApp")
+    : privateActivity && unnamedActors.has(item.agent_name) ? t("activity.unnamedTool")
+    : item.agent_name === "unknown"
     ? t("activity.unnamedTool")
-    : resolveAgentDisplayName(item.agent_name, connectedAgents);
+    : privateActivity ? resolveAgentActionName(toolFamilyOf({ name: item.agent_name, agent_type: connectedAgents.find((agent) => agent.name === item.agent_name)?.agent_type ?? "" }), connectedAgents) : resolveAgentDisplayName(item.agent_name, connectedAgents);
 
   return (
     <div

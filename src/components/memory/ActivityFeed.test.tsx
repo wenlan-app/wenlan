@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../i18n";
@@ -82,6 +82,158 @@ describe("ActivityFeed i18n", () => {
     ]);
   });
 
+  it("attributes private activity without calling unnamed tools You", async () => {
+    await i18n.changeLanguage("en");
+    activityMock.mockResolvedValue(["person", "unknown", "api", "system", "wenlan", "origin", "daemon", "refinery", "origin-worker"].map((name, i) => activity({ id: i + 1, agent_name: name })));
+    renderActivityFeed(undefined, { privateActivity: true });
+    expect(await screen.findByText("by You")).toBeInTheDocument();
+    expect(screen.getAllByText("by a tool with no name")).toHaveLength(3);
+    expect(screen.getAllByText("by Wenlan app")).toHaveLength(5);
+  });
+
+  it("filters both private sections by who and includes You only when present", async () => {
+    await i18n.changeLanguage("en");
+    const visit = Date.now() - 100_000;
+    localStorage.setItem("wenlan-activity-visit:private", String(visit));
+    activityMock.mockResolvedValue([
+      activity({ id: 1, timestamp: (visit + 20_000) / 1000, agent_name: "codex", memory_titles: ["New Codex"] }),
+      activity({ id: 2, timestamp: (visit + 10_000) / 1000, agent_name: "person", memory_titles: ["New person"] }),
+      activity({ id: 3, timestamp: (visit - 10_000) / 1000, agent_name: "codex", memory_titles: ["Old Codex"] }),
+      activity({ id: 4, timestamp: (visit - 20_000) / 1000, agent_name: "claude-code", memory_titles: ["Old Claude"] }),
+    ]);
+    renderActivityFeed(undefined, { privateActivity: true });
+    const select = await screen.findByRole("combobox", { name: "Who" });
+    expect(within(select).getByRole("option", { name: "You" })).toBeInTheDocument();
+    await userEvent.selectOptions(select, "codex");
+    expect(screen.getByText("New Codex")).toBeInTheDocument();
+    expect(screen.getByText("Old Codex")).toBeInTheDocument();
+    expect(screen.queryByText("New person")).toBeNull();
+    expect(screen.queryByText("Old Claude")).toBeNull();
+  });
+
+  it("does not offer You without a person row", async () => {
+    await i18n.changeLanguage("en");
+    activityMock.mockResolvedValue([activity({ agent_name: "api" })]);
+    renderActivityFeed(undefined, { privateActivity: true });
+    expect(within(await screen.findByRole("combobox", { name: "Who" })).queryByRole("option", { name: "You" })).toBeNull();
+  });
+
+  it("groups nearby private edits of a page and expands the other rows", async () => {
+    await i18n.changeLanguage("en");
+    localStorage.removeItem("wenlan-activity-visit:private");
+    const now = Math.floor(Date.now() / 1000);
+    activityMock.mockResolvedValue([0, 60, 120].map((age, i) => activity({
+      id: i + 1, timestamp: now - age, action: "page_update", opens: [{ kind: "page", id: "page-1", title: "Grouped page" }],
+    })));
+    const onOpenPage = vi.fn();
+    renderActivityFeed(undefined, { privateActivity: true, onOpenPage });
+    const more = await screen.findByText("and 2 more");
+    expect(more.closest("details")).not.toHaveAttribute("open");
+    await userEvent.click(more);
+    expect(more.closest("details")).toHaveAttribute("open");
+    expect(screen.getAllByRole("button", { name: /Grouped page/ })).toHaveLength(3);
+    await userEvent.click(screen.getAllByRole("button", { name: /Grouped page/ })[1]);
+    expect(onOpenPage).toHaveBeenCalledWith("page-1");
+  });
+
+  it("does not group different tools or across the visit boundary", async () => {
+    await i18n.changeLanguage("en");
+    const visit = Date.now() - 100_000;
+    localStorage.setItem("wenlan-activity-visit:private", String(visit));
+    activityMock.mockResolvedValue([
+      activity({ id: 1, timestamp: (visit + 20_000) / 1000, agent_name: "codex", action: "page_update", opens: [{ kind: "page", id: "page-1", title: "Split page" }] }),
+      activity({ id: 2, timestamp: (visit + 10_000) / 1000, agent_name: "claude-code", action: "page_update", opens: [{ kind: "page", id: "page-1", title: "Split page" }] }),
+      activity({ id: 3, timestamp: (visit - 10_000) / 1000, agent_name: "claude-code", action: "page_update", opens: [{ kind: "page", id: "page-1", title: "Split page" }] }),
+    ]);
+    renderActivityFeed(undefined, { privateActivity: true, onOpenPage: vi.fn() });
+    expect(await screen.findAllByRole("button", { name: /Split page/ })).toHaveLength(3);
+    expect(screen.queryByText(/and \d+ more/)).toBeNull();
+  });
+
+  it("uses matching memory ids even with different opens, and keeps unnamed actors separate", async () => {
+    await i18n.changeLanguage("en");
+    localStorage.removeItem("wenlan-activity-visit:private");
+    const now = Math.floor(Date.now() / 1000);
+    activityMock.mockResolvedValue([
+      activity({ id: 1, timestamp: now, memory_ids: "mem-1", opens: [{ kind: "page", id: "page-1", title: "First" }] }),
+      activity({ id: 2, timestamp: now - 10, memory_ids: "mem-1", opens: [{ kind: "page", id: "page-2", title: "Second" }] }),
+      activity({ id: 3, timestamp: now - 20, agent_name: "unknown", memory_ids: "mem-1" }),
+      activity({ id: 4, timestamp: now - 30, agent_name: "unknown", memory_ids: "mem-1" }),
+    ]);
+    renderActivityFeed(undefined, { privateActivity: true });
+    expect(await screen.findAllByText("and 1 more")).toHaveLength(1);
+    expect(screen.getAllByText("by a tool with no name")).toHaveLength(2);
+  });
+
+  it("does not group searches whose ids differ even when their links match", async () => {
+    await i18n.changeLanguage("en");
+    localStorage.removeItem("wenlan-activity-visit:private");
+    const now = Math.floor(Date.now() / 1000);
+    const opens = [{ kind: "memory" as const, id: "A", title: "A" }];
+    activityMock.mockResolvedValue([
+      activity({ id: 1, timestamp: now, memory_ids: "A,B", opens }),
+      activity({ id: 2, timestamp: now - 10, memory_ids: "A,C", opens }),
+    ]);
+    renderActivityFeed(undefined, { privateActivity: true });
+    await screen.findAllByText(/by /);
+    expect(screen.queryByText(/and \d+ more/)).toBeNull();
+  });
+
+  it("shows no empty Earlier heading when a who filter matches nothing", async () => {
+    await i18n.changeLanguage("en");
+    localStorage.removeItem("wenlan-activity-visit:private");
+    activityMock.mockResolvedValue([
+      activity({ id: 1, agent_name: "codex" }),
+      activity({ id: 2, agent_name: "person" }),
+    ]);
+    renderActivityFeed(undefined, { privateActivity: true });
+    const who = await screen.findByRole("combobox", { name: "Who" });
+    fireEvent.change(who, { target: { value: "person" } });
+    expect(await screen.findByText("by You")).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Earlier" })).toBeInTheDocument();
+    fireEvent.change(who, { target: { value: "codex" } });
+    await waitFor(() => expect(screen.queryByText("by You")).toBeNull());
+  });
+
+  it("never calls a tool named person:<id> You", async () => {
+    await i18n.changeLanguage("en");
+    activityMock.mockResolvedValue([activity({ id: 1, agent_name: "person:0f1e2d3c-aaaa-bbbb-cccc-111122223333" })]);
+    renderActivityFeed(undefined, { privateActivity: true });
+    expect(await screen.findByText("by a tool with no name")).toBeInTheDocument();
+    expect(screen.queryByText("by You")).toBeNull();
+    expect(screen.queryByRole("option", { name: "You" })).toBeNull();
+  });
+
+  it("counts a Wenlan worker such as wenlan-skills as the Wenlan app", async () => {
+    await i18n.changeLanguage("en");
+    activityMock.mockResolvedValue([activity({ id: 1, agent_name: "wenlan-skills" })]);
+    renderActivityFeed(undefined, { privateActivity: true });
+    expect(await screen.findByText("by Wenlan app")).toBeInTheDocument();
+  });
+
+  it("does not group searches with different sets of results", async () => {
+    await i18n.changeLanguage("en");
+    localStorage.removeItem("wenlan-activity-visit:private");
+    const now = Math.floor(Date.now() / 1000);
+    activityMock.mockResolvedValue(["mem-2", "mem-3"].map((id, i) => activity({
+      id: i + 1, timestamp: now - i * 10, action: "search", query: `query ${i}`,
+      memory_ids: `mem-1,${id}`, opens: [{ kind: "memory", id: "mem-1", title: "Shared" }, { kind: "memory", id, title: "Other" }],
+    })));
+    renderActivityFeed(undefined, { privateActivity: true });
+    expect(await screen.findByText("“query 0”")).toBeInTheDocument();
+    expect(screen.getByText("“query 1”")).toBeInTheDocument();
+    expect(screen.queryByText("and 1 more")).toBeNull();
+  });
+
+  it("keeps the existing Agent filter and attribution outside the experiment", async () => {
+    await i18n.changeLanguage("en");
+    activityMock.mockResolvedValue([activity({ id: 1, agent_name: "person" }), activity({ id: 2, agent_name: "api" })]);
+    renderActivityFeed(undefined, { privateActivity: false });
+    expect(await screen.findByRole("combobox", { name: "Agent" })).toBeInTheDocument();
+    expect(screen.queryByRole("combobox", { name: "Who" })).toBeNull();
+    expect(screen.queryByText("by You")).toBeNull();
+  });
+
   it("orders the private experiment sections and keeps background folded", async () => {
     await i18n.changeLanguage("en");
     const visit = Date.now() - 100_000;
@@ -108,7 +260,8 @@ describe("ActivityFeed i18n", () => {
     activityMock.mockResolvedValue([activity({ timestamp: (visit + 10_000) / 1000, memory_titles: ["Refetched item"] })]);
     await act(async () => { await view.queryClient.invalidateQueries({ queryKey: ["agentActivity"] }); });
     const refetched = await screen.findByText("Refetched item");
-    expect(refetched.compareDocumentPosition(screen.getByRole("heading", { name: "Earlier" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Since you were last here" }).compareDocumentPosition(refetched) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByRole("heading", { name: "Earlier" })).toBeNull();
     expect(localStorage.getItem("wenlan-activity-visit:private")).toBe(writtenVisit);
   });
 

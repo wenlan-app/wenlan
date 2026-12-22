@@ -4753,7 +4753,7 @@ const en = {
     "sourceCount": "{{count}} sources",
     "recent": "Recent activity"
 },
-  activityStatus: { ...enActivityStatus, waitingForYou: "Waiting for you", sinceVisit: "Since you were last here", earlier: "Earlier", background: "Background", recentLimit: "Showing recent activity, up to 100 events." },
+  activityStatus: { ...enActivityStatus, who: "Who", all: "All", you: "You", wenlanApp: "Wenlan app", andMore_one: "and {{count}} more", andMore_other: "and {{count}} more", waitingForYou: "Waiting for you", sinceVisit: "Since you were last here", earlier: "Earlier", background: "Background", recentLimit: "Showing recent activity, up to 100 events." },
   sessionSource: enSessionSource,
   originalPage: enOriginalPage,
   pageLook: enPageLook,
@@ -9428,7 +9428,7 @@ const zhHans = {
     "sourceCount": "{{count}} 个来源",
     "recent": "最近活动"
 },
-  activityStatus: { ...hansActivityStatus, waitingForYou: "等待你处理", sinceVisit: "自上次访问以来", earlier: "更早", background: "后台活动", recentLimit: "显示最近活动，最多 100 条。" },
+  activityStatus: { ...hansActivityStatus, who: "谁", all: "全部", you: "你", wenlanApp: "Wenlan 应用", andMore: "还有 {{count}} 条", waitingForYou: "等待你处理", sinceVisit: "自上次访问以来", earlier: "更早", background: "后台活动", recentLimit: "显示最近活动，最多 100 条。" },
   sessionSource: hansSessionSource,
   originalPage: hansOriginalPage,
   pageLook: hansPageLook,
@@ -14103,7 +14103,7 @@ const zhHant = {
     "sourceCount": "{{count}} 個來源",
     "recent": "最近活動"
 },
-  activityStatus: { ...hantActivityStatus, waitingForYou: "等待你處理", sinceVisit: "自上次造訪以來", earlier: "更早", background: "背景活動", recentLimit: "顯示最近活動，最多 100 筆。" },
+  activityStatus: { ...hantActivityStatus, who: "誰", all: "全部", you: "你", wenlanApp: "Wenlan 應用", andMore: "還有 {{count}} 筆", waitingForYou: "等待你處理", sinceVisit: "自上次造訪以來", earlier: "更早", background: "背景活動", recentLimit: "顯示最近活動，最多 100 筆。" },
   sessionSource: hantSessionSource,
   originalPage: hantOriginalPage,
   pageLook: hantPageLook,
