@@ -2398,9 +2398,7 @@ pub async fn handle_export_page(
 
     let exporter =
         wenlan_core::export::obsidian::ObsidianExporter::new(std::path::PathBuf::from(expanded));
-    let result = exporter
-        .export(&page)
-        .map_err(|e| ServerError::Internal(e.to_string()))?;
+    let result = exporter.export(&page)?;
 
     Ok(Json(wenlan_types::responses::ExportPageResponse {
         path: result.path,
