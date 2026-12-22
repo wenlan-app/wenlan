@@ -1,5 +1,46 @@
 # Changelog
 
+## [0.24.0](https://github.com/wenlan-app/wenlan/compare/v0.23.5...v0.24.0) (2026-12-22)
+
+
+### Features
+
+* **cli:** wenlan activity shows what changed and what AI tools read ([#1767](https://github.com/wenlan-app/wenlan/issues/1767)) ([7bca0e8](https://github.com/wenlan-app/wenlan/commit/7bca0e86eb487e5af3eec378f0dd67995e0e7ff1))
+* **memories:** deleted work folders group under their repository ([#1772](https://github.com/wenlan-app/wenlan/issues/1772)) ([5ac9e77](https://github.com/wenlan-app/wenlan/commit/5ac9e77d3e1a9892f1ce123dcd2af55860b7d08c))
+* **memories:** projects sort into topics by themselves ([#1769](https://github.com/wenlan-app/wenlan/issues/1769)) ([2dfedc4](https://github.com/wenlan-app/wenlan/commit/2dfedc411a9cfa14c5e002e1ebdfbada5a61d5dd))
+* **memories:** read memories by project ([#1764](https://github.com/wenlan-app/wenlan/issues/1764)) ([6a92aa7](https://github.com/wenlan-app/wenlan/commit/6a92aa788cb419431ac663debdeeaa4ee14ddc28))
+* **memories:** sort a project's memories into topics ([#1766](https://github.com/wenlan-app/wenlan/issues/1766)) ([fa6dccc](https://github.com/wenlan-app/wenlan/commit/fa6dccc7c9f37a20349af35c33d1403addea628a))
+* **memory:** the Memories screen shows which AI tools each memory came from ([#1750](https://github.com/wenlan-app/wenlan/issues/1750)) ([0fa48a4](https://github.com/wenlan-app/wenlan/commit/0fa48a4fd015a9a7150feea5139373031ce48214))
+* say where to open and how to undo every change, and show reads in Activity ([#1762](https://github.com/wenlan-app/wenlan/issues/1762)) ([f932642](https://github.com/wenlan-app/wenlan/commit/f9326422c3224829d341358b14f27aa92264895d))
+* **skills:** Undo after answering a skill card, and set-aside suggestions stay findable ([#1763](https://github.com/wenlan-app/wenlan/issues/1763)) ([28d36ef](https://github.com/wenlan-app/wenlan/commit/28d36ef004c9b85f27bdea15686edd87271df26d))
+
+
+### Bug Fixes
+
+* a hand edit in one tool's rules no longer stops the sync for every tool ([#1808](https://github.com/wenlan-app/wenlan/issues/1808)) ([d558916](https://github.com/wenlan-app/wenlan/commit/d558916dc7ac61bf160c006e09e2bd95f5a7711f))
+* a page made from a file shows its title once ([#1800](https://github.com/wenlan-app/wenlan/issues/1800)) ([52998e3](https://github.com/wenlan-app/wenlan/commit/52998e3aab2369e89d02e62e0f4c696169e709c0))
+* **activity:** list an AI tool's page edits and name who wrote each version ([#1776](https://github.com/wenlan-app/wenlan/issues/1776)) ([4a4a93f](https://github.com/wenlan-app/wenlan/commit/4a4a93fe228135eb564be43469310a0559f8a6af))
+* **cli:** give each recall result an Open line ([#1779](https://github.com/wenlan-app/wenlan/issues/1779)) ([f6d06a1](https://github.com/wenlan-app/wenlan/commit/f6d06a104b4ed5906027d40142231001e03699b5))
+* **cli:** give each recall result an Open line, as activity does ([f6d06a1](https://github.com/wenlan-app/wenlan/commit/f6d06a104b4ed5906027d40142231001e03699b5))
+* **cli:** wenlan start works on Linux without a systemd user session ([#1788](https://github.com/wenlan-app/wenlan/issues/1788)) ([9cdd231](https://github.com/wenlan-app/wenlan/commit/9cdd231ccffe31d700b92081e57aa1e9a283b6de))
+* exporting and publishing no longer replace a file Wenlan did not write ([#1803](https://github.com/wenlan-app/wenlan/issues/1803)) ([83b1de4](https://github.com/wenlan-app/wenlan/commit/83b1de4f3cec2dc96a105669fe79acfd05455c1b))
+* **mcp:** the web Brief names each item, so an AI tool can close it ([#1794](https://github.com/wenlan-app/wenlan/issues/1794)) ([fd294ea](https://github.com/wenlan-app/wenlan/commit/fd294ea326fc6089d4e51a1861c174dbd95cf233))
+* **memories:** a memories read never waits on a work folder for more than five seconds ([#1782](https://github.com/wenlan-app/wenlan/issues/1782)) ([a091e45](https://github.com/wenlan-app/wenlan/commit/a091e4500a9178063fbb2d242b21b4f0317e2871))
+* **memories:** By project does not wait for a folder the system holds back ([#1780](https://github.com/wenlan-app/wenlan/issues/1780)) ([ed473eb](https://github.com/wenlan-app/wenlan/commit/ed473eb3e1578c337c0e646c046597797997d873))
+* **memories:** By project does not wait on a held folder outside the home folder ([#1781](https://github.com/wenlan-app/wenlan/issues/1781)) ([a368ebf](https://github.com/wenlan-app/wenlan/commit/a368ebfcf093e7f99979b3584f8ad7b084ce7ee5))
+* **memories:** By project no longer waits forever on a folder macOS holds back ([#1795](https://github.com/wenlan-app/wenlan/issues/1795)) ([b5378e6](https://github.com/wenlan-app/wenlan/commit/b5378e619c655e12b2e011b75640a7cf5b9acf6d))
+* name who changed what truthfully, and read Codex's newest work folders ([#1785](https://github.com/wenlan-app/wenlan/issues/1785)) ([929cda0](https://github.com/wenlan-app/wenlan/commit/929cda0d76abdb1fc6beceb2a36ccfade5b30126))
+* **pages:** name each backlink by the page that links here, and keep a table typed row by row as Markdown ([#1774](https://github.com/wenlan-app/wenlan/issues/1774)) ([d046ce5](https://github.com/wenlan-app/wenlan/commit/d046ce570b7937b340ac2cbdc808b85285d119cf))
+* **pages:** offer no Undo on the AI write that made a page ([#1775](https://github.com/wenlan-app/wenlan/issues/1775)) ([1b8dfbf](https://github.com/wenlan-app/wenlan/commit/1b8dfbfaa1c85186c9a51f1f270e18e835dc6234))
+* restore says when a rules file was removed, and what to do ([#1811](https://github.com/wenlan-app/wenlan/issues/1811)) ([6e7e4c5](https://github.com/wenlan-app/wenlan/commit/6e7e4c549ef08a3ca556fdce8cea8d46836616d3))
+* **rules:** every rule and skill says who set it, from the first Bring in ([#1784](https://github.com/wenlan-app/wenlan/issues/1784)) ([1235007](https://github.com/wenlan-app/wenlan/commit/1235007faac4a5b021d94953ee9e58cd3aab12e7))
+* **security:** a saved AI key stays with its address, and only the person joins a team ([#1789](https://github.com/wenlan-app/wenlan/issues/1789)) ([dbb12d4](https://github.com/wenlan-app/wenlan/commit/dbb12d4bc64840a0b64190b306370a60ab75f676))
+* **skills:** See changes shows what changed in a long line, on the page itself ([#1756](https://github.com/wenlan-app/wenlan/issues/1756)) ([3f17fad](https://github.com/wenlan-app/wenlan/commit/3f17fad539acb7bb728b9178a0e11127338ea7cd))
+* **skills:** Wenlan sets aside AI skill suggestions that can no longer be applied ([#1760](https://github.com/wenlan-app/wenlan/issues/1760)) ([a3092ad](https://github.com/wenlan-app/wenlan/commit/a3092adb684a57e22e212082a4b1384f797f004c))
+* the welcome screen says when it is connecting your AI tool ([#1805](https://github.com/wenlan-app/wenlan/issues/1805)) ([434da65](https://github.com/wenlan-app/wenlan/commit/434da6522221517691dd215fa844e00b89670c15))
+* Undo takes a shared skill back from tools connected later too ([#1810](https://github.com/wenlan-app/wenlan/issues/1810)) ([b5cfe5d](https://github.com/wenlan-app/wenlan/commit/b5cfe5da6ba0337fbf74ac4f77b30441e92a73d3))
+* **web:** Enter opens the top search result, Wenlan's workers show as Wenlan, one filter entry per tool ([#1777](https://github.com/wenlan-app/wenlan/issues/1777)) ([c7aec19](https://github.com/wenlan-app/wenlan/commit/c7aec19034076933a204a332ec0a132c32cfcd40))
+
 ## [0.23.5](https://github.com/wenlan-app/wenlan/compare/v0.23.4...v0.23.5) (2026-12-16)
 
 
