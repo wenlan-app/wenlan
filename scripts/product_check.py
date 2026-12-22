@@ -400,15 +400,16 @@ def asks(s):
     return PARTLY, "%d question(s) wait for you after the journeys ran." % len(items), proof
 
 
-# The proposer Wenlan records on a rule it made from its own pages
+# The proposer Wenlan records on a rule line it added by itself, from a page or
+# from what the person told a tool more than once
 # (PAGES_PROPOSER in crates/wenlan-types/src/personal_rules.rs).
 PAGES_PROPOSER = "Wenlan pages"
 
 
 def page_made(origin):
-    """A line Wenlan made from its own pages or past work, not from the
-    person's words: such a line names a proposer, but not who set it."""
-    return origin.get("proposer") == PAGES_PROPOSER or origin.get("confirmer") == "wenlan"
+    """A line Wenlan added by itself. A confirmer "wenlan" alone does not say
+    so: an AI tool's edit that went on at once has it too."""
+    return origin.get("proposer") == PAGES_PROPOSER
 
 
 def shared_rule_lines(data):
@@ -423,8 +424,8 @@ def shared_rule_lines(data):
 
 
 def rules_from_you(s):
-    """Rules come only from the person's words: no shared line was made by
-    Wenlan from its own pages."""
+    """Rules come only from the person's words. A line Wenlan added by itself
+    must be in them, which its origin cannot prove: at most partly then."""
     data, _ = s.cli_json("tool", "call", "read_personal_rules", "layer=shared")
     if not isinstance((data or {}).get("text"), str):
         return UNCHECKED, "Rule information is unavailable.", []
@@ -433,14 +434,14 @@ def rules_from_you(s):
     if not isinstance(origins, list) or len(origins) != len(lines):
         return UNCHECKED, "Wenlan gave no origin for each rule line.", []
     made = [i for i in rules if page_made(origins[i] or {})]
-    proof = ["%d shared rule lines, %d made by Wenlan from its pages." % (len(rules), len(made))]
+    proof = ["%d shared rule lines, %d added by Wenlan itself." % (len(rules), len(made))]
     proof += ["  %s" % lines[i].strip()[:80] for i in made[:5]]
     if not rules:
         return UNCHECKED, "There are no shared rule lines here to check.", proof
     if made:
-        return NOT_YET, "%d of %d shared rule lines were made by Wenlan from its pages, not from your words." % (
+        return PARTLY, "Wenlan added %d of %d shared rule lines itself; whether they are your words was not checked." % (
             len(made), len(rules)), proof
-    return TRUE, "Every shared rule line came from your own words.", proof
+    return TRUE, "Wenlan added no shared rule line by itself.", proof
 
 
 def who_set_it(s):

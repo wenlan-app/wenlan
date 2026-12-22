@@ -154,7 +154,7 @@ describe("familyDisplayName", () => {
 
 describe("isUnnamedAgent", () => {
   it("matches the names the daemon records when no tool was named, as the CLI does", () => {
-    for (const id of ["", "unknown", "API", "system", "test-agent", "smoke-test", "agent_refresh", "unknown:01a1b2c3-d4e5-f6a7-b8c9-d0e1f2a3b4c5"]) {
+    for (const id of ["", "unknown", "API", "system", "test-agent", "smoke-test", "agent_refresh", "agent-refresh", "unknown:01a1b2c3-d4e5-f6a7-b8c9-d0e1f2a3b4c5"]) {
       expect(isUnnamedAgent(id)).toBe(true);
     }
     for (const id of ["codex", "claude-code", "person", "wenlan-cli"]) {

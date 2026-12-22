@@ -131,6 +131,7 @@ const UNNAMED_AGENT_IDS = new Set([
   "test-agent",
   "smoke-test",
   "agent_refresh",
+  "agent-refresh",
 ]);
 
 /** Whether `canonicalId` names no tool at all (see UNNAMED_AGENT_IDS). */

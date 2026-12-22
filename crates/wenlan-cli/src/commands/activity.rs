@@ -531,9 +531,8 @@ pub(super) fn tool_name(agent: Option<&str>, tools: &HashMap<String, String>) ->
     match slug {
         // No tool name: the bare `wenlan` command, a hook or a script alike;
         // the daemon cannot tell them apart.
-        "" | "unknown" | "api" | "system" | "test-agent" | "smoke-test" | "agent_refresh" => {
-            return "a tool with no name".into()
-        }
+        "" | "unknown" | "api" | "system" | "test-agent" | "smoke-test" | "agent_refresh"
+        | "agent-refresh" => return "a tool with no name".into(),
         "person" | "human" | "manual_edit" | "fs_edit" | "own_device" => return "you".into(),
         _ if WENLAN_WORKERS.contains(&slug) || slug.starts_with("origin-") => {
             return "Wenlan".into()

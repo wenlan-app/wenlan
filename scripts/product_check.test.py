@@ -55,16 +55,17 @@ class ProductInventoryTest(unittest.TestCase):
         self.rules["origins"].pop(0)
         self.assertIn("2 of 2 shared rule lines", pc.who_set_it(self)[1])
 
-    def test_a_line_wenlan_made_from_its_pages_is_not_from_the_person(self):
+    def test_a_line_wenlan_added_itself_is_only_partly_from_the_person(self):
         shared = {"kind": "shared"}
         pages = {"proposer": "Wenlan pages", "confirmer": "wenlan", "layer": shared}
         mine = {"author": "person", "layer": shared}
-        tool_file = {"proposer": "Codex rules file", "layer": shared}
+        # An AI tool's edit that went on at once.
+        tool_file = {"proposer": "codex", "confirmer": "wenlan", "layer": shared}
         self.rules = {"text": "Page rule\nMy rule\nFile rule\n", "origins": [pages, mine, tool_file]}
         self.assertIn("1 of 3 shared rule lines", pc.who_set_it(self)[1])
         status, summary, proof = pc.rules_from_you(self)
-        self.assertEqual(status, pc.NOT_YET)
-        self.assertIn("1 of 3 shared rule lines were made by Wenlan", summary)
+        self.assertEqual(status, pc.PARTLY)
+        self.assertIn("Wenlan added 1 of 3 shared rule lines", summary)
         self.assertIn("  Page rule", proof)
         self.rules = {"text": "My rule\nFile rule\n", "origins": [mine, tool_file]}
         self.assertEqual(pc.rules_from_you(self)[0], pc.TRUE)
