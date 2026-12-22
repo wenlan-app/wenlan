@@ -2540,6 +2540,21 @@ fn ux_skill_7_project_heading_names_no_space_and_old_headings_still_read() {
     }
 }
 
+#[test]
+fn a_file_that_is_not_text_is_left_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let latin1 = b"# R\xe8gles\n";
+    for name in ["AGENTS.md", ".gitattributes"] {
+        std::fs::write(dir.path().join(name), latin1).unwrap();
+    }
+    let rules = ["Use pnpm.".to_string()];
+    assert!(maintain_agent_files(dir.path(), None, &rules, "me").is_err());
+    assert!(maintain_gitattributes(dir.path(), "wiki").is_err());
+    for name in ["AGENTS.md", ".gitattributes"] {
+        assert_eq!(std::fs::read(dir.path().join(name)).unwrap(), latin1);
+    }
+}
+
 /// UX-SKILL-7: a linked `AGENTS.md` is left alone, with `CLAUDE.md`, so the
 /// rules are never lost through a link to `CLAUDE.md` and no file outside
 /// the repository is written.
