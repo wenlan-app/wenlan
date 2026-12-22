@@ -271,6 +271,38 @@ pub async fn library<T: serde::de::DeserializeOwned>(
     key: &str,
     path: &str,
 ) -> Result<T, String> {
+    let (url, response) = library_answer(url, key, path).await?;
+    let status = response.status();
+    if !status.is_success() {
+        return Err(match status.as_u16() {
+            403 => "the team server does not let this member use the team library".into(),
+            _ => refused(&url, status),
+        });
+    }
+    library_json(&url, response).await
+}
+
+/// [`library`], with `None` when the server answered that this member cannot
+/// read what is there: it is gone, or their access is.
+pub async fn library_if_shared<T: serde::de::DeserializeOwned>(
+    url: &str,
+    key: &str,
+    path: &str,
+) -> Result<Option<T>, String> {
+    let (url, response) = library_answer(url, key, path).await?;
+    let status = response.status();
+    match status.as_u16() {
+        401 | 403 | 404 => Ok(None),
+        _ if status.is_success() => library_json(&url, response).await.map(Some),
+        _ => Err(refused(&url, status)),
+    }
+}
+
+async fn library_answer(
+    url: &str,
+    key: &str,
+    path: &str,
+) -> Result<(String, reqwest::Response), String> {
     let url = check_url(url)?;
     let endpoint = format!("{url}/team/v1/library{path}");
     let response = library_client()?
@@ -279,14 +311,13 @@ pub async fn library<T: serde::de::DeserializeOwned>(
         .send()
         .await
         .map_err(|error| unreachable(&url, error))?;
-    let status = response.status();
-    if !status.is_success() {
-        return Err(match status.as_u16() {
-            401 => refused(&url, status),
-            403 => "the team server does not let this member use the team library".into(),
-            _ => refused(&url, status),
-        });
-    }
+    Ok((url, response))
+}
+
+async fn library_json<T: serde::de::DeserializeOwned>(
+    url: &str,
+    response: reqwest::Response,
+) -> Result<T, String> {
     response
         .json::<T>()
         .await
