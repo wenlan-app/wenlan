@@ -1,0 +1,149 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import type { TFunction } from "i18next";
+import { resolveAgentDisplayName, WENLAN_WORKER_IDS } from "../../../lib/agents";
+import { RULE_REMOVED_IN_APP, type AgentConnection, type SharedStatus } from "../../../lib/tauri";
+
+export type Writer =
+  | { kind: "you"; via: "app" | "file" | "unknown" }
+  | { kind: "teammate"; id: string; name: string }
+  | { kind: "tool"; id: string; name: string }
+  | { kind: "wenlan" }
+  | { kind: "unnamed" };
+
+export interface WriterContext {
+  shares?: readonly SharedStatus[];
+  memberId?: string | null;
+  ownerId?: string | null;
+  connectedTools?: readonly AgentConnection[];
+  t: TFunction;
+}
+
+type EditWriter = { edited_by?: string | null; agent?: string | null };
+type ActivityWriter = { agent_name: string };
+type RawWriter = EditWriter | ActivityWriter;
+
+const PERSON_WRITERS = new Set([
+  "manual_edit", "fs_edit", "human", "own_device", "person_create",
+  "revision_accept", "publish", "restore", "person",
+]);
+const WENLAN_WRITERS = new Set([
+  "distill", "re_distill", "page_growth", "refinery_merge", "citation_backfill",
+  "link_rename", "create",
+]);
+const UNNAMED_WRITERS = new Set(["", "api", "unknown", "system", "test-agent", "smoke-test"]);
+const PERSON_ID = /^person:.+$/;
+
+function isWenlanWriter(id: string): boolean {
+  return WENLAN_WRITERS.has(id) || (WENLAN_WORKER_IDS as readonly string[]).includes(id) || id.startsWith("origin-");
+}
+
+function members(context: WriterContext) {
+  const result = new Map<string, { id: string; name: string }>();
+  for (const share of context.shares ?? []) for (const person of share.members) result.set(person.id, person);
+  return result;
+}
+
+function isSelf(id: string, context: WriterContext): boolean {
+  return id === context.memberId || (context.shares?.some((share) => share.member_id === id) ?? false);
+}
+
+function personWriter(id: string, context: WriterContext, via: "app" | "file" | "unknown" = "unknown"): Writer {
+  if (isSelf(id, context)) return { kind: "you", via };
+  const person = members(context).get(id);
+  return person ? { kind: "teammate", id: person.id, name: person.name } : { kind: "unnamed" };
+}
+
+function toolWriter(rawId: string, context: WriterContext): Writer {
+  const id = rawId.trim();
+  if (!id) return { kind: "unnamed" };
+  const name = resolveAgentDisplayName(id, [...(context.connectedTools ?? [])]);
+  return { kind: "tool", id, name };
+}
+
+function escapedToolWriter(rawName: string): Writer {
+  const name = rawName.trim();
+  return name ? { kind: "tool", id: name, name } : { kind: "unnamed" };
+}
+
+function memberAiWriter(id: string, context: WriterContext): Writer {
+  if (isSelf(id, context)) {
+    return { kind: "tool", id: `shared_ai:${id}`, name: context.t("team.changes.yourAi") };
+  }
+  const person = members(context).get(id);
+  if (!person) return { kind: "unnamed" };
+  return { kind: "tool", id: `shared_ai:${id}`, name: context.t("sharing.memberAi", { name: person.name }) };
+}
+
+function teamToolWriter(rawId: string, context: WriterContext): Writer | null {
+  const team = /@team\.([A-Za-z0-9_-]+)$/.exec(rawId.trim());
+  if (!team) return null;
+  return memberAiWriter(team[1], context);
+}
+
+function ownerAiWriter(context: WriterContext): Writer | null {
+  return context.ownerId ? memberAiWriter(context.ownerId, context) : null;
+}
+
+function aiToolWriter(rawId: string, context: WriterContext): Writer {
+  const id = rawId.trim();
+  if (id.startsWith("tool:")) return escapedToolWriter(id.slice(5));
+  const teamWriter = teamToolWriter(id, context);
+  if (teamWriter) return teamWriter;
+  const ownerWriter = ownerAiWriter(context);
+  if (ownerWriter) return ownerWriter;
+  if (UNNAMED_WRITERS.has(id) || PERSON_ID.test(id)) return { kind: "unnamed" };
+  return toolWriter(id, context);
+}
+
+/** Resolve raw author fields before a caller groups, filters, or formats them. */
+export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
+  if ("agent_name" in raw) {
+    const agent = raw.agent_name?.trim() ?? "";
+    if (agent === "person") return { kind: "you", via: "unknown" };
+    if (UNNAMED_WRITERS.has(agent) || PERSON_ID.test(agent)) return { kind: "unnamed" };
+    if (isWenlanWriter(agent)) return { kind: "wenlan" };
+    if (agent.startsWith("tool:")) return escapedToolWriter(agent.slice(5));
+    if (agent.startsWith("ai:")) return aiToolWriter(agent.slice(3), context);
+    return toolWriter(agent, context);
+  }
+
+  const editedBy = raw.edited_by?.trim() ?? "";
+  const agent = raw.agent?.trim() ?? "";
+  if (!editedBy) return { kind: "unnamed" };
+  if (PERSON_WRITERS.has(editedBy)) {
+    const via = editedBy === "fs_edit" ? "file" :
+      ["manual_edit", "person_create", "revision_accept", "publish", "restore"].includes(editedBy) ? "app" : "unknown";
+    if (context.ownerId) return personWriter(context.ownerId, context, via);
+    return { kind: "you", via };
+  }
+  const shared = /^(shared_person|shared_ai):([A-Za-z0-9_-]+)$/.exec(editedBy);
+  if (shared) {
+    if (shared[1] === "shared_person") return personWriter(shared[2], context);
+    if (isSelf(shared[2], context)) {
+      return { kind: "tool", id: `shared_ai:${shared[2]}`, name: context.t("team.changes.yourAi") };
+    }
+    const person = members(context).get(shared[2]);
+    if (!person) return { kind: "unnamed" };
+    return {
+      kind: "tool",
+      id: `shared_ai:${person.id}`,
+      name: context.t("sharing.memberAi", { name: person.name }),
+    };
+  }
+  if (isWenlanWriter(editedBy)) return { kind: "wenlan" };
+  if (editedBy.startsWith("tool:")) return escapedToolWriter(editedBy.slice(5));
+  if (editedBy.startsWith("ai:")) return aiToolWriter(editedBy.slice(3), context);
+  if (editedBy === "terminal") return toolWriter("terminal", context);
+  if (editedBy === "rule_save" && agent === RULE_REMOVED_IN_APP) return { kind: "you", via: "app" };
+  if (editedBy === "agent_refresh" || editedBy === "agent_create" || editedBy === "person_asked"
+      || editedBy === "own_device_ai" || editedBy === "rule_save") {
+    if (!agent) return { kind: "unnamed" };
+    if (agent.startsWith("tool:")) return escapedToolWriter(agent.slice(5));
+    const teamTool = teamToolWriter(agent, context);
+    if (teamTool) return teamTool;
+    const ownerTool = ownerAiWriter(context);
+    if (ownerTool) return ownerTool;
+    return toolWriter(agent, context);
+  }
+  return { kind: "unnamed" };
+}

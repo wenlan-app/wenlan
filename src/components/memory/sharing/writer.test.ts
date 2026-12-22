@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { describe, expect, it } from "vitest";
+import { i18n } from "../../../i18n";
+import type { SharedStatus } from "../../../lib/tauri";
+import { resolveWriter } from "./writer";
+
+const t = i18n.t.bind(i18n);
+const member = (id: string, name: string) => ({ id, name });
+const shares = [{
+  kind: "space", target: "Wenlan", folder: "/shared", member_id: "amy1", member_name: "Amy",
+  members: [member("amy1", "Amy"), member("ben2", "Ben")],
+}] as SharedStatus[];
+const context = { shares, memberId: "amy1", connectedTools: [], t };
+
+describe("resolveWriter", () => {
+  it("distinguishes app and file edits from raw writer values", () => {
+    expect(resolveWriter({ edited_by: "manual_edit" }, context)).toEqual({ kind: "you", via: "app" });
+    expect(resolveWriter({ edited_by: "fs_edit" }, context)).toEqual({ kind: "you", via: "file" });
+  });
+
+  it("resolves people and shared people to stable identities", () => {
+    expect(resolveWriter({ edited_by: "manual_edit" }, context)).toEqual({ kind: "you", via: "app" });
+    expect(resolveWriter({ edited_by: "shared_person:ben2" }, context)).toEqual({ kind: "teammate", id: "ben2", name: "Ben" });
+    expect(resolveWriter({ edited_by: "shared_person:amy1" }, context)).toEqual({ kind: "you", via: "unknown" });
+    expect(resolveWriter({ edited_by: "shared_person:amy1" }, { ...context, memberId: undefined })).toEqual({ kind: "you", via: "unknown" });
+    expect(resolveWriter({ edited_by: "manual_edit" }, { ...context, ownerId: "ben2" })).toEqual({ kind: "teammate", id: "ben2", name: "Ben" });
+    expect(resolveWriter({ edited_by: "shared_ai:amy1" }, { ...context, shares: [{ ...shares[0], members: [member("ben2", "Ben")] }] })).toEqual({ kind: "tool", id: "shared_ai:amy1", name: "Your AI tool" });
+    expect(resolveWriter({ edited_by: "ai:claude-code@team.ben2" }, context)).toEqual({ kind: "tool", id: "shared_ai:ben2", name: "Ben's AI tool" });
+    expect(resolveWriter({ edited_by: "agent_refresh", agent: "claude-code@team.ben2" }, context)).toEqual({ kind: "tool", id: "shared_ai:ben2", name: "Ben's AI tool" });
+  });
+
+  it("recognizes your member id on every share, including AI attribution", () => {
+    const second = { ...shares[0], member_id: "amy2", members: [member("amy2", "Amy")] };
+    const twoShares = { ...context, shares: [shares[0], second] };
+    expect(resolveWriter({ edited_by: "shared_person:amy2" }, twoShares)).toEqual({ kind: "you", via: "unknown" });
+    expect(resolveWriter({ edited_by: "shared_ai:amy2" }, twoShares)).toEqual({ kind: "tool", id: "shared_ai:amy2", name: "Your AI tool" });
+  });
+
+  it("attributes unscoped team AI changes to the owner while honoring an explicit member suffix", () => {
+    const memberContext = { ...context, ownerId: "ben2" };
+    const ownerAi = { kind: "tool", id: "shared_ai:ben2", name: "Ben's AI tool" };
+    for (const edited_by of ["ai:claude-code", "agent_refresh", "agent_create", "person_asked", "own_device_ai"]) {
+      const raw = edited_by === "ai:claude-code" ? { edited_by } : { edited_by, agent: "claude-code" };
+      expect(resolveWriter(raw, memberContext), edited_by).toEqual(ownerAi);
+    }
+    expect(resolveWriter({ edited_by: "agent_refresh", agent: "claude-code@team.amy1" }, memberContext)).toEqual({ kind: "tool", id: "shared_ai:amy1", name: "Your AI tool" });
+    expect(resolveWriter({ edited_by: "agent_refresh", agent: "claude-code@team.ben2" }, memberContext)).toEqual(ownerAi);
+    expect(resolveWriter({ edited_by: "ai:unknown" }, memberContext)).toEqual(ownerAi);
+  });
+
+  it("resolves connected tools and keeps escaped names as tools", () => {
+    const connectedTools = [{ name: "api", display_name: "Local API", id: "a", agent_type: "", description: null, enabled: true, trust_level: "", last_seen_at: null, memory_count: 0, created_at: 0, updated_at: 0 }];
+    const toolsContext = { ...context, connectedTools };
+    expect(resolveWriter({ edited_by: "agent_create", agent: "api" }, toolsContext)).toEqual({ kind: "tool", id: "api", name: "Local API" });
+    expect(resolveWriter({ edited_by: "ai:claude-code" }, context)).toMatchObject({ kind: "tool", id: "claude-code" });
+    expect(resolveWriter({ edited_by: "person_asked", agent: "claude-code" }, context)).toMatchObject({ kind: "tool", id: "claude-code" });
+    expect(resolveWriter({ edited_by: "own_device_ai", agent: "claude-code" }, context)).toMatchObject({ kind: "tool", id: "claude-code" });
+    expect(resolveWriter({ edited_by: "terminal" }, context)).toMatchObject({ kind: "tool", id: "terminal" });
+    expect(resolveWriter({ edited_by: "tool:Wenlan App" }, context)).toEqual({ kind: "tool", id: "Wenlan App", name: "Wenlan App" });
+    expect(resolveWriter({ edited_by: "tool:api:x" }, context)).toEqual({ kind: "tool", id: "api:x", name: "api:x" });
+    expect(resolveWriter({ edited_by: "rule_save", agent: "tool:Wenlan App" }, context)).toEqual({ kind: "tool", id: "Wenlan App", name: "Wenlan App" });
+    expect(resolveWriter({ edited_by: "rule_save", agent: "tool:api:x" }, context)).toEqual({ kind: "tool", id: "api:x", name: "api:x" });
+    expect(resolveWriter({ edited_by: "ai:tool:Wenlan App" }, context)).toEqual({ kind: "tool", id: "Wenlan App", name: "Wenlan App" });
+    expect(resolveWriter({ edited_by: "ai:tool:api:x" }, context)).toEqual({ kind: "tool", id: "api:x", name: "api:x" });
+    expect(resolveWriter({ edited_by: "ai:tool:unknown" }, { ...context, ownerId: "ben2" })).toEqual({ kind: "tool", id: "unknown", name: "unknown" });
+    expect(resolveWriter({ agent_name: "tool:Wenlan App" }, context)).toEqual({ kind: "tool", id: "Wenlan App", name: "Wenlan App" });
+    expect(resolveWriter({ edited_by: "rule_save", agent: "terminal" }, context)).toMatchObject({ kind: "tool", id: "terminal" });
+    expect(resolveWriter({ agent_name: "api:x" }, context)).toEqual({ kind: "tool", id: "api:x", name: "Api:x" });
+  });
+
+  it("recognizes Wenlan workers and leaves diagnostic or missing identities unnamed", () => {
+    expect(resolveWriter({ edited_by: "distill" }, context)).toEqual({ kind: "wenlan" });
+    expect(resolveWriter({ edited_by: "create" }, context)).toEqual({ kind: "wenlan" });
+    expect(resolveWriter({ edited_by: "rule_save", agent: "wenlan-app" }, context)).toEqual({ kind: "you", via: "app" });
+    for (const edited_by of ["distill", "re_distill", "page_growth", "refinery_merge", "citation_backfill", "link_rename", "create", "daemon", "auto", "steep", "refinery", "page_merge", "origin-worker", "wenlan-app"]) {
+      expect(resolveWriter({ edited_by }, context), edited_by).toEqual({ kind: "wenlan" });
+    }
+    for (const edited_by of ["manual_edit", "fs_edit", "human", "own_device", "person_create", "revision_accept", "publish", "restore"]) {
+      expect(resolveWriter({ edited_by }, context), edited_by).toMatchObject({ kind: "you" });
+    }
+    expect(resolveWriter({ agent_name: "person" }, context)).toEqual({ kind: "you", via: "unknown" });
+    for (const raw of [{ edited_by: "ai:unknown" }, { edited_by: "ai:" }, { edited_by: "ai:api" }, { agent_name: "ai:smoke-test" }]) {
+      expect(resolveWriter(raw, context)).toEqual({ kind: "unnamed" });
+    }
+    for (const agent_name of ["", "api", "unknown", "system", "test-agent", "smoke-test", "person:123", "person:any/unusual:identity"]) {
+      expect(resolveWriter({ agent_name }, context), agent_name).toEqual({ kind: "unnamed" });
+    }
+    for (const edited_by of ["shared_unknown:amy1", "own_device_unknown", "migration", "unknown-writer"]) {
+      expect(resolveWriter({ edited_by }, context), edited_by).toEqual({ kind: "unnamed" });
+    }
+    expect(resolveWriter({ agent: "claude-code" }, context)).toEqual({ kind: "unnamed" });
+    expect(resolveWriter({}, context)).toEqual({ kind: "unnamed" });
+  });
+});
