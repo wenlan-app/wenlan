@@ -158,11 +158,14 @@ export function isExactCodeRow(text: string, rows: readonly (Row | PlainRow)[], 
   return false;
 }
 
-/** A front matter value without its YAML quotes and their escapes. */
+/** A front matter value without its YAML quotes, their escapes and a comment after them. */
 function yamlText(value: string): string {
-  if (/^'.*'$/u.test(value)) return value.slice(1, -1).replace(/''/gu, "'");
-  if (!/^".*"$/u.test(value)) return value;
-  try { return String(JSON.parse(value)); } catch { return value.slice(1, -1); }
+  const single = /^'((?:[^']|'')*)'(?:\s+#.*)?$/u.exec(value);
+  if (single) return single[1].replace(/''/gu, "'");
+  const double = /^("(?:[^"\\]|\\.)*")(?:\s+#.*)?$/u.exec(value)?.[1];
+  // A quote with no end goes on in the next lines.
+  if (!double) return value.replace(/^["']/u, "");
+  try { return String(JSON.parse(double)); } catch { return double.slice(1, -1); }
 }
 
 /** A description's text: the line's own value, or for a block scalar (`>-`) the indented

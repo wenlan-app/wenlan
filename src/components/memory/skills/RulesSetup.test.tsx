@@ -1947,7 +1947,7 @@ describe("plain rules setup diff", () => {
       .toBe("Reads .claude/a.md. → Reads ~\\a.md, ~. and ~/x for React/Vue/Next.js, /home/login too.");
     // Quotes YAML needs are not the person's words: only the real change shows.
     expect(text("Say \"fix it\"", '"Say \\"fix it\\": now"')).toBe('Say "fix it" → Say "fix it": now');
-    expect(text("Fix it", '"Fix it"')).toBeUndefined();
+    for (const same of ['"Fix it"', "'Fix it' # note", '"Fix it\n+  and more"']) expect(text("Fix it", same)).toBeUndefined();
   });
 
   it("reads a changed description as old → new", () => {
