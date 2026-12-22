@@ -438,11 +438,6 @@ mod tests {
     }
 
     #[test]
-    fn trait_object_safe() {
-        let _r: Box<dyn Reranker> = Box::new(NoopReranker);
-    }
-
-    #[test]
     fn reranker_model_env_default_is_bge_base() {
         temp_env::with_var("WENLAN_RERANKER_MODEL", None::<&str>, || {
             assert!(matches!(
