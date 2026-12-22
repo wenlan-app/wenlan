@@ -39,6 +39,7 @@ struct Entry {
     /// Empty when Wenlan kept no name for it.
     name: String,
     kind: Kind,
+    /// Empty when who did it is not recorded, as for a rename.
     tool: String,
     /// Unix seconds.
     at: i64,
@@ -963,7 +964,7 @@ mod tests {
 
     #[test]
     fn ux_cli_20_a_rename_names_no_tool_and_an_accept_is_yours() {
-        let mut renamed = page_change(5_000, "ren111", Some(Closed::NoTextChange));
+        let mut renamed = page_change(5_000, "ren111", Some(Closed::Renamed));
         renamed.what = "page renamed";
         renamed.by = None;
         renamed.change = Change::PageSettled {

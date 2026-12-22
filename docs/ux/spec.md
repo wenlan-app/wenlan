@@ -5102,7 +5102,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   archived page, a forgotten memory, a removed skill, a rule an AI tool
   changed. New items, waiting changes, page text
   the person asked for in their own words (UX-WHO-2), a rename, a move to another
-  Space, a waiting change the person accepted, and changes without an undo show no such line. `wenlan undo CODE` runs the undo
+  Space, a waiting change the person accepted, and changes without an undo show no such line
+  (a link Wenlan updated after a rename is new text, so it has one). `wenlan undo CODE` runs the undo
   the item already had, with its questions and person-only checks, and prints a
   receipt ("page put back"). The code is made from the item and the change;
   nothing new is stored. `wenlan undo` alone lists what can still be undone,
