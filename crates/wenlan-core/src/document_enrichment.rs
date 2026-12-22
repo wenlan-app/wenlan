@@ -499,6 +499,8 @@ async fn run_document_enrichment_with_request_budget(
     {
         title = stored_title.to_string();
     }
+    // The page is the whole file, not the section its first chunk came from.
+    let title = crate::chunker::markdown::strip_section_label(&title);
 
     // ── (3) map-fold: rebuild the digest from checkpointed summaries, then
     // analyze only the not-yet-completed chunks. ──
@@ -592,7 +594,7 @@ async fn run_document_enrichment_with_request_budget(
     if llm_failed || llm.is_none() {
         // Deterministic stub SOURCE page so the document is ALWAYS represented.
         // An OKF concept's own description stands in for the missing summary.
-        let body = stub_page_body(&title, &chunks);
+        let body = stub_page_body(&chunks);
         let description = match profile {
             Some(_) => okf_description(db, &page_id).await,
             None => None,
@@ -1100,8 +1102,9 @@ pub(crate) fn is_source_page_id(id: &str) -> bool {
 }
 
 /// Deterministic stub page body (no LLM) — the file's chunk text, capped. Used
-/// so a SOURCE page always exists even when enrichment has not run yet.
-fn stub_page_body(title: &str, chunks: &[MemoryDetail]) -> String {
+/// so a SOURCE page always exists even when enrichment has not run yet. The text
+/// stays as the file has it: every reader shows the page title on its own.
+fn stub_page_body(chunks: &[MemoryDetail]) -> String {
     let mut body = String::new();
     for c in chunks {
         if !body.is_empty() {
@@ -1109,8 +1112,7 @@ fn stub_page_body(title: &str, chunks: &[MemoryDetail]) -> String {
         }
         body.push_str(&c.content);
     }
-    let capped: String = body.chars().take(DIGEST_CHAR_CAP).collect();
-    format!("Source document: {title}\n\n{capped}")
+    body.chars().take(DIGEST_CHAR_CAP).collect()
 }
 
 /// Fold a chunk analysis into the rolling digest, capping at [`DIGEST_CHAR_CAP`]
@@ -2106,7 +2108,7 @@ mod tests {
             .to_string();
         assert_ne!(
             stored_title, file_stem_title,
-            "fixture must expose parsed-title vs file-stem drift"
+            "fixture must split, so its chunks carry a section label"
         );
         let n = mid_chunks.len();
 
@@ -2151,8 +2153,8 @@ mod tests {
         assert_eq!(count_source_pages(&db).await, 1);
         let page = db.get_page(&outcome.page_id).await.unwrap().expect("page");
         assert_eq!(
-            page.title, stored_title,
-            "resumed completion should reuse the parsed title stored on chunks"
+            page.title, file_stem_title,
+            "the page is named after the file, without the chunk's section label"
         );
         let q = db
             .get_queue_entry("folder-notes", &file_path)
@@ -2197,7 +2199,7 @@ mod tests {
             .unwrap()
             .expect("stub page");
         assert_eq!(page.creation_kind, "source");
-        assert!(page.content.starts_with("Source document:"));
+        assert!(page.content.starts_with("Wenlanborg is the code name"));
         assert_eq!(page.source_memory_ids.len(), chunks.len());
 
         // Pause is signaled on the queue, with a retry scheduled and attempt bumped.
