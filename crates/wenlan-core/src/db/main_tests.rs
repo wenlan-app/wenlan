@@ -49967,6 +49967,167 @@ async fn list_recent_changes_includes_entity_kind_shadow() {
 }
 
 #[tokio::test]
+async fn recent_version_feed_lists_every_version_newest_first_within_limit() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().to_rfc3339();
+    for (id, space) in [("recent-work", "work"), ("recent-other", "other")] {
+        db.insert_page(id, id, None, "One.", None, Some(space), &[], &now)
+            .await
+            .unwrap();
+    }
+    for body in ["One. Two.", "One. Two. Three."] {
+        db.update_page_content("recent-work", body, &[], "manual_edit")
+            .await
+            .unwrap();
+    }
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE page_history SET created_at = version * 10 WHERE page_id = 'recent-work'",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    let scope = crate::read_scope::ReadScope::Space("work".into());
+
+    let (changes, cut_short, _) = db
+        .list_recent_version_changes_scoped(3, &scope)
+        .await
+        .unwrap();
+    assert!(!cut_short);
+    assert_eq!(
+        changes.iter().map(|c| c.version).collect::<Vec<_>>(),
+        vec![3, 2, 1]
+    );
+    assert!(changes.iter().all(|c| c.page_id == "recent-work"));
+
+    let (changes, cut_short, _) = db
+        .list_recent_version_changes_scoped(2, &scope)
+        .await
+        .unwrap();
+    assert!(cut_short);
+    assert_eq!(
+        changes.iter().map(|c| c.version).collect::<Vec<_>>(),
+        vec![3, 2]
+    );
+}
+
+#[tokio::test]
+async fn scoped_version_snapshot_rejects_a_page_move_or_version_change() {
+    let (db, _dir) = test_db().await;
+    db.create_space("feed-a", None, false).await.unwrap();
+    db.create_space("feed-b", None, false).await.unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page(
+        "moving-feed",
+        "Moving",
+        None,
+        "Body",
+        None,
+        Some("feed-a"),
+        &[],
+        &now,
+    )
+    .await
+    .unwrap();
+    db.insert_page(
+        "versioned-feed",
+        "Versioned",
+        None,
+        "Body",
+        None,
+        Some("feed-a"),
+        &[],
+        &now,
+    )
+    .await
+    .unwrap();
+    let scope = crate::read_scope::ReadScope::Space("feed-a".into());
+    let (_, _, captured) = db
+        .list_recent_version_changes_scoped(10, &scope)
+        .await
+        .unwrap();
+    assert!(captured.contains_key("moving-feed"));
+    let page = db.get_page("moving-feed").await.unwrap().unwrap();
+    db.set_page_space(
+        "moving-feed",
+        Some("feed-b"),
+        page.version,
+        &crate::read_scope::ReadScope::Global,
+    )
+    .await
+    .unwrap();
+    let versioned = db.get_page("versioned-feed").await.unwrap().unwrap();
+    db.update_page_content("versioned-feed", "Changed", &[], "manual_edit")
+        .await
+        .unwrap();
+    let current = db
+        .scoped_page_versions(
+            &["moving-feed".to_string(), "versioned-feed".to_string()],
+            &scope,
+        )
+        .await
+        .unwrap();
+    assert_ne!(captured.get("moving-feed"), current.get("moving-feed"));
+    assert!(!current.contains_key("moving-feed"));
+    assert_ne!(
+        captured.get("versioned-feed").unwrap().version,
+        current.get("versioned-feed").unwrap().version
+    );
+    assert_eq!(
+        versioned.version + 1,
+        current.get("versioned-feed").unwrap().version
+    );
+}
+
+#[tokio::test]
+async fn scoped_version_snapshot_rejects_recreated_page() {
+    let (db, _dir) = test_db().await;
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page(
+        "feed-aba",
+        "Old",
+        None,
+        "body",
+        None,
+        Some("work"),
+        &[],
+        &now,
+    )
+    .await
+    .unwrap();
+    let scope = crate::read_scope::ReadScope::Space("work".into());
+    let (_, _, captured) = db
+        .list_recent_version_changes_scoped(10, &scope)
+        .await
+        .unwrap();
+    db.delete_page("feed-aba").await.unwrap();
+    db.insert_page(
+        "feed-aba",
+        "New",
+        None,
+        "body",
+        None,
+        Some("work"),
+        &[],
+        &now,
+    )
+    .await
+    .unwrap();
+    let current = db
+        .scoped_page_versions(&["feed-aba".into()], &scope)
+        .await
+        .unwrap();
+    assert_eq!(captured["feed-aba"].version, current["feed-aba"].version);
+    assert_eq!(
+        captured["feed-aba"].workspace,
+        current["feed-aba"].workspace
+    );
+    assert_ne!(captured["feed-aba"], current["feed-aba"]);
+}
+
+#[tokio::test]
 async fn list_recent_changes_scoped_includes_entity_kind_shadow() {
     let (db, _dir) = test_db().await;
     db.store_entity(

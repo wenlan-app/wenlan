@@ -501,6 +501,16 @@ pub struct PageChange {
     pub agent: Option<String>,
 }
 
+/// One stored page version in the per-version recent changes feed.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct PageVersionChange {
+    pub page_id: String,
+    pub title: String,
+    pub version: i64,
+    pub at: i64,
+    pub edited_by: String,
+}
+
 /// The kind of item in a recent-activity feed entry.
 #[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
