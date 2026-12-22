@@ -1665,6 +1665,47 @@ mod recent_endpoints_tests {
     }
 
     #[tokio::test]
+    async fn get_recent_retrievals_route_is_registered() {
+        let state = Arc::new(RwLock::new(ServerState::default()));
+        let app = crate::router::build_router(state);
+        let req = Request::builder()
+            .method("GET")
+            .uri("/api/retrievals/recent")
+            .body(Body::empty())
+            .unwrap();
+        let response = app.oneshot(req).await.unwrap();
+        // Route exists => NOT a 404. We allow any other status (most likely 503 from DbNotInitialized).
+        assert_ne!(response.status(), 404);
+    }
+
+    #[tokio::test]
+    async fn get_recent_page_changes_route_is_registered() {
+        let state = Arc::new(RwLock::new(ServerState::default()));
+        let app = crate::router::build_router(state);
+        let req = Request::builder()
+            .method("GET")
+            .uri("/api/pages/recent-changes")
+            .body(Body::empty())
+            .unwrap();
+        let response = app.oneshot(req).await.unwrap();
+        assert_ne!(response.status(), 404);
+    }
+
+    #[tokio::test]
+    async fn get_recent_pages_route_is_registered() {
+        let state = Arc::new(RwLock::new(ServerState::default()));
+        let app = crate::router::build_router(state);
+        let req = Request::builder()
+            .method("GET")
+            .uri("/api/pages/recent?limit=5")
+            .body(Body::empty())
+            .unwrap();
+        let response = app.oneshot(req).await.unwrap();
+        // Route exists => NOT a 404. With no DB initialised we expect 503.
+        assert_ne!(response.status(), 404);
+    }
+
+    #[tokio::test]
     async fn get_recent_pages_without_db_returns_503() {
         let state = Arc::new(RwLock::new(ServerState::default()));
         let app = crate::router::build_router(state);

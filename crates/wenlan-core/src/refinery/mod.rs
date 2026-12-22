@@ -4496,6 +4496,28 @@ mod tests {
         }
     }
 
+    #[test]
+    fn test_phase_output_construction() {
+        // PhaseOutput should construct directly with all fields.
+        let out = PhaseOutput {
+            items_processed: 3,
+            nudge: Nudge::Ambient,
+            headline: Some("test headline".to_string()),
+        };
+        assert_eq!(out.items_processed, 3);
+        assert_eq!(out.nudge, Nudge::Ambient);
+        assert_eq!(out.headline.as_deref(), Some("test headline"));
+
+        // Silent case with no headline.
+        let silent = PhaseOutput {
+            items_processed: 0,
+            nudge: Nudge::Silent,
+            headline: None,
+        };
+        assert_eq!(silent.nudge, Nudge::Silent);
+        assert!(silent.headline.is_none());
+    }
+
     // ── run_phase Nudge propagation tests (Task 2) ──────────────────────
 
     // ── Classify_* tests (Task 3) ─────────────────────────────────────

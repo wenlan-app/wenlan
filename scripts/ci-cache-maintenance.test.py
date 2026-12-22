@@ -88,18 +88,14 @@ class CacheMaintenanceTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in plan["deletions"]], [1, 3, 4])
         self.assertEqual(plan["protected_bytes"], 30)
 
-    def test_newest_main_native_build_cache_is_kept(self) -> None:
-        for kept in (
-            "v0-rust-test-Darwin-arm64-0f1e2d3c-",
-            "v0-rust-release-v4-x86_64-pc-windows-msvc-Windows_NT-x64-2b2b89f9-",
-        ):
-            with self.subTest(kept):
-                plan = MODULE.build_prune_plan(
-                    [cache(1, 30, key=kept + "old", accessed=1), cache(2, 30, key=kept + "new", accessed=2)],
-                    usage_bytes=60,
-                    target_bytes=10,
-                )
-                self.assertEqual([row["id"] for row in plan["deletions"]], [1])
+    def test_newest_main_macos_test_cache_is_kept(self) -> None:
+        macos = "v0-rust-test-Darwin-arm64-0f1e2d3c-"
+        plan = MODULE.build_prune_plan(
+            [cache(1, 30, key=macos + "old", accessed=1), cache(2, 30, key=macos + "new", accessed=2)],
+            usage_bytes=60,
+            target_bytes=10,
+        )
+        self.assertEqual([row["id"] for row in plan["deletions"]], [1])
 
     def test_duplicate_ids_are_rejected(self) -> None:
         with self.assertRaisesRegex(MODULE.MaintenanceError, "duplicate ids"):

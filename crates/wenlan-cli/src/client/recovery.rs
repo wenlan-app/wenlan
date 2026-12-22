@@ -113,10 +113,7 @@ pub(crate) async fn recover(base_url: &str) -> Result<()> {
             "Wenlan was switched off with `wenlan stop` — run `wenlan open` to turn it back on"
         );
     }
-    // Says so when the service is there but cannot be reached from here.
-    #[cfg(target_os = "linux")]
-    service::no_service_manager()?;
-    if !service::registered() {
+    if !service::is_installed() {
         anyhow::bail!(NO_SERVICE_HINT);
     }
 

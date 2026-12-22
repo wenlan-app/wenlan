@@ -249,10 +249,6 @@ pub async fn handle_link_vault(
                 ai_edits: None,
                 linked_at: Some(chrono::Utc::now().timestamp()),
             };
-            wenlan_core::linked_vault::forget_earlier_link(
-                &wenlan_core::linked_vault::state_dir(),
-                &vault,
-            )?;
             cfg.linked_vaults.push(link.clone());
             Ok(link)
         })?;

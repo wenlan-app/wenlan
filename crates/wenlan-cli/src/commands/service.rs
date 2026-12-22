@@ -20,8 +20,6 @@ pub(super) mod windows_task;
 
 #[path = "service_binding.rs"]
 mod service_binding;
-#[cfg(target_os = "linux")]
-use service_binding::NothingChanged;
 use service_binding::OwnershipRefusal;
 
 use super::icon;
@@ -132,11 +130,7 @@ pub async fn start(no_menubar: bool) -> Result<()> {
     let started = match start_background().await {
         Ok(started) => started,
         Err(error) => {
-            #[cfg(target_os = "linux")]
-            let untouched = error.is::<OwnershipRefusal>() || error.is::<NothingChanged>();
-            #[cfg(not(target_os = "linux"))]
-            let untouched = error.is::<OwnershipRefusal>();
-            if untouched {
+            if error.downcast_ref::<OwnershipRefusal>().is_some() {
                 if let Err(restore) = icon::set_icon_enabled(&root, was_enabled) {
                     eprintln!("Could not put the menu bar icon choice back: {restore:#}");
                 }
@@ -176,10 +170,6 @@ pub async fn start(no_menubar: bool) -> Result<()> {
 /// already answers for this data root is left as it is: nothing is restarted,
 /// and the icon the daemon shows is not touched.
 pub(crate) async fn start_background() -> Result<Started> {
-    #[cfg(target_os = "linux")]
-    if no_service_manager()? {
-        return start_for_this_session().await;
-    }
     let answering = if is_installed() {
         answering_daemon().await?
     } else {
@@ -197,123 +187,6 @@ pub(crate) async fn start_background() -> Result<Started> {
         return start_loaded_job().await;
     }
     install().await
-}
-
-/// A Linux system with no systemd user session (a container, WSL without
-/// systemd, some SSH logins) cannot keep a background service, and asking it
-/// to leaves a half-registered unit behind. `npx wenlan setup` probes the
-/// same way (`hasUserServiceManager` in `npm/run.js`).
-#[cfg(target_os = "linux")]
-fn has_user_service_manager() -> bool {
-    std::process::Command::new("systemctl")
-        .args(["--user", "show-environment"])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .is_ok_and(|status| status.success())
-}
-
-/// Whether nobody here can keep a background service. When the person's own
-/// systemd does run but this command cannot reach it (cron, some SSH logins),
-/// a Wenlan installed as its service is refused: an ordinary process beside it
-/// would leave the service stopped.
-#[cfg(target_os = "linux")]
-pub(crate) fn no_service_manager() -> Result<bool> {
-    use std::os::unix::fs::MetadataExt as _;
-
-    if has_user_service_manager() {
-        return Ok(false);
-    }
-    let own_systemd = std::fs::metadata("/proc/self")
-        .is_ok_and(|me| Path::new(&format!("/run/user/{}/systemd", me.uid())).is_dir());
-    if is_installed() && own_systemd {
-        return Err(NothingChanged(
-            "Wenlan runs as a background service here, and this terminal cannot reach it (no systemd user session). Run this command again from a terminal where you are logged in as yourself.".into(),
-        )
-        .into());
-    }
-    Ok(true)
-}
-
-/// Start the daemon as an ordinary process that outlives this command, the
-/// way `npx wenlan setup` does on such a system.
-#[cfg(target_os = "linux")]
-async fn start_for_this_session() -> Result<Started> {
-    use std::os::unix::process::CommandExt as _;
-
-    if let Some(base_url) = answering_daemon().await? {
-        remove_autostart_off_marker()?;
-        return Ok(Started::Running { base_url });
-    }
-    let bind = configured_bind_addr()?;
-    // A first start can take minutes before it answers. Starting another one
-    // meanwhile would only fail on the same address.
-    if std::net::TcpStream::connect_timeout(&bind, std::time::Duration::from_secs(1)).is_ok() {
-        return Err(NothingChanged(format!(
-            "Something already uses {bind} and does not answer as Wenlan. If you just started Wenlan, it may still be getting ready: check `wenlan status` in a minute. Otherwise another program uses that address: stop it, then run `wenlan start` again."
-        ))
-        .into());
-    }
-    let program = current_server_path()?;
-    let root = std::path::absolute(wenlan_core::config::data_root())?;
-    let logs = root.join("logs");
-    std::fs::create_dir_all(&logs)
-        .with_context(|| format!("create the daemon log directory {}", logs.display()))?;
-    let log_path = logs.join("wenlan-server.out.log");
-    let log = std::fs::File::create(&log_path)
-        .with_context(|| format!("create {}", log_path.display()))?;
-    let log_marks = DaemonLogMarks::capture();
-    let mut daemon = std::process::Command::new(&program)
-        .env("RUST_LOG", "info")
-        .env("WENLAN_DATA_DIR", &root)
-        .env("WENLAN_BIND_ADDR", bind.to_string())
-        .stdin(std::process::Stdio::null())
-        .stdout(log.try_clone()?)
-        .stderr(log)
-        // Its own group, so Ctrl-C in this terminal does not reach it.
-        .process_group(0)
-        .spawn()
-        .with_context(|| format!("start {}", program.display()))?;
-    remove_autostart_off_marker()?;
-    let exited = async {
-        loop {
-            if let Some(status) = daemon.try_wait()? {
-                return anyhow::Ok(status);
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
-        }
-    };
-    let started = tokio::select! {
-        started = wait_for_first_health(SERVICE_LABEL, &log_marks) => started?,
-        status = exited => anyhow::bail!(
-            "Wenlan stopped right after it started ({}). Its output is in {}.",
-            status?,
-            log_path.display()
-        ),
-    };
-    eprintln!(
-        "This system cannot keep Wenlan running in the background (no systemd user session). After this computer restarts, run `wenlan start` again."
-    );
-    Ok(match started {
-        Started::Pending { .. } => Started::Pending {
-            note: format!(
-                "It has not answered yet; a first start downloads the 210 MB embedding model. Check `wenlan status` in a minute. Its output is in {}.",
-                log_path.display()
-            ),
-        },
-        started => started,
-    })
-}
-
-/// Whether this computer has a background service that can be asked about.
-/// With no systemd user session a unit file left on disk registers nothing.
-pub(crate) fn registered() -> bool {
-    #[cfg(target_os = "linux")]
-    if !has_user_service_manager() {
-        return false;
-    }
-    is_installed()
 }
 
 /// The address of the daemon this machine's service runs, when it answers
@@ -1627,9 +1500,7 @@ async fn verify_local_daemon_shutdown(
 }
 
 async fn stop() -> Result<()> {
-    #[cfg(target_os = "linux")]
-    no_service_manager()?;
-    let registration_present = registered();
+    let registration_present = is_installed();
     if registration_present {
         verify_registered_root()?;
     }
@@ -1693,11 +1564,6 @@ async fn shut_down_daemon(registration_present: bool) -> Result<bool> {
 /// replace an already-running daemon (the new process detects the healthy
 /// incumbent on port 7878 and exits). See wenlan-server/src/main.rs:582-615.
 pub async fn restart() -> Result<()> {
-    #[cfg(target_os = "linux")]
-    if no_service_manager()? {
-        shut_down_daemon(false).await?;
-        return start(icon::icon_off(&wenlan_core::config::data_root())).await;
-    }
     if !is_installed() {
         anyhow::bail!("Wenlan background process is not set up. Run `wenlan start` first.");
     }
@@ -1793,10 +1659,6 @@ pub async fn print_status() -> Result<()> {
     }
     #[cfg(not(target_os = "windows"))]
     match service_unit_path() {
-        Ok(path) if path.exists() && !registered() => println!(
-            "Service unit: {} (installed, but there is no systemd user session here to run it)",
-            path.display()
-        ),
         Ok(path) if path.exists() => println!("Service unit: {} (installed)", path.display()),
         Ok(path) => println!("Service unit: {} (not installed)", path.display()),
         Err(e) => println!("Service unit: unable to resolve ({})", e),

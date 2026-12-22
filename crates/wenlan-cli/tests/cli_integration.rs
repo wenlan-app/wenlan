@@ -20,10 +20,7 @@ fn cli() -> Command {
 }
 
 fn cli_with_isolated_runtime(runtime: &IsolatedRuntime) -> Command {
-    in_isolated_runtime(cli(), runtime)
-}
-
-fn in_isolated_runtime(mut cmd: Command, runtime: &IsolatedRuntime) -> Command {
+    let mut cmd = cli();
     // Prepend fake_bin to the existing PATH using the platform separator
     // (`:` on Unix, `;` on Windows). `std::env::join_paths` handles both.
     let path_var = std::env::var_os("PATH").unwrap_or_default();
@@ -2353,64 +2350,6 @@ fn write_version_script(path: &Path, version: &str) {
     )
     .expect("write script");
     fs::set_permissions(path, fs::Permissions::from_mode(0o755)).expect("chmod");
-}
-
-/// With no systemd user session `wenlan start` starts the daemon itself: it
-/// registers no unit, and it says where the output is when the daemon stops.
-#[cfg(target_os = "linux")]
-#[test]
-fn start_without_a_systemd_user_session_runs_the_daemon_and_registers_nothing() {
-    use std::os::unix::fs::PermissionsExt;
-    let runtime = IsolatedRuntime::new();
-    let bin = runtime.fake_bin.path();
-    fs::copy(assert_cmd::cargo::cargo_bin("wenlan"), bin.join("wenlan")).expect("copy wenlan");
-    for (name, script) in [
-        ("systemctl", "#!/bin/sh\nexit 1\n"),
-        (
-            "wenlan-server",
-            "#!/bin/sh\necho \"root $WENLAN_DATA_DIR\"\nexit 3\n",
-        ),
-    ] {
-        let path = bin.join(name);
-        fs::write(&path, script).expect("write script");
-        fs::set_permissions(&path, fs::Permissions::from_mode(0o755)).expect("chmod script");
-    }
-    in_isolated_runtime(Command::new(bin.join("wenlan")), &runtime)
-        .arg("start")
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains(
-            "Wenlan stopped right after it started",
-        ))
-        .stderr(predicate::str::contains("wenlan-server.out.log"));
-    assert!(!runtime
-        .home
-        .path()
-        .join(".config/systemd/user/wenlan-server.service")
-        .exists());
-    let log = fs::read_to_string(runtime.data.path().join("logs/wenlan-server.out.log"))
-        .expect("the daemon's output is kept");
-    assert_eq!(
-        log.trim(),
-        format!("root {}", runtime.data.path().display())
-    );
-
-    // A daemon still getting ready holds its address before it answers: a
-    // second start leaves it and its output alone.
-    let busy = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
-    let address = busy.local_addr().expect("address").to_string();
-    in_isolated_runtime(Command::new(bin.join("wenlan")), &runtime)
-        .env("WENLAN_BIND_ADDR", &address)
-        .env("WENLAN_HOST", format!("http://{address}"))
-        .args(["start", "--no-menubar"])
-        .assert()
-        .failure()
-        .stderr(predicate::str::contains("it may still be getting ready"));
-    assert!(!runtime.data.path().join("icon.off").exists());
-    assert_eq!(
-        fs::read_to_string(runtime.data.path().join("logs/wenlan-server.out.log")).unwrap(),
-        log
-    );
 }
 
 #[cfg(not(target_os = "windows"))]

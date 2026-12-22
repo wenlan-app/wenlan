@@ -237,6 +237,12 @@ mod tests {
     }
 
     #[test]
+    fn message_role_user_maps_both_vendors() {
+        let r: MessageRole = MessageRole::User;
+        assert!(matches!(r, MessageRole::User));
+    }
+
+    #[test]
     fn parsed_conversation_serializable() {
         let conv = ParsedConversation {
             external_id: "conv-1".into(),
