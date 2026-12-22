@@ -3354,7 +3354,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Plain / Exact switch applies to the whole opened area; Exact shows each file
   under its tool and base file name, with home paths shortened. Plain omits
   front matter, headings, markup and paths, and shows description changes as
-  a sentence that keeps every word and path written in it, home as "~". A long changed line shows only its changed words in
+  a sentence; a one-line description keeps the paths written in it, home as "~". A long changed line shows only its changed words in
   place, the old ones struck through, with the unchanged words far from them
   left out; a table row reads as its cells, an empty cell as a dash, a pipe inside code kept. An opened
   card reads on the page, not in a box that scrolls inside it. If no readable text remains, localized notes explain the change.
