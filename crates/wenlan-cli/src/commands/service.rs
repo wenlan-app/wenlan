@@ -20,6 +20,8 @@ pub(super) mod windows_task;
 
 #[path = "service_binding.rs"]
 mod service_binding;
+#[cfg(target_os = "linux")]
+use service_binding::NothingChanged;
 use service_binding::OwnershipRefusal;
 
 use super::icon;
@@ -130,7 +132,11 @@ pub async fn start(no_menubar: bool) -> Result<()> {
     let started = match start_background().await {
         Ok(started) => started,
         Err(error) => {
-            if error.downcast_ref::<OwnershipRefusal>().is_some() {
+            #[cfg(target_os = "linux")]
+            let untouched = error.is::<OwnershipRefusal>() || error.is::<NothingChanged>();
+            #[cfg(not(target_os = "linux"))]
+            let untouched = error.is::<OwnershipRefusal>();
+            if untouched {
                 if let Err(restore) = icon::set_icon_enabled(&root, was_enabled) {
                     eprintln!("Could not put the menu bar icon choice back: {restore:#}");
                 }
@@ -208,20 +214,24 @@ fn has_user_service_manager() -> bool {
         .is_ok_and(|status| status.success())
 }
 
-/// Whether this system has nobody to keep a background service. A system that
-/// does run systemd, reached from a place without the person's own session
-/// (cron, sudo, some SSH logins), is refused when Wenlan is its service: an
-/// ordinary process beside it would leave the service stopped for good.
+/// Whether nobody here can keep a background service. When the person's own
+/// systemd does run but this command cannot reach it (cron, some SSH logins),
+/// a Wenlan installed as its service is refused: an ordinary process beside it
+/// would leave the service stopped.
 #[cfg(target_os = "linux")]
-fn no_service_manager() -> Result<bool> {
+pub(crate) fn no_service_manager() -> Result<bool> {
+    use std::os::unix::fs::MetadataExt as _;
+
     if has_user_service_manager() {
         return Ok(false);
     }
-    // The check `sd_booted(3)` makes.
-    if is_installed() && Path::new("/run/systemd/system").is_dir() {
-        anyhow::bail!(
-            "Wenlan runs as a background service here, and this terminal cannot reach it (no systemd user session). Run this command again from a terminal where you are logged in as yourself."
-        );
+    let own_systemd = std::fs::metadata("/proc/self")
+        .is_ok_and(|me| Path::new(&format!("/run/user/{}/systemd", me.uid())).is_dir());
+    if is_installed() && own_systemd {
+        return Err(NothingChanged(
+            "Wenlan runs as a background service here, and this terminal cannot reach it (no systemd user session). Run this command again from a terminal where you are logged in as yourself.".into(),
+        )
+        .into());
     }
     Ok(true)
 }
@@ -240,9 +250,10 @@ async fn start_for_this_session() -> Result<Started> {
     // A first start can take minutes before it answers. Starting another one
     // meanwhile would only fail on the same address.
     if std::net::TcpStream::connect_timeout(&bind, std::time::Duration::from_secs(1)).is_ok() {
-        anyhow::bail!(
+        return Err(NothingChanged(format!(
             "Something already uses {bind} and does not answer as Wenlan. If you just started Wenlan, it may still be getting ready: check `wenlan status` in a minute. Otherwise another program uses that address: stop it, then run `wenlan start` again."
-        );
+        ))
+        .into());
     }
     let program = current_server_path()?;
     let root = std::path::absolute(wenlan_core::config::data_root())?;

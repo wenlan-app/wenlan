@@ -10,6 +10,19 @@ impl std::fmt::Display for OwnershipRefusal {
 }
 impl std::error::Error for OwnershipRefusal {}
 
+/// A start or stop refused before it changed anything, said as it is.
+#[cfg(target_os = "linux")]
+#[derive(Debug)]
+pub struct NothingChanged(pub String);
+#[cfg(target_os = "linux")]
+impl std::fmt::Display for NothingChanged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+#[cfg(target_os = "linux")]
+impl std::error::Error for NothingChanged {}
+
 #[cfg(any(windows, test))]
 pub fn verify_windows_stopped(state: u32, instances: u32) -> Result<(), OwnershipRefusal> {
     if instances == 0 && matches!(state, 1 | 3) {
