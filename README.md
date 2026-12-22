@@ -110,7 +110,7 @@ In a folder linked to a Space, Claude Code and Codex can receive up to two memor
 
 With a background model configured, Wenlan also reads Claude Code and Codex memory notes by default. Run `wenlan sources ai-memory` to see what came in and how to take it back. Use `wenlan sources ai-memory stop` to turn it off. Use `wenlan memories --held` to see conflicts and `wenlan memories decide` to resolve them. [How memory sharing works](docs/release-notes/0.23.3.md).
 
-**On `main`, after the 0.23.5 release**, you can browse memories by project, see which tool contributed each one, and ask your AI to sort projects with at least 20 memories into topics. Run `wenlan activity` to see what changed and what your tools read.
+**On `main`, after the 0.23.5 release**, you can browse memories by project, and see which tool contributed each one. With a background model, a project with at least 20 memories sorts itself into topics. Run `wenlan activity` to see what changed and what your tools read.
 
 <a id="what-can-i-bring-in"></a>
 <a id="sources-and-imports"></a>

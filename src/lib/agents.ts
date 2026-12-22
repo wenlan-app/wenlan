@@ -36,6 +36,9 @@ export const WENLAN_WORKER_IDS = [
   "doc-enrich",
   "post_ingest",
   "post-ingest",
+  "citation_backfill",
+  "page_merge",
+  "refinery_merge",
 ] as const;
 
 const WENLAN_WORKER_SET: ReadonlySet<string> = new Set(WENLAN_WORKER_IDS);

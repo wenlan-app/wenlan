@@ -873,9 +873,10 @@ function ActivityEntry({
         ? () => onOpenPage(sentencePageTarget.id)
         : undefined;
   const PageTag = pageTarget && onOpenPage ? "button" : "span";
-  // A request with no tool name comes from the bare `wenlan` command.
+  // No tool name: the bare `wenlan` command, a hook or a script alike; the
+  // daemon cannot tell them apart.
   const agentDisplay = item.agent_name === "unknown"
-    ? t("activity.terminal")
+    ? t("activity.unnamedTool")
     : resolveAgentDisplayName(item.agent_name, connectedAgents);
 
   return (

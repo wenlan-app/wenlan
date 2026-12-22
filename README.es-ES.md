@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=33728849aa03bf4d866187a83e9d94b3c40c03879bc5c78fdc428537e1a5a7ef -->
+<!-- README_SYNC: source=README.md sha256=2bc6c4ae7c815fa2a45624fb3a2ede88fef366bca1822d59330383d46dcee462 -->
 
 <p align="center">
   <picture>
@@ -112,7 +112,7 @@ En una carpeta vinculada a un Space, Claude Code y Codex pueden recibir hasta do
 
 Con un modelo en segundo plano configurado, Wenlan también lee por defecto las notas de memoria de Claude Code y Codex. Ejecuta `wenlan sources ai-memory` para ver qué se importó y cómo revertirlo. Usa `wenlan sources ai-memory stop` para desactivarlo. Usa `wenlan memories --held` para ver conflictos y `wenlan memories decide` para resolverlos. [Cómo se comparten las memorias](docs/release-notes/0.23.3.md).
 
-**En `main`, después de la versión 0.23.5**, puedes explorar memorias por proyecto, ver qué herramienta aportó cada una y pedir a tu IA que organice en temas los proyectos con al menos 20 memorias. Ejecuta `wenlan activity` para ver qué cambió y qué leyeron tus herramientas.
+**En `main`, después de la versión 0.23.5**, puedes explorar memorias por proyecto y ver qué herramienta aportó cada una. Con un modelo en segundo plano, un proyecto con al menos 20 memorias se organiza solo en temas. Ejecuta `wenlan activity` para ver qué cambió y qué leyeron tus herramientas.
 
 <a id="what-can-i-bring-in"></a>
 <a id="sources-and-imports"></a>

@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=33728849aa03bf4d866187a83e9d94b3c40c03879bc5c78fdc428537e1a5a7ef -->
+<!-- README_SYNC: source=README.md sha256=2bc6c4ae7c815fa2a45624fb3a2ede88fef366bca1822d59330383d46dcee462 -->
 
 <p align="center">
   <picture>
@@ -112,7 +112,7 @@ https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
 
 設定背景模型後，文瀾預設也會讀取 Claude Code 和 Codex 的記憶筆記。執行 `wenlan sources ai-memory` 可查看匯入內容及撤回方式。執行 `wenlan sources ai-memory stop` 即可關閉。用 `wenlan memories --held` 查看衝突，再用 `wenlan memories decide` 解決。[記憶分享方式](docs/release-notes/0.23.3.md)。
 
-**在 0.23.5 發布後的 `main` 分支上**，你可以依專案瀏覽記憶、查看每則記憶來自哪個工具，並請 AI 把至少有 20 則記憶的專案整理成主題。執行 `wenlan activity` 查看變更及工具讀取了什麼。
+**在 0.23.5 發布後的 `main` 分支上**，你可以依專案瀏覽記憶，並查看每則記憶來自哪個工具。設定了背景模型時，至少有 20 則記憶的專案會自動整理成主題。執行 `wenlan activity` 查看變更及工具讀取了什麼。
 
 <a id="what-can-i-bring-in"></a>
 <a id="sources-and-imports"></a>

@@ -1395,7 +1395,7 @@ fn history_as_text(answer: &Value) -> String {
             .get("agent")
             .and_then(Value::as_str)
             .map(|agent| super::activity::tool_name(Some(agent), &Default::default()))
-            .filter(|name| name != "no tool named");
+            .filter(|name| name != "a tool with no name");
         let who = match kind {
             "ai_edit" => named_tool.as_deref().unwrap_or("AI"),
             "user_edit" | "human_edit" | "person_edit" => "you",
