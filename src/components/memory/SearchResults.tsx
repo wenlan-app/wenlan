@@ -67,24 +67,23 @@ export function matchesAllWords(text: string, query: string): boolean {
  * A page or topic found by meaning alone also comes back for a made-up word:
  * the daemon returns the nearest ones however far they are. A result is a
  * close match when it holds one of the search words. Punctuation is not part
- * of a word, and a word shorter than three letters ("to", "of") counts only
- * when the search has no longer one. A word matches at the start of a word in
- * the text ("release" in "releases"). A CJK run has no spaces, so it matches
- * where any two of its characters appear together.
+ * of a word. In a script written with spaces (Latin, Cyrillic, Greek, digits) a
+ * word matches at the start of a word in the text ("release" in "releases",
+ * not "go" in "google"), and a word shorter than three letters ("to", "of")
+ * counts only when the search has no longer one. Scripts written without
+ * spaces (Chinese, Japanese, Thai) match anywhere; a Chinese run of three or
+ * more characters matches where any two of them appear together.
  */
 export function mentionsAnyWord(text: string, query: string): boolean {
   const lower = text.toLowerCase();
-  const runs = query.toLowerCase().match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}])+/gu) ?? [];
-  const han = (run: string) => /\p{Script=Han}/u.test(run);
-  const long = runs.filter((run) => han(run) || run.length >= 3);
+  const runs = query.toLowerCase().match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{M}\p{N}])+/gu) ?? [];
+  const spaced = (run: string) => /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{N}\p{M}]+$/u.test(run);
+  const long = runs.filter((run) => !spaced(run) || run.length >= 3);
   const words = long.length > 0 ? long : runs.filter((run) => run.length >= 2);
   return words.some((word) => {
-    if (!han(word)) {
-      const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}`, "u").test(lower);
-    }
+    if (spaced(word)) return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${word}`, "u").test(lower);
     const chars = Array.from(word);
-    if (chars.length < 3) return lower.includes(word);
+    if (!/^\p{Script=Han}+$/u.test(word) || chars.length < 3) return lower.includes(word);
     return chars.slice(0, -1).some((char, i) => lower.includes(char + chars[i + 1]));
   });
 }

@@ -130,6 +130,9 @@ describe("SearchResults close matches", () => {
     expect(mentionsAnyWord("go modules", "go")).toBe(true);
     expect(mentionsAnyWord("rest api", "react组件")).toBe(false);
     expect(mentionsAnyWord("拆成小组件", "react组件")).toBe(true);
+    expect(mentionsAnyWord("味噌ラーメンの店", "ラーメン")).toBe(true);
+    expect(mentionsAnyWord("เรียนภาษาไทย", "ภาษาไทย")).toBe(true);
+    expect(mentionsAnyWord("हिंदी भाषा", "हिंदी")).toBe(true);
   });
 });
 
