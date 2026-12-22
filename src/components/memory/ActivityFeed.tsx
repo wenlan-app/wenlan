@@ -456,6 +456,9 @@ function FilterSelect({
   );
 }
 
+/** How many events the list asks for; when it is full, the end says so. */
+const NEWEST_EVENTS = 100;
+
 export default function ActivityFeed({
   onNavigateMemory,
   onOpenReview,
@@ -469,7 +472,7 @@ export default function ActivityFeed({
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const activityQuery = useQuery({
     queryKey: ["agentActivity"],
-    queryFn: () => listAgentActivity(100),
+    queryFn: () => listAgentActivity(NEWEST_EVENTS),
     refetchInterval: 15000,
     staleTime: 30000,
   });
@@ -809,6 +812,11 @@ export default function ActivityFeed({
         </section>
       ))}
       </div>
+      {activities.length >= NEWEST_EVENTS && (
+        <p style={{ fontFamily: "var(--mem-font-body)", fontSize: "13px", color: "var(--mem-text-tertiary)", margin: "28px 0 0" }}>
+          {t("activity.newestOnly", { events: NEWEST_EVENTS })}
+        </p>
+      )}
     </div>
   );
 

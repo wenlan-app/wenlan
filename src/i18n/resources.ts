@@ -3621,6 +3621,7 @@ const en = {
     byAgent: "by {{agent}}",
     unnamedTool: "a tool with no name",
     you: "you",
+    newestOnly: "Only the newest {{events}} events are listed here.",
     pageTag: "Page",
     groups: {
       today: "Today",
@@ -8315,6 +8316,7 @@ const zhHans = {
     byAgent: "由 {{agent}}",
     unnamedTool: "未署名的工具",
     you: "你",
+    newestOnly: "这里只列出最近的 {{events}} 条动态。",
     pageTag: "页面",
     groups: {
       today: "今天",
@@ -12984,6 +12986,7 @@ const zhHant = {
     byAgent: "由 {{agent}}",
     unnamedTool: "未署名的工具",
     you: "你",
+    newestOnly: "這裡只列出最近的 {{events}} 筆動態。",
     pageTag: "頁面",
     groups: {
       today: "今天",

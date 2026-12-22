@@ -5150,7 +5150,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   one line, and nothing is counted. It shows today; `--days N` (1 to 90, today
   included) and `--kind page|rule|skill|memory` change that. An empty result says
   what would show there and how to look further back; what could not be read, or
-  is too much to list, is said. Tests
+  is too much to list, is said, on the web too: its list ends by saying that it
+  holds only the newest events. Tests
   `ux_cli_20_today_and_cut_note`,
   `ux_cli_20_sections_are_split_and_newest_first`,
   `ux_cli_20_undo_stands_only_on_the_change_it_undoes`,
