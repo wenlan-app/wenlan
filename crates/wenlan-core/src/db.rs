@@ -35196,14 +35196,33 @@ impl MemoryDB {
             .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page code basis: {e}")))?;
         // History belongs to a Page generation (see `delete_page`). The
         // versions follow the page to its new id, so a later page reusing the
-        // old id starts clean. Rows already under the new id belong to a dead
-        // page, since the clone above could only insert because none was live.
-        conn.execute(
-            "DELETE FROM page_history WHERE page_id = ?1",
-            libsql::params![new_page_id],
-        )
-        .await
-        .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page history: {e}")))?;
+        // old id starts clean. Rows already under the new id have no live page
+        // (the clone above could only insert because none held the id): a
+        // rename made before history moved left them there. When they end
+        // exactly where this page's own versions begin, they are this page's
+        // older versions and it is coming back to its old path, so they stay.
+        // Otherwise they belong to some other dead page and are parked. No
+        // history row is deleted either way.
+        let mut rows = conn
+            .query(
+                "SELECT (SELECT MAX(version) FROM page_history WHERE page_id = ?1) = \
+                        COALESCE((SELECT MIN(version) FROM page_history WHERE page_id = ?2), \
+                                 (SELECT version FROM pages WHERE id = ?1) + 1) - 1",
+                libsql::params![new_page_id, old_page_id],
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page history: {e}")))?;
+        let lines_up = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page history: {e}")))?
+            .and_then(|row| row.get::<Option<i64>>(0).ok().flatten());
+        drop(rows);
+        if lines_up == Some(0) {
+            Self::park_orphaned_page_history(conn, new_page_id)
+                .await
+                .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page history: {e}")))?;
+        }
         conn.execute(
             "UPDATE page_history SET page_id = ?1 WHERE page_id = ?2",
             libsql::params![new_page_id, old_page_id],
@@ -55212,6 +55231,23 @@ impl MemoryDB {
         Ok(())
     }
 
+    /// Move `page_history` rows left under `page_id` by a page that no longer
+    /// holds it to an id no page can take, so the page that takes `page_id`
+    /// now lists only its own versions. Only call this once no page holds
+    /// `page_id`. Nothing is deleted: the rows stay, as orphans already did.
+    async fn park_orphaned_page_history(
+        conn: &libsql::Connection,
+        page_id: &str,
+    ) -> Result<(), libsql::Error> {
+        let parked = format!("{page_id}#orphan-{}", uuid::Uuid::new_v4().simple());
+        conn.execute(
+            "UPDATE page_history SET page_id = ?1 WHERE page_id = ?2",
+            libsql::params![parked, page_id],
+        )
+        .await?;
+        Ok(())
+    }
+
     /// Append the immutable `page_history` row for the version a write just
     /// produced, on the caller's already-open transaction.
     ///
@@ -55691,9 +55727,17 @@ impl MemoryDB {
         let birth_label = create_label(creation_kind, basis_actor).into_owned();
         let birth_actor: Option<String> =
             (birth_label == "agent_create").then(|| basis_actor.to_string());
+        // The INSERT above proved no page holds this id, so any versions
+        // already under it are a dead page's (a source rename made before
+        // history moved with the page). Park them so the new page starts with
+        // only its own version 1, and that version is written, not ignored.
+        if let Err(e) = Self::park_orphaned_page_history(&conn, id).await {
+            let _ = conn.execute("ROLLBACK", ()).await;
+            return Err(WenlanError::VectorDb(format!("insert_page history: {e}")));
+        }
         if let Err(e) = conn
             .execute(
-                "INSERT OR IGNORE INTO page_history \
+                "INSERT INTO page_history \
                    (page_id, version, title, content, source_memory_ids, edited_by, created_at) \
                  SELECT id, version, title, content, source_memory_ids, ?3, ?2 \
                  FROM pages WHERE id = ?1",

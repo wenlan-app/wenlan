@@ -50234,6 +50234,192 @@ async fn recent_version_feed_keeps_a_renamed_source_pages_versions_off_a_page_re
         .unwrap();
 }
 
+/// A source page `src_prefix` with versions 1..=3 renamed to `src_moved` the
+/// way renames worked before history moved with the page: the page row moved,
+/// its versions stayed under the old id.
+async fn source_page_renamed_before_history_moved() -> (MemoryDB, tempfile::TempDir) {
+    let (db, dir) = test_db().await;
+    db.upsert_documents(vec![make_memory_doc(
+        "old-doc", "Doc", "fact", "work", "folder",
+    )])
+    .await
+    .unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page_with_kind(
+        "src_prefix",
+        "Old",
+        None,
+        "One.",
+        None,
+        Some("work"),
+        &[],
+        &now,
+        "source",
+        "unconfirmed",
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    for body in ["One. Two.", "One. Two. Three."] {
+        db.update_page_content("src_prefix", body, &[], "manual_edit")
+            .await
+            .unwrap();
+    }
+    db.rebind_source_id_with_source_page("memory", "old-doc", "new-doc", "src_prefix", "src_moved")
+        .await
+        .unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE page_history SET page_id = 'src_prefix' WHERE page_id = 'src_moved'",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    (db, dir)
+}
+
+async fn history_row_count(db: &MemoryDB) -> i64 {
+    let conn = db.conn.lock().await;
+    let mut rows = conn
+        .query("SELECT COUNT(*) FROM page_history", ())
+        .await
+        .unwrap();
+    rows.next().await.unwrap().unwrap().get(0).unwrap()
+}
+
+async fn history_versions(db: &MemoryDB, page_id: &str) -> Vec<i64> {
+    let mut versions: Vec<i64> = db
+        .list_page_history(page_id, 100)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|entry| entry.version)
+        .collect();
+    versions.sort();
+    versions
+}
+
+#[tokio::test]
+async fn rebind_source_page_back_to_its_old_id_keeps_versions_a_pre_fix_rename_left_there() {
+    let (db, _dir) = source_page_renamed_before_history_moved().await;
+    db.update_page_content("src_moved", "One. Two. Three. Four.", &[], "manual_edit")
+        .await
+        .unwrap();
+    let before = history_row_count(&db).await;
+
+    db.rebind_source_id_with_source_page("memory", "new-doc", "old-doc", "src_moved", "src_prefix")
+        .await
+        .unwrap();
+
+    assert_eq!(history_versions(&db, "src_prefix").await, vec![1, 2, 3, 4]);
+    assert_eq!(history_row_count(&db).await, before);
+    db.update_page_content("src_prefix", "Five.", &[], "manual_edit")
+        .await
+        .unwrap();
+    assert_eq!(
+        history_versions(&db, "src_prefix").await,
+        vec![1, 2, 3, 4, 5]
+    );
+}
+
+#[tokio::test]
+async fn rebind_source_page_onto_versions_that_do_not_line_up_parks_them_and_keeps_both() {
+    let (db, _dir) = source_page_renamed_before_history_moved().await;
+    // A second source page with its own versions 1..=2 takes the old id.
+    db.upsert_documents(vec![make_memory_doc(
+        "other-doc",
+        "Other",
+        "fact",
+        "work",
+        "folder",
+    )])
+    .await
+    .unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page_with_kind(
+        "src_other",
+        "Other",
+        None,
+        "Mine.",
+        None,
+        Some("work"),
+        &[],
+        &now,
+        "source",
+        "unconfirmed",
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    db.update_page_content("src_other", "Mine. Again.", &[], "manual_edit")
+        .await
+        .unwrap();
+    let before = history_row_count(&db).await;
+
+    db.rebind_source_id_with_source_page(
+        "memory",
+        "other-doc",
+        "other-new",
+        "src_other",
+        "src_prefix",
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(history_versions(&db, "src_prefix").await, vec![1, 2]);
+    assert_eq!(history_row_count(&db).await, before);
+    db.update_page_content("src_prefix", "Mine. Third.", &[], "manual_edit")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn page_history_of_a_new_page_at_an_id_a_pre_fix_rename_left_versions_under_is_only_its_own()
+{
+    let (db, _dir) = source_page_renamed_before_history_moved().await;
+    let before = history_row_count(&db).await;
+    let now = chrono::Utc::now().to_rfc3339();
+
+    db.insert_page(
+        "src_prefix",
+        "New",
+        None,
+        "Fresh.",
+        None,
+        Some("other"),
+        &[],
+        &now,
+    )
+    .await
+    .unwrap();
+
+    let only = db.list_page_history("src_prefix", 100).await.unwrap();
+    assert_eq!(only.len(), 1);
+    assert_eq!((only[0].version, only[0].content.as_str()), (1, "Fresh."));
+    let (feed, _, _) = db
+        .list_recent_version_changes_scoped(
+            10,
+            &crate::read_scope::ReadScope::Space("other".into()),
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        feed.into_iter()
+            .map(|c| (c.page_id, c.version))
+            .collect::<Vec<_>>(),
+        vec![("src_prefix".to_string(), 1)]
+    );
+    assert_eq!(history_row_count(&db).await, before + 1);
+    db.update_page_content("src_prefix", "Fresh. Again.", &[], "manual_edit")
+        .await
+        .unwrap();
+    assert_eq!(history_versions(&db, "src_prefix").await, vec![1, 2]);
+}
+
 #[tokio::test]
 async fn list_recent_changes_scoped_includes_entity_kind_shadow() {
     let (db, _dir) = test_db().await;
