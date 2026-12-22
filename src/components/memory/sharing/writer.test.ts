@@ -28,6 +28,7 @@ describe("resolveWriter", () => {
     expect(resolveWriter({ edited_by: "ai:claude-code@team.ben2" }, context)).toEqual({ kind: "tool", id: "shared_ai:ben2", name: "Ben's AI tool" });
     expect(resolveWriter({ edited_by: "agent_refresh", agent: "claude-code@team.ben2" }, context)).toEqual({ kind: "tool", id: "shared_ai:ben2", name: "Ben's AI tool" });
     expect(resolveWriter({ agent_name: "claude-code@team.ben2" }, context)).toEqual({ kind: "tool", id: "shared_ai:ben2", name: "Ben's AI tool" });
+    expect(resolveWriter({ agent_name: "claude-code@team-ben2" }, context)).toEqual({ kind: "tool", id: "shared_ai:ben2", name: "Ben's AI tool" });
   });
 
   it("recognizes your member id on every share, including AI attribution", () => {

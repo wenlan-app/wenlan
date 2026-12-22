@@ -95,6 +95,17 @@ function aiToolWriter(rawId: string, context: WriterContext): Writer {
   return toolWriter(id, context);
 }
 
+/** Activity stores agent names canonicalized (db.rs canonicalize_agent_id):
+ *  `tool@team.ben_2` arrives as `tool@team-ben-2`. Match the member the same way. */
+function storedTeamToolWriter(agent: string, context: WriterContext): Writer | null {
+  const team = /@team-([a-z0-9-]+)$/.exec(agent);
+  if (!team) return null;
+  const canonical = (id: string) => id.toLowerCase().replace(/[\s_.-]+/g, "-").replace(/^-|-$/g, "");
+  const ids = [context.memberId, ...(context.shares ?? []).map((share) => share.member_id), ...members(context).keys()];
+  const id = ids.find((candidate) => candidate && canonical(candidate) === team[1]);
+  return id ? memberAiWriter(id, context) : null;
+}
+
 /** Resolve raw author fields before a caller groups, filters, or formats them. */
 export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
   if ("agent_name" in raw) {
@@ -104,7 +115,7 @@ export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
     if (isWenlanWriter(agent)) return { kind: "wenlan" };
     if (agent.startsWith("tool:")) return escapedToolWriter(agent.slice(5));
     if (agent.startsWith("ai:")) return aiToolWriter(agent.slice(3), context);
-    return teamToolWriter(agent, context) ?? toolWriter(agent, context);
+    return teamToolWriter(agent, context) ?? storedTeamToolWriter(agent, context) ?? toolWriter(agent, context);
   }
 
   const editedBy = raw.edited_by?.trim() ?? "";
