@@ -1370,6 +1370,26 @@ describe("PageDetail", () => {
     },
   );
 
+  it.each([
+    ["hides a heading that repeats the title", "Compost", false],
+    ["keeps any other first heading", "Soil structure", true],
+  ] as const)("a page made from a file %s", async (_name, heading, shown) => {
+    const { getPage } = await import("../../lib/tauri");
+    (getPage as ReturnType<typeof vi.fn>).mockResolvedValueOnce({
+      id: "concept_abc", title: "Compost (section_h1)", summary: null,
+      content: `# ${heading}\n\nTurn it weekly. Keep it damp.`,
+      entity_id: null, domain: null, source_memory_ids: [], version: 1, status: "active",
+      creation_kind: "source", created_at: "2026-07-17T11:00:00+00:00",
+      last_compiled: "2026-07-17T10:00:00+00:00", last_modified: "2026-07-17T11:55:00+00:00",
+    });
+    renderWithQuery(<PageDetail {...defaultProps} />);
+    const text = await screen.findByText(/Turn it weekly/);
+    const own = screen.queryByRole("heading", { name: heading });
+    expect(own !== null).toBe(shown);
+    // The person's heading stays above the text it heads.
+    if (own) expect(own.compareDocumentPosition(text) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
   it("keeps Last organized for organized pages", async () => {
     const { getPage } = await import("../../lib/tauri");
     (getPage as ReturnType<typeof vi.fn>).mockResolvedValueOnce({

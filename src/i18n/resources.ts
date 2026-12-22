@@ -334,6 +334,7 @@ const en = {
           local: "A local model turns what you add into pages. It downloads once you pick one.",
           none: "What you add is kept and gets organized once you connect an AI tool.",
         },
+        connecting: "Connecting Wenlan to {{tool}}…",
         change: "Change",
         tool: {
           title: "{{tool}} (found on this computer)",
@@ -1386,6 +1387,7 @@ const en = {
       shared_rule_needs_confirm: "A team or project rule edit stays in the tool file until you confirm it with `wenlan rules shared-edits` in your own terminal.",
       shared_rule_rejected: "A shared rule edit was rejected. Wenlan restored the approved rules.",
       mixed_rule_layers: "Your edits are still in the file. Sync tool-only rules and other rules separately.",
+      rule_edit_held: "Wenlan can’t safely take your last edit to this file, so the file stays as is. Undo that edit, then sync again.",
       rule_compare_failed: "Compare smaller edits and sync again.",
       metadata_changed: "The file’s settings changed.",
       skill_unmanaged: "This skill stays outside Wenlan’s setup.",
@@ -5058,6 +5060,7 @@ const zhHans = {
           local: "由本地模型帮你整理成页面，选好模型才下载。",
           none: "先存着，接上 AI 工具后就会整理。",
         },
+        connecting: "正在把文澜接上 {{tool}}…",
         change: "换一个",
         tool: {
           title: "{{tool}}（在这台电脑上找到了）",
@@ -6095,6 +6098,7 @@ const zhHans = {
       shared_rule_needs_confirm: "团队或项目规则的修改仍在工具文件中，等待你在自己的终端运行 `wenlan rules shared-edits` 确认。",
       shared_rule_rejected: "共享规则的修改未获通过。Wenlan 已恢复通过的规则。",
       mixed_rule_layers: "修改仍在文件中。请分开同步工具专属规则和其他规则。",
+      rule_edit_held: "Wenlan 没法稳妥地收下你最近一次修改，所以这个文件先不动。请撤销那次修改，再同步一次。",
       rule_compare_failed: "请把改动分小一点，再同步一次。",
       metadata_changed: "文件设置已变更。",
       skill_unmanaged: "这个技能继续由原工具管理。",
@@ -9722,6 +9726,7 @@ const zhHant = {
           local: "由本地模型幫你整理成頁面，選好模型才下載。",
           none: "先存著，接上 AI 工具後就會整理。",
         },
+        connecting: "正在把文瀾接上 {{tool}}…",
         change: "換一個",
         tool: {
           title: "{{tool}}（在這台電腦上找到了）",
@@ -10759,6 +10764,7 @@ const zhHant = {
       shared_rule_needs_confirm: "團隊或專案規則的修改仍在工具檔案中，等待你在自己的終端執行 `wenlan rules shared-edits` 確認。",
       shared_rule_rejected: "共用規則的修改未獲通過。Wenlan 已還原核准的規則。",
       mixed_rule_layers: "修改仍在檔案中。請分開同步工具專屬規則和其他規則。",
+      rule_edit_held: "Wenlan 沒法穩妥地收下你最近一次修改，所以這個檔案先不動。請復原那次修改，再同步一次。",
       rule_compare_failed: "請將改動分小一點，再同步一次。",
       metadata_changed: "檔案的設定已變更。",
       skill_unmanaged: "這個技能維持由原工具管理。",

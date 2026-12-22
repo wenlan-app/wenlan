@@ -432,6 +432,23 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
     expect(tauriMocks.renamePage).not.toHaveBeenCalled();
   });
 
+  it("shows the page name again when a page made from a file gets another heading", async () => {
+    tauriMocks.getPage.mockResolvedValue({ ...PAGE, creation_kind: "source", content: `# ${PAGE.title}\n\nBody copy.\n` });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const user = userEvent.setup();
+    const { container } = render(
+      <QueryClientProvider client={client}>
+        <PageDetail pageId={PAGE.id} onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    await screen.findByRole("heading", { name: PAGE.title });
+    await user.click(screen.getByTestId("page-document-reading"));
+    const view = editorViewFromTextbox(await screen.findByRole("textbox", { name: "Page editor" }));
+    expect(container.querySelector(".page-detail-title")).toBeNull();
+    act(() => { view.dispatch({ changes: { from: 2, to: 2 + PAGE.title.length, insert: "Soil" } }); });
+    expect(container.querySelector(".page-detail-title")).toHaveTextContent(PAGE.title);
+  });
+
   it("uses the editable H1 as the single title without a persistent formatting toolbar", async () => {
     const editablePage = {
       ...PAGE,
