@@ -1,4 +1,4 @@
-<!-- README_SYNC: source=README.md sha256=2bc6c4ae7c815fa2a45624fb3a2ede88fef366bca1822d59330383d46dcee462 -->
+<!-- README_SYNC: source=README.md sha256=61f9e6230a0d5029024e8a913b3af0b888be030c6e11b14c37ef76074be5167e -->
 
 <p align="center">
   <picture>
@@ -112,7 +112,7 @@ https://github.com/user-attachments/assets/730f2395-0540-4d9c-9be1-563d94bf18fe
 
 设置后台模型后，文澜默认也会读取 Claude Code 和 Codex 的记忆笔记。运行 `wenlan sources ai-memory` 可查看导入内容及撤回方式。运行 `wenlan sources ai-memory stop` 即可关闭。用 `wenlan memories --held` 查看冲突，再用 `wenlan memories decide` 解决。[记忆分享方式](docs/release-notes/0.23.3.md)。
 
-**在 0.23.5 发布后的 `main` 分支上**，你可以按项目浏览记忆，并查看每条记忆来自哪个工具。设置了后台模型时，至少有 20 条记忆的项目会自动整理成主题。运行 `wenlan activity` 查看变更及工具读取了什么。
+**从 0.24.0 开始**，你可以按项目浏览记忆，并查看每条记忆来自哪个工具。设置了后台模型时，至少有 20 条记忆的项目会自动整理成主题。运行 `wenlan activity` 查看变更及工具读取了什么。
 
 <a id="what-can-i-bring-in"></a>
 <a id="sources-and-imports"></a>
