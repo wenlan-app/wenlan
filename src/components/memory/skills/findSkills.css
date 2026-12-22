@@ -108,10 +108,10 @@
 /* One line under a skill's name: who set it, then where it is; chips wrap on a narrow tile. */
 .skills-tile-line { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 8px; min-width: 0; }
 .skills-tile-line:not(:has(> .skills-tile-set-by)):has(> .skills-tile-tags:empty) { display: none; }
-.skills-tile-line > .skills-tile-set-by { flex: 0 1 auto; font-size: 13px; }
+.skills-tile-line > .skills-tile-set-by { flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; }
 .skills-tile-line > .skills-tile-tags { min-width: 0; }
 .skills-list-tiles > li[data-skill] .skills-tile-tags:empty { display: none; }
-/* Wraps, so every name and the date always show. */
+/* On a rule's tile it wraps, so every name and the date always show. */
 .skills-tile-set-by { display: block; max-width: 100%; overflow-wrap: anywhere; text-wrap: balance; color: var(--mem-text-secondary); font-size: 12px; line-height: 1.4; }
 .skills-tile-tag { padding: 3px 8px; border-radius: var(--mem-r-6); background: var(--mem-hover); color: var(--mem-text-secondary); font-size: 12px; line-height: 1.4; }
 .skills-tile-local .skills-list-use { margin: 0; }
