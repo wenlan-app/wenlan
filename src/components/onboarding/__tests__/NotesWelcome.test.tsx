@@ -94,6 +94,7 @@ describe("NotesWelcome", () => {
     expect(tool).toHaveTextContent("Claude Code (found on this computer)");
     expect(tool).toHaveTextContent("Next time you use Claude Code, it turns what you add into pages.");
     fireEvent.click(startButton());
+    expect(screen.getByRole("status")).toHaveTextContent("Connecting Wenlan to Claude Code…");
     await waitFor(() => expect(onComplete).toHaveBeenCalled());
     expect(tauri.installClientPlugin).toHaveBeenCalledWith("claude_code");
     expect(JSON.parse(localStorage.getItem("askAi:writePages:tool") ?? "null")).toBe("claude-code");
@@ -116,7 +117,9 @@ describe("NotesWelcome", () => {
     renderQ(<NotesWelcome onComplete={onComplete} />);
     await screen.findByText("Claude Code (found on this computer) turns what you add into pages.");
     fireEvent.click(startButton());
+    expect(screen.getByRole("status")).toHaveTextContent("Connecting Wenlan to Claude Code…");
     await waitFor(() => expect(onComplete).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole("status")).not.toHaveTextContent("Connecting"));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
