@@ -171,7 +171,7 @@ pub async fn start(no_menubar: bool) -> Result<()> {
 /// and the icon the daemon shows is not touched.
 pub(crate) async fn start_background() -> Result<Started> {
     #[cfg(target_os = "linux")]
-    if !has_user_service_manager() {
+    if no_service_manager()? {
         return start_for_this_session().await;
     }
     let answering = if is_installed() {
@@ -208,6 +208,24 @@ fn has_user_service_manager() -> bool {
         .is_ok_and(|status| status.success())
 }
 
+/// Whether this system has nobody to keep a background service. A system that
+/// does run systemd, reached from a place without the person's own session
+/// (cron, sudo, some SSH logins), is refused when Wenlan is its service: an
+/// ordinary process beside it would leave the service stopped for good.
+#[cfg(target_os = "linux")]
+fn no_service_manager() -> Result<bool> {
+    if has_user_service_manager() {
+        return Ok(false);
+    }
+    // The check `sd_booted(3)` makes.
+    if is_installed() && Path::new("/run/systemd/system").is_dir() {
+        anyhow::bail!(
+            "Wenlan runs as a background service here, and this terminal cannot reach it (no systemd user session). Run this command again from a terminal where you are logged in as yourself."
+        );
+    }
+    Ok(true)
+}
+
 /// Start the daemon as an ordinary process that outlives this command, the
 /// way `npx wenlan setup` does on such a system.
 #[cfg(target_os = "linux")]
@@ -217,6 +235,14 @@ async fn start_for_this_session() -> Result<Started> {
     if let Some(base_url) = answering_daemon().await? {
         remove_autostart_off_marker()?;
         return Ok(Started::Running { base_url });
+    }
+    let bind = configured_bind_addr()?;
+    // A first start can take minutes before it answers. Starting another one
+    // meanwhile would only fail on the same address.
+    if std::net::TcpStream::connect_timeout(&bind, std::time::Duration::from_secs(1)).is_ok() {
+        anyhow::bail!(
+            "Something already uses {bind} and does not answer as Wenlan. If you just started Wenlan, it may still be getting ready: check `wenlan status` in a minute. Otherwise another program uses that address: stop it, then run `wenlan start` again."
+        );
     }
     let program = current_server_path()?;
     let root = std::path::absolute(wenlan_core::config::data_root())?;
@@ -230,7 +256,7 @@ async fn start_for_this_session() -> Result<Started> {
     let mut daemon = std::process::Command::new(&program)
         .env("RUST_LOG", "info")
         .env("WENLAN_DATA_DIR", &root)
-        .env("WENLAN_BIND_ADDR", configured_bind_addr()?.to_string())
+        .env("WENLAN_BIND_ADDR", bind.to_string())
         .stdin(std::process::Stdio::null())
         .stdout(log.try_clone()?)
         .stderr(log)
@@ -271,7 +297,7 @@ async fn start_for_this_session() -> Result<Started> {
 
 /// Whether this computer has a background service that can be asked about.
 /// With no systemd user session a unit file left on disk registers nothing.
-fn registered() -> bool {
+pub(crate) fn registered() -> bool {
     #[cfg(target_os = "linux")]
     if !has_user_service_manager() {
         return false;
@@ -1590,6 +1616,8 @@ async fn verify_local_daemon_shutdown(
 }
 
 async fn stop() -> Result<()> {
+    #[cfg(target_os = "linux")]
+    no_service_manager()?;
     let registration_present = registered();
     if registration_present {
         verify_registered_root()?;
@@ -1655,7 +1683,7 @@ async fn shut_down_daemon(registration_present: bool) -> Result<bool> {
 /// incumbent on port 7878 and exits). See wenlan-server/src/main.rs:582-615.
 pub async fn restart() -> Result<()> {
     #[cfg(target_os = "linux")]
-    if !has_user_service_manager() {
+    if no_service_manager()? {
         shut_down_daemon(false).await?;
         return start(icon::icon_off(&wenlan_core::config::data_root())).await;
     }
@@ -1754,6 +1782,10 @@ pub async fn print_status() -> Result<()> {
     }
     #[cfg(not(target_os = "windows"))]
     match service_unit_path() {
+        Ok(path) if path.exists() && !registered() => println!(
+            "Service unit: {} (installed, but there is no systemd user session here to run it)",
+            path.display()
+        ),
         Ok(path) if path.exists() => println!("Service unit: {} (installed)", path.display()),
         Ok(path) => println!("Service unit: {} (not installed)", path.display()),
         Err(e) => println!("Service unit: unable to resolve ({})", e),
