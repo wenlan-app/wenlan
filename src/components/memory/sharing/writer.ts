@@ -104,7 +104,7 @@ export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
     if (isWenlanWriter(agent)) return { kind: "wenlan" };
     if (agent.startsWith("tool:")) return escapedToolWriter(agent.slice(5));
     if (agent.startsWith("ai:")) return aiToolWriter(agent.slice(3), context);
-    return toolWriter(agent, context);
+    return teamToolWriter(agent, context) ?? toolWriter(agent, context);
   }
 
   const editedBy = raw.edited_by?.trim() ?? "";
