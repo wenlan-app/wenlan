@@ -331,13 +331,30 @@ fn an_empty_side_deletes_nothing_in_a_small_vault() {
     let stats = s.pass();
     assert_eq!(stats.held_gone, Some(2), "{stats:?}");
     assert!(s.wiki("a.md").exists() && s.wiki("b.md").exists());
+    // A new note in the still empty vault does not make the others deleted, nor
+    // does one that is back.
+    s.put_vault("new.md", "new\n");
+    s.pass();
+    s.put_vault("a.md", "one\n");
+    assert_eq!(s.pass().removed_from_wiki, 0);
+    assert_eq!(s.pass().removed_from_wiki, 0);
+    assert!(s.wiki("a.md").exists() && s.wiki("b.md").exists());
+    // Back on both sides, an ordinary deletion goes through again.
+    std::fs::remove_file(s.vault.join("a.md")).unwrap();
+    assert_eq!(s.pass().removed_from_wiki, 1);
+    s.put_vault("a.md", "one\n");
     // Wenlan's copies gone the same way never move the person's notes to trash.
     s.put_vault("a.md", "one\n");
     s.put_vault("b.md", "two\n");
     s.pass();
     std::fs::remove_dir_all(s.wiki("")).unwrap();
-    let stats = s.pass();
-    assert_eq!(stats.moved_to_trash, 0, "{stats:?}");
+    // One note that cannot be read does not end the hold.
+    std::fs::rename(s.vault.join("new.md"), s.vault.join(".new.md.icloud")).unwrap();
+    for _ in 0..2 {
+        let stats = s.pass();
+        assert_eq!(stats.moved_to_trash, 0, "{stats:?}");
+        s.put_vault("a.md", "edited\n");
+    }
     assert!(s.vault.join("a.md").exists() && s.vault.join("b.md").exists());
 }
 
@@ -368,6 +385,11 @@ fn a_note_offloaded_by_icloud_is_not_deleted_on_either_side() {
     for (path, placeholder) in moved {
         std::fs::rename(placeholder, path).unwrap();
     }
+    // A placeholder left beside the note itself does not stop its edits.
+    std::fs::write(s.vault.join(".c.md.icloud"), "").unwrap();
+    s.put_vault("c.md", "edited\n");
+    assert_eq!(s.pass().to_wiki, 1);
+    std::fs::remove_file(s.vault.join(".c.md.icloud")).unwrap();
     std::fs::remove_file(s.vault.join("c.md")).unwrap();
     let stats = s.pass();
     assert_eq!((stats.to_wiki, stats.to_vault), (0, 0), "{stats:?}");

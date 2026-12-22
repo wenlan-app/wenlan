@@ -117,6 +117,10 @@ struct Recorded {
     /// even when it also changes the file's `title:` line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<String>,
+    /// Gone from one side in a pass that held its deletions. It stays on the
+    /// other side until it is back on both, whatever later passes find.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    held: bool,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -330,7 +334,11 @@ pub(crate) fn bridge_pass_at(
     );
 
     // Deletions are held when too many notes are gone from one side at once.
-    let recorded = state.notes.len();
+    let recorded = state
+        .notes
+        .keys()
+        .filter(|rel| !unreadable.contains(*rel))
+        .count();
     let gone_from = |seen: &HashMap<String, Seen>| {
         state
             .notes
@@ -345,7 +353,7 @@ pub(crate) fn bridge_pass_at(
     let vault_gone = gone_from(&vault_seen);
     let wiki_gone = gone_from(&wiki_seen);
     // An empty side (a drive not mounted yet, a sync app that has not started)
-    // looks the same as every note deleted, however few there are.
+    // looks the same as every note deleted, even with only two.
     let hold_deletes = too_many(vault_gone) || too_many(wiki_gone);
     if hold_deletes {
         stats.held_gone = Some(vault_gone.max(wiki_gone));
@@ -354,6 +362,14 @@ pub(crate) fn bridge_pass_at(
             vault_gone.max(wiki_gone),
             vault.display()
         );
+        // One note back, or a new one, does not make the others deleted.
+        for (rel, note) in &mut state.notes {
+            if !unreadable.contains(rel)
+                && (!vault_seen.contains_key(rel) || !wiki_seen.contains_key(rel))
+            {
+                note.held = true;
+            }
+        }
     }
 
     let ids_before: BTreeSet<String> = state.notes.values().filter_map(|n| n.id.clone()).collect();
@@ -367,17 +383,7 @@ pub(crate) fn bridge_pass_at(
     for rel in all {
         let v = vault_seen.get(&rel);
         let w = wiki_seen.get(&rel);
-        let result = sync_note(
-            vault,
-            &wiki,
-            &rel,
-            v,
-            w,
-            &mut state,
-            hold_deletes,
-            &settled,
-            &mut stats,
-        );
+        let result = sync_note(vault, &wiki, &rel, v, w, &mut state, &settled, &mut stats);
         if let Err(error) = result {
             stats.errors += 1;
             log::warn!("[linked-vault] {rel}: {error}");
@@ -434,7 +440,6 @@ fn sync_note(
     v: Option<&Seen>,
     w: Option<&Seen>,
     state: &mut BridgeState,
-    hold_deletes: bool,
     settled: &dyn Fn(&Seen) -> bool,
     stats: &mut BridgeStats,
 ) -> Result<(), WenlanError> {
@@ -476,6 +481,9 @@ fn sync_note(
             record_bytes(state, rel, &v.bytes, &wiki_bytes);
         }
         (Some(v), Some(w), Some(rec)) => {
+            if let Some(entry) = state.notes.get_mut(rel) {
+                entry.held = false;
+            }
             let vault_changed = v.vault_digest() != rec.vault;
             let wiki_changed = w.wiki_digest() != rec.wiki;
             match (vault_changed, wiki_changed) {
@@ -531,7 +539,7 @@ fn sync_note(
                 stats.to_vault += 1;
                 return Ok(());
             }
-            if hold_deletes {
+            if rec.held {
                 return Ok(());
             }
             remove_if_unchanged(&wiki.join(rel), &w.bytes)?;
@@ -550,7 +558,7 @@ fn sync_note(
                 stats.to_wiki += 1;
                 return Ok(());
             }
-            if hold_deletes {
+            if rec.held {
                 return Ok(());
             }
             move_to_trash(vault, rel, &v.bytes)?;
@@ -684,6 +692,7 @@ fn record_bytes(state: &mut BridgeState, rel: &str, vault_bytes: &[u8], wiki_byt
             vault: digest(vault_bytes),
             wiki,
             id,
+            held: false,
         },
     );
 }
@@ -920,7 +929,8 @@ fn read_seen(path: &Path) -> Result<Option<Seen>, WenlanError> {
 /// Every `.md` file under `root`, relative with `/`, leaving out folders
 /// whose name starts with a dot (`.obsidian/`, `.trash/`, `.git/`), temporary
 /// files and symbolic links. A note iCloud offloaded (macOS leaves
-/// `.<name>.icloud` in its place) goes to `offloaded` under its own name.
+/// `.<name>.icloud` in its place) goes to `offloaded` under its own name,
+/// unless the note itself is there too.
 fn markdown_files(
     root: &Path,
     offloaded: &mut BTreeSet<String>,
@@ -972,7 +982,12 @@ fn markdown_files(
         Ok(())
     }
     let mut out = Vec::new();
-    walk(root, "", 0, &mut out, offloaded)?;
+    let mut placeholders = BTreeSet::new();
+    walk(root, "", 0, &mut out, &mut placeholders)?;
+    for rel in &out {
+        placeholders.remove(rel);
+    }
+    offloaded.extend(placeholders);
     Ok(out)
 }
 
