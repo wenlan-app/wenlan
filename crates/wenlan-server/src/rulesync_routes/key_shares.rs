@@ -527,7 +527,6 @@ impl Setup {
             return Ok(KeyFileText::Removed);
         };
         let mut next = bytes.to_vec();
-        let kept_before = kept.len();
         // Shared copies come out first, newest first, and only while each
         // still matches the live source.
         for share in shares.iter().rev() {
@@ -553,16 +552,9 @@ impl Setup {
         let mut safe_restored = true;
         for (key, receipt) in &changes {
             if let Err(error) = location.restore_entry(&mut next, key, receipt) {
-                // A kept copy can sit next to an entry Wenlan added; its
-                // recorded surroundings then no longer match.
-                let hint = if kept.len() > kept_before {
-                    " Remove the kept server, then run `wenlan rules restore` again."
-                } else {
-                    ""
-                };
                 result.block(
                     Code::RestoreBlocked,
-                    format!("{display} could not be restored. {error}.{hint}"),
+                    format!("{display} could not be restored. {error}."),
                 );
                 safe_restored = false;
                 break;
