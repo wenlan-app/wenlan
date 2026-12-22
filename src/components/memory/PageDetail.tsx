@@ -3081,8 +3081,8 @@ export default function PageDetail({
         )}
 
         {/* Only under the app's own title: a design or the editor draws the title elsewhere. */}
-        {newSidebar && !pageLook.shown && !editing && !hideOuterTitleWhileEditing && !isTeamMemberMode() && !teamAccess.teamLibrary && !revisionsError && (
-          <PageChangedLine key={pageId} pageId={pageId} visitedAt={previousVisit.current.at} revisions={pageRevisions} shares={shares.data} />
+        {newSidebar && !pageLook.shown && !hideOuterTitleWhileEditing && !isTeamMemberMode() && !teamAccess.teamLibrary && !revisionsError && (
+          <PageChangedLine key={`changed:${pageId}`} pageId={pageId} visitedAt={previousVisit.current.at} revisions={pageRevisions} shares={shares.data} />
         )}
 
         {pageLook.failed && !pageLook.shown && pageLook.mode === "look" && (
