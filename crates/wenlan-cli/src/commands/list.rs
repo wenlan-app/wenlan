@@ -35,7 +35,7 @@ pub async fn run(
     let mut resp = match project {
         Some(name) => {
             let sources = client.memory_sources().await?;
-            let project = project_in(&sources, &name)?;
+            let project = named_project(&sources.projects, &name)?;
             let mut req = build_list_request(ask, memory_type, unconfirmed, held);
             req.topic = topic
                 .map(|topic| named_topic(project, &topic))
@@ -83,7 +83,7 @@ pub async fn run_topics(
     project: &str,
 ) -> Result<()> {
     let sources = client.memory_sources().await?;
-    let project = project_in(&sources, project)?;
+    let project = named_project(&sources.projects, project)?;
     if quiet {
         return Ok(());
     }
@@ -103,7 +103,7 @@ pub async fn run_sort_topics(
     project: &str,
 ) -> Result<()> {
     let sources = client.memory_sources().await?;
-    let project = project_in(&sources, project)?;
+    let project = named_project(&sources.projects, project)?;
     let name = project_label(&project.project).to_string();
     let sort = client.sort_topics(project.project.clone()).await?;
     if quiet {
@@ -289,30 +289,12 @@ fn projects_text(sources: &AiMemorySources) -> String {
 /// Said where project names come from folders that did not answer in time.
 const FOLDERS_UNREAD: &str = "Some work folders did not answer in time, so some project names may be wrong or out of date. Run this again in a minute.";
 
-/// Said above one project's memories then.
-const LIST_FOLDERS_UNREAD: &str = "Some work folders did not answer in time, so this list may be incomplete. Run this again in a minute.";
-
-/// The project called `name`, or why it may be missing.
-fn project_in<'a>(sources: &'a AiMemorySources, name: &str) -> Result<&'a AiMemoryProject> {
-    named_project(&sources.projects, name).map_err(|error| {
-        if sources.folders_unread {
-            anyhow::anyhow!("{error}\n{FOLDERS_UNREAD}")
-        } else {
-            error
-        }
-    })
-}
-
 /// What the table prints; `more` says the daemon holds more than shown.
 fn table_text(resp: &ListMemoriesResponse, more: bool) -> String {
     use std::fmt::Write;
     let mut out = String::new();
-    if resp.folders_unread {
-        let _ = writeln!(out, "{LIST_FOLDERS_UNREAD}");
-    }
     if resp.memories.is_empty() {
-        out.push_str("(no memories)\n");
-        return out;
+        return "(no memories)\n".into();
     }
     let _ = writeln!(
         out,
@@ -354,9 +336,7 @@ fn table_text(resp: &ListMemoriesResponse, more: bool) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{
-        named_project, named_topic, project_in, projects_text, run, table_text, topics_text,
-    };
+    use super::{named_project, named_topic, projects_text, run, table_text, topics_text};
     use wenlan_types::ai_memory_import::{AiMemoryProject, MemoryTopicProblem};
     use wenlan_types::requests::{MemoryProject, MemoryTopic};
     use wenlan_types::responses::ListMemoriesResponse;
@@ -433,18 +413,6 @@ mod tests {
         let mut unread = sources.clone();
         unread.folders_unread = true;
         assert!(projects_text(&unread).contains("may be wrong or out of date"));
-        let missing = project_in(&unread, "x").unwrap_err().to_string();
-        assert!(missing.contains("may be wrong or out of date"), "{missing}");
-        let missing = project_in(&sources, "x").unwrap_err().to_string();
-        assert!(
-            !missing.contains("may be wrong or out of date"),
-            "{missing}"
-        );
-        let empty: ListMemoriesResponse =
-            serde_json::from_value(serde_json::json!({"memories": [], "folders_unread": true}))
-                .unwrap();
-        let empty = table_text(&empty, false);
-        assert!(empty.contains("may be incomplete"), "{empty}");
         assert_eq!(found("no project").unwrap(), MemoryProject::NoProject);
         assert!(found("x").unwrap_err().to_string().contains("--by-project"));
     }

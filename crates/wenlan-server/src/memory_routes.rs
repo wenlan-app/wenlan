@@ -2042,14 +2042,12 @@ pub async fn handle_list_memories(
         )
         .await
         .map_err(|e| ServerError::SearchFailed(e.to_string()))?;
-    let mut folders_unread = false;
     if let Some(project) = &req.project {
         let rows = db
             .ai_memory_ledger()
             .await
             .map_err(|e| ServerError::Internal(e.to_string()))?;
         let of = crate::memory_detail_routes::memory_projects(&db, rows).await?;
-        folders_unread = of.folders_unread();
         let homes = match req.topic {
             Some(_) => db.memory_topic_homes().await?.remove(project),
             None => None,
@@ -2068,10 +2066,7 @@ pub async fn handle_list_memories(
         });
         memories.truncate(req.limit);
     }
-    Ok(Json(ListMemoriesResponse {
-        memories,
-        folders_unread,
-    }))
+    Ok(Json(ListMemoriesResponse { memories }))
 }
 
 /// `?permanent=true` on `DELETE /api/memory/delete/{source_id}`.
