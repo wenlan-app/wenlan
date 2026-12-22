@@ -308,6 +308,18 @@ describe("person key (UX-SKILL-13)", () => {
     for (const [, init] of calls) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
   });
 
+  it("joining a team, and following one of its Spaces, goes out as the person", async () => {
+    const { liveInvoke } = await import("./live-invoke");
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("team_remember_membership", { code: "x" });
+    await liveInvoke("join_team_space", { localSpace: "Notes", serverSpace: "Notes", code: "x" });
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect(calls).toHaveLength(2);
+    for (const [, init] of calls) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
+  });
+
   it("UX-RULE-SHARE-6: making someone an admin, and taking it back, goes out as the person", async () => {
     const fetch = vi.fn(async () => new Response("{}"));
     vi.stubGlobal("fetch", fetch);

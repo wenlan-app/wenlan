@@ -18,7 +18,7 @@ user's language. Do not chain commands the user did not ask for.
 | Help a person share a page with the team | Tell the person to use the app's **Share → With <team>** flow, or, in their own terminal, run `"$W" team create-space "<name>"` and then `"$W" team publish page "<ID>" --space-id "<SPACE ID>"`. The terminal publish shows a review and requires the person to type `yes`; do not run it on their behalf. |
 | Invite someone | `"$W" team invite "<name>"` (add `--access "<Space>"` or `--access "<Space>:read"` only when the user named a Space for them) |
 | A new link for someone who lost theirs | `"$W" team new-key "<name>"` |
-| Join a team with an invite link | `"$W" team join "<link>"` |
+| Join a team with an invite link | Only the person can join. Tell them to open the link, or to run `wenlan team join "<link>"` in their own terminal. |
 | Leave a team | `"$W" team leave` (add the team's name when this computer is on more than one) |
 | Remove someone | `"$W" team remove "<name>"` |
 | Stop letting the team reach this computer | `"$W" team stop` |

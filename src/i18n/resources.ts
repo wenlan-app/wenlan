@@ -531,6 +531,8 @@ const en = {
     apiKeyOptionalLabel: "API key (optional)",
     apiKeyOptionalHint:
       "Only if the server asks for one.",
+    apiKeyOtherAddressHint:
+      "Your saved key is for another address. Saving this one removes it, so enter a key here if this server needs one.",
     modelDiscoveryUnauthorized: "The server wants an API key (401). Enter it above, or type a model name.",
     localUnauthorizedChip: "{{name}} at {{host}} asks for an API key",
     modelDiscoveryKeyRejected: "The server rejected this API key (401). Check it, or type a model name.",
@@ -5240,6 +5242,8 @@ const zhHans = {
     apiKeyOptionalLabel: "API 密钥（可选）",
     apiKeyOptionalHint:
       "服务器要求时才填。",
+    apiKeyOtherAddressHint:
+      "已保存的密钥属于另一个地址，保存新地址后会被移除。如果这个服务器需要密钥，请在此填写。",
     modelDiscoveryUnauthorized: "服务器要求 API 密钥（401）。请在上方填写，或手动输入模型名称。",
     localUnauthorizedChip: "{{host}} 上的 {{name}} 要求 API 密钥",
     modelDiscoveryKeyRejected: "服务器拒绝了这个 API 密钥（401）。请检查密钥，或手动输入模型名称。",
@@ -9902,6 +9906,8 @@ const zhHant = {
     apiKeyOptionalLabel: "API 金鑰（選填）",
     apiKeyOptionalHint:
       "伺服器要求時才填。",
+    apiKeyOtherAddressHint:
+      "已儲存的金鑰屬於另一個位址，儲存新位址後會被移除。如果這個伺服器需要金鑰，請在此填寫。",
     modelDiscoveryUnauthorized: "伺服器要求 API 金鑰（401）。請在上方填寫，或手動輸入模型名稱。",
     localUnauthorizedChip: "{{host}} 上的 {{name}} 要求 API 金鑰",
     modelDiscoveryKeyRejected: "伺服器拒絕了這個 API 金鑰（401）。請檢查金鑰，或手動輸入模型名稱。",
