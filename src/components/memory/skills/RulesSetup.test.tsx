@@ -1930,7 +1930,7 @@ describe("plain rules setup diff", () => {
     expect(result.rows.map(({ text }) => text)).toEqual(["Signals are read fresh by and stored nowhere else.", "Next rule"]);
   });
 
-  it("UX-SKILL-50: a long changed description shows its changed words, and files keep their names", () => {
+  it("UX-SKILL-50: a long changed description shows its changed words, and keeps the paths it names", () => {
     const same = "Runs the weekly pass over `~/.wenlan/rules/pr-proof.md` and docs/ux/spec.md, then writes what it found for the person to read on Monday, one line for each thing that changed since the last pass,";
     const { container } = render(<RulesSetupDiffArea><RulesSetupDiff diff={
       `--- weekly/SKILL.md\n+++ weekly/SKILL.md\n@@ -3,1 +3,1 @@\n-description: ${same} and stops there.\n+description: ${same} and asks nothing.\n`} /></RulesSetupDiffArea>);
@@ -1940,11 +1940,11 @@ describe("plain rules setup diff", () => {
     expect(line.textContent).toContain("since the last pass,");
     expect(line.textContent).not.toMatch(/ {2}|→/u);
     const short = plainRulesSetupDiff("--- a/SKILL.md\n+++ a/SKILL.md\n@@ -3,0 +3,1 @@\n+description: Reads `~/.wenlan/x/pr-proof.md` and docs/ux/spec.md for Wenlan's pass and/or https://wenlan.app/docs/a.html via /eli5.\n");
-    expect(short.description?.text).toBe("Reads `pr-proof.md` and spec.md for Wenlan's pass and/or https://wenlan.app/docs/a.html via /eli5.");
+    expect(short.description?.text).toBe("Reads `~/.wenlan/x/pr-proof.md` and docs/ux/spec.md for Wenlan's pass and/or https://wenlan.app/docs/a.html via /eli5.");
     const text = (before: string, after: string) => plainRulesSetupDiff(`--- a/SKILL.md\n+++ a/SKILL.md\n@@ -3,1 +3,1 @@\n-description: ${before}\n+description: ${after}\n`).description?.text;
     expect(text("Reads /Users/sam/a/x/spec.md first.", "Reads /Users/sam/b/x/spec.md first.")).toBe("Reads ~/a/x/spec.md first. → Reads ~/b/x/spec.md first.");
-    expect(text("Old.", "Reads C:\\Users\\sam\\a.md, /Users/sam/notes and Node.js/Deno.land 12/22.5.")).toBe("Old. → Reads ~\\a.md, ~/notes and Node.js/Deno.land 12/22.5.");
-    expect(text("Old.", "讀 ~/x/y/a.md和docs/ux/spec.md後")).toBe("Old. → 讀 a.md和spec.md後");
+    expect(text("Reads .claude/a.md.", "Reads C:\\Users\\sam\\a.md, /Users/sam. and /home/sam/x for React/Vue/Next.js, /home/login too."))
+      .toBe("Reads .claude/a.md. → Reads ~\\a.md, ~. and ~/x for React/Vue/Next.js, /home/login too.");
   });
 
   it("reads a changed description as old → new", () => {
