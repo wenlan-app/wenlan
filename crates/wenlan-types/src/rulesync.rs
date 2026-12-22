@@ -171,6 +171,7 @@ pub enum RulesSetupCode {
     SharedRuleNeedsConfirm,
     SharedRuleRejected,
     MixedRuleLayers,
+    RuleEditHeld,
     RuleCompareFailed,
     MetadataChanged,
     SkillUnmanaged,

@@ -4701,9 +4701,11 @@ impl Setup {
             .run_batch(root, &mut manifest, operations, mode, Some(&links))
             .with_context(|| {
                 if extending {
-                    "The tool addition stopped. Run `{SYNC_COMMAND}` to recover the addition"
+                    format!(
+                        "The tool addition stopped. Run `{SYNC_COMMAND}` to recover the addition"
+                    )
                 } else {
-                    "Adoption stopped. Run `wenlan rules restore` to recover the setup"
+                    "Adoption stopped. Run `wenlan rules restore` to recover the setup".into()
                 }
             })?;
         for (path, status) in outcomes {
@@ -10217,7 +10219,9 @@ fn inspect(home: &Path, data: &Path, root: &FileRoot, manifest: &Manifest) -> Re
         } else if let Kind::Rule { target, .. } = &delivery.kind {
             let lines = snapshot_credential_lines(&current);
             if lines.is_empty() {
-                if let Some(draft) = inspect_rule(data, path, delivery, current, &mut blocked)? {
+                if let Some(draft) =
+                    inspect_rule(data, manifest, path, delivery, current, &mut blocked)?
+                {
                     drafts.push(draft);
                 }
             } else {
@@ -10427,6 +10431,7 @@ fn read_rule(root: &FileRoot, path: &Path, kind: Option<&Kind>) -> Result<Snapsh
 
 fn inspect_rule(
     data: &Path,
+    manifest: &Manifest,
     path: &Path,
     delivery: &Delivery,
     current: Snapshot,
@@ -10546,7 +10551,16 @@ fn inspect_rule(
         }
     }
     let mut mixed = false;
-    let scope = match rule_line_layers::overlay_edit(delivery, &before, &after, &changes) {
+    // A second edit to the tool's own lines before the first is delivered is
+    // read from what was delivered: the file holds both edits. An added line
+    // is not read that way, as it could be a rule for every tool.
+    let adds_line = changes.iter().any(|change| change.removed.is_empty());
+    let edit = undelivered_overlay(manifest, delivery)
+        .filter(|_| !adds_line)
+        .and_then(|_| rule_line_layers::overlay_since_delivery(delivery, &after))
+        .map(rule_line_layers::OverlayEdit::ToolOnly)
+        .or_else(|| rule_line_layers::overlay_edit(delivery, &before, &after, &changes));
+    let scope = match edit {
         Some(rule_line_layers::OverlayEdit::ToolOnly(overlay)) => DraftScope::Overlay(overlay),
         // A file that drops or changes a shared rule gets the card to keep
         // the tool's own version or put the shared rules back, whatever
@@ -10567,14 +10581,80 @@ fn inspect_rule(
         || matches!(&scope, DraftScope::Rule(changes)
             if delivery.reviewed || changes.iter().any(|change| change.removed.is_empty()));
     let (_, _, diff) = describe_change(&path.display().to_string(), &before, &after);
-    Ok(Some(Draft {
+    let draft = Draft {
         path: path.to_owned(),
         current,
         scope,
         diff,
         diff_codes: Vec::new(),
         needs_review,
-    }))
+    };
+    // An edit taken without a card is tried first, so one that cannot be
+    // taken holds its own file and every other tool still syncs.
+    if !needs_review {
+        if let Err(error) = try_rule_edit(manifest, &draft) {
+            blocked.insert(path.to_owned(), (Code::RuleEditHeld, format!("Wenlan could not safely take your last edit to this file ({error:#}). Undo that edit, then run `{SYNC_COMMAND}`.")));
+            return Ok(None);
+        }
+    }
+    Ok(Some(draft))
+}
+
+/// The tool's own rules with a hand edit that Wenlan recorded but has not
+/// delivered yet, when that is all its file changed since delivery.
+fn undelivered_overlay(manifest: &Manifest, delivery: &Delivery) -> Option<String> {
+    let Kind::Rule { target, .. } = &delivery.kind else {
+        return None;
+    };
+    let seen = rulesync_layers::only_personal(text(delivery.observed.as_ref()?).ok()?).ok()?;
+    rule_line_layers::overlay_since_delivery(delivery, &seen).filter(|own| {
+        !manifest.master.overrides.contains_key(target)
+            && manifest
+                .master
+                .overlays
+                .get(target)
+                .map_or("", String::as_str)
+                == own
+    })
+}
+
+/// The tool's own rules with the edit in `draft` taken in.
+fn edited_overlay(manifest: &Manifest, path: &Path, overlay: &str) -> Result<String> {
+    let delivery = &manifest.delivered[path];
+    if undelivered_overlay(manifest, delivery).is_some() {
+        // Read from what was delivered, so it already holds the earlier edit.
+        return Ok(overlay.to_owned());
+    }
+    let Kind::Rule {
+        target,
+        base,
+        authored_ends: Some([shared, authored]),
+        ..
+    } = &delivery.kind
+    else {
+        unreachable!("an overlay edit has tagged personal layers");
+    };
+    let previous = rule_line_layers::overlay_source(base, *shared, *authored)
+        .context("invalid tool overlay boundary")?;
+    let current = manifest
+        .master
+        .overlays
+        .get(target)
+        .map_or("", String::as_str);
+    merge_rule_text(previous, overlay, current)
+}
+
+/// Whether [`record_rule_edit`] can take `draft`, without changing anything.
+fn try_rule_edit(manifest: &Manifest, draft: &Draft) -> Result<()> {
+    if let DraftScope::Overlay(overlay) = &draft.scope {
+        edited_overlay(manifest, &draft.path, overlay)?;
+        restore_rules::AuthoredRules::for_tool_edit(manifest, &draft.path, &draft.current)?;
+        return Ok(());
+    }
+    if without_deleted_repeats(manifest, draft).is_some() {
+        return Ok(());
+    }
+    accept_tool_edit(&mut manifest.clone(), draft)
 }
 
 fn group_drafts(drafts: &[Draft]) -> Vec<Vec<usize>> {
@@ -10729,24 +10809,11 @@ fn record_rule_edit(setup: &Setup, manifest: &mut Manifest, draft: &Draft) -> Re
         }
         return record_scope_review(manifest, draft);
     };
-    let Kind::Rule {
-        target,
-        base,
-        authored_ends: Some([shared, authored]),
-        ..
-    } = &manifest.delivered[&draft.path].kind
-    else {
+    let Kind::Rule { target, .. } = &manifest.delivered[&draft.path].kind else {
         unreachable!("an overlay edit has tagged personal layers");
     };
     let target = target.clone();
-    let previous_overlay = rule_line_layers::overlay_source(base, *shared, *authored)
-        .context("invalid tool overlay boundary")?;
-    let current_overlay = manifest
-        .master
-        .overlays
-        .get(&target)
-        .map_or("", String::as_str);
-    let overlay = merge_rule_text(previous_overlay, overlay, current_overlay)?;
+    let overlay = edited_overlay(manifest, &draft.path, overlay)?;
     let authored =
         restore_rules::AuthoredRules::for_tool_edit(manifest, &draft.path, &draft.current)?;
     let before = manifest.clone();
