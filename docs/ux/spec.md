@@ -3354,7 +3354,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Plain / Exact switch applies to the whole opened area; Exact shows each file
   under its tool and base file name, with home paths shortened. Plain omits
   front matter, headings, markup and paths, and shows description changes as
-  a sentence. A long changed line shows only its changed words in
+  a sentence; a one-line description keeps the paths written in it, home as "~". A long changed line shows only its changed words in
   place, the old ones struck through, with the unchanged words far from them
   left out; a table row reads as its cells, an empty cell as a dash, a pipe inside code kept. An opened
   card reads on the page, not in a box that scrolls inside it. If no readable text remains, localized notes explain the change.
@@ -5101,7 +5101,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   exact change has an undo today: a page an AI tool or the terminal updated, an
   archived page, a forgotten memory, a removed skill, a rule an AI tool
   changed. New items, waiting changes, page text
-  the person asked for in their own words (UX-WHO-2) and changes without an undo show no such line. `wenlan undo CODE` runs the undo
+  the person asked for in their own words (UX-WHO-2), a rename, a move to another
+  Space, a waiting change the person accepted, and changes without an undo show no such line
+  (a link Wenlan updated after a rename is new text, so it has one). `wenlan undo CODE` runs the undo
   the item already had, with its questions and person-only checks, and prints a
   receipt ("page put back"). The code is made from the item and the change;
   nothing new is stored. `wenlan undo` alone lists what can still be undone,
@@ -5121,6 +5123,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   that address in words. Tests
   `ux_cli_19_receipt_shows_undo_only_when_available`,
   `ux_cli_19_only_the_newest_page_change_is_undone`,
+  `ux_cli_19_a_rename_a_move_and_an_accepted_change_offer_no_undo`,
   `ux_cli_19_forgotten_memory_is_listed_until_it_is_back`,
   `ux_cli_19_codes_are_never_guessed_and_the_list_says_the_next_step`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16，經協調者轉述）。
@@ -5143,6 +5146,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   `ux_cli_20_undo_stands_only_on_the_change_it_undoes`,
   `ux_cli_20_a_doubtful_undo_is_not_put_on_another_tools_change`,
   `ux_cli_20_an_archived_page_has_no_open_line`,
+  `ux_cli_20_a_rename_names_no_tool_and_an_accept_is_yours`,
   `ux_cli_20_the_same_read_again_is_one_line`,
   `ux_cli_20_kind_shows_only_that_kind`,
   `ux_cli_20_an_empty_result_says_what_shows_here`.
