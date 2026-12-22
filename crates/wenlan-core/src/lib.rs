@@ -166,11 +166,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn version_is_set() {
-        assert!(!version().is_empty());
-    }
-
-    #[test]
     fn version_keeps_semver_prefix() {
         // The dev suffix (if any) is appended, never replaces the base version.
         assert!(version().starts_with(env!("CARGO_PKG_VERSION")));
