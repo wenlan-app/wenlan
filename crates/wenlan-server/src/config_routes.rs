@@ -125,7 +125,18 @@ pub async fn handle_update_config(
             cfg.synthesis_model = Some(v);
         }
         if let Some(v) = req.external_llm_endpoint {
-            cfg.external_llm_endpoint = if v.is_empty() { None } else { Some(v) };
+            let endpoint = if v.is_empty() { None } else { Some(v) };
+            // The saved key belongs to the address it was given for: it is
+            // never sent to another one. A key sent with the change is kept.
+            // A slash at the end is not another address.
+            let address = |e: &Option<String>| {
+                e.as_deref()
+                    .map(|e| e.trim().trim_end_matches('/').to_string())
+            };
+            if address(&endpoint) != address(&cfg.external_llm_endpoint) {
+                cfg.external_llm_api_key = None;
+            }
+            cfg.external_llm_endpoint = endpoint;
         }
         if let Some(v) = req.external_llm_model {
             cfg.external_llm_model = if v.is_empty() { None } else { Some(v) };
@@ -1838,6 +1849,22 @@ mod external_llm_lifecycle_tests {
             Some("sk-x"),
             "stored key must be trimmed of pasted whitespace"
         );
+
+        // 4c. The key stays with its address: sending the same one keeps it, a new
+        // one drops it, and a key sent with the new address is kept.
+        let same = serde_json::json!({"external_llm_endpoint": "http://localhost:11434/v1/"});
+        let (_, body) = put_config(&app, same).await;
+        assert_eq!(body["external_llm_api_key_configured"], true);
+        let other = serde_json::json!({"external_llm_endpoint": "https://other.example/v1"});
+        let (_, body) = put_config(&app, other).await;
+        assert_eq!(body["external_llm_api_key_configured"], false);
+        assert!(config::load_config().external_llm_api_key.is_none());
+        let both = serde_json::json!({
+            "external_llm_endpoint": "https://third.example/v1",
+            "external_llm_api_key": "sk-third"
+        });
+        let (_, body) = put_config(&app, both).await;
+        assert_eq!(body["external_llm_api_key_configured"], true);
 
         // 5. Clearing the endpoint clears the slot.
         let (_, body) = put_config(&app, serde_json::json!({"external_llm_endpoint": ""})).await;

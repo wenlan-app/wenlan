@@ -163,6 +163,16 @@ async fn query_brief_projects_ready_and_related_context() {
         };
         assert!(text.text.contains("SECRET_SENTINEL_item (v4)"));
     }
+    // A connection that may write gets what `update_brief` asks for: each
+    // item's id and version, and the Brief's own version.
+    let writes = server(&mock, TransportMode::Http, ToolProfile::WebWrite)
+        .brief_impl(brief_params())
+        .await
+        .unwrap();
+    let brief = &writes.structured_content.unwrap()["brief"];
+    assert_eq!(brief["brief_version"], 5);
+    assert_eq!(brief["active"][0]["id"], "SECRET_SENTINEL_item");
+    assert_eq!(brief["active"][0]["version"], 4);
 }
 
 #[tokio::test]

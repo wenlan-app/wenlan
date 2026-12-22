@@ -3178,14 +3178,16 @@ async fn fire_maintenance_stage_safe(
 
 /// Load the persisted last_daily_steep_ts from DB. Returns epoch seconds or 0.
 async fn load_last_daily(shared: &SharedState) -> i64 {
-    let s = shared.read().await;
-    if let Some(db) = s.db.as_ref() {
-        match db.get_app_metadata("last_daily_steep_ts").await {
-            Ok(Some(val)) => val.parse::<i64>().unwrap_or(0),
-            _ => 0,
-        }
-    } else {
-        0
+    let db = {
+        let s = shared.read().await;
+        s.db.clone()
+    };
+    let Some(db) = db else {
+        return 0;
+    };
+    match db.get_app_metadata("last_daily_steep_ts").await {
+        Ok(Some(val)) => val.parse::<i64>().unwrap_or(0),
+        _ => 0,
     }
 }
 

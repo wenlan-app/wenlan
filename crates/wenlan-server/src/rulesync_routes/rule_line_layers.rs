@@ -137,6 +137,28 @@ pub(super) fn mixed_edit(delivery: &Delivery, current: &Snapshot) -> bool {
     ) && drops_shared_line(delivery, &before, &after)
 }
 
+/// The tool's own rules in `now`, when they are all that differs from the
+/// text Wenlan last delivered.
+pub(super) fn overlay_since_delivery(delivery: &Delivery, now: &str) -> Option<String> {
+    let Kind::Rule {
+        base,
+        authored_ends: Some([shared, authored]),
+        ..
+    } = &delivery.kind
+    else {
+        return None;
+    };
+    let delivered = rulesync_layers::only_personal(text(&delivery.delivered).ok()?).ok()?;
+    let changes = line_changes(&delivered, now).ok()?;
+    if changes.is_empty() {
+        return overlay_source(base, *shared, *authored).map(str::to_owned);
+    }
+    match overlay_edit(delivery, &delivered, now, &changes)? {
+        OverlayEdit::ToolOnly(own) => Some(own),
+        OverlayEdit::Mixed => None,
+    }
+}
+
 pub(super) enum OverlayEdit {
     ToolOnly(String),
     Mixed,

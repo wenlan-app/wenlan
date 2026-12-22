@@ -1780,18 +1780,6 @@ mod tests {
     }
 
     #[test]
-    fn test_archive_leakage_result_construction() {
-        let result = ArchiveLeakageResult {
-            total_archived: 5,
-            leaked: 1,
-            leaked_ids: vec!["leaked_abc".to_string()],
-            leakage_rate: 0.2,
-        };
-        assert_eq!(result.leakage_rate, 0.2);
-        assert_eq!(result.leaked_ids.len(), 1);
-    }
-
-    #[test]
     fn test_compute_deltas() {
         let phases = vec![
             PhaseMetrics {

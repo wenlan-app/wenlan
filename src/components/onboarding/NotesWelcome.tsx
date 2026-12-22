@@ -78,6 +78,8 @@ export function NotesWelcome({ onComplete, onContinueWithoutDaemon }: NotesWelco
   }
   const inFlight = useRef(false);
   const [pending, setPending] = useState(false);
+  // Connecting a tool can take several seconds: say so while it runs.
+  const [connectingTool, setConnectingTool] = useState(false);
   const [failed, setFailed] = useState(false);
 
   async function start(way: Start) {
@@ -92,16 +94,22 @@ export function NotesWelcome({ onComplete, onContinueWithoutDaemon }: NotesWelco
     else setStartIntent(way);
     try {
       const connecting = applyWriter();
-      if (connecting) await connecting;
+      if (connecting) {
+        setConnectingTool(true);
+        await connecting;
+      }
       await onComplete();
     } catch {
       if (way === "example") setExampleWikiActive(false);
       setFailed(true);
     } finally {
       inFlight.current = false;
+      setConnectingTool(false);
       setPending(false);
     }
   }
+
+  const connectingLine = connectingTool ? t("setup.notesFirst.writer.connecting", { tool: toolName }) : null;
 
   return (
     <div className="notes-welcome" data-testid="notes-welcome">
@@ -159,7 +167,7 @@ export function NotesWelcome({ onComplete, onContinueWithoutDaemon }: NotesWelco
               second heading above them. "Change" opens the choices here. */}
           {!changing ? (
             <p className="notes-welcome__writer-line" data-testid="notes-welcome-writer-line">
-              <span>{t(`setup.notesFirst.writer.line.${writer}`, { tool: toolName })}</span>
+              <span role="status">{connectingLine ?? t(`setup.notesFirst.writer.line.${writer}`, { tool: toolName })}</span>
               <button
                 type="button"
                 className="source-add-more-link"
@@ -196,6 +204,8 @@ export function NotesWelcome({ onComplete, onContinueWithoutDaemon }: NotesWelco
                 </button>
               ))}
             </div>
+            {/* Always there, so the screen does not move when the words come. */}
+            <p className="notes-welcome__writer-line" role="status">{connectingLine ?? "\u00a0"}</p>
           </>)}
         </div>
       </main>

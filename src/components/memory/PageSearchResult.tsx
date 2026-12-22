@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { Page } from "../../lib/tauri";
 import { useTranslation } from "react-i18next";
+import { withoutSectionLabel } from "../../lib/displayTitle";
 import { highlightTerms } from "../../lib/highlight";
+import { withoutLeadingTitleH1 } from "./editor/pageEditorPresentation";
 import { howIWorkPageTitle } from "./skills/howIWorkModel";
 
 /** Chat text is literal: only links, bold markers, inline code and source paths are cleaned. */
@@ -92,7 +94,9 @@ export default function PageSearchResult({ page, query, onClick }: {
   onClick: () => void;
 }) {
   const { t } = useTranslation();
-  const snippet = pageSearchSnippet(page, query);
+  // The title is on the line above; the excerpt starts after it.
+  const content = withoutLeadingTitleH1(page.content, withoutSectionLabel(page.title));
+  const snippet = pageSearchSnippet({ summary: page.summary, content }, query);
   return (
     <button type="button" className="search-result-button" onClick={onClick}>
       <span className="search-result-line">

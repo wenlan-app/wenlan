@@ -1264,23 +1264,32 @@ fn maintain_agent_files(
     }
     let block = agents_block(folder, rules, Some(publisher));
     let mut touched = vec!["AGENTS.md"];
-    let current = std::fs::read_to_string(&agents).unwrap_or_default();
+    let current = read_text(&agents)?.unwrap_or_default();
     std::fs::write(&agents, upsert_block(&current, &block))?;
     // A linked `CLAUDE.md` (often to `AGENTS.md` itself) already reads the
     // block; writing through the link would overwrite what it points at.
     if is_link(&claude) {
         return Ok(touched);
     }
-    let current = match std::fs::read_to_string(&claude) {
-        Ok(text) => Some(text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(error.into()),
-    };
+    let current = read_text(&claude)?;
     if let Some(next) = claude_file_for(current.as_deref(), &block) {
         std::fs::write(&claude, next)?;
         touched.push("CLAUDE.md");
     }
     Ok(touched)
+}
+
+/// The text of `path`, `None` when there is no such file. A file that is there
+/// but cannot be read is an error: what is written back would replace it.
+fn read_text(path: &Path) -> Result<Option<String>, WenlanError> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(WenlanError::Conflict(format!(
+            "The repository's {} could not be read ({error}), so nothing was published. Save it as UTF-8 text on the default branch, then publish again.",
+            path.file_name().unwrap_or_default().to_string_lossy()
+        ))),
+    }
 }
 
 /// Whether `path` is a symbolic link (a missing path is not).
@@ -1316,7 +1325,7 @@ fn upsert_generated_attributes(text: &str, folder: &str) -> String {
 
 fn maintain_gitattributes(worktree: &Path, folder: &str) -> Result<(), WenlanError> {
     let path = worktree.join(".gitattributes");
-    let current = std::fs::read_to_string(&path).unwrap_or_default();
+    let current = read_text(&path)?.unwrap_or_default();
     let updated = upsert_generated_attributes(&current, folder);
     if updated != current {
         std::fs::write(&path, updated)?;
