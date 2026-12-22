@@ -136,6 +136,15 @@ pub fn state_file(state_dir: &Path, vault: &Path) -> PathBuf {
     state_dir.join(format!("{}.json", &digest[..16]))
 }
 
+/// Drops what an earlier link of `vault` recorded. A new link starts with an
+/// empty folder, where the old record would read every note as deleted.
+pub fn forget_earlier_link(state_dir: &Path, vault: &Path) -> Result<(), WenlanError> {
+    match std::fs::remove_file(state_file(state_dir, vault)) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
@@ -334,16 +343,18 @@ pub(crate) fn bridge_pass_at(
     );
 
     // Deletions are held when too many notes are gone from one side at once.
-    let recorded = state
+    // Notes held before are kept anyway, so they do not count again.
+    let countable: Vec<&String> = state
         .notes
-        .keys()
-        .filter(|rel| !unreadable.contains(*rel))
-        .count();
+        .iter()
+        .filter(|(rel, note)| !note.held && !unreadable.contains(*rel))
+        .map(|(rel, _)| rel)
+        .collect();
+    let recorded = countable.len();
     let gone_from = |seen: &HashMap<String, Seen>| {
-        state
-            .notes
-            .keys()
-            .filter(|rel| !seen.contains_key(*rel) && !unreadable.contains(*rel))
+        countable
+            .iter()
+            .filter(|rel| !seen.contains_key(**rel))
             .count()
     };
     let too_many = |gone: usize| {
@@ -362,11 +373,10 @@ pub(crate) fn bridge_pass_at(
             vault_gone.max(wiki_gone),
             vault.display()
         );
-        // One note back, or a new one, does not make the others deleted.
+        // One note back, or a new one, does not make the others deleted. A
+        // note that cannot be read now may turn out to be gone too.
         for (rel, note) in &mut state.notes {
-            if !unreadable.contains(rel)
-                && (!vault_seen.contains_key(rel) || !wiki_seen.contains_key(rel))
-            {
+            if !vault_seen.contains_key(rel) || !wiki_seen.contains_key(rel) {
                 note.held = true;
             }
         }

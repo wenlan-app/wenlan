@@ -355,7 +355,19 @@ fn an_empty_side_deletes_nothing_in_a_small_vault() {
         assert_eq!(stats.moved_to_trash, 0, "{stats:?}");
         s.put_vault("a.md", "edited\n");
     }
-    assert!(s.vault.join("a.md").exists() && s.vault.join("b.md").exists());
+    // Nor is that note deleted once it can be read again.
+    std::fs::rename(s.vault.join(".new.md.icloud"), s.vault.join("new.md")).unwrap();
+    for _ in 0..2 {
+        assert_eq!(s.pass().moved_to_trash, 0);
+    }
+    for rel in ["a.md", "b.md", "new.md"] {
+        assert!(s.vault.join(rel).exists(), "{rel}");
+    }
+    // Linked again into a new, empty folder, every note is copied.
+    std::fs::remove_dir_all(s.wiki("")).unwrap();
+    forget_earlier_link(&s.state, &s.vault).unwrap();
+    let stats = s.pass();
+    assert_eq!((stats.to_wiki, stats.moved_to_trash), (3, 0), "{stats:?}");
 }
 
 #[test]
