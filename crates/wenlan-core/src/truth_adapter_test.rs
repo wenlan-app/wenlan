@@ -12,6 +12,55 @@ use crate::pages::Page;
 use crate::truth_adapter::{filter_page, filter_page_refs, filter_pages, page_write_permit};
 use crate::truth_contract::TruthGrant;
 
+#[tokio::test]
+async fn scoped_snapshot_rejects_recreated_page() {
+    let (db, _temp) = test_db().await;
+    db.create_space("Work", None, false).await.unwrap();
+    let insert = |body| {
+        db.insert_page(
+            "same",
+            "Title",
+            None,
+            body,
+            None,
+            None,
+            &[],
+            "2026-07-28T00:00:00Z",
+        )
+    };
+    insert("old").await.unwrap();
+    db.test_primary_session()
+        .await
+        .execute("UPDATE pages SET workspace='Work' WHERE id='same'", ())
+        .await
+        .unwrap();
+    let ids = vec!["same".to_string()];
+    let scope = crate::read_scope::ReadScope::Space("Work".into());
+    let before = db.scoped_page_versions(&ids, &scope).await.unwrap();
+    db.delete_page("same").await.unwrap();
+    insert("new").await.unwrap();
+    db.test_primary_session()
+        .await
+        .execute("UPDATE pages SET workspace='Work' WHERE id='same'", ())
+        .await
+        .unwrap();
+    let after = db.scoped_page_versions(&ids, &scope).await.unwrap();
+    assert_eq!(before["same"].workspace, after["same"].workspace);
+    assert_eq!(before["same"].version, after["same"].version);
+    assert_ne!(before["same"].incarnation, after["same"].incarnation);
+    let visible = crate::truth_adapter::filter_page_refs_at_scoped_state(
+        &db,
+        &TruthGrant::Automatic,
+        ids,
+        &scope,
+        &before,
+        |id| id.as_str(),
+    )
+    .await
+    .unwrap();
+    assert!(visible.is_empty());
+}
+
 /// `p1` supported and human-reviewed, `p2` and `p3` both judged and failed.
 ///
 /// `p3` used to have no truth row at all, standing in for "the post-migration

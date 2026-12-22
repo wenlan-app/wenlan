@@ -1009,3 +1009,171 @@ async fn page_list_windows_count_visible_pages_so_paging_reaches_the_end() {
     expected.dedup();
     assert_eq!(expected.len(), PAGES - hidden.len());
 }
+
+async fn revision_json_in_space(
+    router: &common::AppRouter,
+    uri: String,
+    space: &str,
+) -> (StatusCode, serde_json::Value) {
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method(Method::GET)
+                .uri(uri)
+                .header(wenlan_server::space_header::HEADER_NAME, space)
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+#[tokio::test]
+async fn exact_page_revision_text_is_scoped_to_shared_history() {
+    let (router, tmp, db) = common::test_app_no_gate().await;
+    db.create_space("work", None, false).await.unwrap();
+    db.create_space("other", None, false).await.unwrap();
+    let id = common::create_page_fixture(
+        &db,
+        "Versioned page",
+        "First text.",
+        Some("work"),
+        &[],
+        "authored",
+    )
+    .await;
+    db.update_page_content(&id, "Second text.", &[], "manual_edit")
+        .await
+        .unwrap();
+    assert_eq!(
+        db.get_page_history_at(&id, 2)
+            .await
+            .unwrap()
+            .unwrap()
+            .content,
+        "Second text."
+    );
+    assert_eq!(
+        db.get_page_history_at_scoped(
+            &id,
+            2,
+            &wenlan_core::read_scope::ReadScope::Space("work".into())
+        )
+        .await
+        .unwrap()
+        .unwrap()
+        .content,
+        "Second text."
+    );
+
+    let (status, body) = revision_json_in_space(
+        &router,
+        format!("/api/pages/{id}/revisions?include=text&version=2"),
+        "work",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        body,
+        serde_json::json!({"version": 2, "text": "Second text."})
+    );
+
+    let wrong_space = revision_json_in_space(
+        &router,
+        format!("/api/pages/{id}/revisions?include=text&version=2"),
+        "other",
+    )
+    .await;
+    let missing_page = revision_json_in_space(
+        &router,
+        "/api/pages/missing/revisions?include=text&version=2".to_string(),
+        "work",
+    )
+    .await;
+    let unknown_version = revision_json_in_space(
+        &router,
+        format!("/api/pages/{id}/revisions?include=text&version=999"),
+        "work",
+    )
+    .await;
+    assert_eq!(wrong_space.0, StatusCode::NOT_FOUND);
+    assert_eq!(wrong_space, missing_page);
+    assert_eq!(unknown_version.0, StatusCode::NOT_FOUND);
+    assert_eq!(unknown_version.1["error"], "page version not found");
+
+    let hidden_id = common::create_page_fixture(
+        &db,
+        "Truth hidden version",
+        "Hidden text.",
+        Some("work"),
+        &[],
+        "authored",
+    )
+    .await;
+    let hidden = db.get_page(&hidden_id).await.unwrap().unwrap();
+    let fixture = libsql::Builder::new_local(tmp.path().join("origin_memory.db"))
+        .build()
+        .await
+        .unwrap();
+    fixture
+        .connect()
+        .unwrap()
+        .execute(
+            "INSERT OR REPLACE INTO page_truth_state
+                (page_id,page_version,support_status,human_reviewed,updated_at,evaluated_at)
+             VALUES (?1,?2,'provisional',0,1,1)",
+            libsql::params![hidden_id.as_str(), hidden.version],
+        )
+        .await
+        .unwrap();
+    fixture
+        .connect()
+        .unwrap()
+        .execute(
+            "INSERT OR REPLACE INTO claim_derivation_markers
+                (page_id,page_version,page_version_digest,extractor_version,inventory_count,created_at)
+             VALUES (?1,?2,?3,?4,1,0)",
+            libsql::params![
+                hidden_id.as_str(),
+                hidden.version,
+                wenlan_core::provenance::revision_content_digest(&hidden.content),
+                wenlan_core::db::EXTRACTOR_VERSION
+            ],
+        )
+        .await
+        .unwrap();
+    db.set_app_metadata("claim_promoter_enforcement", "1")
+        .await
+        .unwrap();
+    db.set_truth_cutover_generation(1).await.unwrap();
+    assert_eq!(
+        db.page_visibility(
+            &wenlan_core::truth_contract::TruthGrant::Automatic,
+            std::slice::from_ref(&hidden_id),
+        )
+        .await
+        .unwrap()
+        .get(&hidden_id),
+        Some(&wenlan_core::truth_contract::Visibility::Hidden)
+    );
+    let denied = revision_json_in_space(
+        &router,
+        format!(
+            "/api/pages/{hidden_id}/revisions?include=text&version={}",
+            hidden.version
+        ),
+        "work",
+    )
+    .await;
+    assert_eq!(denied.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        denied, missing_page,
+        "truth-hidden page versions stay indistinguishable"
+    );
+}

@@ -27,8 +27,9 @@
 //!
 //! Binding spec: `docs/plans/2026-07-28-m5-prc-adapters.md`.
 
-use crate::db::MemoryDB;
+use crate::db::{MemoryDB, ScopedPageVersion};
 use crate::pages::Page;
+use crate::read_scope::ReadScope;
 use crate::truth_contract::{TruthGrant, Visibility};
 use crate::WenlanError;
 use std::collections::HashMap;
@@ -253,6 +254,36 @@ pub async fn filter_page_refs<T>(
     Ok(items
         .into_iter()
         .filter(|item| visibility.get(page_id(item)) == Some(&Visibility::Full))
+        .collect())
+}
+
+/// Recheck truth visibility and the scoped page state after reading a snapshot.
+pub async fn filter_page_refs_at_scoped_state<T>(
+    db: &MemoryDB,
+    grant: &TruthGrant,
+    items: Vec<T>,
+    scope: &ReadScope,
+    candidate_states: &HashMap<String, ScopedPageVersion>,
+    page_id: impl Fn(&T) -> &str,
+) -> Result<Vec<T>, WenlanError> {
+    if items.is_empty() {
+        return Ok(items);
+    }
+    let ids = items
+        .iter()
+        .map(|item| page_id(item).to_string())
+        .collect::<Vec<_>>();
+    let current = db.scoped_page_versions(&ids, scope).await?;
+    let visible = filter_page_refs(db, grant, items, &page_id).await?;
+    let after = db.scoped_page_versions(&ids, scope).await?;
+    Ok(visible
+        .into_iter()
+        .filter(|item| {
+            let id = page_id(item);
+            candidate_states.get(id).is_some_and(|candidate| {
+                current.get(id) == Some(candidate) && after.get(id) == Some(candidate)
+            })
+        })
         .collect())
 }
 

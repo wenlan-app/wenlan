@@ -3726,6 +3726,13 @@ fn gated_code_basis_warning(
 
 // ===== Revision history endpoints =====
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum LocalRevisions {
+    List(wenlan_types::responses::ListPageRevisionsResponse),
+    Version { version: i64, text: String },
+}
+
 /// GET /api/pages/{id}/revisions
 ///
 /// Return the changelog entries for a page, plus envelope metadata.
@@ -3736,10 +3743,8 @@ pub async fn handle_get_page_revisions(
     view: crate::truth_guard::TruthView,
     Path(id): Path<String>,
     axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
-) -> Result<
-    PageResponse<wenlan_types::responses::ListPageRevisionsResponse, MemberRevisions>,
-    ServerError,
-> {
+) -> Result<PageResponse<LocalRevisions, crate::member_view::MemberRevisionsResponse>, ServerError>
+{
     // `?include=text` (comma list) includes the bodies this reader can see.
     let private = crate::team_actor::can_read_private_memories(&headers);
     let include_text = params
@@ -3750,6 +3755,14 @@ pub async fn handle_get_page_revisions(
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
     let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    let candidate_states = if include_text && params.contains_key("version") {
+        Some(
+            db.scoped_page_versions(std::slice::from_ref(&id), &scope)
+                .await?,
+        )
+    } else {
+        None
+    };
     // Q1 sub-resource: revisions is a read-only browse surface, so a shadow id
     // resolves 200 (empty changelog) via the unfenced `_browse` twin.
     let page = if private {
@@ -3776,6 +3789,65 @@ pub async fn handle_get_page_revisions(
     )
     .await?
     .is_empty();
+    let exact_version = include_text && params.contains_key("version");
+    let not_found = || {
+        ServerError::NotFound(
+            if exact_version {
+                "page version not found"
+            } else {
+                "page not found"
+            }
+            .to_string(),
+        )
+    };
+    let version = if exact_version {
+        if !full {
+            return Err(not_found());
+        }
+        Some(
+            params["version"]
+                .parse::<i64>()
+                .map_err(|_| ServerError::BadRequest("version must be an integer".to_string()))?,
+        )
+    } else {
+        None
+    };
+    let candidate_states = if version.is_some() {
+        let states = candidate_states.expect("version captured scoped state");
+        if !states
+            .get(&id)
+            .is_some_and(|state| state.workspace == page.workspace && state.version == page.version)
+        {
+            return Err(not_found());
+        }
+        Some(states)
+    } else {
+        None
+    };
+    if let Some(version) = version.filter(|_| private) {
+        let snapshot = db
+            .get_page_history_at_scoped(&id, version, &scope)
+            .await?
+            .ok_or_else(not_found)?;
+        let visible = wenlan_core::truth_adapter::filter_page_refs_at_scoped_state(
+            &db,
+            &view.grant,
+            vec![id.clone()],
+            &scope,
+            candidate_states
+                .as_ref()
+                .expect("version captured scoped state"),
+            |page_id| page_id.as_str(),
+        )
+        .await?;
+        if visible.is_empty() {
+            return Err(not_found());
+        }
+        return Ok(PageResponse::Local(LocalRevisions::Version {
+            version: snapshot.version,
+            text: snapshot.content,
+        }));
+    }
     let mut entries: Vec<wenlan_types::responses::PageChangelogEntry> = if full {
         let changelog_str = db.get_page_changelog_scoped(&id, &scope).await?;
         wenlan_types::responses::PageChangelogEntry::parse_changelog(&changelog_str)
@@ -3799,9 +3871,35 @@ pub async fn handle_get_page_revisions(
                 &visible,
                 include_text,
                 &scope,
+                version.is_some(),
             )
             .await?;
-            return Ok(PageResponse::Member(history));
+            if let Some(version) = version {
+                let text = history.history_text(version).ok_or_else(not_found)?;
+                let visible = wenlan_core::truth_adapter::filter_page_refs_at_scoped_state(
+                    &db,
+                    &view.grant,
+                    vec![id.clone()],
+                    &scope,
+                    candidate_states
+                        .as_ref()
+                        .expect("version captured scoped state"),
+                    |page_id| page_id.as_str(),
+                )
+                .await?;
+                if visible.is_empty() {
+                    return Err(not_found());
+                }
+                return Ok(PageResponse::Member(
+                    crate::member_view::MemberRevisionsResponse::Version {
+                        version,
+                        text: text.to_string(),
+                    },
+                ));
+            }
+            return Ok(PageResponse::Member(
+                crate::member_view::MemberRevisionsResponse::List(history),
+            ));
         }
         wenlan_core::page_history::build_page_history(
             &db,
@@ -3816,14 +3914,17 @@ pub async fn handle_get_page_revisions(
         Vec::new()
     };
     if !private {
-        return Ok(PageResponse::Member(MemberRevisions::new(
-            &page,
-            entries,
-            history,
-            &Default::default(),
-        )));
+        return Ok(PageResponse::Member(
+            crate::member_view::MemberRevisionsResponse::List(MemberRevisions::new(
+                &page,
+                entries,
+                history,
+                &Default::default(),
+                Default::default(),
+            )),
+        ));
     }
-    Ok(PageResponse::Local(
+    Ok(PageResponse::Local(LocalRevisions::List(
         wenlan_types::responses::ListPageRevisionsResponse {
             page_id: id,
             current_version: page.version,
@@ -3832,7 +3933,7 @@ pub async fn handle_get_page_revisions(
             entries,
             history,
         },
-    ))
+    )))
 }
 /// POST /api/pages/{id}/review
 ///
