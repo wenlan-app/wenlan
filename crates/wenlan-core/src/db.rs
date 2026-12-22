@@ -35194,6 +35194,22 @@ impl MemoryDB {
         code_basis::retarget_code_basis(conn, old_page_id, new_page_id)
             .await
             .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page code basis: {e}")))?;
+        // History belongs to a Page generation (see `delete_page`). The
+        // versions follow the page to its new id, so a later page reusing the
+        // old id starts clean. Rows already under the new id belong to a dead
+        // page, since the clone above could only insert because none was live.
+        conn.execute(
+            "DELETE FROM page_history WHERE page_id = ?1",
+            libsql::params![new_page_id],
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page history: {e}")))?;
+        conn.execute(
+            "UPDATE page_history SET page_id = ?1 WHERE page_id = ?2",
+            libsql::params![new_page_id, old_page_id],
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page history: {e}")))?;
         conn.execute(
             "DELETE FROM pages WHERE id = ?1",
             libsql::params![old_page_id],

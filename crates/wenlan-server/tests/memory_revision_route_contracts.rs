@@ -72,7 +72,7 @@ async fn per_version_limit_goes_above_the_default_cap_up_to_the_maximum() {
         .await
         .unwrap();
 
-    for (asked, expected) in [(150, 150), (5000, 1000)] {
+    for (asked, expected) in [(150, 150), (5000, 1000), (0, 1), (-5, 1)] {
         let (status, body): (StatusCode, serde_json::Value) = request_typed(
             &router,
             &format!("/api/pages/recent-changes?per_version=true&limit={asked}"),
@@ -138,6 +138,16 @@ async fn per_version_feed_drops_pages_the_truth_gate_hides() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["changes"].as_array().unwrap().len(), 1, "{body}");
     assert_eq!(body["changes"][0]["page_id"], visible_id);
+
+    // Hidden versions still use up the limit: the six newest are hidden.
+    let (_, body): (StatusCode, serde_json::Value) = request_typed(
+        &router,
+        "/api/pages/recent-changes?per_version=true&limit=6",
+        None,
+    )
+    .await;
+    assert_eq!(body["changes"], serde_json::json!([]), "{body}");
+    assert_eq!(body["cut_short"], true);
 }
 
 #[derive(Debug, Deserialize)]

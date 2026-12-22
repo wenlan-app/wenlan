@@ -50011,6 +50011,38 @@ async fn recent_version_feed_lists_every_version_newest_first_within_limit() {
         changes.iter().map(|c| c.version).collect::<Vec<_>>(),
         vec![3, 2]
     );
+
+    // A tie at the cutoff breaks by page id, not by which was written last.
+    db.insert_page(
+        "recent-zz",
+        "Tie",
+        None,
+        "One.",
+        None,
+        Some("work"),
+        &[],
+        &now,
+    )
+    .await
+    .unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE page_history SET created_at = 30 WHERE page_id = 'recent-zz'",
+            (),
+        )
+        .await
+        .unwrap();
+    }
+    let (changes, cut_short, _) = db
+        .list_recent_version_changes_scoped(1, &scope)
+        .await
+        .unwrap();
+    assert!(cut_short);
+    assert_eq!(
+        (changes[0].page_id.as_str(), changes[0].version),
+        ("recent-work", 3)
+    );
 }
 
 #[tokio::test]
@@ -50125,6 +50157,81 @@ async fn scoped_version_snapshot_rejects_recreated_page() {
         current["feed-aba"].workspace
     );
     assert_ne!(captured["feed-aba"], current["feed-aba"]);
+}
+
+#[tokio::test]
+async fn recent_version_feed_keeps_a_renamed_source_pages_versions_off_a_page_reusing_its_id() {
+    let (db, _dir) = test_db().await;
+    db.upsert_documents(vec![make_memory_doc(
+        "old-doc", "Doc", "fact", "work", "folder",
+    )])
+    .await
+    .unwrap();
+    let now = chrono::Utc::now().to_rfc3339();
+    db.insert_page_with_kind(
+        "src_reuse",
+        "Old",
+        None,
+        "One.",
+        None,
+        Some("work"),
+        &[],
+        &now,
+        "source",
+        "unconfirmed",
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    for body in ["One. Two.", "One. Two. Three."] {
+        db.update_page_content("src_reuse", body, &[], "manual_edit")
+            .await
+            .unwrap();
+    }
+    db.rebind_source_id_with_source_page("memory", "old-doc", "new-doc", "src_reuse", "src_moved")
+        .await
+        .unwrap();
+    db.insert_page(
+        "src_reuse",
+        "New",
+        None,
+        "Fresh.",
+        None,
+        Some("other"),
+        &[],
+        &now,
+    )
+    .await
+    .unwrap();
+    let feed = |space: &str| crate::read_scope::ReadScope::Space(space.into());
+    let versions = |changes: Vec<wenlan_types::PageVersionChange>| {
+        changes
+            .into_iter()
+            .map(|c| (c.page_id, c.version))
+            .collect::<Vec<_>>()
+    };
+
+    let (other, _, _) = db
+        .list_recent_version_changes_scoped(10, &feed("other"))
+        .await
+        .unwrap();
+    assert_eq!(versions(other), vec![("src_reuse".to_string(), 1)]);
+    let (work, _, _) = db
+        .list_recent_version_changes_scoped(10, &feed("work"))
+        .await
+        .unwrap();
+    let mut work = versions(work);
+    work.sort();
+    assert_eq!(
+        work,
+        (1..=3)
+            .map(|v| ("src_moved".to_string(), v))
+            .collect::<Vec<_>>()
+    );
+    db.update_page_content("src_reuse", "Fresh. Again.", &[], "manual_edit")
+        .await
+        .unwrap();
 }
 
 #[tokio::test]
