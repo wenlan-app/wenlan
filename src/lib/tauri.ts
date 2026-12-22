@@ -2148,6 +2148,7 @@ export interface TeamPageSources {
 
 export type JoinedTeamPage =
   | { state: "ready"; page: TeamPageRead; sources: TeamPageSources }
+  | { state: "not_shared" }
   | { state: "unreachable"; reason: string };
 
 /** Lists every joined team's read-only library for the member app. */

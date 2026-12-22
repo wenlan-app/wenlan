@@ -14090,6 +14090,7 @@ const joinedTeamCopy = {
   en: {
     joinedGroup: "Team · {{team}}",
     joinedUnreachable: "Can't reach the team server right now.",
+    joinedNotShared: "This page is no longer shared with you.",
     joinedRetry: "Retry",
     joinedLoading: "Loading…",
     joinedPublisherFallback: "Someone",
@@ -14113,6 +14114,7 @@ const joinedTeamCopy = {
   "zh-Hans": {
     joinedGroup: "团队 · {{team}}",
     joinedUnreachable: "现在暂时连不到团队服务器。",
+    joinedNotShared: "这个页面已不再与你共享。",
     joinedRetry: "重试",
     joinedLoading: "正在加载…",
     joinedPublisherFallback: "某人",
@@ -14136,6 +14138,7 @@ const joinedTeamCopy = {
   "zh-Hant": {
     joinedGroup: "團隊 · {{team}}",
     joinedUnreachable: "現在暫時連不到團隊伺服器。",
+    joinedNotShared: "這個頁面已不再與你共享。",
     joinedRetry: "重試",
     joinedLoading: "載入中…",
     joinedPublisherFallback: "某人",
