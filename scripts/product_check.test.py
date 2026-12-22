@@ -55,6 +55,20 @@ class ProductInventoryTest(unittest.TestCase):
         self.rules["origins"].pop(0)
         self.assertIn("2 of 2 shared rule lines", pc.who_set_it(self)[1])
 
+    def test_a_line_wenlan_made_from_its_pages_is_not_from_the_person(self):
+        shared = {"kind": "shared"}
+        pages = {"proposer": "Wenlan pages", "confirmer": "wenlan", "layer": shared}
+        mine = {"author": "person", "layer": shared}
+        tool_file = {"proposer": "Codex rules file", "layer": shared}
+        self.rules = {"text": "Page rule\nMy rule\nFile rule\n", "origins": [pages, mine, tool_file]}
+        self.assertIn("1 of 3 shared rule lines", pc.who_set_it(self)[1])
+        status, summary, proof = pc.rules_from_you(self)
+        self.assertEqual(status, pc.NOT_YET)
+        self.assertIn("1 of 3 shared rule lines were made by Wenlan", summary)
+        self.assertIn("  Page rule", proof)
+        self.rules = {"text": "My rule\nFile rule\n", "origins": [mine, tool_file]}
+        self.assertEqual(pc.rules_from_you(self)[0], pc.TRUE)
+
     def test_delivery_honors_selected_tools_and_requires_complete_evidence(self):
         scoped = {"held": True, "heldScope": {"kind": "tools", "tools": ["codexcli"]},
                   "name": "codex-only", "delivered": []}
@@ -218,10 +232,18 @@ class FakeCards(object):
                 self.cards = [c for c in self.cards if c[0] != sent["name"]]
             if self.sends == "by_text":  # a Wenlan that folds the same text into one card
                 self.cards = [c for c in self.cards if c[1] != sent["body"]]
-            if self.sends != "none":
+            if self.sends == "flow_each":  # a plain skill flows in, no card, once per send
+                self.held = list(self.held) + [sent["name"]]
+            if self.sends == "flow_once":  # ... held once by name and by text
+                bodies = getattr(self, "bodies", {})
+                if sent["name"] not in self.held and sent["body"] not in bodies.values():
+                    self.held = list(self.held) + [sent["name"]]
+                bodies.setdefault(sent["name"], sent["body"])
+                self.bodies = bodies
+            if self.sends not in ("none", "flow_each", "flow_once"):
                 self.cards.append((sent["name"], sent["body"]))
             return {}, ""
-        return {"skills": [{"name": n} for n in self.held]}, ""
+        return {"skills": [{"name": n, "held": True} for n in self.held]}, ""
 
     def review_items(self):
         return [{"kind": "skill_proposal", "id": "%s-%d" % (n, i), "proposal": {
@@ -250,6 +272,14 @@ class SkillCardsTest(unittest.TestCase):
         s = FakeCards([("a", "one"), ("b", "same"), ("b2", "same")], sends="none")
         self.assertEqual(pc.one_card_per_skill(s)[0], pc.UNCHECKED)
         self.assertEqual(pc.skill_two_names(s)[0], pc.UNCHECKED)
+
+    def test_a_plain_skill_that_flows_in_is_checked_by_what_is_held(self):
+        self.assertEqual(pc.one_card_per_skill(FakeCards(sends="flow_once"))[0], pc.TRUE)
+        self.assertEqual(pc.skill_two_names(FakeCards(sends="flow_once"))[0], pc.TRUE)
+        self.assertEqual(pc.one_card_per_skill(FakeCards(sends="flow_each"))[0], pc.NOT_YET)
+        status, summary, _ = pc.skill_two_names(FakeCards(sends="flow_each"))
+        self.assertEqual(status, pc.NOT_YET)
+        self.assertIn("held as two skills", summary)
 
     def test_same_text_under_two_names(self):
         self.assertEqual(pc.skill_two_names(FakeCards())[0], pc.NOT_YET)

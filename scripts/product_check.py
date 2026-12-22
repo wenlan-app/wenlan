@@ -51,6 +51,8 @@ LINES = [
      "checks": ["asks", "need_you", "one_card_per_skill", "skill_two_names"]},
     {"id": "layer-who", "text": "Each item shows its layer and who set it.",
      "checks": ["who_set_it"]},
+    {"id": "your-words", "text": "Rules come only from your own words; what Wenlan notices becomes memories, not rules.",
+     "checks": ["rules_from_you"]},
     {"id": "project", "text": "A project's own AGENTS.md applies to that place, for personal and team use.",
      "checks": ["project"]},
     {"id": "team-reach", "text": "Team rules and skills reach every teammate's tools by themselves; a member's own line wins.",
@@ -398,18 +400,55 @@ def asks(s):
     return PARTLY, "%d question(s) wait for you after the journeys ran." % len(items), proof
 
 
-def who_set_it(s):
-    data, _ = s.cli_json("tool", "call", "read_personal_rules", "layer=shared")
-    held, _ = s.cli_json("skills", "list")
-    if not isinstance((data or {}).get("text"), str) or not isinstance((held or {}).get("skills"), list):
-        return UNCHECKED, "Rule or skill information is unavailable.", []
+# The proposer Wenlan records on a rule it made from its own pages
+# (PAGES_PROPOSER in crates/wenlan-types/src/personal_rules.rs).
+PAGES_PROPOSER = "Wenlan pages"
+
+
+def page_made(origin):
+    """A line Wenlan made from its own pages or past work, not from the
+    person's words: such a line names a proposer, but not who set it."""
+    return origin.get("proposer") == PAGES_PROPOSER or origin.get("confirmer") == "wenlan"
+
+
+def shared_rule_lines(data):
+    """(physical lines, indexes of lines that carry a rule) of read_personal_rules' text."""
     # Origins follow physical lines, including blank lines and headings. Follow
     # rule_line_layers::rule_line for which of those actually carry a rule.
     text = data["text"]
     lines = text.split("\n") if text else []
     if text.endswith("\n"):
         lines.pop()
-    rules = [i for i, line in enumerate(lines) if line.strip() and not re.match(r"^#+(?:\s|$)", line.strip())]
+    return lines, [i for i, line in enumerate(lines) if line.strip() and not re.match(r"^#+(?:\s|$)", line.strip())]
+
+
+def rules_from_you(s):
+    """Rules come only from the person's words: no shared line was made by
+    Wenlan from its own pages."""
+    data, _ = s.cli_json("tool", "call", "read_personal_rules", "layer=shared")
+    if not isinstance((data or {}).get("text"), str):
+        return UNCHECKED, "Rule information is unavailable.", []
+    lines, rules = shared_rule_lines(data)
+    origins = data.get("origins") or []
+    if not isinstance(origins, list) or len(origins) != len(lines):
+        return UNCHECKED, "Wenlan gave no origin for each rule line.", []
+    made = [i for i in rules if page_made(origins[i] or {})]
+    proof = ["%d shared rule lines, %d made by Wenlan from its pages." % (len(rules), len(made))]
+    proof += ["  %s" % lines[i].strip()[:80] for i in made[:5]]
+    if not rules:
+        return UNCHECKED, "There are no shared rule lines here to check.", proof
+    if made:
+        return NOT_YET, "%d of %d shared rule lines were made by Wenlan from its pages, not from your words." % (
+            len(made), len(rules)), proof
+    return TRUE, "Every shared rule line came from your own words.", proof
+
+
+def who_set_it(s):
+    data, _ = s.cli_json("tool", "call", "read_personal_rules", "layer=shared")
+    held, _ = s.cli_json("skills", "list")
+    if not isinstance((data or {}).get("text"), str) or not isinstance((held or {}).get("skills"), list):
+        return UNCHECKED, "Rule or skill information is unavailable.", []
+    lines, rules = shared_rule_lines(data)
     origins = data.get("origins") or []
 
     def named(value):
@@ -419,7 +458,7 @@ def who_set_it(s):
         if not isinstance(origins, list) or len(origins) != len(lines):
             return False
         origin = origins[i] or {}
-        return (origin.get("layer") == {"kind": "shared"} and
+        return (origin.get("layer") == {"kind": "shared"} and not page_made(origin) and
                 (named(origin.get("author")) or named(origin.get("proposer"))))
 
     def skill_known(skill):
@@ -553,7 +592,15 @@ def one_card_per_skill(s):
     proof += ["  more than one card: %s" % n for n in many_cards[:5]]
     proof += ["  listed more than once: %s" % n for n in listed_twice[:5]]
     if name not in cards:
-        return UNCHECKED, "The skill sent as an AI tool left no card, so duplicates can't be seen.", proof
+        # A plain skill from an AI tool flows in with no card (UX-SKILL, #1734):
+        # then it must be held once, not once per send.
+        kept = [k.get("name") for k in (held or {}).get("skills", []) if k.get("held")]
+        if kept.count(name) == 1:
+            return TRUE, ("A skill an AI tool sends again, or a newer version of, is held once, "
+                          "with no card to answer."), proof
+        if kept.count(name) > 1:
+            return NOT_YET, "A skill an AI tool sent again is held more than once.", proof
+        return UNCHECKED, "The skill sent as an AI tool left no card and is not held, so duplicates can't be seen.", proof
     gaps = []
     if name in many_cards:
         gaps.append("a skill sent again by an AI tool is shown as more than one card")
@@ -578,7 +625,17 @@ def skill_two_names(s):
     two = sorted(" and ".join(sorted(ns)) for ns in bodies.values() if len(ns) > 1)
     proof += ["  same text, two cards: %s" % n for n in two[:5]]
     if name not in cards and name + "-again" not in cards:
-        return UNCHECKED, "The skill sent as an AI tool left no card, so duplicates can't be seen.", proof
+        # A plain skill flows in with no card: then the same text under two
+        # names must be one skill, not two.
+        held, _ = s.cli_json("skills", "list")
+        names = [k.get("name") for k in (held or {}).get("skills", []) if k.get("held")]
+        landed = [n for n in (name, name + "-again") if n in names]
+        proof.append("`wenlan skills list`: held as %s" % (" and ".join(landed) or "neither name"))
+        if len(landed) == 2:
+            return NOT_YET, "The same skill sent under two names is held as two skills.", proof
+        if len(landed) == 1:
+            return TRUE, "The same skill under two names is held once.", proof
+        return UNCHECKED, "The skill sent as an AI tool left no card and is not held, so duplicates can't be seen.", proof
     if any(name in ns for ns in bodies.values() if len(ns) > 1):
         return NOT_YET, "The same skill sent under two names is shown as two cards.", proof
     if two:
@@ -1472,7 +1529,7 @@ def confirm_in_tool(s):
 
 
 JOURNEYS = {
-    "every_tool": every_tool, "asks": asks, "who_set_it": who_set_it, "keys": keys,
+    "every_tool": every_tool, "asks": asks, "who_set_it": who_set_it, "rules_from_you": rules_from_you, "keys": keys,
     "add_rule": add_rule, "edit_rule": edit_rule, "add_skill": add_skill, "differ_skill": differ_skill,
     "one_card_per_skill": one_card_per_skill, "skill_two_names": skill_two_names,
     "web_back_once": web_back_once, "web_shown_once": web_shown_once, "web_recent_all": web_recent_all,
@@ -1544,7 +1601,7 @@ def contain(args):
 
 # The skill-card journeys run after asks: the cards they make on purpose are not questions the journeys raised.
 RUN_ORDER = ["need_you", "every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it",
-             "one_card_per_skill", "skill_two_names", "project", "web_back_once", "web_shown_once", "web_recent_all",
+             "rules_from_you", "one_card_per_skill", "skill_two_names", "project", "web_back_once", "web_shown_once", "web_recent_all",
              "web_tiles_once", "web_refresh_same", "web_sidebar_even", "web_counts_once",
              "web_skills_loading", "confirm_in_tool", "memory_private", "team_reach", "team_lock"]
 
