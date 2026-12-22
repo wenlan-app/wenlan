@@ -12,6 +12,7 @@ import {
   getConversationLines,
   type ConversationHit,
   type ConversationLine,
+  type Entity,
   type EntitySearchResult,
   type Page,
   type SearchResult,
@@ -65,17 +66,25 @@ export function matchesAllWords(text: string, query: string): boolean {
 /**
  * A page or topic found by meaning alone also comes back for a made-up word:
  * the daemon returns the nearest ones however far they are. A result is a
- * close match when it holds at least one search word; a CJK word also counts
- * when any two of its characters appear together, since CJK has no spaces
- * between words. Latin letters alone count from two characters.
+ * close match when it holds one of the search words. Punctuation is not part
+ * of a word, and a word shorter than three letters ("to", "of") counts only
+ * when the search has no longer one. A word matches at the start of a word in
+ * the text ("release" in "releases"). A CJK run has no spaces, so it matches
+ * where any two of its characters appear together.
  */
 export function mentionsAnyWord(text: string, query: string): boolean {
   const lower = text.toLowerCase();
-  return query.toLowerCase().split(/\s+/).some((word) => {
-    if (word.length === 0 || (word.length < 2 && /^[a-z]$/.test(word))) return false;
-    if (lower.includes(word)) return true;
+  const runs = query.toLowerCase().match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{N}])+/gu) ?? [];
+  const han = (run: string) => /\p{Script=Han}/u.test(run);
+  const long = runs.filter((run) => han(run) || run.length >= 3);
+  const words = long.length > 0 ? long : runs.filter((run) => run.length >= 2);
+  return words.some((word) => {
+    if (!han(word)) {
+      const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      return new RegExp(`(?<![\\p{L}\\p{N}])${escaped}`, "u").test(lower);
+    }
     const chars = Array.from(word);
-    if (!/\p{Script=Han}/u.test(word) || chars.length < 3) return false;
+    if (chars.length < 3) return lower.includes(word);
     return chars.slice(0, -1).some((char, i) => lower.includes(char + chars[i + 1]));
   });
 }
@@ -127,8 +136,9 @@ export function SearchResults({
   const isClosePage = (page: Page) => mentionsAnyWord(`${page.title}\n${page.summary ?? ""}\n${page.content ?? ""}`, query);
   const closePages = conceptResults.filter(isClosePage);
   const loosePages = conceptResults.filter((page) => !isClosePage(page));
-  const closeTopics = entityResults.filter(({ entity }) => mentionsAnyWord(entity.name, query));
-  const looseTopics = entityResults.filter(({ entity }) => !mentionsAnyWord(entity.name, query));
+  const isCloseTopic = (entity: Entity) => mentionsAnyWord([entity.name, ...(entity.aliases ?? [])].join("\n"), query);
+  const closeTopics = entityResults.filter(({ entity }) => isCloseTopic(entity));
+  const looseTopics = entityResults.filter(({ entity }) => !isCloseTopic(entity));
   const hasLoose = loosePages.length + looseTopics.length > 0;
   const hasResults = thingResults.length + closePages.length + archivedResults.length + saidCount + closeTopics.length > 0;
   // After a big import, keyword search already finds every passage while

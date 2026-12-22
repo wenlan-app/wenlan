@@ -4,7 +4,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../i18n";
-import { SearchResults, matchingThings, readable } from "./SearchResults";
+import { SearchResults, matchingThings, mentionsAnyWord, readable } from "./SearchResults";
 import type { ActivityResponse, ActivityStep, ConversationHit, EntitySearchResult, Page, SearchResult, ThingSummary } from "../../lib/tauri";
 
 const getActivityMock = vi.hoisted(() => vi.fn());
@@ -94,7 +94,7 @@ beforeEach(async () => {
 
 describe("SearchResults close matches", () => {
   const page = (id: string, title: string, content = "") => ({ id, title, summary: null, content, space: null }) as unknown as Page;
-  const topic = (id: string, name: string) => ({ entity: { id, name, entity_type: "concept", domain: null }, distance: 0.4 }) as unknown as EntitySearchResult;
+  const topic = (id: string, name: string, aliases?: string[]) => ({ entity: { id, name, aliases, entity_type: "concept", domain: null }, distance: 0.4 }) as unknown as EntitySearchResult;
 
   it("says no close matches for a made-up word and keeps what search by meaning found apart", async () => {
     renderResults(activity(), [], {
@@ -111,14 +111,25 @@ describe("SearchResults close matches", () => {
   it("keeps a page that holds a search word, or two CJK characters of one, under Pages", async () => {
     renderResults(activity(), [], {
       conceptResults: [page("p1", "Notes", "the release plan"), page("p2", "品牌筆記"), page("p3", "Unrelated")],
-      entityResults: [topic("t1", "Release")],
+      entityResults: [topic("t1", "Release"), topic("t2", "Kubernetes", ["release"])],
     }, "release 個人品牌");
     const pages = await screen.findByRole("region", { name: "Pages" });
     expect(within(pages).getByText("Notes")).toBeInTheDocument();
     expect(within(pages).getByText("品牌筆記")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Topics" })).getByText("Release")).toBeInTheDocument();
+    // A topic's former name counts as its name.
+    expect(within(screen.getByRole("region", { name: "Topics" })).getByText("Kubernetes")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Might be related" })).getByText("Unrelated")).toBeInTheDocument();
     expect(screen.queryByText(/No close matches/)).not.toBeInTheDocument();
+  });
+
+  it("reads words without punctuation, skips short ones, and splits CJK from Latin", () => {
+    expect(mentionsAnyWord("Tokio runtime", "“tokio?”")).toBe(true);
+    expect(mentionsAnyWord("how to ship", "migrate to zorblax")).toBe(false);
+    expect(mentionsAnyWord("google drive", "migrate go")).toBe(false);
+    expect(mentionsAnyWord("go modules", "go")).toBe(true);
+    expect(mentionsAnyWord("rest api", "react组件")).toBe(false);
+    expect(mentionsAnyWord("拆成小组件", "react组件")).toBe(true);
   });
 });
 

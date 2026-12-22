@@ -1494,7 +1494,9 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     // The daemon cleans every line it serves (night lines and the cut words
     // of items without one); the page shows them as given. Only what this
     // side makes itself (an older daemon, no plain view) is cleaned here.
-    const active = [...brief.active].sort((x, y) => y.added_at - x.added_at).map(item => ({ id: item.id, line: plain.lines?.[item.id] ?? plain.fallback?.[item.id] ?? (readableBriefText(item.text, true) || item.text), raw: !plain.lines?.[item.id] }));
+    // As the app (says_done): a finished piece handed off as an item is not in progress.
+    const saysDone = (text: string) => { const words = text.split(/[^\p{L}\p{N}]+/u); return !words.includes("NOT") && words.some((w) => ["DONE", "CLOSED", "SHIPPED", "MERGED"].includes(w)); };
+    const active = [...brief.active].filter((item) => !saysDone(item.text)).sort((x, y) => y.added_at - x.added_at).map(item => ({ id: item.id, line: plain.lines?.[item.id] ?? plain.fallback?.[item.id] ?? (readableBriefText(item.text, true) || item.text), raw: !plain.lines?.[item.id] }));
     const summary = plain.summary ?? (brief.last_session_summary.trim() ? readableBriefText(brief.last_session_summary.trim()) : null);
     if (!summary && active.length === 0) return null;
     return { summary, handed_off_at: brief.last_handoff_at ?? null, active };

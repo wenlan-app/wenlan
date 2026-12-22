@@ -27,15 +27,6 @@ export function distinctItems<T extends { readonly line: string }>(items: readon
 }
 
 /**
- * An item whose own line says, in capitals, that the work is DONE, CLOSED,
- * SHIPPED or MERGED: an AI tool handed off a finished piece as a new item.
- * The night closes it later (UX-SPACE-2); until then it is not shown as in progress.
- */
-export function saysDone(line: string): boolean {
-  return /\b(?<!NOT )(DONE|CLOSED|SHIPPED|MERGED)\b/.test(line);
-}
-
-/**
  * A Space's Brief on top of its page (docs/ux/spec.md, UX-SPACE-1): where
  * the work stands, when an AI tool last handed off, and what is in progress,
  * in plain lines the night writes (UX-SPACE-2). Nothing shows while it loads,
@@ -56,7 +47,7 @@ export function SpaceBrief({ spaceName }: { readonly spaceName: string }) {
   });
   const brief = query.data;
   if (!brief) return null;
-  const active = distinctItems(brief.active, brief.summary).filter((item) => !saysDone(item.line));
+  const active = distinctItems(brief.active, brief.summary);
   const shown = open ? active : active.slice(0, BRIEF_ITEMS_SHOWN);
   const hidden = active.length - BRIEF_ITEMS_SHOWN;
   return (
