@@ -2402,10 +2402,11 @@ fn start_without_a_systemd_user_session_runs_the_daemon_and_registers_nothing() 
     in_isolated_runtime(Command::new(bin.join("wenlan")), &runtime)
         .env("WENLAN_BIND_ADDR", &address)
         .env("WENLAN_HOST", format!("http://{address}"))
-        .arg("start")
+        .args(["start", "--no-menubar"])
         .assert()
         .failure()
         .stderr(predicate::str::contains("it may still be getting ready"));
+    assert!(!runtime.data.path().join("icon.off").exists());
     assert_eq!(
         fs::read_to_string(runtime.data.path().join("logs/wenlan-server.out.log")).unwrap(),
         log
