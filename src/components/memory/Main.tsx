@@ -134,6 +134,7 @@ import { FindSkillsView } from "./skills/FindSkillsView";
 import { useSavedRulesPageIds } from "./skills/useSavedRulesPages";
 import { isWebBuild } from "../../web/runtime";
 import { useTeamAccess } from "../../web/teamAccess";
+import { isTeamMemberMode } from "../../web/team";
 
 interface MainProps {
   initialView?: View;
@@ -2329,6 +2330,8 @@ export default function Main({
             />
           ) : view.kind === "activity" ? (
             <ActivityFeed
+              privateActivity={newSidebarOn && !teamSide && !!scope.teamData?.ready && !(web && isTeamMemberMode())}
+              needsYou={activityNeedsYou}
               onOpenReview={(reviewItemId) => navigateTo({ kind: "distill-review", reviewItemId })}
               onOpenPage={(pageId) => navigateTo({ kind: "page", pageId })}
               onOpenSkill={openSkillTile}

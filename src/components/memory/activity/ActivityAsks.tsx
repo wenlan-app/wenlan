@@ -42,13 +42,14 @@ export function ActivityAsks({ onOpenNoteSuggestion, onConnectTool, onOpenIntell
   );
 }
 
+export function activityNeedsYou(enabled: boolean, web: boolean, suggestions: number, vault: boolean): boolean {
+  return enabled && !web && (suggestions > 0 || vault);
+}
+
 /** Something on Activity waits for the person, so its sidebar row says so. */
 export function useActivityNeedsYou(enabled: boolean): boolean {
   const web = isWebBuild();
   const proposals = useAllNoteProposals(enabled && !web);
   const vaults = useQuery({ queryKey: LINKED_VAULTS_QUERY_KEY, queryFn: () => listLinkedVaults(), retry: false, enabled: enabled && !web });
-  if (!enabled) return false;
-  const suggestion = !web && (proposals.data ?? []).length > 0;
-  const vault = !web && vaultToAsk(vaults.data?.vaults ?? []) !== null;
-  return suggestion || vault;
+  return activityNeedsYou(enabled, web, (proposals.data ?? []).length, vaultToAsk(vaults.data?.vaults ?? []) !== null);
 }

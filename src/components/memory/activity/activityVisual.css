@@ -124,3 +124,11 @@ button.mem-activity-review-link:hover {
 }
 
 .mem-activity-page .mem-activity-now-surface { border: 0; border-radius: 0; background: transparent; padding: 0; font: 14px/1.65 var(--mem-font-body); }
+
+.mem-activity-background-details > summary { cursor: pointer; color: var(--mem-text); font: 600 20px/1.3 var(--mem-font-body); }
+.mem-activity-background-details[open] > summary { margin-bottom: 14px; }
+.mem-activity-limit { color: var(--mem-text-tertiary); font-size: 12px; }
+
+.mem-activity-private { gap: 32px; }
+.mem-activity-private .mem-activity-page-header { margin-bottom: 0; }
+.mem-activity-private .mem-activity-limit { margin: 0; }

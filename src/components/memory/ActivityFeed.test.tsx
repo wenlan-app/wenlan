@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../i18n";
 import ActivityFeed from "./ActivityFeed";
+import { activityNeedsYou } from "./activity/ActivityAsks";
 import type { AgentActivityItem, AgentConnection } from "../../lib/tauri";
 
 const activityMock = vi.hoisted(() => vi.fn());
@@ -53,11 +54,11 @@ const activity = (item: Partial<AgentActivityItem>): AgentActivityItem => ({
 
 function renderActivityFeed(onOpenReview?: () => void, props: Partial<React.ComponentProps<typeof ActivityFeed>> = {}) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  return { ...render(
     <QueryClientProvider client={queryClient}>
       <ActivityFeed onNavigateMemory={vi.fn()} onOpenReview={onOpenReview} {...props} />
     </QueryClientProvider>,
-  );
+  ), queryClient };
 }
 
 describe("ActivityFeed i18n", () => {
@@ -79,6 +80,97 @@ describe("ActivityFeed i18n", () => {
       agent("codex", "Codex"),
       agent("claude-code", "Claude Code"),
     ]);
+  });
+
+  it("orders the private experiment sections and keeps background folded", async () => {
+    await i18n.changeLanguage("en");
+    const visit = Date.now() - 100_000;
+    localStorage.setItem("wenlan-activity-visit:private", String(visit));
+    activityMock.mockResolvedValue([
+      activity({ id: 1, timestamp: (visit + 10_000) / 1000, memory_titles: ["New item"] }),
+      activity({ id: 2, timestamp: (visit - 10_000) / 1000, memory_titles: ["Old item"] }),
+      activity({ id: 3, timestamp: (visit - 20_000) / 1000, agent_name: "unknown" }),
+    ]);
+    const view = renderActivityFeed(undefined, { privateActivity: true, needsYou: true, lead: <p>Waiting item</p> });
+    const waiting = screen.getByRole("heading", { name: "Waiting for you" });
+    const since = await screen.findByRole("heading", { name: "Since you were last here" });
+    const earlier = screen.getByRole("heading", { name: "Earlier" });
+    const background = screen.getByText("Background");
+    const limit = screen.getByText("Showing recent activity, up to 100 events.");
+    for (const [a, b] of [[waiting, since], [since, earlier], [earlier, background], [background, limit]]) {
+      expect(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    }
+    expect(background.closest("details")).not.toHaveAttribute("open");
+    expect(screen.getByText("New item").compareDocumentPosition(earlier) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.getByText("Old item").compareDocumentPosition(earlier) & Node.DOCUMENT_POSITION_PRECEDING).toBeTruthy();
+    expect(screen.getByText("by a tool with no name")).toBeInTheDocument();
+    const writtenVisit = localStorage.getItem("wenlan-activity-visit:private");
+    activityMock.mockResolvedValue([activity({ timestamp: (visit + 10_000) / 1000, memory_titles: ["Refetched item"] })]);
+    await act(async () => { await view.queryClient.invalidateQueries({ queryKey: ["agentActivity"] }); });
+    const refetched = await screen.findByText("Refetched item");
+    expect(refetched.compareDocumentPosition(screen.getByRole("heading", { name: "Earlier" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(localStorage.getItem("wenlan-activity-visit:private")).toBe(writtenVisit);
+  });
+
+  it("keeps the visit split stable on rerender and places a first visit under Earlier", async () => {
+    await i18n.changeLanguage("en");
+    localStorage.removeItem("wenlan-activity-visit:private");
+    activityMock.mockResolvedValue([activity({ memory_titles: ["First item"] })]);
+    const view = renderActivityFeed(undefined, { privateActivity: true });
+    expect(await screen.findByRole("heading", { name: "Earlier" })).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Since you were last here" })).toBeNull();
+    const saved = localStorage.getItem("wenlan-activity-visit:private");
+    view.rerender(<QueryClientProvider client={new QueryClient()}><ActivityFeed onNavigateMemory={vi.fn()} privateActivity /></QueryClientProvider>);
+    expect(localStorage.getItem("wenlan-activity-visit:private")).toBe(saved);
+    expect(screen.queryByRole("heading", { name: "Since you were last here" })).toBeNull();
+  });
+
+  it.each(["team side", "experiment off"])("keeps today's layout for %s", async () => {
+    await i18n.changeLanguage("en");
+    activityMock.mockResolvedValue([activity({})]);
+    renderActivityFeed(undefined, { privateActivity: false });
+    await screen.findByTestId("activity-now");
+    expect(screen.queryByRole("heading", { name: "Earlier" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Since you were last here" })).toBeNull();
+  });
+
+  it("uses the dot's waiting condition for the heading", async () => {
+    await i18n.changeLanguage("en");
+    activityMock.mockResolvedValue([]);
+    expect(activityNeedsYou(true, false, 0, false)).toBe(false);
+    expect(activityNeedsYou(true, false, 1, false)).toBe(true);
+    expect(activityNeedsYou(true, false, 0, true)).toBe(true);
+    expect(activityNeedsYou(true, true, 1, true)).toBe(false);
+    expect(activityNeedsYou(false, false, 1, true)).toBe(false);
+    renderActivityFeed(undefined, { privateActivity: true, needsYou: activityNeedsYou(true, false, 0, false), lead: <p>Lead</p> });
+    expect(screen.queryByRole("heading", { name: "Waiting for you" })).toBeNull();
+    expect(screen.getByText("Lead")).toBeInTheDocument();
+  });
+
+  it("remembers the newest event shown, not the clock", async () => {
+    await i18n.changeLanguage("en");
+    localStorage.removeItem("wenlan-activity-visit:private");
+    activityMock.mockResolvedValue([activity({ timestamp: 1_700_000_000, memory_titles: ["Shown item"] })]);
+    renderActivityFeed(undefined, { privateActivity: true });
+    await screen.findByText("Shown item");
+    await waitFor(() => expect(localStorage.getItem("wenlan-activity-visit:private")).toBe(String(1_700_000_000_000)));
+  });
+
+  it("keeps the last visit when this visit could not read its events", async () => {
+    await i18n.changeLanguage("en");
+    localStorage.setItem("wenlan-activity-visit:private", "1000");
+    activityMock.mockRejectedValue(new Error("offline"));
+    renderActivityFeed(undefined, { privateActivity: true });
+    await screen.findByText(i18n.t("activityStatus.eventsError"));
+    expect(localStorage.getItem("wenlan-activity-visit:private")).toBe("1000");
+  });
+
+  it("says there is no activity yet on the private side instead of an empty Earlier", async () => {
+    await i18n.changeLanguage("en");
+    activityMock.mockResolvedValue([]);
+    renderActivityFeed(undefined, { privateActivity: true });
+    expect(await screen.findByText(i18n.t("activity.empty.noActivity"))).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "Earlier" })).toBeNull();
   });
 
   it("localizes the empty activity state", async () => {

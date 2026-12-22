@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, NotePencil, ShieldCheck } from "@phosphor-icons/react";
@@ -33,7 +33,11 @@ interface ActivityFeedProps {
   onOpenIntelligence?: () => void;
   /** What home held, where there is no home (UX-HOME-8). */
   lead?: ReactNode;
+  privateActivity?: boolean;
+  needsYou?: boolean;
 }
+
+const PRIVATE_VISIT_KEY = "wenlan-activity-visit:private";
 
 type TimeGroup = "today" | "yesterday" | "thisWeek" | "older";
 
@@ -464,9 +468,24 @@ export default function ActivityFeed({
   onOpenRules,
   onOpenIntelligence,
   lead,
+  privateActivity = false,
+  needsYou = false,
 }: ActivityFeedProps) {
   const { t, i18n } = useTranslation();
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
+  // The person's last visit to Private Activity: read once when the screen
+  // opens, and moved on only after this visit has fresh events to show.
+  const [lastVisit, setLastVisit] = useState<number | null>(null);
+  const visitOpenedAt = useRef<number | null>(null);
+  useEffect(() => {
+    if (!privateActivity || visitOpenedAt.current !== null) return;
+    visitOpenedAt.current = Date.now();
+    try {
+      const stored = localStorage.getItem(PRIVATE_VISIT_KEY);
+      const previous = stored === null ? NaN : Number(stored);
+      setLastVisit(Number.isFinite(previous) && previous > 0 ? previous : null);
+    } catch { setLastVisit(null); }
+  }, [privateActivity]);
   const activityQuery = useQuery({
     queryKey: ["agentActivity"],
     queryFn: () => listAgentActivity(100),
@@ -585,6 +604,18 @@ export default function ActivityFeed({
 
   const sameTool = (a: string, b: string) => a === b || toolKey(a) === toolKey(b);
 
+  // What this visit has put on screen counts as seen: the newest event shown,
+  // never the clock, so an event that was not shown stays new next time.
+  const newestShown = privateActivity && !knowledgeOpen && visitOpenedAt.current !== null
+    ? Math.max(0, ...(activityQuery.data ?? []).map((item) => item.timestamp * 1000))
+    : 0;
+  useEffect(() => {
+    if (newestShown <= 0) return;
+    try {
+      const stored = Number(localStorage.getItem(PRIVATE_VISIT_KEY));
+      if (!(Number.isFinite(stored) && stored >= newestShown)) localStorage.setItem(PRIVATE_VISIT_KEY, String(newestShown));
+    } catch { /* a convenience only */ }
+  }, [newestShown]);
   const visibleActivities = activities.filter((a) => {
     if (agentFilter && !sameTool(a.agent_name, agentFilter)) return false;
     if (actionFilter && actionLabel(a.action, t) !== actionFilter) return false;
@@ -619,7 +650,7 @@ export default function ActivityFeed({
       <ArrowRight aria-hidden="true" size={16} />
     </button>
   );
-  const pageHeader = <><header className="mem-activity-page-header">{pageTitle}<div className="mem-activity-page-actions">{pageReview}{knowledgeEntry}</div></header>{lead}</>;
+  const pageHeader = <><header className="mem-activity-page-header">{pageTitle}<div className="mem-activity-page-actions">{pageReview}{knowledgeEntry}</div></header>{privateActivity && needsYou && lead ? <section><h2 className="mem-activity-section-title">{t("activityStatus.waitingForYou")}</h2>{lead}</section> : lead}</>;
   const background = <div className="mem-activity-background"><ActivityNow onOpenIntelligence={onOpenIntelligence} /><ActivitySetAside /><ActivityDiscoveries /></div>;
   const recentTitle = <h2 className="mem-activity-section-title mem-activity-recent-title">{t("activityDiscoveries.recent")}</h2>;
   const eventsError = activityQuery.isError ? (
@@ -642,7 +673,7 @@ export default function ActivityFeed({
     </Suspense>;
   }
 
-  if (activityQuery.isLoading && activityQuery.data === undefined) {
+  if (!privateActivity && activityQuery.isLoading && activityQuery.data === undefined) {
     return (
       <div className="mem-activity-page flex flex-col">
         {pageHeader}
@@ -653,7 +684,7 @@ export default function ActivityFeed({
     );
   }
 
-  if (activityQuery.isError && activityQuery.data === undefined) {
+  if (!privateActivity && activityQuery.isError && activityQuery.data === undefined) {
     return (
       <div className="mem-activity-page flex flex-col">
         {pageHeader}
@@ -668,7 +699,7 @@ export default function ActivityFeed({
   // something to say, and this is the page a new user lands on to find out
   // what Wenlan is doing. Returning the bare empty state here hid the Now
   // section exactly when it was the only thing worth reading.
-  if (activities.length === 0) {
+  if (!privateActivity && activities.length === 0) {
     return (
       <div className="mem-activity-page flex flex-col">
         {pageHeader}
@@ -715,6 +746,44 @@ export default function ActivityFeed({
   const hasActionFilter = actions.length > 1;
   const hasAgentFilter = agents.length > 1;
   const showToolbar = hasActionFilter || hasAgentFilter;
+
+  const renderGroups = (groups: ReturnType<typeof groupActivities>) => (
+    <div className="flex flex-col gap-8">
+      {groups.map(([group, items]) => (
+        <section key={group}>
+          <h3
+            style={{
+              fontFamily: "var(--mem-font-mono)",
+              fontSize: "10px",
+              fontWeight: 600,
+              letterSpacing: "0.05em",
+              textTransform: "uppercase",
+              color: "var(--mem-text-tertiary)",
+              marginBottom: 16,
+            }}
+          >
+            {t(`activity.groups.${group}`)}
+          </h3>
+
+          <div className="flex flex-col" style={{ gap: 28 }}>
+            {items.map((item, i) => (
+              <ActivityEntry
+                key={item.id}
+                item={item}
+                index={i}
+                connectedAgents={connectedAgents}
+                onNavigateMemory={onNavigateMemory}
+                onOpenPage={onOpenPage}
+                onOpenSkill={onOpenSkill}
+                onOpenRules={onOpenRules}
+                heldSkillNames={heldSkills.map((skill) => skill.name)}
+              />
+            ))}
+          </div>
+        </section>
+      ))}
+      </div>
+  );
 
   const feed = (
     <div className="flex flex-col">
@@ -781,41 +850,29 @@ export default function ActivityFeed({
           </button>
         </div>
       ) : null}
-      <div className="flex flex-col gap-8">
-      {grouped.map(([group, items]) => (
-        <section key={group}>
-          <h3
-            style={{
-              fontFamily: "var(--mem-font-mono)",
-              fontSize: "10px",
-              fontWeight: 600,
-              letterSpacing: "0.05em",
-              textTransform: "uppercase",
-              color: "var(--mem-text-tertiary)",
-              marginBottom: 16,
-            }}
-          >
-            {t(`activity.groups.${group}`)}
-          </h3>
+      {privateActivity ? (
+        <div className="flex flex-col gap-8">
+          {lastVisit !== null && foldedActivities.some((item) => item.timestamp * 1000 > lastVisit) ? <section>
+            <h2 className="mem-activity-section-title">{t("activityStatus.sinceVisit")}</h2>
+            {renderGroups(groupActivities(foldedActivities.filter((item) => item.timestamp * 1000 > lastVisit)))}
+          </section> : null}
+          <section>
+            <h2 className="mem-activity-section-title">{t("activityStatus.earlier")}</h2>
+            {renderGroups(groupActivities(foldedActivities.filter((item) => lastVisit === null || item.timestamp * 1000 <= lastVisit)))}
+          </section>
+        </div>
+      ) : renderGroups(grouped)}
+    </div>
+  );
 
-          <div className="flex flex-col" style={{ gap: 28 }}>
-            {items.map((item, i) => (
-              <ActivityEntry
-                key={item.id}
-                item={item}
-                index={i}
-                connectedAgents={connectedAgents}
-                onNavigateMemory={onNavigateMemory}
-                onOpenPage={onOpenPage}
-                onOpenSkill={onOpenSkill}
-                onOpenRules={onOpenRules}
-                heldSkillNames={heldSkills.map((skill) => skill.name)}
-              />
-            ))}
-          </div>
-        </section>
-      ))}
-      </div>
+  if (privateActivity) return (
+    <div className="mem-activity-page mem-activity-private flex flex-col">
+      {pageHeader}
+      {eventsError}
+      {activityQuery.isLoading && activityQuery.data === undefined ? <p role="status">{t("activityStatus.eventsLoading")}</p>
+        : activities.length === 0 ? (activityQuery.isError ? null : <p className="mem-activity-empty-history">{t("activity.empty.noActivity")}</p>) : feed}
+      <details className="mem-activity-background-details"><summary>{t("activityStatus.background")}</summary>{background}</details>
+      <p className="mem-activity-limit">{t("activityStatus.recentLimit")}</p>
     </div>
   );
 
