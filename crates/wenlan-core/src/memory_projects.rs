@@ -21,6 +21,12 @@ pub struct MemoryProjects {
     /// Whether work folders were looked into. Without, the names are only
     /// what is remembered: good to show, not to file memories by.
     pub looked: bool,
+    /// Memories, with the project, whose name is only their folder's own
+    /// because the system held the folder back and neither Wenlan nor Codex
+    /// remembers its project.
+    unsure: BTreeSet<(String, MemoryProject)>,
+    /// Every folder the system held back in this read.
+    held_folders: Vec<String>,
     /// The one spelling of a name that differs only in capitals, by its
     /// lower case: "Savoir" and "savoir" are one project.
     spelling: BTreeMap<String, String>,
@@ -37,6 +43,20 @@ impl MemoryProjects {
             };
             BTreeMap::from([(project, BTreeSet::new())])
         })
+    }
+
+    /// The folders the system held back, when a name is a guess for it.
+    pub fn held_folders(&self) -> &[String] {
+        match self.unsure.is_empty() {
+            true => &[],
+            false => &self.held_folders,
+        }
+    }
+
+    /// Whether memory `id` is in `project` only by the name of a folder the
+    /// system held back: shown, never sorted or filed by.
+    pub fn is_unsure(&self, id: &str, project: &MemoryProject) -> bool {
+        self.unsure.contains(&(id.to_string(), project.clone()))
     }
 
     fn spelled(&self, project: MemoryProject) -> MemoryProject {
@@ -117,6 +137,10 @@ impl MemoryProjects {
             }
         }
         self.noted = folded;
+        self.unsure = std::mem::take(&mut self.unsure)
+            .into_iter()
+            .map(|(id, project)| (id, self.spelled(project)))
+            .collect();
     }
 }
 
@@ -170,8 +194,11 @@ fn memory_projects_with(
         noted: BTreeMap::new(),
         learned: Vec::new(),
         looked: !looks.is_none(),
+        unsure: BTreeSet::new(),
+        held_folders: Vec::new(),
         spelling: BTreeMap::new(),
     };
+    let mut certain = BTreeSet::new();
     for row in rows {
         let (Decided::Point { id, .. } | Decided::Same { id }) = &row.decided else {
             continue;
@@ -195,8 +222,8 @@ fn memory_projects_with(
                     if let Some(cwd) = cwd {
                         (cwd, home)
                     } else {
-                        let there = match several {
-                            true => Vec::new(),
+                        let (there, passed_over) = match several {
+                            true => (Vec::new(), false),
                             false => standing_claude_folders(kept, looks),
                         };
                         let folder = match (there.as_slice(), remembered.get(&place)) {
@@ -212,7 +239,10 @@ fn memory_projects_with(
                         return match folder {
                             Some(folder) => {
                                 let found = project_of(&folder, facts, spaces, home, looks);
-                                if found.guessed && gone(&folder) {
+                                if found.guessed && (found.held || gone(&folder)) {
+                                    if let Some(project) = remembered.get(&place) {
+                                        return Found::other(MemoryProject::Named(project.clone()));
+                                    }
                                     if let Some(name) =
                                         codex_project(&mut codex_projects, codex, &folder)
                                     {
@@ -221,6 +251,10 @@ fn memory_projects_with(
                                 }
                                 Found {
                                     lasting: false,
+                                    // The real folder can be in the one
+                                    // that was passed over.
+                                    held: found.held
+                                        || (found.guessed && there.is_empty() && passed_over),
                                     ..found
                                 }
                             }
@@ -231,10 +265,10 @@ fn memory_projects_with(
             };
             let found = project_of(&folder, facts, spaces, home, looks);
             match remembered.get(&place) {
-                Some(project) if found.guessed && gone(&folder) => {
+                Some(project) if found.guessed && (found.held || gone(&folder)) => {
                     Found::other(MemoryProject::Named(project.clone()))
                 }
-                _ if found.guessed && gone(&folder) => {
+                _ if found.guessed && (found.held || gone(&folder)) => {
                     codex_project(&mut codex_projects, codex, &folder)
                         .map_or(found, |name| Found::other(MemoryProject::Named(name)))
                 }
@@ -246,6 +280,12 @@ fn memory_projects_with(
                 out.learned.push((row.key.clone(), name.clone()));
             }
         }
+        let named = (id.clone(), found.project.clone());
+        if found.held {
+            out.unsure.insert(named);
+        } else {
+            certain.insert(named);
+        }
         out.noted
             .entry(id.clone())
             .or_default()
@@ -254,6 +294,15 @@ fn memory_projects_with(
             .insert(tool.as_str().into());
     }
     out.fold_spellings(spaces, &BTreeSet::new());
+    // Another folder that answered puts the memory there for certain, also
+    // under a spelling that was folded into this one.
+    for (id, project) in certain {
+        let named = (id, out.spelled(project));
+        out.unsure.remove(&named);
+    }
+    if out.looked {
+        out.held_folders = looks.held_folders();
+    }
     out
 }
 
@@ -282,6 +331,8 @@ struct Found {
     lasting: bool,
     /// Only the folder's own name.
     guessed: bool,
+    /// Guessed because the system held the folder back.
+    held: bool,
 }
 
 impl Found {
@@ -290,6 +341,7 @@ impl Found {
             project,
             lasting: false,
             guessed: false,
+            held: false,
         }
     }
 }
@@ -308,33 +360,41 @@ fn name_in_home(kept: &Path) -> Option<(&Path, String)> {
     Some((home, rest.strip_prefix('-')?.to_string()))
 }
 
-/// Every folder that is there and that Claude Code would give this name.
-fn standing_claude_folders(kept: &Path, looks: &Looks) -> Vec<PathBuf> {
-    let mut found = Vec::new();
+/// Every folder that is there and that Claude Code would give this name, and
+/// whether one that can hold it was held back and passed over.
+fn standing_claude_folders(kept: &Path, looks: &Looks) -> (Vec<PathBuf>, bool) {
+    let (mut found, mut passed_over) = (Vec::new(), false);
     match name_in_home(kept) {
         Some((home, rest)) if rest.is_empty() => found.push(home.to_path_buf()),
-        Some((home, rest)) => folders_called(home, &rest, &mut found, looks),
+        Some((home, rest)) => folders_called(home, &rest, &mut found, &mut passed_over, looks),
         None => {}
     }
-    found
+    (found, passed_over)
 }
 
 /// Not looked for inside a checkout or worktree: `app-web` is more likely a
 /// project that is gone than the folder `web` of `app`.
-fn folders_called(dir: &Path, name: &str, found: &mut Vec<PathBuf>, looks: &Looks) {
+fn folders_called(
+    dir: &Path,
+    name: &str,
+    found: &mut Vec<PathBuf>,
+    passed_over: &mut bool,
+    looks: &Looks,
+) {
     for path in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let path = path.path();
         let Some(rest) = name.strip_prefix(&encoded(&path)) else {
             continue;
         };
         if looks.held(&path) {
+            *passed_over |= rest.is_empty() || rest.starts_with('-');
             continue;
         }
         if rest.is_empty() && path.is_dir() {
             found.push(path);
         } else if let Some(rest) = rest.strip_prefix('-') {
             if !is_checkout(&path) && !path.join(".git").is_file() {
-                folders_called(&path, rest, found, looks);
+                folders_called(&path, rest, found, passed_over, looks);
             }
         }
     }
@@ -388,10 +448,13 @@ fn project_of(
         return Found {
             lasting: false,
             guessed: true,
+            held: true,
             project: MemoryProject::Named(last_name(folder)),
         };
     }
-    let root = checkout_of(folder, looks).filter(|root| home != Some(root));
+    let root = checkout_of(folder, looks);
+    let held = root.is_err();
+    let root = root.ok().flatten().filter(|root| home != Some(root));
     let name = facts
         .folder_space(folder, root.as_deref(), spaces)
         .or_else(|| root.as_deref().map(last_name));
@@ -401,6 +464,7 @@ fn project_of(
     Found {
         lasting: name.is_some(),
         guessed: name.is_none(),
+        held: held && name.is_none(),
         project: MemoryProject::Named(name.unwrap_or_else(|| last_name(folder))),
     }
 }
@@ -424,21 +488,29 @@ fn is_codex_chat(folder: &Path) -> bool {
     })
 }
 
+/// A folder the system holds back, so nobody can say what is in it.
+struct HeldBack;
+
 /// The main checkout a folder is in. A `.git` folder that is no repository
-/// (git needs its `HEAD`) is passed over.
-fn checkout_of(folder: &Path, looks: &Looks) -> Option<PathBuf> {
+/// (git needs its `HEAD`) is passed over. An error when it is held back.
+fn checkout_of(folder: &Path, looks: &Looks) -> Result<Option<PathBuf>, HeldBack> {
     let mut from = folder.to_path_buf();
     loop {
-        let root = crate::conversation_intake::repo_root_of(&from.to_string_lossy())?;
+        let Some(root) = crate::conversation_intake::repo_root_of(&from.to_string_lossy()) else {
+            return Ok(None);
+        };
         let root = PathBuf::from(root);
         // A worktree's main checkout can be in an area held back.
         if looks.held(&root) {
-            return None;
+            return Err(HeldBack);
         }
         if !root.join(".git").is_dir() || is_checkout(&root) {
-            return Some(root);
+            return Ok(Some(root));
         }
-        from = root.parent()?.to_path_buf();
+        let Some(parent) = root.parent() else {
+            return Ok(None);
+        };
+        from = parent.to_path_buf();
     }
 }
 
@@ -746,10 +818,38 @@ mod tests {
             gone: false,
             project: project.map(str::to_string),
         };
+        // A worktree in an open folder whose main checkout is held back.
+        for tree in ["fix", "old"] {
+            let kept = home.join("Papers/shop/.git/worktrees").join(tree);
+            std::fs::create_dir_all(&kept).unwrap();
+            std::fs::create_dir_all(home.join("wt").join(tree)).unwrap();
+            std::fs::write(
+                home.join("wt").join(tree).join(".git"),
+                format!("gitdir: {}", kept.display()),
+            )
+            .unwrap();
+        }
+        // A Claude Code project that only its folder's encoded name tells.
+        let claude = home
+            .join(".claude/projects")
+            .join(format!("{}-Papers-shop", claude_project_name(&home)));
+        std::fs::create_dir_all(&claude).unwrap();
+        let mut from_claude = row("", "five", None);
+        from_claude.key = format!("claude-code\t{}\tfive", claude.display());
         let rows = [
             row("Papers/shop/docs", "one", None),
             row("Papers/shop-old", "two", Some("shop")),
             row("code/garden", "three", None),
+            row("wt/fix", "four", None),
+            from_claude,
+            row("wt/old", "eight", Some("shop")),
+            // Noted under a held folder too, but this one answered.
+            row("Papers/garden", "six", None),
+            row("code/garden", "six", None),
+            // Capitals fold: the guess goes with its spelling.
+            row("Papers/Garden", "seven", None),
+            row("Papers/Garden", "nine", None),
+            row("code/garden", "nine", None),
         ];
         let read = || {
             let looks = Looks::with(Some(&home), probe.clone(), Duration::from_secs(1));
@@ -762,7 +862,32 @@ mod tests {
         assert_eq!(projects(&found, "one"), named("docs"));
         assert_eq!(projects(&found, "two"), named("shop"));
         assert_eq!(projects(&found, "three"), named("garden"));
-        assert_eq!(found.learned.len(), 1, "only the folder that answered");
+        // Only the made-up name is unsure: nothing is sorted by it.
+        assert!(found.is_unsure("one", &named("docs")[0]));
+        assert!(!found.is_unsure("two", &named("shop")[0]));
+        assert!(!found.is_unsure("three", &named("garden")[0]));
+        assert!(found.looked);
+        assert_eq!(found.held_folders(), ["Papers"]);
+        let unsure = |id: &str| {
+            projects(&found, id)
+                .iter()
+                .all(|name| found.is_unsure(id, name))
+        };
+        assert!(unsure("four"), "{:?}", projects(&found, "four"));
+        assert!(unsure("five"), "{:?}", projects(&found, "five"));
+        assert!(!unsure("six"));
+        assert_eq!(projects(&found, "nine"), named("garden"));
+        assert!(!unsure("nine"));
+        // What is remembered for such a worktree is known, not a guess.
+        assert_eq!(projects(&found, "eight"), named("shop"));
+        assert!(!unsure("eight"));
+        let mut folded = read();
+        folded.keep_sorted_spellings(&BTreeSet::new(), &BTreeSet::new());
+        assert_eq!(projects(&folded, "seven"), named("garden"));
+        assert!(folded.is_unsure("seven", &named("garden")[0]));
+        // Only the three rows of the folder that answered.
+        assert_eq!(found.learned.len(), 3);
+        assert!(found.learned.iter().all(|(_, name)| name == "garden"));
         // While the look still waits, the next reads start no look of their own.
         read();
         read();
@@ -775,8 +900,13 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         let found = read();
-        assert_eq!(projects(&found, "one"), named("shop"));
-        assert_eq!(found.learned.len(), 2);
+        for id in ["one", "four", "five"] {
+            assert_eq!(projects(&found, id), named("shop"), "{id}");
+        }
+        assert!(found.held_folders().is_empty());
+        // Learned from every checkout that was read, never from a name that
+        // Claude Code encoded ("five").
+        assert_eq!(found.learned.len(), 5);
     }
 
     #[test]

@@ -681,8 +681,12 @@ describe("Main search", () => {
     // Folders that did not answer in time: some names may be wrong, and the line says so.
     await show({}, { folders_unread: true });
     expect(await screen.findByText(/some project names may be wrong or out of date/)).toBeInTheDocument();
+    // A folder the system holds back is named, with what helps.
+    await show({}, { held_folders: ["Documents"] });
+    expect(await screen.findByText(/no answer from Documents.*Files and Folders/)).toBeInTheDocument();
+    expect(screen.queryByText(/may be wrong or out of date/)).not.toBeInTheDocument();
     await show({});
-    await waitFor(() => expect(screen.queryByText(/may be wrong or out of date/)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/no answer from/)).not.toBeInTheDocument());
     // Too few memories for topics.
     fireEvent.click(screen.getByRole("button", { name: /^garden/ }));
     expect(screen.queryByText(/Topics are on their way/)).not.toBeInTheDocument();

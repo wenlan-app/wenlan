@@ -127,6 +127,7 @@ export function MemoryProjectTiles({ sources, filter, search, onClearSearch, onO
   const { t, i18n } = useTranslation();
   const name = useProjectName();
   const needle = search.toLocaleLowerCase(i18n.language);
+  const held = sources.held_folders ?? [];
   const tiles = (sources.projects ?? [])
     .map((project) => ({ ...project, ...shownIn({ sources, filter }, project), name: name(project.project) }))
     .filter((project) => project.shown > 0 && project.name.toLocaleLowerCase(i18n.language).includes(needle))
@@ -136,7 +137,9 @@ export function MemoryProjectTiles({ sources, filter, search, onClearSearch, onO
     {needle && <button type="button" className="collection-control" onClick={onClearSearch}>{t("memoryList.clearFilter")}</button>}
   </div>;
   return <>
-    {sources.folders_unread && <p role="status" className="memory-topics-note">{t("sourceAccess.aiMemoryProjectsFoldersUnread")}</p>}
+    {held.length > 0
+      ? <p role="status" className="memory-topics-note">{t("sourceAccess.aiMemoryProjectsFolderHeld", { folders: new Intl.ListFormat(i18n.language).format(held) })}</p>
+      : sources.folders_unread && <p role="status" className="memory-topics-note">{t("sourceAccess.aiMemoryProjectsFoldersUnread")}</p>}
     <ul className="memory-project-tiles">
       {tiles.map((project) => <Tile key={projectKey(project.project)} {...project} sources={sources} onOpen={() => onOpen(project.project)} />)}
     </ul>

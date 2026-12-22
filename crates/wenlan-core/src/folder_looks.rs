@@ -87,6 +87,19 @@ impl Looks {
         self.none
     }
 
+    /// The areas that gave no answer in this read, as the person knows them:
+    /// below home without it, elsewhere in full.
+    pub(crate) fn held_folders(&self) -> Vec<String> {
+        let seen = self.seen.borrow();
+        let held = seen.iter().filter(|(_, held)| **held);
+        held.map(|(area, _)| {
+            let home = self.home.as_deref();
+            let below = home.and_then(|home| area.strip_prefix(home).ok());
+            below.unwrap_or(area).display().to_string()
+        })
+        .collect()
+    }
+
     /// Whether a look at `path` would wait: its area gave no answer in time.
     /// Areas are the one or two folders below home; for a path outside the
     /// home given here (a memory noted under another home, a disk), the
