@@ -7,21 +7,29 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 type Repositories = Arc<BTreeMap<String, String>>;
-type Read = (PathBuf, u64, Option<SystemTime>, Repositories);
+/// Size and change time of the state file and of its write-ahead log.
+type Stamp = [(u64, Option<SystemTime>); 2];
+type Read = (PathBuf, Stamp, Repositories);
 
 /// Work folder to repository name, from `<codex>/state_5.sqlite`. Empty when
 /// the file is missing, cannot be read or has another shape. Read again only when the
-/// file has changed.
+/// file or its write-ahead log has changed.
 pub(crate) fn repositories(codex: &Path) -> Repositories {
     static LAST: Mutex<Option<Read>> = Mutex::new(None);
     let path = codex.join("state_5.sqlite");
     let Ok(meta) = std::fs::metadata(&path) else {
         return Repositories::default();
     };
-    let (len, modified) = (meta.len(), meta.modified().ok());
+    // Codex keeps the file in WAL mode: its newest rows sit in `-wal` until
+    // they are folded back, and the main file does not change meanwhile.
+    let log = std::fs::metadata(wal_of(&path)).ok();
+    let stamp: Stamp = [
+        (meta.len(), meta.modified().ok()),
+        log.map_or((0, None), |log| (log.len(), log.modified().ok())),
+    ];
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((at, was_len, was_modified, read)) = last.as_ref() {
-        if *at == path && *was_len == len && *was_modified == modified {
+    if let Some((at, was, read)) = last.as_ref() {
+        if *at == path && *was == stamp {
             return read.clone();
         }
     }
@@ -30,11 +38,30 @@ pub(crate) fn repositories(codex: &Path) -> Repositories {
         return Repositories::default();
     };
     let read = Arc::new(read);
-    *last = Some((path, len, modified, read.clone()));
+    *last = Some((path, stamp, read.clone()));
     read
 }
 
+fn wal_of(path: &Path) -> PathBuf {
+    let mut log = path.as_os_str().to_owned();
+    log.push("-wal");
+    PathBuf::from(log)
+}
+
 fn read(path: &Path) -> Option<BTreeMap<String, String>> {
+    // With a write-ahead log beside it, a plain read-only open sees its rows;
+    // an immutable open would not. Where that open is refused (no shared
+    // memory file it may use), the main file alone still answers.
+    if wal_of(path).exists() {
+        if let Some(read) = read_with(path, "?mode=ro") {
+            return Some(read);
+        }
+    }
+    // Read-only and immutable: no lock is taken and no file is made beside it.
+    read_with(path, "?mode=ro&immutable=1")
+}
+
+fn read_with(path: &Path, query: &str) -> Option<BTreeMap<String, String>> {
     let mut uri = String::from("file:");
     let path = path.to_str()?;
     for byte in path.bytes() {
@@ -45,8 +72,7 @@ fn read(path: &Path) -> Option<BTreeMap<String, String>> {
             write!(uri, "%{byte:02X}").ok()?;
         }
     }
-    // Read-only and immutable: no lock is taken and no file is made beside it.
-    uri.push_str("?mode=ro&immutable=1");
+    uri.push_str(query);
     futures::executor::block_on(async {
         let flags = libsql::OpenFlags::from_bits_retain(
             libsql_ffi::SQLITE_OPEN_READONLY | libsql_ffi::SQLITE_OPEN_URI,
@@ -102,7 +128,39 @@ pub(crate) fn write_for_test(codex: &Path, statements: &[String]) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
-    use super::repository_name;
+    use super::{repositories, repository_name};
+
+    #[test]
+    fn ux_mem_11_rows_codex_has_not_folded_back_yet_are_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("state_5.sqlite");
+        let run = |conn: &libsql::Connection, sql: &str| {
+            futures::executor::block_on(conn.query(sql, ())).unwrap();
+        };
+        // As Codex keeps it: WAL mode, open, nothing folded back yet.
+        let db = futures::executor::block_on(libsql::Builder::new_local(&path).build()).unwrap();
+        let conn = db.connect().unwrap();
+        run(&conn, "PRAGMA journal_mode=WAL");
+        run(&conn, "PRAGMA wal_autocheckpoint=0");
+        run(
+            &conn,
+            "CREATE TABLE threads (cwd TEXT, git_origin_url TEXT)",
+        );
+        run(
+            &conn,
+            "INSERT INTO threads VALUES ('/w/shop-a', 'git@h:me/shop.git')",
+        );
+        assert!(path.with_file_name("state_5.sqlite-wal").exists());
+        let named = |cwd: &str| repositories(dir.path()).get(cwd).cloned();
+        assert_eq!(named("/w/shop-a").as_deref(), Some("shop"));
+        // A later row in the same log is seen too.
+        run(
+            &conn,
+            "INSERT INTO threads VALUES ('/w/shop-b', 'git@h:me/shop.git')",
+        );
+        assert_eq!(named("/w/shop-b").as_deref(), Some("shop"));
+        drop(conn);
+    }
 
     #[test]
     fn ux_mem_11_a_repository_is_named_from_its_origin() {

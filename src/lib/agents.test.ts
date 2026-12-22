@@ -27,7 +27,7 @@ describe("resolveAgentDisplayName", () => {
 
   it("shows Wenlan's localized name for its own background identities", async () => {
     // The same entries as WENLAN_WORKERS in the terminal's activity command.
-    expect([...WENLAN_WORKER_IDS]).toEqual(["wenlan", "wenlan-app", "origin", "daemon", "auto", "steep", "refinery", "distill", "re_distill", "re-distill", "page_growth", "page-growth", "doc-enrich", "post_ingest", "post-ingest"]);
+    expect([...WENLAN_WORKER_IDS]).toEqual(["wenlan", "wenlan-app", "origin", "daemon", "auto", "steep", "refinery", "distill", "re_distill", "re-distill", "page_growth", "page-growth", "doc-enrich", "post_ingest", "post-ingest", "citation_backfill", "page_merge", "refinery_merge"]);
     for (const [locale, expected] of [["en", "Wenlan"], ["zh-Hant", "文瀾"]] as const) {
       await i18n.changeLanguage(locale);
       for (const id of [...WENLAN_WORKER_IDS, "origin-old", "origin-legacy-worker"]) {

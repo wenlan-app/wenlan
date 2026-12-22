@@ -156,7 +156,7 @@ describe("ActivityFeed i18n", () => {
         query: "i18n",
         memory_titles: [],
       }),
-      // No tool name: the bare `wenlan` command.
+      // No tool name: the bare `wenlan` command, a hook or a script.
       activity({
         id: 3,
         timestamp: now - 200,
@@ -176,7 +176,7 @@ describe("ActivityFeed i18n", () => {
     expect(screen.getByText("記住了 1 則記憶")).toBeInTheDocument();
     expect(screen.getByText("搜尋了你的記憶")).toBeInTheDocument();
     expect(screen.getByText("由 Codex")).toBeInTheDocument();
-    expect(screen.getByText("由 終端機")).toBeInTheDocument();
+    expect(screen.getByText("由 未署名的工具")).toBeInTheDocument();
     expect(screen.getByText("剛剛")).toBeInTheDocument();
   });
 
