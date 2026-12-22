@@ -33,6 +33,8 @@ class ProductInventoryTest(unittest.TestCase):
         self.data = {"skills": [self.shared], "tools": self.targets + ["kimi_code"]}
 
     def cli_json(self, *args):
+        if args[:3] == ("tool", "call", "read_page"):
+            return self.page, ""
         if args[0] == "tool":
             return self.rules, ""
         return ({"skills": []} if args[1] == "scan" else self.data), ""
@@ -55,19 +57,23 @@ class ProductInventoryTest(unittest.TestCase):
         self.rules["origins"].pop(0)
         self.assertIn("2 of 2 shared rule lines", pc.who_set_it(self)[1])
 
-    def test_a_line_wenlan_made_from_its_pages_is_not_from_the_person(self):
+    def test_a_line_gone_from_its_page_fails_and_a_preference_is_unchecked(self):
         shared = {"kind": "shared"}
-        pages = {"proposer": "Wenlan pages", "confirmer": "wenlan", "layer": shared}
+        page = {"location": {"page_id": "p1", "line": 3}, "rule_id": "r1"}
+        from_page = {"proposer": "Wenlan pages", "confirmer": "wenlan", "layer": shared, "pages": [page]}
         mine = {"author": "person", "layer": shared}
-        tool_file = {"proposer": "Codex rules file", "layer": shared}
-        self.rules = {"text": "Page rule\nMy rule\nFile rule\n", "origins": [pages, mine, tool_file]}
-        self.assertIn("1 of 3 shared rule lines", pc.who_set_it(self)[1])
+        self.rules = {"text": "Page rule\nMy rule\n", "origins": [from_page, mine]}
+        self.page = {"page": {"content": "- [rule] Page rule <!-- wenlan-rule:r1 -->\n"}}
+        self.assertEqual(pc.rules_from_you(self)[0], pc.TRUE)
+        self.assertNotIn("1 of 2", pc.who_set_it(self)[1])
+        self.page = {"page": {"content": "# How I work\n"}}
         status, summary, proof = pc.rules_from_you(self)
         self.assertEqual(status, pc.NOT_YET)
-        self.assertIn("1 of 3 shared rule lines were made by Wenlan", summary)
-        self.assertIn("  Page rule", proof)
-        self.rules = {"text": "My rule\nFile rule\n", "origins": [mine, tool_file]}
-        self.assertEqual(pc.rules_from_you(self)[0], pc.TRUE)
+        self.assertIn("1 shared rule line(s)", summary)
+        self.assertIn("  gone from its page: Page rule", proof)
+        pref = dict(from_page, pages=[{"location": {"page_id": None, "line": 1}, "rule_id": "preference:m"}])
+        self.rules = {"text": "Pref\nMy rule\n", "origins": [pref, mine]}
+        self.assertEqual(pc.rules_from_you(self)[0], pc.PARTLY)
 
     def test_delivery_honors_selected_tools_and_requires_complete_evidence(self):
         scoped = {"held": True, "heldScope": {"kind": "tools", "tools": ["codexcli"]},

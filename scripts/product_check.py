@@ -400,14 +400,14 @@ def asks(s):
     return PARTLY, "%d question(s) wait for you after the journeys ran." % len(items), proof
 
 
-# The proposer Wenlan records on a rule it made from its own pages
+# The proposer Wenlan records on a rule it sent from the person's pages
 # (PAGES_PROPOSER in crates/wenlan-types/src/personal_rules.rs).
 PAGES_PROPOSER = "Wenlan pages"
 
 
 def page_made(origin):
-    """A line Wenlan made from its own pages or past work, not from the
-    person's words: such a line names a proposer, but not who set it."""
+    """A line Wenlan sent from a page or a preference, not one the person
+    typed or confirmed themselves."""
     return origin.get("proposer") == PAGES_PROPOSER or origin.get("confirmer") == "wenlan"
 
 
@@ -423,8 +423,10 @@ def shared_rule_lines(data):
 
 
 def rules_from_you(s):
-    """Rules come only from the person's words: no shared line was made by
-    Wenlan from its own pages."""
+    """Rules come only from the person's words. Wenlan sends a page line only
+    after checking the words are theirs (UX-SKILL-51), and it must stop once
+    the line is gone from its page: a shared line whose page no longer holds
+    it fails. A preference Wenlan sent can't be checked here."""
     data, _ = s.cli_json("tool", "call", "read_personal_rules", "layer=shared")
     if not isinstance((data or {}).get("text"), str):
         return UNCHECKED, "Rule information is unavailable.", []
@@ -432,15 +434,40 @@ def rules_from_you(s):
     origins = data.get("origins") or []
     if not isinstance(origins, list) or len(origins) != len(lines):
         return UNCHECKED, "Wenlan gave no origin for each rule line.", []
-    made = [i for i in rules if page_made(origins[i] or {})]
-    proof = ["%d shared rule lines, %d made by Wenlan from its pages." % (len(rules), len(made))]
-    proof += ["  %s" % lines[i].strip()[:80] for i in made[:5]]
+    orphaned, preferences, checked = [], [], 0
+    pages = {}
+    for i in rules:
+        origin = origins[i] or {}
+        if not page_made(origin):
+            continue
+        for page in origin.get("pages") or [{}]:
+            page_id = ((page.get("location") or {}).get("page_id"))
+            if not page_id:
+                preferences.append(i)
+                break
+            if page_id not in pages:
+                try:
+                    read, _ = s.cli_json("tool", "call", "read_page", "page_id=%s" % page_id)
+                    pages[page_id] = ((read or {}).get("page") or {}).get("content") or ""
+                except RuntimeError:
+                    pages[page_id] = ""
+            checked += 1
+            if "<!-- wenlan-rule:%s -->" % page.get("rule_id") not in pages[page_id]:
+                orphaned.append(i)
+            break
+    proof = ["%d shared rule lines; %d sent by Wenlan from a page, %d of them no longer on it; "
+             "%d sent from a preference (wording not checked here)."
+             % (len(rules), checked, len(orphaned), len(preferences))]
+    proof += ["  gone from its page: %s" % lines[i].strip()[:80] for i in orphaned[:5]]
     if not rules:
         return UNCHECKED, "There are no shared rule lines here to check.", proof
-    if made:
-        return NOT_YET, "%d of %d shared rule lines were made by Wenlan from its pages, not from your words." % (
-            len(made), len(rules)), proof
-    return TRUE, "Every shared rule line came from your own words.", proof
+    if orphaned:
+        return NOT_YET, ("%d shared rule line(s) Wenlan sent from a page are no longer on that page, "
+                         "but still reach your tools." % len(orphaned)), proof
+    if preferences:
+        return PARTLY, ("Every line Wenlan sent from a page is still on it; %d sent from a preference "
+                        "could not be checked." % len(preferences)), proof
+    return TRUE, "Every shared rule line came from your own words or is still on its page.", proof
 
 
 def who_set_it(s):
@@ -458,7 +485,7 @@ def who_set_it(s):
         if not isinstance(origins, list) or len(origins) != len(lines):
             return False
         origin = origins[i] or {}
-        return (origin.get("layer") == {"kind": "shared"} and not page_made(origin) and
+        return (origin.get("layer") == {"kind": "shared"} and
                 (named(origin.get("author")) or named(origin.get("proposer"))))
 
     def skill_known(skill):
