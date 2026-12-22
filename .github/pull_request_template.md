@@ -6,7 +6,7 @@
 
 ## Intent served
 <!-- Which product intent line(s) this serves, by id from scripts/product_check.py LINES
-(every-tool, spreads, newest-wins, asks-rarely, layer-who, your-words, project, team-reach, team-lock,
+(every-tool, spreads, newest-wins, asks-rarely, layer-who, project, team-reach, team-lock,
 keys, memory-private, confirm-in-tool), or "none" for internal work. The nightly check
 reports each line; a line this PR breaks shows there. -->
 

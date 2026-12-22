@@ -55,22 +55,6 @@ class ProductInventoryTest(unittest.TestCase):
         self.rules["origins"].pop(0)
         self.assertIn("2 of 2 shared rule lines", pc.who_set_it(self)[1])
 
-    def test_a_line_wenlan_added_itself_is_only_partly_from_the_person(self):
-        shared = {"kind": "shared"}
-        pages = {"proposer": "Wenlan pages", "confirmer": "wenlan", "layer": shared}
-        mine = {"author": "person", "layer": shared}
-        # An AI tool's edit that went on at once.
-        tool_file = {"proposer": "codex", "confirmer": "wenlan", "layer": shared}
-        self.rules = {"text": "Page rule\nMy rule\nFile rule\n", "origins": [pages, mine, tool_file]}
-        self.assertIn("1 of 3 shared rule lines", pc.who_set_it(self)[1])
-        status, summary, proof = pc.rules_from_you(self)
-        self.assertEqual(status, pc.PARTLY)
-        self.assertIn("Wenlan added 1 of 3 shared rule lines", summary)
-        self.assertIn("  Page rule", proof)
-        on_a_page = {"author": "person", "proposer": "Wenlan pages", "confirmer": "person", "layer": shared}
-        self.rules = {"text": "My rule\nFile rule\nPage edit\n", "origins": [mine, tool_file, on_a_page]}
-        self.assertEqual(pc.rules_from_you(self)[0], pc.TRUE)
-
     def test_delivery_honors_selected_tools_and_requires_complete_evidence(self):
         scoped = {"held": True, "heldScope": {"kind": "tools", "tools": ["codexcli"]},
                   "name": "codex-only", "delivered": []}

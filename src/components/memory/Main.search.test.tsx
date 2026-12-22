@@ -678,7 +678,7 @@ describe("Main search", () => {
     const { queryClient } = renderMain({ initialView: { kind: "settings", section: "memories" } });
     fireEvent.click(await screen.findByRole("button", { name: "By project" }));
     expect(screen.queryByText(/may be wrong or out of date/)).not.toBeInTheDocument();
-    // Folders that did not answer in time: the names are said to be the last known.
+    // Folders that did not answer in time: some names may be wrong, and the line says so.
     await show({}, { folders_unread: true });
     expect(await screen.findByText(/some project names may be wrong or out of date/)).toBeInTheDocument();
     await show({});
