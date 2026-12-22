@@ -361,6 +361,10 @@
   font: 13px/1.5 var(--mem-font-body);
 }
 
+.getting-started-restart-line {
+  color: var(--mem-status-warning-text);
+}
+
 .getting-started-one .getting-started-icon {
   display: none;
 }

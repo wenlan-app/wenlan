@@ -298,6 +298,11 @@ and wait for evidence that people need them.
   is set aside.
   原文：首頁「還沒寫成頁」那一行拿掉，移到活動頁（Qi-Xuan 2026-11-24 18:51Z 選「拿掉，移到活動頁」；18:55Z 對草圖說「可以」）。取代 2026-11-10「yes」的首頁那一行設計。
 
+- **UX-HOME-9** `shipped` While the AI tool the getting-started card hands
+  over to has not reached Wenlan since it was added, the card says "Restart
+  {tool} to finish", in the same words as Settings, and never calls it
+  connected. The next step stays open meanwhile.
+  原文：選擇卡「Yes, say restart to finish」（2026-12-22 22:26Z，問：Home 說已接上，但 Settings 還在等重啟）。
 - **UX-HOME-8** `shipped` Your own library has no home once it is past
   getting started: the app opens on the page you read last, beside the Docs
   folder tree, or on Docs when there is none; afterwards (Back, the last tab
