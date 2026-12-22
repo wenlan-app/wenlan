@@ -4,6 +4,7 @@ import { i18n } from "../i18n";
 import {
   WENLAN_WORKER_IDS,
   clientTypeFamily,
+  isThePerson,
   isUnnamedAgent,
   familyDisplayName,
   resolveAgentActionName,
@@ -149,6 +150,15 @@ describe("familyDisplayName", () => {
     expect(familyDisplayName("codex")).toBe("ChatGPT / Codex");
     expect(familyDisplayName("claude-code")).toBe("Claude Code");
     expect(familyDisplayName("my-custom-bot")).toBe("My Custom Bot");
+  });
+});
+
+describe("isThePerson", () => {
+  it("matches the person's own acts and no tool", () => {
+    for (const id of ["person", "human", "manual_edit", "fs_edit", "own_device"]) {
+      expect(isThePerson(id)).toBe(true);
+    }
+    for (const id of ["codex", "", "unknown"]) expect(isThePerson(id)).toBe(false);
   });
 });
 

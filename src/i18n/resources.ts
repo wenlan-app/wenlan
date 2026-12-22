@@ -3620,6 +3620,7 @@ const en = {
     memory_other: "memories",
     byAgent: "by {{agent}}",
     unnamedTool: "a tool with no name",
+    you: "you",
     pageTag: "Page",
     groups: {
       today: "Today",
@@ -8313,6 +8314,7 @@ const zhHans = {
     memory_other: "记忆",
     byAgent: "由 {{agent}}",
     unnamedTool: "未署名的工具",
+    you: "你",
     pageTag: "页面",
     groups: {
       today: "今天",
@@ -12981,6 +12983,7 @@ const zhHant = {
     memory_other: "記憶",
     byAgent: "由 {{agent}}",
     unnamedTool: "未署名的工具",
+    you: "你",
     pageTag: "頁面",
     groups: {
       today: "今天",

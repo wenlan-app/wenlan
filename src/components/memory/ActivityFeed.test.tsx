@@ -172,6 +172,13 @@ describe("ActivityFeed i18n", () => {
         action: "page_read",
         detail: JSON.stringify({ page_title: "Script page" }),
       }),
+      activity({
+        id: 5,
+        timestamp: now - 400,
+        agent_name: "person",
+        action: "page_read",
+        detail: JSON.stringify({ page_title: "My page" }),
+      }),
     ]);
 
     renderActivityFeed();
@@ -186,6 +193,7 @@ describe("ActivityFeed i18n", () => {
     expect(screen.getByText("由 Codex")).toBeInTheDocument();
     expect(screen.getAllByText("由 未署名的工具")).toHaveLength(2);
     expect(screen.queryByText("由 API")).toBeNull();
+    expect(screen.getByText("由 你")).toBeInTheDocument();
     expect(screen.getByText("剛剛")).toBeInTheDocument();
   });
 

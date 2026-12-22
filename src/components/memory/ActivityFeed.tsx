@@ -10,7 +10,7 @@ import {
   listAgents,
   type AgentActivityItem,
 } from "../../lib/tauri";
-import { isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, toolFamilyOf } from "../../lib/agents";
+import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, toolFamilyOf } from "../../lib/agents";
 import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
 import ActivityNow from "./activity/ActivityNow";
@@ -498,9 +498,9 @@ export default function ActivityFeed({
   // Diagnostic fallback names written by the daemon when no real agent could
   // be resolved. They're not user-facing agents — hide them from the filter.
   // See `extract_agent_name` in `crates/origin-server/src/memory_routes.rs`.
-  // `person` marks the person's own deletes and archives in the app; they
+  // `person` and the like mark the person's own deletes and archives in the app; they
   // are not an agent either.
-  const isFallbackAgent = (name: string) => isUnnamedAgent(name) || name === "person";
+  const isFallbackAgent = (name: string) => isUnnamedAgent(name) || isThePerson(name);
 
   // A tool's spellings ("codex", "codex-mcp-client"; "chatgpt", "chatgpt-mcp")
   // share one filter entry: same tool family, or the same name to a person.
@@ -868,7 +868,9 @@ function ActivityEntry({
   const PageTag = pageTarget && onOpenPage ? "button" : "span";
   // No tool name: the bare `wenlan` command, a hook or a script alike; the
   // daemon cannot tell them apart.
-  const agentDisplay = isUnnamedAgent(item.agent_name)
+  const agentDisplay = isThePerson(item.agent_name)
+    ? t("activity.you")
+    : isUnnamedAgent(item.agent_name)
     ? t("activity.unnamedTool")
     : resolveAgentDisplayName(item.agent_name, connectedAgents);
 
