@@ -8,6 +8,8 @@ import ActivityFeed from "./ActivityFeed";
 import { activityNeedsYou } from "./activity/ActivityAsks";
 import type { AgentActivityItem, AgentConnection } from "../../lib/tauri";
 
+const changesMock = vi.hoisted(() => vi.fn());
+const revisionsMock = vi.hoisted(() => vi.fn());
 const activityMock = vi.hoisted(() => vi.fn());
 const agentsMock = vi.hoisted(() => vi.fn());
 // The Now section mounts inside the feed and reads get_activity. Mock plumbing
@@ -17,6 +19,8 @@ const heldSkillsMock = vi.hoisted(() => vi.fn());
 
 vi.mock("../../lib/tauri", () => ({
   getActivity: getActivityMock,
+  listRecentChanges: changesMock,
+  getPageRevisions: revisionsMock,
   listHeldSkills: heldSkillsMock,
   distillReview: vi.fn().mockResolvedValue({ pending: [], orphan_topics: [] }),
   listRefinements: vi.fn().mockResolvedValue({ proposals: [] }),
@@ -65,6 +69,8 @@ describe("ActivityFeed i18n", () => {
   beforeEach(async () => {
     vi.clearAllMocks();
     activityMock.mockReset();
+    changesMock.mockReset().mockResolvedValue([]);
+    revisionsMock.mockReset();
     heldSkillsMock.mockReset();
     heldSkillsMock.mockResolvedValue([]);
     getActivityMock.mockResolvedValue({
@@ -723,5 +729,116 @@ describe("ActivityFeed i18n", () => {
       await screen.findByText("Wenlan refreshed 2 pages with new information"),
     ).toBeInTheDocument();
     expect(screen.queryByText(/concept/i)).not.toBeInTheDocument();
+  });
+});
+
+
+describe("private activity own edits", () => {
+  const change = (page_id: string, changed_at_ms: number, edited_by = "manual_edit") =>
+    ({ page_id, title: page_id, changed_at_ms, edited_by, change_kind: "revised" as const });
+  beforeEach(async () => {
+    vi.clearAllMocks();
+    await i18n.changeLanguage("en");
+    localStorage.removeItem("wenlan-activity-visit:private");
+    changesMock.mockReset().mockResolvedValue([]);
+    activityMock.mockReset().mockResolvedValue([]);
+    agentsMock.mockResolvedValue([agent("codex", "Codex")]);
+    getActivityMock.mockResolvedValue({ state: "up_to_date", assets: [], everyday: {}, synthesis: {}, refinement: {} });
+  });
+
+  it("shows only person changes after the last visit, in time order with other activity", async () => {
+    const now = Date.now();
+    localStorage.setItem("wenlan-activity-visit:private", String(now - 100000));
+    changesMock.mockResolvedValue([change("My page", now - 30000), change("AI page", now - 10000, "agent_refresh")]);
+    activityMock.mockResolvedValue([activity({ id: 42, timestamp: (now - 20000) / 1000, memory_titles: ["Tool row"] })]);
+    renderActivityFeed(undefined, { privateActivity: true, onOpenPage: vi.fn() });
+    const heading = await screen.findByRole("heading", { name: "Since you were last here" });
+    const section = heading.parentElement!;
+    expect(within(section).getByText("Edited a page")).toBeInTheDocument();
+    expect(within(section).getByText("by You")).toBeInTheDocument();
+    expect(within(section).queryByText("AI page")).toBeNull();
+    expect(section.textContent!.indexOf("Tool row")).toBeLessThan(section.textContent!.indexOf("My page"));
+    expect(changesMock).toHaveBeenCalledWith(100);
+  });
+
+  it("keeps the newest edit per page and local day", async () => {
+    const today = new Date(); today.setHours(12, 0, 0, 0);
+    const yesterday = new Date(today); yesterday.setDate(today.getDate() - 1);
+    changesMock.mockResolvedValue([change("Newest title", today.getTime()),
+      { ...change("Newest title", today.getTime() - 1000), title: "Old title" },
+      change("Newest title", yesterday.getTime())]);
+    renderActivityFeed(undefined, { privateActivity: true, onOpenPage: vi.fn() });
+    expect(await screen.findAllByText("Edited a page")).toHaveLength(2);
+    expect(screen.queryByText("Old title")).toBeNull();
+  });
+
+  it("filters own edits as You and hides them for a tool", async () => {
+    changesMock.mockResolvedValue([change("My page", Date.now())]);
+    activityMock.mockResolvedValue([activity({ memory_titles: ["Tool row"] })]);
+    renderActivityFeed(undefined, { privateActivity: true, onOpenPage: vi.fn() });
+    await screen.findByText("My page");
+    const who = screen.getByRole("combobox", { name: "Who" });
+    await userEvent.selectOptions(who, "person");
+    expect(screen.getByText("My page")).toBeInTheDocument();
+    expect(screen.queryByText("Tool row")).toBeNull();
+    await userEvent.selectOptions(who, "codex");
+    expect(screen.queryByText("My page")).toBeNull();
+    expect(screen.getByText("Tool row")).toBeInTheDocument();
+  });
+
+  it("opens the existing change dialog", async () => {
+    changesMock.mockResolvedValue([change("My page", Date.now())]);
+    revisionsMock.mockResolvedValue({ history: [{ kind: "person_edit", at: Date.now() / 1000, version: 1, edited_by: "manual_edit", text: "My text" }] });
+    renderActivityFeed(undefined, { privateActivity: true });
+    await userEvent.click(await screen.findByRole("button", { name: "See what changed" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("My text");
+    expect(revisionsMock).toHaveBeenCalledWith("My page", true);
+  });
+
+  it("leaves out archives and restores", async () => {
+    changesMock.mockResolvedValue([{ ...change("Gone page", Date.now()), change_kind: "archived" as const },
+      { ...change("Back page", Date.now()), change_kind: "restored" as const }]);
+    activityMock.mockResolvedValue([activity({ memory_titles: ["Tool row"] })]);
+    renderActivityFeed(undefined, { privateActivity: true, onOpenPage: vi.fn() });
+    await screen.findByText("Tool row");
+    expect(screen.queryByText("Edited a page")).toBeNull();
+  });
+
+  it("shows the person's own change, without Put back, when an AI wrote after it", async () => {
+    const at = Date.now() - 60000;
+    changesMock.mockResolvedValue([change("My page", at)]);
+    revisionsMock.mockResolvedValue({ history: [
+      { kind: "ai_edit", at: Date.now() / 1000, version: 3, edited_by: "agent_refresh", agent: "codex", text: "AI text" },
+      { kind: "person_edit", at: at / 1000, version: 2, edited_by: "manual_edit", text: "My text" },
+      { kind: "ai_edit", at: at / 1000 - 600, version: 1, edited_by: "agent_create", agent: "codex", text: "First text" }] });
+    renderActivityFeed(undefined, { privateActivity: true });
+    await userEvent.click(await screen.findByRole("button", { name: "See what changed" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog).toHaveTextContent("My text");
+    expect(dialog).not.toHaveTextContent("AI text");
+    expect(within(dialog).queryByRole("button", { name: /put back/i })).toBeNull();
+  });
+
+  it("opens an accepted revision, which history lists as an AI edit", async () => {
+    const at = Date.now();
+    changesMock.mockResolvedValue([change("My page", at, "revision_accept")]);
+    revisionsMock.mockResolvedValue({ history: [{ kind: "ai_edit", at: at / 1000, version: 1, edited_by: "revision_accept", text: "Accepted text" }] });
+    renderActivityFeed(undefined, { privateActivity: true });
+    await userEvent.click(await screen.findByRole("button", { name: "See what changed" }));
+    expect(await screen.findByRole("dialog")).toHaveTextContent("Accepted text");
+  });
+
+  it("keeps the feed when recent changes fail", async () => {
+    changesMock.mockRejectedValue(new Error("offline"));
+    activityMock.mockResolvedValue([activity({ memory_titles: ["Tool row"] })]);
+    renderActivityFeed(undefined, { privateActivity: true });
+    expect(await screen.findByText("Tool row")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("does not request recent changes outside private activity", async () => {
+    renderActivityFeed(undefined, { privateActivity: false });
+    await waitFor(() => expect(activityMock).toHaveBeenCalled());
+    expect(changesMock).not.toHaveBeenCalled();
   });
 });

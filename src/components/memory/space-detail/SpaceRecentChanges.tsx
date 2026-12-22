@@ -26,7 +26,7 @@ const SHOWN = 5;
 /** The person on this computer, or on another of their own computers. */
 // The same writers the core counts as a person (authorship.rs): a page started
 // in the app and published, or a version the person restored, is theirs.
-const PERSON = new Set(["manual_edit", "fs_edit", "human", "own_device", "person_create", "revision_accept", "publish", "restore"]);
+export const PERSON = new Set(["manual_edit", "fs_edit", "human", "own_device", "person_create", "revision_accept", "publish", "restore"]);
 
 /** Who made a change, said the way the row reads: a member, their AI tool,
  *  you, your AI tool, or Wenlan itself. */
@@ -112,7 +112,8 @@ export function SpaceRecentChanges({ space, shares }: Props) {
 }
 
 /** The page's newest change, with a way back to the text before it. */
-function ChangeDialog({ change, space, shares, onClose }: { readonly change: PageChange; readonly space: string; readonly shares?: readonly SharedStatus[]; readonly onClose: () => void }) {
+/** `exact`: show only the change itself, never a newer one written since; Put back only while it is still the newest. */
+export function ChangeDialog({ change, space, shares, exact = false, onClose }: { readonly change: PageChange; readonly space: string; readonly shares?: readonly SharedStatus[]; readonly exact?: boolean; readonly onClose: () => void }) {
   const teamAccess = useTeamAccess();
   const revisions = useQuery({
     queryKey: ["page-revisions-text", change.page_id],
@@ -121,7 +122,13 @@ function ChangeDialog({ change, space, shares, onClose }: { readonly change: Pag
     retry: false,
   });
   const history = revisions.data?.history ?? [];
-  const item: PageHistoryItem | undefined = history.find((candidate) => candidate.kind !== "source_update");
+  const newest: PageHistoryItem | undefined = history.find((candidate) => candidate.kind !== "source_update");
+  const item = exact
+    // The same writer at the nearest time: an accepted revision reads as an AI edit in history.
+    ? history.filter((candidate) => candidate.kind !== "source_update" && candidate.edited_by === change.edited_by
+      && Math.abs(candidate.at * 1000 - change.changed_at_ms) < 1000)
+      .sort((a, b) => Math.abs(a.at * 1000 - change.changed_at_ms) - Math.abs(b.at * 1000 - change.changed_at_ms))[0]
+    : newest;
 
   const missing = !revisions.isPending && !item;
   useEffect(() => {
@@ -135,7 +142,7 @@ function ChangeDialog({ change, space, shares, onClose }: { readonly change: Pag
       shares={shares}
       onClose={onClose}
       // A team member puts text back only in a Space they can edit.
-      action={teamAccess.member && !teamAccess.canEdit(space) ? undefined
+      action={(teamAccess.member && !teamAccess.canEdit(space)) || item !== newest ? undefined
         : <PutBackButton pageId={change.page_id} item={item} onDone={onClose} invalidate={[["recent-changes", space]]} />}
     />
   );

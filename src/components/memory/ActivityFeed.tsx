@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { Fragment, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { ArrowRight, NotePencil, ShieldCheck } from "@phosphor-icons/react";
 import type { TFunction } from "i18next";
@@ -8,11 +8,14 @@ import {
   listHeldSkills,
   listAgentActivity,
   listAgents,
+  listRecentChanges,
+  type PageChange,
   type AgentActivityItem,
 } from "../../lib/tauri";
 import { resolveAgentActionName, resolveAgentDisplayName, toolFamilyOf } from "../../lib/agents";
 import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
+import { ChangeDialog, PERSON } from "./space-detail/SpaceRecentChanges";
 import ActivityNow from "./activity/ActivityNow";
 import ActivityDiscoveries from "./activity/ActivityDiscoveries";
 import ActivitySetAside from "./activity/ActivitySetAside";
@@ -208,6 +211,8 @@ function naturalLanguage(item: AgentActivityItem, t: TFunction, language: string
       // Memory is gone after delete, so memory_titles will be empty —
       // title is carried in `detail` instead (see handle_delete_memory).
       return t("activity.natural.forget");
+    case "own_edit":
+      return t("activity.natural.ownEdit");
     case "page_grow":
       // Page title carried in `detail` (pages aren't in the memories table,
       // so the title lookup in list_agent_activity won't find them).
@@ -328,6 +333,7 @@ function actionLabel(action: string, t: TFunction): string {
       return t("activity.actions.pageCreate");
     case "page_grow":
       return t("activity.actions.pageGrow");
+    case "own_edit":
     case "page_update":
       return t("activity.actions.pageUpdate");
     case "page_attach":
@@ -450,7 +456,7 @@ function groupPrivateEvents(items: AgentActivityItem[], sameWho: (a: string, b: 
   for (const item of items) {
     const group = groups[groups.length - 1];
     const first = group?.[0];
-    if (first && !unnamedActors.has(first.agent_name) && !unnamedActors.has(item.agent_name)
+    if (first && first.action !== "own_edit" && item.action !== "own_edit" && !unnamedActors.has(first.agent_name) && !unnamedActors.has(item.agent_name)
       && sameActivityItem(first, item) && sameWho(first.agent_name, item.agent_name)
       && first.timestamp - item.timestamp >= 0 && first.timestamp - item.timestamp <= 600) group.push(item);
     else groups.push([item]);
@@ -530,7 +536,34 @@ export default function ActivityFeed({
     refetchInterval: 15000,
     staleTime: 30000,
   });
-  const activities = activityQuery.data ?? [];
+  const { data: recentChanges = [], isError: changesError } = useQuery({
+    // Its own key: a Space may be named anything, so ["recent-changes", <space>] could be a team's.
+    queryKey: ["activity-own-edits"],
+    queryFn: () => listRecentChanges(100),
+    enabled: privateActivity,
+    staleTime: 15_000,
+    refetchInterval: 15_000,
+    retry: false,
+  });
+  const queryClient = useQueryClient();
+  const [openChange, setOpenChange] = useState<PageChange | null>(null);
+  const ownEdits = useMemo(() => {
+    if (!privateActivity || changesError) return [];
+    const newest = new Map<string, PageChange>();
+    for (const change of recentChanges) {
+      // An archive or a restore is not an edit, and Activity shows those itself.
+      if (!change.edited_by || !PERSON.has(change.edited_by) || (change.change_kind !== "revised" && change.change_kind !== "created")) continue;
+      const day = new Date(change.changed_at_ms).toDateString();
+      const key = JSON.stringify([change.page_id, day]);
+      if (!newest.has(key) || newest.get(key)!.changed_at_ms < change.changed_at_ms) newest.set(key, change);
+    }
+    return [...newest.values()];
+  }, [privateActivity, changesError, recentChanges]);
+  const activities = useMemo(() => [...(activityQuery.data ?? []), ...ownEdits.map((change, index): AgentActivityItem => ({
+    id: -index - 1, timestamp: change.changed_at_ms / 1000, agent_name: "person", action: "own_edit",
+    memory_ids: null, query: null, detail: null, memory_titles: [],
+    opens: [{ kind: "page", id: change.page_id, title: change.title }],
+  }))].sort((a, b) => b.timestamp - a.timestamp).slice(0, 100), [activityQuery.data, ownEdits]);
   const hasHeldSkillReads = activities.some((item) => item.action === "held_skill_read");
   const { data: heldSkills = [] } = useQuery({
     queryKey: HELD_SKILLS_KEY,
@@ -657,8 +690,9 @@ export default function ActivityFeed({
 
   // What this visit has put on screen counts as seen: the newest event shown,
   // never the clock, so an event that was not shown stays new next time.
-  const newestShown = privateActivity && !knowledgeOpen && visitOpenedAt.current !== null
-    ? Math.max(0, ...(activityQuery.data ?? []).map((item) => item.timestamp * 1000))
+  // Only once the AI tools' events have loaded: an own edit alone must not pass over events not yet shown.
+  const newestShown = privateActivity && !knowledgeOpen && visitOpenedAt.current !== null && activityQuery.isSuccess
+    ? Math.max(0, ...activities.map((item) => item.timestamp * 1000))
     : 0;
   useEffect(() => {
     if (newestShown <= 0) return;
@@ -834,6 +868,12 @@ export default function ActivityFeed({
                 onOpenSkill={onOpenSkill}
                 onOpenRules={onOpenRules}
                 heldSkillNames={heldSkills.map((skill) => skill.name)}
+                onSeeChange={item.action === "own_edit" ? () => {
+                  const change = ownEdits[-item.id - 1];
+                  // Fresh history: a cached one may miss a newer change and offer to put back the wrong text.
+                  queryClient.removeQueries({ queryKey: ["page-revisions-text", change.page_id] });
+                  setOpenChange(change);
+                } : undefined}
               />
               {more.length > 0 && <details><summary>{t("activityStatus.andMore", { count: more.length })}</summary>
                 {more.map((extra) => <ActivityEntry key={extra.id} item={extra} index={0} privateActivity
@@ -934,8 +974,9 @@ export default function ActivityFeed({
     <div className="mem-activity-page mem-activity-private flex flex-col">
       {pageHeader}
       {eventsError}
-      {activityQuery.isLoading && activityQuery.data === undefined ? <p role="status">{t("activityStatus.eventsLoading")}</p>
+      {activityQuery.isLoading && activityQuery.data === undefined && activities.length === 0 ? <p role="status">{t("activityStatus.eventsLoading")}</p>
         : activities.length === 0 ? (activityQuery.isError ? null : <p className="mem-activity-empty-history">{t("activity.empty.noActivity")}</p>) : feed}
+      {openChange && <ChangeDialog change={openChange} space="activity-own-edits" exact onClose={() => setOpenChange(null)} />}
       <details className="mem-activity-background-details"><summary>{t("activityStatus.background")}</summary>{background}</details>
       <p className="mem-activity-limit">{t("activityStatus.recentLimit")}</p>
     </div>
@@ -961,6 +1002,7 @@ function ActivityEntry({
   onOpenSkill,
   onOpenRules,
   heldSkillNames,
+  onSeeChange,
   privateActivity = false,
 }: {
   item: AgentActivityItem;
@@ -971,11 +1013,12 @@ function ActivityEntry({
   onOpenSkill?: (name: string) => void;
   onOpenRules?: () => void;
   heldSkillNames: string[];
+  onSeeChange?: () => void;
   privateActivity?: boolean;
 }) {
   const { t, i18n } = useTranslation();
   const color = accentColor(item.action);
-  const isPageEvent = ["page_create", "page_grow", "page_update"].includes(item.action);
+  const isPageEvent = ["page_create", "page_grow", "page_update", "own_edit"].includes(item.action);
   const pageTarget = item.opens?.find((target) => target.kind === "page");
   const pageTitle = isPageEvent ? (pageTarget?.title ?? extractPageTitle(item.detail)) : null;
   const detail = jsonRecord(item.detail);
@@ -1089,6 +1132,10 @@ function ActivityEntry({
         >
           {t("activity.byAgent", { agent: agentDisplay })}
         </span>
+
+        {onSeeChange && <button type="button" className="mem-activity-open-text" onClick={onSeeChange}>
+          {t("activity.seeWhatChanged")}
+        </button>}
 
         {/* Search query */}
         {item.action === "search" && item.query && (

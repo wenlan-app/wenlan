@@ -3696,7 +3696,9 @@ const en = {
       noActionFrom: "No {{action}} activity from {{agent}} in the last 100 events.",
       noAgent: "No activity from {{agent}} in the last 100 events.",
     },
+    seeWhatChanged: "See what changed",
     natural: {
+      ownEdit: "edited a page",
       readWithMemories_one: "pulled {{count}} memory into context",
       readWithMemories_other: "pulled {{count}} memories into context",
       read: "loaded your context",
@@ -8396,7 +8398,9 @@ const zhHans = {
       noActionFrom: "最近 100 个事件里没有来自 {{agent}} 的{{action}}活动。",
       noAgent: "最近 100 个事件里没有来自 {{agent}} 的活动。",
     },
+    seeWhatChanged: "查看更改",
     natural: {
+      ownEdit: "编辑了一个页面",
       readWithMemories_one: "将 {{count}} 条记忆带入上下文",
       readWithMemories_other: "将 {{count}} 条记忆带入上下文",
       read: "载入了你的上下文",
@@ -13071,7 +13075,9 @@ const zhHant = {
       noActionFrom: "最近 100 個事件裡沒有來自 {{agent}} 的{{action}}活動。",
       noAgent: "最近 100 個事件裡沒有來自 {{agent}} 的活動。",
     },
+    seeWhatChanged: "查看變更",
     natural: {
+      ownEdit: "編輯了一個頁面",
       readWithMemories_one: "將 {{count}} 則記憶帶入脈絡",
       readWithMemories_other: "將 {{count}} 則記憶帶入脈絡",
       read: "載入了你的脈絡",
