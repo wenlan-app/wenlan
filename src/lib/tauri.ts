@@ -3562,6 +3562,8 @@ export interface Entity {
   confirmed: boolean;
   created_at: number;
   updated_at: number;
+  /** Former names it absorbed by a merge or an alias (lowercase). Older daemons leave it out. */
+  aliases?: string[];
   /** Number of memories linked to this entity. Zero for a freshly detected entity. */
   memory_count: number;
   status: EntityStatus;

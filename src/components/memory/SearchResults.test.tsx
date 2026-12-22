@@ -4,7 +4,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../i18n";
-import { SearchResults, matchingThings, readable } from "./SearchResults";
+import { SearchResults, matchingThings, mentionsAnyWord, readable } from "./SearchResults";
 import type { ActivityResponse, ActivityStep, ConversationHit, EntitySearchResult, Page, SearchResult, ThingSummary } from "../../lib/tauri";
 
 const getActivityMock = vi.hoisted(() => vi.fn());
@@ -92,6 +92,50 @@ beforeEach(async () => {
   await i18n.changeLanguage("en");
 });
 
+describe("SearchResults close matches", () => {
+  const page = (id: string, title: string, content = "") => ({ id, title, summary: null, content, space: null }) as unknown as Page;
+  const topic = (id: string, name: string, aliases?: string[]) => ({ entity: { id, name, aliases, entity_type: "concept", domain: null }, distance: 0.4 }) as unknown as EntitySearchResult;
+
+  it("says no close matches for a made-up word and keeps what search by meaning found apart", async () => {
+    renderResults(activity(), [], {
+      conceptResults: [page("p1", "Release notes", "how we ship")],
+      entityResults: [topic("t1", "Release")],
+    }, "zorblaxquint");
+    expect(await screen.findByText("No close matches for “zorblaxquint”")).toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Pages" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Topics" })).not.toBeInTheDocument();
+    const loose = screen.getByRole("region", { name: "Might be related" });
+    expect(within(loose).getByText("Release notes")).toBeInTheDocument();
+  });
+
+  it("keeps a page that holds a search word, or two CJK characters of one, under Pages", async () => {
+    renderResults(activity(), [], {
+      conceptResults: [page("p1", "Notes", "the release plan"), page("p2", "品牌筆記"), page("p3", "Unrelated")],
+      entityResults: [topic("t1", "Release"), topic("t2", "Kubernetes", ["release"])],
+    }, "release 個人品牌");
+    const pages = await screen.findByRole("region", { name: "Pages" });
+    expect(within(pages).getByText("Notes")).toBeInTheDocument();
+    expect(within(pages).getByText("品牌筆記")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Topics" })).getByText("Release")).toBeInTheDocument();
+    // A topic's former name counts as its name.
+    expect(within(screen.getByRole("region", { name: "Topics" })).getByText("Kubernetes")).toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Might be related" })).getByText("Unrelated")).toBeInTheDocument();
+    expect(screen.queryByText(/No close matches/)).not.toBeInTheDocument();
+  });
+
+  it("reads words without punctuation, skips short ones, and splits CJK from Latin", () => {
+    expect(mentionsAnyWord("Tokio runtime", "“tokio?”")).toBe(true);
+    expect(mentionsAnyWord("how to ship", "migrate to zorblax")).toBe(false);
+    expect(mentionsAnyWord("google drive", "migrate go")).toBe(false);
+    expect(mentionsAnyWord("go modules", "go")).toBe(true);
+    expect(mentionsAnyWord("rest api", "react组件")).toBe(false);
+    expect(mentionsAnyWord("拆成小组件", "react组件")).toBe(true);
+    expect(mentionsAnyWord("味噌ラーメンの店", "ラーメン")).toBe(true);
+    expect(mentionsAnyWord("เรียนภาษาไทย", "ภาษาไทย")).toBe(true);
+    expect(mentionsAnyWord("हिंदी भाषा", "हिंदी")).toBe(true);
+  });
+});
+
 describe("SearchResults preparing line", () => {
   it("says how many passages are still being prepared while the step runs", async () => {
     renderResults(activity(embed("running", 700, 1000)));
@@ -110,7 +154,7 @@ describe("SearchResults preparing line", () => {
     expect(await screen.findByTestId("search-preparing")).toHaveTextContent(
       "Still preparing 1 passage. Keyword matches are complete.",
     );
-    expect(screen.getByText("0 results for “delta”")).toBeInTheDocument();
+    expect(screen.getByText("No close matches for “delta”")).toBeInTheDocument();
   });
 
   it.each([

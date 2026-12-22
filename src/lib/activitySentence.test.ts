@@ -348,7 +348,7 @@ describe("units", () => {
     const noModel = activity({ everyday: route("everyday", "none", false) });
     const phrase = assetSentence(noModel, asset("memories", { blocked: 8, total: 8 }));
     expect(i18n.t(phrase.key, phrase.params)).toBe(
-      "8 not yet summarized. All are searchable now.",
+      "8 not yet summarized or linked. All are searchable now.",
     );
   });
 

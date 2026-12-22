@@ -399,7 +399,7 @@
   inset: 5px 0 auto;
   height: 26px;
   border-radius: 9999px;
-  background: var(--mem-hover-strong);
+  background: var(--mem-control-border);
   content: "";
 }
 

@@ -168,7 +168,9 @@
 .atlas-display-options .atlas-content-toolgroup .atlas-type-filter::after { content: none; }
 .atlas-display-options .atlas-content-toolgroup .atlas-type-filter-trigger { width: 100%; justify-content: space-between; }
 .atlas-display-options .atlas-content-toolgroup .atlas-content-secondary-toggle { min-height: 34px; }
-.atlas-count-line { position: absolute; z-index: 11; left: 14px; bottom: 14px; max-width: calc(100% - 174px); color: var(--mem-text-secondary); font: 400 11px/1.45 var(--mem-font-mono); pointer-events: none; }
+/* The night line and the count line, stacked from the bottom left. */
+.atlas-bottom-lines { position: absolute; z-index: 11; left: 14px; bottom: 14px; max-width: calc(100% - 174px); display: flex; flex-direction: column; align-items: flex-start; gap: 4px; pointer-events: none; }
+.atlas-count-line { position: relative; z-index: 11; max-width: 100%; color: var(--mem-text-secondary); font: 400 11px/1.45 var(--mem-font-mono); pointer-events: none; }
 @media (max-width: 640px) {
   .atlas-camera-controls { top: auto; right: 12px; bottom: 12px; }
   .atlas-display-trigger.collection-control { width: 44px; padding: 0; }
@@ -196,7 +198,7 @@
    with Replay and Undo. While Replay plays it says so and offers Skip.
    Under 560 px it shortens to "Last night · Replay · Undo" so English
    never wraps; the full sentence stays as its tooltip. */
-.atlas-night-line { position: absolute; z-index: 11; left: 14px; bottom: 34px; max-width: calc(100% - 174px); display: inline-flex; align-items: baseline; gap: 6px; color: var(--mem-text-secondary); font: 400 12.5px/1.4 var(--mem-font-body); white-space: nowrap; }
+.atlas-night-line { position: relative; z-index: 11; max-width: 100%; margin: 0; pointer-events: auto; display: inline-flex; align-items: baseline; gap: 6px; color: var(--mem-text-secondary); font: 400 12.5px/1.4 var(--mem-font-body); white-space: nowrap; }
 .atlas-night-line .steep-moon { flex: none; align-self: center; color: var(--mem-accent-page); }
 .atlas-night-line-short { display: none; }
 .atlas-night-line button { padding: 0; border: 0; background: none; color: var(--mem-text-secondary); font: inherit; cursor: pointer; text-decoration: underline; text-decoration-color: color-mix(in srgb, var(--mem-text) 18%, transparent); text-underline-offset: 3px; }

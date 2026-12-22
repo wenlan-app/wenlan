@@ -51,7 +51,7 @@ export function Toggle({
       aria-label={ariaLabel}
       aria-describedby={ariaDescribedby}
       data-enabled={enabled ? "true" : "false"}
-      className={`relative w-11 ${expandedHitArea ? "settings-toggle-expanded h-9 bg-transparent" : `h-[26px] ${enabled ? "bg-[var(--mem-accent-indigo)]" : "bg-[var(--mem-hover-strong)]"}`} rounded-full transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--mem-focus-ring)] focus-visible:outline-offset-2 ${saving ? "cursor-wait opacity-70" : ""}`}
+      className={`relative w-11 ${expandedHitArea ? "settings-toggle-expanded h-9 bg-transparent" : `h-[26px] ${enabled ? "bg-[var(--mem-accent-indigo)]" : "bg-[var(--mem-control-border)]"}`} rounded-full transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-[var(--mem-focus-ring)] focus-visible:outline-offset-2 ${saving ? "cursor-wait opacity-70" : ""}`}
     >
       <span
         className={`absolute ${expandedHitArea ? "settings-toggle-thumb" : "top-[3px]"} w-5 h-5 rounded-full bg-white shadow-sm transition-transform ${

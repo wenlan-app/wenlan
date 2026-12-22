@@ -245,7 +245,7 @@ function discsHit(cells: Map<number, GuardDisc[]>, box: Box, margin: number): bo
 
 const LABEL_PASSES_SMALL = (() => { try { return window.localStorage.getItem("atlas.exp.labelPass") === "1"; } catch { return false; } })();
 /** The controls drawn over the map; a name keeps out from under them. */
-const ATLAS_CHROME_SELECTOR = ".atlas-top-controls > *, .atlas-display-trigger, .atlas-display-panel, .atlas-camera-controls, .atlas-count-line";
+const ATLAS_CHROME_SELECTOR = ".atlas-top-controls > *, .atlas-display-trigger, .atlas-display-panel, .atlas-camera-controls, .atlas-count-line, .atlas-night-line";
 /** The most landmark names the zoomed-out map carries at once. */
 const OVERVIEW_LABEL_MAX = 30;
 // Sigma lays its label grid out once per graph refresh, so zoomed in most of
@@ -3107,6 +3107,8 @@ export default function AtlasView({ onNodeClick, onOpenMindMap, focusEntityId, f
         )}
       </div>
 
+      {/* The night line sits on the count line; a wrapped count line pushes it up. */}
+      <div className="atlas-bottom-lines">
       {replaying !== "idle" ? (
         // Replay says what it is doing and how to stop it (UX-GRAPH-6).
         <p className="atlas-night-line" role="status" data-testid="atlas-night-line">
@@ -3142,6 +3144,8 @@ export default function AtlasView({ onNodeClick, onOpenMindMap, focusEntityId, f
       ) : undoOldPass.isError ? (
         <p className="atlas-night-line" role="alert">{t("atlas.night.oldPassUndoFailed")}</p>
       ) : null}
+      {selectedThing && replaying === "idle" ? null : <div className="atlas-count-line" aria-live="polite">{countLine}</div>}
+      </div>
 
       {selectedThing && replaying === "idle" ? (
         // A picked thing's three zoom stops, in the camera controls' own
@@ -3165,9 +3169,7 @@ export default function AtlasView({ onNodeClick, onOpenMindMap, focusEntityId, f
             </button>
           )}
         </div>
-      ) : (
-        <div className="atlas-count-line" aria-live="polite">{countLine}</div>
-      )}
+      ) : null}
 
       {filteredModel.nodes.length === 0 && excludedTypes.size > 0 && <div className="atlas-filter-empty">
         <p>{t("atlas.noTypeMatches")}</p><button type="button" className="atlas-action" onClick={() => setExcludedTypes(new Set())}>{t("atlas.allEntityTypes")}</button>
