@@ -7,7 +7,7 @@ import { useCallback, useSyncExternalStore } from "react";
  * background keeps running, so turning one on shows everything at once.
  * The choice is this app's, kept in this window's storage.
  */
-export type Experiment = "things";
+export type Experiment = "things" | "new-sidebar";
 
 const KEY_PREFIX = "wenlan-experiment-";
 const CHANGED = "wenlan-experiment-changed";

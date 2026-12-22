@@ -12,6 +12,7 @@ import { SettingsGroup } from "../SettingsView";
 export default function ExperimentsSection() {
   const { t } = useTranslation();
   const [things, setThings] = useExperiment("things");
+  const [newSidebar, setNewSidebar] = useExperiment("new-sidebar");
   return (
     <>
       <p className="settings-view-intro">{t("settings.general.experimentsIntro")}</p>
@@ -22,6 +23,13 @@ export default function ExperimentsSection() {
           description={t("settings.general.experimentThingsDescription")}
           enabled={things}
           onToggle={() => setThings(!things)}
+        />
+        <SettingRow
+          title={t("settings.general.experimentNewSidebarTitle")}
+          titleBadge={t("settings.general.experimentBadge")}
+          description={t("settings.general.experimentNewSidebarDescription")}
+          enabled={newSidebar}
+          onToggle={() => setNewSidebar(!newSidebar)}
         />
       </SettingsGroup>
     </>

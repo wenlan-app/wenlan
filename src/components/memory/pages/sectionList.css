@@ -50,6 +50,12 @@
 }
 
 .section-list-new { position: relative; flex: none; }
+.section-list-graph-button { display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 14px; border: 1px solid var(--mem-border); border-radius: var(--mem-r-6); background: transparent; color: var(--mem-text); font: 500 14px var(--mem-font-body); white-space: nowrap; cursor: pointer; }
+.section-list-graph-button:hover { background: var(--mem-hover); }
+@media (max-width: 899px) {
+  .section-list-graph-button { min-height: 44px; }
+}
+.section-list-graph-button:focus-visible { outline: 2px solid var(--mem-accent-indigo); outline-offset: 2px; }
 .section-list-new-button {
   min-height: 36px;
   padding: 0 16px;

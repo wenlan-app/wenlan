@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { House, ListChecks, PuzzlePiece, Stack, X } from "@phosphor-icons/react";
+import { CaretDown, CaretRight, House, ListChecks, PuzzlePiece, Stack, X } from "@phosphor-icons/react";
 import { TopicIcon } from "../entities/TopicIcon";
 import type { GlobalNavigation } from "./viewState";
 import { SpaceMark } from "./SpaceMark";
@@ -21,9 +21,11 @@ export type RecentNavigationPage = {
  *  under the rows on an ordinary window and still reads at a glance; on a
  *  short window the left side scrolls. */
 export const SIDEBAR_RECENT_LISTED = 8;
+export const NEW_SIDEBAR_ORDER = ["activity", "pages", "rules", "skills"] as const;
 
 type PrimaryNavigationLabels = {
   readonly entities: string;
+  readonly activity?: string;
   readonly graph: string;
   readonly home: string;
   readonly navigation: string;
@@ -41,7 +43,7 @@ type PrimaryNavigationLabels = {
 };
 
 type PrimaryNavigationProps = {
-  readonly active: GlobalNavigation | null;
+  readonly active: GlobalNavigation | "activity" | null;
   readonly compact?: boolean;
   readonly labels: PrimaryNavigationLabels;
   readonly onNavigateEntities?: () => void;
@@ -63,6 +65,11 @@ type PrimaryNavigationProps = {
   readonly onOpenPinnedPage?: (id: string) => void;
   readonly onUnpinPage?: (id: string) => void;
   readonly onMovePinnedPage?: (id: string, beforeId: string | null) => void;
+  readonly newSidebar?: boolean;
+  readonly onNavigateActivity?: () => void;
+  readonly activityNeedsYou?: boolean;
+  readonly spacesSection?: ReactNode;
+  readonly pageChange?: (pageId: string) => ReactNode;
 };
 
 type NavButtonProps = {
@@ -118,9 +125,22 @@ export function PrimaryNavigation({
   onOpenPinnedPage,
   onUnpinPage,
   onMovePinnedPage,
+  newSidebar = false,
+  onNavigateActivity,
+  activityNeedsYou = false,
+  spacesSection,
+  pageChange,
 }: PrimaryNavigationProps) {
   const [draggedPin, setDraggedPin] = useState<string | null>(null);
+  const [starredOpen, setStarredOpen] = useState(true);
   const options = {
+    activity: {
+      icon: <span className="notes-new-sidebar-activity-icon">
+        <ListChecks aria-hidden="true" size={16} />
+        {activityNeedsYou && <i aria-hidden="true" />}
+      </span>,
+      onClick: onNavigateActivity,
+    },
     home: { icon: homeIcon, onClick: onNavigateHome },
     pages: { icon: pageIcon, onClick: onNavigatePages },
     skills: { icon: skillIcon, onClick: onNavigateSkills },
@@ -129,15 +149,14 @@ export function PrimaryNavigation({
     graph: { icon: graphIcon, onClick: onNavigateGraph },
     entities: { icon: entityIcon, onClick: onNavigateEntities },
   };
-  // The same rows in the same order, always: nothing is nested under a row
-  // and nothing folds (UX-FIND-4). A section opens its list in the main
-  // area. Graph appears only where it can open (not for a team member on
-  // the web); topics have no row.
-  const destinations = NAVIGATION_DESTINATION_ORDER
-    // No Home row where there is no home (UX-HOME-8).
-    .filter((key) => key !== "entities" && (key !== "home" || onNavigateHome !== undefined))
-    .map((key) => ({ key, label: key === "skills" ? labels.plugins : labels[key], ...options[key] }));
-  const recent = compact ? [] : recentPages.slice(0, SIDEBAR_RECENT_LISTED);
+  const destinations = newSidebar
+    ? NEW_SIDEBAR_ORDER.map(key => ({ key, label: labels[key] ?? "", ...options[key] }))
+    : NAVIGATION_DESTINATION_ORDER
+      .filter((key) => key !== "entities" && (key !== "home" || onNavigateHome !== undefined))
+      .map((key) => ({ key, label: key === "skills" ? labels.plugins : labels[key], ...options[key] }));
+  const recent = compact ? [] : newSidebar
+    ? recentPages.filter(page => (page.kind ?? "page") === "page" && !pinnedPages.some(pin => pin.id === page.id)).slice(0, 3)
+    : recentPages.slice(0, SIDEBAR_RECENT_LISTED);
   const sectionLabel: Record<PageSection | "spaces", string> = { docs: labels.pages, skills: labels.skills, rules: labels.rules, spaces: labels.spaces };
   const sectionIcon: Record<PageSection | "spaces", ReactNode> = {
     docs: pageIcon,
@@ -146,15 +165,24 @@ export function PrimaryNavigation({
     spaces: <SpaceMark active={false} inheritColor />,
   };
 
+  const starredHeading = (
+    <button className="notes-rail-heading notes-starred-toggle" aria-expanded={starredOpen}
+      onClick={() => setStarredOpen(!starredOpen)} type="button">
+      {labels.pinned}
+      {starredOpen ? <CaretDown aria-hidden="true" /> : <CaretRight aria-hidden="true" />}
+    </button>
+  );
+
   return (
-    <nav aria-label={labels.navigation} className={`notes-rail-nav${compact ? " notes-rail-nav--icons" : " notes-rail-nav--labels"}`}>
+    <nav aria-label={labels.navigation} className={`notes-rail-nav${newSidebar ? " notes-rail-nav--new" : ""}${compact ? " notes-rail-nav--icons" : " notes-rail-nav--labels"}`}>
       {destinations.map((destination) => (
-        <NavButton active={active === destination.key} compact={compact} icon={destination.icon} key={destination.key} label={destination.label} onClick={destination.onClick} />
+        <NavButton active={active === destination.key && !(newSidebar && activePinnedPageId)}
+          compact={compact} icon={destination.icon} key={destination.key} label={destination.label} onClick={destination.onClick} />
       ))}
-      {onOpenPinnedPage && pinnedPages.length > 0 && (
+      {onOpenPinnedPage && (!newSidebar || !compact) && pinnedPages.length > 0 && (
         <div aria-label={labels.pinned} className="notes-pinned-pages" role="group">
-          {!compact && labels.pinned && <p aria-hidden="true" className="notes-rail-heading">{labels.pinned}</p>}
-          {pinnedPages.map((page) => (
+          {newSidebar ? starredHeading : !compact && labels.pinned && <p aria-hidden="true" className="notes-rail-heading">{labels.pinned}</p>}
+          {(!newSidebar || starredOpen) && pinnedPages.map((page) => (
             <div
               className="notes-pinned-page"
               data-dragging={draggedPin === page.id ? "true" : undefined}
@@ -175,7 +203,7 @@ export function PrimaryNavigation({
                 className={compact ? "notes-rail-button" : "notes-primary-link"}
                 data-active={activePinnedPageId === page.id ? "true" : undefined}
                 onClick={() => onOpenPinnedPage(page.id)}
-                title={compact ? page.title : undefined}
+                title={compact || newSidebar ? page.title : undefined}
                 type="button"
               >
                 {compact && (
@@ -184,6 +212,7 @@ export function PrimaryNavigation({
                   </span>
                 )}
                 {!compact && <span className="notes-pinned-page-title">{page.title}</span>}
+                {newSidebar && pageChange?.(page.id)}
               </button>
               {!compact && onUnpinPage && labels.unpin && (
                 <button
@@ -209,7 +238,7 @@ export function PrimaryNavigation({
             return <button
               aria-current={current ? "page" : undefined}
               aria-label={page.title}
-              aria-description={sectionLabel[page.section]}
+              aria-description={newSidebar ? undefined : sectionLabel[page.section]}
               className="notes-primary-link notes-recent-page"
               data-active={current ? "true" : undefined}
               data-section={page.section}
@@ -218,12 +247,14 @@ export function PrimaryNavigation({
               title={page.title}
               type="button"
             >
-              <span aria-hidden="true" className="notes-navigation-glyph">{sectionIcon[page.section]}</span>
+              {!newSidebar && <span aria-hidden="true" className="notes-navigation-glyph">{sectionIcon[page.section]}</span>}
               <span className="notes-pinned-page-title">{page.title}</span>
+              {newSidebar && pageChange?.(page.id)}
             </button>;
           })}
         </div>
       )}
+      {newSidebar && spacesSection}
     </nav>
   );
 }

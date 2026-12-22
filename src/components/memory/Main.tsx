@@ -1154,6 +1154,7 @@ export default function Main({
   // What you're working on: the home list, matched here by title. An
   // experiment: while it is off, search shows no things either.
   const [thingsOn] = useExperiment("things");
+  const [newSidebarOn] = useExperiment("new-sidebar");
   const { data: allThings = [] } = useQuery({
     queryKey: THINGS_QUERY_KEY,
     queryFn: listThings,
@@ -1851,7 +1852,7 @@ export default function Main({
           />
         ) : view.kind === "connect-agent" ? null : (
           <Sidebar
-            activeNavigation={activeNavigation}
+            activeNavigation={view.kind === "activity" ? "activity" : activeNavigation}
             hidden={sidebarCollapsed}
             mode={effectiveSidebar.mode}
             onEntityClick={handleEntityClick}
@@ -1869,18 +1870,44 @@ export default function Main({
             onNavigateRules={() => navigateSection("rules")}
             onOpenSkill={openSkillTile}
             onOpenRule={openRuleTile}
-            onOpenPinnedPage={teamSide ? undefined : (pageId) => navigateTo({ kind: "page", pageId })}
+            onOpenPinnedPage={teamSide && !(newSidebarOn && !web) ? undefined : (pageId) => navigateTo({ kind: "page", pageId })}
             onOpenSpace={(spaceId, spaceName) => navigateTo({ kind: "space", spaceId, spaceName })}
             activePageId={view.kind === "page" ? view.pageId : null}
+            activeSpaceId={view.kind === "space" ? view.spaceId : null}
             activeRecentTile={view.kind === "skill-tile" ? { kind: "skill", id: view.name } : view.kind === "rule-tile" ? { kind: "rule", id: view.key } : null}
             // The graph and topics read the whole library, so a team's side
             // leaves them out.
             onNavigateEntities={teamSide ? undefined : () => navigateTo({ kind: "entities" })}
             onNavigateGraph={teamSide ? undefined : () => navigateTo({ kind: "graph" })}
             onNavigateSpaces={navigateSpaces}
+            newSidebar={newSidebarOn && (!web || !teamSide)}
+            onCreatePage={() => {
+              if (view.kind === "team-page") { toast.error(t("sidebar.cannotCreateInTeam")); return; }
+              if (exampleWiki) { showExampleWikiReadOnly(); return; }
+              const currentPage = view.kind === "page" ? pagesOnSide.find((page) => page.id === view.pageId) : undefined;
+              if (view.kind === "page" && !currentPage) { toast.error(t("sidebar.cannotCreateFromPage")); return; }
+              const currentPageSpace = currentPage?.space;
+              const currentSpace = view.kind === "space" ? view.spaceName
+                : view.kind === "page" ? currentPageSpace ?? null
+                  : view.kind === "page-draft" ? view.space : null;
+              if (!teamSide && currentSpace && !scope.inScope(currentSpace)) { toast.error(t("sidebar.cannotCreateInCurrentSpace")); return; }
+              if (teamSide && currentSpace && !scope.teamWritable.includes(currentSpace)) { toast.error(t("sidebar.cannotCreateInTeam")); return; }
+              const createSpace = teamSide
+                ? currentSpace ?? scope.teamWritable[0] ?? null
+                : currentSpace && scope.inScope(currentSpace) ? currentSpace : null;
+              if (teamSide && createSpace === null) { toast.error(t("sidebar.cannotCreateInTeam")); return; }
+              navigateTo({
+                kind: "page-draft",
+                space: createSpace,
+                folderPath: wikiInventoryMode === "folders" ? creationFolderPath ?? undefined : undefined,
+                inventoryScope: wikiInventoryMode === "folders" && (view.kind === "pages" || view.kind === "page" || view.kind === "page-draft")
+                  ? view.inventoryScope : undefined,
+              });
+            }}
             switcher={web ? undefined : (compact) => (
               <ScopeSwitcher
                 compact={compact}
+                titled={newSidebarOn}
                 onSwitched={() => navigateTo({ kind: "home" })}
                 onJoined={(teamKey) => { scope.setScope(teamKey); navigateTo({ kind: "home" }); }}
               />
@@ -2012,6 +2039,8 @@ export default function Main({
                 onCreationFolderPathChange={setWikiCreationFolderPath}
                 onOpenTeamPage={(teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId })}
                 onAddSource={() => navigateTo({ kind: "sources" })}
+                onOpenGraph={newSidebarOn && !teamAccess.member && scope.teamData?.ready && !scope.teamData.hasTeams
+                  ? () => navigateTo({ kind: "graph" }) : undefined}
                 onBrowseArchived={noHome ? () => {
                   setWikiInventoryMode("archived");
                   setWikiDirectoryOpenRequest(request => request + 1);

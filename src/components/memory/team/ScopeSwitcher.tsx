@@ -13,14 +13,16 @@ import "./scope-switcher.css";
 
 function Mark({ name }: { readonly name: string | null }) {
   return (
-    <span className="scope-mark" aria-hidden="true">
+    <span className="scope-mark" data-team={name === null ? undefined : "true"} aria-hidden="true">
       {name === null ? <LockSimple size={12} weight="bold" /> : [...name.trim()][0]?.toUpperCase() ?? "?"}
     </span>
   );
 }
 
-export function ScopeSwitcher({ compact = false, onSwitched, onJoined }: {
+export function ScopeSwitcher({ compact = false, titled = false, onSwitched, onJoined }: {
   readonly compact?: boolean;
+  /** The new sidebar: a long name is cut, so its full name shows on hover. */
+  readonly titled?: boolean;
   /** After picking a side: the shell opens that side's home. */
   readonly onSwitched: () => void;
   /** After joining a team from here, with its key. */
@@ -77,7 +79,7 @@ export function ScopeSwitcher({ compact = false, onSwitched, onJoined }: {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={t("team.scope.switchLabel", { current: currentName })}
-        title={compact ? currentName : undefined}
+        title={compact || titled ? currentName : undefined}
         onClick={() => setOpen(!open)}
       >
         <Mark name={current ? currentName : null} />

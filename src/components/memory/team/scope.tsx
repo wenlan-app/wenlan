@@ -11,6 +11,7 @@ import { useShares } from "../sharing/sharing";
 import { useTeamMemberships, useTeamStatus } from "../sharing/team";
 import { spacesOfTeam, teamGroups, type TeamGroup } from "./TeamPage";
 import { isWebBuild } from "../../../web/runtime";
+import type { SharedStatus } from "../../../lib/tauri";
 
 export { spacesOfTeam };
 
@@ -18,6 +19,8 @@ const STORAGE_KEY = "wenlan-scope";
 const PRIVATE = "private";
 
 export type ScopeState = {
+  /** The library's teams, even on the web where there is no side switch. */
+  readonly teamData?: { ready: boolean; hasTeams: boolean; shares: readonly SharedStatus[] | undefined };
   /** The teams this computer is on; none hides the switch. */
   readonly teams: readonly TeamGroup[];
   /** The team shown, or null for Private. */
@@ -74,7 +77,10 @@ export function useScopeState(): ScopeState {
     if (team.hosted) return spacesOfTeam(team, hostedSpaces);
     return team.shares.filter((share) => !share.read_only).map((share) => share.target);
   }, [team, hostedSpaces]);
-  return { teams, team, setScope, teamSpaces, inScope, teamWritable };
+  const ready = shares.isSuccess && (__WENLAN_REVIEW__ || (status.isSuccess && memberships.isSuccess));
+  const teamData = useMemo(() => ({ ready, hasTeams: teams.length > 0, shares: shares.data }),
+    [ready, teams.length, shares.data]);
+  return { teams, team, setScope, teamSpaces, inScope, teamWritable, teamData };
 }
 
 const everything: ScopeState = {
@@ -92,7 +98,8 @@ const everything: ScopeState = {
  *  search would find nothing. */
 export function useShownScope(): ScopeState {
   const sides = useScopeState();
-  return isWebBuild() ? everything : sides;
+  const webScope = useMemo(() => ({ ...everything, teamData: sides.teamData }), [sides.teamData]);
+  return isWebBuild() ? webScope : sides;
 }
 
 const ScopeContext = createContext<ScopeState>(everything);
