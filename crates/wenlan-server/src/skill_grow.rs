@@ -3977,7 +3977,7 @@ async fn take_out_lines_gone_from_page(
         applied::apply_by_wenlan_with(
             generated,
             applied::AutoRequest {
-                caller: wenlan_core::rule_auto::AutoCaller::SpaceNight,
+                caller: wenlan_core::rule_auto::AutoCaller::PageDropped,
                 target: wenlan_core::rule_auto::AutoTarget::Shared,
                 op: wenlan_core::rule_auto::AutoOp::Remove,
                 lines,
@@ -4006,6 +4006,7 @@ fn gone_from_page(
         .filter(|(_, origin)| {
             origin.location.page_id.as_deref() == Some(page_id)
                 && origin.confirmer == "wenlan"
+                && origin.author.is_none()
                 && !origin.rule_id.is_empty()
                 && !content.contains(&format!("<!-- wenlan-rule:{} -->", origin.rule_id))
         })
@@ -4164,8 +4165,6 @@ async fn process_space(
                 })
                 .collect();
             updated = write_maintained_rules_page(db, page_root, &mut state, &lines).await?;
-            // Every night, also for a line an earlier night dropped.
-            take_out_lines_gone_from_page(db, page_root, &state).await;
             if updated || !passing.is_empty() {
                 apply_space_lines_by_wenlan(db, page_root, &state).await;
             }
@@ -4485,6 +4484,14 @@ async fn refresh_unlocked(
         }
         report.spaces_considered += 1;
         let previous = states.get(&space.id).cloned();
+        // Every night, before anything can skip this Space: a line an
+        // earlier night took off its page stops reaching the tools too.
+        if let Some(state) = previous
+            .as_ref()
+            .filter(|state| state.status == SpaceRulesStatus::Accepted)
+        {
+            take_out_lines_gone_from_page(&db, page_root.as_deref(), state).await;
+        }
         if previous.as_ref().is_some_and(|state| {
             matches!(
                 state.status,

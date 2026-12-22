@@ -1407,6 +1407,14 @@ pub(crate) fn applied_changes_text(
                 AppliedChangeKind::Added => {
                     format!("{} {rules} added from the person's pages", line.count)
                 }
+                AppliedChangeKind::TakenOut
+                    if line.from == wenlan_types::rulesync::AppliedChangeFrom::PageDropped =>
+                {
+                    format!(
+                        "Wenlan stopped sending {} {rules} no longer on the person's pages",
+                        line.count
+                    )
+                }
                 AppliedChangeKind::TakenOut => {
                     format!(
                         "Wenlan stopped sending {} {rules} an AI wrote without the person's say-so",

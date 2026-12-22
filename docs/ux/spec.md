@@ -4583,9 +4583,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   A sentence nobody can name the writer of does not count as theirs. A
   preference matched to the person's own words, or a line the person wrote,
   saved or edited, passes at once. Confirming an AI-written preference does
-  not make its wording the person's own; it remains a separate proposal. Qi-Xuan chose "Yes, only my own words", 2026-12-11. Wenlan adds a passing line and takes out one that fails, and takes out a
-  line it sent once that line is gone from its page (each night, with the same
-  Undo), and records
+  not make its wording the person's own; it remains a separate proposal. Qi-Xuan chose "Yes, only my own words", 2026-12-11. Wenlan adds a passing line and takes out one that fails, and each night takes
+  out a line it sent once that line is gone from its page, said as "Wenlan
+  stopped sending 2 rules no longer on your pages · Undo" (its own line, not
+  merged with the words line below), and records
   it as done by Wenlan, never as the person's. One quiet line above the Rules
   list says what happened in plain words: "3 rules added from your pages · Undo"
   or "Wenlan stopped sending 2 rules that weren't your own words · Undo".

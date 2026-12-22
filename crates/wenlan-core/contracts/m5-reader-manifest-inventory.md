@@ -2065,7 +2065,7 @@ carrying the authority of agreement.
 | `server/skill_grow.rs::refresh_with` | `private` | no | no | `server/skill_grow.rs::handle_refresh`, `server/skill_grow.rs::run_nightly_if_due` | `server/skill_grow.rs::refresh_unlocked` |
 | `server/skill_grow.rs::settle_waiting_spaces` | `private` | no | no | `server/skill_grow.rs::handle_accept_space_rules` | `server/skill_grow.rs::accept_unseen_space` |
 | `server/skill_grow.rs::source_line_is_eligible` | `private` | no | no | `server/skill_grow.rs::eligible_lines` | `core/db.rs::get_page` |
-| `server/skill_grow.rs::take_out_lines_gone_from_page` | `private` | no | no | `server/skill_grow.rs::process_space` | `core/db.rs::get_page` |
+| `server/skill_grow.rs::take_out_lines_gone_from_page` | `private` | no | no | `server/skill_grow.rs::refresh_unlocked` | `core/db.rs::get_page` |
 | `server/skill_grow.rs::write_maintained_rules_page` | `private` | no | no | `server/skill_grow.rs::process_space` | `core/db.rs::get_page`, `core/db.rs::try_update_page_content_with_changelog_at_version_and_basis` |
 | `server/skill_grow/page_rules.rs::pending_space_rules` | `pub(super)` | no | no | `server/skill_grow.rs::handle_accept_space_rules` | `core/db.rs::get_page` |
 | `server/skill_grow/page_rules.rs::projected_rules` | `pub(super)` | no | no | `server/skill_grow.rs::handle_read_rules`, `server/skill_grow.rs::sync_rules_files` | `core/db.rs::get_page` |

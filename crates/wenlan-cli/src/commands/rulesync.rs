@@ -1754,6 +1754,11 @@ pub(super) fn applied_result_line(line: &AppliedChangeLine) -> String {
             if line.count == 1 { "waits" } else { "wait" }
         ),
         (AppliedChangeKind::Added, _) => format!("{rules} added from your pages"),
+        (AppliedChangeKind::TakenOut, _)
+            if line.from == wenlan_types::rulesync::AppliedChangeFrom::PageDropped =>
+        {
+            format!("Wenlan stopped sending {rules} no longer on your pages")
+        }
         (AppliedChangeKind::TakenOut, _) => {
             let were = if line.count == 1 {
                 "that wasn't"
@@ -4467,6 +4472,15 @@ mod tests {
             "{with_texts}"
         );
         assert!(out.contains("rules review abc123 undo"), "{out}");
+        // A line gone from its page says so, not that the words weren't theirs.
+        let dropped = applied_for_a_person(&[AppliedChangeLine {
+            from: wenlan_types::rulesync::AppliedChangeFrom::PageDropped,
+            ..line(AppliedChangeKind::TakenOut, 2, false)
+        }]);
+        assert!(
+            dropped.contains("Wenlan stopped sending 2 rules no longer on your pages."),
+            "{dropped}"
+        );
         // A change that waits for a tool's file review says what the web app says, with its Undo.
         let waiting = applied_for_a_person(&[line(AppliedChangeKind::Added, 3, true)]);
         assert!(

@@ -1295,6 +1295,7 @@ fn from_of(change: &AutoChange) -> AppliedChangeFrom {
             AppliedChangeFrom::WeeklyLessons
         }
         (AutoCaller::WeeklyRetro, _) => AppliedChangeFrom::WeeklyPreferences,
+        (AutoCaller::PageDropped, _) => AppliedChangeFrom::PageDropped,
         _ => AppliedChangeFrom::Pages,
     }
 }

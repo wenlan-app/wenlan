@@ -20,6 +20,7 @@ function appliedKey(line: AppliedChangeLine) {
   if (line.kind === "changed") return line.by ? "rulesSetup.need.appliedChanged" as const : "rulesSetup.need.appliedChangedUnnamed" as const;
   if (line.from === "weekly_preferences") return "rulesSetup.need.appliedAddedWeekly" as const;
   if (line.from === "weekly_lessons") return "rulesSetup.need.appliedAddedWeeklyLessons" as const;
+  if (line.kind === "taken_out" && line.from === "page_dropped") return "rulesSetup.need.appliedTakenOutDropped" as const;
   return line.kind === "added" ? "rulesSetup.need.appliedAdded" as const : "rulesSetup.need.appliedTakenOut" as const;
 }
 

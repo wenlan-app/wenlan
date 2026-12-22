@@ -71,6 +71,15 @@ class ProductInventoryTest(unittest.TestCase):
         self.assertEqual(status, pc.NOT_YET)
         self.assertIn("1 shared rule line(s)", summary)
         self.assertIn("  gone from its page: Page rule", proof)
+        # A bullet the person wrote on the page is theirs, with no mark.
+        hand = {"author": "person", "proposer": "Wenlan pages", "confirmer": "person", "layer": shared,
+                "pages": [{"location": {"page_id": "p1", "line": 4}, "rule_id": "h1"}]}
+        self.rules = {"text": "Hand rule\nMy rule\n", "origins": [hand, mine]}
+        self.assertEqual(pc.rules_from_you(self)[0], pc.TRUE)
+        # A page that can't be read is unchecked, not gone.
+        self.rules = {"text": "Page rule\nMy rule\n", "origins": [from_page, mine]}
+        self.page = {}
+        self.assertEqual(pc.rules_from_you(self)[0], pc.UNCHECKED)
         pref = dict(from_page, pages=[{"location": {"page_id": None, "line": 1}, "rule_id": "preference:m"}])
         self.rules = {"text": "Pref\nMy rule\n", "origins": [pref, mine]}
         self.assertEqual(pc.rules_from_you(self)[0], pc.PARTLY)

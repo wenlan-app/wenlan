@@ -434,11 +434,13 @@ def rules_from_you(s):
     origins = data.get("origins") or []
     if not isinstance(origins, list) or len(origins) != len(lines):
         return UNCHECKED, "Wenlan gave no origin for each rule line.", []
-    orphaned, preferences, checked = [], [], 0
+    orphaned, preferences, unread, checked = [], [], [], 0
     pages = {}
     for i in rules:
         origin = origins[i] or {}
-        if not page_made(origin):
+        # Only lines Wenlan itself sent: a bullet the person wrote on a rules
+        # page is theirs, carries an author, and has no mark of Wenlan's.
+        if origin.get("confirmer") != "wenlan" or origin.get("author"):
             continue
         for page in origin.get("pages") or [{}]:
             page_id = ((page.get("location") or {}).get("page_id"))
@@ -448,9 +450,12 @@ def rules_from_you(s):
             if page_id not in pages:
                 try:
                     read, _ = s.cli_json("tool", "call", "read_page", "page_id=%s" % page_id)
-                    pages[page_id] = ((read or {}).get("page") or {}).get("content") or ""
+                    pages[page_id] = ((read or {}).get("page") or {}).get("content")
                 except RuntimeError:
-                    pages[page_id] = ""
+                    pages[page_id] = None
+            if not isinstance(pages[page_id], str):
+                unread.append(i)
+                break
             checked += 1
             if "<!-- wenlan-rule:%s -->" % page.get("rule_id") not in pages[page_id]:
                 orphaned.append(i)
@@ -461,9 +466,13 @@ def rules_from_you(s):
     proof += ["  gone from its page: %s" % lines[i].strip()[:80] for i in orphaned[:5]]
     if not rules:
         return UNCHECKED, "There are no shared rule lines here to check.", proof
+    if unread:
+        proof.append("%d line(s) whose page could not be read" % len(unread))
     if orphaned:
         return NOT_YET, ("%d shared rule line(s) Wenlan sent from a page are no longer on that page, "
                          "but still reach your tools." % len(orphaned)), proof
+    if unread:
+        return UNCHECKED, "%d page(s) behind lines Wenlan sent could not be read." % len(unread), proof
     if preferences:
         return PARTLY, ("Every line Wenlan sent from a page is still on it; %d sent from a preference "
                         "could not be checked." % len(preferences)), proof

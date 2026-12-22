@@ -100,6 +100,9 @@ pub enum AutoCaller {
     WeeklyRetro,
     /// An AI tool the person uses proposed it.
     AiTool,
+    /// The night's upkeep took a line Wenlan sent off its Space's page, so it
+    /// stops reaching the tools too.
+    PageDropped,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
