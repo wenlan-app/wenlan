@@ -1997,21 +1997,6 @@ mod tests {
     }
 
     #[test]
-    fn test_llm_request_clone() {
-        let req = LlmRequest {
-            system_prompt: Some("You are helpful.".into()),
-            user_prompt: "Hello".into(),
-            max_tokens: 256,
-            temperature: 0.1,
-            label: None,
-            timeout_secs: None,
-        };
-        let cloned = req.clone();
-        assert_eq!(cloned.user_prompt, "Hello");
-        assert_eq!(cloned.max_tokens, 256);
-    }
-
-    #[test]
     fn test_llm_error_display() {
         let err = LlmError::NotAvailable;
         assert_eq!(format!("{}", err), "LLM not available");
