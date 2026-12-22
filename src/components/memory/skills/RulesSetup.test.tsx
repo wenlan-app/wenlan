@@ -1945,6 +1945,9 @@ describe("plain rules setup diff", () => {
     expect(text("Reads /Users/sam/a/x/spec.md first.", "Reads /Users/sam/b/x/spec.md first.")).toBe("Reads ~/a/x/spec.md first. → Reads ~/b/x/spec.md first.");
     expect(text("Reads .claude/a.md.", "Reads C:\\Users\\sam\\a.md, /Users/sam. and /home/sam/x for React/Vue/Next.js, /home/login too."))
       .toBe("Reads .claude/a.md. → Reads ~\\a.md, ~. and ~/x for React/Vue/Next.js, /home/login too.");
+    // Quotes YAML needs are not the person's words: only the real change shows.
+    expect(text("Say \"fix it\"", '"Say \\"fix it\\": now"')).toBe('Say "fix it" → Say "fix it": now');
+    expect(text("Fix it", '"Fix it"')).toBeUndefined();
   });
 
   it("reads a changed description as old → new", () => {

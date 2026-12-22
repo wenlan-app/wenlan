@@ -158,6 +158,13 @@ export function isExactCodeRow(text: string, rows: readonly (Row | PlainRow)[], 
   return false;
 }
 
+/** A front matter value without its YAML quotes and their escapes. */
+function yamlText(value: string): string {
+  if (/^'.*'$/u.test(value)) return value.slice(1, -1).replace(/''/gu, "'");
+  if (!/^".*"$/u.test(value)) return value;
+  try { return String(JSON.parse(value)); } catch { return value.slice(1, -1); }
+}
+
 /** A description's text: the line's own value, or for a block scalar (`>-`) the indented
  *  lines after it. `rows` starts at the `description:` row (or holds the whole front matter). */
 function descriptionOf(rows: readonly Row[], value: string | undefined): string | undefined {
@@ -183,7 +190,7 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
     if (!fileRows.length || fileRows.some((row) => row.change === "added")) continue;
     removedFiles.add(file);
     const field = (key: string) => fileRows.filter((row) => row.meta)
-      .map((row) => new RegExp(`^${key}:\\s*["']?(.*?)["']?\\s*$`, "iu").exec(row.text.trim())?.[1]).find(Boolean);
+      .map((row) => yamlText(new RegExp(`^${key}:\\s*(.*)$`, "iu").exec(row.text.trim())?.[1] ?? "")).find(Boolean);
     const name = field("name") ?? file.replace(/^.*[\\/]/u, "").replace(/\.md$/iu, "");
     const what = descriptionOf(fileRows.filter((row) => row.meta), field("description"));
     const label = name.toLowerCase() === "skill" ? file.replace(/[\\/]SKILL\.md$/iu, "").replace(/^.*[\\/]/u, "") : name;
@@ -198,8 +205,8 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
     if (row.file !== undefined && removedFiles.has(row.file)) continue;
     const raw = row.text.trim();
     if (row.meta) {
-      const descriptionLine = /^description:\s*["']?(.*?)["']?\s*$/iu.exec(raw);
-      const value = descriptionLine?.[1] && descriptionOf(all.slice(at).filter((next) => next.meta && next.change === row.change && next.file === row.file), descriptionLine[1]);
+      const line = yamlText(/^description:\s*(.*)$/iu.exec(raw)?.[1] ?? "");
+      const value = line && descriptionOf(all.slice(at).filter((next) => next.meta && next.change === row.change && next.file === row.file), line);
       if (value) {
         if (row.change === "added") description = value.trim();
         else oldDescription = value.trim();
