@@ -4776,7 +4776,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   answered with at least one Accept. Accept all is the person's own yes for
   every Space shown. An ask from an AI tool names no tool brand ("An AI tool
   suggests 1 change to your shared rules"); the tools it reaches are named under
-  it. The same proposal made twice is one row, and an answer covers both. A change
+  it, and "other text changed" when it also edits text the count leaves out. The
+  same proposal made twice is one row, and an answer covers both. A change
   that waits for a tool's rule file shows Undo like one that went through. On a
   phone the filter chips wrap onto more lines; none is cut off. An AI tool's
   waiting skill has Update in all tools or Use in all tools, See changes, and
@@ -4793,6 +4794,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Tests `UX-SKILL-55: an AI tool's waiting skill is answered on its row, without opening it`,
   `UX-SKILL-55: a skill made from an older version can only be left out, and the row says why`,
   `UX-SKILL-55: a yes turned off as outdated stays off while it is checked again`,
+  `UX-SKILL-55: a rule card says when plain text changed too, beside the rules it counts`,
   `UX-SKILL-55: rule counts and de-duplication` (`rulesCount.test.tsx`),
   `UX-SKILL-55: the same proposal made twice is one row, and No leaves both out`,
   `UX-SKILL-55: No on the Spaces card leaves every Space's new rules out`,

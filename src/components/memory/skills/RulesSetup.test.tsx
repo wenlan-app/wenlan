@@ -8,7 +8,7 @@ import { i18n } from "../../../i18n";
 import { resources } from "../../../i18n/resources";
 import type { PullbackAction, PullbackCard, RulesAdoptionPlan, RulesReviewList, RulesSetupStatus } from "../../../lib/tauri";
 import { plainRulesSetupDiff, RulesSetupDiff, RulesSetupDiffArea, wordChanges } from "./RulesSetupDiff";
-import { RulesSetupReviews } from "./RulesSetupReviews";
+import { planParts, RulesSetupReviews } from "./RulesSetupReviews";
 import { rulesSetupDiffParts, rulesSetupNotice, skillSummary, toolList } from "./rulesSetupText";
 import { RulesSetupSettings } from "./RulesSetupSettings";
 import { useRulesSetupReview } from "./useRulesSetup";
@@ -118,11 +118,11 @@ it("shows a proposed personal rule with its proposer and diff in To review", asy
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  const row = await needRow("An AI tool suggests new rules");
+  const row = await needRow("An AI tool suggests rule changes");
   expect(await screen.findByText("1 needs you")).toBeInTheDocument();
   expect(screen.queryByRole("article")).toBeNull();
   await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
-  const card = await screen.findByRole("article", { name: "An AI tool suggests new rules" });
+  const card = await screen.findByRole("article", { name: "An AI tool suggests rule changes" });
   // The row's title names who proposed it; the details don't repeat it.
   expect(card).not.toHaveTextContent("Proposed by");
   expect(card).toHaveTextContent("After");
@@ -177,6 +177,31 @@ it("UX-SKILL-6: offers the page-rule diff and applies it with one confirmation",
   await waitFor(() => expect(screen.queryByRole("article", { name: /Move 1 rule/ })).toBeNull());
 });
 
+it("UX-SKILL-55: a rule card says when plain text changed too, beside the rules it counts", () => {
+  const parts = (body: string) => planParts(i18n.t, "en", { id: "p", blocked_tools: [], unmanaged_tools: [], changes: [
+    { layer: { kind: "tool", tool: "geminicli" }, diff: `--- a\n+++ b\n@@ -1,3 +1,3 @@\n${body}\n` }] } as never);
+  expect(parts("-- One.\n-- Two.\n+Reply in my language.")).toEqual(["Gemini CLI only: 2 removed, other text changed"]);
+  expect(parts("+- One.\n+- Two\n+goes on.")).toEqual(["Gemini CLI only: 2 added"]);
+  expect(parts("+- One.\n+\n+Never ask first.")).toEqual(["Gemini CLI only: 1 added, other text changed"]);
+  // A wrapped line changed under a rule that did not: the diff does not show that rule.
+  expect(parts("-- Two.\n@@ -9,1 +8,1 @@\n-  ask first.\n+  never ask first.")).toEqual(["Gemini CLI only: 1 removed, other text changed"]);
+  expect(parts("-Before\n+After")).toEqual(["Gemini CLI only: changed"]);
+});
+
+it("UX-SKILL-55: a title that counts the shared rules leaves changed plain text to the line under it", async () => {
+  const item = (id: string, body: string) => ({ id, kind: "personal_plan", answers: [], plan: {
+    id, proposer: "codex", changes: [{ layer: { kind: "shared" }, affected_tools: [], diff: `--- a\n+++ b\n@@ -1,2 +1,2 @@\n${body}\n` }], blocked_tools: [], unmanaged_tools: [] } });
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return status;
+    if (command === "rules_setup_review_list") return { items: [item("a", "-- One.\n+Never ask first."), item("b", "+- Two.")], review_tools: {} };
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  const rows = await screen.findAllByText("An AI tool suggests 1 change to your shared rules");
+  expect(rows).toHaveLength(2);
+  expect(screen.getAllByText(/other text changed/u).map((line) => line.textContent)).toEqual(["Shared rules: 1 removed, other text changed"]);
+});
+
 it("an AI-proposed rule change says what Apply does and goes away on No", async () => {
   const plan = {
     id: "ai-plan", kind: "personal_plan", answers: [], plan: {
@@ -192,17 +217,17 @@ it("an AI-proposed rule change says what Apply does and goes away on No", async 
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  const row = await needRow("An AI tool suggests new rules");
+  const row = await needRow("An AI tool suggests rule changes");
   // Closed, the row names the tools Apply updates.
   expect(row).toHaveTextContent("Updates Claude Code and Codex");
   await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
-  const card = await screen.findByRole("article", { name: "An AI tool suggests new rules" });
+  const card = await screen.findByRole("article", { name: "An AI tool suggests rule changes" });
   expect(card).toHaveTextContent("Reply in my language.");
   expect(card).not.toHaveTextContent("Proposed by Codex");
   await userEvent.click(within(row).getByRole("button", { name: "No" }));
   expect(mock).toHaveBeenCalledWith("rules_setup_decline_page_merge", { planId: "ai-plan" });
   expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
-  await waitFor(() => expect(screen.queryByRole("article", { name: "An AI tool suggests new rules" })).toBeNull());
+  await waitFor(() => expect(screen.queryByRole("article", { name: "An AI tool suggests rule changes" })).toBeNull());
 });
 
 it.each([
@@ -646,12 +671,12 @@ it("ux_skill_36_a_web_suggestion_card_names_the_app_and_shows_the_whole_change",
     return undefined;
   });
   mount(<RulesSetupSettings />);
-  const row = await needRow("An AI tool suggests new rules");
+  const row = await needRow("An AI tool suggests rule changes");
   // The tools Apply updates, by name on the closed row, never "every AI tool".
   expect(row).toHaveTextContent("Updates Claude Code, Codex, and Cursor");
   expect(row).not.toHaveTextContent(/every AI tool/u);
   await userEvent.click(within(row).getByRole("button", { name: "See changes" }));
-  const card = await screen.findByRole("article", { name: "An AI tool suggests new rules" });
+  const card = await screen.findByRole("article", { name: "An AI tool suggests rule changes" });
   expect(card).toHaveTextContent("Wenlan also changed since Muse last read it.");
   // The whole change shows, never a shortened one.
   expect(card).toHaveTextContent("Rule line 1.");
