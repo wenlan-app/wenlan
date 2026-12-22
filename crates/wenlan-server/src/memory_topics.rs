@@ -3,7 +3,7 @@
 //! itself, or by hand; memories that come later are filed into the topics
 //! already there.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -110,7 +110,16 @@ pub async fn handle_sort_topics(
         (db, state.topic_sorts.clone())
     };
     let rows = db.ai_memory_ledger().await?;
-    let mut projects = memories_by_project(&db, rows).await?;
+    let (mut projects, unsure) = memories_by_project(&db, rows).await?;
+    // Sorted without them, those memories would lose their topics, also when
+    // the guess is another name than the project they are filed in.
+    let homes = db.memory_topic_homes().await?;
+    let filed = homes.get(&req.project);
+    if unsure.iter().any(|(id, project)| {
+        *project == req.project || filed.is_some_and(|homes| homes.contains_key(id))
+    }) {
+        return Err(folders_did_not_answer());
+    }
     let memories = projects.remove(&req.project).unwrap_or_default();
     if memories.len() < MIN_MEMORIES_TO_SORT {
         return Err(ServerError::ValidationError(format!(
@@ -225,7 +234,7 @@ async fn sort_next_project(
     sorts: &TopicSorts,
 ) -> Result<bool, ServerError> {
     let rows = db.ai_memory_ledger().await?;
-    let projects = memories_by_project(db, rows).await?;
+    let (projects, _) = memories_by_project(db, rows).await?;
     let sorted = db.memory_topic_homes().await?;
     let next = projects
         .into_iter()
@@ -266,7 +275,7 @@ async fn file_later_memories(
 ) -> Result<(), ServerError> {
     let sorted = db.memory_topic_homes().await?;
     let rows = db.ai_memory_ledger().await?;
-    let mut projects = memories_by_project(db, rows).await?;
+    let (mut projects, _) = memories_by_project(db, rows).await?;
     for (project, homes) in sorted {
         if !allowed() {
             return Ok(());
@@ -304,10 +313,21 @@ fn readable(memories: Vec<Found>) -> Vec<TopicMemory> {
         .collect()
 }
 
+fn folders_did_not_answer() -> ServerError {
+    ServerError::Conflict(
+        "Your work folders did not answer just now, so nothing was sorted; try again in a minute"
+            .into(),
+    )
+}
+
+type ByProject = BTreeMap<MemoryProject, Vec<Found>>;
+
+/// The memories of each project, and those left out with the project guessed
+/// for them, because their folder is held back.
 async fn memories_by_project(
     db: &MemoryDB,
     rows: Vec<LedgerRow>,
-) -> Result<BTreeMap<MemoryProject, Vec<Found>>, ServerError> {
+) -> Result<(ByProject, BTreeSet<(String, MemoryProject)>), ServerError> {
     let mut files = BTreeMap::<String, String>::new();
     for row in &rows {
         if let Decided::Point { id, .. } | Decided::Same { id } = &row.decided {
@@ -322,9 +342,7 @@ async fn memories_by_project(
     // Names read without a look at the work folders can differ from the real
     // ones: nothing is sorted or filed by them.
     if !of.looked {
-        return Err(ServerError::Conflict(
-            "Your work folders did not answer just now, so nothing was sorted; try again in a minute".into(),
-        ));
+        return Err(folders_did_not_answer());
     }
     let list = db
         .list_filtered_held_scoped(
@@ -337,12 +355,19 @@ async fn memories_by_project(
             i64::MAX as usize,
         )
         .await?;
-    let mut projects = BTreeMap::<MemoryProject, Vec<Found>>::new();
+    let mut projects = ByProject::new();
+    let mut unsure = BTreeSet::new();
     for item in list {
         if is_old_recap(&item.source_id) {
             continue;
         }
         for project in of.of(&item.source_id, item.space.as_deref()).into_keys() {
+            // Its folder is held back, so this name is a guess: it is sorted
+            // once the folder answers.
+            if of.is_unsure(&item.source_id, &project) {
+                unsure.insert((item.source_id.clone(), project));
+                continue;
+            }
             projects.entry(project).or_default().push(Found {
                 memory: TopicMemory {
                     id: item.source_id.clone(),
@@ -353,7 +378,7 @@ async fn memories_by_project(
             });
         }
     }
-    Ok(projects)
+    Ok((projects, unsure))
 }
 
 #[cfg(test)]

@@ -66,7 +66,7 @@ async fn ux_mem_12_later_memories_join_the_topics_and_a_failed_sort_changes_noth
         prompts: Mutex::default(),
     };
     let found = || async {
-        let mut projects = memories_by_project(&db, Vec::new()).await.unwrap();
+        let (mut projects, _) = memories_by_project(&db, Vec::new()).await.unwrap();
         readable(projects.remove(&project).unwrap_or_default())
     };
     add(&db, "mem_a", "The pump runs at dawn").await;

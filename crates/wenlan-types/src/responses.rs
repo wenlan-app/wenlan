@@ -107,6 +107,10 @@ pub struct LinkedPage {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ListMemoriesResponse {
     pub memories: Vec<IndexedFileInfo>,
+    /// Asked for one project while a work folder gave no answer in time, so
+    /// the list can be short or hold others.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub folders_unread: bool,
 }
 
 /// Shared wire format for any `deleted: bool` response.

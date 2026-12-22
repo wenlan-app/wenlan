@@ -1363,7 +1363,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   in capitals ("Savoir", "savoir") are one project, spelled as its Space is, else
   as most of its memories were noted. When work folders do not answer in time,
   the tiles and the terminal say the names are the last ones Wenlan knew and may
-  be out of date. The tool filters and the
+  be out of date. One project's list in the terminal then says it may be
+  incomplete, and a memory whose only name is that of a folder held back is
+  shown but not sorted into topics until the folder answers. The tool filters and the
   filter box work inside a project. It is there with AI memory import off too.
   Only the person sees this, also in `wenlan memories --by-project`.
   原文：選擇卡「Projects now, real topics next」（2026-12-16 08:35Z）；選擇卡「Yes, read it, read-only」（Let Wenlan read Codex's state file to group deleted work folders? 2026-12-20 08:53Z）。
