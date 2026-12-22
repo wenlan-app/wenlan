@@ -769,6 +769,30 @@ describe("Main search", () => {
     expect(screen.getByTestId("page-detail")).toHaveAttribute("data-page-id", "page-recovery");
   });
 
+  it.each([[false, true], [true, false]])("Enter pressed while searching opens the top result once it is there, unless more is typed (typed: %s)", async (typed, opens) => {
+    let answer = (_: Page[]) => {};
+    vi.mocked(searchPages).mockImplementation((query) => query === "rollback"
+      ? new Promise((resolve) => { answer = resolve; }) : Promise.resolve([]));
+    useSearchMock.mockImplementation(() => {
+      const [query, setQuery] = useState("rollback");
+      setSearchQueryMock.mockImplementation(setQuery);
+      return { query, setQuery: setSearchQueryMock, debouncedQuery: query, results: [] };
+    });
+    const user = userEvent.setup();
+    renderMain();
+    await user.click(screen.getByRole("button", { name: i18n.t("main.searchButton") }));
+    const input = await screen.findByRole("textbox", { name: i18n.t("main.searchButton") });
+    await user.click(input);
+    await user.keyboard("{Enter}");
+    if (typed) { await user.type(input, "x"); await user.type(input, "{Backspace}"); }
+    await act(async () => answer([{ id: "page-recovery", title: "Recovery", domain: "Wenlan", summary: null, content: "Rollback preserves it." } as Page]));
+    if (opens) await waitFor(() => expect(screen.getByTestId("page-detail")).toHaveAttribute("data-page-id", "page-recovery"));
+    else {
+      await screen.findByRole("button", { name: /Recovery/ });
+      expect(screen.queryByTestId("page-detail")).toBeNull();
+    }
+  });
+
   it("keeps the Wiki directory inside the workspace instead of the header", () => {
     renderMain();
     expect(screen.getByTestId("wiki-workspace")).toBeInTheDocument();

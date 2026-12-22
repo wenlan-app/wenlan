@@ -146,7 +146,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     // The plan (with the Codex file folded in), the Muse Code file, the Spaces,
     // and the move of page rules. The skill answers (harness-retro, ship) are on Skills.
     expect(rows.map((item) => item.querySelector(".rules-need-title")?.textContent)).toEqual([
-      "An AI tool suggests new rules", "Put back Muse Code’s missing rules file",
+      "An AI tool suggests rule changes", "Put back Muse Code’s missing rules file",
       "New rules from your pages", "Move 2 rules from pages to every tool",
     ]);
     expect(screen.getByRole("button", { name: `Used by 8 tools · ${rows.length} need you` })).toBeInTheDocument();
@@ -155,7 +155,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     // once, on the row that ends it.
     expect(row(list, "Put back Muse Code’s missing rules file")).toHaveTextContent("Rule changes skip Muse Code until you answer this.");
     expect(row(list, "Move 2 rules from pages to every tool")).not.toHaveTextContent(/skip/i);
-    expect(row(list, "An AI tool suggests new rules")).not.toHaveTextContent(/skip/i);
+    expect(row(list, "An AI tool suggests rule changes")).not.toHaveTextContent(/skip/i);
     expect(list).not.toHaveTextContent(/skill|Ship/);
     expect(screen.queryByText(/Waiting on \d+ skill/)).toBeNull();
     expect(document.querySelector(".rules-setup-problems")).toBeNull();
@@ -166,19 +166,19 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
 
   it.each([
     ["en", [
-      ["An AI tool suggests new rules", "Updates Claude Code, Codex, GitHub Copilot CLI, Cursor, Gemini CLI, Antigravity, and OpenCode"],
+      ["An AI tool suggests rule changes", "Updates Claude Code, Codex, GitHub Copilot CLI, Cursor, Gemini CLI, Antigravity, and OpenCode"],
       ["Put back Muse Code’s missing rules file", "If you leave it, Muse Code gets no rules."],
       ["New rules from your pages", "writing, Wenlan and 18 more have 83 new rules."],
       ["Move 2 rules from pages to every tool", "From your pages and accepted Space rules."],
     ]],
     ["zh-Hans", [
-      ["有个 AI 工具建议了新规则", "会更新 Claude Code、Codex、GitHub Copilot CLI、Cursor、Gemini CLI、Antigravity 和 OpenCode"],
+      ["有个 AI 工具建议修改规则", "会更新 Claude Code、Codex、GitHub Copilot CLI、Cursor、Gemini CLI、Antigravity 和 OpenCode"],
       ["放回 Muse Code 里缺少的规则文件", "不放回的话，Muse Code 就收不到规则。"],
       ["你的页面有新规则", "writing、Wenlan 和另外 18 个共有 83 条新规则。"],
       ["把页面上的 2 条规则移到每个工具都会收到的规则", "来自你的页面和已接受的空间规则。"],
     ]],
     ["zh-Hant", [
-      ["有個 AI 工具建議了新規則", "會更新 Claude Code、Codex、GitHub Copilot CLI、Cursor、Gemini CLI、Antigravity 和 OpenCode"],
+      ["有個 AI 工具建議修改規則", "會更新 Claude Code、Codex、GitHub Copilot CLI、Cursor、Gemini CLI、Antigravity 和 OpenCode"],
       ["放回 Muse Code 裡缺少的規則檔", "不放回的話，Muse Code 就收不到規則。"],
       ["你的頁面有新規則", "writing、Wenlan 和另外 18 個共有 83 條新規則。"],
       ["把頁面上的 2 條規則移到每個工具都會收到的規則", "來自你的頁面和已接受的空間規則。"],
@@ -240,7 +240,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     };
     mount(false, fixture);
     const list = await needList();
-    expect(row(list, "An AI tool suggests new rules")).toHaveTextContent("Puts back Codex’s missing rules file");
+    expect(row(list, "An AI tool suggests rule changes")).toHaveTextContent("Puts back Codex’s missing rules file");
     expect(list.querySelector('[data-row="item:owner-codex-gone"]')).toBeNull();
   });
 
@@ -261,7 +261,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
   it("UX-SKILL-25, UX-SKILL-40: the plan row lists its parts and its Also does line, and folds in the Codex card", async () => {
     mount();
     const list = await needList();
-    const plan = row(list, "An AI tool suggests new rules");
+    const plan = row(list, "An AI tool suggests rule changes");
     expect([...plan.querySelectorAll(".rules-need-parts li")].map((item) => item.textContent)).toEqual([
       "Shared rules: 3 updated", "Claude Code and Codex only: 2 updated", "Read when needed: 4 added",
       "Puts back Codex’s missing rules file",
@@ -354,7 +354,7 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
   it("UX-SKILL-25: See changes labels each part by where it goes, and each read-when-needed rule once", async () => {
     mount();
     const user = userEvent.setup();
-    const plan = row(await needList(), "An AI tool suggests new rules");
+    const plan = row(await needList(), "An AI tool suggests rule changes");
     await user.click(within(plan).getByRole("button", { name: "See changes" }));
     expect(await within(plan).findByText(/Finish what you were asked to do\./)).toBeInTheDocument();
     expect(within(plan).getAllByRole("heading", { level: 3 }).map((heading) => heading.textContent)).toEqual([
@@ -376,10 +376,10 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     mount();
     const user = userEvent.setup();
     const list = await needList();
-    await user.click(within(row(list, "An AI tool suggests new rules")).getByRole("button", { name: "Apply" }));
+    await user.click(within(row(list, "An AI tool suggests rule changes")).getByRole("button", { name: "Apply" }));
     await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_apply_personal_plan",
       { planId: OWNER_PLAN.id, expectedPlan: OWNER_PLAN, withAlso: true }));
-    await waitFor(() => expect(within(list).queryByText("An AI tool suggests new rules")).toBeNull());
+    await waitFor(() => expect(within(list).queryByText("An AI tool suggests rule changes")).toBeNull());
     expect(within(list).queryByText("Put back Codex’s missing rules file")).toBeNull();
   });
 
@@ -387,8 +387,8 @@ describe("UX-SKILL-19, UX-SKILL-25: the Rules page on a real-shape setup", () =>
     mount();
     const user = userEvent.setup();
     const list = await needList();
-    await user.click(within(row(list, "An AI tool suggests new rules")).getByRole("button", { name: "No" }));
-    await waitFor(() => expect(within(list).queryByText("An AI tool suggests new rules")).toBeNull());
+    await user.click(within(row(list, "An AI tool suggests rule changes")).getByRole("button", { name: "No" }));
+    await waitFor(() => expect(within(list).queryByText("An AI tool suggests rule changes")).toBeNull());
     expect(await within(list).findByText("Put back Codex’s missing rules file")).toBeInTheDocument();
     expect(mock).not.toHaveBeenCalledWith("rules_setup_apply_personal_plan", expect.anything());
   });
@@ -669,9 +669,9 @@ describe("UX-SKILL-19: busy is never empty", () => {
     mount(false, fixture);
     const user = userEvent.setup();
     const list = await needList();
-    await user.click(within(row(list, "An AI tool suggests new rules")).getByRole("button", { name: "Apply" }));
+    await user.click(within(row(list, "An AI tool suggests rule changes")).getByRole("button", { name: "Apply" }));
     expect(await screen.findByText("Wenlan is busy, so nothing changed. Try again in a minute.")).toBeInTheDocument();
-    expect(row(list, "An AI tool suggests new rules")).toBeInTheDocument();
+    expect(row(list, "An AI tool suggests rule changes")).toBeInTheDocument();
     expect(rowTitles(list)).toHaveLength(4);
   });
 });
@@ -953,7 +953,7 @@ describe("UX-SKILL-19: a read that is busy or failed", () => {
     mount(false, fixture);
     const list = await screen.findByRole("region", { name: "To review" });
     await waitFor(() => expect(rowTitles(list)).toContain("Spaces with rules from your pages"));
-    expect(rowTitles(list)).toEqual(["An AI tool suggests new rules", "Put back Muse Code’s missing rules file",
+    expect(rowTitles(list)).toEqual(["An AI tool suggests rule changes", "Put back Muse Code’s missing rules file",
       "Spaces with rules from your pages", "Move 2 rules from pages to every tool"]);
     expect(row(list, "Spaces with rules from your pages")).toHaveTextContent("Wenlan is busy. Trying again…");
     // The pill counts what waits for an answer; the Spaces aren't known yet.
@@ -1104,8 +1104,8 @@ describe("UX-SKILL-19, UX-SKILL-25: loading and answered rows", () => {
     expect(rowTitles(list)).toHaveLength(4);
     let release: () => void = () => {};
     hold = new Promise<void>((resolve) => { release = resolve; });
-    await user.click(within(row(list, "An AI tool suggests new rules")).getByRole("button", { name: "Apply" }));
-    await waitFor(() => expect(rowTitles(list)).not.toContain("An AI tool suggests new rules"));
+    await user.click(within(row(list, "An AI tool suggests rule changes")).getByRole("button", { name: "Apply" }));
+    await waitFor(() => expect(rowTitles(list)).not.toContain("An AI tool suggests rule changes"));
     expect(list.querySelector('[data-row="item:owner-codex-gone"]')).toBeNull();
     expect(screen.getByRole("button", { name: "Used by 8 tools · 3 need you" })).toBeInTheDocument();
     release();
@@ -1760,7 +1760,7 @@ describe("UX-RULE-SHARE-1, UX-RULE-SHARE-2: the team owner shares a rule from it
     mountTabs(hosting([{ space: "everyone", markdown: DELEGATION }],
       (command) => command === "rules_setup_apply_personal_plan" ? { team: said } : undefined));
     const list = await needList();
-    await userEvent.click(within(row(list, "An AI tool suggests new rules")).getByRole("button", { name: "Apply" }));
+    await userEvent.click(within(row(list, "An AI tool suggests rule changes")).getByRole("button", { name: "Apply" }));
     expect(await screen.findByText(said.join(" "))).toHaveAttribute("role", "status");
   });
 
