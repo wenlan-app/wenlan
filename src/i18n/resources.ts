@@ -334,6 +334,7 @@ const en = {
           local: "A local model turns what you add into pages. It downloads once you pick one.",
           none: "What you add is kept and gets organized once you connect an AI tool.",
         },
+        connecting: "Connecting Wenlan to {{tool}}…",
         change: "Change",
         tool: {
           title: "{{tool}} (found on this computer)",
@@ -5058,6 +5059,7 @@ const zhHans = {
           local: "由本地模型帮你整理成页面，选好模型才下载。",
           none: "先存着，接上 AI 工具后就会整理。",
         },
+        connecting: "正在把文澜接上 {{tool}}…",
         change: "换一个",
         tool: {
           title: "{{tool}}（在这台电脑上找到了）",
@@ -9722,6 +9724,7 @@ const zhHant = {
           local: "由本地模型幫你整理成頁面，選好模型才下載。",
           none: "先存著，接上 AI 工具後就會整理。",
         },
+        connecting: "正在把文瀾接上 {{tool}}…",
         change: "換一個",
         tool: {
           title: "{{tool}}（在這台電腦上找到了）",
