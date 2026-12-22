@@ -544,7 +544,9 @@ pub(super) fn tool_name(agent: Option<&str>, tools: &HashMap<String, String>) ->
         // the daemon cannot tell them apart.
         "" | "unknown" | "api" | "system" | "test-agent" | "smoke-test" | "agent_refresh"
         | "agent-refresh" => return "a tool with no name".into(),
-        "person" | "human" | "manual_edit" | "fs_edit" | "own_device" => return "you".into(),
+        // Page history spells these with underscores, activity with hyphens.
+        "person" | "human" | "manual_edit" | "manual-edit" | "fs_edit" | "fs-edit"
+        | "own_device" | "own-device" => return "you".into(),
         _ if WENLAN_WORKERS.contains(&slug) || slug.starts_with("origin-") => {
             return "Wenlan".into()
         }
@@ -714,6 +716,9 @@ mod tests {
             super::tool_name(Some("unknown"), &tools),
             "a tool with no name"
         );
+        for person in ["person", "own_device", "own-device", "manual-edit"] {
+            assert_eq!(super::tool_name(Some(person), &tools), "you", "{person}");
+        }
     }
 
     use super::super::undo::{Closed, Until};

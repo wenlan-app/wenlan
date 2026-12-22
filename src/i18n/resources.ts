@@ -8316,7 +8316,7 @@ const zhHans = {
     byAgent: "由 {{agent}}",
     unnamedTool: "未署名的工具",
     you: "你",
-    newestOnly: "这个列表只涵盖最近的 {{events}} 条动态。",
+    newestOnly: "这个列表只涵盖最近的 {{events}} 个事件。",
     pageTag: "页面",
     groups: {
       today: "今天",
@@ -12986,7 +12986,7 @@ const zhHant = {
     byAgent: "由 {{agent}}",
     unnamedTool: "未署名的工具",
     you: "你",
-    newestOnly: "這個列表只涵蓋最近的 {{events}} 筆動態。",
+    newestOnly: "這個列表只涵蓋最近的 {{events}} 個事件。",
     pageTag: "頁面",
     groups: {
       today: "今天",
