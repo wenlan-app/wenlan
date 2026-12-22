@@ -31,6 +31,67 @@ pub fn tool_name_key(name: &str) -> String {
 /// The proposer Wenlan records on a rule it moved in from the person's pages.
 pub const PAGES_PROPOSER: &str = "Wenlan pages";
 
+/// Ends the proposer Wenlan records on a line the person or a tool changed in
+/// that tool's own rules file, after the tool's name.
+pub const HAND_EDIT_SUFFIX: &str = " hand edit";
+
+/// Ends the proposer Wenlan records on a line it brought in from the tools'
+/// own rules files, after the names of the tools (or, for a file a tool
+/// imports, the file) that held it, joined by [`RULES_FILE_SEPARATOR`]. Who
+/// wrote the line there is not known.
+pub const RULES_FILE_SUFFIX: &str = " rules file";
+pub const RULES_FILE_SEPARATOR: &str = ", ";
+
+impl PersonalRuleOrigin {
+    /// The names a brought-in line came from; none for any other line.
+    pub fn rules_files(&self) -> Option<Vec<&str>> {
+        let names = self.proposer.as_deref()?.strip_suffix(RULES_FILE_SUFFIX)?;
+        Some(names.split(RULES_FILE_SEPARATOR).collect())
+    }
+
+    /// Whether it says only when the line was set, not by whom.
+    pub fn is_unknown(&self) -> bool {
+        self.author.is_none()
+            && self.proposer.is_none()
+            && self.confirmer.is_none()
+            && self.pages.is_empty()
+    }
+}
+
+/// Who set a group of lines: its newest one, the last among lines of the same
+/// time. Lines brought in together from several files name them all, and a
+/// line of that time nobody is known for does not hide the others.
+pub fn newest_origin<'a>(
+    origins: impl IntoIterator<Item = &'a PersonalRuleOrigin>,
+) -> Option<PersonalRuleOrigin> {
+    let mut best: Option<PersonalRuleOrigin> = None;
+    for origin in origins {
+        let same_time = match &best {
+            Some(old) if old.time > origin.time => continue,
+            Some(old) => old.time == origin.time,
+            None => false,
+        };
+        if same_time && origin.is_unknown() {
+            continue;
+        }
+        let mut newer = origin.clone();
+        let before = best.as_ref().filter(|_| same_time);
+        if let (Some(mut names), Some(more)) = (
+            before.and_then(PersonalRuleOrigin::rules_files),
+            origin.rules_files(),
+        ) {
+            for name in more {
+                if !names.contains(&name) {
+                    names.push(name);
+                }
+            }
+            newer.proposer = Some(names.join(RULES_FILE_SEPARATOR) + RULES_FILE_SUFFIX);
+        }
+        best = Some(newer);
+    }
+    best
+}
+
 /// A line's origin, when the evidence for that line is still available.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PersonalRuleOrigin {

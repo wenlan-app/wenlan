@@ -171,6 +171,11 @@ pub struct Adoption {
     pub worktree_note_codes: Vec<RulesSetupNotice>,
     #[serde(skip)]
     pub personal_file_codes: BTreeMap<PathBuf, Code>,
+    /// The files each rule line was read from, by the trimmed line: the
+    /// tool's id for a tool's own rules file, the file's name for another file
+    /// one of them imports.
+    #[serde(skip)]
+    pub rule_line_files: BTreeMap<String, BTreeSet<String>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -430,6 +435,7 @@ fn discover_using(
         imported_rule_paths,
         read_when_needed,
         skipped_pointers,
+        rule_line_files,
     ) = discover_rules(
         &home,
         targets,
@@ -497,6 +503,7 @@ fn discover_using(
         worktree_writes: BTreeMap::new(),
         worktree_notes: Vec::new(),
         worktree_note_codes: Default::default(),
+        rule_line_files,
     })
 }
 
@@ -1236,6 +1243,7 @@ type RuleDiscovery = (
     BTreeSet<PathBuf>,
     BTreeMap<String, crate::rulesync_personal::ReadWhenNeeded>,
     BTreeMap<PathBuf, AdoptionSkip>,
+    BTreeMap<String, BTreeSet<String>>,
 );
 
 /// A tool's rule file, its text, and the text of each file it imported.
@@ -1410,6 +1418,32 @@ fn discover_rules(
     }
     let chosen = shared_candidate(&candidates, &inputs);
     let shared_source = chosen.as_ref().map(|(path, _)| path.clone());
+    let mut rule_line_files = BTreeMap::<String, BTreeSet<String>>::new();
+    for input in inputs.iter().filter(|input| input.skip.is_none()) {
+        let own = input.file.iter().map(|file| {
+            let body = match input.tool {
+                "cursor" => cursor_rule_body(&file.text),
+                _ => None,
+            };
+            (input.tool.to_owned(), body.unwrap_or(&file.text))
+        });
+        let imported = input.imported.iter().map(|(path, text)| {
+            let tool = targets
+                .iter()
+                .find(|target| target.rules_path.as_ref() == Some(path))
+                .map(|target| target.tool.clone());
+            let name = || path.file_name().unwrap_or_default().to_string_lossy();
+            (tool.unwrap_or_else(|| name().into_owned()), text.as_str())
+        });
+        for (from, text) in own.chain(imported) {
+            for line in text.lines().map(str::trim).filter(|line| !line.is_empty()) {
+                rule_line_files
+                    .entry(line.to_owned())
+                    .or_default()
+                    .insert(from.clone());
+            }
+        }
+    }
     // Each tool's rule file, its text and what it imported, for pointers.
     let rule_texts: BTreeMap<String, RuleText> = inputs
         .iter()
@@ -1566,6 +1600,7 @@ fn discover_rules(
         referenced,
         read_when_needed,
         skipped_pointers,
+        rule_line_files,
     ))
 }
 

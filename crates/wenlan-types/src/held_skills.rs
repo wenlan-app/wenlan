@@ -31,7 +31,13 @@ pub enum HeldSkillStore {
 pub enum SkillSetBy {
     /// The person added it in this AI tool (Wenlan's tool id), where Wenlan
     /// first found it.
-    PersonInTool { tool: String },
+    PersonInTool {
+        tool: String,
+        /// The other AI tools that held it too when Wenlan brought it in. A
+        /// client from before this field shows only `tool`.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        also: Vec<String>,
+    },
     /// The person saved it in Wenlan.
     Saved,
     /// Installed from this source (for example `owner/repo`).

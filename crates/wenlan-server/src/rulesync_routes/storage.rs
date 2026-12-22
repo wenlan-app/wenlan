@@ -807,6 +807,7 @@ fn map_contents<From, To>(
             overrides: master.overrides.clone(),
         },
         skill_share_undo: manifest.skill_share_undo.clone(),
+        skill_found_in: manifest.skill_found_in.clone(),
         skill_keep_only: manifest.skill_keep_only.clone(),
         skill_share_reasons: manifest.skill_share_reasons.clone(),
         skill_share_reason_versions: manifest.skill_share_reason_versions.clone(),

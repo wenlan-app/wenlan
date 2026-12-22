@@ -219,18 +219,20 @@ async fn run_read_when_needed(
 
 /// Who set a rule, in the words every surface uses: "Set by you · Dec 9",
 /// "Added by Claude Code · you said yes · Dec 9", "Added by Wenlan from your
-/// pages · Dec 9"; a day in another year says the year ("Dec 9, 2025"). None
-/// when that is not known.
+/// pages · Dec 9", "Brought in from Codex · Dec 9", "Changed in Codex · Dec 9";
+/// a day in another year says the year ("Dec 9, 2025"). None when that is not
+/// known.
 pub(crate) fn rule_set_by(
     origin: &wenlan_types::personal_rules::PersonalRuleOrigin,
 ) -> Option<String> {
-    use wenlan_types::personal_rules::tool_name_key;
-    let tool = origin
-        .proposer
-        .as_deref()
-        .filter(|name| {
-            !name.ends_with(" hand edit") && *name != wenlan_types::personal_rules::PAGES_PROPOSER
-        })
+    use wenlan_types::personal_rules::{
+        tool_name_key, HAND_EDIT_SUFFIX, PAGES_PROPOSER, RULES_FILE_SEPARATOR, RULES_FILE_SUFFIX,
+    };
+    let proposer = origin.proposer.as_deref();
+    let changed_in = proposer.and_then(|name| name.strip_suffix(HAND_EDIT_SUFFIX));
+    let brought_from = proposer.and_then(|name| name.strip_suffix(RULES_FILE_SUFFIX));
+    let tool = proposer
+        .filter(|name| changed_in.is_none() && brought_from.is_none() && *name != PAGES_PROPOSER)
         .map(|name| {
             let key = tool_name_key(name);
             wenlan_core::rulesync_personal::PERSONAL_TARGETS
@@ -252,7 +254,14 @@ pub(crate) fn rule_set_by(
         (Some("wenlan"), _) => "Added by Wenlan".to_owned(),
         (Some("person"), Some(tool)) => format!("Added by {tool} · you said yes"),
         _ if origin.author.as_deref() == Some("person") => "Set by you".to_owned(),
-        _ => return None,
+        _ => match (changed_in, brought_from) {
+            (Some(tool), _) => format!("Changed in {}", one_line(tool)),
+            (_, Some(files)) => {
+                let names: Vec<_> = files.split(RULES_FILE_SEPARATOR).map(one_line).collect();
+                format!("Brought in from {}", super::skills::and_list(&names))
+            }
+            _ => return None,
+        },
     };
     let day = origin
         .time
@@ -701,14 +710,8 @@ fn personal_layer_label(layer: &wenlan_types::personal_rules::PersonalRuleLayer)
 pub(crate) fn personal_rule_show(shown: &wenlan_types::personal_rules::PersonalRuleShow) -> String {
     let mut output = format!("Layer: {}\n", personal_layer_label(&shown.layer));
     // Who set it, as the Rules page says it: its newest known line.
-    let newest = shown.origins.iter().flatten().fold(
-        None,
-        |best: Option<&wenlan_types::personal_rules::PersonalRuleOrigin>, origin| match best {
-            Some(old) if old.time > origin.time => Some(old),
-            _ => Some(origin),
-        },
-    );
-    if let Some(line) = newest.and_then(rule_set_by) {
+    let newest = wenlan_types::personal_rules::newest_origin(shown.origins.iter().flatten());
+    if let Some(line) = newest.as_ref().and_then(rule_set_by) {
         // The shared layer holds many groups; its newest line is only the last change.
         if matches!(
             shown.layer,
@@ -735,8 +738,37 @@ pub(crate) fn personal_rule_show(shown: &wenlan_types::personal_rules::PersonalR
             kept_tool_names(&shown.affected_tools)
         }
     ));
+    // Lines brought in say so in words, one line for each run that says the
+    // same; a blank line does not end a run.
+    let in_words = |origin: &wenlan_types::personal_rules::PersonalRuleOrigin| {
+        origin.rules_files().is_some() && origin.pages.is_empty()
+    };
+    let mut runs: Vec<(usize, usize, Option<String>)> = Vec::new();
+    for (index, (origin, text)) in shown.origins.iter().zip(shown.text.lines()).enumerate() {
+        if text.trim().is_empty() {
+            continue;
+        }
+        let said = origin
+            .as_ref()
+            .filter(|origin| in_words(origin))
+            .and_then(rule_set_by);
+        match runs.last_mut() {
+            Some((_, last, same)) if *same == said => *last = index + 1,
+            _ => runs.push((index + 1, index + 1, said)),
+        }
+    }
+    for (first, last, said) in runs {
+        match said {
+            Some(said) if first == last => output.push_str(&format!("Line {first}: {said}\n")),
+            Some(said) => output.push_str(&format!("Lines {first}-{last}: {said}\n")),
+            None => {}
+        }
+    }
     for (index, origin) in shown.origins.iter().enumerate() {
-        if let Some(origin) = origin {
+        if let Some(origin) = origin
+            .as_ref()
+            .filter(|origin| !origin.is_unknown() && !in_words(origin))
+        {
             output.push_str(&format!(
                 "Line {} origin: author {}; proposer {}; confirmer {}; time {}\n",
                 index + 1,

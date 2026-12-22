@@ -301,7 +301,7 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
   readonly waiting?: import("../../../lib/tauri").RulesReviewItem; readonly updated?: import("./SkillsNeedYou").DoneLine;
   readonly onNote: (note: import("./RulesSetupReviews").ReviewNote) => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const detailId = useId();
   const where = placed(skill);
   const names = toolNames(skill);
@@ -314,7 +314,7 @@ function SkillItem({ skill, autoShared, onOpen, waiting, updated, onNote, source
   const notice = leftOut ? undefined : autoShared;
   const canKeepOnly = !skill.oldCopy && !managedByWenlan && !waiting && !leftOut && skill.store === "personal" && skill.shared === false && where.kind === "tools" && names.length === 1 && !autoShared;
   const stays = use.refused && /stays where it is: /u.test(use.refused[1]) ? use.refused[1] : undefined;
-  const setBy = skillSetByText(t, skill);
+  const setBy = skillSetByText(t, i18n.resolvedLanguage, skill);
   // Wenlan's own skill: its set-by line says so. No reason paragraph and no sharing controls on the tile
   // (it comes with connecting a tool, so there is nothing to share or keep); the opened skill says why.
   const own = skill.setBy?.kind === "wenlan";
@@ -479,10 +479,10 @@ function LocalSkillItem({ skill, onOpen, canUse, onUsed, waiting }: { readonly s
 }
 
 /** Who put a skill in the person's set, in one line; nothing when unknown. */
-export function skillSetByText(t: TFunction, skill: HeldSkill): string | undefined {
+export function skillSetByText(t: TFunction, language: string | undefined, skill: HeldSkill): string | undefined {
   const by = skill.setBy;
   if (!by) return undefined;
-  if (by.kind === "person_in_tool") return t("rulesSetup.skillList.setBy.personInTool", { tool: targetDisplayName(by.tool) });
+  if (by.kind === "person_in_tool") return t("rulesSetup.skillList.setBy.personInTool", { tool: toolList(language, [by.tool, ...by.also ?? []].map(targetDisplayName)) });
   if (by.kind === "installed") return t("rulesSetup.skillList.setBy.installed", { source: by.source });
   return t(by.kind === "saved" ? "rulesSetup.skillList.setBy.saved" : "rulesSetup.skillList.setBy.byWenlan");
 }

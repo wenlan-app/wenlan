@@ -247,7 +247,7 @@ function OwnSkillTabView({ name, onBackToList, onTitle, onGone }: { readonly nam
   </> : undefined;
   return (<>
     <TileFrame title={name} chips={<><SkillTags skill={skill} hideOnly={!!(canKeepOnly && skill.onlyToolId)} />{team.chip && <span className="skills-tile-tag" data-team>{team.chip}</span>}</>}
-      description={description ?? undefined} origin={skill.oldCopy ? undefined : skillSetByText(t, skill) ?? skillOrigin(t, skill, installed)} notes={team.notes} actions={actions}>
+      description={description ?? undefined} origin={skill.oldCopy ? undefined : skillSetByText(t, i18n.resolvedLanguage, skill) ?? skillOrigin(t, skill, installed)} notes={team.notes} actions={actions}>
       {used && <p className="find-skills-muted" role="status">{usedNoteText(t, i18n.resolvedLanguage, skill, used ? used.reached : undefined)}</p>}
       {skill.oldCopy ? <p className="find-skills-muted" role="note">{t("rulesSetup.skillList.oldCopyTab")}</p> : <>
         {skill.store === "builtin" && <p className="find-skills-muted" role="note">{t("rulesSetup.skillList.builtinTab")}</p>}

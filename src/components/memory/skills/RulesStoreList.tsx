@@ -677,15 +677,20 @@ export function storeRuleEntries(data: PersonalRulesOverview, t: TFunction, lang
 }
 
 /** Who set a rule, in one line: "Set by you · Dec 9", "Added by Claude Code ·
- *  you said yes · Dec 9", "Added by Wenlan from your pages · Dec 9"; a day in
+ *  you said yes · Dec 9", "Added by Wenlan from your pages · Dec 9", "Brought
+ *  in from Codex · Dec 9", "Changed in Codex · Dec 9"; a day in
  *  another year says the year. Nothing when that is not known (UX-SKILL-28:
  *  never a guess). */
 export function ruleSetByText(t: TFunction, language: string | undefined, origin: PersonalRuleOrigin | undefined): string | undefined {
   if (!origin) return undefined;
-  const proposer = origin.proposer && !origin.proposer.endsWith(" hand edit") && origin.proposer !== "Wenlan pages" ? origin.proposer : null;
+  // The daemon ends these two with the constants in wenlan-types personal_rules.rs,
+  // after names already written as people know them.
+  const from = /^(.+) (hand edit|rules file)$/.exec(origin.proposer ?? "");
+  const proposer = origin.proposer && !from && origin.proposer !== "Wenlan pages" ? origin.proposer : null;
   const who = origin.confirmer === "wenlan" ? t(origin.pages?.length ? "rulesSetup.store.setBy.wenlanPages" : "rulesSetup.store.setBy.byWenlan")
     : origin.confirmer === "person" && proposer ? t("rulesSetup.store.setBy.tool", { tool: proposerName(proposer) })
-    : origin.author === "person" ? t("rulesSetup.store.setBy.person") : undefined;
+    : origin.author === "person" ? t("rulesSetup.store.setBy.person")
+    : from ? t(from[2] === "hand edit" ? "rulesSetup.store.setBy.handEdit" : "rulesSetup.store.setBy.rulesFile", { tool: toolList(language, from[1].split(", ")) }) : undefined;
   if (!who) return undefined;
   if (origin.time === null) return who;
   const day = new Date(origin.time * 1000);

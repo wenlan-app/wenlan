@@ -1473,8 +1473,12 @@ fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsRe
                 .find(|entry| entry.skill.name == row.name)
         });
         let set_by = row.set_by.as_ref().map(|set_by| match set_by {
-            SkillSetBy::PersonInTool { tool } => {
-                format!("added by you in {}", tool_display_name(tool))
+            SkillSetBy::PersonInTool { tool, also } => {
+                let names: Vec<_> = std::iter::once(tool)
+                    .chain(also)
+                    .map(|tool| tool_display_name(tool))
+                    .collect();
+                format!("added by you in {}", and_list(&names))
             }
             SkillSetBy::Saved => "saved by you".to_owned(),
             SkillSetBy::Installed { source } => format!("installed from {}", one_line(source)),
@@ -1592,7 +1596,7 @@ fn tool_display_name(tool: &str) -> String {
 }
 
 /// "A", "A and B", "A, B and C".
-fn and_list(names: &[String]) -> String {
+pub(super) fn and_list(names: &[String]) -> String {
     match names {
         [] => String::new(),
         [one] => one.clone(),
@@ -2858,6 +2862,7 @@ mod tests {
                     HeldSkillStore::Personal,
                     Some(SkillSetBy::PersonInTool {
                         tool: "claudecode".into(),
+                        also: vec![],
                     }),
                 ),
                 skill(
@@ -2868,6 +2873,14 @@ mod tests {
                     }),
                 ),
                 skill("recall", HeldSkillStore::Builtin, Some(SkillSetBy::Wenlan)),
+                skill(
+                    "cite",
+                    HeldSkillStore::Personal,
+                    Some(SkillSetBy::PersonInTool {
+                        tool: "claudecode".into(),
+                        also: vec!["codexcli".into()],
+                    }),
+                ),
             ],
             tools: vec![],
             shared_count: 3,
@@ -2881,6 +2894,7 @@ mod tests {
         for line in [
             "- ship  All tools, added by you in Claude Code\n",
             "- pdf  All tools, installed from acme/skills\n",
+            "- cite  All tools, added by you in Claude Code and Codex\n",
             "- recall  All tools, Wenlan's own skill\n",
         ] {
             assert!(text.contains(line), "{text}");
@@ -2914,8 +2928,13 @@ mod tests {
         );
         assert_eq!(
             said(&origin(None, Some("Claude Code hand edit"), None)),
-            None
+            Some(format!("Changed in Claude Code · {day}"))
         );
+        assert_eq!(
+            said(&origin(None, Some("Claude Code, Codex rules file"), None)),
+            Some(format!("Brought in from Claude Code and Codex · {day}"))
+        );
+        assert_eq!(said(&origin(None, None, None)), None);
         let shown = super::super::rulesync::personal_rule_show(
             &wenlan_types::personal_rules::PersonalRuleShow {
                 layer: PersonalRuleLayer::Shared,
@@ -2933,6 +2952,35 @@ mod tests {
             shown.contains(&format!(
                 "\nLast change: Added by Claude Code · you said yes · {day}\n"
             )),
+            "{shown}"
+        );
+        // Lines brought in together: the top line names every file, and each
+        // line its own, without the stored words or a raw time.
+        let shown = super::super::rulesync::personal_rule_show(
+            &wenlan_types::personal_rules::PersonalRuleShow {
+                layer: PersonalRuleLayer::Shared,
+                text: "- One.\n\n- And one.\n- Two.\n- Three.\n".into(),
+                origins: vec![
+                    Some(origin(None, Some("Claude Code rules file"), None)),
+                    None,
+                    Some(origin(None, Some("Claude Code rules file"), None)),
+                    Some(origin(None, Some("Codex rules file"), None)),
+                    Some(origin(None, None, None)),
+                ],
+                affected_tools: vec![],
+                version: String::new(),
+                last_suggestion: None,
+            },
+        );
+        for line in [
+            format!("\nLast change: Brought in from Claude Code and Codex · {day}\n"),
+            format!("\nLines 1-3: Brought in from Claude Code · {day}\n"),
+            format!("\nLine 4: Brought in from Codex · {day}\n"),
+        ] {
+            assert!(shown.contains(&line), "{shown}");
+        }
+        assert!(
+            !shown.contains("rules file") && !shown.contains("Line 5"),
             "{shown}"
         );
     }
