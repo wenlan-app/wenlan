@@ -497,6 +497,19 @@ describe("AnyProviderCard — the Local-server card (spec §5.2)", () => {
       ).toBeInTheDocument();
     });
 
+    it("a saved key counts only for its own address, and the card says a new address removes it", async () => {
+      mocks.getExternalLlm.mockResolvedValue(["http://nas:1234/v1", "m"]);
+      mocks.getExternalLlmKeyConfigured.mockResolvedValue(true);
+      renderCard(undefined, ["local", "cloud", "custom"]);
+      const key = await screen.findByLabelText("API key (optional)");
+      await waitFor(() => expect(key).toHaveAttribute("placeholder", expect.stringContaining("key stored")));
+      await userEvent.type(screen.getByDisplayValue("http://nas:1234/v1"), "/other");
+      expect(key).not.toHaveAttribute("placeholder", expect.stringContaining("key stored"));
+      expect(screen.getByText(/Saving this one removes it/)).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Groq" }));
+      expect(screen.getByText(/Saving this one removes it/)).toBeInTheDocument();
+    });
+
     it("typed key refused: discovery and Test both say the key was rejected, not that one is missing", async () => {
       mocks.listExternalModels.mockRejectedValue(new Error("401 Unauthorized from http://localhost:1234/v1/models"));
       mocks.testExternalLlm.mockRejectedValue(

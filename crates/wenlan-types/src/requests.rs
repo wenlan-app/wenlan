@@ -851,7 +851,7 @@ pub struct UpdateConfigRequest {
     #[serde(default)]
     pub external_llm_model: Option<String>,
     /// API key for the external endpoint. Tri-state: omitted = preserve stored
-    /// key; `null` or `""` = clear; non-empty = replace. Never echoed back.
+    /// key, unless this request changes the endpoint (it is dropped then); `null` or `""` = clear; non-empty = replace. Never echoed back.
     #[serde(
         default,
         deserialize_with = "double_option",

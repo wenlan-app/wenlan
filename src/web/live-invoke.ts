@@ -772,9 +772,9 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   team_firewall: () => get("/api/team/firewall"),
   // Windows' administrator prompt has no browser stand-in.
   team_firewall_allow: () => Promise.reject(new Error("declined")),
-  team_remember_membership: (a) => post("/api/team/membership", { code: String(a.code) }),
+  team_remember_membership: (a) => post("/api/team/membership", { code: String(a.code) }, AS_PERSON),
   team_forget_membership: (a) => del(`/api/team/membership?url=${encodeURIComponent(String(a.url))}`),
-  join_team_space: (a) => post(`/api/spaces/${enc(String(a.localSpace))}/shared/sync`, { folder: "", member_name: null, member_id: null, host: { code: String(a.code), key: null, space: String(a.serverSpace) } }),
+  join_team_space: (a) => post(`/api/spaces/${enc(String(a.localSpace))}/shared/sync`, { folder: "", member_name: null, member_id: null, host: { code: String(a.code), key: null, space: String(a.serverSpace) } }, AS_PERSON),
   share_page: (a) => post(`/api/pages/${enc(String(a.id))}/shared/sync`, { folder: String(a.folder) }),
   stop_sharing_space: (a) => del(`/api/spaces/${enc(String(a.space))}/shared`),
   share_library: (a) =>

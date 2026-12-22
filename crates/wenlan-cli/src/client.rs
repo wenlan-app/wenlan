@@ -2146,6 +2146,13 @@ impl WenlanClient {
             .pop_if_empty()
             .extend(["api", "spaces", space, "shared", "sync"]);
         let url: String = url.into();
+        // Joining a team's Space is the person's own step.
+        if req.host.is_some() {
+            self.joining_person()?;
+            return self
+                .team_call_as_person(reqwest::Method::POST, url, Some(serde_json::to_value(req)?))
+                .await;
+        }
         let resp = self
             .send(
                 self.http.post(&url).json(req),
@@ -2182,6 +2189,15 @@ impl WenlanClient {
         let resp = self.send(req, &format!("{method} {url} failed")).await?;
         let resp = ensure_team_success(resp, &url).await?;
         resp.json().await.context("parsing the team response")
+    }
+
+    /// Refuses joining a team for an AI tool, before anything is asked.
+    pub(crate) fn joining_person(&self) -> Result<()> {
+        anyhow::ensure!(
+            !self.names_an_agent() && self.session().is_none(),
+            ONLY_YOU_JOIN_A_TEAM
+        );
+        Ok(())
     }
 
     /// [`Self::team_call`] as the person: the owner's member management on
@@ -2266,10 +2282,12 @@ impl WenlanClient {
     /// an invite link is for.
     pub async fn team_remember_membership(&self, code: &str) -> Result<wenlan_types::team::TeamMe> {
         let url = self.team_url(&["api", "team", "membership"], &[])?;
+        self.joining_person()?;
         let body = serde_json::to_value(&wenlan_types::team::TeamMembershipRequest {
             code: code.to_string(),
         })?;
-        self.team_call(reqwest::Method::POST, url, Some(body)).await
+        self.team_call_as_person(reqwest::Method::POST, url, Some(body))
+            .await
     }
 
     /// `DELETE /api/team/membership?url=`: this person left the team at `url`.
@@ -2876,6 +2894,10 @@ fn validate_personal_rule_id(id: &str) -> Result<()> {
     );
     Ok(())
 }
+
+/// The same refusal as [`ONLY_YOU_MANAGE_THE_TEAM`], for joining a team.
+const ONLY_YOU_JOIN_A_TEAM: &str = "Only you can join a team. Open the invite link yourself, \
+     or run this from your own terminal outside an AI session.";
 
 /// The refusal of the owner's member management to a command that named
 /// an AI tool or runs in an AI session, before the daemon is asked.

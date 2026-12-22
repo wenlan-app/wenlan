@@ -3297,7 +3297,8 @@ impl WenlanClient {
     }
 
     /// Patch daemon external LLM config. `None` endpoint/model preserves the
-    /// existing daemon value. `api_key`: `None` = omit (preserve stored key),
+    /// existing daemon value. `api_key`: `None` = omit (preserve stored key,
+    /// unless the endpoint changes),
     /// `Some("")` = clear, `Some(key)` = replace (spec §7.2 tri-state).
     pub async fn set_external_llm(
         &self,

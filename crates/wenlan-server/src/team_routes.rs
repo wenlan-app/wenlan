@@ -508,11 +508,7 @@ pub(crate) const ONLY_THE_PERSON_GRANTS_ADMIN: &str = "Only the person can make 
 /// computer: checked before anything is read, changed or forwarded to a
 /// team server this person manages from here.
 fn manager_person(headers: &HeaderMap) -> Result<(), ServerError> {
-    use crate::security::BindScope;
-    if !matches!(
-        crate::security::bind_scope_from_env(),
-        BindScope::Unset | BindScope::Loopback
-    ) {
+    if listens_beyond_this_computer() {
         return Err(ServerError::ValidationError(
             MANAGED_ON_THIS_COMPUTER_ONLY.into(),
         ));
@@ -520,6 +516,36 @@ fn manager_person(headers: &HeaderMap) -> Result<(), ServerError> {
     crate::rulesync_routes::require_local_person(headers)
         .map_err(|_| ServerError::ValidationError(ONLY_THE_PERSON_MANAGES.into()))
 }
+
+/// Joining a team brings its rules and skills into this person's AI tools,
+/// so only the person joins one.
+pub(crate) fn joining_person(headers: &HeaderMap) -> Result<(), ServerError> {
+    if listens_beyond_this_computer() {
+        return Err(ServerError::ValidationError(
+            JOINED_ON_THIS_COMPUTER_ONLY.into(),
+        ));
+    }
+    crate::rulesync_routes::require_local_person(headers)
+        .map_err(|_| ServerError::ValidationError(ONLY_THE_PERSON_JOINS.into()))
+}
+
+fn listens_beyond_this_computer() -> bool {
+    use crate::security::BindScope;
+    !matches!(
+        crate::security::bind_scope_from_env(),
+        BindScope::Unset | BindScope::Loopback
+    )
+}
+
+/// [`MANAGED_ON_THIS_COMPUTER_ONLY`] for joining.
+const JOINED_ON_THIS_COMPUTER_ONLY: &str = "This Wenlan listens beyond this computer \
+     (WENLAN_BIND_ADDR), so nobody can join a team through it. Join from a Wenlan that listens \
+     on this computer only.";
+
+/// The refusal of joining a team to anyone but the person.
+pub(crate) const ONLY_THE_PERSON_JOINS: &str =
+    "Only the person can join a team. They open the invite link, \
+     or run: wenlan team join LINK";
 
 /// The refusal on a Wenlan that listens beyond this computer
 /// (`WENLAN_BIND_ADDR`): no caller there counts as the person.
@@ -973,8 +999,10 @@ pub async fn handle_stop_team() -> Result<Json<TeamStatus>, ServerError> {
 /// Spaces follow as the team opens them, and an owner manages it from here.
 pub async fn handle_remember_membership(
     State(state): State<SharedState>,
+    headers: HeaderMap,
     Json(req): Json<TeamMembershipRequest>,
 ) -> Result<Json<wenlan_types::team::TeamMe>, ServerError> {
+    joining_person(&headers)?;
     let (url, key) = join_parts(&req.code, None)?;
     let mut me = remote::me(&url, &key)
         .await
