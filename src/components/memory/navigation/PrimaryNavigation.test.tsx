@@ -2,6 +2,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
+import { Pulse } from "@phosphor-icons/react";
 import { NEW_SIDEBAR_ORDER, PrimaryNavigation } from "./PrimaryNavigation";
 import type { GlobalNavigation } from "./viewState";
 
@@ -63,6 +64,8 @@ describe("PrimaryNavigation", () => {
       }))}
     />);
     expect(railLabels().slice(0, NEW_SIDEBAR_ORDER.length)).toEqual(NEW_SIDEBAR_ORDER.map(key => newLabels[key]));
+    const pulse = render(<Pulse size={16} />).container.querySelector("svg");
+    expect(screen.getByRole("button", { name: "Activity" }).querySelector("svg")?.innerHTML).toBe(pulse?.innerHTML);
     const toggle = screen.getByRole("button", { name: "Starred" });
     const recent = screen.getByRole("group", { name: "Recent" });
     expect(screen.getByRole("group", { name: "Starred" })).toContainElement(screen.getByTitle("Pinned page"));

@@ -65,6 +65,7 @@ import SpaceDetail from "./SpaceDetail";
 import { ThingDetail } from "./things/ThingDetail";
 import { SpacesOverview } from "./spaces";
 import { ScopeProvider, useShownScope } from "./team/scope";
+import { shownJoinedTeamPages, useJoinedTeamLibrary } from "./team/joinedLibrary";
 import { ScopeSwitcher } from "./team/ScopeSwitcher";
 import { TeamJoinedPage } from "./team/TeamJoinedPage";
 import { PagesOverview } from "./pages/PagesOverview";
@@ -1173,13 +1174,16 @@ export default function Main({
     .filter(page => isKnowledgePage(page) && scope.inScope(page.space) && matchesAllWords(page.title, debouncedQuery))
     .slice(0, 3);
   const pageResultsOnSide = conceptResults.filter((page) => scope.inScope(page.space));
+  const joinedSearch = useJoinedTeamLibrary({ enabled: newSidebarOn && !!teamSide && !teamSide.hosted && debouncedQuery.trim().length > 0 });
+  const joinedResults = !newSidebarOn ? [] : shownJoinedTeamPages(joinedSearch.data, teamSide)
+    .filter(({ page }) => matchesAllWords(page.title, debouncedQuery));
   const pageIdsOnSide = new Set(pagesOnSide.map((page) => page.id));
   const recentOnSide = split
     ? recentSearchItems.filter((item) => item.kind === "space" ? scope.inScope(item.title) : pageIdsOnSide.has(item.id))
     : recentSearchItems;
 
   const searchLoading = !!displayedSearchQuery.trim() && (
-    displayedSearchQuery !== debouncedQuery || memorySearchLoading || entitySearchLoading || conceptSearchLoading
+    displayedSearchQuery !== debouncedQuery || memorySearchLoading || entitySearchLoading || conceptSearchLoading || (newSidebarOn && !!teamSide && !teamSide.hosted && joinedSearch.isPending)
   );
   // Conversation words are best effort: an older daemon without the route,
   // or a transcript that moved, leaves that group empty rather than failing.
@@ -1870,7 +1874,7 @@ export default function Main({
             onNavigateRules={() => navigateSection("rules")}
             onOpenSkill={openSkillTile}
             onOpenRule={openRuleTile}
-            onOpenPinnedPage={teamSide && !(newSidebarOn && !web) ? undefined : (pageId) => navigateTo({ kind: "page", pageId })}
+            onOpenPinnedPage={teamSide && !newSidebarOn ? undefined : (pageId) => navigateTo({ kind: "page", pageId })}
             onOpenSpace={(spaceId, spaceName) => navigateTo({ kind: "space", spaceId, spaceName })}
             activePageId={view.kind === "page" ? view.pageId : null}
             activeSpaceId={view.kind === "space" ? view.spaceId : null}
@@ -1880,7 +1884,7 @@ export default function Main({
             onNavigateEntities={teamSide ? undefined : () => navigateTo({ kind: "entities" })}
             onNavigateGraph={teamSide ? undefined : () => navigateTo({ kind: "graph" })}
             onNavigateSpaces={navigateSpaces}
-            newSidebar={newSidebarOn && (!web || !teamSide)}
+            newSidebar={newSidebarOn}
             onCreatePage={() => {
               if (view.kind === "team-page") { toast.error(t("sidebar.cannotCreateInTeam")); return; }
               if (exampleWiki) { showExampleWikiReadOnly(); return; }
@@ -1904,7 +1908,7 @@ export default function Main({
                   ? view.inventoryScope : undefined,
               });
             }}
-            switcher={web ? undefined : (compact) => (
+            switcher={web && (!newSidebarOn || teamAccess.member) ? undefined : (compact) => (
               <ScopeSwitcher
                 compact={compact}
                 titled={newSidebarOn}
@@ -2039,7 +2043,7 @@ export default function Main({
                 onCreationFolderPathChange={setWikiCreationFolderPath}
                 onOpenTeamPage={(teamId, pageId) => navigateTo({ kind: "team-page", teamId, pageId })}
                 onAddSource={() => navigateTo({ kind: "sources" })}
-                onOpenGraph={newSidebarOn && !teamAccess.member && scope.teamData?.ready && !scope.teamData.hasTeams
+                onOpenGraph={newSidebarOn && !teamAccess.member && scope.teamData?.ready && !teamSide
                   ? () => navigateTo({ kind: "graph" }) : undefined}
                 onBrowseArchived={noHome ? () => {
                   setWikiInventoryMode("archived");
@@ -2438,6 +2442,8 @@ export default function Main({
           query={displayedSearchQuery}
           thingResults={thingResults}
           conceptResults={pageResultsOnSide}
+          joinedResults={joinedResults}
+          joinedUnavailable={newSidebarOn && !!teamSide && !teamSide.hosted && (joinedSearch.isError || (joinedSearch.data?.teams ?? []).some(({ team, library }) => team?.id === teamSide.team?.id && library.state === "unreachable"))}
           archivedResults={archivedResults}
           conversationHits={onTeamSide ? [] : conversationHits}
           conversationsLoading={!onTeamSide && conversationSearchLoading}
@@ -2449,6 +2455,7 @@ export default function Main({
           onOpenThing={(thingId) => { dismissSearch(); navigateTo({ kind: "thing", thingId }); }}
           onOpenResult={(result) => void openSearchResult(result)}
           onOpenPage={(pageId) => { dismissSearch(); navigateTo({ kind: "page", pageId }); }}
+          onOpenTeamPage={(teamId, pageId) => { dismissSearch(); navigateTo({ kind: "team-page", teamId, pageId }); }}
           onOpenEntity={(entityId) => { dismissSearch(); handleEntityClick(entityId); }}
         />
       </SearchModal>

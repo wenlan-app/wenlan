@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from "react";
-import { CaretDown, CaretRight, House, ListChecks, PuzzlePiece, Stack, X } from "@phosphor-icons/react";
+import { CaretDown, CaretRight, House, ListChecks, Pulse, PuzzlePiece, Stack, X } from "@phosphor-icons/react";
 import { TopicIcon } from "../entities/TopicIcon";
 import type { GlobalNavigation } from "./viewState";
 import { SpaceMark } from "./SpaceMark";
@@ -136,7 +136,7 @@ export function PrimaryNavigation({
   const options = {
     activity: {
       icon: <span className="notes-new-sidebar-activity-icon">
-        <ListChecks aria-hidden="true" size={16} />
+        <Pulse aria-hidden="true" data-navigation-icon="activity" size={16} />
         {activityNeedsYou && <i aria-hidden="true" />}
       </span>,
       onClick: onNavigateActivity,

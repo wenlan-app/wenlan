@@ -9,6 +9,7 @@ import { ScopeProvider, useScope, useScopeState, useShownScope } from "./scope";
 import { isWebBuild } from "../../../web/runtime";
 import { ScopeSwitcher } from "./ScopeSwitcher";
 import { scopedFolders } from "../pages/PageInventoryPanel";
+import { setExperiment } from "../../../lib/experiments";
 
 vi.mock("../../../web/runtime", async () => {
   const actual = await vi.importActual<typeof import("../../../web/runtime")>("../../../web/runtime");
@@ -147,5 +148,23 @@ describe("the window's scope", () => {
     vi.mocked(listShares).mockResolvedValue([share("Product", { host: "https://team.example.com", team: acme })]);
     wrap(<ShownProbe />);
     await waitFor(() => expect(screen.getByTestId("shown")).toHaveTextContent("Wedding:true Product:false"));
+  });
+
+  it("switches and remembers the side in the person's browser when the experiment is on", async () => {
+    vi.mocked(isWebBuild).mockReturnValue(true);
+    vi.mocked(listShares).mockResolvedValue([share("Product", { host: "https://team.example.com", team: acme })]);
+    setExperiment("new-sidebar", true);
+    function WebShell() {
+      const scope = useShownScope();
+      return <ScopeProvider value={scope}><ScopeSwitcher onSwitched={() => undefined} onJoined={() => undefined} /><Probe /></ScopeProvider>;
+    }
+    const view = wrap(<WebShell />);
+    await userEvent.click(await screen.findByRole("button", { name: "Showing Private. Switch" }));
+    expect(screen.getByTestId("probe")).toHaveTextContent("Wedding:true Product:false");
+    await userEvent.click(screen.getByRole("menuitemradio", { name: "Acme" }));
+    expect(screen.getByTestId("probe")).toHaveTextContent("Wedding:false Product:true");
+    view.unmount();
+    wrap(<WebShell />);
+    expect(await screen.findByRole("button", { name: "Showing Acme. Switch" })).toBeInTheDocument();
   });
 });

@@ -21,12 +21,15 @@ import { passagesBeingPrepared } from "../../lib/activitySentence";
 import { useActivity } from "../../lib/useActivity";
 import { resolveAgentDisplayName } from "../../lib/agents";
 import { relativeTime } from "../../lib/relativeTime";
+import type { ShownTeamPage } from "./team/joinedLibrary";
 
 interface SearchResultsProps {
   query: string;
   /** What you're working on, matched by title or where it stands. */
   thingResults: ThingSummary[];
   conceptResults: Page[];
+  joinedResults?: ShownTeamPage[];
+  joinedUnavailable?: boolean;
   /** Archived pages whose title has every search word. The folder tree
    *  leaves them out, so search is where you find one to read or restore. */
   archivedResults?: Page[];
@@ -46,6 +49,7 @@ interface SearchResultsProps {
   onOpenThing: (thingId: string) => void;
   onOpenResult: (result: SearchResult) => void;
   onOpenPage: (pageId: string) => void;
+  onOpenTeamPage?: (teamId: string, pageId: string) => void;
   onOpenEntity: (entityId: string) => void;
 }
 
@@ -78,6 +82,8 @@ export function SearchResults({
   query,
   thingResults,
   conceptResults,
+  joinedResults = [],
+  joinedUnavailable = false,
   archivedResults = [],
   conversationHits,
   conversationsLoading = false,
@@ -89,6 +95,7 @@ export function SearchResults({
   onOpenThing,
   onOpenResult,
   onOpenPage,
+  onOpenTeamPage,
   onOpenEntity,
 }: SearchResultsProps) {
   const { t, i18n } = useTranslation();
@@ -97,6 +104,7 @@ export function SearchResults({
   const [openHit, setOpenHit] = useState<ConversationHit | null>(null);
   useEffect(() => setOpenHit(null), [query]);
   if (!ready || !query.trim()) return null;
+  if (joinedUnavailable) return <p className="search-modal-status" role="status">{t("team.joinedUnreachable")}</p>;
   if (openHit) {
     return <ConversationQuote
       hit={openHit}
@@ -106,7 +114,7 @@ export function SearchResults({
     />;
   }
   const saidCount = conversationHits.length + sourceResults.length;
-  const hasResults = thingResults.length + conceptResults.length + archivedResults.length + saidCount + entityResults.length > 0;
+  const hasResults = thingResults.length + conceptResults.length + joinedResults.length + archivedResults.length + saidCount + entityResults.length > 0;
   // After a big import, keyword search already finds every passage while
   // search by meaning catches up in the background. One quiet line above the
   // results says so, where it is seen without scrolling.
@@ -140,10 +148,16 @@ export function SearchResults({
           </button>
         ))}
       </section>}
-      {conceptResults.length > 0 && <section className="search-results-group" aria-label={t("main.search.pages")}>
+      {(conceptResults.length > 0 || joinedResults.length > 0) && <section className="search-results-group" aria-label={t("main.search.pages")}>
         <p className="search-results-heading">{t("main.search.pages")}</p>
         {conceptResults.map((page) => (
           <PageSearchResult key={page.id} page={page} query={query} onClick={() => onOpenPage(page.id)} />
+        ))}
+        {joinedResults.map(({ page, teamId, space }) => (
+          <button className="search-result-button" key={`${teamId}:${page.id}`} onClick={() => onOpenTeamPage?.(teamId, page.id)} type="button">
+            <span className="search-result-title">{highlightTerms(page.title, query, "search-result-match")}</span>
+            {space && <span className="search-result-meta">{space}</span>}
+          </button>
         ))}
       </section>}
       {archivedResults.length > 0 && <section className="search-results-group" aria-label={t("pages.archive.title")}>

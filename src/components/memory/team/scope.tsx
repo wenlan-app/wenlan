@@ -11,6 +11,8 @@ import { useShares } from "../sharing/sharing";
 import { useTeamMemberships, useTeamStatus } from "../sharing/team";
 import { spacesOfTeam, teamGroups, type TeamGroup } from "./TeamPage";
 import { isWebBuild } from "../../../web/runtime";
+import { isTeamMemberMode } from "../../../web/team";
+import { useExperiment } from "../../../lib/experiments";
 import type { SharedStatus } from "../../../lib/tauri";
 
 export { spacesOfTeam };
@@ -92,14 +94,13 @@ const everything: ScopeState = {
   teamWritable: [],
 };
 
-/** The scope the window uses. In a browser there is no switch at the top
- *  left, so it shows every Space: with the switch's default (Private) a
- *  joined team's pages would be out of reach there, Docs would count 0 and
- *  search would find nothing. */
+/** The old browser sidebar has no switch and shows every Space. The new
+ *  sidebar switches sides on the person's web view, as on desktop. */
 export function useShownScope(): ScopeState {
   const sides = useScopeState();
+  const [newSidebar] = useExperiment("new-sidebar");
   const webScope = useMemo(() => ({ ...everything, teamData: sides.teamData }), [sides.teamData]);
-  return isWebBuild() ? webScope : sides;
+  return isWebBuild() && (!newSidebar || isTeamMemberMode()) ? webScope : sides;
 }
 
 const ScopeContext = createContext<ScopeState>(everything);
