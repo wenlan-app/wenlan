@@ -389,7 +389,11 @@ fn one_item(
         what,
         name,
         kind,
-        tool: tool_name(Some(&row.agent_name), tools),
+        tool: match row.agent_name.as_str() {
+            // Only the person can accept a waiting change (UX-WHO-2).
+            "" | "unknown" if row.action == "revision_accept" => "you".into(),
+            agent => tool_name(Some(agent), tools),
+        },
         at: row.timestamp,
         open: None,
         undo: None,
@@ -449,7 +453,9 @@ fn from_change(
     archived: &HashSet<String>,
 ) -> Entry {
     let (id, kind, open) = match &change.change {
-        Change::Page { id, .. } => (id, Kind::Page, Some(OpenItem::Page(id))),
+        Change::Page { id, .. } | Change::PageSettled { id } => {
+            (id, Kind::Page, Some(OpenItem::Page(id)))
+        }
         Change::ArchivedPage { id, .. } => (id, Kind::Page, None),
         Change::Memory { id } => (id, Kind::Memory, None),
         Change::SkillUpdated(line) => (&line.id, Kind::Skill, Some(OpenItem::Skill(&line.name))),
@@ -467,7 +473,11 @@ fn from_change(
         what: change.what,
         name: change.name.clone(),
         kind,
-        tool: tool_name(change.by.as_deref(), tools),
+        tool: match (&change.change, change.by.as_deref()) {
+            // Who renamed or moved a page is not recorded, so nobody is named.
+            (Change::PageSettled { .. }, None) => String::new(),
+            (_, by) => tool_name(by, tools),
+        },
         at: change.at,
         open: None,
         undo: None,
@@ -608,12 +618,11 @@ fn shown(
         let mut part = format!("{title}\n");
         let mut above = String::new();
         for entry in entries {
-            let head = format!(
-                "  {}  {} · {}\n",
-                clock(entry.at, days > 1),
-                entry.what,
-                one_line(&entry.tool)
-            );
+            let mut head = format!("  {}  {}", clock(entry.at, days > 1), entry.what);
+            if !entry.tool.is_empty() {
+                head.push_str(&format!(" · {}", one_line(&entry.tool)));
+            }
+            head.push('\n');
             // What one lookup read stands under one line.
             if head != above || !entry.lines.is_empty() || entry.name.is_empty() {
                 part.push_str(&head);
@@ -950,6 +959,21 @@ mod tests {
         assert_eq!(out.matches("Undo ").count(), 1, "{out}");
         let newest = out.split("page updated").nth(1).unwrap();
         assert!(newest.contains("Undo wenlan undo new222"), "{out}");
+    }
+
+    #[test]
+    fn ux_cli_20_a_rename_names_no_tool_and_an_accept_is_yours() {
+        let mut renamed = page_change(5_000, "ren111", Some(Closed::NoTextChange));
+        renamed.what = "page renamed";
+        renamed.by = None;
+        renamed.change = Change::PageSettled {
+            id: "page_1".into(),
+        };
+        let accepted = row(4_000, "unknown", "revision_accept", "page_1", "Tea");
+        let said = text(&[accepted], vec![renamed], None);
+        assert!(said.contains("page renamed\n"), "{said}");
+        assert!(said.contains("page change accepted · you\n"), "{said}");
+        assert!(!said.contains("Undo "), "{said}");
     }
 
     #[test]
