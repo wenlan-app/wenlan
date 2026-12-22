@@ -190,6 +190,12 @@ pub enum QueryBriefState {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QueryBriefItem {
+    /// The item's `item_id` for a write; only on a connection that may write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+    /// The item's `expected_version` for a write; comes with `id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<i64>,
     pub text: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub details: Option<String>,
@@ -199,6 +205,10 @@ pub struct QueryBriefItem {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QueryBrief {
+    /// The `expected_version` for a new summary; only on a connection that
+    /// may write.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief_version: Option<i64>,
     pub last_session_summary: String,
     pub active: Vec<QueryBriefItem>,
     pub backlog: Vec<QueryBriefItem>,
@@ -277,10 +287,12 @@ impl From<&wenlan_types::GettingStarted> for QueryGettingStarted {
     }
 }
 
+/// `writes` adds the ids and versions a change to the Brief needs.
 pub fn project_brief(
     response: &BriefReadResponse,
     offset: usize,
     asked: Option<&str>,
+    writes: bool,
 ) -> Result<QueryBriefOutput, &'static str> {
     let brief = match response.state {
         BriefReadState::SpaceNotResolved | BriefReadState::BriefNotCreated => None,
@@ -294,16 +306,19 @@ pub fn project_brief(
             let mut used = 0usize;
             let mut seen = 0usize;
             let mut full = false;
+            let project = |item: &wenlan_types::BriefItem, text: String| QueryBriefItem {
+                id: writes.then(|| item.id.clone()),
+                version: writes.then_some(item.version),
+                text,
+                details: item.details.clone(),
+                gate: item.gate.clone(),
+            };
             let mut select = |items: &[wenlan_types::BriefItem]| {
                 let mut out = Vec::new();
                 // The asked-for item leads its list, whole, outside the
                 // offset and the budget.
                 if let Some(item) = pinned.filter(|p| items.iter().any(|i| i.id == p.id)) {
-                    out.push(QueryBriefItem {
-                        text: item.text.trim().to_string(),
-                        details: item.details.clone(),
-                        gate: item.gate.clone(),
-                    });
+                    out.push(project(item, item.text.trim().to_string()));
                 }
                 for item in newest_first(items, pinned.map(|p| p.id.as_str())) {
                     seen += 1;
@@ -312,6 +327,7 @@ pub fn project_brief(
                     }
                     let (text, _) = clip_chars(&item.text, BRIEF_ITEM_CHARS);
                     let cost = estimate_tokens(&text)
+                        + if writes { estimate_tokens(&item.id) } else { 0 }
                         + item.details.as_deref().map_or(0, estimate_tokens)
                         + item.gate.as_deref().map_or(0, estimate_tokens);
                     if kept > 0 && used + cost > REPLY_BUDGET_TOKENS / 2 {
@@ -320,11 +336,7 @@ pub fn project_brief(
                     }
                     used += cost;
                     kept += 1;
-                    out.push(QueryBriefItem {
-                        text,
-                        details: item.details.clone(),
-                        gate: item.gate.clone(),
-                    });
+                    out.push(project(item, text));
                 }
                 out
             };
@@ -333,6 +345,7 @@ pub fn project_brief(
             let total = brief.active.len() + brief.backlog.len() - usize::from(pinned.is_some());
             let not_shown = total.saturating_sub(offset + kept);
             Some(QueryBrief {
+                brief_version: writes.then_some(brief.version),
                 last_session_summary: clip_chars(&brief.last_session_summary, BRIEF_SUMMARY_CHARS)
                     .0,
                 active,

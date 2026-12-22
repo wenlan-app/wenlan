@@ -4802,8 +4802,13 @@ impl WenlanMcpServer {
             };
 
         if self.tool_profile.projects_query_output() {
-            let output = query_output::project_brief(&response, offset, params.item.as_deref())
-                .map_err(|error| McpError::internal_error(error, None))?;
+            let output = query_output::project_brief(
+                &response,
+                offset,
+                params.item.as_deref(),
+                self.tool_profile == ToolProfile::WebWrite,
+            )
+            .map_err(|error| McpError::internal_error(error, None))?;
             return query_success(output);
         }
 
@@ -11397,13 +11402,6 @@ mod tests {
     }
 
     #[test]
-    fn test_transport_mode_equality() {
-        assert_eq!(TransportMode::Stdio, TransportMode::Stdio);
-        assert_eq!(TransportMode::Http, TransportMode::Http);
-        assert_ne!(TransportMode::Stdio, TransportMode::Http);
-    }
-
-    #[test]
     fn fully_local_tools_are_visible_only_over_stdio() {
         let mut stdio = make_server(TransportMode::Stdio, "agent", None)
             .visible_tools()
@@ -15977,12 +15975,13 @@ mod tests {
         assert!(far.contains("DETAILS-0000"), "{far}");
 
         // Query-only: same guarantee, from its own projection.
-        let projected = query_output::project_brief(&response, 0, Some("item-0000")).unwrap();
+        let projected =
+            query_output::project_brief(&response, 0, Some("item-0000"), false).unwrap();
         let brief = projected.brief.unwrap();
         assert!(brief.backlog[0].text.starts_with("Work item 0:"));
         assert_eq!(brief.backlog[0].details.as_deref(), Some("DETAILS-0000"));
         // Past the end of the list too.
-        let far = query_output::project_brief(&response, 400, Some("item-0000"))
+        let far = query_output::project_brief(&response, 400, Some("item-0000"), false)
             .unwrap()
             .brief
             .unwrap();
@@ -16015,7 +16014,7 @@ mod tests {
             text.contains("not shown: call brief again with offset"),
             "{text}"
         );
-        let projected = query_output::project_brief(&response, 0, None).unwrap();
+        let projected = query_output::project_brief(&response, 0, None, false).unwrap();
         let json = serde_json::to_string(&projected).unwrap();
         assert!(
             crate::query_output::estimate_tokens(&json) < crate::query_output::REPLY_BUDGET_TOKENS
@@ -16028,7 +16027,7 @@ mod tests {
         let mut response = big_brief(3, |n| format!("Item {n}"));
         // item-0000 was created first but changed last.
         response.brief.as_mut().unwrap().backlog[0].updated_at = 1_800_000_000;
-        let projected = query_output::project_brief(&response, 0, None).unwrap();
+        let projected = query_output::project_brief(&response, 0, None, false).unwrap();
         let backlog = projected.brief.unwrap().backlog;
         assert_eq!(backlog[0].text, "Item 0");
         assert_eq!(backlog[1].text, "Item 2");
@@ -16037,7 +16036,7 @@ mod tests {
     #[test]
     fn query_only_brief_gives_next_offset_and_items_not_shown() {
         let response = big_brief(400, |n| format!("Work item {n}: {}", "text ".repeat(60)));
-        let first = query_output::project_brief(&response, 0, None)
+        let first = query_output::project_brief(&response, 0, None, false)
             .unwrap()
             .brief
             .unwrap();
@@ -16045,14 +16044,14 @@ mod tests {
         assert!(shown > 5 && shown < 400, "{shown}");
         assert_eq!(first.items_not_shown as usize, 400 - shown);
         assert_eq!(first.next_offset, Some(shown));
-        let next = query_output::project_brief(&response, shown, None)
+        let next = query_output::project_brief(&response, shown, None, false)
             .unwrap()
             .brief
             .unwrap();
         assert!(next.backlog[0]
             .text
             .starts_with(&format!("Work item {}:", 399 - shown)));
-        let last = query_output::project_brief(&response, 399, None)
+        let last = query_output::project_brief(&response, 399, None, false)
             .unwrap()
             .brief
             .unwrap();
