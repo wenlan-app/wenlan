@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // What Wenlan did to the person's rules by itself (UX-SKILL-51, UX-SKILL-52):
 // one quiet line above the Rules list with Undo. It is not a row and is never
-// counted with what needs the person. Everything Wenlan stopped sending is one
-// line with one Undo. It is told once: a line already shown in this browser
+// counted with what needs the person. Each change is one line with one Undo;
+// lines a page no longer has are said on a line of their own. It is told once: a line already shown in this browser
 // is not shown again on the next visit. A tile's "not sent to your tools"
 // brings it back with its Undo; `wenlan rules review` and the AI tools'
 // `read_personal_rules` keep the Undo too, for 7 days.

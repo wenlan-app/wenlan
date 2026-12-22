@@ -3902,6 +3902,9 @@ async fn apply_space_lines_by_wenlan(
     let Some(page_id) = state.rules_page_id.as_deref() else {
         return;
     };
+    if !wenlan_core::rulesync_personal::enabled() {
+        return;
+    }
     let result = async {
         if !crate::rulesync_routes::personal_rules::page_rules_merged()? {
             return Ok(());
@@ -3946,7 +3949,8 @@ async fn apply_space_lines_by_wenlan(
 /// Shared lines Wenlan itself sent from this Space's rules page whose line
 /// is no longer on the page: the night's upkeep dropped it, so it stops
 /// reaching the tools too, as one change with Undo (UX-SKILL-51). A line the
-/// person made theirs, or one another page still gives, stays.
+/// person made theirs stays, and so does one whose take-out is still waiting
+/// or was undone.
 async fn take_out_lines_gone_from_page(
     db: &MemoryDB,
     page_root: Option<&Path>,
@@ -3956,6 +3960,9 @@ async fn take_out_lines_gone_from_page(
     let Some(page_id) = state.rules_page_id.as_deref() else {
         return;
     };
+    if !wenlan_core::rulesync_personal::enabled() {
+        return;
+    }
     let result = async {
         let Some(merged) = crate::rulesync_routes::personal_rules::merged_page_rules()? else {
             return Ok(());
@@ -3965,7 +3972,12 @@ async fn take_out_lines_gone_from_page(
         let Some(page) = db.get_page(page_id).await? else {
             return Ok(());
         };
-        let lines: Vec<_> = gone_from_page(&merged, page_id, &page.content);
+        let settled = applied::page_dropped_settled()
+            .map_err(crate::rulesync_routes::personal_rules::server_error)?;
+        let lines: Vec<_> = gone_from_page(&merged, page_id, &page.content)
+            .into_iter()
+            .filter(|line| line.rule_id.as_ref().is_none_or(|id| !settled.contains(id)))
+            .collect();
         if lines.is_empty() {
             return Ok(());
         }
@@ -3977,7 +3989,7 @@ async fn take_out_lines_gone_from_page(
         applied::apply_by_wenlan_with(
             generated,
             applied::AutoRequest {
-                caller: wenlan_core::rule_auto::AutoCaller::PageDropped,
+                caller: wenlan_core::rule_auto::AutoCaller::SpaceNight,
                 target: wenlan_core::rule_auto::AutoTarget::Shared,
                 op: wenlan_core::rule_auto::AutoOp::Remove,
                 lines,

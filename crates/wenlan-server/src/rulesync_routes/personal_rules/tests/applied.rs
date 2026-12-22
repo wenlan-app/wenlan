@@ -1876,3 +1876,45 @@ fn ux_chat_19_undo_of_the_first_of_two_ai_changes_on_one_layer_says_undo_the_lat
     assert!(error.contains("undo that one first"), "{error}");
     assert!(!error.contains("changes.  "), "{error}");
 }
+
+#[test]
+fn ux_skill_51_a_page_dropped_take_out_is_filed_once_and_an_undone_wait_sticks() {
+    let f = page_rules_moved_fixture();
+    let rule = page_rule("Wenlan line.", "page-b", 2);
+    add(&f, vec![rule.clone()], None);
+    // Every tool needs review: the take-out waits.
+    std::fs::remove_file(f.setup.home.join(CLAUDE)).unwrap();
+    std::fs::remove_file(f.setup.home.join(CODEX)).unwrap();
+    f.sync_with("");
+    let AutoOutcome::Waiting { id } = remove(&f, std::slice::from_ref(&rule)) else {
+        panic!("it should wait");
+    };
+    let waiting = manifest(&f);
+    assert!(waiting
+        .auto_changes
+        .iter()
+        .any(|c| c.id == id && c.is_page_dropped()));
+    // A waiting take-out is not filed again the next night.
+    let settled = applied::page_dropped_settled_in(&waiting);
+    assert!(settled.contains(&rule.rule_id), "{settled:?}");
+    // Undo of the wait: the line stays Wenlan's and is remembered, so no
+    // night takes it out again, and it is not listed as an undone text.
+    f.setup
+        .undo_applied_blocking(
+            &id,
+            &crate::skill_grow::tfl(&["One rule.".to_string()]),
+            &fixture_rule_renderer,
+        )
+        .unwrap();
+    let after = manifest(&f);
+    assert!(after.master.shared.contains("Wenlan line."));
+    assert!(applied::page_dropped_settled_in(&after).contains(&rule.rule_id));
+    let mut trimmed = after.clone();
+    trimmed.auto_changes.clear();
+    assert!(
+        applied::page_dropped_settled_in(&trimmed).contains(&rule.rule_id),
+        "remembered past the change list"
+    );
+    let listed = applied::changes_of(&after);
+    assert!(listed.undone.is_empty(), "{:?}", listed.undone);
+}

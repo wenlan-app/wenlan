@@ -100,9 +100,6 @@ pub enum AutoCaller {
     WeeklyRetro,
     /// An AI tool the person uses proposed it.
     AiTool,
-    /// The night's upkeep took a line Wenlan sent off its Space's page, so it
-    /// stops reaching the tools too.
-    PageDropped,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -161,7 +158,22 @@ pub struct AutoChange {
     pub skipped_tools: Vec<String>,
 }
 
+/// What `auto_undone` remembers for a line whose take-out, because its page
+/// dropped it, the person undid: the night does not take it out again.
+pub fn page_dropped_key(rule_id: &str) -> String {
+    format!("page-dropped:{rule_id}")
+}
+
 impl AutoChange {
+    /// The night's take-out of shared lines Wenlan sent from a Space's page
+    /// that the page no longer has (UX-SKILL-51). Only that pass removes
+    /// shared lines at night, so no new stored caller is needed.
+    pub fn is_page_dropped(&self) -> bool {
+        self.caller == AutoCaller::SpaceNight
+            && self.op == AutoOp::Remove
+            && self.target == AutoTarget::Shared
+    }
+
     /// Whether the person still sees this change as a result line.
     pub fn shown(&self, now: i64) -> bool {
         self.state == AutoState::Applied && now - self.at < SHOWN_FOR_SECS
