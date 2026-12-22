@@ -5777,14 +5777,16 @@ impl Setup {
                 match restore_rules::restored_rule(manifest, &path, &seen) {
                     Ok(snapshot) => snapshot,
                     Err(error) => {
+                        let step = if seen == Snapshot::Absent {
+                            answer_card_step()
+                        } else {
+                            PUT_BACK_STEP.into()
+                        };
                         block_path(
                             result,
                             &path,
                             Code::RestoreBlocked,
-                            format!(
-                                "{} could not be restored. {error} {PUT_BACK_STEP}",
-                                path.display()
-                            ),
+                            format!("{} could not be restored. {error} {step}", path.display()),
                         );
                         continue;
                     }
@@ -9759,15 +9761,17 @@ pub(crate) fn text(snapshot: &Snapshot) -> Result<&str> {
 /// The step for a change sync raises no card for.
 const PUT_BACK_STEP: &str = "Put it back as Wenlan delivered it, then run restore again.";
 
+fn answer_card_step() -> String {
+    format!(
+        "Answer its waiting change with `{TO_REVIEW_COMMAND}` (if none is listed, run `{SYNC_COMMAND}` to raise it), then run restore again."
+    )
+}
+
 /// What lets restore go ahead for a delivery the person changed: answering
 /// the card sync raises for it, or, where sync raises none, putting it back
 /// as delivered.
 fn restore_step(root: &FileRoot, manifest: &Manifest, path: &Path, removed: bool) -> String {
-    let answer = || {
-        format!(
-            "Answer its waiting change with `{TO_REVIEW_COMMAND}` (if none is listed, run `{SYNC_COMMAND}` to raise it), then run restore again."
-        )
-    };
+    let answer = answer_card_step;
     let delivery = manifest.delivered.get(path);
     let kind = |path: &Path| manifest.delivered.get(path).map(|entry| &entry.kind);
     // Sync proposes a change inside a delivered skill folder, but a skill
@@ -11708,6 +11712,12 @@ mod tests {
         f.sync_with("");
         let original = f.text(CODEX);
         let card = remove_delivered_rule_file(&f, CODEX);
+        let refused = f.setup.restore().unwrap();
+        assert_block(&refused, "The file was removed.", Code::RestoreBlocked);
+        assert!(
+            refused.blocked[0].contains(TO_REVIEW_COMMAND),
+            "{refused:?}"
+        );
 
         let status = f.setup.status().unwrap();
         assert!(!status.in_sync, "{status:?}");
@@ -11736,6 +11746,8 @@ mod tests {
         assert_eq!(f.text(CODEX), original);
         assert!(f.setup.status().unwrap().in_sync);
         assert_eq!(tool_state(&f, "codex"), (RulesToolState::UpToDate, None));
+        let restored = f.setup.restore().unwrap();
+        assert!(restored.blocked.is_empty(), "{restored:?}");
     }
 
     /// UX-SKILL-30: Put it back gives the file the mode it had, not a private one.
@@ -11790,6 +11802,20 @@ mod tests {
             .find(|row| row.tool.id == "muse-code")
             .unwrap();
         assert_eq!(muse.counts.rules, 0, "{muse:?}");
+        let saved = f.setup.load().unwrap().unwrap();
+        let mut undelivered = saved.clone();
+        undelivered
+            .delivery_issues
+            .insert(MUSE.into(), RuleDeliveryIssue::RendererUnavailable);
+        f.setup.save(&undelivered).unwrap();
+        let refused = f.setup.restore().unwrap();
+        assert_block(&refused, "The file was removed.", Code::RestoreBlocked);
+        f.setup.save(&saved).unwrap();
+        let restored = f.setup.restore().unwrap();
+        assert!(restored.blocked.is_empty(), "{restored:?}");
+        assert_eq!(f.text(MUSE), body);
+        f.setup.save(&saved).unwrap();
+        fs::remove_file(f.setup.home.join(MUSE)).unwrap();
 
         // A rule later added for every tool brings the file back with only
         // that rule; the lines the person kept removed stay out.
