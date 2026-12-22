@@ -1359,7 +1359,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   noted belongs to its Space's project; with neither it is under "No project".
   Noted in two projects, it is in both and counted once in the page's total. A
   project is remembered after its folder is deleted. Deleted work folders are grouped
-  under their repository when Codex still remembers it. The tool filters and the
+  under their repository when Codex still remembers it. Names that differ only
+  in capitals ("Savoir", "savoir") are one project, spelled as its Space is, else
+  as most of its memories were noted. When work folders do not answer in time,
+  the tiles and the terminal say the names are the last ones Wenlan knew and may
+  be out of date. The tool filters and the
   filter box work inside a project. It is there with AI memory import off too.
   Only the person sees this, also in `wenlan memories --by-project`.
   原文：選擇卡「Projects now, real topics next」（2026-12-16 08:35Z）；選擇卡「Yes, read it, read-only」（Let Wenlan read Codex's state file to group deleted work folders? 2026-12-20 08:53Z）。

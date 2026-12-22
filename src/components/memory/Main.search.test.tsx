@@ -677,6 +677,12 @@ describe("Main search", () => {
     vi.mocked(listMemoriesRich).mockClear();
     const { queryClient } = renderMain({ initialView: { kind: "settings", section: "memories" } });
     fireEvent.click(await screen.findByRole("button", { name: "By project" }));
+    expect(screen.queryByText(/may be out of date/)).not.toBeInTheDocument();
+    // Folders that did not answer in time: the names are said to be the last known.
+    await show({}, { folders_unread: true });
+    expect(await screen.findByText(/names Wenlan last knew and may be out of date/)).toBeInTheDocument();
+    await show({});
+    await waitFor(() => expect(screen.queryByText(/may be out of date/)).not.toBeInTheDocument());
     // Too few memories for topics.
     fireEvent.click(screen.getByRole("button", { name: /^garden/ }));
     expect(screen.queryByText(/Topics are on their way/)).not.toBeInTheDocument();

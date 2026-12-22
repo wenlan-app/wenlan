@@ -278,9 +278,16 @@ fn projects_text(sources: &AiMemorySources) -> String {
     {
         out.push_str("A memory noted in two projects is listed under both.\n");
     }
+    if sources.folders_unread {
+        out.push_str(FOLDERS_UNREAD);
+        out.push('\n');
+    }
     out.push_str("See one with `wenlan memories --project <name>`.\n");
     out
 }
+
+/// Said where project names come from folders that did not answer in time.
+const FOLDERS_UNREAD: &str = "Some work folders did not answer in time, so these are the names Wenlan last knew and may be out of date. Run this again in a minute.";
 
 /// What the table prints; `more` says the daemon holds more than shown.
 fn table_text(resp: &ListMemoriesResponse, more: bool) -> String {
@@ -403,6 +410,9 @@ mod tests {
         let found =
             |name| named_project(&sources.projects, name).map(|group| group.project.clone());
         assert_eq!(found("shop").unwrap(), MemoryProject::Named("Shop".into()));
+        let mut unread = sources.clone();
+        unread.folders_unread = true;
+        assert!(projects_text(&unread).contains("may be out of date"));
         assert_eq!(found("no project").unwrap(), MemoryProject::NoProject);
         assert!(found("x").unwrap_err().to_string().contains("--by-project"));
     }

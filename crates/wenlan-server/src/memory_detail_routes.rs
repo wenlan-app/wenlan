@@ -512,6 +512,7 @@ pub async fn handle_get_ai_memory_sources(
         total,
         projects,
         topics_wait,
+        folders_unread: !of.looked,
     }))
 }
 

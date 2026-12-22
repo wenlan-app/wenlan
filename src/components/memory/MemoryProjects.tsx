@@ -135,9 +135,12 @@ export function MemoryProjectTiles({ sources, filter, search, onClearSearch, onO
     <span>{t("sourceAccess.aiMemoryProjectsNoMatch")}</span>
     {needle && <button type="button" className="collection-control" onClick={onClearSearch}>{t("memoryList.clearFilter")}</button>}
   </div>;
-  return <ul className="memory-project-tiles">
-    {tiles.map((project) => <Tile key={projectKey(project.project)} {...project} sources={sources} onOpen={() => onOpen(project.project)} />)}
-  </ul>;
+  return <>
+    {sources.folders_unread && <p role="status" className="memory-topics-note">{t("sourceAccess.aiMemoryProjectsFoldersUnread")}</p>}
+    <ul className="memory-project-tiles">
+      {tiles.map((project) => <Tile key={projectKey(project.project)} {...project} sources={sources} onOpen={() => onOpen(project.project)} />)}
+    </ul>
+  </>;
 }
 
 /** One tile per topic of a sorted project, "Not filed yet" last (UX-MEM-12). */
