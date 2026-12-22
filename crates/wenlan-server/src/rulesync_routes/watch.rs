@@ -201,9 +201,15 @@ impl RulesWatch {
         let mut drafts = Vec::new();
         for path in changed {
             let current = self.rules[path].content.clone();
-            if let Some(draft) =
-                inspect_rule(data, path, &manifest.delivered[path], current, &mut blocked)
-                    .context("inspect delivered rule edit")?
+            if let Some(draft) = inspect_rule(
+                data,
+                &manifest,
+                path,
+                &manifest.delivered[path],
+                current,
+                &mut blocked,
+            )
+            .context("inspect delivered rule edit")?
             {
                 drafts.push(draft);
             }
@@ -280,7 +286,7 @@ impl RulesWatch {
 mod tests {
     use super::*;
     use crate::rulesync_routes::tests::{
-        fixture_rule_renderer, fixture_skill_renderer, Fixture, CLAUDE, CODEX,
+        fixture_rule_renderer, fixture_skill_renderer, Fixture, CLAUDE, CODEX, SHARED_RULES,
     };
     use crate::rulesync_routes::{
         discover_adoption, Manifest, PersonalMaster, PullbackAction, PullbackDecision,
@@ -370,6 +376,71 @@ mod tests {
         assert!(!f.text(CLAUDE).contains("Updated Codex overlay."));
     }
 
+    /// Moving lines in one tool's file, its own or shared ones, holds only
+    /// that file, as the person saved it. The watcher and a sync still take the
+    /// other tools' edits with no question, also a second edit of a line whose
+    /// first one is not delivered yet.
+    #[test]
+    fn rulesync_moved_lines_in_one_tool_do_not_stop_the_others() {
+        let own = "Codex one.\nCodex two.\nCodex three.\nCodex four.\n";
+        for (one, other) in [
+            ("Codex two.", "Codex three."),
+            ("One rule.", "Second rule."),
+        ] {
+            let f = Fixture::new();
+            for path in [SHARED_RULES, CODEX] {
+                let text = f.text(path).replace("Codex only.\n", own);
+                f.write(
+                    path,
+                    &text.replace("One rule.", "One rule.\nRule b.\nRule c."),
+                );
+            }
+            f.adopt_from_plan();
+            let text = f.text(CODEX);
+            let moved = text
+                .replace(one, "(moving)")
+                .replace(other, one)
+                .replace("(moving)", other);
+            assert_ne!(moved, text);
+            f.write(CODEX, &moved);
+
+            for (step, old, new) in [
+                ("watch", "Claude only.", "Claude watched."),
+                ("sync", "Claude watched.", "Claude synced."),
+            ] {
+                f.write(CLAUDE, &f.text(CLAUDE).replace(old, new));
+                if step == "watch" {
+                    round(&mut RulesWatch::default(), &f).unwrap();
+                } else {
+                    let result = f.sync_with("");
+                    assert!(result.proposals.is_empty(), "{result:?}");
+                    assert_eq!(result.blocked.len(), 1, "{result:?}");
+                    assert_eq!(result.blocked_codes[0].code, Code::RuleEditHeld);
+                }
+                let overlays = f.setup.load().unwrap().unwrap().master.overlays;
+                assert_eq!(overlays["claudecode"], format!("{new}\n"));
+                assert!(f.text(CLAUDE).ends_with(&format!("{new}\n")));
+                assert_eq!(f.text(CODEX), moved);
+            }
+
+            // The advice works: undoing the move lets the file sync again.
+            f.write(CODEX, &text);
+            let result = f.sync_with("");
+            assert!(result.blocked.is_empty(), "{result:?}");
+
+            // A new line after an undelivered edit is still asked about.
+            f.write(CODEX, &moved);
+            let edited = f.text(CLAUDE).replace("Claude synced.", "Claude last.");
+            f.write(CLAUDE, &edited);
+            round(&mut RulesWatch::default(), &f).unwrap();
+            f.write(CLAUDE, &format!("{edited}- For every tool.\n"));
+            let result = f.sync_with("");
+            assert_eq!(result.proposals.len(), 1, "{result:?}");
+            let overlays = f.setup.load().unwrap().unwrap().master.overlays;
+            assert_eq!(overlays["claudecode"], "Claude last.\n");
+        }
+    }
+
     #[test]
     fn rulesync_watch_delivery_positive() {
         let f = Fixture::new();
@@ -381,8 +452,6 @@ mod tests {
 
     #[test]
     fn ux_skill_24_sync_and_watch_ignore_changes_to_the_imported_rules_file() {
-        use crate::rulesync_routes::tests::SHARED_RULES;
-
         let f = Fixture::new();
         let adapter = ".agents/adapters/claude/CLAUDE.md";
         fs::create_dir_all(f.setup.home.join(adapter).parent().unwrap()).unwrap();

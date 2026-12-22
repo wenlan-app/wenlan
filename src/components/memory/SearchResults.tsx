@@ -12,6 +12,7 @@ import {
   getConversationLines,
   type ConversationHit,
   type ConversationLine,
+  type Entity,
   type EntitySearchResult,
   type Page,
   type SearchResult,
@@ -67,6 +68,31 @@ export function matchesAllWords(text: string, query: string): boolean {
   return words.length > 0 && words.every((word) => lower.includes(word));
 }
 
+/**
+ * A page or topic found by meaning alone also comes back for a made-up word:
+ * the daemon returns the nearest ones however far they are. A result is a
+ * close match when it holds one of the search words. Punctuation is not part
+ * of a word. In a script written with spaces (Latin, Cyrillic, Greek, digits) a
+ * word matches at the start of a word in the text ("release" in "releases",
+ * not "go" in "google"), and a word shorter than three letters ("to", "of")
+ * counts only when the search has no longer one. Scripts written without
+ * spaces (Chinese, Japanese, Thai) match anywhere; a Chinese run of three or
+ * more characters matches where any two of them appear together.
+ */
+export function mentionsAnyWord(text: string, query: string): boolean {
+  const lower = text.toLowerCase();
+  const runs = query.toLowerCase().match(/\p{Script=Han}+|(?:(?!\p{Script=Han})[\p{L}\p{M}\p{N}])+/gu) ?? [];
+  const spaced = (run: string) => /^[\p{Script=Latin}\p{Script=Cyrillic}\p{Script=Greek}\p{N}\p{M}]+$/u.test(run);
+  const long = runs.filter((run) => !spaced(run) || run.length >= 3);
+  const words = long.length > 0 ? long : runs.filter((run) => run.length >= 2);
+  return words.some((word) => {
+    if (spaced(word)) return new RegExp(`(?<![\\p{L}\\p{M}\\p{N}])${word}`, "u").test(lower);
+    const chars = Array.from(word);
+    if (!/^\p{Script=Han}+$/u.test(word) || chars.length < 3) return lower.includes(word);
+    return chars.slice(0, -1).some((char, i) => lower.includes(char + chars[i + 1]));
+  });
+}
+
 /** Things whose title or status line has every search word, newest first. */
 export function matchingThings(things: readonly ThingSummary[], query: string, limit = 3): ThingSummary[] {
   return things
@@ -115,7 +141,15 @@ export function SearchResults({
     />;
   }
   const saidCount = conversationHits.length + sourceResults.length;
-  const hasResults = thingResults.length + conceptResults.length + joinedResults.length + archivedResults.length + saidCount + entityResults.length > 0;
+  const isClosePage = (page: Page) => mentionsAnyWord(`${page.title}\n${page.summary ?? ""}\n${page.content ?? ""}`, query);
+  const closePages = conceptResults.filter(isClosePage);
+  const loosePages = conceptResults.filter((page) => !isClosePage(page));
+  const isCloseTopic = (entity: Entity) => mentionsAnyWord([entity.name, ...(entity.aliases ?? [])].join("\n"), query);
+  const closeTopics = entityResults.filter(({ entity }) => isCloseTopic(entity));
+  const looseTopics = entityResults.filter(({ entity }) => !isCloseTopic(entity));
+  const hasLoose = loosePages.length + looseTopics.length > 0;
+  // A joined team's results match by title, so they count as close.
+  const hasResults = thingResults.length + closePages.length + joinedResults.length + archivedResults.length + saidCount + closeTopics.length > 0;
   // After a big import, keyword search already finds every passage while
   // search by meaning catches up in the background. One quiet line above the
   // results says so, where it is seen without scrolling.
@@ -126,24 +160,36 @@ export function SearchResults({
   const joinedWarning = joinedUnavailable ? <p className="search-modal-status" role="status">
     {t("team.joinedUnreachable")} {onRetryJoined && <button className="search-quote-link" type="button" onClick={onRetryJoined}>{t("noteReview.retry")}</button>}
   </p> : null;
-  if (!loading && !error && !hasResults) {
+  if (!loading && !error && !hasResults && conversationsLoading) {
     // Still reading conversations: say so, never a blank panel.
-    if (conversationsLoading) return <>
+    return <>
       {joinedWarning}
       <p className="search-modal-status" role="status">{t("main.searchLoading")}</p>
       {preparingLine}
     </>;
-    return <>
-      {joinedWarning}
-      {!joinedUnavailable && <p className="search-modal-status">{t("main.search.noResults", { query })}</p>}
-      {preparingLine}
-    </>;
   }
+  const noneClose = !loading && !error && !hasResults;
+  // With a joined team out of reach, whether anything there is close is not
+  // known: the warning says so, and no "No close matches" line is shown.
+  const noCloseLine = noneClose && !joinedUnavailable
+    ? <p className="search-modal-status">{t("main.search.noResults", { query })}</p>
+    : null;
+  if (noneClose && !hasLoose) return <>{joinedWarning}{noCloseLine}{preparingLine}</>;
   const when = (at: number | null | undefined) => (at ? relativeTime(at, t, i18n.language) : null);
+  const topicButton = ({ entity }: EntitySearchResult) => (
+    <button className="search-result-button" key={entity.id} onClick={() => onOpenEntity(entity.id)} type="button">
+      <span className="search-result-line">
+        <span className="search-result-kind">{entity.entity_type}</span>
+        <span className="search-result-title">{highlightTerms(entity.name, query, "search-result-match")}</span>
+        {entity.domain && <span className="search-result-domain">{entity.domain}</span>}
+      </span>
+    </button>
+  );
 
   return (
     <div className="search-results-groups">
       {joinedWarning}
+      {noCloseLine}
       {preparingLine}
       {thingResults.length > 0 && <section className="search-results-group" aria-label={t("main.search.things")}>
         <p className="search-results-heading">{t("main.search.things")}</p>
@@ -155,9 +201,9 @@ export function SearchResults({
           </button>
         ))}
       </section>}
-      {(conceptResults.length > 0 || joinedResults.length > 0) && <section className="search-results-group" aria-label={t("main.search.pages")}>
+      {(closePages.length > 0 || joinedResults.length > 0) && <section className="search-results-group" aria-label={t("main.search.pages")}>
         <p className="search-results-heading">{t("main.search.pages")}</p>
-        {conceptResults.map((page) => (
+        {closePages.map((page) => (
           <PageSearchResult key={page.id} page={page} query={query} onClick={() => onOpenPage(page.id)} />
         ))}
         {joinedResults.map(({ page, teamId, space }) => (
@@ -202,17 +248,16 @@ export function SearchResults({
           </button>
         ))}
       </section>}
-      {entityResults.length > 0 && <section className="search-results-group" aria-label={t("main.search.entities")}>
+      {closeTopics.length > 0 && <section className="search-results-group" aria-label={t("main.search.entities")}>
         <p className="search-results-heading">{t("main.search.entities")}</p>
-        {entityResults.map(({ entity }) => (
-          <button className="search-result-button" key={entity.id} onClick={() => onOpenEntity(entity.id)} type="button">
-            <span className="search-result-line">
-              <span className="search-result-kind">{entity.entity_type}</span>
-              <span className="search-result-title">{highlightTerms(entity.name, query, "search-result-match")}</span>
-              {entity.domain && <span className="search-result-domain">{entity.domain}</span>}
-            </span>
-          </button>
+        {closeTopics.map(topicButton)}
+      </section>}
+      {hasLoose && <section className="search-results-group" aria-label={t("main.search.loose")}>
+        <p className="search-results-heading">{t("main.search.loose")}</p>
+        {loosePages.map((page) => (
+          <PageSearchResult key={page.id} page={page} query={query} onClick={() => onOpenPage(page.id)} />
         ))}
+        {looseTopics.map(topicButton)}
       </section>}
     </div>
   );

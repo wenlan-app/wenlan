@@ -5,7 +5,7 @@ use crate::error::WenlanError;
 use crate::export::provenance::yaml_quoted;
 use crate::export::{ExportResult, ExportStats};
 use crate::pages::Page;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 pub struct ObsidianExporter {
     vault_path: PathBuf,
@@ -19,11 +19,7 @@ impl ObsidianExporter {
     pub fn export(&self, page: &Page) -> Result<ExportResult, WenlanError> {
         std::fs::create_dir_all(&self.vault_path)?;
 
-        let filename = format!(
-            "{}.md",
-            super::filename::bounded_basename(&slugify(&page.title), &page.id)
-        );
-        let path = self.vault_path.join(&filename);
+        let path = self.path_for(page)?;
 
         let frontmatter = build_frontmatter(page);
         let body = convert_links_to_wikilinks(&page.content);
@@ -35,6 +31,27 @@ impl ObsidianExporter {
             concept_id: page.id.clone(),
             path: path.to_string_lossy().to_string(),
         })
+    }
+
+    /// Where `page` goes. The vault holds the person's own notes and other
+    /// pages with the same title: a file that is not this page's earlier export
+    /// is never written over, and the page takes a name of its own beside it.
+    fn path_for(&self, page: &Page) -> Result<PathBuf, WenlanError> {
+        let name = super::filename::bounded_basename(&slugify(&page.title), &page.id);
+        let plain = self.vault_path.join(format!("{name}.md"));
+        if free_or_export_of(&plain, &page.id) {
+            return Ok(plain);
+        }
+        let own = self
+            .vault_path
+            .join(format!("{name}-{}.md", slugify(&page.id)));
+        if free_or_export_of(&own, &page.id) {
+            return Ok(own);
+        }
+        Err(WenlanError::Conflict(format!(
+            "{} is not an export of this page, so it was left as it is. Move or rename it, then export again.",
+            own.display()
+        )))
     }
 
     pub fn export_all(&self, pages: &[Page]) -> Result<ExportStats, WenlanError> {
@@ -49,6 +66,22 @@ impl ObsidianExporter {
             }
         }
         Ok(stats)
+    }
+}
+
+/// Whether nothing is at `path`, or an earlier export of page `id`. A file that
+/// cannot be read as text is someone else's.
+fn free_or_export_of(path: &Path, id: &str) -> bool {
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            let mut lines = text.lines();
+            let origin = format!("origin_id: {id}");
+            lines.next() == Some("---")
+                && lines
+                    .take_while(|line| *line != "---")
+                    .any(|line| line == origin)
+        }
+        Err(error) => error.kind() == std::io::ErrorKind::NotFound,
     }
 }
 
@@ -165,6 +198,30 @@ mod tests {
 
         // Check file name
         assert!(result.path.ends_with("libsql-architecture.md"));
+    }
+
+    #[test]
+    fn export_never_writes_over_a_file_that_is_not_this_page() {
+        let dir = tempfile::TempDir::new().unwrap();
+        let exporter = ObsidianExporter::new(dir.path().to_path_buf());
+        let own_note = dir.path().join("libsql-architecture.md");
+        std::fs::write(&own_note, "My own note.").unwrap();
+        let first = test_concept();
+        let mut second = test_concept();
+        second.id = "concept_def".to_string();
+
+        let first_path = exporter.export(&first).unwrap().path;
+        let second_path = exporter.export(&second).unwrap().path;
+        assert_ne!(first_path, second_path);
+        // Exporting again updates the same file.
+        assert_eq!(exporter.export(&first).unwrap().path, first_path);
+        assert_eq!(std::fs::read_to_string(&own_note).unwrap(), "My own note.");
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 3);
+
+        // With both names taken the page is refused, and nothing changes.
+        std::fs::write(&first_path, "Also mine.").unwrap();
+        assert!(exporter.export(&first).is_err());
+        assert_eq!(std::fs::read_to_string(&first_path).unwrap(), "Also mine.");
     }
 
     #[test]

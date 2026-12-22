@@ -1010,6 +1010,7 @@ fn team_member_changes_refuse_an_ai_tool_before_the_daemon() {
         ("WENLAN_AGENT_NAME", "codex"),
     ] {
         for (args, said) in [
+            (&["team", "join", LINK][..], "Only you can join a team"),
             (
                 &["team", "invite", "Amy"][..],
                 "Only you can change who is on the team",
@@ -1189,6 +1190,14 @@ fn remove_never_picks_between_two_people_with_one_name() {
     assert_eq!(served(&requests).len(), 1);
 }
 
+/// The daemon's health answer naming the data root the person key is in.
+fn health(root: &std::path::Path) -> (&'static str, String) {
+    (
+        "GET /api/health",
+        json!({ "status": "ok", "data_root": root }).to_string(),
+    )
+}
+
 #[test]
 fn join_keeps_the_membership_and_syncs_every_open_space() {
     let data = scratch_person_key();
@@ -1196,24 +1205,31 @@ fn join_keeps_the_membership_and_syncs_every_open_space() {
         { "space": "Product", "access": "write" },
         { "space": "Notes", "access": "read" },
     ]);
+    // Answers only a call that carries the person key.
+    let as_person =
+        |answer: &str| format!("AUTH403 x-wenlan-person-key {} {answer}", "ab".repeat(32));
     let (host, requests) = common::spawn_stub(vec![
         (
             "POST /api/team/join",
             json!({ "url": SERVER, "me": me(spaces.clone()) }).to_string(),
         ),
-        ("POST /api/team/membership", me(spaces).to_string()),
+        // The command proves the person with the key from this data root.
+        health(data.path()),
+        (
+            "POST /api/team/membership",
+            as_person(&me(spaces).to_string()),
+        ),
         // A Space of this person's own is already called Product here.
         ("GET /api/spaces", json!([space("Product")]).to_string()),
         ("GET /api/shared", json!({ "shares": [] }).to_string()),
+        health(data.path()),
         (
             "POST /api/spaces/Product%20(Acme)/shared/sync",
             COUNTS.to_string(),
         ),
-        ("POST /api/spaces/Notes/shared/sync", COUNTS.to_string()),
-        (
-            "GET /api/health",
-            json!({ "status": "ok", "data_root": data.path() }).to_string(),
-        ),
+        health(data.path()),
+        ("POST /api/spaces/Notes/shared/sync", as_person(COUNTS)),
+        health(data.path()),
         ("GET /api/team/joined/library", joined_library()),
     ]);
     let (ok, stdout, stderr) = run_with_data(&host, data.path(), &["team", "join", LINK]);
@@ -1231,9 +1247,9 @@ fn join_keeps_the_membership_and_syncs_every_open_space() {
         "{stdout}"
     );
     let sent = served(&requests);
-    assert_eq!(sent.len(), 8, "{sent:?}");
-    assert_eq!(sent[1].0, "POST /api/team/membership");
-    let sync: serde_json::Value = serde_json::from_str(&sent[4].1).unwrap();
+    assert_eq!(sent.len(), 11, "{sent:?}");
+    assert_eq!(sent[2].0, "POST /api/team/membership");
+    let sync: serde_json::Value = serde_json::from_str(&sent[6].1).unwrap();
     assert_eq!(sync["host"]["space"], "Product");
     assert_eq!(sync["host"]["code"], LINK);
 }
@@ -1247,24 +1263,24 @@ fn joining_again_reuses_the_space_that_already_syncs_with_the_team() {
             "POST /api/team/join",
             json!({ "url": SERVER, "me": me(spaces.clone()) }).to_string(),
         ),
+        // The command proves the person with the key from this data root.
+        health(data.path()),
         ("POST /api/team/membership", me(spaces).to_string()),
         ("GET /api/spaces", json!([space("Product")]).to_string()),
         (
             "GET /api/shared",
             json!({ "shares": [share("Product")] }).to_string(),
         ),
+        health(data.path()),
         ("POST /api/spaces/Product/shared/sync", COUNTS.to_string()),
-        (
-            "GET /api/health",
-            json!({ "status": "ok", "data_root": data.path() }).to_string(),
-        ),
+        health(data.path()),
         ("GET /api/team/joined/library", joined_library()),
     ]);
     let (ok, stdout, stderr) = run_with_data(&host, data.path(), &["team", "join", LINK]);
     assert!(ok, "{stderr}");
     assert!(!stdout.contains("here as"), "{stdout}");
     let sent = served(&requests);
-    assert_eq!(sent.len(), 7, "{sent:?}");
+    assert_eq!(sent.len(), 9, "{sent:?}");
 }
 
 #[test]
@@ -1277,13 +1293,12 @@ fn team_join_library_failure_still_sends_the_scratch_person_key() {
             "POST /api/team/join",
             json!({ "url": SERVER, "me": me(json!([])) }).to_string(),
         ),
+        // The command proves the person with the key from this data root.
+        health(data.path()),
         ("POST /api/team/membership", me(json!([])).to_string()),
         ("GET /api/spaces", json!([]).to_string()),
         ("GET /api/shared", json!({ "shares": [] }).to_string()),
-        (
-            "GET /api/health",
-            json!({ "data_root": data.path() }).to_string(),
-        ),
+        health(data.path()),
         (
             "GET /api/team/joined/library",
             format!("AUTHFAIL x-wenlan-person-key {key}"),
@@ -1338,13 +1353,12 @@ fn team_join_summary_includes_whole_team_library_pages() {
             "POST /api/team/join",
             json!({ "url": SERVER, "me": me(json!([])) }).to_string(),
         ),
+        // The command proves the person with the key from this data root.
+        health(data.path()),
         ("POST /api/team/membership", me(json!([])).to_string()),
         ("GET /api/spaces", json!([]).to_string()),
         ("GET /api/shared", json!({ "shares": [] }).to_string()),
-        (
-            "GET /api/health",
-            json!({ "status": "ok", "data_root": data.path() }).to_string(),
-        ),
+        health(data.path()),
         ("GET /api/team/joined/library", library.to_string()),
     ]);
     let (ok, stdout, stderr) = run_with_data(&host, data.path(), &["team", "join", LINK]);

@@ -240,6 +240,13 @@ export default function AnyProviderCard({
   // belongs to — `keyConfigured` alone can't say that, so cross-reference
   // it against the saved endpoint's preset.
   const savedPresetId = presetForEndpoint(current?.[0] ?? null).id;
+  // The daemon drops the stored key when the address changes, so it only
+  // counts for the address it was saved with (compared the daemon's way:
+  // only spaces and slashes at the end are ignored).
+  const storedKeyKnown = keyConfigured === true && current !== undefined;
+  const storedKeyForThisAddress =
+    storedKeyKnown && (current[0] ?? "").trim().replace(/\/+$/, "") === trimmedEndpoint;
+  const storedKeyWouldGo = storedKeyKnown && !storedKeyForThisAddress && !typedKey;
   // True only when the stored key belongs to THIS card's selected vendor
   // and the user hasn't typed a fresh key over it.
   const storedKeyForThisVendor = keyConfigured === true && preset.id === savedPresetId && !typedKey;
@@ -570,9 +577,11 @@ export default function AnyProviderCard({
                 description={
                   keyPrefixMismatch(preset, apiKey)
                     ? t("externalProvider.keyHint", { vendor: preset.name, prefix: (preset.keyPrefixes ?? []).join(" or ") })
-                    : optionalKeyField
-                      ? t("externalProvider.apiKeyOptionalHint")
-                      : undefined
+                    : storedKeyWouldGo
+                      ? t("externalProvider.apiKeyOtherAddressHint")
+                      : optionalKeyField
+                        ? t("externalProvider.apiKeyOptionalHint")
+                        : undefined
                 }
               >
                 <Input
@@ -580,7 +589,7 @@ export default function AnyProviderCard({
                   mono
                   value={apiKey}
                   onChange={(e) => setApiKey(e.target.value)}
-                  placeholder={keyConfigured ? t("externalProvider.apiKeyConfiguredPlaceholder") : preset.keyPlaceholder ?? ""}
+                  placeholder={storedKeyForThisAddress ? t("externalProvider.apiKeyConfiguredPlaceholder") : preset.keyPlaceholder ?? ""}
                 />
               </Field>
             )}

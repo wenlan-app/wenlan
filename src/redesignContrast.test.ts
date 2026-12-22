@@ -18,6 +18,8 @@ const spaceDetailCss = readFileSync(resolve(sourceDirectory, "components/memory/
 const spaceHeaderCss = readFileSync(resolve(sourceDirectory, "components/memory/space-detail/space-detail-header.css"), "utf8");
 const entityCss = readFileSync(resolve(sourceDirectory, "components/memory/entity-detail/EntityDetail.css"), "utf8");
 const entityObservationsCss = readFileSync(resolve(sourceDirectory, "components/memory/entity-detail/EntityObservations.css"), "utf8");
+const settingsControlsCss = readFileSync(resolve(sourceDirectory, "components/memory/settings/settingsControls.css"), "utf8");
+const settingsPrimitives = readFileSync(resolve(sourceDirectory, "components/memory/settings/primitives.tsx"), "utf8");
 
 function escapeRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -183,11 +185,18 @@ describe("Spaces navigation redesign contrast", () => {
         { label: `${theme} control on canvas`, foreground: control, background: canvas },
         { label: `${theme} control on surface`, foreground: control, background: surface },
         { label: `${theme} control on raised`, foreground: control, background: raised },
+        // An off switch is its track on the page and a white thumb on the track.
+        { label: `${theme} off switch thumb`, foreground: parseColor("#ffffff"), background: control },
         { label: `${theme} entity seal`, foreground: resolveDeclarationColor(theme, ruleDeclaration(indexCss, ".entity-detail-seal", "border")), background: canvas },
         { label: `${theme} relationship edge`, foreground: resolveDeclarationColor(theme, ruleDeclaration(indexCss, ".entity-graph-edges line", "stroke")), background: surface },
         { label: `${theme} observation editor focus`, foreground: resolveDeclarationColor(theme, ruleDeclaration(entityObservationsCss, ".entity-about .entity-obs-input:focus-visible", "outline")), background: composite(parseColor(themeToken(theme, "--mem-hover")), surface) },
       ], 3);
     }
+  });
+
+  it("draws an off switch's track in the control colour", () => {
+    expect(ruleDeclaration(settingsControlsCss, ".settings-page .settings-intelligence .settings-toggle-expanded::before", "background")).toBe("var(--mem-control-border)");
+    expect(settingsPrimitives).toContain(': "bg-[var(--mem-control-border)]"');
   });
 
   it("keeps the quiet space search readable with a visible keyboard focus", () => {

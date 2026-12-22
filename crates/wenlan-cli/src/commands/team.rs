@@ -1006,6 +1006,7 @@ async fn join_all(
     quiet: bool,
     code: &str,
 ) -> Result<()> {
+    client.joining_person()?;
     let found = client.team_join(code).await?;
     let me = client.team_remember_membership(code).await?;
     let here: Vec<String> = client

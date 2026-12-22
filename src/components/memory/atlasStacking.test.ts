@@ -21,6 +21,12 @@ describe("the map's own layers stay under menus opened from outside it", () => {
     for (const selector of [".atlas-count-line", ".atlas-night-line"]) {
       expect(rule(atlasCss, selector)).toMatch(/z-index:\s*\d+/);
     }
+    // The two lines stack in one box from the bottom, so a count line that
+    // wraps on a phone pushes the night line up instead of running into it.
+    expect(rule(atlasCss, ".atlas-bottom-lines")).toMatch(/position:\s*absolute;.*flex-direction:\s*column/);
+    for (const selector of [".atlas-count-line", ".atlas-night-line"]) {
+      expect(rule(atlasCss, selector)).not.toMatch(/position:\s*absolute|bottom:/);
+    }
   });
 
   it("gives the account menu a layer above the map", () => {

@@ -2014,7 +2014,7 @@ describe("Main search", () => {
     const firstRender = renderMain();
     getSearchInput();
     expect(screen.getByRole("status")).toHaveTextContent("Searching");
-    expect(screen.queryByText(/0 results for/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No close matches/)).not.toBeInTheDocument();
 
     firstRender.unmount();
     useSearchMock.mockReturnValue({
@@ -2028,7 +2028,7 @@ describe("Main search", () => {
     renderMain();
     getSearchInput();
     expect(screen.getByRole("alert")).toHaveTextContent("could not be loaded");
-    expect(screen.queryByText(/0 results for/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/No close matches/)).not.toBeInTheDocument();
   });
 
   it("shows recent pages in an empty search and opens the selected page", async () => {

@@ -1065,6 +1065,51 @@ mod tests {
             .contains_key("solo"));
     }
 
+    /// A tool connected later gets its copy in a second share. Undo takes back
+    /// both shares, to the tool the skill came from.
+    #[test]
+    fn ux_skill_42_undo_covers_a_later_share_to_a_new_tool() {
+        let f = Fixture::new();
+        let skill = "---\nname: solo\ndescription: Fixture\n---\nReview.\n";
+        fs::create_dir_all(f.setup.home.join(".codex/skills/solo")).unwrap();
+        fs::create_dir_all(f.setup.home.join(".claude")).unwrap();
+        f.write(".codex/skills/solo/SKILL.md", skill);
+        f.adopt_from_plan();
+        let share = || {
+            f.setup
+                .share_one_skill("solo", &fixture_skill_renderer)
+                .unwrap()
+        };
+        share();
+        assert!(f.setup.home.join(".claude/skills/solo/SKILL.md").exists());
+
+        fs::create_dir_all(f.setup.home.join(".cursor")).unwrap();
+        let mut manifest = f.setup.load().unwrap().unwrap();
+        manifest
+            .master
+            .overlays
+            .insert("cursor".into(), String::new());
+        f.setup.save(&manifest).unwrap();
+        f.sync_with("");
+        share();
+        assert!(f.setup.home.join(".cursor/skills/solo/SKILL.md").exists());
+
+        f.setup
+            .prune_stale_skill_share_undo(&fixture_skill_renderer)
+            .unwrap();
+        let kept = f
+            .setup
+            .undo_one_skill_share("solo", &fixture_skill_renderer)
+            .unwrap();
+        assert_eq!(kept, "codexcli");
+        assert_eq!(f.text(".codex/skills/solo/SKILL.md"), skill);
+        for tool in [".claude", ".cursor"] {
+            assert!(!f.setup.home.join(tool).join("skills/solo").exists());
+        }
+        f.sync_with("");
+        assert!(!f.setup.home.join(".cursor/skills/solo").exists());
+    }
+
     #[test]
     fn ux_skill_42_stale_share_notice_is_pruned_after_skill_changes() {
         let f = Fixture::new();
