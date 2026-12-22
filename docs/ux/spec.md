@@ -5127,7 +5127,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
 - **UX-CLI-20** `shipped` `wenlan activity` shows in the terminal what the web
   Activity screen shows: Changed, Read, and Reported by a tool, newest first
   in each, and a part with nothing is left out. An entry says what happened, the
-  item's name in quotes, the tool as the person knows it and the time; a read
+  item's name in quotes, the tool as the person knows it and the time (a
+  request that named no tool, from the bare `wenlan` command, a hook or a
+  script alike, reads "a tool with no name" in the terminal and on the web,
+  never "the terminal", "API" or "System": the daemon cannot tell them
+  apart); a read
   says "read", never "used", and a tool saying a rule changed its approach stands
   only under Reported by a tool. A change also has the receipt's Open line where
   the item has an address, and its Undo line (UX-CLI-19) only on the exact change

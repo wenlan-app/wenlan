@@ -118,6 +118,29 @@ function prettifySlug(slug: string): string {
 const SESSION_ID_TAIL = /[:\s_-]*[0-9a-f]{8}(?:[-_ ][0-9a-f]{4}){3}[-_ ][0-9a-f]{12}$/iu;
 
 /**
+ * Names the daemon records when a request named no tool: the bare `wenlan`
+ * command, a hook or a script alike, which it cannot tell apart. The same
+ * list as `tool_name` in crates/wenlan-cli/src/commands/activity.rs, so the
+ * web and `wenlan activity` name such a writer the same way.
+ */
+const UNNAMED_AGENT_IDS = new Set([
+  "",
+  "unknown",
+  "api",
+  "system",
+  "test-agent",
+  "smoke-test",
+  "agent_refresh",
+]);
+
+/** Whether `canonicalId` names no tool at all (see UNNAMED_AGENT_IDS). */
+export function isUnnamedAgent(canonicalId: string | null | undefined): boolean {
+  const trimmed = (canonicalId ?? "").trim();
+  const withoutId = trimmed.replace(SESSION_ID_TAIL, "").trim();
+  return UNNAMED_AGENT_IDS.has(withoutId.toLowerCase());
+}
+
+/**
  * Resolve a canonical agent ID to a friendly display name.
  *
  * @param canonicalId The raw value from `x-agent-name` / `activity.agent_name` /

@@ -10,7 +10,7 @@ import {
   listAgents,
   type AgentActivityItem,
 } from "../../lib/tauri";
-import { resolveAgentActionName, resolveAgentDisplayName, toolFamilyOf } from "../../lib/agents";
+import { isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, toolFamilyOf } from "../../lib/agents";
 import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
 import ActivityNow from "./activity/ActivityNow";
@@ -500,14 +500,7 @@ export default function ActivityFeed({
   // See `extract_agent_name` in `crates/origin-server/src/memory_routes.rs`.
   // `person` marks the person's own deletes and archives in the app; they
   // are not an agent either.
-  const FALLBACK_AGENT_NAMES = new Set([
-    "api",
-    "unknown",
-    "person",
-    "system",
-    "test-agent",
-    "smoke-test",
-  ]);
+  const isFallbackAgent = (name: string) => isUnnamedAgent(name) || name === "person";
 
   // A tool's spellings ("codex", "codex-mcp-client"; "chatgpt", "chatgpt-mcp")
   // share one filter entry: same tool family, or the same name to a person.
@@ -522,7 +515,7 @@ export default function ActivityFeed({
     const counts = new Map<string, number>();
     // Seed from observed activity (the 100-event window).
     for (const a of activities) {
-      if (FALLBACK_AGENT_NAMES.has(a.agent_name)) continue;
+      if (isFallbackAgent(a.agent_name)) continue;
       counts.set(a.agent_name, (counts.get(a.agent_name) ?? 0) + 1);
     }
     // Union with registered agents — ensures agents you've explicitly set up
@@ -530,7 +523,7 @@ export default function ActivityFeed({
     // last 100 events (e.g. Cursor with 2 events from three weeks ago used to
     // disappear from the dropdown because pagination clipped it out).
     for (const c of connectedAgents) {
-      if (FALLBACK_AGENT_NAMES.has(c.name)) continue;
+      if (isFallbackAgent(c.name)) continue;
       if (!counts.has(c.name)) counts.set(c.name, 0);
     }
     // One chip per tool: identities that read the same to a person
@@ -875,7 +868,7 @@ function ActivityEntry({
   const PageTag = pageTarget && onOpenPage ? "button" : "span";
   // No tool name: the bare `wenlan` command, a hook or a script alike; the
   // daemon cannot tell them apart.
-  const agentDisplay = item.agent_name === "unknown"
+  const agentDisplay = isUnnamedAgent(item.agent_name)
     ? t("activity.unnamedTool")
     : resolveAgentDisplayName(item.agent_name, connectedAgents);
 

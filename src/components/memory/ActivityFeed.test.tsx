@@ -164,6 +164,14 @@ describe("ActivityFeed i18n", () => {
         action: "page_read",
         detail: JSON.stringify({ page_title: "Terminal page" }),
       }),
+      // The daemon's other names for the same: never "API" or "System".
+      activity({
+        id: 4,
+        timestamp: now - 300,
+        agent_name: "api",
+        action: "page_read",
+        detail: JSON.stringify({ page_title: "Script page" }),
+      }),
     ]);
 
     renderActivityFeed();
@@ -176,7 +184,8 @@ describe("ActivityFeed i18n", () => {
     expect(screen.getByText("記住了 1 則記憶")).toBeInTheDocument();
     expect(screen.getByText("搜尋了你的記憶")).toBeInTheDocument();
     expect(screen.getByText("由 Codex")).toBeInTheDocument();
-    expect(screen.getByText("由 未署名的工具")).toBeInTheDocument();
+    expect(screen.getAllByText("由 未署名的工具")).toHaveLength(2);
+    expect(screen.queryByText("由 API")).toBeNull();
     expect(screen.getByText("剛剛")).toBeInTheDocument();
   });
 
