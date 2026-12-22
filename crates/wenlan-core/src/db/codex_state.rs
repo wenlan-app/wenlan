@@ -50,8 +50,10 @@ fn wal_of(path: &Path) -> PathBuf {
 
 fn read(path: &Path) -> Option<BTreeMap<String, String>> {
     // With a write-ahead log beside it, a plain read-only open sees its rows;
-    // an immutable open would not. Where that open is refused (no shared
-    // memory file it may use), the main file alone still answers.
+    // an immutable open would not. It takes a brief read lock in Codex's
+    // `-shm` (SQLite may make that file if it is missing); WAL readers never
+    // block Codex's writes. Where that open is refused, the main file alone
+    // still answers.
     if wal_of(path).exists() {
         if let Some(read) = read_with(path, "?mode=ro") {
             return Some(read);
