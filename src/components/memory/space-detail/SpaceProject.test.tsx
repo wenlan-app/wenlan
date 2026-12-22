@@ -50,12 +50,15 @@ describe("A Space's page", () => {
         { id: "a", line: "Finish the review in docs.", raw: true, filled_by_wenlan: false },
         { id: "b", line: "Skills page as tiles with tool filters", raw: false, filled_by_wenlan: false },
         { id: "c", line: "Finish the review in docs.", raw: true, filled_by_wenlan: false },
+        { id: "d", line: "Search fixes DONE 12-20: all checks pass.", raw: true, filled_by_wenlan: false },
+        { id: "e", line: "Export NOT DONE: waits for the lead.", raw: true, filled_by_wenlan: false },
       ],
     });
     workspace();
     const brief = await screen.findByRole("region", { name: "Where this stands" });
     expect(within(brief).getByText(/^Worked in wenlan/)).toBeInTheDocument();
-    expect(within(brief).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Finish the review in docs."]);
+    // A line that says it is DONE is not listed as in progress.
+    expect(within(brief).getAllByRole("listitem").map((li) => li.textContent)).toEqual(["Finish the review in docs.", "Export NOT DONE: waits for the lead."]);
   });
 
   it("UX-SPACE-1 a Space with no Brief is its pages alone", async () => {
