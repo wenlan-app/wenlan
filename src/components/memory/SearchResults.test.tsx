@@ -53,6 +53,8 @@ type Groups = {
   sourceResults?: SearchResult[];
   entityResults?: EntitySearchResult[];
   conversationsLoading?: boolean;
+  joinedUnavailable?: boolean;
+  onRetryJoined?: () => void;
 };
 
 function renderResults(data: ActivityResponse, sourceResults: SearchResult[] = [result], groups: Groups = {}, query = "delta") {
@@ -65,6 +67,8 @@ function renderResults(data: ActivityResponse, sourceResults: SearchResult[] = [
         query={query}
         thingResults={groups.thingResults ?? []}
         conceptResults={groups.conceptResults ?? []}
+        joinedUnavailable={groups.joinedUnavailable}
+        onRetryJoined={groups.onRetryJoined}
         archivedResults={groups.archivedResults}
         conversationHits={groups.conversationHits ?? []}
         sourceResults={groups.sourceResults ?? sourceResults}
@@ -147,6 +151,20 @@ const hit: ConversationHit = {
 };
 
 describe("UX-FIND-1 one search box", () => {
+  it("keeps local results visible when the team search is unavailable and offers retry", async () => {
+    const retry = vi.fn();
+    renderResults(activity(), [], {
+      joinedUnavailable: true,
+      onRetryJoined: retry,
+      conceptResults: [{ id: "p1", title: "Gion notes", summary: null, content: "Gion notes body", domain: null } as unknown as Page],
+    }, "gion");
+    const warning = screen.getByRole("status");
+    const page = screen.getByRole("button", { name: /Gion notes/ });
+    expect(warning).toHaveTextContent("Can't reach the team server right now.");
+    expect(warning.compareDocumentPosition(page) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await userEvent.click(within(warning).getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
   it("orders groups: working on, pages, what was said, topics", async () => {
     renderResults(activity(), [], {
       thingResults: [thing],

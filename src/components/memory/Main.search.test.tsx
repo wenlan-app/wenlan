@@ -12,6 +12,13 @@ import { createPageDraft, getPage, getAiMemoryImport, getAiMemorySources, listMe
 import { clearPendingPairingCode } from "../../lib/pairingLink";
 import Main from "./Main";
 import { editorViewFromTextbox, installCodeMirrorDomPolyfills, replaceDocument } from "./editor/editorTestUtils";
+import { toast } from "sonner";
+
+const testScope = vi.hoisted(() => ({ value: null as import("./team/scope").ScopeState | null }));
+vi.mock("./team/scope", async (original) => {
+  const actual = await original<typeof import("./team/scope")>();
+  return { ...actual, useShownScope: () => testScope.value ?? actual.useShownScope() };
+});
 
 beforeAll(() => installCodeMirrorDomPolyfills());
 
@@ -187,6 +194,7 @@ vi.mock("./PageDetail", () => ({
       >
         Finish loading page
       </button>
+      <button onClick={() => props.onPageLoaded?.({ id: props.pageId, status: "archived", title: "Archived page" })} type="button">Finish loading archived page</button>
       <button onClick={props.onBack} type="button">Page back</button>
       <button type="button" onClick={() => props.onSavePendingChange?.(true)}>Start mocked page save</button>
       <button type="button" onClick={() => props.onSavePendingChange?.(false)}>Finish mocked page save</button>
@@ -219,6 +227,7 @@ vi.mock("./Sidebar", () => ({
     onNavigateHome?: () => void;
     onNavigateSettings?: () => void;
     onNavigateSpaces?: (create: boolean) => void;
+    onCreatePage?: () => void;
     onOpenSearch?: (trigger: HTMLButtonElement) => void;
     onRequestClose?: () => void;
     searchDisabled?: boolean;
@@ -245,6 +254,7 @@ vi.mock("./Sidebar", () => ({
       </button>
       <ActivityStatus onOpenActivity={props.onNavigateActivity ?? (() => {})} current={props.activityCurrent} />
       <button type="button" onClick={props.onNavigateHome}>Open home</button>
+      <button type="button" onClick={props.onCreatePage}>Sidebar new page</button>
       <button type="button" onClick={props.onNavigatePages}>Open wiki</button>
       <button type="button" onClick={props.onNavigateSettings}>Open settings</button>
       <button type="button" onClick={props.onNavigateGraph}>Open graph</button>
@@ -606,6 +616,7 @@ describe("Main search", () => {
     useSearchMock.mockReset();
     useSearchMock.mockReturnValue({ query: "", setQuery: setSearchQueryMock, debouncedQuery: "", results: [] });
     localStorage.clear();
+    testScope.value = null;
     vi.unstubAllGlobals();
     await i18n.changeLanguage("en");
   });
@@ -1353,6 +1364,30 @@ describe("Main search", () => {
     // Then selection remains on that id while the detail route refreshes its name
     expect(JSON.parse(localStorage.getItem(RECENT_SPACES_STORAGE_KEY)!).entries[0]).toMatchObject({ id: current.id, name: "Renamed Work" });
     expect(screen.getByTestId("space-detail")).toHaveAttribute("data-space-name", "Renamed Work");
+  });
+
+  it("creates on the current side from an archived page", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    const team = { key: "hosted", hosted: true, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
+    testScope.value = { teams: [team], team, setScope: vi.fn(), teamSpaces: new Set(["Work"]), inScope: (space) => space === "Work", teamWritable: ["Work"] };
+    const user = userEvent.setup();
+    renderMain({ initialPageId: "archived-page" });
+    await user.click(screen.getByRole("button", { name: "Finish loading archived page" }));
+    await user.click(screen.getByRole("button", { name: "Sidebar new page" }));
+    expect(await screen.findByTestId("page-draft-editor")).toHaveAttribute("data-space", "Work");
+  });
+
+  it("tells an owner to share a Space when their team has none", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    const team = { key: "hosted", hosted: true, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
+    testScope.value = { teams: [team], team, setScope: vi.fn(), teamSpaces: new Set(), inScope: () => false, teamWritable: [] };
+    const error = vi.spyOn(toast, "error");
+    const user = userEvent.setup();
+    renderMain();
+    await user.click(screen.getByRole("button", { name: "Sidebar new page" }));
+    expect(error).toHaveBeenCalledWith("This team has no Space yet. Share one of your Spaces with the team first.");
+    expect(screen.queryByTestId("page-draft-editor")).not.toBeInTheDocument();
+    error.mockRestore();
   });
 
   it("records a Recent Page only after its detail finishes loading", async () => {

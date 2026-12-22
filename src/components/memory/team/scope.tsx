@@ -22,7 +22,7 @@ const PRIVATE = "private";
 
 export type ScopeState = {
   /** The library's teams, even on the web where there is no side switch. */
-  readonly teamData?: { ready: boolean; hasTeams: boolean; shares: readonly SharedStatus[] | undefined };
+  readonly teamData?: { ready: boolean; error: boolean; retry: () => void; shares: readonly SharedStatus[] | undefined };
   /** The teams this computer is on; none hides the switch. */
   readonly teams: readonly TeamGroup[];
   /** The team shown, or null for Private. */
@@ -79,9 +79,10 @@ export function useScopeState(): ScopeState {
     if (team.hosted) return spacesOfTeam(team, hostedSpaces);
     return team.shares.filter((share) => !share.read_only).map((share) => share.target);
   }, [team, hostedSpaces]);
-  const ready = shares.isSuccess && (__WENLAN_REVIEW__ || (status.isSuccess && memberships.isSuccess));
-  const teamData = useMemo(() => ({ ready, hasTeams: teams.length > 0, shares: shares.data }),
-    [ready, teams.length, shares.data]);
+  const ready = shares.data !== undefined && (__WENLAN_REVIEW__ || (status.data !== undefined && memberships.data !== undefined));
+  const error = !ready && (shares.isError || (!__WENLAN_REVIEW__ && (status.isError || memberships.isError)));
+  const retry = useCallback(() => { void shares.refetch(); if (!__WENLAN_REVIEW__) { void status.refetch(); void memberships.refetch(); } }, [shares.refetch, status.refetch, memberships.refetch]);
+  const teamData = useMemo(() => ({ ready, error, retry, shares: shares.data }), [ready, error, retry, shares.data]);
   return { teams, team, setScope, teamSpaces, inScope, teamWritable, teamData };
 }
 

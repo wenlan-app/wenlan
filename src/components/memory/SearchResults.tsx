@@ -30,6 +30,7 @@ interface SearchResultsProps {
   conceptResults: Page[];
   joinedResults?: ShownTeamPage[];
   joinedUnavailable?: boolean;
+  onRetryJoined?: () => void;
   /** Archived pages whose title has every search word. The folder tree
    *  leaves them out, so search is where you find one to read or restore. */
   archivedResults?: Page[];
@@ -84,6 +85,7 @@ export function SearchResults({
   conceptResults,
   joinedResults = [],
   joinedUnavailable = false,
+  onRetryJoined,
   archivedResults = [],
   conversationHits,
   conversationsLoading = false,
@@ -104,7 +106,6 @@ export function SearchResults({
   const [openHit, setOpenHit] = useState<ConversationHit | null>(null);
   useEffect(() => setOpenHit(null), [query]);
   if (!ready || !query.trim()) return null;
-  if (joinedUnavailable) return <p className="search-modal-status" role="status">{t("team.joinedUnreachable")}</p>;
   if (openHit) {
     return <ConversationQuote
       hit={openHit}
@@ -122,14 +123,19 @@ export function SearchResults({
   const preparingLine = preparing > 0
     ? <p className="search-modal-status" data-testid="search-preparing">{t("main.search.preparing", { count: preparing })}</p>
     : null;
+  const joinedWarning = joinedUnavailable ? <p className="search-modal-status" role="status">
+    {t("team.joinedUnreachable")} {onRetryJoined && <button className="search-quote-link" type="button" onClick={onRetryJoined}>{t("noteReview.retry")}</button>}
+  </p> : null;
   if (!loading && !error && !hasResults) {
     // Still reading conversations: say so, never a blank panel.
     if (conversationsLoading) return <>
+      {joinedWarning}
       <p className="search-modal-status" role="status">{t("main.searchLoading")}</p>
       {preparingLine}
     </>;
     return <>
-      <p className="search-modal-status">{t("main.search.noResults", { query })}</p>
+      {joinedWarning}
+      {!joinedUnavailable && <p className="search-modal-status">{t("main.search.noResults", { query })}</p>}
       {preparingLine}
     </>;
   }
@@ -137,6 +143,7 @@ export function SearchResults({
 
   return (
     <div className="search-results-groups">
+      {joinedWarning}
       {preparingLine}
       {thingResults.length > 0 && <section className="search-results-group" aria-label={t("main.search.things")}>
         <p className="search-results-heading">{t("main.search.things")}</p>

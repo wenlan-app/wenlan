@@ -3,7 +3,7 @@ import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
 import { GearSix, Plus, SidebarSimple } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import type { TFunction } from "i18next";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import IdentityCard from "./IdentityCard";
 import { PrimaryNavigation, SIDEBAR_RECENT_LISTED, type RecentNavigationPage } from "./navigation/PrimaryNavigation";
 import { useRecentPlaces, useRecentSectionPages, useSectionPages } from "./pages/useSectionPages";
@@ -14,7 +14,6 @@ import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import { SearchEntry } from "./SearchEntry";
 import ActivityStatus from "./activity/ActivityStatus";
 import { getPageRevisions, listHeldSkills, listSpaces, type RegisteredSource, type SharedStatus } from "../../lib/tauri";
-import { useExperiment } from "../../lib/experiments";
 import { NewSidebarSpaces } from "./navigation/NewSidebarSpaces";
 import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
@@ -105,28 +104,36 @@ export function changedByAfterVisit(
   t: TFunction, shares?: readonly SharedStatus[],
 ): string | undefined {
   if (!revisions) return undefined;
-  const change = historyRows(revisions.history, revisions.entries).find((item) =>
-    (item.kind === "person_edit" || item.kind === "ai_edit") && item.at * 1000 > visitedAt,
-  );
-  if (!change) return undefined;
-  const actor = change.edited_by ?? "";
-  if (shares?.some(share => actor === `shared_person:${share.member_id}`)) return undefined;
-  const member = sharedWriter(actor, shares, t);
-  if (member) return member;
-  if (change.kind === "person_edit" || PERSON_EDITORS.has(actor) || actor.startsWith("shared_person:")) return undefined;
-  if (WENLAN_WRITERS.has(actor)) return t("team.changes.wenlan");
-  return writerAgentName(t, change.agent) ?? undefined;
+  for (const change of historyRows(revisions.history, revisions.entries)) {
+    if ((change.kind !== "person_edit" && change.kind !== "ai_edit") || change.at * 1000 <= visitedAt) continue;
+    const actor = change.edited_by ?? "";
+    if (shares?.some(share => actor === `shared_person:${share.member_id}`)) continue;
+    const member = sharedWriter(actor, shares, t);
+    if (member) return member;
+    if (actor.startsWith("shared_person:")) return undefined;
+    if (change.kind === "person_edit" || PERSON_EDITORS.has(actor)) continue;
+    if (WENLAN_WRITERS.has(actor)) return t("team.changes.wenlan");
+    return writerAgentName(t, change.agent) ?? undefined;
+  }
+  return undefined;
 }
 
 function PageChange({ id, visitedAt }: { id: string; visitedAt: number }) {
   const { t } = useTranslation();
   const { teamData } = useScope();
+  const client = useQueryClient();
   const { data } = useQuery({
     queryKey: ["page-revisions", id],
     queryFn: () => getPageRevisions(id),
     staleTime: 30_000,
     retry: false,
   });
+  useEffect(() => client.getQueryCache().subscribe((event) => {
+    if (event.type === "updated" && event.action.type === "invalidate" &&
+        event.query.queryKey[0] === "page" && event.query.queryKey[1] === id) {
+      void client.invalidateQueries({ queryKey: ["page-revisions", id] });
+    }
+  }), [client, id]);
   const name = changedByAfterVisit(visitedAt, data, t, teamData?.shares);
   if (!name) return null;
   return <span className="notes-new-sidebar-author">{t("sidebar.changedBy", { name })}</span>;
@@ -171,8 +178,7 @@ export default function Sidebar({
   const web = isWebBuild();
   const teamMember = isTeamMemberMode();
   const { t } = useTranslation();
-  const [newSidebarExperiment] = useExperiment("new-sidebar");
-  const useNewSidebar = shouldShowNewSidebar(newSidebar && newSidebarExperiment, teamMember);
+  const useNewSidebar = shouldShowNewSidebar(newSidebar, teamMember);
   const { teamData } = useScope();
   const showLists = !useNewSidebar || teamData?.ready !== false;
   const [wideSearchHint, setWideSearchHint] = useState(false);
@@ -291,6 +297,7 @@ export default function Sidebar({
           </div>
         )}
         <div className="notes-icon-rail">
+          {useNewSidebar && teamData?.error && <div role="alert">{t("sidebar.spacesLoadFailed")} <button type="button" onClick={teamData.retry}>{t("sidebar.retry")}</button></div>}
           <PrimaryNavigation
             active={activeNavigation}
             compact={compact}
@@ -312,9 +319,9 @@ export default function Sidebar({
             newSidebar={useNewSidebar}
             onNavigateActivity={closeAfterNavigation(onNavigateActivity, closeOverlay)}
             activityNeedsYou={activityNeedsYou}
-            spacesSection={useNewSidebar && showLists && spaces && (
+            spacesSection={useNewSidebar && showLists && (
               <NewSidebarSpaces
-                spaces={spaces}
+                spaces={spaces ?? []}
                 activeSpaceId={activeSpaceId}
                 compact={compact}
                 onOpen={closeAfterNavigation(onOpenSpace, closeOverlay)}
@@ -378,6 +385,7 @@ export default function Sidebar({
             onConnectTool={closeAfterNavigation(onConnectTool, closeOverlay)}
           />}
           {useNewSidebar && <div className="notes-settings-divider" />}
+          {sidebarVisible && !web && useNewSidebar && <ServiceStatus compact={compact} />}
           {(web || useNewSidebar) && onNavigateSettings && (
             <button
               aria-label={t("identityCard.settings")}

@@ -30,7 +30,7 @@ export function NewSidebarSpaces({ spaces, compact, activeSpaceId, onOpen, onMor
   const ordered = orderedSpaces(spaces, scope.inScope);
   const list = useRef<HTMLDivElement>(null);
   const [capacity, setCapacity] = useState(1);
-  const shown = ordered.length <= capacity ? ordered.length : Math.max(0, capacity - 1);
+  const shown = Math.min(ordered.length, Math.max(0, capacity - 1));
   const firstRow = shown ? ordered[0].id : null;
 
   // Flex layout gives the list the space left after the other sections and footer.
@@ -50,9 +50,8 @@ export function NewSidebarSpaces({ spaces, compact, activeSpaceId, onOpen, onMor
     return () => observer.disconnect();
   }, [firstRow, ordered.length, compact]);
 
-  if (!ordered.length) return null;
   const remaining = ordered.length - shown;
-  const more = t("sidebar.moreSpaces", { count: remaining });
+  const more = remaining > 0 ? t("sidebar.moreSpaces", { count: remaining }) : t("sidebar.allSpaces");
   const rowClass = compact ? "notes-rail-button" : "notes-primary-link";
   return (
     <section className="notes-new-sidebar-spaces" aria-label={t("sidebar.spaces")}>
@@ -67,11 +66,9 @@ export function NewSidebarSpaces({ spaces, compact, activeSpaceId, onOpen, onMor
             {!compact && <span className="notes-pinned-page-title">{space.name}</span>}
           </button>
         ))}
-        {remaining > 0 && (
           <button className={rowClass} onClick={onMore} title={more} aria-label={more} type="button">
             {compact ? <DotsThree aria-hidden="true" /> : more}
           </button>
-        )}
       </div>
     </section>
   );

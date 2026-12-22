@@ -1350,7 +1350,9 @@ export default function Main({
       .slice(0, 6));
   }, [mobileSearchOpen, spaces]);
 
+  const loadedPageStatusRef = useRef(new Map<string, Page["status"]>());
   const handlePageLoaded = useCallback((page: Pick<Page, "id" | "status" | "title">) => {
+    loadedPageStatusRef.current.set(page.id, page.status);
     if (page.status === "active") deletedPageIdsRef.current.delete(page.id);
     recordRecentPageVisit(page);
     const next = noteTabsRef.current.map(tab => noteId(tab.view) === page.id ? { ...tab, title: page.title } : tab);
@@ -1889,8 +1891,9 @@ export default function Main({
               if (view.kind === "team-page") { toast.error(t("sidebar.cannotCreateInTeam")); return; }
               if (exampleWiki) { showExampleWikiReadOnly(); return; }
               const currentPage = view.kind === "page" ? pagesOnSide.find((page) => page.id === view.pageId) : undefined;
-              if (view.kind === "page" && !currentPage) { toast.error(t("sidebar.cannotCreateFromPage")); return; }
-              const currentPageSpace = currentPage?.space;
+              const archivedPage = newSidebarOn && view.kind === "page" && loadedPageStatusRef.current.get(view.pageId) === "archived";
+              if (view.kind === "page" && !currentPage && !archivedPage) { toast.error(t("sidebar.cannotCreateFromPage")); return; }
+              const currentPageSpace = archivedPage ? null : currentPage?.space;
               const currentSpace = view.kind === "space" ? view.spaceName
                 : view.kind === "page" ? currentPageSpace ?? null
                   : view.kind === "page-draft" ? view.space : null;
@@ -1899,7 +1902,9 @@ export default function Main({
               const createSpace = teamSide
                 ? currentSpace ?? scope.teamWritable[0] ?? null
                 : currentSpace && scope.inScope(currentSpace) ? currentSpace : null;
-              if (teamSide && createSpace === null) { toast.error(t("sidebar.cannotCreateInTeam")); return; }
+              // The owner writes in every Space of the team, so an empty list
+              // means the team has none yet, not that this person may not write.
+              if (teamSide && createSpace === null) { toast.error(t(teamSide.hosted && scope.teamWritable.length === 0 ? "sidebar.teamHasNoSpace" : "sidebar.cannotCreateInTeam")); return; }
               navigateTo({
                 kind: "page-draft",
                 space: createSpace,
@@ -2444,6 +2449,7 @@ export default function Main({
           conceptResults={pageResultsOnSide}
           joinedResults={joinedResults}
           joinedUnavailable={newSidebarOn && !!teamSide && !teamSide.hosted && (joinedSearch.isError || (joinedSearch.data?.teams ?? []).some(({ team, library }) => team?.id === teamSide.team?.id && library.state === "unreachable"))}
+          onRetryJoined={() => { void joinedSearch.refetch(); }}
           archivedResults={archivedResults}
           conversationHits={onTeamSide ? [] : conversationHits}
           conversationsLoading={!onTeamSide && conversationSearchLoading}

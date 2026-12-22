@@ -105,6 +105,8 @@ import { ReferencePreview } from "./links/ReferencePreview";
 import { ReferenceNavigationProvider } from "./links/ReferenceNavigationContext";
 import type { ReferencePreviewRequest, ReferenceTarget } from "./links/referenceTypes";
 import { isWebBuild } from "../../web/runtime";
+import { isTeamMemberMode } from "../../web/team";
+import { useExperiment } from "../../lib/experiments";
 import { useTeamAccess } from "../../web/teamAccess";
 import PageCanvas from "./PageCanvas";
 import {
@@ -711,10 +713,15 @@ export default function PageDetail({
       : t("pageDetail.reviewUnsupported");
 
   const reportedPageTitle = page ? howIWorkPageTitle(page, t) : null;
+  const [newSidebar] = useExperiment("new-sidebar");
+  const reportedVersion = newSidebar && !isTeamMemberMode() ? page?.version : undefined;
+  const reportingEdit = newSidebar && !isTeamMemberMode() && editing;
   useEffect(() => {
     if (page == null) return;
+    // A dirty editor can keep an older document while the canonical page changes.
+    if (reportingEdit && editorPageRef.current && editorPageRef.current.version !== page.version) return;
     onPageLoaded?.({ id: page.id, status: page.status, title: reportedPageTitle ?? page.title });
-  }, [onPageLoaded, page?.id, page?.status, reportedPageTitle]);
+  }, [onPageLoaded, page?.id, page?.status, reportedPageTitle, reportedVersion, reportingEdit]);
 
   // A pinned row keeps the page's current name.
   useEffect(() => {

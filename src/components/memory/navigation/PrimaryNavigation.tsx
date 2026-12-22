@@ -212,7 +212,6 @@ export function PrimaryNavigation({
                   </span>
                 )}
                 {!compact && <span className="notes-pinned-page-title">{page.title}</span>}
-                {newSidebar && pageChange?.(page.id)}
               </button>
               {!compact && onUnpinPage && labels.unpin && (
                 <button
