@@ -595,6 +595,8 @@ def one_card_per_skill(s):
         # A plain skill from an AI tool flows in with no card (UX-SKILL, #1734):
         # then it must be held once, not once per send.
         kept = [k.get("name") for k in (held or {}).get("skills", []) if k.get("held")]
+        if listed_twice:
+            return NOT_YET, "%d of your skills are listed twice." % len(listed_twice), proof
         if kept.count(name) == 1:
             return TRUE, ("A skill an AI tool sends again, or a newer version of, is held once, "
                           "with no card to answer."), proof

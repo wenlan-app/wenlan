@@ -51,11 +51,19 @@ impl MemoryProjects {
         }
     }
 
-    /// Folds names that differ only in capitals into one spelling: a
-    /// registered Space's own, else the one most memories were noted under,
-    /// else the first in order. A repository's name at its origin and its
-    /// folder's name can differ only so.
-    fn fold_spellings(&mut self, spaces: &BTreeSet<String>) {
+    /// Folds again, keeping the spelling a project was already sorted into
+    /// topics under (`sorted`), so its topics stay with it whatever else
+    /// changes. The topic homes are stored by that spelling.
+    pub fn keep_sorted_spellings(&mut self, spaces: &BTreeSet<String>, sorted: &BTreeSet<String>) {
+        self.fold_spellings(spaces, sorted);
+    }
+
+    /// Folds names that differ only in capitals into one spelling: one
+    /// already sorted into topics, else a registered Space's own, else the
+    /// one most memories were noted under, else the first in order. A
+    /// repository's name at its origin and its folder's name can differ
+    /// only so.
+    fn fold_spellings(&mut self, spaces: &BTreeSet<String>, sorted: &BTreeSet<String>) {
         let mut counts = BTreeMap::<String, BTreeMap<String, usize>>::new();
         for projects in self.noted.values() {
             for project in projects.keys() {
@@ -68,22 +76,30 @@ impl MemoryProjects {
                 }
             }
         }
-        for space in spaces {
+        for name in spaces.iter().chain(sorted) {
             counts
-                .entry(space.to_lowercase())
+                .entry(name.to_lowercase())
                 .or_default()
-                .entry(space.clone())
+                .entry(name.clone())
                 .or_default();
         }
         self.spelling = counts
             .into_iter()
             .filter_map(|(lower, spellings)| {
-                let space = spellings.keys().find(|name| spaces.contains(*name));
-                let most = spellings
-                    .iter()
-                    .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
-                    .map(|(name, _)| name);
-                let chosen = space.or(most)?.clone();
+                let most_of = |keep: &dyn Fn(&str) -> bool| {
+                    spellings
+                        .iter()
+                        .filter(|(name, _)| keep(name))
+                        .max_by(|a, b| {
+                            (spaces.contains(a.0), a.1)
+                                .cmp(&(spaces.contains(b.0), b.1))
+                                .then(b.0.cmp(a.0))
+                        })
+                        .map(|(name, _)| name)
+                };
+                let chosen = most_of(&|name| sorted.contains(name))
+                    .or_else(|| most_of(&|_| true))?
+                    .clone();
                 (spellings.len() > 1 || chosen != lower).then_some((lower, chosen))
             })
             .collect();
@@ -237,7 +253,7 @@ fn memory_projects_with(
             .or_default()
             .insert(tool.as_str().into());
     }
-    out.fold_spellings(spaces);
+    out.fold_spellings(spaces, &BTreeSet::new());
     out
 }
 
@@ -837,5 +853,12 @@ mod tests {
                 .collect::<Vec<_>>(),
             named("Savoir")
         );
+        // Already sorted into topics under one spelling: that one stays,
+        // so its topics stay with it.
+        let mut found = found;
+        found.keep_sorted_spellings(&spaces, &BTreeSet::from(["savoir".to_string()]));
+        for id in ["one", "two", "three"] {
+            assert_eq!(projects(&found, id), named("savoir"));
+        }
     }
 }
