@@ -17,6 +17,8 @@ import { toast } from "sonner";
 import { WorkspaceDocumentToolsHostContext, WorkspaceNoteGroupContext } from "./navigation/WorkspacePaneHost";
 import type { NoteInspectorTab } from "./page/NoteInspectorTabs";
 import { TeamSentLine } from "./page/TeamSentLine";
+import { PageChangedLine } from "./page/PageChangedLine";
+import { readRecentPageHistory } from "../../lib/recentPages";
 import { openPageMapOnVisit, usePageInspectorSession } from "./page/usePageInspectorSession";
 import { takePendingJump } from "../../lib/pageMap/doorTrail";
 import { preserveReadingPosition } from "./page/readingReflowAnchor";
@@ -714,6 +716,11 @@ export default function PageDetail({
 
   const reportedPageTitle = page ? howIWorkPageTitle(page, t) : null;
   const [newSidebar] = useExperiment("new-sidebar");
+  // Snapshot before onPageLoaded records this visit, and keep it for this stay.
+  const previousVisit = useRef<{ id: string; at: number | undefined } | null>(null);
+  if (previousVisit.current?.id !== pageId) {
+    previousVisit.current = { id: pageId, at: readRecentPageHistory().entries.find(entry => entry.id === pageId)?.visitedAt };
+  }
   const reportedVersion = newSidebar && !isTeamMemberMode() ? page?.version : undefined;
   const reportingEdit = newSidebar && !isTeamMemberMode() && editing;
   useEffect(() => {
@@ -3071,6 +3078,11 @@ export default function PageDetail({
             {howIWorkPage && !renaming && <span className="how-i-work-title-actions" ref={setHowIWorkActionsHost} />}
             {documentTools}
           </div>
+        )}
+
+        {/* Only under the app's own title: a design or the editor draws the title elsewhere. */}
+        {newSidebar && !pageLook.shown && !editing && !hideOuterTitleWhileEditing && !isTeamMemberMode() && !teamAccess.teamLibrary && !revisionsError && (
+          <PageChangedLine key={pageId} pageId={pageId} visitedAt={previousVisit.current.at} revisions={pageRevisions} shares={shares.data} />
         )}
 
         {pageLook.failed && !pageLook.shown && pageLook.mode === "look" && (
