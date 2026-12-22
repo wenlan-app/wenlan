@@ -2212,6 +2212,23 @@ describe("Main search", () => {
     expect(screen.getByRole("button", { name: "Open Page: Private notes" })).toBeInTheDocument();
   });
 
+  it("filters recent pages to the selected side in desktop Search when the experiment is on", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    const team = { key: "team:t1", hosted: false, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
+    testScope.value = { teams: [team], team, setScope: vi.fn(), teamSpaces: new Set(["Team Space"]), inScope: (spaceName) => spaceName === "Team Space", teamWritable: [] };
+    const privatePages = Array.from({ length: 6 }, (_, i) => ({ ...activePage(draftPage(`private-${i}`, `Private ${i}`, ""), 2), space: "Private Space" }));
+    const teamPage = { ...activePage(draftPage("team-page", "Team notes", ""), 2), space: "Team Space" };
+    vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" ? [...privatePages, teamPage] : []);
+    localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({ version: 1, entries: [
+      ...privatePages.map((page, i) => ({ id: page.id, title: page.title, visitedAt: Date.now() - i })),
+      { id: "team-page", title: "Team notes", visitedAt: Date.now() - 10 },
+    ] }));
+    renderMain();
+    await userEvent.click(screen.getByRole("button", { name: "Search" }));
+    expect(await screen.findByRole("button", { name: "Open Page: Team notes" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Open Page: Private 0" })).not.toBeInTheDocument();
+  });
+
   it("opens URL-backed source search results through the file bridge", async () => {
     useSearchMock.mockReturnValue({
       query: "source",

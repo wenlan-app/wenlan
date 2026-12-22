@@ -62,14 +62,13 @@ export function useScopeState(): ScopeState {
   // with no shares there, it is on no team.
   const status = useTeamStatus({ enabled: !__WENLAN_REVIEW__ });
   const memberships = useTeamMemberships({ enabled: !__WENLAN_REVIEW__ });
-  // Once the teams have loaded, the window keeps them: a reset or a failed
-  // refetch later never sends a screen back to waiting.
-  const loaded = shares.data !== undefined && (__WENLAN_REVIEW__ || (status.data !== undefined && memberships.data !== undefined));
-  const lastLoaded = useRef<{ shares: typeof shares.data; status: typeof status.data; memberships: typeof memberships.data } | null>(null);
-  if (loaded) lastLoaded.current = { shares: shares.data, status: status.data, memberships: memberships.data };
-  const sharesData = shares.data ?? lastLoaded.current?.shares;
-  const statusData = status.data ?? lastLoaded.current?.status;
-  const membershipsData = memberships.data ?? lastLoaded.current?.memberships;
+  // Each query keeps its latest good answer: a reset or a failed refetch later
+  // never sends a screen back to waiting, nor back to an older answer.
+  const latest = useRef<{ shares?: typeof shares.data; status?: typeof status.data; memberships?: typeof memberships.data }>({});
+  if (shares.data !== undefined) latest.current.shares = shares.data;
+  if (status.data !== undefined) latest.current.status = status.data;
+  if (memberships.data !== undefined) latest.current.memberships = memberships.data;
+  const { shares: sharesData, status: statusData, memberships: membershipsData } = latest.current;
   const teams = useMemo(() => teamGroups(sharesData, statusData, membershipsData), [sharesData, statusData, membershipsData]);
   const [chosen, setChosen] = useState(readStored);
   const team = teams.find((group) => group.key === chosen) ?? null;
@@ -90,7 +89,7 @@ export function useScopeState(): ScopeState {
     if (team.hosted) return spacesOfTeam(team, hostedSpaces);
     return team.shares.filter((share) => !share.read_only).map((share) => share.target);
   }, [team, hostedSpaces]);
-  const ready = lastLoaded.current !== null;
+  const ready = sharesData !== undefined && (__WENLAN_REVIEW__ || (statusData !== undefined && membershipsData !== undefined));
   const error = !ready && (shares.isError || (!__WENLAN_REVIEW__ && (status.isError || memberships.isError)));
   const retry = useCallback(() => { void shares.refetch(); if (!__WENLAN_REVIEW__) { void status.refetch(); void memberships.refetch(); } }, [shares.refetch, status.refetch, memberships.refetch]);
   const teamData = useMemo(() => ({ ready, error, retry, shares: sharesData }), [ready, error, retry, sharesData]);

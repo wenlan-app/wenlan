@@ -587,6 +587,17 @@ describe("Main published PageDetail navigation guards", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Right pages" })).toBeNull());
   });
 
+  it("moves focus to the central group when the last right-hand tab closes, never to the page body", async () => {
+    const { user } = renderMain({ initialPageId: "page-one" });
+    await user.pointer({ keys: "[MouseRight]", target: document.querySelector<HTMLElement>('[data-note-tab-group="primary"] [role="tab"][aria-selected="true"]')! });
+    await user.click(screen.getByRole("menuitem", { name: "Move to right group" }));
+    const right = await screen.findByRole("region", { name: "Right pages" });
+    await user.click(within(right).getByRole("button", { name: /^Close / }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Right pages" })).toBeNull());
+    expect(document.body).not.toHaveFocus();
+    expect(document.activeElement?.closest('[data-note-tab-group="primary"]')).not.toBeNull();
+  });
+
   it("routes a newly saved draft identity to its current owner without mounting a second editor", async () => {
     const { user } = renderMain({
       initialView: { kind: "page-draft", space: null, sessionKey: 81 },

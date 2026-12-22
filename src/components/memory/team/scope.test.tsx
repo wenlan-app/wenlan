@@ -221,6 +221,28 @@ describe("the window's scope", () => {
     expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
+  it("keeps the latest good answer of each query, not an older one, across two resets", async () => {
+    vi.mocked(isWebBuild).mockReturnValue(true);
+    setExperiment("new-sidebar", true);
+    vi.mocked(listShares).mockResolvedValue([share("Product", { host: "https://team.example.com", team: acme })]);
+    vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    function ShownWithProbe() {
+      return <ScopeProvider value={useShownScope()}><Probe /></ScopeProvider>;
+    }
+    render(<QueryClientProvider client={client}><ShownWithProbe /></QueryClientProvider>);
+    await waitFor(() => expect(screen.getByTestId("probe")).toHaveTextContent("Wedding:true Product:false"));
+    // A partial refresh: the shares answer (the team is gone), the status call fails.
+    vi.mocked(listShares).mockResolvedValue([]);
+    vi.mocked(teamStatus).mockRejectedValue(new Error("offline"));
+    await act(async () => { await client.resetQueries(); });
+    await waitFor(() => expect(screen.getByTestId("probe")).toHaveTextContent("Wedding:true Product:true"));
+    // Another reset while nothing answers must keep that, not bring the team back.
+    vi.mocked(listShares).mockImplementation(() => new Promise(() => undefined));
+    await act(async () => { void client.resetQueries(); await new Promise((resolve) => setTimeout(resolve, 20)); });
+    expect(screen.getByTestId("probe")).toHaveTextContent("Wedding:true Product:true");
+  });
+
   it("leaves web scope and desktop behavior unchanged when the experiment is off", async () => {
     vi.mocked(isWebBuild).mockReturnValue(true);
     setExperiment("new-sidebar", false);

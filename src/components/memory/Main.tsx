@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { SearchModal } from "./SearchModal";
 import { isInputCompositionActive } from "../../lib/inputComposition";
 import { RecentlyOpened, type RecentSearchItem } from "./RecentlyOpened";
@@ -278,6 +278,16 @@ export default function Main({
     setSecondaryOpen(present);
     if (!present) { focusedGroup.current = "primary"; setActiveNoteGroupId("primary"); }
   }, []);
+  // The right group takes its whole strip with it when its last tab closes, so
+  // focus it held falls to the page body: it goes to the group that stays.
+  const secondaryWasOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (secondaryWasOpen.current && !secondaryOpen && document.activeElement === document.body) {
+      const strip = document.querySelector('[data-note-tab-group="primary"]');
+      (strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? strip?.querySelector<HTMLElement>("button:not(:disabled)"))?.focus({ preventScroll: true });
+    }
+    secondaryWasOpen.current = secondaryOpen;
+  }, [secondaryOpen]);
   const pendingDraftNavigationRef = useRef<{
     readonly action: (sourceView: View) => void;
     readonly refuse: () => void;
@@ -1183,9 +1193,9 @@ export default function Main({
   const joinedSearch = useJoinedTeamLibrary({ enabled: newSidebarOn && !!teamSide && !teamSide.hosted && debouncedQuery.trim().length > 0 });
   const joinedResults = !newSidebarOn ? [] : shownJoinedTeamPages(joinedSearch.data, teamSide)
     .filter(({ page }) => matchesAllWords(page.title, debouncedQuery));
-  const filterPersonalWebRecent = web && newSidebarOn && !teamAccess.member;
-  const pageIdsOnSide = new Set(pagesOnSide.filter((page) => !filterPersonalWebRecent || scope.inScope(page.space)).map((page) => page.id));
-  const recentOnSide = (split || filterPersonalWebRecent
+  const filterRecentBySide = newSidebarOn && !teamAccess.member;
+  const pageIdsOnSide = new Set(pagesOnSide.filter((page) => !filterRecentBySide || scope.inScope(page.space)).map((page) => page.id));
+  const recentOnSide = (split || filterRecentBySide
     ? recentSearchItems.filter((item) => item.kind === "space" ? scope.inScope(item.title) : pageIdsOnSide.has(item.id))
     : recentSearchItems).slice(0, 6);
 
