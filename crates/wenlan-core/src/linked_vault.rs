@@ -277,8 +277,12 @@ pub(crate) fn bridge_pass_at(
     let state_path = state_file(state_dir, vault);
     let mut state = read_state(&state_path)?;
 
-    let vault_files = markdown_files(vault)?;
-    let wiki_files = markdown_files(&wiki)?;
+    // A note that is there but cannot be read right now (no permission, open
+    // elsewhere, offloaded by iCloud) is not a deleted one: it is left alone on
+    // both sides until it can be read again.
+    let mut unreadable: BTreeSet<String> = BTreeSet::new();
+    let vault_files = markdown_files(vault, &mut unreadable)?;
+    let wiki_files = markdown_files(&wiki, &mut unreadable)?;
 
     // Read both sides once.
     let mut vault_seen: HashMap<String, Seen> = HashMap::new();
@@ -290,6 +294,7 @@ pub(crate) fn bridge_pass_at(
             Ok(None) => {}
             Err(error) => {
                 stats.errors += 1;
+                unreadable.insert(rel.clone());
                 log::warn!("[linked-vault] could not read {rel}: {error}");
             }
         }
@@ -303,6 +308,7 @@ pub(crate) fn bridge_pass_at(
             Ok(None) => {}
             Err(error) => {
                 stats.errors += 1;
+                unreadable.insert(rel.clone());
                 log::warn!("[linked-vault] could not read wiki copy {rel}: {error}");
             }
         }
@@ -319,6 +325,7 @@ pub(crate) fn bridge_pass_at(
         &mut state,
         &mut vault_seen,
         &mut wiki_seen,
+        &unreadable,
         &mut stats,
     );
 
@@ -328,14 +335,17 @@ pub(crate) fn bridge_pass_at(
         state
             .notes
             .keys()
-            .filter(|rel| !seen.contains_key(*rel))
+            .filter(|rel| !seen.contains_key(*rel) && !unreadable.contains(*rel))
             .count()
     };
     let too_many = |gone: usize| {
-        gone > MASS_GONE_FLOOR && (gone as f64) >= (recorded as f64) * MASS_GONE_SHARE
+        (gone > MASS_GONE_FLOOR && (gone as f64) >= (recorded as f64) * MASS_GONE_SHARE)
+            || (gone > 1 && gone == recorded)
     };
     let vault_gone = gone_from(&vault_seen);
     let wiki_gone = gone_from(&wiki_seen);
+    // An empty side (a drive not mounted yet, a sync app that has not started)
+    // looks the same as every note deleted, however few there are.
     let hold_deletes = too_many(vault_gone) || too_many(wiki_gone);
     if hold_deletes {
         stats.held_gone = Some(vault_gone.max(wiki_gone));
@@ -351,6 +361,7 @@ pub(crate) fn bridge_pass_at(
         .keys()
         .chain(wiki_seen.keys())
         .chain(state.notes.keys())
+        .filter(|rel| !unreadable.contains(*rel))
         .cloned()
         .collect();
     for rel in all {
@@ -559,6 +570,7 @@ fn follow_renames(
     state: &mut BridgeState,
     vault_seen: &mut HashMap<String, Seen>,
     wiki_seen: &mut HashMap<String, Seen>,
+    unreadable: &BTreeSet<String>,
     stats: &mut BridgeStats,
 ) {
     // Renamed in the vault: rename the Wiki copy, so the page follows it.
@@ -567,6 +579,7 @@ fn follow_renames(
         .iter()
         .filter(|(rel, rec)| {
             !vault_seen.contains_key(*rel)
+                && !unreadable.contains(*rel)
                 && wiki_seen
                     .get(*rel)
                     .is_some_and(|w| w.wiki_digest() == rec.wiki)
@@ -578,6 +591,7 @@ fn follow_renames(
             .iter()
             .filter(|(rel, seen)| {
                 !state.notes.contains_key(*rel)
+                    && !unreadable.contains(*rel)
                     && !wiki_seen.contains_key(*rel)
                     && seen.vault_digest() == rec.vault
             })
@@ -609,6 +623,7 @@ fn follow_renames(
         .iter()
         .filter(|(rel, rec)| {
             !wiki_seen.contains_key(*rel)
+                && !unreadable.contains(*rel)
                 && vault_seen
                     .get(*rel)
                     .is_some_and(|v| v.vault_digest() == rec.vault)
@@ -620,6 +635,7 @@ fn follow_renames(
             .iter()
             .filter(|(rel, seen)| {
                 !state.notes.contains_key(*rel)
+                    && !unreadable.contains(*rel)
                     && !vault_seen.contains_key(*rel)
                     && match (&rec.id, seen.page_id()) {
                         (Some(old), Some(new)) => *old == new,
@@ -903,13 +919,18 @@ fn read_seen(path: &Path) -> Result<Option<Seen>, WenlanError> {
 
 /// Every `.md` file under `root`, relative with `/`, leaving out folders
 /// whose name starts with a dot (`.obsidian/`, `.trash/`, `.git/`), temporary
-/// files and symbolic links.
-fn markdown_files(root: &Path) -> Result<Vec<String>, WenlanError> {
+/// files and symbolic links. A note iCloud offloaded (macOS leaves
+/// `.<name>.icloud` in its place) goes to `offloaded` under its own name.
+fn markdown_files(
+    root: &Path,
+    offloaded: &mut BTreeSet<String>,
+) -> Result<Vec<String>, WenlanError> {
     fn walk(
         dir: &Path,
         prefix: &str,
         depth: usize,
         out: &mut Vec<String>,
+        offloaded: &mut BTreeSet<String>,
     ) -> Result<(), WenlanError> {
         if depth > DEPTH_LIMIT {
             return Ok(());
@@ -918,20 +939,29 @@ fn markdown_files(root: &Path) -> Result<Vec<String>, WenlanError> {
         entries.sort_by_key(std::fs::DirEntry::file_name);
         for entry in entries {
             let name = entry.file_name().to_string_lossy().into_owned();
-            if name.starts_with('.') {
+            let relative = |name: &str| {
+                if prefix.is_empty() {
+                    name.to_owned()
+                } else {
+                    format!("{prefix}/{name}")
+                }
+            };
+            if let Some(hidden) = name.strip_prefix('.') {
+                if let Some(note) = hidden
+                    .strip_suffix(".icloud")
+                    .filter(|note| note.to_lowercase().ends_with(".md"))
+                {
+                    offloaded.insert(relative(note));
+                }
                 continue;
             }
             let file_type = entry.file_type()?;
             if file_type.is_symlink() {
                 continue;
             }
-            let rel = if prefix.is_empty() {
-                name.clone()
-            } else {
-                format!("{prefix}/{name}")
-            };
+            let rel = relative(&name);
             if file_type.is_dir() {
-                walk(&entry.path(), &rel, depth + 1, out)?;
+                walk(&entry.path(), &rel, depth + 1, out, offloaded)?;
             } else if file_type.is_file() && name.to_lowercase().ends_with(".md") {
                 out.push(rel);
                 if out.len() > FILE_LIMIT {
@@ -942,7 +972,7 @@ fn markdown_files(root: &Path) -> Result<Vec<String>, WenlanError> {
         Ok(())
     }
     let mut out = Vec::new();
-    walk(root, "", 0, &mut out)?;
+    walk(root, "", 0, &mut out, offloaded)?;
     Ok(out)
 }
 

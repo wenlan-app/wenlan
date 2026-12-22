@@ -319,6 +319,63 @@ fn a_vault_that_is_gone_deletes_nothing() {
 }
 
 #[test]
+fn an_empty_side_deletes_nothing_in_a_small_vault() {
+    let s = setup();
+    s.put_vault("a.md", "one\n");
+    s.put_vault("b.md", "two\n");
+    s.pass();
+    // The vault's folder is there before its notes are (a drive, a sync app).
+    for rel in ["a.md", "b.md"] {
+        std::fs::remove_file(s.vault.join(rel)).unwrap();
+    }
+    let stats = s.pass();
+    assert_eq!(stats.held_gone, Some(2), "{stats:?}");
+    assert!(s.wiki("a.md").exists() && s.wiki("b.md").exists());
+    // Wenlan's copies gone the same way never move the person's notes to trash.
+    s.put_vault("a.md", "one\n");
+    s.put_vault("b.md", "two\n");
+    s.pass();
+    std::fs::remove_dir_all(s.wiki("")).unwrap();
+    let stats = s.pass();
+    assert_eq!(stats.moved_to_trash, 0, "{stats:?}");
+    assert!(s.vault.join("a.md").exists() && s.vault.join("b.md").exists());
+}
+
+#[test]
+fn a_note_offloaded_by_icloud_is_not_deleted_on_either_side() {
+    let s = setup();
+    for rel in ["a.md", "deep/b.md", "c.md"] {
+        s.put_vault(rel, &format!("note {rel}\n"));
+    }
+    s.pass();
+    // macOS replaces an offloaded `x.md` with `.x.md.icloud`.
+    let away = |path: PathBuf| {
+        let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+        let placeholder = path.with_file_name(format!(".{name}.icloud"));
+        std::fs::rename(&path, &placeholder).unwrap();
+        (path, placeholder)
+    };
+    let moved = [away(s.vault.join("deep/b.md")), away(s.wiki("a.md"))];
+    let stats = s.pass();
+    assert_eq!(
+        (stats.removed_from_wiki, stats.moved_to_trash),
+        (0, 0),
+        "{stats:?}"
+    );
+    assert!(s.wiki("deep/b.md").exists());
+    assert!(s.vault.join("a.md").exists());
+    // Back again, they are the same notes, and a real deletion still counts.
+    for (path, placeholder) in moved {
+        std::fs::rename(placeholder, path).unwrap();
+    }
+    std::fs::remove_file(s.vault.join("c.md")).unwrap();
+    let stats = s.pass();
+    assert_eq!((stats.to_wiki, stats.to_vault), (0, 0), "{stats:?}");
+    assert_eq!(stats.removed_from_wiki, 1, "{stats:?}");
+    assert!(!s.wiki("c.md").exists());
+}
+
+#[test]
 fn a_note_still_being_saved_waits() {
     let s = setup();
     s.put_vault("a.md", "x\n");
