@@ -5242,19 +5242,6 @@ fn first_sentence(text: &str) -> String {
     wenlan_core::brief_text::plain_fallback(text, 80)
 }
 
-/// An item whose own words say, in capitals, that the work is DONE, CLOSED,
-/// SHIPPED or MERGED (and never NOT): an AI tool handed off a finished piece as
-/// a new item. The night closes it later (UX-SPACE-2); until then the page does
-/// not list it as in progress. Read on the AI's words, which the night's plain
-/// line and the first-sentence cut can drop.
-fn says_done(text: &str) -> bool {
-    let words: Vec<&str> = text.split(|c: char| !c.is_alphanumeric()).collect();
-    !words.contains(&"NOT")
-        && words
-            .iter()
-            .any(|w| matches!(*w, "DONE" | "CLOSED" | "SHIPPED" | "MERGED"))
-}
-
 fn space_brief_view(brief: Brief, plain: BriefPlainView) -> Option<SpaceBriefView> {
     // The daemon already serves only the lines and summary that still fit
     // the Brief as it is now.
@@ -5267,11 +5254,7 @@ fn space_brief_view(brief: Brief, plain: BriefPlainView) -> Option<SpaceBriefVie
             ))
         })
         .filter(|s| !s.is_empty());
-    let mut active: Vec<_> = brief
-        .active
-        .into_iter()
-        .filter(|item| !says_done(&item.text))
-        .collect();
+    let mut active: Vec<_> = brief.active.into_iter().collect();
     active.sort_by(|a, b| b.added_at.cmp(&a.added_at).then_with(|| a.id.cmp(&b.id)));
     let active: Vec<SpaceBriefLine> = active
         .into_iter()
@@ -9790,25 +9773,6 @@ mod working_on_tests {
         let mut empty = brief("x", vec![]);
         empty.last_session_summary = " ".into();
         assert!(space_brief_view(empty, BriefPlainView::default()).is_none());
-        // A finished piece handed off as an item is not in progress, even when
-        // the night's plain line or the first sentence leaves out that it is done.
-        let mut done = brief(
-            "wenlan",
-            vec![
-                item("a", "Five fixes. DONE 12-20: all checks pass.", 10),
-                item("b", "Export NOT YET DONE: waits for the lead.", 20),
-            ],
-        );
-        done.last_session_summary = " ".into();
-        let mut plain = BriefPlainView::default();
-        plain
-            .lines
-            .insert("a".into(), "Finish the five fixes".into());
-        let view = space_brief_view(done.clone(), plain).unwrap();
-        assert_eq!(view.active.len(), 1);
-        assert_eq!(view.active[0].id, "b");
-        done.active.pop();
-        assert!(space_brief_view(done, BriefPlainView::default()).is_none());
     }
 
     fn brief(space: &str, active: Vec<BriefItem>) -> Brief {
