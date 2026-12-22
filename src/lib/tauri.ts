@@ -4998,7 +4998,7 @@ export interface AiMemorySources {
   projects?: AiMemoryProject[];
   /** Why no project is sorted into topics by itself now (UX-MEM-12). */
   topics_wait?: MemoryTopicProblem | null;
-  /** Work folders did not answer in time: names may be out of date (UX-MEM-11). */
+  /** Work folders did not answer in time: names may be wrong or out of date (UX-MEM-11). */
   folders_unread?: boolean;
 }
 

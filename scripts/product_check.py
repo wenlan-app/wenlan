@@ -407,9 +407,10 @@ PAGES_PROPOSER = "Wenlan pages"
 
 
 def page_made(origin):
-    """A line Wenlan added by itself. A confirmer "wenlan" alone does not say
-    so: an AI tool's edit that went on at once has it too."""
-    return origin.get("proposer") == PAGES_PROPOSER
+    """A line Wenlan added by itself. Neither half alone says so: an AI tool's
+    edit that went on at once also has Wenlan as its confirmer, and a line the
+    person wrote on a page also has Wenlan's pages as its proposer."""
+    return origin.get("proposer") == PAGES_PROPOSER and origin.get("confirmer") == "wenlan"
 
 
 def shared_rule_lines(data):

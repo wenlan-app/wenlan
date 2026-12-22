@@ -1361,9 +1361,9 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   project is remembered after its folder is deleted. Deleted work folders are grouped
   under their repository when Codex still remembers it. Names that differ only
   in capitals ("Savoir", "savoir") are one project, spelled as its Space is, else
-  as most of its memories were noted. When work folders do not answer in time,
-  the tiles and the terminal say the names are the last ones Wenlan knew and may
-  be out of date. One project's list in the terminal then says it may be
+  as most of its memories were noted. When a name can be wrong because a
+  work folder did not answer in time, the tiles and the terminal say some names
+  may be wrong or out of date. One project's list in the terminal then says it may be
   incomplete, and a memory whose only name is that of a folder held back is
   shown but not sorted into topics until the folder answers. The tool filters and the
   filter box work inside a project. It is there with AI memory import off too.

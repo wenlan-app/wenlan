@@ -111,16 +111,19 @@ pub async fn handle_sort_topics(
     };
     let rows = db.ai_memory_ledger().await?;
     let (mut projects, unsure) = memories_by_project(&db, rows).await?;
+    let memories = projects.remove(&req.project).unwrap_or_default();
     // Sorted without them, those memories would lose their topics, also when
-    // the guess is another name than the project they are filed in.
+    // the guess is another name than the project they are filed in. One that
+    // another folder puts in this project is sorted with it.
     let homes = db.memory_topic_homes().await?;
     let filed = homes.get(&req.project);
+    let here: BTreeSet<_> = memories.iter().map(|found| &found.memory.id).collect();
     if unsure.iter().any(|(id, project)| {
-        *project == req.project || filed.is_some_and(|homes| homes.contains_key(id))
+        *project == req.project
+            || (filed.is_some_and(|homes| homes.contains_key(id)) && !here.contains(id))
     }) {
         return Err(folders_did_not_answer());
     }
-    let memories = projects.remove(&req.project).unwrap_or_default();
     if memories.len() < MIN_MEMORIES_TO_SORT {
         return Err(ServerError::ValidationError(format!(
             "This project has {} memories; topics need at least {}",

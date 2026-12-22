@@ -170,8 +170,8 @@ pub struct AiMemorySources {
     /// Why no project is sorted into topics by itself now (UX-MEM-12).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub topics_wait: Option<MemoryTopicProblem>,
-    /// Work folders did not answer in time, so project names are what
-    /// Wenlan last knew and may be out of date (UX-MEM-11).
+    /// Work folders did not answer in time, so some project names
+    /// may be wrong or out of date (UX-MEM-11).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub folders_unread: bool,
 }

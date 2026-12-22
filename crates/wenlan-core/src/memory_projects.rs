@@ -22,7 +22,8 @@ pub struct MemoryProjects {
     /// what is remembered: good to show, not to file memories by.
     pub looked: bool,
     /// Memories, with the project, whose name is only their folder's own
-    /// because the system held the folder back and nothing is remembered.
+    /// because the system held the folder back and neither Wenlan nor Codex
+    /// remembers its project.
     unsure: BTreeSet<(String, MemoryProject)>,
     /// The one spelling of a name that differs only in capitals, by its
     /// lower case: "Savoir" and "savoir" are one project.
@@ -286,9 +287,13 @@ fn memory_projects_with(
             .or_default()
             .insert(tool.as_str().into());
     }
-    // Another folder that answered puts the memory there for certain.
-    out.unsure.retain(|named| !certain.contains(named));
     out.fold_spellings(spaces, &BTreeSet::new());
+    // Another folder that answered puts the memory there for certain, also
+    // under a spelling that was folded into this one.
+    for (id, project) in certain {
+        let named = (id, out.spelled(project));
+        out.unsure.remove(&named);
+    }
     out
 }
 
@@ -834,6 +839,8 @@ mod tests {
             row("code/garden", "six", None),
             // Capitals fold: the guess goes with its spelling.
             row("Papers/Garden", "seven", None),
+            row("Papers/Garden", "nine", None),
+            row("code/garden", "nine", None),
         ];
         let read = || {
             let looks = Looks::with(Some(&home), probe.clone(), Duration::from_secs(1));
@@ -859,6 +866,8 @@ mod tests {
         assert!(unsure("four"), "{:?}", projects(&found, "four"));
         assert!(unsure("five"), "{:?}", projects(&found, "five"));
         assert!(!unsure("six"));
+        assert_eq!(projects(&found, "nine"), named("garden"));
+        assert!(!unsure("nine"));
         // What is remembered for such a worktree is known, not a guess.
         assert_eq!(projects(&found, "eight"), named("shop"));
         assert!(!unsure("eight"));
@@ -866,8 +875,8 @@ mod tests {
         folded.keep_sorted_spellings(&BTreeSet::new(), &BTreeSet::new());
         assert_eq!(projects(&folded, "seven"), named("garden"));
         assert!(folded.is_unsure("seven", &named("garden")[0]));
-        // Only the two rows of the folder that answered.
-        assert_eq!(found.learned.len(), 2);
+        // Only the three rows of the folder that answered.
+        assert_eq!(found.learned.len(), 3);
         assert!(found.learned.iter().all(|(_, name)| name == "garden"));
         // While the look still waits, the next reads start no look of their own.
         read();
@@ -887,7 +896,7 @@ mod tests {
         assert!(!found.folders_unread());
         // Learned from every checkout that was read, never from a name that
         // Claude Code encoded ("five").
-        assert_eq!(found.learned.len(), 4);
+        assert_eq!(found.learned.len(), 5);
     }
 
     #[test]

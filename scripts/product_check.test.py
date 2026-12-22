@@ -67,7 +67,8 @@ class ProductInventoryTest(unittest.TestCase):
         self.assertEqual(status, pc.PARTLY)
         self.assertIn("Wenlan added 1 of 3 shared rule lines", summary)
         self.assertIn("  Page rule", proof)
-        self.rules = {"text": "My rule\nFile rule\n", "origins": [mine, tool_file]}
+        on_a_page = {"author": "person", "proposer": "Wenlan pages", "confirmer": "person", "layer": shared}
+        self.rules = {"text": "My rule\nFile rule\nPage edit\n", "origins": [mine, tool_file, on_a_page]}
         self.assertEqual(pc.rules_from_you(self)[0], pc.TRUE)
 
     def test_delivery_honors_selected_tools_and_requires_complete_evidence(self):

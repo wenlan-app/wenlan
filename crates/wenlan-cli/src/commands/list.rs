@@ -287,7 +287,7 @@ fn projects_text(sources: &AiMemorySources) -> String {
 }
 
 /// Said where project names come from folders that did not answer in time.
-const FOLDERS_UNREAD: &str = "Some work folders did not answer in time, so these are the names Wenlan last knew and may be out of date. Run this again in a minute.";
+const FOLDERS_UNREAD: &str = "Some work folders did not answer in time, so some project names may be wrong or out of date. Run this again in a minute.";
 
 /// Said above one project's memories then.
 const LIST_FOLDERS_UNREAD: &str = "Some work folders did not answer in time, so this list may be incomplete. Run this again in a minute.";
@@ -432,11 +432,14 @@ mod tests {
         assert_eq!(found("shop").unwrap(), MemoryProject::Named("Shop".into()));
         let mut unread = sources.clone();
         unread.folders_unread = true;
-        assert!(projects_text(&unread).contains("may be out of date"));
+        assert!(projects_text(&unread).contains("may be wrong or out of date"));
         let missing = project_in(&unread, "x").unwrap_err().to_string();
-        assert!(missing.contains("may be out of date"), "{missing}");
+        assert!(missing.contains("may be wrong or out of date"), "{missing}");
         let missing = project_in(&sources, "x").unwrap_err().to_string();
-        assert!(!missing.contains("may be out of date"), "{missing}");
+        assert!(
+            !missing.contains("may be wrong or out of date"),
+            "{missing}"
+        );
         let empty: ListMemoriesResponse =
             serde_json::from_value(serde_json::json!({"memories": [], "folders_unread": true}))
                 .unwrap();
