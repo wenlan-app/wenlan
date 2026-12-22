@@ -1941,6 +1941,10 @@ describe("plain rules setup diff", () => {
     expect(line.textContent).not.toMatch(/ {2}|→/u);
     const short = plainRulesSetupDiff("--- a/SKILL.md\n+++ a/SKILL.md\n@@ -3,0 +3,1 @@\n+description: Reads `~/.wenlan/x/pr-proof.md` and docs/ux/spec.md for Wenlan's pass and/or https://wenlan.app/docs/a.html via /eli5.\n");
     expect(short.description?.text).toBe("Reads `pr-proof.md` and spec.md for Wenlan's pass and/or https://wenlan.app/docs/a.html via /eli5.");
+    const text = (before: string, after: string) => plainRulesSetupDiff(`--- a/SKILL.md\n+++ a/SKILL.md\n@@ -3,1 +3,1 @@\n-description: ${before}\n+description: ${after}\n`).description?.text;
+    expect(text("Reads /Users/sam/a/x/spec.md first.", "Reads /Users/sam/b/x/spec.md first.")).toBe("Reads ~/a/x/spec.md first. → Reads ~/b/x/spec.md first.");
+    expect(text("Old.", "Reads C:\\Users\\sam\\a.md, /Users/sam/notes and Node.js/Deno.land 12/22.5.")).toBe("Old. → Reads ~\\a.md, ~/notes and Node.js/Deno.land 12/22.5.");
+    expect(text("Old.", "讀 ~/x/y/a.md和docs/ux/spec.md後")).toBe("Old. → 讀 a.md和spec.md後");
   });
 
   it("reads a changed description as old → new", () => {

@@ -126,12 +126,18 @@ function removePlainPaths(text: string): string {
   return rulesSetupDiffParts(withoutLinkTargets).filter((part) => !part.hidden).map((part) => part.text).join("");
 }
 
-/** A path to a file or a folder reads as its last part: "~/skills/plan/SKILL.md" is
- *  "SKILL.md". A web address, a slash word and "and/or" stay as written. */
-function fileNamesOnly(text: string): string {
-  return text.replace(/\[([^\]]+)\]\([^)]*\)/gu, "$1")
-    .replace(/(?<![\w:/\\.~-])(?:~|\.{1,2})?[\\/](?:[\w.@-]+[\\/])+([\w.@-]+)/gu, "$1")
-    .replace(/(?<![\w:/\\.~@-])~?(?:[\w.@-]+[\\/])+([\w.@-]+\.\w+)/gu, "$1");
+/** The person's own folder reads as "~", so no user name shows. */
+const HOME = /(?<![\w.])(?:file:\/\/)?(?:[A-Za-z]:)?[\\/](?:Users|home)[\\/][\p{L}\p{N}_.-]+/gu;
+/** A local file: from "~", ".", a drive or the root, or at least two folders deep. */
+const FILE_PATH = /(?<![\w\p{Script=Latin}:/\\.~$@-])(?:(?:~|\.{1,2}|[A-Za-z]:|(?<!\p{L}))[\\/]|\.?[\w-]+[\\/](?=[^\s\\/]+[\\/]))(?:[\p{L}\p{N}_.@-]+[\\/])+?([\p{L}\p{N}_.@-]+?\.[A-Za-z]\w*)(?![\w\\/]|\.\w)/gu;
+
+/** A file reads as its name: "~/skills/plan/SKILL.md" is "SKILL.md". A web address, a slash
+ *  word and "and/or" stay as written, and so does a file whose folder is what changed from `other`. */
+function fileNamesOnly(text: string, other = ""): string {
+  const home = (value: string) => value.replace(/\[([^\]]+)\]\([^)]*\)/gu, "$1").replace(HOME, "~");
+  const elsewhere = home(other);
+  return home(text).replace(FILE_PATH, (path: string, name: string) =>
+    elsewhere.includes(name) && !elsewhere.includes(path) ? path : name);
 }
 
 function shortenHome(path: string): string {
@@ -187,7 +193,7 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
     const name = field("name") ?? file.replace(/^.*[\\/]/u, "").replace(/\.md$/iu, "");
     const what = descriptionOf(fileRows.filter((row) => row.meta), field("description"));
     const label = name.toLowerCase() === "skill" ? file.replace(/[\\/]SKILL\.md$/iu, "").replace(/^.*[\\/]/u, "") : name;
-    rows.push({ text: what ? `${label}: ${tidy(cleanPlainLine(removePlainPaths(what)))}` : label, change: "removed", file, name: label });
+    rows.push({ text: what ? `${label}: ${tidy(cleanPlainLine(fileNamesOnly(what)))}` : label, change: "removed", file, name: label });
   }
   const inFence: Record<"added" | "removed", boolean> = { added: false, removed: false };
   let fenceHunk = 0;
@@ -259,8 +265,8 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
   rows.sort((a, b) => priority[a.change] - priority[b.change]);
   // A description that changed reads "old → new"; one that only appears reads as itself.
   // It is prose about files too, so a file keeps its name.
-  const prose = (text: string | undefined) => tidy(cleanPlainLine(fileNamesOnly(text ?? ""), true));
-  const after = prose(description), before = prose(oldDescription);
+  const prose = (text = "", other = "") => tidy(cleanPlainLine(fileNamesOnly(text, other), true));
+  const after = prose(description, oldDescription), before = prose(oldDescription, description);
   const described: PlainRow | undefined = !after || after === before ? undefined
     : before ? { text: `${before} → ${after}`, change: "changed", before, after } : { text: after, change: "added" };
   return { rows, fileLabels: parsed.fileLabels, code, ...(described ? { description: described } : {}) };
