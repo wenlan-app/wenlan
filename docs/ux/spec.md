@@ -1360,8 +1360,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Noted in two projects, it is in both and counted once in the page's total. A
   project is remembered after its folder is deleted. Deleted work folders are grouped
   under their repository when Codex still remembers it. Names that differ only
-  in capitals ("Savoir", "savoir") are one project, spelled as its Space is, else
-  as most of its memories were noted. When the look at the work folders runs
+  in capitals ("Savoir", "savoir") are one project, spelled as its topics were
+  sorted under, else as its Space is, else as most of its memories were noted. When the look at the work folders runs
   out of time, the tiles and the terminal say some names may be wrong or out of
   date. The tool filters and the
   filter box work inside a project. It is there with AI memory import off too.
