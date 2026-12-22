@@ -2394,6 +2394,22 @@ fn start_without_a_systemd_user_session_runs_the_daemon_and_registers_nothing() 
         log.trim(),
         format!("root {}", runtime.data.path().display())
     );
+
+    // A daemon still getting ready holds its address before it answers: a
+    // second start leaves it and its output alone.
+    let busy = std::net::TcpListener::bind("127.0.0.1:0").expect("bind");
+    let address = busy.local_addr().expect("address").to_string();
+    in_isolated_runtime(Command::new(bin.join("wenlan")), &runtime)
+        .env("WENLAN_BIND_ADDR", &address)
+        .env("WENLAN_HOST", format!("http://{address}"))
+        .arg("start")
+        .assert()
+        .failure()
+        .stderr(predicate::str::contains("it may still be getting ready"));
+    assert_eq!(
+        fs::read_to_string(runtime.data.path().join("logs/wenlan-server.out.log")).unwrap(),
+        log
+    );
 }
 
 #[cfg(not(target_os = "windows"))]
