@@ -193,7 +193,7 @@ Hooks install automatically via `package.json`'s `postinstall`
 (`scripts/install-git-hooks.mjs`) when you run `pnpm install`. The manual fallback for
 a checkout without `pnpm install` is `git config core.hooksPath .githooks`. Do not
 claim hooks are active without checking the current worktree.
-Cloud threads run no hooks (git or `.claude/settings.json`); guards they need live in CI.
+Cloud threads skip `.claude/settings.json` hooks; guards they need live in CI.
 
 ## Repository invariants
 
