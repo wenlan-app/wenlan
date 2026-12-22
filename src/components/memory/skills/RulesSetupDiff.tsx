@@ -126,6 +126,14 @@ function removePlainPaths(text: string): string {
   return rulesSetupDiffParts(withoutLinkTargets).filter((part) => !part.hidden).map((part) => part.text).join("");
 }
 
+/** A path to a file or a folder reads as its last part: "~/skills/plan/SKILL.md" is
+ *  "SKILL.md". A web address, a slash word and "and/or" stay as written. */
+function fileNamesOnly(text: string): string {
+  return text.replace(/\[([^\]]+)\]\([^)]*\)/gu, "$1")
+    .replace(/(?<![\w:/\\.~-])(?:~|\.{1,2})?[\\/](?:[\w.@-]+[\\/])+([\w.@-]+)/gu, "$1")
+    .replace(/(?<![\w:/\\.~@-])~?(?:[\w.@-]+[\\/])+([\w.@-]+\.\w+)/gu, "$1");
+}
+
 function shortenHome(path: string): string {
   return path.replace(/\/Users\/[^/]+/gu, "~").replace(/\/home\/[^/]+/gu, "~")
     .replace(/[A-Za-z]:\\Users\\[^\\]+/gu, "~");
@@ -161,7 +169,7 @@ function descriptionOf(rows: readonly Row[], value: string | undefined): string 
 /** Readable Plain rows: front matter is omitted, Markdown is cleaned, and edited lines pair.
  *  Code is left to the Exact view, but Plain says how many code lines it left out. */
 export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[]): {
-  rows: PlainRow[]; fileLabels: string[]; description?: string; code: Record<"added" | "removed", number> } {
+  rows: PlainRow[]; fileLabels: string[]; description?: PlainRow; code: Record<"added" | "removed", number> } {
   const parsed = parseRulesSetupDiff(diff);
   const all = filteredRows ?? parsed.rows;
   let description: string | undefined;
@@ -250,9 +258,12 @@ export function plainRulesSetupDiff(diff: string, filteredRows?: readonly Row[])
   const priority: Record<PlainRow["change"], number> = { added: 0, removed: 1, changed: 2 };
   rows.sort((a, b) => priority[a.change] - priority[b.change]);
   // A description that changed reads "old → new"; one that only appears reads as itself.
-  if (description && oldDescription && oldDescription !== description) description = `${oldDescription} → ${description}`;
-  else if (description && oldDescription === description) description = undefined;
-  return { rows, fileLabels: parsed.fileLabels, code, ...(description ? { description } : {}) };
+  // It is prose about files too, so a file keeps its name.
+  const prose = (text: string | undefined) => tidy(cleanPlainLine(fileNamesOnly(text ?? ""), true));
+  const after = prose(description), before = prose(oldDescription);
+  const described: PlainRow | undefined = !after || after === before ? undefined
+    : before ? { text: `${before} → ${after}`, change: "changed", before, after } : { text: after, change: "added" };
+  return { rows, fileLabels: parsed.fileLabels, code, ...(described ? { description: described } : {}) };
 }
 
 /** A Plain line with its inline code shown as code: monospace, characters intact.
@@ -343,7 +354,7 @@ export function plainSkillText(text: string): { rows: string[]; description?: st
   // A new skill reads like a file that is all added lines: the same Plain rules apply.
   const lines = text.replace(/^\uFEFF/u, "").replace(/\r\n?/gu, "\n").replace(/\n$/u, "").split("\n");
   const plain = plainRulesSetupDiff(`--- a/SKILL.md\n+++ b/SKILL.md\n@@ -0,0 +1,${lines.length} @@\n${lines.map((line) => `+${line}`).join("\n")}\n`);
-  return { rows: plain.rows.map((row) => row.text), code: plain.code, ...(plain.description ? { description: plain.description } : {}) };
+  return { rows: plain.rows.map((row) => row.text), code: plain.code, ...(plain.description ? { description: plain.description.text } : {}) };
 }
 
 export function RulesSetupSkillText({ text }: { readonly text: string }) {
@@ -352,7 +363,7 @@ export function RulesSetupSkillText({ text }: { readonly text: string }) {
   if (!view) return <pre className="rules-need-skill-text" dir="auto">{text}</pre>;
   const plain = view === "plain" ? plainSkillText(text) : undefined;
   return <div className="rules-setup-skill-view" dir="auto">
-    {plain?.description && <p className="rules-setup-diff-description"><strong>{t("rulesSetup.diffDescription")}</strong> {cleanPlainLine(removePlainPaths(plain.description))}</p>}
+    {plain?.description && <p className="rules-setup-diff-description"><strong>{t("rulesSetup.diffDescription")}</strong> <PlainInline text={plain.description} /></p>}
     {plain && !plain.rows.length && !plain.description
       ? !plain.code.added && <p className="rules-setup-diff-note">{t("rulesSetup.diffNoReadableText")}</p>
       : view === "exact"
@@ -475,7 +486,7 @@ export function RulesSetupDiff({ diff, codes = [], skipBlank = false, hide, exac
           return <section key={path || `file-${fileIndex}`} className="rules-setup-diff-file-group">
             {exactPath && <div className="rules-setup-diff-file" dir="auto">{fileLabels?.[path] ?? fileLabelList?.[fileIndex] ?? exactPath}</div>}
             {plainLabel && <div className="rules-setup-diff-file" dir="auto">{plainLabel}</div>}
-            {plain?.description && fileIndex === 0 && <p className="rules-setup-diff-description"><strong>{t("rulesSetup.diffDescription")}</strong> {cleanPlainLine(removePlainPaths(plain.description))}</p>}
+            {plain?.description && fileIndex === 0 && <p className="rules-setup-diff-description"><strong>{t("rulesSetup.diffDescription")}</strong> <ChangedLine row={plain.description} /></p>}
             {plain ? plainGroups.map((kind) => {
               const matching = fileRows.filter((row) => row.change === kind);
               if (!matching.length) return null;

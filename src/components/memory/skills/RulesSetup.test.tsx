@@ -1856,7 +1856,7 @@ describe("a skill's description written as a YAML block", () => {
       "--- a/eli5/SKILL.md\n+++ b/eli5/SKILL.md\n@@ -0,0 +1,7 @@\n"
       + "+---\n+name: eli5\n+description: >-\n+  Explain something in very\n+  plain words.\n+---\n+Say it simply.\n",
     );
-    expect(added.description).toBe("Explain something in very plain words.");
+    expect(added.description?.text).toBe("Explain something in very plain words.");
     const removed = plainRulesSetupDiff(
       "--- a/eli5/SKILL.md\n+++ /dev/null\n@@ -1,6 +0,0 @@\n"
       + "----\n-name: eli5\n-description: >-\n-  Explain something in very\n-  plain words.\n----\n",
@@ -1930,11 +1930,24 @@ describe("plain rules setup diff", () => {
     expect(result.rows.map(({ text }) => text)).toEqual(["Signals are read fresh by and stored nowhere else.", "Next rule"]);
   });
 
+  it("UX-SKILL-50: a long changed description shows its changed words, and files keep their names", () => {
+    const same = "Runs the weekly pass over `~/.wenlan/rules/pr-proof.md` and docs/ux/spec.md, then writes what it found for the person to read on Monday, one line for each thing that changed since the last pass,";
+    const { container } = render(<RulesSetupDiffArea><RulesSetupDiff diff={
+      `--- weekly/SKILL.md\n+++ weekly/SKILL.md\n@@ -3,1 +3,1 @@\n-description: ${same} and stops there.\n+description: ${same} and asks nothing.\n`} /></RulesSetupDiffArea>);
+    const line = container.querySelector(".rules-setup-diff-description")!;
+    expect(line.querySelector("del")).toHaveTextContent("stops there.");
+    expect(line.querySelector("ins")).toHaveTextContent("asks nothing.");
+    expect(line.textContent).toContain("since the last pass,");
+    expect(line.textContent).not.toMatch(/ {2}|→/u);
+    const short = plainRulesSetupDiff("--- a/SKILL.md\n+++ a/SKILL.md\n@@ -3,0 +3,1 @@\n+description: Reads `~/.wenlan/x/pr-proof.md` and docs/ux/spec.md for Wenlan's pass and/or https://wenlan.app/docs/a.html via /eli5.\n");
+    expect(short.description?.text).toBe("Reads `pr-proof.md` and spec.md for Wenlan's pass and/or https://wenlan.app/docs/a.html via /eli5.");
+  });
+
   it("reads a changed description as old → new", () => {
     const result = plainRulesSetupDiff(
       "--- a/SKILL.md\n+++ b/SKILL.md\n@@ -1,3 +1,3 @@\n ---\n-description: Old words.\n+description: New words.\n ---\n",
     );
-    expect(result.description).toBe("Old words. → New words.");
+    expect(result.description?.text).toBe("Old words. → New words.");
   });
 
   it("extracts a description, skips front matter, and cleans Markdown headings and lists", () => {
@@ -1944,7 +1957,7 @@ describe("plain rules setup diff", () => {
       + "+# Release steps\n+- Run **the tests**.\n+See [the build](https://example.test) and [[Build|the wiki]].\n+\n",
     );
 
-    expect(result.description).toBe("Checks the branch and tests.");
+    expect(result.description?.text).toBe("Checks the branch and tests.");
     expect(result.rows.map(({ text }) => text)).toEqual([
       // The unmarked line goes on from the list item above it, as Markdown reads it.
       "Run the tests. See the build and the wiki.",
@@ -1996,7 +2009,7 @@ describe("plain rules setup diff", () => {
   it("reads Wenlan's own diffs, which carry no context lines: a description edit and a deleted skill", () => {
     const edit = plainRulesSetupDiff("--- deploy/SKILL.md\n+++ deploy/SKILL.md\n@@ -3,1 +3,1 @@\n-description: Ships it\n+description: Ships it fast\n");
     expect(edit.rows).toEqual([]);
-    expect(edit.description).toBe("Ships it → Ships it fast");
+    expect(edit.description?.text).toBe("Ships it → Ships it fast");
     const gone = plainRulesSetupDiff("--- deploy/SKILL.md\n+++ deploy/SKILL.md\n@@ -1,6 +0,0 @@\n"
       + "----\n-name: deploy\n-description: Ships it\n----\n-Run the deploy.\n-Check the logs.\n");
     expect(gone.rows).toEqual([{ text: "deploy: Ships it", change: "removed", file: "deploy/SKILL.md", name: "deploy" }]);
