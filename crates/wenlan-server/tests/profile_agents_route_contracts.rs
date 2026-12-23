@@ -43,6 +43,18 @@ async fn request_bytes(
             .header(INTENT_HEADER, "explicit")
             .header(CONTRACT_HEADER, "1")
             .header("x-agent-name", "profile-agent-route-contract");
+    } else {
+        // The app's own request: only the person turns a tool on or off,
+        // renames it or removes it.
+        request = request
+            .header(
+                wenlan_types::requests::CALLER_HEADER,
+                wenlan_types::requests::PERSON_CALLER_VALUE,
+            )
+            .header(
+                wenlan_types::requests::PERSON_KEY_HEADER,
+                common::person_key(),
+            );
     }
     let response = router
         .clone()

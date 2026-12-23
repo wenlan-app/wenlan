@@ -1045,9 +1045,15 @@ impl WenlanClient {
         .await
     }
 
-    /// PUT /api/agents/{name} — update an agent's metadata.
+    /// PUT /api/agents/{name} — update an agent's metadata. Turning a tool on
+    /// or off and renaming it are the person's alone, so those go as the
+    /// person, to the daemon on this computer only.
     pub async fn update_agent(&self, name: &str, req: UpdateAgentRequest) -> Result<AgentResponse> {
-        self.put_json(&format!("/api/agents/{}", name), &req).await
+        let path = format!("/api/agents/{}", name);
+        if req.enabled.is_some() || req.display_name.is_some() {
+            return self.put_local_as_person(&path, &req).await;
+        }
+        self.put_json(&path, &req).await
     }
 
     /// GET /api/memory/pending-revisions — staged revisions awaiting human accept/dismiss.
@@ -3559,6 +3565,68 @@ mod tests {
             assert!(!tool.contains("x-wenlan-caller"), "{tool}");
             assert!(!tool.contains(&key), "{tool}");
         }
+    }
+
+    /// `wenlan agents edit --enabled/--display-name` goes as the person, with
+    /// the key and no tool name; a trust change alone goes as before, and a
+    /// command that names a tool may not turn one on or off.
+    #[tokio::test]
+    async fn turning_a_tool_on_or_off_goes_as_the_person() {
+        use reqwest::header::HeaderValue;
+        let keys = tempfile::tempdir().unwrap();
+        let key = "5e".repeat(32);
+        std::fs::write(wenlan_types::person_key::path_in(keys.path()), &key).unwrap();
+        let answer = serde_json::json!({
+            "id": "a1", "name": "off-bot", "agent_type": "api", "description": null,
+            "enabled": true, "trust_level": "full", "last_seen_at": null,
+            "memory_count": 0, "created_at": 1, "updated_at": 2
+        })
+        .to_string();
+        let (base, served) = crate::commands::page_tools::tests::daemon_answering(vec![answer; 2]);
+        let mut client = WenlanClient::for_test(&base).with_person_key_root(keys.path());
+        use wenlan_types::requests::UpdateAgentRequest;
+        let switch = UpdateAgentRequest {
+            agent_type: None,
+            description: None,
+            enabled: Some(true),
+            trust_level: None,
+            display_name: None,
+        };
+        client.update_agent("off-bot", switch).await.unwrap();
+        let trust = UpdateAgentRequest {
+            agent_type: None,
+            description: None,
+            enabled: None,
+            trust_level: Some("review".into()),
+            display_name: None,
+        };
+        client.update_agent("off-bot", trust).await.unwrap();
+        client
+            .headers
+            .insert("x-agent-name", HeaderValue::from_static("off-bot"));
+        let named = UpdateAgentRequest {
+            agent_type: None,
+            description: None,
+            enabled: Some(true),
+            trust_level: None,
+            display_name: None,
+        };
+        client.update_agent("off-bot", named).await.unwrap_err();
+        let requests = served.join().unwrap();
+        assert!(
+            requests[0].starts_with("put /api/agents/off-bot "),
+            "{}",
+            requests[0]
+        );
+        assert!(
+            requests[0].contains("x-wenlan-caller: person"),
+            "{}",
+            requests[0]
+        );
+        assert!(requests[0].contains(&key), "{}", requests[0]);
+        assert!(!requests[0].contains("x-agent-name"), "{}", requests[0]);
+        assert!(!requests[1].contains("x-wenlan-caller"), "{}", requests[1]);
+        assert!(!requests[1].contains(&key), "{}", requests[1]);
     }
 
     fn client_for(base_url: &str) -> WenlanClient {

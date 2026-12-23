@@ -3320,13 +3320,22 @@ pub async fn update_agent(
         trust_level,
         display_name,
     };
-    let _resp: responses::AgentResponse = client
-        .put_json(
-            &format!("/api/agents/{}", percent_encode_path_segment(&name)),
-            &req,
-        )
-        .await?;
+    let _resp = update_agent_response(&client, &name, &req).await?;
     Ok(())
+}
+
+/// Turning a tool on or off and renaming it are the person's alone.
+async fn update_agent_response(
+    client: &crate::api::WenlanClient,
+    name: &str,
+    req: &requests::UpdateAgentRequest,
+) -> Result<responses::AgentResponse, String> {
+    client
+        .put_json_as_person(
+            &format!("/api/agents/{}", percent_encode_path_segment(name)),
+            req,
+        )
+        .await
 }
 
 #[derive(Debug, Deserialize)]
@@ -3339,7 +3348,7 @@ async fn delete_agent_response(
     name: &str,
 ) -> Result<DeleteAgentResponse, String> {
     client
-        .delete_path(&format!(
+        .delete_path_as_person(&format!(
             "/api/agents/{}",
             percent_encode_path_segment(name)
         ))
@@ -6958,6 +6967,46 @@ mod page_status_command_type_tests {
         assert_eq!(response.status, wenlan_types::SavedRuleStatus::Removed);
         assert!(
             request.starts_with("POST /api/skills/rules/rule%201/remove HTTP/1.1\r\n"),
+            "{request}"
+        );
+        let lower = request.to_ascii_lowercase();
+        assert!(lower.contains("x-wenlan-caller: person\r\n"), "{request}");
+        assert!(!lower.contains("x-agent-name"), "{request}");
+    }
+
+    /// Turning a tool on or off, renaming it and removing it go out as the
+    /// person's own press, with the person marker and no tool name.
+    #[tokio::test]
+    async fn turning_a_tool_on_or_off_and_removing_it_carry_the_person_marker() {
+        let (client, request) = serve_status_once(
+            "200 OK",
+            r#"{"id":"a1","name":"off-bot","agent_type":"api","description":null,"enabled":true,"trust_level":"full","last_seen_at":null,"memory_count":0,"created_at":1,"updated_at":2}"#,
+        )
+        .await;
+        let req = requests::UpdateAgentRequest {
+            agent_type: None,
+            description: None,
+            enabled: Some(true),
+            trust_level: None,
+            display_name: Some("Off Bot".into()),
+        };
+        update_agent_response(&client, "off bot", &req)
+            .await
+            .unwrap();
+        let request = request.await.unwrap();
+        assert!(
+            request.starts_with("PUT /api/agents/off%20bot HTTP/1.1\r\n"),
+            "{request}"
+        );
+        let lower = request.to_ascii_lowercase();
+        assert!(lower.contains("x-wenlan-caller: person\r\n"), "{request}");
+        assert!(!lower.contains("x-agent-name"), "{request}");
+
+        let (client, request) = serve_status_once("200 OK", r#"{"deleted":"off-bot"}"#).await;
+        delete_agent_response(&client, "off bot").await.unwrap();
+        let request = request.await.unwrap();
+        assert!(
+            request.starts_with("DELETE /api/agents/off%20bot HTTP/1.1\r\n"),
             "{request}"
         );
         let lower = request.to_ascii_lowercase();

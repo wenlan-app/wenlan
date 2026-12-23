@@ -161,13 +161,24 @@ impl MemoryDB {
     /// `last_seen_at` moves so the tool reads as used. A disabled tool is
     /// refused with `WenlanError::AgentDisabled`, as a memory write is.
     /// Returns the trust level after the call, or `None` for a name a read
-    /// may not record (`presence_agent_id`), which is left alone.
+    /// may not record (`presence_agent_id`), which is left alone (and still
+    /// refused when a tool turned off goes by it).
     ///
     /// Without this an AI that had only written pages stayed at the read
     /// path's `"unknown"`, and the page gate then hid the pages it wrote from
     /// its own recall.
     pub async fn note_page_writer(&self, raw_agent: &str) -> Result<Option<String>, WenlanError> {
         let Some(canonical) = presence_agent_id(raw_agent) else {
+            // Not a name to record, but a tool turned off under it (a long
+            // name a capture registered) still writes nothing.
+            if let Some(agent) = self.get_agent(raw_agent.trim()).await? {
+                if !agent.enabled {
+                    return Err(WenlanError::AgentDisabled(format!(
+                        "Agent '{}' is disabled",
+                        raw_agent.trim()
+                    )));
+                }
+            }
             return Ok(None);
         };
         let agent = self.register_agent(raw_agent.trim()).await?;

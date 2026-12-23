@@ -187,6 +187,104 @@ pub async fn note_page_writer(
     }
 }
 
+/// The requests that change something and stay open to a tool the person
+/// turned off, as (method, route). Each changes none of the person's data:
+/// - reads that send their question in a POST body: a tool turned off still
+///   reads, as its GET reads do;
+/// - `POST /api/sessions`: the handshake an MCP server makes when it starts,
+///   which only names the session its later reads belong to.
+///
+/// Every other POST, PUT, PATCH or DELETE from a tool turned off is refused
+/// by [`refuse_a_tool_turned_off`].
+pub(crate) const OPEN_TO_A_TOOL_TURNED_OFF: &[(&str, &str)] = &[
+    ("POST", "/api/search"),
+    ("POST", "/api/context"),
+    ("POST", "/api/brief"),
+    ("POST", "/api/check"),
+    ("POST", "/api/check/context"),
+    ("POST", "/api/memory/search"),
+    ("POST", "/api/memory/list"),
+    ("POST", "/api/memory/entities/list"),
+    ("POST", "/api/memory/entities/query"),
+    ("POST", "/api/memory/entities/search"),
+    ("POST", "/api/pages/search"),
+    ("POST", "/api/themes/check"),
+    ("POST", "/api/rules/personal/show"),
+    ("POST", "/api/rules/personal/skills/read"),
+    ("POST", "/api/sessions"),
+];
+
+/// Refuse a request that would change something when it comes from a tool
+/// the person turned off, before any handler runs.
+///
+/// The caller is a tool when it names itself in `x-agent-name`. The person
+/// (`caller_is_person`), a teammate the team gate forwards, and Wenlan's own
+/// calls name no tool and pass. The name is only looked up, never
+/// registered, and its length does not matter. Reads, and the routes in
+/// [`OPEN_TO_A_TOOL_TURNED_OFF`], pass. The answer is the same 403 a
+/// capture from a tool turned off gets. The checks inside each route stay.
+pub(crate) async fn refuse_a_tool_turned_off(
+    axum::extract::State(state): axum::extract::State<crate::state::SharedState>,
+    request: axum::extract::Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    // Owned or `Sync` parts only: the request body is not `Sync`, so a
+    // borrow of the whole request may not live across the lookup.
+    let method = request.method().clone();
+    let route = request
+        .extensions()
+        .get::<axum::extract::MatchedPath>()
+        .map(|path| path.as_str().to_owned());
+    if let Some(name) =
+        turned_off_caller(&state, &method, request.headers(), route.as_deref()).await
+    {
+        return crate::error::ServerError::AgentDisabled(format!("Agent '{name}' is disabled"))
+            .into_response();
+    }
+    next.run(request).await
+}
+
+/// The name of the tool asking, when it is turned off and the request would
+/// change something.
+async fn turned_off_caller(
+    state: &crate::state::SharedState,
+    method: &axum::http::Method,
+    headers: &axum::http::HeaderMap,
+    route: Option<&str>,
+) -> Option<String> {
+    use axum::http::Method;
+    if !matches!(
+        *method,
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    ) {
+        return None;
+    }
+    if crate::memory_routes::caller_is_person(headers)
+        || !crate::team_actor::can_read_private_memories(headers)
+    {
+        return None;
+    }
+    let name = headers
+        .get("x-agent-name")
+        .and_then(|value| value.to_str().ok())
+        .map(str::trim)
+        .filter(|name| !name.is_empty())?;
+    if OPEN_TO_A_TOOL_TURNED_OFF.contains(&(method.as_str(), route.unwrap_or_default())) {
+        return None;
+    }
+    let db = state.read().await.db.clone()?;
+    match db.get_agent(name).await {
+        Ok(Some(agent)) if !agent.enabled => Some(name.to_string()),
+        Ok(_) => None,
+        Err(error) => {
+            // The checks inside the routes still run.
+            tracing::warn!(agent = %name, %error, "could not look up whether a tool is turned off");
+            None
+        }
+    }
+}
+
 /// Log the outcome of a presence write. An error is never returned to the
 /// request; it only gives the throttle claim back so the next read retries.
 fn settle(
@@ -596,3 +694,7 @@ mod route_tests {
         assert!(db.get_agent("steady-reader").await.unwrap().is_none());
     }
 }
+
+#[cfg(test)]
+#[path = "agent_presence/turned_off_test.rs"]
+mod turned_off_tests;

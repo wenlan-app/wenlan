@@ -147,6 +147,12 @@ pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) 
             state.clone(),
             crate::space_header::guard_space_id,
         ))
+        // After the person gate has said who is asking: a tool the person
+        // turned off changes nothing.
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::agent_presence::refuse_a_tool_turned_off,
+        ))
         // The person marker counts only next to the person key; the key
         // itself never reaches a handler.
         .layer(axum::middleware::from_fn(crate::person_key::gate))
