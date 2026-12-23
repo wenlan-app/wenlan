@@ -710,6 +710,7 @@ async fn install_model(model_id: &str, yes: bool) -> anyhow::Result<()> {
             println!("Local model downloaded and loaded: {}", model.id);
             Ok(())
         }
+        Err(err) if !daemon_unreachable(&err) => Err(err),
         Err(http_err) => {
             println!("Daemon not available for hot-load ({}).", http_err);
             println!("Downloading directly, then the daemon will load it on next start.");

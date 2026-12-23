@@ -1824,3 +1824,44 @@ fn status_names_the_owner_apart_from_the_people_invited() {
     assert!(stdout.contains("Amy"), "{stdout}");
     assert!(!stdout.contains("\nQi "), "{stdout}");
 }
+
+#[test]
+fn a_refused_model_install_downloads_nothing_itself() {
+    let data_root = tempfile::tempdir().unwrap();
+    let config = data_root.path().join("config.json");
+    let before = r#"{"anthropic_api_key":"fixture-kept"}"#;
+    std::fs::write(&config, before).unwrap();
+    let install = |host: &str| {
+        cli()
+            .env("WENLAN_HOST", host)
+            .env("WENLAN_DATA_DIR", data_root.path())
+            .env("HOME", data_root.path())
+            // A download the command starts itself goes to a closed port.
+            .env("HTTPS_PROXY", "http://127.0.0.1:9")
+            .env_remove("ALL_PROXY")
+            .env_remove("all_proxy")
+            .args(["models", "install", "--yes"])
+            .output()
+            .unwrap()
+    };
+
+    let route = "POST /api/on-device-model/download";
+    let (host, requests) =
+        common::spawn_stub(vec![(route, "AUTH403 x-fixture never {}".to_string())]);
+    let output = install(&host);
+    assert!(!output.status.success(), "{output:?}");
+    let said = String::from_utf8_lossy(&output.stderr);
+    assert!(said.contains("403"), "{output:?}");
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(!printed.contains("Downloading directly"), "{output:?}");
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), before);
+    let (line, _) = requests
+        .recv_timeout(std::time::Duration::from_secs(10))
+        .unwrap();
+    assert!(line.starts_with(route), "{line}");
+
+    // Nothing answers at all: the command downloads the model itself.
+    let output = install("http://127.0.0.1:9");
+    let printed = String::from_utf8_lossy(&output.stdout);
+    assert!(printed.contains("Downloading directly"), "{output:?}");
+}
