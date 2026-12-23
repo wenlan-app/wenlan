@@ -3,32 +3,62 @@
 //! changed the same lines differently there is no merge, and the page keeps
 //! both as two pages.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 /// `ours` and `theirs`, both edits of `base`, as one text: each changed
 /// region is taken from the side that changed it. `None` when both changed
 /// the same region differently.
 pub fn merge3(base: &str, ours: &str, theirs: &str) -> Option<String> {
-    merge_with(base, ours, theirs, false)
+    merge_with(base, ours, theirs, None)
 }
 
 /// [`merge3`], where a region both changed differently is taken from
-/// `theirs`; the rest is still merged.
-pub fn merge3_or_theirs(base: &str, ours: &str, theirs: &str) -> String {
-    merge_with(base, ours, theirs, true).unwrap_or_else(|| theirs.to_string())
+/// `theirs`; the rest is still merged. `earlier` holds the lines of `ours`
+/// that came from an earlier state of `theirs`: in such a region they are
+/// what `theirs` has replaced since, not someone else's text.
+pub fn merge3_or_theirs(base: &str, ours: &str, theirs: &str, earlier: &HashSet<String>) -> String {
+    merge_with(base, ours, theirs, Some(earlier)).unwrap_or_else(|| theirs.to_string())
+}
+
+/// `rest` after `theirs`, a blank line between them where `rest` had one.
+fn followed_by<'a>(theirs: &[&'a str], rest: &[&'a str], blank_before: bool) -> Vec<&'a str> {
+    let blank = |line: &&str| line.trim().is_empty();
+    let leading = rest.iter().take_while(|line| blank(line)).count();
+    let mut out = theirs.to_vec();
+    if leading < rest.len() {
+        if (leading > 0 || blank_before) && !theirs.last().is_some_and(blank) {
+            out.push("");
+        }
+        out.extend(&rest[leading..]);
+    }
+    out
 }
 
 /// `theirs`, except that lines one side only added before or after the base
 /// lines stand next to what the other side made of those lines. Lines both
-/// began their addition with are there once.
+/// began their addition with are there once, and lines from an earlier state
+/// of `theirs` are not additions.
 fn theirs_with_additions<'a>(
     base: &[&'a str],
     ours: &[&'a str],
     theirs: &[&'a str],
+    earlier: &HashSet<String>,
 ) -> Vec<&'a str> {
+    if ours.iter().any(|line| earlier.contains(*line)) {
+        let others: Vec<&str> = ours
+            .iter()
+            .copied()
+            .filter(|line| {
+                line.trim().is_empty()
+                    || !(earlier.contains(*line) || base.contains(line) || theirs.contains(line))
+            })
+            .collect();
+        return followed_by(theirs, &others, false);
+    }
     if let (Some(mine), Some(other)) = (ours.strip_prefix(base), theirs.strip_prefix(base)) {
         let same = mine.iter().zip(other).take_while(|(a, b)| a == b).count();
-        [theirs, &mine[same..]].concat()
+        let blank_before = same > 0 && mine[same - 1].trim().is_empty();
+        followed_by(theirs, &mine[same..], blank_before)
     } else if let Some(added) = ours.strip_prefix(base) {
         [theirs, added].concat()
     } else if let Some(added) = ours.strip_suffix(base) {
@@ -44,7 +74,12 @@ fn theirs_with_additions<'a>(
 
 /// The merge; a region both changed differently ends it, or is settled by
 /// [`theirs_with_additions`].
-fn merge_with(base: &str, ours: &str, theirs: &str, settle: bool) -> Option<String> {
+fn merge_with(
+    base: &str,
+    ours: &str,
+    theirs: &str,
+    settle: Option<&HashSet<String>>,
+) -> Option<String> {
     if ours == theirs || theirs == base {
         return Some(ours.to_string());
     }
@@ -72,7 +107,7 @@ fn merge_with(base: &str, ours: &str, theirs: &str, settle: bool) -> Option<Stri
         let (was, mine, other) = (&base[b..bk], &ours[o..ok], &theirs[t..tk]);
         out.extend(
             region(was, mine, other)
-                .or_else(|| settle.then(|| theirs_with_additions(was, mine, other)))?,
+                .or_else(|| Some(theirs_with_additions(was, mine, other, settle?)))?,
         );
         let Some((k, ko, kt)) = stable else {
             break;
@@ -97,6 +132,7 @@ fn region<'a>(base: &[&'a str], ours: &[&'a str], theirs: &[&'a str]) -> Option<
 #[cfg(test)]
 mod tests {
     use super::{merge3, merge3_or_theirs};
+    use std::collections::HashSet;
 
     #[test]
     fn edits_of_different_lines_come_together() {
@@ -127,23 +163,45 @@ mod tests {
 
     #[test]
     fn an_overlap_takes_theirs_only_where_both_changed() {
-        assert_eq!(
-            merge3_or_theirs("A\n\nB\n\nC", "A1\n\nB1\n\nC", "A\n\nB2\n\nC2"),
-            "A1\n\nB2\n\nC2"
-        );
-        // Lines added next to a line the other side changed are not lost.
-        assert_eq!(
-            merge3_or_theirs("A\n\nB", "A\n\nB\n\nnew", "A\n\nB2"),
-            "A\n\nB2\n\nnew"
-        );
-        assert_eq!(
-            merge3_or_theirs("A\n\nB", "A\n\nB1", "A\n\nB\n\nnew"),
-            "A\n\nB1\n\nnew"
-        );
-        assert_eq!(
-            merge3_or_theirs("A", "A\nmilk\neggs", "A\nmilk\nbread"),
-            "A\nmilk\nbread\neggs"
-        );
+        let none = HashSet::new();
+        for (base, ours, theirs, merged) in [
+            (
+                "A\n\nB\n\nC",
+                "A1\n\nB1\n\nC",
+                "A\n\nB2\n\nC2",
+                "A1\n\nB2\n\nC2",
+            ),
+            // Lines added next to a line the other side changed are not lost.
+            ("A\n\nB", "A\n\nB\n\nnew", "A\n\nB2", "A\n\nB2\n\nnew"),
+            ("A\n\nB", "A\n\nB1", "A\n\nB\n\nnew", "A\n\nB1\n\nnew"),
+            (
+                "A",
+                "A\nmilk\neggs",
+                "A\nmilk\nbread",
+                "A\nmilk\nbread\neggs",
+            ),
+            // Two added paragraphs stay two paragraphs.
+            ("A", "A\n\nours", "A\n\ntheirs", "A\n\ntheirs\n\nours"),
+        ] {
+            assert_eq!(merge3_or_theirs(base, ours, theirs, &none), merged);
+        }
+    }
+
+    #[test]
+    fn an_earlier_state_of_theirs_is_replaced_and_other_text_stays() {
+        let earlier = HashSet::from(["mine".to_string(), "B1".to_string()]);
+        for (base, ours, theirs, merged) in [
+            ("A", "A\n\nmine", "A\n\nmine more", "A\n\nmine more"),
+            (
+                "A",
+                "A\n\nmine\n\nother",
+                "A\n\nmine more",
+                "A\n\nmine more\n\nother",
+            ),
+            ("A\n\nB", "A\n\nB1\n\nother", "A\n\nB2", "A\n\nB2\n\nother"),
+        ] {
+            assert_eq!(merge3_or_theirs(base, ours, theirs, &earlier), merged);
+        }
     }
 
     #[test]

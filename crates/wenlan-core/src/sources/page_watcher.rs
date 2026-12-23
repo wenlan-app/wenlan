@@ -989,9 +989,9 @@ fn file_text_of(page: &crate::pages::Page, content: String) -> String {
 /// Where both changed the same lines those lines are the file's, and the text
 /// they replace stays in the page's history. A file holding exactly what the
 /// page said at that version or a later one is only old. An editor that keeps
-/// its own copy saves again with the version it first opened, so an edit taken
-/// from the file since then is what the next one was typed on. The file is
-/// then written again, so the two meet.
+/// its own copy saves again with the version it first opened, so a line taken
+/// from the file since then may be what this edit replaces. The file is then
+/// written again, so the two meet.
 async fn take_in_older_edit(
     db: &MemoryDB,
     knowledge_path: &Path,
@@ -1008,24 +1008,31 @@ async fn take_in_older_edit(
         let Some(base) = file_text_at(db, page, edit.version).await? else {
             return Ok(Outcome::SkippedDaemonAhead { page_id });
         };
-        let since = db
+        let mut since = db
             .list_page_history(&page.id, page.version - edit.version)
             .await?;
+        since.sort_by_key(|at| at.version);
         let mut only_old = same_page_text_ignoring_save_noise(&edit.text, &base);
-        let mut typed_on = (edit.version, base);
+        let mut from_the_file = std::collections::HashSet::new();
+        let mut before = base.clone();
         for at in since.into_iter().filter(|at| at.version > edit.version) {
             let text = file_text_of(page, at.content);
             if at.edited_by != "fs_edit" {
                 only_old |= same_page_text_ignoring_save_noise(&edit.text, &text);
-            } else if at.version > typed_on.0 {
-                typed_on = (at.version, text);
+            } else {
+                let known: std::collections::HashSet<&str> = before.split('\n').collect();
+                from_the_file.extend(
+                    text.split('\n')
+                        .filter(|line| !line.trim().is_empty() && !known.contains(line))
+                        .map(str::to_owned),
+                );
             }
+            before = text;
         }
-        let base = typed_on.1;
         if only_old {
             now.clone()
         } else {
-            crate::shared_space::merge::merge3_or_theirs(&base, &now, &edit.text)
+            crate::shared_space::merge::merge3_or_theirs(&base, &now, &edit.text, &from_the_file)
         }
     };
     let changed = merged != now;
@@ -2369,6 +2376,51 @@ mod tests {
             sync_filesystem_edits(&db, dir.path()).await.unwrap();
             let page = db.get_page("page_vim").await.unwrap().unwrap();
             assert_eq!(page.content, typed);
+        }
+    }
+
+    /// The file still carries the version first opened, while the page also
+    /// got text from Wenlan, or from the same file on another computer.
+    #[tokio::test]
+    async fn a_late_edit_of_an_old_file_keeps_what_others_wrote() {
+        let (db, _ddir) = fresh_db().await;
+        let dir = TempDir::new().unwrap();
+        let writer = tracked_writer(&db, dir.path());
+        let first = "one\n\ntwo\n\nthree";
+        let (_, file) =
+            insert_projected_page(&db, &writer, "page_late", first, &["mem_seed"]).await;
+        let path = dir.path().join(&file);
+        let opened = std::fs::read_to_string(&path).unwrap();
+        let page = db.get_page("page_late").await.unwrap().unwrap();
+        crate::post_write::page_write(
+            &db,
+            crate::post_write::PageWrite::UpdatePreservingSources {
+                page_id: "page_late",
+                req: wenlan_types::requests::UpdatePageRequest {
+                    content: format!("{first}\n\nfrom the app"),
+                    source_memory_ids: Vec::new(),
+                    expected_version: Some(page.version),
+                    caller_id: None,
+                    operation_id: None,
+                },
+                edited_by: "user",
+                knowledge_path: Some(dir.path()),
+                basis: crate::db::BasisWrite::default(),
+            },
+        )
+        .await
+        .unwrap();
+        for (typed, page_is) in [
+            ("ONE\n\ntwo\n\nthree", "ONE\n\ntwo\n\nthree\n\nfrom the app"),
+            // Saved again with nothing new typed.
+            ("ONE\n\ntwo\n\nthree", "ONE\n\ntwo\n\nthree\n\nfrom the app"),
+            // Another computer's copy, which never had the first edit.
+            ("one\n\ntwo\n\nTHREE", "ONE\n\ntwo\n\nTHREE\n\nfrom the app"),
+        ] {
+            std::fs::write(&path, opened.replace(first, typed)).unwrap();
+            sync_filesystem_edits(&db, dir.path()).await.unwrap();
+            let page = db.get_page("page_late").await.unwrap().unwrap();
+            assert_eq!(page.content, page_is);
         }
     }
 
