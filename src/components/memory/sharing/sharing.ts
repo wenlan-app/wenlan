@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { listShares, type SharedMember, type SharedStatus, type TeamInfo } from "../../../lib/tauri";
 import { SHARED_WRITER, teamWriter } from "./teamPeople";
+import { resolveWriter } from "./writer";
 
 export const SHARES_KEY = ["shares"] as const;
 
@@ -87,22 +88,18 @@ export function withLine(share: SharedStatus, t: TFunction): string {
   return t("sharing.withMany", { name: rest[0].name, count: rest.length - 1 });
 }
 
-/** Who wrote a page's last version, when it was another member: "a teammate",
- *  or "a teammate's AI tool", by no name. `null` for anyone else. */
+/** Who wrote a page's last version, when it was a member: "a teammate", or
+ *  "a teammate's AI tool", by no name; this person's own name for their own
+ *  id. `null` for anyone else. */
 export function sharedWriter(editedBy: string | null | undefined, shares: readonly SharedStatus[] | undefined, t: TFunction): string | null {
   const fromTeam = teamWriter(editedBy, t);
   if (fromTeam) return fromTeam;
   const found = SHARED_WRITER.exec(editedBy ?? "");
   if (!found || !shares) return null;
-  const [, kind, id] = found;
-  const own = shares.some((share) => share.member_id === id);
-  for (const share of shares) {
-    const member = share.members.find((candidate) => candidate.id === id);
-    if (!member) continue;
-    if (!own) return t(kind === "ai" ? "sharing.aTeammatesAi" : "sharing.aTeammate");
-    return kind === "ai" ? t("sharing.memberAi", { name: member.name }) : member.name;
-  }
-  return null;
+  const writer = resolveWriter({ edited_by: editedBy }, { shares, t });
+  if (writer.kind === "teammate" || writer.kind === "tool") return writer.name;
+  const own = shares.find((share) => share.member_id === found[2]);
+  return own?.members.find((person) => person.id === found[2])?.name ?? own?.member_name ?? null;
 }
 
 /** The button that opens the shared folder, named after the platform's own

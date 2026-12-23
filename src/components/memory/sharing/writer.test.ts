@@ -18,6 +18,14 @@ describe("resolveWriter", () => {
     expect(resolveWriter({ edited_by: "fs_edit" }, context)).toEqual({ kind: "you", via: "file" });
   });
 
+  it("does not read an id as you when another share has it as someone else", () => {
+    const clash = [shares[0], { ...shares[0], member_id: "cy9", members: [member("cy9", "Cy"), member("amy1", "Zed")] }];
+    expect(resolveWriter({ edited_by: "shared_person:amy1" }, { shares: clash, t })).toEqual({ kind: "teammate", id: "amy1", name: "a teammate" });
+    expect(resolveWriter({ edited_by: "shared_ai:amy1" }, { shares: clash, t })).toMatchObject({ kind: "tool", name: "a teammate's AI tool" });
+    // The signed-in member is still you, whatever the shares say.
+    expect(resolveWriter({ edited_by: "shared_person:amy1" }, { shares: clash, memberId: "amy1", t })).toMatchObject({ kind: "you" });
+  });
+
   it("resolves people and shared people to stable identities", () => {
     expect(resolveWriter({ edited_by: "manual_edit" }, context)).toEqual({ kind: "you", via: "app" });
     expect(resolveWriter({ edited_by: "shared_person:ben2" }, context)).toEqual({ kind: "teammate", id: "ben2", name: "a teammate" });

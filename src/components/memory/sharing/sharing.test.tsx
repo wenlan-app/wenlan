@@ -67,6 +67,19 @@ describe("historyItemLabel", () => {
     // Without the shares it falls back to the plain writer label.
     expect(historyItemLabel(t, item)).toBe(t("revisionLabel.writer.other"));
   });
+
+  it("reads your own id as you, even when the member list lacks you, and never as another share's member", () => {
+    const item = { kind: "person_edit" as const, at: 1, version: 4, edited_by: "shared_person:me" };
+    const noSelf = [{ ...shares[0], members: [{ id: "yl", name: "Yiling" }] }];
+    expect(historyItemLabel(t, item, noSelf)).toBe("Qi-Xuan");
+    expect(historyItemLabel(t, { ...item, edited_by: "shared_ai:me" }, noSelf)).toBe("Your AI tool");
+    // The same id is you in one share and Zed in another: not clearly you, and not Zed by name.
+    const clash = [shares[0], { ...shares[0], member_id: "ben", members: [{ id: "ben", name: "Ben" }, { id: "me", name: "Zed" }] }];
+    expect(historyItemLabel(t, item, clash)).toBe("a teammate");
+    expect(historyItemLabel(t, { ...item, edited_by: "shared_ai:me" }, clash)).toBe("a teammate's AI tool");
+    // An id no list knows is still a member, not you.
+    expect(historyItemLabel(t, { ...item, edited_by: "shared_person:gone" }, shares)).toBe("a teammate");
+  });
 });
 
 describe("concurrent edit line", () => {

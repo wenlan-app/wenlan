@@ -117,6 +117,14 @@ describe("a teammate's version in the history rows reads as a teammate", () => {
     }
   });
 
+  it("never says you restored or archived what a member's id no list explains did", () => {
+    for (const edited_by of ["shared_ai:gone", "shared-person:gone"]) {
+      expect(historyItemLabel(tFor("en"), { kind: "restored", at: 1, version: 3, edited_by }, shares), edited_by).toMatch(/^a teammate/);
+      expect(historyItemLabel(tFor("en"), { kind: "restored", at: 1, version: 3, edited_by }), edited_by).toBe("This page was restored");
+      expect(historyItemLabel(tFor("en"), { kind: "archived", at: 1, version: 3, edited_by }), edited_by).toBe("This page was archived");
+    }
+  });
+
   it("says a teammate archived or restored a page, and not who, in each spelling", () => {
     for (const actor of ["shared_person:amy", "shared-person:amy"]) {
       expect(historyItemLabel(tFor("en"), { kind: "archived", at: 1, version: 3, edited_by: actor }, shares), actor).toBe("a teammate archived this page");

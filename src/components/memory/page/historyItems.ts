@@ -2,7 +2,7 @@
 import type { TFunction } from "i18next";
 import { RULE_REMOVED_IN_APP, type PageChangelogEntry, type PageHistoryItem, type SharedStatus } from "../../../lib/tauri";
 import { sharedWriter } from "../sharing/sharing";
-import { teamAiWriter, writerAgentName } from "../sharing/teamPeople";
+import { SHARED_WRITER, teamAiWriter, writerAgentName } from "../sharing/teamPeople";
 import { revisionWriterLabel } from "./format";
 
 // The writers the daemon records for a person (app editor, vault file edit).
@@ -19,6 +19,8 @@ export function lifecycleActorName(
   if (!actor) return null;
   const member = sharedWriter(actor, shares, t);
   if (member) return member;
+  // A member's id no list explains is still not you.
+  if (SHARED_WRITER.test(actor)) return null;
   const teamAi = teamAiWriter(t, actor);
   if (teamAi) return teamAi;
   if (actor.startsWith("ai:")) {
