@@ -418,3 +418,37 @@ async fn save_replies_and_the_brief_say_nothing_about_other_spaces() {
     let (_, open) = call(&app, None, "POST", "/api/brief", brief).await;
     assert!(open["getting_started"].is_object(), "{open}");
 }
+
+#[tokio::test]
+async fn files_and_chat_imports_that_belong_to_no_space_are_refused_inside_one() {
+    let (_, db, scratch) = fixture().await;
+    let pages = scratch.path().join("pages");
+    std::fs::create_dir_all(pages.join("clinic")).unwrap();
+    std::fs::write(pages.join("clinic/knee.png"), b"x").unwrap();
+    let state = ServerState {
+        db: Some(db),
+        lint_config: crate::state::LintServerConfig::new(Vec::new(), Some(pages)),
+        ..ServerState::default()
+    };
+    state.maintenance_coordinator.finish_recovery();
+    let app = build_router(Arc::new(RwLock::new(state)));
+
+    let resolve = "/api/attachments/resolve?name=knee.png";
+    let (status, reply) = call(&app, WORK, "GET", resolve, json!({})).await;
+    assert_eq!(status, 404, "{reply}");
+    assert!(!reply.to_string().contains("clinic"), "{reply}");
+    let (status, reply) = call(&app, None, "GET", resolve, json!({})).await;
+    assert_eq!(status, 200, "{reply}");
+
+    // Without a limit the same request gets as far as looking for the file.
+    let body = json!({"path": scratch.path().join("no-such.zip")});
+    let import = "/api/import/chat-export";
+    let (status, reply) = call(&app, WORK, "POST", import, body.clone()).await;
+    assert_eq!(status, 422, "{reply}");
+    assert!(
+        reply.to_string().contains("limited to one Space"),
+        "{reply}"
+    );
+    let (_, reply) = call(&app, None, "POST", import, body).await;
+    assert!(reply.to_string().contains("failed to stat"), "{reply}");
+}
