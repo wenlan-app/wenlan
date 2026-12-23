@@ -25,12 +25,12 @@ export function PageChangedLine({ pageId, revisions, version, since, shares }: {
   const { item, name } = change;
   const today = new Date(item.at * 1000).toDateString() === new Date().toDateString();
   return <>
-    <p className="text-sm text-[var(--mem-text-tertiary)]">
-      {today ? t("sidebar.pageChangedToday", { name }) : t("sidebar.pageChangedWhen", { name, when: relativeTime(item.at, t, i18n.language) })} <span className="whitespace-nowrap">· <button type="button" style={{ textDecoration: "underline" }} onClick={() => {
+    <p className="flex flex-wrap gap-x-2 text-sm text-[var(--mem-text-tertiary)]">
+      <span>{today ? t("sidebar.pageChangedToday", { name }) : t("sidebar.pageChangedWhen", { name, when: relativeTime(item.at, t, i18n.language) })}</span><button type="button" style={{ textDecoration: "underline" }} onClick={() => {
         // The texts are cached apart from the history: fetch them again so a change newer than that cache is found.
         queryClient.removeQueries({ queryKey: ["page-revisions-text", pageId] });
         setOpened(item.version);
-      }}>{t("sidebar.seeChange")}</button></span>
+      }}>{t("sidebar.seeChange")}</button>
     </p>
     {/* A dialog left open for an older change does not come back with the next one. */}
     {opened === item.version && <HistoryChangeDialog pageId={pageId} item={item} shares={shares} onClose={() => setOpened(null)} />}
