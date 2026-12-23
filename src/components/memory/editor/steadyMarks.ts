@@ -176,6 +176,14 @@ function afterQuoteMarks(state: EditorState, pos: number): number {
   return Math.max(pos, hiddenPrefixEnd(state, state.doc.lineAt(pos)) ?? pos);
 }
 
+/** Where the code starts on a quoted code line picked from its very beginning. */
+function quotedCodeStart(state: EditorState, pos: number): number | null {
+  const line = state.doc.lineAt(pos);
+  const start = afterQuoteMarks(state, line.from);
+  const fences = pos === line.from && start > pos ? codeFencesAt(state, start) : null;
+  return fences && line.from > fences.opening.from && line.from < fences.closing.from ? start : null;
+}
+
 /** Whether a line is a fence that stays when what is above it, up to `from`, goes. */
 function isKeptFence(state: EditorState, line: Line, from: number): boolean {
   const fences = codeFencesAt(state, line.from);
@@ -319,6 +327,12 @@ const keepCaretOutOfMarks = EditorState.transactionFilter.of((transaction) => {
 function keepMarksPaired(
   state: EditorState, from: number, to: number, typed: string,
 ): { changes: ChangeSpec[]; at: number; insert: string } | null {
+  const code = quotedCodeStart(state, from);
+  if (typed && code !== null && to > code) {
+    const stop = to === state.doc.lineAt(to).from ? to - 1 : to;
+    return keepMarksPaired(state, code, stop, typed)
+      ?? { changes: [{ from: code, to: stop, insert: typed }], at: code, insert: typed };
+  }
   const above = codeFencesAt(state, from)?.closing;
   if (above && from >= above.from && to >= above.to && !markIsRevealed(state, above.from, above.to)) {
     // Only the hidden fence is picked: what is typed goes on in the code.
@@ -357,7 +371,8 @@ function keepMarksPaired(
     // Ending just before a fence, the edit leaves it a line of its own.
     const fence = [opening, closing].find((line) => from < line.from && touches(line));
     if (fence && from > state.doc.lineAt(from).from) {
-      end = typed.endsWith("\n") ? fence.from : fence.from - 1;
+      end = fence.from - 1;
+      if (typed.endsWith("\n") && typed.trim()) insert = typed.slice(0, -1);
       break;
     }
     const takesOpening = from <= opening.from && to > fences.markFrom && to < closing.from;
@@ -494,7 +509,8 @@ function prepareComposition(view: EditorView): void {
   } else if (keepMarksPaired(state, from, to, "x")) {
     // Whole lines picked with a triple click leave their own line to write on.
     const wholeLines = from === state.doc.lineAt(from).from && to === state.doc.lineAt(to).from;
-    view.dispatch({ changes: { from, to: wholeLines ? to - 1 : to }, selection: { anchor: from }, userEvent: "delete.selection" });
+    const start = quotedCodeStart(state, from) ?? from;
+    view.dispatch({ changes: { from: start, to: wholeLines ? to - 1 : to }, selection: { anchor: start }, userEvent: "delete.selection" });
   }
 }
 
@@ -583,7 +599,7 @@ const deleteForward: Command = (view) => {
     const below = codeFencesAt(state, afterQuoteMarks(state, head + 1));
     if (line.length > 0 && below && below.opening.from === head + 1) {
       // An empty quoted line goes; a line with text is not joined to the fence.
-      if (head === hiddenPrefixEnd(state, line)) {
+      if (/^[ \t>]*$/.test(line.text)) {
         view.dispatch({ changes: { from: line.from, to: head + 1 }, userEvent: "delete.forward", scrollIntoView: true });
       }
       return true;

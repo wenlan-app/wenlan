@@ -61,6 +61,7 @@ describe("steady marks", () => {
     ["line under a code block", "```\na\n```\n|b", "Backspace", "```\na|\n```\nb"],
     ["quoted line above a quoted code block", "> qa|\n> ```js\n> ab\n> ```", "Delete", "> qa|\n> ```js\n> ab\n> ```"],
     ["empty quoted line above a quoted code block", "> a\n> |\n> ```\n> cd\n> ```", "Delete", "> a\n> ```\n> |cd\n> ```"],
+    ["untitled callout above a code block", "> [!note]|\n> ```\n> cd\n> ```", "Delete", "> [!note]|\n> ```\n> cd\n> ```"],
     ["end of a code block", "```\na|\n```\nb", "Delete", "```\na|\n```\nb"],
     ["an empty code block in a list", "- ```js\n|\n  ```", "Backspace", "- |"],
     ["start of a quoted line of code", "> ```js\n> x\n> |y\n> ```", "Backspace", "> ```js\n> x|y\n> ```"],
@@ -108,6 +109,7 @@ describe("steady marks", () => {
     ["a wiki link as a callout title", "> [!note]|", "[[P]]", "> [!note] [[P]]|"],
     ["over the first word of a bold", "a| **one| two** b", "x", "ax| **two** b"],
     ["over a picked last line of code", "```\nab\n|cd\n|```\nz", "X", "```\nab\nX|\n```\nz"],
+    ["over a picked line of quoted code", "> ```\n> ab\n|> cd\n|> ```\ny", "X", "> ```\n> ab\n> X|\n> ```\ny"],
     ["over a hidden closing fence", "```\na\n|```|\nb", "x", "```\nax|\n```\nb"],
     ["over everything", "|# T\n\nbody\n|", "x", "x|"],
     ["over part of a bold", "**bo|ld** te|xt", "x", "**box|**xt"],
@@ -123,6 +125,7 @@ describe("steady marks", () => {
     ["[la|bel](x.md) te|xt", "[la](x.md)\n|xt"],
     ["**bo|ld** and| text", "**bo**\n|text"],
     ["ab **cd |ef|** gh", "ab **cd**\n| gh"],
+    ["z\na|b\n|```\ncd\n```", "z\na\n|\n```\ncd\n```"],
   ])("Enter over a selection keeps marks paired: %s", (before, after) => {
     const view = edit(before);
     press(view, "Enter");
@@ -139,6 +142,13 @@ describe("steady marks", () => {
     const part = edit("a **b |c**| d");
     part.dispatch(part.state.update(part.state.replaceSelection("X\nY"), { userEvent: "input.paste" }));
     expect(show(part)).toBe("a **b** X\nY| d");
+  });
+
+  it("keeps a pasted line off the fence below it, so typing on is safe", () => {
+    const view = edit("z\na|b\n|```\ncd\n```");
+    view.dispatch(view.state.update(view.state.replaceSelection("P\n"), { userEvent: "input.paste" }));
+    type(view, "x");
+    expect(show(view)).toBe("z\naPx|\n```\ncd\n```");
   });
 
   it("shows a link's address and a callout's mark while they are typed", () => {
@@ -168,6 +178,9 @@ describe("steady marks", () => {
     const line = edit("z\n|ab\n|```\ncd\n```");
     line.contentDOM.dispatchEvent(new CompositionEvent("compositionstart"));
     expect(show(line)).toBe("z\n|\n```\ncd\n```");
+    const quoted = edit("> ```\n> ab\n|> cd\n|> ```\ny");
+    quoted.contentDOM.dispatchEvent(new CompositionEvent("compositionstart"));
+    expect(show(quoted)).toBe("> ```\n> ab\n> |\n> ```\ny");
   });
 
   it("leaves a quoted code block whole when its fence line is joined to the text above", () => {
