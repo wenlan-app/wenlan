@@ -85,6 +85,53 @@ pub fn resolve_page_evidence_source_kind(
     "memory"
 }
 
+/// List a page's sources so the nth one is the source its text cites as `[n]`.
+/// Tools pass this list back when they rewrite a page, and a write reads `[n]`
+/// as the nth id, so another order would cite the wrong source. Sources the
+/// text does not cite keep the page's own id order, fill the numbers it does
+/// not use, then follow. A number stays off its place only when a cited source
+/// is gone with nothing to fill its slot, or one source has two numbers; the
+/// page's citations still name the right one.
+pub fn sources_in_marker_order(
+    mut sources: Vec<wenlan_types::PageSourceWithMemory>,
+    page_source_ids: &[String],
+    citations: &[PageCitation],
+) -> Vec<wenlan_types::PageSourceWithMemory> {
+    sources.sort_by_key(|source| {
+        page_source_ids
+            .iter()
+            .position(|id| *id == source.source.memory_source_id)
+            .unwrap_or(usize::MAX)
+    });
+    let mut cited = std::collections::BTreeMap::new();
+    let mut uncited = std::collections::VecDeque::new();
+    for source in sources {
+        let marker = citations
+            .iter()
+            .filter(|c| c.locator == source.source.memory_source_id)
+            .map(|c| c.marker)
+            .find(|marker| !cited.contains_key(marker));
+        match marker {
+            Some(marker) => {
+                cited.insert(marker, source);
+            }
+            None => uncited.push_back(source),
+        }
+    }
+    let mut ordered = Vec::with_capacity(cited.len() + uncited.len());
+    for (marker, source) in cited {
+        while ordered.len() + 1 < marker as usize {
+            let Some(filler) = uncited.pop_front() else {
+                break;
+            };
+            ordered.push(filler);
+        }
+        ordered.push(source);
+    }
+    ordered.extend(uncited);
+    ordered
+}
+
 /// Render the numbered source block fed to the LLM prompt: `"[1] text\n\n[2] text"`.
 /// Source text is capped at `SOURCE_TEXT_CAP` chars (char-safe).
 pub fn build_numbered_block(sources: &[NumberedSource]) -> String {
@@ -4888,5 +4935,37 @@ mod tests {
             !message.contains("7878") && !message.contains("elsewhere"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn sources_are_listed_at_the_number_the_text_cites_them_by() {
+        let source = |id: &str| wenlan_types::PageSourceWithMemory {
+            source: wenlan_types::PageSource {
+                page_id: "page".into(),
+                memory_source_id: id.into(),
+                linked_at: 0,
+                link_reason: None,
+            },
+            memory: None,
+            reference: None,
+            replacement: None,
+        };
+        let order = |ids: &[&str], citations: &[PageCitation]| -> Vec<String> {
+            let ids: Vec<String> = ids.iter().map(|id| id.to_string()).collect();
+            sources_in_marker_order(["a", "b", "c", "d"].map(source).to_vec(), &ids, citations)
+                .into_iter()
+                .map(|s| s.source.memory_source_id)
+                .collect()
+        };
+        // `[2]` is not cited, so an uncited source holds its place.
+        let cited = [
+            sentence_reference(1, 1, "c"),
+            sentence_reference(2, 3, "a"),
+            sentence_reference(3, 1, "c"),
+            sentence_reference(4, 4, "gone"),
+        ];
+        assert_eq!(order(&[], &cited), ["c", "b", "a", "d"]);
+        // Without citation records, the ids the page was written with decide.
+        assert_eq!(order(&["d", "b"], &[]), ["d", "b", "a", "c"]);
     }
 }
