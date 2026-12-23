@@ -25,8 +25,8 @@ are read only when the task needs them.
 | Platform and release work | `docs/cross-platform.md`, `docs/RELEASING.md` |
 | Live daemon/app verification | `.claude/skills/run-wenlan/SKILL.md`, then the relevant verify/prove skill |
 
-Before the first task, read the person's own rules through Wenlan (`read_personal_rules`);
-if Wenlan is not connected, say so in your first reply.
+Before the first task, read the person's Wenlan rules (`read_personal_rules`, layer `shared`);
+if you can't, say so in your first reply and carry on.
 
 ## Build and verification
 
