@@ -87,7 +87,11 @@ pub(crate) fn read_folder(
         let path = entry.path();
         // Follows links, as each caller's own link rule expects; a link that
         // leads nowhere comes back as the link it is.
-        match fs::metadata(&path).or_else(|_| fs::symlink_metadata(&path)) {
+        let metadata = fs::metadata(&path).or_else(|error| match error.kind() {
+            std::io::ErrorKind::NotFound => fs::symlink_metadata(&path),
+            _ => Err(error),
+        });
+        match metadata {
             Ok(metadata) => out.push((path, metadata.file_type())),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(_) => unreadable.push(path),
@@ -1251,6 +1255,27 @@ pub(crate) mod tests {
         let results = scan_directory(tmp.path());
         assert_eq!(results.len(), 1);
         assert!(results[0].file_name().unwrap().to_str().unwrap() == "file.md");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_into_a_locked_folder_is_unreadable_and_a_dead_link_is_not() {
+        use std::os::unix::fs::{symlink, PermissionsExt};
+        let tmp = TempDir::new().unwrap();
+        let locked = TempDir::new().unwrap();
+        create_file(locked.path(), "notes.md", b"# Notes");
+        let link = tmp.path().join("notes.md");
+        symlink(locked.path().join("notes.md"), &link).unwrap();
+        symlink(locked.path().join("gone.md"), tmp.path().join("gone.md")).unwrap();
+
+        assert_eq!(scan_folder(tmp.path()).unreadable, Vec::<PathBuf>::new());
+
+        fs::set_permissions(locked.path(), fs::Permissions::from_mode(0o000)).unwrap();
+        // The superuser opens every folder, so nothing is locked for it.
+        let is_locked = fs::metadata(&link).is_err();
+        let scan = scan_folder(tmp.path());
+        fs::set_permissions(locked.path(), fs::Permissions::from_mode(0o755)).unwrap();
+        assert_eq!(scan.unreadable.contains(&link), is_locked);
     }
 
     #[test]
