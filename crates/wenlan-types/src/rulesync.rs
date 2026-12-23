@@ -534,6 +534,18 @@ pub struct RulesSyncReport {
     /// One-step Undo for rules moved into shared rules during Bring in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bring_in_undo_id: Option<String>,
+    /// Rule files restore left as they are, because the person had changed a
+    /// line from before Wenlan.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left_as_edited: Vec<LeftRuleFile>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LeftRuleFile {
+    pub tool: String,
+    /// The file's text before Wenlan; none when there was no text file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub original: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

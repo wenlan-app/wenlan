@@ -578,6 +578,8 @@ async function startForThisSession(dir, overrides = {}) {
   };
   const server = path.join(dir, "wenlan-server");
   const wenlan = path.join(dir, "wenlan");
+  // The full path when `wenlan` alone would not be found in this terminal.
+  const startCommand = pathHint(dir) ? `${wenlan} start` : "wenlan start";
   const logPath = path.join(path.dirname(dir), "wenlan-server.log");
   let up = opts.healthy(wenlan);
   if (!up) {
@@ -595,13 +597,13 @@ async function startForThisSession(dir, overrides = {}) {
   if (!up) {
     throw new Error(
       `Wenlan is installed but did not start. Its output is in ${logPath}. ` +
-        `Start it yourself with: ${server}`
+        `Try again with: ${startCommand}`
     );
   }
   opts.log(
     "\nThis system cannot keep Wenlan running in the background (no systemd user session),\n" +
       "so Wenlan was started for now. After this computer restarts, start it again with:\n\n" +
-      `  ${server} &\n\n`
+      `  ${startCommand}\n\n`
   );
 }
 

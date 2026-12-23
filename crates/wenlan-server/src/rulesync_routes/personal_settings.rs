@@ -324,6 +324,8 @@ impl View {
             .overlays
             .keys()
             .map(String::as_str)
+            // Wenlan can keep rule text for a tool that is not set up.
+            .filter(|tool| manifest.master.enrolls_target(tool))
             .collect();
         tools.extend(
             catalog
@@ -533,6 +535,12 @@ fn proposal(
                 _ => false,
             };
             if !replaceable {
+                if current.is_none() && managed.is_some_and(|managed| managed.wanted.is_none()) {
+                    blocked.push(format!(
+                        "{display}: {name} was removed there earlier, so it stays removed. To use it there again, add it in that tool."
+                    ));
+                    continue;
+                }
                 blocked.push(format!(
                     "{display}: {name} conflicts with a separate or unreviewed entry."
                 ));
@@ -1342,8 +1350,32 @@ impl Setup {
         }
         for (path, seen, bytes, updates) in direct {
             let desired = with_bytes(&seen, bytes);
-            let temp = super::key_shares::begin_write(self, manifest, &path, updates.clone())?;
-            let outcome = root.apply_key_file(&path, &temp, &seen, &desired)?;
+            let temp =
+                super::key_shares::begin_write(self, manifest, &path, updates.clone(), &desired)?;
+            let applied =
+                super::key_shares::apply_write(self, root, manifest, &temp, &seen, &desired);
+            let outcome = match applied {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    // One file that cannot be written does not hold back the
+                    // others. The error can also come after the replacement:
+                    // then the write is settled. If neither can be told, its
+                    // record stays for the next sync.
+                    let settled = self.reconcile_key_intents(root, manifest).is_ok();
+                    if settled && root.read(&path, false).is_ok_and(|live| live == desired) {
+                        result.written.push(path.display().to_string());
+                        continue;
+                    }
+                    result.block(
+                        Code::ReviewNeeded,
+                        format!(
+                            "{} could not be written: {error}. Fix that, then sync again.",
+                            path.display()
+                        ),
+                    );
+                    continue;
+                }
+            };
             if outcome == ApplyOutcome::Applied {
                 settle(manifest, &path, updates);
                 self.save(manifest)?;

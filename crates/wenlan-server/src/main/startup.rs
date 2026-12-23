@@ -68,15 +68,6 @@ pub(super) async fn prepare_startup_state(
         select_startup_repair_fence(&pending_repairs, startup_repair_claim.as_ref())?;
     let repair_recovery_pending = startup_repair_fence.is_some();
 
-    // One-time origin -> wenlan migration is an ordinary startup write. Run it
-    // only after durable repair inspection has proved no repair fence exists.
-    if !repair_recovery_pending && wenlan_core::env_compat::var_compat("WENLAN_DATA_DIR").is_none()
-    {
-        if let Some(dl) = dirs::data_local_dir() {
-            wenlan_core::migrate_rename::migrate_and_log(&dl.join("origin"), &dl.join("wenlan"));
-        }
-    }
-    // Do not create the destination before the legacy data migration above.
     // First-run roots need an identity too; repair mode must create nothing.
     let default_home_writes = startup_paths::prepare_default_home(
         repair_recovery_pending,

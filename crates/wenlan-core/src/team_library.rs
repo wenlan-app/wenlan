@@ -374,6 +374,38 @@ impl Data {
             .transpose()
     }
 
+    /// Groups made in the library, not hosted Spaces it migrated.
+    fn team_only_groups(&self) -> impl Iterator<Item = &TeamGroup> {
+        self.manifest
+            .groups
+            .values()
+            .filter(|group| !self.manifest.migrated.contains(&group.id))
+    }
+
+    /// The team-only groups `member` can use, by name order.
+    fn team_only_spaces(&self, member: &Member) -> Vec<wenlan_types::team::TeamSpaceAccess> {
+        let mut spaces: Vec<_> = self
+            .team_only_groups()
+            .filter_map(|group| {
+                let mut access = self.access(member, Some(&group.id))?;
+                // Writing needs a person signed in with Google or GitHub
+                // (every library write asks for a fresh browser session).
+                // Someone who joined with only an invite link reads until
+                // they link an account, so they are told Read.
+                if member.role != TeamRole::Owner && member.identities.is_empty() {
+                    access = TeamAccess::Read;
+                }
+                Some(wenlan_types::team::TeamSpaceAccess {
+                    space: group.name.clone(),
+                    access,
+                    id: Some(group.id.clone()),
+                })
+            })
+            .collect();
+        spaces.sort_by(|a, b| a.space.cmp(&b.space));
+        spaces
+    }
+
     fn access(&self, member: &Member, space_id: Option<&str>) -> Option<TeamAccess> {
         match self.group(space_id).ok()? {
             Some(group) if group.restricted => member.access(&group.name),
@@ -1089,31 +1121,33 @@ impl Reader {
         let Ok(member) = self.data.member(&self.actor) else {
             return Vec::new();
         };
+        let mut spaces = self.data.team_only_spaces(member);
+        if let Some(pin) = &self.pin {
+            spaces.retain(|space| space.id.as_ref() == Some(pin));
+        }
+        spaces
+    }
+
+    /// The team-only Spaces by name, and what each member can use of them,
+    /// for the team's owner.
+    pub fn reach(&self) -> wenlan_types::team_library::TeamLibraryReach {
         let mut spaces: Vec<_> = self
             .data
-            .manifest
-            .groups
-            .values()
-            .filter(|group| !self.data.manifest.migrated.contains(&group.id))
-            .filter(|group| self.pin.is_none() || self.pin.as_deref() == Some(&group.id))
-            .filter_map(|group| {
-                let mut access = self.data.access(member, Some(&group.id))?;
-                // Writing needs a person signed in with Google or GitHub
-                // (every library write asks for a fresh browser session).
-                // Someone who joined with only an invite link reads until
-                // they link an account, so they are told Read.
-                if member.role != TeamRole::Owner && member.identities.is_empty() {
-                    access = TeamAccess::Read;
-                }
-                Some(wenlan_types::team::TeamSpaceAccess {
-                    space: group.name.clone(),
-                    access,
-                    id: Some(group.id.clone()),
-                })
-            })
+            .team_only_groups()
+            .map(|group| group.name.clone())
             .collect();
-        spaces.sort_by(|a, b| a.space.cmp(&b.space));
-        spaces
+        spaces.sort();
+        wenlan_types::team_library::TeamLibraryReach {
+            spaces,
+            members: self
+                .data
+                .file
+                .members
+                .iter()
+                .filter(|member| member.is_active())
+                .map(|member| (member.id.clone(), self.data.team_only_spaces(member)))
+                .collect(),
+        }
     }
 
     pub fn space(&self, name: &str) -> Option<String> {

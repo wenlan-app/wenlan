@@ -6,11 +6,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { open as openExternal } from "@tauri-apps/plugin-shell";
 import { i18n } from "../../../../i18n";
 import TeamSection from "./TeamSection";
-import { getProfile, listShares, teamFirewall, teamFirewallAllow, teamJoin, teamStart, teamStatus, type TeamJoinResponse, type TeamStatus } from "../../../../lib/tauri";
+import { getProfile, listShares, teamFirewall, teamFirewallAllow, teamForgetMembership, teamJoin, teamMemberships, teamStart, teamStatus, type TeamJoinResponse, type TeamStatus } from "../../../../lib/tauri";
 
 vi.mock("../../../../lib/tauri", async () => {
   const actual = await vi.importActual<typeof import("../../../../lib/tauri")>("../../../../lib/tauri");
-  return { ...actual, teamStatus: vi.fn(), listShares: vi.fn(), teamJoin: vi.fn(), teamFirewall: vi.fn(), teamFirewallAllow: vi.fn(), teamStart: vi.fn(), getProfile: vi.fn() };
+  return { ...actual, teamStatus: vi.fn(), teamMemberships: vi.fn(), teamForgetMembership: vi.fn(), listShares: vi.fn(), teamJoin: vi.fn(), teamFirewall: vi.fn(), teamFirewallAllow: vi.fn(), teamStart: vi.fn(), getProfile: vi.fn() };
 });
 
 const on: TeamStatus = {
@@ -28,6 +28,7 @@ beforeEach(async () => {
   HTMLDialogElement.prototype.showModal ??= function showModal(this: HTMLDialogElement) { this.setAttribute("open", ""); };
   HTMLDialogElement.prototype.close ??= function close(this: HTMLDialogElement) { this.removeAttribute("open"); };
   await i18n.changeLanguage("en");
+  vi.mocked(teamMemberships).mockResolvedValue([]);
   vi.mocked(listShares).mockResolvedValue([]);
   // Not on Windows: nothing in the way.
   vi.mocked(teamFirewall).mockResolvedValue(null);
@@ -155,6 +156,34 @@ describe("TeamSection", () => {
     expect(await screen.findByText("Acme")).toBeInTheDocument();
     expect(screen.getByText("Joined as Dee")).toBeInTheDocument();
     expect(screen.queryByText(/team\.example\.com/)).not.toBeInTheDocument();
+  });
+
+  it("UX-TEAM-MEMBER-8 names a team joined only for its library, says when the link stopped working, and lets the person leave", async () => {
+    vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [] });
+    vi.mocked(listShares).mockResolvedValue([]);
+    vi.mocked(teamMemberships).mockResolvedValue([{ url: "https://team.example.test", team: { id: "t1", name: "Acme" }, link_ended: true }]);
+    vi.mocked(teamForgetMembership).mockResolvedValue(undefined);
+    vi.stubGlobal("confirm", vi.fn(() => true));
+    renderSection();
+    expect(await screen.findByText("Your link to Acme stopped working. Ask the team's owner for a new one.")).toBeInTheDocument();
+    expect(screen.queryByText("Join a team")).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Leave Acme" }));
+    await vi.waitFor(() => expect(teamForgetMembership).toHaveBeenCalledWith("https://team.example.test"));
+  });
+
+  it("UX-TEAM-MEMBER-8 stops saying the link ended once the person joined again", async () => {
+    vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [] });
+    vi.mocked(listShares).mockResolvedValue([]);
+    const acme = { url: "https://team.example.test", team: { id: "t1", name: "Acme" } };
+    vi.mocked(teamMemberships).mockResolvedValue([{ ...acme, link_ended: true }]);
+    vi.mocked(teamJoin).mockResolvedValue({ url: acme.url, me: { member_id: "m1", name: "Dee", role: "member", spaces: [], team: acme.team } } as unknown as TeamJoinResponse);
+    renderSection();
+    expect(await screen.findByText(/Your link to Acme stopped working/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Paste invite link…" }));
+    await userEvent.type(await screen.findByPlaceholderText("Paste an invite link…"), `https://team.example.test/join#wlt_${"a".repeat(64)}`);
+    vi.mocked(teamMemberships).mockResolvedValue([acme]);
+    await userEvent.click(await screen.findByRole("button", { name: "Join Acme" }));
+    await vi.waitFor(() => expect(screen.queryByText(/stopped working/)).not.toBeInTheDocument());
   });
 
   it("remembers the address put in invite links", async () => {

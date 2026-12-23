@@ -13,19 +13,49 @@ import { confirmAction } from "../../../../lib/confirmAction";
 import { Button, SettingRow, Input, Field } from "../primitives";
 import { isWebBuild } from "../../../../web/runtime";
 import { SettingsGroup } from "../SettingsView";
-import { TEAM_FIREWALL_KEY, TEAM_KEY, prefillTeamUrl, rememberTeamUrl, useTeamFirewall, useTeamStatus } from "../../sharing/team";
+import { TEAM_FIREWALL_KEY, TEAM_KEY, prefillTeamUrl, rememberTeamUrl, useTeamFirewall, useTeamMemberships, useTeamStatus } from "../../sharing/team";
 import { SHARES_KEY, teamLabel, teamPausedText, useShares } from "../../sharing/sharing";
-import { teamGroups, TeamPeopleDialog } from "../../team/TeamPage";
+import { teamGroups, TeamPeopleDialog, useLeaveTeam, type TeamGroup } from "../../team/TeamPage";
 import { JoinSharedDialog } from "../../sharing/JoinSharedDialog";
 import { StartTeamDialog } from "../../team/StartTeamDialog";
 import { ServerSetupDialog, forgetOwnerKeyDraft } from "../../team/ServerSetupDialog";
 import { useScope } from "../../team/scope";
 import "./teamSection.css";
 
+/** A team this computer joined: as whom, whether it works, and the way out. */
+function JoinedTeam({ group, linkEnded, paused }: { readonly group: TeamGroup; readonly linkEnded: boolean; readonly paused: string | null }) {
+  const { t } = useTranslation();
+  const leaveTeam = useLeaveTeam(group);
+  const [error, setError] = useState<string | null>(null);
+  const name = teamLabel(t, group.team);
+  const as = group.shares[0]?.member_name;
+  const leave = async () => {
+    setError(null);
+    try {
+      await leaveTeam();
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    }
+  };
+  return (
+    <SettingsGroup heading={name} className="mem-fade-up">
+      <SettingRow
+        title={group.owner
+          ? t("team.settings.ownerElsewhere")
+          : as ? t("team.settings.joinedAs", { name: as }) : t("team.joinedPlain")}
+        description={linkEnded ? t("team.joinedLinkEnded", { team: name }) : paused ?? (group.shares.length > 0 ? t("team.settings.connected") : "")}
+        control={group.owner && !linkEnded ? null : <Button onClick={() => void leave()}>{t("team.page.leaveTeam", { team: name })}</Button>}
+      />
+      {error && <p className="team-error" role="alert">{error}</p>}
+    </SettingsGroup>
+  );
+}
+
 export default function TeamSection() {
   const { t } = useTranslation();
   const status = useTeamStatus();
   const shares = useShares();
+  const memberships = useTeamMemberships();
   const [address, setAddress] = useState<string | null>(null);
   const [joining, setJoining] = useState(false);
   const [starting, setStarting] = useState(false);
@@ -41,12 +71,12 @@ export default function TeamSection() {
   const queryClient = useQueryClient();
   const firewall = useTeamFirewall(Boolean(!status.data?.remote && status.data?.listening));
 
-  if (status.isPending || shares.isPending) return <p className="team-off" role="status">{t("team.loading")}</p>;
+  if (status.isPending || shares.isPending || memberships.isPending) return <p className="team-off" role="status">{t("team.loading")}</p>;
   // A team whose server is elsewhere and that this person owns: its status
   // is read from that server, and this computer hosts nothing.
   const here = status.data?.remote ? undefined : status.data;
   const listening = here?.listening ?? null;
-  const groups = teamGroups(shares.data, status.data);
+  const groups = teamGroups(shares.data, status.data, memberships.data);
   const joined = groups.filter((group) => !group.hosted);
   const hosted = groups.find((group) => group.hosted);
   const hosting = Boolean(listening) || (here?.spaces.length ?? 0) > 0 || (here?.members.length ?? 0) > 0;
@@ -159,15 +189,12 @@ export default function TeamSection() {
     <>
       {error && <p className="team-error" role="alert">{error}</p>}
       {joined.map((group) => (
-        <SettingsGroup key={group.key} heading={teamLabel(t, group.team)} className="mem-fade-up">
-          <SettingRow
-            title={group.owner
-              ? t("team.settings.ownerElsewhere")
-              : t("team.settings.joinedAs", { name: group.shares[0]?.member_name ?? "" })}
-            description={pausedOf(group.shares) ?? t("team.settings.connected")}
-            control={null}
-          />
-        </SettingsGroup>
+        <JoinedTeam
+          key={group.key}
+          group={group}
+          linkEnded={memberships.data?.some((team) => team.url === group.host && team.link_ended) ?? false}
+          paused={pausedOf(group.shares)}
+        />
       ))}
       {!hosting && <SettingsGroup className="mem-fade-up">{joinRow(t("team.settings.joinAnother"))}</SettingsGroup>}
       {hosting && (

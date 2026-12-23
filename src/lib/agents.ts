@@ -153,6 +153,46 @@ export function isThePerson(canonicalId: string | null | undefined): boolean {
 }
 
 /**
+ * A teammate's change: `shared_person:<id>` or `shared-person:<id>` (and
+ * `shared_ai:` / `shared-ai:` for their AI tool), with one id of letters,
+ * digits, `_` and `-`. Anything else, a bare `shared-ai` or `shared-ai:a:b`,
+ * is not one. The id is not shown, and it is read on the raw id before a
+ * registered name or a session-id strip could take it: a member id can look
+ * like either.
+ */
+const TEAMMATE_ID = /^shared[_-](person|ai):[a-z0-9_-]+$/;
+
+type TeammateKind = "person" | "ai";
+
+function teammateKind(canonicalId: string): TeammateKind | null {
+  return (TEAMMATE_ID.exec(canonicalId.trim().toLowerCase())?.[1] as TeammateKind | undefined) ?? null;
+}
+
+const teammateText = (kind: TeammateKind) =>
+  i18n.t(kind === "ai" ? "activity.teammateAi" : "activity.teammate");
+
+/** The Activity filter's one fixed value per kind of teammate: never a member id. */
+const TEAMMATE_KEYS = { person: "shared_person:", ai: "shared_ai:" } as const;
+
+function teammateOf(name: string): TeammateKind | null {
+  if (name === TEAMMATE_KEYS.person) return "person";
+  if (name === TEAMMATE_KEYS.ai) return "ai";
+  return teammateKind(name);
+}
+
+/** The filter key of a teammate's id (or of the key itself); `null` for anything else. */
+export function teammateKey(name: string): string | null {
+  const kind = teammateOf(name);
+  return kind && TEAMMATE_KEYS[kind];
+}
+
+/** The label of a teammate's id or filter key; `null` for anything else. */
+export function teammateLabel(name: string): string | null {
+  const kind = teammateOf(name);
+  return kind && teammateText(kind);
+}
+
+/**
  * Resolve a canonical agent ID to a friendly display name.
  *
  * @param canonicalId The raw value from `x-agent-name` / `activity.agent_name` /
@@ -166,6 +206,13 @@ export function resolveAgentDisplayName(
   canonicalId: string,
   connections?: AgentConnection[],
 ): string {
+  const teammate = teammateKind(canonicalId);
+  return teammate ? teammateText(teammate) : displayNameOf(canonicalId, connections);
+}
+
+/** The name of an id as stored, once it is known not to be a teammate's: a
+ *  session id stripped off it must never make it one. */
+function displayNameOf(canonicalId: string, connections?: AgentConnection[]): string {
   const trimmed = canonicalId.trim();
   const normalized = trimmed.toLowerCase();
   if (!normalized) return "";
@@ -193,7 +240,7 @@ export function resolveAgentDisplayName(
 
   // A session id glued to a tool name ("codex:01a1...-...") is not a name.
   const withoutId = trimmed.replace(SESSION_ID_TAIL, "").trim();
-  if (withoutId && withoutId !== trimmed) return resolveAgentDisplayName(withoutId, connections);
+  if (withoutId && withoutId !== trimmed) return displayNameOf(withoutId, connections);
 
   // Some older call sites can already hold a human-readable display value.
   // Preserve that explicit casing; only canonical slug IDs need prettifying.

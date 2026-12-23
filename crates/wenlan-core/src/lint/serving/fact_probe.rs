@@ -96,7 +96,7 @@ impl AnnTopK for SnapshotAnn {
         let mut rows = context
             .snapshot()
             .query(
-                "SELECT cv.parent_id, vector_distance_cos(cv.embedding, ?1) AS dist FROM vector_top_k('child_vectors_vec_idx', ?1, ?2) vt JOIN child_vectors cv ON cv.rowid=vt.id JOIN memories m ON m.source='memory' AND m.chunk_index=0 AND m.source_id=cv.parent_id WHERE cv.parent_kind='memory' ORDER BY dist, cv.id",
+                "SELECT cv.parent_id, vector_distance_cos(cv.embedding, ?1) AS dist FROM vector_top_k('child_vectors_vec_idx', ?1, ?2) vt CROSS JOIN child_vectors cv ON cv.rowid=vt.id CROSS JOIN memories m ON m.source='memory' AND m.chunk_index=0 AND m.source_id=cv.parent_id WHERE cv.parent_kind='memory' ORDER BY dist, cv.id",
                 libsql::params::Params::Positional(vec![
                     libsql::Value::Blob(embedding),
                     libsql::Value::Integer(k),

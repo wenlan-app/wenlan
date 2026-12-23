@@ -17,6 +17,7 @@ import {
   isAutomaticRepair,
   knowledgeCheckController,
   knowledgeEntryKey,
+  repairRunsHere,
   type KnowledgeCheckState,
 } from "../../../lib/knowledgeCheckWorkflow";
 import { Button } from "../settings/primitives";
@@ -90,15 +91,24 @@ function titleForEntry(entry: RepairPlanEntry, t: TFunction): string {
   return t(`knowledgeCheck.issue.${issueKey(entry.check_id)}`);
 }
 
-function entryStatus(entry: RepairPlanEntry, result: KnowledgeCheckState["results"][string] | undefined, t: TFunction): { label: string; key: string } {
+/** The one rule for the "manual step" badge and note: not while a repair is being
+ * recovered, and only for a ready item that was not applied or verified. */
+function showsManualStep(entry: RepairPlanEntry, result: KnowledgeCheckState["results"][string] | undefined, recovering: boolean, repairHere: boolean): boolean {
+  return !recovering && entry.resolution.disposition === "ready" && !(repairHere && isAutomaticRepair(entry)) &&
+    result !== "applying" && result !== "applied_unverified" && result !== "verified";
+}
+
+function entryStatus(entry: RepairPlanEntry, result: KnowledgeCheckState["results"][string] | undefined, t: TFunction, repairHere: boolean, recovering: boolean): { label: string; key: string } {
   if (result === "verified") return { label: t("knowledgeCheck.status.verified"), key: "verified" };
   if (result === "applied_unverified") return { label: t("knowledgeCheck.status.unverified"), key: "unverified" };
   if (result === "applying") return { label: t("knowledgeCheck.status.applying"), key: "applying" };
   if (result === "failed") return { label: t("knowledgeCheck.status.failed"), key: "failed" };
   switch (entry.resolution.disposition) {
-    case "ready": return isAutomaticRepair(entry)
-      ? { label: t("knowledgeCheck.status.automatic"), key: "automatic" }
-      : { label: t("knowledgeCheck.status.manual"), key: "manual" };
+    case "ready": return showsManualStep(entry, result, recovering, repairHere)
+      ? { label: t("knowledgeCheck.status.manual"), key: "manual" }
+      : repairHere && isAutomaticRepair(entry)
+        ? { label: t("knowledgeCheck.status.automatic"), key: "automatic" }
+        : { label: t("knowledgeCheck.status.pending"), key: "pending" };
     case "review": return { label: t("knowledgeCheck.status.review"), key: "review" };
     case "blocked": return { label: t("knowledgeCheck.status.blocked"), key: "blocked" };
     case "system_action": return { label: t("knowledgeCheck.status.system"), key: "system" };
@@ -211,7 +221,10 @@ export default function KnowledgeCheck({ onBack, onOpenReview, onOpenPage, onNav
     void knowledgeCheckController.initialize();
   }, []);
 
+  const repairHere = repairRunsHere();
+  const automaticHere = (entry: RepairPlanEntry) => repairHere && isAutomaticRepair(entry);
   const busy = phaseBusy(state.phase);
+  const recovering = state.recoveryRequired || state.phase === "recovering";
   const checkGuarded = busy || state.recoveryRequired;
   const repairGuarded = checkGuarded || state.phase !== "ready";
   const outstandingEntries = useMemo(
@@ -219,8 +232,8 @@ export default function KnowledgeCheck({ onBack, onOpenReview, onOpenPage, onNav
     [state.entries, state.results],
   );
   const automaticEntries = useMemo(
-    () => outstandingEntries.filter((entry) => isAutomaticRepair(entry) && state.results[knowledgeEntryKey(entry)] === "not_started"),
-    [outstandingEntries, state.results],
+    () => outstandingEntries.filter((entry) => repairHere && isAutomaticRepair(entry) && state.results[knowledgeEntryKey(entry)] === "not_started"),
+    [outstandingEntries, state.results, repairHere],
   );
   const selected = state.entries.find((entry) => knowledgeEntryKey(entry) === selectedKey) ?? null;
   const pageCount = Math.ceil(state.entries.length / PAGE_SIZE);
@@ -362,6 +375,8 @@ export default function KnowledgeCheck({ onBack, onOpenReview, onOpenPage, onNav
         </>
       )}
 
+      {!repairHere && !busy && !state.recoveryRequired && outstandingEntries.some(isAutomaticRepair) && <p className="knowledge-check-notice">{t("knowledgeCheck.repairUnavailableHere")}</p>}
+
       {!state.report && state.entries.length > 0 && !busy && <p className="knowledge-check-summary" role="status">
         {t("knowledgeCheck.restoredSummary", { count: outstandingEntries.length })}
       </p>}
@@ -374,7 +389,7 @@ export default function KnowledgeCheck({ onBack, onOpenReview, onOpenPage, onNav
         <ul className="knowledge-check-list" aria-label={t("knowledgeCheck.title")}>
         {visibleEntries.map((entry) => {
           const key = knowledgeEntryKey(entry);
-          const status = entryStatus(entry, state.results[key], t);
+          const status = entryStatus(entry, state.results[key], t, repairHere, recovering);
           const selectedRow = selectedKey === key;
           return <li key={key}><KnowledgeCheckRow entry={entry} selected={selectedRow} status={status} t={t} onSelect={(button) => { selectedRowRef.current = button; setSelectedKey(key); }} /></li>;
         })}
@@ -438,12 +453,12 @@ export default function KnowledgeCheck({ onBack, onOpenReview, onOpenPage, onNav
           </section>}
 
           <div className="knowledge-check-detail-actions">
-            {selected.resolution.disposition === "ready" && isAutomaticRepair(selected) && state.phase === "ready" && (
+            {selected.resolution.disposition === "ready" && automaticHere(selected) && state.phase === "ready" && (
               <Button type="button" variant="secondary" disabled={repairGuarded || state.results[knowledgeEntryKey(selected)] === "verified"} onClick={() => runRepair([knowledgeEntryKey(selected)])}>
                 <Wrench aria-hidden="true" size={16} />{t("knowledgeCheck.repairItem")}
               </Button>
             )}
-            {selected.resolution.disposition === "ready" && !isAutomaticRepair(selected) && <p>{t("knowledgeCheck.unsupportedReady")}</p>}
+            {showsManualStep(selected, state.results[knowledgeEntryKey(selected)], recovering, repairHere) && <p>{t(repairHere ? "knowledgeCheck.unsupportedReady" : "knowledgeCheck.unsupportedReadyNoRepair")}</p>}
             {selected.resolution.disposition === "review" && <Button type="button" variant="secondary" onClick={() => onOpenReview?.(`refinement:${selected.resolution.disposition === "review" ? selected.resolution.review_item.review_id : ""}`)} disabled={!onOpenReview}>
               {t("knowledgeCheck.reviewItem")}
             </Button>}

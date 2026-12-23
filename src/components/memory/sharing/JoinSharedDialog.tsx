@@ -22,7 +22,7 @@ import {
 } from "../../../lib/tauri";
 import { FolderIcon } from "./ShareDialog";
 import { SHARES_KEY, shortFolder, teamLabel, useShares } from "./sharing";
-import { TEAM_KEY, hostName } from "./team";
+import { TEAM_KEY, TEAM_MEMBERSHIPS_KEY, hostName } from "./team";
 import { JOINED_TEAM_LIBRARY_QUERY_KEY } from "../team/joinedLibrary";
 import "./sharing.css";
 
@@ -118,6 +118,7 @@ export function JoinSharedDialog({ onClose, onJoined, only, code: given }: JoinS
   const refreshAfterJoin = () => Promise.all([
     queryClient.invalidateQueries({ queryKey: SHARES_KEY }),
     queryClient.invalidateQueries({ queryKey: TEAM_KEY }),
+    queryClient.invalidateQueries({ queryKey: TEAM_MEMBERSHIPS_KEY }),
     queryClient.invalidateQueries({ queryKey: ["spaces"] }),
     queryClient.invalidateQueries({ queryKey: ["pages"] }),
     queryClient.invalidateQueries({ queryKey: ["recent-pages"] }),
