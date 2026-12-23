@@ -78,6 +78,57 @@ async fn one_time_cleanups_fold_old_plural_topic_types() {
     assert_eq!(run_one_time_cleanups(&db).await.entity_types_folded, 0);
 }
 
+/// Deletes made by an earlier version left the memory's title in the history,
+/// and a short memory's title is its whole text. A memory that is only
+/// forgotten can come back, so its record keeps its name.
+#[tokio::test]
+async fn titles_of_memories_deleted_earlier_leave_the_history() {
+    let (db, dir) = test_db().await;
+    db.upsert_documents(vec![crate::sources::RawDocument {
+        source: "memory".into(),
+        source_id: "mem_kept".into(),
+        title: "Tea order".into(),
+        content: "Tea order".into(),
+        ..Default::default()
+    }])
+    .await
+    .unwrap();
+    for (id, detail) in [
+        ("mem_gone", "forgot \"zebra salary\""),
+        ("mem_gone", "destroyed \"zebra salary\""),
+        ("mem_kept", "forgot \"Tea order\""),
+        ("mem_gone", "forgotten on another computer"),
+    ] {
+        db.log_agent_activity("person", "forget", &[id.to_string()], None, detail)
+            .await
+            .unwrap();
+    }
+    let report = run_housekeeping(&db, chrono::Utc::now().timestamp()).await;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    let mut details: Vec<_> = db
+        .list_agent_activity(10, None, None)
+        .await
+        .unwrap()
+        .into_iter()
+        .filter_map(|row| row.detail)
+        .collect();
+    details.sort();
+    assert_eq!(
+        details,
+        [
+            "destroyed a memory",
+            "forgot \"Tea order\"",
+            "forgot a memory",
+            "forgotten on another computer"
+        ]
+    );
+    // The next day's run finds nothing more.
+    assert_eq!(db.erase_deleted_memory_titles().await.unwrap(), 0);
+    db.online_backup(&dir.path().join("copy.db")).await.unwrap();
+    let copy = std::fs::read(dir.path().join("copy.db")).unwrap();
+    assert!(!copy.windows(12).any(|bytes| bytes == b"zebra salary"));
+}
+
 /// Words searched for over 90 days ago are gone from the history, the
 /// conversation's list and the database file; that a search happened, and what
 /// it found, stays, and newer searches keep their words.
