@@ -2,7 +2,6 @@
 import { expect, test, type Page } from "@playwright/test";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
-import { openWikiNote } from "./helpers/wikiWorkspace";
 
 const paragraphs = (topic: string, count: number) =>
   Array.from({ length: count }, (_, i) => `${topic} note ${i + 1}: the tram stops near the river, and the walk up the hill takes about ten minutes.`);
@@ -38,12 +37,17 @@ async function openChange(page: Page, theme: "light" | "dark", width: number) {
   await installTauriMock(page, {
     locale: "en",
     rawActions: [],
-    localStorage: { "wenlan-theme": theme },
+    // The page line belongs to the new sidebar, an experiment the app reads once, as it loads.
+    localStorage: { "wenlan-theme": theme, "wenlan-experiment-new-sidebar": "on" },
     fixture: { ...fixture, pages: fixture.pages.map((p) => p.id === "page-history" ? { ...p, content: AFTER, version: 2 } : p) },
   });
   await page.addInitScript(({ before, after, at }) => {
     const invoke = window.__TAURI_INTERNALS__!.invoke;
     window.__TAURI_INTERNALS__!.invoke = async (command, args) => {
+      // The new sidebar waits for the team lists; this app is in no team.
+      if (command === "list_shares") return { shares: [] };
+      if (command === "team_status") return { members: [], spaces: [] };
+      if (command === "team_memberships") return [];
       if (command === "get_page_revisions" && (args as { pageId?: string } | undefined)?.pageId === "page-history") {
         return {
           page_id: "page-history", current_version: 2, user_edited: false, entries: [],
@@ -57,12 +61,9 @@ async function openChange(page: Page, theme: "light" | "dark", width: number) {
     };
   }, { before: BEFORE, after: AFTER, at });
   await page.goto("/");
-  await openWikiNote(page, "History semantics");
-  // The page line belongs to the new sidebar, which is still an experiment: turn it on with the page open.
-  await page.evaluate(() => {
-    window.localStorage.setItem("wenlan-experiment-new-sidebar", "on");
-    window.dispatchEvent(new Event("wenlan-experiment-changed"));
-  });
+  // The new sidebar has no page list of its own: Home leads to every page, at any width.
+  await page.getByRole("button", { name: "All pages", exact: true }).click();
+  await page.getByRole("button", { name: "Open History semantics", exact: true }).click();
   await page.getByRole("button", { name: "See what changed", exact: true }).click();
   const dialog = page.getByRole("dialog");
   await expect(dialog).toBeVisible();
