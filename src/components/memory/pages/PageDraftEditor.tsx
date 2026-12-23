@@ -312,6 +312,16 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
       requestBack,
     ]);
 
+    useEffect(() => {
+      const protectUnsavedDraft = (event: BeforeUnloadEvent) => {
+        if (publishedPageRef.current || !autosave.hasUnsaved(liveSnapshotRef.current)) return;
+        event.preventDefault();
+        event.returnValue = "";
+      };
+      window.addEventListener("beforeunload", protectUnsavedDraft);
+      return () => window.removeEventListener("beforeunload", protectUnsavedDraft);
+    }, [autosave.hasUnsaved]);
+
     // Escape closes the inspector first, then leaves the draft.
     const escapeDraft = useCallback(() => {
       if (inspectorOpen) {

@@ -51,6 +51,10 @@ type UsePageDraftAutosaveOptions = {
   readonly snapshot: PageDraftSnapshot;
 };
 
+const SAVE_PAUSE_MS = 700;
+/** Nonstop typing never waits longer than this for a save. */
+const MAX_WAIT_MS = 5000;
+
 const INVENTORY_QUERY_KEYS = [
   ["pages"],
   ["pages", "active"],
@@ -122,6 +126,10 @@ export function usePageDraftAutosave({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loopRef = useRef<Promise<boolean> | null>(null);
   const conflictRef = useRef(false);
+  /** When the oldest text not yet sent was typed. */
+  const dirtySinceRef = useRef<number | null>(null);
+  /** The running save stops after one snapshot, so nonstop typing cannot chain saves. */
+  const oneSnapshotRef = useRef(false);
 
   latestRef.current = snapshot;
   if (clientDraftIdRef.current === null) {
@@ -148,14 +156,21 @@ export function usePageDraftAutosave({
     await Promise.all(invalidations);
   }, [queryClient]);
 
-  const saveLatest = useCallback(async (): Promise<boolean> => {
+  const saveLatest = useCallback(async (oneSnapshot = false): Promise<boolean> => {
     if (conflictRef.current || composingRef.current) return false;
-    if (loopRef.current) return loopRef.current;
+    if (loopRef.current) {
+      if (!oneSnapshot) oneSnapshotRef.current = false;
+      return loopRef.current;
+    }
+    oneSnapshotRef.current = oneSnapshot;
 
     const loop = (async () => {
       let idCollisionRetries = 0;
+      let savedOne = false;
       while (enabled) {
         if (composingRef.current) return false;
+        if (savedOne && oneSnapshotRef.current) return sameSnapshot(latestRef.current, persistedRef.current);
+        dirtySinceRef.current = null;
         const next = latestRef.current;
         const currentId = draftIdRef.current;
         const pendingCreate = pendingCreateRef.current;
@@ -235,6 +250,7 @@ export function usePageDraftAutosave({
             }
             await invalidateInventories(saved.id);
             updateState("saved");
+            savedOne = true;
             continue;
           }
 
@@ -288,6 +304,7 @@ export function usePageDraftAutosave({
           }
           await invalidateInventories(saved.id);
           updateState("saved");
+          savedOne = true;
         } catch (cause) {
           const nextError = cause instanceof Error ? cause : new Error(String(cause));
           const code = errorCode(cause);
@@ -356,6 +373,14 @@ export function usePageDraftAutosave({
     }
   }, [updateState]);
 
+  /** Whether closing the page now would lose anything typed. */
+  const hasUnsaved = useCallback((live: PageDraftSnapshot): boolean => (
+    loopRef.current !== null
+    || pendingCreateRef.current !== null
+    || pendingDiscardRef.current !== null
+    || (!sameSnapshot(live, persistedRef.current) && (draftIdRef.current !== null || isMeaningful(live)))
+  ), []);
+
   const getIdentity = useCallback(() => ({
     draftId: draftIdRef.current,
     version: versionRef.current,
@@ -373,10 +398,12 @@ export function usePageDraftAutosave({
       )
     ) return;
     if (timerRef.current) clearTimeout(timerRef.current);
+    dirtySinceRef.current ??= Date.now();
+    const left = dirtySinceRef.current + MAX_WAIT_MS - Date.now();
     timerRef.current = setTimeout(() => {
       timerRef.current = null;
-      void saveLatest();
-    }, 700);
+      void saveLatest(left < SAVE_PAUSE_MS);
+    }, Math.max(0, Math.min(SAVE_PAUSE_MS, left)));
     return () => {
       if (timerRef.current) {
         clearTimeout(timerRef.current);
@@ -399,6 +426,7 @@ export function usePageDraftAutosave({
     error,
     flush,
     getIdentity,
+    hasUnsaved,
     retry,
     status,
     version,

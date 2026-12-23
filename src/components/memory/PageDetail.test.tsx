@@ -1157,7 +1157,7 @@ describe("PageDetail", () => {
     act(() => pressKey(editor, "s", { ctrlKey: true }));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Wenlan could not reach the daemon. Check that it is running, then retry.",
+      "Not saved yet: Wenlan is not answering. Your text stays here and saves by itself once Wenlan is back.",
     );
     expect(editor).toBeVisible();
 

@@ -27,6 +27,11 @@ interface PageAutosaveOptions {
   delayMs?: number;
 }
 
+/** Nonstop typing never waits longer than this for a save. */
+const MAX_WAIT_MS = 5000;
+/** Waits between automatic retries of a save that did not go through. */
+const RETRY_DELAYS_MS = [2000, 5000, 10000];
+
 /** Serial snapshot writes. The editor document and its undo history stay outside. */
 export class PageAutosave {
   private baseline: PageEditBaseline | null = null;
@@ -41,6 +46,11 @@ export class PageAutosave {
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running: Promise<boolean> | null = null;
   private generation = 0;
+  /** When the oldest text not yet sent was typed. */
+  private dirtySince: number | null = null;
+  /** The running save stops after one snapshot, so nonstop typing cannot chain saves. */
+  private oneSnapshot = false;
+  private failedAttempts = 0;
 
   constructor(private options: PageAutosaveOptions) {}
 
@@ -77,6 +87,8 @@ export class PageAutosave {
     this.awaitingCanonical = null;
     this.validation = null;
     this.composing = false;
+    this.dirtySince = null;
+    this.failedAttempts = 0;
     this.emit();
   }
 
@@ -89,6 +101,7 @@ export class PageAutosave {
   setSource(source: string): void {
     if (!this.baseline || source === this.source) return;
     this.source = source;
+    this.dirtySince ??= Date.now();
     this.validation = null;
     this.emit();
     this.schedule();
@@ -253,7 +266,11 @@ export class PageAutosave {
     this.cancelTimer();
     if (this.composing) return Promise.resolve(false);
     if (this.readOnly) return Promise.resolve(!this.snapshot().dirty);
-    if (this.running) return this.running;
+    if (this.running) {
+      this.oneSnapshot = false;
+      return this.running;
+    }
+    if (this.state.phase === "retryable") return this.retry();
     if (this.state.phase !== "idle") return Promise.resolve(false);
     return this.start();
   }
@@ -272,12 +289,29 @@ export class PageAutosave {
     return this.start(replay);
   }
 
-  private start(replay?: PendingPageSave): Promise<boolean> {
+  /** The person chose their text over the newer page, which stays in its history. */
+  saveOverLatest(): Promise<boolean> {
+    const latest = this.latest;
+    if (this.state.phase !== "conflict" || !latest || latest.status !== "active" || this.readOnly || this.composing || this.running) {
+      return Promise.resolve(false);
+    }
+    this.baseline = { pageId: latest.id, content: latest.content, version: latest.version };
+    this.latest = null;
+    this.awaitingCanonical = null;
+    this.state = { phase: "idle" };
+    this.emit();
+    return this.start();
+  }
+
+  private start(replay?: PendingPageSave, oneSnapshot = false): Promise<boolean> {
     const generation = this.generation;
+    this.oneSnapshot = oneSnapshot;
     const run = this.drain(generation, replay).finally(() => {
       if (this.running === run) {
         this.running = null;
-        if (generation === this.generation) this.schedule();
+        if (generation !== this.generation) return;
+        this.failedAttempts = this.state.phase === "retryable" ? this.failedAttempts + 1 : 0;
+        this.schedule();
       }
     });
     this.running = run;
@@ -315,6 +349,7 @@ export class PageAutosave {
         return attempt.kind === "unchanged";
       }
       const pending = attempt.state.pending;
+      this.dirtySince = null;
       this.state = attempt.state;
       this.emit();
       let outcome: UpdatePageOutcome;
@@ -338,6 +373,18 @@ export class PageAutosave {
               this.confirmMissing(generation, attempt.input.id, pending.operationId);
               return false;
             }
+            const baseline = this.baseline;
+            if (
+              baseline && this.state.phase === "conflict" && latest.id === baseline.pageId && latest.status === "active" &&
+              latest.content === baseline.content && latest.version > baseline.version
+            ) {
+              // Only the title or other details moved on (a rename): the text
+              // this draft started from is still the page's text.
+              this.baseline = { ...baseline, version: latest.version };
+              this.observedVersion = Math.max(this.observedVersion, latest.version);
+              this.state = { phase: "idle" };
+              continue;
+            }
             this.observeConflictLatest(latest, pending.operationId);
           } catch { /* The local draft remains available if latest cannot load. */ }
           if (generation === this.generation) this.emit();
@@ -346,6 +393,10 @@ export class PageAutosave {
       }
       this.awaitingCanonical = pending;
       if (!await this.reconcile(generation, pending)) return false;
+      if (this.oneSnapshot && this.source !== this.baseline.content) {
+        this.dirtySince = Date.now();
+        return false;
+      }
     }
     return generation === this.generation;
   }
@@ -398,12 +449,27 @@ export class PageAutosave {
   }
 
   private schedule(): void {
+    if (this.state.phase === "retryable" && this.timer !== null) return;
     this.cancelTimer();
-    if (this.readOnly || this.composing || this.running || this.validation || this.state.phase !== "idle" || !this.snapshot().dirty) return;
+    if (this.readOnly || this.composing || this.running || this.validation || !this.snapshot().dirty) return;
+    if (this.state.phase === "retryable") {
+      const step = Math.min(Math.max(this.failedAttempts - 1, 0), RETRY_DELAYS_MS.length - 1);
+      this.timer = setTimeout(() => {
+        this.timer = null;
+        void this.retry();
+      }, RETRY_DELAYS_MS[step]);
+      return;
+    }
+    // Refused text is tried again once the person has changed it.
+    const changedAfterRefusal = this.state.phase === "failed" && this.state.pending.content !== this.source;
+    if (this.state.phase !== "idle" && !changedAfterRefusal) return;
+    const pause = this.options.delayMs ?? 650;
+    const left = (this.dirtySince ?? Date.now()) + MAX_WAIT_MS - Date.now();
     this.timer = setTimeout(() => {
       this.timer = null;
-      void this.flush();
-    }, this.options.delayMs ?? 650);
+      if (changedAfterRefusal) void this.retry();
+      else void this.start(undefined, left < pause);
+    }, Math.max(0, Math.min(pause, left)));
   }
 
   private cancelTimer(): void {

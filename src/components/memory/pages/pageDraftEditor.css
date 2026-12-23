@@ -106,10 +106,16 @@
   width: 100%;
 }
 
+/* Stays in view on a long draft: unsaved text must never go unseen. */
 .page-draft-notices:not(:empty) {
+  background: var(--mem-detail-surface-raised);
+  border-radius: var(--mem-control-radius);
   display: grid;
   gap: 8px;
   margin-top: 18px;
+  position: sticky;
+  top: 8px;
+  z-index: 5;
 }
 
 .page-draft-notices:not(:empty) ~ .page-draft-title {

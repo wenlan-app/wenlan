@@ -2518,6 +2518,20 @@ html[data-theme="light"] {
   padding: 11px 13px;
 }
 
+/* Stays in view on a long page: unsaved text must never go unseen. */
+.page-editor-notices {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  position: sticky;
+  top: 8px;
+  z-index: 5;
+}
+
+.page-editor-notices:empty {
+  display: none;
+}
+
 .page-editor-stack {
   width: 100%;
   max-width: 730px;
