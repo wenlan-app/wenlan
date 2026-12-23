@@ -1384,41 +1384,14 @@ pub async fn handle_sync_source(
     }
 
     if matches!(source.source_type, SourceType::Directory | SourceType::Okf) {
-        let outcome = sync_directory_source(db.clone(), &source, &config).await?;
-        // Prepare what this sync queued now, so a changed file's text and its
-        // source page are current when the request returns instead of after
-        // the background lane gets to it (`wenlan sources add` again). An
-        // OKF bundle keeps its own batched import.
-        let left = if source.source_type == SourceType::Directory {
-            prepare_queued_documents(&state, &db, &source.id, &outcome.queued_paths).await
-        } else {
-            0
-        };
-        if outcome.newly_queued > 0 || left > 0 {
-            // Give newly queued files the bounded import lane so they are
-            // prepared and searchable without waiting for the idle gate.
-            crate::import_routes::request_import_priority(&state, &db, None).await;
-        }
-        let mut stats = outcome.stats;
-        if source.source_type == SourceType::Directory {
-            // The sync counted every changed file; now that they were read,
-            // count only the ones that gave text and say why the others did not.
-            let queued: std::collections::HashSet<&String> = outcome.queued_paths.iter().collect();
-            let not_read: Vec<SkippedFile> = db
-                .list_unreadable_documents_for_source(&source.id)
-                .await?
-                .into_iter()
-                .filter(|(path, _)| queued.contains(path))
-                .map(|(path, reason)| SkippedFile { path, reason })
-                .collect();
-            stats.ingested = stats.ingested.saturating_sub(not_read.len() + left);
-            stats.skipped += not_read.len();
-            // Before the left-out files, so the cap never hides them.
-            stats.skipped_files.splice(0..0, not_read);
-            stats.skipped_files.truncate(SKIPPED_FILES_LIMIT);
-            stats.queued_files = (left > 0).then_some(left as u64);
-        }
-        return Ok(Json(stats));
+        // A task of its own: a caller that hangs up (Ctrl-C, a timeout) drops
+        // this handler, and that must not leave a file half read.
+        return tokio::spawn(sync_and_prepare_folder(state, db, source, config))
+            .await
+            .map_err(|error| {
+                ServerError::Internal(format!("Reading the folder stopped early: {error}"))
+            })?
+            .map(Json);
     }
 
     let quality_gate = {
@@ -1428,6 +1401,49 @@ pub async fn handle_sync_source(
     obsidian_sync::sync_obsidian_source(db, &quality_gate, &source)
         .await
         .map(Json)
+}
+
+async fn sync_and_prepare_folder(
+    state: Arc<RwLock<ServerState>>,
+    db: Arc<wenlan_core::db::MemoryDB>,
+    source: Source,
+    config: wenlan_core::config::Config,
+) -> Result<SyncStatsResponse, ServerError> {
+    let outcome = sync_directory_source(db.clone(), &source, &config).await?;
+    // Prepare what this sync queued now, so a changed file's text and its
+    // source page are current when the request returns instead of after
+    // the background lane gets to it (`wenlan sources add` again). An
+    // OKF bundle keeps its own batched import.
+    let left = if source.source_type == SourceType::Directory {
+        prepare_queued_documents(&state, &db, &source.id, &outcome.queued_paths).await
+    } else {
+        0
+    };
+    if outcome.newly_queued > 0 || left > 0 {
+        // Give newly queued files the bounded import lane so they are
+        // prepared and searchable without waiting for the idle gate.
+        crate::import_routes::request_import_priority(&state, &db, None).await;
+    }
+    let mut stats = outcome.stats;
+    if source.source_type == SourceType::Directory {
+        // The sync counted every changed file; now that they were read,
+        // count only the ones that gave text and say why the others did not.
+        let queued: std::collections::HashSet<&String> = outcome.queued_paths.iter().collect();
+        let not_read: Vec<SkippedFile> = db
+            .list_unreadable_documents_for_source(&source.id)
+            .await?
+            .into_iter()
+            .filter(|(path, _)| queued.contains(path))
+            .map(|(path, reason)| SkippedFile { path, reason })
+            .collect();
+        stats.ingested = stats.ingested.saturating_sub(not_read.len() + left);
+        stats.skipped += not_read.len();
+        // Before the left-out files, so the cap never hides them.
+        stats.skipped_files.splice(0..0, not_read);
+        stats.skipped_files.truncate(SKIPPED_FILES_LIMIT);
+        stats.queued_files = (left > 0).then_some(left as u64);
+    }
+    Ok(stats)
 }
 
 #[cfg(test)]
@@ -3065,6 +3081,60 @@ mod tests {
                 .iter()
                 .any(|file| file.path.ends_with(name) && file.reason == reason));
         }
+    }
+
+    #[tokio::test]
+    async fn a_sync_whose_caller_hangs_up_still_reads_the_file() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let source_root = tempfile::tempdir().unwrap();
+        let path = source_root.path().join("long.txt");
+        std::fs::write(
+            &path,
+            "A long file whose reader was stopped with Ctrl-C half way through.",
+        )
+        .unwrap();
+        let source_id = "directory-notes".to_string();
+        register_directory_source(&source_id, source_root.path());
+        let (db, _db_dir) = new_test_db().await;
+        let server = ServerState {
+            db: Some(db.clone()),
+            ..ServerState::default()
+        };
+        let reading = server.ambient_run_lock.clone();
+        let state = Arc::new(RwLock::new(server));
+        let file_key = path.to_string_lossy().to_string();
+
+        let busy = reading.lock().await;
+        let sync = tokio::spawn(handle_sync_source(State(state), Path(source_id.clone())));
+        while db
+            .get_queue_entry(&source_id, &file_key)
+            .await
+            .unwrap()
+            .is_none()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        sync.abort();
+        let _ = sync.await;
+        drop(busy);
+
+        let read = async {
+            while db
+                .get_sync_state(&source_id, &file_key)
+                .await
+                .unwrap()
+                .is_none()
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(30), read)
+            .await
+            .expect("the file is read although nobody waits for the answer");
     }
 
     #[tokio::test]
