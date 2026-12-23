@@ -446,9 +446,10 @@ pub fn knowledge_edit_targets(path: &Path) -> Result<HashMap<String, String>, We
             .pages
             .into_iter()
             .filter_map(|(id, entry)| {
+                // A copy elsewhere does not take the page from its own file.
                 (claims
                     .get(&id)
-                    .is_some_and(|paths| paths.len() == 1 && paths[0] == entry.file))
+                    .is_some_and(|paths| paths.contains(&entry.file)))
                 .then_some((id, entry.file))
             })
             .collect())
@@ -541,6 +542,28 @@ pub fn note_file_taken_in(
         };
         entry.content_sha256 = Some(projection_digest(raw.as_bytes()));
         save_state(&capabilities.wenlan, &state)
+    })
+}
+
+/// Takes Wenlan's front matter out of a copy the person made of a page's
+/// file, leaving `text`, so the copy is a note of its own and is adopted as
+/// a new page. Nothing changes when the copy was saved again since `raw`.
+pub fn release_page_copy(
+    path: &Path,
+    relative: &str,
+    raw: &str,
+    text: &str,
+    page_id: &str,
+) -> Result<(), WenlanError> {
+    validate_page_path(relative)?;
+    KnowledgeProjectionWrite::with_projection_capabilities(path, |capabilities| {
+        replace_person_note(
+            capabilities,
+            relative,
+            raw.as_bytes(),
+            text.as_bytes(),
+            page_id,
+        )
     })
 }
 

@@ -156,7 +156,7 @@ fn hidden_and_nonportable_origin_copies_are_found_and_evicted() {
     }
     let bytes = std::fs::read(dir.path().join(&source)).unwrap();
     assert_eq!(writer.projected_files().unwrap()[&page.id].len(), 3);
-    assert!(writer.write_page_for_test(&page).is_err());
+    assert!(writer.write_page_for_test(&page).is_ok());
     let guard = writer.begin_test_write();
     assert_eq!(
         writer
@@ -429,7 +429,10 @@ fn duplicate_origin_external_move_and_corrupt_state_block_mutation() {
     let (dir, writer, page, source) = seeded();
     create_knowledge_folder(dir.path(), "", "Notes").unwrap();
     std::fs::copy(dir.path().join(&source), dir.path().join("Notes/copy.md")).unwrap();
-    assert!(writer.write_page_for_test(&page).is_err());
+    assert!(
+        writer.write_page_for_test(&page).is_ok(),
+        "a copy elsewhere does not stop the page's own file"
+    );
     assert!(move_projected_page(dir.path(), &page.id, &source, "Notes", "duplicate").is_err());
     std::fs::remove_file(dir.path().join(&source)).unwrap();
     assert!(

@@ -24,9 +24,9 @@ pub use folders::{
     list_knowledge_folders, move_projected_page, note_file_taken_in, note_missing_pages,
     note_person_file, origin_id_line, page_file_still_gone, pending_adoptions, person_page_files,
     read_knowledge_markdown, reclaim_returned_page, record_person_note, recorded_page_file,
-    restamp_person_note, stamp_person_note, unstamp_person_note, validate_knowledge_folder_path,
-    wenlan_page_digests, KnowledgeFolderEntry, MissingPages, PersonPageFile, WrittenPageFile,
-    MASS_MISSING_FLOOR, MISSING_SETTLE_SECS,
+    release_page_copy, restamp_person_note, stamp_person_note, unstamp_person_note,
+    validate_knowledge_folder_path, wenlan_page_digests, KnowledgeFolderEntry, MissingPages,
+    PersonPageFile, WrittenPageFile, MASS_MISSING_FLOOR, MISSING_SETTLE_SECS,
 };
 
 const KNOWLEDGE_STATE_SCHEMA_V2: u32 = 2;
@@ -791,11 +791,11 @@ impl KnowledgeWriter {
         }
         let mapped = state.pages.get(&page.id).map(|entry| entry.file.as_str());
         let claimants = folders::origin_paths(&capabilities.root, &page.id)?;
-        if claimants.len() > 1
-            || claimants
-                .first()
-                .is_some_and(|path| mapped.is_some_and(|mapped| mapped != path))
-        {
+        // A copy the person made elsewhere does not take the page from the
+        // file it is recorded at.
+        let at_mapped =
+            mapped.is_some_and(|mapped| claimants.iter().any(|claimant| claimant == mapped));
+        if !at_mapped && (claimants.len() > 1 || (mapped.is_some() && !claimants.is_empty())) {
             return Err(WenlanError::Conflict(
                 "page_projection_identity_ambiguous".into(),
             ));
@@ -851,7 +851,7 @@ impl KnowledgeWriter {
         )?;
         let leaving_reserved = mapped
             .is_some_and(|path| is_reserved_okf_filename(path.rsplit('/').next().unwrap_or(path)));
-        if !leaving_reserved && claimants.first().is_some_and(|path| path != &filename) {
+        if !leaving_reserved && !claimants.is_empty() && !claimants.contains(&filename) {
             return Err(WenlanError::Conflict(
                 "page_projection_identity_ambiguous".into(),
             ));

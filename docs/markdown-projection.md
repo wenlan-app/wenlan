@@ -45,6 +45,11 @@ ahead that holds Wenlan's own bytes is a write that stopped before the database 
 it; its text is taken in, recorded as an edit from the folder. Page write requests
 run to the end when the client goes away.
 
+A copy of a page's file does not affect the page: the recorded file stays the page's.
+Once the person writes in the copy, Wenlan's front matter is removed from it and it
+becomes a page of its own. Copies left unedited, and copies of notes the person put
+in the folder, are left alone.
+
 Before replacement, the writer moves the old inode into
 `.wenlan/projection-recovery/`, validates the inode actually moved, and installs
 the new file with a create-only hard link. An external editor recreating the old

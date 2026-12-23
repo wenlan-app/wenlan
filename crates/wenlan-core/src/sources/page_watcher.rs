@@ -629,7 +629,8 @@ async fn sync_one_file(
     person: &HashMap<String, crate::export::knowledge::PersonPageFile>,
     written: &HashMap<String, crate::export::knowledge::WrittenPageFile>,
 ) -> Result<Outcome, WenlanError> {
-    let (raw, _) = crate::export::knowledge::read_knowledge_markdown(knowledge_path, relative)?;
+    let (raw, modified) =
+        crate::export::knowledge::read_knowledge_markdown(knowledge_path, relative)?;
     let (fm, _) = obsidian::extract_frontmatter(&raw);
     let mut broken_text = None;
     // Line by line too, for a note whose frontmatter YAML does not parse.
@@ -720,6 +721,20 @@ async fn sync_one_file(
         }
         if !own_bytes && (md_version < existing.version || broken_text.is_some()) {
             let Some(last) = last else {
+                if targets
+                    .get(&page_id)
+                    .is_some_and(|original| original != relative)
+                {
+                    return release_edited_copy(
+                        db,
+                        knowledge_path,
+                        relative,
+                        &raw,
+                        modified,
+                        &existing,
+                    )
+                    .await;
+                }
                 return Ok(Outcome::SkippedDaemonAhead { page_id });
             };
             let older = OlderEdit {
@@ -856,9 +871,13 @@ async fn sync_one_file(
         return Ok(Outcome::Unchanged);
     }
 
-    // External moves and conflict copies are deliberately unsupported: the same
-    // Page must have exactly one claimant at its recorded path before an edit.
+    // Only the file recorded for the page edits it; an edited copy becomes a
+    // page of its own.
     if targets.get(&page_id).map(String::as_str) != Some(relative) {
+        if targets.contains_key(&page_id) {
+            return release_edited_copy(db, knowledge_path, relative, &raw, modified, &existing)
+                .await;
+        }
         return Err(WenlanError::Conflict(
             "page_projection_identity_ambiguous".into(),
         ));
@@ -1028,6 +1047,45 @@ async fn take_in_older_edit(
     } else {
         Outcome::Unchanged
     })
+}
+
+/// A copy of a page's file, still carrying the page's id, that the person
+/// wrote in: it loses Wenlan's front matter and becomes a page of its own on
+/// a later pass. A copy holding only text the page has or had stays as it is.
+async fn release_edited_copy(
+    db: &MemoryDB,
+    knowledge_path: &Path,
+    relative: &str,
+    raw: &str,
+    modified: std::time::SystemTime,
+    page: &crate::pages::Page,
+) -> Result<Outcome, WenlanError> {
+    let ambiguous = || WenlanError::Conflict("page_projection_identity_ambiguous".into());
+    // A copy of a note the person put in the folder has no version stamp, so
+    // what was typed since the copy cannot be told.
+    let (fm, _) = obsidian::extract_frontmatter(raw);
+    let Some(copied) = file_text_at(db, page, page_file_version(&fm, raw)).await? else {
+        return Err(ambiguous());
+    };
+    let text = projected_content(raw);
+    let now = projected_content(&crate::export::knowledge::render_markdown_for(page));
+    if same_page_text_ignoring_save_noise(&text, &now)
+        || same_page_text_ignoring_save_noise(&text, &copied)
+    {
+        return Ok(Outcome::Unchanged);
+    }
+    let settled = std::time::SystemTime::now()
+        .duration_since(modified)
+        .is_ok_and(|age| age >= ADOPT_AFTER_UNCHANGED);
+    if !settled || left_as_a_file(relative) || text.trim().is_empty() {
+        return Err(ambiguous());
+    }
+    crate::export::knowledge::release_page_copy(knowledge_path, relative, raw, &text, &page.id)?;
+    log::info!(
+        "[page-watcher] {relative} is an edited copy of page {}; it becomes its own page",
+        page.id
+    );
+    Ok(Outcome::Unchanged)
 }
 
 /// The file of an archived page is back in the folder (put back from the
@@ -2138,6 +2196,40 @@ mod tests {
     }
 
     /// Pretend every page file now gone went missing long ago.
+    /// An edited copy of a page's file becomes a page of its own, and the
+    /// page's own file still edits the page.
+    #[tokio::test]
+    async fn an_edited_copy_becomes_a_page_and_the_original_keeps_syncing() {
+        let (db, _ddir) = fresh_db().await;
+        let dir = TempDir::new().unwrap();
+        let (page, _writer, source) = projected_external_page(&db, &dir).await;
+        let original = dir.path().join(&source);
+        let copy = dir.path().join("external copy.md");
+        std::fs::copy(&original, &copy).unwrap();
+        settle(&copy);
+        let raw = std::fs::read_to_string(&copy).unwrap();
+        sync_filesystem_edits(&db, dir.path()).await.unwrap();
+        // Nothing of the person's in it yet: left alone.
+        assert_eq!(std::fs::read_to_string(&copy).unwrap(), raw);
+
+        std::fs::write(&copy, raw.replace("original body", "words in the copy")).unwrap();
+        settle(&copy);
+        std::fs::write(&original, raw.replace("original body", "words in the page")).unwrap();
+        sync_filesystem_edits(&db, dir.path()).await.unwrap();
+        settle(&copy);
+        sync_filesystem_edits(&db, dir.path()).await.unwrap();
+
+        assert_eq!(
+            db.get_page(&page.id).await.unwrap().unwrap().content,
+            "words in the page"
+        );
+        let made = origin_id_of(&copy);
+        assert_ne!(made, page.id);
+        let made = db.get_page(&made).await.unwrap().unwrap();
+        assert_eq!(made.title, "external copy");
+        assert!(made.content.contains("words in the copy"));
+    }
+
     /// A hand edit of an older version of the page (a save in Wenlan landed
     /// first, or an editor had an old copy open) meets the page: put
     /// together, or, on the same lines, the replaced text is in its history.
