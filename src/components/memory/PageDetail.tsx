@@ -813,22 +813,28 @@ export default function PageDetail({
 
   // `[[Title]]` names a note in the page's own Space and `[[Space/Title]]` one
   // in another, so the `[[` menu reads every Space: one read per Space, so only
-  // while that menu is open. This holds the editor session that opened it.
+  // once a `[` is typed or that menu is open. This holds the editor session
+  // that opened the menu.
   const [linkMenuSession, setLinkMenuSession] = useState<string | null>(null);
+  const linkMenuOpen = linkMenuSession !== null && linkMenuSession === editorSessionId;
   const linkSpace = page?.space ?? null;
-  const { data: linkCandidates, isError: linkListFailed } = useQuery({
+  const linkList = {
     // Under ["pages"] so every rename and delete that refreshes the library refreshes this too.
     queryKey: ["pages", "link-notes", linkSpace],
     queryFn: () => loadAllLinkCandidates(linkSpace),
-    enabled: editing && !!page && linkMenuSession !== null && linkMenuSession === editorSessionId,
     staleTime: 30_000,
     retry: false,
+  };
+  const { data: linkCandidates, isError: linkListFailed } = useQuery({
+    ...linkList,
+    enabled: editing && !!page && linkMenuOpen,
   });
   const linkNotes = useMemo((): LinkCompletionNote[] | null => {
-    // Not read yet: the menu waits rather than say that nothing matches.
-    if (!linkCandidates && !linkListFailed) return null;
+    // Not read yet: the menu waits rather than say that nothing matches. A read
+    // ahead that failed is tried again when the menu opens.
+    if (!linkCandidates && !(linkListFailed && linkMenuOpen)) return null;
     return page ? linkNotesFor({ page, ownSpace: linkSpace, spaces: linkCandidates ?? [] }) : [];
-  }, [linkCandidates, linkListFailed, linkSpace, page]);
+  }, [linkCandidates, linkListFailed, linkMenuOpen, linkSpace, page]);
 
   const showWikiLinkPreview = useCallback((targetId: string, anchor: HTMLAnchorElement, keyboard: boolean) => {
     if (wikiLinkPreviewLeaveTimerRef.current !== null) {
@@ -3499,6 +3505,7 @@ export default function PageDetail({
                   wikiLinkTargets={editorWikiLinkTargets}
                   linkNotes={linkNotes}
                   onLinkMenuChange={(open) => setLinkMenuSession(open ? editorSessionId : null)}
+                  onLinkBracket={() => void queryClient.prefetchQuery(linkList)}
                   onLinkPick={pickLink}
                   sourceLinks={sourceLinks}
                   onSavePastedSource={savePastedSource}

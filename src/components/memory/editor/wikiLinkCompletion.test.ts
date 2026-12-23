@@ -26,7 +26,8 @@ function make(source = "", position = source.length, initial: LinkCompletionNote
   let current: readonly LinkCompletionNote[] | null = initial;
   const onPick = vi.fn();
   const onOpenChange = vi.fn();
-  const completion = createLinkCompletion({ notes: () => current, labels: () => labels, blocked: (view) => blocked || view.state.readOnly || view.compositionStarted, onPick, onOpenChange });
+  const onBracket = vi.fn();
+  const completion = createLinkCompletion({ notes: () => current, labels: () => labels, blocked: (view) => blocked || view.state.readOnly || view.compositionStarted, onPick, onOpenChange, onBracket });
   const onChange = vi.fn();
   const writable = new Compartment();
   const parent = document.body.appendChild(document.createElement("div"));
@@ -44,7 +45,7 @@ function make(source = "", position = source.length, initial: LinkCompletionNote
     return id ? document.getElementById(id) : null;
   };
   return {
-    view, type, onChange, onPick, onOpenChange, writable, menuElement,
+    view, type, onChange, onPick, onOpenChange, onBracket, writable, menuElement,
     menu: () => view.state.field(completion.state).menu,
     block: (value: boolean) => { blocked = value; },
     setNotes: (value: readonly LinkCompletionNote[]) => { current = value; view.dispatch({ effects: refreshLinkCompletion.of(null) }); },
@@ -290,6 +291,24 @@ describe("[[ link completion", () => {
     expect(pressKey(waiting.view.contentDOM, "Escape").defaultPrevented).toBe(false);
     expect(waiting.menu()).toBeNull();
     expect(waiting.onOpenChange.mock.calls).toEqual([[true], [false]]);
+  });
+
+  it("says when the focused caret is right after a [, so the notes can be read ahead", async () => {
+    const editor = make("a [b] c", 0);
+    editor.type("x ");
+    expect(editor.onBracket).not.toHaveBeenCalled();
+    editor.view.dispatch({ selection: EditorSelection.cursor(5) });
+    expect(editor.onBracket).toHaveBeenCalledTimes(1);
+    // New notes are no reason to ask again, or a failed read would ask for ever.
+    editor.setNotes(notes);
+    expect(editor.onBracket).toHaveBeenCalledTimes(1);
+
+    editor.view.contentDOM.blur();
+    editor.view.dispatch({ selection: EditorSelection.cursor(0) });
+    editor.view.dispatch({ selection: EditorSelection.cursor(5) });
+    expect(editor.onBracket).toHaveBeenCalledTimes(1);
+    editor.view.focus();
+    await waitFor(() => expect(editor.onBracket).toHaveBeenCalledTimes(2));
   });
 
   it("closes on a closing bracket, a caret move, Escape, Tab, blocking and read-only, without touching history", () => {

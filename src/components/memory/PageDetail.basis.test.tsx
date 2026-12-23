@@ -328,7 +328,7 @@ describe("PageDetail with note bases", () => {
     expect(view.state.doc.toString()).toBe("The plan costs 10 dollars. [[Price list]]");
   });
 
-  it("reads the link list only while a [[ menu is open, and shows no menu before it is read", async () => {
+  it("reads no link list until a link is typed, and shows no menu before it is read", async () => {
     let release!: (pages: Page[]) => void;
     vi.mocked(listPagesExplicitBrowse).mockImplementation(() => new Promise((resolve) => { release = resolve; }));
     const { client } = renderPage({}, { initialMode: "edit" });
@@ -354,6 +354,46 @@ describe("PageDetail with note bases", () => {
     vi.mocked(listPagesExplicitBrowse).mockResolvedValue(linkCandidates);
     await act(() => client.invalidateQueries({ queryKey: ["pages"] }));
     expect(listPagesExplicitBrowse).toHaveBeenCalledTimes(1);
+  });
+
+  it("reads ahead at the first [, so the [[ menu has its rows at once", async () => {
+    vi.mocked(listPagesExplicitBrowse).mockResolvedValue(linkCandidates);
+    renderPage({}, { initialMode: "edit" });
+    const editor = await screen.findByRole("textbox", { name: "Page editor" });
+    act(() => editorViewFromTextbox(editor).focus());
+    await typeAtEnd(" plain words");
+    expect(listPagesExplicitBrowse).not.toHaveBeenCalled();
+
+    await typeAtEnd(" [");
+    await waitFor(() => expect(listPagesExplicitBrowse).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    expect(screen.queryByRole("listbox", { name: "Link a page" })).toBeNull();
+
+    await typeAtEnd("[pri");
+    // No waiting: the rows are there with the keystroke, and nothing is read twice.
+    const menu = screen.getByRole("listbox", { name: "Link a page" });
+    expect([...menu.querySelectorAll('[role="option"]')].map((row) => row.getAttribute("aria-label"))).toEqual(["Price list"]);
+    expect(listPagesExplicitBrowse).toHaveBeenCalledTimes(1);
+  });
+
+  it("waits for a second try, not 'No matching pages', when the read at the first [ failed", async () => {
+    vi.mocked(listPagesExplicitBrowse).mockRejectedValueOnce(new Error("boom")).mockResolvedValue(linkCandidates);
+    renderPage({}, { initialMode: "edit" });
+    const editor = await screen.findByRole("textbox", { name: "Page editor" });
+    act(() => editorViewFromTextbox(editor).focus());
+    const view = await typeAtEnd(" [");
+    await waitFor(() => expect(listPagesExplicitBrowse).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+
+    act(() => {
+      const from = view.state.doc.length;
+      view.dispatch({ changes: { from, insert: "[" }, selection: EditorSelection.cursor(from + 1), userEvent: "input.type" });
+      // Looked at before React answers the keystroke, where the failed read would show as no matches.
+      expect(screen.queryByRole("listbox", { name: "Link a page" })).toBeNull();
+    });
+    await typeAtEnd("pri");
+    expect(await screen.findByRole("listbox", { name: "Link a page" })).toHaveTextContent("Price list");
+    expect(listPagesExplicitBrowse).toHaveBeenCalledTimes(2);
   });
 
   it("does not read the link list for the next page when pages switch with the [[ menu open", async () => {

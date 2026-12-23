@@ -115,6 +115,8 @@ export interface MarkdownEditorProps {
   linkNotes?: readonly LinkCompletionNote[] | null;
   /** The `[[` menu opened or closed. */
   onLinkMenuChange?(open: boolean): void;
+  /** The caret is right after a `[`, so the link notes can be read ahead. */
+  onLinkBracket?(): void;
   onLinkPick?(note: LinkCompletionNote, asSource: boolean): void;
   /** Links saved as this page's sources; they show their site's icon. */
   sourceLinks?: ReadonlyMap<string, SourceLinkInfo>;
