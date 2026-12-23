@@ -434,6 +434,11 @@ async fn brief_first_update_creates_brief_and_stable_item_id() {
 
     assert!(db.get_space("new-space").await.unwrap().is_some());
     assert_eq!(receipt.applied.len(), 1);
+    // A mistyped name makes a Space too, so the receipt names it.
+    assert!(
+        receipt.warnings[0].contains("Made a new Space \"new-space\""),
+        "{receipt:?}"
+    );
     let item_id = receipt.applied[0].item_id.as_deref().unwrap();
     assert!(!item_id.is_empty());
 

@@ -605,6 +605,7 @@ impl MemoryDB {
         }
 
         let now = chrono::Utc::now().timestamp();
+        let mut warnings: Vec<String> = Vec::new();
         let (space_id, space_name) = {
             let existing = space_by_collision_key(&tx, request.space.trim()).await?;
             if let Some(space) = existing {
@@ -626,6 +627,13 @@ impl MemoryDB {
                 )
                 .await
                 .map_err(|error| WenlanError::VectorDb(format!("brief create space: {error}")))?;
+                // A mistyped name lands here too, so the receipt says it.
+                warnings.push(format!(
+                    "Made a new Space \"{0}\", because none has that name. If you meant another \
+                     one, send this again as a new handoff with its exact name, and have \
+                     \"{0}\" deleted.",
+                    request.space.trim()
+                ));
                 (id, request.space.trim().to_string())
             }
         };
@@ -658,7 +666,6 @@ impl MemoryDB {
 
         let mut applied = Vec::new();
         let mut conflicts = Vec::new();
-        let mut warnings: Vec<String> = Vec::new();
         let mut changed = created_brief;
 
         if let Some(summary) = &request.summary {
