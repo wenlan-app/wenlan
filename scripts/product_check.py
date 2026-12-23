@@ -553,7 +553,17 @@ def one_card_per_skill(s):
     proof += ["  more than one card: %s" % n for n in many_cards[:5]]
     proof += ["  listed more than once: %s" % n for n in listed_twice[:5]]
     if name not in cards:
-        return UNCHECKED, "The skill sent as an AI tool left no card, so duplicates can't be seen.", proof
+        # A plain skill from an AI tool flows in with no card (UX-SKILL, #1734):
+        # then it must be held once, not once per send.
+        kept = [k.get("name") for k in (held or {}).get("skills", []) if k.get("held")]
+        if listed_twice:
+            return NOT_YET, "%d of your skills are listed twice." % len(listed_twice), proof
+        if kept.count(name) == 1:
+            return TRUE, ("A skill an AI tool sends again, or a newer version of, is held once, "
+                          "with no card to answer."), proof
+        if kept.count(name) > 1:
+            return NOT_YET, "A skill an AI tool sent again is held more than once.", proof
+        return UNCHECKED, "The skill sent as an AI tool left no card and is not held, so duplicates can't be seen.", proof
     gaps = []
     if name in many_cards:
         gaps.append("a skill sent again by an AI tool is shown as more than one card")
@@ -578,7 +588,17 @@ def skill_two_names(s):
     two = sorted(" and ".join(sorted(ns)) for ns in bodies.values() if len(ns) > 1)
     proof += ["  same text, two cards: %s" % n for n in two[:5]]
     if name not in cards and name + "-again" not in cards:
-        return UNCHECKED, "The skill sent as an AI tool left no card, so duplicates can't be seen.", proof
+        # A plain skill flows in with no card: then the same text under two
+        # names must be one skill, not two.
+        held, _ = s.cli_json("skills", "list")
+        names = [k.get("name") for k in (held or {}).get("skills", []) if k.get("held")]
+        landed = [n for n in (name, name + "-again") if n in names]
+        proof.append("`wenlan skills list`: held as %s" % (" and ".join(landed) or "neither name"))
+        if len(landed) == 2:
+            return NOT_YET, "The same skill sent under two names is held as two skills.", proof
+        if len(landed) == 1:
+            return TRUE, "The same skill under two names is held once.", proof
+        return UNCHECKED, "The skill sent as an AI tool left no card and is not held, so duplicates can't be seen.", proof
     if any(name in ns for ns in bodies.values() if len(ns) > 1):
         return NOT_YET, "The same skill sent under two names is shown as two cards.", proof
     if two:

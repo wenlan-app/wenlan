@@ -5,9 +5,11 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { SpaceFoldersPrompt } from "./SpaceFoldersPrompt";
 
 const getSpaceFolders = vi.fn<() => Promise<boolean | null>>();
+const listSpaces = vi.fn<() => Promise<{ name: string; suggested: boolean }[]>>();
 const setSpaceFolders = vi.fn<(on: boolean) => Promise<void>>();
 vi.mock("../../../lib/tauri", () => ({
   getSpaceFolders: () => getSpaceFolders(),
+  listSpaces: () => listSpaces(),
   setSpaceFolders: (on: boolean) => setSpaceFolders(on),
 }));
 
@@ -19,6 +21,7 @@ function renderPrompt(noteCount: number | null) {
 describe("SpaceFoldersPrompt", () => {
   beforeEach(() => {
     getSpaceFolders.mockReset();
+    listSpaces.mockReset().mockResolvedValue([{ name: "Work", suggested: false }]);
     setSpaceFolders.mockReset().mockResolvedValue(undefined);
   });
 
@@ -43,6 +46,15 @@ describe("SpaceFoldersPrompt", () => {
     await waitFor(() => expect(getSpaceFolders).toHaveBeenCalled());
     await new Promise(resolve => setTimeout(resolve, 20));
     expect(setSpaceFolders).not.toHaveBeenCalled();
+    expect(screen.queryByRole("group")).toBeNull();
+  });
+
+  it("does not ask before the person has a Space of their own", async () => {
+    getSpaceFolders.mockResolvedValue(null);
+    listSpaces.mockResolvedValue([{ name: "Ideas", suggested: true }]);
+    renderPrompt(3);
+    await waitFor(() => expect(listSpaces).toHaveBeenCalled());
+    await new Promise(resolve => setTimeout(resolve, 20));
     expect(screen.queryByRole("group")).toBeNull();
   });
 

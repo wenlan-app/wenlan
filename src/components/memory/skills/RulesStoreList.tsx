@@ -695,7 +695,9 @@ export function ruleSetByText(t: TFunction, language: string | undefined, origin
   if (origin.time === null) return who;
   const day = new Date(origin.time * 1000);
   const year = day.getFullYear() === new Date().getFullYear() ? undefined : "numeric";
-  return `${who} · ${new Intl.DateTimeFormat(language, { month: "short", day: "numeric", year }).format(day)}`;
+  // A wrapped line breaks before the date, never inside it ("Dec" / "22").
+  const date = new Intl.DateTimeFormat(language, { month: "short", day: "numeric", year }).format(day);
+  return `${who} ·\u00a0${date.replace(/ /gu, "\u00a0")}`;
 }
 
 /** An AI tool's own name for itself ("claude-code", "Claude Code") as people know it. */

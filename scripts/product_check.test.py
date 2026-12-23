@@ -218,10 +218,18 @@ class FakeCards(object):
                 self.cards = [c for c in self.cards if c[0] != sent["name"]]
             if self.sends == "by_text":  # a Wenlan that folds the same text into one card
                 self.cards = [c for c in self.cards if c[1] != sent["body"]]
-            if self.sends != "none":
+            if self.sends == "flow_each":  # a plain skill flows in, no card, once per send
+                self.held = list(self.held) + [sent["name"]]
+            if self.sends == "flow_once":  # ... held once by name and by text
+                bodies = getattr(self, "bodies", {})
+                if sent["name"] not in self.held and sent["body"] not in bodies.values():
+                    self.held = list(self.held) + [sent["name"]]
+                bodies.setdefault(sent["name"], sent["body"])
+                self.bodies = bodies
+            if self.sends not in ("none", "flow_each", "flow_once"):
                 self.cards.append((sent["name"], sent["body"]))
             return {}, ""
-        return {"skills": [{"name": n} for n in self.held]}, ""
+        return {"skills": [{"name": n, "held": True} for n in self.held]}, ""
 
     def review_items(self):
         return [{"kind": "skill_proposal", "id": "%s-%d" % (n, i), "proposal": {
@@ -250,6 +258,14 @@ class SkillCardsTest(unittest.TestCase):
         s = FakeCards([("a", "one"), ("b", "same"), ("b2", "same")], sends="none")
         self.assertEqual(pc.one_card_per_skill(s)[0], pc.UNCHECKED)
         self.assertEqual(pc.skill_two_names(s)[0], pc.UNCHECKED)
+
+    def test_a_plain_skill_that_flows_in_is_checked_by_what_is_held(self):
+        self.assertEqual(pc.one_card_per_skill(FakeCards(sends="flow_once"))[0], pc.TRUE)
+        self.assertEqual(pc.skill_two_names(FakeCards(sends="flow_once"))[0], pc.TRUE)
+        self.assertEqual(pc.one_card_per_skill(FakeCards(sends="flow_each"))[0], pc.NOT_YET)
+        status, summary, _ = pc.skill_two_names(FakeCards(sends="flow_each"))
+        self.assertEqual(status, pc.NOT_YET)
+        self.assertIn("held as two skills", summary)
 
     def test_same_text_under_two_names(self):
         self.assertEqual(pc.skill_two_names(FakeCards())[0], pc.NOT_YET)

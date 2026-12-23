@@ -10,7 +10,7 @@ import {
   listAgents,
   type AgentActivityItem,
 } from "../../lib/tauri";
-import { resolveAgentActionName, resolveAgentDisplayName, toolFamilyOf } from "../../lib/agents";
+import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, toolFamilyOf } from "../../lib/agents";
 import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
 import ActivityNow from "./activity/ActivityNow";
@@ -456,6 +456,9 @@ function FilterSelect({
   );
 }
 
+/** How many events the list asks for; when it is full, the end says so. */
+const NEWEST_EVENTS = 100;
+
 export default function ActivityFeed({
   onNavigateMemory,
   onOpenReview,
@@ -469,7 +472,7 @@ export default function ActivityFeed({
   const [knowledgeOpen, setKnowledgeOpen] = useState(false);
   const activityQuery = useQuery({
     queryKey: ["agentActivity"],
-    queryFn: () => listAgentActivity(100),
+    queryFn: () => listAgentActivity(NEWEST_EVENTS),
     refetchInterval: 15000,
     staleTime: 30000,
   });
@@ -498,16 +501,9 @@ export default function ActivityFeed({
   // Diagnostic fallback names written by the daemon when no real agent could
   // be resolved. They're not user-facing agents — hide them from the filter.
   // See `extract_agent_name` in `crates/origin-server/src/memory_routes.rs`.
-  // `person` marks the person's own deletes and archives in the app; they
+  // `person` and the like mark the person's own deletes and archives in the app; they
   // are not an agent either.
-  const FALLBACK_AGENT_NAMES = new Set([
-    "api",
-    "unknown",
-    "person",
-    "system",
-    "test-agent",
-    "smoke-test",
-  ]);
+  const isFallbackAgent = (name: string) => isUnnamedAgent(name) || isThePerson(name);
 
   // A tool's spellings ("codex", "codex-mcp-client"; "chatgpt", "chatgpt-mcp")
   // share one filter entry: same tool family, or the same name to a person.
@@ -522,7 +518,7 @@ export default function ActivityFeed({
     const counts = new Map<string, number>();
     // Seed from observed activity (the 100-event window).
     for (const a of activities) {
-      if (FALLBACK_AGENT_NAMES.has(a.agent_name)) continue;
+      if (isFallbackAgent(a.agent_name)) continue;
       counts.set(a.agent_name, (counts.get(a.agent_name) ?? 0) + 1);
     }
     // Union with registered agents — ensures agents you've explicitly set up
@@ -530,7 +526,7 @@ export default function ActivityFeed({
     // last 100 events (e.g. Cursor with 2 events from three weeks ago used to
     // disappear from the dropdown because pagination clipped it out).
     for (const c of connectedAgents) {
-      if (FALLBACK_AGENT_NAMES.has(c.name)) continue;
+      if (isFallbackAgent(c.name)) continue;
       if (!counts.has(c.name)) counts.set(c.name, 0);
     }
     // One chip per tool: identities that read the same to a person
@@ -816,6 +812,11 @@ export default function ActivityFeed({
         </section>
       ))}
       </div>
+      {grouped.length > 0 && activities.length >= NEWEST_EVENTS && (
+        <p style={{ fontFamily: "var(--mem-font-body)", fontSize: "13px", color: "var(--mem-text-tertiary)", margin: "28px 0 0" }}>
+          {t("activity.newestOnly", { events: NEWEST_EVENTS })}
+        </p>
+      )}
     </div>
   );
 
@@ -875,7 +876,9 @@ function ActivityEntry({
   const PageTag = pageTarget && onOpenPage ? "button" : "span";
   // No tool name: the bare `wenlan` command, a hook or a script alike; the
   // daemon cannot tell them apart.
-  const agentDisplay = item.agent_name === "unknown"
+  const agentDisplay = isThePerson(item.agent_name)
+    ? t("activity.you")
+    : isUnnamedAgent(item.agent_name)
     ? t("activity.unnamedTool")
     : resolveAgentDisplayName(item.agent_name, connectedAgents);
 

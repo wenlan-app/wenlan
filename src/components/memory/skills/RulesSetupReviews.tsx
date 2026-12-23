@@ -297,7 +297,10 @@ export function planParts(t: TFunction, language: string | undefined, plan: Pers
   const tools = [...new Set(toolChanges.flatMap(({ layer }) => layer?.kind === "tool" ? [targetDisplayName(layer.tool)] : []))];
   const readWhenNeeded = plan.changes.filter(({ layer }) => layer?.kind === "read_when_needed");
   // Each part says what it does to the rules: so many updated, added or removed.
-  const counted = (changes: typeof plan.changes) => changeWords(t, changes.reduce((sum, change) => addCounts(sum, ruleLineCounts(change.diff)), NO_COUNTS));
+  const counted = (changes: typeof plan.changes) => {
+    const words = changeWords(t, changes.reduce((sum, change) => addCounts(sum, ruleLineCounts(change.diff)), NO_COUNTS));
+    return words && changes.some(({ diff }) => hidesPlainText(diff)) ? [words, t("rulesSetup.need.otherText")].join(t("rulesSetup.need.countSep")) : words;
+  };
   const shared = counted(sharedChanges);
   const sections = sharedChanges.reduce((sum, change) => sum + sectionsChanged(change), 0);
   const ownWords = counted(toolChanges);
@@ -337,6 +340,23 @@ export function ruleLineCounts(diff: string): RuleCounts {
   }
   flush();
   return counts;
+}
+
+/** Whether a diff adds or removes plain text the rule counts leave out. A line
+ *  that goes on from the list item right above it is part of that rule. */
+export function hidesPlainText(diff: string): boolean {
+  return ["+", "-"].some((sign) => {
+    let inRule = false;
+    return diff.split("\n").some((line) => {
+      if (/^(?:\+\+\+|---)/u.test(line)) return false;
+      const text = line.slice(1);
+      if (line.startsWith("@@") || !text.trim()) { inRule = false; return false; }
+      if (!line.startsWith(sign) && !line.startsWith(" ")) return false;
+      if (/^\s*(?:[-*+]|\d+[.)])\s+\S/u.test(text)) { inRule = true; return false; }
+      if (/^\s*#/u.test(text)) { inRule = false; return false; }
+      return !inRule && line.startsWith(sign);
+    });
+  });
 }
 
 /** "3 updated, 1 added, 2 removed", leaving out what is none; empty for none at all. */
