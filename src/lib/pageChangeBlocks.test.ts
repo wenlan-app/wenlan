@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+import * as markdownDiff from "./markdownDiff";
 import { pageChangeSegments, type PageChangeSegment } from "./pageChangeBlocks";
+
+// Pass-through, so a test can see how big a table the full matcher builds.
+vi.mock("./markdownDiff", async (original) => {
+  const actual = await original<typeof import("./markdownDiff")>();
+  return { ...actual, lcsPairs: vi.fn(actual.lcsPairs) };
+});
 
 /** One line per segment: `= n` for an unchanged run, `- ` / `+ ` with the
  * display flag and source for a removed or added block. */
@@ -12,6 +19,20 @@ const outline = (segments: PageChangeSegment[]) =>
   );
 
 const page = (...blocks: string[]) => blocks.join("\n\n");
+
+/** Each version as the segments tell it: unchanged plus removed blocks give the
+ * before page, unchanged plus added blocks the after page. */
+const versions = (segments: PageChangeSegment[]) => {
+  const before: string[] = [];
+  const after: string[] = [];
+  for (const segment of segments) {
+    if (segment.kind === "unchanged") {
+      before.push(...segment.blocks);
+      after.push(...segment.blocks);
+    } else (segment.kind === "removed" ? before : after).push(segment.block.source);
+  }
+  return { before, after };
+};
 
 describe("pageChangeSegments", () => {
   it("shows a heading and an emphasis change formatted, removal before addition", () => {
@@ -145,28 +166,34 @@ describe("pageChangeSegments", () => {
     ]);
   });
 
+  it("still slices a page that starts with a byte order mark", () => {
+    expect(outline(pageChangeSegments("\uFEFFPrice 1", "\uFEFFPrice 2"))).toEqual([
+      "- rendered: Price 1",
+      "+ rendered: Price 2",
+    ]);
+    expect(outline(pageChangeSegments(page("\uFEFF# Prices", "Price 1"), page("\uFEFF# Prices", "Price 2")))).toEqual([
+      "= 1",
+      "- rendered: Price 1",
+      "+ rendered: Price 2",
+    ]);
+  });
+
   it("reports no change for the same page", () => {
     const text = page("# Title", "Body", "- item");
     expect(outline(pageChangeSegments(text, text))).toEqual(["= 3"]);
     expect(outline(pageChangeSegments(text.replace(/\n/g, "\r\n"), text))).toEqual(["= 3"]);
   });
 
-  it("keeps a long page fast, with edits at both ends", () => {
+  it("matches a long page without building a table past the limit", () => {
     const paragraphs = Array.from({ length: 6000 }, (_, k) => `Paragraph ${k} says something.`);
-    const before = page(...paragraphs);
     const changed = [...paragraphs];
     changed[0] = "A new first paragraph.";
     changed[3000] = "A new middle paragraph.";
     changed[5999] = "A new last paragraph.";
     changed.splice(700, 0, "Paragraph 10 says something.");
-    const after = page(...changed);
-    // The same page twice only parses and walks it once each side.
-    let started = performance.now();
-    pageChangeSegments(before, before);
-    const baseline = performance.now() - started;
-    started = performance.now();
-    const segments = pageChangeSegments(before, after);
-    const elapsed = performance.now() - started;
+    const lcsPairs = vi.mocked(markdownDiff.lcsPairs);
+    lcsPairs.mockClear();
+    const segments = pageChangeSegments(page(...paragraphs), page(...changed));
     expect(outline(segments)).toEqual([
       "- rendered: Paragraph 0 says something.",
       "+ rendered: A new first paragraph.",
@@ -179,8 +206,21 @@ describe("pageChangeSegments", () => {
       "- rendered: Paragraph 5999 says something.",
       "+ rendered: A new last paragraph.",
     ]);
-    // Matching every block against every other would take several times the baseline.
-    expect(elapsed).toBeLessThan(2 * baseline + 50);
-    expect(elapsed).toBeLessThan(3000);
+    expect(lcsPairs).toHaveBeenCalled();
+    // FULL_MATCH_LIMIT in pageChangeBlocks.ts; the whole page would be 36 million.
+    for (const [a, b] of lcsPairs.mock.calls) expect(a.length * b.length).toBeLessThanOrEqual(250_000);
+  });
+
+  it("survives a very long page whose repeats only come apart one at a time", () => {
+    // p1 p0 p2 p1 p3 p2 ...: each round of unique matches frees one more block.
+    const inner = Array.from({ length: 5000 }, (_, k) => [`p${k + 1}`, `p${k}`]).flat();
+    inner.push("p5000", ...Array<string>(502).fill("pad"));
+    const before = ["left", ...inner, "left"];
+    const after = ["right", ...inner, "right"];
+    expect(before).toHaveLength(10_505);
+    const segments = pageChangeSegments(page(...before), page(...after));
+    expect(versions(segments)).toEqual({ before, after });
+    expect(segments[0]).toEqual({ kind: "removed", block: { source: "left", display: "rendered" } });
+    expect(segments.filter((segment) => segment.kind === "unchanged").length).toBeGreaterThan(0);
   });
 });

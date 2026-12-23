@@ -22,6 +22,11 @@ export const MIN_FOLDED_UNCHANGED_BLOCKS = 3;
  * occur once on each side, so a long page does not build a huge table. */
 const FULL_MATCH_LIMIT = 250_000;
 
+/** How many times a gap between unique matches is matched again on its own.
+ * Each round can uncover only a few new unique blocks on a crafted page, so
+ * past this the gap stays removed and added instead of recursing on. */
+const MAX_GAP_DEPTH = 32;
+
 export type BlockDisplay = "rendered" | "fallback";
 
 export interface ChangedBlock {
@@ -64,7 +69,8 @@ function renders(node: Nodes): boolean {
 }
 
 function splitPage(markdown: string): ChangedBlock[] {
-  const text = markdown.replace(/\r\n?/g, "\n");
+  // The parser drops a leading BOM, which would shift every slice by one.
+  const text = markdown.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   const blocks: ChangedBlock[] = [];
   for (const node of parser.parse(text).children) {
     const start = node.position?.start.offset;
@@ -117,15 +123,16 @@ function uniqueOrderedMatches(a: string[], b: string[]): [number, number][] {
   return out.reverse();
 }
 
-function matchBlocks(a: string[], b: string[]): [number, number][] {
+function matchBlocks(a: string[], b: string[], depth = 0): [number, number][] {
   if (a.length * b.length <= FULL_MATCH_LIMIT) return lcsPairs(a, b, (x, y) => x === y);
+  if (depth >= MAX_GAP_DEPTH) return [];
   const anchors = uniqueOrderedMatches(a, b);
   if (!anchors.length) return [];
   const pairs: [number, number][] = [];
   let i = 0;
   let j = 0;
   const gap = (iEnd: number, jEnd: number) => {
-    for (const [x, y] of matchBlocks(a.slice(i, iEnd), b.slice(j, jEnd))) pairs.push([i + x, j + y]);
+    for (const [x, y] of matchBlocks(a.slice(i, iEnd), b.slice(j, jEnd), depth + 1)) pairs.push([i + x, j + y]);
   };
   for (const [ai, bj] of anchors) {
     gap(ai, bj);
