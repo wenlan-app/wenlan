@@ -119,6 +119,7 @@ pub async fn handle_import_memories(
     Ok(Json(ImportMemoriesResponse {
         imported: result.imported,
         skipped: result.skipped,
+        skipped_lines: result.skipped_lines,
         breakdown: result.breakdown,
         entities_created: result.entities_created,
         observations_added: result.observations_added,

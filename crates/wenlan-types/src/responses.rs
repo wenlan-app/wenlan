@@ -997,10 +997,22 @@ pub struct PageLinkInbound {
 
 // ===== Import =====
 
+/// A pasted line an import did not store.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SkippedLine {
+    pub text: String,
+    /// `too_short`, `heading`, `repeated` (twice in this paste),
+    /// `already_saved`, or `empty` (a tag with nothing after it).
+    pub reason: String,
+}
+
 #[derive(Debug, Serialize, Deserialize)]
 pub struct ImportMemoriesResponse {
     pub imported: usize,
     pub skipped: usize,
+    /// Every line counted in `skipped`, with why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_lines: Vec<SkippedLine>,
     pub breakdown: HashMap<String, usize>,
     pub entities_created: usize,
     pub observations_added: usize,

@@ -6231,6 +6231,8 @@ export async function listPinnedMemories(): Promise<MemoryItem[]> {
 export interface ImportResult {
   imported: number;
   skipped: number;
+  /** Every line counted in `skipped`, with why. */
+  skipped_lines?: { text: string; reason: "too_short" | "heading" | "repeated" | "already_saved" | "empty" }[];
   breakdown: Record<string, number>;
   entities_created: number;
   observations_added: number;
@@ -6319,6 +6321,7 @@ export interface ImportChatExportResponse {
   vendor: string;
   conversations_total: number;
   conversations_new: number;
+  /** Chats imported before that went on since and got their new messages. */
   conversations_updated?: number;
   conversations_skipped_existing: number;
   memories_stored: number;
