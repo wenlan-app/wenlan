@@ -701,7 +701,22 @@ impl MemPass<'_> {
                 Some(ts) => ts,
                 None => self.edited_at(id, here, base).await?,
             };
-            return match self.export(id, here, &ts, parent, merged).await? {
+            // A restore comes after the delete it undoes, and counts like it:
+            // not less because an AI tool saved the memory first.
+            let restored = held.filter(|held| held.deleted && !here.forgotten);
+            let mut author = self.author_of(here);
+            if restored.is_some() {
+                author.kind = AuthorKind::Person;
+                author.agent = None;
+            }
+            let ts = restored
+                .and_then(|held| version::ts_key(held.ts.as_deref()?))
+                .map(|at| at + chrono::Duration::milliseconds(1))
+                .filter(|after| version::ts_key(&ts) < Some(*after))
+                .map_or(ts.clone(), |after| {
+                    after.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                });
+            return match self.export(id, here, author, &ts, parent, merged).await? {
                 Some(sha) => {
                     counts.memories_exported += 1;
                     Ok(Some(mine(&sha, &ts)))
@@ -1054,6 +1069,7 @@ impl MemPass<'_> {
         &self,
         id: &str,
         here: &Local,
+        author: Author,
         ts: &str,
         parent: Option<String>,
         merged: Vec<String>,
@@ -1061,7 +1077,7 @@ impl MemPass<'_> {
         let meta = MemMeta {
             parent,
             merged,
-            author: self.author_of(here),
+            author,
             ts: ts.to_string(),
             deleted: here.forgotten,
         };
@@ -1094,6 +1110,12 @@ impl MemPass<'_> {
                 .filter(|version| version.sha != winner.sha)
                 .map(|version| version.sha.clone())
                 .collect();
+            if winner.is_delete_marker() {
+                // What it named may still be on a computer that was away.
+                merged.extend(winner.parents().into_iter().map(String::from));
+                merged.sort();
+                merged.dedup();
+            }
         }
         let meta = MemMeta {
             parent: Some(winner.sha.clone()),

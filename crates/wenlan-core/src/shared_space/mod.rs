@@ -4686,6 +4686,16 @@ impl Pass<'_> {
                 .filter(|version| version.sha != winner.sha)
                 .map(|version| version.sha.clone())
                 .collect();
+            if winner.is_delete_marker() {
+                // What it named may still be on a computer that was away.
+                merged.extend(
+                    version::Versioned::parents(winner)
+                        .into_iter()
+                        .map(String::from),
+                );
+                merged.sort();
+                merged.dedup();
+            }
         }
         let meta = VersionMeta {
             parent: Some(winner.sha.clone()),

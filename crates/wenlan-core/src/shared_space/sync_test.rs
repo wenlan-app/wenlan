@@ -3777,10 +3777,15 @@ async fn a_restore_wins_over_a_marker_made_again_for_a_late_edit() {
     let (a, b) = library_pair(chosen.path()).await;
     let me = a.library_member_id();
     let id = a.write("Pay", "KUDU one.", SPACE.to_string().into()).await;
+    a.save_memory_ago("mem_pay", "KUDU is what Dana earns.", None, 300)
+        .await;
     lib_settle(&a, &b, chosen.path()).await;
+    b.save_memory_ago("mem_pay", "KUDU is what Dana earned.", None, 200)
+        .await;
     b.edit(&id, "KUDU two, typed offline.").await;
     tick().await;
     a.delete_for_good(&id).await;
+    a.db.delete_memory_permanently("mem_pay").await.unwrap();
     a.lib_sync(chosen.path(), None).await.unwrap();
     for _ in 0..2 {
         b.lib_sync(chosen.path(), Some(&me)).await.unwrap();
@@ -3788,6 +3793,10 @@ async fn a_restore_wins_over_a_marker_made_again_for_a_late_edit() {
     assert_eq!(b.page(&id).await.unwrap().status, "archived");
     tick().await;
     b.restore(&id).await;
+    assert_eq!(b.memory_rows("mem_pay").await, (1, true));
+    b.db.restore_forgotten_memory("mem_pay", "person")
+        .await
+        .unwrap();
     // The cloud drive has not delivered the restore to A yet.
     a.lib_sync(chosen.path(), None).await.unwrap();
     tick().await;
@@ -3796,6 +3805,7 @@ async fn a_restore_wins_over_a_marker_made_again_for_a_late_edit() {
         let page = computer.page(&id).await.unwrap();
         assert_eq!(page.status, "active");
         assert_eq!(page.content, "KUDU two, typed offline.");
+        assert_eq!(computer.memory_rows("mem_pay").await, (1, false));
     }
 }
 
