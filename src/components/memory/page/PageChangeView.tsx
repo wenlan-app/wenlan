@@ -3,7 +3,7 @@ import { useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { MIN_FOLDED_UNCHANGED_BLOCKS, pageChangeSegments, spacingOnly, UNUSUAL_RUNS, type ChangedBlock } from "../../../lib/pageChangeBlocks";
+import { MIN_FOLDED_UNCHANGED_BLOCKS, pageChangeSegments, spacingOnly, unusualRuns, type ChangedBlock } from "../../../lib/pageChangeBlocks";
 import { remarkCallouts, remarkObsidianEmbeds } from "../../../lib/readingObsidian";
 import { diffWords, type DiffSegment } from "../../../lib/wordDiff";
 import { markdownComponents } from "../ContentRenderer";
@@ -118,7 +118,7 @@ function Blank({ kind, text }: { kind: "del" | "ins"; text: string }) {
  * themselves; two or more plain spaces, and any other invisible character, show as symbols,
  * the raw run kept for a screen reader. */
 function Spaced({ text }: { text: string }) {
-  return text.split(UNUSUAL_RUNS).map((run, i) => i % 2 === 0 ? run : <span key={i}>
+  return unusualRuns(text).map((run, i) => i % 2 === 0 ? run : <span key={i}>
     <span className="page-change__blank" aria-hidden="true">{symbols(run, false)}</span>
     <span className="sr-only">{run}</span>
   </span>);

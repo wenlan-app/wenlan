@@ -20,14 +20,27 @@ export const MIN_FOLDED_UNCHANGED_BLOCKS = 3;
  * such as a zero-width space, a joiner, a byte order mark or a bidi mark. */
 const INVISIBLE = String.raw`[\p{Cf}\p{Z}\s]`;
 
-/** A joiner inside an emoji, between two pictographs (the first may carry a variation
- * selector or skin tone): it is part of the emoji, not a hidden character. */
-const EMOJI_JOINER = String.raw`(?<=\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}]?)\u200D(?=\p{Extended_Pictographic})`;
-
 /** Runs that would hide in marked text: two or more plain spaces, or invisible characters
- * other than a single plain space, a line break, or a joiner inside an emoji. Split by
- * it, odd parts are the runs. */
-export const UNUSUAL_RUNS = new RegExp(String.raw`( {2,}|(?:(?![ \n]|${EMOJI_JOINER})${INVISIBLE})+)`, "u");
+ * other than a single plain space or line break. */
+const UNUSUAL_RUNS = new RegExp(String.raw`( {2,}|(?:(?![ \n])${INVISIBLE})+)`, "u");
+
+// A joiner between two pictographs (the first may carry a variation selector or skin tone)
+// is part of an emoji. Checked in code: a lookbehind breaks on WebKit before Safari 16.4.
+const PICTOGRAPH_END = /\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}]?$/u;
+const PICTOGRAPH_START = /^\p{Extended_Pictographic}/u;
+
+/** Text cut around its unusual runs: even parts show as written, odd parts are the runs.
+ * A joiner inside an emoji stays in the text, so the emoji stays whole. */
+export function unusualRuns(text: string): string[] {
+  const parts = text.split(UNUSUAL_RUNS);
+  const out = [parts[0]];
+  for (let i = 1; i < parts.length; i += 2) {
+    const [run, next] = [parts[i], parts[i + 1]];
+    if (run === "\u200D" && PICTOGRAPH_END.test(out[out.length - 1]) && PICTOGRAPH_START.test(next)) out[out.length - 1] += run + next;
+    else out.push(run, next);
+  }
+  return out;
+}
 
 /** Text made only of characters that can't be seen. */
 const ONLY_INVISIBLE = new RegExp(String.raw`^${INVISIBLE}*$`, "u");

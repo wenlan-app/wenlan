@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import fs from "node:fs";
+import path from "node:path";
 import { describe, expect, it } from "vitest";
 import { pageChangeSegments, type PageChangeSegment } from "./pageChangeBlocks";
 
@@ -278,4 +280,14 @@ describe("pageChangeSegments", () => {
     expect(at).toHaveLength(2000);
     expect(versions(at)).toEqual({ before: side("Old", 1000), after: side("New", 1000) });
   });
+});
+
+// The app runs on macOS 11 and up, whose WebKit can be older than Safari 16.4: a lookbehind
+// there is a SyntaxError that breaks the whole page view. Named groups are kept out too.
+describe("change view regexes on older WebKit", () => {
+  for (const file of ["src/lib/pageChangeBlocks.ts", "src/components/memory/page/PageChangeView.tsx", "src/lib/wordDiff.ts"]) {
+    it(`uses no lookbehind or named group in ${file}`, () => {
+      expect(fs.readFileSync(path.resolve(process.cwd(), file), "utf8")).not.toContain("(?<");
+    });
+  }
 });
