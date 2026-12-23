@@ -369,7 +369,7 @@ async fn handle_steep_new_commit_inner(
             // so its recall sees the notes it wrote.
             crate::agent_presence::note_page_writer(
                 &db,
-                &crate::agent_presence::calling_tool(&headers, None),
+                crate::agent_presence::calling_tool(&headers, None).as_deref(),
             )
             .await?;
             let agent = named.unwrap_or("steep").to_string();

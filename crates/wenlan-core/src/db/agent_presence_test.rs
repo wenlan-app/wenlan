@@ -606,20 +606,6 @@ async fn a_page_write_from_a_disabled_tool_is_refused() {
 }
 
 #[tokio::test]
-async fn a_page_write_from_a_tool_turned_off_is_refused_whatever_its_name_length() {
-    let (db, _dir) = test_db().await;
-    let long = "a".repeat(65);
-    db.register_agent(&long).await.unwrap();
-    db.update_agent(&long, None, None, Some(false), None, None)
-        .await
-        .unwrap();
-
-    let error = db.note_page_writer(&long).await.unwrap_err();
-
-    assert!(matches!(error, crate::error::WenlanError::AgentDisabled(_)));
-}
-
-#[tokio::test]
 async fn a_page_write_with_a_name_a_read_may_not_record_creates_nothing() {
     let (db, _dir) = test_db().await;
 

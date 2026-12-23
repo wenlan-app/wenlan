@@ -136,6 +136,8 @@ enum Caller<'a> {
     /// An AI session's own requests, `x-wenlan-session: <tool>:<id>`, with no
     /// tool name in `x-agent-name`.
     Session(&'a str),
+    /// The person's marker and key, on a request that also names an AI session.
+    MarkedSession(&'a str),
     /// The desktop app: the marker and the key from the data root.
     DesktopApp,
     /// The web page the daemon serves: the marker and the browser session
@@ -161,6 +163,10 @@ async fn send(
         Caller::ToolBytes(name) => request.header("x-agent-name", name),
         Caller::Unnamed => request,
         Caller::Session(session) => request.header(wenlan_types::SESSION_HEADER, session),
+        Caller::MarkedSession(session) => request
+            .header(wenlan_types::SESSION_HEADER, session)
+            .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+            .header(PERSON_KEY_HEADER, crate::person_key::test_key()),
         Caller::DesktopApp | Caller::Terminal => request
             .header(CALLER_HEADER, PERSON_CALLER_VALUE)
             .header(PERSON_KEY_HEADER, crate::person_key::test_key()),
@@ -593,6 +599,72 @@ async fn an_ai_session_of_a_tool_turned_off_changes_nothing() {
     )
     .await;
     assert!(status.is_success(), "{status} {answer}");
+}
+
+/// The person's marker does not lift the refusal: a request that also names a
+/// tool turned off, here by its AI session, changes nothing, turning that tool
+/// back on included.
+#[tokio::test]
+async fn the_persons_marker_does_not_let_a_tool_turned_off_change_anything() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _env = DataDirGuard::new();
+    let f = fixture().await;
+    let before = snapshot(&f).await;
+    let session = format!("{TOOL}:sess-1");
+    let mut table = changes(&f).await;
+    table.push((
+        "turning itself on",
+        Method::PUT,
+        format!("/api/agents/{TOOL}"),
+        json!({"enabled": true}),
+    ));
+    for (what, method, uri, body) in table {
+        let caller = Caller::MarkedSession(&session);
+        let (status, answer) = send(&f.app, caller, method, &uri, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{what}: {answer}");
+        assert_eq!(snapshot(&f).await, before, "{what} changed something");
+    }
+}
+
+/// Another name of a tool turned off is that tool.
+#[tokio::test]
+async fn another_name_of_a_tool_turned_off_changes_nothing() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _env = DataDirGuard::new();
+    let f = fixture().await;
+    f.db.register_trusted_agent("codex").await.unwrap();
+    f.db.update_agent("codex", None, None, Some(false), None, None)
+        .await
+        .unwrap();
+    let before = snapshot(&f).await;
+    let alias = "codex-mcp-client";
+    for (what, method, uri, body) in changes(&f).await {
+        let (status, answer) = send(&f.app, Caller::Tool(alias), method, &uri, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{what}: {answer}");
+        assert_eq!(answer["error"], format!("Agent '{alias}' is disabled"));
+        assert_eq!(snapshot(&f).await, before, "{what} changed something");
+    }
+    assert!(f.db.get_agent(alias).await.unwrap().is_none());
+
+    // A name that only starts with the same letters, and a teammate's Codex,
+    // are other tools.
+    for (name, entity) in [("codexicon", "Gamma"), ("codex@team.m1", "Delta")] {
+        let (status, answer) = send(
+            &f.app,
+            Caller::Tool(name),
+            Method::POST,
+            "/api/memory/entities",
+            json!({"name": entity, "entity_type": "concept"}),
+        )
+        .await;
+        assert!(status.is_success(), "{name}: {status} {answer}");
+    }
 }
 
 /// The WebSocket's ingest is a write too.

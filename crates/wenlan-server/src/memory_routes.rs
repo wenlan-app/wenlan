@@ -647,18 +647,27 @@ async fn handle_store_memory_inner(
             s.llm.clone(),
         )
     };
+    crate::agent_presence::refuse_changes_from_a_tool_turned_off(
+        &state,
+        &headers,
+        req.source_agent.as_deref(),
+    )
+    .await?;
     // The trust comes from the one answer to which tool is calling, so a
     // write that names its tool only by its session gets the trust the person
     // set for that tool, not the full trust of an unnamed local write.
-    let calling = crate::agent_presence::calling_tool(&headers, req.source_agent.as_deref());
-    let trust_level = if calling.name().is_none() {
-        // The person, or Wenlan's own call: full trust.
-        "full".to_string()
-    } else {
-        #[cfg(test)]
-        wait_at_store_lock_test_hook(StoreLockTestStage::AgentGate).await;
-        calling.trust_for_write(&db).await?
-    };
+    let trust_level =
+        match crate::agent_presence::calling_tool(&headers, req.source_agent.as_deref()) {
+            // The person, or Wenlan's own call: full trust.
+            None => "full".to_string(),
+            Some(agent) => {
+                #[cfg(test)]
+                wait_at_store_lock_test_hook(StoreLockTestStage::AgentGate).await;
+                db.check_agent_for_write(&agent)
+                    .await
+                    .map_err(ServerError::from)?
+            }
+        };
     // Placeholder classification. The ambient classification lane may replace
     // these via `db.apply_enrichment(...)` and `db.set_document_tags(...)`
     // after the quiet/cooldown gates admit the memory.

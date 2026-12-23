@@ -530,6 +530,57 @@ fn ux_rule_share_5_team_rules_offer_goes_as_the_person_or_their_ai_tool() {
         .any(|(line, _)| line == "POST /api/team/rules/offer/offer-1/withdraw"));
 }
 
+/// An offer from a terminal that only carries an AI session goes with that
+/// session, never as the person.
+#[test]
+fn an_offer_from_an_ai_session_goes_with_the_session() {
+    let data_root = tempfile::tempdir().unwrap();
+    std::fs::write(
+        wenlan_types::person_key::path_in(data_root.path()),
+        "ab".repeat(32),
+    )
+    .unwrap();
+    let file = data_root.path().join("rules.md");
+    std::fs::write(&file, "- Write the test first.\n").unwrap();
+    let file = file.to_str().unwrap();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data_root.path()});
+    let sent = json!({"team":"Acme","url":SERVER,"by_ai_tool":true,
+        "outcome":"sent","id":"offer-1","name":"ship","space":"everyone"});
+
+    for (route, args) in [
+        (
+            "POST /api/team/rules/offer",
+            &["team", "rules", "offer", "--space", "everyone", file][..],
+        ),
+        (
+            "POST /api/team/skills/offer",
+            &["team", "skills", "offer", "ship"][..],
+        ),
+    ] {
+        let (host, requests) = common::spawn_stub(vec![
+            ("GET /api/health", health.to_string()),
+            (
+                route,
+                format!("AUTH403 x-wenlan-session codex:fixture {sent}"),
+            ),
+        ]);
+        let output = cli()
+            .env("WENLAN_HOST", &host)
+            .env("WENLAN_DATA_DIR", data_root.path())
+            .env("WENLAN_SESSION", "codex:fixture")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{route}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(served(&requests).iter().any(|(line, _)| line == route));
+    }
+}
+
 /// UX-SKILL-SHARE-4: `team skills offer --from` sends the folder's text
 /// files (hidden ones left out) as the person, and as their AI tool from a
 /// terminal that named one; a refusal fails with the person's own next

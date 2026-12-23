@@ -13,7 +13,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
-use wenlan_core::db::{presence_agent_id, AgentPresence, MemoryDB};
+use wenlan_core::db::{
+    canonicalize_agent_id, presence_agent_id, AgentPresence, MemoryDB, KNOWN_CLIENTS,
+};
 use wenlan_core::error::WenlanError;
 
 /// One DB write per agent per window, however often it searches.
@@ -166,18 +168,17 @@ pub fn note_agent_recall(
 ///
 /// A page write is a write: the tool is registered and promoted as a memory
 /// write would be (`MemoryDB::note_page_writer`), so its next recall sees the
-/// pages it wrote. A tool turned off is refused with 403, as a memory write
-/// is. Any other failure to register is logged and the write goes ahead: the
-/// page matters more than the bookkeeping. The person, Wenlan's own calls, and
-/// a name a read may not record, register nothing.
-pub(crate) async fn note_page_writer(
+/// pages it wrote. A disabled tool is refused with 403, as a memory write is.
+/// Any other failure is logged and the write goes ahead: the page matters
+/// more than the bookkeeping. No name, or a name a read may not record, does
+/// nothing.
+pub async fn note_page_writer(
     db: &MemoryDB,
-    tool: &CallingTool,
+    agent: Option<&str>,
 ) -> Result<(), crate::error::ServerError> {
-    let Some(agent) = tool.name() else {
+    let Some(agent) = agent.map(str::trim).filter(|a| !a.is_empty()) else {
         return Ok(());
     };
-    tool.refuse_if_turned_off(db).await?;
     match db.note_page_writer(agent).await {
         Ok(_) => Ok(()),
         Err(error @ WenlanError::AgentDisabled(_)) => Err(error.into()),
@@ -226,8 +227,7 @@ pub(crate) const OPEN_TO_A_TOOL_TURNED_OFF: &[(&str, &str)] = &[
 /// the person turned off, before any handler runs.
 ///
 /// Reads, and the routes in [`OPEN_TO_A_TOOL_TURNED_OFF`], pass. Everything
-/// else goes through [`refuse_changes_from_a_tool_turned_off`]. The checks
-/// inside each route stay.
+/// else goes through [`refuse_changes_from_a_tool_turned_off`].
 pub(crate) async fn refuse_a_tool_turned_off(
     axum::extract::State(state): axum::extract::State<crate::state::SharedState>,
     request: axum::extract::Request,
@@ -267,107 +267,74 @@ pub(crate) fn agent_name_header(headers: &axum::http::HeaderMap) -> Option<&str>
         .and_then(|value| std::str::from_utf8(value.as_bytes()).ok())
 }
 
-/// The AI tool a request comes from: the one answer every write route uses,
-/// both to refuse a tool the person turned off and to look up its trust.
-///
-/// A tool goes by its `x-agent-name`, else the tool of the `x-wenlan-session`
-/// it writes for, else `body_agent`, the `source_agent` a few older requests
-/// still carry in their body. Every name it gives is kept, so a tool turned
-/// off is refused under any of them.
+/// The AI tool a write is credited to and trusted as: its `x-agent-name`,
+/// else the tool of the `x-wenlan-session` it writes for, else `body_agent`,
+/// the `source_agent` a few older requests still carry in their body.
 ///
 /// The person (`caller_is_person`) and Wenlan's own calls, which name no
 /// tool, have none. A call the team gate forwards is told apart by
 /// `x-agent-name` alone, the `<tool>@team.<member>` name the team server gives
-/// a member's AI tool, so a team member acting in person has none and a
-/// member's tool has its own.
-#[derive(Debug, Default)]
-pub(crate) struct CallingTool {
-    names: Vec<String>,
-}
-
+/// a member's AI tool.
+///
+/// Whether the request may change anything is not decided here: see
+/// [`refuse_changes_from_a_tool_turned_off`].
 pub(crate) fn calling_tool(
     headers: &axum::http::HeaderMap,
     body_agent: Option<&str>,
-) -> CallingTool {
+) -> Option<String> {
     if crate::memory_routes::caller_is_person(headers) {
-        return CallingTool::default();
+        return None;
     }
     let forwarded = !crate::team_actor::can_read_private_memories(headers);
-    let named = agent_name_header(headers).map(str::to_string);
-    let (session_tool, body_agent) = if forwarded {
-        (None, None)
-    } else {
-        (
-            crate::session_routes::extract_session_ref(headers).map(|s| s.tool),
-            body_agent.map(str::to_string),
-        )
+    let session_tool = crate::session_routes::extract_session_ref(headers)
+        .map(|s| s.tool)
+        .filter(|_| !forwarded);
+    let name = [
+        agent_name_header(headers),
+        session_tool.as_deref(),
+        body_agent.filter(|_| !forwarded),
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::trim)
+    .find(|name| !name.is_empty());
+    name.map(str::to_string)
+}
+
+/// The tool a name belongs to, as the app's tool list groups names
+/// (`toolFamilyOf` in `src/lib/agents.ts`): the longest known client id the
+/// name is, or starts with before a `-` or `:`, so `codex-mcp-client` is
+/// `codex`; else the name itself. A teammate's `<tool>@team.<member>` keeps
+/// its member, apart from this computer's own tool.
+fn tool_family(name: &str) -> String {
+    let id = canonicalize_agent_id(name);
+    let (tool, member) = id.split_at(id.find('@').unwrap_or(id.len()));
+    let known = KNOWN_CLIENTS
+        .iter()
+        .map(|(client, _)| *client)
+        .filter(|client| {
+            tool.strip_prefix(client)
+                .is_some_and(|rest| rest.is_empty() || rest.starts_with(['-', ':']))
+        })
+        .max_by_key(|client| client.len());
+    let family = match known {
+        Some("openai-mcp") => "chatgpt",
+        Some(client) => client,
+        None => tool,
     };
-    let mut names: Vec<String> = Vec::new();
-    for name in [named, session_tool, body_agent].into_iter().flatten() {
-        let name = name.trim();
-        if !name.is_empty() && !names.iter().any(|known| known == name) {
-            names.push(name.to_string());
-        }
-    }
-    CallingTool { names }
+    format!("{family}{member}")
 }
 
-impl CallingTool {
-    /// The name the tool goes by, `None` for the person and Wenlan's own calls.
-    pub(crate) fn name(&self) -> Option<&str> {
-        self.names.first().map(String::as_str)
-    }
-
-    /// Refuse when any name the tool gives is a tool the person turned off. A
-    /// name is only looked up, never registered, and its length does not
-    /// matter. A tool turned off gets the same 403 a capture from it gets.
-    /// When the lookup fails, the change is refused too: nobody can tell
-    /// whether the tool is still on.
-    pub(crate) async fn refuse_if_turned_off(
-        &self,
-        db: &MemoryDB,
-    ) -> Result<(), crate::error::ServerError> {
-        for name in &self.names {
-            match db.get_agent(name).await {
-                Ok(Some(agent)) if !agent.enabled => {
-                    return Err(crate::error::ServerError::AgentDisabled(format!(
-                        "Agent '{name}' is disabled"
-                    )));
-                }
-                Ok(_) => {}
-                Err(error) => {
-                    tracing::warn!(agent = %name, %error, "could not look up whether a tool is turned off");
-                    return Err(crate::error::ServerError::Internal(format!(
-                        "could not tell whether the tool '{name}' is turned off, so nothing was changed"
-                    )));
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// The trust a write from this tool gets: `"full"` for the person and
-    /// Wenlan's own calls; otherwise the level the person set for the tool,
-    /// after refusing a tool turned off. A tool's first write registers it
-    /// (`MemoryDB::check_agent_for_write`).
-    pub(crate) async fn trust_for_write(
-        &self,
-        db: &MemoryDB,
-    ) -> Result<String, crate::error::ServerError> {
-        let Some(name) = self.name() else {
-            return Ok("full".to_string());
-        };
-        self.refuse_if_turned_off(db).await?;
-        db.check_agent_for_write(name)
-            .await
-            .map_err(crate::error::ServerError::from)
-    }
-}
-
-/// Refuse a change from a tool the person turned off ([`calling_tool`],
-/// [`CallingTool::refuse_if_turned_off`]), for routes that do not otherwise
-/// look the tool up. A tool name in `x-agent-name` that cannot be read is
-/// refused too: it cannot be looked up.
+/// The one rule for a tool the person turned off: refuse a change when any
+/// name on the request is that tool.
+///
+/// A request names a tool in `x-agent-name` (the CLI's `--agent-name` too), in
+/// the `x-wenlan-session` it writes for, and in `body_agent`, the
+/// `source_agent` a few requests carry in their body. Names are compared by
+/// [`tool_family`], and the person's marker does not lift the refusal. A name
+/// is only looked up, never registered. A name in `x-agent-name` that cannot
+/// be read is refused too, and so is a change when the lookup fails: nobody
+/// can tell whether the tool is still on.
 pub(crate) async fn refuse_changes_from_a_tool_turned_off(
     state: &crate::state::SharedState,
     headers: &axum::http::HeaderMap,
@@ -378,14 +345,40 @@ pub(crate) async fn refuse_changes_from_a_tool_turned_off(
             "The tool name in x-agent-name can't be read, so nothing was changed.".into(),
         ));
     }
-    let tool = calling_tool(headers, body_agent);
-    if tool.name().is_none() {
+    let session_tool = crate::session_routes::extract_session_ref(headers).map(|s| s.tool);
+    let names: Vec<&str> = [
+        agent_name_header(headers),
+        session_tool.as_deref(),
+        body_agent,
+    ]
+    .into_iter()
+    .flatten()
+    .map(str::trim)
+    .filter(|name| !name.is_empty())
+    .collect();
+    let Some(first) = names.first() else {
         return Ok(());
-    }
+    };
     let Some(db) = state.read().await.db.clone() else {
         return Ok(());
     };
-    tool.refuse_if_turned_off(&db).await
+    let agents = db.list_agents().await.map_err(|error| {
+        tracing::warn!(agent = %first, %error, "could not look up whether a tool is turned off");
+        crate::error::ServerError::Internal(format!(
+            "could not tell whether the tool '{first}' is turned off, so nothing was changed"
+        ))
+    })?;
+    let off: Vec<String> = agents
+        .iter()
+        .filter(|agent| !agent.enabled)
+        .map(|agent| tool_family(&agent.name))
+        .collect();
+    match names.iter().find(|name| off.contains(&tool_family(name))) {
+        Some(name) => Err(crate::error::ServerError::AgentDisabled(format!(
+            "Agent '{name}' is disabled"
+        ))),
+        None => Ok(()),
+    }
 }
 
 /// Log the outcome of a presence write. An error is never returned to the

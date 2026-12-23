@@ -1479,7 +1479,7 @@ async fn handle_create_page_inner(
     // sees the page it is about to write.
     crate::agent_presence::note_page_writer(
         &db,
-        &crate::agent_presence::calling_tool(&headers, None),
+        crate::agent_presence::calling_tool(&headers, None).as_deref(),
     )
     .await?;
 
@@ -2886,7 +2886,7 @@ pub async fn handle_refresh_page(
     if let Some(db) = &db {
         crate::agent_presence::note_page_writer(
             db,
-            &crate::agent_presence::calling_tool(&headers, None),
+            crate::agent_presence::calling_tool(&headers, None).as_deref(),
         )
         .await?;
     }
@@ -3612,7 +3612,7 @@ pub async fn handle_restore_page_version(
     let write_started_at = chrono::Utc::now().timestamp();
     crate::agent_presence::note_page_writer(
         &db,
-        &crate::agent_presence::calling_tool(&headers, None),
+        crate::agent_presence::calling_tool(&headers, None).as_deref(),
     )
     .await?;
     let refresh = wenlan_types::requests::RefreshPageRequest {

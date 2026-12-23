@@ -259,7 +259,7 @@ pub async fn handle_steep_commit(
     if req.action != wenlan_types::steep::STEEP_ACTION_RELEASE {
         crate::agent_presence::note_page_writer(
             &db,
-            &crate::agent_presence::calling_tool(&headers, None),
+            crate::agent_presence::calling_tool(&headers, None).as_deref(),
         )
         .await?;
     }

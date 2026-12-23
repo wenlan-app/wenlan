@@ -2891,7 +2891,8 @@ impl WenlanClient {
         url: &str,
         body: &B,
     ) -> Result<A> {
-        if !self.names_an_agent() && self.session().is_none() {
+        // `for_local_rules_with_identity` carries a session in the headers only.
+        if !self.names_an_agent() && !self.headers.contains_key(SESSION_HEADER) {
             return self.post_url_as_person(url, body, None, true).await;
         }
         let response = self

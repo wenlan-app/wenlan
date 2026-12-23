@@ -114,9 +114,12 @@ pub async fn handle_create_entity(
             .cloned()
             .ok_or(ServerError::DbNotInitialized)?
     };
-    crate::agent_presence::calling_tool(&headers, req.source_agent.as_deref())
-        .refuse_if_turned_off(&db)
-        .await?;
+    crate::agent_presence::refuse_changes_from_a_tool_turned_off(
+        &state,
+        &headers,
+        req.source_agent.as_deref(),
+    )
+    .await?;
     let _space_write_guard = db.lock_space_writes().await;
     let resolved = db
         .resolve_write_space(&req.space, header_space.as_deref())

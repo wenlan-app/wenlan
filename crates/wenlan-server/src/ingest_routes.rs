@@ -501,9 +501,9 @@ async fn handle_ingest_webpage_inner(
     }
     // An agent saving a source it read elsewhere is a write like capture: a
     // disabled agent is refused, and the source records who saved it.
-    crate::agent_presence::calling_tool(headers, None)
-        .trust_for_write(&db)
-        .await?;
+    if let Some(agent) = crate::agent_presence::calling_tool(headers, None) {
+        db.check_agent_for_write(&agent).await?;
+    }
     let agent = crate::memory_routes::extract_agent_name(headers, None);
     let source_agent = (agent != "unknown").then_some(agent);
 
