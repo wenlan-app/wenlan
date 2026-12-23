@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { Fragment, useMemo } from "react";
+import { useMemo } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { markdownComponents } from "./ContentRenderer";
-import { markdownDiff, markdownDiffFolded, rehypeDiffMarks } from "../../lib/markdownDiff";
+import { markdownDiff, rehypeDiffMarks } from "../../lib/markdownDiff";
 import "./markdownDiff.css";
 
 interface MarkdownDiffProps {
@@ -13,21 +13,14 @@ interface MarkdownDiffProps {
   side: "unified" | "before" | "after";
   insStyle: React.CSSProperties;
   delStyle: React.CSSProperties;
-  /** Long unchanged parts shrink to a button of this text, which calls `onShow`. */
-  fold?: { label: string; onShow: () => void };
 }
 
 type MarkProps = React.HTMLAttributes<HTMLElement> & { node?: unknown; "data-diff"?: string };
 
 /** A revision rendered the way the page reads, with the changed words marked:
  * headings, lists and emphasis show formatted instead of as `#` and `**`. */
-export default function MarkdownDiff({ before, after, side, insStyle, delStyle, fold }: MarkdownDiffProps) {
-  const folded = fold !== undefined;
-  // The text between the long unchanged runs, each shown on its own; the fold is a button between them.
-  const pieces = useMemo(
-    () => folded ? markdownDiffFolded(before, after, side) : [markdownDiff(before, after, side)],
-    [before, after, side, folded],
-  );
+export default function MarkdownDiff({ before, after, side, insStyle, delStyle }: MarkdownDiffProps) {
+  const markdown = useMemo(() => markdownDiff(before, after, side), [before, after, side]);
   const components = useMemo(
     () => ({
       ...markdownComponents,
@@ -41,16 +34,9 @@ export default function MarkdownDiff({ before, after, side, insStyle, delStyle, 
   );
   return (
     <div className="content-renderer markdown-diff">
-      {pieces.map((piece, index) => (
-        <Fragment key={index}>
-          {index > 0 && <button type="button" className="markdown-diff-fold" onClick={fold?.onShow}>{fold?.label}</button>}
-          {piece !== "" && (
-            <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeDiffMarks]} components={components}>
-              {piece}
-            </ReactMarkdown>
-          )}
-        </Fragment>
-      ))}
+      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeDiffMarks]} components={components}>
+        {markdown}
+      </ReactMarkdown>
     </div>
   );
 }

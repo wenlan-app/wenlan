@@ -89,7 +89,7 @@ import { setTaskDone } from "./page/look/lookCheck";
 import { pageLooksEnabled } from "./page/look/lookFeature";
 import { pinPage, renamePinnedPage, unpinPage, usePinnedPages } from "./navigation/pinnedPages";
 import { SCOPE_PRIVATE, useScope } from "./team/scope";
-import { markPageShown, pageLastShown } from "../../lib/lastLooked";
+import { markPageShown } from "../../lib/lastLooked";
 import PageInfoDrawer from "./page/PageInfoDrawer";
 import { DetailInfoContent, DetailReadingFrame } from "./DetailLayout";
 import { InfoAction } from "./page/InfoAction";
@@ -726,9 +726,6 @@ export default function PageDetail({
   // A copy kept from an earlier visit is not the version shown, and neither is one a failed load left: it waits for the page to load.
   const openKey = newSidebar && noteGroup?.id !== "secondary" && !isTeamMemberMode() && !teamAccess.teamLibrary && sideKnown && pageFetched && pageLoaded && page != null
     ? `${side}\n${pageId}` : null;
-  // The version before this open is what "See what changed" compares with: read once per open, so a repeated effect cannot move it.
-  const openedBefore = useRef<{ key: string; version?: number } | undefined>(undefined);
-  if (openKey !== null && openedBefore.current?.key !== openKey) openedBefore.current = { key: openKey, version: pageLastShown(side, pageId) };
   useEffect(() => {
     if (openKey === null || page == null) return;
     markPageShown(side, pageId, page.version);
@@ -3104,8 +3101,7 @@ export default function PageDetail({
         {/* Only the main page view, under the app's own title: a design or the editor draws it elsewhere. */}
         {newSidebar && noteGroup?.id !== "secondary" && !pageLook.shown && !renaming
           && !isTeamMemberMode() && !teamAccess.teamLibrary && page != null && (
-          <PageChangedLine pageId={pageId} revisions={pageRevisions} version={page.version}
-            since={openedBefore.current?.key === openKey ? openedBefore.current?.version : undefined} shares={shares.data} />
+          <PageChangedLine pageId={pageId} revisions={pageRevisions} version={page.version} shares={shares.data} />
         )}
 
         {pageLook.failed && !pageLook.shown && pageLook.mode === "look" && (

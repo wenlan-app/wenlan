@@ -6,7 +6,6 @@ import {
   INS_CLOSE,
   INS_OPEN,
   markdownDiff,
-  markdownDiffFolded,
   splitBlocks,
 } from "./markdownDiff";
 
@@ -73,16 +72,6 @@ describe("markdownDiff", () => {
     );
   });
 
-  it("marks a changed table header, not only its rows", () => {
-    const before = "| Item | Cost |\n| --- | --- |\n| Tea | 3 |";
-    const after = "| Item | Price |\n| --- | --- |\n| Tea | 3 |";
-    expect(readable(markdownDiff(before, after, "unified"))).toBe("| Item | [-Cost-] {+Price+} |\n| --- | --- |\n| Tea | 3 |");
-    expect(readable(markdownDiff(before, after, "before"))).toBe("| Item | [-Cost-] |\n| --- | --- |\n| Tea | 3 |");
-    // A header with other columns shows its new side whole.
-    expect(readable(markdownDiff(before, "| Item | Cost | Tax |\n| --- | --- | --- |\n| Tea | 3 | 1 |", "after")))
-      .toBe("| {+Item+} | {+Cost+} | {+Tax+} |\n| --- | --- | --- |\n| {+Tea+} | {+3+} | {+1+} |");
-  });
-
   it("reads a setext heading as a heading", () => {
     const [block] = splitBlocks("Title\n=====\n\ntext");
     expect(block.kind).toBe("heading");
@@ -97,40 +86,5 @@ describe("markdownDiff", () => {
   it("leaves out an unchanged leading # title, which the dialog already shows", () => {
     expect(markdownDiff("# Title\n\nold", "# Title\n\nnew", "after")).toBe(`${INS_OPEN}new${INS_CLOSE}`);
     expect(readable(markdownDiff("# Title a\n\nx", "# Title b\n\nx", "unified"))).toBe("# Title [-a-] {+b+}\n\nx");
-  });
-
-  it("folds a run of three or more unchanged blocks, keeping one beside each change", () => {
-    const page = (changed: Record<number, string> = {}) =>
-      Array.from({ length: 12 }, (_, i) => changed[i + 1] ?? `Block ${i + 1} stays.`).join("\n\n");
-    const pieces = markdownDiffFolded(
-      page(),
-      page({ 3: "Block 3 stays, and says more.", 9: "Block 9 stays, and says more." }),
-      "unified",
-    );
-    // Blocks 4 to 8 are five between the two changes: one stays beside each, three fold, so the text is two pieces.
-    // Blocks 1 and 2, and 10 to 12, are too few to fold.
-    expect(pieces).toHaveLength(2);
-    const out = pieces.join("\n");
-    for (const kept of [1, 2, 4, 8, 10, 11, 12]) expect(out).toContain(`Block ${kept} stays.`);
-    for (const folded of [5, 6, 7]) expect(out).not.toContain(`Block ${folded} stays.`);
-  });
-
-  it("keeps a heading that begins a piece after a fold, and drops only the title that begins the text", () => {
-    const page = (changed: Record<number, string> = {}) =>
-      ["# Title", ...Array.from({ length: 6 }, (_, i) => changed[i + 1] ?? `Block ${i + 1} stays.`), "# Part two", changed[7] ?? "Block 7 stays."].join("\n\n");
-    const pieces = markdownDiffFolded(page(), page({ 1: "Block 1 stays, and says more.", 7: "Block 7 stays, and says more." }), "unified");
-    expect(pieces).toHaveLength(2);
-    expect(pieces[0]).not.toContain("# Title");
-    expect(pieces[1]).toContain("# Part two");
-  });
-
-  it("never folds a text with a link definition at any depth, so the links that use it still work", () => {
-    const blocks = (changed: string, definition: string) =>
-      [changed, "Block 2 stays.", "Block 3 stays.", definition, "Block 5 stays.", "Block 6 stays.", "Block 7 stays.", "Block 8 stays.", "Block 9 stays."].join("\n\n");
-    for (const definition of ["[ref]: https://example.com", "> [ref]: https://example.com", "- [ref]: https://example.com", "[^1]: A note."]) {
-      const pieces = markdownDiffFolded(blocks("Block 1 stays.", definition), blocks("Block 1 stays, and says more.", definition), "unified");
-      expect(pieces, definition).toHaveLength(1);
-      expect(pieces[0], definition).toContain("Block 7 stays.");
-    }
   });
 });

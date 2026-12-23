@@ -8,13 +8,11 @@ import { latestPageChange } from "./latestPageChange";
 import { HistoryChangeDialog } from "./HistoryChangeDialog";
 
 /** Who last changed the page's text, when it was someone else: a fact about the page, which reading does not clear. */
-export function PageChangedLine({ pageId, revisions, version, since, shares }: {
+export function PageChangedLine({ pageId, revisions, version, shares }: {
   pageId: string;
   revisions: Awaited<ReturnType<typeof getPageRevisions>> | undefined;
-  /** The version on screen: no line while the history is behind it. */
+  /** The version on screen: no line while the history is behind it, and a change newer than it is not announced. */
   version: number;
-  /** The version last opened: "See what changed" compares with it. */
-  since?: number;
   shares?: readonly SharedStatus[];
 }) {
   const { t, i18n } = useTranslation();
@@ -33,6 +31,6 @@ export function PageChangedLine({ pageId, revisions, version, since, shares }: {
       }}>{t("sidebar.seeChange")}</button>
     </p>
     {/* A dialog left open for an older change does not come back with the next one. */}
-    {opened === item.version && <HistoryChangeDialog pageId={pageId} item={item} since={since} shares={shares} onClose={() => setOpened(null)} />}
+    {opened === item.version && <HistoryChangeDialog pageId={pageId} item={item} shares={shares} onClose={() => setOpened(null)} />}
   </>;
 }

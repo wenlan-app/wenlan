@@ -31,7 +31,8 @@ describe("latestPageChange", () => {
     expect(latestPageChange(revisions([...skipped, edit(2)]), t)).toMatchObject({ item: { version: 2 } });
     // A skipped version is not a change by whoever wrote it, and does not hide that you were the last to change the text.
     expect(latestPageChange(revisions([...skipped, own(2), edit(1)]), t)).toBeNull();
-    expect(latestPageChange(revisions([edit(3, { changed_sentences: null })]), t)).toMatchObject({ item: { version: 3 } });
+    // A count that is not known is not a text change.
+    for (const changed_sentences of [null, undefined]) expect(latestPageChange(revisions([edit(3, { changed_sentences })]), t), String(changed_sentences)).toBeNull();
   });
 
   it("names no teammate, and not you as one, before the member list is known", () => {
@@ -60,6 +61,13 @@ describe("latestPageChange", () => {
   it("waits while the history is behind the page", () => {
     expect(latestPageChange(revisions([edit(3)], [], 3), t, undefined, 3)).toMatchObject({ item: { version: 3 } });
     expect(latestPageChange(revisions([edit(2)], [], 2), t, undefined, 3)).toBeNull();
+  });
+
+  it("is the latest change up to the version on screen: one the history has beyond it is not on screen yet", () => {
+    const codex = edit(2, { agent: "codex" });
+    expect(latestPageChange(revisions([edit(3), codex, edit(1)], [], 3), t, undefined, 2)).toMatchObject({ item: { version: 2 }, name: "ChatGPT / Codex" });
+    expect(latestPageChange(revisions([own(3), codex], [], 3), t, undefined, 2)).toMatchObject({ item: { version: 2 } });
+    expect(latestPageChange(revisions([edit(3), codex], [], 3), t, undefined, 3)).toMatchObject({ item: { version: 3 }, name: "Claude Code" });
   });
 
   it("takes the writer of a history seed from its version's changelog entry, else shows nothing", () => {

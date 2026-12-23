@@ -7,8 +7,9 @@ import { historyRows, isTextChange } from "./historyItems";
 /** The latest edit that changed the page's text, and who made it, when it is certain that was not you: an AI
  *  tool, a teammate or Wenlan. `null` when no edit changed the text, when the latest one is yours or not clearly
  *  someone else's, when a teammate is named before the member list is known, or when the history is behind
- *  `version`, the page on screen. Only a writer known to write text counts: a rename, a link rewrite, a citation
- *  run or an unknown writer changes none. The page line and Recent both read this, so they cannot disagree. */
+ *  `version`, the page on screen; a change newer than `version` is not yet on screen and is passed over. Only a
+ *  writer known to write text counts: a rename, a link rewrite, a citation run or an unknown writer changes none.
+ *  The page line and Recent both read this, so they cannot disagree. */
 export function latestPageChange(
   revisions: Awaited<ReturnType<typeof getPageRevisions>> | undefined,
   t: TFunction, shares?: readonly SharedStatus[], version?: number,
@@ -16,7 +17,9 @@ export function latestPageChange(
   if (!revisions || (version !== undefined && revisions.current_version < version)) return null;
   const item = historyRows(revisions.history, revisions.entries)
     .filter((row): row is PageHistoryItem & { version: number } =>
-      (row.kind === "person_edit" || row.kind === "ai_edit") && row.version != null)
+      (row.kind === "person_edit" || row.kind === "ai_edit") && row.version != null
+      // A history ahead of the page on screen is not on screen yet: the latest change is the latest one it shows.
+      && (version === undefined || row.version <= version))
     // A history seed (`migration_87`) is not a writer: its version's changelog entry says who was.
     .map((row) => {
       const entry = row.edited_by?.startsWith("migration_")

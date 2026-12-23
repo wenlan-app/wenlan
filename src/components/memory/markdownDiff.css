@@ -17,18 +17,6 @@
   background: var(--mem-hover);
 }
 
-.markdown-diff-fold {
-  display: block;
-  margin: 0 0 0.75em;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--mem-text-tertiary);
-  font: inherit;
-  text-decoration: underline;
-  cursor: pointer;
-}
-
 .markdown-diff table {
   border-collapse: collapse;
   margin-bottom: 0.75em;

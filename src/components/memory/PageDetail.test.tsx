@@ -1816,7 +1816,7 @@ describe("new sidebar page change line", () => {
   const editedAt = Math.floor(Date.now() / 1000) - 60;
   const revisions = {
     page_id: "concept_abc", current_version: 3, user_edited: false, entries: [],
-    history: [{ kind: "ai_edit" as const, at: editedAt, version: 3, edited_by: "agent_refresh", agent: "Codex" }],
+    history: [{ kind: "ai_edit" as const, at: editedAt, version: 3, edited_by: "agent_refresh", agent: "Codex", changed_sentences: 1 }],
   };
   // The one key the sidebar reads the same history under.
   const REVISIONS_KEY = ["page-revisions", "concept_abc"];
@@ -1860,14 +1860,23 @@ describe("new sidebar page change line", () => {
     expect(screen.getByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
   });
 
+  it("states it on every visit, the second one included", async () => {
+    const first = setup();
+    expect(await screen.findByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
+    await waitFor(() => expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]));
+    first.unmount();
+    setup();
+    expect(await screen.findByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
+  });
+
   it("hides if the person's edit is the latest", async () => {
-    setup({ ...revisions, history: [{ kind: "person_edit" as const, at: editedAt + 1, version: 3, edited_by: "manual_edit", agent: "" }, { ...revisions.history[0], version: 2 }] });
+    setup({ ...revisions, history: [{ kind: "person_edit" as const, at: editedAt + 1, version: 3, edited_by: "manual_edit", agent: "", changed_sentences: 1 }, { ...revisions.history[0], version: 2 }] });
     await screen.findByRole("heading", { name: "libSQL Architecture" });
     expect(screen.queryByText(/Changed .*by/)).toBeNull();
   });
 
   it("hides when the person removed a saved rule in the app", async () => {
-    setup({ ...revisions, history: [{ kind: "ai_edit" as const, at: editedAt, version: 3, edited_by: "rule_save", agent: "wenlan-app" }] });
+    setup({ ...revisions, history: [{ kind: "ai_edit" as const, at: editedAt, version: 3, edited_by: "rule_save", agent: "wenlan-app", changed_sentences: 1 }] });
     await screen.findByRole("heading", { name: "libSQL Architecture" });
     expect(screen.queryByText(/Changed .*by/)).toBeNull();
   });
@@ -1930,7 +1939,7 @@ describe("new sidebar page change line", () => {
       expect(await screen.findByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
       expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]);
       // Another tool changes the page while it is open.
-      const newer = { kind: "ai_edit" as const, at: editedAt + 5, version: 4, edited_by: "agent_refresh", agent: "cursor" };
+      const newer = { kind: "ai_edit" as const, at: editedAt + 5, version: 4, edited_by: "agent_refresh", agent: "cursor", changed_sentences: 1 };
       vi.mocked(getPage).mockResolvedValue({ ...base!, version: 4 });
       client.setQueryData(REVISIONS_KEY, { ...revisions, current_version: 4, history: [newer, ...revisions.history] });
       await act(async () => { await client.refetchQueries({ queryKey: ["page", "concept_abc"] }); });
@@ -1978,37 +1987,16 @@ describe("new sidebar page change line", () => {
     expect(revisionsMock).toHaveBeenCalledTimes(1);
   });
 
-  it("compares the change with the version last opened in the main view", async () => {
-    markPageShown("private", "concept_abc", 1);
+  it("compares the change with the version just before it", async () => {
     const { getPageRevisions } = await import("../../lib/tauri");
-    const row = (version: number, text: string) => ({ kind: "ai_edit" as const, at: editedAt + version, version, edited_by: "agent_refresh", agent: "Codex", text });
-    const history = [row(3, "Three."), row(2, "Two."), row(1, "One.")];
+    const row = (version: number, text: string) => ({ kind: "ai_edit" as const, at: editedAt + version, version, edited_by: "agent_refresh", agent: "Codex", changed_sentences: 1, text });
+    const history = [row(3, "One. Two. Three."), row(2, "One. Two."), row(1, "One.")];
     (getPageRevisions as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ...revisions, history });
     const { user } = setup({ ...revisions, history: history.map(({ text: _text, ...rest }) => rest) });
     await user.click(await screen.findByRole("button", { name: "See what changed" }));
-    expect((await screen.findByTestId("history-change-text")).textContent).toContain("One.");
-  });
-
-  it("keeps comparing with the version opened before when the open is recorded again", async () => {
-    markPageShown("private", "concept_abc", 1);
-    const { getPageRevisions } = await import("../../lib/tauri");
-    const row = (version: number, text: string) => ({ kind: "ai_edit" as const, at: editedAt + version, version, edited_by: "agent_refresh", agent: "Codex", text });
-    const history = [row(3, "Three."), row(2, "Two."), row(1, "One.")];
-    (getPageRevisions as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ...revisions, history });
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(REVISIONS_KEY, { ...revisions, history: history.map(({ text: _text, ...rest }) => rest) });
-    const view = (state: "loading" | "ready") => (
-      <QueryClientProvider client={client}><ScopeProvider value={scope(null, state)}><PageDetail {...props} /></ScopeProvider></QueryClientProvider>
-    );
-    const user = userEvent.setup();
-    const { rerender } = render(view("ready"));
-    await waitFor(() => expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]));
-    // The lookup that says which library this is runs again: the page is recorded again, and the record is now version 3.
-    rerender(view("loading"));
-    rerender(view("ready"));
-    rerender(view("ready"));
-    await user.click(await screen.findByRole("button", { name: "See what changed" }));
-    expect((await screen.findByTestId("history-change-text")).textContent).toContain("One.");
+    const text = await screen.findByTestId("history-change-text");
+    expect(text.querySelector("ins")?.textContent).toContain("Three.");
+    expect(text.querySelector("ins")?.textContent).not.toContain("Two.");
   });
 
   it("records the version it loaded, not an older copy kept from an earlier visit", async () => {

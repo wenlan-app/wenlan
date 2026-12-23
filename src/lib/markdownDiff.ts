@@ -208,37 +208,6 @@ type Step =
   | { op: "ins"; block: Block }
   | { op: "change"; before: Block; after: Block };
 
-type FoldedStep = Step | { op: "fold" };
-
-/** Unchanged blocks kept beside a change, and how many more it takes to fold a run. */
-const FOLD_CONTEXT = 1;
-const FOLD_MIN = 3;
-
-/** A link or footnote definition, at any depth (in a quote or a list). A text with one is never folded: each piece is shown on its own, and the links that use it would read as plain text. */
-const DEFINITION = /^[\s>*+\-\d.)]*\[[^\]]+\]:/m;
-const foldable = (step: Step) => step.op === "same";
-
-/** A run of unchanged blocks keeps one block of context beside each change; what is left, when it is three blocks or more, becomes one `fold`. */
-function foldSteps(steps: Step[]): FoldedStep[] {
-  if (steps.every((step) => step.op === "same")) return steps;
-  const out: FoldedStep[] = [];
-  let i = 0;
-  while (i < steps.length) {
-    if (!foldable(steps[i])) {
-      out.push(steps[i++]);
-      continue;
-    }
-    let end = i;
-    while (end < steps.length && foldable(steps[end])) end++;
-    const head = i === 0 ? 0 : FOLD_CONTEXT;
-    const tail = end === steps.length ? 0 : FOLD_CONTEXT;
-    if (end - i - head - tail < FOLD_MIN) out.push(...steps.slice(i, end));
-    else out.push(...steps.slice(i, i + head), { op: "fold" }, ...steps.slice(end - tail, end));
-    i = end;
-  }
-  return out;
-}
-
 /** Block steps in reading order: unchanged, removed, added, or reworded. */
 export function blockSteps(before: string, after: string): Step[] {
   const a = splitBlocks(before);
@@ -384,12 +353,7 @@ function tableDiff(before: Block | null, after: Block | null, side: Side): strin
     return rows.map((row) => (isSeparatorRow(row) ? row : markRow(row, open, close))).join("\n");
   }
   const head = (rows: string[]) => (rows.length > 1 && isSeparatorRow(rows[1]) ? rows.slice(0, 2) : rows.slice(0, 1));
-  const [oldHead, newHead] = [head(oldRows), head(newRows)];
-  // A changed header marks its cells; one with other columns shows its side whole.
-  const [was, now] = [oldHead[0], newHead[0]];
-  const headRow = was.trim() === now.trim() ? (side === "before" ? was : now)
-    : cellDiff(was, now, side) ?? (side === "before" ? markRow(was, DEL_OPEN, DEL_CLOSE) : markRow(now, INS_OPEN, INS_CLOSE));
-  const header = [headRow, ...(side === "before" ? oldHead : newHead).slice(1)];
+  const header = side === "before" ? head(oldRows) : head(newRows);
   const oldBody = oldRows.slice(head(oldRows).length);
   const newBody = newRows.slice(head(newRows).length);
   const pairs = lcsPairs(oldBody, newBody, (x, y) => x.trim() === y.trim());
@@ -453,8 +417,8 @@ function renderChange(before: Block, after: Block, side: Side): string {
   }
 }
 
-/** Markdown for some steps of a diff, in reading order. `first` is whether they begin the text. */
-function renderSteps(steps: Step[], side: Side, first: boolean): string {
+/** Markdown for one view of the diff: both sides marked, or one side alone. */
+export function markdownDiff(before: string, after: string, side: Side): string {
   const out: string[] = [];
   let previous: Block | null = null;
   const emit = (block: Block, markdown: string) => {
@@ -467,10 +431,10 @@ function renderSteps(steps: Step[], side: Side, first: boolean): string {
     out.push(markdown);
     previous = block;
   };
-  steps.forEach((step, index) => {
+  blockSteps(before, after).forEach((step, index) => {
     // An unchanged leading `# Title` repeats the title the dialog already
     // shows above the diff; a renamed one stays, marked.
-    if (first && index === 0 && step.op === "same" && step.block.kind === "heading" && step.block.prefix.trim() === "#")
+    if (index === 0 && step.op === "same" && step.block.kind === "heading" && step.block.prefix.trim() === "#")
       return;
     if (step.op === "same") emit(step.block, step.block.raw);
     else if (step.op === "del") {
@@ -480,22 +444,6 @@ function renderSteps(steps: Step[], side: Side, first: boolean): string {
     } else emit(side === "before" ? step.before : step.after, renderChange(step.before, step.after, side));
   });
   return out.join("");
-}
-
-/** Markdown for one view of the diff: both sides marked, or one side alone. */
-export function markdownDiff(before: string, after: string, side: Side): string {
-  return renderSteps(blockSteps(before, after), side, true);
-}
-
-/** The same, in the pieces between long unchanged runs: a view puts a control of its own where each run was. One piece when nothing folds. */
-export function markdownDiffFolded(before: string, after: string, side: Side): string[] {
-  const steps = blockSteps(before, after);
-  const pieces: Step[][] = [[]];
-  for (const step of DEFINITION.test(before) || DEFINITION.test(after) ? steps : foldSteps(steps)) {
-    if (step.op === "fold") pieces.push([]);
-    else pieces[pieces.length - 1].push(step);
-  }
-  return pieces.map((piece, index) => renderSteps(piece, side, index === 0));
 }
 
 interface HastLike {

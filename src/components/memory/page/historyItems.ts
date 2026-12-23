@@ -16,10 +16,10 @@ const TEXT_WRITERS = new Set([
 ]);
 const TEXT_WRITER_PREFIX = /^(shared[_-](person|ai):|ai:|tool:|migration_)/;
 
-/** Whether a version changed the page's text: written by a writer known to write text, and not a refresh that left it as it was. */
+/** Whether a version changed the page's text: written by a writer known to write text, with a count of changed sentences above zero. An unknown count is not a text change. */
 export function isTextChange(version: { edited_by?: string | null; changed_sentences?: number | null }): boolean {
   const writer = version.edited_by ?? "";
-  return (TEXT_WRITERS.has(writer) || TEXT_WRITER_PREFIX.test(writer)) && version.changed_sentences !== 0;
+  return (TEXT_WRITERS.has(writer) || TEXT_WRITER_PREFIX.test(writer)) && (version.changed_sentences ?? 0) > 0;
 }
 
 /** Who archived or restored a page, as a name for a sentence: a member,

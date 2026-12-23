@@ -13,13 +13,13 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
 }));
 
 const NOW = Math.floor(Date.now() / 1000);
-const aiEdit = (version: number, over: Partial<PageHistoryItem> = {}): PageHistoryItem => ({ kind: "ai_edit", at: NOW - 100 + version, version, edited_by: "agent_refresh", agent: "codex", ...over });
-const ownEdit: PageHistoryItem = { kind: "person_edit", at: NOW - 97, version: 3, edited_by: "manual_edit", agent: "" };
+const aiEdit = (version: number, over: Partial<PageHistoryItem> = {}): PageHistoryItem => ({ kind: "ai_edit", at: NOW - 100 + version, version, edited_by: "agent_refresh", agent: "codex", changed_sentences: 1, ...over });
+const ownEdit: PageHistoryItem = { kind: "person_edit", at: NOW - 97, version: 3, edited_by: "manual_edit", agent: "", changed_sentences: 1 };
 const revisions = (history: PageHistoryItem[]) => ({ page_id: "p", current_version: history[0].version ?? 0, user_edited: false, entries: [], history });
 let client: QueryClient;
-const line = (history: PageHistoryItem[], since?: number) => (
+const line = (history: PageHistoryItem[], version = history[0].version ?? 0) => (
   <QueryClientProvider client={client}>
-    <PageChangedLine pageId="p" revisions={revisions(history)} version={history[0].version ?? 0} since={since} />
+    <PageChangedLine pageId="p" revisions={revisions(history)} version={version} />
   </QueryClientProvider>
 );
 
@@ -38,13 +38,19 @@ describe("PageChangedLine", () => {
     expect(screen.getByText(/^Changed 3d ago by ChatGPT \/ Codex/)).toBeVisible();
   });
 
-  it("is a fact about the page: showing it records nothing, and recording the page as opened does not clear it", () => {
+  it("is a fact about the page: showing it records nothing, and the page opened again shows it again", () => {
     markPageShown("private", "p", 1);
-    const { rerender } = render(line([aiEdit(2)]));
+    const { unmount } = render(line([aiEdit(2)]));
     expect(readLastLooked("private").pages).toEqual([["p", 1]]);
+    unmount();
     markPageShown("private", "p", 2);
-    rerender(line([aiEdit(2)]));
+    render(line([aiEdit(2)]));
     expect(screen.getByText(/^Changed today by/)).toBeVisible();
+  });
+
+  it("is the latest change up to the version on screen, not a newer row of the history", () => {
+    render(line([aiEdit(3, { agent: "claude-code" }), aiEdit(2)], 2));
+    expect(screen.getByText(/^Changed today by ChatGPT \/ Codex/)).toBeVisible();
   });
 
   it("is not there when your own edit is the latest, or when it is not clear who made the change", () => {
@@ -67,15 +73,14 @@ describe("PageChangedLine", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("compares the change with the version last opened", async () => {
+  it("compares the change with the version just before it", async () => {
     const { getPageRevisions } = await import("../../../lib/tauri");
-    const texts = [aiEdit(4, { text: "Four." }), aiEdit(3, { text: "Three." }), aiEdit(2, { text: "Two." })];
-    for (const [since, before] of [[2, "Two."], [undefined, "Three."]] as const) {
-      vi.mocked(getPageRevisions).mockResolvedValueOnce({ page_id: "p", current_version: 4, user_edited: false, entries: [], history: texts });
-      const { unmount } = render(line([aiEdit(4), aiEdit(3), aiEdit(2)], since));
-      await userEvent.setup().click(screen.getByRole("button", { name: "See what changed" }));
-      expect((await screen.findByTestId("history-change-text")).textContent, String(since)).toContain(before);
-      unmount();
-    }
+    const texts = [aiEdit(4, { text: "One. Two. Three. Four." }), aiEdit(3, { text: "One. Two. Three." }), aiEdit(2, { text: "One. Two." })];
+    vi.mocked(getPageRevisions).mockResolvedValueOnce({ page_id: "p", current_version: 4, user_edited: false, entries: [], history: texts });
+    render(line([aiEdit(4), aiEdit(3), aiEdit(2)]));
+    await userEvent.setup().click(screen.getByRole("button", { name: "See what changed" }));
+    const text = await screen.findByTestId("history-change-text");
+    expect(text.querySelector("ins")?.textContent).toContain("Four.");
+    expect(text.querySelector("ins")?.textContent).not.toContain("Three.");
   });
 });
