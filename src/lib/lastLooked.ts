@@ -17,10 +17,18 @@ export function pageLastShown(side: string, id: string): number | undefined {
 
 const listeners = new Set<() => void>();
 
-/** Calls `listener` after any record changes, so what shows it follows the store. */
+/** Calls `listener` after any record changes, here or in another tab, so what shows it follows the store. */
 export function subscribeLastLooked(listener: () => void): () => void {
   listeners.add(listener);
-  return () => { listeners.delete(listener); };
+  // A null key is the whole store being cleared.
+  const elsewhere = (event: StorageEvent) => {
+    if (event.key === null || event.key.startsWith(LAST_LOOKED_STORAGE_PREFIX)) listener();
+  };
+  window.addEventListener("storage", elsewhere);
+  return () => {
+    listeners.delete(listener);
+    window.removeEventListener("storage", elsewhere);
+  };
 }
 
 export function markPageShown(side: string, id: string, version: number): void {

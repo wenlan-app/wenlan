@@ -802,7 +802,7 @@ export default function PageDetail({
   // The AI's proposals for the person's sentences (UX-WHO-2). A proposal
   // does not change the page, so look again now and then, and sooner on a
   // locked page where every AI change waits here.
-  const { data: pageSentences } = useQuery({
+  const { data: pageSentences, refetch: refetchSentences } = useQuery({
     queryKey: ["page-sentences", pageId],
     queryFn: () => getPageSentences(pageId),
     enabled: !!pageId && !exampleWiki,
@@ -833,6 +833,13 @@ export default function PageDetail({
       void refetchRevisions();
     }
   }, [canonicalVersion, revisionsVersion, refetchRevisions]);
+  // And the sentences, so a citation a tool just added is described at once.
+  const sentencesVersion = pageSentences?.version;
+  useEffect(() => {
+    if (canonicalVersion != null && sentencesVersion != null && sentencesVersion < canonicalVersion) {
+      void refetchSentences();
+    }
+  }, [canonicalVersion, sentencesVersion, refetchSentences]);
 
   const outboundTargetByLabel = useMemo(() => {
     const map = new Map<string, { id: string; title?: string | null }>();

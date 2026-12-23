@@ -33,6 +33,8 @@ function renderChanges(member?: "read" | "write") {
 }
 
 beforeEach(async () => {
+  // Members are read by name, as with the old sidebar; the last block turns the new one on.
+  setExperiment("new-sidebar", false);
   await i18n.changeLanguage("en");
   onOpenPage.mockReset();
   vi.mocked(listRecentChanges).mockReset().mockResolvedValue([

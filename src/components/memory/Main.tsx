@@ -133,6 +133,7 @@ import { folderScope, inventoryFolderPath, pageFolderPath } from "./pages/pageIn
 import { FindSkillsView } from "./skills/FindSkillsView";
 import { useSavedRulesPageIds } from "./skills/useSavedRulesPages";
 import { isWebBuild } from "../../web/runtime";
+import { isTeamMemberMode } from "../../web/team";
 import { useTeamAccess } from "../../web/teamAccess";
 
 interface MainProps {
@@ -280,7 +281,9 @@ export default function Main({
     setSecondaryOpen(present);
     if (!present) { focusedGroup.current = "primary"; setActiveNoteGroupId("primary"); }
   }, []);
-  const [newSidebarOn] = useExperiment("new-sidebar");
+  // A team member's browser keeps the old sidebar, so nothing here may follow the new one.
+  const [newSidebarChoice] = useExperiment("new-sidebar");
+  const newSidebarOn = newSidebarChoice && !isTeamMemberMode();
   // The right group takes its whole strip with it when its last tab closes, so
   // focus it held falls to the page body: with the new sidebar it goes to the
   // group that stays. Off, it stays where it fell, as before.

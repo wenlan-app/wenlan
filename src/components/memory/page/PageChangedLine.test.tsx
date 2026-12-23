@@ -76,6 +76,18 @@ describe("PageChangedLine", () => {
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
+  it("compares with the version just before the change, though the clock that wrote it is behind", async () => {
+    const { getPageRevisions } = await import("../../../lib/tauri");
+    // Version 4 carries a time days earlier than the versions before it.
+    const behind = { at: NOW - 3 * 86400 };
+    const texts = [aiEdit(3, { text: "One. Two. Three." }), aiEdit(2, { text: "One. Two." }), aiEdit(4, { ...behind, text: "One. Two. Three. Four." })];
+    vi.mocked(getPageRevisions).mockResolvedValueOnce({ page_id: "p", current_version: 4, user_edited: false, entries: [], history: texts });
+    render(line([aiEdit(4, behind), aiEdit(3), aiEdit(2)], 4, 3));
+    await userEvent.setup().click(screen.getByRole("button", { name: "See what changed" }));
+    const text = await screen.findByTestId("history-change-text");
+    expect(text.querySelector('[data-page-change="changed"]')?.textContent).toBe("ChangedOne. Two. Three.Added:  Four.");
+  });
+
   it("compares the change with the version just before it", async () => {
     const { getPageRevisions } = await import("../../../lib/tauri");
     const texts = [aiEdit(4, { text: "One. Two. Three. Four." }), aiEdit(3, { text: "One. Two. Three." }), aiEdit(2, { text: "One. Two." })];

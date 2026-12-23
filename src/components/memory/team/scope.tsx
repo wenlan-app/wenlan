@@ -65,7 +65,8 @@ export function useScopeState(): ScopeState {
   // With the new sidebar, each query keeps its latest good answer: a reset or
   // a failed refetch later never sends a screen back to waiting, nor back to
   // an older answer. Off, the window reads each query as it stands.
-  const [newSidebar] = useExperiment("new-sidebar");
+  const [newSidebarChosen] = useExperiment("new-sidebar");
+  const newSidebar = newSidebarChosen && !isTeamMemberMode();
   const latest = useRef<{ shares?: typeof shares.data; status?: typeof status.data; memberships?: typeof memberships.data }>({});
   if (shares.data !== undefined) latest.current.shares = shares.data;
   if (status.data !== undefined) latest.current.status = status.data;

@@ -60,6 +60,7 @@ describe("cloudName", () => {
 
 describe("historyItemLabel", () => {
   it("names the member behind a change taken from a shared folder, with the new sidebar off as on main", () => {
+    setExperiment("new-sidebar", false);
     const item = { kind: "person_edit" as const, at: 1, version: 4, edited_by: "shared_person:yl" };
     expect(historyItemLabel(t, item, shares)).toBe("Yiling");
     expect(historyItemLabel(t, { ...item, edited_by: "shared_ai:yl" }, shares)).toBe("Yiling's AI tool");

@@ -230,6 +230,24 @@ describe("NoteTabs", () => {
     }
   });
 
+  it("in a team member's browser closes tabs as before, though the new sidebar is on", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    window.history.pushState({}, "", "/app");
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    const user = userEvent.setup();
+    try {
+      const { props, rerender } = renderTabs({ tabs: [tabs[0]], onHome: vi.fn(), onCreate: undefined });
+      screen.getByRole("button", { name: "Close First page" }).focus();
+      await user.keyboard("{Enter}");
+      rerender(<NoteTabs {...props} tabs={[]} activeKey={undefined} />);
+      expect(screen.getByRole("button", { name: "Home" })).not.toHaveFocus();
+    } finally {
+      vi.unstubAllGlobals();
+      window.history.pushState({}, "", "/");
+      localStorage.removeItem("wenlan-experiment-new-sidebar");
+    }
+  });
+
   it("with the new sidebar off, leaves focus where it falls when the last tab closes and there is no New page, as before", async () => {
     const user = userEvent.setup();
     const content = document.createElement("div");

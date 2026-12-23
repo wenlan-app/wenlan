@@ -77,8 +77,7 @@ beforeEach(() => {
   tauriMocks.getPageSentences.mockResolvedValue(sentences([PROPOSAL]));
 });
 
-function renderPage() {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+function renderPage(client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
     <QueryClientProvider client={client}>
       <PageDetail pageId={PAGE.id} initialMode="edit" onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} />
@@ -127,6 +126,18 @@ describe("PageDetail sentence proposals", () => {
     await waitFor(() => expect(view.dom.querySelector("[data-testid=sentence-proposal]")).toBeNull());
     expect(view.state.doc.toString()).toContain("It names a noun.");
     expect(tauriMocks.updatePage).not.toHaveBeenCalled();
+  });
+
+  it("reads the sentences again when the page's version moves on, so a citation just added is described at once", async () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderPage(client);
+    await proposal();
+    expect(tauriMocks.getPageSentences).toHaveBeenCalledTimes(1);
+
+    tauriMocks.getPage.mockResolvedValue({ ...PAGE, version: 4 });
+    tauriMocks.getPageSentences.mockResolvedValue({ ...sentences([PROPOSAL]), version: 4 });
+    await client.invalidateQueries({ queryKey: ["page", PAGE.id] });
+    await waitFor(() => expect(tauriMocks.getPageSentences).toHaveBeenCalledTimes(2));
   });
 
   it("says so when accepting fails, and keeps the proposal", async () => {

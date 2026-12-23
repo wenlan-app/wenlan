@@ -55,11 +55,6 @@ function shown(name: Experiment): boolean {
   return loadedNewSidebar;
 }
 
-/** Whether an experiment is on in this running app, for code outside React; the new sidebar as it loaded. */
-export function experimentShown(name: Experiment): boolean {
-  return shown(name);
-}
-
 /** Whether an experiment is on in this running app, and a way to switch it. Off by default. */
 export function useExperiment(name: Experiment): [boolean, (on: boolean) => void] {
   const on = useSyncExternalStore(subscribe, () => shown(name), () => false);
@@ -72,4 +67,9 @@ export function useExperimentChoice(name: Experiment): [boolean, (on: boolean) =
   const on = useSyncExternalStore(subscribe, () => read(name), () => false);
   const set = useCallback((next: boolean) => setExperiment(name, next), [name]);
   return [on, set];
+}
+
+/** Whether an experiment is on in this running app, for code outside React; the new sidebar as it loaded. */
+export function experimentShown(name: Experiment): boolean {
+  return shown(name);
 }
