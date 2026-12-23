@@ -2158,6 +2158,7 @@ describe("Main search", () => {
   });
 
   it("shows recent pages in an empty search and opens the selected page", async () => {
+    vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" ? [activePage(draftPage("page-recent", "Research pages", ""), 2)] : []);
     localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({
       version: 1,
       entries: [{ id: "page-recent", title: "Research pages", visitedAt: Date.now() }],
@@ -2190,28 +2191,36 @@ describe("Main search", () => {
     expect(screen.queryByRole("button", { name: "Open Page: Private 0" })).not.toBeInTheDocument();
   });
 
-  it("keeps Private recent pages in desktop Search with a team selected and the experiment off", async () => {
+  it("fills desktop Search recents from the team side with the experiment off, past newer Private Spaces and an older Private page", async () => {
     const team = { key: "team:t1", hosted: false, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
     testScope.value = {
       teams: [team], team, setScope: vi.fn(), teamSpaces: new Set(["Team Space"]),
       inScope: (spaceName) => spaceName === "Team Space", teamWritable: [],
     };
-    const privatePage = { ...activePage(draftPage("private-page", "Private notes", ""), 2), space: "Private Space" };
-    const teamPage = { ...activePage(draftPage("team-page", "Team notes", ""), 2), space: "Team Space" };
-    vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" ? [privatePage, teamPage] : []);
+    const privateSpaces = Array.from({ length: 6 }, (_, i) => space(`private-space-${i}`, `Private Space ${i}`));
+    listSpacesMock.mockResolvedValue(privateSpaces);
+    const privatePage = { ...activePage(draftPage("private-page", "Private notes", ""), 2), space: "Private Space 0" };
+    const teamPages = Array.from({ length: 6 }, (_, i) => ({ ...activePage(draftPage(`team-${i}`, `Team ${i}`, ""), 2), space: "Team Space" }));
+    vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" ? [privatePage, ...teamPages] : []);
+    localStorage.setItem(RECENT_SPACES_STORAGE_KEY, JSON.stringify({
+      version: 1,
+      entries: privateSpaces.map((privateSpace, i) => ({ id: privateSpace.id, name: privateSpace.name, visitedAt: Date.now() - i })),
+    }));
     localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({
       version: 1,
       entries: [
-        { id: "private-page", title: "Private notes", visitedAt: Date.now() },
-        { id: "team-page", title: "Team notes", visitedAt: Date.now() - 1 },
+        { id: "private-page", title: "Private notes", visitedAt: Date.now() - 10 },
+        ...teamPages.map((page, i) => ({ id: page.id, title: page.title, visitedAt: Date.now() - 20 - i })),
       ],
     }));
     const user = userEvent.setup();
     renderMain();
     await user.click(screen.getByRole("button", { name: "Search" }));
 
-    expect(await screen.findByRole("button", { name: "Open Page: Team notes" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Open Page: Private notes" })).toBeInTheDocument();
+    const recent = within(await screen.findByRole("region", { name: "Recently opened" }));
+    await waitFor(() => expect(recent.getAllByRole("button")).toHaveLength(6));
+    teamPages.forEach((page) => expect(recent.getByRole("button", { name: `Open Page: ${page.title}` })).toBeInTheDocument());
+    expect(recent.queryByRole("button", { name: "Open Page: Private notes" })).not.toBeInTheDocument();
   });
 
   it("filters recent pages to the selected side in desktop Search when the experiment is on", async () => {

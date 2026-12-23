@@ -1143,7 +1143,6 @@ export default function Main({
   const pagesOnSide = scopeBlocked(scope) ? [] : inventoryPages;
   // Search follows the side shown. A team's side finds only the team's
   // pages: conversations, sources, topics and things are the person's own.
-  const split = scope.teams.length > 0;
   const onTeamSide = Boolean(teamSide);
   const sourceResults = onTeamSide || web ? [] : results.filter((result) => searchResultTarget(result).kind === "file");
 
@@ -1194,11 +1193,10 @@ export default function Main({
   const joinedSearch = useJoinedTeamLibrary({ enabled: newSidebarOn && !!teamSide && !teamSide.hosted && debouncedQuery.trim().length > 0 });
   const joinedResults = !newSidebarOn ? [] : shownJoinedTeamPages(joinedSearch.data, teamSide)
     .filter(({ page }) => matchesAllWords(page.title, debouncedQuery));
-  const filterRecentBySide = newSidebarOn && !teamAccess.member;
-  const pageIdsOnSide = new Set(pagesOnSide.filter((page) => !filterRecentBySide || scope.inScope(page.space)).map((page) => page.id));
-  const recentOnSide = (split || filterRecentBySide
-    ? recentSearchItems.filter((item) => item.kind === "space" ? scope.inScope(item.title) : pageIdsOnSide.has(item.id))
-    : recentSearchItems).slice(0, 6);
+  const pageIdsOnSide = new Set(pagesOnSide.filter((page) => scope.inScope(page.space)).map((page) => page.id));
+  const recentOnSide = recentSearchItems
+    .filter((item) => item.kind === "space" ? scope.inScope(item.title) : pageIdsOnSide.has(item.id))
+    .slice(0, 6);
 
   const searchLoading = !!displayedSearchQuery.trim() && (
     displayedSearchQuery !== debouncedQuery || memorySearchLoading || entitySearchLoading || conceptSearchLoading || (newSidebarOn && !!teamSide && !teamSide.hosted && joinedSearch.isPending)
