@@ -249,7 +249,7 @@ describe("pageChangeSegments", () => {
     expect(before).toHaveLength(10_505);
     const segments = pageChangeSegments(page(...before), page(...after));
     expect(versions(segments)).toEqual({ before, after });
-    expect(segments[0]).toEqual({ kind: "removed", block: { source: "left", display: "rendered" } });
+    expect(segments[0]).toEqual({ kind: "removed", block: { source: "left", display: "rendered", type: "paragraph" } });
     expect(segments.filter((segment) => segment.kind === "unchanged").length).toBeGreaterThan(0);
   });
 

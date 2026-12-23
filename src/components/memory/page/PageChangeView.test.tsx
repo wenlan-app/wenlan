@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { i18n } from "../../../i18n";
+import ContentRenderer from "../ContentRenderer";
 import { PageChangeView } from "./PageChangeView";
+
+const mermaid = vi.hoisted(() => ({ drawn: [] as string[] }));
+vi.mock("../MermaidDiagram", () => ({
+  default: ({ source }: { source: string }) => {
+    mermaid.drawn.push(source);
+    return null;
+  },
+}));
 
 const blocks = (...parts: string[]) => parts.join("\n\n");
 const marked = (container: HTMLElement, kind: string) =>
@@ -12,6 +21,7 @@ const marked = (container: HTMLElement, kind: string) =>
 describe("PageChangeView", () => {
   afterEach(async () => {
     await i18n.changeLanguage("en");
+    mermaid.drawn.length = 0;
   });
 
   it("folds three unchanged blocks behind a button the keyboard can open", async () => {
@@ -19,8 +29,10 @@ describe("PageChangeView", () => {
     const fold = screen.getByRole("button", { name: "Show 3 unchanged parts" });
     expect(fold.getAttribute("aria-expanded")).toBe("false");
     expect(screen.queryByText("Alpha.")).toBeNull();
-    fold.focus();
-    await userEvent.setup().keyboard("{Enter}");
+    const user = userEvent.setup();
+    await user.tab();
+    expect(document.activeElement).toBe(fold);
+    await user.keyboard("{Enter}");
     expect(fold.getAttribute("aria-expanded")).toBe("true");
     expect(fold.textContent).toBe("Hide unchanged parts");
     expect(screen.getByText("Alpha.")).toBeTruthy();
@@ -34,16 +46,83 @@ describe("PageChangeView", () => {
     expect(screen.getByText("Beta.")).toBeTruthy();
   });
 
-  it("shows a changed heading formatted: the old one struck and marked removed, the new one marked added", () => {
+  it("shows a changed heading as one heading with the changed word marked", () => {
     const { container } = render(<PageChangeView before={blocks("# Plan", "Keep.")} after={blocks("# Plans", "Keep.")} />);
-    const [removed] = marked(container, "removed");
-    const [added] = marked(container, "added");
-    expect(within(removed).getByRole("heading", { name: "Plan" })).toBeTruthy();
-    expect(within(added).getByRole("heading", { name: "Plans" })).toBeTruthy();
-    expect(removed.textContent?.startsWith("Removed")).toBe(true);
-    expect(added.textContent?.startsWith("Added")).toBe(true);
-    // Two formatted blocks are never word-diffed into each other.
-    expect(container.querySelector("ins, del")).toBeNull();
+    const [changed] = marked(container, "changed");
+    const heading = within(changed).getByRole("heading", { level: 1 });
+    expect(heading.querySelector("del")?.textContent).toBe("Removed: Plan");
+    expect(heading.querySelector("ins")?.textContent).toBe("Added: Plans");
+    expect(marked(container, "removed")).toHaveLength(0);
+  });
+
+  it("marks only the changed words of a one-sentence edit and keeps its formatting", () => {
+    const { container } = render(<PageChangeView
+      before={blocks("Intro.", "Tram **28** runs until 10 pm on *weekdays*.", "Outro.")}
+      after={blocks("Intro.", "Tram **28** runs until 11 pm on *weekdays*.", "Outro.")}
+    />);
+    const [changed] = marked(container, "changed");
+    const paragraph = changed.querySelector(".page-change__body p");
+    expect(paragraph?.querySelector("strong")?.textContent).toBe("28");
+    expect(paragraph?.querySelector("em")?.textContent).toBe("weekdays");
+    expect(Array.from(changed.querySelectorAll("del, ins"), (mark) => mark.textContent)).toEqual(["Removed: 10", "Added: 11"]);
+    expect(paragraph?.textContent).not.toContain("**");
+  });
+
+  it("marks a change to formatting alone, such as a word made bold", () => {
+    const { container } = render(<PageChangeView before={blocks("Intro.", "Book ahead.")} after={blocks("Intro.", "Book **ahead**.")} />);
+    const [changed] = marked(container, "changed");
+    expect(changed.querySelector("ins strong")?.textContent).toBe("ahead");
+    expect(changed.querySelector("del")?.textContent).toBe("Removed: ahead.");
+  });
+
+  it("word-diffs a changed list item as written", () => {
+    const { container } = render(<PageChangeView before={blocks("Intro.", "- Ramiro\n- Time Out Market")} after={blocks("Intro.", "- Ramiro\n- Time Out Market, go early")} />);
+    const [changed] = marked(container, "changed");
+    expect(Array.from(changed.querySelectorAll("del, ins"), (mark) => mark.textContent)).toEqual(["Removed: Market", "Added: Market, go early"]);
+    expect(changed.querySelector(".page-change__source")?.textContent?.startsWith("- Ramiro\n- Time Out ")).toBe(true);
+  });
+
+  it("shows both sides of a changed quote, or of a paragraph that became a heading", () => {
+    for (const [was, now] of [["> Keep left.", "> Keep right."], ["Getting around", "## Getting around"]]) {
+      const { container, unmount } = render(<PageChangeView before={blocks("Intro.", was)} after={blocks("Intro.", now)} />);
+      expect(marked(container, "changed")).toHaveLength(0);
+      expect(marked(container, "removed")).toHaveLength(1);
+      expect(marked(container, "added")).toHaveLength(1);
+      unmount();
+    }
+  });
+
+  it("keeps each side's own spacing in a word diff that also changed indentation", () => {
+    const before = "```\nif ready:\n    run(old)\n```";
+    const after = "```\nif ready:\nrun(new)\n```";
+    const { container } = render(<PageChangeView before={blocks("Intro.", before)} after={blocks("Intro.", after)} />);
+    const [changed] = marked(container, "changed");
+    const words = Array.from(changed.querySelector(".page-change__source")?.children ?? []).map((part) => ({
+      tag: part.tagName,
+      text: (part.textContent ?? "").replace(/^(Removed|Added): /, ""),
+    }));
+    const side = (skip: string) => words.filter((word) => word.tag !== skip).map((word) => word.text).join("");
+    expect(side("INS")).toBe(before);
+    expect(side("DEL")).toBe(after);
+    // The indentation that left is marked removed, not shown as if it stayed.
+    expect(words.find((word) => word.tag === "DEL")?.text).toContain("    run(old)");
+    expect(words.find((word) => word.tag === "INS")?.text).toMatch(/^run\(new\)/);
+  });
+
+  it("shows a diagram and an image as text, never drawing or loading them", () => {
+    const diagram = "```mermaid\ngraph TD\n  A[\"<img src=https://example.com/x.png>\"] --> B\n```";
+    render(<ContentRenderer content={diagram} variant="detail" preserveMarkdown allowImages={false} />);
+    // The page view does draw it, so the spy can see a diagram drawn.
+    expect(mermaid.drawn).toHaveLength(1);
+    mermaid.drawn.length = 0;
+    const { container } = render(<PageChangeView
+      before={blocks(diagram, "![Map of the trams](https://example.com/map.png)", "Old end.")}
+      after={blocks(diagram, "![Map of the trams](https://example.com/map.png)", "New end.")}
+    />);
+    expect(mermaid.drawn).toEqual([]);
+    expect(container.querySelector(".page-change pre")?.textContent).toContain("graph TD");
+    expect(container.querySelector(".page-change img")).toBeNull();
+    expect(screen.getByText("Map of the trams")).toBeTruthy();
   });
 
   it("word-diffs one removed and one added table between unchanged text, with the marks spoken", () => {

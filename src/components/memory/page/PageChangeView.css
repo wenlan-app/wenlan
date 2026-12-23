@@ -79,18 +79,21 @@
   overflow-wrap: anywhere;
 }
 
-.page-change__source ins,
-.page-change__source del {
+.page-change__words ins,
+.page-change__words del {
+  /* No padding: a marked run of spaces keeps the width it has in the text, so code stays aligned. */
   border-radius: var(--mem-r-3);
-  padding: 0 2px;
 }
 
-.page-change__source ins {
+/* Added words are underlined and removed words struck, so the marks read without color too. */
+.page-change__words ins {
   background: color-mix(in srgb, var(--mem-signal-leaf) 26%, transparent);
-  text-decoration: none;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
 }
 
-.page-change__source del {
+.page-change__words del {
   background: color-mix(in srgb, var(--mem-signal-clay) 24%, transparent);
 }
 

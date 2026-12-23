@@ -26,6 +26,8 @@ export type BlockDisplay = "rendered" | "fallback";
 export interface ChangedBlock {
   source: string;
   display: BlockDisplay;
+  /** The Markdown kind of block, such as `paragraph` or `table`; `page` for the whole page shown as one. */
+  type: string;
 }
 
 export type PageChangeSegment =
@@ -83,7 +85,7 @@ function splitPage(markdown: string): ChangedBlock[] | null {
       // Blocks that overlap can't be told apart cleanly.
       if (from < previousEnd) return null;
       previousEnd = end;
-      blocks.push({ source: text.slice(from, end), display: renders(node) ? "rendered" : "fallback" });
+      blocks.push({ source: text.slice(from, end), display: renders(node) ? "rendered" : "fallback", type: node.type });
     }
   } catch {
     // Very deep nesting can overflow the parser; show the whole page as text.
@@ -146,7 +148,7 @@ export function pageChangeSegments(before: string, after: string): PageChangeSeg
   // missed (such as an extra blank line) shows as the whole page on both sides.
   if (!segments || (normalize(before) !== normalize(after) && segments.every((s) => s.kind === "unchanged"))) {
     const whole = (kind: "removed" | "added", text: string): PageChangeSegment[] =>
-      normalize(text).trim() ? [{ kind, block: { source: normalize(text), display: "fallback" } }] : [];
+      normalize(text).trim() ? [{ kind, block: { source: normalize(text), display: "fallback", type: "page" } }] : [];
     return [...whole("removed", before), ...whole("added", after)];
   }
   return segments;

@@ -81,7 +81,7 @@ describe("PageChangedLine", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "See what changed" }));
     const text = await screen.findByTestId("history-change-text");
     // Against version 3, not version 2: the text it replaced already ended at Three.
-    expect(text.querySelector('[data-page-change="removed"]')?.textContent).toBe("RemovedOne. Two. Three.");
-    expect(text.querySelector('[data-page-change="added"]')?.textContent).toBe("AddedOne. Two. Three. Four.");
+    // Against version 3, not version 1: only "Four." arrived.
+    expect(text.querySelector('[data-page-change="changed"]')?.textContent).toBe("ChangedOne. Two. Three.Added:  Four.");
   });
 });

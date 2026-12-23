@@ -90,8 +90,10 @@ describe("page history", () => {
     await user.click(screen.getByRole("button", { name: /See what changed: .*Lisbon trams/ }));
     const dialog = await screen.findByRole("dialog");
     const text = await within(dialog).findByTestId("history-change-text");
-    expect(text.querySelector('[data-page-change="removed"]')?.textContent).toBe("RemovedTram 28 runs until 10 pm.");
-    expect(text.querySelector('[data-page-change="added"]')?.textContent).toBe("AddedTram 28 runs until 11 pm.");
+    // A one-sentence edit shows as the sentence with only its changed words marked.
+    const changed = text.querySelector('[data-page-change="changed"]');
+    expect(changed?.textContent).toBe("ChangedTram 28 runs until Removed: 10Added: 11 pm.");
+    expect(text.querySelector('[data-page-change="removed"], [data-page-change="added"]')).toBeNull();
     expect(getPageRevisions).toHaveBeenCalledWith("page-1", true);
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -168,7 +170,8 @@ describe("See what changed", () => {
     const text = await open(lines(), lines({ 6: "Line 6 stays as it was, and now says more." }));
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
     const first = text.querySelector("[data-page-change]");
-    expect(first?.textContent).toBe("RemovedLine 6 stays as it was.");
+    expect(first?.getAttribute("data-page-change")).toBe("changed");
+    expect(first?.querySelector("ins")?.textContent).toBe("Added: was, and now says more.");
     expect(scrollIntoView.mock.contexts[0]).toBe(first);
     // At the start of the change, so one taller than the view does not open with its first lines above it.
     expect(scrollIntoView).toHaveBeenCalledWith({ block: "start" });

@@ -1996,8 +1996,7 @@ describe("new sidebar page change line", () => {
     await user.click(await screen.findByRole("button", { name: "See what changed" }));
     const text = await screen.findByTestId("history-change-text");
     // Against version 2, not version 1: the text it replaced already ended at Two.
-    expect(text.querySelector('[data-page-change="removed"]')?.textContent).toBe("RemovedOne. Two.");
-    expect(text.querySelector('[data-page-change="added"]')?.textContent).toBe("AddedOne. Two. Three.");
+    expect(text.querySelector('[data-page-change="changed"]')?.textContent).toBe("ChangedOne. Two.Added:  Three.");
   });
 
   it("records the version it loaded, not an older copy kept from an earlier visit", async () => {

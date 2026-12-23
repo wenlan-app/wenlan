@@ -75,18 +75,20 @@ test("the page line opens a long change formatted, folded and marked in words", 
   const { dialog, errors } = await openChange(page, "light", 1280);
   const text = dialog.getByTestId("history-change-text");
 
-  // The heading reads as a heading on both sides, each side named in words.
-  const removed = text.locator('[data-page-change="removed"]').first();
-  await expect(removed).toContainText("Removed");
-  await expect(removed.getByRole("heading", { name: "Getting around", exact: true })).toBeVisible();
-  await expect(text.locator('[data-page-change="added"]').first().getByRole("heading", { name: "Getting around the city" })).toBeVisible();
+  // The renamed heading stays one heading, only its new words marked, the mark named in words.
+  const heading = text.locator('[data-page-change="changed"]').first();
+  await expect(heading.getByRole("heading", { level: 2 })).toBeVisible();
+  await expect(heading.locator("ins")).toHaveText("Added:  the city");
+  await expect(heading.locator("del")).toHaveCount(0);
+  // Added words carry an underline, not only a green tint.
+  expect(await heading.locator("ins").evaluate((el) => getComputedStyle(el).textDecorationLine)).toBe("underline");
   // A long change opens with its first change in view; the unchanged start folds above it.
-  const [box, first] = [await text.boundingBox(), await removed.boundingBox()];
+  const [box, first] = [await text.boundingBox(), await heading.boundingBox()];
   expect(first!.y).toBeGreaterThanOrEqual(box!.y);
   expect(first!.y + first!.height).toBeLessThanOrEqual(box!.y + box!.height);
 
   // The table cannot show formatted: its one cell change reads as a word diff.
-  const changed = text.locator('[data-page-change="changed"]');
+  const changed = text.locator('[data-page-change="changed"]').nth(1);
   await expect(changed.locator("del")).toHaveText(/10/);
   await expect(changed.locator("ins")).toHaveText(/11/);
   await expect(text.locator("table")).toHaveCount(0);
@@ -96,27 +98,27 @@ test("the page line opens a long change formatted, folded and marked in words", 
   // The first fold, found by place: its name changes once it opens.
   const fold = text.getByRole("button").first();
   await expect(text.getByText(/^Transit note 1:/)).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("cv2-1280-light.png"), animations: "disabled" });
+  await page.screenshot({ path: testInfo.outputPath("cv2b-1280-light.png"), animations: "disabled" });
   // Further down: a list grew an item, and a new paragraph followed it, both formatted.
   await expect(text.locator('[data-page-change="added"] strong')).toHaveText("A Cevicheria");
   await expect(text.locator('[data-page-change="added"] em')).toHaveText("before nine");
   await text.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await page.screenshot({ path: testInfo.outputPath("cv2-1280-light-end.png"), animations: "disabled" });
+  await page.screenshot({ path: testInfo.outputPath("cv2b-1280-light-end.png"), animations: "disabled" });
 
   await fold.focus();
   await page.keyboard.press("Enter");
   await expect(fold).toHaveAttribute("aria-expanded", "true");
   await expect(fold).toHaveText("Hide unchanged parts");
   await expect(text.getByText(/^Arrival note 1:/)).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("cv2-1280-light-unfolded.png"), animations: "disabled" });
+  await page.screenshot({ path: testInfo.outputPath("cv2b-1280-light-unfolded.png"), animations: "disabled" });
   expect(errors.pageErrors).toEqual([]);
 });
 
 for (const [theme, width] of [["dark", 1280], ["light", 375], ["dark", 375]] as const) {
   test(`the change reads at ${width} in ${theme}`, async ({ page }, testInfo) => {
     const { dialog, errors } = await openChange(page, theme, width);
-    await expect(dialog.locator('[data-page-change="changed"] ins')).toHaveText(/11/);
-    await page.screenshot({ path: testInfo.outputPath(`cv2-${width}-${theme}.png`), animations: "disabled" });
+    await expect(dialog.locator('[data-page-change="changed"]').nth(1).locator("ins")).toHaveText(/11/);
+    await page.screenshot({ path: testInfo.outputPath(`cv2b-${width}-${theme}.png`), animations: "disabled" });
     expect(errors.pageErrors).toEqual([]);
   });
 }
