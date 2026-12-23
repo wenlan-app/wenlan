@@ -65,6 +65,8 @@ pub(crate) fn pair_messages(msgs: Vec<ParsedMessage>) -> Vec<ParsedMessage> {
 pub struct ParsedConversationBatch {
     pub vendor: Vendor,
     pub conversations: Vec<ParsedConversation>,
+    /// Chats of the export that were not in a shape Wenlan can read.
+    pub conversations_unreadable: usize,
 }
 
 /// Attempt to parse a chat-export ZIP by trying each known parser in sequence.
@@ -80,10 +82,20 @@ pub fn dispatch_parse(zip_bytes: &[u8]) -> Result<ParsedConversationBatch, Impor
         if parser.can_parse(&mut archive) {
             let cursor = Cursor::new(zip_bytes);
             let mut archive = zip::ZipArchive::new(cursor)?;
-            let conversations = parser.parse(&mut archive)?;
+            let mut conversations_unreadable = 0;
+            let conversations = parser.parse(&mut archive, &mut conversations_unreadable)?;
+            if conversations.is_empty() && conversations_unreadable > 0 {
+                return Err(ImportError::InvalidFormat {
+                    reason: format!(
+                        "none of the {conversations_unreadable} chats in it could be read. \
+                         Download a new export and import that."
+                    ),
+                });
+            }
             return Ok(ParsedConversationBatch {
                 vendor: parser.vendor(),
                 conversations,
+                conversations_unreadable,
             });
         }
     }

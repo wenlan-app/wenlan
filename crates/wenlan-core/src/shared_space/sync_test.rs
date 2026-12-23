@@ -377,7 +377,7 @@ async fn a_page_reaches_the_other_member_and_three_edits_catch_up_in_one_sync() 
             b.member_id()
         };
         assert!(
-            relative.starts_with(&format!("members/{author}/pages/{id}/")),
+            Path::new(&relative).starts_with(format!("members/{author}/pages/{id}")),
             "{relative}"
         );
     }
@@ -2333,7 +2333,7 @@ fn memory_files(folder: &Path) -> Vec<PathBuf> {
     folder_files(folder)
         .into_iter()
         .map(|(path, _)| path)
-        .filter(|path| path.to_string_lossy().contains("/memories/"))
+        .filter(|path| path.components().any(|part| part.as_os_str() == "memories"))
         .collect()
 }
 
@@ -2355,8 +2355,9 @@ async fn a_memory_reaches_the_other_computer_with_its_id_and_is_queued_to_be_fou
     assert_eq!(files.len(), 1);
     assert!(files[0].to_string_lossy().ends_with(".wlv"));
     assert!(files[0]
-        .to_string_lossy()
-        .contains(&format!("{}/memories/mem_otters/", a.library_member_id())));
+        .parent()
+        .unwrap()
+        .ends_with(format!("{}/memories/mem_otters", a.library_member_id())));
 
     let got = b
         .lib_sync(chosen.path(), Some(&a.library_member_id()))
@@ -3036,6 +3037,67 @@ async fn a_lock_set_on_one_side_reaches_the_other_and_so_does_the_unlock() {
 }
 
 #[tokio::test]
+async fn a_lock_changed_while_someone_else_edits_is_kept_on_both_sides() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().to_path_buf();
+    let a = Member::new("Qi-Xuan").await;
+    let b = Member::new("Ana").await;
+    let id = a
+        .write("Menu", "Fish or pasta.", SPACE.to_string().into())
+        .await;
+    settle(&a, &b, &folder).await;
+
+    // A locks, then unlocks the page while B edits the text, twice over:
+    // B's edit is shared after A's lock is in the folder, and before.
+    for (locked, a_first, text) in [
+        (true, true, "Fish, pasta or soup."),
+        (false, true, "Soup."),
+        (true, false, "Soup or salad."),
+        (false, false, "Salad."),
+    ] {
+        a.db.set_page_review_required(&id, locked).await.unwrap();
+        tick().await;
+        b.edit(&id, text).await;
+        if a_first {
+            a.sync(&folder).await;
+        }
+        b.sync(&folder).await;
+        settle(&a, &b, &folder).await;
+        for member in [&a, &b] {
+            assert_eq!(member.content(&id).await, text);
+            let kept = member.page(&id).await.unwrap().review_required;
+            assert_eq!(kept, locked, "{text}");
+        }
+    }
+
+    // B saves twice before A's next pass.
+    b.edit(&id, "Salad or soup.").await;
+    b.sync(&folder).await;
+    b.edit(&id, "Salad, soup or fish.").await;
+    a.db.set_page_review_required(&id, true).await.unwrap();
+    a.sync(&folder).await;
+    b.sync(&folder).await;
+    settle(&a, &b, &folder).await;
+    for member in [&a, &b] {
+        assert_eq!(member.content(&id).await, "Salad, soup or fish.");
+        assert!(member.page(&id).await.unwrap().review_required);
+    }
+
+    // B, who has the lock, edits and then unlocks. A's own edit under the
+    // lock, made before, does not lock the page again.
+    a.edit(&id, "Salad, soup or fish. Bread.").await;
+    tick().await;
+    b.edit(&id, "Salad, soup or fish. Wine.").await;
+    b.sync(&folder).await;
+    b.db.set_page_review_required(&id, false).await.unwrap();
+    b.sync(&folder).await;
+    settle(&a, &b, &folder).await;
+    for member in [&a, &b] {
+        assert!(!member.page(&id).await.unwrap().review_required);
+    }
+}
+
+#[tokio::test]
 async fn a_verified_deletion_identity_archives_the_matching_local_page() {
     let member = Member::new("Mina").await;
     let id = member
@@ -3088,6 +3150,92 @@ async fn ai_proposes(member: &Member, id: &str, content: &str) -> String {
     .unwrap()
     .revision_card_id
     .unwrap()
+}
+
+#[tokio::test]
+async fn an_unlock_is_not_undone_by_an_older_edit_that_lost() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().to_path_buf();
+    let a = Member::new("Qi-Xuan").await;
+    let b = Member::new("Ana").await;
+    let id = a
+        .write("Menu", "Fish or pasta.", SPACE.to_string().into())
+        .await;
+    settle(&a, &b, &folder).await;
+
+    // Both lock the page and change the same line; Ana's edit is the head.
+    a.edit(&id, "Fish or soup.").await;
+    a.db.set_page_review_required(&id, true).await.unwrap();
+    tick().await;
+    b.edit(&id, "Fish or salad.").await;
+    b.db.set_page_review_required(&id, true).await.unwrap();
+    a.sync(&folder).await;
+    b.sync(&folder).await;
+    a.sync(&folder).await;
+    assert_eq!(a.content(&id).await, "Fish or salad.");
+
+    b.db.set_page_review_required(&id, false).await.unwrap();
+    b.sync(&folder).await;
+    a.sync(&folder).await;
+    a.edit(&id, "Fish, salad or bread.").await;
+    settle(&a, &b, &folder).await;
+    for member in [&a, &b] {
+        assert_eq!(member.content(&id).await, "Fish, salad or bread.");
+        assert!(!member.page(&id).await.unwrap().review_required);
+    }
+
+    // Ana's edit takes a lock along, and her next one the unlock.
+    a.db.set_page_review_required(&id, true).await.unwrap();
+    a.sync(&folder).await;
+    tick().await;
+    b.edit(&id, "Fish or bread.").await;
+    b.sync(&folder).await;
+    assert!(b.page(&id).await.unwrap().review_required);
+    a.db.set_page_review_required(&id, false).await.unwrap();
+    a.sync(&folder).await;
+    b.edit(&id, "Bread.").await;
+    b.sync(&folder).await;
+    settle(&a, &b, &folder).await;
+    for member in [&a, &b] {
+        assert_eq!(member.content(&id).await, "Bread.");
+        assert!(!member.page(&id).await.unwrap().review_required);
+    }
+}
+
+#[tokio::test]
+async fn a_lock_changed_while_the_other_computer_edits_is_kept_in_the_library() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let (a, b) = library_pair(folder).await;
+    let me = a.library_member_id();
+    a.db.create_space("Travel", None, false).await.unwrap();
+    let id = a
+        .write("Menu", "Fish or pasta.", SPACE.to_string().into())
+        .await;
+    lib_settle(&a, &b, folder).await;
+
+    for (locked, a_first, space, text) in [
+        (true, true, "Travel", "Fish, pasta or soup."),
+        (false, true, SPACE, "Soup."),
+        (true, false, "Travel", "Soup or salad."),
+        (false, false, SPACE, "Salad."),
+    ] {
+        a.db.set_page_review_required(&id, locked).await.unwrap();
+        a.move_to(&id, Some(space)).await;
+        tick().await;
+        b.edit(&id, text).await;
+        if a_first {
+            a.lib_sync(folder, None).await.unwrap();
+        }
+        b.lib_sync(folder, Some(&me)).await.unwrap();
+        lib_settle(&a, &b, folder).await;
+        for member in [&a, &b] {
+            assert_eq!(member.content(&id).await, text);
+            assert_eq!(member.space_of(&id).await.as_deref(), Some(space));
+            let kept = member.page(&id).await.unwrap().review_required;
+            assert_eq!(kept, locked, "{text}");
+        }
+    }
 }
 
 #[tokio::test]

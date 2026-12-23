@@ -2,7 +2,7 @@
 
 use super::*;
 use std::collections::HashMap;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
 use axum::body::Body;
@@ -598,8 +598,12 @@ fn ux_skill_42_invalid_http_names_are_not_found_without_touching_fake_trees() {
     assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
     let preview: SkillRemovePreview = serde_json::from_slice(&body).unwrap();
     assert_eq!(
-        preview.folders,
-        vec![home.join(".agents/skills/existing").display().to_string()]
+        preview
+            .folders
+            .iter()
+            .map(PathBuf::from)
+            .collect::<Vec<_>>(),
+        [home.join(".agents/skills/existing")]
     );
     assert!(preview.shared);
 

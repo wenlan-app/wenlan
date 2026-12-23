@@ -857,7 +857,8 @@ mod tests {
         let (_shutdown_sender, mut shutdown) = watch::channel(false);
 
         tokio::time::timeout(
-            std::time::Duration::from_secs(1),
+            // Windows itself takes about two seconds to refuse a closed port.
+            std::time::Duration::from_secs(if cfg!(windows) { 5 } else { 1 }),
             telemetry.flush(&mut changes, &mut shutdown),
         )
         .await

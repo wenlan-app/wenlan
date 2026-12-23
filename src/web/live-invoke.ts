@@ -2261,6 +2261,8 @@ export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       errors: stats?.errors ?? 0,
       error_detail: stats?.error_detail ?? null,
       skipped_files: stats?.skipped_files ?? [],
+      left_out: stats?.left_out,
+      queued_files: stats?.queued_files,
     })),
 };
 

@@ -34,6 +34,7 @@ ARCHIVE_PATH = REPO_ROOT / "scripts" / "release_archive.py"
 PROMOTION_PATH = REPO_ROOT / "scripts" / "release-promotion.py"
 SYNC_RELEASE_PR_PATH = REPO_ROOT / "scripts" / "sync-release-pr.py"
 SIGNPATH_STATUS_PATH = REPO_ROOT / ".github" / "workflows" / "signpath-status.yml"
+SIGNPATH_TEST_PATH = REPO_ROOT / ".github" / "workflows" / "signpath-test.yml"
 RUNTIME_IMAGE_PATH = REPO_ROOT / "scripts" / "verify-release-runtime-image.py"
 PUBLISH_CRATE_TEST_PATH = REPO_ROOT / "scripts" / "publish-crate.test.py"
 
@@ -2953,6 +2954,32 @@ def signpath_status_violations() -> list[str]:
     return violations
 
 
+def signpath_test_isolation_violations(release: str, test: str) -> list[str]:
+    """Keys for the test signing must never switch a release's signing on."""
+    violations: list[str] = []
+    if "SIGNPATH_TEST_" in release or "signpath-test" in release:
+        violations.append("release.yml can read the SignPath test keys")
+    foreign = set(re.findall(r"secrets\.(\w+)", test)) - {
+        f"SIGNPATH_TEST_{name}"
+        for name in (
+            "API_TOKEN",
+            "ORGANIZATION_ID",
+            "PROJECT_SLUG",
+            "SIGNING_POLICY_SLUG",
+            "ARTIFACT_CONFIGURATION_SLUG",
+        )
+    }
+    if foreign:
+        violations.append(f"signpath-test.yml reads release secrets {sorted(foreign)}")
+    if "\n    environment: signpath-test\n" not in test:
+        violations.append("signpath-test.yml does not use the signpath-test environment")
+    if f"{SIGNPATH_ACTION}@{SIGNPATH_ACTION_SHA}" not in test:
+        violations.append("signpath-test.yml does not pin the release's SignPath action")
+    if ": write" in test:
+        violations.append("signpath-test.yml can write to the repository")
+    return violations
+
+
 #: Columns: description, environment, the fake server's reply table, the exit
 #: status, and every string the output must contain.
 #:
@@ -5413,6 +5440,14 @@ def main() -> None:
     violations.extend(candidate_observer_contract_violations(ci, observer, validator, archive))
     violations.extend(trusted_candidate_gate_violations(ci, classifier, validator))
     violations.extend(signpath_status_violations())
+    signpath_test = SIGNPATH_TEST_PATH.read_text(encoding="utf-8")
+    violations.extend(signpath_test_isolation_violations(release, signpath_test))
+    for leaked_release, leaked_test in [
+        (release.replace("secrets.SIGNPATH_API_TOKEN", "secrets.SIGNPATH_TEST_API_TOKEN"), signpath_test),
+        (release, signpath_test.replace("secrets.SIGNPATH_TEST_", "secrets.SIGNPATH_")),
+    ]:
+        if not signpath_test_isolation_violations(leaked_release, leaked_test):
+            violations.append("SignPath test isolation contract misses a shared key")
     tauri_conf = (Path(__file__).resolve().parents[1] / "app/tauri.conf.json").read_text(encoding="utf-8")
     violations.extend(prebuilt_sidecar_contract_violations(release, tauri_conf))
     for needle, mutant, label in [

@@ -620,7 +620,10 @@ pub fn concept_file_to_documents(
         crate::sources::directory::FileOutcome::Ingested(documents) => {
             ConceptOutcome::Ingested { concept, documents }
         }
-        crate::sources::directory::FileOutcome::Skipped(reason) => ConceptOutcome::Skipped(reason),
+        crate::sources::directory::FileOutcome::Skipped(reason)
+        | crate::sources::directory::FileOutcome::NotRead(reason) => {
+            ConceptOutcome::Skipped(reason)
+        }
         crate::sources::directory::FileOutcome::Error(detail) => ConceptOutcome::Error(detail),
     }
 }

@@ -152,7 +152,7 @@ Configure these in repository Settings → Secrets and variables → Actions:
 | `HOMEBREW_TAP_TOKEN` | Fine-grained PAT with contents:write on the public `7xuanlu/homebrew-tap` repository, which stays under the personal account. The workflow verifies anonymous clone/install separately. |
 | `GITHUB_TOKEN` | Built in. Reads workflow and artifact identity, uploads GitHub release assets, and publishes `ghcr.io/wenlan-app/wenlan-server`. No setup is needed. |
 | `APPLE_*`, `TAURI_SIGNING_PRIVATE_KEY*` | Developer ID signing, notarization, and the updater signature for the desktop app. See [code signing](code-signing.md). |
-| `SIGNPATH_*` | Windows Authenticode signing through SignPath. Without them, Windows assets ship unsigned. Once the repository variable `SIGNPATH_ACTIVE` is `true`, missing secrets fail the release instead. |
+| `SIGNPATH_*` | Windows Authenticode signing through SignPath. Without them, Windows assets ship unsigned. Once the repository variable `SIGNPATH_ACTIVE` is `true`, missing secrets fail the release instead. Keys for a test signing go in the `signpath-test` environment as `SIGNPATH_TEST_*`, never here: `signpath-test.yml` reads them and releases cannot. |
 
 npm needs no secret. `publish-npm` uses npm trusted publishing (OIDC, `npm publish --provenance`), so each package's trusted publisher on npmjs.com (`wenlan` and `wenlan-mcp`) must name the repository `wenlan-app/wenlan` and the workflow `release.yml`. A mismatch fails only at publish time, after crates.io may already have the new version.
 
