@@ -492,21 +492,11 @@ const writingTheme = EditorView.theme({
     borderBottomLeftRadius: "var(--mem-radius-sm)",
     borderBottomRightRadius: "var(--mem-radius-sm)",
   },
-  // A code block's hidden fence lines are its padding and outer margin, so it
-  // is the same box as the one drawn while the caret is elsewhere. Whole
-  // pixels, because browsers round border widths.
+  // A code block's hidden fence lines are its padding.
   ".cm-writing-fence-hidden": {
     height: "0.6rem",
-    boxSizing: "content-box",
     padding: "0 0.75rem",
     overflow: "hidden",
-    backgroundClip: "padding-box",
-  },
-  ".cm-writing-fence-hidden.cm-writing-fenced-code-first": {
-    borderTop: "5px solid transparent",
-  },
-  ".cm-writing-fence-hidden.cm-writing-fenced-code-last": {
-    borderBottom: "9px solid transparent",
   },
   ".cm-writing-strikethrough": {
     textDecoration: "line-through",

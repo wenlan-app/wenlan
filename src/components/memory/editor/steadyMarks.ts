@@ -372,14 +372,17 @@ function keepMarksPaired(
     const fence = [opening, closing].find((line) => from < line.from && touches(line));
     if (fence && from > state.doc.lineAt(from).from) {
       end = fence.from - 1;
-      if (typed.endsWith("\n") && typed.trim()) insert = typed.slice(0, -1);
+      if (typed.endsWith("\n")) {
+        // A new empty line in quoted code keeps the quote's marks.
+        insert = typed.trim() ? typed.slice(0, -1) : typed + state.sliceDoc(fence.from, afterQuoteMarks(state, fence.from));
+      }
       break;
     }
     const takesOpening = from <= opening.from && to > fences.markFrom && to < closing.from;
     const takesClosing = from > opening.to && from < closing.from && to >= closing.to;
     // Half a code block's fences would turn the rest of the page into code.
     if (takesOpening) extra.push({ from: closing.from - 1, to: closing.to });
-    if (takesClosing) extra.push({ from: fences.markFrom, to: opening.to + 1 });
+    if (takesClosing) extra.push({ from: fences.markFrom, to: afterQuoteMarks(state, opening.to + 1) });
   }
 
   const touched = inlineElements(state, from, end).filter((element) =>

@@ -110,6 +110,7 @@ describe("steady marks", () => {
     ["over the first word of a bold", "a| **one| two** b", "x", "ax| **two** b"],
     ["over a picked last line of code", "```\nab\n|cd\n|```\nz", "X", "```\nab\nX|\n```\nz"],
     ["over a picked line of quoted code", "> ```\n> ab\n|> cd\n|> ```\ny", "X", "> ```\n> ab\n> X|\n> ```\ny"],
+    ["over quoted code and its closing fence", "> qa\n> ```\n|> ab\n> cd\n> ```\n|> y", "X", "> qa\n> X|\n> y"],
     ["over a hidden closing fence", "```\na\n|```|\nb", "x", "```\nax|\n```\nb"],
     ["over everything", "|# T\n\nbody\n|", "x", "x|"],
     ["over part of a bold", "**bo|ld** te|xt", "x", "**box|**xt"],
@@ -126,6 +127,7 @@ describe("steady marks", () => {
     ["**bo|ld** and| text", "**bo**\n|text"],
     ["ab **cd |ef|** gh", "ab **cd**\n| gh"],
     ["z\na|b\n|```\ncd\n```", "z\na\n|\n```\ncd\n```"],
+    ["> ```\n> a|b\n> cd\n|> ```\ny", "> ```\n> a\n> |\n> ```\ny"],
   ])("Enter over a selection keeps marks paired: %s", (before, after) => {
     const view = edit(before);
     press(view, "Enter");

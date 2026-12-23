@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { syntaxTree } from "@codemirror/language";
-import { EditorState, Range, StateEffect, StateField, type Extension } from "@codemirror/state";
-import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemirror/view";
+import { Annotation, EditorSelection, EditorState, Prec, Range, type RangeSet, StateEffect, StateField, type Extension } from "@codemirror/state";
+import { BlockWrapper, type Command, Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 
 /**
  * Tables and code blocks read as a table and a block of code, not as their
  * Markdown. A table shows its rows and columns; a code block keeps its lines
  * as written and scrolls sideways instead of wrapping, so a text diagram
- * stays drawn. With the caret in it, a table shows its Markdown and a code
- * block becomes editable lines in the same box.
+ * stays drawn. With the caret in it, a table shows its Markdown; a code
+ * block's lines are the same ones for reading and for editing.
  */
 
 const focusChanged = StateEffect.define<boolean>();
@@ -36,7 +36,6 @@ export interface CodeBlock {
   kind: "code";
   from: number;
   to: number;
-  code: string;
 }
 
 export type MarkdownBlock = TableBlock | CodeBlock;
@@ -110,13 +109,10 @@ export function findMarkdownBlocks(state: EditorState): MarkdownBlock[] {
         const lastLine = state.doc.lineAt(Math.max(node.from, node.to - 1));
         // An unclosed fence runs to the end of the page while it is typed.
         if (!closed || lastLine.number === firstLine.number) return false;
-        const bodyFrom = firstLine.to + 1;
-        const bodyTo = lastLine.from - 1;
         blocks.push({
           kind: "code",
           from: firstLine.from,
           to: lastLine.to,
-          code: bodyTo > bodyFrom ? state.sliceDoc(bodyFrom, bodyTo) : "",
         });
         return false;
       }
@@ -187,59 +183,19 @@ class TableWidget extends WidgetType {
   }
 }
 
-class CodeWidget extends WidgetType {
-  constructor(readonly block: CodeBlock) {
-    super();
-  }
-
-  eq(other: CodeWidget): boolean {
-    return other.block.code === this.block.code;
-  }
-
-  toDOM(view: EditorView): HTMLElement {
-    const pre = document.createElement("pre");
-    pre.className = "cm-md-code";
-    const code = document.createElement("code");
-    code.textContent = this.block.code;
-    pre.appendChild(code);
-    pre.addEventListener("click", (event) => {
-      // The caret goes to the character clicked, in the same box.
-      const line = view.state.doc.lineAt(view.posAtDOM(pre));
-      revealBlock(view, pre, event, line.to + 1 + clickedOffset(code, event));
-    });
-    return pre;
-  }
-
-  ignoreEvent(): boolean {
-    return true;
-  }
-}
-
 /** Moves the caret into the block, which shows its Markdown to edit. */
-function revealBlock(view: EditorView, dom: HTMLElement, event: MouseEvent, caret?: number): void {
+function revealBlock(view: EditorView, dom: HTMLElement, event: MouseEvent): void {
   if (event.button !== 0) return;
   // Selecting text in the block to copy it is not a request to edit.
   const selection = dom.ownerDocument.getSelection();
   if (selection && !selection.isCollapsed && dom.contains(selection.anchorNode)) return;
   const pos = view.posAtDOM(dom);
   const line = view.state.doc.lineAt(Math.min(pos, view.state.doc.length));
-  view.dispatch({ selection: { anchor: Math.min(caret ?? line.from, view.state.doc.length) } });
+  view.dispatch({ selection: { anchor: line.from } });
   view.focus();
 }
 
-/** How far into the element's text a click landed. */
-function clickedOffset(element: HTMLElement, event: MouseEvent): number {
-  const document = element.ownerDocument;
-  const text = element.textContent ?? "";
-  // WebKit has only the older name.
-  const position = document.caretPositionFromPoint?.(event.clientX, event.clientY);
-  const range = position ? null : document.caretRangeFromPoint?.(event.clientX, event.clientY);
-  const node = position?.offsetNode ?? range?.startContainer;
-  if (!node || !element.contains(node)) return event.clientY > element.getBoundingClientRect().bottom ? text.length : 0;
-  return node.nodeType === Node.TEXT_NODE ? position?.offset ?? range!.startOffset : 0;
-}
-
-function blockIsRevealed(state: EditorState, block: MarkdownBlock): boolean {
+function tableIsRevealed(state: EditorState, block: TableBlock): boolean {
   if (!state.field(editorFocused)) return false;
   // Selecting across the block, or the whole page, leaves it drawn. An end of
   // the selection in it opens it: beside a drawn block, the browser cannot
@@ -251,9 +207,8 @@ function blockIsRevealed(state: EditorState, block: MarkdownBlock): boolean {
 function buildBlocks(state: EditorState): DecorationSet {
   const ranges: Range<Decoration>[] = [];
   for (const block of findMarkdownBlocks(state)) {
-    if (blockIsRevealed(state, block)) continue;
-    const widget = block.kind === "table" ? new TableWidget(block) : new CodeWidget(block);
-    ranges.push(Decoration.replace({ widget, block: true }).range(block.from, block.to));
+    if (block.kind !== "table" || tableIsRevealed(state, block)) continue;
+    ranges.push(Decoration.replace({ widget: new TableWidget(block), block: true }).range(block.from, block.to));
   }
   return Decoration.set(ranges, true);
 }
@@ -274,6 +229,87 @@ const markdownBlockDecorations = StateField.define<DecorationSet>({
   },
   provide: (field) => EditorView.decorations.from(field),
 });
+
+const codeBox = BlockWrapper.create({ tagName: "div", attributes: { class: "cm-md-code" } });
+
+/** A closed code block's own lines, with or without the caret, share one box. */
+const codeBoxes = StateField.define<RangeSet<BlockWrapper>>({
+  create: (state) => buildCodeBoxes(state),
+  update: (value, transaction) =>
+    transaction.docChanged || syntaxTree(transaction.state) !== syntaxTree(transaction.startState)
+      ? buildCodeBoxes(transaction.state)
+      : value,
+  provide: (field) => EditorView.blockWrappers.from(field),
+});
+
+function buildCodeBoxes(state: EditorState): RangeSet<BlockWrapper> {
+  return BlockWrapper.set(findMarkdownBlocks(state)
+    .filter((block) => block.kind === "code")
+    .map((block) => codeBox.range(block.from, block.to)));
+}
+
+/** Set on the update that only redraws the caret after a sideways scroll. */
+const scrolledSideways = Annotation.define<boolean>();
+
+/** Keeps the caret in view in a code block wider than its box. */
+const codeBoxScrolling = ViewPlugin.define((view) => {
+  // CodeMirror draws the caret and the selection itself, and does not hear
+  // this box scroll.
+  const redraw = (event: Event) => {
+    if (!(event.target instanceof HTMLElement) || !event.target.classList.contains("cm-md-code") || view.composing) return;
+    view.dispatch({ selection: view.state.selection, annotations: scrolledSideways.of(true) });
+  };
+  view.contentDOM.addEventListener("scroll", redraw, true);
+  return {
+    update(update: ViewUpdate) {
+      if (!(update.docChanged || update.selectionSet) || !update.view.hasFocus) return;
+      if (update.transactions.some((transaction) => transaction.annotation(scrolledSideways))) return;
+      update.view.requestMeasure({
+        key: "code-box-scrolling",
+        read(current) {
+          const { head } = current.state.selection.main;
+          const node = current.domAtPos(head).node;
+          const box = (node instanceof Element ? node : node.parentElement)?.closest(".cm-md-code");
+          const caret = box && current.coordsAtPos(head);
+          if (!box || !caret) return null;
+          const edges = box.getBoundingClientRect();
+          // Out of view, it comes back in by the box's own padding.
+          if (caret.left < edges.left + 1) return { box, by: caret.left - edges.left - 13 };
+          return caret.left > edges.right - 2 ? { box, by: caret.left - edges.right + 13 } : null;
+        },
+        write(scroll) {
+          if (scroll) scroll.box.scrollLeft += scroll.by;
+        },
+      });
+    },
+    destroy() {
+      view.contentDOM.removeEventListener("scroll", redraw, true);
+    },
+  };
+});
+
+/** Home and End reach the ends of a code line, not the edges of its box. */
+function toLineEnd(forward: boolean, extend: boolean): Command {
+  return (view) => {
+    const { main } = view.state.selection;
+    const boxes = view.state.field(codeBoxes);
+    let inBox = false;
+    boxes.between(main.head, main.head, () => { inBox = true; });
+    if (!inBox) return false;
+    const { head } = view.moveToLineBoundary(main, forward, false);
+    view.dispatch({
+      selection: EditorSelection.single(extend ? main.anchor : head, head),
+      scrollIntoView: true,
+      userEvent: "select",
+    });
+    return true;
+  };
+}
+
+const codeLineKeys = Prec.high(keymap.of([
+  { key: "Home", mac: "Cmd-ArrowLeft", run: toLineEnd(false, false), shift: toLineEnd(false, true) },
+  { key: "End", mac: "Cmd-ArrowRight", run: toLineEnd(true, false), shift: toLineEnd(true, true) },
+]));
 
 const markdownBlockTheme = EditorView.theme({
   // A wide table or code line scrolls inside its own box; its width must not
@@ -341,22 +377,28 @@ const markdownBlockTheme = EditorView.theme({
   ".cm-md-table-link": {
     color: "var(--mem-link)",
   },
+  // The transparent borders are the space around the box, which CodeMirror
+  // measures; margins it would not. The radius makes up for their width.
   ".cm-md-code": {
     boxSizing: "border-box",
-    margin: "5px 0 9px",
-    padding: "0.6rem 0.75rem",
+    borderTop: "5px solid transparent",
+    borderBottom: "9px solid transparent",
+    borderRadius: "var(--mem-radius-sm) / calc(var(--mem-radius-sm) + 5px) calc(var(--mem-radius-sm) + 5px) calc(var(--mem-radius-sm) + 9px) calc(var(--mem-radius-sm) + 9px)",
+    backgroundClip: "padding-box",
     overflowX: "auto",
-    whiteSpace: "pre",
-    fontSize: "0.9em",
-    lineHeight: "1.6",
-    color: "var(--mem-accent-warm)",
+    overflowY: "hidden",
     backgroundColor: "var(--mem-hover)",
-    borderRadius: "var(--mem-radius-sm)",
-    cursor: "text",
   },
-  ".cm-md-code code": {
-    display: "block",
-    font: "inherit",
+  ".cm-md-code .cm-line": {
+    width: "max-content",
+    minWidth: "100%",
+    whiteSpace: "pre",
+    backgroundColor: "transparent",
+  },
+  // A caret scrolled out of a code box's side is not drawn beside the page.
+  ".cm-cursorLayer, .cm-selectionLayer": {
+    width: "100%",
+    clipPath: "inset(-1000000px -2px)",
   },
 });
 
@@ -364,6 +406,9 @@ export function markdownBlocks(): Extension {
   return [
     editorFocused,
     markdownBlockDecorations,
+    codeBoxes,
+    codeBoxScrolling,
+    codeLineKeys,
     // Follow the DOM's focus and blur, not focusChangeEffect: CodeMirror drops
     // that transaction when another edit lands first (a click that focuses
     // and moves the caret), and a table then stays drawn while it is typed.

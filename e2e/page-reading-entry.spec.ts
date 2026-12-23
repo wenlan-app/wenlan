@@ -9,7 +9,7 @@ import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
 
 const TITLE = "Reading page";
 const SECOND = "Another page";
-const INTRO = `# ${TITLE}\n\n> This quoted passage stays readable.\n\n## Context\n\nA **bold phrase** and [guide](https://example.com/guide).\n\n\`\`\`js\nconst kept = 1;\n\`\`\`\n\n`;
+const INTRO = `# ${TITLE}\n\n> This quoted passage stays readable.\n\n## Context\n\nA **bold phrase** and [guide](https://example.com/guide).\n\n\`\`\`js\nconst kept = 1;\nconst wide = [${"0, ".repeat(90)}];\nconst final = 3;\n\`\`\`\n\n`;
 const SOURCE = INTRO + Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}: Keep the reading position when returning to this page.\n`).join("\n");
 function note(id: string, title: string, content: string): Note {
   return { id, title, content, summary: null, entity_id: null, domain: "Wenlan", source_memory_ids: [], version: 7, status: "active", creation_kind: "authored", review_status: "confirmed", created_at: "2026-10-07T12:00:00Z", last_compiled: "2026-10-07T12:00:00Z", last_modified: "2026-10-07T12:00:00Z" };
@@ -72,18 +72,36 @@ test("existing page opens and hovers without focus, syntax reveal, or writes", a
 test("clicking and composing move nothing, and typing lands at the clicked glyph", async ({ page }, info) => {
   const { editor, runtime, errors } = await start(page);
   await expectReading(editor);
-  const words = ["Context", "bold phrase", "guide", "kept", "stays readable", "Paragraph 1:"];
+  const words = ["Context", "bold phrase", "guide", "kept", "final", "stays readable", "Paragraph 1:"];
   const places = async () => Promise.all(words.map(word => glyph(editor, word)));
   const before = await places();
   const expectNothingMoved = async () => (await places()).forEach((place, i) => {
     expect(Math.abs(place.left - before[i].left), `${words[i]} sideways`).toBeLessThan(1);
     expect(Math.abs(place.top - before[i].top), `${words[i]} up or down`).toBeLessThan(1);
   });
-  for (const word of ["Context", "bold phrase", "guide", "kept", "stays readable"]) {
+  for (const word of ["Context", "bold phrase", "guide", "kept", "final", "wide", "stays readable"]) {
     await clickWord(page, editor, word);
     await expect(editor).toBeFocused();
     await expectNothingMoved();
   }
+  // End reaches the end of a code line wider than its box, and Home comes back.
+  const box = editor.locator(".cm-md-code");
+  await clickWord(page, editor, "wide");
+  await page.keyboard.press("End");
+  await expect.poll(() => box.evaluate(el => el.scrollLeft + el.clientWidth - el.scrollWidth)).toBeGreaterThan(-20);
+  await page.keyboard.press("Home");
+  await expect.poll(() => box.evaluate(el => el.scrollLeft)).toBe(0);
+  // Nor does a code block whose top is scrolled out of view.
+  await page.mouse.wheel(0, (await glyph(editor, "kept")).top - 30);
+  await expect.poll(async () => (await glyph(editor, "kept")).top).toBeLessThan(60);
+  const scrolled = (await glyph(editor, "Paragraph 1:")).top;
+  for (const word of ["final", "Paragraph 1:", "final"]) {
+    await clickWord(page, editor, word);
+    expect(Math.abs((await glyph(editor, "Paragraph 1:")).top - scrolled)).toBeLessThan(1);
+  }
+  await page.mouse.wheel(0, -5000);
+  await expect.poll(async () => Math.abs((await places())[0].top - before[0].top)).toBeLessThan(1);
+  await clickWord(page, editor, "stays readable");
   // Half-typed Chinese adds its letters and leaves the rest of the page formatted.
   const ime = await page.context().newCDPSession(page);
   await ime.send("Input.imeSetComposition", { text: "wen", selectionStart: 3, selectionEnd: 3 });
