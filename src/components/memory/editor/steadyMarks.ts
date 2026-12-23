@@ -319,8 +319,8 @@ const keepCaretOutOfMarks = EditorState.transactionFilter.of((transaction) => {
   const line = transaction.newDoc.lineAt(range.from);
   // A triple click picks the line, not the line break after it, so what is
   // typed or pasted over it stays off the next line.
-  const endLine = transaction.newDoc.lineAt(range.to);
-  if (transaction.isUserEvent("select.pointer") && range.from === line.from && range.to === endLine.from && endLine.from - 1 > range.from) {
+  const byPointer = transaction.isUserEvent("select.pointer");
+  if (byPointer && line.length > 0 && range.from === line.from && range.to === line.to + 1) {
     range = range.anchor < range.head
       ? EditorSelection.range(range.from, range.to - 1)
       : EditorSelection.range(range.to - 1, range.from);
@@ -329,7 +329,7 @@ const keepCaretOutOfMarks = EditorState.transactionFilter.of((transaction) => {
   if (range.to > line.to) return picked;
   // Selecting a heading's text leaves its hidden mark out, so typing over it
   // keeps the heading.
-  const start = nestedCodeStart(transaction.startState, range.from) ?? hiddenPrefixEnd(transaction.startState, line);
+  const start = (byPointer ? nestedCodeStart(transaction.startState, range.from) : null) ?? hiddenPrefixEnd(transaction.startState, line);
   if (start === null || range.from >= start || range.to <= start) return picked;
   return [transaction, {
     selection: range.anchor < range.head

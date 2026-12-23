@@ -147,6 +147,18 @@ describe("steady marks", () => {
     expect(show(part)).toBe("a **b** X\nY| d");
   });
 
+  it.each([
+    ["one line", "a\nbcd\ne", 2, 6, "select.pointer", "bcd"],
+    ["a line of quoted code", "> ```\n> ab\n> cd\n> ```", 6, 11, "select.pointer", "ab"],
+    ["a line of listed code", "- a\n\n  ```\n  b\n  c\n  ```", 11, 15, "select.pointer", "b"],
+    ["two lines of quoted code", "> ```\n> ab\n> cd\n> ef\n> ```", 6, 16, "select.pointer", "> ab\n> cd\n"],
+    ["listed code by keyboard", "- a\n\n  ```\n  b\n  c\n  ```", 14, 11, "select", "  b"],
+  ])("picks %s", (_name, doc, anchor, head, userEvent, picked) => {
+    const { state } = edit(`|${doc}`);
+    const { from, to } = state.update({ selection: { anchor, head }, userEvent }).newSelection.main;
+    expect(state.sliceDoc(from, to)).toBe(picked);
+  });
+
   it("keeps a pasted line off the fence below it, so typing on is safe", () => {
     const view = edit("z\na|b\n|```\ncd\n```");
     view.dispatch(view.state.update(view.state.replaceSelection("P\n"), { userEvent: "input.paste" }));
