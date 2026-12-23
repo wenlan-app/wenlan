@@ -291,6 +291,50 @@ describe("ActivityFeed teammate wording", () => {
     expect(screen.queryByText(/Revision:/)).not.toBeInTheDocument();
   });
 
+  it.each([
+    ["en", "A newer change replaced one that was waiting."],
+    ["zh-Hans", "一处较新的改动取代了原本待确认的改动。"],
+    ["zh-Hant", "一處較新的改動取代了原本待確認的改動。"],
+  ])("a replaced waiting change reads in plain words, with no chips, in %s", async (language, sentence) => {
+    await i18n.changeLanguage(language);
+    activityMock.mockResolvedValue([
+      activity({
+        id: 1,
+        agent_name: "codex",
+        action: "page_revision_replaced",
+        memory_titles: ["Revision: Tea", "Revision: Tea"],
+        opens: [],
+      }),
+    ]);
+
+    renderActivityFeed();
+
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(screen.queryByText(/Revision:/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "Waiting change", "Other activity"],
+    ["zh-Hans", "待确认的改动", "其他动态"],
+    ["zh-Hant", "待確認的改動", "其他動態"],
+  ])("waiting changes carry their own label in %s", async (language, label, otherLabel) => {
+    await i18n.changeLanguage(language);
+    activityMock.mockResolvedValue([
+      activity({
+        id: 1,
+        agent_name: "codex",
+        action: "page_revision_card",
+        opens: [{ kind: "page", id: "page-tea", title: "Tea" }],
+      }),
+      activity({ id: 2, agent_name: "codex", action: "page_revision_replaced" }),
+    ]);
+
+    renderActivityFeed();
+
+    expect((await screen.findAllByText(label)).length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByText(otherLabel)).not.toBeInTheDocument();
+  });
+
   it("zh-Hans says 活动 where the feed could not be read", async () => {
     await i18n.changeLanguage("zh-Hans");
     activityMock.mockRejectedValue(new Error("activity read failed"));

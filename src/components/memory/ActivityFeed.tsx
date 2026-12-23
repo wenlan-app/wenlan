@@ -214,6 +214,8 @@ function naturalLanguage(item: AgentActivityItem, t: TFunction, language: string
       return pageTitle
         ? t("activity.natural.pageRevisionCard", { title: truncate(pageTitle, 40) })
         : t("activity.natural.pageRevisionCardUntitled");
+    case "page_revision_replaced":
+      return t("activity.natural.pageRevisionReplaced");
     case "page_create":
       return count > 0
         ? t("activity.natural.pageCreateWithMemories", { count })
@@ -330,6 +332,9 @@ function actionLabel(action: string, t: TFunction): string {
       return t("activity.actions.pageGrow");
     case "page_update":
       return t("activity.actions.pageUpdate");
+    case "page_revision_card":
+    case "page_revision_replaced":
+      return t("activity.actions.waitingChange");
     case "page_attach":
       return t("activity.actions.pageAttach");
     case "page_skip_user_edited":
@@ -875,9 +880,10 @@ function ActivityEntry({
   const skillName = item.action === "held_skill_read" ? stringField(detail, "skill_name") : null;
   const heldSkillIsAvailable = !!skillName && heldSkillNames.includes(skillName);
   const memoryOpens = item.opens?.filter((target) => target.kind === "memory") ?? [];
-  // A waiting change names its page in the sentence; the memory it rests on
-  // is the card itself, whose title is not for a person to read.
-  const memoryEntries: { title: string; id?: string }[] = item.action === "page_revision_card" ? [] : [
+  // A waiting change says it in the sentence; the memory it rests on is the
+  // card itself, whose title is not for a person to read.
+  const isWaitingChange = item.action === "page_revision_card" || item.action === "page_revision_replaced";
+  const memoryEntries: { title: string; id?: string }[] = isWaitingChange ? [] : [
     ...memoryOpens,
     ...item.memory_titles
       .filter((title) => !memoryOpens.some((target) => target.title === title))
