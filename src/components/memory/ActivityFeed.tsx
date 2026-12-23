@@ -201,8 +201,8 @@ function naturalLanguage(item: AgentActivityItem, t: TFunction, language: string
       }
       return t("activity.natural.refine");
     case "forget":
-      // Memory is gone after delete, so memory_titles will be empty —
-      // title is carried in `detail` instead (see handle_delete_memory).
+      // memory_titles is empty here; `detail` names the memory, unless it was
+      // deleted for good (see handle_delete_memory).
       return t("activity.natural.forget");
     case "page_grow":
       // Page title carried in `detail` (pages aren't in the memories table,
@@ -1090,7 +1090,7 @@ function ActivityEntry({
         {/* Detail text for non-page actions that carry their subject in
             `detail` (rather than via memory_titles lookup).
             - refine: legacy refine detail
-            - forget: memory row deleted, title preserved in detail
+            - forget: names the memory, unless it was deleted for good
             Page events get the highlighted page tag above instead. */}
         {(item.action === "refine" || item.action === "forget") &&
           item.detail && (
