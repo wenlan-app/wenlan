@@ -34,26 +34,51 @@ fn followed_by<'a>(theirs: &[&'a str], rest: &[&'a str], blank_before: bool) -> 
     out
 }
 
+/// The parts of `lines` between blank lines; a code block stays whole.
+fn blocks<'a>(lines: &[&'a str]) -> Vec<Vec<&'a str>> {
+    let mut out: Vec<Vec<&str>> = vec![Vec::new()];
+    let mut in_code = false;
+    for line in lines {
+        if line.trim_start().starts_with("```") {
+            in_code = !in_code;
+        }
+        if line.trim().is_empty() && !in_code {
+            out.push(Vec::new());
+        } else if let Some(block) = out.last_mut() {
+            block.push(line);
+        }
+    }
+    out.retain(|block| !block.is_empty());
+    out
+}
+
 /// `theirs`, except that lines one side only added before or after the base
 /// lines stand next to what the other side made of those lines. Lines both
-/// began their addition with are there once, and lines from an earlier state
-/// of `theirs` are not additions.
+/// began their addition with are there once, and a block from an earlier
+/// state of `theirs` is not an addition.
 fn theirs_with_additions<'a>(
     base: &[&'a str],
     ours: &[&'a str],
     theirs: &[&'a str],
     earlier: &HashSet<String>,
 ) -> Vec<&'a str> {
-    if ours.iter().any(|line| earlier.contains(*line)) {
-        let others: Vec<&str> = ours
+    let one_side_only_added = base.iter().any(|line| !line.trim().is_empty())
+        && [ours, theirs]
             .iter()
-            .copied()
-            .filter(|line| {
-                line.trim().is_empty()
-                    || !(earlier.contains(*line) || base.contains(line) || theirs.contains(line))
-            })
-            .collect();
-        return followed_by(theirs, &others, false);
+            .any(|side| side.starts_with(base) || side.ends_with(base));
+    if !one_side_only_added && ours.iter().any(|line| earlier.contains(*line)) {
+        let known =
+            |line: &&str| earlier.contains(*line) || base.contains(line) || theirs.contains(line);
+        let mut others = Vec::new();
+        for block in blocks(ours) {
+            if !block.iter().all(known) {
+                if !others.is_empty() {
+                    others.push("");
+                }
+                others.extend(block);
+            }
+        }
+        return followed_by(theirs, &others, true);
     }
     if let (Some(mine), Some(other)) = (ours.strip_prefix(base), theirs.strip_prefix(base)) {
         let same = mine.iter().zip(other).take_while(|(a, b)| a == b).count();
@@ -189,7 +214,8 @@ mod tests {
 
     #[test]
     fn an_earlier_state_of_theirs_is_replaced_and_other_text_stays() {
-        let earlier = HashSet::from(["mine".to_string(), "B1".to_string()]);
+        let earlier =
+            HashSet::from(["mine", "B1", "```", "x = 1", "new"].map(|line| line.to_string()));
         for (base, ours, theirs, merged) in [
             ("A", "A\n\nmine", "A\n\nmine more", "A\n\nmine more"),
             (
