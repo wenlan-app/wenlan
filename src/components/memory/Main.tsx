@@ -134,7 +134,6 @@ import { FindSkillsView } from "./skills/FindSkillsView";
 import { useSavedRulesPageIds } from "./skills/useSavedRulesPages";
 import { isTeamMemberMode } from "../../web/team";
 import { isWebBuild } from "../../web/runtime";
-import { isTeamMemberMode } from "../../web/team";
 import { useTeamAccess } from "../../web/teamAccess";
 
 interface MainProps {
