@@ -24,9 +24,9 @@ import "./navigation/notes-sidebar.css";
 import { isWebBuild } from "../../web/runtime";
 import { isTeamMemberMode } from "../../web/team";
 import { TeamAccountMenu } from "../../web/TeamAccountMenu";
-import { changedByAfterVisit } from "./page/changedByAfterVisit";
-export { changedByAfterVisit } from "./page/changedByAfterVisit";
-import { useScope } from "./team/scope";
+import { unseenPageChange } from "./page/unseenPageChange";
+import { pageLastShown } from "../../lib/lastLooked";
+import { SCOPE_PRIVATE, useScope } from "./team/scope";
 
 interface SidebarProps {
   readonly activeNavigation?: GlobalNavigation | "activity" | null;
@@ -95,9 +95,9 @@ export function shouldShowNewSidebar(enabled: boolean, teamMember: boolean): boo
   return enabled && !teamMember;
 }
 
-function PageChange({ id, visitedAt }: { id: string; visitedAt: number }) {
+function PageChange({ id }: { id: string }) {
   const { t } = useTranslation();
-  const { teamData } = useScope();
+  const { team, teamData } = useScope();
   const client = useQueryClient();
   const { data } = useQuery({
     queryKey: ["page-revisions", id],
@@ -111,9 +111,9 @@ function PageChange({ id, visitedAt }: { id: string; visitedAt: number }) {
       void client.invalidateQueries({ queryKey: ["page-revisions", id] });
     }
   }), [client, id]);
-  const name = changedByAfterVisit(visitedAt, data, t, teamData?.shares);
-  if (!name) return null;
-  return <span className="notes-new-sidebar-author">{t("sidebar.changedBy", { name })}</span>;
+  const change = unseenPageChange(pageLastShown(team?.key ?? SCOPE_PRIVATE, id), data, t, teamData?.shares);
+  if (!change) return null;
+  return <span className="notes-new-sidebar-author">{t("sidebar.changedBy", { name: change.name })}</span>;
 }
 
 export default function Sidebar({
@@ -188,7 +188,6 @@ export default function Sidebar({
   const spaces = useQuery({ queryKey: ["spaces"], queryFn: listSpaces, enabled: !teamMember }).data ?? null;
   const recentPlaces = useRecentPlaces({ spaces, skills: skillNames, rules: ruleTiles, limit: SIDEBAR_RECENT_LISTED });
   const recentPageRows = useRecentSectionPages(sections.pages, useNewSidebar ? Math.max(3, sections.pages.length) : SIDEBAR_RECENT_LISTED, sections.sectionOf);
-  const visits = useMemo(() => new Map(recentPageRows.map(page => [page.id, page.visitedAt])), [recentPageRows]);
   const sidebarRecentPages: RecentNavigationPage[] = useNewSidebar
     ? recentPageRows.map(recent => ({ id: recent.id, title: howIWorkPageTitle(recent.page, t), section: recent.section }))
     : [
@@ -305,10 +304,7 @@ export default function Sidebar({
                 onMore={closeAfterNavigation(() => onNavigateSpaces(false), closeOverlay)}
               />
             )}
-            pageChange={useNewSidebar && sidebarVisible && !compact ? id => {
-              const visitedAt = visits.get(id);
-              return visitedAt === undefined ? null : <PageChange id={id} visitedAt={visitedAt} />;
-            } : undefined}
+            pageChange={useNewSidebar && sidebarVisible && !compact ? id => <PageChange id={id} /> : undefined}
             recentPages={showLists ? sidebarRecentPages : []}
             onOpenRecent={closeAfterNavigation(openRecent, closeOverlay)}
             pinnedPages={showLists ? pinnedPages : []}

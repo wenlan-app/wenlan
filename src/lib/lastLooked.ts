@@ -95,6 +95,11 @@ export function readLastLooked(side: string): LastLooked {
   }
 }
 
+/** The version of a page that `side` last showed, if it ever did. */
+export function pageLastShown(side: string, id: string): number | undefined {
+  return readLastLooked(side).pages.find(([seenId]) => seenId === id)?.[1];
+}
+
 function write(side: string, update: (current: LastLooked) => LastLooked): void {
   const target = storage();
   if (target === null) return;

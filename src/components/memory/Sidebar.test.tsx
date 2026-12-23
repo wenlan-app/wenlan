@@ -9,7 +9,8 @@ import { i18n } from "../../i18n";
 import { setExperiment } from "../../lib/experiments";
 import { setServiceFallback } from "../../lib/serviceNotices";
 import { ScopeProvider, useShownScope } from "./team/scope";
-import Sidebar, { changedByAfterVisit, shouldShowNewSidebar, SidebarToggleButton } from "./Sidebar";
+import Sidebar, { shouldShowNewSidebar, SidebarToggleButton } from "./Sidebar";
+import { markPageShown } from "../../lib/lastLooked";
 import { pinPage } from "./navigation/pinnedPages";
 import { invoke } from "@tauri-apps/api/core";
 import { RECENT_PAGES_STORAGE_KEY } from "../../lib/recentPages";
@@ -117,26 +118,18 @@ describe("Sidebar workspace", () => {
     expect(screen.queryByRole("alert")).toBeNull();
   });
 
-  it("shows a known non-person editor only for an edit after the page was visited", () => {
-    const revisions = (kind: "ai_edit" | "person_edit", at: number, actor: string, agent: string) => ({
-      page_id: "p1", current_version: 2, user_edited: false, entries: [],
-      history: [{ kind, at, edited_by: actor, agent }],
-    }) as NonNullable<Parameters<typeof changedByAfterVisit>[1]>;
-    const shares = [{ kind: "space" as const, target: "Work", folder: "", member_id: "me", member_name: "Dee",
-      members: [{ id: "me", name: "Dee" }, { id: "ben", name: "Ben" }] }];
-    const writer = (kind: "ai_edit" | "person_edit", actor: string, at = 101) =>
-      changedByAfterVisit(100_000, revisions(kind, at, actor, "cursor@team.ben"), i18n.t, shares);
-    expect(writer("ai_edit", "agent_refresh")).toBe("Cursor");
-    expect(writer("ai_edit", "agent_refresh", 99)).toBeUndefined();
-    expect(writer("person_edit", "manual_edit")).toBeUndefined();
-    expect(writer("person_edit", "shared_person:me")).toBeUndefined();
-    expect(writer("person_edit", "shared_person:ben")).toBe("Ben");
-    const mixed = { ...revisions("person_edit", 103, "shared_person:me", ""), history: [
-      ...revisions("person_edit", 103, "shared_person:me", "").history ?? [],
-      ...revisions("person_edit", 102, "shared_person:ben", "").history ?? [],
-      ...revisions("ai_edit", 101, "agent_refresh", "cursor@team.ben").history ?? [],
-    ] };
-    expect(changedByAfterVisit(100_000, mixed, i18n.t, shares)).toBe("Ben");
+  it("names a change in Recent as the shared writer does, for an edit after the page was last shown", async () => {
+    setExperiment("new-sidebar", true);
+    activePages.mockResolvedValue([{ id: "p1", title: "Pricing", status: "active", storage_path: "Pricing.md" }]);
+    localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({
+      version: 1, entries: [{ id: "p1", title: "Pricing", visitedAt: Date.now() - 5000 }],
+    }));
+    markPageShown("private", "p1", 1);
+    vi.mocked(invoke).mockImplementation(async command => command === "get_page_revisions"
+      ? { entries: [], history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000), version: 2, edited_by: "ai:claude-code" }] }
+      : undefined);
+    renderSidebar({ newSidebar: true, onOpenPinnedPage: vi.fn() });
+    expect(await within(await screen.findByRole("group", { name: "Recent" })).findByText("Changed by Claude Code")).toBeVisible();
   });
 
   it("ignores the experiment for a team member in the browser", () => {
@@ -157,8 +150,10 @@ describe("Sidebar workspace", () => {
     localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({
       version: 1, entries: [{ id: "p1", title: "Pricing", visitedAt: Date.now() - 5000 }, { id: "p2", title: "Notes", visitedAt: Date.now() - 5000 }],
     }));
+    markPageShown("private", "p1", 1);
+    markPageShown("private", "p2", 1);
     let agent = "cursor";
-    const revisions = vi.fn(() => ({ entries: [], history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000), edited_by: "agent_refresh", agent }] }));
+    const revisions = vi.fn(() => ({ entries: [], history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000), version: 2, edited_by: "agent_refresh", agent }] }));
     vi.mocked(invoke).mockImplementation(async command => {
       if (command === "get_page_revisions") return revisions();
       if (command === "rules_setup_status") return { enabled: false };

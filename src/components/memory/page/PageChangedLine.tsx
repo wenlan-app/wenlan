@@ -4,26 +4,21 @@ import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import type { getPageRevisions, PageHistoryItem, SharedStatus } from "../../../lib/tauri";
 import { relativeTime } from "../../../lib/relativeTime";
-import { changedByAfterVisit } from "./changedByAfterVisit";
-import { historyRows } from "./historyItems";
+import { unseenPageChange } from "./unseenPageChange";
 import { HistoryChangeDialog } from "./HistoryChangeDialog";
 
-export function PageChangedLine({ pageId, visitedAt, revisions, shares }: {
+export function PageChangedLine({ pageId, lastShown, revisions, shares }: {
   pageId: string;
-  visitedAt: number | undefined;
+  lastShown: number | undefined;
   revisions: Awaited<ReturnType<typeof getPageRevisions>> | undefined;
   shares?: readonly SharedStatus[];
 }) {
   const { t, i18n } = useTranslation();
   const [openItem, setOpenItem] = useState<PageHistoryItem | null>(null);
   const queryClient = useQueryClient();
-  if (visitedAt === undefined || !revisions) return null;
-  // Only the latest edit counts: a later edit by the person clears the line.
-  const item = historyRows(revisions.history, revisions.entries).find(change =>
-    (change.kind === "person_edit" || change.kind === "ai_edit") && change.at * 1000 > visitedAt);
-  if (!item) return null;
-  const name = changedByAfterVisit(visitedAt, { ...revisions, history: [item] }, t, shares);
-  if (!name) return null;
+  const change = unseenPageChange(lastShown, revisions, t, shares);
+  if (!change) return null;
+  const { item, name } = change;
   const date = new Date(item.at * 1000);
   const today = date.toDateString() === new Date().toDateString();
   const label = today ? t("sidebar.pageChangedToday", { name }) : t("sidebar.pageChangedWhen", {
@@ -31,7 +26,7 @@ export function PageChangedLine({ pageId, visitedAt, revisions, shares }: {
   });
   return <>
     <p className="text-sm text-[var(--mem-text-tertiary)]">
-      {label} · <button type="button" className="underline" onClick={() => {
+      {label} · <button type="button" style={{ textDecoration: "underline" }} onClick={() => {
         // The texts are cached apart from the history: fetch them again so a change newer than that cache is found.
         queryClient.removeQueries({ queryKey: ["page-revisions-text", pageId] });
         setOpenItem(item);

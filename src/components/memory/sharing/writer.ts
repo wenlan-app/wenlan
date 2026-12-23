@@ -106,6 +106,14 @@ function storedTeamToolWriter(agent: string, context: WriterContext): Writer | n
   return id ? memberAiWriter(id, context) : null;
 }
 
+/** A writer as a name in a sentence ("by you"), worded as Activity words it. */
+export function writerName(writer: Writer, t: TFunction): string {
+  if (writer.kind === "you") return t("activity.you");
+  if (writer.kind === "wenlan") return t("team.changes.wenlan");
+  if (writer.kind === "unnamed") return t("activity.unnamedTool");
+  return writer.name;
+}
+
 /** Resolve raw author fields before a caller groups, filters, or formats them. */
 export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
   if ("agent_name" in raw) {

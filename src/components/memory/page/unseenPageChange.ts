@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import type { TFunction } from "i18next";
+import { newestUnseenChange } from "../../../lib/lastLooked";
+import type { getPageRevisions, PageHistoryItem, SharedStatus } from "../../../lib/tauri";
+import { resolveWriter, writerName } from "../sharing/writer";
+import { historyRows } from "./historyItems";
+
+/** The newest edit after the version a side last showed, and who made it.
+ *  A page that side never showed has no "since", so no change. */
+export function unseenPageChange(
+  lastShown: number | undefined, revisions: Awaited<ReturnType<typeof getPageRevisions>> | undefined,
+  t: TFunction, shares?: readonly SharedStatus[],
+): { item: PageHistoryItem; name: string } | null {
+  if (!revisions || lastShown === undefined) return null;
+  const edits = historyRows(revisions.history, revisions.entries)
+    .filter((row): row is PageHistoryItem & { version: number } =>
+      (row.kind === "person_edit" || row.kind === "ai_edit") && row.version != null);
+  const context = { shares, t };
+  const item = newestUnseenChange(edits, lastShown, context);
+  return item && { item, name: writerName(resolveWriter(item, context), t) };
+}

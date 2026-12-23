@@ -18,7 +18,7 @@ import { WorkspaceDocumentToolsHostContext, WorkspaceNoteGroupContext } from "./
 import type { NoteInspectorTab } from "./page/NoteInspectorTabs";
 import { TeamSentLine } from "./page/TeamSentLine";
 import { PageChangedLine } from "./page/PageChangedLine";
-import { readRecentPageHistory } from "../../lib/recentPages";
+import { markPageShown, pageLastShown } from "../../lib/lastLooked";
 import { openPageMapOnVisit, usePageInspectorSession } from "./page/usePageInspectorSession";
 import { takePendingJump } from "../../lib/pageMap/doorTrail";
 import { preserveReadingPosition } from "./page/readingReflowAnchor";
@@ -89,7 +89,7 @@ import { usePageLook } from "./page/look/usePageLook";
 import { setTaskDone } from "./page/look/lookCheck";
 import { pageLooksEnabled } from "./page/look/lookFeature";
 import { pinPage, renamePinnedPage, unpinPage, usePinnedPages } from "./navigation/pinnedPages";
-import { useScope } from "./team/scope";
+import { SCOPE_PRIVATE, useScope } from "./team/scope";
 import PageInfoDrawer from "./page/PageInfoDrawer";
 import { DetailInfoContent, DetailReadingFrame } from "./DetailLayout";
 import { InfoAction } from "./page/InfoAction";
@@ -717,10 +717,11 @@ export default function PageDetail({
 
   const reportedPageTitle = page ? howIWorkPageTitle(page, t) : null;
   const [newSidebar] = useExperiment("new-sidebar");
-  // Snapshot before onPageLoaded records this visit, and keep it for this stay.
-  const previousVisit = useRef<{ id: string; at: number | undefined } | null>(null);
-  if (previousVisit.current?.id !== pageId) {
-    previousVisit.current = { id: pageId, at: readRecentPageHistory().entries.find(entry => entry.id === pageId)?.visitedAt };
+  const side = teamScope.team?.key ?? SCOPE_PRIVATE;
+  // Snapshot before this stay marks the page shown, and keep it for this stay.
+  const previousShown = useRef<{ id: string; version: number | undefined } | null>(null);
+  if (previousShown.current?.id !== pageId) {
+    previousShown.current = { id: pageId, version: pageLastShown(side, pageId) };
   }
   const reportedVersion = newSidebar && !isTeamMemberMode() ? page?.version : undefined;
   const reportingEdit = newSidebar && !isTeamMemberMode() && editing;
@@ -728,8 +729,10 @@ export default function PageDetail({
     if (page == null) return;
     // A dirty editor can keep an older document while the canonical page changes.
     if (reportingEdit && editorPageRef.current && editorPageRef.current.version !== page.version) return;
+    // Before the visit is recorded: that redraws Recent, which reads what was marked.
+    if (reportedVersion !== undefined) markPageShown(side, page.id, reportedVersion);
     onPageLoaded?.({ id: page.id, status: page.status, title: reportedPageTitle ?? page.title });
-  }, [onPageLoaded, page?.id, page?.status, reportedPageTitle, reportedVersion, reportingEdit]);
+  }, [onPageLoaded, page?.id, page?.status, reportedPageTitle, reportedVersion, reportingEdit, side]);
 
   // A pinned row keeps the page's current name.
   useEffect(() => {
@@ -3091,8 +3094,8 @@ export default function PageDetail({
         )}
 
         {/* Only under the app's own title: a design or the editor draws the title elsewhere. */}
-        {newSidebar && !pageLook.shown && !hideOuterTitleWhileEditing && !isTeamMemberMode() && !teamAccess.teamLibrary && !revisionsError && (
-          <PageChangedLine key={`changed:${pageId}`} pageId={pageId} visitedAt={previousVisit.current.at} revisions={pageRevisions} shares={shares.data} />
+        {newSidebar && !pageLook.shown && !hideOuterTitleWhileEditing && !renaming && !isTeamMemberMode() && !teamAccess.teamLibrary && !revisionsError && (
+          <PageChangedLine key={`changed:${pageId}`} pageId={pageId} lastShown={previousShown.current.version} revisions={pageRevisions} shares={shares.data} />
         )}
 
         {pageLook.failed && !pageLook.shown && pageLook.mode === "look" && (

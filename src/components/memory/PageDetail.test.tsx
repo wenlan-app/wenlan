@@ -8,6 +8,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import PageDetail from "./PageDetail";
 import { i18n } from "../../i18n";
 import { setExperiment } from "../../lib/experiments";
+import { LAST_LOOKED_STORAGE_PREFIX, markPageShown, readLastLooked } from "../../lib/lastLooked";
 import {
   editorViewFromTextbox,
   installCodeMirrorDomPolyfills,
@@ -1814,28 +1815,26 @@ describe("new sidebar page change line", () => {
     page_id: "concept_abc", current_version: 3, user_edited: false, entries: [],
     history: [{ kind: "ai_edit" as const, at: editedAt, version: 3, edited_by: "agent_refresh", agent: "Codex" }],
   };
-  const visit = () => localStorage.setItem("wenlan:recent-pages:v1", JSON.stringify({
-    version: 1, entries: [{ id: "concept_abc", title: "libSQL Architecture", visitedAt: (editedAt - 1) * 1000 }],
-  }));
-  const setup = (data: Awaited<ReturnType<typeof import("../../lib/tauri").getPageRevisions>> = revisions, onPageLoaded?: (page: { id: string; status: string; title: string }) => void) => {
+  const seen = () => markPageShown("private", "concept_abc", 2);
+  const setup = (data: Awaited<ReturnType<typeof import("../../lib/tauri").getPageRevisions>> = revisions) => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(["page-revisions", "concept_abc"], data);
-    return renderWithQuery(<PageDetail {...props} onPageLoaded={onPageLoaded} />, client);
+    return renderWithQuery(<PageDetail {...props} />, client);
   };
   beforeEach(async () => {
-    localStorage.removeItem("wenlan:recent-pages:v1");
+    localStorage.removeItem(`${LAST_LOOKED_STORAGE_PREFIX}private`);
     setExperiment("new-sidebar", true);
     await i18n.changeLanguage("en");
   });
   afterEach(() => {
-    localStorage.removeItem("wenlan:recent-pages:v1");
+    localStorage.removeItem(`${LAST_LOOKED_STORAGE_PREFIX}private`);
     setExperiment("new-sidebar", false);
   });
 
   it("shows the writer and opens the change", async () => {
-    visit();
+    seen();
     const { user } = setup();
-    expect(await screen.findByText(/Changed .*by Codex/)).toBeVisible();
+    expect(await screen.findByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "See what changed" }));
     expect(await screen.findByRole("dialog", { name: /Codex/ })).toBeVisible();
   });
@@ -1847,38 +1846,51 @@ describe("new sidebar page change line", () => {
   });
 
   it("hides if the person's edit is the latest", async () => {
-    visit();
+    seen();
     setup({ ...revisions, history: [{ kind: "person_edit" as const, at: editedAt + 1, version: 4, edited_by: "manual_edit", agent: "" }, ...revisions.history] });
     await screen.findByRole("heading", { name: "libSQL Architecture" });
     expect(screen.queryByText(/Changed .*by/)).toBeNull();
   });
 
   it("hides when the person removed a saved rule in the app", async () => {
-    visit();
+    seen();
     setup({ ...revisions, history: [{ kind: "ai_edit" as const, at: editedAt, version: 3, edited_by: "rule_save", agent: "wenlan-app" }] });
     await screen.findByRole("heading", { name: "libSQL Architecture" });
     expect(screen.queryByText(/Changed .*by/)).toBeNull();
   });
 
   it("hides when the experiment is off", async () => {
-    visit();
+    seen();
     setExperiment("new-sidebar", false);
     setup();
     await screen.findByRole("heading", { name: "libSQL Architecture" });
     expect(screen.queryByText(/Changed .*by/)).toBeNull();
   });
 
-  it("keeps the previous visit after the page records the current visit and rerenders", async () => {
-    visit();
-    const { recordRecentPageVisit } = await import("../../lib/recentPages");
-    const onPageLoaded = vi.fn(recordRecentPageVisit);
-    const { rerender } = setup(revisions, onPageLoaded);
-    expect(await screen.findByText(/Changed .*by Codex/)).toBeVisible();
-    expect(onPageLoaded).toHaveBeenCalled();
-    // A parent rerender must not recapture the visit just written by onPageLoaded.
+  it("keeps the version last shown before this stay after the page is marked shown and rerenders", async () => {
+    seen();
+    const { rerender } = setup();
+    expect(await screen.findByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
+    expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]);
+    // A parent rerender must not recapture the version this stay just marked.
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     client.setQueryData(["page-revisions", "concept_abc"], revisions);
-    rerender(<QueryClientProvider client={client}><PageDetail {...props} onPageLoaded={onPageLoaded} /></QueryClientProvider>);
-    expect(screen.getByText(/Changed .*by Codex/)).toBeVisible();
+    rerender(<QueryClientProvider client={client}><PageDetail {...props} /></QueryClientProvider>);
+    expect(screen.getByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
+  });
+
+  it("hides while the page title is being renamed", async () => {
+    seen();
+    const { user } = setup();
+    expect(await screen.findByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Rename page" }));
+    expect(await screen.findByRole("textbox", { name: "Page title" })).toBeVisible();
+    expect(screen.queryByText(/Changed .*by/)).toBeNull();
+  });
+
+  it("underlines See what changed", async () => {
+    seen();
+    setup();
+    expect(await screen.findByRole("button", { name: "See what changed" })).toHaveStyle({ textDecoration: "underline" });
   });
 });
