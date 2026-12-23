@@ -283,7 +283,7 @@ export const enActivityStatus = {
 };
 
 export const hansActivityStatus = {
-  title: "动态",
+  title: "活动",
   state: {
     up_to_date: "已就绪",
     off: "随叫",
@@ -481,13 +481,13 @@ export const hansActivityStatus = {
     found_other: "{{count}} 条已发现，未应用",
   },
   importHandoff_one:
-    "已存入 {{count}} 条记忆，现在即可搜索。文澜会在后台继续整理。可在「动态」查看后续进度。",
+    "已存入 {{count}} 条记忆，现在即可搜索。文澜会在后台继续整理。可在「活动」查看后续进度。",
   importHandoff_other:
-    "已存入 {{count}} 条记忆，现在即可搜索。文澜会在后台继续整理。可在「动态」查看后续进度。",
+    "已存入 {{count}} 条记忆，现在即可搜索。文澜会在后台继续整理。可在「活动」查看后续进度。",
   importHandoffOnDemand_one:
-    "已存入 {{count}} 条记忆，现在即可搜索。你请 AI 工具整理时，它会写成页面。可在「动态」查看进度。",
+    "已存入 {{count}} 条记忆，现在即可搜索。你请 AI 工具整理时，它会写成页面。可在「活动」查看进度。",
   importHandoffOnDemand_other:
-    "已存入 {{count}} 条记忆，现在即可搜索。你请 AI 工具整理时，它会写成页面。可在「动态」查看进度。",
+    "已存入 {{count}} 条记忆，现在即可搜索。你请 AI 工具整理时，它会写成页面。可在「活动」查看进度。",
   layoutSetting: "动态摘要的位置",
   layoutSettingHelp: "「当前」摘要在动态页面中的位置。仅保存在本设备。",
   layout: {

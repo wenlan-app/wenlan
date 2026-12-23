@@ -548,15 +548,22 @@ pub(super) const WENLAN_WORKERS: &[&str] = &[
 
 /// How a teammate's change reads, from `shared_person:<id>` or
 /// `shared-person:<id>` (and `shared_ai:` / `shared-ai:` for their AI tool);
-/// the id is not shown.
+/// the id is not shown. It is one id of letters, digits, `_` and `-`: anything
+/// else, such as `shared-ai:a:b`, is not a teammate.
 fn teammate(agent: &str) -> Option<&'static str> {
     let spelled = agent.trim().to_lowercase().replace('-', "_");
-    if spelled.starts_with("shared_person:") {
-        Some("a teammate")
-    } else if spelled.starts_with("shared_ai:") {
-        Some("a teammate's AI tool")
-    } else {
-        None
+    let (kind, id) = spelled.split_once(':')?;
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return None;
+    }
+    match kind {
+        "shared_person" => Some("a teammate"),
+        "shared_ai" => Some("a teammate's AI tool"),
+        _ => None,
     }
 }
 
@@ -1099,6 +1106,13 @@ mod tests {
             super::tool_name(Some("shared-person"), &HashMap::new()),
             "Shared Person"
         );
+        for odd in ["shared-ai:local:dev", "shared_person:", "shared-person:a b"] {
+            assert!(
+                !super::tool_name(Some(odd), &tools).starts_with("a teammate"),
+                "{odd}"
+            );
+            assert_eq!(super::actor_id(Some(odd)), "", "{odd}");
+        }
     }
 
     #[test]

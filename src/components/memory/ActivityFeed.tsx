@@ -10,7 +10,7 @@ import {
   listAgents,
   type AgentActivityItem,
 } from "../../lib/tauri";
-import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, teammateKind, toolFamilyOf } from "../../lib/agents";
+import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, teammateKey, teammateLabel, toolFamilyOf } from "../../lib/agents";
 import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
 import ActivityNow from "./activity/ActivityNow";
@@ -508,16 +508,16 @@ export default function ActivityFeed({
   // A tool's spellings ("codex", "codex-mcp-client"; "chatgpt", "chatgpt-mcp")
   // share one filter entry: same tool family, or the same name to a person.
   const toolFamily = (name: string) => {
-    if (teammateKind(name)) return name;
+    const teammate = teammateKey(name);
+    if (teammate) return teammate;
     const connection = connectedAgents.find((agent) => agent.name === name);
     return toolFamilyOf({ name, agent_type: connection?.agent_type ?? "" });
   };
-  // A teammate's key is made from the id's own prefix, never from the label it
-  // shows: no tool's name can land on it.
+  // A teammate's key comes from the raw id alone, and a tool's from its label
+  // under `tool:`, so no label or name can land on a teammate's.
   const toolKey = (name: string) =>
-    teammateKind(name)
-      ? `shared_${teammateKind(name)}:`
-      : resolveAgentActionName(toolFamily(name), connectedAgents).trim().toLowerCase();
+    teammateKey(name) ??
+    `tool:${resolveAgentActionName(toolFamily(name), connectedAgents).trim().toLowerCase()}`;
 
   const agents = useMemo(() => {
     const counts = new Map<string, number>();
@@ -587,7 +587,7 @@ export default function ActivityFeed({
   const sameTool = (a: string, b: string) => a === b || toolKey(a) === toolKey(b);
   // One label can cover several teammates: only the same actor folds.
   const sameActor = (a: string, b: string) =>
-    a === b || (!teammateKind(a) && !teammateKind(b) && toolKey(a) === toolKey(b));
+    a === b || (!teammateKey(a) && !teammateKey(b) && toolKey(a) === toolKey(b));
 
   const visibleActivities = activities.filter((a) => {
     if (agentFilter && !sameTool(a.agent_name, agentFilter)) return false;
@@ -701,7 +701,7 @@ export default function ActivityFeed({
   const grouped = groupActivities(foldedActivities);
 
   const agentLabelForMessage = agentFilter
-    ? resolveAgentDisplayName(agentFilter, connectedAgents)
+    ? (teammateLabel(agentFilter) ?? resolveAgentDisplayName(agentFilter, connectedAgents))
     : null;
   const emptyReason = actionFilter
     ? agentLabelForMessage
@@ -747,7 +747,7 @@ export default function ActivityFeed({
               label={t("activity.filters.agent")}
               items={agents}
               selected={agentFilter}
-              renderLabel={(id) => resolveAgentActionName(id, connectedAgents)}
+              renderLabel={(id) => teammateLabel(id) ?? resolveAgentActionName(id, connectedAgents)}
               onSelect={setAgentFilter}
             />
           )}

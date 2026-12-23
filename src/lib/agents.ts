@@ -153,15 +153,43 @@ export function isThePerson(canonicalId: string | null | undefined): boolean {
 }
 
 /**
- * A teammate's change, `shared_person:<id>` or `shared-person:<id>` (and
- * `shared_ai:` / `shared-ai:` for their AI tool). The id is not shown, and it
- * is read on the raw id before a registered name or a session-id strip could
- * take it: a member id can look like either. A bare `shared-ai` is not one.
+ * A teammate's change: `shared_person:<id>` or `shared-person:<id>` (and
+ * `shared_ai:` / `shared-ai:` for their AI tool), with one id of letters,
+ * digits, `_` and `-`. Anything else, a bare `shared-ai` or `shared-ai:a:b`,
+ * is not one. The id is not shown, and it is read on the raw id before a
+ * registered name or a session-id strip could take it: a member id can look
+ * like either.
  */
-const TEAMMATE_ID = /^shared[_-](person|ai):/;
+const TEAMMATE_ID = /^shared[_-](person|ai):[a-z0-9_-]+$/;
 
-export function teammateKind(canonicalId: string): "person" | "ai" | null {
-  return (TEAMMATE_ID.exec(canonicalId.trim().toLowerCase())?.[1] as "person" | "ai" | undefined) ?? null;
+type TeammateKind = "person" | "ai";
+
+function teammateKind(canonicalId: string): TeammateKind | null {
+  return (TEAMMATE_ID.exec(canonicalId.trim().toLowerCase())?.[1] as TeammateKind | undefined) ?? null;
+}
+
+const teammateText = (kind: TeammateKind) =>
+  i18n.t(kind === "ai" ? "activity.teammateAi" : "activity.teammate");
+
+/** The Activity filter's one fixed value per kind of teammate: never a member id. */
+const TEAMMATE_KEYS = { person: "shared_person:", ai: "shared_ai:" } as const;
+
+function teammateOf(name: string): TeammateKind | null {
+  if (name === TEAMMATE_KEYS.person) return "person";
+  if (name === TEAMMATE_KEYS.ai) return "ai";
+  return teammateKind(name);
+}
+
+/** The filter key of a teammate's id (or of the key itself); `null` for anything else. */
+export function teammateKey(name: string): string | null {
+  const kind = teammateOf(name);
+  return kind && TEAMMATE_KEYS[kind];
+}
+
+/** The label of a teammate's id or filter key; `null` for anything else. */
+export function teammateLabel(name: string): string | null {
+  const kind = teammateOf(name);
+  return kind && teammateText(kind);
 }
 
 /**
@@ -183,7 +211,7 @@ export function resolveAgentDisplayName(
   if (!normalized) return "";
 
   const teammate = teammateKind(normalized);
-  if (teammate) return i18n.t(teammate === "ai" ? "activity.teammateAi" : "activity.teammate");
+  if (teammate) return teammateText(teammate);
 
   // 1. User override via registration.
   if (connections) {

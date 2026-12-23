@@ -2,7 +2,7 @@
 // Wording fix: a teammate's change reads as "a teammate" in Activity, and the
 // Chinese words say 活动 and 活動.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { act, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../i18n";
@@ -53,11 +53,12 @@ const activity = (item: Partial<AgentActivityItem>): AgentActivityItem => ({
 
 function renderActivityFeed() {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  render(
     <QueryClientProvider client={queryClient}>
       <ActivityFeed onNavigateMemory={vi.fn()} />
     </QueryClientProvider>,
   );
+  return queryClient;
 }
 
 describe("ActivityFeed teammate wording", () => {
@@ -127,12 +128,16 @@ describe("ActivityFeed teammate wording", () => {
     activityMock.mockResolvedValue([
       activity({ id: 1, agent_name: "shared-ai", memory_titles: ["One"] }),
       activity({ id: 2, agent_name: "shared-person", memory_titles: ["Two"] }),
+      activity({ id: 3, agent_name: "shared-ai:local:dev", memory_titles: ["Three"] }),
+      activity({ id: 4, agent_name: "shared-person:", memory_titles: ["Four"] }),
     ]);
 
     renderActivityFeed();
 
     expect(await screen.findByText("by My Tool")).toBeInTheDocument();
     expect(screen.getByText("by Shared Person")).toBeInTheDocument();
+    expect(screen.getByText(/^by Shared Ai/)).toBeInTheDocument();
+    expect(screen.getByText("by Shared Person:")).toBeInTheDocument();
     expect(document.body.textContent).not.toMatch(/teammate/);
     const family = (name: string) => toolFamilyOf({ name, agent_type: "claude_code" });
     expect(family("shared_ai:amy")).toBe("claude-code");
@@ -141,10 +146,12 @@ describe("ActivityFeed teammate wording", () => {
     );
   });
 
-  it("does not let a tool named like the label join the teammate filter", async () => {
+  it("does not let a tool named like the label, or the key, join the teammate filter", async () => {
+    agentsMock.mockResolvedValue([agent("tool-x", "shared_person:")]);
     activityMock.mockResolvedValue([
       activity({ id: 1, agent_name: "shared_person:m_amy", memory_titles: ["One"] }),
       activity({ id: 2, agent_name: "a-teammate", memory_titles: ["Two"] }),
+      activity({ id: 3, agent_name: "tool-x", memory_titles: ["Three"] }),
     ]);
 
     renderActivityFeed();
@@ -154,10 +161,32 @@ describe("ActivityFeed teammate wording", () => {
       "A Teammate",
       "Agent",
       "a teammate",
+      "shared_person:",
     ]);
-    await userEvent.selectOptions(filter, "shared_person:m_amy");
+    await userEvent.selectOptions(filter, "a teammate");
     expect(screen.getByText("by a teammate")).toBeInTheDocument();
     expect(screen.queryByText("by A Teammate")).not.toBeInTheDocument();
+    expect(screen.queryByText("by shared_person:")).not.toBeInTheDocument();
+  });
+
+  it("keeps the teammate filter selected when another teammate stands for it after a refresh", async () => {
+    const byAmy = (id: number) => activity({ id, agent_name: "shared_person:m_amy", memory_titles: [`Amy ${id}`] });
+    const byBob = (id: number) => activity({ id, agent_name: "shared_person:m_bob", memory_titles: [`Bob ${id}`] });
+    const other = activity({ id: 9, agent_name: "my-tool", memory_titles: ["Other"] });
+    activityMock.mockResolvedValue([byAmy(1), byAmy(2), byBob(3), other]);
+
+    const queryClient = renderActivityFeed();
+
+    const filter = await screen.findByRole("combobox", { name: "Agent" });
+    await userEvent.selectOptions(filter, "a teammate");
+    expect(screen.queryByText("by My Tool")).not.toBeInTheDocument();
+
+    activityMock.mockResolvedValue([byBob(4), byBob(5), other]);
+    await act(() => queryClient.invalidateQueries());
+
+    expect(await screen.findByText("Bob 4")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Agent" })).toHaveValue("shared_person:");
+    expect(screen.queryByText("by My Tool")).not.toBeInTheDocument();
   });
 
   it("keeps two teammates' reads of one page apart, and folds one teammate's own", async () => {
@@ -182,5 +211,6 @@ describe("ActivityFeed teammate wording", () => {
     renderActivityFeed();
 
     expect(await screen.findByRole("alert")).toHaveTextContent("无法加载最近活动。");
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(/^活动$/);
   });
 });
