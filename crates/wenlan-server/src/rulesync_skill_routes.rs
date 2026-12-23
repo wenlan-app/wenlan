@@ -217,6 +217,7 @@ pub(crate) fn save_skill_on(
                                 kept_in_place: Vec::new(),
                                 proposals: Vec::new(),
                                 bring_in_undo_id: None,
+                                left_as_edited: Vec::new(),
                                 message,
                             },
                         ),
@@ -1113,6 +1114,7 @@ fn saved(name: String, unchanged: bool) -> SaveSkillResult {
             kept_in_place: Vec::new(),
             proposals: Vec::new(),
             bring_in_undo_id: None,
+            left_as_edited: Vec::new(),
             message: format!(
                 "{} Run `wenlan rules status --sync` to retry delivery. {error:#}",
                 if unchanged {
@@ -1984,6 +1986,7 @@ impl SkillState<Vec<u8>> {
                 kept_in_place: Vec::new(),
                 proposals: Vec::new(),
                 bring_in_undo_id: None,
+                left_as_edited: Vec::new(),
                 message,
             },
         ))

@@ -522,6 +522,22 @@ it.each(["rule_file_unreadable", "rule_file_credential", "rule_encoding"])("UX-S
   expect(await screen.findByText(i18n.t("rulesSetup.need.pill", { count: 2 }))).toBeInTheDocument();
 });
 
+it("UX-SKILL-15: a refused Bring in shows the reason it was refused", async () => {
+  await i18n.changeLanguage("en");
+  const reason = "Codex has rules in Wenlan and in its own file. Reconcile them first.";
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return { ...status, adopted: false, can_adopt: true, can_restore: false };
+    if (command === "rules_setup_review_list") return queue(status);
+    if (command === "rules_setup_adopt_preview") throw `HTTP POST /api/rules/setup/adopt/preview returned 409 Conflict: ${JSON.stringify({ error: reason })}`;
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  await userEvent.click(await screen.findByRole("button", { name: i18n.t("rulesSetup.adoptOpen") }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(`Couldn’t open the preview: ${reason}`);
+  expect(alert).not.toHaveTextContent("HTTP POST");
+});
+
 it("UX-SKILL-37: a refused one-tool preview shows the reason it was refused", async () => {
   await i18n.changeLanguage("en");
   const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
@@ -1635,7 +1651,7 @@ describe("setup settings", () => {
     await user.click(await screen.findByRole("button", { name: "More rules actions" }));
     await user.click(screen.getByRole("menuitem", { name: "Restore" }));
     const dialog = within(await screen.findByRole("alertdialog"));
-    expect(dialog.getByText("Edits you made since then stay where they are for review.")).toBeInTheDocument();
+    expect(dialog.getByText("Edits you made since then stay where they are.")).toBeInTheDocument();
     expect(invoke).not.toHaveBeenCalledWith("rules_setup_restore");
     await user.click(dialog.getByRole("button", { name: "Cancel" }));
     expect(invoke).not.toHaveBeenCalledWith("rules_setup_restore");
@@ -1773,6 +1789,22 @@ describe("UX-SKILL-23: localized setup messages and labels without paths or file
     const feedback = await screen.findByRole("status", { name: i18n.t("rulesSetup.syncDone") });
     expect(within(feedback).getByText(messages.shared_rule_rejected)).toBeVisible();
     assertSafe(feedback.textContent ?? "");
+  });
+
+  it("UX-SKILL-15: names a rules file restore left as it is and shows its original", async () => {
+    mock.mockImplementation(async (command) => command === "rules_setup_status" ? { ...status, can_restore: true }
+      : command === "rules_setup_review_list" ? queue(status) : {
+        ...receipt,
+        left_as_edited: [{ tool: "Codex", original: "---\nscope: mine\n---\n# Codex\nMy old rule." }, { tool: "Cursor" }],
+      });
+    const user = userEvent.setup();
+    mount(<RulesSetupSettings />);
+    await user.click(await screen.findByRole("button", { name: "More rules actions" }));
+    await user.click(screen.getByRole("menuitem", { name: i18n.t("rulesSetup.restoreOpen") }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: i18n.t("rulesSetup.restore") }));
+    const feedback = await screen.findByRole("status", { name: i18n.t("rulesSetup.restoreDone") });
+    expect(feedback).toHaveTextContent(/Codex: you changed one of your own rules .* The original:.*scope: mine.*My old rule\./u);
+    expect(within(feedback).getByText(i18n.t("rulesSetup.restoreLeftNoOriginal", { tool: "Cursor" }))).toBeVisible();
   });
 
   it("UX-SKILL-23: renders every code through Traditional Chinese feedback", async () => {

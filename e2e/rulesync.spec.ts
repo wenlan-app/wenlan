@@ -39,7 +39,7 @@ test("UX-SKILL-25 Bring in shows settings in the same confirmation, then the sta
   await page.getByRole("button", { name: "More rules actions" }).click();
   await expect(page.getByRole("menuitem", { name: "Bring in" })).toBeVisible();
   await page.getByRole("menuitem", { name: "Restore" }).click();
-  await expect(dialog.getByText("Edits you made since then stay where they are for review.")).toBeVisible();
+  await expect(dialog.getByText("Edits you made since then stay where they are.")).toBeVisible();
   await dialog.getByRole("button", { name: "Restore" }).click();
   await expect(setup.getByRole("button", { name: "Bring in" })).toBeVisible();
   await expect(setup.getByText("Let Wenlan manage rules and skills")).toBeVisible();

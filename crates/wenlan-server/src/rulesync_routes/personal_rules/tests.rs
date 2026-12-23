@@ -2627,6 +2627,45 @@ fn ux_skill_56_sync_drops_only_tool_lines_that_repeat_shared_rules_and_can_undo(
     );
 }
 
+/// Restore left the Codex file as the person wrote it. A rule saved for Codex
+/// afterwards never replaces that file: Bring in asks to settle the two.
+#[test]
+fn a_rule_saved_after_restore_never_replaces_a_file_restore_left() {
+    let fixture = Fixture::new();
+    fixture.adopt_from_plan();
+    let edited = fixture
+        .text(CODEX)
+        .replace("Codex only.", "Rewritten in Codex.");
+    fixture.write(CODEX, &edited);
+    fixture.sync_generated(&[]);
+    let restored = fixture.setup.restore().unwrap();
+    assert_eq!(restored.left_as_edited.len(), 1, "{restored:?}");
+
+    let edit = |text: &str| PersonalRuleEdit {
+        layer: PersonalRuleLayer::Tool {
+            tool: "codexcli".into(),
+        },
+        text: text.into(),
+        remove: false,
+    };
+    let plan = propose(&fixture, vec![edit("Saved later.\n")]);
+    apply(&fixture, &plan).unwrap();
+    let existing = fixture.setup.adoptable_manifest().unwrap();
+    let Err(refused) = fixture.setup.discover_for_adoption(existing.as_ref()) else {
+        panic!("Bring in must not choose between the two");
+    };
+    let refused = refused.to_string();
+    assert!(refused.starts_with("Codex: "), "{refused}");
+    assert!(refused.contains("Reconcile them"), "{refused}");
+    assert_eq!(fixture.text(CODEX), edited);
+
+    // The step it names works.
+    let plan = propose(&fixture, vec![edit("")]);
+    apply(&fixture, &plan).unwrap();
+    fixture.adopt_from_plan();
+    assert!(fixture.text(CODEX).contains("Rewritten in Codex."));
+}
+
 #[test]
 fn personal_master_survives_setup_restore_and_reenrolls_a_tool_from_its_saved_overlay() {
     let fixture = Fixture::new();

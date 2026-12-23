@@ -1571,6 +1571,8 @@ export interface RulesSyncReport {
   proposals: PullbackCard[];
   message: string;
   bring_in_undo_id?: string;
+  /** Rule files restore left as they are, with their text before Wenlan. */
+  left_as_edited?: { tool: string; original?: string }[];
 }
 
 export const getRulesSetupStatus = () => invoke<RulesSetupStatus>("rules_setup_status");
