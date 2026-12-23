@@ -18,7 +18,8 @@
 # shared-space, person key and publisher files are left out so the copy can
 # never act as the person on a real team. Tool logins (Codex auth.json, Muse
 # auth.json, and a link to the macOS keychain for Claude Code) come only with
-# --with-tool-logins.
+# --with-tool-logins. Nor, without it, do auth.json, credentials or .env files
+# come in with a link's target; .git never does.
 #
 # Next: scripts/real-data-daemon.sh <dest>/<stamp>
 set -euo pipefail
@@ -31,7 +32,7 @@ while (($#)); do
   case "$1" in
     --dest) DEST_ROOT="$2"; shift 2 ;;
     --with-tool-logins) WITH_LOGINS=1; shift ;;
-    -h|--help) sed -n '2,23p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -212,9 +213,9 @@ fi
 # Only paths into folders this copy holds are moved. A link to anything else
 # (repos, installed tools) becomes a real copy of it, or is removed, so a write
 # in the copy never reaches the person's files.
-python3 - "$REAL_HOME" "$FAKE_HOME" "$DATA" "$REAL_DATA" "$SUMMARY" <<'PY'
+python3 - "$REAL_HOME" "$FAKE_HOME" "$DATA" "$REAL_DATA" "$SUMMARY" "$WITH_LOGINS" <<'PY'
 import json, os, re, shutil, sqlite3, stat, sys
-real_home, fake_home, data, real_data, summary = sys.argv[1:]
+real_home, fake_home, data, real_data, summary, with_logins = sys.argv[1:]
 copied = [".wenlan", ".claude", ".codex", ".agents", ".config/muse", ".copilot", ".gemini", ".cursor",
           ".config/opencode", ".config/zed", ".codeium/windsurf", ".kiro"]
 out = open(summary, "a")
@@ -276,13 +277,28 @@ def links():
 def shown(p):
     return os.path.relpath(p, fake_home if under(p, fake_home) else copy)
 
-removed = []
+removed, left_out = [], []
+# A link's target brings no .git, and no logins or secrets unless
+# --with-tool-logins asked for them.
+secret_file = re.compile(r"^auth\.json$|(^|[._-])credentials(\.|$)|\.env(\.|$)")
+secret_folders = ("credentials", ".credentials", "Keychains")
+
+def held_back(name, folder):
+    if name == ".git":
+        return True
+    if with_logins == "1":
+        return False
+    return name in secret_folders if folder else bool(secret_file.search(name))
+
 def real_copy(src, dst, above=()):
     """Copy what src leads to into dst, following the links inside it."""
     real = os.path.realpath(src)
     try:
         mode = os.stat(real).st_mode
-        if stat.S_ISDIR(mode):
+        folder = stat.S_ISDIR(mode)
+        if held_back(os.path.basename(dst), folder) or held_back(os.path.basename(real), folder):
+            left_out.append(f"{shown(dst)} -> {src.replace(real_home, '~')}")
+        elif folder:
             # A folder that holds the copy, or one being copied, never ends.
             if any(under(p, real) for p in (copy_real, *above)):
                 raise OSError("loops")
@@ -317,6 +333,9 @@ for line in brought_in:
     note(f"  {line}")
 note(f"removed (missing, unreadable or looping): {len(removed)}")
 for line in removed:
+    note(f"  {line}")
+note(f"left out of what was copied in (.git, logins, secrets): {len(left_out)}")
+for line in left_out:
     note(f"  {line}")
 escaping = [shown(p) for p in links() if not under(os.path.realpath(p), copy_real)]
 if escaping:

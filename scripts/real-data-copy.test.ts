@@ -131,4 +131,36 @@ describe("real-data-copy.sh", () => {
     expect(summary).toMatch(/links replaced by a real copy: 2\n {2}\.agents\/skills\/file\.md -> .*\n {2}\.agents\/skills\/folder -> /);
     expect(summary).toMatch(/removed \(missing, unreadable or looping\): 1\n {2}\.agents\/skills\/broken -> /);
   });
+
+  it.skipIf(process.platform === "win32" || spawnSync("rsync", ["--version"]).error !== undefined)("brings no .git with a linked folder, and logins only with --with-tool-logins", () => {
+    const home = mkdtempSync(join(tmpdir(), "real-copy-"));
+    const outside = mkdtempSync(join(tmpdir(), "real-copy-outside-"));
+    homes.push(home, outside);
+    for (const dir of [join(home, ".local/share/wenlan"), join(home, "Library/Application Support/wenlan")]) mkdirSync(dir, { recursive: true });
+    const skills = join(home, ".agents/skills");
+    mkdirSync(skills, { recursive: true });
+    const folder = join(outside, "folder");
+    const files = ["auth.json", ".env", ".env.local", "credentials", "sub/.credentials.json"];
+    const logins = [...files, "Keychains"];
+    const plain = ["SKILL.md", "environment.md"];
+    mkdirSync(join(folder, ".git"), { recursive: true });
+    mkdirSync(join(folder, "sub"));
+    mkdirSync(join(folder, "Keychains"));
+    for (const file of [...files, ...plain, ".git/config", "sub/.git"]) writeFileSync(join(folder, file), "x\n");
+    symlinkSync(folder, join(skills, "folder"));
+    symlinkSync(join(folder, "auth.json"), join(skills, "login.txt")); // a link straight to a login
+    for (const asked of [false, true]) {
+      const dest = join(home, asked ? "with" : "without");
+      const run = spawnSync(TEST_BASH, [SCRIPT, "--dest", dest, ...(asked ? ["--with-tool-logins"] : [])], { cwd: home, env: { ...process.env, HOME: home, WENLAN_REAL_COPY_MIN_FREE_GB: "0" }, encoding: "utf8", timeout: 60_000 });
+      expect(run.status, run.stderr).toBe(0);
+      const copy = join(dest, readdirSync(dest)[0]);
+      const brought = readdirSync(join(copy, "ai-tools/home/.agents/skills"), { recursive: true }).map(String).sort();
+      const expected = ["folder", "folder/sub", ...plain.map((f) => `folder/${f}`), ...(asked ? [...logins.map((f) => `folder/${f}`), "login.txt"] : [])];
+      expect(brought).toEqual(expected.sort());
+      const summary = readFileSync(join(copy, "copy-summary.txt"), "utf8");
+      const leftOut = [".git", "sub/.git", ...(asked ? [] : logins)];
+      for (const file of leftOut) expect(summary).toContain(`\n  .agents/skills/folder/${file} -> `);
+      expect(summary).toContain(`left out of what was copied in (.git, logins, secrets): ${leftOut.length + (asked ? 0 : 1)}\n`);
+    }
+  }, 60_000);
 });
