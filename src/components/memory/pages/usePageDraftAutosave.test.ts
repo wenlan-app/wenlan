@@ -330,6 +330,23 @@ describe("usePageDraftAutosave", () => {
     expect(result.current.status).toBe("error");
     rerender({ snapshot: saved });
     expect(result.current.status).toBe("saved");
+
+    // Undone while the save is still failing.
+    let fail: (cause: Error) => void = () => {};
+    vi.mocked(updatePageDraft).mockImplementation(() => new Promise((_, reject) => { fail = reject; }));
+    rerender({ snapshot: { ...EMPTY, content: "Saved and more" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+    rerender({ snapshot: saved });
+    await act(async () => { fail(new Error("offline")); });
+    expect(result.current.status).toBe("saved");
+
+    // A draft deleted elsewhere is not saved, whatever the fields hold.
+    vi.mocked(updatePageDraft).mockRejectedValue(Object.assign(new Error("gone"), { code: "page_draft_not_found" }));
+    rerender({ snapshot: { ...EMPTY, content: "Saved and more" } });
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+    rerender({ snapshot: saved });
+    expect(result.current.status).toBe("error");
+    expect(result.current.hasUnsaved(saved)).toBe(true);
   });
 
   it("preserves fields after a network error and retries the latest snapshot", async () => {

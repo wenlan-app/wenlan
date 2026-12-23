@@ -126,6 +126,8 @@ export function usePageDraftAutosave({
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const loopRef = useRef<Promise<boolean> | null>(null);
   const conflictRef = useRef(false);
+  /** The draft was deleted elsewhere: the text is only on this screen. */
+  const goneRef = useRef(false);
   /** When the oldest text not yet sent was typed. */
   const dirtySinceRef = useRef<number | null>(null);
   /** The running save stops after one snapshot: the five-second save during nonstop typing. */
@@ -299,6 +301,7 @@ export function usePageDraftAutosave({
           versionRef.current = saved.version;
           if (!currentId) onDraftIdentity?.(saved.id);
           persistedRef.current = savedSnapshot;
+          goneRef.current = false;
           if (mountedRef.current) {
             setDraftId(saved.id);
             setVersion(saved.version);
@@ -322,7 +325,18 @@ export function usePageDraftAutosave({
           if (code === "draft_version_conflict") {
             conflictRef.current = true;
             updateState("conflict", nextError);
+          } else if (
+            code !== "page_draft_not_found"
+            && draftIdRef.current
+            && !pendingCreateRef.current
+            && !pendingDiscardRef.current
+            && sameSnapshot(latestRef.current, persistedRef.current)
+          ) {
+            // Undone while the save was failing: nothing is unsaved.
+            updateState("saved");
+            return true;
           } else {
+            goneRef.current = code === "page_draft_not_found";
             updateState("error", nextError);
           }
           return false;
@@ -361,6 +375,7 @@ export function usePageDraftAutosave({
       timerRef.current = null;
     }
     conflictRef.current = false;
+    goneRef.current = false;
     pendingCreateRef.current = null;
     pendingDiscardRef.current = null;
     draftIdRef.current = remote.draftId;
@@ -379,6 +394,7 @@ export function usePageDraftAutosave({
     loopRef.current !== null
     || pendingCreateRef.current !== null
     || pendingDiscardRef.current !== null
+    || goneRef.current
     || (!sameSnapshot(live, persistedRef.current) && (draftIdRef.current !== null || isMeaningful(live)))
   ), []);
 
@@ -395,7 +411,7 @@ export function usePageDraftAutosave({
       && !pendingDiscardRef.current
     ) {
       // The text that could not be saved was undone: nothing is unsaved.
-      if (draftIdRef.current && !loopRef.current) updateState("saved");
+      if (draftIdRef.current && !loopRef.current && !goneRef.current) updateState("saved");
       return;
     }
     if (timerRef.current) clearTimeout(timerRef.current);
