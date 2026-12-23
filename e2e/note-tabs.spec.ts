@@ -39,16 +39,17 @@ test("failed save prevents tab switch and closing, with the same live editor",as
  await page.getByRole("tab",{name:"Fixture architecture",exact:true}).click();
  await expect(page.locator(".cm-content")).toContainText("Fixture architecture");
  const editor=await append(page,"\nKeep this unsaved text.");await editor.evaluate(el=>el.setAttribute("data-session","retained"));
- runtime.failNext("update_page","save refused");await page.getByRole("tab",{name:"Why fixtures stay deterministic",exact:true}).click();
+ runtime.failNext("update_page","save refused",2);await page.getByRole("tab",{name:"Why fixtures stay deterministic",exact:true}).click();
  await expect(page.locator(".page-detail").getByRole("alert")).toBeVisible();
  await expect(page.getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveAttribute("aria-selected","true");await expect(editor).toHaveAttribute("data-session","retained");
  await page.getByRole("button",{name:"Close Fixture architecture",exact:true}).click();
- expect(runtime.calls().filter(c=>c.command==="update_page")).toHaveLength(1);
+ // Closing tries the save once more, and stays when that fails too.
+ await expect.poll(()=>runtime.calls().filter(c=>c.command==="update_page").length).toBe(2);
  await expect(editor).toHaveAttribute("data-session","retained");await expect(page.getByRole("tablist").getByRole("tab")).toHaveCount(2);
  await expect.poll(()=>source(editor)).toContain("Keep this unsaved text.");
  await page.getByRole("button",{name:"Retry",exact:true}).click();
  await expect(page.locator('.page-detail .sr-only[role="status"]')).toHaveText("Saved");
- expect(runtime.calls().filter(c=>c.command==="update_page")).toHaveLength(2);
+ expect(runtime.calls().filter(c=>c.command==="update_page")).toHaveLength(3);
  await page.getByRole("button",{name:"Close Fixture architecture",exact:true}).click();
  await expect(page.getByRole("tab",{name:"Fixture architecture",exact:true})).toHaveCount(0);await expect(page.getByRole("tab",{name:"Why fixtures stay deterministic",exact:true})).toHaveAttribute("aria-selected","true");
 });
