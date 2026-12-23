@@ -137,7 +137,7 @@ export function NoteReviewNotice({ page, onReview, onShowSources, disabled = fal
   // In a shared Space, a teammate's AI change waits here for anyone to decide.
   const sharedRevision = (revisions.data ?? []).find((revision) =>
     revision.target_kind === "page" && revision.target_source_id === page.id && revision.edited_by);
-  const sharedWho = sharedWriter(sharedRevision?.edited_by, shares.data, t);
+  const sharedWho = sharedWriter(sharedRevision?.edited_by, shares.data, t, true);
   const categoryCounts = pendingItems.reduce<Record<PendingItem["category"], number>>((counts, item) => {
     counts[item.category] += 1;
     return counts;

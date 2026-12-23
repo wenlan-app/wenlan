@@ -91,9 +91,10 @@ export function withLine(share: SharedStatus, t: TFunction): string {
 
 /** Who wrote a page's last version, when it was another member: their name,
  *  or "<name>'s AI tool". `null` for this person and anyone else. With the
- *  new sidebar shown, a member reads as "a teammate", or "a teammate's AI
- *  tool", by no name, and this person's own id as their own name. `byName`
- *  keeps the names as with the sidebar off: the concurrent-edit notice's. */
+ *  new sidebar shown, a member no list names reads as "a teammate", or "a
+ *  teammate's AI tool", and this person's own AI tool as "Your AI tool".
+ *  `byName` reads as with the sidebar off: the concurrent-edit notice and the
+ *  review notice. */
 export function sharedWriter(editedBy: string | null | undefined, shares: readonly SharedStatus[] | undefined, t: TFunction, byName = false): string | null {
   const fromTeam = teamWriter(editedBy, t);
   if (fromTeam) return fromTeam;

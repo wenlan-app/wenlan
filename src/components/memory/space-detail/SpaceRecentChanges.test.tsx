@@ -33,7 +33,7 @@ function renderChanges(member?: "read" | "write") {
 }
 
 beforeEach(async () => {
-  // Members are read by name, as with the old sidebar; the last block turns the new one on.
+  // The old sidebar's blocks; the last one turns the new one on.
   setExperiment("new-sidebar", false);
   await i18n.changeLanguage("en");
   onOpenPage.mockReset();
@@ -169,10 +169,10 @@ describe("recent changes on a shared Space with the new sidebar on", () => {
   beforeEach(() => setExperiment("new-sidebar", true));
   afterEach(() => setExperiment("new-sidebar", false));
 
-  it("says a teammate, and not who, for a member's change", async () => {
+  it("names the member for a member's change", async () => {
     renderChanges();
-    expect(await screen.findByText("a teammate changed Roadmap")).toBeInTheDocument();
-    expect(screen.getByText("a teammate's AI tool added Pricing")).toBeInTheDocument();
+    expect(await screen.findByText("Amy changed Roadmap")).toBeInTheDocument();
+    expect(screen.getByText("Bo's AI tool added Pricing")).toBeInTheDocument();
     expect(screen.getByText("You changed Notes")).toBeInTheDocument();
   });
 
@@ -181,7 +181,7 @@ describe("recent changes on a shared Space with the new sidebar on", () => {
     for (const editedBy of ["agent_create", "agent_refresh", "person_asked"]) {
       expect(changeWho(editedBy, shares, t, "you@team.ben"), editedBy).toBe("a teammate's AI tool");
     }
-    expect(changeWho("ai:codex@team.bo", shares, t)).toBe("a teammate's AI tool");
+    expect(changeWho("ai:codex@team.bo", shares, t)).toBe("Bo's AI tool");
     expect(changeWho("agent_refresh", shares, t, "you@team.me")).toBe("Your AI tool");
     expect(changeWho("agent_refresh", shares, t, "codex")).toBe("Your AI tool");
     // A member's change is not yours while the member list is still loading.

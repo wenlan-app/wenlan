@@ -55,8 +55,8 @@ afterEach(() => {
 
 describe("NoteReviewNotice", () => {
   it("names the teammate whose AI tool wants to change a shared page", async () => {
-    // By name, as with the old sidebar; the new one says "a teammate".
-    setExperiment("new-sidebar", false);
+    // By name with the new sidebar too, as with the old one.
+    setExperiment("new-sidebar", true);
     vi.mocked(listShares).mockResolvedValue([{
       kind: "space", target: "Product", folder: "", host: null, read_only: false, hosted: false,
       member_id: "me", member_name: "Amy", members: [{ id: "me", name: "Amy" }, { id: "bo", name: "Bo" }],

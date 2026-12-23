@@ -102,7 +102,7 @@ describe("latestPageChange", () => {
       members: [{ id: "me", name: "Dee" }, { id: "ben", name: "Ben" }] }] as unknown as SharedStatus[];
     const teammate = (version: number, over: Partial<PageHistoryItem> = {}) => edit(version, { kind: "person_edit", edited_by: "shared_person:ben", agent: null, ...over });
     const history = [teammate(4, { changed_sentences: 0 }), teammate(3), edit(2, { agent: "codex" })];
-    expect(latestPageChange(revisions(history, [], 4), t, shares, 4)).toMatchObject({ item: { version: 4 }, name: "a teammate" });
+    expect(latestPageChange(revisions(history, [], 4), t, shares, 4)).toMatchObject({ item: { version: 4 }, name: "Ben" });
     expect(latestPageChange(revisions(history, [], 4), t, shares, 2)).toMatchObject({ item: { version: 2 }, name: "ChatGPT / Codex" });
     expect(latestPageChange(revisions(history, [], 4), t, undefined, 4)).toBeNull();
   });
@@ -115,19 +115,17 @@ describe("latestPageChange", () => {
     expect(latestPageChange(revisions([seed], [{ ...entry, edited_by: "migration_78", agent: undefined }]), t)).toBeNull();
   });
 
-  it("names a teammate's version as a teammate, by no name, in every spelling and language, and none of yours", () => {
+  it("names a teammate's version by their name, in every spelling and language, and none of yours", () => {
     const shares = [{ kind: "space", target: "Work", folder: "", member_id: "me", member_name: "Dee",
       members: [{ id: "me", name: "Dee" }, { id: "ben", name: "Ben" }] }] as unknown as SharedStatus[];
     const named = (edited_by: string, lng = "en", kind: PageHistoryItem["kind"] = "person_edit") =>
       latestPageChange(revisions([edit(3, { kind, edited_by, agent: null })]), i18n.getFixedT(lng), shares)?.name;
     for (const actor of ["shared_person:ben", "shared-person:ben"]) {
-      expect(named(actor), actor).toBe("a teammate");
-      expect(named(actor, "zh-Hans"), actor).toBe("一位队友");
-      expect(named(actor, "zh-Hant"), actor).toBe("一位隊友");
+      for (const lng of ["en", "zh-Hans", "zh-Hant"]) expect(named(actor, lng), actor).toBe("Ben");
     }
     for (const actor of ["shared_ai:ben", "shared-ai:ben"]) {
-      expect(named(actor, "en", "ai_edit"), actor).toBe("a teammate's AI tool");
-      expect(named(actor, "zh-Hant", "ai_edit"), actor).toBe("一位隊友的 AI 工具");
+      expect(named(actor, "en", "ai_edit"), actor).toBe("Ben's AI tool");
+      expect(named(actor, "zh-Hant", "ai_edit"), actor).toBe("Ben的 AI 工具");
     }
     expect(named("shared_person:me")).toBeUndefined();
   });

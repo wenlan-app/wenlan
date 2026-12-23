@@ -73,11 +73,11 @@ describe("historyItemLabel with the new sidebar on", () => {
   beforeEach(() => setExperiment("new-sidebar", true));
   afterEach(() => setExperiment("new-sidebar", false));
 
-  it("calls the member behind a change taken from a shared folder a teammate", () => {
+  it("names the member behind a change taken from a shared folder", () => {
     const item = { kind: "person_edit" as const, at: 1, version: 4, edited_by: "shared_person:yl" };
-    expect(historyItemLabel(t, item, shares)).toBe("a teammate");
-    expect(historyItemLabel(t, { ...item, edited_by: "shared_ai:yl" }, shares)).toBe("a teammate's AI tool");
-    // Your own id is not "a teammate".
+    expect(historyItemLabel(t, item, shares)).toBe("Yiling");
+    expect(historyItemLabel(t, { ...item, edited_by: "shared_ai:yl" }, shares)).toBe("Yiling's AI tool");
+    // Your own id reads as your own name.
     expect(historyItemLabel(t, { ...item, edited_by: "shared_person:me" }, shares)).toBe("Qi-Xuan");
     // Without the shares it falls back to the plain writer label.
     expect(historyItemLabel(t, item)).toBe(t("revisionLabel.writer.other"));
@@ -88,10 +88,10 @@ describe("historyItemLabel with the new sidebar on", () => {
     const noSelf = [{ ...shares[0], members: [{ id: "yl", name: "Yiling" }] }];
     expect(historyItemLabel(t, item, noSelf)).toBe("Qi-Xuan");
     expect(historyItemLabel(t, { ...item, edited_by: "shared_ai:me" }, noSelf)).toBe("Your AI tool");
-    // The same id is you in one share and Zed in another: not clearly you, and not Zed by name.
+    // The same id is you in one share and Zed in another: not clearly you, so the first list that names it does.
     const clash = [shares[0], { ...shares[0], member_id: "ben", members: [{ id: "ben", name: "Ben" }, { id: "me", name: "Zed" }] }];
-    expect(historyItemLabel(t, item, clash)).toBe("a teammate");
-    expect(historyItemLabel(t, { ...item, edited_by: "shared_ai:me" }, clash)).toBe("a teammate's AI tool");
+    expect(historyItemLabel(t, item, clash)).toBe("Qi-Xuan");
+    expect(historyItemLabel(t, { ...item, edited_by: "shared_ai:me" }, clash)).toBe("Qi-Xuan's AI tool");
     // An id no list knows is still a member, not you.
     expect(historyItemLabel(t, { ...item, edited_by: "shared_person:gone" }, shares)).toBe("a teammate");
   });
