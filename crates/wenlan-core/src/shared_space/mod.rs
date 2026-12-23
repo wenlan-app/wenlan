@@ -4186,6 +4186,7 @@ impl Pass<'_> {
         let (mut parent, mut merged) = match parent_sha {
             // The older versions this page had are behind it too, so one of
             // them never stands beside it as an edit made at the same time.
+            Some(_) if !self.library => (None, Vec::new()),
             Some(gone) => (
                 None,
                 head.iter()
