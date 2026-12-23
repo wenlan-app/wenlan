@@ -35916,15 +35916,25 @@ impl MemoryDB {
                 deleted_sources.push((source, source_id));
             }
             drop(rows);
-            for at in 0..deleted_sources.len() {
-                if deleted_sources[at].0 == "memory" {
-                    for id in Self::earlier_memory_ids(&conn, &deleted_sources[at].1).await? {
-                        deleted_sources.push(("memory".to_string(), id));
+            // A memory goes before its earlier texts, as when it is deleted by
+            // itself, so pages citing it go back to the memory it replaced.
+            let mut earlier_texts = Vec::new();
+            for (source, source_id) in &deleted_sources {
+                if source == "memory" {
+                    for id in Self::earlier_memory_ids(&conn, source_id).await? {
+                        kept_on_hold.remove(&id);
+                        let text = ("memory".to_string(), id);
+                        if !earlier_texts.contains(&text) {
+                            earlier_texts.push(text);
+                        }
                     }
                 }
             }
-            deleted_sources.sort();
-            deleted_sources.dedup();
+            if !earlier_texts.is_empty() {
+                let among: HashSet<_> = earlier_texts.iter().cloned().collect();
+                deleted_sources.retain(|source| !among.contains(source));
+                deleted_sources.extend(earlier_texts);
+            }
             Self::mark_pages_depending_on_memory_sources(&conn, &deleted_sources).await?;
             for (source, source_id) in &deleted_sources {
                 self.delete_by_source_id_in_transaction(&conn, source, source_id, true)
