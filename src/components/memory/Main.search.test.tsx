@@ -683,7 +683,7 @@ describe("Main search", () => {
     expect(await screen.findByText(/some project names may be wrong or out of date/)).toBeInTheDocument();
     // A folder the system holds back is named, with what helps.
     await show({}, { held_folders: ["Documents"] });
-    expect(await screen.findByText(/no answer from Documents.*Files and Folders/)).toBeInTheDocument();
+    expect(await screen.findByText(/no answer from Documents.*look for a window/)).toBeInTheDocument();
     expect(screen.queryByText(/may be wrong or out of date/)).not.toBeInTheDocument();
     await show({});
     await waitFor(() => expect(screen.queryByText(/no answer from/)).not.toBeInTheDocument());
@@ -723,6 +723,13 @@ describe("Main search", () => {
     expect(sortMemoryTopics).not.toHaveBeenCalled();
     fireEvent.click(within(ask).getByRole("button", { name: "Sort again" }));
     await waitFor(() => expect(sortMemoryTopics).toHaveBeenCalledTimes(1));
+    // Refused for a folder the system holds back: "Try again" would not help.
+    await show({ topics: [{ topic: { named: "Tills" }, ...group(30, 24) }] }, { held_folders: ["Documents"] });
+    vi.mocked(sortMemoryTopics).mockRejectedValueOnce(new Error("409"));
+    fireEvent.click(await screen.findByRole("button", { name: "Sort again" }));
+    fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Sort again" }));
+    expect(await screen.findByText(/no answer from Documents, so nothing was sorted/)).toBeInTheDocument();
+    expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
   });
 
   it("UX-MEM-10 searches all memories instead of the newest 200", async () => {

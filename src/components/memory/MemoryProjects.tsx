@@ -43,7 +43,7 @@ export function MemoryViewSwitch({ byProject, onChange }: { byProject: boolean; 
 }
 
 /** The project or topic being read, and the way back to where it was chosen. */
-export function MemoryProjectHeading({ project, topic, topicsWait, onBack, onOpenSettings }: { project: AiMemoryProject; topic?: AiMemoryTopic; topicsWait?: MemoryTopicProblem | null; onBack: () => void; onOpenSettings: () => void }) {
+export function MemoryProjectHeading({ project, topic, topicsWait, heldFolders, onBack, onOpenSettings }: { project: AiMemoryProject; topic?: AiMemoryTopic; topicsWait?: MemoryTopicProblem | null; heldFolders?: string[]; onBack: () => void; onOpenSettings: () => void }) {
   const { t } = useTranslation();
   const name = useProjectName();
   const topicName = useTopicName();
@@ -51,15 +51,15 @@ export function MemoryProjectHeading({ project, topic, topicsWait, onBack, onOpe
     <button type="button" className="collection-control" onClick={onBack}><ArrowLeft size={16} aria-hidden="true" />{topic ? t("sourceAccess.aiMemoryTopicsBack", { project: name(project.project) }) : t("sourceAccess.aiMemoryProjectsBack")}</button>
     <h2>{topic ? topicName(topic.topic) : name(project.project)}</h2>
     <span>{t("sourceAccess.aiMemoryProjectCount", { count: (topic ?? project).count })}</span>
-    {!topic && <ProjectTopics key={projectKey(project.project)} project={project} wait={topicsWait} onOpenSettings={onOpenSettings} />}
+    {!topic && <ProjectTopics key={projectKey(project.project)} project={project} wait={topicsWait} heldFolders={heldFolders} onOpenSettings={onOpenSettings} />}
   </div>;
 }
 
 const PROBLEMS = { no_model: "NoModel", no_answer: "NoAnswer", not_saved: "NotSaved", on_demand: "OnDemand", too_few: "TooFew" } as const;
 
 /** Where a project's topics stand: on their way, being sorted, or why not. */
-function ProjectTopics({ project, wait, onOpenSettings }: { project: AiMemoryProject; wait?: MemoryTopicProblem | null; onOpenSettings: () => void }) {
-  const { t } = useTranslation();
+function ProjectTopics({ project, wait, heldFolders = [], onOpenSettings }: { project: AiMemoryProject; wait?: MemoryTopicProblem | null; heldFolders?: string[]; onOpenSettings: () => void }) {
+  const { t, i18n } = useTranslation();
   const queryClient = useQueryClient();
   const [asking, setAsking] = useState(false);
   const start = useMutation({
@@ -80,12 +80,13 @@ function ProjectTopics({ project, wait, onOpenSettings }: { project: AiMemoryPro
   const reason = stopped ?? (sorted ? null : wait);
   // Only On demand leaves a first sort to the person.
   const byHand = !sorted && wait === "on_demand" && stopped !== "too_few";
-  const note = start.isError ? "NotStarted" : reason ? PROBLEMS[reason] : sorted ? null : "OnTheWay";
+  // Trying again does not help while the system holds a folder back.
+  const note = start.isError ? heldFolders.length > 0 ? "FolderHeld" : "NotStarted" : reason ? PROBLEMS[reason] : sorted ? null : "OnTheWay";
   const then = !failed || start.isError ? null : sorted || byHand ? "TryAgain" : wait ? null : "TriesAgain";
   return <>
     {(sorted || byHand) && <button type="button" className="collection-control memory-topics-sort" disabled={start.isPending} onClick={() => sorted ? setAsking(true) : start.mutate()}>{t(sorted ? "sourceAccess.aiMemoryTopicsAgain" : "sourceAccess.aiMemoryTopicsSort")}</button>}
     {note && <p role={failed ? "alert" : "status"} className="memory-topics-note">
-      {t(`sourceAccess.aiMemoryTopics${note}`)}{then && <> {t(`sourceAccess.aiMemoryTopics${then}`)}</>}
+      {t(`sourceAccess.aiMemoryTopics${note}`, { folders: new Intl.ListFormat(i18n.language).format(heldFolders) })}{then && <> {t(`sourceAccess.aiMemoryTopics${then}`)}</>}
       {!start.isError && (reason === "no_model" || reason === "on_demand") && <> <button type="button" className="page-editor-action" onClick={onOpenSettings}>{t("sourceAccess.aiMemoryTopicsOpenSettings")}</button></>}
     </p>}
     {asking && <ConfirmDialog tone="neutral" message={t("sourceAccess.aiMemoryTopicsAgainAsk")} details={t("sourceAccess.aiMemoryTopicsAgainDetails")} confirmLabel={t("sourceAccess.aiMemoryTopicsAgain")} cancelLabel={t("sharing.cancel")} onAnswer={(yes) => { setAsking(false); if (yes) start.mutate(); }} />}

@@ -295,7 +295,7 @@ fn folders_note(unread: bool, held: &[String], so: &str) -> Option<String> {
     if !held.is_empty() {
         let held = held.join(", ");
         return Some(format!(
-            "Wenlan got no answer from {held}, so {so}. On a Mac, allow Wenlan to open it in System Settings > Privacy & Security > Files and Folders."
+            "Wenlan got no answer from {held}, so {so}. On a Mac, look for a window asking whether Wenlan may open that folder, and answer it."
         ));
     }
     unread.then(|| {
@@ -461,6 +461,15 @@ mod tests {
         let held = projects_text(&held);
         assert!(held.contains("no answer from Documents"), "{held}");
         assert!(!held.contains("in a minute"), "{held}");
+        let list: ListMemoriesResponse = serde_json::from_value(
+            serde_json::json!({"memories": [], "held_folders": ["Documents"]}),
+        )
+        .unwrap();
+        let list = table_text(&list, false);
+        assert!(
+            list.contains("Documents, so this list may be incomplete"),
+            "{list}"
+        );
         assert_eq!(found("no project").unwrap(), MemoryProject::NoProject);
         assert!(found("x").unwrap_err().to_string().contains("--by-project"));
     }

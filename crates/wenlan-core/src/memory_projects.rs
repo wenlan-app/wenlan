@@ -258,7 +258,10 @@ fn memory_projects_with(
                                     ..found
                                 }
                             }
-                            None => Found::other(MemoryProject::NoProject),
+                            None => Found {
+                                held: passed_over,
+                                ..Found::other(MemoryProject::NoProject)
+                            },
                         };
                     }
                 }

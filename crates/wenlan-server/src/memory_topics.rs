@@ -112,18 +112,19 @@ pub async fn handle_sort_topics(
     let rows = db.ai_memory_ledger().await?;
     let (mut projects, unsure, held) = memories_by_project(&db, rows).await?;
     let memories = projects.remove(&req.project).unwrap_or_default();
-    // Sorted without them, those memories would lose their topics, also when
+    // Sorted without them, filed memories would lose their topics, also when
     // the guess is another name than the project they are filed in. One that
-    // another folder puts in this project is sorted with it.
+    // another folder puts in this project is sorted with it. One never filed
+    // loses nothing: it waits, unless too few are left without it.
     let homes = db.memory_topic_homes().await?;
     let filed = homes.get(&req.project);
     let here: BTreeSet<_> = memories.iter().map(|found| &found.memory.id).collect();
     if unsure.iter().any(|(id, project)| {
-        *project == req.project
+        (*project == req.project && memories.len() < MIN_MEMORIES_TO_SORT)
             || (filed.is_some_and(|homes| homes.contains_key(id)) && !here.contains(id))
     }) {
         return Err(ServerError::Conflict(format!(
-            "Wenlan got no answer from {}, where memories of this project were noted, so nothing was sorted. On a Mac, allow Wenlan to open it in System Settings > Privacy & Security > Files and Folders",
+            "Wenlan got no answer from {}, so nothing was sorted. On a Mac, look for a window asking whether Wenlan may open that folder, and answer it",
             held.join(", ")
         )));
     }
