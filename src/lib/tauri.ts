@@ -5003,6 +5003,8 @@ export interface AiMemorySources {
   topics_wait?: MemoryTopicProblem | null;
   /** Work folders did not answer in time: names may be wrong or out of date (UX-MEM-11). */
   folders_unread?: boolean;
+  /** Folders the system held back: some names are a guess (UX-MEM-11). */
+  held_folders?: string[];
 }
 
 export type MemoryProject = { named: string } | "codex_chats" | "no_project";

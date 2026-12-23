@@ -681,8 +681,12 @@ describe("Main search", () => {
     // Folders that did not answer in time: some names may be wrong, and the line says so.
     await show({}, { folders_unread: true });
     expect(await screen.findByText(/some project names may be wrong or out of date/)).toBeInTheDocument();
+    // A folder the system holds back is named, with what helps.
+    await show({}, { held_folders: ["Documents"] });
+    expect(await screen.findByText(/no answer from Documents.*look for a window/)).toBeInTheDocument();
+    expect(screen.queryByText(/may be wrong or out of date/)).not.toBeInTheDocument();
     await show({});
-    await waitFor(() => expect(screen.queryByText(/may be wrong or out of date/)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByText(/no answer from/)).not.toBeInTheDocument());
     // Too few memories for topics.
     fireEvent.click(screen.getByRole("button", { name: /^garden/ }));
     expect(screen.queryByText(/Topics are on their way/)).not.toBeInTheDocument();
@@ -719,6 +723,19 @@ describe("Main search", () => {
     expect(sortMemoryTopics).not.toHaveBeenCalled();
     fireEvent.click(within(ask).getByRole("button", { name: "Sort again" }));
     await waitFor(() => expect(sortMemoryTopics).toHaveBeenCalledTimes(1));
+    // Refused for a folder the system holds back: "Try again" would not help.
+    await show({ topics: [{ topic: { named: "Tills" }, ...group(30, 24) }] }, { held_folders: ["Documents"] });
+    const refuse = async (reason: string) => {
+      vi.mocked(sortMemoryTopics).mockRejectedValueOnce(new Error(reason));
+      fireEvent.click(await screen.findByRole("button", { name: "Sort again" }));
+      fireEvent.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Sort again" }));
+    };
+    // Another reason is not the folder's.
+    await refuse("This project has 15 memories; topics need at least 20");
+    expect(await screen.findByText("Sorting did not start. Try again.")).toBeInTheDocument();
+    await refuse('{"error":"Wenlan got no answer from Documents, so nothing was sorted."}');
+    expect(await screen.findByText(/no answer from Documents, so nothing was sorted/)).toBeInTheDocument();
+    expect(screen.queryByText(/Try again/)).not.toBeInTheDocument();
   });
 
   it("UX-MEM-10 searches all memories instead of the newest 200", async () => {
