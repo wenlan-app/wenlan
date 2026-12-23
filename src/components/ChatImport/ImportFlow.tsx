@@ -4,11 +4,13 @@ import { useTranslation } from "react-i18next";
 import { DropZone } from "./DropZone";
 import {
   importChatExport,
+  importChatExportFile,
   saveTempFile,
   listPendingImports,
   type ImportChatExportResponse,
   type PendingImport,
 } from "../../lib/tauri";
+import { isWebBuild } from "../../web/runtime";
 import { formatImportErrorDetail } from "../memory/importCopy";
 import { ImportOrganize, useOrganizeActions } from "../memory/askAi/TurnIntoPages";
 
@@ -132,8 +134,8 @@ export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFl
     return () => { alive = false; clearInterval(id); };
   }, [t, pollNonce]);
 
-  const acceptImport = useCallback(async (path: string) => {
-    const result = await importChatExport(path);
+  const acceptImport = useCallback(async (accepted: Promise<ImportChatExportResponse>) => {
+    const result = await accepted;
     setSettledAfterDone(false);
     doneAtRef.current = Date.now();
     setLocalAction({ kind: "done", result });
@@ -180,14 +182,15 @@ export function ImportFlow({ onBusyChange, onImportAccepted, onLeave }: ImportFl
   }, []);
 
   const runImport = useCallback((path: string) => {
-    return beginImport(() => acceptImport(path));
+    return beginImport(() => acceptImport(importChatExport(path)));
   }, [acceptImport, beginImport]);
 
   const handleFileSelected = useCallback((file: File) => {
     return beginImport(async () => {
+      if (isWebBuild()) return acceptImport(importChatExportFile(file));
       const bytes = new Uint8Array(await file.arrayBuffer());
       const tempPath = await saveTempFile(bytes, file.name);
-      await acceptImport(tempPath);
+      await acceptImport(importChatExport(tempPath));
     });
   }, [acceptImport, beginImport]);
 

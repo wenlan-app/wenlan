@@ -214,6 +214,7 @@ const OUTSIDE_THE_REVIEW_SURFACE: readonly string[] = [
   "get_wenlan_mcp_entry",
   "import_batch_status_cmd",
   "import_chat_export",
+  "import_chat_export_file",
   "import_memories_cmd",
   "ingest_webpage",
   "install_client_plugin",

@@ -328,5 +328,54 @@ async fn a_pages_tags_and_its_image_embeds_read_as_obsidian_reads_them() {
     ] {
         let (status, _) = request_bytes(&router, Method::GET, &uri, Body::empty()).await;
         assert_eq!(status, StatusCode::NOT_FOUND, "{why}");
+        let (status, _) = request_bytes(
+            &router,
+            Method::GET,
+            &uri.replace("/resolve", "/file"),
+            Body::empty(),
+        )
+        .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "bytes: {why}");
     }
+
+    // The web app sends bytes and gets a page's picture back by its name.
+    let png: &[u8] = b"\x89PNG\r\n\x1a\nweb";
+    let upload = |name: &str, bytes: &'static [u8]| {
+        let uri = format!("/api/attachments/upload?name={name}");
+        let router = router.clone();
+        async move { request_bytes(&router, Method::POST, &uri, Body::from(bytes)).await }
+    };
+    // A path in the name is only a name: the file lands in `_attachments/`.
+    let (status, stored) = upload("..%2Fup.png", png).await;
+    assert_eq!(status, StatusCode::OK);
+    let stored: wenlan_types::responses::AttachFileResponse =
+        serde_json::from_slice(&stored).unwrap();
+    assert!(stored.path.starts_with("_attachments/up-"), "{stored:?}");
+    let uri = format!("/api/attachments/file?name={}", stored.path);
+    let (status, bytes) = request_bytes(&router, Method::GET, &uri, Body::empty()).await;
+    assert_eq!((status, bytes.as_slice()), (StatusCode::OK, png));
+    for (name, why) in [("up.png", "not a picture"), ("up.html", "not media")] {
+        let (status, _) = upload(name, b"<script>").await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{why}");
+    }
+
+    // An SVG can hold a script; opened by its address it must not run.
+    std::fs::write(pages.join("drawing.svg"), b"<svg/>").unwrap();
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .uri("/api/attachments/file?name=drawing.svg")
+                .header("range", "bytes=0-3")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(response.headers()["content-type"], "image/svg+xml");
+    assert!(response.headers()["content-security-policy"]
+        .to_str()
+        .unwrap()
+        .contains("sandbox"));
 }

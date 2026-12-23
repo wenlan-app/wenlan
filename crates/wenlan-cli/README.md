@@ -330,11 +330,12 @@ When `wenlan-mcp` is installed next to the `wenlan` CLI, the generated config po
 
 **`wenlan sources add <path>`**
 
-Register or resync a file or folder source.
+Register or resync a file or folder source, or import the chats of a ChatGPT or Claude export ZIP.
 
 ```bash
 wenlan sources add ~/Notes
 wenlan sources add ~/Notes/project.md
+wenlan sources add ~/Downloads/chatgpt-export.zip
 ```
 
 **`wenlan outbox <status|drain>`**
@@ -1930,7 +1931,7 @@ Options:
 
 #### `wenlan sources add`
 
-Add a folder or file source and sync it now.
+Add a folder or file source and sync it now. A ChatGPT or Claude export (.zip) brings in its chats instead; chats already in get only their new messages.
 
 ```text
 wenlan sources add [OPTIONS] <PATH>
@@ -1938,7 +1939,7 @@ wenlan sources add [OPTIONS] <PATH>
 
 Arguments:
 
-- `<PATH>`: Path to a directory or file to add as a source.
+- `<PATH>`: Path to a directory or file to add as a source, or to a chat export ZIP.
 
 Options:
 

@@ -89,10 +89,25 @@ pub struct ResolveEmbedQuery {
 /// a page the caller cannot see.
 pub async fn handle_resolve_embed(
     axum::extract::State(state): axum::extract::State<SharedState>,
-    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    space: crate::space_header::SpaceHeader,
     view: crate::truth_guard::TruthView,
     axum::extract::Query(query): axum::extract::Query<ResolveEmbedQuery>,
 ) -> Result<Json<wenlan_types::responses::ResolveEmbedResponse>, ServerError> {
+    let resolved = find_embed(&state, space, view, query).await?;
+    Ok(Json(wenlan_types::responses::ResolveEmbedResponse {
+        path: resolved.absolute.to_string_lossy().to_string(),
+        relative: resolved.relative,
+        kind: resolved.kind.as_str().to_string(),
+    }))
+}
+
+/// The file [`handle_resolve_embed`] names; `NotFound` for every other case.
+pub(crate) async fn find_embed(
+    state: &SharedState,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
+    view: crate::truth_guard::TruthView,
+    query: ResolveEmbedQuery,
+) -> Result<wenlan_core::page_markdown::ResolvedEmbed, ServerError> {
     let (db, root) = {
         let s = state.read().await;
         (
@@ -113,7 +128,7 @@ pub async fn handle_resolve_embed(
             _ => return Err(not_found()),
         }
     }
-    let resolved = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         let page_file = query.page_id.as_deref().and_then(|id| {
             wenlan_core::export::knowledge::KnowledgeWriter::new(root.clone(), &db)
                 .live_page_filenames(&[id])
@@ -136,12 +151,7 @@ pub async fn handle_resolve_embed(
     })
     .await
     .map_err(|e| ServerError::Internal(e.to_string()))?
-    .ok_or_else(not_found)?;
-    Ok(Json(wenlan_types::responses::ResolveEmbedResponse {
-        path: resolved.absolute.to_string_lossy().to_string(),
-        relative: resolved.relative,
-        kind: resolved.kind.as_str().to_string(),
-    }))
+    .ok_or_else(not_found)
 }
 
 fn knowledge_path_response(cfg: &wenlan_core::config::Config) -> KnowledgePathResponse {

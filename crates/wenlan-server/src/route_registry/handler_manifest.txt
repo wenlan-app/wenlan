@@ -67,6 +67,8 @@ main|get|/api/pages/recent|wenlan_server::routes::handle_recent_pages
 main|get|/api/pages/recent-changes|wenlan_server::routes::handle_recent_page_changes
 main|get|/api/pages/{id}|wenlan_server::page_routes::handle_get_page
 main|get|/api/pages/{id}/basis/{basis_id}/diff|wenlan_server::page_basis_routes::handle_basis_diff
+main|post|/api/attachments/upload|wenlan_server::file_bytes::handle_upload_attachment
+main|get|/api/attachments/file|wenlan_server::file_bytes::handle_attachment_file
 main|get|/api/attachments/resolve|wenlan_server::knowledge_routes::handle_resolve_embed
 main|get|/api/pages/{id}/original|wenlan_server::original_routes::handle_get_page_original
 main|get|/api/pages/{id}/look|wenlan_server::page_look_routes::handle_get_page_look
@@ -145,6 +147,7 @@ main|post|/api/import/ai-memory/undo-tool|wenlan_server::ai_memory_import::handl
 main|post|/api/import/ai-memory/follow-tool|wenlan_server::ai_memory_import::handle_follow_tool
 main|post|/api/import/ai-memory/told|wenlan_server::ai_memory_import::handle_told
 main|post|/api/memory/sort-topics|wenlan_server::memory_topics::handle_sort_topics
+main|post|/api/import/chat-export/upload|wenlan_server::file_bytes::handle_upload_chat_export
 main|post|/api/import/chat-export|wenlan_server::import_routes::handle_chat_export_import
 main|post|/api/import/memories|wenlan_server::import_routes::handle_import_memories
 main|post|/api/ingest/memory|wenlan_server::ingest_routes::handle_ingest_memory

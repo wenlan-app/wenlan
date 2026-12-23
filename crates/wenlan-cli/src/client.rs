@@ -771,6 +771,18 @@ impl WenlanClient {
         Ok(list.total)
     }
 
+    /// POST /api/import/chat-export — bring in a ChatGPT or Claude export ZIP.
+    pub async fn import_chat_export(
+        &self,
+        path: &str,
+    ) -> Result<wenlan_types::import::ImportChatExportResponse> {
+        self.post_json(
+            "/api/import/chat-export",
+            &wenlan_types::import::ImportChatExportRequest { path: path.into() },
+        )
+        .await
+    }
+
     /// POST /api/sources/{id}/sync — sync a registered source, returning stats.
     pub async fn sync_source(&self, id: &str) -> Result<SyncStats> {
         self.post_empty_json(&format!("/api/sources/{}/sync", id))

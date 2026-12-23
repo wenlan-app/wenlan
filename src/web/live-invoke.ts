@@ -208,6 +208,27 @@ async function themeWrite(call: () => Promise<any>): Promise<any> {
   }
 }
 
+/** Where the daemon serves a picture or video a page shows. */
+export function pageFileUrl(name: string, pageId?: string): string {
+  return `/api/attachments/file${qs({ name, page_id: pageId })}`;
+}
+
+/** `MAX_IMPORT_ZIP_SIZE` in the daemon's import_routes.rs. */
+const MAX_CHAT_EXPORT_BYTES = 512 * 1024 * 1024;
+
+/** Send one file's bytes as they are, however big. */
+async function sendFile(path: string, file: Blob): Promise<any> {
+  if (isTeamMemberMode()) throw new TeamCallUnavailable(`POST ${path.split("?")[0]}`);
+  const res = await fetch(path, {
+    method: "POST",
+    headers: { "content-type": "application/octet-stream" },
+    body: file,
+  });
+  const text = await res.text();
+  if (!res.ok) throw new HttpError(res.status, text || `HTTP ${res.status}`, text);
+  return JSON.parse(text);
+}
+
 async function fileDataUrl(path: string): Promise<string | null> {
   const res = await fetch(`/@fs${path}`);
   if (!res.ok) return null;
@@ -1453,7 +1474,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   },
   count_knowledge_files: () => get("/api/knowledge/count").then((r) => r.total ?? r.count ?? 0),
   // Images and videos in pages. The daemon copies a file it can read by path;
-  // pasted bytes go through a temp file only the native app can write.
+  // WEB_HANDLERS sends pasted bytes instead.
   page_attachments_dir: () =>
     get("/api/knowledge/path").then((r) => (r?.path ? `${String(r.path).replace(/\/+$/, "")}/_attachments` : null)),
   // An `![[name]]` embed: the daemon finds the file anywhere in the pages folder.
@@ -2129,13 +2150,13 @@ const NATIVE_ONLY_COMMANDS = new Set([
   "quit_wenlan_full", "restart_daemon", "restart_daemon_to_move_pages", "set_editor_composing",
   "set_run_at_login", "set_traffic_lights_visible", "start_daemon_sidecar", "take_open_link",
   "take_remote_pairing_link", "active_theme_image", "add_source", "add_watch_path",
-  "attach_bytes_to_page", "attach_file_to_page", "attach_image_url_to_page", "connect_source",
+  "attach_file_to_page", "attach_image_url_to_page", "connect_source",
   "delete_uploaded_file", "detect_obsidian_vaults", "disconnect_source", "get_avatar_data_url",
   "get_index_status", "get_system_info", "import_chat_export", "import_theme_image",
   "list_external_models", "list_sources", "list_watch_paths", "open_file", "open_search_result",
-  "open_themes_folder", "open_tool_with_prompt", "page_attachments_dir", "problem_report",
+  "open_themes_folder", "open_tool_with_prompt", "problem_report",
   "read_source_dir", "read_text_file", "reindex",
-  "remove_avatar", "remove_watch_path", "resolve_page_embed", "reveal_shared_folder", "save_temp_file",
+  "remove_avatar", "remove_watch_path", "reveal_shared_folder", "save_temp_file",
   "set_avatar", "set_source_follow_changes", "suggest_library_folder", "sync_source", "theme_image",
   "upload_source_files", "uploads_folder", "detect_mcp_clients_cmd", "disconnect_client",
   "get_wenlan_mcp_entry", "install_client_plugin", "install_client_skills", "remove_legacy_mcp_entry",
@@ -2160,6 +2181,23 @@ const NATIVE_ONLY_COMMANDS = new Set([
  */
 const optional = (value: unknown) => (value === undefined ? null : value);
 export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
+  // A browser has bytes, not paths: they go up as they are, and a page's
+  // pictures come back from the daemon by the name the page gives them.
+  attach_bytes_to_page: (a) =>
+    daemonSentence(() => sendFile(`/api/attachments/upload${qs({ name: a.name })}`, new Blob([a.bytes]))),
+  import_chat_export_file: async (a) => {
+    // The daemon refuses it too, but closes the connection mid-send, which a
+    // browser reports as a failed connection.
+    if (a.file.size > MAX_CHAT_EXPORT_BYTES) throw new Error("This file is too big. The most Wenlan takes here is 512 MB.");
+    return daemonSentence(() => sendFile(`/api/import/chat-export/upload${qs({ name: a.file.name })}`, a.file));
+  },
+  page_attachments_dir: async () => (isTeamMemberMode() ? null : "_attachments"),
+  resolve_page_embed: async (a) => {
+    const name = String(a?.name ?? "");
+    const pageId = a?.pageId ? String(a.pageId) : undefined;
+    const found = await get(`/api/attachments/resolve${qs({ name, page_id: pageId })}`).catch(() => null);
+    return found?.path ? pageFileUrl(name, pageId) : null;
+  },
   // The model on this computer and the Anthropic key go through the daemon,
   // as the app's commands do. The daemon never hands a key back, so a saved
   // one shows as dots; the download has no byte count to read from a browser.
