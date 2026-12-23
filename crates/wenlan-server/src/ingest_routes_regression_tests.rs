@@ -119,10 +119,13 @@ async fn active_local_files_request_uses_registered_directory_sync() {
     )
     .await;
 
-    let Json(response) =
-        handle_ingest_text(State(state), Json(request(&file_path.to_string_lossy())))
-            .await
-            .unwrap();
+    let Json(response) = handle_ingest_text(
+        Default::default(),
+        State(state),
+        Json(request(&file_path.to_string_lossy())),
+    )
+    .await
+    .unwrap();
 
     assert_eq!(
         response.document_id,
@@ -179,8 +182,12 @@ async fn short_registered_directory_note_rejects_without_queue_or_rows() {
     )
     .await;
 
-    let result =
-        handle_ingest_text(State(state), Json(request(&file_path.to_string_lossy()))).await;
+    let result = handle_ingest_text(
+        Default::default(),
+        State(state),
+        Json(request(&file_path.to_string_lossy())),
+    )
+    .await;
 
     assert!(
         matches!(result, Err(ServerError::ValidationError(message)) if message.contains("cannot be indexed"))
@@ -222,8 +229,12 @@ async fn paused_directory_owner_rejects_without_mutation() {
     )
     .await;
 
-    let result =
-        handle_ingest_text(State(state), Json(request(&file_path.to_string_lossy()))).await;
+    let result = handle_ingest_text(
+        Default::default(),
+        State(state),
+        Json(request(&file_path.to_string_lossy())),
+    )
+    .await;
 
     assert!(
         matches!(result, Err(ServerError::ValidationError(message)) if message.contains("not active"))
@@ -265,8 +276,12 @@ async fn ambiguous_directory_owners_reject_without_mutation() {
     )
     .await;
 
-    let result =
-        handle_ingest_text(State(state), Json(request(&file_path.to_string_lossy()))).await;
+    let result = handle_ingest_text(
+        Default::default(),
+        State(state),
+        Json(request(&file_path.to_string_lossy())),
+    )
+    .await;
 
     assert!(
         matches!(result, Err(ServerError::ValidationError(message)) if message.contains("multiple"))
@@ -298,7 +313,12 @@ async fn owned_missing_file_rejects_without_mutation() {
     )
     .await;
 
-    let result = handle_ingest_text(State(state), Json(request(&missing.to_string_lossy()))).await;
+    let result = handle_ingest_text(
+        Default::default(),
+        State(state),
+        Json(request(&missing.to_string_lossy())),
+    )
+    .await;
 
     assert!(
         matches!(result, Err(ServerError::ValidationError(message)) if message.contains("does not exist"))
@@ -328,8 +348,12 @@ async fn missing_registered_single_file_root_rejects_without_raw_fallback() {
     )
     .await;
 
-    let result =
-        handle_ingest_text(State(state), Json(request(&missing_file.to_string_lossy()))).await;
+    let result = handle_ingest_text(
+        Default::default(),
+        State(state),
+        Json(request(&missing_file.to_string_lossy())),
+    )
+    .await;
 
     assert!(
         matches!(result, Err(ServerError::ValidationError(message)) if message.contains("missing or unreadable"))
@@ -367,8 +391,12 @@ async fn parent_component_path_rejects_before_raw_fallback() {
     .await;
     let traversal = source_root.join("..").join("outside.txt");
 
-    let result =
-        handle_ingest_text(State(state), Json(request(&traversal.to_string_lossy()))).await;
+    let result = handle_ingest_text(
+        Default::default(),
+        State(state),
+        Json(request(&traversal.to_string_lossy())),
+    )
+    .await;
 
     assert!(
         matches!(result, Err(ServerError::ValidationError(message)) if message.contains("traversal"))
@@ -412,7 +440,12 @@ async fn symlink_escape_rejects_without_mutation() {
     )
     .await;
 
-    let result = handle_ingest_text(State(state), Json(request(&link.to_string_lossy()))).await;
+    let result = handle_ingest_text(
+        Default::default(),
+        State(state),
+        Json(request(&link.to_string_lossy())),
+    )
+    .await;
 
     assert!(
         matches!(result, Err(ServerError::ValidationError(message)) if message.contains("outside"))
@@ -449,6 +482,7 @@ async fn prefix_sibling_and_non_local_requests_keep_raw_ingest_behavior() {
     .await;
 
     let Json(sibling_response) = handle_ingest_text(
+        Default::default(),
         State(state.clone()),
         Json(request(&sibling_file.to_string_lossy())),
     )
@@ -463,9 +497,10 @@ async fn prefix_sibling_and_non_local_requests_keep_raw_ingest_behavior() {
     let mut other_source = request(&sibling_file.to_string_lossy());
     other_source.source = "manual_capture".to_string();
     other_source.source_id = "unchanged-non-local-id".to_string();
-    let Json(other_response) = handle_ingest_text(State(state), Json(other_source))
-        .await
-        .unwrap();
+    let Json(other_response) =
+        handle_ingest_text(Default::default(), State(state), Json(other_source))
+            .await
+            .unwrap();
     assert_eq!(other_response.document_id, "unchanged-non-local-id");
     assert!(db.source_id_exists("unchanged-non-local-id").await.unwrap());
 }
@@ -492,10 +527,13 @@ async fn unsupported_directory_extension_keeps_legacy_raw_ingest() {
     )
     .await;
 
-    let Json(response) =
-        handle_ingest_text(State(state), Json(request(&file_path.to_string_lossy())))
-            .await
-            .expect("unsupported Directory extensions retain the released raw-ingest behavior");
+    let Json(response) = handle_ingest_text(
+        Default::default(),
+        State(state),
+        Json(request(&file_path.to_string_lossy())),
+    )
+    .await
+    .expect("unsupported Directory extensions retain the released raw-ingest behavior");
 
     assert_eq!(response.document_id, file_path.to_string_lossy());
     assert!(db
@@ -535,6 +573,7 @@ async fn same_mtime_content_change_enqueues_new_actual_hash() {
     )
     .await;
     let _ = handle_ingest_text(
+        Default::default(),
         State(state.clone()),
         Json(request(&file_path.to_string_lossy())),
     )
@@ -558,9 +597,13 @@ async fn same_mtime_content_change_enqueues_new_actual_hash() {
     file.set_times(std::fs::FileTimes::new().set_modified(original_mtime))
         .unwrap();
     let second_hash = format!("{:x}", Sha256::digest(changed_content.as_bytes()));
-    let _ = handle_ingest_text(State(state), Json(request(&file_path.to_string_lossy())))
-        .await
-        .unwrap();
+    let _ = handle_ingest_text(
+        Default::default(),
+        State(state),
+        Json(request(&file_path.to_string_lossy())),
+    )
+    .await
+    .unwrap();
 
     let queued_hash = db
         .get_queue_entry("directory", &file_path.to_string_lossy())

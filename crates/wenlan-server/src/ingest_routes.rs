@@ -79,9 +79,11 @@ pub struct DeleteResponse {
 
 /// POST /api/ingest/text
 pub async fn handle_ingest_text(
+    headers: HeaderMap,
     State(state): State<Arc<RwLock<ServerState>>>,
     Json(req): Json<IngestTextRequest>,
 ) -> Result<Json<IngestResponse>, ServerError> {
+    crate::space_header::refuse_space_limit(&headers)?;
     let telemetry = { state.read().await.telemetry.clone() };
     let result = handle_ingest_text_inner(State(state), Json(req)).await;
     telemetry.record(if result.is_ok() {
@@ -468,6 +470,14 @@ async fn handle_ingest_webpage_inner(
     // must not take that copy away from another, and is not told which holds it.
     let caller_scope =
         crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    // A link is kept under the text sent as its url, which must not be the id
+    // of a memory or page elsewhere.
+    let is_link = req.url.starts_with("https://") || req.url.starts_with("http://");
+    if !is_link && !matches!(caller_scope, wenlan_core::read_scope::ReadScope::Global) {
+        return Err(ServerError::ValidationError(
+            "url must be the original's http(s) link. Nothing was saved.".into(),
+        ));
+    }
     if db.webpage_saved_outside(&req.url, &caller_scope).await? {
         return Err(ServerError::ValidationError(
             "This link is already saved outside the Space this connection is limited to. \
@@ -564,9 +574,11 @@ async fn handle_ingest_webpage_inner(
 
 /// POST /api/ingest/memory
 pub async fn handle_ingest_memory(
+    headers: HeaderMap,
     State(state): State<Arc<RwLock<ServerState>>>,
     Json(req): Json<IngestMemoryRequest>,
 ) -> Result<Json<IngestResponse>, ServerError> {
+    crate::space_header::refuse_space_limit(&headers)?;
     let telemetry = { state.read().await.telemetry.clone() };
     let result = handle_ingest_memory_inner(State(state), Json(req)).await;
     telemetry.record(if result.is_ok() {
@@ -711,6 +723,7 @@ mod content_length_gate_tests {
             .await
             .unwrap();
         let _ = handle_ingest_text(
+            HeaderMap::new(),
             State(state),
             Json(IngestTextRequest {
                 source: "memory".into(),

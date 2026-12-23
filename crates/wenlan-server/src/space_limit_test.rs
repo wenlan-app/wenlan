@@ -372,11 +372,14 @@ async fn saving_a_link_never_takes_it_from_another_space() {
     assert!(saved_in("clinic").await);
     assert_eq!(call(&app, CLINIC, "DELETE", copy, json!({})).await.0, 200);
     assert_eq!(call(&app, CLINIC, "DELETE", copy, json!({})).await.0, 404);
-    // A link saved under the id of a clinic memory gives no way to that memory.
+    // No link can be saved under the id of a memory elsewhere.
     let body = json!({"url": "mem_clinic_0", "title": "x", "content": "a work note"});
-    call(&app, WORK, "POST", "/api/ingest/webpage", body).await;
-    let memory = "/api/documents/memory/mem_clinic_0";
-    assert_eq!(call(&app, WORK, "DELETE", memory, json!({})).await.0, 404);
+    let save = call(&app, WORK, "POST", "/api/ingest/webpage", body).await;
+    assert_eq!(save.0, 422, "{}", save.1);
+    for source in ["webpage", "memory"] {
+        let path = format!("/api/documents/{source}/mem_clinic_0");
+        assert_eq!(call(&app, WORK, "DELETE", &path, json!({})).await.0, 404);
+    }
 }
 
 #[tokio::test]
@@ -462,4 +465,48 @@ async fn files_and_chat_imports_that_belong_to_no_space_are_refused_inside_one()
     );
     let (_, reply) = call(&app, None, "POST", import, body).await;
     assert!(reply.to_string().contains("failed to stat"), "{reply}");
+}
+
+#[tokio::test]
+async fn whole_library_steps_by_raw_id_are_refused_inside_one_space() {
+    let (app, db, _scratch) = fixture().await;
+    let id = "mem_clinic_0";
+    let text = "a work note, long enough to be kept";
+    let steps = [
+        (
+            "POST",
+            "/api/ingest/text",
+            json!({"source": "memory", "source_id": id, "title": "x", "content": text}),
+        ),
+        (
+            "POST",
+            "/api/ingest/memory",
+            json!({"source": "memory", "source_id": id, "title": "x", "content": text}),
+        ),
+        (
+            "PUT",
+            "/api/chunks/mem_clinic_0/update",
+            json!({"content": text}),
+        ),
+        (
+            "DELETE",
+            "/api/chunks/time-range",
+            json!({"start": 0, "end": i64::MAX}),
+        ),
+        (
+            "POST",
+            "/api/chunks/delete-bulk",
+            json!({"items": [{"source": "memory", "source_id": id}]}),
+        ),
+    ];
+    for (method, path, body) in steps {
+        let (status, reply) = call(&app, WORK, method, path, body).await;
+        assert_eq!(status, 422, "{path}: {reply}");
+        assert!(
+            reply.to_string().contains("limited to one Space"),
+            "{path}: {reply}"
+        );
+    }
+    let kept = db.get_memory_detail(id).await.unwrap().unwrap();
+    assert!(kept.content.contains("knee surgery"), "{}", kept.content);
 }
