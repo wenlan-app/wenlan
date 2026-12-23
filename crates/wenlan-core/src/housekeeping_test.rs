@@ -77,3 +77,76 @@ async fn one_time_cleanups_fold_old_plural_topic_types() {
     assert_eq!(first.entity_types_folded, 1);
     assert_eq!(run_one_time_cleanups(&db).await.entity_types_folded, 0);
 }
+
+/// Words searched for over 90 days ago are gone from the history, the
+/// conversation's list and the database file; that a search happened, and what
+/// it found, stays, and newer searches keep their words.
+#[tokio::test]
+async fn old_search_words_are_erased_and_the_search_stays() {
+    let (db, dir) = test_db().await;
+    let session = wenlan_types::SessionRef::parse("codex:s1").unwrap();
+    let id = db
+        .upsert_session_metadata(&wenlan_types::UpsertSessionRequest {
+            session: "codex:s1".into(),
+            ..Default::default()
+        })
+        .await
+        .unwrap()
+        .id;
+    let found = ["mem_a".to_string()];
+    for words in ["zebra pregnancy test", "zebra salary talk"] {
+        db.log_agent_activity("codex", "search", &found, Some(words), "found 1 results")
+            .await
+            .unwrap();
+        db.record_session_read(&session, wenlan_types::SessionReadKind::Recall, words, None)
+            .await
+            .unwrap();
+    }
+    db.record_session_read(&session, wenlan_types::SessionReadKind::Brief, "Work", None)
+        .await
+        .unwrap();
+    let day = 24 * 60 * 60;
+    let now = chrono::Utc::now().timestamp();
+    db.export_fixture_sql(
+        "UPDATE agent_activity SET timestamp = timestamp - 91 * 86400 WHERE query = ?1",
+        "zebra pregnancy test",
+    )
+    .await;
+    db.export_fixture_sql(
+        "UPDATE session_reads SET created_at = created_at - 91 * 86400
+          WHERE label IN (?1, 'Work')",
+        "zebra pregnancy test",
+    )
+    .await;
+
+    let report = run_housekeeping(&db, now).await;
+    assert!(report.errors.is_empty(), "{:?}", report.errors);
+    assert_eq!(report.search_words_erased, 2);
+
+    let searches = db.list_agent_activity(10, None, None).await.unwrap();
+    assert_eq!(searches.len(), 2);
+    let words = |row: &wenlan_types::AgentActivityRow| row.query.clone().unwrap_or_default();
+    assert_eq!(words(&searches[0]), "zebra salary talk");
+    assert_eq!(words(&searches[1]), "");
+    assert_eq!(searches[1].memory_ids.as_deref(), Some("mem_a"));
+    let read = db
+        .get_session_detail(&id, &crate::read_scope::ReadScope::Global)
+        .await
+        .unwrap()
+        .unwrap();
+    let labels: Vec<_> = read.reads.iter().map(|read| read.label.as_str()).collect();
+    assert_eq!(labels, ["Work", "zebra salary talk"]);
+
+    // The next day's run finds nothing more.
+    assert_eq!(db.erase_old_search_words(now + day).await.unwrap(), 0);
+
+    db.online_backup(&dir.path().join("copy.db")).await.unwrap();
+    let bytes = std::fs::read(dir.path().join("copy.db")).unwrap();
+    let holds = |text: &str| {
+        bytes
+            .windows(text.len())
+            .any(|part| part == text.as_bytes())
+    };
+    assert!(holds("zebra salary talk"));
+    assert!(!holds("zebra pregnancy test"));
+}

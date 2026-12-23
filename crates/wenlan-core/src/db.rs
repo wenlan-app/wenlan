@@ -64,6 +64,7 @@ mod metadata_json;
 mod migration_backups;
 mod migrations_v004_v009;
 mod okf_concepts;
+mod old_search_words;
 mod onboarding_milestones;
 pub mod originals;
 mod page_basis;
@@ -31910,7 +31911,7 @@ impl MemoryDB {
             {
                 Ok(results) => all_ranked.push(results),
                 Err(e) => {
-                    log::warn!("[memory_db] expand search failed for query '{q}': {e}");
+                    log::warn!("[memory_db] expand search failed: {e}");
                 }
             }
         }
