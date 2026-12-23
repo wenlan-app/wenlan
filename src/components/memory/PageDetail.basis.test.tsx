@@ -376,6 +376,21 @@ describe("PageDetail with note bases", () => {
     expect(listPagesExplicitBrowse).toHaveBeenCalledTimes(1);
   });
 
+  it("does not read the list again for a later [ once it is cached", async () => {
+    vi.mocked(listPagesExplicitBrowse).mockResolvedValue(linkCandidates);
+    const { client } = renderPage({}, { initialMode: "edit" });
+    const editor = await screen.findByRole("textbox", { name: "Page editor" });
+    act(() => editorViewFromTextbox(editor).focus());
+    await typeAtEnd(" - [");
+    await waitFor(() => expect(listPagesExplicitBrowse).toHaveBeenCalledTimes(1));
+    await act(async () => {});
+    // What a save does, so a checklist would otherwise read every Space once per item.
+    await act(() => client.invalidateQueries({ queryKey: ["pages"] }));
+    await typeAtEnd(" ] item - [");
+    await act(async () => {});
+    expect(listPagesExplicitBrowse).toHaveBeenCalledTimes(1);
+  });
+
   it("waits for a second try, not 'No matching pages', when the read at the first [ failed", async () => {
     vi.mocked(listPagesExplicitBrowse).mockRejectedValueOnce(new Error("boom")).mockResolvedValue(linkCandidates);
     renderPage({}, { initialMode: "edit" });

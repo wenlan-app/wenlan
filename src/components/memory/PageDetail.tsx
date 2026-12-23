@@ -813,8 +813,8 @@ export default function PageDetail({
 
   // `[[Title]]` names a note in the page's own Space and `[[Space/Title]]` one
   // in another, so the `[[` menu reads every Space: one read per Space, so only
-  // once a `[` is typed or that menu is open. This holds the editor session
-  // that opened the menu.
+  // once a `[` is typed with no list cached, or that menu is open (which also
+  // refreshes a stale one). This holds the editor session that opened the menu.
   const [linkMenuSession, setLinkMenuSession] = useState<string | null>(null);
   const linkMenuOpen = linkMenuSession !== null && linkMenuSession === editorSessionId;
   const linkSpace = page?.space ?? null;
@@ -3505,7 +3505,7 @@ export default function PageDetail({
                   wikiLinkTargets={editorWikiLinkTargets}
                   linkNotes={linkNotes}
                   onLinkMenuChange={(open) => setLinkMenuSession(open ? editorSessionId : null)}
-                  onLinkBracket={() => void queryClient.prefetchQuery(linkList)}
+                  onLinkBracket={() => void queryClient.ensureQueryData(linkList).catch(() => {})}
                   onLinkPick={pickLink}
                   sourceLinks={sourceLinks}
                   onSavePastedSource={savePastedSource}
