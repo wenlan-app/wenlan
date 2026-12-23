@@ -496,3 +496,95 @@ async fn page_export_non_indexed_references_are_not_newly_historical() {
         );
     }
 }
+
+/// A memory deleted for good leaves none of its words in what outlives it: the
+/// saved exports of a page that cited it, a link read from it, the history.
+/// The same goes, a day later, for one an earlier version deleted.
+#[tokio::test]
+async fn a_memory_deleted_for_good_leaves_no_words_in_exports_or_links() {
+    for earlier_version in [false, true] {
+        let (db, dir) = test_db().await;
+        db.create_space("Research", None, false).await.unwrap();
+        db.upsert_documents(vec![crate::sources::RawDocument {
+            source: "memory".into(),
+            source_id: "mem_pay".into(),
+            title: "Alice zebra salary".into(),
+            content: "Alice zebra salary".into(),
+            space: Some("Research".into()),
+            ..Default::default()
+        }])
+        .await
+        .unwrap();
+        let mut entities = Vec::new();
+        for name in ["Alice", "Acme"] {
+            let id = db
+                .store_entity(name, "person", Some("Research"), Some("test"), Some(0.9))
+                .await
+                .unwrap();
+            entities.push(id);
+        }
+        db.create_relation_with_span(
+            &entities[0],
+            &entities[1],
+            "works_on",
+            Some("test"),
+            Some(0.9),
+            Some("Alice zebra salary"),
+            Some("mem_pay"),
+            Some("zebra salary"),
+            Some("Alice zebra salary"),
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let mut cited = citation();
+        cited.locator = "mem_pay".into();
+        {
+            let conn = db.conn.lock().await;
+            conn.execute("INSERT INTO pages(id,title,content,source_memory_ids,version,status,created_at,last_compiled,last_modified,space,workspace,citations,incarnation) VALUES('page','Pay','Claim [1]','[\"mem_pay\"]',1,'active','2026-01-01','2026-01-01','2026-01-01','Research','Research',?1,'incarnation1')",[serde_json::to_string(&vec![cited]).unwrap()]).await.unwrap();
+        }
+        let before = db.capture_page_export("page", &scope()).await.unwrap();
+        assert_eq!(before.sources[0].title, "Alice zebra salary");
+
+        if earlier_version {
+            db.delete_by_source_id("memory", "mem_pay").await.unwrap();
+            let gone = ["mem_pay".to_string()];
+            db.log_agent_activity(
+                "person",
+                "forget",
+                &gone,
+                None,
+                "destroyed \"Alice zebra salary\"",
+            )
+            .await
+            .unwrap();
+            assert!(db.erase_deleted_memory_words().await.unwrap() > 0);
+            assert_eq!(db.erase_deleted_memory_words().await.unwrap(), 0);
+        } else {
+            db.delete_memory_permanently("mem_pay").await.unwrap();
+        }
+        // The export still opens, and keeps its reference.
+        let after = db
+            .page_export_bundle("page", &before.id, &scope())
+            .await
+            .unwrap();
+        assert_eq!(after.sources[0].source_id, "mem_pay");
+        assert_eq!(after.sources[0].title, "Deleted memory");
+        assert_eq!(after.content, "Claim [1]");
+
+        let conn = db.conn.lock().await;
+        for (table, column) in [
+            ("app_metadata", "value"),
+            ("edges", "payload"),
+            ("agent_activity", "detail"),
+        ] {
+            let sql = format!("SELECT COUNT(*) FROM {table} WHERE {column} LIKE '%zebra%'");
+            let mut rows = conn.query(&sql, ()).await.unwrap();
+            let left: i64 = rows.next().await.unwrap().unwrap().get(0).unwrap();
+            assert_eq!(left, 0, "{table}, earlier version: {earlier_version}");
+        }
+        drop(conn);
+        drop(dir);
+    }
+}

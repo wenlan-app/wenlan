@@ -778,6 +778,53 @@ pub(super) async fn purge_on(conn: &libsql::Connection, id: &str) -> Result<(), 
     .map_err(sql)?;
     Ok(())
 }
+/// The person deleted memory `id` for good: saved exports of the pages that
+/// cited it keep the reference, not its title, which can be its whole text.
+pub(super) async fn drop_source_title_on(
+    conn: &libsql::Connection,
+    id: &str,
+) -> Result<u64, WenlanError> {
+    let mut rows = conn
+        .query(
+            "SELECT key, value FROM app_metadata
+              WHERE key LIKE 'export_v1:bundle:%' AND instr(value, ?1) > 0",
+            [id],
+        )
+        .await
+        .map_err(sql)?;
+    let mut changed = Vec::new();
+    while let Some(row) = rows.next().await.map_err(sql)? {
+        let key: String = row.get(0).map_err(sql)?;
+        let value: String = row.get(1).map_err(sql)?;
+        let Ok(mut bundle) = serde_json::from_str::<PageExportBundle>(&value) else {
+            log::warn!(
+                "[page_export] {key} cannot be read; a deleted memory's title may stay in it"
+            );
+            continue;
+        };
+        let mut named = false;
+        for source in &mut bundle.sources {
+            if source.source_kind == "memory"
+                && source.source_id == id
+                && source.title != DELETED_SOURCE
+            {
+                source.title = DELETED_SOURCE.into();
+                named = true;
+            }
+        }
+        if named {
+            // Its id stays, so whatever points at the export still finds it.
+            bundle.digest = content_digest(&bundle)?;
+            changed.push((key, bundle));
+        }
+    }
+    drop(rows);
+    for (key, bundle) in &changed {
+        save(conn, key, bundle).await?;
+    }
+    Ok(changed.len() as u64)
+}
+const DELETED_SOURCE: &str = "Deleted memory";
 #[cfg(test)]
 #[path = "page_export_test.rs"]
 mod tests;

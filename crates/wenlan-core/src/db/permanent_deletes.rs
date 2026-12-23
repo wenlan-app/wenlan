@@ -53,6 +53,23 @@ const FORGET_TITLES_SQL: &str = "
                       WHERE m.source = 'memory' AND m.source_id = agent_activity.memory_ids)
            END";
 
+/// Takes what quotes memory `id` out of the records that outlive it: the
+/// words a link between two topics was read from, and its title in the saved
+/// exports of pages that cited it.
+async fn drop_quotes_on(conn: &libsql::Connection, id: &str) -> Result<u64, WenlanError> {
+    let links = conn
+        .execute(
+            "UPDATE edges SET payload = json_remove(payload, '$.span', '$.explanation')
+              WHERE edge_type = 'relates' AND json_extract(payload, '$.source_memory_id') = ?1
+                AND (json_extract(payload, '$.span') IS NOT NULL
+                     OR json_extract(payload, '$.explanation') IS NOT NULL)",
+            [id],
+        )
+        .await
+        .map_err(db_err("delete memory quotes"))?;
+    Ok(links + super::page_export::drop_source_title_on(conn, id).await?)
+}
+
 /// While `on`, SQLite overwrites what a statement deletes with zeros instead
 /// of leaving the text in the file's unused space.
 pub(super) async fn overwrite_deleted(conn: &libsql::Connection, on: bool) {
@@ -144,14 +161,45 @@ impl MemoryDB {
         Ok(ids)
     }
 
-    /// Take the titles of memories that are gone out of the history, for the
-    /// deletes made before a delete did it itself. Returns how many.
-    pub async fn erase_deleted_memory_titles(&self) -> Result<u64, WenlanError> {
+    /// Take the words of memories the person deleted for good out of the
+    /// history, links and saved exports, for the deletes made before a delete
+    /// did it itself. Returns how many records changed.
+    pub async fn erase_deleted_memory_words(&self) -> Result<u64, WenlanError> {
         let conn = self.conn.lock().await;
         overwrite_deleted(&conn, true).await;
-        let done = conn.execute(FORGET_TITLES_SQL, [libsql::Value::Null]).await;
+        let done = async {
+            let mut erased = conn
+                .execute(FORGET_TITLES_SQL, [libsql::Value::Null])
+                .await
+                .map_err(db_err("erase deleted memory titles"))?;
+            // Older deletes are known only from the history.
+            let mut rows = conn
+                .query(
+                    "SELECT id FROM (
+                         SELECT id FROM permanent_deletes WHERE kind = 'memory'
+                         UNION
+                         SELECT memory_ids FROM agent_activity
+                          WHERE action = 'forget' AND detail LIKE 'destroyed %')
+                      WHERE id <> '' AND NOT EXISTS (
+                            SELECT 1 FROM memories m
+                             WHERE m.source = 'memory' AND m.source_id = id)",
+                    (),
+                )
+                .await
+                .map_err(db_err("deleted memories"))?;
+            let mut ids: Vec<String> = Vec::new();
+            while let Some(row) = rows.next().await.map_err(db_err("deleted memory"))? {
+                ids.push(row.get(0).map_err(db_err("deleted memory id"))?);
+            }
+            drop(rows);
+            for id in ids {
+                erased += drop_quotes_on(&conn, &id).await?;
+            }
+            Ok::<_, WenlanError>(erased)
+        }
+        .await;
         overwrite_deleted(&conn, false).await;
-        let erased = done.map_err(db_err("erase deleted memory titles"))?;
+        let erased = done?;
         if erased > 0 {
             drop_journals(&conn).await;
         }
@@ -175,6 +223,7 @@ impl MemoryDB {
                 conn.execute(FORGET_TITLES_SQL, [id])
                     .await
                     .map_err(db_err("delete memory title"))?;
+                drop_quotes_on(&conn, id).await?;
             }
             // The first-memory milestone quotes the memory it was fired for.
             conn.execute(
