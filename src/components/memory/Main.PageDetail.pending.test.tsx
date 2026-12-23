@@ -86,6 +86,7 @@ vi.mock("./PageDetail", async () => {
     onBack?: () => void;
     onDeleted?: (pageId: string) => void;
     onPageLoadFailed?: (pageId: string) => void;
+    onPageLoaded?: (page: { id: string; status: "archived"; title: string }) => void;
     onEditDirtyChange?: (dirty: boolean) => void;
     onSavePendingChange?: (pending: boolean) => void;
     pageId: string;
@@ -106,6 +107,9 @@ vi.mock("./PageDetail", async () => {
       <h1>{props.pageId === "page-two" ? "Second page" : "Pending page"}</h1>
       <button type="button" onClick={() => props.onPageLoadFailed?.(props.pageId)}>
         Fail page load
+      </button>
+      <button type="button" onClick={() => props.onPageLoaded?.({ id: props.pageId, status: "archived", title: "Archived page" })}>
+        Finish loading archived page
       </button>
       <button type="button" onClick={() => props.onEditDirtyChange?.(true)}>
         Make page dirty
@@ -606,15 +610,17 @@ describe("Main published PageDetail navigation guards", () => {
     expect(document.activeElement?.closest('[data-note-tab-group="primary"]')).not.toBeNull();
   });
 
-  // A team's side with page-one open in `pageSpace`; `spaces` lists each team Space and whether it is view-only.
-  const openOnTeamSide = (spaces: readonly (readonly [string, boolean])[], pageSpace: string) => {
+  // page-one is listed in `pageSpace`; null leaves it out, as an archived page is.
+  const listPageOne = (pageSpace: string | null) => vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" && pageSpace ? [{
+    id: "page-one", title: "Pending page", content: "", summary: null, entity_id: null, domain: null, space: pageSpace,
+    source_memory_ids: [], version: 1, status: "active", creation_kind: "authored", review_status: "unconfirmed",
+    created_at: "", last_compiled: "", last_modified: "",
+  }] : []);
+  // A team's side with page-one open; `spaces` lists each team Space and whether it is view-only.
+  const openOnTeamSide = (spaces: readonly (readonly [string, boolean])[], pageSpace: string | null) => {
     localStorage.setItem("wenlan-scope", "team:t1");
     vi.mocked(listShares).mockResolvedValue(spaces.map(([target, read_only]) => ({ kind: "space", target, host: "https://team.example.com", team: { id: "t1", name: "Acme" }, read_only }) as never));
-    vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" ? [{
-      id: "page-one", title: "Pending page", content: "", summary: null, entity_id: null, domain: null, space: pageSpace,
-      source_memory_ids: [], version: 1, status: "active", creation_kind: "authored", review_status: "unconfirmed",
-      created_at: "", last_compiled: "", last_modified: "",
-    }] : []);
+    listPageOne(pageSpace);
     return renderMain({ initialPageId: "page-one" });
   };
   const moveToRightGroup = async (user: ReturnType<typeof userEvent.setup>) => {
@@ -676,6 +682,41 @@ describe("Main published PageDetail navigation guards", () => {
       await user.click(await screen.findByRole("button", { name: "Create note draft" }));
       await waitFor(() => expect(refused).toHaveBeenCalledWith("You can’t create pages in this team."));
       expect(screen.queryByTestId("draft-editor")).toBeNull();
+    } finally { localStorage.removeItem("wenlan-scope"); }
+  });
+
+  it("on Private, a New page does not inherit the Space of a page opened before the teams load", async () => {
+    vi.mocked(listShares).mockImplementation(() => new Promise(() => undefined));
+    listPageOne("Team A");
+    const { user } = renderMain({ initialPageId: "page-one" });
+    await waitFor(() => expect(listPagesExplicitBrowse).toHaveBeenCalledTimes(2));
+    await act(async () => {});
+    await user.click(within(document.querySelector<HTMLElement>('[data-note-tab-group="primary"]')!).getByRole("button", { name: "New page" }));
+    expect(await screen.findByTestId("draft-editor")).toHaveAttribute("data-space", "");
+  });
+
+  it("on a team's side, the right group's New page works beside an archived page it opened itself", async () => {
+    const refused = vi.spyOn(toast, "error").mockImplementation(() => "");
+    try {
+      const { user } = openOnTeamSide([["Team A", false]], null);
+      const right = await moveToRightGroup(user);
+      await user.click(within(right).getByRole("button", { name: "Finish loading archived page" }));
+      await user.click(within(right).getByRole("button", { name: "New page" }));
+      expect(await within(right).findByTestId("draft-editor")).toHaveAttribute("data-space", "Team A");
+      expect(refused).not.toHaveBeenCalled();
+    } finally { localStorage.removeItem("wenlan-scope"); }
+  });
+
+  it("on a team with no Space to write in, a restored blank draft tab still reopens", async () => {
+    localStorage.setItem("wenlan-scope", "team:t1");
+    vi.mocked(listShares).mockResolvedValue([{ kind: "space", target: "Team A", host: "https://team.example.com", team: { id: "t1", name: "Acme" }, read_only: true } as never]);
+    try {
+      const { user } = renderMain({ initialView: { kind: "page-draft", space: null } });
+      expect(await screen.findByTestId("draft-editor")).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: "Sidebar Home" }));
+      await waitFor(() => expect(screen.queryByTestId("draft-editor")).toBeNull());
+      await user.click(within(document.querySelector<HTMLElement>('[data-note-tab-group="primary"]')!).getAllByRole("tab")[0]!);
+      expect(await screen.findByTestId("draft-editor")).toBeInTheDocument();
     } finally { localStorage.removeItem("wenlan-scope"); }
   });
 

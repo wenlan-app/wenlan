@@ -13,6 +13,7 @@ import { ReferenceNavigationProvider } from "../links/ReferenceNavigationContext
 import { useViewScroll } from "../navigation/useViewScroll";
 import { exampleWikiActive, useExampleWikiActive } from "../../../lib/exampleWiki/mode";
 import { recordRecentPageVisit } from "../../../lib/recentPages";
+import type { Page } from "../../../lib/tauri";
 import { useTeamAccess } from "../../../web/teamAccess";
 import { scopeBlocked, useScope } from "../team/scope";
 
@@ -40,6 +41,8 @@ interface Props {
   onNewPage: (focus: NoteView) => NoteView | null;
   /** Why New page is off right now. */
   createUnavailable?: string;
+  /** The status of a page this group loaded, which New page needs for an archived one. */
+  onPageStatus?: (id: string, status: Page["status"]) => void;
   onOpenNote: (view: NoteView) => void;
   onMove: (tab: PageTab, commit: () => boolean, beforeKey?: string | null) => Promise<boolean>;
   onPageDeleted?: (pageId: string) => void;
@@ -50,7 +53,7 @@ interface Props {
 }
 
 /** An independent editor owner; moving its portal never recreates its draft. */
-export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(function SecondaryNoteGroup({ host, onPresenceChange, onFocus, onNavigationIntent, onNavigate, onNewPage, createUnavailable, onOpenNote, onMove, onPageDeleted, movingNote = false, allocateDraftSession, readingPositions, selections: sharedSelections }, ref) {
+export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(function SecondaryNoteGroup({ host, onPresenceChange, onFocus, onNavigationIntent, onNavigate, onNewPage, createUnavailable, onPageStatus, onOpenNote, onMove, onPageDeleted, movingNote = false, allocateDraftSession, readingPositions, selections: sharedSelections }, ref) {
   const { t } = useTranslation();
   const exampleWiki = useExampleWikiActive();
   const teamAccess = useTeamAccess();
@@ -253,7 +256,8 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
       tabsRef.current = updated; setTabs(updated);
     }
     recordRecentPageVisit(page);
-  }, []);
+    onPageStatus?.(page.id, page.status);
+  }, [onPageStatus]);
   const globalNavigate = async (next: View) => {
     if (movingNote) return;
     onNavigationIntent();
