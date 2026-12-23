@@ -111,7 +111,7 @@ part of packaging behavior, not generic local helpers.
 
 ## ANTI-PATTERNS
 
-- Do not let CI placeholder binaries become a release substitute.
+- Do not ship CI placeholder binaries in a release.
 - Do not make `resolve-backend-dir.sh` silently accept a directory that lacks
   `crates/wenlan-server`, `crates/wenlan-mcp`, and `crates/wenlan-cli`.
 - Do not let an awk program in a measurement pipeline `exit` on its first
@@ -124,13 +124,9 @@ part of packaging behavior, not generic local helpers.
   `tasklist`. Read each index from the header, and `exit 3` at `END` when the
   header is not the one the program parses, so the caller's `|| return 2` turns
   an unreadable table into "could not measure". Guarding rows on `col > 0`
-  instead does the opposite: every row is skipped, awk prints nothing and exits
-  0, and the empty result reads as a negative — no listener, no such process,
-  nothing to reap. That substitution has now been found and fixed six times in
-  this directory, twice inside the comment written to prevent it and once inside
-  the negative control written to prove it could not happen. `netstat`'s State
-  column is localised on a non-English Windows, so `LISTENING` is not a key
-  either; the structural rule (a wildcard foreign address) is.
+  instead skips every row: awk prints nothing and exits 0, and the empty result
+  reads as a negative: no listener, no process, nothing to reap. `netstat`'s State column is localised on a non-English
+  Windows, so key on the structural rule (a wildcard foreign address), not `LISTENING`.
 
 - Do not write a second parse of `ps -W`. `lib/host-process.sh` has one, behind
   two entry points — `ps_w_row_for <PID|WINPID> <value>` for one row and

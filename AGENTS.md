@@ -268,6 +268,10 @@ adds an unapproved feature; only after the maintainer's yes does the agent add
 features behind a switch that is off by default. When the maintainer reports a
 merged change as wrong, revert it or fix forward the same day.
 
+Before enqueueing, run `gh api repos/wenlan-app/wenlan/labels/merge-hold --jq .description`.
+"Held until <time>", not yet passed: a release is going out; enqueue after, unless the
+release thread named your PR. If reads keep failing, enqueue and say so.
+
 PRs land on `main` only through the merge queue (`gh pr merge <number>` enqueues), so
 never update a branch and rerun CI by hand to land it. Queue the Release PR alone and
 last, only after the maintainer's yes, as `docs/RELEASING.md` describes.
