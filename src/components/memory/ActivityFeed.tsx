@@ -212,7 +212,7 @@ function naturalLanguage(item: AgentActivityItem, t: TFunction, language: string
       return t("activity.natural.pageUpdate");
     case "page_revision_card":
       return pageTitle
-        ? t("activity.natural.pageRevisionCard", { title: truncate(pageTitle, 40) })
+        ? t("activity.natural.pageRevisionCard", { title: truncate(displayTitle(pageTitle), 40) })
         : t("activity.natural.pageRevisionCardUntitled");
     case "page_revision_replaced":
       return t("activity.natural.pageRevisionReplaced");

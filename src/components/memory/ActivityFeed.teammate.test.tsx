@@ -291,6 +291,22 @@ describe("ActivityFeed teammate wording", () => {
     expect(screen.queryByText(/Revision:/)).not.toBeInTheDocument();
   });
 
+  it("a waiting change shows the page's display title, without a commit-like id", async () => {
+    activityMock.mockResolvedValue([
+      activity({
+        id: 1,
+        agent_name: "codex",
+        action: "page_revision_card",
+        opens: [{ kind: "page", id: "page-tea", title: "Tea notes 16e25880" }],
+      }),
+    ]);
+
+    renderActivityFeed();
+
+    expect(await screen.findByText("A change to “Tea notes” is waiting")).toBeInTheDocument();
+    expect(screen.queryByText(/16e25880/)).not.toBeInTheDocument();
+  });
+
   it.each([
     ["en", "A newer change replaced one that was waiting."],
     ["zh-Hans", "一处较新的改动取代了原本待确认的改动。"],
