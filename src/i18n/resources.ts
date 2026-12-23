@@ -2909,7 +2909,7 @@ const en = {
       pasteOrImport: "Paste or import",
       importChatHistoryTitle: "Import chat history",
       importChatHistoryDescription:
-        "Import conversations from a ChatGPT or Claude export ZIP. Previously imported conversations are automatically skipped.",
+        "Import conversations from a ChatGPT or Claude export ZIP. A conversation you imported before gets only its new messages.",
       howToExport: "How to export",
       chatgptExportSteps: "Settings → Data controls → Export data",
       claudeExportSteps: "Settings → Privacy → Export data",
@@ -7630,7 +7630,7 @@ const zhHans = {
       pasteOrImport: "粘贴或导入",
       importChatHistoryTitle: "导入聊天记录",
       importChatHistoryDescription:
-        "导入 ChatGPT 或 Claude 导出的 ZIP 中的对话。之前导入过的对话会自动跳过。",
+        "导入 ChatGPT 或 Claude 导出的 ZIP 中的对话。之前导入过的对话只会加入新消息。",
       howToExport: "如何导出",
       chatgptExportSteps: "设置 → 数据控制 → 导出数据",
       claudeExportSteps: "设置 → 隐私 → 导出数据",
@@ -12322,7 +12322,7 @@ const zhHant = {
       pasteOrImport: "貼上或匯入",
       importChatHistoryTitle: "匯入聊天記錄",
       importChatHistoryDescription:
-        "匯入 ChatGPT 或 Claude 匯出的 ZIP 中的對話。先前匯入過的對話會自動略過。",
+        "匯入 ChatGPT 或 Claude 匯出的 ZIP 中的對話。先前匯入過的對話只會加入新訊息。",
       howToExport: "如何匯出",
       chatgptExportSteps: "設定 → 資料控制 → 匯出資料",
       claudeExportSteps: "設定 → 隱私 → 匯出資料",

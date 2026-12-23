@@ -65164,10 +65164,11 @@ impl MemoryDB {
                 // ("open in the original AI tool"); the vendor and its
                 // conversation id are in `source_id` and the session row.
                 // A chat already stored may have been moved: its new messages go
-                // to the Space it is in now.
-                "INSERT INTO memories (id, content, source, source_id, title, chunk_index, last_modified, chunk_type, word_count, created_at, origin_class, embedding, session_id, url, semantic_unit, space)
+                // to the Space it is in now, at the version its rows share.
+                "INSERT INTO memories (id, content, source, source_id, title, chunk_index, last_modified, chunk_type, word_count, created_at, origin_class, embedding, session_id, url, semantic_unit, space, version)
                  VALUES (?1, ?2, 'memory', ?3, ?4, ?5, ?6, 'text', ?7, ?8, ?9, vector32(?10), ?11, ?12, ?13,
-                         COALESCE((SELECT space FROM memories WHERE source = 'memory' AND source_id = ?3 LIMIT 1), ?14))",
+                         COALESCE((SELECT space FROM memories WHERE source = 'memory' AND source_id = ?3 LIMIT 1), ?14),
+                         COALESCE((SELECT version FROM memories WHERE source = 'memory' AND source_id = ?3 LIMIT 1), 1))",
                 libsql::params![
                     memory_id,
                     content.clone(),

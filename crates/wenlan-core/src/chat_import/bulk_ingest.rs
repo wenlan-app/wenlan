@@ -783,7 +783,9 @@ mod tests {
         // The person moved the chat, then edited an earlier message in the
         // vendor's app: the edited message joins the chat where it is now.
         let source_id = Vendor::Claude.build_source_id("c1");
-        db_arc.create_space("Travel", None, false).await.unwrap();
+        for space in ["Travel", "Work"] {
+            db_arc.create_space(space, None, false).await.unwrap();
+        }
         db_arc
             .update_memory_space(&source_id, "Travel")
             .await
@@ -811,6 +813,17 @@ mod tests {
         assert_eq!(
             db_arc
                 .scalar_for_test("SELECT COUNT(*) FROM memories WHERE space = 'Travel'")
+                .await,
+            6
+        );
+        // With its new messages it can still be moved.
+        db_arc
+            .update_memory_space(&source_id, "Work")
+            .await
+            .unwrap();
+        assert_eq!(
+            db_arc
+                .scalar_for_test("SELECT COUNT(*) FROM memories WHERE space = 'Work'")
                 .await,
             6
         );
