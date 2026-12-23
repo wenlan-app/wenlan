@@ -1882,11 +1882,20 @@ async fn a_library_folder_is_not_a_space_folder_and_titles_clash_only_within_a_s
         .unwrap();
     assert_eq!(b.page(&a_plan_wedding).await.unwrap().title, "Plan");
     assert_eq!(b.page(&b_plan_other).await.unwrap().title, "Plan");
-    assert_eq!(
-        b.page(&a_plan_private).await.unwrap().title,
-        "Budget (Lucian)"
-    );
-    assert_eq!(b.page(&b_budget_same).await.unwrap().title, "Budget");
+    // The page with the larger id gets the name, on both computers, once.
+    lib_settle(&a, &b, folder.path()).await;
+    let (kept, renamed) = if a_plan_private < b_budget_same {
+        (&a_plan_private, &b_budget_same)
+    } else {
+        (&b_budget_same, &a_plan_private)
+    };
+    for computer in [&a, &b] {
+        assert_eq!(computer.page(kept).await.unwrap().title, "Budget");
+        assert_eq!(
+            computer.page(renamed).await.unwrap().title,
+            "Budget (Lucian)"
+        );
+    }
 }
 
 // ===== Layout, computers, the main computer and its jobs =====

@@ -41,6 +41,7 @@
 //!    restore, rename or archive. A title another page here already has is
 //!    given the writer's name, and that title is shared as an edit made
 //!    here, so neither page is lost and every member ends with the same.
+//!    (In the library the page with the larger id is the one renamed.)
 //!
 //! A page the person deleted here is not made again: the next pass writes a
 //! version that archives it for the others (they can restore it), and only
@@ -3425,6 +3426,10 @@ impl Pass<'_> {
     /// `wanted`, or, when another active page of this Space here has that
     /// title, the title with the writer's name (and a number if that is
     /// taken too), so neither page is lost or merged.
+    ///
+    /// In the library both pages are on both computers, so both name the
+    /// same one: the page with the larger id. When that is the page already
+    /// here, it is renamed and `id` keeps `wanted`.
     async fn free_title(
         &self,
         id: &str,
@@ -3441,8 +3446,62 @@ impl Pass<'_> {
             .map(String::as_str)
             .unwrap_or("shared");
         let candidate = free_name(&taken, wanted, name);
+        if self.library && self.rename_holder(id, wanted, writer, &candidate).await? {
+            return Ok(wanted.to_string());
+        }
         log::info!("[shared_space] {id}: the title {wanted:?} is taken here; it is {candidate:?}");
         Ok(candidate)
+    }
+
+    /// Renames the library's page that holds the title `wanted` here to
+    /// `candidate`, when its id is larger than `id`. `false` when it is not
+    /// renamed.
+    async fn rename_holder(
+        &self,
+        id: &str,
+        wanted: &str,
+        writer: &PageVersion,
+        candidate: &str,
+    ) -> Result<bool, WenlanError> {
+        let space = self.target_space(writer);
+        let key = MemoryDB::page_title_key(wanted);
+        let holders: Vec<Page> = self
+            .db
+            .list_pages_by_space("active", Some(&space), 1_000_000, 0)
+            .await?
+            .into_iter()
+            .filter(|page| {
+                page.id != id
+                    && page.space.as_deref() == named_space(Some(&space))
+                    && MemoryDB::page_title_key(&page.title) == key
+            })
+            .collect();
+        let [holder] = holders.as_slice() else {
+            return Ok(false);
+        };
+        if holder.id.as_str() < id || !self.space_pages.contains_key(&holder.id) {
+            return Ok(false);
+        }
+        let renamed = self
+            .db
+            .rename_page(
+                &holder.id,
+                candidate,
+                holder.version,
+                &ReadScope::Global,
+                self.knowledge_path,
+            )
+            .await;
+        match renamed {
+            Ok(_) => {
+                log::info!(
+                    "[shared_space] {}: its title {wanted:?} is taken by {id}; it is {candidate:?}",
+                    holder.id
+                );
+                Ok(true)
+            }
+            Err(error) => skipped_write(&holder.id, error),
+        }
     }
 
     /// The titles other pages hold in the Space `writer`'s page goes to.
