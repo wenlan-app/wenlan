@@ -74,7 +74,7 @@ describe("resolveWriter", () => {
     for (const edited_by of ["distill", "re_distill", "page_growth", "refinery_merge", "citation_backfill", "link_rename", "create", "daemon", "auto", "steep", "refinery", "page_merge", "origin-worker", "wenlan-app"]) {
       expect(resolveWriter({ edited_by }, context), edited_by).toEqual({ kind: "wenlan" });
     }
-    for (const edited_by of ["manual_edit", "fs_edit", "human", "own_device", "person_create", "revision_accept", "publish", "restore"]) {
+    for (const edited_by of ["manual_edit", "fs_edit", "human", "own_device", "person_create", "revision_accept", "publish"]) {
       expect(resolveWriter({ edited_by }, context), edited_by).toMatchObject({ kind: "you" });
     }
     expect(resolveWriter({ agent_name: "person" }, context)).toEqual({ kind: "you", via: "unknown" });
@@ -84,7 +84,7 @@ describe("resolveWriter", () => {
     for (const agent_name of ["", "api", "unknown", "system", "test-agent", "smoke-test", "person:123", "person:any/unusual:identity"]) {
       expect(resolveWriter({ agent_name }, context), agent_name).toEqual({ kind: "unnamed" });
     }
-    for (const edited_by of ["shared_unknown:amy1", "own_device_unknown", "migration", "unknown-writer"]) {
+    for (const edited_by of ["shared_unknown:amy1", "own_device_unknown", "migration", "migration_78", "migration_87", "unknown-writer"]) {
       expect(resolveWriter({ edited_by }, context), edited_by).toEqual({ kind: "unnamed" });
     }
     expect(resolveWriter({ agent: "claude-code" }, context)).toEqual({ kind: "unnamed" });
@@ -109,6 +109,25 @@ describe("resolveWriter", () => {
       { edited_by: "agent_refresh", agent: "my-made-up-bot" }, { edited_by: "ai:you" }, { edited_by: "rule_save", agent: "terminal" },
       { agent_name: "you" }, { agent_name: "api:x" }, { agent_name: "constructor" },
     ]) expect(resolveWriter(raw, context), JSON.stringify(raw)).toEqual({ kind: "unnamed" });
+  });
+
+  it("reads Wenlan's own jobs as Wenlan, or as the named tool one was run for", () => {
+    for (const edited_by of ["re_distill", "page_growth", "create", "citation_backfill", "link_rename", "doc-enrich"]) {
+      expect(resolveWriter({ edited_by }, context), edited_by).toEqual({ kind: "wenlan" });
+      expect(resolveWriter({ edited_by, agent: "my-made-up-bot" }, context), edited_by).toEqual({ kind: "wenlan" });
+    }
+    expect(resolveWriter({ edited_by: "agent_create", agent: "wenlan-skills" }, context)).toEqual({ kind: "wenlan" });
+    expect(resolveWriter({ edited_by: "agent_create", agent: "wenlan-skills" }, { ...context, ownerId: "ben2" })).toEqual({ kind: "wenlan" });
+    expect(resolveWriter({ edited_by: "re_distill", agent: "wenlan" }, context)).toEqual({ kind: "wenlan" });
+    expect(resolveWriter({ edited_by: "re_distill", agent: "codex" }, context)).toMatchObject({ kind: "tool", name: "ChatGPT / Codex" });
+  });
+
+  it("does not read a restore as the person, but keeps accepting, publishing and creating as theirs", () => {
+    expect(resolveWriter({ edited_by: "restore" }, context)).toEqual({ kind: "unnamed" });
+    expect(resolveWriter({ edited_by: "restore" }, { ...context, ownerId: "ben2" })).toEqual({ kind: "unnamed" });
+    for (const edited_by of ["revision_accept", "publish", "person_create"]) {
+      expect(resolveWriter({ edited_by }, context), edited_by).toEqual({ kind: "you", via: "app" });
+    }
   });
 
   it("words a tool with no name, and the person, as Activity does", () => {
