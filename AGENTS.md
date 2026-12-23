@@ -259,8 +259,8 @@ changes. The maintainer judges the result on the live dev build, not by reading 
 PR. Product direction, new features, and big design changes are decided by the
 maintainer before work starts (a sketch first, then the maintainer's OK); without
 that OK, do not build or enqueue them. Only these wait for the maintainer's explicit
-yes at merge: the Release PR, deleting the maintainer's data, login/auth/security
-changes, and anything posted outside the project. The `Maintainer gate` check decides
+yes at merge: the Release PR, deleting the maintainer's data, security changes
+(saved keys, sign-in, team access), and anything posted outside the project. The `Maintainer gate` check decides
 this from `.github/maintainer-gate.txt`, not from judgment: red means wait. The
 independent reviewer adds the `needs-maintainer` label when a PR changes direction or
 adds an unapproved feature; only after the maintainer's yes does the agent add
