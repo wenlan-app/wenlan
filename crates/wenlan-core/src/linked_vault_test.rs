@@ -350,10 +350,19 @@ fn a_held_note_stays_held_when_fewer_are_gone() {
     }
     let stats = s.pass();
     assert_eq!((stats.held_gone, stats.removed_from_wiki), (Some(20), 0));
+    let (kept_pages, kept_notes) = held_notes(&s.link, &s.pages, &s.state).unwrap();
+    let kept_pages = kept_pages.unwrap().notes;
+    assert_eq!((kept_pages.len(), kept_notes), (20, None));
+    assert!(kept_pages.contains(&name(10)));
     // The rest come back and nothing is held any more: one delete is a delete.
     for n in 10..30 {
         s.put_vault(&name(n), &format!("note {n}\n"));
     }
+    assert_eq!(
+        held_notes(&s.link, &s.pages, &s.state).unwrap(),
+        Default::default(),
+        "nothing is kept any more, also before the next pass"
+    );
     assert_eq!(s.pass().held_gone, None);
     std::fs::remove_file(s.vault.join(name(0))).unwrap();
     assert_eq!(s.pass().removed_from_wiki, 1);

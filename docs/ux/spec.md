@@ -321,7 +321,8 @@ and wait for evidence that people need them.
   UX-HOME-1 to 7 still hold. What home held moves to the top of Activity:
   last night's steep with Replay, an AI's suggested note edit, the linked-vault
   question, the writing-pages line and the "how I work" line; when one of them
-  waits for you, Activity's sidebar row carries a small amber dot. The way
+  waits for you, Activity's sidebar row carries a small amber dot. The notes a
+  linked vault kept because many went at once show there too, without a dot. The way
   back to archived pages sits at the foot of Docs.
   原文：選擇卡「No home: open where you left off」（2026-12-04 06:22Z，問：看過 GitHub、Linear、Granola、Notion、Obsidian 的首頁後，首頁往哪走）；「I don't see the value of this... can u see how others design round it?」（06:14Z）；「But we both have personal and team usese」（06:28Z）：個人那邊回到上次的地方，團隊那邊保留首頁。選擇卡「Yes, update them」（2026-12-23 19:46Z，問：把規則改成新左欄的樣子）
 
@@ -4571,9 +4572,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   the ID. A save from an AI tool on this computer goes to the tools by
   itself, as in UX-SKILL-45, when all of these hold: the skill is one the
   person already holds and every connected tool that has it gets it the same
-  way; it did not come from an author; the save changes only files the skill
-  already has, with no file added, deleted or given other permissions; it
-  holds nothing that can run, nothing that looks like a key and no hidden or
+  way; it did not come from an author; the save changes files the skill
+  already has or adds plain documents (`.md` or `.txt`, never over a file a
+  tool already has; Undo removes them), with no other file added, none deleted
+  and none given other permissions; a card that already waits because it adds
+  a file stays the person's to answer until an AI tool saves the skill again;
+  it holds nothing that can run, nothing that looks like a key and no hidden or
   direction-changing character, by the checks a web app's suggestion passes;
   and no other version waits beside it; a skill brought in from the tools
   and not yet saved by Wenlan goes on only while every tool still holds the

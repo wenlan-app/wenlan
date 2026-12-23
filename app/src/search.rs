@@ -8564,20 +8564,18 @@ pub async fn sync_registered_source(
     sync_registered_source_for_state(&state, &id).await
 }
 
-/// Paths in a source that Wenlan could not read, so the folder view says so
-/// instead of showing them as still being indexed. Only the paths go to the
-/// UI; the daemon's reason stays in the log.
+/// Files in a source that Wenlan could not read or make a page of, and why, so
+/// the folder view says so instead of showing them as still being indexed.
 #[tauri::command]
 pub async fn list_unreadable_files(
     state: tauri::State<'_, State>,
     id: String,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<wenlan_types::sources::UnreadableFile>, String> {
     let client = {
         let s = state.read().await;
         s.client.clone()
     };
-    let files = client.list_unreadable_files(&id).await?;
-    Ok(files.into_iter().map(|file| file.path).collect())
+    client.list_unreadable_files(&id).await
 }
 
 /// The whole body of `sync_registered_source`, kept apart from the Tauri

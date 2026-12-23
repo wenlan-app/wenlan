@@ -744,6 +744,21 @@ impl WenlanClient {
         self.get_json("/api/sources", true).await
     }
 
+    /// GET /api/sources/{id}/unreadable-files — its files that were not read,
+    /// or have no page yet, with why.
+    pub async fn unreadable_files(
+        &self,
+        id: &str,
+    ) -> Result<Vec<wenlan_types::sources::UnreadableFile>> {
+        self.get_json(&format!("/api/sources/{id}/unreadable-files"), true)
+            .await
+    }
+
+    /// GET /api/linked-vaults — the linked vaults, and what each one keeps.
+    pub async fn linked_vaults(&self) -> Result<wenlan_types::responses::LinkedVaultsResponse> {
+        self.get_json("/api/linked-vaults", true).await
+    }
+
     /// POST /api/sources — register a source. Returns the created `Source`.
     pub async fn add_source(&self, source_type: &str, path: &str) -> Result<Source> {
         let req = serde_json::json!({ "source_type": source_type, "path": path });

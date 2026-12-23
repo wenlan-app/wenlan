@@ -241,7 +241,7 @@ describe("owner web settings mappings", () => {
 
   it("asks the daemon which files of a source it could not read", async () => {
     const last = stubDaemon([{ path: "/notes/big.md", reason: "too_large_kept" }]);
-    await expect(liveInvoke("list_unreadable_files", { id: "src/1" })).resolves.toEqual(["/notes/big.md"]);
+    await expect(liveInvoke("list_unreadable_files", { id: "src/1" })).resolves.toEqual([{ path: "/notes/big.md", reason: "too_large_kept" }]);
     expect(last()).toMatchObject({ url: "/api/sources/src%2F1/unreadable-files", method: "GET" });
   });
 
