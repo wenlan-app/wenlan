@@ -57,15 +57,21 @@ fn region<'a>(base: &[&'a str], ours: &[&'a str], theirs: &[&'a str]) -> Option<
 /// `ours` and `theirs`, both edits of `base`, as one text without a conflict:
 /// a line only one side changed is taken from that side, what either added
 /// stays, and a line both changed is `theirs`. What both added in one place is
-/// there once, also when `theirs` typed on.
+/// there once, also when `theirs` typed on. Texts too far apart to match line
+/// by line are [`merge3`]d, or `theirs`.
 pub fn merge3_or_theirs(base: &str, ours: &str, theirs: &str) -> String {
-    let base: Vec<&str> = base.split('\n').collect();
-    let ours = Side::of(&base, ours);
-    let theirs = Side::of(&base, theirs);
+    let lines = units(base);
+    let (Some(mine), Some(other)) = (Side::of(&lines, ours), Side::of(&lines, theirs)) else {
+        return merge3(base, ours, theirs).unwrap_or_else(|| theirs.to_string());
+    };
+    line_by_line(&lines, &mine, &other)
+}
+
+fn line_by_line(base: &[&str], ours: &Side<'_>, theirs: &Side<'_>) -> String {
     // A line one side deleted and the other rewrote is kept.
     let rescued = |at: usize| {
         let (mine, other) = (ours.lines[at], theirs.lines[at]);
-        mine.is_none() != other.is_none() && mine.or(other) != Some(base[at])
+        mine.is_none() != other.is_none() && mine.or(other).is_some_and(|line| line != base[at])
     };
     let mut out: Vec<&str> = Vec::new();
     for at in 0..=base.len() {
@@ -76,15 +82,24 @@ pub fn merge3_or_theirs(base: &str, ours: &str, theirs: &str) -> String {
         let (mine, other) = (ours.lines[at], theirs.lines[at]);
         let next_to_rescued =
             (at > 0 && rescued(at - 1)) || (at + 1 < base.len() && rescued(at + 1));
-        out.extend(if rescued(at) {
-            mine.or(other)
-        } else if is_blank(was) && next_to_rescued {
-            Some(*was)
+        if rescued(at) {
+            // Not glued to what the other side put in its place.
+            let put = !ours.added[at].is_empty() || !theirs.added[at].is_empty();
+            if put && !out.last().is_some_and(is_blank) {
+                out.push("");
+            }
+            out.extend(mine.or(other));
+        } else if is_blank(was)
+            && next_to_rescued
+            && mine.or(other).is_none_or(|line| is_blank(&line))
+            && other.is_none_or(|line| is_blank(&line))
+        {
+            out.push(was);
         } else if other == Some(*was) {
-            mine
+            out.extend(mine);
         } else {
-            other
-        });
+            out.extend(other);
+        }
     }
     out.join("\n")
 }
@@ -98,18 +113,34 @@ struct Side<'a> {
 }
 
 impl<'a> Side<'a> {
-    fn of(base: &[&'a str], text: &'a str) -> Self {
-        let text: Vec<&str> = text.split('\n').collect();
+    /// `None` when what differs is too long to match line by line.
+    fn of(base: &[&'a str], text: &'a str) -> Option<Self> {
+        let text = units(text);
         let mut side = Side {
             lines: vec![None; base.len()],
             added: vec![Vec::new(); base.len() + 1],
         };
+        let head = base.iter().zip(&text).take_while(|(was, now)| was == now);
+        let head = head.count();
+        let (was, now) = (&base[head..], &text[head..]);
+        let tail = was.iter().rev().zip(now.iter().rev());
+        let tail = tail.take_while(|(was, now)| was == now).count();
+        let (was, now) = (&was[..was.len() - tail], &now[..now.len() - tail]);
+        let kept = (0..head)
+            .map(|at| (at, at))
+            .chain(
+                same_lines(was, now)?
+                    .into_iter()
+                    .map(|(b, t)| (b + head, t + head)),
+            )
+            .chain(
+                (1..=tail)
+                    .rev()
+                    .map(|at| (base.len() - at, text.len() - at)),
+            )
+            .chain([(base.len(), text.len())]);
         let (mut b, mut t) = (0, 0);
-        let end = (base.len(), text.len());
-        for (kb, kt) in crate::authorship::lcs_pairs(base, &text)
-            .into_iter()
-            .chain([end])
-        {
+        for (kb, kt) in kept {
             // Between two kept lines: rewritten one for one where they are
             // most alike, the rest added.
             let (was, now) = (&base[b..kb], &text[t..kt]);
@@ -136,8 +167,87 @@ impl<'a> Side<'a> {
             }
             (b, t) = (kb + 1, kt + 1);
         }
-        side
+        Some(side)
     }
+}
+
+/// The lines `was` and `now` share, in order: first those with text, then the
+/// blank ones between them, so that a blank line never costs a paragraph its
+/// match. `None` when they are too long to compare.
+fn same_lines(was: &[&str], now: &[&str]) -> Option<Vec<(usize, usize)>> {
+    let with_text = |lines: &[&str]| -> Vec<usize> {
+        (0..lines.len())
+            .filter(|at| !is_blank(&lines[*at]))
+            .collect()
+    };
+    let (was_at, now_at) = (with_text(was), with_text(now));
+    if was_at.len().saturating_mul(now_at.len()) > crate::authorship::LCS_CELL_LIMIT {
+        return None;
+    }
+    let was_text: Vec<&str> = was_at.iter().map(|at| was[*at]).collect();
+    let now_text: Vec<&str> = now_at.iter().map(|at| now[*at]).collect();
+    let mut out = Vec::new();
+    let (mut b, mut t) = (0, 0);
+    let text = crate::authorship::lcs_pairs(&was_text, &now_text)
+        .into_iter()
+        .map(|(b, t)| (was_at[b], now_at[t]))
+        .chain([(was.len(), now.len())]);
+    for (kb, kt) in text {
+        let blanks = |lines: &[&str], from: usize, to: usize| -> Vec<usize> {
+            (from..to).filter(|at| is_blank(&lines[*at])).collect()
+        };
+        out.extend(blanks(was, b, kb).into_iter().zip(blanks(now, t, kt)));
+        if kb < was.len() {
+            out.push((kb, kt));
+        }
+        (b, t) = (kb + 1, kt + 1);
+    }
+    Some(out)
+}
+
+/// The lines of `text`, a code block or a table counting as one line: half of
+/// one means nothing. A fence that never closes is a line like any other.
+fn units(text: &str) -> Vec<&str> {
+    let lines: Vec<&str> = text.split('\n').collect();
+    let (mut out, mut at, mut from) = (Vec::new(), 0, 0);
+    while at < lines.len() {
+        let end = if let Some((mark, long, info)) = fence(lines[at]) {
+            let closes = |line: &&str| {
+                fence(line).is_some_and(|(closing, length, rest)| {
+                    closing == mark && length >= long && rest.is_empty()
+                })
+            };
+            // Inline code is not a fence.
+            let opens = mark == '~' || !info.contains('`');
+            let close = lines[at + 1..].iter().position(closes);
+            close.filter(|_| opens).map_or(at, |close| at + 1 + close)
+        } else {
+            let row = |line: &&&str| line.trim_start().starts_with('|');
+            let rows = lines[at..].iter().take_while(row).count();
+            at + rows.max(1) - 1
+        };
+        let length = lines[at..=end]
+            .iter()
+            .map(|line| line.len() + 1)
+            .sum::<usize>()
+            - 1;
+        out.push(&text[from..from + length]);
+        from += length + 1;
+        at = end + 1;
+    }
+    out
+}
+
+/// The mark, how many of it, and what follows, of a line that starts with a
+/// code fence.
+fn fence(line: &str) -> Option<(char, usize, &str)> {
+    let line = line.trim();
+    let mark = line
+        .chars()
+        .next()
+        .filter(|mark| matches!(mark, '`' | '~'))?;
+    let long = line.chars().take_while(|c| *c == mark).count();
+    (long >= 3).then(|| (mark, long, &line[long..]))
 }
 
 /// How many letters the lines of `a` and `b` start with in common.
@@ -154,12 +264,21 @@ fn both_added<'a>(ours: &[&'a str], theirs: &[&'a str]) -> Vec<&'a str> {
     if theirs.is_empty() {
         return ours.to_vec();
     }
-    let mut same = ours.iter().zip(theirs).take_while(|(a, b)| a == b).count();
-    // Not into a code block: what is left of it would have one fence.
-    let fence = |line: &&str| line.trim_start().starts_with("```");
-    if ours[..same].iter().filter(|line| fence(line)).count() % 2 == 1 {
-        same = ours[..same].iter().rposition(fence).unwrap_or(same);
+    // An item added to the block above stays with it.
+    if theirs.first().is_some_and(is_blank) {
+        let run = ours.iter().take_while(|line| !is_blank(line)).count();
+        if run > 0 {
+            let (above, rest) = ours.split_at(run);
+            let below = both_added(rest, theirs);
+            let held = holds(theirs, above);
+            return if held {
+                below
+            } else {
+                [above, &below].concat()
+            };
+        }
     }
+    let mut same = ours.iter().zip(theirs).take_while(|(a, b)| a == b).count();
     // The blank line before what is left belongs to it.
     if same > 0 && is_blank(&ours[same - 1]) {
         same -= 1;
@@ -167,22 +286,13 @@ fn both_added<'a>(ours: &[&'a str], theirs: &[&'a str]) -> Vec<&'a str> {
     joined(theirs, &new_blocks(&ours[same..], theirs))
 }
 
-/// The parts of `lines` between blank lines; a code block stays whole.
+/// The parts of `lines` between blank lines.
 fn blocks<'a>(lines: &[&'a str]) -> Vec<Vec<&'a str>> {
-    let mut out: Vec<Vec<&str>> = vec![Vec::new()];
-    let mut in_code = false;
-    for line in lines {
-        if line.trim_start().starts_with("```") {
-            in_code = !in_code;
-        }
-        if line.trim().is_empty() && !in_code {
-            out.push(Vec::new());
-        } else if let Some(block) = out.last_mut() {
-            block.push(line);
-        }
-    }
-    out.retain(|block| !block.is_empty());
-    out
+    lines
+        .split(is_blank)
+        .filter(|block| !block.is_empty())
+        .map(<[&str]>::to_vec)
+        .collect()
 }
 
 /// `text` holds `block`, or holds it with more after its last line.
@@ -303,6 +413,35 @@ mod tests {
                 "- a/- b2/- c",
                 "- a/- b2/- c/- d",
             ),
+            ("- a", "- a/- b", "- a//note", "- a/- b//note"),
+            // A fence that is not closed yet, and inline code, hold nothing.
+            (
+                "A//B//C//D",
+                "A//```/x//B//C//D",
+                "A//B2//C//D",
+                "A//```/x//B2//C//D",
+            ),
+            (
+                "A//```x``` y//B//C",
+                "A//```x``` y//B1//C",
+                "A//```x``` y//B//C2",
+                "A//```x``` y//B1//C2",
+            ),
+            // One added and one deleted near by do not hide an edit.
+            (
+                "T//A//B//C",
+                "T//A one//B//C",
+                "T//new//A//C",
+                "T//new//A one//C",
+            ),
+            // A code block or a table is one thing.
+            (
+                "|h|/|-|",
+                "|h|/|-|/|1|",
+                "|h|/|-|//note",
+                "|h|/|-|/|1|//note",
+            ),
+            ("A//B//C", "A//```/x/```//C", "A//B2//C", "A//B2//C"),
             // A code block stays whole.
             (
                 "A",
@@ -323,6 +462,21 @@ mod tests {
                 lines(merged)
             );
         }
+    }
+
+    #[test]
+    fn a_long_page_keeps_edits_far_from_a_deleted_paragraph() {
+        let page = |skip: usize, edited: usize| {
+            (0..1_100)
+                .filter(|at| *at != skip)
+                .map(|at| format!("para {at}{}", if at == edited { "!" } else { "" }))
+                .collect::<Vec<_>>()
+                .join("\n\n")
+        };
+        let base = page(usize::MAX, usize::MAX);
+        let (deleted, edited) = (page(3, usize::MAX), page(usize::MAX, 500));
+        assert_eq!(merge3_or_theirs(&base, &deleted, &edited), page(3, 500));
+        assert_eq!(merge3_or_theirs(&base, &edited, &deleted), page(3, 500));
     }
 
     #[test]
