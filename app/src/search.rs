@@ -3529,7 +3529,7 @@ pub async fn dismiss_pending_revision(
 ) -> Result<responses::RevisionDismissResponse, String> {
     let client = daemon_client(&state).await;
     client
-        .post_empty(&format!(
+        .post_empty_as_person(&format!(
             "/api/memory/revision/{}/dismiss",
             percent_encode_path_segment(&source_id)
         ))
@@ -3545,7 +3545,7 @@ pub async fn dismiss_contradiction(
 ) -> Result<responses::ContradictionDismissResponse, String> {
     let client = daemon_client(&state).await;
     client
-        .post_empty(&format!(
+        .post_empty_as_person(&format!(
             "/api/memory/contradiction/{}/dismiss",
             percent_encode_path_segment(&source_id)
         ))

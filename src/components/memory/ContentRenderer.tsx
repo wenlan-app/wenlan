@@ -274,27 +274,33 @@ function CardPreview({
   const normalized = normalizeContent(content);
   const shape = classifyContent(normalized, structuredFields);
   const preview = extractPreview(normalized, shape);
+  // A card shows one line or sentence: "…" says there is more to open.
+  const more = (shown: string, whole = normalized) => {
+    const at = whole.indexOf(shown);
+    return at >= 0 && whole.slice(at + shown.length).trim() ? " …" : "";
+  };
 
   if (preview === null) {
-    return <>{content.split("\n")[0]}</>;
+    const firstLine = content.trim().split("\n")[0];
+    return <>{firstLine}{more(firstLine, content)}</>;
   }
 
   if (typeof preview === "object") {
     return (
       <>
         <strong style={{ fontWeight: 600 }}>{preview.key}:</strong>{" "}
-        {preview.value}
+        {preview.value}{more(preview.value)}
       </>
     );
   }
 
   // For prose-like single-facts with multiple sentences, show only the first sentence
   if (shape === "single-fact" && preview.includes(". ")) {
-    const sentenceEnd = preview.indexOf(". ");
-    return <>{preview.slice(0, sentenceEnd + 1)}</>;
+    const sentence = preview.slice(0, preview.indexOf(". ") + 1);
+    return <>{sentence}{more(sentence)}</>;
   }
 
-  return <>{preview}</>;
+  return <>{preview}{more(preview)}</>;
 }
 
 export default function ContentRenderer({
