@@ -347,6 +347,10 @@ describe("usePageDraftAutosave", () => {
     rerender({ snapshot: saved });
     expect(result.current.status).toBe("error");
     expect(result.current.hasUnsaved(saved)).toBe(true);
+    vi.mocked(updatePageDraft).mockRejectedValue(new Error("offline"));
+    await act(async () => { expect(await result.current.retry()).toBe(false); });
+    expect(result.current.status).toBe("error");
+    expect(result.current.hasUnsaved(saved)).toBe(true);
   });
 
   it("preserves fields after a network error and retries the latest snapshot", async () => {

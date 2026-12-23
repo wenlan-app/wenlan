@@ -183,6 +183,7 @@ export function usePageDraftAutosave({
           sameSnapshot(next, persistedRef.current)
           && !pendingCreate
           && !pendingDiscard
+          && !goneRef.current
         ) {
           if (mountedRef.current && currentId) updateState("saved");
           return true;
@@ -312,6 +313,7 @@ export function usePageDraftAutosave({
         } catch (cause) {
           const nextError = cause instanceof Error ? cause : new Error(String(cause));
           const code = errorCode(cause);
+          if (code === "page_draft_not_found") goneRef.current = true;
           if (
             code === "page_draft_id_conflict"
             && !currentId
@@ -326,7 +328,7 @@ export function usePageDraftAutosave({
             conflictRef.current = true;
             updateState("conflict", nextError);
           } else if (
-            code !== "page_draft_not_found"
+            !goneRef.current
             && draftIdRef.current
             && !pendingCreateRef.current
             && !pendingDiscardRef.current
@@ -336,7 +338,6 @@ export function usePageDraftAutosave({
             updateState("saved");
             return true;
           } else {
-            goneRef.current = code === "page_draft_not_found";
             updateState("error", nextError);
           }
           return false;
