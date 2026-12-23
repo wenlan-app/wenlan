@@ -156,9 +156,9 @@ export function isThePerson(canonicalId: string | null | undefined): boolean {
  * A teammate's change, `shared_person:<id>` or `shared-person:<id>` (and
  * `shared_ai:` / `shared-ai:` for their AI tool). The id is not shown, and it
  * is read on the raw id before a registered name or a session-id strip could
- * take it: a member id can look like either.
+ * take it: a member id can look like either. A bare `shared-ai` is not one.
  */
-const TEAMMATE_ID = /^shared[_-](person|ai)(?::|$)/;
+const TEAMMATE_ID = /^shared[_-](person|ai):/;
 
 function teammateKind(canonicalId: string): "person" | "ai" | null {
   return (TEAMMATE_ID.exec(canonicalId.trim().toLowerCase())?.[1] as "person" | "ai" | undefined) ?? null;
@@ -303,10 +303,6 @@ function aliasFamily(key: string): string {
  * Never returns `""` for a non-empty name.
  */
 export function toolFamilyOf(agent: { name: string; agent_type: string }): string {
-  // A teammate's change is one family per kind, whatever its member id looks like.
-  const teammate = teammateKind(agent.name);
-  if (teammate) return `shared_${teammate}`;
-
   // (a) agent_type shares the client_type vocabulary — when it does, trust it.
   const fromType = clientTypeFamily(agent.agent_type);
   if (fromType) return fromType;

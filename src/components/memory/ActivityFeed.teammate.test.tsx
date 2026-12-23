@@ -6,6 +6,7 @@ import { render, screen, within } from "@testing-library/react";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../i18n";
 import ActivityFeed from "./ActivityFeed";
+import { toolFamilyOf } from "../../lib/agents";
 import type { AgentActivityItem, AgentConnection } from "../../lib/tauri";
 
 const activityMock = vi.hoisted(() => vi.fn());
@@ -118,6 +119,25 @@ describe("ActivityFeed teammate wording", () => {
       .map((option) => option.textContent);
     expect([...options].sort()).toEqual(["Agent", "a teammate", "a teammate’s AI tool"]);
     expect(document.body.textContent).not.toMatch(/Amy|Shared AI|Shared Person|0190a1b2/);
+  });
+
+  it("leaves a tool named shared-ai or shared-person alone, and tool groups as they were", async () => {
+    agentsMock.mockResolvedValue([agent("shared-ai", "My Tool")]);
+    activityMock.mockResolvedValue([
+      activity({ id: 1, agent_name: "shared-ai", memory_titles: ["One"] }),
+      activity({ id: 2, agent_name: "shared-person", memory_titles: ["Two"] }),
+    ]);
+
+    renderActivityFeed();
+
+    expect(await screen.findByText("by My Tool")).toBeInTheDocument();
+    expect(screen.getByText("by Shared Person")).toBeInTheDocument();
+    expect(document.body.textContent).not.toMatch(/teammate/);
+    const family = (name: string) => toolFamilyOf({ name, agent_type: "claude_code" });
+    expect(family("shared_ai:amy")).toBe("claude-code");
+    expect(toolFamilyOf({ name: "shared_ai:amy", agent_type: "" })).not.toBe(
+      toolFamilyOf({ name: "shared_ai:bob", agent_type: "" }),
+    );
   });
 
   it("keeps two teammates' reads of one page apart, and folds one teammate's own", async () => {

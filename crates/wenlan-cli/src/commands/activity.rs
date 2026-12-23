@@ -267,9 +267,11 @@ fn gather(
                 })
                 .count()
                 == 0;
-            // Wenlan's own writing names the tool it came from in the row.
-            let by = entry.tool == found.changed[row].tool
-                || (entry.tool == "Wenlan" && found.changed[row].action == "page_grow");
+            // Wenlan's own writing names the tool it came from in the row,
+            // and a teammate's change only joins that teammate's own row.
+            let by = (entry.tool == found.changed[row].tool
+                || (entry.tool == "Wenlan" && found.changed[row].action == "page_grow"))
+                && entry.actor == found.changed[row].actor;
             (alone && by).then_some(row)
         })
         .collect();
@@ -1081,6 +1083,59 @@ mod tests {
             None,
         );
         assert_eq!(out.matches("page read").count(), 3, "{out}");
+    }
+
+    #[test]
+    fn a_tool_named_shared_ai_is_not_a_teammate() {
+        let tools = HashMap::from([("shared-ai".to_owned(), "My Tool".to_owned())]);
+        assert_eq!(super::tool_name(Some("shared-ai"), &tools), "My Tool");
+        assert_eq!(
+            super::tool_name(Some("shared-ai"), &HashMap::new()),
+            "Shared AI"
+        );
+        assert_eq!(
+            super::tool_name(Some("shared-person"), &HashMap::new()),
+            "Shared Person"
+        );
+    }
+
+    #[test]
+    fn a_teammates_undo_stays_on_their_own_change() {
+        let edit = |at, by: &str, code: &str| Candidate {
+            by: Some(by.into()),
+            ..page_change(at, code, None)
+        };
+        let rows = [
+            row(
+                9_000,
+                "shared_ai:m_amy",
+                "page_update",
+                "page_a",
+                "Harbour lamp rota",
+            ),
+            row(
+                9_003,
+                "shared_ai:m_bob",
+                "page_update",
+                "page_a",
+                "Harbour lamp rota",
+            ),
+        ];
+        let own = vec![
+            edit(9_000, "shared_ai:m_amy", "amy111"),
+            edit(9_003, "shared_ai:m_bob", "bob222"),
+        ];
+        let out = text(&rows, own, None);
+        assert_eq!(out.matches("page updated").count(), 2, "{out}");
+        assert_eq!(out.matches("Undo ").count(), 2, "{out}");
+        // Bob's change is logged before Amy's: by time and label alone they would swap.
+        let crossed = vec![
+            edit(9_001, "shared_ai:m_bob", "bob222"),
+            edit(9_002, "shared_ai:m_amy", "amy111"),
+        ];
+        let out = text(&rows, crossed, None);
+        assert_eq!(out.matches("page updated").count(), 4, "{out}");
+        assert_eq!(out.matches("Undo ").count(), 2, "{out}");
     }
 
     #[test]

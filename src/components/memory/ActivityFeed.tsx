@@ -508,6 +508,7 @@ export default function ActivityFeed({
   // A tool's spellings ("codex", "codex-mcp-client"; "chatgpt", "chatgpt-mcp")
   // share one filter entry: same tool family, or the same name to a person.
   const toolFamily = (name: string) => {
+    if (isTeammate(name)) return name;
     const connection = connectedAgents.find((agent) => agent.name === name);
     return toolFamilyOf({ name, agent_type: connection?.agent_type ?? "" });
   };
