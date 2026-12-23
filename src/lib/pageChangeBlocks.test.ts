@@ -166,6 +166,21 @@ describe("pageChangeSegments", () => {
     ]);
   });
 
+  it("shows an edit the blocks miss, such as an extra blank line", () => {
+    expect(outline(pageChangeSegments("A\n\nB", "A\n\n\nB"))).toEqual([
+      "- fallback: A\n\nB",
+      "+ fallback: A\n\n\nB",
+    ]);
+  });
+
+  it("does not mark an untouched heading changed when blocks overlap", () => {
+    const segments = pageChangeSegments("[a]: x\nAA\n---", "[a]: y\nAA\n---");
+    expect(segments.flatMap((s) => (s.kind === "unchanged" ? [] : [s.block.source]))).toEqual([
+      "[a]: x\nAA\n---",
+      "[a]: y\nAA\n---",
+    ]);
+  });
+
   it("falls back to the whole page when nesting is too deep to parse", () => {
     expect(outline(pageChangeSegments(">".repeat(6000) + "a", "b"))).toEqual([
       "- fallback: " + ">".repeat(6000) + "a",

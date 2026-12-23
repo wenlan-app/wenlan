@@ -68,11 +68,16 @@ function renders(node: Nodes): boolean {
   }
 }
 
+// The parser drops leading BOMs, which would shift every slice.
+function normalize(markdown: string): string {
+  return markdown.replace(/^\uFEFF+/, "").replace(/\r\n?/g, "\n");
+}
+
 function splitPage(markdown: string): ChangedBlock[] {
-  // The parser drops leading BOMs, which would shift every slice.
-  const text = markdown.replace(/^\uFEFF+/, "").replace(/\r\n?/g, "\n");
+  const text = normalize(markdown);
   const whole: ChangedBlock[] = text.trim() ? [{ source: text, display: "fallback" }] : [];
   const blocks: ChangedBlock[] = [];
+  let previousEnd = 0;
   try {
     for (const node of parser.parse(text).children) {
       const start = node.position?.start.offset;
@@ -80,6 +85,9 @@ function splitPage(markdown: string): ChangedBlock[] {
       if (start == null || end == null) return whole;
       // From the start of its line, so a change to its indentation still counts.
       const from = text.lastIndexOf("\n", start - 1) + 1;
+      // Blocks that overlap can't be told apart cleanly.
+      if (from < previousEnd) return whole;
+      previousEnd = end;
       blocks.push({ source: text.slice(from, end), display: renders(node) ? "rendered" : "fallback" });
     }
   } catch {
@@ -153,6 +161,19 @@ function matchBlocks(a: string[], b: string[], depth = 0): [number, number][] {
 /** The change from `before` to `after`, as unchanged runs, removed blocks and
  * added blocks in reading order. */
 export function pageChangeSegments(before: string, after: string): PageChangeSegment[] {
+  const segments = blockSegments(before, after);
+  // Any edit the blocks missed, such as an extra blank line, shows as the whole page.
+  if (normalize(before) !== normalize(after) && segments.every((s) => s.kind === "unchanged")) {
+    const whole = (text: string): ChangedBlock => ({ source: normalize(text), display: "fallback" });
+    return [
+      { kind: "removed", block: whole(before) },
+      { kind: "added", block: whole(after) },
+    ];
+  }
+  return segments;
+}
+
+function blockSegments(before: string, after: string): PageChangeSegment[] {
   const a = splitPage(before);
   const b = splitPage(after);
   let head = 0;
