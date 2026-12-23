@@ -874,7 +874,9 @@ and wait for evidence that people need them.
   (a change that takes out the person's lines with nothing in their place:
   a line counts as reworded, and goes on, only when it sits in a diff hunk
   with exactly one line out and one in, so ten lines replaced by ten others
-  wait with "it would take out 10 of the person's lines"; a line with hidden
+  wait with "it would take out 10 of the person's lines"; lines Wenlan added
+  from pages wait too, because one can hold words the person told a tool, but
+  the reply calls them "lines Wenlan added from pages"; a line with hidden
   characters, also at a line's edge, a change that would replace newer lines, a text
   the person undid or declined before, a tool's file that needs review first,
   a restore, an edit to page rules, a team's copies); a reworded line shows what it was

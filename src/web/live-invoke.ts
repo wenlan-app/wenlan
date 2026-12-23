@@ -1758,7 +1758,8 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   release_set_aside_material: (a) => post("/api/steep/new/set-aside/release", { item_ids: a?.itemIds ?? [] }),
   accept_pending_revision: (a) =>
     http("POST", `/api/memory/revision/${enc(a.sourceId)}/accept`, a.edit, AS_PERSON),
-  dismiss_pending_revision: (a) => post(`/api/memory/revision/${enc(a.sourceId)}/dismiss`),
+  dismiss_pending_revision: (a) =>
+    post(`/api/memory/revision/${enc(a.sourceId)}/dismiss`, undefined, AS_PERSON),
   accept_refinement: (a) => post(`/api/refinery/queue/${enc(a.id)}/accept`),
   reject_refinement: (a) => post(`/api/refinery/queue/${enc(a.id)}/reject`),
   list_decisions_cmd: () => get("/api/decisions?limit=200").then((r) => r.decisions ?? r),
