@@ -2714,9 +2714,7 @@ pub(crate) fn extract_agent_name(
     headers: &HeaderMap,
     deprecated_body_agent: Option<&str>,
 ) -> String {
-    if let Some(agent) = headers
-        .get("x-agent-name")
-        .and_then(|v| v.to_str().ok())
+    if let Some(agent) = crate::agent_presence::agent_name_header(headers)
         .map(|s| s.trim())
         .filter(|s| !s.is_empty())
     {

@@ -250,9 +250,7 @@ pub async fn handle_steep_commit(
     };
     // The tool committing is named on the page's history and on a revision
     // card, as for write_page. Only the header counts.
-    let agent = headers
-        .get("x-agent-name")
-        .and_then(|v| v.to_str().ok())
+    let agent = crate::agent_presence::agent_name_header(&headers)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);

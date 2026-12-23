@@ -259,6 +259,14 @@ pub(crate) async fn refuse_a_tool_turned_off(
     next.run(request).await
 }
 
+/// The name in `x-agent-name`, which clients send as UTF-8 so that a name in
+/// any script is read; `None` with no header, or with bytes that are not text.
+pub(crate) fn agent_name_header(headers: &axum::http::HeaderMap) -> Option<&str> {
+    headers
+        .get("x-agent-name")
+        .and_then(|value| std::str::from_utf8(value.as_bytes()).ok())
+}
+
 /// The AI tool a request comes from: the one answer every write route uses,
 /// both to refuse a tool the person turned off and to look up its trust.
 ///
@@ -285,10 +293,7 @@ pub(crate) fn calling_tool(
         return CallingTool::default();
     }
     let forwarded = !crate::team_actor::can_read_private_memories(headers);
-    let named = headers
-        .get("x-agent-name")
-        .and_then(|value| value.to_str().ok())
-        .map(str::to_string);
+    let named = agent_name_header(headers).map(str::to_string);
     let (session_tool, body_agent) = if forwarded {
         (None, None)
     } else {
@@ -368,10 +373,7 @@ pub(crate) async fn refuse_changes_from_a_tool_turned_off(
     headers: &axum::http::HeaderMap,
     body_agent: Option<&str>,
 ) -> Result<(), crate::error::ServerError> {
-    if headers
-        .get("x-agent-name")
-        .is_some_and(|name| name.to_str().is_err())
-    {
+    if headers.contains_key("x-agent-name") && agent_name_header(headers).is_none() {
         return Err(crate::error::ServerError::BadRequest(
             "The tool name in x-agent-name can't be read, so nothing was changed.".into(),
         ));

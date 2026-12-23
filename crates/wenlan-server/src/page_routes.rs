@@ -2876,9 +2876,7 @@ pub async fn handle_refresh_page(
     let telemetry = { state.read().await.telemetry.clone() };
     // The agent named on a staged revision card. Only the header counts: an
     // unattributed write leaves the card unattributed.
-    let proposer = headers
-        .get("x-agent-name")
-        .and_then(|v| v.to_str().ok())
+    let proposer = crate::agent_presence::agent_name_header(&headers)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);
@@ -3541,9 +3539,7 @@ pub async fn handle_restore_page_version(
 ) -> Result<Json<wenlan_types::responses::RestorePageVersionResponse>, ServerError> {
     let _rules = crate::skill_grow::RulesPageWrite::begin(&state, Some(&id)).await;
     use wenlan_types::responses::RestorePageVersionErrorCode as Code;
-    let proposer = headers
-        .get("x-agent-name")
-        .and_then(|v| v.to_str().ok())
+    let proposer = crate::agent_presence::agent_name_header(&headers)
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_string);

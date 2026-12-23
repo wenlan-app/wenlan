@@ -352,9 +352,7 @@ async fn handle_steep_new_commit_inner(
             wenlan_core::steep_new::release_new(&req.token).map_err(steep_error)?
         }
         STEEP_NEW_ACTION_ATTACH => {
-            let agent = headers
-                .get("x-agent-name")
-                .and_then(|v| v.to_str().ok())
+            let agent = crate::agent_presence::agent_name_header(&headers)
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
                 .unwrap_or("steep")
@@ -364,9 +362,7 @@ async fn handle_steep_new_commit_inner(
                 .map_err(steep_error)?
         }
         STEEP_NEW_ACTION_WRITE => {
-            let named = headers
-                .get("x-agent-name")
-                .and_then(|v| v.to_str().ok())
+            let named = crate::agent_presence::agent_name_header(&headers)
                 .map(str::trim)
                 .filter(|s| !s.is_empty());
             // The tool writing the note is registered like a memory writer,

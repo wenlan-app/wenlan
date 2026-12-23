@@ -129,6 +129,8 @@ async fn fixture() -> Fixture {
 #[derive(Clone, Copy, Debug)]
 enum Caller<'a> {
     Tool(&'a str),
+    /// A tool name sent as these bytes.
+    ToolBytes(&'a [u8]),
     /// No tool name in a header: the body's `source_agent`, if any, names it.
     Unnamed,
     /// An AI session's own requests, `x-wenlan-session: <tool>:<id>`, with no
@@ -156,6 +158,7 @@ async fn send(
         .header("content-type", "application/json");
     request = match caller {
         Caller::Tool(name) => request.header("x-agent-name", name),
+        Caller::ToolBytes(name) => request.header("x-agent-name", name),
         Caller::Unnamed => request,
         Caller::Session(session) => request.header(wenlan_types::SESSION_HEADER, session),
         Caller::DesktopApp | Caller::Terminal => request
@@ -332,7 +335,8 @@ async fn a_tool_name_that_cannot_be_read_changes_nothing() {
     let before = snapshot(&f).await;
 
     for (what, method, uri, body) in changes(&f).await {
-        let caller = Caller::Tool("off-b\u{f6}t");
+        // Latin-1, not UTF-8.
+        let caller = Caller::ToolBytes(b"off-b\xf6t");
         let (status, answer) = send(&f.app, caller, method, &uri, body).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{what}: {answer}");
         assert_eq!(
