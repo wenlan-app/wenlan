@@ -178,7 +178,7 @@ pub async fn handle_list_sources(
             }
         }
     };
-    if let Some(db) = db {
+    if let Some(db) = &db {
         if !pending.is_empty() {
             let spaces = db.list_spaces().await?;
             for identity in pending {
@@ -238,6 +238,12 @@ pub async fn handle_list_sources(
         // Sources added before the flag existed: the path says what they are.
         if source.source_type == SourceType::Directory && !source.is_file {
             source.is_file = source.path.is_file();
+        }
+        // Files are read after the sync that found them, so count now.
+        if let (Some(db), false) = (&db, source.source_type == SourceType::Zotero) {
+            if let Some(stored) = stored_count(db, &source.id).await {
+                source.memory_count = stored;
+            }
         }
     }
     Ok(Json(sources))
@@ -674,6 +680,20 @@ fn content_hash_bytes(content: &[u8]) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// How many documents a folder source holds in Wenlan now.
+async fn stored_count(db: &wenlan_core::db::MemoryDB, source_id: &str) -> Option<u64> {
+    match db
+        .list_source_ids_with_prefix("memory", &format!("{source_id}::"))
+        .await
+    {
+        Ok(ids) => Some(ids.len() as u64),
+        Err(error) => {
+            tracing::warn!("[sync] stored count failed for {source_id}: {error}");
+            None
+        }
+    }
+}
+
 /// Finalize a sync by categorizing errors, updating source metadata in config,
 /// fetching paused status, and building the response.
 /// Shared by the Directory, OKF, and Obsidian syncs.
@@ -719,6 +739,8 @@ async fn finalize_sync(
         error_detail
     );
 
+    let stored = stored_count(&db, config_id).await;
+
     // Update source metadata in config. This is the canonical write path —
     // the Tauri-side `sync_registered_source` command used to also write here
     // which double-counted `memory_count`; it now skips the write.
@@ -726,7 +748,7 @@ async fn finalize_sync(
         if let Some(src) = config.sources.iter_mut().find(|s| s.id == config_id) {
             src.last_sync = Some(chrono::Utc::now().timestamp());
             src.file_count = files_found as u64;
-            src.memory_count = src.memory_count.saturating_add(ingested as u64);
+            src.memory_count = stored.unwrap_or(src.memory_count);
             src.last_sync_errors = errors as u64;
             src.last_sync_error_detail = error_detail.clone();
             // Recovery: a source that had gone Unavailable (missing/unreadable root)
@@ -3019,6 +3041,19 @@ mod tests {
             .await
             .unwrap();
         assert_eq!((stats.ingested, stats.skipped), (1, 1));
+        std::fs::write(
+            root.join("good.txt"),
+            "Good notes, edited, with enough words to be kept and found again.",
+        )
+        .unwrap();
+        let _ = handle_sync_source(State(state.clone()), Path(source_id.clone()))
+            .await
+            .unwrap();
+        let Json(sources) = handle_list_sources(State(state.clone())).await.unwrap();
+        assert_eq!(
+            sources[0].memory_count, 1,
+            "one file is kept, edited or not"
+        );
         assert!(stats
             .skipped_files
             .iter()
