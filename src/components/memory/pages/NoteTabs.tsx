@@ -25,9 +25,27 @@ type NoteTabsProps<T extends NoteTab> = {
   readonly homeActive?: boolean;
 };
 
+const PRIMARY_CONTENT_ID = "wiki-note-content";
+
+/** Puts focus in a group that lost the element that held it: the first target
+ *  that takes it (New page waits while the teams load, and Home can be hidden
+ *  or absent), else the group's content, focusable only until focus moves on,
+ *  so a click inside it later never stops there. */
+export function focusGroup(targets: readonly (HTMLElement | null | undefined)[], contentId = PRIMARY_CONTENT_ID) {
+  for (const target of targets) {
+    target?.focus();
+    if (target && document.activeElement === target) return;
+  }
+  const content = document.getElementById(contentId);
+  if (!content) return;
+  content.tabIndex = -1;
+  content.addEventListener("blur", () => content.removeAttribute("tabindex"), { once: true });
+  content.focus();
+}
+
 type TabContextMenu<T extends NoteTab> = { readonly tab: T; readonly invoker: HTMLButtonElement; readonly x: number; readonly y: number };
 
-export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelect, onClose, onKeep, onCreate, createDisabled = false, contentId = "wiki-note-content", onMoveToOtherGroup, moveLabel, groupId = "primary", tabListLabel, onHome, homeActive = false }: NoteTabsProps<T>) {
+export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelect, onClose, onKeep, onCreate, createDisabled = false, contentId = PRIMARY_CONTENT_ID, onMoveToOtherGroup, moveLabel, groupId = "primary", tabListLabel, onHome, homeActive = false }: NoteTabsProps<T>) {
   const { t } = useTranslation();
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
@@ -47,19 +65,7 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
     if (!pending || tabs.some(tab => tab.key === pending.key)) return;
     closing.current = null;
     if (tabs.length === 0) {
-      // New page, else Home: the first that takes focus. New page waits while
-      // the teams load, and Home can be hidden or absent.
-      for (const target of [createButton.current, homeButton.current]) {
-        target?.focus();
-        if (target && document.activeElement === target) return;
-      }
-      // Else the group's content, focusable only until focus moves on, so a
-      // click inside it later never stops there.
-      const content = document.getElementById(contentId);
-      if (!content) return;
-      content.tabIndex = -1;
-      content.addEventListener("blur", () => content.removeAttribute("tabindex"), { once: true });
-      content.focus();
+      focusGroup([createButton.current, homeButton.current], contentId);
       return;
     }
     const buttons = list.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]');

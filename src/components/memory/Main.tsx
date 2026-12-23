@@ -83,7 +83,7 @@ import { WikiWorkspace } from "./pages/WikiWorkspace";
 import { WIKI_DIRECTORY_ID, WikiDirectory, type WikiInventoryMode } from "./pages/WikiDirectory";
 import { useLibraryInventory } from "./pages/useLibraryInventory";
 import { SecondaryNoteGroup, type SecondaryNoteGroupHandle } from "./pages/SecondaryNoteGroup";
-import { NoteTabs } from "./pages/NoteTabs";
+import { focusGroup, NoteTabs } from "./pages/NoteTabs";
 import { isNoteView, isTabView, isTileView, matchesNote, noteId, noteReadingKey, keepNoteTab, noteReadingPositionsFor, openPreviewNoteTab, promoteNoteTab, reorderNoteTab, tileTabKey, upsertNoteTab, type NoteTab, type NoteView, type PageTab, type TabView, type TileView } from "./pages/noteTabState";
 import { EntitiesView } from "./entities/EntitiesView";
 import {
@@ -284,7 +284,8 @@ export default function Main({
   useLayoutEffect(() => {
     if (secondaryWasOpen.current && !secondaryOpen && document.activeElement === document.body) {
       const strip = document.querySelector('[data-note-tab-group="primary"]');
-      (strip?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]') ?? strip?.querySelector<HTMLElement>("button:not(:disabled)"))?.focus({ preventScroll: true });
+      const find = (selector: string) => strip?.querySelector<HTMLElement>(selector);
+      focusGroup([find('[role="tab"][aria-selected="true"]'), find(".note-tab-create"), find(".note-tab-home")]);
     }
     secondaryWasOpen.current = secondaryOpen;
   }, [secondaryOpen]);

@@ -7,8 +7,8 @@ import { useEffect, useState, type ComponentProps } from "react";
 import { i18n } from "../../i18n";
 import { RECENT_PAGES_STORAGE_KEY } from "../../lib/recentPages";
 import { RECENT_SPACES_STORAGE_KEY } from "../../lib/recentSpaces";
-import type { Page, SearchResult, Space } from "../../lib/tauri";
-import { createPageDraft, getPage, getAiMemoryImport, getAiMemorySources, listMemoriesRich, listPagesExplicitBrowse, publishPageDraft, searchPages, sortMemoryTopics, updatePageDraft } from "../../lib/tauri";
+import type { Page, SearchResult, SharedStatus, Space } from "../../lib/tauri";
+import { createPageDraft, getPage, getAiMemoryImport, getAiMemorySources, listMemoriesRich, listPagesExplicitBrowse, listShares, publishPageDraft, searchPages, sortMemoryTopics, teamStatus, updatePageDraft } from "../../lib/tauri";
 import { clearPendingPairingCode } from "../../lib/pairingLink";
 import { setExperiment } from "../../lib/experiments";
 import Main from "./Main";
@@ -726,6 +726,8 @@ describe("Main search", () => {
     setSearchQueryMock.mockReset();
     vi.mocked(searchPages).mockReset();
     vi.mocked(searchPages).mockResolvedValue([]);
+    vi.mocked(listShares).mockReset().mockResolvedValue([]);
+    vi.mocked(teamStatus).mockReset().mockRejectedValue(new Error("off"));
     takeRemotePairingLinkMock.mockReset();
     takeRemotePairingLinkMock.mockResolvedValue(null);
     takeOpenLinkMock.mockReset();
@@ -2227,6 +2229,33 @@ describe("Main search", () => {
     await userEvent.click(screen.getByRole("button", { name: "Search" }));
     expect(await screen.findByRole("button", { name: "Open Page: Team notes" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open Page: Private 0" })).not.toBeInTheDocument();
+  });
+
+  it("waits for the first team answer on desktop: Search shows no Private pages and New page is off, then both work", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    localStorage.setItem("wenlan-scope", "team:t1");
+    const shares = deferred<SharedStatus[]>();
+    vi.mocked(listShares).mockReturnValue(shares.promise);
+    vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [] });
+    const privatePage = { ...activePage(draftPage("private-page", "Private notes", ""), 2), space: "Private Space" };
+    const teamPage = { ...activePage(draftPage("team-page", "Team notes", ""), 2), space: "Team Space" };
+    vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" ? [privatePage, teamPage] : []);
+    localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({ version: 1, entries: [
+      { id: "private-page", title: "Private notes", visitedAt: Date.now() },
+      { id: "team-page", title: "Team notes", visitedAt: Date.now() - 1 },
+    ] }));
+    const user = userEvent.setup();
+    renderMain();
+    expect(screen.getByRole("button", { name: "New page" })).toBeDisabled();
+    await user.click(screen.getByRole("button", { name: "Search" }));
+    const dialog = screen.getByRole("dialog", { name: "Search" });
+    expect(within(dialog).getByRole("status")).toHaveTextContent("Loading your Spaces");
+    expect(within(dialog).queryByRole("button", { name: "Open Page: Private notes" })).not.toBeInTheDocument();
+    await act(async () => shares.resolve([{ kind: "space", target: "Team Space", host: "https://team.example.com", team: { id: "t1", name: "Acme" } } as unknown as SharedStatus]));
+    expect(await within(dialog).findByRole("button", { name: "Open Page: Team notes" })).toBeInTheDocument();
+    expect(within(dialog).queryByRole("button", { name: "Open Page: Private notes" })).not.toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    expect(screen.getByRole("button", { name: "New page" })).toBeEnabled();
   });
 
   it("opens URL-backed source search results through the file bridge", async () => {

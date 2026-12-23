@@ -171,6 +171,29 @@ describe("the window's scope", () => {
     expect(await screen.findByRole("button", { name: "Showing Acme. Switch" })).toBeInTheDocument();
   });
 
+  it("waits for the first team answer on the desktop too when the experiment is on", async () => {
+    vi.mocked(isWebBuild).mockReturnValue(false);
+    setExperiment("new-sidebar", true);
+    localStorage.setItem("wenlan-scope", "team:t1");
+    let answer!: (shares: SharedStatus[]) => void;
+    vi.mocked(listShares).mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
+    vi.mocked(teamStatus).mockResolvedValue({ members: [], spaces: [] });
+    wrap(<ShownProbe />);
+    expect(screen.getByTestId("blocked")).toHaveTextContent("true");
+    expect(screen.getByTestId("shown")).toHaveTextContent("Wedding:false Product:false");
+    await act(async () => { answer([share("Product", { host: "https://team.example.com", team: acme })]); });
+    await waitFor(() => expect(screen.getByTestId("blocked")).toHaveTextContent("false"));
+    expect(screen.getByTestId("shown")).toHaveTextContent("Wedding:false Product:true");
+  });
+
+  it("does not wait on the desktop when the experiment is off", () => {
+    vi.mocked(isWebBuild).mockReturnValue(false);
+    vi.mocked(listShares).mockImplementation(() => new Promise(() => undefined));
+    wrap(<ShownProbe />);
+    expect(screen.getByTestId("blocked")).toHaveTextContent("false");
+    expect(screen.getByTestId("shown")).toHaveTextContent("Wedding:true Product:true");
+  });
+
   it("shows a neutral label when the current side is blocked", () => {
     const scope = { teams: [], team: null, setScope: vi.fn(), teamSpaces: new Set<string>(), inScope: () => false, teamWritable: [], blocked: true };
     wrap(<ScopeProvider value={scope}><ScopeSwitcher onSwitched={() => undefined} onJoined={() => undefined} /></ScopeProvider>);

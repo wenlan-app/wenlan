@@ -10,10 +10,12 @@ import { clearPendingPairingCode, setPendingPairingCode } from "../../lib/pairin
 import { createRef } from "react";
 import { SecondaryNoteGroup, type SecondaryNoteGroupHandle } from "./pages/SecondaryNoteGroup";
 import { ScopeProvider } from "./team/scope";
+import { listShares } from "../../lib/tauri";
 
 const archiveHarness = vi.hoisted(() => ({ enabled: true, action: vi.fn<(id:string)=>Promise<boolean>>(), handled: vi.fn() }));
-// These walk the Home row of a library that keeps its home (UX-HOME-8).
-vi.mock("./pages/homeRetired", async original => ({ ...await original<typeof import("./pages/homeRetired")>(), useHomeRetired: () => false }));
+// These walk the Home row of a library that keeps its home (UX-HOME-8), unless a test retires it.
+const homeHarness = vi.hoisted(() => ({ retired: false }));
+vi.mock("./pages/homeRetired", async original => ({ ...await original<typeof import("./pages/homeRetired")>(), useHomeRetired: () => homeHarness.retired }));
 vi.mock("sonner", async original => {
   const actual = await original<typeof import("sonner")>();
   return { ...actual, toast: Object.assign(vi.fn(), actual.toast) };
@@ -48,6 +50,7 @@ vi.mock("../../lib/tauri", async (importOriginal) => ({
   shouldShowWizard: vi.fn().mockResolvedValue(true),
   listMemoriesRich: vi.fn().mockResolvedValue([]),
   listSpaces: vi.fn().mockResolvedValue([]),
+  listShares: vi.fn().mockResolvedValue([]),
   getMemoryStats: vi.fn().mockResolvedValue({
     total: 0,
     new_today: 0,
@@ -315,6 +318,8 @@ function renderMain(props: RenderMainProps = { initialPageId: "page-one" }) {
 describe("Main published PageDetail navigation guards", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.mocked(listShares).mockResolvedValue([]);
+    homeHarness.retired = false;
     archiveHarness.enabled = true; archiveHarness.action.mockReset().mockResolvedValue(true); vi.mocked(toast).mockClear(); archiveHarness.handled.mockReset();
     flushHarness.enabled = false;
     flushHarness.flush.mockReset();
@@ -596,6 +601,31 @@ describe("Main published PageDetail navigation guards", () => {
     await waitFor(() => expect(screen.queryByRole("region", { name: "Right pages" })).toBeNull());
     expect(document.body).not.toHaveFocus();
     expect(document.activeElement?.closest('[data-note-tab-group="primary"]')).not.toBeNull();
+  });
+
+  it("moves focus into the central group's content when its Home is gone and New page waits for the teams", async () => {
+    homeHarness.retired = true;
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockImplementation(() => new Promise(() => undefined));
+    const content = document.createElement("div");
+    content.id = "wiki-note-content";
+    document.body.append(content);
+    try {
+      const { user } = renderMain({ initialPageId: "page-one" });
+      await user.pointer({ keys: "[MouseRight]", target: document.querySelector<HTMLElement>('[data-note-tab-group="primary"] [role="tab"][aria-selected="true"]')! });
+      await user.click(screen.getByRole("menuitem", { name: "Move to right group" }));
+      const right = await screen.findByRole("region", { name: "Right pages" });
+      await user.click(within(right).getByRole("button", { name: /^Close / }));
+      await waitFor(() => expect(screen.queryByRole("region", { name: "Right pages" })).toBeNull());
+      const primary = document.querySelector('[data-note-tab-group="primary"]')!;
+      expect(within(primary as HTMLElement).queryByRole("button", { name: "Home" })).toBeNull();
+      expect(within(primary as HTMLElement).getByRole("button", { name: "New page" })).toBeDisabled();
+      expect(document.body).not.toHaveFocus();
+      expect(content).toHaveFocus();
+    } finally {
+      content.remove();
+      localStorage.removeItem("wenlan-experiment-new-sidebar");
+    }
   });
 
   it("routes a newly saved draft identity to its current owner without mounting a second editor", async () => {

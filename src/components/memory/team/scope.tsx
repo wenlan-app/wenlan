@@ -121,12 +121,13 @@ export function ScopeBlockedNotice({ scope }: { readonly scope: ScopeState }) {
 }
 
 /** The old browser sidebar has no switch and shows every Space. The new
- *  sidebar switches sides on the person's web view, as on desktop. */
+ *  sidebar switches sides on the web and on desktop, and on both waits for the
+ *  first team answer before showing any page. */
 export function useShownScope(): ScopeState {
   const sides = useScopeState();
   const [newSidebar] = useExperiment("new-sidebar");
   const webScope = useMemo(() => ({ ...everything, teamData: sides.teamData }), [sides.teamData]);
-  if (isWebBuild() && newSidebar && !isTeamMemberMode()) {
+  if (newSidebar && !isTeamMemberMode()) {
     const blocked = sides.teamData?.ready !== true;
     return blocked ? { ...sides, blocked: true, inScope: () => false } : { ...sides, blocked: false };
   }
