@@ -3,10 +3,6 @@
 Wenlan is a local-first agent memory system. This monorepo ships the daemon, CLI,
 shared wire types, business-logic core, MCP server, and Tauri desktop app.
 
-Keep this file to repository-wide behavior. Detailed facts, flag receipts, eval
-methodology, and historical decisions belong in the owning reference or runbook and
-are read only when the task needs them.
-
 ## Start here
 
 | Work | Read |
@@ -38,6 +34,9 @@ selected explicitly with `-p wenlan-app`.
   git push` (pre-push is fast/non-compiling by default; CI is the required gate).
 - The full workspace suite is the CI/main backstop, not a per-worker or per-review-pass
   default. Do not rerun an unchanged, trustworthy receipt without a concrete reason.
+- A failing scripted check (tests, lint, build) gets at most three attempts, in local
+  and cloud sessions alike; then stop and report the failing output to whoever handed
+  you the work.
 - Eval quality runs, live GPU smokes, and deployed checks are measurement lanes. Run
   them only when the change or requested evidence requires them.
 - A change to what a person sees (a screen, wording, a flow) is not done on green tests:
