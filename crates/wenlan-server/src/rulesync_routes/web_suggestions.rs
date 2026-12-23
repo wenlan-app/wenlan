@@ -691,6 +691,7 @@ pub(crate) fn plain_skill_files(
     before: &SkillFiles,
     after: &SkillFiles,
 ) -> Result<(), WebRefusal> {
+    let mut shape = Ok(());
     for (path, bytes) in after {
         if before.get(path) == Some(bytes) {
             continue;
@@ -698,18 +699,18 @@ pub(crate) fn plain_skill_files(
         let Ok(text) = std::str::from_utf8(bytes) else {
             return Err(WebRefusal::RUNNABLE);
         };
-        if path == Path::new("SKILL.md") {
-            check_skill_text(name, text)?;
-        } else {
-            check_file_text(&path.to_string_lossy(), text)?;
-        }
+        check_file_text(&path.to_string_lossy(), text)?;
         let earlier = before
             .get(path)
             .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
             .unwrap_or_default();
         check_skill_code(&earlier, text)?;
+        if path == Path::new("SKILL.md") {
+            // Too long or badly headed: said only once every file is checked.
+            shape = check_skill_text(name, text);
+        }
     }
-    Ok(())
+    shape
 }
 
 /// What a `SKILL.md` a card proposes must hold, whether the app wrote it
