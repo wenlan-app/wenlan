@@ -325,6 +325,22 @@ export function setReferenceGesture(view: EditorView, active: boolean): void {
   else referenceGestures.delete(view);
 }
 
+/**
+ * The visible ranges, and the lines around each end of the selection: those
+ * stay drawn when scrolled out of view, and must keep their height.
+ */
+function drawnRanges(view: EditorView): { from: number; to: number }[] {
+  const { doc, selection } = view.state;
+  const ranges = [...view.visibleRanges];
+  for (const pos of new Set([selection.main.anchor, selection.main.head])) {
+    const line = doc.lineAt(pos);
+    const from = doc.line(Math.max(1, line.number - 1)).from;
+    const { to } = doc.line(Math.min(doc.lines, line.number + 1));
+    if (ranges.every((range) => to < range.from || from > range.to)) ranges.push({ from, to });
+  }
+  return ranges;
+}
+
 class WritingPresentationValue {
   decorations: DecorationSet;
   atomic: DecorationSet;
@@ -710,7 +726,7 @@ function buildWritingRanges(view: EditorView): WritingRanges {
     }).range(from, to));
   };
 
-  for (const visible of view.visibleRanges) {
+  for (const visible of drawnRanges(view)) {
     const tree = syntaxTreeAvailable(state, visible.to)
       ? syntaxTree(state)
       : ensureSyntaxTree(state, visible.to, 20);
