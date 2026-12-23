@@ -15,7 +15,7 @@ import { describe, expect, it } from "vitest";
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const INDEX_HTML = readFileSync(path.join(ROOT, "index.html"), "utf-8");
 const MESSAGE =
-  "Wenlan needs a newer macOS WebKit. Update Safari (Software Update), then open Wenlan again.";
+  "Wenlan needs a newer version of Safari. Update it with Software Update, then open Wenlan again.";
 
 const parse = () => new DOMParser().parseFromString(INDEX_HTML, "text/html");
 
