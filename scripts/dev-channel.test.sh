@@ -8,6 +8,8 @@ set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TMP_ROOT=$(mktemp -d)
+# The product check refuses a home reached through a link, and macOS's temp folder is one.
+TMP_ROOT=$(cd "$TMP_ROOT" && pwd -P)
 trap 'chmod -R u+rwX "$TMP_ROOT" 2>/dev/null; rm -rf "$TMP_ROOT"' EXIT
 
 VERSION=0.22.10
@@ -647,7 +649,7 @@ check "cleanup removes leftover build folders" '[ ! -e "$p81/target" ]'
 # main's own copy of the script, on main's build, in the background.
 rm -f "$(dev "$root")/previews.off"
 mkdir -p "$(dev "$root")/src/scripts"
-for f in product_check.py product_check_catches.json real-data-copy.sh real-data-daemon.sh; do
+for f in product_check.py product_check_catches.json real-data-copy.sh real-data-copy-seal.py real-data-daemon.sh; do
   echo "# $f" >"$(dev "$root")/src/scripts/$f"
 done
 printf '#!/usr/bin/env bash\necho "$*" >>"%s/state/product-check.log"\n' "$root" >"$(dev "$root")/src/scripts/product-check.sh"
@@ -656,7 +658,7 @@ check "the product check does not start in the day" '[ ! -e "$root/state/product
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$root/state/product-check.log" ] && break; /bin/sleep 0.5; done
 check "the product check starts at night on main's build" \
-  'grep -q -- "--fresh --your-setup --bin $(dev "$root")/builds/current --out $(dev "$root")/product-check/" "$root/state/product-check.log" && grep -q -- "--publish --sha " "$root/state/product-check.log" && ! grep -q -- "--web-from" "$root/state/product-check.log"'
+  'grep -q -- "--fresh --your-setup --bin $(dev "$root")/builds/current --embed-cache " "$root/state/product-check.log" && grep -q -- "--publish --sha " "$root/state/product-check.log" && ! grep -q -- "--web-from" "$root/state/product-check.log"'
 check "the product check runs from its own copy of main's scripts" \
   '[ -f "$(ls -d "$(dev "$root")"/product-check/*/ | head -1)check/scripts/product-check.sh" ]'
 NIGHTLY_HOUR=04 run "$root" update >/dev/null 2>&1 || true
@@ -691,6 +693,20 @@ rm -f "$(dev "$root")/product-check.off" "$(dev "$root")/src/scripts/real-data-d
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 /bin/sleep 1
 check "a build without every check script skips the night" '[ ! -e "$root/state/product-check.log" ]'
+# The real check scripts take what the nightly passes them and get as far as the
+# page. The daemons are the fixture's fakes, and product_check.py stays a stub.
+rm -rf "$(dev "$root")/product-check"
+for f in product-check.sh real-data-copy.sh real-data-copy-seal.py real-data-daemon.sh; do
+  cp "$REPO_ROOT/scripts/$f" "$(dev "$root")/src/scripts/$f"
+done
+mkdir -p "$root/home/Library/Application Support/wenlan/memorydb/fastembed_cache"
+# A fake gh, so the publish step can never reach the real one.
+printf '#!/usr/bin/env bash\n' >"$root/fake-bin/gh"; chmod +x "$root/fake-bin/gh"
+NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
+night="$(dev "$root")/product-check/$(date +%Y-%m-%d)/nightly.log"
+for _ in $(seq 60); do grep -q " page: " "$night" 2>/dev/null && break; /bin/sleep 0.5; done
+check "the real check scripts run as the nightly starts them" \
+  'grep -q " page: " "$night" && ls "$root"/home/wenlan-real-copy/product-check/*/setups/fresh.*/.sealed >/dev/null'
 
 # 20. Low disk frees space first (incremental data, Wenlan's own crates, old
 # builds of main) and builds when that is

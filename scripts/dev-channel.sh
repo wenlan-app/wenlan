@@ -1301,7 +1301,7 @@ cmd_nightly() {
   # The check runs from its own copy of main's scripts, so the watcher's next
   # checkout can't change them halfway through the night.
   # They come from the built commit itself, not from the working tree.
-  for f in product-check.sh product_check.py product_check_catches.json real-data-copy.sh real-data-daemon.sh; do
+  for f in product-check.sh product_check.py product_check_catches.json real-data-copy.sh real-data-copy-seal.py real-data-daemon.sh; do
     if ! git -C "$SRC" show "$sha:scripts/$f" >"$out/check/scripts/$f" 2>/dev/null; then
       say "nightly: $build has no scripts/$f; skipped tonight"
       return 0
@@ -1329,7 +1329,7 @@ except OSError:
     pass
 open(sys.argv[1], "w").close()
 os.execv(sys.argv[2], sys.argv[2:])' "$out/started" /bin/bash "$out/check/scripts/product-check.sh" --fresh --your-setup \
-    --bin "$bin" --out "$out" --embed-cache "$embed" --publish --sha "$sha" ${web[@]+"${web[@]}"} >"$out/nightly.log" 2>&1 &
+    --bin "$bin" --embed-cache "$embed" --publish --sha "$sha" ${web[@]+"${web[@]}"} >"$out/nightly.log" 2>&1 &
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
     [[ -e $out/started ]] && break
     /bin/sleep 0.5
