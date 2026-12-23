@@ -14,6 +14,9 @@ export interface TeamPerson {
 let me: string | null = null;
 let people = new Map<string, TeamPerson>();
 
+/** A version written by a team member: `shared_person:<id>` or `shared_ai:<id>`, also spelled with a hyphen. */
+export const SHARED_WRITER = /^shared[_-](person|ai):([A-Za-z0-9_-]+)$/;
+
 /** Set once the member's key is checked; `null` clears it (tests). */
 export function setTeamPeople(memberId: string | null, list: readonly TeamPerson[] = []): void {
   me = memberId;
@@ -40,6 +43,12 @@ function personAi(t: TFunction, person: TeamPerson): string {
   return person.id === me ? t("team.changes.yourAi") : t("sharing.memberAi", { name: person.name });
 }
 
+/** A teammate's version reads as "a teammate" (or their AI tool), by no name; only the member signed in here reads as themselves. */
+function teammate(t: TFunction, person: TeamPerson, ai: boolean): string {
+  if (person.id === me) return ai ? t("team.changes.yourAi") : t("sharing.you", { name: person.name });
+  return t(ai ? "sharing.aTeammatesAi" : "sharing.aTeammate");
+}
+
 const owner = () => [...people.values()].find((person) => person.owner);
 
 /**
@@ -53,10 +62,10 @@ export function teamWriter(editedBy: string | null | undefined, t: TFunction): s
     const found = owner();
     return found ? personName(t, found) : null;
   }
-  const found = /^(shared_person|shared_ai):([A-Za-z0-9_-]+)$/.exec(editedBy);
+  const found = SHARED_WRITER.exec(editedBy);
   const person = found ? people.get(found[2]) : undefined;
   if (!found || !person) return null;
-  return found[1] === "shared_ai" ? personAi(t, person) : personName(t, person);
+  return teammate(t, person, found[1] === "ai");
 }
 
 /**
@@ -70,13 +79,14 @@ export function teamWriter(editedBy: string | null | undefined, t: TFunction): s
  */
 export function teamAiWriter(t: TFunction, editedBy: string | null | undefined, agent?: string | null): string | null {
   if (!me || !editedBy || OWNER_WRITERS.has(editedBy) || WENLAN_WRITERS.has(editedBy)) return null;
-  if (/^(shared_person|shared_ai):/.test(editedBy)) return null;
+  if (/^shared[_-](person|ai):/.test(editedBy)) return null;
   // A page an internal caller made without naming anyone: Wenlan's own work.
   if (editedBy === "create") return t("team.changes.wenlan");
   const tool = editedBy.startsWith("ai:") ? editedBy.slice(3) : agent;
   const team = tool ? /@team\.([A-Za-z0-9_-]+)$/.exec(tool.trim()) : null;
   const person = team ? people.get(team[1]) : owner();
-  return person ? personAi(t, person) : null;
+  if (!person) return null;
+  return team ? teammate(t, person, true) : personAi(t, person);
 }
 
 /**
@@ -90,5 +100,5 @@ export function writerAgentName(t: TFunction, agent: string | null | undefined):
   const team = name ? /^(.+)@team\.([A-Za-z0-9_-]+)$/.exec(name) : null;
   if (!team) return agentDisplayName(name);
   const person = people.get(team[2]);
-  return person ? personAi(t, person) : agentDisplayName(team[1]);
+  return person ? teammate(t, person, true) : agentDisplayName(team[1]);
 }

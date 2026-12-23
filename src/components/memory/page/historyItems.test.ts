@@ -56,11 +56,11 @@ describe("an archive or a restore says who did it, or reads whole without a name
   const row = (kind: "archived" | "restored", edited_by: string | null) =>
     ({ kind, at: 1_700_000_000, version: 3, edited_by });
 
-  it("names a member, you, or an AI tool", () => {
-    expect(historyItemLabel(tFor("en"), row("archived", "shared_person:amy"), shares)).toBe("Amy archived this page");
+  it("says a teammate, you, or an AI tool", () => {
+    expect(historyItemLabel(tFor("en"), row("archived", "shared_person:amy"), shares)).toBe("a teammate archived this page");
     expect(historyItemLabel(tFor("en"), row("restored", "manual_edit"), shares)).toBe("You restored this page");
     expect(historyItemLabel(tFor("zh-Hant"), row("archived", "manual_edit"), shares)).toBe("你封存了這個頁面");
-    expect(historyItemLabel(tFor("zh-Hans"), row("restored", "shared_person:amy"), shares)).toBe("Amy恢复了这个页面");
+    expect(historyItemLabel(tFor("zh-Hans"), row("restored", "shared_person:amy"), shares)).toBe("一位队友恢复了这个页面");
     expect(historyItemLabel(tFor("en"), row("archived", "ai:claude-code"))).toBe("Claude Code archived this page");
   });
 
@@ -93,5 +93,34 @@ describe("UX-SKILL-14 a saved rule's history says where the ask came from", () =
     // Any other change keeps its quote.
     expect(historyItemQuote({ edited_by: "person_asked", agent: "wenlan-app", person_asked: "Remove it." })).toBe("Remove it.");
     expect(historyItemQuote({ edited_by: "manual_edit", agent: null, person_asked: " " })).toBeNull();
+  });
+});
+
+describe("a teammate's version in the history rows reads as a teammate", () => {
+  const shares = [{
+    kind: "space", target: "Product", folder: "", member_id: "me", member_name: "Lu",
+    members: [{ id: "me", name: "Lu" }, { id: "amy", name: "Amy" }],
+  }] as unknown as SharedStatus[];
+
+  it("never names the member, in each spelling and each language", () => {
+    for (const edited_by of ["shared_person:amy", "shared-person:amy"]) {
+      const item = { kind: "person_edit" as const, at: 1, version: 3, edited_by };
+      expect(historyItemLabel(tFor("en"), item, shares), edited_by).toBe("a teammate");
+      expect(historyItemLabel(tFor("zh-Hans"), item, shares), edited_by).toBe("一位队友");
+      expect(historyItemLabel(tFor("zh-Hant"), item, shares), edited_by).toBe("一位隊友");
+    }
+    for (const edited_by of ["shared_ai:amy", "shared-ai:amy"]) {
+      const item = { kind: "ai_edit" as const, at: 1, version: 3, edited_by };
+      expect(historyItemLabel(tFor("en"), item, shares), edited_by).toBe("a teammate's AI tool");
+      expect(historyItemLabel(tFor("zh-Hans"), item, shares), edited_by).toBe("一位队友的 AI 工具");
+      expect(historyItemLabel(tFor("zh-Hant"), item, shares), edited_by).toBe("一位隊友的 AI 工具");
+    }
+  });
+
+  it("says a teammate archived or restored a page, and not who, in each spelling", () => {
+    for (const actor of ["shared_person:amy", "shared-person:amy"]) {
+      expect(historyItemLabel(tFor("en"), { kind: "archived", at: 1, version: 3, edited_by: actor }, shares), actor).toBe("a teammate archived this page");
+      expect(historyItemLabel(tFor("en"), { kind: "restored", at: 1, version: 3, edited_by: actor }, shares), actor).toBe("a teammate restored this page");
+    }
   });
 });
