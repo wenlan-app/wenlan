@@ -206,13 +206,44 @@ pub enum ImportError {
     Io(#[from] std::io::Error),
 }
 
+/// Read an export's list of chats one by one. A chat that is not in the
+/// expected shape is counted in `unreadable` instead of refusing the others.
+pub(super) fn readable_chats<T: serde::de::DeserializeOwned>(
+    json: &str,
+    path: &str,
+    unreadable: &mut usize,
+) -> Result<Vec<T>, ImportError> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Chat<T> {
+        Readable(T),
+        Unreadable(serde::de::IgnoredAny),
+    }
+    let chats: Vec<Chat<T>> = serde_json::from_str(json).map_err(|source| ImportError::Json {
+        path: path.to_string(),
+        source,
+    })?;
+    let total = chats.len();
+    let readable: Vec<T> = chats
+        .into_iter()
+        .filter_map(|chat| match chat {
+            Chat::Readable(chat) => Some(chat),
+            Chat::Unreadable(_) => None,
+        })
+        .collect();
+    *unreadable += total - readable.len();
+    Ok(readable)
+}
+
 /// A parser for a specific vendor's conversation export format.
 pub trait ChatExportParser: Send + Sync {
     fn vendor(&self) -> Vendor;
     fn can_parse(&self, archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>) -> bool;
+    /// Adds the chats it had to leave out to `unreadable`.
     fn parse(
         &self,
         archive: &mut zip::ZipArchive<std::io::Cursor<&[u8]>>,
+        unreadable: &mut usize,
     ) -> Result<Vec<ParsedConversation>, ImportError>;
 }
 

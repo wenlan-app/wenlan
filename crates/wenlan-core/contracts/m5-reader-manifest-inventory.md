@@ -1500,6 +1500,7 @@ carrying the authority of agreement.
 | `core/db.rs::set_page_citations_with_changelog_at_version` | `pub` | no | no | — | `core/db/sentence_history.rs::stamp_page_citations` |
 | `core/db.rs::try_update_page_content` | `private` | no | no | — | `core/db/sentence_history.rs::stamp_page_citations` |
 | `core/db/citation_provenance.rs::capture_kind_on` | `private` | no | no | — | `core/db/citation_provenance.rs::page_on` |
+| `core/db/citation_provenance.rs::follow_renamed_source_on` | `pub(super)` | no | no | — | `core/db/citation_provenance.rs::page_on` |
 | `core/db/citation_provenance.rs::preserved_on` | `private` | no | no | — | `core/db/citation_provenance.rs::page_on` |
 | `core/db/citation_provenance.rs::restore_member_projection_on` | `pub(super)` | no | no | — | `core/db/citation_provenance.rs::page_on` |
 | `core/db/citation_provenance.rs::retain_refresh_citations_on` | `pub(super)` | no | no | — | `core/db/citation_provenance.rs::page_on` |
@@ -1556,6 +1557,7 @@ carrying the authority of agreement.
 | `core/db/steep_new.rs::notes_citing_text_with` | `pub(crate)` | no | no | — | `core/db/steep_new.rs::notes_citing_where` |
 | `core/db/things.rs::get_thing_detail` | `pub` | no | **yes** | `server/things_routes.rs::handle_get_thing` | `core/db/sessions.rs::get_session_detail` |
 | `core/db/truth_exposure.rs::page_truth_states` | `pub` | no | no | — | `core/db/truth_exposure.rs::page_truth_states_on_conn` |
+| `core/export/knowledge.rs::rewrite_space_files` | `pub` | no | **yes** | `server/team_routes.rs::rename_space` | `core/db.rs::list_pages_by_space` |
 | `core/kg_quality.rs::find_merge_candidates` | `pub` | no | no | — | `core/db/kg_quality_duplicate_candidates.rs::duplicate_name_groups_for_merge_candidates` |
 | `core/kg_quality.rs::refresh_stale_entity_embeddings` | `pub` | no | no | — | `core/db/kg_quality_embedding_refresh.rs::stale_entity_embedding_candidates_for_refresh` |
 | `core/kg_quality.rs::scan_contradictions` | `pub` | no | no | — | `core/db/kg_quality_diagnostics.rs::list_contradiction_observation_counts` |
@@ -1874,6 +1876,7 @@ carrying the authority of agreement.
 | `server/steep_new_routes.rs::handle_steep_new_commit_inner` | `private` | no | no | `server/steep_new_routes.rs::handle_steep_new_commit` | `core/onboarding.rs::check_first_page`, `core/steep_new.rs::commit_new` |
 | `server/steep_new_routes.rs::handle_steep_new_list` | `pub` | no | no | — | `core/steep_new.rs::list_new` |
 | `server/steep_routes.rs::handle_steep_worklist` | `pub` | no | no | — | `core/steep.rs::waiting_page_ids` |
+| `server/team_routes.rs::rename_space` | `pub(crate)` | no | no | `server/spaces_routes.rs::handle_update_space`, `server/team_routes.rs::handle_host_space` | `core/export/knowledge.rs::rewrite_space_files` |
 | `server/team_routes.rs::team_file` | `private` | no | no | — | `server/team_routes.rs::hosted_folder_pages` |
 | `server/team_routes.rs::team_files` | `private` | no | no | — | `server/team_routes.rs::hosted_folder_pages` |
 | `server/things_intake.rs::connect_old_night_points` | `pub` | no | **yes** | `server/things_routes.rs::handle_connect_night_points` | `core/db/night_links.rs::night_topics` |
@@ -1936,6 +1939,7 @@ carrying the authority of agreement.
 | `core/db/scoped_pages.rs::list_pages_scoped` | `pub` | no | **yes** | `server/knowledge_routes.rs::handle_list_knowledge_folders`, `server/page_routes.rs::handle_export_pages`, `server/repo_wiki_routes.rs::exportable_pages` | `core/db/scoped_pages.rs::list_pages_scoped_inner` |
 | `core/db/scoped_pages.rs::list_pages_scoped_browse` | `pub` | no | **yes** | `server/page_routes.rs::list_visible_browse_pages` | `core/db/scoped_pages.rs::list_pages_scoped_inner` |
 | `core/db/scoped_pages.rs::list_shared_pages_scoped` | `pub` | no | **yes** | `server/page_routes.rs::list_visible_browse_pages`, `server/team_library_routes.rs::migrate` | `core/db/scoped_pages.rs::list_pages_scoped_inner` |
+| `core/document_enrichment.rs::clear_stored_text` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/document_enrichment.rs::run_document_enrichment_with_request_budget` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/document_enrichment.rs::write_document_source_page` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/eval/answer_quality.rs::run_e2e_context_eval` | `pub` | no | no | — | `core/eval/answer_quality.rs::generate_e2e_answers_for_question` |
@@ -2011,6 +2015,7 @@ carrying the authority of agreement.
 | `core/sources/page_watcher.rs::create_adopted_page` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/sources/page_watcher.rs::finish_pending_adoptions` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/sources/page_watcher.rs::sync_one_file` | `private` | no | no | — | `core/db.rs::get_page` |
+| `core/sources/page_watcher.rs::take_in_older_edit` | `private` | no | no | — | `core/db.rs::get_page` |
 | `core/space_folders.rs::arrange` | `pub` | no | no | — | `core/db.rs::get_page` |
 | `core/steep_new.rs::attach_sources` | `private` | no | no | — | `core/db.rs::get_page`, `core/steep_new.rs::unused_link_targets` |
 | `core/steep_new.rs::claim_new` | `pub` | no | no | — | `core/steep_new.rs::claim_new_on` |
@@ -2086,8 +2091,9 @@ carrying the authority of agreement.
 | `server/skill_grow/saved_rules.rs::save_rule_in` | `pub(super)` | no | no | `server/skill_grow/saved_rules.rs::handle_save_rule` | `core/db.rs::get_page` |
 | `server/skill_grow/saved_rules.rs::write_rule_change` | `private` | no | no | `server/skill_grow/saved_rules.rs::remove_rule_in`, `server/skill_grow/saved_rules.rs::save_rule_in` | `core/db.rs::get_page` |
 | `server/source_lifecycle_routes.rs::write` | `private` | yes | no | — | `core/db/citation_provenance.rs::set_source_lifecycle` |
-| `server/source_routes.rs::sync_directory_source` | `pub(crate)` | no | no | `server/scheduler.rs::sync_directory_sources_in_scope`, `server/source_routes.rs::handle_sync_source` | `core/db.rs::rebind_source_id_with_source_page` |
+| `server/source_routes.rs::sync_directory_source` | `pub(crate)` | no | no | `server/scheduler.rs::sync_directory_sources_in_scope`, `server/source_routes.rs::sync_and_prepare_folder` | `core/db.rs::rebind_source_id_with_source_page` |
 | `server/source_routes/okf_sync.rs::sync_okf_source_in_batches` | `pub(super)` | no | no | `server/source_routes/okf_sync.rs::sync_okf_source` | `core/db.rs::rebind_source_id_with_source_page` |
+| `server/spaces_routes.rs::handle_update_space` | `pub` | no | no | — | `server/team_routes.rs::rename_space` |
 | `server/steep_new_routes.rs::handle_steep_new_claim` | `pub` | no | no | — | `core/steep_new.rs::claim_new_on` |
 | `server/steep_new_routes.rs::handle_steep_new_commit` | `pub` | no | no | — | `server/steep_new_routes.rs::handle_steep_new_commit_inner` |
 | `server/steep_new_routes.rs::handle_steep_new_links` | `pub` | no | no | — | `core/steep_new.rs::links_new` |
@@ -2096,6 +2102,7 @@ carrying the authority of agreement.
 | `server/steep_routes.rs::handle_steep_commit` | `pub` | no | no | — | `core/db.rs::get_page`, `core/steep_new.rs::unused_link_targets` |
 | `server/team_library_routes.rs::build_draft` | `pub(super)` | no | no | `server/team_library_routes.rs::draft` | `core/db.rs::get_page` |
 | `server/team_library_routes.rs::check_originals` | `private` | no | no | `server/team_library_routes.rs::terminal_action` | `core/db.rs::get_page` |
+| `server/team_routes.rs::handle_host_space` | `pub` | no | no | — | `server/team_routes.rs::rename_space` |
 | `server/things_intake.rs::dream_once` | `private` | no | no | `server/things_intake.rs::look_once` | `server/things_intake.rs::dream_with` |
 | `server/things_read_pages.rs::candidate` | `private` | no | no | `cli/commands/undo.rs::page_changes`, `server/things_read_pages.rs::check_read_pages` | `core/db.rs::get_page` |
 | `server/things_read_pages.rs::change_in_place` | `private` | no | no | `server/things_read_pages.rs::check_page` | `core/db.rs::get_page` |

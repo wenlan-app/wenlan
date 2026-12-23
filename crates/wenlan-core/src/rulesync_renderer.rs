@@ -1109,7 +1109,9 @@ mod tests {
             assert_eq!(std::env::var_os(name).as_deref(), Some(home.as_os_str()));
         }
         assert_eq!(std::env::var("DO_NOT_TRACK").as_deref(), Ok("1"));
-        for name in ["OPENAI_API_KEY", "GITHUB_TOKEN", "SSH_AUTH_SOCK", "PATH"] {
+        // On Windows this test program finds its own libraries through PATH.
+        let kept_out = ["OPENAI_API_KEY", "GITHUB_TOKEN", "SSH_AUTH_SOCK", "PATH"];
+        for name in &kept_out[..if cfg!(windows) { 3 } else { 4 }] {
             assert!(std::env::var_os(name).is_none(), "inherited {name}");
         }
         assert_eq!(
@@ -1146,6 +1148,12 @@ mod tests {
             .env("GITHUB_TOKEN", "fixture-token")
             .env("SSH_AUTH_SOCK", "fixture-socket");
         configure_environment(&mut command, &output, &output, &work);
+        #[cfg(windows)]
+        {
+            let inherited = command.get_envs().any(|(name, _)| name == "PATH");
+            assert!(!inherited, "a renderer must not get PATH");
+            command.env("PATH", std::env::var_os("PATH").unwrap_or_default());
+        }
         command.env(RENDERER_CHILD_MODE, &output).args([
             "--exact",
             "rulesync_renderer::tests::renderer_child_fixture",

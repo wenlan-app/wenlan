@@ -379,7 +379,10 @@ export default function PageDetail({
   const [renameTitle, setRenameTitle] = useState("");
   const [renameExpectedVersion, setRenameExpectedVersion] = useState<number | null>(null);
   const [renameError, setRenameError] = useState(false);
-  const [renameNeedsReview, setRenameNeedsReview] = useState(false);
+  // Refused for a reason a reload cannot change: which text says so.
+  const [renameRefused, setRenameRefused] = useState<
+    "pageDetail.renameReviewRequired" | "pages.archive.titleTaken" | null
+  >(null);
   const exampleWiki = useExampleWikiActive();
   const teamScope = useScope();
   const pagePinned = usePinnedPages().some((pinned) => pinned.id === pageId);
@@ -465,6 +468,8 @@ export default function PageDetail({
   // the page once the writer leaves that line (UX: one title, no rename pencil).
   const titleLineRef = useRef(false);
   const titleLineRenameRef = useRef(false);
+  /** The alert on the page is about a refused rename from the title line. */
+  const titleLineRefusedRef = useRef(false);
   const [editGate, setEditGate] = useState<PageEditGate>({ kind: "closed" });
   const [editBaseline, setEditBaseline] = useState<PageEditBaseline | null>(null);
   const [sourceProfile, setSourceProfile] =
@@ -1101,7 +1106,8 @@ export default function PageDetail({
     setRenaming(false);
     setRenameExpectedVersion(null);
     setRenameError(false);
-    setRenameNeedsReview(false);
+    setRenameRefused(null);
+    titleLineRefusedRef.current = false;
     storedActionRef.current = null;
     setStoredActionPending(false);
     autosaveRef.current?.reset(null);
@@ -1407,6 +1413,7 @@ export default function PageDetail({
   const deleteMutation = useMutation({
     mutationFn: (id: string) => deletePage(id),
     onSuccess: (_result, id) => {
+      unpinPage(id);
       // The detail remains mounted until navigation completes. Mark its caches
       // stale without immediately requesting a page that was just deleted.
       queryClient.invalidateQueries({ queryKey: ["page", id], refetchType: "none" });
@@ -1466,13 +1473,23 @@ export default function PageDetail({
       setRenaming(false);
       setRenameExpectedVersion(null);
       setRenameError(false);
-      setRenameNeedsReview(false);
+      setRenameRefused(null);
+      titleLineRefusedRef.current = false;
+      setActionErrorMessage(null);
     },
     onError: (error, input) => {
       if (activePageIdRef.current !== input.id) return;
-      const needsReview = String(error).includes("page_review_required");
-      setRenameNeedsReview(needsReview);
-      setRenameError(!needsReview);
+      const refused = String(error).includes("page_review_required")
+        ? "pageDetail.renameReviewRequired"
+        : String(error).includes("page title already exists") ? "pages.archive.titleTaken" : null;
+      // Renamed from the page's first line: there is no form to answer in.
+      if (!renaming) {
+        titleLineRefusedRef.current = true;
+        setActionErrorMessage(t(refused ?? "pageDetail.renameError"));
+        return;
+      }
+      setRenameRefused(refused);
+      setRenameError(!refused);
     },
   });
 
@@ -2684,7 +2701,7 @@ export default function PageDetail({
     setRenameTitle(page.title);
     setRenameExpectedVersion(page.version);
     setRenameError(false);
-    setRenameNeedsReview(false);
+    setRenameRefused(null);
     setRenaming(true);
   };
 
@@ -2731,7 +2748,7 @@ export default function PageDetail({
       setRenameTitle(latest.data.title);
       setRenameExpectedVersion(latest.data.version);
       setRenameError(false);
-      setRenameNeedsReview(false);
+      setRenameRefused(null);
       setRenaming(true);
     } catch {
       if (activePageIdRef.current === originPageId && renameAttemptRef.current === attempt) {
@@ -2751,7 +2768,14 @@ export default function PageDetail({
     if (!titleLineRef.current || !canRenamePage || titleLineRenameRef.current || renameMutation.isPending ||
       editorStatus.compositionActive || storedActionRef.current) return;
     const typed = leadingMarkdownH1(editDocumentRef.current)?.text ?? "";
-    if (!typed || typed === editPageTitleRef.current.trim()) return;
+    if (!typed || typed === editPageTitleRef.current.trim()) {
+      // Typed back to the name the page has: a refused rename is over.
+      if (titleLineRefusedRef.current) {
+        titleLineRefusedRef.current = false;
+        setActionErrorMessage(null);
+      }
+      return;
+    }
     const originPageId = page.id;
     titleLineRenameRef.current = true;
     try {
@@ -2782,7 +2806,7 @@ export default function PageDetail({
     setRenameExpectedVersion(null);
     setRenameTitle(page.title);
     setRenameError(false);
-    setRenameNeedsReview(false);
+    setRenameRefused(null);
   };
 
   const submitRename = (event: React.FormEvent<HTMLFormElement>) => {
@@ -2790,7 +2814,7 @@ export default function PageDetail({
     const title = renameTitle.trim();
     if (!title || title === page.title || renameDisabled || renameComposingRef.current) return;
     setRenameError(false);
-    setRenameNeedsReview(false);
+    setRenameRefused(null);
     if (renameExpectedVersion === null) return;
     renameMutation.mutate({ id: page.id, title, previousTitle: page.title, expectedVersion: renameExpectedVersion });
   };
@@ -2806,7 +2830,7 @@ export default function PageDetail({
     ) {
       setRenameExpectedVersion(result.data.version);
       setRenameError(false);
-      setRenameNeedsReview(false);
+      setRenameRefused(null);
     }
   };
 
@@ -3046,7 +3070,7 @@ export default function PageDetail({
                   onChange={(event) => {
                     setRenameTitle(event.target.value);
                     setRenameError(false);
-                    setRenameNeedsReview(false);
+                    setRenameRefused(null);
                   }}
                   onCompositionStart={() => { renameComposingRef.current = true; }}
                   onCompositionEnd={() => { renameComposingRef.current = false; }}
@@ -3070,10 +3094,10 @@ export default function PageDetail({
                 <button type="button" onClick={cancelRename} disabled={renameMutation.isPending}>
                   {t("pageDetail.cancelRename")}
                 </button>
-                {renameError || renameNeedsReview ? (
+                {renameError || renameRefused ? (
                   <span className="flex basis-full items-center gap-2" role="alert">
-                    <span>{t(renameNeedsReview ? "pageDetail.renameReviewRequired" : "pageDetail.renameError")}</span>
-                    {!renameNeedsReview ? (
+                    <span>{t(renameRefused ?? "pageDetail.renameError")}</span>
+                    {!renameRefused ? (
                       <button type="button" onClick={() => void reloadForRename()} disabled={pageIsFetching}>
                         {t("pageDetail.reloadPage")}
                       </button>

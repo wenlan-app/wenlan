@@ -1104,8 +1104,8 @@ async fn print_daemon_health() -> Option<wenlan_core::home_bin::Version> {
     }
 }
 
-/// The daemon's rotating file log in the data root (macOS only; Linux and
-/// Windows log to the service console).
+/// The daemon's rotating file log in the data root, read here on macOS only
+/// (Windows writes it too; Linux logs to the service console).
 #[cfg(target_os = "macos")]
 pub(crate) fn daemon_log_path() -> std::path::PathBuf {
     config::data_root().join("logs/wenlan-server.log")

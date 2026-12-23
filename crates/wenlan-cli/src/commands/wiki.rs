@@ -548,7 +548,7 @@ fn project_proposal_for_a_person(proposal: &ProjectRuleProposal) -> String {
 /// changing its folder or daily setting needs no new agreement.
 fn already_agreed(existing: Option<&RepoWikiBinding>, top: &Path, target: &PublishTarget) -> bool {
     existing.is_some_and(|binding| {
-        Path::new(&binding.repo_root) == top
+        repo_wiki::same_root(&binding.repo_root, &top.to_string_lossy())
             && match (&binding.remote_url, &target.remote_url) {
                 (Some(bound), Some(now)) => repo_wiki::same_remote(bound, now),
                 (None, None) => true,

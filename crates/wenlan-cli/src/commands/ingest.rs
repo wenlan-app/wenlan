@@ -16,6 +16,7 @@
 use anyhow::{Context, Result};
 use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
+use wenlan_core::folder_check::plain_path;
 
 use crate::client::{SyncStats, WenlanClient};
 use crate::output::{print_json, ResolvedFormat};
@@ -333,7 +334,7 @@ async fn run_in_space(
     // and an idempotent re-run matches the existing registration.
     let abs = std::fs::canonicalize(&path)
         .with_context(|| format!("resolving path: {}", path.display()))?;
-    let abs_str = abs.to_string_lossy().to_string();
+    let abs_str = plain_path(abs.to_string_lossy().into_owned());
 
     let source = register_source(client, source_type, &abs_str).await?;
     if let Some(line) = earlier_space_line(space, source.space.as_deref()) {
@@ -349,7 +350,7 @@ async fn run_in_space(
         ResolvedFormat::Json => print_json(&stats)?,
         ResolvedFormat::Table => {
             print!("{}", format_stats(&id, &stats));
-            if stats.ingested > 0 {
+            if stats.ingested > 0 || stats.queued_files.is_some_and(|queued| queued > 0) {
                 // Best effort: a failed count prints no hint, never an error.
                 let waiting = client.new_material_total().await.ok();
                 let background = wenlan_core::config::load_config().background_ai_enabled();
@@ -411,7 +412,7 @@ async fn register_source(
             let existing = client.list_sources().await.ok().and_then(|sources| {
                 sources
                     .into_iter()
-                    .find(|s| s.path.to_string_lossy() == abs_path)
+                    .find(|s| plain_path(s.path.to_string_lossy().into_owned()) == abs_path)
             });
             match existing {
                 Some(s) => Ok(s),
@@ -432,13 +433,40 @@ fn format_stats(id: &str, stats: &SyncStats) -> String {
     if let Some(paused) = &stats.paused {
         out.push_str(&format!("  steep paused: {}\n", paused));
     }
-    if let (Some(queued), Some(waiting)) = (stats.queued_files, stats.waiting_files) {
-        out.push_str(&format!(
+    match (stats.queued_files, stats.waiting_files) {
+        (Some(queued), Some(waiting)) => out.push_str(&format!(
             "  {} file(s) queued for preparation, {} waiting for the next batch\n",
             queued, waiting
+        )),
+        (Some(queued), None) => out.push_str(&format!(
+            "  {queued} file(s) still to be read in the background\n"
+        )),
+        _ => {}
+    }
+    let is_left_out = |reason: &str| matches!(reason, "unsupported" | "too_large");
+    if let Some(total) = stats.left_out.filter(|total| *total > 0) {
+        let named: Vec<String> = stats
+            .skipped_files
+            .iter()
+            .filter(|file| is_left_out(&file.reason))
+            .map(|file| match file.reason.as_str() {
+                "too_large" => format!("{} (too large)", file.path),
+                _ => file.path.clone(),
+            })
+            .collect();
+        out.push_str(&format!(
+            "  {total} file(s) left out. Wenlan reads .md and .txt up to 1 MB, .pdf and .docx up to 10 MB: {}",
+            named.join(", ")
         ));
+        match total.saturating_sub(named.len() as u64) {
+            0 => out.push('\n'),
+            more => out.push_str(&format!(" and {more} more\n")),
+        }
     }
     for file in &stats.skipped_files {
+        if is_left_out(&file.reason) {
+            continue;
+        }
         out.push_str(&format!(
             "  {}: {}\n",
             file.path,
@@ -494,6 +522,7 @@ mod tests {
             queued_files: None,
             waiting_files: None,
             skipped_files: Vec::new(),
+            left_out: None,
         }
     }
 
@@ -578,10 +607,18 @@ mod tests {
     #[test]
     fn format_stats_says_why_a_file_was_not_read() {
         let s = SyncStats {
-            skipped_files: vec![wenlan_types::responses::SkippedSourceFile {
-                path: "/notes/journal.md".to_string(),
-                reason: "too_large_kept".to_string(),
-            }],
+            skipped_files: [
+                ("/notes/journal.md", "too_large_kept"),
+                ("/notes/pic.png", "unsupported"),
+            ]
+            .map(
+                |(path, reason)| wenlan_types::responses::SkippedSourceFile {
+                    path: path.to_string(),
+                    reason: reason.to_string(),
+                },
+            )
+            .to_vec(),
+            left_out: Some(3),
             ..stats(1, 0, 1, 0)
         };
         let out = format_stats("directory-notes", &s);
@@ -589,6 +626,8 @@ mod tests {
             out.contains("/notes/journal.md: is now too large to read"),
             "{out}"
         );
+        assert!(out.contains("3 file(s) left out"), "{out}");
+        assert!(out.contains("/notes/pic.png and 2 more"), "{out}");
     }
 
     #[test]

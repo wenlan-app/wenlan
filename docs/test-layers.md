@@ -21,6 +21,7 @@ Wenlan runs across several layers. The split is driven by three questions: **(1)
 | **L4 CI on PR/queue/main** | Fail-closed differential plan: affected lib, integration, contract, platform, and HTTP smoke owners only; aggregate `conclusion` verifies every expected job. Each merge queue entry (`merge_group`) reruns the plan on the exact commit `main` will become, planned like a PR from the files that differ from the queue base; see [`ci-flake-policy.md`](ci-flake-policy.md#multiple-merge-ready-prs). Pushes to `main` reuse the same source-owned routing and skip each Linux lane the merge queue already passed on the same commit (`scripts/ci_queue_tested.py`); release-sensitive pushes retain the Windows release-profile cache warmer, while CI-only pushes skip it. Manual dispatch is the full backstop. Browser e2e (`app-e2e`) and `release-preflight` skip ordinary PR pushes and run in the merge queue, on main, on manual runs and on the Release PR; run `gh workflow run ci.yml --ref <branch>` to check them on a branch before queueing. An exact same-repository Release PR whose current-main diff passes the semantic validator omits duplicate base-tree Rust/platform lanes only after independently proving that base's main CI succeeded; release-managed plugin/npm/docs checks and all four shipped-target preflights remain. | GitHub (`ci.yml`) | Every PR, merge queue entry, and main push | target ≤20min | Yes (required) |
 | **L5 coverage** | `cargo llvm-cov` on wenlan-core + wenlan-server only | GitHub (`coverage.yml`) | Relevant source-owner push to `main`, or manual dispatch | ~30min | **No (informational)** |
 | **L6 main canary** | Exact retrieval-quality + ranking-drift pair (`test_run_quality_cost_eval_basic`, `ranking_drift_vs_golden`) | GitHub (`main-canary.yml`) | Relevant core/eval-owner push to `main`, or manual dispatch | <20min | No (post-merge) |
+| **L6b Windows unit tests** | Every `--lib` and `--bins` unit test of the core, server, CLI and MCP crates on `windows-2022`. A red run opens or updates one issue, "Unit tests fail on Windows"; a green one closes it | GitHub (`windows-unit.yml`) | Daily on `main`, or manual dispatch on any branch | about 75min, nobody waits | No (post-merge) |
 | **L7 manual local** | `bash scripts/coverage.sh` (HTML coverage), GPU eval suite (`cargo test -- --ignored`), Anthropic batch judge (`ANTHROPIC_API_KEY=... cargo test ...`), live smokes with a real on-device judge (`bash scripts/live-smoke-doc-reconcile.sh`, `bash scripts/live-smoke-page-citations.sh`, `bash scripts/live-smoke-distill.sh`) — run the matching live smoke before merging a feature whose e2e stubs the LLM or never boots the daemon | Your laptop | On demand | minutes-hours | No |
 | **L7b first-run gauntlet** | Installs the *published* release artifacts (DMG, `npx wenlan setup`, Homebrew tap, `npx wenlan-mcp`, Linux tarball, Windows zip + NSIS, `cargo install`, Claude Code plugin) on clean hosted runners the way a new user would; every channel reports a `findings.tsv` and the summary job turns the run red on any FAIL. Scripts under `scripts/first-run/` run by hand with the same env. | GitHub (`first-run-gauntlet.yml`) | Manual dispatch, after a release is published | ~30min | No (findings) |
 | **L8 pre-release** | Full eval suite vs saved baseline. Commit a **curated, env-stamped snapshot** of headline numbers to a results doc/README (single-run tagged "scaffold"; headline claims need N≥3 + stddev). Raw per-run baselines + history series stay gitignored. See "Commit policy" under Eval Citation Discipline. | Your laptop | Per release | hours | Soft gate |
@@ -145,7 +146,7 @@ same rule on PRs: it runs for the app, updater, dependency graph, build scripts
 and packaging, not for frontend source or crate source alone.
 
 **Focused Windows unit coverage.** `workspace-lib-required` runs on Linux and
-macOS; the full Windows workspace lib suite remains skipped. The required
+macOS; on Windows the full suite runs once a day (L6b), not in CI. The required
 `native-platform-contracts` matrix now executes selected platform behavior on
 Windows, macOS, and Linux without compiling Tauri or the ML runtime. Its standalone
 manifest imports the actual production modules for process ownership, service XML,
@@ -159,8 +160,7 @@ scripts/platform-contracts/Cargo.toml --locked`. This does not replace the
 CLI/server integration and actual schtasks round-trip, nor does it cover every
 Windows-only workspace test. For example,
 `projection_state_mode_tracks_windows_readonly_attribute` is outside this focused
-lane; expanding coverage still requires selecting more production modules or
-paying for the full Windows lib suite.
+lane and runs only in the daily suite.
 
 ### Why pre-push no longer compiles
 

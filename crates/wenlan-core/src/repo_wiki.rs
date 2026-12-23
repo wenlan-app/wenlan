@@ -346,7 +346,10 @@ pub fn repository_top_level(path: &Path) -> Result<PathBuf, WenlanError> {
     let top = run(command, "git rev-parse").map_err(|_| {
         WenlanError::Validation(format!("{} is not inside a git repository", path.display()))
     })?;
-    Ok(std::fs::canonicalize(&top).unwrap_or_else(|_| PathBuf::from(top)))
+    let top = std::fs::canonicalize(&top).unwrap_or_else(|_| PathBuf::from(top));
+    Ok(PathBuf::from(crate::folder_check::plain_path(
+        top.to_string_lossy().into_owned(),
+    )))
 }
 
 pub fn origin_url(repo: &Path) -> Option<String> {
@@ -409,7 +412,7 @@ pub fn bind_at(
         let binding = match existing {
             Some(index) => {
                 let current = &mut bindings[index];
-                if current.repo_root != repo_root {
+                if !same_root(&current.repo_root, &repo_root) {
                     current.last_publish = None;
                     current.last_daily_run = None;
                     current.doc_fixes.clear();
@@ -981,8 +984,18 @@ pub fn candidates(
     found
 }
 
-fn same_root(a: &str, b: &str) -> bool {
-    a.trim_end_matches('/') == b.trim_end_matches('/')
+/// Whether two spellings name one repository folder.
+pub fn same_root(a: &str, b: &str) -> bool {
+    // Windows writes one folder as `C:\repo`, `C:/repo` or `\\?\C:\repo`.
+    let plain = |root: &str| {
+        let root = crate::folder_check::plain_path(root.to_owned());
+        if cfg!(windows) {
+            root.replace('\\', "/").to_lowercase()
+        } else {
+            root
+        }
+    };
+    plain(a).trim_end_matches('/') == plain(b).trim_end_matches('/')
 }
 
 /// `../` from a page file (`<folder>/pages/<slug>.md`) back to the
@@ -3182,14 +3195,15 @@ pub fn find_tool(name: &str) -> Option<PathBuf> {
             .iter()
             .map(PathBuf::from),
     );
-    let exe = if cfg!(windows) {
-        format!("{name}.exe")
+    // npm installs a tool as a `.cmd` on Windows.
+    let files = if cfg!(windows) {
+        vec![format!("{name}.exe"), format!("{name}.cmd")]
     } else {
-        name.to_owned()
+        vec![name.to_owned()]
     };
     candidates
         .into_iter()
-        .map(|dir| dir.join(&exe))
+        .flat_map(|dir| files.iter().map(move |file| dir.join(file)))
         .find(|path| path.is_file())
 }
 

@@ -156,16 +156,13 @@ pub async fn handle_update_space(
     Path(name): Path<String>,
     Json(req): Json<UpdateSpaceRequest>,
 ) -> Result<Json<wenlan_core::db::Space>, ServerError> {
-    let db = {
-        let s = state.read().await;
-        s.db.clone().ok_or(ServerError::DbNotInitialized)?
-    };
     let new_name = req.new_name.as_deref().unwrap_or(&name);
     if new_name.trim() != name {
         crate::team_routes::team_space_person(&headers, &name, true).await?;
     }
     let space =
-        crate::team_routes::rename_space(&db, &name, new_name, req.description.as_deref()).await?;
+        crate::team_routes::rename_space(&state, &name, new_name, req.description.as_deref())
+            .await?;
     Ok(Json(space))
 }
 

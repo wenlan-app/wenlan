@@ -58,10 +58,17 @@ pub struct ManifestPage {
     pub written: Option<String>,
 }
 
-/// SHA-256 of a page file's text, as [`ManifestPage::written`] records it.
+/// A page file's text with LF line endings, as the export writes it: git on
+/// Windows can check a page out with CRLF.
+fn read_page(path: &Path) -> std::io::Result<String> {
+    Ok(std::fs::read_to_string(path)?.replace("\r\n", "\n"))
+}
+
+/// SHA-256 of a page file's text with LF line endings, as
+/// [`ManifestPage::written`] records it: a page committed with CRLF matches.
 pub fn file_digest(text: &str) -> String {
     use sha2::Digest as _;
-    format!("{:x}", sha2::Sha256::digest(text.as_bytes()))
+    format!("{:x}", sha2::Sha256::digest(text.replace("\r\n", "\n")))
 }
 
 /// Whether the page file `file` (relative to the wiki folder), reading
@@ -445,7 +452,7 @@ pub fn apply_moves(repo: &Path, folder: &str, found: &WikiCheck) -> Result<usize
             .map(|span| (span.path.clone(), span.start, span.end))
             .collect();
         let path = wiki_dir.join(&page.file);
-        let text = std::fs::read_to_string(&path)?;
+        let text = read_page(&path)?;
         let next = rewrite_page_code(&text, &spans, folder);
         if next != text {
             std::fs::write(&path, &next)?;
@@ -488,7 +495,7 @@ pub fn reanchor(
             continue;
         };
         let path = wiki_dir.join(file);
-        let text = std::fs::read_to_string(&path)?;
+        let text = read_page(&path)?;
         let spans = frontmatter_spans(&text);
         let mut code = Vec::new();
         let mut broken = None;

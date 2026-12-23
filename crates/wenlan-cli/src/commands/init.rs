@@ -363,7 +363,9 @@ pub async fn run(
 
     // 2. The repository.
     let tie = match client.repo_wiki_binding(&space).await? {
-        Some(binding) if Path::new(&binding.repo_root) == top => Tie::Already(binding),
+        Some(binding) if repo_wiki::same_root(&binding.repo_root, &top.to_string_lossy()) => {
+            Tie::Already(binding)
+        }
         Some(binding) => Tie::Elsewhere(binding),
         None => {
             let target = repo_wiki::publish_target(&top, repo_wiki::find_gh().as_deref());
@@ -662,7 +664,7 @@ pub async fn print_folder(client: &WenlanClient) {
     };
     println!("  Space: {space}");
     match client.repo_wiki_binding(space).await {
-        Ok(Some(binding)) if Path::new(&binding.repo_root) == top => {
+        Ok(Some(binding)) if repo_wiki::same_root(&binding.repo_root, &top.to_string_lossy()) => {
             let place = binding.remote_url.as_deref().unwrap_or(&binding.repo_root);
             println!("  Repository: {place}");
             if let Some(last) = &binding.last_publish {

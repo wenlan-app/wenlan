@@ -34629,24 +34629,7 @@ impl MemoryDB {
             None,
         )
         .await
-    }
-
-    /// Invalidate dependent Pages except for a machine-owned SOURCE Page whose
-    /// identity is moving in the same transaction. The renamed Page keeps its
-    /// compiled state current; other Pages may contain the old locator and must
-    /// still be rebuilt.
-    async fn mark_pages_depending_on_memory_source_except(
-        conn: &libsql::Connection,
-        source: &str,
-        source_id: &str,
-        excluded_page_id: &str,
-    ) -> Result<(), WenlanError> {
-        Self::mark_pages_depending_on_memory_sources_except(
-            conn,
-            &[(source.to_string(), source_id.to_string())],
-            Some(excluded_page_id),
-        )
-        .await
+        .map(|_| ())
     }
 
     /// Batch form of [`Self::mark_pages_depending_on_memory_source`]. Locator
@@ -34657,14 +34640,19 @@ impl MemoryDB {
         conn: &libsql::Connection,
         sources: &[(String, String)],
     ) -> Result<(), WenlanError> {
-        Self::mark_pages_depending_on_memory_sources_except(conn, sources, None).await
+        Self::mark_pages_depending_on_memory_sources_except(conn, sources, None)
+            .await
+            .map(|_| ())
     }
 
+    /// `excluded_page_id` is the SOURCE Page of a renamed document, whose own
+    /// identity moves in the same transaction and whose compiled state stays
+    /// current. Returns the pages it invalidated.
     async fn mark_pages_depending_on_memory_sources_except(
         conn: &libsql::Connection,
         sources: &[(String, String)],
         excluded_page_id: Option<&str>,
-    ) -> Result<(), WenlanError> {
+    ) -> Result<Vec<String>, WenlanError> {
         let mut unique_sources: Vec<_> = sources
             .iter()
             .filter(|(source, _)| source != "episode")
@@ -34738,6 +34726,7 @@ impl MemoryDB {
 
         let mut affected_pages: Vec<_> = affected_pages.into_iter().collect();
         affected_pages.sort_by(|left, right| left.0.cmp(&right.0));
+        let mut invalidated = Vec::with_capacity(affected_pages.len());
         for (page_id, changed_source_count) in affected_pages {
             citation_provenance::capture_sources_on(
                 conn,
@@ -34762,8 +34751,9 @@ impl MemoryDB {
                     "invalidate page {page_id} for dependent memory sources: {e}"
                 ))
             })?;
+            invalidated.push(page_id);
         }
-        Ok(())
+        Ok(invalidated)
     }
 
     /// Rebind chunks from one source_id to another. Used for rename optimization:
@@ -34873,17 +34863,20 @@ impl MemoryDB {
                 // argument should be a no-op.
                 Self::retract_support_for_rebound_source(&conn, old_source_id).await?;
 
-                if let Some((old_page_id, _)) = source_page_ids {
-                    Self::mark_pages_depending_on_memory_source_except(
+                let citing_pages = Self::mark_pages_depending_on_memory_sources_except(
+                    &conn,
+                    &[(source.to_string(), old_source_id.to_string())],
+                    source_page_ids.map(|(old_page_id, _)| old_page_id),
+                )
+                .await?;
+                for page_id in &citing_pages {
+                    citation_provenance::follow_renamed_source_on(
                         &conn,
-                        source,
+                        page_id,
                         old_source_id,
-                        old_page_id,
+                        new_source_id,
                     )
                     .await?;
-                } else {
-                    Self::mark_pages_depending_on_memory_source(&conn, source, old_source_id)
-                        .await?;
                 }
 
                 let mut page_rows = conn
@@ -35298,6 +35291,14 @@ impl MemoryDB {
             .map_err(|e| WenlanError::VectorDb(format!("rebind_source_id tags: {e}")))?;
             if let Some((old_page_id, new_page_id)) = source_page_ids {
                 Self::rebind_source_page_in_transaction(&conn, old_page_id, new_page_id).await?;
+                Self::retitle_renamed_file_on(
+                    &conn,
+                    source,
+                    old_source_id,
+                    new_source_id,
+                    new_page_id,
+                )
+                .await?;
             }
             // Dual-write (G6 Stage 0): the renames above move the legacy
             // stores onto the new identity, but edge ids are
@@ -35339,6 +35340,52 @@ impl MemoryDB {
                 "rebind_source_id commit: {error}"
             )));
         }
+        Ok(())
+    }
+
+    /// A document titled after its file takes the file's new name. A title
+    /// from inside the document stays as it is.
+    async fn retitle_renamed_file_on(
+        conn: &libsql::Connection,
+        source: &str,
+        old_source_id: &str,
+        new_source_id: &str,
+        source_page_id: &str,
+    ) -> Result<(), WenlanError> {
+        let stem = |id: &str| {
+            std::path::Path::new(id)
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        };
+        let (Some(old_title), Some(new_title)) = (stem(old_source_id), stem(new_source_id)) else {
+            return Ok(());
+        };
+        if old_title == new_title {
+            return Ok(());
+        }
+        let error = |e| WenlanError::VectorDb(format!("retitle renamed file: {e}"));
+        // Later chunks carry the title plus the chunker's section label.
+        conn.execute(
+            "UPDATE memories SET title = ?1 || substr(title, length(?2) + 1)
+             WHERE source = ?3 AND source_id = ?4
+               AND (title = ?2
+                    OR substr(title, 1, length(?2) + 11) = ?2 || ' (section_h')",
+            libsql::params![
+                new_title.as_str(),
+                old_title.as_str(),
+                source,
+                new_source_id
+            ],
+        )
+        .await
+        .map_err(error)?;
+        conn.execute(
+            "UPDATE pages SET title = ?1
+             WHERE id = ?2 AND creation_kind = 'source' AND title = ?3",
+            libsql::params![new_title, source_page_id, old_title],
+        )
+        .await
+        .map_err(error)?;
         Ok(())
     }
 

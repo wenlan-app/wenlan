@@ -781,6 +781,13 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
 
     let body: ApiErrorBody = serde_json::from_slice(bytes).ok()?;
     let reason = body.error.or(body.reason)?;
+    // Two refusals the daemon gives as a sentence.
+    if reason.starts_with("source_memory_ids must not be empty for a page that has sources") {
+        return Some("page_sources_required".to_owned());
+    }
+    if reason == "page title already exists" {
+        return Some("page_space_title_taken".to_owned());
+    }
     // Fixed personal-rule waits, and the fixed refusals of choosing a team,
     // hold no submitted text or paths.
     if wenlan_types::personal_rules::refusal::is_fixed(&reason)
@@ -1020,6 +1027,25 @@ mod tests {
             assert_eq!(
                 parse_api_error_reason(body).as_deref(),
                 Some("source_read_refused")
+            );
+        }
+    }
+
+    #[test]
+    fn refusals_given_as_a_sentence_become_codes() {
+        for (body, code) in [
+            (
+                r#"{"error":"source_memory_ids must not be empty for a page that has sources; pass them"}"#,
+                "page_sources_required",
+            ),
+            (
+                r#"{"error":"page title already exists"}"#,
+                "page_space_title_taken",
+            ),
+        ] {
+            assert_eq!(
+                parse_api_error_reason(body.as_bytes()).as_deref(),
+                Some(code)
             );
         }
     }

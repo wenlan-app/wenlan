@@ -377,7 +377,7 @@ async fn a_page_reaches_the_other_member_and_three_edits_catch_up_in_one_sync() 
             b.member_id()
         };
         assert!(
-            relative.starts_with(&format!("members/{author}/pages/{id}/")),
+            Path::new(&relative).starts_with(format!("members/{author}/pages/{id}")),
             "{relative}"
         );
     }
@@ -2470,7 +2470,7 @@ fn memory_files(folder: &Path) -> Vec<PathBuf> {
     folder_files(folder)
         .into_iter()
         .map(|(path, _)| path)
-        .filter(|path| path.to_string_lossy().contains("/memories/"))
+        .filter(|path| path.components().any(|part| part.as_os_str() == "memories"))
         .collect()
 }
 
@@ -2492,8 +2492,9 @@ async fn a_memory_reaches_the_other_computer_with_its_id_and_is_queued_to_be_fou
     assert_eq!(files.len(), 1);
     assert!(files[0].to_string_lossy().ends_with(".wlv"));
     assert!(files[0]
-        .to_string_lossy()
-        .contains(&format!("{}/memories/mem_otters/", a.library_member_id())));
+        .parent()
+        .unwrap()
+        .ends_with(format!("{}/memories/mem_otters", a.library_member_id())));
 
     let got = b
         .lib_sync(chosen.path(), Some(&a.library_member_id()))

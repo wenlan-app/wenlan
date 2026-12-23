@@ -94,8 +94,9 @@ pub struct SyncStatsResponse {
     /// deserialize cleanly and a `None` is omitted from the wire.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused: Option<String>,
-    /// OKF sources only: files handed to the document queue and not yet
-    /// prepared after this sync.
+    /// Files handed to the document queue and not yet prepared after this
+    /// sync. For a folder, set only when the sync ran out of time to read
+    /// them all; they are not counted in `ingested`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued_files: Option<u64>,
     /// OKF sources only: files not yet handed to the queue because a batch
@@ -107,23 +108,31 @@ pub struct SyncStatsResponse {
     /// not listed. Capped at `SKIPPED_FILES_LIMIT`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_files: Vec<SkippedFile>,
+    /// Folder sources only: how many files of the folder were left out for
+    /// their kind or size. `skipped_files` names them, up to its cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<u64>,
 }
 
 /// A file a sync read but stored nothing from.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SkippedFile {
     pub path: String,
-    /// `unreadable` (a folder that could not be opened; what came from it
+    /// `unsupported` (a kind of file Wenlan does not read), `too_large` (over
+    /// the size limit, never read), `unreadable` (a folder that could not be opened; what came from it
     /// before is kept), `too_large_kept` (the file grew past the size limit;
     /// its last text is kept), `link_index` (a list of links to other notes; those notes are read
     /// instead), `wenlan_page` (one of Wenlan's own pages), `empty`, or
-    /// `too_short` (the text left is too short or only boilerplate).
+    /// `too_short` (the text left is too short or only boilerplate). For a
+    /// file the reader refused, the reader's own words.
     pub reason: String,
 }
 
 pub(crate) const SKIPPED_FILES_LIMIT: usize = 50;
 pub(crate) const SKIP_REASON_UNREADABLE: &str = "unreadable";
 const SKIP_REASON_TOO_LARGE_KEPT: &str = "too_large_kept";
+const SKIP_REASON_TOO_LARGE: &str = "too_large";
+const SKIP_REASON_UNSUPPORTED: &str = "unsupported";
 
 /// Detect Google Drive File Provider paths on macOS. Files at these paths are
 /// often "online-only" placeholders — `std::fs::read_to_string()` blocks and
@@ -169,7 +178,7 @@ pub async fn handle_list_sources(
             }
         }
     };
-    if let Some(db) = db {
+    if let Some(db) = &db {
         if !pending.is_empty() {
             let spaces = db.list_spaces().await?;
             for identity in pending {
@@ -230,6 +239,12 @@ pub async fn handle_list_sources(
         if source.source_type == SourceType::Directory && !source.is_file {
             source.is_file = source.path.is_file();
         }
+        // Files are read after the sync that found them, so count now.
+        if let (Some(db), false) = (&db, source.source_type == SourceType::Zotero) {
+            if let Some(stored) = stored_count(db, &source.id).await {
+                source.memory_count = stored;
+            }
+        }
     }
     Ok(Json(sources))
 }
@@ -243,7 +258,8 @@ pub async fn handle_add_source(
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Json(body): Json<AddSourceRequest>,
 ) -> Result<Json<Source>, ServerError> {
-    let path = PathBuf::from(&body.path);
+    // The terminal sends a full path the way Windows spells it, `\\?\C:\…`.
+    let path = PathBuf::from(wenlan_core::folder_check::plain_path(body.path.clone()));
     if !path.exists() {
         return Err(ServerError::ValidationError(format!(
             "Path does not exist: {}",
@@ -299,6 +315,11 @@ pub async fn handle_add_source(
                 return Err(ServerError::ValidationError(
                     "Path is not a file or directory".to_string(),
                 ));
+            }
+            if path.is_file() {
+                if let Some(refusal) = wenlan_core::sources::directory::refusal_for_file(&path) {
+                    return Err(ServerError::ValidationError(refusal));
+                }
             }
             let knowledge_path = config.knowledge_path_or_default();
             if is_reserved_ingest_root(&path, &knowledge_path) {
@@ -418,7 +439,10 @@ fn add_source_conflict(
     source_type: &SourceType,
     config: &wenlan_core::config::Config,
 ) -> Option<String> {
-    if config.sources.iter().any(|s| s.path == path) {
+    if config.sources.iter().any(|s| {
+        let known = s.path.to_string_lossy().into_owned();
+        std::path::Path::new(&wenlan_core::folder_check::plain_path(known)) == path
+    }) {
         return Some(format!(
             "Source already registered for path: {}",
             path.display()
@@ -660,6 +684,20 @@ fn content_hash_bytes(content: &[u8]) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// How many documents a folder source holds in Wenlan now.
+async fn stored_count(db: &wenlan_core::db::MemoryDB, source_id: &str) -> Option<u64> {
+    match db
+        .list_source_ids_with_prefix("memory", &format!("{source_id}::"))
+        .await
+    {
+        Ok(ids) => Some(ids.len() as u64),
+        Err(error) => {
+            tracing::warn!("[sync] stored count failed for {source_id}: {error}");
+            None
+        }
+    }
+}
+
 /// Finalize a sync by categorizing errors, updating source metadata in config,
 /// fetching paused status, and building the response.
 /// Shared by the Directory, OKF, and Obsidian syncs.
@@ -705,6 +743,8 @@ async fn finalize_sync(
         error_detail
     );
 
+    let stored = stored_count(&db, config_id).await;
+
     // Update source metadata in config. This is the canonical write path —
     // the Tauri-side `sync_registered_source` command used to also write here
     // which double-counted `memory_count`; it now skips the write.
@@ -712,7 +752,7 @@ async fn finalize_sync(
         if let Some(src) = config.sources.iter_mut().find(|s| s.id == config_id) {
             src.last_sync = Some(chrono::Utc::now().timestamp());
             src.file_count = files_found as u64;
-            src.memory_count = src.memory_count.saturating_add(ingested as u64);
+            src.memory_count = stored.unwrap_or(src.memory_count);
             src.last_sync_errors = errors as u64;
             src.last_sync_error_detail = error_detail.clone();
             // Recovery: a source that had gone Unavailable (missing/unreadable root)
@@ -747,6 +787,7 @@ async fn finalize_sync(
         queued_files: batch_counts.map(|counts| counts.queued_files),
         waiting_files: batch_counts.map(|counts| counts.waiting_files),
         skipped_files: Vec::new(),
+        left_out: None,
     })
 }
 
@@ -809,7 +850,13 @@ pub(crate) async fn sync_directory_source(
     let scan = tokio::task::spawn_blocking(move || {
         directory_root_is_live(&root).then(|| {
             let mut scan = scan_folder(&root);
-            scan.files = wenlan_core::pages_folder::without_pages_folder(&root, &pages, scan.files);
+            for files in [&mut scan.files, &mut scan.too_large, &mut scan.unsupported] {
+                *files = wenlan_core::pages_folder::without_pages_folder(
+                    &root,
+                    &pages,
+                    std::mem::take(files),
+                );
+            }
             scan
         })
     })
@@ -832,6 +879,7 @@ pub(crate) async fn sync_directory_source(
                 queued_files: None,
                 waiting_files: None,
                 skipped_files: Vec::new(),
+                left_out: None,
             },
             newly_queued: 0,
             queued_paths: Vec::new(),
@@ -1181,11 +1229,24 @@ pub(crate) async fn sync_directory_source(
         .unreadable
         .iter()
         .map(|path| (path.to_string_lossy().to_string(), SKIP_REASON_UNREADABLE));
+    let left_out = scan.unsupported.len() + scan.too_large.len() - too_large_kept.len();
+    let too_large_new = scan
+        .too_large
+        .iter()
+        .map(|path| path.to_string_lossy().to_string())
+        .filter(|path| !too_large_kept.contains(path))
+        .map(|path| (path, SKIP_REASON_TOO_LARGE));
+    let unsupported = scan
+        .unsupported
+        .iter()
+        .map(|path| (path.to_string_lossy().to_string(), SKIP_REASON_UNSUPPORTED));
     let kept = too_large_kept
-        .into_iter()
-        .map(|path| (path, SKIP_REASON_TOO_LARGE_KEPT));
+        .iter()
+        .map(|path| (path.clone(), SKIP_REASON_TOO_LARGE_KEPT));
     let skipped_files = unreadable
         .chain(kept)
+        .chain(too_large_new)
+        .chain(unsupported)
         .take(SKIPPED_FILES_LIMIT)
         .map(|(path, reason)| SkippedFile {
             path,
@@ -1195,6 +1256,7 @@ pub(crate) async fn sync_directory_source(
 
     let stats = SyncStatsResponse {
         skipped_files,
+        left_out: (left_out > 0).then_some(left_out as u64),
         ..finalize_sync(
             db,
             &id,
@@ -1326,22 +1388,14 @@ pub async fn handle_sync_source(
     }
 
     if matches!(source.source_type, SourceType::Directory | SourceType::Okf) {
-        let outcome = sync_directory_source(db.clone(), &source, &config).await?;
-        // Prepare what this sync queued now, so a changed file's text and its
-        // source page are current when the request returns instead of after
-        // the background lane gets to it (`wenlan sources add` again). An
-        // OKF bundle keeps its own batched import.
-        let left = if source.source_type == SourceType::Directory {
-            prepare_queued_documents(&state, &db, &source.id, &outcome.queued_paths).await
-        } else {
-            0
-        };
-        if outcome.newly_queued > 0 || left > 0 {
-            // Give newly queued files the bounded import lane so they are
-            // prepared and searchable without waiting for the idle gate.
-            crate::import_routes::request_import_priority(&state, &db, None).await;
-        }
-        return Ok(Json(outcome.stats));
+        // A task of its own: a caller that hangs up (Ctrl-C, a timeout) drops
+        // this handler, and that must not leave a file half read.
+        return tokio::spawn(sync_and_prepare_folder(state, db, source, config))
+            .await
+            .map_err(|error| {
+                ServerError::Internal(format!("Reading the folder stopped early: {error}"))
+            })?
+            .map(Json);
     }
 
     let quality_gate = {
@@ -1351,6 +1405,49 @@ pub async fn handle_sync_source(
     obsidian_sync::sync_obsidian_source(db, &quality_gate, &source)
         .await
         .map(Json)
+}
+
+async fn sync_and_prepare_folder(
+    state: Arc<RwLock<ServerState>>,
+    db: Arc<wenlan_core::db::MemoryDB>,
+    source: Source,
+    config: wenlan_core::config::Config,
+) -> Result<SyncStatsResponse, ServerError> {
+    let outcome = sync_directory_source(db.clone(), &source, &config).await?;
+    // Prepare what this sync queued now, so a changed file's text and its
+    // source page are current when the request returns instead of after
+    // the background lane gets to it (`wenlan sources add` again). An
+    // OKF bundle keeps its own batched import.
+    let left = if source.source_type == SourceType::Directory {
+        prepare_queued_documents(&state, &db, &source.id, &outcome.queued_paths).await
+    } else {
+        0
+    };
+    if outcome.newly_queued > 0 || left > 0 {
+        // Give newly queued files the bounded import lane so they are
+        // prepared and searchable without waiting for the idle gate.
+        crate::import_routes::request_import_priority(&state, &db, None).await;
+    }
+    let mut stats = outcome.stats;
+    if source.source_type == SourceType::Directory {
+        // The sync counted every changed file; now that they were read,
+        // count only the ones that gave text and say why the others did not.
+        let queued: std::collections::HashSet<&String> = outcome.queued_paths.iter().collect();
+        let not_read: Vec<SkippedFile> = db
+            .list_unreadable_documents_for_source(&source.id)
+            .await?
+            .into_iter()
+            .filter(|(path, _)| queued.contains(path))
+            .map(|(path, reason)| SkippedFile { path, reason })
+            .collect();
+        stats.ingested = stats.ingested.saturating_sub(not_read.len() + left);
+        stats.skipped += not_read.len();
+        // Before the left-out files, so the cap never hides them.
+        stats.skipped_files.splice(0..0, not_read);
+        stats.skipped_files.truncate(SKIPPED_FILES_LIMIT);
+        stats.queued_files = (left > 0).then_some(left as u64);
+    }
+    Ok(stats)
 }
 
 #[cfg(test)]
@@ -1631,6 +1728,7 @@ mod tests {
             queued_files: None,
             waiting_files: None,
             skipped_files: Vec::new(),
+            left_out: None,
         };
         let s = serde_json::to_string(&with).unwrap();
         assert!(
@@ -2815,7 +2913,7 @@ mod tests {
             wenlan_core::post_write::PageWrite::Create {
                 page_id: Some(&old_source_page_id),
                 req: wenlan_types::requests::CreateConceptRequest {
-                    title: "Original Source Page".to_string(),
+                    title: "document".to_string(),
                     content: "Source Page body survives an identical-content rename.".to_string(),
                     summary: None,
                     entity_id: None,
@@ -2900,6 +2998,8 @@ mod tests {
             .unwrap()
             .expect("SOURCE Page identity should move with the file");
         assert_eq!(renamed_page.version, 1);
+        assert_eq!(renamed_page.title, "document_renamed");
+        assert_eq!(new_chunks[0].title, "document_renamed");
 
         // New sync_state exists with the new path.
         assert!(
@@ -2918,6 +3018,160 @@ mod tests {
                 .is_none(),
             "renamed file should NOT be queued (chunks reused, not re-enriched)"
         );
+    }
+
+    #[tokio::test]
+    async fn a_file_that_gave_no_text_is_not_counted_as_ingested() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let source_root = tempfile::tempdir().unwrap();
+        let root = source_root.path();
+        std::fs::write(
+            root.join("good.txt"),
+            "Good notes with enough words to be kept and found again later.",
+        )
+        .unwrap();
+        std::fs::write(root.join("fake.docx"), "not a Word document").unwrap();
+        std::fs::write(root.join("pic.png"), "png").unwrap();
+        std::fs::write(root.join("log.txt"), "long line\n".repeat(120_000)).unwrap();
+        let (db, _db_dir) = new_test_db().await;
+        let state = Arc::new(RwLock::new(ServerState {
+            db: Some(db.clone()),
+            ..ServerState::default()
+        }));
+        let refused = handle_add_source(
+            State(state.clone()),
+            crate::space_header::SpaceHeader(None),
+            Json(AddSourceRequest {
+                source_type: "directory".into(),
+                follow_changes: None,
+                path: root.join("pic.png").to_string_lossy().into_owned(),
+            }),
+        )
+        .await
+        .expect_err("a picture on its own is refused");
+        assert!(refused.to_string().contains("Save it as one of those"));
+
+        let source_id = "directory-notes".to_string();
+        register_directory_source(&source_id, root);
+        let Json(stats) = handle_sync_source(State(state.clone()), Path(source_id.clone()))
+            .await
+            .unwrap();
+        assert_eq!((stats.ingested, stats.skipped), (1, 1));
+        std::fs::write(
+            root.join("good.txt"),
+            "Good notes, edited, with enough words to be kept and found again.",
+        )
+        .unwrap();
+        let _ = handle_sync_source(State(state.clone()), Path(source_id.clone()))
+            .await
+            .unwrap();
+        let Json(sources) = handle_list_sources(State(state.clone())).await.unwrap();
+        assert_eq!(
+            sources[0].memory_count, 1,
+            "one file is kept, edited or not"
+        );
+        assert!(stats
+            .skipped_files
+            .iter()
+            .any(|file| file.path.ends_with("fake.docx") && !file.reason.is_empty()));
+        assert_eq!(stats.left_out, Some(2));
+        for (name, reason) in [("pic.png", "unsupported"), ("log.txt", "too_large")] {
+            assert!(stats
+                .skipped_files
+                .iter()
+                .any(|file| file.path.ends_with(name) && file.reason == reason));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sync_whose_caller_hangs_up_still_reads_the_file() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let source_root = tempfile::tempdir().unwrap();
+        let path = source_root.path().join("long.txt");
+        std::fs::write(
+            &path,
+            "A long file whose reader was stopped with Ctrl-C half way through.",
+        )
+        .unwrap();
+        let source_id = "directory-notes".to_string();
+        register_directory_source(&source_id, source_root.path());
+        let (db, _db_dir) = new_test_db().await;
+        let server = ServerState {
+            db: Some(db.clone()),
+            ..ServerState::default()
+        };
+        let reading = server.ambient_run_lock.clone();
+        let state = Arc::new(RwLock::new(server));
+        let file_key = path.to_string_lossy().to_string();
+
+        let busy = reading.lock().await;
+        let sync = tokio::spawn(handle_sync_source(State(state), Path(source_id.clone())));
+        while db
+            .get_queue_entry(&source_id, &file_key)
+            .await
+            .unwrap()
+            .is_none()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        sync.abort();
+        let _ = sync.await;
+        drop(busy);
+
+        let read = async {
+            while db
+                .get_sync_state(&source_id, &file_key)
+                .await
+                .unwrap()
+                .is_none()
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(30), read)
+            .await
+            .expect("the file is read although nobody waits for the answer");
+    }
+
+    #[tokio::test]
+    async fn an_emptied_file_no_longer_answers_with_its_old_text() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let source_root = tempfile::tempdir().unwrap();
+        let path = source_root.path().join("plan.txt");
+        let text = "The harbour plan that was wiped from this file afterwards.";
+        let source_id = "directory-notes".to_string();
+        register_directory_source(&source_id, source_root.path());
+        let (db, _db_dir) = new_test_db().await;
+        let state = Arc::new(RwLock::new(ServerState {
+            db: Some(db.clone()),
+            ..ServerState::default()
+        }));
+        let doc = format!("{source_id}::{}", path.display());
+        let page_id =
+            wenlan_core::document_enrichment::source_page_id(&source_id, &path.to_string_lossy());
+
+        for (content, kept) in [(text, true), ("", false)] {
+            std::fs::write(&path, content).unwrap();
+            let _ = handle_sync_source(State(state.clone()), Path(source_id.clone()))
+                .await
+                .unwrap();
+            let passages = db.get_memories_by_source_id("memory", &doc).await.unwrap();
+            assert_eq!(!passages.is_empty(), kept);
+            let page = db.get_page(&page_id).await.unwrap().unwrap();
+            assert_eq!(page.content.contains(text), kept);
+        }
     }
 
     #[tokio::test]

@@ -152,6 +152,7 @@ async fn handle_ingest_text_inner(
                 let documents = match outcome {
                     wenlan_core::sources::directory::FileOutcome::Ingested(documents) => documents,
                     wenlan_core::sources::directory::FileOutcome::Skipped(reason)
+                    | wenlan_core::sources::directory::FileOutcome::NotRead(reason)
                     | wenlan_core::sources::directory::FileOutcome::Error(reason) => {
                         return Err(ServerError::ValidationError(format!(
                             "Registered Directory file cannot be indexed: {reason}"

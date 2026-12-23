@@ -69,6 +69,9 @@ pub struct SyncStats {
     /// Files and folders this sync stored nothing from, each with why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_files: Vec<wenlan_types::responses::SkippedSourceFile>,
+    /// How many files of a folder were left out for their kind or size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<u64>,
 }
 
 /// Local mirror of the daemon's `AmbientSweepReport`/`AmbientJobSweepResult`
@@ -1141,24 +1144,6 @@ impl WenlanClient {
             )
             .await?;
         Ok(found.activities)
-    }
-
-    /// Archive a page, as the person does in the app.
-    pub(crate) async fn archive_page_as_person(
-        &self,
-        id: &str,
-    ) -> Result<wenlan_types::responses::PageRemovalResponse> {
-        let url = self.team_url(&["api", "pages", id], &[])?;
-        self.team_call_as_person(reqwest::Method::DELETE, url, None)
-            .await
-            .map_err(|error| {
-                // Said to an AI tool, so Wenlan did not take this for the person.
-                if error.to_string().starts_with("page_is_the_persons") {
-                    anyhow::anyhow!(NO_PERSON_KEY)
-                } else {
-                    error
-                }
-            })
     }
 
     /// Put an archived page back, as the person does in the app.

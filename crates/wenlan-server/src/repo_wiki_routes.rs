@@ -1173,7 +1173,7 @@ async fn settle_code(
         .map_err(|e| e.to_string())?
     {
         let locator = CodeBasisLocator::from(&row);
-        if locator.repo_root.trim_end_matches('/') == binding.repo_root.trim_end_matches('/')
+        if repo_wiki::same_root(&locator.repo_root, &binding.repo_root)
             && !keep.contains(&(locator.path.clone(), locator.line_start, locator.line_end))
         {
             db.remove_code_basis(page_id, &locator)

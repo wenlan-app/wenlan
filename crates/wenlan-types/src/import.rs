@@ -18,6 +18,9 @@ pub struct ImportChatExportResponse {
     #[serde(default)]
     pub conversations_updated: usize,
     pub conversations_skipped_existing: usize,
+    /// Chats left out because they were not in a shape Wenlan can read.
+    #[serde(default)]
+    pub conversations_unreadable: usize,
     pub memories_stored: usize,
     /// Artifacts and canvases kept as originals, each a file under
     /// `originals/` with its own page.

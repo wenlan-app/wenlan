@@ -400,6 +400,18 @@ def asks(s):
     return PARTLY, "%d question(s) wait for you after the journeys ran." % len(items), proof
 
 
+def read_shared_rules(s):
+    """read_personal_rules' answer. When Wenlan changed rules by itself, a prose
+    list of those changes follows the JSON, and the CLI wraps both in "text"."""
+    data, _ = s.cli_json("tool", "call", "read_personal_rules", "layer=shared")
+    if isinstance(data, dict) and set(data) == {"text"} and isinstance(data["text"], str):
+        try:
+            return json.JSONDecoder().raw_decode(data["text"])[0]
+        except ValueError:
+            return None
+    return data
+
+
 def shared_rule_lines(data):
     """(physical lines, indexes of lines that carry a rule) of read_personal_rules' text."""
     # Origins follow physical lines, including blank lines and headings. Follow
@@ -423,7 +435,7 @@ def rules_from_you(s):
     """Rules come only from the person's words. A line without their mark may
     still be theirs, and only the shared rules are read here, so this never
     says more than partly."""
-    data, _ = s.cli_json("tool", "call", "read_personal_rules", "layer=shared")
+    data = read_shared_rules(s)
     if not isinstance((data or {}).get("text"), str):
         return UNCHECKED, "Rule information is unavailable.", []
     lines, rules = shared_rule_lines(data)
@@ -442,7 +454,7 @@ def rules_from_you(s):
 
 
 def who_set_it(s):
-    data, _ = s.cli_json("tool", "call", "read_personal_rules", "layer=shared")
+    data = read_shared_rules(s)
     held, _ = s.cli_json("skills", "list")
     if not isinstance((data or {}).get("text"), str) or not isinstance((held or {}).get("skills"), list):
         return UNCHECKED, "Rule or skill information is unavailable.", []

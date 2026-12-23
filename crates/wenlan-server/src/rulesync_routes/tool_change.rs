@@ -367,6 +367,13 @@ mod tests {
         sent_lines(&f.setup.load().unwrap().unwrap())
     }
 
+    /// Whether `path` is among the files a report says it wrote.
+    fn wrote(written: &[String], path: &str) -> bool {
+        written
+            .iter()
+            .any(|file| Path::new(file) == Path::new(path))
+    }
+
     #[test]
     fn ux_skill_45_a_plain_skill_edit_in_one_tool_reaches_the_others_and_can_be_undone() {
         use crate::rulesync_registry as skills;
@@ -500,7 +507,7 @@ mod tests {
         assert_eq!(f.text(&skill(".codex")), second);
         assert_eq!(f.text(&skill(".cursor")), second);
         for tool in [".codex", ".cursor"] {
-            assert!(sent.written.contains(&skill(tool)), "{:?}", sent.written);
+            assert!(wrote(&sent.written, &skill(tool)), "{:?}", sent.written);
         }
 
         // A sync that sends the edit names those files too.
@@ -515,7 +522,7 @@ mod tests {
         );
         assert!(synced.blocked.is_empty(), "{synced:?}");
         for tool in [".codex", ".cursor"] {
-            assert!(synced.written.contains(&skill(tool)), "{synced:?}");
+            assert!(wrote(&synced.written, &skill(tool)), "{synced:?}");
         }
     }
 
@@ -622,7 +629,7 @@ mod tests {
         f.adopt_from_plan();
         // Cursor's copy gets its own front matter layout.
         let laid_out = sync_folding(&f);
-        assert!(laid_out.written.contains(&skill(".cursor")), "{laid_out:?}");
+        assert!(wrote(&laid_out.written, &skill(".cursor")), "{laid_out:?}");
         let cursor = f.text(&skill(".cursor"));
         assert_eq!(
             cursor,

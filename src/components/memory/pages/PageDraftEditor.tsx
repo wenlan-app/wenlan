@@ -504,6 +504,14 @@ const HydratedPageDraftEditor = forwardRef<PageDraftEditorHandle, HydratedEditor
               setPublishVersionConflict(false);
             }}
             placeholder={t("pages.editor.titlePlaceholder")}
+            // Enter ends the title and starts the text; the Enter that picks
+            // a word in an input method does not.
+            onKeyDown={(event) => {
+              if (event.key !== "Enter" || event.metaKey || event.ctrlKey) return;
+              if (event.nativeEvent.isComposing || titleComposingRef.current || event.keyCode === 229) return;
+              event.preventDefault();
+              bodyRef.current?.focus();
+            }}
             onCompositionStart={() => setComposition("title", true)}
             onCompositionEnd={() => setComposition("title", false)}
             // Focus loss ends a composition in WebView2 and WebKit, even when

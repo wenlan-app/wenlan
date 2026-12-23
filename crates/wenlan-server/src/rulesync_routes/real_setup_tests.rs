@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 use wenlan_core::rulesync_adopt::Adoption;
 
 use super::real_setup_home::{self as shapes, At, Entry, NewUser, Shapes};
-use super::tests::Fixture;
+use super::tests::{slashes, Fixture};
 
 const CLAUDE_SKILLS: &str = ".claude/skills";
 
@@ -70,12 +70,7 @@ fn run_the_skills_journey(fixture: &Fixture, before: &BTreeMap<PathBuf, At>, hug
     let skipped: BTreeMap<String, String> = adoption
         .skipped
         .iter()
-        .map(|(path, skip)| {
-            (
-                path.to_string_lossy().into_owned(),
-                format!("{:?}", skip.code),
-            )
-        })
+        .map(|(path, skip)| (slashes(path.to_string_lossy()), format!("{:?}", skip.code)))
         .collect();
     let mut expected: BTreeMap<String, String> = [
         ("loose-parts", "SkillEntryMissing"),
