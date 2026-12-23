@@ -41,7 +41,7 @@ function isWenlanWriter(id: string): boolean {
     || id.startsWith("origin-") || (id.startsWith("wenlan-") && id !== TERMINAL_ID);
 }
 
-// The `wenlan` command run with no tool name: a person, a hook or a script alike, so never Wenlan.
+// The `wenlan` command: a tool named as Activity names it, never Wenlan.
 const TERMINAL_ID = "wenlan-cli";
 
 function members(context: WriterContext) {
@@ -69,12 +69,11 @@ function personWriter(id: string, context: WriterContext, via: "app" | "file" | 
 function toolWriter(rawId: string, context: WriterContext): Writer {
   const id = rawId.trim();
   if (isUnnamedAgent(id)) return { kind: "unnamed" };
-  if (id === TERMINAL_ID) return { kind: "unnamed" };
   // Only a tool Wenlan knows, or one the person connected, is named: "you", "terminal" or a made-up slug is not a name to print.
   const key = id.toLowerCase();
   const known = Object.prototype.hasOwnProperty.call(KNOWN_CLIENT_NAMES, key)
     || (context.connectedTools ?? []).some((tool) => tool.name.trim().toLowerCase() === key);
-  if (!known) return { kind: "unnamed" };
+  if (!known && id !== TERMINAL_ID) return { kind: "unnamed" };
   return { kind: "tool", id, name: resolveAgentDisplayName(id, [...(context.connectedTools ?? [])]) };
 }
 
