@@ -127,9 +127,31 @@ fn fetch_pinned(dir: &Path, base: &str, pin: &Pin) -> Result<PathBuf> {
     Ok(path)
 }
 
+const STAGE_PREFIX: &str = "rulesync-stage-";
+
+/// Delete the stages a stopped daemon left in `parent`; each can hold a copy
+/// of rulesync (about 95 MB). Call it before this daemon starts any render.
+/// Returns how many went.
+pub fn remove_old_stages(parent: &Path) -> usize {
+    let Ok(entries) = fs::read_dir(parent) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(STAGE_PREFIX)
+        })
+        .filter(|entry| entry.metadata().is_ok_and(|meta| meta.is_dir()))
+        .filter(|entry| fs::remove_dir_all(entry.path()).is_ok())
+        .count()
+}
+
 pub fn new_stage(parent: &Path) -> Result<tempfile::TempDir> {
     let mut builder = tempfile::Builder::new();
-    builder.prefix("rulesync-stage-");
+    builder.prefix(STAGE_PREFIX);
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -793,6 +815,20 @@ mod tests {
     use std::ffi::OsStr;
 
     const RENDERER_CHILD_MODE: &str = "WENLAN_TEST_RENDERER_CHILD_MODE";
+
+    #[test]
+    fn old_stages_go_and_everything_else_stays() {
+        let root = tempfile::tempdir().unwrap();
+        let left = new_stage(root.path()).unwrap().keep();
+        fs::write(left.join("rulesync"), b"copy").unwrap();
+        fs::create_dir(root.path().join("rulesync")).unwrap();
+        fs::write(root.path().join("rulesync-stage-note"), b"a file").unwrap();
+
+        assert_eq!(remove_old_stages(root.path()), 1);
+        assert!(!left.exists());
+        assert!(root.path().join("rulesync").exists());
+        assert!(root.path().join("rulesync-stage-note").exists());
+    }
 
     /// A renderer that never exits is stopped at the deadline and refused,
     /// so it can no longer hold the rules, and the call waiting on them.
