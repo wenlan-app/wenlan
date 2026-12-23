@@ -489,17 +489,22 @@ function samePreviewPageScope(
     && normalizedSpace(page.space) === space;
 }
 
-async function listAllRemotePages(
+/** The daemon's pages from `start` on, up to `count` of them (all by default). */
+async function listRemotePages(
   status: string,
   domain: string | null,
   headers?: Record<string, string>,
+  start = 0,
+  count = Infinity,
 ): Promise<Record<string, unknown>[]> {
   const pages: Record<string, unknown>[] = [];
   const seenIds = new Set<string>();
-  const batchSize = isTeamMemberMode() ? 200 : PAGE_BATCH_SIZE;
-  let offset = 0;
+  const maxBatch = isTeamMemberMode() ? 200 : PAGE_BATCH_SIZE;
+  let offset = start;
 
   while (true) {
+    const batchSize = Math.min(maxBatch, count - pages.length);
+    if (batchSize <= 0) return pages;
     const wire = await get(
       `/api/pages${qs({ status, domain, limit: batchSize, offset })}`,
       headers,
@@ -528,16 +533,20 @@ function downloadComplete(): boolean {
 async function listPagesVia(a: any, headers?: Record<string, string>): Promise<unknown> {
   const status = typeof a?.status === "string" ? a.status : "active";
   const domain = normalizedSpace(a?.domain);
-  const remote = await listAllRemotePages(status, domain, headers);
   const local = [...PREVIEW_AUTHORED_PAGES.values()].filter((page) => {
     const statusMatches = page.status === status;
     const domainMatches = !domain || page.domain === domain || page.space === domain;
     return statusMatches && domainMatches;
   });
-  const localIds = new Set(local.map((page) => page.id));
-  const combined = [...local, ...remote.filter((page) => !localIds.has(page.id))];
   const offset = typeof a?.offset === "number" ? a.offset : 0;
   const limit = typeof a?.limit === "number" ? a.limit : undefined;
+  // Only preview pages shift the daemon's paging. Without any, ask for just the
+  // wanted part: a caller reading a big library part by part would otherwise
+  // load all of it again for each part.
+  if (local.length === 0) return listRemotePages(status, domain, headers, offset, limit);
+  const remote = await listRemotePages(status, domain, headers);
+  const localIds = new Set(local.map((page) => page.id));
+  const combined = [...local, ...remote.filter((page) => !localIds.has(page.id))];
   return combined.slice(offset, limit === undefined ? undefined : offset + limit);
 }
 
@@ -996,7 +1005,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     }
     let title = generatedTitle ? generatedDraftTitle(content) : suppliedTitle;
     const space = normalizedSpace(draft.space);
-    const remotePages = await listAllRemotePages("active", space);
+    const remotePages = await listRemotePages("active", space);
     const activePages = [...PREVIEW_AUTHORED_PAGES.values(), ...remotePages];
     if (generatedTitle) {
       const occupiedTitles = new Set(activePages

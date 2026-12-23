@@ -6,6 +6,20 @@ import { liveInvoke } from "./live-invoke";
 describe("production browser adapter", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("reads only the asked part of a big library", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async (url: string) => {
+      const query = new URL(url, "http://localhost").searchParams;
+      const offset = Number(query.get("offset"));
+      const length = Math.min(Number(query.get("limit")), 1200 - offset);
+      return new Response(JSON.stringify({ pages: Array.from({ length }, (_, index) => ({ id: `page_${offset + index}` })) }));
+    });
+    vi.stubGlobal("fetch", fetch);
+    const part = await liveInvoke("list_pages", { status: "active", limit: 500, offset: 1000 }) as { id: string }[];
+    expect(part.map((page) => page.id)).toEqual(Array.from({ length: 200 }, (_, index) => `page_${1000 + index}`));
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("calls the daemon at the same origin", async () => {
     vi.stubGlobal("__WENLAN_WEB__", true);
     const fetch = vi.fn(async () => new Response(JSON.stringify({ background_ai_enabled: true })));
