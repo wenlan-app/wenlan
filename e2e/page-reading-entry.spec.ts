@@ -9,7 +9,7 @@ import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
 
 const TITLE = "Reading page";
 const SECOND = "Another page";
-const INTRO = `# ${TITLE}\n\n> This quoted passage stays readable.\n\n## Context\n\nA **bold phrase** and [guide](https://example.com/guide).\n\n\`\`\`js\nconst kept = 1;\nconst wide = [${"0, ".repeat(90)}];\nconst final = 3;\n\`\`\`\n\n`;
+const INTRO = `# ${TITLE}\n\n> This quoted passage stays readable.\n\n## Context\n\nA **bold phrase** and [guide](https://example.com/guide).\n\n\`\`\`js\nconst kept = 1;\nconst wide = [${"0, ".repeat(90)}];\nconst final = 3;\n\`\`\`\n\n| Name | Count |\n| --- | --- |\n| Apples | 3 |\n\n`;
 const SOURCE = INTRO + Array.from({ length: 80 }, (_, i) => `Paragraph ${i + 1}: Keep the reading position when returning to this page.\n`).join("\n");
 function note(id: string, title: string, content: string): Note {
   return { id, title, content, summary: null, entity_id: null, domain: "Wenlan", source_memory_ids: [], version: 7, status: "active", creation_kind: "authored", review_status: "confirmed", created_at: "2026-10-07T12:00:00Z", last_compiled: "2026-10-07T12:00:00Z", last_modified: "2026-10-07T12:00:00Z" };
@@ -84,6 +84,14 @@ test("clicking and composing move nothing, and typing lands at the clicked glyph
     await expect(editor).toBeFocused();
     await expectNothingMoved();
   }
+  // The editor knows where its rows are drawn: a margin it does not count, as
+  // the table's was, sends clicks below to the wrong row.
+  expect(await editor.evaluate(el => {
+    const { view } = (el as HTMLElement & { cmTile: { root: { view: import("@codemirror/view").EditorView } } }).cmTile.root;
+    const pos = view.state.doc.toString().indexOf("Paragraph 5:");
+    const line = view.domAtPos(pos).node.parentElement!.closest(".cm-line")!;
+    return Math.abs(line.getBoundingClientRect().top - view.documentTop - view.lineBlockAt(pos).top);
+  })).toBeLessThan(1);
   // End reaches the end of a code line wider than its box, and Home comes back.
   const box = editor.locator(".cm-md-code");
   await clickWord(page, editor, "wide");

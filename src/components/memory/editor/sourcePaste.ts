@@ -484,7 +484,7 @@ const theme = EditorView.theme({
     alignItems: "center",
     gap: "2px",
     width: "fit-content",
-    margin: "0.2rem 0 0.4rem",
+    padding: "0.2rem 0 0.4rem",
     fontFamily: "var(--mem-font-body)",
     fontSize: "13px",
     lineHeight: "1.4",

@@ -324,7 +324,10 @@ const markdownBlockTheme = EditorView.theme({
   },
   ".cm-md-table-wrap": {
     overflowX: "auto",
-    margin: "0.35rem 0 0.6rem",
+    // Space around it as borders: CodeMirror does not count margins, and a
+    // click below the table would land a row too low.
+    borderTop: "6px solid transparent",
+    borderBottom: "10px solid transparent",
     cursor: "text",
   },
   // Always show the sideways scrollbar, so a wide table or code block shows
@@ -381,8 +384,7 @@ const markdownBlockTheme = EditorView.theme({
   ".cm-md-table-link": {
     color: "var(--mem-link)",
   },
-  // The transparent borders are the space around the box, which CodeMirror
-  // measures; margins it would not. The radius makes up for their width.
+  // The transparent borders are the space around the box. The radius makes up for their width.
   ".cm-md-code": {
     boxSizing: "border-box",
     borderTop: "5px solid transparent",

@@ -130,8 +130,9 @@ export function pageLayersEditing(initial: PageLayersSettings | null): Extension
     EditorView.theme({
       ".cm-page-layer-fold": {
         display: "block",
-        margin: "12px 0",
-        padding: "0",
+        // Not margin, which CodeMirror does not count.
+        margin: "0",
+        padding: "12px 0",
         border: "none",
         background: "none",
         color: "var(--mem-text-tertiary)",

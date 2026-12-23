@@ -100,7 +100,7 @@ export function aiChangeMarks(initial: AiChangeMarkSettings | null): Extension {
         display: "flex",
         flexWrap: "wrap",
         gap: "2px 8px",
-        margin: "2px 0 10px",
+        padding: "2px 0 10px",
         color: "var(--mem-text-tertiary)",
         fontSize: "var(--mem-text-sm)",
         lineHeight: "1.6",
