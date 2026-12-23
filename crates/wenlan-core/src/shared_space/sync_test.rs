@@ -3574,11 +3574,17 @@ async fn a_version_file_lost_from_the_folder_is_written_again() {
         lines
     };
     let before = times(chosen.path());
-    remove_version_with(chosen.path(), "black tea");
-    remove_version_with(chosen.path(), "Fish.");
+    for (path, bytes) in folder_files(chosen.path()) {
+        let text = String::from_utf8_lossy(&bytes);
+        if text.contains("black tea") || text.contains("Fish.") {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
     tick().await;
     b.lib_sync(chosen.path(), Some(&me)).await.unwrap();
-    assert_eq!(times(chosen.path()), before);
+    let after = times(chosen.path());
+    assert_eq!(after.len(), 2, "the page and the memory");
+    assert!(after.iter().all(|ts| before.contains(ts)));
 }
 
 #[tokio::test]

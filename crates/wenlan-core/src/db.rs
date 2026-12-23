@@ -35916,6 +35916,15 @@ impl MemoryDB {
                 deleted_sources.push((source, source_id));
             }
             drop(rows);
+            for at in 0..deleted_sources.len() {
+                if deleted_sources[at].0 == "memory" {
+                    for id in Self::earlier_memory_ids(&conn, &deleted_sources[at].1).await? {
+                        deleted_sources.push(("memory".to_string(), id));
+                    }
+                }
+            }
+            deleted_sources.sort();
+            deleted_sources.dedup();
             Self::mark_pages_depending_on_memory_sources(&conn, &deleted_sources).await?;
             for (source, source_id) in &deleted_sources {
                 self.delete_by_source_id_in_transaction(&conn, source, source_id, true)
@@ -37661,6 +37670,7 @@ impl MemoryDB {
              FROM memories
              WHERE source = 'memory'
                AND pending_revision = 0
+               AND COALESCE(supersede_mode, '') <> 'evicted'
                AND {hidden_by_superseder} AND {held_filter}"
         );
         let mut params: Vec<libsql::Value> = Vec::new();
