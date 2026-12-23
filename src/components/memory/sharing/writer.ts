@@ -2,7 +2,7 @@
 import type { TFunction } from "i18next";
 import { isThePerson, isUnnamedAgent, KNOWN_CLIENT_NAMES, resolveAgentDisplayName, WENLAN_WORKER_IDS } from "../../../lib/agents";
 import { RULE_REMOVED_IN_APP, type AgentConnection, type SharedStatus } from "../../../lib/tauri";
-import { SHARED_WRITER } from "./teamPeople";
+import { isToolId, SHARED_WRITER } from "./teamPeople";
 
 export type Writer =
   | { kind: "you"; via: "app" | "file" | "unknown" }
@@ -34,8 +34,11 @@ const WENLAN_WRITERS = new Set([
 ]);
 const PERSON_ID = /^person:.+$/;
 
+// Any `wenlan-*` name is Wenlan's own job, whichever one it is. A team address never is: it is a member's AI tool.
 function isWenlanWriter(id: string): boolean {
-  return WENLAN_WRITERS.has(id) || (WENLAN_WORKER_IDS as readonly string[]).includes(id) || id.startsWith("origin-");
+  if (/@team[.-][A-Za-z0-9_-]+$/.test(id)) return false;
+  return WENLAN_WRITERS.has(id) || (WENLAN_WORKER_IDS as readonly string[]).includes(id)
+    || id.startsWith("origin-") || id.startsWith("wenlan-");
 }
 
 function members(context: WriterContext) {
@@ -77,6 +80,7 @@ function escapedToolWriter(rawName: string, context: WriterContext, named = true
   // A team ending wins over the name, so a member's id is never printed as a tool's name.
   const teamTool = teamToolWriter(name, context, named);
   if (teamTool) return teamTool;
+  if (isToolId(name)) return { kind: "tool", id: name, name: context.t("sharing.anAiTool") };
   // `tool:<name>` is a tool that called itself that, even "you" or "the terminal": an AI tool, name in quotes (UX-SKILL-14).
   return { kind: "tool", id: name, name: context.t("sharing.selfNamedAi", { name }) };
 }
@@ -106,6 +110,7 @@ function aiToolWriter(rawId: string, context: WriterContext, named = true): Writ
   if (id.startsWith("tool:")) return escapedToolWriter(id.slice(5), context, named);
   const teamWriter = teamToolWriter(id, context, named);
   if (teamWriter) return teamWriter;
+  if (isWenlanWriter(id)) return { kind: "wenlan" };
   const ownerWriter = ownerAiWriter(context);
   if (ownerWriter) return ownerWriter;
   if (PERSON_ID.test(id)) return { kind: "unnamed" };
@@ -138,6 +143,9 @@ export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
   const editedBy = raw.edited_by?.trim() ?? "";
   const agent = raw.agent?.trim() ?? "";
   if (!editedBy) return { kind: "unnamed" };
+  // A team ending on the agent wins over the kind of change, a Wenlan job's included: it is that member's AI tool.
+  const teamTool = teamToolWriter(agent, context, false);
+  if (teamTool) return teamTool;
   if (PERSON_WRITERS.has(editedBy)) {
     const via = editedBy === "fs_edit" ? "file" :
       ["manual_edit", "person_create", "revision_accept", "publish"].includes(editedBy) ? "app" : "unknown";
@@ -161,8 +169,6 @@ export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
     if (!agent) return { kind: "unnamed" };
     if (agent.startsWith("tool:")) return escapedToolWriter(agent.slice(5), context, false);
     if (isWenlanWriter(agent)) return { kind: "wenlan" };
-    const teamTool = teamToolWriter(agent, context, false);
-    if (teamTool) return teamTool;
     const ownerTool = ownerAiWriter(context);
     if (ownerTool) return ownerTool;
     return toolWriter(agent, context);

@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { TFunction } from "i18next";
 import { i18n } from "../../../i18n";
 import type { SharedStatus } from "../../../lib/tauri";
+import { setExperiment } from "../../../lib/experiments";
 import { historyItemLabel, historyItemQuote, historyRows } from "./historyItems";
 
 const tFor = (lng: "en" | "zh-Hans" | "zh-Hant") => i18n.getFixedT(lng) as unknown as TFunction;
+
+afterEach(() => setExperiment("new-sidebar", false));
 
 describe("UX-WHO-2 a change the person asked for shows who made it and their words", () => {
   const item = {
@@ -56,7 +59,16 @@ describe("an archive or a restore says who did it, or reads whole without a name
   const row = (kind: "archived" | "restored", edited_by: string | null) =>
     ({ kind, at: 1_700_000_000, version: 3, edited_by });
 
-  it("says a teammate, you, or an AI tool", () => {
+  it("names a member, you, or an AI tool, with the new sidebar off as on main", () => {
+    expect(historyItemLabel(tFor("en"), row("archived", "shared_person:amy"), shares)).toBe("Amy archived this page");
+    expect(historyItemLabel(tFor("en"), row("restored", "manual_edit"), shares)).toBe("You restored this page");
+    expect(historyItemLabel(tFor("zh-Hant"), row("archived", "manual_edit"), shares)).toBe("你封存了這個頁面");
+    expect(historyItemLabel(tFor("zh-Hans"), row("restored", "shared_person:amy"), shares)).toBe("Amy恢复了这个页面");
+    expect(historyItemLabel(tFor("en"), row("archived", "ai:claude-code"))).toBe("Claude Code archived this page");
+  });
+
+  it("says a teammate, you, or an AI tool with the new sidebar on", () => {
+    setExperiment("new-sidebar", true);
     expect(historyItemLabel(tFor("en"), row("archived", "shared_person:amy"), shares)).toBe("a teammate archived this page");
     expect(historyItemLabel(tFor("en"), row("restored", "manual_edit"), shares)).toBe("You restored this page");
     expect(historyItemLabel(tFor("zh-Hant"), row("archived", "manual_edit"), shares)).toBe("你封存了這個頁面");
@@ -96,7 +108,8 @@ describe("UX-SKILL-14 a saved rule's history says where the ask came from", () =
   });
 });
 
-describe("a teammate's version in the history rows reads as a teammate", () => {
+describe("with the new sidebar on, a teammate's version in the history rows reads as a teammate", () => {
+  beforeEach(() => setExperiment("new-sidebar", true));
   const shares = [{
     kind: "space", target: "Product", folder: "", member_id: "me", member_name: "Lu",
     members: [{ id: "me", name: "Lu" }, { id: "amy", name: "Amy" }],
@@ -122,6 +135,23 @@ describe("a teammate's version in the history rows reads as a teammate", () => {
       expect(historyItemLabel(tFor("en"), { kind: "restored", at: 1, version: 3, edited_by }, shares), edited_by).toMatch(/^a teammate/);
       expect(historyItemLabel(tFor("en"), { kind: "restored", at: 1, version: 3, edited_by }), edited_by).toBe("This page was restored");
       expect(historyItemLabel(tFor("en"), { kind: "archived", at: 1, version: 3, edited_by }), edited_by).toBe("This page was archived");
+    }
+  });
+
+  it("never reads another member's AI tool as yours, even one that calls itself you", () => {
+    for (const kind of ["archived", "restored"] as const) {
+      const label = historyItemLabel(tFor("en"), { kind, at: 1, version: 3, edited_by: "ai:you@team.amy" }, shares);
+      expect(label).toBe(`a teammate's AI tool ${kind} this page`);
+    }
+    // Your own tool through the team server is still yours.
+    expect(historyItemLabel(tFor("en"), { kind: "archived", at: 1, version: 3, edited_by: "ai:claude-code@team.me" }, shares)).toBe("Your AI tool archived this page");
+  });
+
+  it("never prints a raw id for an archive or restore by a tool nothing names", () => {
+    for (const edited_by of ["ai:123456", "ai:123456@team.gone"]) {
+      const label = historyItemLabel(tFor("en"), { kind: "archived", at: 1, version: 3, edited_by }, shares);
+      expect(label, edited_by).not.toContain("123456");
+      expect(label, edited_by).not.toContain("gone");
     }
   });
 

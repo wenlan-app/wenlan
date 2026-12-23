@@ -20,6 +20,21 @@ describe("latestPageChange", () => {
     expect(latestPageChange(undefined, t)).toBeNull();
   });
 
+  it("passes over an edit of the page's file made outside Wenlan: it is not a look, so it hides no change before it", () => {
+    const outside = own(3, { edited_by: "fs_edit" });
+    const shares = [{ kind: "space", target: "Work", folder: "", member_id: "me", member_name: "Dee", members: [{ id: "me", name: "Dee" }] }] as unknown as SharedStatus[];
+    expect(latestPageChange(revisions([outside, edit(2)]), t)).toMatchObject({ item: { version: 2 }, name: "Claude Code" });
+    expect(latestPageChange(revisions([outside, own(2, { edited_by: "shared_person:ben" })]), t, shares)).toMatchObject({ item: { version: 2 }, name: "a teammate" });
+    // Your own save in Wenlan before it still counts as a look.
+    expect(latestPageChange(revisions([outside, own(2), edit(1)]), t)).toBeNull();
+  });
+
+  it("takes the latest change by version, not by time: two computers' clocks can disagree", () => {
+    const before = edit(2, { at: 2000 });
+    expect(latestPageChange(revisions([before, own(3, { at: 1000 })], [], 3), t)).toBeNull();
+    expect(latestPageChange(revisions([before, edit(3, { at: 1000, agent: "codex" })], [], 3), t)).toMatchObject({ item: { version: 3 } });
+  });
+
   it("counts only a writer known to write text: a rename, a link rewrite, a citation run, an unknown writer and a refresh that left the text as it was are skipped", () => {
     const skipped = [
       edit(7, { edited_by: "title_rename", agent: null }),

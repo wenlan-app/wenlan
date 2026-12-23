@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../lib/tauri", async (original) => ({
   ...(await original<typeof import("../../../lib/tauri")>()),
@@ -14,6 +14,7 @@ import { getPageRevisions, listRecentChanges, updatePage, type SharedStatus } fr
 import { i18n } from "../../../i18n";
 import { SpaceRecentChanges, changeWho } from "./SpaceRecentChanges";
 import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
+import { setExperiment } from "../../../lib/experiments";
 
 const shares = [{
   kind: "space", target: "Product", folder: "", host: "https://team.example.com", read_only: false, hosted: false,
@@ -59,8 +60,8 @@ describe("recent changes on a shared Space", () => {
 
   it("names who changed which page and how many sentences, newest first", async () => {
     renderChanges();
-    expect(await screen.findByText("a teammate changed Roadmap")).toBeInTheDocument();
-    expect(screen.getByText("a teammate's AI tool added Pricing")).toBeInTheDocument();
+    expect(await screen.findByText("Amy changed Roadmap")).toBeInTheDocument();
+    expect(screen.getByText("Bo's AI tool added Pricing")).toBeInTheDocument();
     expect(screen.getByText("You changed Notes")).toBeInTheDocument();
     expect(screen.getByText(/^3 sentences · /)).toBeInTheDocument();
     expect(screen.getByText(/^New page · /)).toBeInTheDocument();
@@ -69,7 +70,7 @@ describe("recent changes on a shared Space", () => {
 
   it("opens the change and puts the earlier text back as this person's edit", async () => {
     renderChanges();
-    fireEvent.click(await screen.findByText("a teammate changed Roadmap"));
+    fireEvent.click(await screen.findByText("Amy changed Roadmap"));
     fireEvent.click(await screen.findByRole("button", { name: "Put back the earlier text" }));
     await waitFor(() => expect(updatePage).toHaveBeenCalledWith(expect.objectContaining({
       id: "p1", content: "Ship in June.", expectedVersion: 4, callerId: "wenlan-app",
@@ -80,14 +81,14 @@ describe("recent changes on a shared Space", () => {
   it("says so when the page changed again before the text could go back", async () => {
     vi.mocked(updatePage).mockResolvedValue({ outcome: "conflict", message: "version moved" });
     renderChanges();
-    fireEvent.click(await screen.findByText("a teammate changed Roadmap"));
+    fireEvent.click(await screen.findByText("Amy changed Roadmap"));
     fireEvent.click(await screen.findByRole("button", { name: "Put back the earlier text" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't put it back");
   });
 
   it("a team member who can edit the Space puts the earlier text back through the same save", async () => {
     renderChanges("write");
-    fireEvent.click(await screen.findByText("a teammate changed Roadmap"));
+    fireEvent.click(await screen.findByText("Amy changed Roadmap"));
     fireEvent.click(await screen.findByRole("button", { name: "Put back the earlier text" }));
     await waitFor(() => expect(updatePage).toHaveBeenCalledWith(expect.objectContaining({
       id: "p1", content: "Ship in June.", expectedVersion: 4,
@@ -96,7 +97,7 @@ describe("recent changes on a shared Space", () => {
 
   it("a team member who only reads the Space sees the change with no put back", async () => {
     renderChanges("read");
-    fireEvent.click(await screen.findByText("a teammate changed Roadmap"));
+    fireEvent.click(await screen.findByText("Amy changed Roadmap"));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Put back the earlier text" })).toBeNull();
     expect(updatePage).not.toHaveBeenCalled();
@@ -116,7 +117,7 @@ describe("recent changes on a shared Space", () => {
       { page_id: "p6", title: "Notes", change_kind: "archived", changed_at_ms: Date.now() - 180_000, edited_by: null },
     ]);
     renderChanges();
-    expect(await screen.findByText("a teammate archived Roadmap")).toBeInTheDocument();
+    expect(await screen.findByText("Amy archived Roadmap")).toBeInTheDocument();
     expect(screen.getByText("You restored Pricing")).toBeInTheDocument();
     expect(screen.getByText("Notes was archived")).toBeInTheDocument();
     expect(screen.queryByText(/New page/)).not.toBeInTheDocument();
@@ -127,5 +128,40 @@ describe("recent changes on a shared Space", () => {
     const { container } = renderChanges();
     await waitFor(() => expect(listRecentChanges).toHaveBeenCalled());
     expect(container).toBeEmptyDOMElement();
+  });
+});
+
+describe("recent changes on a shared Space with the new sidebar on", () => {
+  beforeEach(() => setExperiment("new-sidebar", true));
+  afterEach(() => setExperiment("new-sidebar", false));
+
+  it("says a teammate, and not who, for a member's change", async () => {
+    renderChanges();
+    expect(await screen.findByText("a teammate changed Roadmap")).toBeInTheDocument();
+    expect(screen.getByText("a teammate's AI tool added Pricing")).toBeInTheDocument();
+    expect(screen.getByText("You changed Notes")).toBeInTheDocument();
+  });
+
+  it("calls a tool yours only when it is, whatever another member's team address says", () => {
+    const t = i18n.getFixedT("en");
+    for (const editedBy of ["agent_create", "agent_refresh", "person_asked"]) {
+      expect(changeWho(editedBy, shares, t, "you@team.ben"), editedBy).toBe("a teammate's AI tool");
+    }
+    expect(changeWho("ai:codex@team.bo", shares, t)).toBe("a teammate's AI tool");
+    expect(changeWho("agent_refresh", shares, t, "you@team.me")).toBe("Your AI tool");
+    expect(changeWho("agent_refresh", shares, t, "codex")).toBe("Your AI tool");
+    // A member's change is not yours while the member list is still loading.
+    expect(changeWho("shared_ai:bo", undefined, t)).toBe("a teammate's AI tool");
+    expect(changeWho("shared_person:amy", undefined, t)).toBe("a teammate");
+    expect(changeWho("create", shares, t)).toBe("Wenlan");
+  });
+
+  it("reads Wenlan's own jobs as Wenlan, never as your AI tool", () => {
+    for (const agent of ["wenlan-skills", "wenlan-setup", "wenlan-anything"]) {
+      for (const editedBy of ["agent_create", "agent_refresh"]) {
+        expect(changeWho(editedBy, shares, i18n.t.bind(i18n), agent), `${editedBy}/${agent}`).toBe("Wenlan");
+      }
+    }
+    expect(changeWho("migration_87", shares, i18n.t.bind(i18n), "wenlan-skills")).toBe("Wenlan");
   });
 });

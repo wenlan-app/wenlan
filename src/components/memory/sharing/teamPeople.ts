@@ -4,6 +4,7 @@
 // the desktop app and the personal web app.
 import type { TFunction } from "i18next";
 import { agentDisplayName } from "../../../lib/tauri";
+import { newSidebarShown } from "../../../web/team";
 
 export interface TeamPerson {
   id: string;
@@ -43,12 +44,6 @@ function personAi(t: TFunction, person: TeamPerson): string {
   return person.id === me ? t("team.changes.yourAi") : t("sharing.memberAi", { name: person.name });
 }
 
-/** A teammate's version reads as "a teammate" (or their AI tool), by no name; only the member signed in here reads as themselves. */
-function teammate(t: TFunction, person: TeamPerson, ai: boolean): string {
-  if (person.id === me) return ai ? t("team.changes.yourAi") : t("sharing.you", { name: person.name });
-  return t(ai ? "sharing.aTeammatesAi" : "sharing.aTeammate");
-}
-
 const owner = () => [...people.values()].find((person) => person.owner);
 
 /**
@@ -62,10 +57,10 @@ export function teamWriter(editedBy: string | null | undefined, t: TFunction): s
     const found = owner();
     return found ? personName(t, found) : null;
   }
-  const found = SHARED_WRITER.exec(editedBy);
+  const found = /^(shared_person|shared_ai):([A-Za-z0-9_-]+)$/.exec(editedBy);
   const person = found ? people.get(found[2]) : undefined;
   if (!found || !person) return null;
-  return teammate(t, person, found[1] === "ai");
+  return found[1] === "shared_ai" ? personAi(t, person) : personName(t, person);
 }
 
 /**
@@ -79,17 +74,17 @@ export function teamWriter(editedBy: string | null | undefined, t: TFunction): s
  */
 export function teamAiWriter(t: TFunction, editedBy: string | null | undefined, agent?: string | null): string | null {
   if (!me || !editedBy || OWNER_WRITERS.has(editedBy) || WENLAN_WRITERS.has(editedBy)) return null;
-  // Wenlan's own migration and skills work is not the owner's AI tool.
-  if (/^migration_\d+$/.test(editedBy) || agent?.trim() === "wenlan-skills") return null;
-  if (/^shared[_-](person|ai):/.test(editedBy)) return null;
+  if (/^(shared_person|shared_ai):/.test(editedBy)) return null;
   // A page an internal caller made without naming anyone: Wenlan's own work.
   if (editedBy === "create") return t("team.changes.wenlan");
   const tool = editedBy.startsWith("ai:") ? editedBy.slice(3) : agent;
   const team = tool ? /@team\.([A-Za-z0-9_-]+)$/.exec(tool.trim()) : null;
   const person = team ? people.get(team[1]) : owner();
-  if (!person) return null;
-  return team ? teammate(t, person, true) : personAi(t, person);
+  return person ? personAi(t, person) : null;
 }
+
+/** A number, a uuid or a run of hex, as a tool's whole name or after `tool:`, is an id: no name to print. */
+export const isToolId = (name: string) => /^(tool:)?(\d+|[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}|(?=[a-f]*\d)[0-9a-f]{8,})$/i.test(name);
 
 /**
  * An AI tool's name as a change shows it. A member's AI tool connected
@@ -100,9 +95,10 @@ export function teamAiWriter(t: TFunction, editedBy: string | null | undefined, 
 export function writerAgentName(t: TFunction, agent: string | null | undefined): string | null {
   const name = agent?.trim();
   const team = name ? /^(.+)@team\.([A-Za-z0-9_-]+)$/.exec(name) : null;
-  // An AI change is never "You": a tool that calls itself that has no name to print.
-  if ((team?.[1] ?? name)?.toLowerCase() === "you") return null;
+  // With the new sidebar shown, an AI change is never "You", nor an id: neither is a name to print.
+  const tool = team?.[1] ?? name ?? "";
+  if (newSidebarShown() && (/^you$/i.test(tool) || isToolId(tool))) return null;
   if (!team) return agentDisplayName(name);
   const person = people.get(team[2]);
-  return person ? teammate(t, person, true) : agentDisplayName(team[1]);
+  return person ? personAi(t, person) : agentDisplayName(team[1]);
 }

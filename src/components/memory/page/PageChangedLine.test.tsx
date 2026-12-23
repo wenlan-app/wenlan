@@ -3,7 +3,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { markPageShown, readLastLooked } from "../../../lib/lastLooked";
+import { markPageShown, pageLastShown } from "../../../lib/lastLooked";
 import type { PageHistoryItem } from "../../../lib/tauri";
 import { PageChangedLine } from "./PageChangedLine";
 
@@ -12,14 +12,17 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
   getPageRevisions: vi.fn(async () => ({ page_id: "p", current_version: 2, user_edited: false, entries: [], history: [] })),
 }));
 
+// Midday, so "today" never crosses midnight; only Date is faked, so RTL's timers stay real.
+vi.useFakeTimers({ toFake: ["Date"] });
+vi.setSystemTime(new Date(2026, 5, 15, 12, 0, 0));
 const NOW = Math.floor(Date.now() / 1000);
 const aiEdit = (version: number, over: Partial<PageHistoryItem> = {}): PageHistoryItem => ({ kind: "ai_edit", at: NOW - 100 + version, version, edited_by: "agent_refresh", agent: "codex", changed_sentences: 1, ...over });
 const ownEdit: PageHistoryItem = { kind: "person_edit", at: NOW - 97, version: 3, edited_by: "manual_edit", agent: "", changed_sentences: 1 };
 const revisions = (history: PageHistoryItem[]) => ({ page_id: "p", current_version: history[0].version ?? 0, user_edited: false, entries: [], history });
 let client: QueryClient;
-const line = (history: PageHistoryItem[], version = history[0].version ?? 0) => (
+const line = (history: PageHistoryItem[], version = history[0].version ?? 0, since?: number) => (
   <QueryClientProvider client={client}>
-    <PageChangedLine pageId="p" revisions={revisions(history)} version={version} />
+    <PageChangedLine pageId="p" revisions={revisions(history)} version={version} since={since} />
   </QueryClientProvider>
 );
 
@@ -38,14 +41,14 @@ describe("PageChangedLine", () => {
     expect(screen.getByText(/^Changed 3d ago by ChatGPT \/ Codex/)).toBeVisible();
   });
 
-  it("is a fact about the page: showing it records nothing, and the page opened again shows it again", () => {
+  it("says only what changed since the version last shown, and records nothing itself", () => {
     markPageShown("private", "p", 1);
-    const { unmount } = render(line([aiEdit(2)]));
-    expect(readLastLooked("private").pages).toEqual([["p", 1]]);
-    unmount();
-    markPageShown("private", "p", 2);
-    render(line([aiEdit(2)]));
+    const { unmount } = render(line([aiEdit(2)], 2, 1));
     expect(screen.getByText(/^Changed today by/)).toBeVisible();
+    expect(pageLastShown("private", "p")).toBe(1);
+    unmount();
+    render(line([aiEdit(2)], 2, 2));
+    expect(screen.queryByText(/^Changed/)).toBeNull();
   });
 
   it("is the latest change up to the version on screen, not a newer row of the history", () => {

@@ -7,19 +7,21 @@ import { relativeTime } from "../../../lib/relativeTime";
 import { latestPageChange } from "./latestPageChange";
 import { HistoryChangeDialog } from "./HistoryChangeDialog";
 
-/** Who last changed the page's text, when it was someone else: a fact about the page, which reading does not clear. */
-export function PageChangedLine({ pageId, revisions, version, shares }: {
+/** Who last changed the page's text, when it was someone else and the last visit did not show that change. */
+export function PageChangedLine({ pageId, revisions, version, since, shares }: {
   pageId: string;
   revisions: Awaited<ReturnType<typeof getPageRevisions>> | undefined;
   /** The version on screen: no line while the history is behind it, and a change newer than it is not announced. */
   version: number;
+  /** The version the last visit showed, if there was one: a change up to it has been seen, as in the sidebar. */
+  since?: number;
   shares?: readonly SharedStatus[];
 }) {
   const { t, i18n } = useTranslation();
   const [opened, setOpened] = useState<number | null>(null);
   const queryClient = useQueryClient();
   const change = latestPageChange(revisions, t, shares, version);
-  if (!change) return null;
+  if (!change || (since !== undefined && change.item.version <= since)) return null;
   const { item, name } = change;
   const today = new Date(item.at * 1000).toDateString() === new Date().toDateString();
   return <>

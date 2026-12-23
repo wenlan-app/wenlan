@@ -139,6 +139,18 @@ describe("resolveWriter", () => {
     }
   });
 
+  it("reads a tool name that is only an id as an AI tool, never printing the id", () => {
+    for (const id of ["123456", "3f2b9c1e-8a4d-4f0e-9b7a-2c6d5e4f3a21", "9F8E7D6C5B4A"]) {
+      for (const raw of [{ edited_by: `tool:${id}` }, { edited_by: "rule_save", agent: `tool:${id}` }, { edited_by: `ai:tool:${id}` }, { agent_name: `tool:${id}` }]) {
+        expect(resolveWriter(raw, context), JSON.stringify(raw)).toMatchObject({ kind: "tool", name: "an AI tool" });
+      }
+    }
+    // A word spelled in hex letters, or a name with a number in it, is still a name.
+    for (const name of ["deadbeef", "gpt4"]) {
+      expect(resolveWriter({ edited_by: `tool:${name}` }, context)).toMatchObject({ name: `an AI tool that calls itself “${name}”` });
+    }
+  });
+
   it("names a writer only when it is clear who it was", () => {
     expect(resolveWriter({ edited_by: "agent_refresh", agent: "claude-code" }, context)).toMatchObject({ kind: "tool", name: "Claude Code" });
     expect(resolveWriter({ agent_name: "Claude-Code" }, context)).toMatchObject({ kind: "tool", name: "Claude Code" });
@@ -160,6 +172,27 @@ describe("resolveWriter", () => {
     expect(resolveWriter({ edited_by: "agent_create", agent: "wenlan-skills" }, { ...context, ownerId: "ben2" })).toEqual({ kind: "wenlan" });
     expect(resolveWriter({ edited_by: "re_distill", agent: "wenlan" }, context)).toEqual({ kind: "wenlan" });
     expect(resolveWriter({ edited_by: "re_distill", agent: "codex" }, context)).toMatchObject({ kind: "tool", name: "ChatGPT / Codex" });
+  });
+
+  it("reads any wenlan-* job as Wenlan, however it is recorded", () => {
+    for (const agent of ["wenlan-skills", "wenlan-setup", "wenlan-anything"]) {
+      for (const edited_by of ["agent_create", "agent_refresh", "person_asked", "own_device_ai"]) {
+        expect(resolveWriter({ edited_by, agent }, context), `${edited_by}/${agent}`).toEqual({ kind: "wenlan" });
+        expect(resolveWriter({ edited_by, agent }, { ...context, ownerId: "ben2" }), `${edited_by}/${agent} owner`).toEqual({ kind: "wenlan" });
+      }
+      expect(resolveWriter({ edited_by: `ai:${agent}` }, context), `ai:${agent}`).toEqual({ kind: "wenlan" });
+      expect(resolveWriter({ edited_by: `ai:${agent}` }, { ...context, ownerId: "ben2" }), `ai:${agent} owner`).toEqual({ kind: "wenlan" });
+      expect(resolveWriter({ agent_name: agent }, context), agent).toEqual({ kind: "wenlan" });
+    }
+  });
+
+  it("reads a team address as that member's AI tool, even under a name like Wenlan's", () => {
+    for (const edited_by of ["agent_create", "agent_refresh", "person_asked", "own_device_ai", "distill", "re_distill"]) {
+      expect(resolveWriter({ edited_by, agent: "wenlan-test@team.ben2" }, context), edited_by).toMatchObject({ kind: "tool", name: "a teammate's AI tool" });
+    }
+    for (const agent_name of ["wenlan-test@team.ben2", "wenlan-test@team-ben2"]) {
+      expect(resolveWriter({ agent_name }, context), agent_name).toMatchObject({ kind: "tool", name: "Ben's AI tool" });
+    }
   });
 
   it("does not read a restore as the person, but keeps accepting, publishing and creating as theirs", () => {

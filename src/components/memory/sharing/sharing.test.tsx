@@ -7,6 +7,7 @@ import type { PageChangelogEntry, SharedStatus } from "../../../lib/tauri";
 import { historyItemLabel } from "../page/historyItems";
 import { ConcurrentEditLine, markConcurrentEditSeen, unseenConcurrentEdit } from "./ConcurrentEditLine";
 import { cloudName, revealFolderLabel, shortFolder } from "./sharing";
+import { setExperiment } from "../../../lib/experiments";
 
 const t = i18n.t.bind(i18n);
 
@@ -58,6 +59,19 @@ describe("cloudName", () => {
 });
 
 describe("historyItemLabel", () => {
+  it("names the member behind a change taken from a shared folder, with the new sidebar off as on main", () => {
+    const item = { kind: "person_edit" as const, at: 1, version: 4, edited_by: "shared_person:yl" };
+    expect(historyItemLabel(t, item, shares)).toBe("Yiling");
+    expect(historyItemLabel(t, { ...item, edited_by: "shared_ai:yl" }, shares)).toBe("Yiling's AI tool");
+    // Without the shares it falls back to the plain writer label.
+    expect(historyItemLabel(t, item)).toBe(t("revisionLabel.writer.other"));
+  });
+});
+
+describe("historyItemLabel with the new sidebar on", () => {
+  beforeEach(() => setExperiment("new-sidebar", true));
+  afterEach(() => setExperiment("new-sidebar", false));
+
   it("calls the member behind a change taken from a shared folder a teammate", () => {
     const item = { kind: "person_edit" as const, at: 1, version: 4, edited_by: "shared_person:yl" };
     expect(historyItemLabel(t, item, shares)).toBe("a teammate");

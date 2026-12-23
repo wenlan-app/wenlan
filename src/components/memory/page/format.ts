@@ -2,7 +2,8 @@
 // Shared display helpers for the page-detail subcomponents.
 import type { TFunction } from "i18next";
 import { agentDisplayName, RULE_REMOVED_IN_APP, SAVED_FROM_TERMINAL, type MemoryItem, type PageChangelogEntry } from "../../../lib/tauri";
-import { writerAgentName } from "../sharing/teamPeople";
+import { isToolId, writerAgentName } from "../sharing/teamPeople";
+import { newSidebarShown } from "../../../web/team";
 
 export function prettyAgent(name: string | null | undefined): string {
   return agentDisplayName(name) ?? "unknown agent";
@@ -48,7 +49,7 @@ function ruleSaveLabel(t: TFunction, agent: string | null | undefined, removed: 
   // quotes and as it gave it: never the terminal, the person or the app.
   if (from.startsWith(SELF_NAMED_TOOL_PREFIX)) {
     const called = from.slice(SELF_NAMED_TOOL_PREFIX.length).trim();
-    if (!called) return t(removed ? "revisionLabel.writer.ruleRemoved" : "revisionLabel.writer.ruleSaved");
+    if (!called || (newSidebarShown() && isToolId(called))) return t(removed ? "revisionLabel.writer.ruleRemoved" : "revisionLabel.writer.ruleSaved");
     return t(removed ? "revisionLabel.writer.ruleRemovedSelfNamed" : "revisionLabel.writer.ruleSavedSelfNamed", { name: called });
   }
   const name = writerAgentName(t, from);
