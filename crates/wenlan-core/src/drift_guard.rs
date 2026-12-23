@@ -11564,6 +11564,113 @@ fn page_insert_kind_guard_counts_only_structural_braces() {
     }
 }
 
+// ── Teeth: every production `INSERT INTO pages` first clears what an earlier page left ──
+
+/// Each production `INSERT INTO pages` site, as `path: columns`, that has no
+/// `clear_on(` call earlier in the same function. A page row written without
+/// it would take over the versions, sentence proposals and search pieces an
+/// earlier page left under the same id.
+fn page_insert_sites_without_clear_on(path: &str, source: &str) -> Vec<String> {
+    let production = strip_cfg_test_items(source);
+    let collapsed = production.split_whitespace().collect::<Vec<_>>().join(" ");
+    let upper = collapsed.to_ascii_uppercase();
+    let mut sites = Vec::new();
+    let mut cursor = 0usize;
+    while let Some(found) = upper[cursor..].find("INTO PAGES") {
+        let start = cursor + found;
+        cursor = start + "INTO PAGES".len();
+        let after = &collapsed[cursor..];
+        if after.starts_with(|c: char| c.is_alphanumeric() || c == '_') {
+            continue;
+        }
+        if !insert_keyword_precedes(&upper[..start]) {
+            continue;
+        }
+        let function_start = collapsed[..start].rfind(" fn ").unwrap_or(0);
+        if collapsed[function_start..start].contains("clear_on(") {
+            continue;
+        }
+        let columns = after
+            .find('(')
+            .and_then(|open| {
+                after[open..]
+                    .find(')')
+                    .map(|close| normalized_column_list(&after[open + 1..open + close]))
+            })
+            .unwrap_or_default();
+        sites.push(format!("{path}: {columns}"));
+    }
+    sites
+}
+
+/// Production page inserts that never land on an id an earlier page used.
+/// Pinned by exact column list, so a new writer is not covered by accident.
+const PAGE_INSERTS_THAT_NEVER_REUSE_AN_ID: &[&str] = &[
+    // Migration 46 copies the existing rows into the rebuilt table.
+    PRE_KIND_SCHEMA_REBUILD,
+    // Entity pages: every caller mints the id with crate::pages::new_page_id().
+    concat!(
+        "crates/wenlan-core/src/db.rs: ",
+        "id, title, summary, content, kind, entity_type, confidence, entity_confirmed, ",
+        "embedding, space, workspace, source_memory_ids, version, status, created_at, ",
+        "last_compiled, last_modified, creation_kind, review_status, aliases, source_agent, ",
+        "entity_created_at, entity_updated_at, incarnation"
+    ),
+    // Migrations 92 and 113 add entity pages, each under crate::pages::new_page_id().
+    ENTITY_PAGE_MIGRATION_INSERT,
+    ENTITY_PAGE_MIGRATION_INSERT,
+];
+
+const ENTITY_PAGE_MIGRATION_INSERT: &str = concat!(
+    "crates/wenlan-core/src/db.rs: ",
+    "id, title, summary, content, kind, entity_type, confidence, entity_confirmed, ",
+    "embedding, space, workspace, source_memory_ids, version, status, created_at, ",
+    "last_compiled, last_modified, creation_kind, review_status"
+);
+
+#[test]
+fn every_production_page_insert_clears_what_an_earlier_page_left() {
+    let root = repo_root();
+    let mut sites = Vec::new();
+    for path in git_ls_files(&root, "*.rs").into_iter().filter(|path| {
+        path.starts_with("crates/")
+            && path.contains("/src/")
+            && path != "crates/wenlan-core/src/drift_guard.rs"
+            && !is_test_only_module(path)
+    }) {
+        let source = std::fs::read_to_string(root.join(&path)).expect("read Rust source");
+        sites.extend(page_insert_sites_without_clear_on(&path, &source));
+    }
+    assert_eq!(
+        sites, PAGE_INSERTS_THAT_NEVER_REUSE_AN_ID,
+        "a production INSERT INTO pages writes a page row without first calling \
+         page_reuse::clear_on in the same function, so the new page would show the \
+         versions and sentence proposals an earlier page left under its id. Call it \
+         (or go through insert_page_with_kind), or, when the id is always new, pin the \
+         site here with the reason"
+    );
+}
+
+#[test]
+fn page_insert_clear_on_guard_sees_a_missing_call() {
+    let path = "crates/wenlan-core/src/somewhere.rs";
+    let without = "async fn make(tx: &Tx) { tx.execute(\"INSERT INTO pages (id, kind) VALUES (?1, ?2)\", ()); }";
+    assert_eq!(
+        page_insert_sites_without_clear_on(path, without),
+        ["crates/wenlan-core/src/somewhere.rs: id, kind"]
+    );
+    let with = "async fn make(tx: &Tx) { page_reuse::clear_on(tx, id).await?; \
+                tx.execute(\"INSERT OR REPLACE INTO pages (id, kind) VALUES (?1, ?2)\", ()); }";
+    assert!(page_insert_clear_on_guard_empty(path, with));
+    let elsewhere = "async fn other(tx: &Tx) { page_reuse::clear_on(tx, id).await?; } \
+                     async fn make(tx: &Tx) { tx.execute(\"INSERT INTO pages (id, kind) VALUES (?1, ?2)\", ()); }";
+    assert!(!page_insert_clear_on_guard_empty(path, elsewhere));
+}
+
+fn page_insert_clear_on_guard_empty(path: &str, source: &str) -> bool {
+    page_insert_sites_without_clear_on(path, source).is_empty()
+}
+
 // ── Teeth #16: no production read routes on a non-`entity` page kind ──
 
 /// `pages.kind` values a production read may not discriminate on.

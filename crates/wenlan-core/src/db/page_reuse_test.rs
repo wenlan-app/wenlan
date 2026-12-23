@@ -297,3 +297,42 @@ async fn an_older_note_about_an_earlier_page_shows_nothing_of_the_page_that_took
         vec![("src_taken".to_string(), None)]
     );
 }
+
+#[tokio::test]
+async fn a_draft_created_at_an_id_an_earlier_page_left_starts_with_nothing_of_it() {
+    let (db, _dir) = test_db().await;
+    let id = "page_3f2a1c4e-8b7d-4e6f-9a1b-2c3d4e5f6a7b";
+    file_page(&db, "src_reader", "Reader", "Reader one.").await;
+    earlier_page(&db, id, "Gone", "src_reader").await;
+    db.delete_page(id).await.unwrap();
+    let chunk = format!(
+        "INSERT INTO page_chunks (page_id, page_version, chunk_index, content) \
+         VALUES ('{id}', 1, 0, 'Old one.')"
+    );
+    db.conn.lock().await.execute(&chunk, ()).await.unwrap();
+
+    db.create_page_draft_with_id(id, "Draft", &format!("Draft one. {SHARED}"), None, None)
+        .await
+        .unwrap();
+
+    assert!(
+        versions(&db, id)
+            .await
+            .iter()
+            .all(|(_, text)| !text.contains("Old")),
+        "{:?}",
+        versions(&db, id).await
+    );
+    assert_eq!(proposals(&db, id).await, 0);
+    let chunks = format!("SELECT COUNT(*) FROM page_chunks WHERE page_id = '{id}'");
+    let left = db
+        .conn
+        .lock()
+        .await
+        .query(&chunks, ())
+        .await
+        .unwrap()
+        .next()
+        .await;
+    assert_eq!(left.unwrap().unwrap().get::<i64>(0).unwrap(), 0);
+}

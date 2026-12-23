@@ -489,6 +489,11 @@ impl MemoryDB {
             .as_deref()
             .or(normalized_space.as_deref())
             .unwrap_or(super::UNFILED_SPACE_ID);
+        super::page_reuse::clear_on(&tx, id)
+            .await
+            .map_err(|error| {
+                WenlanError::VectorDb(format!("create Page draft earlier rows: {error}"))
+            })?;
         tx.execute(
             "INSERT INTO pages (
                     id, title, summary, content, entity_id, space, source_memory_ids,
