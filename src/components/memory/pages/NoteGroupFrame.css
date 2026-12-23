@@ -143,3 +143,7 @@ html[data-theme="light"] .note-group-header { background:var(--mem-bg); }
 .note-group-frame .page-info-drawer-content::-webkit-scrollbar-corner {
   background: transparent;
 }
+
+/* The content takes focus only when the last tab closes and nothing in the
+   strip can; a ring around the whole column would say nothing. */
+.note-group-content:focus { outline: none; }

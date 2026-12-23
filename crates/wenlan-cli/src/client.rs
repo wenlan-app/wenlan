@@ -1151,6 +1151,24 @@ impl WenlanClient {
         Ok(found.activities)
     }
 
+    /// Archive a page, as the person does in the app.
+    pub(crate) async fn archive_page_as_person(
+        &self,
+        id: &str,
+    ) -> Result<wenlan_types::responses::PageRemovalResponse> {
+        let url = self.team_url(&["api", "pages", id], &[])?;
+        self.team_call_as_person(reqwest::Method::DELETE, url, None)
+            .await
+            .map_err(|error| {
+                // Said to an AI tool, so Wenlan did not take this for the person.
+                if error.to_string().starts_with("page_is_the_persons") {
+                    anyhow::anyhow!(NO_PERSON_KEY)
+                } else {
+                    error
+                }
+            })
+    }
+
     /// Put an archived page back, as the person does in the app.
     pub(crate) async fn restore_archived_page(
         &self,
@@ -2293,6 +2311,9 @@ impl WenlanClient {
             if msg.starts_with("Only the person") {
                 anyhow::bail!(NO_PERSON_KEY);
             }
+            if route_is_missing(status, &msg) {
+                anyhow::bail!(OLDER_DAEMON);
+            }
             if !msg.is_empty() {
                 anyhow::bail!("{msg}");
             }
@@ -3014,6 +3035,16 @@ pub fn refusal_status(error: &anyhow::Error) -> Option<reqwest::StatusCode> {
     })
 }
 
+/// What to do when the running daemon has no route for this command.
+const OLDER_DAEMON: &str = "The Wenlan that is running does not know this command, so it may be \
+     an older version. Run `wenlan restart`, then try again.";
+
+/// The daemon's fixed answer for a path it has no route for. A missing page or
+/// memory names what was not found instead.
+fn route_is_missing(status: reqwest::StatusCode, body: &str) -> bool {
+    status == reqwest::StatusCode::NOT_FOUND && daemon_error_message(body) == "not found"
+}
+
 /// Non-success response -> a [`DaemonRefusal`] carrying the daemon's own
 /// words. Every generic request helper goes through this.
 async fn ensure_ok(resp: reqwest::Response, url: &str) -> Result<reqwest::Response> {
@@ -3025,7 +3056,11 @@ async fn ensure_ok(resp: reqwest::Response, url: &str) -> Result<reqwest::Respon
     Err(DaemonRefusal {
         status,
         url: url.to_owned(),
-        message: daemon_refusal_message(status, &body),
+        message: if route_is_missing(status, &body) {
+            OLDER_DAEMON.to_owned()
+        } else {
+            daemon_refusal_message(status, &body)
+        },
     }
     .into())
 }
@@ -3123,6 +3158,9 @@ async fn ensure_team_success(resp: reqwest::Response, url: &str) -> Result<reqwe
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     let msg = daemon_error_message(&body);
+    if route_is_missing(status, &body) {
+        anyhow::bail!(OLDER_DAEMON);
+    }
     if status.is_client_error() && !msg.is_empty() {
         anyhow::bail!("{msg}");
     }
@@ -3190,7 +3228,7 @@ pub(crate) fn build_list_request(
 mod tests {
     use super::{
         build_list_request, daemon_error_message, daemon_refusal_message,
-        daemon_supports_okf_export, refusal_status, DaemonRefusal, WenlanClient,
+        daemon_supports_okf_export, refusal_status, route_is_missing, DaemonRefusal, WenlanClient,
     };
 
     #[test]
@@ -3342,6 +3380,10 @@ mod tests {
             ),
         };
         assert_eq!(refusal.to_string(), "page not found");
+        let missing = reqwest::StatusCode::NOT_FOUND;
+        assert!(route_is_missing(missing, "not found"));
+        assert!(route_is_missing(missing, r#"{"error":"not found"}"#));
+        assert!(!route_is_missing(missing, r#"{"error":"page not found"}"#));
     }
 
     #[test]

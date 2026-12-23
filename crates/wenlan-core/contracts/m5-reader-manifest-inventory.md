@@ -1582,6 +1582,7 @@ carrying the authority of agreement.
 | `core/shared_space/mod.rs::export_page` | `private` | no | no | — | `core/db/scoped_pages.rs::shared_page_stay_token` |
 | `core/shared_space/mod.rs::export_tombstone` | `private` | yes | no | — | `core/db/scoped_pages.rs::shared_folder_pages` |
 | `core/shared_space/mod.rs::pass` | `private` | no | no | — | `core/db.rs::list_pages_by_space`, `core/db/scoped_pages.rs::shared_folder_pages` |
+| `core/shared_space/mod.rs::rename_holder` | `private` | no | no | — | `core/db.rs::list_pages_by_space` |
 | `core/shared_space/mod.rs::sync_page` | `private` | no | no | — | `core/db/scoped_pages.rs::shared_page_stay_token` |
 | `core/shared_space/mod.rs::taken_titles` | `private` | no | no | — | `core/db.rs::list_pages_by_space` |
 | `core/shared_space/review.rs::accepted` | `private` | no | no | — | `core/db/scoped_pages.rs::list_shared_page_history` |
@@ -1793,7 +1794,7 @@ carrying the authority of agreement.
 | `core/shared_space/member_import.rs::apply_hosted_create` | `pub(super)` | no | no | — | `core/shared_space/mod.rs::export_page` |
 | `core/shared_space/mod.rs::apply_create_untitled_body` | `private` | no | no | — | `core/db/page_drafts.rs::publish_shared_page_draft` |
 | `core/shared_space/mod.rs::apply_sources` | `private` | no | no | — | `core/db.rs::set_page_citations` |
-| `core/shared_space/mod.rs::free_title` | `private` | no | no | — | `core/shared_space/mod.rs::taken_titles` |
+| `core/shared_space/mod.rs::free_title` | `private` | no | no | — | `core/shared_space/mod.rs::rename_holder`, `core/shared_space/mod.rs::taken_titles` |
 | `core/shared_space/mod.rs::keep_as_second_page` | `private` | no | no | — | `core/shared_space/mod.rs::taken_titles` |
 | `core/shared_space/mod.rs::run_pass` | `private` | no | no | — | `core/shared_space/mod.rs::pass` |
 | `core/shared_space/mod.rs::write_merged` | `private` | no | no | — | `core/db.rs::set_page_citations` |

@@ -169,8 +169,8 @@ describe("PageAutosave", () => {
     saver.setSource("First snapshot");
     expect(await saver.flush()).toBe(false);
     saver.setSource("Newer text");
-    expect(await saver.flush()).toBe(false);
-    expect(await saver.retry()).toBe(true);
+    // Leaving the page tries the failed save again.
+    expect(await saver.flush()).toBe(true);
     expect(write.mock.calls[1][0]).toEqual(write.mock.calls[0][0]);
     expect(write.mock.calls[2][0]).toMatchObject({ content: "Newer text", expectedVersion: 4, operationId: "operation-2" });
     saver.dispose();
@@ -183,7 +183,94 @@ describe("PageAutosave", () => {
     expect(await saver.flush()).toBe(false);
     saver.setSource("Original\r\nsource");
     expect(saver.snapshot().dirty).toBe(true);
+    saver.dispose();
+  });
+
+  it("UX-SAVE-1 tries a failed save again by itself, less and less often, and says so until it lands", async () => {
+    vi.useFakeTimers();
+    const { saver, write } = setup();
+    write.mockRejectedValueOnce(new Error("daemon stopped")).mockRejectedValueOnce(new Error("still stopped"));
+    saver.setSource("Typed while Wenlan was away");
+    await vi.advanceTimersByTimeAsync(650);
+    expect(saver.snapshot().state.phase).toBe("retryable");
+    // Typing on must not push the retry back.
+    await vi.advanceTimersByTimeAsync(1500);
+    saver.setSource("Typed while Wenlan was away, and after");
+    await vi.advanceTimersByTimeAsync(500);
+    expect(write).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(4900);
+    expect(write).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(750);
+    expect(write).toHaveBeenLastCalledWith(expect.objectContaining({ content: "Typed while Wenlan was away, and after" }));
+    expect(saver.snapshot()).toMatchObject({ dirty: false, state: { phase: "idle" } });
+    saver.dispose();
+  });
+
+  it("saves refused text again once the person changes it", async () => {
+    vi.useFakeTimers();
+    const { saver, write, changed } = setup();
+    write.mockResolvedValueOnce({ outcome: "failure", kind: "payload_too_large", status: 413, message: "too large" });
+    saver.setSource("Far too long");
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(write).toHaveBeenCalledTimes(1);
+    saver.setSource("Shorter");
+    await vi.advanceTimersByTimeAsync(650);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(saver.snapshot().dirty).toBe(false);
+
+    // Refused again: a shortcut right after the change saves it, and undoing
+    // the refused text leaves nothing to save and no notice.
+    write.mockResolvedValue({ outcome: "failure", kind: "payload_too_large", status: 413, message: "too large" });
+    saver.setSource("Far too long again");
     expect(await saver.flush()).toBe(false);
+    saver.setSource("Shorter still");
+    expect(await saver.flush()).toBe(false);
+    expect(write).toHaveBeenCalledTimes(4);
+    saver.setSource("Shorter");
+    expect(await saver.flush()).toBe(true);
+    expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({ dirty: false, state: { phase: "idle" } }));
+    saver.dispose();
+  });
+
+  it("keeps the time of a retry while text is composed with an input method", async () => {
+    vi.useFakeTimers();
+    const { saver, write } = setup();
+    write.mockRejectedValueOnce(new Error("daemon stopped"));
+    saver.setSource("寫");
+    await vi.advanceTimersByTimeAsync(650);
+    for (let word = 0; word < 6; word += 1) {
+      saver.setComposing(true);
+      await vi.advanceTimersByTimeAsync(300);
+      saver.setSource("寫字".repeat(word + 1));
+      saver.setComposing(false);
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(write).toHaveBeenCalledTimes(2);
+    saver.dispose();
+  });
+
+  it("saves every five seconds while the person types without a pause", async () => {
+    vi.useFakeTimers();
+    const { saver, write } = setup();
+    for (let key = 1; key <= 120; key += 1) {
+      saver.setSource("x".repeat(key));
+      await vi.advanceTimersByTimeAsync(100);
+    }
+    expect(write).toHaveBeenCalledTimes(2);
+    await vi.advanceTimersByTimeAsync(650);
+    expect(write).toHaveBeenLastCalledWith(expect.objectContaining({ content: "x".repeat(120) }));
+    expect(saver.snapshot().dirty).toBe(false);
+    saver.dispose();
+  });
+
+  it("keeps saving when only the page's title changed under it", async () => {
+    const { saver, write, read } = setup();
+    write.mockResolvedValueOnce({ outcome: "conflict", message: "version" });
+    read.mockResolvedValueOnce(page(undefined, 4));
+    saver.setSource("Typed right after renaming");
+    expect(await saver.flush()).toBe(true);
+    expect(write.mock.calls.map(([input]) => input.expectedVersion)).toEqual([3, 4]);
+    expect(saver.snapshot()).toMatchObject({ dirty: false, state: { phase: "idle" } });
     saver.dispose();
   });
 
@@ -199,6 +286,11 @@ describe("PageAutosave", () => {
     expect(write).toHaveBeenCalledTimes(1);
     expect(await saver.flush()).toBe(false);
     expect(await saver.retry()).toBe(false);
+    // The way out that keeps the person's words.
+    read.mockResolvedValue(page("More local work", 6));
+    expect(await saver.saveOverLatest()).toBe(true);
+    expect(write).toHaveBeenLastCalledWith(expect.objectContaining({ content: "More local work", expectedVersion: 5 }));
+    expect(saver.snapshot()).toMatchObject({ dirty: false, latest: null, state: { phase: "idle" } });
     saver.dispose();
   });
 

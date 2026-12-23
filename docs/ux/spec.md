@@ -372,6 +372,11 @@ and wait for evidence that people need them.
   your pages it only proposes a first sentence, which counts once you accept it.
   原文：「或著我們第一段全文就該是重點？」「這樣擷取第一段就不用重寫摘要」（2026-10-31 20:23–20:24）
   原文：讀的時候能選短或全文，是同一頁，不是兩份。「這些功能因為還不確定需求，可以用 Beta 啥的字眼」（2026-10-31）
+- **UX-SAVE-1** `shipped` The page editor saves by itself. When a save does
+  not go through, a notice stays in view above the text, says why, and saving
+  is tried again; it goes away once the text is saved. When the page changed
+  elsewhere, "Save mine" keeps your text and the other version stays in the
+  page's history. Tests: `pageAutosave.test.ts`, `PageDetail.test.tsx`.
 - **UX-VIEW-3** `shipped` The first screen is only for people; the details for
   AI are one collapsed section.
   原文：第一屏只有給人看的，給 AI 的細節是一個收起來的展開。
@@ -495,7 +500,9 @@ and wait for evidence that people need them.
   and only the person can delete for good. Every removal is listed in Activity
   with who did it. A diagram or file an AI tool kept by itself in a session is
   the AI's own work, so an AI may archive it unless you edited it; what you
-  imported stays yours.
+  imported stays yours. `wenlan pages delete` answered with a typed yes in your
+  own terminal is you, so it archives any page; with `--yes`, or run by an AI
+  tool, it follows the AI's rules.
   原文：「都同意，請根據這去解決根本問題」（2026-11-08，回覆信任檢查清單第 12、13 條：「刪除改成封存，你寫的頁 AI 不能刪，留下紀錄」「沒名字的請求當成 AI；刪除先進可還原的垃圾桶」）；「修掉」（2026-11-10，回覆：AI 自己存的圖，AI 可以收起來（之後還能救回來）；你匯入的東西照舊只有你能動）
 - **UX-WHO-8** `shipped` An AI write never leaves a page broken: cut off,
   half a link, broken characters, or a background pass losing the Chinese
@@ -626,13 +633,13 @@ and wait for evidence that people need them.
   of what it replaces, and the old-memory pass files an old point into a
   shared Space only under the same rule. A note in a shared Space is never
   checked or changed from a conversation nothing ties to that Space. A
-  memory the store already has counts as kept: the store refuses a memory
-  that stands and starts the way the new one does, and the conversation then
-  counts as read (a shorter restatement of a longer memory is therefore not
-  stored, a known limit). One with the same words up to case and spacing, the
+  memory the store already has counts as kept: the store refuses only a
+  memory with the same whole text that stands in the same Space, and the
+  conversation then counts as read. One with the same words up to case and spacing, the
   same kind and the same Space is also linked to the conversation when
   nobody owns it. A memory another has replaced may be stated again (Friday,
-  Monday, Friday); a forgotten one still blocks, as before. A point the
+  Monday, Friday), a decision too; a night never writes a forgotten one again,
+  though the person or an AI tool may save it again. A point the
   store refuses for good (it counts characters, at least 10, so a short
   Chinese point is refused) is dropped and does not keep its conversation
   unread; a point whose Space is gone is kept personal instead. A memory the
@@ -669,7 +676,7 @@ and wait for evidence that people need them.
   `a_point_the_store_refuses_for_good_does_not_keep_its_conversation_unread`,
   `a_folder_mapped_to_another_space_is_not_backed_by_a_repository_named_like_the_team`,
   `ux_graph_7_a_working_memory_the_person_confirmed_is_never_tidied`,
-  `a_copy_check_does_not_count_a_replaced_memory`,
+  `only_the_same_standing_text_in_the_same_space_is_a_duplicate`,
   `the_daemons_store_decides_what_a_night_has_already_kept`,
   `a_refusal_that_will_not_change_is_dropped_and_a_missing_space_writes_personal`,
   `a_shared_space_reading_is_offered_no_unkept_map_points`,

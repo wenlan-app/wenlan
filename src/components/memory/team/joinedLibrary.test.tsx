@@ -6,9 +6,13 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { i18n } from "../../../i18n";
 import type { JoinedTeamLibraries } from "../../../lib/tauri";
-import { JoinedTeamPages, shownJoinedTeamPages } from "./joinedLibrary";
+import { JoinedTeamLibraryGroups, JoinedTeamPages, shownJoinedTeamPages, useShownJoinedPageCount } from "./joinedLibrary";
 import { ScopeProvider, type ScopeState } from "./scope";
 import type { TeamGroup } from "./TeamPage";
+import { isWebBuild } from "../../../web/runtime";
+import { setExperiment } from "../../../lib/experiments";
+
+vi.mock("../../../web/runtime", async (original) => ({ ...await original<typeof import("../../../web/runtime")>(), isWebBuild: vi.fn(() => false) }));
 
 const api = vi.hoisted(() => ({ teamJoinedLibrary: vi.fn() }));
 vi.mock("../../../lib/tauri", async (original) => ({
@@ -44,10 +48,27 @@ function wrap(team: TeamGroup | null, node: ReactNode) {
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");
+  localStorage.clear();
+  vi.mocked(isWebBuild).mockReturnValue(false);
   api.teamJoinedLibrary.mockReset().mockResolvedValue(library);
 });
 
 describe("a joined team's pages on its Home and Docs", () => {
+  it("keeps joined pages off Private and counts and opens them on the selected web side", async () => {
+    vi.mocked(isWebBuild).mockReturnValue(true);
+    setExperiment("new-sidebar", true);
+    function Count() { return <span data-testid="count">{useShownJoinedPageCount()}</span>; }
+    const open = vi.fn();
+    const privateView = wrap(null, <><Count /><JoinedTeamLibraryGroups onOpenPage={open} /></>);
+    expect(await screen.findByTestId("count")).toHaveTextContent("0");
+    expect(screen.queryByTestId("team-joined-library")).not.toBeInTheDocument();
+    privateView.unmount();
+    wrap(acme, <><Count /><JoinedTeamLibraryGroups onOpenPage={open} /></>);
+    expect(await screen.findByTestId("team-joined-library")).toBeInTheDocument();
+    expect(screen.getByTestId("count")).toHaveTextContent("2");
+    await userEvent.click(screen.getByRole("button", { name: "Pricing notes" }));
+    expect(open).toHaveBeenCalledWith("team-1", "p-space");
+  });
   it("UX-TEAM-MEMBER-6 lists the shown team's whole-team and Space pages, newest send first", () => {
     const rows = shownJoinedTeamPages(library, acme);
     expect(rows.map((row) => [row.page.title, row.space, row.teamId])).toEqual([

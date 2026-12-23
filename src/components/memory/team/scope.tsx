@@ -6,11 +6,15 @@
 //
 // The switch is the window's only. What an AI tool may read stays that tool's
 // own setting; it never follows the last side someone clicked.
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { useShares } from "../sharing/sharing";
 import { useTeamMemberships, useTeamStatus } from "../sharing/team";
 import { spacesOfTeam, teamGroups, type TeamGroup } from "./TeamPage";
 import { isWebBuild } from "../../../web/runtime";
+import { isTeamMemberMode } from "../../../web/team";
+import { useExperiment } from "../../../lib/experiments";
+import type { SharedStatus } from "../../../lib/tauri";
+import { useTranslation } from "react-i18next";
 
 export { spacesOfTeam };
 
@@ -18,6 +22,8 @@ const STORAGE_KEY = "wenlan-scope";
 const PRIVATE = "private";
 
 export type ScopeState = {
+  /** The library's teams, even on the web where there is no side switch. */
+  readonly teamData?: { ready: boolean; error: boolean; retry: () => void; shares: readonly SharedStatus[] | undefined };
   /** The teams this computer is on; none hides the switch. */
   readonly teams: readonly TeamGroup[];
   /** The team shown, or null for Private. */
@@ -29,6 +35,8 @@ export type ScopeState = {
   readonly inScope: (space: string | null | undefined) => boolean;
   /** The shown team's Spaces this person may write in; empty on Private. */
   readonly teamWritable: readonly string[];
+  /** Personal web sidebar experiment waits for team inventory before showing pages. */
+  readonly blocked?: boolean;
 };
 
 function readStored(): string {
@@ -54,14 +62,24 @@ export function useScopeState(): ScopeState {
   // with no shares there, it is on no team.
   const status = useTeamStatus({ enabled: !__WENLAN_REVIEW__ });
   const memberships = useTeamMemberships({ enabled: !__WENLAN_REVIEW__ });
-  const teams = useMemo(() => teamGroups(shares.data, status.data, memberships.data), [shares.data, status.data, memberships.data]);
+  // With the new sidebar, each query keeps its latest good answer: a reset or
+  // a failed refetch later never sends a screen back to waiting, nor back to
+  // an older answer. Off, the window reads each query as it stands.
+  const [newSidebar] = useExperiment("new-sidebar");
+  const latest = useRef<{ shares?: typeof shares.data; status?: typeof status.data; memberships?: typeof memberships.data }>({});
+  if (shares.data !== undefined) latest.current.shares = shares.data;
+  if (status.data !== undefined) latest.current.status = status.data;
+  if (memberships.data !== undefined) latest.current.memberships = memberships.data;
+  const { shares: sharesData, status: statusData, memberships: membershipsData } = newSidebar
+    ? latest.current : { shares: shares.data, status: status.data, memberships: memberships.data };
+  const teams = useMemo(() => teamGroups(sharesData, statusData, membershipsData), [sharesData, statusData, membershipsData]);
   const [chosen, setChosen] = useState(readStored);
   const team = teams.find((group) => group.key === chosen) ?? null;
   const setScope = useCallback((key: string) => {
     setChosen(key);
     store(key);
   }, []);
-  const hostedSpaces = status.data?.spaces;
+  const hostedSpaces = statusData?.spaces;
   const teamSpaces = useMemo(() => new Set(teams.flatMap((group) => spacesOfTeam(group, hostedSpaces))), [teams, hostedSpaces]);
   const shown = useMemo(() => new Set(team ? spacesOfTeam(team, hostedSpaces) : []), [team, hostedSpaces]);
   const inScope = useCallback(
@@ -74,7 +92,11 @@ export function useScopeState(): ScopeState {
     if (team.hosted) return spacesOfTeam(team, hostedSpaces);
     return team.shares.filter((share) => !share.read_only).map((share) => share.target);
   }, [team, hostedSpaces]);
-  return { teams, team, setScope, teamSpaces, inScope, teamWritable };
+  const ready = sharesData !== undefined && (__WENLAN_REVIEW__ || (statusData !== undefined && membershipsData !== undefined));
+  const error = !ready && (shares.isError || (!__WENLAN_REVIEW__ && (status.isError || memberships.isError)));
+  const retry = useCallback(() => { void shares.refetch(); if (!__WENLAN_REVIEW__) { void status.refetch(); void memberships.refetch(); } }, [shares.refetch, status.refetch, memberships.refetch]);
+  const teamData = useMemo(() => ({ ready, error, retry, shares: sharesData }), [ready, error, retry, sharesData]);
+  return { teams, team, setScope, teamSpaces, inScope, teamWritable, teamData };
 }
 
 const everything: ScopeState = {
@@ -84,15 +106,35 @@ const everything: ScopeState = {
   teamSpaces: new Set(),
   inScope: () => true,
   teamWritable: [],
+  blocked: false,
 };
 
-/** The scope the window uses. In a browser there is no switch at the top
- *  left, so it shows every Space: with the switch's default (Private) a
- *  joined team's pages would be out of reach there, Docs would count 0 and
- *  search would find nothing. */
+export function scopeBlocked(scope: ScopeState): boolean {
+  return scope.blocked === true;
+}
+
+/** Explains why the personal web library is waiting for scope data. */
+export function ScopeBlockedNotice({ scope }: { readonly scope: ScopeState }) {
+  const { t } = useTranslation();
+  if (!scopeBlocked(scope) || !scope.teamData) return null;
+  if (scope.teamData.error) {
+    return <p role="alert">{t("sidebar.scopeLoadFailed")} <button type="button" onClick={scope.teamData.retry}>{t("sidebar.retry")}</button></p>;
+  }
+  return <p role="status">{t("sidebar.loadingSpaces")}</p>;
+}
+
+/** The old browser sidebar has no switch and shows every Space. The new
+ *  sidebar switches sides on the web and on desktop, and on both waits for the
+ *  first team answer before showing any page. */
 export function useShownScope(): ScopeState {
   const sides = useScopeState();
-  return isWebBuild() ? everything : sides;
+  const [newSidebar] = useExperiment("new-sidebar");
+  const webScope = useMemo(() => ({ ...everything, teamData: sides.teamData }), [sides.teamData]);
+  if (newSidebar && !isTeamMemberMode()) {
+    const blocked = sides.teamData?.ready !== true;
+    return blocked ? { ...sides, blocked: true, inScope: () => false } : { ...sides, blocked: false };
+  }
+  return isWebBuild() ? webScope : sides;
 }
 
 const ScopeContext = createContext<ScopeState>(everything);

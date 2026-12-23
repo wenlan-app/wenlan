@@ -9689,6 +9689,46 @@ async fn delete_by_time_range_uses_canonical_dependency_cleanup() {
     );
 }
 
+/// Two-computer sync keeps the text a memory had as an earlier memory; it goes
+/// with the memory, also when only the memory is in the range or the earlier
+/// text is on hold.
+#[tokio::test]
+async fn delete_by_time_range_takes_the_earlier_texts_of_a_memory() {
+    let (db, _dir) = test_db().await;
+    let earlier = format!("{}1", super::EARLIER_MEMORY_PREFIX);
+    let mut docs = Vec::new();
+    for (id, at) in [("mem_now", 2_000), (earlier.as_str(), 2_100)] {
+        let mut doc = make_doc("memory", id, "note.md", &format!("What {id} says here."));
+        doc.last_modified = at;
+        docs.push(doc);
+    }
+    db.upsert_documents(docs).await.unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute(
+            "UPDATE memories SET supersedes = ?1 WHERE source_id = 'mem_now'",
+            libsql::params![earlier.as_str()],
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "UPDATE memories SET held_reason = 'credential' WHERE source_id = ?1",
+            libsql::params![earlier.as_str()],
+        )
+        .await
+        .unwrap();
+    }
+    let (_, kept) = db.delete_by_time_range(1_500, 2_500, false).await.unwrap();
+    assert_eq!(kept, 0, "nothing in the range is left");
+    for id in ["mem_now", earlier.as_str()] {
+        assert!(db
+            .get_memories_by_source_id("memory", id)
+            .await
+            .unwrap()
+            .is_empty());
+    }
+}
+
 #[tokio::test]
 async fn delete_by_time_range_invalidates_all_page_locator_forms_once() {
     let (db, _dir) = test_db().await;

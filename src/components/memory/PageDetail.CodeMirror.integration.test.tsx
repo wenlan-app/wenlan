@@ -989,7 +989,9 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
       expect(await flushing).toBe(false);
     });
     expect(screen.queryByRole("button", { name: "Discard draft" })).toBeNull();
-    expect(await register.mock.lastCall?.[0]()).toBe(false);
+    // Leaving tries once more; while that fails too, the draft stays protected.
+    tauriMocks.updatePage.mockRejectedValueOnce(new Error("Still away"));
+    await act(async () => { expect(await register.mock.lastCall?.[0]()).toBe(false); });
     const unresolvedUnload = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(unresolvedUnload);
     expect(unresolvedUnload.defaultPrevented).toBe(true);

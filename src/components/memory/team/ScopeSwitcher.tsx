@@ -7,20 +7,22 @@ import { useTranslation } from "react-i18next";
 import { CaretUpDown, Check, LockSimple } from "@phosphor-icons/react";
 import { teamLabel } from "../sharing/sharing";
 import { JoinSharedDialog } from "../sharing/JoinSharedDialog";
-import { SCOPE_PRIVATE, useScope } from "./scope";
+import { SCOPE_PRIVATE, scopeBlocked, useScope } from "./scope";
 import { TeamNameDialog, TeamPeopleDialog, useLeaveTeam } from "./TeamPage";
 import "./scope-switcher.css";
 
 function Mark({ name }: { readonly name: string | null }) {
   return (
-    <span className="scope-mark" aria-hidden="true">
+    <span className="scope-mark" data-team={name === null ? undefined : "true"} aria-hidden="true">
       {name === null ? <LockSimple size={12} weight="bold" /> : [...name.trim()][0]?.toUpperCase() ?? "?"}
     </span>
   );
 }
 
-export function ScopeSwitcher({ compact = false, onSwitched, onJoined }: {
+export function ScopeSwitcher({ compact = false, titled = false, onSwitched, onJoined }: {
   readonly compact?: boolean;
+  /** The new sidebar: a long name is cut, so its full name shows on hover. */
+  readonly titled?: boolean;
   /** After picking a side: the shell opens that side's home. */
   readonly onSwitched: () => void;
   /** After joining a team from here, with its key. */
@@ -43,10 +45,11 @@ export function ScopeSwitcher({ compact = false, onSwitched, onJoined }: {
     };
   }, [open]);
   const leave = useLeaveTeam(scope.team);
-  if (scope.teams.length === 0) return null;
+  const blocked = scopeBlocked(scope);
+  if (scope.teams.length === 0 && !blocked) return null;
 
   const current = scope.team;
-  const currentName = current ? teamLabel(t, current.team) : t("team.scope.private");
+  const currentName = blocked ? t(scope.teamData?.error ? "sidebar.scopeLoadFailed" : "sidebar.loadingSpaces") : current ? teamLabel(t, current.team) : t("team.scope.private");
   const pick = (key: string) => {
     setOpen(false);
     scope.setScope(key);
@@ -77,14 +80,15 @@ export function ScopeSwitcher({ compact = false, onSwitched, onJoined }: {
         aria-haspopup="menu"
         aria-expanded={open}
         aria-label={t("team.scope.switchLabel", { current: currentName })}
-        title={compact ? currentName : undefined}
+        title={compact || titled ? currentName : undefined}
+        disabled={blocked}
         onClick={() => setOpen(!open)}
       >
-        <Mark name={current ? currentName : null} />
+        {!blocked && <Mark name={current ? currentName : null} />}
         {!compact && <span className="scope-switcher-name">{currentName}</span>}
         {!compact && <CaretUpDown className="scope-switcher-caret" size={14} aria-hidden="true" />}
       </button>
-      {open && (
+      {open && !blocked && (
         <ul className="scope-switcher-menu" role="menu">
           {sides.map((side) => {
             const chosen = (current?.key ?? SCOPE_PRIVATE) === side.key;
