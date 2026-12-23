@@ -1205,7 +1205,7 @@ pub async fn handle_status(
     let seen = scan_now()
         .await
         .map_err(crate::error::ServerError::ValidationError)?;
-    let ready = crate::things_intake::group_model(&state).await.is_some();
+    let ready = crate::things_intake::group_model_ready(&state).await;
     use wenlan_core::db::ai_memory_import::Following;
     let following = db.ai_memory_following().await?;
     let record = match &following {

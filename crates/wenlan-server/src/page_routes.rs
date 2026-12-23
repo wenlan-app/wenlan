@@ -705,6 +705,7 @@ async fn reject_entity_page_mutation(
 /// gated by it. The flag is metadata: it does not bump the page version.
 pub async fn handle_set_page_review_required(
     State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Path(id): Path<String>,
     Json(req): Json<wenlan_types::requests::SetPageReviewRequiredRequest>,
 ) -> Result<Json<wenlan_types::responses::PageReviewRequiredResponse>, ServerError> {
@@ -713,6 +714,8 @@ pub async fn handle_set_page_review_required(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
+    crate::read_scope::require_in_scope(&db, header_space.as_deref(), &id, &format!("page {id}"))
+        .await?;
     reject_entity_page_mutation(&db, &id).await?;
     if !db.set_page_review_required(&id, req.required).await? {
         return Err(ServerError::NotFound(format!("page {id} not found")));
@@ -1233,6 +1236,8 @@ pub async fn handle_delete_page(
             e
         );
     }
+    // What fails here is tried again at the next start.
+    clear_kept_copies(&db, &projection, &std::iter::once(id).collect()).await;
 
     Ok(PageResponse::for_caller(
         PageRemovalResponse {
@@ -1244,6 +1249,34 @@ pub async fn handle_delete_page(
         },
         private,
     ))
+}
+
+/// Remove what Wenlan keeps outside the database of pages the person deleted
+/// for good: the page's own file, set-aside and archived page files, and the
+/// original a page was made from. Each page is tried on its own.
+pub async fn clear_kept_copies(
+    db: &wenlan_core::db::MemoryDB,
+    projection: &wenlan_core::export::knowledge::KnowledgeProjectionWrite,
+    page_ids: &std::collections::HashSet<String>,
+) {
+    let files = projection.page_files();
+    for id in page_ids.iter().filter(|id| files.contains_key(*id)) {
+        if let Err(e) = projection.remove_page(id) {
+            tracing::warn!("[page] file of deleted page {id} not removed: {e}");
+        }
+    }
+    if let Err(e) = projection.remove_kept_copies(page_ids) {
+        tracing::warn!("[page] kept copies of deleted pages not removed: {e}");
+    }
+    let data_root = wenlan_core::config::data_root();
+    for id in page_ids {
+        if let Err(e) =
+            wenlan_core::chat_import::originals::remove_original_of_deleted_page(db, &data_root, id)
+                .await
+        {
+            tracing::warn!("[page] original of deleted page {id} not removed: {e}");
+        }
+    }
 }
 
 /// POST /api/pages/search

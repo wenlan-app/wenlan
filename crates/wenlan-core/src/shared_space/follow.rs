@@ -140,6 +140,8 @@ pub(super) async fn follow_host(
             read_only: entry.access == wenlan_types::team::TeamAccess::Read,
             hosted: false,
             device_id: String::new(),
+            local_id: super::local_space_id(db, &local).await?,
+            paused: false,
         };
         let joined = change_settings(settings_path, |store| {
             // Checked again under the lock: a join by hand may have won.
@@ -642,6 +644,8 @@ mod tests {
             read_only: false,
             hosted: false,
             device_id: String::new(),
+            local_id: None,
+            paused: false,
         };
         change_settings(&settings, |store| {
             store.spaces.insert("Docs".into(), through_old);

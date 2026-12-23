@@ -4538,12 +4538,17 @@ pub async fn run_nightly_if_due(
 /// Start the bounded nightly lane without holding up conversation intake.
 /// The atomic claim prevents intake ticks from building a queue behind the
 /// mutation lock; per-Space checkpoints make the task itself restart-safe.
-pub fn spawn_nightly_if_idle(shared: SharedState, model: Arc<dyn LlmProvider>) {
+/// Whether it started: only while background AI is on, which may have been
+/// turned off since `model` was picked.
+pub fn spawn_nightly_if_idle(shared: SharedState, model: Arc<dyn LlmProvider>) -> bool {
+    if !wenlan_core::config::load_config().background_ai_enabled() {
+        return false;
+    }
     if NIGHTLY_RUNNING
         .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
         .is_err()
     {
-        return;
+        return false;
     }
     tokio::spawn(async move {
         let _running = NightlyRunningGuard;
@@ -4554,6 +4559,7 @@ pub fn spawn_nightly_if_idle(shared: SharedState, model: Arc<dyn LlmProvider>) {
             Err(error) => tracing::warn!("[skills] nightly library pass: {error}"),
         }
     });
+    true
 }
 
 /// "Update now" with no model: write the rules files from what already

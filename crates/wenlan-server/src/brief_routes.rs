@@ -161,12 +161,16 @@ pub async fn handle_read_brief(
             related_context,
         }));
     }
-    let getting_started = match wenlan_core::steep_new::getting_started(&db).await {
-        Ok(getting_started) => getting_started,
-        Err(error) => {
-            tracing::warn!("[brief] getting started: {error}");
-            None
-        }
+    // It counts the whole library, so a caller limited to one Space gets none.
+    let getting_started = if header_space.is_some() {
+        None
+    } else {
+        wenlan_core::steep_new::getting_started(&db)
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!("[brief] getting started: {error}");
+                None
+            })
     };
     let selected = request.space.as_deref();
     let Some(space) = resolve_space(&db, selected, header_space.as_deref()).await? else {

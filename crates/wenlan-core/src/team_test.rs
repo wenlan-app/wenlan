@@ -43,7 +43,7 @@ fn a_key_finds_its_member_until_they_are_removed() {
         .members
         .iter()
         .any(|m| m.id == amy.id && m.removed_at.is_some()));
-    assert!(update_member(&path, &amy.id, Some("Amy 2"), None).is_err());
+    assert!(update_member(&path, &amy.id, Some("Amy 2"), None, false).is_err());
 }
 
 #[test]
@@ -59,10 +59,30 @@ fn a_new_key_replaces_the_old_one() {
         &amy.id,
         Some("Amy Chen"),
         Some(&[access("Plans", TeamAccess::Write)]),
+        false,
     )
     .unwrap();
     assert_eq!(changed.name, "Amy Chen");
     assert_eq!(changed.access("Plans"), Some(TeamAccess::Write));
+    // Adding one Space leaves the team-wide access of the plain invite, and
+    // the owner's list shows it.
+    assert_eq!(changed.to_wire().library_access, Some(TeamAccess::Read));
+    // A list that is all they can use ends it, until it is granted again.
+    let only = Some(&[access("Plans", TeamAccess::Read)][..]);
+    let limited = update_member(&path, &amy.id, None, only, true).unwrap();
+    assert_eq!(limited.library_access(), None);
+    assert_eq!(limited.to_wire().library_access, None);
+    let owner = ensure_owner(&path, "Owner").unwrap();
+    set_library_access(&path, &owner.id, &amy.id, Some(TeamAccess::Read)).unwrap();
+    let granted = read_team(&path).unwrap();
+    let granted = granted.members.iter().find(|m| m.id == amy.id).unwrap();
+    assert_eq!(granted.library_access(), Some(TeamAccess::Read));
+    // An admin works across the whole team: refused, and nothing changes.
+    set_admin(&path, &amy.id, true).unwrap();
+    let refused = update_member(&path, &amy.id, Some("Amy 3"), only, true).unwrap_err();
+    assert!(refused.to_string().contains("Take admin away first"));
+    let kept = member_by_id(&path, &amy.id).unwrap().unwrap();
+    assert!(kept.is_admin() && kept.name == "Amy Chen" && kept.library_access().is_some());
     assert!(add_member(&path, "  ", &[]).is_err());
 }
 
@@ -317,6 +337,32 @@ fn a_space_that_stops_being_hosted_takes_its_access_with_it() {
 }
 
 #[test]
+fn a_space_name_the_team_uses_is_taken_in_any_letter_case() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(TEAM_FILE);
+    assert!(!space_name_in_use(&path, "Finance", "Money").unwrap());
+    let owner = ensure_owner(&path, "Owner").unwrap();
+    add_member(&path, "Bob", &[access("Finance", TeamAccess::Read)]).unwrap();
+    set_everyone(&path, "Handbook", Some(TeamAccess::Read)).unwrap();
+    crate::team_library::Library::new(path.clone(), false)
+        .create_group(&owner.id, "Product", false)
+        .unwrap();
+    for taken in ["finance", "HANDBOOK", "product"] {
+        assert!(
+            space_name_in_use(&path, "Design", taken).unwrap(),
+            "{taken}"
+        );
+    }
+    assert!(!space_name_in_use(&path, "Design", "Money").unwrap());
+    // Access of someone who was removed opens nothing and holds no name.
+    let (cy, _) = add_member(&path, "Cy", &[access("Legal", TeamAccess::Read)]).unwrap();
+    remove_member(&path, &cy.id).unwrap();
+    assert!(!space_name_in_use(&path, "Design", "Legal").unwrap());
+    // A Space may change only the letter case of its own name.
+    assert!(!space_name_in_use(&path, "Finance", "finance").unwrap());
+}
+
+#[test]
 fn a_renamed_space_keeps_its_access_and_its_share() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(TEAM_FILE);
@@ -364,6 +410,7 @@ fn the_listener_address_and_invite_address_are_kept_until_turned_off() {
     set_listen(&path, None, None).unwrap();
     let file = read_team(&path).unwrap();
     assert_eq!(file.listen, None);
+    assert_eq!(file.last_port, Some(7879));
     assert_eq!(file.url.as_deref(), Some("http://100.80.1.2:7879"));
     set_url(&path, Some("https://wiki.acme.com")).unwrap();
     assert_eq!(

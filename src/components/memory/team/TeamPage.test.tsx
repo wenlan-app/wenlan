@@ -300,7 +300,7 @@ describe("how each person signs in, in the people box of the owner", () => {
     sign_in: true,
     spaces: ["Product"],
     members: [
-      { ...person("b", "Ben", []) },
+      { ...person("b", "Ben", []), library_access: "read" as const },
       { ...person("c", "Chen Wei", []), sign_in: { providers: ["google"] } },
       { ...person("d", "Dana", []), sign_in: { providers: ["github"] } },
       { ...person("e", "Eli", []), sign_in: { waiting_email: "e***@studio.io" } },
@@ -332,6 +332,9 @@ describe("how each person signs in, in the people box of the owner", () => {
       Eli: "Waiting for you · e•••@studio.io",
       Farah: "Invited · not joined yet",
     });
+    // Team-wide access is shown, and only for the one who has it.
+    expect(within(row(box, "Ben")).getByTestId("team-member-wide").textContent).toBe("Reads everything open to the team");
+    expect(within(box).getAllByTestId("team-member-wide")).toHaveLength(1);
     // Never a whole address on screen.
     expect(box.textContent).not.toContain("eli@");
     // The owner's own row has no tag.

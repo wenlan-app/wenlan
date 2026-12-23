@@ -1916,7 +1916,9 @@ async fn maybe_refresh_overview_page(
     Ok(if outcome.wrote { 1 } else { 0 })
 }
 
-/// Group memories by activity bursts (30-min gap → new burst).
+/// Group memories by Space, then by activity bursts (30-min gap → new burst).
+/// One burst never holds two Spaces: what is written from it is filed in one
+/// Space and read there.
 /// Input memories should be sorted by last_modified (ascending or descending).
 /// Output: groups of references into the input slice, each group is one burst.
 pub(crate) type BurstItem = (String, String, Option<String>, i64);
@@ -1927,17 +1929,17 @@ pub(crate) fn group_into_bursts(memories: &[BurstItem]) -> Vec<Vec<&BurstItem>> 
         return Vec::new();
     }
 
-    // Sort by last_modified ascending for gap detection
+    // Sort by Space, then last_modified ascending for gap detection
     let mut sorted: Vec<&BurstItem> = memories.iter().collect();
-    sorted.sort_by_key(|(_, _, _, ts)| *ts);
+    sorted.sort_by_key(|item| (burst_space(item), item.3));
 
     let mut bursts: Vec<Vec<&BurstItem>> = Vec::new();
     let mut current: Vec<&BurstItem> = vec![sorted[0]];
 
     for item in &sorted[1..] {
-        let last_ts = current.last().unwrap().3;
-        let gap = item.3 - last_ts;
-        if gap > ACTIVITY_GAP_SECS {
+        let last = current.last().unwrap();
+        let gap = item.3 - last.3;
+        if gap > ACTIVITY_GAP_SECS || burst_space(item) != burst_space(last) {
             bursts.push(current);
             current = Vec::new();
         }
@@ -1949,6 +1951,13 @@ pub(crate) fn group_into_bursts(memories: &[BurstItem]) -> Vec<Vec<&BurstItem>> 
     }
 
     bursts
+}
+
+/// The Space a burst item is filed in; `None` when unfiled, however stored.
+pub(crate) fn burst_space(item: &BurstItem) -> Option<&str> {
+    item.2
+        .as_deref()
+        .filter(|space| *space != crate::db::UNFILED_SPACE_ID)
 }
 
 /// Clean memory content for recap display: strip structured field metadata and prefixes.

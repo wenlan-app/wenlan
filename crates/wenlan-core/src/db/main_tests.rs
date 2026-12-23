@@ -21055,11 +21055,16 @@ async fn test_log_rejection_and_query() {
         Some("heartbeat"),
         None,
         None,
+        None,
+        None,
     )
     .await
     .unwrap();
 
-    let rejections = db.get_rejections(10, None).await.unwrap();
+    let rejections = db
+        .get_rejections(10, None, &crate::read_scope::ReadScope::Global)
+        .await
+        .unwrap();
     assert_eq!(rejections.len(), 1);
     assert_eq!(rejections[0].content, "heartbeat ok");
     assert_eq!(rejections[0].rejection_reason, "noise_pattern");
@@ -21077,6 +21082,8 @@ async fn test_rejection_filter_by_reason() {
         None,
         None,
         None,
+        None,
+        None,
     )
     .await
     .unwrap();
@@ -21088,13 +21095,63 @@ async fn test_rejection_filter_by_reason() {
         None,
         None,
         None,
+        None,
+        None,
     )
     .await
     .unwrap();
 
-    let noise_only = db.get_rejections(10, Some("noise_pattern")).await.unwrap();
+    let noise_only = db
+        .get_rejections(
+            10,
+            Some("noise_pattern"),
+            &crate::read_scope::ReadScope::Global,
+        )
+        .await
+        .unwrap();
     assert_eq!(noise_only.len(), 1);
     assert_eq!(noise_only[0].id, "rej_001");
+}
+
+/// A capture refused for holding a credential never keeps it: not when it is
+/// recorded, and not in a row an earlier version wrote.
+#[tokio::test]
+async fn credential_rejections_keep_no_text() {
+    let (db, _dir) = test_db().await;
+    db.log_rejection(
+        "rej_new",
+        "key ghp_secret",
+        None,
+        "credential_leak",
+        None,
+        None,
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    {
+        let conn = db.conn.lock().await;
+        conn.execute_batch(
+            "ALTER TABLE rejected_memories DROP COLUMN memory_id;
+             ALTER TABLE rejected_memories DROP COLUMN space_id;
+             INSERT INTO rejected_memories (id, content, rejection_reason, created_at)
+             VALUES ('rej_old', 'key ghp_secret', 'credential_leak', 1),
+                    ('rej_other', 'heartbeat ok', 'noise_pattern', 2);",
+        )
+        .await
+        .unwrap();
+    }
+    db.migrate_177_deletion_records(176).await.unwrap();
+    let rows = db
+        .get_rejections(10, None, &crate::read_scope::ReadScope::Global)
+        .await
+        .unwrap();
+    let text = |id: &str| rows.iter().find(|r| r.id == id).unwrap().content.clone();
+    assert_eq!(text("rej_new"), "");
+    assert_eq!(text("rej_old"), "");
+    assert_eq!(text("rej_other"), "heartbeat ok");
 }
 
 #[tokio::test]
@@ -21117,12 +21174,17 @@ async fn test_prune_old_rejections() {
         None,
         None,
         None,
+        None,
+        None,
     )
     .await
     .unwrap();
     db.prune_rejections(30).await.unwrap();
 
-    let all = db.get_rejections(100, None).await.unwrap();
+    let all = db
+        .get_rejections(100, None, &crate::read_scope::ReadScope::Global)
+        .await
+        .unwrap();
     assert_eq!(all.len(), 1);
     assert_eq!(all[0].id, "new_rej");
 }
@@ -39003,12 +39065,15 @@ async fn entity_selector_retries_terminal_receipt_from_older_generation() {
 async fn ambient_entity_commit_preserves_minhash_resolution() {
     temp_env::async_with_vars([("WENLAN_ENABLE_ENTITY_MINHASH", Some("1"))], async {
         let (db, _dir) = test_db().await;
+        // The topic is in the memory's Space: a name from another one is not
+        // stored on it.
+        db.create_space("work", None, false).await.unwrap();
         let canonical = crate::post_write::create_entity(
             &db,
             wenlan_types::requests::CreateEntityRequest {
                 name: "Vorpalblade Jabberwock Inc".to_string(),
                 entity_type: "project".to_string(),
-                space: None.into(),
+                space: Some("work".to_string()).into(),
                 source_agent: Some("test".to_string()),
                 confidence: None,
             },
