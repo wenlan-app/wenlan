@@ -1080,6 +1080,8 @@ async fn handle_store_memory_inner(
         warnings.push(warning.clone());
     }
 
+    warnings.extend(wenlan_core::privacy::cut_out_notice(&doc_content_for_log));
+
     if pending_revision {
         warnings.push(format!(
             "gated: this correction is staged for review, not live. {} still answers \
@@ -4308,6 +4310,35 @@ mod novelty_store_tests {
             Err(ServerError::NotFound(m)) if m == wenlan_types::save_refusal::SUPERSEDES_UNKNOWN
         ));
         assert!(!db.has_memory_content(text).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_save_says_when_something_was_cut_out() {
+        let (state, _db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
+        let mut warnings = Vec::new();
+        for text in [
+            "Ana answers support questions at ana@example.com",
+            "Ana answers support questions on weekdays",
+        ] {
+            let saved = handle_store_memory(
+                State(state.clone()),
+                HeaderMap::new(),
+                crate::space_header::SpaceHeader(None),
+                Json(store_request(text, None)),
+            )
+            .await
+            .unwrap()
+            .0;
+            warnings.push(
+                saved
+                    .warnings
+                    .into_iter()
+                    .find(|w| w.starts_with(wenlan_types::save_refusal::CUT_OUT)),
+            );
+        }
+        let notice = warnings[0].as_deref().expect("the cut is told");
+        assert!(notice.contains("an email address"), "{notice}");
+        assert_eq!(warnings[1], None, "nothing was cut");
     }
 
     async fn seed_preference(
