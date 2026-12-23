@@ -1415,12 +1415,6 @@ fn strip_old_project_section(text: &mut String) {
     }
 }
 
-/// Whether a tool's rules file names the file found at `path`. On Windows
-/// `path` has `\`, while a rules file can write either separator.
-fn names_source(rules: &str, path: &str) -> bool {
-    rules.replace('\\', "/").contains(&path.replace('\\', "/"))
-}
-
 /// Portable lines in a tool's own overlay are shared on Bring in. The
 /// classifier keeps imports, credentials, tool references and Markdown
 /// structures local; an explicit Keep only answer also stays local.
@@ -1462,22 +1456,9 @@ fn apply_brought_in_rule_defaults(
                     imported_shared = Some(safe);
                     continue;
                 }
-                let path_text = path.to_string_lossy();
-                for target in PERSONAL_TARGETS {
-                    let target_path = Path::new(target.rules.destination);
-                    let Some(AdoptionFile {
-                        before: AdoptionEntry::File(bytes),
-                        ..
-                    }) = adoption.files.get(target_path)
-                    else {
-                        continue;
-                    };
-                    let source_reference = std::str::from_utf8(bytes)
-                        .is_ok_and(|before| names_source(before, &path_text));
-                    if source_reference {
-                        let counts = imported_lines_by_tool
-                            .entry(target.id.to_owned())
-                            .or_default();
+                for (tool, loaded) in &adoption.loaded_by_tool {
+                    if loaded.contains(path) {
+                        let counts = imported_lines_by_tool.entry(tool.clone()).or_default();
                         for line in text.lines() {
                             *counts.entry(line.to_owned()).or_default() += 1;
                         }
