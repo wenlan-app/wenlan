@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { syntaxTree } from "@codemirror/language";
-import { Annotation, EditorSelection, EditorState, Prec, Range, type RangeSet, StateEffect, StateField, type Extension } from "@codemirror/state";
+import { Annotation, EditorSelection, EditorState, Prec, Range, type RangeSet, StateEffect, StateField, Transaction, type Extension } from "@codemirror/state";
 import { BlockWrapper, type Command, Decoration, type DecorationSet, EditorView, keymap, ViewPlugin, type ViewUpdate, WidgetType } from "@codemirror/view";
 
 /**
@@ -257,7 +257,7 @@ const codeBoxScrolling = ViewPlugin.define((view) => {
   // this box scroll.
   const redraw = (event: Event) => {
     if (!(event.target instanceof HTMLElement) || !event.target.classList.contains("cm-md-code") || view.composing) return;
-    view.dispatch({ selection: view.state.selection, annotations: scrolledSideways.of(true) });
+    view.dispatch({ selection: view.state.selection, annotations: [scrolledSideways.of(true), Transaction.addToHistory.of(false)] });
   };
   view.contentDOM.addEventListener("scroll", redraw, true);
   return {
@@ -296,7 +296,11 @@ function toLineEnd(forward: boolean, extend: boolean): Command {
     let inBox = false;
     boxes.between(main.head, main.head, () => { inBox = true; });
     if (!inBox) return false;
-    const { head } = view.moveToLineBoundary(main, forward, false);
+    let { head } = view.moveToLineBoundary(main, forward, false);
+    const line = view.state.doc.lineAt(head);
+    const text = line.from + /^\s*/.exec(line.text)![0].length;
+    // As elsewhere, Home stops at the indented text first.
+    if (!forward && head === line.from && main.head !== text) head = text;
     view.dispatch({
       selection: EditorSelection.single(extend ? main.anchor : head, head),
       scrollIntoView: true,

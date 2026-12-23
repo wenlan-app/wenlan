@@ -176,12 +176,21 @@ function afterQuoteMarks(state: EditorState, pos: number): number {
   return Math.max(pos, hiddenPrefixEnd(state, state.doc.lineAt(pos)) ?? pos);
 }
 
-/** Where the code starts on a quoted code line picked from its very beginning. */
-function quotedCodeStart(state: EditorState, pos: number): number | null {
+/**
+ * Where the code starts on a line of quoted or listed code picked from its very
+ * beginning. Without the quote's marks or the list's indent the block breaks.
+ */
+function nestedCodeStart(state: EditorState, pos: number): number | null {
   const line = state.doc.lineAt(pos);
-  const start = afterQuoteMarks(state, line.from);
-  const fences = pos === line.from && start > pos ? codeFencesAt(state, start) : null;
-  return fences && line.from > fences.opening.from && line.from < fences.closing.from ? start : null;
+  if (pos !== line.from) return null;
+  let start = afterQuoteMarks(state, pos);
+  const fences = codeFencesAt(state, start);
+  if (!fences || line.from <= fences.opening.from || line.from >= fences.closing.from) return null;
+  if (start === pos) {
+    const indent = /^ */.exec(fences.opening.text)![0].length;
+    start += Math.min(indent, /^ */.exec(line.text)![0].length);
+  }
+  return start > pos ? start : null;
 }
 
 /** Whether a line is a fence that stays when what is above it, up to `from`, goes. */
@@ -299,22 +308,32 @@ function restingCaret(transaction: Transaction): number {
 const keepCaretOutOfMarks = EditorState.transactionFilter.of((transaction) => {
   if (!transaction.selection && !transaction.docChanged) return transaction;
   if (transaction.isUserEvent("input.type.compose") || transaction.newSelection.ranges.length !== 1) return transaction;
-  const range = transaction.newSelection.main;
+  let range = transaction.newSelection.main;
   if (range.empty) {
     const head = restingCaret(transaction);
     return head === range.head
       ? transaction
       : [transaction, { selection: EditorSelection.cursor(head), sequential: true }];
   }
+  if (transaction.docChanged) return transaction;
+  const line = transaction.newDoc.lineAt(range.from);
+  // A triple click picks the line, not the line break after it, so what is
+  // typed or pasted over it stays off the next line.
+  const endLine = transaction.newDoc.lineAt(range.to);
+  if (transaction.isUserEvent("select.pointer") && range.from === line.from && range.to === endLine.from && endLine.from - 1 > range.from) {
+    range = range.anchor < range.head
+      ? EditorSelection.range(range.from, range.to - 1)
+      : EditorSelection.range(range.to - 1, range.from);
+  }
+  const picked = range === transaction.newSelection.main ? transaction : [transaction, { selection: range, sequential: true }];
+  if (range.to > line.to) return picked;
   // Selecting a heading's text leaves its hidden mark out, so typing over it
   // keeps the heading.
-  const line = transaction.newDoc.lineAt(range.from);
-  if (transaction.docChanged || range.to > line.to) return transaction;
-  const start = hiddenPrefixEnd(transaction.startState, line);
-  if (start === null || range.from >= start || range.to <= start) return transaction;
+  const start = nestedCodeStart(transaction.startState, range.from) ?? hiddenPrefixEnd(transaction.startState, line);
+  if (start === null || range.from >= start || range.to <= start) return picked;
   return [transaction, {
     selection: range.anchor < range.head
-      ? EditorSelection.single(start, range.head)
+      ? EditorSelection.single(start, range.to)
       : EditorSelection.single(range.anchor, start),
     sequential: true,
   }];
@@ -327,7 +346,7 @@ const keepCaretOutOfMarks = EditorState.transactionFilter.of((transaction) => {
 function keepMarksPaired(
   state: EditorState, from: number, to: number, typed: string,
 ): { changes: ChangeSpec[]; at: number; insert: string } | null {
-  const code = quotedCodeStart(state, from);
+  const code = nestedCodeStart(state, from);
   if (typed && code !== null && to > code) {
     const stop = to === state.doc.lineAt(to).from ? to - 1 : to;
     return keepMarksPaired(state, code, stop, typed)
@@ -505,16 +524,36 @@ function prepareComposition(view: EditorView): void {
   const { state } = view;
   const { from, to, empty } = state.selection.main;
   if (state.readOnly || state.selection.ranges.length !== 1) return;
+  const line = state.doc.lineAt(from);
   if (empty) {
     if (needsCalloutSpace(state, from)) {
       view.dispatch({ changes: { from, insert: " " }, selection: { anchor: from + 1 }, userEvent: "input.type" });
     }
-  } else if (keepMarksPaired(state, from, to, "x")) {
+  } else if (
+    keepMarksPaired(state, from, to, "x")
+    // Over whole code lines the browser would leave its first letter behind.
+    || ((to > line.to || !state.sliceDoc(line.from, from).trim()) && codeFencesAt(state, afterQuoteMarks(state, from)))
+  ) {
     // Whole lines picked with a triple click leave their own line to write on.
     const wholeLines = from === state.doc.lineAt(from).from && to === state.doc.lineAt(to).from;
-    const start = quotedCodeStart(state, from) ?? from;
+    const start = nestedCodeStart(state, from) ?? from;
     view.dispatch({ changes: { from: start, to: wholeLines ? to - 1 : to }, selection: { anchor: start }, userEvent: "delete.selection" });
   }
+}
+
+/**
+ * Typing over several lines, the browser also removes hidden marks around
+ * them, such as the end of a code block. So the letter is put in here instead.
+ */
+function typeOverLines(event: InputEvent, view: EditorView): boolean {
+  const { state } = view;
+  const { from, to } = state.selection.main;
+  if (event.inputType !== "insertText" || !event.data || event.isComposing || view.composing) return false;
+  if (state.readOnly || state.selection.ranges.length !== 1 || to <= state.doc.lineAt(from).to) return false;
+  const text = event.data;
+  const insert = () => state.update(state.replaceSelection(text), { userEvent: "input.type", scrollIntoView: true });
+  if (!state.facet(EditorView.inputHandler).some((handler) => handler(view, from, to, text, insert))) view.dispatch(insert());
+  return true;
 }
 
 const loneCaret = (state: EditorState): number | null =>
@@ -623,6 +662,18 @@ const leaveHiddenPrefix: Command = (view) => {
   return true;
 };
 
+/** A new line in quoted code stays in the quote. */
+const newQuotedCodeLine: Command = ({ state, dispatch }) => {
+  const { from, to } = state.selection.main;
+  const line = state.doc.lineAt(from);
+  const start = afterQuoteMarks(state, line.from);
+  const fences = codeFencesAt(state, start);
+  if (state.readOnly || state.selection.ranges.length !== 1 || start === line.from || from < start) return false;
+  if (!fences || line.from <= fences.opening.from || to >= fences.closing.from) return false;
+  dispatch(state.update(state.replaceSelection(`\n${state.sliceDoc(line.from, start)}`), { scrollIntoView: true, userEvent: "input" }));
+  return true;
+};
+
 /** Enter before a heading's text makes room above it; the heading stays one. */
 const openLineAboveHeading: Command = (view) => {
   const { state } = view;
@@ -654,7 +705,10 @@ export function steadyMarks(): Extension {
   return [
     revealedMark,
     EditorView.focusChangeEffect.of((_state, focusing) => focusing ? null : revealMark.of(null)),
-    EditorView.domEventHandlers({ compositionstart: (_event, view) => prepareComposition(view) }),
+    EditorView.domEventHandlers({
+      compositionstart: (_event, view) => prepareComposition(view),
+      beforeinput: typeOverLines,
+    }),
     // Filters run last to first: pair the marks, then settle the caret.
     keepCaretOutOfMarks,
     keepMarksWhole,
@@ -667,6 +721,7 @@ export function steadyMarks(): Extension {
       { key: "ArrowLeft", run: leaveHiddenPrefix },
       { key: "Mod-ArrowLeft", mac: "Alt-ArrowLeft", run: leaveHiddenPrefix },
       { key: "ArrowDown", run: leaveLastCodeBlock },
+      { key: "Enter", run: newQuotedCodeLine },
       { key: "Enter", run: openLineAboveHeading },
     ])),
   ];

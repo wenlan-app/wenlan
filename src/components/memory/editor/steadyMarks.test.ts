@@ -110,6 +110,7 @@ describe("steady marks", () => {
     ["over the first word of a bold", "a| **one| two** b", "x", "ax| **two** b"],
     ["over a picked last line of code", "```\nab\n|cd\n|```\nz", "X", "```\nab\nX|\n```\nz"],
     ["over a picked line of quoted code", "> ```\n> ab\n|> cd\n|> ```\ny", "X", "> ```\n> ab\n> X|\n> ```\ny"],
+    ["over a picked line of listed code", "- a\n\n  ```\n|  b\n|  c\n  ```", "X", "- a\n\n  ```\n  X|\n  c\n  ```"],
     ["over quoted code and its closing fence", "> qa\n> ```\n|> ab\n> cd\n> ```\n|> y", "X", "> qa\n> X|\n> y"],
     ["over a hidden closing fence", "```\na\n|```|\nb", "x", "```\nax|\n```\nb"],
     ["over everything", "|# T\n\nbody\n|", "x", "x|"],

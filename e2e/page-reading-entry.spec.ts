@@ -121,6 +121,19 @@ test("clicking and composing move nothing, and typing lands at the clicked glyph
   expect(errors.pageErrors).toEqual([]); expect(errors.consoleErrors).toEqual([]);
 });
 
+test("typing over a picked code line keeps the code block, and one undo takes it all back", async ({ page }) => {
+  const { editor } = await start(page);
+  const { left, top, height } = await glyph(editor, "final");
+  await page.mouse.click(left + 1, top + height / 2, { clickCount: 3 });
+  await page.keyboard.type("typed");
+  await expect.poll(() => source(editor)).toBe(SOURCE.replace("const final = 3;", "typed"));
+  await clickWord(page, editor, "wide");
+  await page.keyboard.press("End");
+  await page.keyboard.type("abcdefgh", { delay: 30 });
+  await page.keyboard.press("Control+z");
+  await expect.poll(() => source(editor)).toBe(SOURCE.replace("const final = 3;", "typed"));
+});
+
 test("tab return preserves reading scroll independently of the remembered caret", async ({ page }, info) => {
   const { editor, runtime, errors } = await start(page);
   await clickQuotedWord(page, editor); // Retain a caret near the top, far from the reading position.
