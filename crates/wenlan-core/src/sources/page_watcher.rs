@@ -918,6 +918,7 @@ async fn sync_one_file(
         },
     )
     .await?;
+    remember_edit(knowledge_path, &page_id, &raw);
 
     Ok(Outcome::Applied { page_id })
 }
@@ -985,12 +986,26 @@ fn file_text_of(page: &crate::pages::Page, content: String) -> String {
     projected_content(&crate::export::knowledge::render_markdown_for(&then))
 }
 
+/// The last edit taken in from each page's file, by pages folder and
+/// page id. An editor that never reloads saves the same text again, and what
+/// it holds is in the page already.
+static LAST_EDIT: std::sync::LazyLock<
+    std::sync::Mutex<std::collections::HashMap<(std::path::PathBuf, String), String>>,
+> = std::sync::LazyLock::new(Default::default);
+
+fn remember_edit(knowledge_path: &Path, page_id: &str, raw: &str) {
+    if let Ok(mut last) = LAST_EDIT.lock() {
+        last.insert(
+            (knowledge_path.to_path_buf(), page_id.to_owned()),
+            raw.to_owned(),
+        );
+    }
+}
+
 /// Puts an edit of an older version together with the page as it is now.
 /// Where both changed the same lines those lines are the file's, and the text
 /// they replace stays in the page's history. A file holding exactly what the
-/// page said at that version or a later one is only old. An editor that keeps
-/// its own copy saves again with the version it first opened, so a line taken
-/// from the file since then may be what this edit replaces. The file is then
+/// page said at that version or a later one is only old. The file is then
 /// written again, so the two meet.
 async fn take_in_older_edit(
     db: &MemoryDB,
@@ -1000,7 +1015,11 @@ async fn take_in_older_edit(
 ) -> Result<Outcome, WenlanError> {
     let page_id = page.id.clone();
     let now = projected_content(&crate::export::knowledge::render_markdown_for(page));
-    let merged = if same_page_text_ignoring_save_noise(&edit.text, &now) {
+    let file = (knowledge_path.to_path_buf(), page_id.clone());
+    let saved_again = LAST_EDIT
+        .lock()
+        .is_ok_and(|last| last.get(&file).is_some_and(|raw| raw == edit.raw));
+    let merged = if saved_again || same_page_text_ignoring_save_noise(&edit.text, &now) {
         now.clone()
     } else {
         // Without the version it was made on, an edit cannot be told from a
@@ -1008,31 +1027,19 @@ async fn take_in_older_edit(
         let Some(base) = file_text_at(db, page, edit.version).await? else {
             return Ok(Outcome::SkippedDaemonAhead { page_id });
         };
-        let mut since = db
+        let since = db
             .list_page_history(&page.id, page.version - edit.version)
             .await?;
-        since.sort_by_key(|at| at.version);
         let mut only_old = same_page_text_ignoring_save_noise(&edit.text, &base);
-        let mut from_the_file = std::collections::HashSet::new();
-        let mut before = base.clone();
         for at in since.into_iter().filter(|at| at.version > edit.version) {
-            let text = file_text_of(page, at.content);
-            if at.edited_by != "fs_edit" {
-                only_old |= same_page_text_ignoring_save_noise(&edit.text, &text);
-            } else {
-                let known: std::collections::HashSet<&str> = before.split('\n').collect();
-                from_the_file.extend(
-                    text.split('\n')
-                        .filter(|line| !line.trim().is_empty() && !known.contains(line))
-                        .map(str::to_owned),
-                );
-            }
-            before = text;
+            // What came from the file does not make the next edit of it old.
+            only_old |= at.edited_by != "fs_edit"
+                && same_page_text_ignoring_save_noise(&edit.text, &file_text_of(page, at.content));
         }
         if only_old {
             now.clone()
         } else {
-            crate::shared_space::merge::merge3_or_theirs(&base, &now, &edit.text, &from_the_file)
+            crate::shared_space::merge::merge3_or_theirs(&base, &now, &edit.text)
         }
     };
     let changed = merged != now;
@@ -1067,6 +1074,7 @@ async fn take_in_older_edit(
         edit.relative,
         edit.raw,
     )?;
+    remember_edit(knowledge_path, &page.id, edit.raw);
     if let Some(latest) = db.get_page(&page.id).await? {
         crate::export::knowledge::KnowledgeProjectionWrite::new(knowledge_path.to_path_buf(), db)
             .write_page_gated(db, &latest)
@@ -2371,7 +2379,7 @@ mod tests {
         let (_, file) = insert_projected_page(&db, &writer, "page_vim", "one", &["mem_seed"]).await;
         let path = dir.path().join(&file);
         let opened = std::fs::read_to_string(&path).unwrap();
-        for typed in ["one\n\nhello", "one\n\nhello world", "one\n\nhello"] {
+        for typed in ["one\n\nhe", "one\n\nhello", "one\n\nhello world"] {
             std::fs::write(&path, opened.replace("one", typed)).unwrap();
             sync_filesystem_edits(&db, dir.path()).await.unwrap();
             let page = db.get_page("page_vim").await.unwrap().unwrap();
@@ -2403,7 +2411,7 @@ mod tests {
                     caller_id: None,
                     operation_id: None,
                 },
-                edited_by: "user",
+                edited_by: "manual_edit",
                 knowledge_path: Some(dir.path()),
                 basis: crate::db::BasisWrite::default(),
             },

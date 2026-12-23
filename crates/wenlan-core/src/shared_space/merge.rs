@@ -3,108 +3,12 @@
 //! changed the same lines differently there is no merge, and the page keeps
 //! both as two pages.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 /// `ours` and `theirs`, both edits of `base`, as one text: each changed
 /// region is taken from the side that changed it. `None` when both changed
 /// the same region differently.
 pub fn merge3(base: &str, ours: &str, theirs: &str) -> Option<String> {
-    merge_with(base, ours, theirs, None)
-}
-
-/// [`merge3`], where a region both changed differently is taken from
-/// `theirs`; the rest is still merged. `earlier` holds the lines of `ours`
-/// that came from an earlier state of `theirs`: in such a region they are
-/// what `theirs` has replaced since, not someone else's text.
-pub fn merge3_or_theirs(base: &str, ours: &str, theirs: &str, earlier: &HashSet<String>) -> String {
-    merge_with(base, ours, theirs, Some(earlier)).unwrap_or_else(|| theirs.to_string())
-}
-
-/// `rest` after `theirs`, a blank line between them where `rest` had one.
-fn followed_by<'a>(theirs: &[&'a str], rest: &[&'a str], blank_before: bool) -> Vec<&'a str> {
-    let blank = |line: &&str| line.trim().is_empty();
-    let leading = rest.iter().take_while(|line| blank(line)).count();
-    let mut out = theirs.to_vec();
-    if leading < rest.len() {
-        if (leading > 0 || blank_before) && !theirs.last().is_some_and(blank) {
-            out.push("");
-        }
-        out.extend(&rest[leading..]);
-    }
-    out
-}
-
-/// The parts of `lines` between blank lines; a code block stays whole.
-fn blocks<'a>(lines: &[&'a str]) -> Vec<Vec<&'a str>> {
-    let mut out: Vec<Vec<&str>> = vec![Vec::new()];
-    let mut in_code = false;
-    for line in lines {
-        if line.trim_start().starts_with("```") {
-            in_code = !in_code;
-        }
-        if line.trim().is_empty() && !in_code {
-            out.push(Vec::new());
-        } else if let Some(block) = out.last_mut() {
-            block.push(line);
-        }
-    }
-    out.retain(|block| !block.is_empty());
-    out
-}
-
-/// `theirs`, except that lines one side only added before or after the base
-/// lines stand next to what the other side made of those lines. Lines both
-/// began their addition with are there once, and a block from an earlier
-/// state of `theirs` is not an addition.
-fn theirs_with_additions<'a>(
-    base: &[&'a str],
-    ours: &[&'a str],
-    theirs: &[&'a str],
-    earlier: &HashSet<String>,
-) -> Vec<&'a str> {
-    let one_side_only_added = base.iter().any(|line| !line.trim().is_empty())
-        && [ours, theirs]
-            .iter()
-            .any(|side| side.starts_with(base) || side.ends_with(base));
-    if !one_side_only_added && ours.iter().any(|line| earlier.contains(*line)) {
-        let known =
-            |line: &&str| earlier.contains(*line) || base.contains(line) || theirs.contains(line);
-        let mut others = Vec::new();
-        for block in blocks(ours) {
-            if !block.iter().all(known) {
-                if !others.is_empty() {
-                    others.push("");
-                }
-                others.extend(block);
-            }
-        }
-        return followed_by(theirs, &others, true);
-    }
-    if let (Some(mine), Some(other)) = (ours.strip_prefix(base), theirs.strip_prefix(base)) {
-        let same = mine.iter().zip(other).take_while(|(a, b)| a == b).count();
-        let blank_before = same > 0 && mine[same - 1].trim().is_empty();
-        followed_by(theirs, &mine[same..], blank_before)
-    } else if let Some(added) = ours.strip_prefix(base) {
-        [theirs, added].concat()
-    } else if let Some(added) = ours.strip_suffix(base) {
-        [added, theirs].concat()
-    } else if let Some(added) = theirs.strip_prefix(base) {
-        [ours, added].concat()
-    } else if let Some(added) = theirs.strip_suffix(base) {
-        [added, ours].concat()
-    } else {
-        theirs.to_vec()
-    }
-}
-
-/// The merge; a region both changed differently ends it, or is settled by
-/// [`theirs_with_additions`].
-fn merge_with(
-    base: &str,
-    ours: &str,
-    theirs: &str,
-    settle: Option<&HashSet<String>>,
-) -> Option<String> {
     if ours == theirs || theirs == base {
         return Some(ours.to_string());
     }
@@ -129,11 +33,7 @@ fn merge_with(
             (ko >= o && kt >= t).then_some((k, ko, kt))
         });
         let (bk, ok, tk) = stable.unwrap_or((base.len(), ours.len(), theirs.len()));
-        let (was, mine, other) = (&base[b..bk], &ours[o..ok], &theirs[t..tk]);
-        out.extend(
-            region(was, mine, other)
-                .or_else(|| Some(theirs_with_additions(was, mine, other, settle?)))?,
-        );
+        out.extend(region(&base[b..bk], &ours[o..ok], &theirs[t..tk])?);
         let Some((k, ko, kt)) = stable else {
             break;
         };
@@ -154,10 +54,198 @@ fn region<'a>(base: &[&'a str], ours: &[&'a str], theirs: &[&'a str]) -> Option<
     }
 }
 
+/// `ours` and `theirs`, both edits of `base`, as one text without a conflict:
+/// a line only one side changed is taken from that side, what either added
+/// stays, and a line both changed is `theirs`. What both added in one place is
+/// there once, also when `theirs` typed on.
+pub fn merge3_or_theirs(base: &str, ours: &str, theirs: &str) -> String {
+    let base: Vec<&str> = base.split('\n').collect();
+    let ours = Side::of(&base, ours);
+    let theirs = Side::of(&base, theirs);
+    // A line one side deleted and the other rewrote is kept.
+    let rescued = |at: usize| {
+        let (mine, other) = (ours.lines[at], theirs.lines[at]);
+        mine.is_none() != other.is_none() && mine.or(other) != Some(base[at])
+    };
+    let mut out: Vec<&str> = Vec::new();
+    for at in 0..=base.len() {
+        out.extend(both_added(&ours.added[at], &theirs.added[at]));
+        let Some(was) = base.get(at) else {
+            break;
+        };
+        let (mine, other) = (ours.lines[at], theirs.lines[at]);
+        let next_to_rescued =
+            (at > 0 && rescued(at - 1)) || (at + 1 < base.len() && rescued(at + 1));
+        out.extend(if rescued(at) {
+            mine.or(other)
+        } else if is_blank(was) && next_to_rescued {
+            Some(*was)
+        } else if other == Some(*was) {
+            mine
+        } else {
+            other
+        });
+    }
+    out.join("\n")
+}
+
+/// One edit of a text, told by the lines of the text it was made on.
+struct Side<'a> {
+    /// What each line became; `None` when it was deleted.
+    lines: Vec<Option<&'a str>>,
+    /// What was added before each line, and after the last.
+    added: Vec<Vec<&'a str>>,
+}
+
+impl<'a> Side<'a> {
+    fn of(base: &[&'a str], text: &'a str) -> Self {
+        let text: Vec<&str> = text.split('\n').collect();
+        let mut side = Side {
+            lines: vec![None; base.len()],
+            added: vec![Vec::new(); base.len() + 1],
+        };
+        let (mut b, mut t) = (0, 0);
+        let end = (base.len(), text.len());
+        for (kb, kt) in crate::authorship::lcs_pairs(base, &text)
+            .into_iter()
+            .chain([end])
+        {
+            // Between two kept lines: rewritten one for one where they are
+            // most alike, the rest added.
+            let (was, now) = (&base[b..kb], &text[t..kt]);
+            let rewritten = was.len().min(now.len());
+            let spare = now.len() - rewritten;
+            let mut from = 0;
+            // A very long rewrite is not worth the search.
+            if spare.saturating_mul(rewritten) <= 100_000 {
+                let mut most = alike(was, now);
+                for at in 1..=spare {
+                    let score = alike(was, &now[at..]);
+                    if score > most {
+                        (from, most) = (at, score);
+                    }
+                }
+            }
+            for at in 0..rewritten {
+                side.lines[b + at] = Some(now[from + at]);
+            }
+            side.added[b].extend(&now[..from]);
+            side.added[b + rewritten].extend(&now[from + rewritten..]);
+            if kb < base.len() {
+                side.lines[kb] = Some(text[kt]);
+            }
+            (b, t) = (kb + 1, kt + 1);
+        }
+        side
+    }
+}
+
+/// How many letters the lines of `a` and `b` start with in common.
+fn alike(a: &[&str], b: &[&str]) -> usize {
+    a.iter()
+        .zip(b)
+        .map(|(a, b)| a.chars().zip(b.chars()).take_while(|(a, b)| a == b).count())
+        .sum()
+}
+
+/// What `ours` and `theirs` added in one place. Lines both began with are
+/// there once.
+fn both_added<'a>(ours: &[&'a str], theirs: &[&'a str]) -> Vec<&'a str> {
+    if theirs.is_empty() {
+        return ours.to_vec();
+    }
+    let mut same = ours.iter().zip(theirs).take_while(|(a, b)| a == b).count();
+    // Not into a code block: what is left of it would have one fence.
+    let fence = |line: &&str| line.trim_start().starts_with("```");
+    if ours[..same].iter().filter(|line| fence(line)).count() % 2 == 1 {
+        same = ours[..same].iter().rposition(fence).unwrap_or(same);
+    }
+    // The blank line before what is left belongs to it.
+    if same > 0 && is_blank(&ours[same - 1]) {
+        same -= 1;
+    }
+    joined(theirs, &new_blocks(&ours[same..], theirs))
+}
+
+/// The parts of `lines` between blank lines; a code block stays whole.
+fn blocks<'a>(lines: &[&'a str]) -> Vec<Vec<&'a str>> {
+    let mut out: Vec<Vec<&str>> = vec![Vec::new()];
+    let mut in_code = false;
+    for line in lines {
+        if line.trim_start().starts_with("```") {
+            in_code = !in_code;
+        }
+        if line.trim().is_empty() && !in_code {
+            out.push(Vec::new());
+        } else if let Some(block) = out.last_mut() {
+            block.push(line);
+        }
+    }
+    out.retain(|block| !block.is_empty());
+    out
+}
+
+/// `text` holds `block`, or holds it with more after its last line.
+fn holds(text: &[&str], block: &[&str]) -> bool {
+    let Some((last, before)) = block.split_last() else {
+        return true;
+    };
+    text.windows(block.len()).any(|at| {
+        at.split_last()
+            .is_some_and(|(end, start)| start == before && end.starts_with(last))
+    })
+}
+
+fn is_blank(line: &&str) -> bool {
+    line.trim().is_empty()
+}
+
+/// The blocks of `added` that `text` does not hold, between blank lines where
+/// `added` had them.
+fn new_blocks<'a>(added: &[&'a str], text: &[&str]) -> Vec<&'a str> {
+    let mut out = Vec::new();
+    for mut block in blocks(added) {
+        // Of a list both sides added to, only the items `text` lacks.
+        let item = |line: &&str| {
+            let line = line.trim_start();
+            ["- ", "* ", "+ "].iter().any(|mark| line.starts_with(mark))
+        };
+        let shared = block
+            .iter()
+            .take_while(|line| item(line) && text.contains(line))
+            .count();
+        block.drain(..shared);
+        if !holds(text, &block) {
+            if !out.is_empty() {
+                out.push("");
+            }
+            out.extend(block);
+        }
+    }
+    if !out.is_empty() {
+        if added.first().is_some_and(is_blank) {
+            out.insert(0, "");
+        }
+        if added.last().is_some_and(is_blank) {
+            out.push("");
+        }
+    }
+    out
+}
+
+/// `first`, then `second`, with one blank line between them where either
+/// has one.
+fn joined<'a>(first: &[&'a str], second: &[&'a str]) -> Vec<&'a str> {
+    let second = match second.split_first() {
+        Some((line, rest)) if is_blank(line) && first.last().is_some_and(is_blank) => rest,
+        _ => second,
+    };
+    [first, second].concat()
+}
+
 #[cfg(test)]
 mod tests {
     use super::{merge3, merge3_or_theirs};
-    use std::collections::HashSet;
 
     #[test]
     fn edits_of_different_lines_come_together() {
@@ -188,45 +276,52 @@ mod tests {
 
     #[test]
     fn an_overlap_takes_theirs_only_where_both_changed() {
-        let none = HashSet::new();
         for (base, ours, theirs, merged) in [
-            (
-                "A\n\nB\n\nC",
-                "A1\n\nB1\n\nC",
-                "A\n\nB2\n\nC2",
-                "A1\n\nB2\n\nC2",
-            ),
+            ("A//B//C", "A1//B1//C", "A//B2//C2", "A1//B2//C2"),
             // Lines added next to a line the other side changed are not lost.
-            ("A\n\nB", "A\n\nB\n\nnew", "A\n\nB2", "A\n\nB2\n\nnew"),
-            ("A\n\nB", "A\n\nB1", "A\n\nB\n\nnew", "A\n\nB1\n\nnew"),
-            (
-                "A",
-                "A\nmilk\neggs",
-                "A\nmilk\nbread",
-                "A\nmilk\nbread\neggs",
-            ),
+            ("A//B", "A//B//new", "A//B2", "A//B2//new"),
+            ("A//B", "A//B1", "A//B//new", "A//B1//new"),
+            ("A//B//C", "A//B1//C", "A//B//new//C", "A//B1//new//C"),
+            ("A", "A/milk/eggs", "A/milk/bread", "A/milk/bread/eggs"),
             // Two added paragraphs stay two paragraphs.
-            ("A", "A\n\nours", "A\n\ntheirs", "A\n\ntheirs\n\nours"),
-        ] {
-            assert_eq!(merge3_or_theirs(base, ours, theirs, &none), merged);
-        }
-    }
-
-    #[test]
-    fn an_earlier_state_of_theirs_is_replaced_and_other_text_stays() {
-        let earlier =
-            HashSet::from(["mine", "B1", "```", "x = 1", "new"].map(|line| line.to_string()));
-        for (base, ours, theirs, merged) in [
-            ("A", "A\n\nmine", "A\n\nmine more", "A\n\nmine more"),
+            ("A", "A//ours", "A//theirs", "A//theirs//ours"),
+            // An editor that kept its own copy saves again, typed on.
+            ("A", "A//he", "A//hello", "A//hello"),
+            ("A", "A//he//other", "A//hello", "A//hello//other"),
+            ("- a/- b", "- a/- b/- c", "- a/- b2/- c", "- a/- b2/- c"),
+            ("A//B", "A//B//mine", "A//B2//mine", "A//B2//mine"),
+            ("A//B", "A//B1", "A//new//B", "A//new//B1"),
+            ("A//B", "A//new//B1", "A//new//B", "A//new//B1"),
+            ("A//B", "A//new//B", "A//file//B", "A//file//new//B"),
+            ("Todo", "Buy milk", "Todo//Buy", "Buy milk//Buy"),
+            ("A//B", "A//n1//B//n2", "A//B2", "A//n1//B2//n2"),
+            ("A//B", "A//B1", "A//n1//B//n2", "A//n1//B1//n2"),
+            ("- a/- b", "- a1/- b", "- a/- b2", "- a1/- b2"),
+            (
+                "- a/- b",
+                "- a/- b/- c/- d",
+                "- a/- b2/- c",
+                "- a/- b2/- c/- d",
+            ),
+            // A code block stays whole.
             (
                 "A",
-                "A\n\nmine\n\nother",
-                "A\n\nmine more",
-                "A\n\nmine more\n\nother",
+                "A//```/x=1/```",
+                "A//```/x=2/```",
+                "A//```/x=2/```//```/x=1/```",
             ),
-            ("A\n\nB", "A\n\nB1\n\nother", "A\n\nB2", "A\n\nB2\n\nother"),
+            (
+                "A",
+                "A//```/x/```//```/y//z/```",
+                "A//```/x/```/more",
+                "A//```/x/```/more//```/y//z/```",
+            ),
         ] {
-            assert_eq!(merge3_or_theirs(base, ours, theirs, &earlier), merged);
+            let lines = |text: &str| text.replace('/', "\n");
+            assert_eq!(
+                merge3_or_theirs(&lines(base), &lines(ours), &lines(theirs)),
+                lines(merged)
+            );
         }
     }
 
