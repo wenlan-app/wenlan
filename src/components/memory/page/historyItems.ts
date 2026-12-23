@@ -2,11 +2,27 @@
 import type { TFunction } from "i18next";
 import { RULE_REMOVED_IN_APP, type PageChangelogEntry, type PageHistoryItem, type SharedStatus } from "../../../lib/tauri";
 import { sharedWriter } from "../sharing/sharing";
-import { teamAiWriter, writerAgentName } from "../sharing/teamPeople";
+import { SHARED_WRITER, teamAiWriter, writerAgentName } from "../sharing/teamPeople";
+import { resolveWriter } from "../sharing/writer";
+import { newSidebarShown } from "../../../web/team";
 import { revisionWriterLabel } from "./format";
 
 // The writers the daemon records for a person (app editor, vault file edit).
 const PERSON_WRITERS = new Set(["manual_edit", "fs_edit", "human", "own_device"]);
+
+// The writers whose version changes the page's text. A rename, a link rewrite, a citation run or a writer not listed is not a text change.
+// A `migration_` seed is the first text of a page that predates history.
+const TEXT_WRITERS = new Set([
+  "manual_edit", "fs_edit", "human", "own_device", "own_device_ai", "person_create", "revision_accept", "restore", "publish",
+  "person_asked", "rule_save", "agent_refresh", "agent_create", "create", "distill", "re_distill", "page_growth", "refinery_merge", "page_merge",
+]);
+const TEXT_WRITER_PREFIX = /^(shared[_-](person|ai):|ai:|tool:|migration_)/;
+
+/** Whether a version changed the page's text: written by a writer known to write text, with a count of changed sentences above zero. An unknown count is not a text change. */
+export function isTextChange(version: { edited_by?: string | null; changed_sentences?: number | null }): boolean {
+  const writer = version.edited_by ?? "";
+  return (TEXT_WRITERS.has(writer) || TEXT_WRITER_PREFIX.test(writer)) && (version.changed_sentences ?? 0) > 0;
+}
 
 /** Who archived or restored a page, as a name for a sentence: a member,
  * you, or an AI tool. `null` when nobody was recorded (an archive or restore
@@ -17,6 +33,14 @@ export function lifecycleActorName(
   shares?: readonly SharedStatus[],
 ): string | null {
   if (!actor) return null;
+  if (newSidebarShown()) {
+    // A member's id waits for the member list: until then it could be you.
+    if (SHARED_WRITER.test(actor) && !shares) return null;
+    const writer = resolveWriter({ edited_by: actor }, { shares, t });
+    if (writer.kind === "you") return t("team.changes.you");
+    if (writer.kind === "wenlan") return t("team.changes.wenlan");
+    return writer.kind === "unnamed" ? null : writer.name;
+  }
   const member = sharedWriter(actor, shares, t);
   if (member) return member;
   const teamAi = teamAiWriter(t, actor);
@@ -55,6 +79,11 @@ export function historyItemLabel(
   }
   if (item.restored_from != null) {
     return t("pageHistory.restored", { version: item.restored_from });
+  }
+  // With the new sidebar shown, a member's AI tool is named by the page line's resolver, never by the id in its address.
+  if (newSidebarShown()) {
+    const writer = resolveWriter(item, { shares, t });
+    if (writer.kind === "tool" && writer.id.startsWith("shared_ai:")) return writer.name;
   }
   return sharedWriter(item.edited_by, shares, t)
     ?? teamAiWriter(t, item.edited_by, item.agent)

@@ -7,6 +7,7 @@
 
 import { isWebBuild } from "./runtime";
 import { forgetCurrentView } from "../lib/currentView";
+import { experimentShown } from "../lib/experiments";
 
 export const TEAM_KEY_STORAGE = "wenlan.team.key";
 export const TEAM_GATE_PREFIX = "/team/v1/app";
@@ -16,6 +17,11 @@ export function isTeamMemberMode(): boolean {
   if (!isWebBuild() || typeof window === "undefined") return false;
   const path = window.location.pathname;
   return path === "/app" || path.startsWith("/app/");
+}
+
+/** Whether this running app shows the new sidebar, for code outside React: as it loaded, and never in a team member's browser. */
+export function newSidebarShown(): boolean {
+  return experimentShown("new-sidebar") && !isTeamMemberMode();
 }
 
 export function readTeamKey(): string | null {

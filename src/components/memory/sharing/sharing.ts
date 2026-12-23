@@ -4,7 +4,9 @@
 import { useQuery } from "@tanstack/react-query";
 import type { TFunction } from "i18next";
 import { listShares, type SharedMember, type SharedStatus, type TeamInfo } from "../../../lib/tauri";
-import { teamWriter } from "./teamPeople";
+import { SHARED_WRITER, teamWriter } from "./teamPeople";
+import { resolveWriter } from "./writer";
+import { newSidebarShown } from "../../../web/team";
 
 export const SHARES_KEY = ["shares"] as const;
 
@@ -88,10 +90,24 @@ export function withLine(share: SharedStatus, t: TFunction): string {
 }
 
 /** Who wrote a page's last version, when it was another member: their name,
- *  or "<name>'s AI tool". `null` for this person and anyone else. */
-export function sharedWriter(editedBy: string | null | undefined, shares: readonly SharedStatus[] | undefined, t: TFunction): string | null {
+ *  or "<name>'s AI tool". `null` for this person and anyone else. With the
+ *  new sidebar shown, a member reads as "a teammate", or "a teammate's AI
+ *  tool", by no name, and this person's own id as their own name. `byName`
+ *  keeps the names as with the sidebar off: the concurrent-edit notice's. */
+export function sharedWriter(editedBy: string | null | undefined, shares: readonly SharedStatus[] | undefined, t: TFunction, byName = false): string | null {
   const fromTeam = teamWriter(editedBy, t);
   if (fromTeam) return fromTeam;
+  if (byName || !newSidebarShown()) return memberByName(editedBy, shares, t);
+  const found = SHARED_WRITER.exec(editedBy ?? "");
+  if (!found || !shares) return null;
+  const writer = resolveWriter({ edited_by: editedBy }, { shares, t });
+  if (writer.kind === "teammate" || writer.kind === "tool") return writer.name;
+  const own = shares.find((share) => share.member_id === found[2]);
+  return own?.members.find((person) => person.id === found[2])?.name ?? own?.member_name ?? null;
+}
+
+/** A member by name, as the app shows them with the new sidebar off. */
+function memberByName(editedBy: string | null | undefined, shares: readonly SharedStatus[] | undefined, t: TFunction): string | null {
   const found = /^(shared_person|shared_ai):([A-Za-z0-9_-]+)$/.exec(editedBy ?? "");
   if (!found || !shares) return null;
   const [, kind, id] = found;

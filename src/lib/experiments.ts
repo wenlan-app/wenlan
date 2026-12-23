@@ -55,6 +55,11 @@ function shown(name: Experiment): boolean {
   return loadedNewSidebar;
 }
 
+/** Whether an experiment is on in this running app, for code outside React; the new sidebar as it loaded. */
+export function experimentShown(name: Experiment): boolean {
+  return shown(name);
+}
+
 /** Whether an experiment is on in this running app, and a way to switch it. Off by default. */
 export function useExperiment(name: Experiment): [boolean, (on: boolean) => void] {
   const on = useSyncExternalStore(subscribe, () => shown(name), () => false);

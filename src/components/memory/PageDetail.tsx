@@ -17,6 +17,7 @@ import { toast } from "sonner";
 import { WorkspaceDocumentToolsHostContext, WorkspaceNoteGroupContext } from "./navigation/WorkspacePaneHost";
 import type { NoteInspectorTab } from "./page/NoteInspectorTabs";
 import { TeamSentLine } from "./page/TeamSentLine";
+import { PageChangedLine } from "./page/PageChangedLine";
 import { openPageMapOnVisit, usePageInspectorSession } from "./page/usePageInspectorSession";
 import { takePendingJump } from "../../lib/pageMap/doorTrail";
 import { preserveReadingPosition } from "./page/readingReflowAnchor";
@@ -87,7 +88,8 @@ import { usePageLook } from "./page/look/usePageLook";
 import { setTaskDone } from "./page/look/lookCheck";
 import { pageLooksEnabled } from "./page/look/lookFeature";
 import { pinPage, renamePinnedPage, unpinPage, usePinnedPages } from "./navigation/pinnedPages";
-import { useScope } from "./team/scope";
+import { SCOPE_PRIVATE, useScope } from "./team/scope";
+import { markPageShown, pageLastShown } from "../../lib/lastLooked";
 import PageInfoDrawer from "./page/PageInfoDrawer";
 import { DetailInfoContent, DetailReadingFrame } from "./DetailLayout";
 import { InfoAction } from "./page/InfoAction";
@@ -591,6 +593,8 @@ export default function PageDetail({
     isLoading,
     isLoadingError: pageLoadFailed,
     isFetching: pageIsFetching,
+    isFetchedAfterMount: pageFetched,
+    isSuccess: pageLoaded,
     refetch: refetchPage,
   } = useQuery({
     queryKey: ["page", pageId],
@@ -715,6 +719,23 @@ export default function PageDetail({
 
   const reportedPageTitle = page ? howIWorkPageTitle(page, t) : null;
   const [newSidebar] = useExperiment("new-sidebar");
+  const side = teamScope.team?.key ?? SCOPE_PRIVATE;
+  // A team page restored before its team is known would be recorded on Private; and with no answer, on no side.
+  const sideKnown = !teamScope.teamData || teamScope.teamData.ready;
+  // Opening the page in the main view records the version shown, for Recent to compare with later; the right-hand pane records nothing.
+  // A copy kept from an earlier visit is not the version shown, and neither is one a failed load left: it waits for the page to load.
+  const visitKey = `${side}\n${pageId}`;
+  const openKey = newSidebar && noteGroup?.id !== "secondary" && !isTeamMemberMode() && !teamAccess.teamLibrary && sideKnown && pageFetched && pageLoaded && page != null
+    ? visitKey : null;
+  // What the last visit showed, read before this one is recorded: the changed line is about what came after.
+  const [lastVisit, setLastVisit] = useState<{ key: string; version?: number }>();
+  useEffect(() => {
+    if (openKey === null || page == null) return;
+    const version = pageLastShown(side, pageId);
+    // A visit records itself again after a reload that failed: the first reading stands.
+    setLastVisit((visit) => (visit?.key === openKey ? visit : { key: openKey, version }));
+    markPageShown(side, pageId, page.version);
+  }, [openKey]);
   const reportedVersion = newSidebar && !isTeamMemberMode() ? page?.version : undefined;
   const reportingEdit = newSidebar && !isTeamMemberMode() && editing;
   useEffect(() => {
@@ -2386,7 +2407,7 @@ export default function PageDetail({
   const concurrentEdit = pageSharedLine
     ? unseenConcurrentEdit(page.id, page.version, pageRevisions?.entries)
     : undefined;
-  const concurrentWriter = concurrentEdit ? sharedWriter(concurrentEdit.edited_by, shares.data, t) : null;
+  const concurrentWriter = concurrentEdit ? sharedWriter(concurrentEdit.edited_by, shares.data, t, true) : null;
   const closeConcurrentEdit = () => {
     if (concurrentEdit) markConcurrentEditSeen(page.id, concurrentEdit.version);
     setConcurrentSeen((count) => count + 1);
@@ -3088,6 +3109,12 @@ export default function PageDetail({
             {howIWorkPage && !renaming && <span className="how-i-work-title-actions" ref={setHowIWorkActionsHost} />}
             {documentTools}
           </div>
+        )}
+
+        {/* Only the main page view, under the app's own title: a design or the editor draws it elsewhere. */}
+        {newSidebar && noteGroup?.id !== "secondary" && !pageLook.shown && !renaming
+          && !isTeamMemberMode() && !teamAccess.teamLibrary && page != null && lastVisit?.key === visitKey && (
+          <PageChangedLine pageId={pageId} revisions={pageRevisions} version={page.version} since={lastVisit.version} shares={shares.data} />
         )}
 
         {pageLook.failed && !pageLook.shown && pageLook.mode === "look" && (

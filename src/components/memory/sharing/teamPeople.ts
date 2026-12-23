@@ -4,6 +4,7 @@
 // the desktop app and the personal web app.
 import type { TFunction } from "i18next";
 import { agentDisplayName } from "../../../lib/tauri";
+import { newSidebarShown } from "../../../web/team";
 
 export interface TeamPerson {
   id: string;
@@ -13,6 +14,9 @@ export interface TeamPerson {
 
 let me: string | null = null;
 let people = new Map<string, TeamPerson>();
+
+/** A version written by a team member: `shared_person:<id>` or `shared_ai:<id>`, also spelled with a hyphen. */
+export const SHARED_WRITER = /^shared[_-](person|ai):([A-Za-z0-9_-]+)$/;
 
 /** Set once the member's key is checked; `null` clears it (tests). */
 export function setTeamPeople(memberId: string | null, list: readonly TeamPerson[] = []): void {
@@ -88,6 +92,8 @@ export function teamAiWriter(t: TFunction, editedBy: string | null | undefined, 
 export function writerAgentName(t: TFunction, agent: string | null | undefined): string | null {
   const name = agent?.trim();
   const team = name ? /^(.+)@team\.([A-Za-z0-9_-]+)$/.exec(name) : null;
+  // With the new sidebar shown, an AI change is never "You", nor a bare number, which is an id: neither is a name to print.
+  if (newSidebarShown() && /^(you|\d+)$/i.test(team?.[1] ?? name ?? "")) return null;
   if (!team) return agentDisplayName(name);
   const person = people.get(team[2]);
   return person ? personAi(t, person) : agentDisplayName(team[1]);

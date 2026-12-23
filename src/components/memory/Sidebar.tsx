@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { GearSix, Plus, SidebarSimple } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import IdentityCard from "./IdentityCard";
 import { PrimaryNavigation, SIDEBAR_RECENT_LISTED, type RecentNavigationPage } from "./navigation/PrimaryNavigation";
@@ -13,7 +12,7 @@ import { useRulesSetup } from "./skills/useRulesSetup";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import { SearchEntry } from "./SearchEntry";
 import ActivityStatus, { brokenSources } from "./activity/ActivityStatus";
-import { getPageRevisions, listHeldSkills, listRegisteredSources, listSpaces, type RegisteredSource, type SharedStatus } from "../../lib/tauri";
+import { getPageRevisions, listHeldSkills, listRegisteredSources, listSpaces, type RegisteredSource } from "../../lib/tauri";
 import { NewSidebarSpaces } from "./navigation/NewSidebarSpaces";
 import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
@@ -25,10 +24,9 @@ import "./navigation/notes-sidebar.css";
 import { isWebBuild } from "../../web/runtime";
 import { isTeamMemberMode } from "../../web/team";
 import { TeamAccountMenu } from "../../web/TeamAccountMenu";
-import { historyRows } from "./page/historyItems";
-import { sharedWriter } from "./sharing/sharing";
-import { WENLAN_WRITERS, writerAgentName } from "./sharing/teamPeople";
-import { useScope, scopeBlocked } from "./team/scope";
+import { latestPageChange } from "./page/latestPageChange";
+import { pageLastShown, subscribeLastLooked } from "../../lib/lastLooked";
+import { SCOPE_PRIVATE, useScope, scopeBlocked } from "./team/scope";
 
 interface SidebarProps {
   readonly activeNavigation?: GlobalNavigation | "activity" | null;
@@ -93,34 +91,13 @@ function closeAfterNavigation<Arguments extends readonly unknown[]>(
   };
 }
 
-const PERSON_EDITORS = new Set(["manual_edit", "fs_edit", "human", "own_device", "person_create", "revision_accept", "publish", "restore"]);
-
 export function shouldShowNewSidebar(enabled: boolean, teamMember: boolean): boolean {
   return enabled && !teamMember;
 }
 
-export function changedByAfterVisit(
-  visitedAt: number, revisions: Awaited<ReturnType<typeof getPageRevisions>> | undefined,
-  t: TFunction, shares?: readonly SharedStatus[],
-): string | undefined {
-  if (!revisions) return undefined;
-  for (const change of historyRows(revisions.history, revisions.entries)) {
-    if ((change.kind !== "person_edit" && change.kind !== "ai_edit") || change.at * 1000 <= visitedAt) continue;
-    const actor = change.edited_by ?? "";
-    if (shares?.some(share => actor === `shared_person:${share.member_id}`)) continue;
-    const member = sharedWriter(actor, shares, t);
-    if (member) return member;
-    if (actor.startsWith("shared_person:")) return undefined;
-    if (change.kind === "person_edit" || PERSON_EDITORS.has(actor)) continue;
-    if (WENLAN_WRITERS.has(actor)) return t("team.changes.wenlan");
-    return writerAgentName(t, change.agent) ?? undefined;
-  }
-  return undefined;
-}
-
-function PageChange({ id, visitedAt }: { id: string; visitedAt: number }) {
+function PageChange({ id }: { id: string }) {
   const { t } = useTranslation();
-  const { teamData } = useScope();
+  const { team, teamData } = useScope();
   const client = useQueryClient();
   const { data } = useQuery({
     queryKey: ["page-revisions", id],
@@ -134,9 +111,12 @@ function PageChange({ id, visitedAt }: { id: string; visitedAt: number }) {
       void client.invalidateQueries({ queryKey: ["page-revisions", id] });
     }
   }), [client, id]);
-  const name = changedByAfterVisit(visitedAt, data, t, teamData?.shares);
-  if (!name) return null;
-  return <span className="notes-new-sidebar-author">{t("sidebar.changedBy", { name })}</span>;
+  // The page line's change, while it is newer than the version last opened in the main view; a page never opened shows none.
+  const change = latestPageChange(data, t, teamData?.shares);
+  const side = team?.key ?? SCOPE_PRIVATE;
+  const lastOpened = useSyncExternalStore(subscribeLastLooked, () => pageLastShown(side, id));
+  if (!change || lastOpened === undefined || change.item.version <= lastOpened) return null;
+  return <span className="notes-new-sidebar-author">{t("sidebar.changedBy", { name: change.name })}</span>;
 }
 
 /** The old sidebar's Activity row, shown only while a source cannot be
@@ -226,7 +206,6 @@ export default function Sidebar({
   const spaces = useQuery({ queryKey: ["spaces"], queryFn: listSpaces, enabled: !teamMember }).data ?? null;
   const recentPlaces = useRecentPlaces({ spaces, skills: skillNames, rules: ruleTiles, limit: SIDEBAR_RECENT_LISTED });
   const recentPageRows = useRecentSectionPages(sections.pages, useNewSidebar ? Math.max(3, sections.pages.length) : SIDEBAR_RECENT_LISTED, sections.sectionOf);
-  const visits = useMemo(() => new Map(recentPageRows.map(page => [page.id, page.visitedAt])), [recentPageRows]);
   const sidebarRecentPages: RecentNavigationPage[] = useNewSidebar
     ? recentPageRows.map(recent => ({ id: recent.id, title: howIWorkPageTitle(recent.page, t), section: recent.section }))
     : [
@@ -349,10 +328,7 @@ export default function Sidebar({
                 onMore={closeAfterNavigation(() => onNavigateSpaces(false), closeOverlay)}
               />
             )}
-            pageChange={useNewSidebar && sidebarVisible && !compact ? id => {
-              const visitedAt = visits.get(id);
-              return visitedAt === undefined ? null : <PageChange id={id} visitedAt={visitedAt} />;
-            } : undefined}
+            pageChange={useNewSidebar && sidebarVisible && !compact ? id => <PageChange id={id} /> : undefined}
             recentPages={showLists ? sidebarRecentPages : []}
             onOpenRecent={closeAfterNavigation(openRecent, closeOverlay)}
             pinnedPages={showLists ? pinnedPages : []}
