@@ -177,7 +177,7 @@ routine `--no-verify` is a hook defect, not developer misconduct. The heavy
 affected-closure run stays available on demand via `WENLAN_PUSH_FULL=1`.
 
 
-### Build output and disk (helpers and previews)
+### Build output and disk (workers and previews)
 
 Rust build output is the biggest thing that fills a disk (about 20 GB for one
 full build of the four binaries, measured on the Linux container).
@@ -187,10 +187,10 @@ full build of the four binaries, measured on the Linux container).
   `WENLAN_DEV_CARGO_TARGET`). Before each build it drops Wenlan's own crates
   from that folder, and after it Cargo's incremental data; it keeps the outside
   crates, which are the part worth sharing. That folder belongs to the dev
-  channel: a helper never points `CARGO_TARGET_DIR` at it, because the trim
-  would break a helper's build running at the same time, and two branches'
+  channel: a worker never points `CARGO_TARGET_DIR` at it, because the trim
+  would break a worker's build running at the same time, and two branches'
   builds would overwrite each other's.
-- A helper builds into its own worktree's `target/` (the default). Before it
+- A worker builds into its own worktree's `target/` (the default). Before it
   ends it deletes `<worktree>/target` together with its test output and preview
   builds, and then the worktree itself after the only-copy check in
   `AGENTS.md`. When a worktree is kept, `<worktree>/target` is still deleted: a

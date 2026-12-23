@@ -113,36 +113,36 @@ wins.
   maintainer's pinned status page, kept by leads; its link is in the lead's project
   notes) before the report is sent?
 
-## Helper sessions
+## Worker sessions
 
-A lead that hands work to a helper session (on the maintainer's Mac through Remote
-Control, or another agent) makes sure the helper's answer reaches the lead's thread.
+A lead that hands work to a worker session (on the maintainer's Mac through Remote
+Control, or another agent) makes sure the worker's answer reaches the lead's thread.
 
-- The helper writes its final report to a file first, then sends it to the lead. On
+- The worker writes its final report to a file first, then sends it to the lead. On
   the Mac the file is `~/Repos/sol-reviews/helper-reports/<date>-<topic>.md`. If its
   send tool is missing or fails, it says so on its last line and stops.
 - A lead that hands work to the Mac sets its own check-in when it does, so the
   work never sits unseen; a missed report is looked into and said, not waited on.
-- The lead closes the helper's connection only after reading the final report. A
-  closed helper cannot be messaged, so if no report arrived the lead starts a new
-  helper to read the report file back, and tells the maintainer the report is missing
+- The lead closes the worker's connection only after reading the final report. A
+  closed worker cannot be messaged, so if no report arrived the lead starts a new
+  worker to read the report file back, and tells the maintainer the report is missing
   rather than saying nothing.
-- The helper's brief says it does not answer the maintainer's messages; the lead does.
+- The worker's brief says it does not answer the maintainer's messages; the lead does.
   After the connection is closed, the maintainer's messages in the thread reach only
-  the lead. If the maintainer types into a finished helper's own window, the helper
+  the lead. If the maintainer types into a finished worker's own window, the worker
   acts on nothing: it copies the message into its report file and replies only that
   the project thread will answer.
 - Fable owns designs; Astra 6.3 (Codex, on the Mac) reviews them and big changes; Codex builds.
-- The lead owns a helper's result (Codex often over-tests and over-engineers): it gives
+- The lead owns a worker's result (Codex often over-tests and over-engineers): it gives
   a narrow brief and cuts tests, unused abstractions and scope beyond what the brief,
   the spec and these rules require. Real review findings are fixed, or stated with the PR
   held; never dropped.
-- A helper AI tool keeps its native login; never copy its login files into a temp home.
+- A worker AI tool keeps its native login; never copy its login files into a temp home.
   Test only on a scratch daemon (`scripts/REFERENCE.md`, "Scratch runs").
-- A helper whose step is refused by a safety check does not retry it or proceed on
+- A worker whose step is refused by a safety check does not retry it or proceed on
   another agent's approval: it reports the step as one question, the lead asks the
-  maintainer once, and restarts the helper only with the maintainer's own answer.
-- Before it ends, a helper stops every server it started (scratch daemons, dev
+  maintainer once, and restarts the worker only with the maintainer's own answer.
+- Before it ends, a worker stops every server it started (scratch daemons, dev
   servers, preview builds) by the PID it recorded at start, checks the ports are free,
   and removes the worktrees it created, after the only-copy check under "Git and
   release". It never stops a server or removes a worktree it did not start, and its
