@@ -320,7 +320,9 @@ const keepCaretOutOfMarks = EditorState.transactionFilter.of((transaction) => {
   // A triple click picks the line, not the line break after it, so what is
   // typed or pasted over it stays off the next line.
   const byPointer = transaction.isUserEvent("select.pointer");
-  if (byPointer && line.length > 0 && range.from === line.from && range.to === line.to + 1) {
+  const start = (byPointer ? nestedCodeStart(transaction.startState, range.from) : null)
+    ?? hiddenPrefixEnd(transaction.startState, line);
+  if (byPointer && line.to > (start ?? line.from) && range.from === line.from && range.to === line.to + 1) {
     range = range.anchor < range.head
       ? EditorSelection.range(range.from, range.to - 1)
       : EditorSelection.range(range.to - 1, range.from);
@@ -329,7 +331,6 @@ const keepCaretOutOfMarks = EditorState.transactionFilter.of((transaction) => {
   if (range.to > line.to) return picked;
   // Selecting a heading's text leaves its hidden mark out, so typing over it
   // keeps the heading.
-  const start = (byPointer ? nestedCodeStart(transaction.startState, range.from) : null) ?? hiddenPrefixEnd(transaction.startState, line);
   if (start === null || range.from >= start || range.to <= start) return picked;
   return [transaction, {
     selection: range.anchor < range.head
@@ -662,6 +663,15 @@ const leaveHiddenPrefix: Command = (view) => {
   return true;
 };
 
+/** Shift+Left from the start of the text goes on to the line above. */
+const selectPastHiddenPrefix: Command = ({ state, dispatch }) => {
+  const { anchor, head } = state.selection.main;
+  const line = state.doc.lineAt(head);
+  if (state.selection.ranges.length !== 1 || anchor < head || line.from === 0 || head !== hiddenPrefixEnd(state, line)) return false;
+  dispatch(state.update({ selection: EditorSelection.single(anchor, line.from - 1), scrollIntoView: true, userEvent: "select" }));
+  return true;
+};
+
 /** A new line in quoted code stays in the quote. */
 const newQuotedCodeLine: Command = ({ state, dispatch }) => {
   const { from, to } = state.selection.main;
@@ -718,7 +728,7 @@ export function steadyMarks(): Extension {
       { key: "Alt-Backspace", mac: "Alt-Backspace", run: deleteBackward },
       { key: "Delete", run: deleteForward },
       { key: "Mod-Delete", run: deleteForward },
-      { key: "ArrowLeft", run: leaveHiddenPrefix },
+      { key: "ArrowLeft", run: leaveHiddenPrefix, shift: selectPastHiddenPrefix },
       { key: "Mod-ArrowLeft", mac: "Alt-ArrowLeft", run: leaveHiddenPrefix },
       { key: "ArrowDown", run: leaveLastCodeBlock },
       { key: "Enter", run: newQuotedCodeLine },

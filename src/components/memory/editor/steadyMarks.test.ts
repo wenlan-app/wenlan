@@ -152,11 +152,18 @@ describe("steady marks", () => {
     ["a line of quoted code", "> ```\n> ab\n> cd\n> ```", 6, 11, "select.pointer", "ab"],
     ["a line of listed code", "- a\n\n  ```\n  b\n  c\n  ```", 11, 15, "select.pointer", "b"],
     ["two lines of quoted code", "> ```\n> ab\n> cd\n> ef\n> ```", 6, 16, "select.pointer", "> ab\n> cd\n"],
+    ["an empty line of quoted code", "> ```\n> ab\n> \n> cd\n> ```", 11, 14, "select.pointer", "> \n"],
     ["listed code by keyboard", "- a\n\n  ```\n  b\n  c\n  ```", 14, 11, "select", "  b"],
   ])("picks %s", (_name, doc, anchor, head, userEvent, picked) => {
     const { state } = edit(`|${doc}`);
     const { from, to } = state.update({ selection: { anchor, head }, userEvent }).newSelection.main;
     expect(state.sliceDoc(from, to)).toBe(picked);
+  });
+
+  it("selects on past a heading's hidden mark with Shift+Left", () => {
+    const view = edit("one\n## T|wo");
+    for (let i = 0; i < 3; i += 1) runScopeHandlers(view, new KeyboardEvent("keydown", { key: "ArrowLeft", shiftKey: true }), "editor");
+    expect(view.state.selection.main.head).toBeLessThan(4);
   });
 
   it("keeps a pasted line off the fence below it, so typing on is safe", () => {
