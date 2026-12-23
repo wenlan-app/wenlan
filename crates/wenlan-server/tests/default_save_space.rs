@@ -464,6 +464,18 @@ async fn saved_webpage_source_follows_write_space_precedence() {
         assert_eq!(saved["space"], "shared");
     }
 
+    for blank in ["", "   "] {
+        let (status, refused) = request_json(
+            &router,
+            Method::POST,
+            "/api/spaces",
+            Some(json!({"name": blank})),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    }
+
     let (status, missing) = request_json(
         &router,
         Method::POST,

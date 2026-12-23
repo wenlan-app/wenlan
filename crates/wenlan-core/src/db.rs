@@ -1893,10 +1893,15 @@ pub(crate) const UNFILED_SPACE_ID: &str = "00000000-0000-4000-8000-000000000001"
 /// Space name, so a one-Space grant can never be read as the whole library.
 pub(crate) const WHOLE_LIBRARY_SCOPE: &str = "*";
 
-/// Rejects the names a user may not give a Space: the uncategorized sentinel
-/// and the whole-library scope value.
+/// Rejects the names a user may not give a Space: a blank one, the
+/// uncategorized sentinel and the whole-library scope value.
 fn reject_reserved_space_name(name: &str) -> Result<(), WenlanError> {
     let name = name.trim();
+    if name.is_empty() {
+        return Err(WenlanError::Validation(
+            "A Space name cannot be blank, so nothing was changed. Give it a name.".to_string(),
+        ));
+    }
     if name == UNFILED_SPACE_ID {
         return Err(WenlanError::Validation(format!(
             "space name {UNFILED_SPACE_ID:?} is reserved for the uncategorized sentinel"
