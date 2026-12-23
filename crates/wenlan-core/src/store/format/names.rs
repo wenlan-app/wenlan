@@ -59,13 +59,9 @@ pub fn collision_stem(stem: &str, id: &str) -> String {
     format!("{base}-{tail}")
 }
 
-/// Whether two stems name the same file on a case-insensitive file system
-/// (macOS and Windows defaults).
-pub fn same_file_name(a: &str, b: &str) -> bool {
-    fold(a) == fold(b)
-}
-
-fn fold(stem: &str) -> String {
+/// Two stems with the same key name the same file on a case-insensitive file
+/// system (macOS and Windows defaults).
+pub fn file_name_key(stem: &str) -> String {
     stem.nfc().flat_map(char::to_lowercase).collect()
 }
 

@@ -794,9 +794,11 @@ fn store(path: &str, local: &Path, bytes: &[u8]) -> Result<(), String> {
     }
     let dir = local.parent().ok_or_else(|| format!("{path}: no folder"))?;
     std::fs::create_dir_all(dir).map_err(io)?;
+    let dir = version::long_path_folder(dir);
+    let local = &dir.join(local.file_name().unwrap_or_default());
     let mut tmp = tempfile::Builder::new()
         .prefix(".writing-")
-        .tempfile_in(dir)
+        .tempfile_in(&dir)
         .map_err(io)?;
     tmp.write_all(bytes).map_err(io)?;
     tmp.flush().map_err(io)?;

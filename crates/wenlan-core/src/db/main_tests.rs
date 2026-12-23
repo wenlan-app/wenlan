@@ -634,7 +634,7 @@ async fn cached_fixture_matches_cold_and_is_isolated() {
         let mut fts = conn.query("SELECT count(*) FROM memories_fts WHERE memories_fts MATCH 'fixtureisolationtoken'", ()).await.unwrap();
         assert_eq!(fts.next().await.unwrap().unwrap().get::<i64>(0).unwrap(), 1);
         let mut vectors = conn.query(
-            "SELECT count(*) FROM vector_top_k('memories_vec_idx', vector32(?1), 5) AS vt JOIN memories m ON m.rowid = vt.id WHERE m.id = 'fixture_probe'",
+            "SELECT count(*) FROM vector_top_k('memories_vec_idx', vector32(?1), 5) AS vt CROSS JOIN memories m ON m.rowid = vt.id WHERE m.id = 'fixture_probe'",
             libsql::params![vector],
         ).await.unwrap();
         assert_eq!(
@@ -17767,6 +17767,34 @@ async fn test_list_spaces() {
     assert_eq!(spaces.len(), 1);
     assert_eq!(spaces[0].name, "work");
     assert_eq!(spaces[0].memory_count, 0);
+
+    // The list counts each Space the same way the single read does.
+    db.create_space("home", None, false).await.unwrap();
+    seed_memory_with_source_id_and_space(&db, "old", "The boiler is loud", "home").await;
+    seed_memory_with_source_id_and_space(&db, "new", "The boiler is quiet", "home").await;
+    seed_memory_with_source_id_and_space(&db, "job", "Standup is at ten", "work").await;
+    db.conn
+        .lock()
+        .await
+        .execute(
+            "UPDATE memories SET supersedes = 'old' WHERE source_id = 'new'",
+            (),
+        )
+        .await
+        .unwrap();
+    let counts = |spaces: Vec<Space>| -> Vec<(String, u64)> {
+        spaces
+            .into_iter()
+            .map(|s| (s.name, s.memory_count))
+            .collect()
+    };
+    let mut listed = counts(db.list_spaces().await.unwrap());
+    listed.sort();
+    assert_eq!(listed, [("home".into(), 1), ("work".into(), 1)]);
+    let single = db.get_space("home").await.unwrap().unwrap();
+    assert_eq!(single.memory_count, 1);
+    let private = db.list_spaces_without_private_counts().await.unwrap();
+    assert!(private.iter().all(|space| space.memory_count == 0));
 }
 
 /// M1 honest columns: `set_page_workspace` mirrors the scope onto BOTH
@@ -51881,7 +51909,7 @@ async fn online_backup_is_a_restorable_snapshot() {
             .query(
                 "SELECT m.source_id \
                  FROM vector_top_k('memories_vec_idx', vector32(?1), 5) AS vt \
-                 JOIN memories m ON m.rowid = vt.id \
+                 CROSS JOIN memories m ON m.rowid = vt.id \
                  WHERE m.source_id = 'mem_vec'",
                 libsql::params![vec_literal],
             )
