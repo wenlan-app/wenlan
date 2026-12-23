@@ -1,0 +1,93 @@
+# Send one TEST signing request to SignPath and prove its origin was verified.
+#
+# SignPath issues the production certificate only after a signing request that
+# it traced back to this repository and workflow. This gets one through without
+# a release: it publishes nothing and the signed file is thrown away.
+#
+# Releases cannot see these keys. They live in the `signpath-test` environment
+# under SIGNPATH_TEST_* names, and release.yml reads neither, so even keys saved
+# at repository level by mistake leave a release unsigned and unblocked.
+# scripts/release-workflow-contract.test.py holds both files to that.
+name: SignPath test signing
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: signpath-test
+
+jobs:
+  sign:
+    # SignPath only verifies builds from GitHub-hosted runners.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    if: github.repository == 'wenlan-app/wenlan' && github.ref == 'refs/heads/main'
+    environment: signpath-test
+    permissions:
+      # The SignPath action reads this run and downloads its artifact.
+      actions: read
+      contents: read
+    steps:
+      # The installer release.yml already built from this repository, so a test
+      # takes minutes instead of a 40-minute Windows build.
+      - name: Download the latest released Windows installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir unsigned && cd unsigned
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern '*-setup.exe' --pattern SHA256SUMS
+          sha256sum --check --strict <(grep -E ' [^ ]*-setup\.exe$' SHA256SUMS)
+
+      - name: Upload the unsigned installer for SignPath
+        id: unsigned
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        with:
+          name: signpath-test-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: unsigned/*-setup.exe
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+
+      # Same action and pin as release.yml.
+      - name: Submit the test signing request
+        id: request
+        uses: SignPath/github-action-submit-signing-request@c92b958760219087e01f8d67a1669ed57afe2627 # v2.3
+        with:
+          api-token: ${{ secrets.SIGNPATH_TEST_API_TOKEN }}
+          organization-id: ${{ secrets.SIGNPATH_TEST_ORGANIZATION_ID }}
+          project-slug: ${{ secrets.SIGNPATH_TEST_PROJECT_SLUG }}
+          signing-policy-slug: ${{ secrets.SIGNPATH_TEST_SIGNING_POLICY_SLUG }}
+          artifact-configuration-slug: ${{ secrets.SIGNPATH_TEST_ARTIFACT_CONFIGURATION_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          github-token: ${{ github.token }}
+          wait-for-completion: true
+          # The policy may ask a person to approve the request.
+          wait-for-completion-timeout-in-seconds: "2400"
+
+      # A completed request is not enough: one uploaded by hand completes too.
+      # SignPath returns `origin` only for a request whose origin it verified.
+      - name: Check that SignPath verified the origin
+        env:
+          SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_TEST_API_TOKEN }}
+          SIGNPATH_ORGANIZATION_ID: ${{ secrets.SIGNPATH_TEST_ORGANIZATION_ID }}
+          REQUEST_ID: ${{ steps.request.outputs.signing-request-id }}
+        run: |
+          set -euo pipefail
+          # The token goes through stdin so it is never on a command line.
+          printf 'Authorization: Bearer %s\n' "$SIGNPATH_API_TOKEN" |
+            curl -sS --fail --max-time 60 -H @- -H 'Accept: application/json' -o request.json \
+              "https://app.signpath.io/API/v1/${SIGNPATH_ORGANIZATION_ID}/SigningRequests/${REQUEST_ID}"
+          jq '{status, origin}' request.json
+          jq -e --arg repo "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" --arg sha "$GITHUB_SHA" '
+            .status == "Completed"
+            and ((.origin.repositoryData.url // "") | rtrimstr(".git")) == $repo
+            and .origin.repositoryData.commitId == $sha
+          ' request.json > /dev/null || {
+            echo "::error::SignPath did not verify this repository and commit as the origin."
+            exit 1
+          }
+          echo "Origin verified for signing request $REQUEST_ID" | tee -a "$GITHUB_STEP_SUMMARY"

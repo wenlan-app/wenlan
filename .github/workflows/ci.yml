@@ -506,6 +506,7 @@ jobs:
               - '.github/workflows/ci.yml'
               - '.github/workflows/release.yml'
               - '.github/workflows/signpath-status.yml'
+              - '.github/workflows/signpath-test.yml'
               - 'scripts/release-workflow-contract.test.py'
             npm:
               - 'crates/*/npm/**'
