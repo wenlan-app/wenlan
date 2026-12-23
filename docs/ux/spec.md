@@ -169,7 +169,7 @@ and wait for evidence that people need them.
 - **UX-TEAM-MEMBER-3** `shipped` When a team server cannot be reached, the member view says only the localized plain-language unreachable message and offers Retry; it does not expose a URL, id, path or error code. When the server answers but the page was withdrawn or the person lost access to it, the page says "This page is no longer shared with you." and offers no Retry.
 - **UX-TEAM-MEMBER-4** `shipped` After joining, the app invalidates the live joined-library read so newly visible team pages do not wait for a sync loop.
 - **UX-TEAM-MEMBER-5** `shipped` A joined team page with no citations shows no Citations heading.
-- **UX-TEAM-MEMBER-6** `shipped` On a joined team's side, Home and Docs list that team's published pages (newest send first, with their Space or "Whole team", publisher and time), read-only, opening the team's copy; Docs never says "No pages yet" while the team has pages. Private and the hosted team show none of them; a browser, which has no side switch, shows every joined team's.
+- **UX-TEAM-MEMBER-6** `shipped` On a joined team's side, Home and Docs list that team's published pages (newest send first, with their Space or "Whole team", publisher and time), read-only, opening the team's copy; Docs never says "No pages yet" while the team has pages. Private and the hosted team show none of them. The window shows one side at a time, Private or one team, in the app and in the person's own browser, and shows no page until it knows which Spaces belong to a team. 原文：選擇卡「Yes, update them」（2026-12-23 19:46Z，問：把規則改成新左欄的樣子）
 - **UX-TEAM-MEMBER-7** `shipped` A view-only team member sees View only by the team name, readable Spaces without New, and no prompt to start writing; page info shows no broken time or sections the team cannot provide. Tests: `team.test.ts`, `TeamAccountMenu.test.tsx`, `SpacesOverview.creation.test.tsx`, `PagesOverview.test.tsx`, `PageDetail.team-member.test.tsx`.
 - **UX-TEAM-MEMBER-8** `shipped` When the team server no longer accepts a member's link (they were removed, or a new link was made), the team's pages, Settings › Team, `wenlan team status` and `wenlan team rules received` say the link stopped working and to ask the team's owner for a new one, with no Retry. Settings › Team names every joined team and offers to leave one that someone else owns. Tests: `joinedLibrary.test.tsx`, `TeamSection.test.tsx`, `team_cli.rs`.
 
@@ -313,7 +313,8 @@ and wait for evidence that people need them.
   Review, a topic) and the tabs open beside it, with the same one active, not
   Docs or the page read last ("refresh, taking me back to docs page, which is
   wrong", 2026-12-09; reported again 2026-12-12). The sidebar
-  has no Home row and the tab strip no home button. Home stays where it still
+  has no Home row; while a library still has a home, it opens from the button
+  at the start of the tab strip. Home stays where it still
   has a job: a library with fewer than ten pages or its getting-started card
   open, a team's side, the example wiki, the "What you're working on"
   experiment, and a view an AI tool drew for home (UX-LOOK-10); there
@@ -323,7 +324,7 @@ and wait for evidence that people need them.
   waits for you, Activity's sidebar row carries a small amber dot. The notes a
   linked vault kept because many went at once show there too, without a dot. The way
   back to archived pages sits at the foot of Docs.
-  原文：選擇卡「No home: open where you left off」（2026-12-04 06:22Z，問：看過 GitHub、Linear、Granola、Notion、Obsidian 的首頁後，首頁往哪走）；「I don't see the value of this... can u see how others design round it?」（06:14Z）；「But we both have personal and team usese」（06:28Z）：個人那邊回到上次的地方，團隊那邊保留首頁。
+  原文：選擇卡「No home: open where you left off」（2026-12-04 06:22Z，問：看過 GitHub、Linear、Granola、Notion、Obsidian 的首頁後，首頁往哪走）；「I don't see the value of this... can u see how others design round it?」（06:14Z）；「But we both have personal and team usese」（06:28Z）：個人那邊回到上次的地方，團隊那邊保留首頁。選擇卡「Yes, update them」（2026-12-23 19:46Z，問：把規則改成新左欄的樣子）
 
 ## Sorting conversations into things
 
@@ -1079,13 +1080,22 @@ and wait for evidence that people need them.
   原文：點出處只顯示那一句和用在哪，文瀾裡不顯示整段對話。「C 啊，不过能看到前后一点点的话会更好，然后也能展开看全部」（2026-10-31 16:54）「一般这种对话怎么渲染会更适合一些？就像现在这样在左边，还是说要左右左右这样子的？」（2026-11-02 16:03）「2. 同意」（2026-11-02 16:47）
 - **UX-FIND-3** `shipped` There is "open in the original AI tool".
   原文：有「在原本的 AI 工具打開」。
-- **UX-FIND-4** `shipped` The left side always shows the same seven rows in
-  the same order: Search, Home, Spaces, Rules (規則), Plugins (外掛), Docs (文件)
-  and the graph, with no More menu. The order never changes, nothing is nested
-  under a row, and nothing on the left side folds or unfolds. Docs, Plugins and
-  Rules keep their rows even when empty and never show totals in the sidebar.
-  A sidebar row shows a number or dot only when something waits for the person.
-  Clicking one opens its list in the main area. For Docs that is folders as
+- **UX-FIND-4** `shipped` The left side reads, top to bottom: the
+  Private/team switch (only for someone on a team) with a plus for a new page,
+  Search, Activity (活動), Pages (頁面), Rules (規則), Skills (技能), Starred
+  (UX-FIND-6), Recent, Spaces, and Settings at the bottom. Everything on it
+  follows the switch. The order never changes, there is no More menu, and only
+  Starred folds. Pages, Rules and Skills keep their rows even when empty and
+  never show totals. A dot shows on Activity only when something waits for the
+  person. An open page or Space lights its own row; with no row on screen, its
+  section's row is lit. Spaces shows only the ones the person made or joined,
+  most used first (starred, then most recently opened), as many as fit, then a row for the full list; clicking a
+  Space opens its pages in the main area, with no tree on the left. The graph
+  opens from the Pages list. A team member's own browser page keeps the
+  earlier rows (Home, Spaces, Rules, Plugins, Docs), and the earlier
+  layout can be brought back in Settings › Experiments for now.
+  Clicking a row opens its list in the main area. For Pages (called Docs in
+  these rules) that is folders as
   cards with their page counts, then the pages in no folder with when each
   last changed, and one New button for a new page or a new folder; a folder
   opens the same list for that folder. The Skills tab under Plugins and the
@@ -1099,26 +1109,24 @@ and wait for evidence that people need them.
   it. New under Rules or Skills puts the page in that section's folder
   outside every Space's folder, making it if needed; when that cannot be
   done it says so and makes no page elsewhere. A page picked from a list
-  opens in the group of pages that has focus. Below the rows come the
-  pinned pages (UX-FIND-6) and then Recent (最近): the last eight things opened
-  on this computer (four until 2026-12-09: "what's better number of items there"), each marked with where it lives: pages from all three
-  sections, Spaces, and the skills and rules opened on the Skills and Rules
-  lists, which have no page of their own. Picking a skill or rule opens its
-  list with that tile open.
-  With the left side shrunk to icons the same rows stay and Recent is left
-  out. There is no Library (檔案) or Wiki layer and no page tree on the left.
+  opens in the group of pages that has focus. Recent (最近) lists the last three
+  pages opened on this computer that are not starred. "Changed by" and a name
+  shows under one only when someone else changed it since it was last read.
+  With the left side shrunk to icons, Starred and Recent are left out. There
+  is no Library (檔案) or Wiki layer and no page tree on the left.
   Docs keeps its folder tree beside the page, as in Obsidian: it shows on the
   Docs list and on a Docs page, and never on Home, Rules or Skills. The number beside the tree's title counts Docs pages. In the tree, a page whose last update failed carries a small amber dot, and so does a closed folder holding one. Recent pages are also on Home. Archived pages stay out of the
   lists, as in Obsidian; search finds them, and an archived page opens read
   only with Restore. Topics have no entry of their own, since few open them:
   a topic opens from a page, the graph or search, and the list of every topic
   from the graph's top corner.
-  Activity stays at the bottom. There is no Memories row and no
+  There is no Memories row and no
   Sources row on the left side: a source is what a sentence cites, so a source
   shows which pages cite it, and the list of added files and links, and
   Memories, open from Settings.
   When a source can't be reached (moved, or its drive unplugged), Activity says
   so in its own place at the bottom left, not on Home, and opens that source.
+  原文：「Yes」（2026-12-22 07:08Z，回答左欄草圖與 Spaces 的做法，取代「七列」和「左欄什麼都不收合」）選擇卡「Yes, update them」（2026-12-23 19:46Z，問：把規則改成新左欄的樣子）
   原文：「do we still need those numbers there from best UI/UX」（2026-12-12 01:11Z，指左欄 Rules／Skills／Docs 的總數）「yes」（2026-12-12 01:11Z，回答：拿掉總數，只有等他處理的事才顯示數字或圓點）
   原文：「以及要把左邊的導覽，只留下重要的，剩下的可以不用特別的 tab」（2026-11-01 22:20）「我确定是、不会特别需要有一个记忆的页面」（2026-11-01 23:35）「活动还是要在的……它就在左下角」（2026-11-01 23:46）「那你说你有什么情况下会特别需要到一个来源的页面，导览页面里面去管理那些东西？感觉机会并不是很大。」（2026-11-02 16:02）「1. 同意」（2026-11-02 16:47）選擇卡「左下角「活动」」（2026-11-02 18:11）「因為現在選項沒有很多，全放出來也還好」（2026-11-02 19:38）「我们会有左边的 navigation pane，然后我们还有这个 wiki 再靠右边一个，所以相当于我们会有两个 navigation，这个到底要怎么解决啊？」（2026-11-09 17:46）「同意」（2026-11-09 17:52，一欄方案）「好」（2026-11-09 17:58，草圖）「三種呈現類型有下拉選單過於複雜？」（2026-11-09 19:09）「2 或著 OB 放在哪」（2026-11-09 19:14，已歸檔不放左欄、靠搜尋找）「新建合成一個按鈕？」（2026-11-09 19:36）「主題在想怎麼收起來，沒人會點開那」（2026-11-09 19:37）選擇卡「拿掉，列表放进图谱」（2026-11-09 19:38）「我想要讓 Wiki 不再是那名字，而是改叫更加兼容的 Library? 因為裡面會放更多 skills 等等的東西，更像是資料夾？」（2026-11-15 12:44）「太學術？我以為有比較自然的叫法」（2026-11-15 12:47，否決書庫／資料庫）「那先這樣吧」（2026-11-15 12:50，Library／檔案／文件；2026-11-16 起由下一條決定取代）決定 1、2：「Docs, Skills, Rules are built-in fixed sidebar sections.」「The Library (檔案) layer is removed. Sidebar first level, in this order: Home, Spaces, Docs, Skills, Rules, Graph」「A person's own folders live under Docs.」Qi-Xuan 各以輸入「A」回答（2026-11-16 22:28Z–22:30Z，Graph 移到最下；記錄於 `/mnt/project-files/readme-2026-11/cover-v3/2026-11-16-app-changes-from-cover.md`）；草圖 C「固定側欄：上半七項不動，下面是釘選和最近」獲選（2026-11-17，草圖 `Fixed.dc.html`：「左側上半永遠是同樣七項，下面是你釘選的頁面和最近開過的幾頁。」）「the navigation order should be Rules Skills Docs」（2026-11-29 17:48Z，取代決定 2 的 Docs, Skills, Rules 順序）「我們以前那種 Obsidian 不好嗎」「We've the design and implementation, just got dropped during migration to docs page」（2026-12-04 01:26Z，Docs 的資料夾樹放回頁面旁邊）
 - **UX-FIND-5** `shipped` When an AI tool's lookup finds pages, the pages
@@ -1176,19 +1184,16 @@ and wait for evidence that people need them.
   a held skill only while it is held`, `UX-FIND-9 folds adjacent reads by the
   same tool`, and `UX-FIND-9 uses localized plain words for a rules read`.
   原文：「Sounds good, let's go build, you as the lead」（2026-12-16 08:29Z，同意專案討論串「Show people when Wenlan updates and is used」的做法；本條文字由 AI 寫）
-- **UX-FIND-6** `shipped` Any page of your own can be pinned to the left
-  side from its More menu, or by right-clicking it in a section's list
-  ("Pin", 釘選, 固定). Pinned
-  pages sit under the graph and above Recent, under a small "Pinned" (釘選,
-  固定) heading, and open in one click; with the left side shrunk to icons
-  each shows its
-  first letter. Hovering one shows a small x to unpin it, the page's menu
-  unpins it too, and dragging changes the order. Unpinning never touches the
-  page. With nothing pinned there is no Pinned heading and the left side is
-  exactly as UX-FIND-4 describes.
-  Pins stay on this computer, like a page's look (UX-LOOK-6). A team's side
-  and the example show none.
-  原文：「甚至在想導覽頁也能讓他們自由產生」「現在說的客製化還延伸到新的導覽，比如說要搞 skills hub or agents 等等 自由發揮」（2026-11-15 08:24–08:27）「可以」「是指 `我的` 用詞不好」（2026-11-15 13:20，草圖）「不放也行」（2026-11-15 13:21，那一段不放標題）「釘選左側改成丁選。大家也可以右鍵在左側邊欄的頁面丁選」（2026-11-15 13:53）草圖 C 獲選（2026-11-17，`Fixed.dc.html`：釘選有「釘選」小標題，下面接「最近」；取代「那一段不放標題」，右鍵改在各區的列表頁）
+- **UX-FIND-6** `shipped` Any page of your own can be starred from its More
+  menu, or by right-clicking it in a section's list. Starred pages have their
+  own section on the left, under Skills and above Recent, that folds and has no
+  limit; they never take Recent's places. One click opens a page. Hovering one
+  shows a small x to take it off, the page's menu does too, and dragging
+  changes the order. Taking one off never touches the page. With nothing
+  starred there is no Starred heading.
+  Stars stay on this computer, like a page's look (UX-LOOK-6). A team's side
+  shows only starred pages of that team's Spaces; the example shows none.
+  原文：「甚至在想導覽頁也能讓他們自由產生」「現在說的客製化還延伸到新的導覽，比如說要搞 skills hub or agents 等等 自由發揮」（2026-11-15 08:24–08:27）「可以」「是指 `我的` 用詞不好」（2026-11-15 13:20，草圖）「不放也行」（2026-11-15 13:21，那一段不放標題）「釘選左側改成丁選。大家也可以右鍵在左側邊欄的頁面丁選」（2026-11-15 13:53）草圖 C 獲選（2026-11-17，`Fixed.dc.html`：釘選有「釘選」小標題，下面接「最近」；取代「那一段不放標題」，右鍵改在各區的列表頁）選擇卡「Yes, update them」（2026-12-23 19:46Z，問：把規則改成新左欄的樣子）
 
 ## What AI tools made (HTML, images)
 
@@ -4116,7 +4121,7 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Skip only.
   Tests named `ux_skill_41_*`.
 - **UX-SKILL-42** `shipped` The Skills page is built like the Rules page.
-  The sidebar keeps Rules separate. Plugins opens three tabs, Plugins,
+  The sidebar keeps Rules separate. Its Skills row opens three tabs, Plugins,
   Skills and Connectors. Only the current tab shows results. Use space and
   type instead of dividing lines, repeated titles or an All tab. Search
   filters the selected tab. Links to Skills and skill reviews still open

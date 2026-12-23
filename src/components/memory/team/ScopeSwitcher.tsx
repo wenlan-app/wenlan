@@ -47,9 +47,11 @@ export function ScopeSwitcher({ compact = false, titled = false, onSwitched, onJ
   const leave = useLeaveTeam(scope.team);
   const blocked = scopeBlocked(scope);
   if (scope.teams.length === 0 && !blocked) return null;
+  // The sidebar says it could not load, with Retry; there is no side to name yet.
+  if (blocked && scope.teamData?.error) return null;
 
   const current = scope.team;
-  const currentName = blocked ? t(scope.teamData?.error ? "sidebar.scopeLoadFailed" : "sidebar.loadingSpaces") : current ? teamLabel(t, current.team) : t("team.scope.private");
+  const currentName = blocked ? t("sidebar.loadingSpaces") : current ? teamLabel(t, current.team) : t("team.scope.private");
   const pick = (key: string) => {
     setOpen(false);
     scope.setScope(key);

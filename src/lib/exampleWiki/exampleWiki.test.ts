@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import { buildExampleWiki, type ExampleLocale } from "./build";
 import { ExampleWikiReadOnly, exampleInvoke } from "./invoke";
 import { exampleWikiActive, setExampleWikiActive } from "./mode";
-import { listSpaces } from "../tauri";
+import { listShares, listSpaces, teamMemberships, teamStatus } from "../tauri";
 import { EXAMPLE_WIKI } from "./content";
 
 vi.mock("sonner", () => ({ toast: vi.fn() }));
@@ -84,6 +84,13 @@ describe("commands while the example wiki is open", () => {
     setExampleWikiActive(true);
     expect(exampleWikiActive()).toBe(true);
     expect(await listSpaces()).toHaveLength(2);
+    // The sidebar shows no page until these three answer.
+    expect(await listShares()).toEqual([]);
+    expect(await teamStatus()).toMatchObject({ members: [], spaces: [] });
+    expect(await teamMemberships()).toEqual([]);
+    // Nothing the screens read on their own may say "The example can't be changed".
+    for (const command of ["get_space_folders", "knowledge_folders_list", "get_space_brief", "suggest_repo_wiki", "get_skills_from_library_enabled", "list_set_aside_material", "distill_review", "team_joined_library"]) await exampleInvoke(command);
+    expect(toast).not.toHaveBeenCalled();
     expect(tauriInvoke).not.toHaveBeenCalled();
     setExampleWikiActive(false);
     await listSpaces();

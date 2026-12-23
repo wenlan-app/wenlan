@@ -612,7 +612,7 @@ describe("Main search", () => {
       teamData: { ready: false, error: true, retry: vi.fn(), shares: undefined },
     };
     renderMain({ initialView: { kind: "space", spaceId: null, spaceName: "Team" } });
-    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load your team's pages.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't load your pages.");
     expect(screen.queryByTestId("space-detail")).not.toBeInTheDocument();
   });
 
@@ -639,7 +639,7 @@ describe("Main search", () => {
       teamData: { ready: false, error: true, retry, shares: undefined },
     };
     renderMain({ initialView: kind === "home" ? { kind: "home" } : { kind: "pages" } });
-    expect(await screen.findByText("Couldn't load your team's pages.")).toBeInTheDocument();
+    expect(await screen.findByText("Couldn't load your pages.")).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Sidebar new page" }));
     expect(screen.queryByTestId("page-draft-editor")).not.toBeInTheDocument();
     expect(screen.getByTestId("wiki-workspace")).toHaveAttribute("data-directory-hidden", "true");
@@ -661,7 +661,7 @@ describe("Main search", () => {
     const { rerenderMain } = renderMain();
     const input = getSearchInput();
     const dialog = screen.getByRole("dialog", { name: "Search" });
-    expect(within(dialog).getByRole("alert")).toHaveTextContent("Couldn't load your team's pages.");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Couldn't load your pages.");
     expect(within(dialog).queryByText("Recently opened")).not.toBeInTheDocument();
     useSearchMock.mockReturnValue({
       query: "private page", setQuery: setSearchQueryMock, debouncedQuery: "private page",
@@ -669,7 +669,7 @@ describe("Main search", () => {
     });
     rerenderMain();
     expect(input).toHaveValue("private page");
-    expect(within(dialog).getByRole("alert")).toHaveTextContent("Couldn't load your team's pages.");
+    expect(within(dialog).getByRole("alert")).toHaveTextContent("Couldn't load your pages.");
     expect(within(dialog).queryByText("Recently opened")).not.toBeInTheDocument();
     expect(within(dialog).queryByText("Private only note")).not.toBeInTheDocument();
   });
@@ -747,6 +747,8 @@ describe("Main search", () => {
     useSearchMock.mockReset();
     useSearchMock.mockReturnValue({ query: "", setQuery: setSearchQueryMock, debouncedQuery: "", results: [] });
     localStorage.clear();
+    // Most of these walk the old sidebar; a test of the new one turns it on.
+    localStorage.setItem("wenlan-experiment-new-sidebar", "off");
     testScope.value = null;
     vi.unstubAllGlobals();
     await i18n.changeLanguage("en");
@@ -1333,8 +1335,8 @@ describe("Main search", () => {
       renderMain();
       await user.click(screen.getByRole("button", { name: "Open settings" }));
       expect(screen.queryByRole("button", { name: "Back to home" })).not.toBeInTheDocument();
-      // One way back: the header Back arrow, no second "Back to Docs" control.
-      expect(screen.queryByRole("button", { name: "Back to Docs" })).not.toBeInTheDocument();
+      // One way back: the header Back arrow, no second "Back to Pages" control.
+      expect(screen.queryByRole("button", { name: "Back to Pages" })).not.toBeInTheDocument();
       expect(screen.getByRole("button", { name: "Back" })).toBeEnabled();
     } finally {
       homeRetiredState.retired = false;

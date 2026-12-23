@@ -231,6 +231,7 @@ describe("NoteTabs", () => {
   });
 
   it("with the new sidebar off, leaves focus where it falls when the last tab closes and there is no New page, as before", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "off");
     const user = userEvent.setup();
     const content = document.createElement("div");
     content.id = "wiki-note-content";

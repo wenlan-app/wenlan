@@ -20,11 +20,13 @@ type Props = {
   spaces: readonly Space[];
   compact: boolean;
   activeSpaceId: string | null;
+  /** The list of Spaces, or one Space, is on screen. */
+  current: boolean;
   onOpen?: (id: string, name: string) => void;
   onMore: () => void;
 };
 
-export function NewSidebarSpaces({ spaces, compact, activeSpaceId, onOpen, onMore }: Props) {
+export function NewSidebarSpaces({ spaces, compact, activeSpaceId, current, onOpen, onMore }: Props) {
   const { t } = useTranslation();
   const scope = useScope();
   const ordered = orderedSpaces(spaces, scope.inScope);
@@ -52,6 +54,8 @@ export function NewSidebarSpaces({ spaces, compact, activeSpaceId, onOpen, onMor
 
   const remaining = ordered.length - shown;
   const more = remaining > 0 ? t("sidebar.moreSpaces", { count: remaining }) : t("sidebar.allSpaces");
+  // A Space with no row of its own here is found through the last row.
+  const moreCurrent = current && !ordered.slice(0, shown).some(space => space.id === activeSpaceId);
   const rowClass = compact ? "notes-rail-button" : "notes-primary-link";
   return (
     <section className="notes-new-sidebar-spaces" aria-label={t("sidebar.spaces")}>
@@ -66,7 +70,9 @@ export function NewSidebarSpaces({ spaces, compact, activeSpaceId, onOpen, onMor
             {!compact && <span className="notes-pinned-page-title">{space.name}</span>}
           </button>
         ))}
-          <button className={rowClass} onClick={onMore} title={more} aria-label={more} type="button">
+          <button className={rowClass} onClick={onMore} title={more} aria-label={more}
+            aria-current={moreCurrent ? "page" : undefined}
+            data-active={moreCurrent ? "true" : undefined} type="button">
             {compact ? <DotsThree aria-hidden="true" /> : more}
           </button>
       </div>

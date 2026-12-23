@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { expect, test, type Page as BrowserPage } from "@playwright/test";
+import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
 import { openWikiNote, sectionList } from "./helpers/wikiWorkspace";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
@@ -41,12 +42,8 @@ async function openWiki(page: BrowserPage, locale: "en" | "zh-Hant", theme: "dar
   });
   await page.goto("/");
 
-  if ((page.viewportSize()?.width ?? 0) < 900) {
-    await page.getByTitle(locale === "zh-Hant" ? "顯示側邊欄" : "Show sidebar").click();
-  }
-  const primaryNavigation = page.getByRole("navigation", { name: locale === "zh-Hant" ? "主要導覽" : "Primary navigation" });
-  await primaryNavigation.getByRole("button", { name: locale === "zh-Hant" ? "文件" : "Docs", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: locale === "zh-Hant" ? "文件" : "Docs", exact: true })).toBeVisible();
+  await openPrimaryDestination(page, locale === "zh-Hant" ? "文件" : "Docs");
+  await expect(page.getByRole("heading", { level: 1, name: locale === "zh-Hant" ? "頁面" : "Pages", exact: true })).toBeVisible();
   if ((page.viewportSize()?.width ?? 0) < 900) await page.waitForTimeout(250);
   return browserErrors;
 }
@@ -68,7 +65,7 @@ for(const locale of ["en","zh-Hant"] as const)for(const theme of ["light"] as co
  // The list names the page once; only the Docs folder tree beside it (UX-FIND-4) may name it again.
  await expect(tree.getByText("Memory provenance",{exact:true})).toHaveCount(1);
  await expect(page.locator(".wiki-workspace-directory").getByText("Memory provenance",{exact:true})).toHaveCount(1);
- await tree.getByRole("button",{name:"Pages",exact:true}).click();
+ await tree.getByRole("button",{name:"Pages",exact:true}).and(tree.locator(".section-list-folder")).click();
  await expect(tree.getByTitle("Local-first architecture",{exact:true})).toBeVisible();
  await expect(tree.getByTitle("Nash Su",{exact:true})).toHaveCount(0);
  await expect(tree.getByTitle("Grace Hopper",{exact:true})).toHaveCount(0);

@@ -92,7 +92,8 @@ test("archive keeps the tab read only; Archived pages restores, through a title 
   });
 
   // The home's Archived pages list holds what is left, and restores from it.
-  await openPrimaryDestination(page, "Home");
+  await openPrimaryDestination(page, "Docs");
+  await page.locator(".note-tab-home").click();
   await page.locator(".wiki-archive-entry").click();
   const archived = directory.getByRole("region", { name: "Archived pages" });
   await expect(archived.locator(".wiki-archived-open")).toHaveText([/^History semantics/]);
@@ -118,7 +119,7 @@ test("Archive from the Docs list, without deleting anything", async ({ page }) =
   expect(await listed(page, "Weekly fixture recap")).toBe(true);
   await sectionList(page).locator(".section-list-page-title").getByText("Weekly fixture recap", { exact: true }).click({ button: "right" });
   const treeMenu = page.getByRole("menu");
-  await expect(treeMenu.getByRole("menuitem")).toHaveText(["Open", "Pin", "Archive page", "Delete page"]);
+  await expect(treeMenu.getByRole("menuitem")).toHaveText(["Open", "Star", "Archive page", "Delete page"]);
   await treeMenu.getByRole("menuitem", { name: "Archive page" }).click();
   await confirm(page, "Archive page");
   await expect(sectionList(page).locator(".section-list-page-title").getByText("Weekly fixture recap", { exact: true })).toHaveCount(0);

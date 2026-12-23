@@ -14,6 +14,7 @@ import {
   createSpacesNavigationFixture,
   type SpacesNavigationFixture,
 } from "./fixtures/spacesNavigation";
+import { openActivity } from "./helpers/primaryNavigation";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 
 /** app/tauri.conf.json → app.windows[0].{width,height}. */
@@ -59,7 +60,7 @@ async function openWiki(page: BrowserPage, fixture: SpacesNavigationFixture, { g
   await expect(page.locator(".note-tab-create")).toBeVisible();
   await expect(wiki.getByRole("table")).toHaveCount(0);
   await expect(wiki.locator(".asset-card, .wiki-page-link, .wiki-pagination")).toHaveCount(0);
-  await expect(page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Home", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Home", exact: true })).toHaveCount(0);
   return browserErrors;
 }
 
@@ -124,7 +125,7 @@ test("a new user's home keeps one column and fits 1280x800 while getting started
   // No list of pages sits beside Home or in the left side (UX-FIND-4).
   await expect(page.locator(".wiki-workspace .wiki-workspace-directory")).toHaveCount(0);
   await expect(page.locator(".notes-workspace-sidebar .wiki-sidebar-directory")).toHaveCount(0);
-  await expect(page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Docs", exact: true })).toBeVisible();
+  await expect(page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Pages", exact: true })).toBeVisible();
   const overflow = await page.evaluate(() => {
     const scroller = document.querySelector(".note-group-content") ?? document.documentElement;
     return {
@@ -143,7 +144,7 @@ test("a new user's home keeps one column and fits 1280x800 while getting started
   await checklist.getByRole("button", { name: "Hide getting started" }).click();
   await expect(page.locator(".wiki-reading-start")).not.toHaveAttribute("data-onboarding");
   await expect(page.locator(".wiki-workspace")).toHaveAttribute("data-directory-hidden", "true");
-  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Docs", exact: true }).click();
+  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Pages", exact: true }).click();
   // Docs, unlike Home, keeps its folder tree beside the list.
   await expect(page.locator(".wiki-workspace")).not.toHaveAttribute("data-directory-hidden", "true");
   await expect(page.locator(".wiki-workspace .wiki-workspace-directory")).toBeVisible();
@@ -159,23 +160,13 @@ test("empty pages can start writing without AI setup", async ({ page }) => {
   await expect(page.getByRole("textbox", { name: "Content", exact: true })).toBeVisible();
 });
 
-test("one Home button: the sidebar's returns to Home while the open page keeps its tab (UX-HOME-6)", async ({ page }) => {
+test("a new library's Home stays one click away beside the tabs (UX-HOME-8)", async ({ page }) => {
   await page.setViewportSize({ ...DEFAULT_WINDOW });
   await openWiki(page, createFirstRunFixture());
-  // With the sidebar showing, the tab strip has no Home of its own.
-  await expect(page.locator(".note-tab-home")).toBeHidden();
-  const home = page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Home", exact: true });
-  await expect(home).toBeVisible();
-  const overviewTitle = page.locator(".wiki-overview").getByRole("heading", { name: "Open a page", exact: true });
-  await expect(overviewTitle).toBeVisible();
-
   await page.locator(".note-tab-create").click();
   await expect(page.getByRole("textbox", { name: "Content", exact: true })).toBeVisible();
-  await expect(page.getByRole("tablist").getByRole("tab")).toHaveCount(1);
-
-  await home.click();
-  await expect(overviewTitle).toBeVisible();
-  await expect(page.locator(".note-tab-home")).toBeHidden();
+  await page.locator(".note-tab-home").click();
+  await expect(page.locator(".wiki-overview").getByRole("heading", { name: "Open a page", exact: true })).toBeVisible();
   await expect(page.getByRole("tablist").getByRole("tab")).toHaveCount(1);
 });
 
@@ -188,12 +179,12 @@ test("the Space review action opens Review and Back returns to the Space", async
   await expect(page.getByTestId("wiki-context-rail")).toHaveCount(0);
 
   const primaryNavigation = page.getByRole("navigation", { name: "Primary navigation" });
-  await primaryNavigation.getByRole("button", { name: "Docs", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Docs", exact: true })).toBeVisible();
+  await primaryNavigation.getByRole("button", { name: "Pages", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
 
   await expect(page.getByRole("button", { name: "Review page changes" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Page options", exact: true })).toHaveCount(0);
-  await primaryNavigation.getByRole("button", { name: "Spaces", exact: true }).click();
+  await primaryNavigation.getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Spaces", exact: true })).toHaveClass(/sr-only/);
   await expect(page.locator(".spaces-overview-header")).toBeVisible();
   await page.getByRole("button", { name: "Open Wenlan", exact: true }).click();
@@ -203,7 +194,7 @@ test("the Space review action opens Review and Back returns to the Space", async
   await expect(page.getByRole("heading", { level: 1, name: "Review", exact: true })).toBeVisible();
   // Review stays on the Wiki navigation surface. Back returns to the Space
   // dossier where the existing action lives.
-  await expect(primaryNavigation.getByRole("button", { name: "Docs", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(primaryNavigation.getByRole("button", { name: "Pages", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(primaryNavigation.locator('[aria-current="page"]')).toHaveCount(1);
 
   const historyBack = page
@@ -225,20 +216,19 @@ test("review opens from Activity and Back returns to Activity", async ({ page })
   await expect(page.getByTestId("wiki-context-rail")).toHaveCount(0);
 
   const primaryNavigation = page.getByRole("navigation", { name: "Primary navigation" });
-  await primaryNavigation.getByRole("button", { name: "Docs", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Docs", exact: true })).toBeVisible();
+  await primaryNavigation.getByRole("button", { name: "Pages", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
 
   await expect(page.getByRole("button", { name: "Review page changes" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Page options", exact: true })).toHaveCount(0);
-  await page.getByTestId("activity-status").click();
-  await page.getByTestId("activity-summary-open").click();
+  await openActivity(page);
   await expect(page.getByRole("heading", { level: 1, name: "Activity" })).toBeVisible();
   const reviewEntry = page.getByRole("button", { name: "Review page changes", exact: true });
   await reviewEntry.focus();
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { level: 1, name: "Review" })).toBeVisible();
   // The review is still scoped to the note library; navigation history remembers Activity.
-  await expect(primaryNavigation.getByRole("button", { name: "Docs", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(primaryNavigation.getByRole("button", { name: "Pages", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(primaryNavigation.locator('[aria-current="page"]')).toHaveCount(1);
 
   await page.getByRole("button", { name: "Back" }).first().click();

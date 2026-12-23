@@ -21,10 +21,11 @@ for (const locale of ["en", "zh-Hant", "zh-Hans"] as const) {
     await page.setViewportSize({ width: 1280, height: 860 });
     await page.goto("/");
     const t = resources[locale].translation;
-    await page.locator(".notes-rail-nav").getByRole("button", { name: t.sections.plugins, exact: true }).click();
+    await page.locator(".notes-rail-nav").getByRole("button", { name: t.sidebar.skills, exact: true }).click();
     const tabs = page.getByRole("tablist");
     const panel = page.getByRole("tabpanel");
     await expect(tabs.getByRole("tab")).toHaveCount(3);
+    await tabs.getByRole("tab", { name: t.sections.plugins, exact: true }).click();
     const cards = panel.locator("button.plugin-directory-entry");
     await expect(cards).toHaveCount(2);
     const wenlan = cards.filter({ hasText: /wenlan/i });
