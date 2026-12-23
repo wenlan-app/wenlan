@@ -62,14 +62,22 @@ pub struct IngestCompleteData {
 // ===== WebSocket Handler =====
 
 /// WS /ws/updates
+///
+/// The headers of the upgrade say who is asking, for the whole connection: an
+/// ingest from a tool the person turned off is refused, as its HTTP writes are.
 pub async fn handle_ws_upgrade(
     ws: WebSocketUpgrade,
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: axum::http::HeaderMap,
 ) -> Response {
-    ws.on_upgrade(move |socket| handle_ws_connection(socket, state))
+    ws.on_upgrade(move |socket| handle_ws_connection(socket, state, headers))
 }
 
-async fn handle_ws_connection(mut socket: WebSocket, state: Arc<RwLock<ServerState>>) {
+async fn handle_ws_connection(
+    mut socket: WebSocket,
+    state: Arc<RwLock<ServerState>>,
+    headers: axum::http::HeaderMap,
+) {
     tracing::info!("WebSocket client connected");
 
     #[allow(unused_assignments)]
@@ -101,7 +109,14 @@ async fn handle_ws_connection(mut socket: WebSocket, state: Arc<RwLock<ServerSta
                     }
                 }
                 Ok(WsClientMessage::Ingest { data }) => {
-                    let result = handle_ws_ingest(&state, data).await;
+                    let result = match crate::agent_presence::refuse_changes_from_a_tool_turned_off(
+                        &state, &headers, None,
+                    )
+                    .await
+                    {
+                        Ok(()) => handle_ws_ingest(&state, data).await,
+                        Err(refusal) => Err(refusal.to_string()),
+                    };
                     let msg = match result {
                         Ok(complete) => WsServerMessage::IngestComplete { data: complete },
                         Err(e) => WsServerMessage::Error {

@@ -202,12 +202,14 @@ pub(crate) const OPEN_TO_A_TOOL_TURNED_OFF: &[(&str, &str)] = &[
     ("POST", "/api/brief"),
     ("POST", "/api/check"),
     ("POST", "/api/check/context"),
+    ("POST", "/api/lint"),
     ("POST", "/api/memory/search"),
     ("POST", "/api/memory/list"),
     ("POST", "/api/memory/entities/list"),
     ("POST", "/api/memory/entities/query"),
     ("POST", "/api/memory/entities/search"),
     ("POST", "/api/pages/search"),
+    ("POST", "/api/repairs/plan/entries"),
     ("POST", "/api/themes/check"),
     ("POST", "/api/rules/personal/show"),
     ("POST", "/api/rules/personal/skills/read"),
@@ -217,72 +219,94 @@ pub(crate) const OPEN_TO_A_TOOL_TURNED_OFF: &[(&str, &str)] = &[
 /// Refuse a request that would change something when it comes from a tool
 /// the person turned off, before any handler runs.
 ///
-/// The caller is a tool when it names itself in `x-agent-name`. The person
-/// (`caller_is_person`), a teammate the team gate forwards, and Wenlan's own
-/// calls name no tool and pass. The name is only looked up, never
-/// registered, and its length does not matter. Reads, and the routes in
-/// [`OPEN_TO_A_TOOL_TURNED_OFF`], pass. The answer is the same 403 a
-/// capture from a tool turned off gets. The checks inside each route stay.
+/// Reads, and the routes in [`OPEN_TO_A_TOOL_TURNED_OFF`], pass. Everything
+/// else goes through [`refuse_changes_from_a_tool_turned_off`]. The checks
+/// inside each route stay.
 pub(crate) async fn refuse_a_tool_turned_off(
     axum::extract::State(state): axum::extract::State<crate::state::SharedState>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
+    use axum::http::Method;
     use axum::response::IntoResponse;
-    // Owned or `Sync` parts only: the request body is not `Sync`, so a
-    // borrow of the whole request may not live across the lookup.
-    let method = request.method().clone();
+    let changes = matches!(
+        *request.method(),
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    );
     let route = request
         .extensions()
         .get::<axum::extract::MatchedPath>()
         .map(|path| path.as_str().to_owned());
-    if let Some(name) =
-        turned_off_caller(&state, &method, request.headers(), route.as_deref()).await
-    {
-        return crate::error::ServerError::AgentDisabled(format!("Agent '{name}' is disabled"))
-            .into_response();
+    let open = OPEN_TO_A_TOOL_TURNED_OFF.contains(&(
+        request.method().as_str(),
+        route.as_deref().unwrap_or_default(),
+    ));
+    if changes && !open {
+        // Only `Sync` parts across the lookup: the request body is not
+        // `Sync`, so a borrow of the whole request may not live across it.
+        if let Err(refusal) =
+            refuse_changes_from_a_tool_turned_off(&state, request.headers(), None).await
+        {
+            return refusal.into_response();
+        }
     }
     next.run(request).await
 }
 
-/// The name of the tool asking, when it is turned off and the request would
-/// change something.
-async fn turned_off_caller(
+/// Refuse a change from a tool the person turned off, however the request
+/// names the tool: `x-agent-name`, the tool of the `x-wenlan-session` it
+/// writes for, or `body_agent`, the `source_agent` a few older requests still
+/// carry in their body.
+///
+/// The person (`caller_is_person`), a teammate the team gate forwards, and
+/// Wenlan's own calls pass. A name is only looked up, never registered, and
+/// its length does not matter. A tool turned off gets the same 403 a capture
+/// from it gets. When the lookup fails, the change is refused too: nobody can
+/// tell whether the tool is still on.
+pub(crate) async fn refuse_changes_from_a_tool_turned_off(
     state: &crate::state::SharedState,
-    method: &axum::http::Method,
     headers: &axum::http::HeaderMap,
-    route: Option<&str>,
-) -> Option<String> {
-    use axum::http::Method;
-    if !matches!(
-        *method,
-        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
-    ) {
-        return None;
-    }
+    body_agent: Option<&str>,
+) -> Result<(), crate::error::ServerError> {
     if crate::memory_routes::caller_is_person(headers)
         || !crate::team_actor::can_read_private_memories(headers)
     {
-        return None;
+        return Ok(());
     }
-    let name = headers
+    let session_tool = crate::session_routes::extract_session_ref(headers).map(|s| s.tool);
+    let named = headers
         .get("x-agent-name")
-        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.to_str().ok());
+    let mut names: Vec<&str> = [named, session_tool.as_deref(), body_agent]
+        .into_iter()
+        .flatten()
         .map(str::trim)
-        .filter(|name| !name.is_empty())?;
-    if OPEN_TO_A_TOOL_TURNED_OFF.contains(&(method.as_str(), route.unwrap_or_default())) {
-        return None;
+        .filter(|name| !name.is_empty())
+        .collect();
+    names.dedup();
+    if names.is_empty() {
+        return Ok(());
     }
-    let db = state.read().await.db.clone()?;
-    match db.get_agent(name).await {
-        Ok(Some(agent)) if !agent.enabled => Some(name.to_string()),
-        Ok(_) => None,
-        Err(error) => {
-            // The checks inside the routes still run.
-            tracing::warn!(agent = %name, %error, "could not look up whether a tool is turned off");
-            None
+    let Some(db) = state.read().await.db.clone() else {
+        return Ok(());
+    };
+    for name in names {
+        match db.get_agent(name).await {
+            Ok(Some(agent)) if !agent.enabled => {
+                return Err(crate::error::ServerError::AgentDisabled(format!(
+                    "Agent '{name}' is disabled"
+                )));
+            }
+            Ok(_) => {}
+            Err(error) => {
+                tracing::warn!(agent = %name, %error, "could not look up whether a tool is turned off");
+                return Err(crate::error::ServerError::Internal(format!(
+                    "could not tell whether the tool '{name}' is turned off, so nothing was changed"
+                )));
+            }
         }
     }
+    Ok(())
 }
 
 /// Log the outcome of a presence write. An error is never returned to the

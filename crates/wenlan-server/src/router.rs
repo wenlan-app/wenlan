@@ -220,6 +220,11 @@ pub fn build_repair_router(state: SharedState) -> AppRouter {
         },
         truth_guard::guard,
     ))
+    // A tool the person turned off may not apply or cancel a repair either.
+    .route_layer(axum::middleware::from_fn_with_state(
+        state.clone(),
+        crate::agent_presence::refuse_a_tool_turned_off,
+    ))
     .layer(axum::middleware::from_fn(crate::person_key::gate))
     .layer(cors)
     .layer(axum::middleware::from_fn(security::guard_local_only))

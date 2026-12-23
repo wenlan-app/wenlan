@@ -58,6 +58,7 @@ impl Drop for DataDirGuard {
 
 struct Fixture {
     app: AppRouter,
+    state: crate::state::SharedState,
     db: Arc<MemoryDB>,
     memory: &'static str,
     page: String,
@@ -141,11 +142,13 @@ async fn fixture() -> Fixture {
         db: Some(db.clone()),
         ..Default::default()
     };
-    let app = crate::router::build_router(Arc::new(RwLock::new(state)));
+    let state = Arc::new(RwLock::new(state));
+    let app = crate::router::build_router(state.clone());
     let [page, other_page] = <[String; 2]>::try_from(pages).unwrap();
     let [from_entity, to_entity] = <[String; 2]>::try_from(entities).unwrap();
     Fixture {
         app,
+        state,
         db,
         memory: "mem-off-forget",
         page,
@@ -160,6 +163,11 @@ async fn fixture() -> Fixture {
 #[derive(Clone, Copy, Debug)]
 enum Caller<'a> {
     Tool(&'a str),
+    /// No tool name in a header: the body's `source_agent`, if any, names it.
+    Unnamed,
+    /// An AI session's own requests, `x-wenlan-session: <tool>:<id>`, with no
+    /// tool name in `x-agent-name`.
+    Session(&'a str),
     /// The desktop app: the marker and the key from the data root.
     DesktopApp,
     /// The web page the daemon serves: the marker and the browser session
@@ -182,6 +190,8 @@ async fn send(
         .header("content-type", "application/json");
     request = match caller {
         Caller::Tool(name) => request.header("x-agent-name", name),
+        Caller::Unnamed => request,
+        Caller::Session(session) => request.header(wenlan_types::SESSION_HEADER, session),
         Caller::DesktopApp | Caller::Terminal => request
             .header(CALLER_HEADER, PERSON_CALLER_VALUE)
             .header(PERSON_KEY_HEADER, crate::person_key::test_key()),
@@ -224,6 +234,7 @@ struct Snapshot {
     page_title: String,
     entities: i64,
     relations: i64,
+    observations: usize,
     basis: usize,
     tool_on: bool,
     active_pages: i64,
@@ -237,6 +248,12 @@ async fn snapshot(f: &Fixture) -> Snapshot {
         page_title: page.title,
         entities: f.db.count_entities().await.unwrap(),
         relations: f.db.count_relations().await.unwrap(),
+        observations: f
+            .db
+            .get_observations_for_entities(std::slice::from_ref(&f.from_entity), 100)
+            .await
+            .unwrap()
+            .len(),
         basis: f.db.list_page_basis(&f.page).await.unwrap().len(),
         tool_on: f.db.get_agent(TOOL).await.unwrap().unwrap().enabled,
         active_pages: f.db.count_active_pages().await.unwrap(),
@@ -359,6 +376,16 @@ async fn a_tool_turned_off_still_reads() {
         let (status, answer) = send(&f.app, Caller::Tool(TOOL), method.clone(), &uri, body).await;
         assert_eq!(status, StatusCode::OK, "{method} {uri}: {answer}");
     }
+    // Reads that send a body: the lint an MCP tool hands its judgements to,
+    // and the next page of a repair plan. Each may still fail on its own
+    // terms, but not because the tool is turned off.
+    for uri in [
+        "/api/lint?profile=deep&agent_assist=true",
+        "/api/repairs/plan/entries",
+    ] {
+        let (status, answer) = send(&f.app, Caller::Tool(TOOL), Method::POST, uri, json!({})).await;
+        assert_ne!(status, StatusCode::FORBIDDEN, "{uri}: {answer}");
+    }
 }
 
 #[tokio::test]
@@ -372,10 +399,12 @@ async fn only_the_person_turns_a_tool_on_and_then_it_changes_things_again() {
     let other = "other-bot";
     f.db.register_trusted_agent(other).await.unwrap();
 
-    // Another tool that is on cannot flip or rename it either, nor remove it.
+    // Another tool that is on cannot flip, rename or trust it either, nor
+    // remove it.
     for (method, body) in [
         (Method::PUT, json!({"enabled": true})),
         (Method::PUT, json!({"display_name": "Renamed"})),
+        (Method::PUT, json!({"trust_level": "review"})),
         (Method::DELETE, Value::Null),
     ] {
         let (status, answer) = send(
@@ -402,6 +431,7 @@ async fn only_the_person_turns_a_tool_on_and_then_it_changes_things_again() {
     let still = f.db.get_agent(TOOL).await.unwrap().unwrap();
     assert!(!still.enabled);
     assert_eq!(still.display_name, None);
+    assert_eq!(still.trust_level, "full");
 
     // Each of the person's surfaces turns it off and on, and renames it.
     for surface in [Caller::DesktopApp, Caller::WebPage, Caller::Terminal] {
@@ -411,12 +441,21 @@ async fn only_the_person_turns_a_tool_on_and_then_it_changes_things_again() {
                 surface,
                 Method::PUT,
                 &format!("/api/agents/{TOOL}"),
-                json!({"enabled": enabled, "display_name": format!("{surface:?}")}),
+                json!({
+                    "enabled": enabled,
+                    "display_name": format!("{surface:?}"),
+                    "trust_level": if enabled { "full" } else { "review" },
+                }),
             )
             .await;
             assert_eq!(status, StatusCode::OK, "{surface:?}: {answer}");
             let agent = f.db.get_agent(TOOL).await.unwrap().unwrap();
             assert_eq!(agent.enabled, enabled, "{surface:?}");
+            assert_eq!(
+                agent.trust_level,
+                if enabled { "full" } else { "review" },
+                "{surface:?}"
+            );
             assert_eq!(
                 agent.display_name,
                 Some(format!("{surface:?}")),
@@ -453,4 +492,293 @@ async fn only_the_person_turns_a_tool_on_and_then_it_changes_things_again() {
         status.is_success(),
         "page write, 65-character name: {status} {answer}"
     );
+}
+
+/// A request that names the tool only in its body's `source_agent`.
+#[tokio::test]
+async fn a_tool_turned_off_is_refused_when_only_the_body_names_it() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _env = DataDirGuard::new();
+    let f = fixture().await;
+    let on = "on-bot";
+    f.db.register_trusted_agent(on).await.unwrap();
+    let tried = |agent: &str| {
+        vec![
+            (
+                "relation",
+                "/api/memory/relations".to_string(),
+                json!({"from_entity": f.from_entity, "to_entity": f.to_entity,
+                       "relation_type": "related_to", "source_agent": agent}),
+            ),
+            (
+                "relation kept beside the old one",
+                "/api/memory/relations/preserve".to_string(),
+                json!({"from_entity": f.to_entity, "to_entity": f.from_entity,
+                       "relation_type": "depends_on", "source_memory_id": "mem-off-a",
+                       "source_agent": agent}),
+            ),
+            (
+                "observation",
+                "/api/memory/observations".to_string(),
+                json!({"entity_id": f.from_entity, "content": "Alpha borrows from Beta",
+                       "source_agent": agent}),
+            ),
+            (
+                "observation on the entity",
+                format!("/api/memory/entities/{}/observations", f.from_entity),
+                json!({"content": "Alpha lends to Beta", "source_agent": agent}),
+            ),
+        ]
+    };
+    let before = snapshot(&f).await;
+    for (what, uri, body) in tried(TOOL) {
+        let (status, answer) = send(&f.app, Caller::Unnamed, Method::POST, &uri, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{what}: {answer}");
+        assert_eq!(
+            answer["error"],
+            format!("Agent '{TOOL}' is disabled"),
+            "{what}"
+        );
+        assert_eq!(snapshot(&f).await, before, "{what} changed something");
+    }
+    // The same requests from a tool that is on go through.
+    for (what, uri, body) in tried(on) {
+        let (status, answer) = send(&f.app, Caller::Unnamed, Method::POST, &uri, body).await;
+        assert!(status.is_success(), "{what}: {status} {answer}");
+    }
+    let after = snapshot(&f).await;
+    assert_eq!(after.relations, before.relations + 2);
+    assert_eq!(after.observations, before.observations + 2);
+}
+
+/// An AI session's requests name the tool in `x-wenlan-session` alone, as
+/// `wenlan` does in a terminal an AI tool opened.
+#[tokio::test]
+async fn an_ai_session_of_a_tool_turned_off_changes_nothing() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _env = DataDirGuard::new();
+    let f = fixture().await;
+    let before = snapshot(&f).await;
+    let session = format!("{TOOL}:sess-1");
+    for (what, method, uri, body) in changes(&f).await {
+        let (status, answer) = send(&f.app, Caller::Session(&session), method, &uri, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{what}: {answer}");
+        assert_eq!(
+            answer["error"],
+            format!("Agent '{TOOL}' is disabled"),
+            "{what}"
+        );
+        assert_eq!(snapshot(&f).await, before, "{what} changed something");
+    }
+    // A session of a tool that is on still writes.
+    f.db.register_trusted_agent("on-bot").await.unwrap();
+    let (status, answer) = send(
+        &f.app,
+        Caller::Session("on-bot:sess-1"),
+        Method::POST,
+        "/api/memory/entities",
+        json!({"name": "Gamma", "entity_type": "concept"}),
+    )
+    .await;
+    assert!(status.is_success(), "{status} {answer}");
+}
+
+/// The WebSocket's ingest is a write too.
+#[tokio::test]
+async fn a_tool_turned_off_cannot_ingest_over_the_websocket() {
+    use futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _env = DataDirGuard::new();
+    let f = fixture().await;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = f.app.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app.into_make_service())
+            .await
+            .unwrap();
+    });
+
+    let ingest = |source_id: &str| {
+        json!({"type": "ingest", "data": {"source": "memory", "source_id": source_id,
+               "title": "Sent over the socket", "content": "Rust traits describe shared behaviour"}})
+        .to_string()
+    };
+    let mut answers = Vec::new();
+    for (name, source_id) in [(Some(TOOL), "ws-off"), (None, "ws-person")] {
+        let mut request = format!("ws://{address}/ws/updates")
+            .into_client_request()
+            .unwrap();
+        if let Some(name) = name {
+            request
+                .headers_mut()
+                .insert("x-agent-name", name.parse().unwrap());
+        }
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        socket
+            .send(Message::Text(ingest(source_id).into()))
+            .await
+            .unwrap();
+        let answer = tokio::time::timeout(std::time::Duration::from_secs(30), socket.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        answers.push(serde_json::from_str::<Value>(answer.to_text().unwrap()).unwrap());
+        socket.close(None).await.unwrap();
+    }
+    server.abort();
+
+    assert_eq!(answers[0]["type"], "error", "{}", answers[0]);
+    assert!(
+        answers[0]["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains(&format!("Agent '{TOOL}' is disabled")),
+        "{}",
+        answers[0]
+    );
+    assert!(!f.db.memory_stands("ws-off").await.unwrap());
+    assert_eq!(answers[1]["type"], "ingest_complete", "{}", answers[1]);
+}
+
+/// Trust decides whether a tool's replacements wait for the person, so a
+/// tool may not set its own.
+#[tokio::test]
+async fn only_the_person_sets_how_far_a_tool_is_trusted() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _env = DataDirGuard::new();
+    let f = fixture().await;
+    let tool = "on-bot";
+    f.db.register_trusted_agent(tool).await.unwrap();
+    f.db.update_agent(tool, None, None, None, Some("review"), None)
+        .await
+        .unwrap();
+    let (status, answer) = send(
+        &f.app,
+        Caller::Tool(tool),
+        Method::PUT,
+        &format!("/api/agents/{tool}"),
+        json!({"trust_level": "full"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert!(
+        answer["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("agent_switch_needs_the_person"),
+        "{answer}"
+    );
+    assert_eq!(
+        f.db.get_agent(tool).await.unwrap().unwrap().trust_level,
+        "review"
+    );
+
+    let (status, answer) = send(
+        &f.app,
+        Caller::Terminal,
+        Method::PUT,
+        &format!("/api/agents/{tool}"),
+        json!({"trust_level": "full"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(
+        f.db.get_agent(tool).await.unwrap().unwrap().trust_level,
+        "full"
+    );
+}
+
+/// While a repair holds the writer, the repair-only router answers; a tool
+/// turned off may not apply or cancel a repair there either.
+#[tokio::test]
+async fn the_repair_only_router_refuses_a_tool_turned_off_too() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _env = DataDirGuard::new();
+    let f = fixture().await;
+    f.db.register_trusted_agent("on-bot").await.unwrap();
+    let repair = crate::router::build_repair_router(f.state.clone());
+    let (status, answer) = send(
+        &repair,
+        Caller::Tool(TOOL),
+        Method::POST,
+        "/api/repairs/apply",
+        json!({}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert_eq!(answer["error"], format!("Agent '{TOOL}' is disabled"));
+    let (status, answer) = send(
+        &repair,
+        Caller::Tool("on-bot"),
+        Method::POST,
+        "/api/repairs/apply",
+        json!({}),
+    )
+    .await;
+    assert_ne!(status, StatusCode::FORBIDDEN, "{answer}");
+}
+
+/// When nobody can tell whether the tool is on, its change waits.
+#[tokio::test]
+async fn a_change_is_refused_when_nobody_can_tell_whether_the_tool_is_on() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _env = DataDirGuard::new();
+    let f = fixture().await;
+    let before = f.db.count_entities().await.unwrap();
+    let side = libsql::Builder::new_local(f._tmp.path().join("origin_memory.db"))
+        .build()
+        .await
+        .unwrap()
+        .connect()
+        .unwrap();
+    side.execute(
+        "ALTER TABLE agent_connections RENAME TO agent_connections_away",
+        (),
+    )
+    .await
+    .unwrap();
+    let (status, answer) = send(
+        &f.app,
+        Caller::Tool("on-bot"),
+        Method::POST,
+        "/api/memory/entities",
+        json!({"name": "Gamma", "entity_type": "concept"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{answer}");
+    assert!(
+        answer["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("could not tell whether the tool 'on-bot' is turned off"),
+        "{answer}"
+    );
+    side.execute(
+        "ALTER TABLE agent_connections_away RENAME TO agent_connections",
+        (),
+    )
+    .await
+    .unwrap();
+    assert_eq!(f.db.count_entities().await.unwrap(), before);
 }

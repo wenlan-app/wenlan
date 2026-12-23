@@ -228,10 +228,11 @@ pub async fn handle_get_agent(
 }
 
 /// The refusal when anyone but the person turns a tool on or off, renames
-/// it, or removes it.
+/// it, sets how far it is trusted, or removes it.
 pub(crate) const SWITCH_NEEDS_THE_PERSON: &str =
-    "agent_switch_needs_the_person: only the person can turn a tool on or off, rename it or \
-     remove it, in the Wenlan app or with `wenlan agents edit` in their own terminal";
+    "agent_switch_needs_the_person: only the person can turn a tool on or off, rename it, set \
+     how far it is trusted or remove it, in the Wenlan app or with `wenlan agents edit` in \
+     their own terminal";
 
 pub async fn handle_update_agent(
     State(state): State<Arc<RwLock<ServerState>>>,
@@ -239,7 +240,9 @@ pub async fn handle_update_agent(
     headers: HeaderMap,
     Json(req): Json<UpdateAgentRequest>,
 ) -> Result<Json<AgentResponse>, ServerError> {
-    if (req.enabled.is_some() || req.display_name.is_some())
+    // Trust decides whether a tool's replacements wait for the person's OK
+    // (`memory_routes` proposal gate), so a tool may not set its own.
+    if (req.enabled.is_some() || req.display_name.is_some() || req.trust_level.is_some())
         && !crate::memory_routes::caller_is_person(&headers)
     {
         return Err(ServerError::ValidationError(SWITCH_NEEDS_THE_PERSON.into()));

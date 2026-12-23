@@ -157,6 +157,12 @@ pub async fn handle_create_relation(
     Json(mut req): Json<CreateRelationRequest>,
 ) -> Result<Json<CreateRelationResponse>, ServerError> {
     let agent = extract_agent_name(&headers, req.source_agent.as_deref());
+    crate::agent_presence::refuse_changes_from_a_tool_turned_off(
+        &state,
+        &headers,
+        req.source_agent.as_deref(),
+    )
+    .await?;
     let db = {
         let s = state.read().await;
         s.db.as_ref()
@@ -186,6 +192,12 @@ pub async fn handle_create_relation_preserving(
     Json(mut req): Json<CreateRelationRequest>,
 ) -> Result<Json<CreateRelationResponse>, ServerError> {
     let agent = extract_agent_name(&headers, req.source_agent.as_deref());
+    crate::agent_presence::refuse_changes_from_a_tool_turned_off(
+        &state,
+        &headers,
+        req.source_agent.as_deref(),
+    )
+    .await?;
     let db = state
         .read()
         .await
@@ -228,6 +240,12 @@ pub async fn handle_add_observation(
     Json(req): Json<AddObservationRequest>,
 ) -> Result<Json<AddObservationResponse>, ServerError> {
     let agent = extract_agent_name(&headers, req.source_agent.as_deref());
+    crate::agent_presence::refuse_changes_from_a_tool_turned_off(
+        &state,
+        &headers,
+        req.source_agent.as_deref(),
+    )
+    .await?;
     let db = {
         let s = state.read().await;
         s.db.as_ref()
@@ -587,6 +605,12 @@ pub async fn handle_add_entity_observation(
     Json(req): Json<wenlan_types::requests::AddEntityObservationRequest>,
 ) -> Result<Json<wenlan_types::responses::AddObservationResponse>, ServerError> {
     let agent = extract_agent_name(&headers, req.source_agent.as_deref());
+    crate::agent_presence::refuse_changes_from_a_tool_turned_off(
+        &state,
+        &headers,
+        req.source_agent.as_deref(),
+    )
+    .await?;
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
