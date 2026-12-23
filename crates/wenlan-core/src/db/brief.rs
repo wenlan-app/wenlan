@@ -1068,11 +1068,15 @@ impl MemoryDB {
     /// Rule 2: once a local conversation has been idle for `idle_secs`, fill
     /// its last handed-off item from the later transcript if the session has
     /// not made a newer handoff. `now` is injected so tests never sleep.
+    /// `may_call_model` is read before each model call: once it says no
+    /// (background AI turned off), the rest are filled without the model.
+    #[allow(clippy::too_many_arguments)]
     pub async fn fill_idle_handoffs(
         &self,
         conversations: &[crate::conversation_intake::FoundConversation],
         shared_space: &(dyn Fn(&str) -> Result<bool, String> + Sync),
         model: Option<&dyn crate::llm_provider::LlmProvider>,
+        may_call_model: &(dyn Fn() -> bool + Sync),
         language: &str,
         now: i64,
         idle_secs: i64,
@@ -1163,7 +1167,9 @@ impl MemoryDB {
             }
             let transcript: String = transcript.chars().take(4_000).collect();
             let fallback_details: String = transcript.chars().take(1_000).collect();
-            let generated = if let Some(model) = model.filter(|model| model.is_available()) {
+            let generated = if let Some(model) =
+                model.filter(|model| model.is_available() && may_call_model())
+            {
                 let prompt = format!(
                     "Previous Brief line:\n{}\n\nPrevious AI-facing details:\n{}\n\nLater conversation:\n{}\n\nReturn JSON only as {{\"text\":\"one person-facing line\",\"details\":\"goal, decisions and why, tried and failed, unverified, next\"}}.",
                     prior.text,

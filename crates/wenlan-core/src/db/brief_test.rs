@@ -756,6 +756,7 @@ async fn ux_hand_3_idle_fill_is_replaced_by_a_real_handoff() {
             std::slice::from_ref(&conversation),
             &not_shared,
             None,
+            &|| true,
             "English",
             handed_at + 3001,
             3000,
@@ -769,6 +770,7 @@ async fn ux_hand_3_idle_fill_is_replaced_by_a_real_handoff() {
             std::slice::from_ref(&conversation),
             &not_shared,
             None,
+            &|| true,
             "English",
             handed_at + 4000,
             3000,
@@ -817,6 +819,7 @@ async fn ux_hand_3_idle_fill_is_replaced_by_a_real_handoff() {
             &[older_transcript],
             &not_shared,
             None,
+            &|| true,
             "English",
             handed_at + 4000,
             3000,
@@ -876,6 +879,7 @@ async fn idle_fill_uses_model_for_line_and_details_without_copying_raw_transcrip
             &[conversation],
             &not_shared,
             Some(&model),
+            &|| true,
             "English",
             handed_at + 3001,
             3000,
@@ -896,6 +900,83 @@ async fn idle_fill_uses_model_for_line_and_details_without_copying_raw_transcrip
         Some("Parser done; run the focused import tests next.")
     );
     assert!(!item.text.contains(raw));
+}
+
+#[tokio::test]
+async fn idle_fill_starts_no_model_call_once_background_ai_is_off() {
+    let (db, _temp) = test_db().await;
+    let mut conversations = Vec::new();
+    for (space, id, line) in [
+        ("off-a", "off-fill-a", "First line"),
+        ("off-b", "off-fill-b", "Second line"),
+    ] {
+        let session = SessionRef::parse(&format!("claude-code:{id}")).unwrap();
+        db.apply_brief_update_in_session(
+            &update_request(space, id, vec![add(line, BriefItemState::Active)]),
+            Some(&session),
+        )
+        .await
+        .unwrap();
+        let handed_at = db.list_brief_history(space, 1).await.unwrap()[0].created_at;
+        conversations.push(FoundConversation {
+            tool: "claude-code".into(),
+            external_id: id.into(),
+            path: PathBuf::from(format!("/tmp/{id}.jsonl")),
+            len: 10,
+            cwd: None,
+            branch: None,
+            said: vec!["please continue".into()],
+            last_reply: "The tests pass now.".into(),
+            last_content: "The tests pass now.".into(),
+            first_at: handed_at - 60,
+            last_content_at: handed_at + 1,
+            last_at: handed_at + 1,
+            automated: false,
+            on_behalf: false,
+            touched: vec![],
+        });
+    }
+    let now = conversations[1].last_at + 3001;
+    let model = crate::llm_provider::CannedLlmProvider::new(
+        r#"{"text":"Written by the model","details":"Tests pass; ship it next."}"#,
+    );
+    // Background AI is on for the first fill and turned off before the second.
+    let asked = std::sync::atomic::AtomicUsize::new(0);
+    let ai_on = || asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst) == 0;
+
+    assert_eq!(
+        db.fill_idle_handoffs(
+            &conversations,
+            &not_shared,
+            Some(&model),
+            &ai_on,
+            "English",
+            now,
+            3000,
+        )
+        .await
+        .unwrap(),
+        2
+    );
+    let line = |space: &'static str| {
+        let db = &db;
+        async move {
+            db.get_brief_by_space_name(space)
+                .await
+                .unwrap()
+                .unwrap()
+                .active[0]
+                .text
+                .clone()
+        }
+    };
+    assert_eq!(line("off-a").await, "Written by the model");
+    assert_eq!(
+        line("off-b").await,
+        "Second line",
+        "filled without a model call"
+    );
+    assert_eq!(asked.load(std::sync::atomic::Ordering::SeqCst), 2);
 }
 
 #[tokio::test]
@@ -949,6 +1030,7 @@ async fn idle_fill_asks_the_model_for_the_ui_language() {
             &[conversation],
             &not_shared,
             Some(&model),
+            &|| true,
             "Traditional Chinese",
             handed_at + 3001,
             3000,
@@ -1008,6 +1090,7 @@ async fn idle_fill_rejects_model_output_that_echoes_the_transcript() {
             &[conversation],
             &not_shared,
             Some(&model),
+            &|| true,
             "English",
             handed_at + 3001,
             3000,
@@ -1071,6 +1154,7 @@ async fn idle_fill_rechecks_when_space_becomes_shared_during_generation() {
             &[conversation],
             &shared,
             Some(&model),
+            &|| true,
             "English",
             handed_at + 3001,
             3000,
@@ -1148,6 +1232,7 @@ async fn idle_fill_skips_item_changed_after_sessions_last_handoff() {
             &[conversation],
             &not_shared,
             None,
+            &|| true,
             "English",
             handed_at + 3001,
             3000,
@@ -1199,6 +1284,7 @@ async fn idle_fill_skips_when_only_non_content_events_are_newer_than_handoff() {
             &[conversation],
             &not_shared,
             None,
+            &|| true,
             "English",
             handed_at + 3002,
             3000,
@@ -1257,6 +1343,7 @@ async fn ux_hand_8_idle_fill_skips_team_space() {
             &[conversation],
             &shared,
             None,
+            &|| true,
             "English",
             handed_at + 3001,
             3000

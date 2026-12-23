@@ -235,6 +235,91 @@ async fn ux_thing_1_conversations_become_things_without_anyone_telling_wenlan() 
     assert_eq!(group.prompts.lock().unwrap().len(), 1);
 }
 
+/// Two work conversations, their labels, and a grouping answer, for the
+/// background-AI-off tests below.
+async fn two_work_conversations() -> (
+    tempfile::TempDir,
+    MemoryDB,
+    Vec<FoundConversation>,
+    Arc<Scripted>,
+    Arc<Scripted>,
+) {
+    let dir = tempfile::tempdir().unwrap();
+    let db = MemoryDB::new(dir.path(), Arc::new(NoopEmitter))
+        .await
+        .unwrap();
+    db.create_space("wenlan", None, false).await.unwrap();
+    let found = vec![
+        conv(
+            "a",
+            &["Make home show what I'm working on", "smaller cards"],
+            30,
+        ),
+        conv("b", &["Home: add a hide button", "ok ship it"], 10),
+    ];
+    let label = Scripted::new(&[
+        r#"{"work": true, "title": "Home redesign", "space": "wenlan", "about": "Home shows the work", "status": "Cards are smaller"}"#,
+        r#"{"work": true, "title": "Home cards", "space": "wenlan", "about": "Cards can be hidden", "status": "The hide button works"}"#,
+    ]);
+    let group = Scripted::new(&[
+        r#"{"new": [{"title": "Home redesign", "conversations": ["C0", "C1"], "now": "Cards done"}]}"#,
+    ]);
+    (dir, db, found, label, group)
+}
+
+#[tokio::test]
+async fn background_ai_turned_off_mid_look_starts_no_more_labels() {
+    let (_dir, db, found, label, group) = two_work_conversations().await;
+    let models = IntakeModels {
+        label: label.clone(),
+        group: group.clone(),
+    };
+    // Background AI is turned off once the first label call has started.
+    let ai_on = || label.prompts.lock().unwrap().is_empty();
+    let report = look_with_until(
+        &db,
+        found,
+        &models,
+        "English",
+        &mut Backoff::default(),
+        &ai_on,
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.labelled, 1);
+    assert_eq!(
+        label.prompts.lock().unwrap().len(),
+        1,
+        "no second label call"
+    );
+    assert!(group.prompts.lock().unwrap().is_empty(), "no grouping call");
+}
+
+#[tokio::test]
+async fn background_ai_turned_off_during_the_last_label_starts_no_grouping() {
+    let (_dir, db, found, label, group) = two_work_conversations().await;
+    let models = IntakeModels {
+        label: label.clone(),
+        group: group.clone(),
+    };
+    // Turned off while the last label call runs: that call finishes, the
+    // grouping call never starts.
+    let ai_on = || label.prompts.lock().unwrap().len() < 2;
+    let report = look_with_until(
+        &db,
+        found,
+        &models,
+        "English",
+        &mut Backoff::default(),
+        &ai_on,
+    )
+    .await
+    .unwrap();
+    assert_eq!(report.labelled, 2, "the running label call finished");
+    assert_eq!(report.grouped, 0);
+    assert!(group.prompts.lock().unwrap().is_empty(), "no grouping call");
+}
+
 /// A conversation whose AI kept a diagram is work, even when the labelling
 /// model calls it a test, so the diagram lands under a thing (UX-ART-4).
 #[tokio::test]
