@@ -2,13 +2,15 @@
 import { describe, expect, it } from "vitest";
 import { pageChangeSegments, type PageChangeSegment } from "./pageChangeBlocks";
 
-/** One line per segment: `= n` for an unchanged run, `- ` / `+ ` with the
- * display flag and source for a removed or added block. */
+/** One line per segment: `= n` for an unchanged run, `~ spacing` for a change
+ * no block holds, `- ` / `+ ` with the display flag and source for a removed or added block. */
 const outline = (segments: PageChangeSegment[]) =>
   segments.map((segment) =>
     segment.kind === "unchanged"
       ? `= ${segment.count}`
-      : `${segment.kind === "removed" ? "-" : "+"} ${segment.block.display}: ${segment.block.source}`,
+      : segment.kind === "spacing"
+        ? "~ spacing"
+        : `${segment.kind === "removed" ? "-" : "+"} ${segment.block.display}: ${segment.block.source}`,
   );
 
 const page = (...blocks: string[]) => blocks.join("\n\n");
@@ -22,7 +24,7 @@ const versions = (segments: PageChangeSegment[]) => {
     if (segment.kind === "unchanged") {
       before.push(...segment.blocks);
       after.push(...segment.blocks);
-    } else (segment.kind === "removed" ? before : after).push(segment.block.source);
+    } else if (segment.kind !== "spacing") (segment.kind === "removed" ? before : after).push(segment.block.source);
   }
   return { before, after };
 };
@@ -159,16 +161,19 @@ describe("pageChangeSegments", () => {
     ]);
   });
 
-  it("shows an edit the blocks miss, such as an extra blank line", () => {
-    expect(outline(pageChangeSegments("A\n\nB", "A\n\n\nB"))).toEqual([
-      "- fallback: A\n\nB",
-      "+ fallback: A\n\n\nB",
-    ]);
+  it("says only spacing changed for an edit the blocks miss, such as an extra blank line", () => {
+    expect(outline(pageChangeSegments("A\n\nB", "A\n\n\nB"))).toEqual(["~ spacing"]);
+  });
+
+  it("says only spacing changed on a page of nothing but blanks, and nothing for a line-ending change", () => {
+    expect(outline(pageChangeSegments("", "   \n"))).toEqual(["~ spacing"]);
+    expect(outline(pageChangeSegments("\n", "\n\n"))).toEqual(["~ spacing"]);
+    expect(pageChangeSegments("A\r\n", "A\n")).toEqual([{ kind: "unchanged", blocks: ["A"], count: 1 }]);
   });
 
   it("does not mark an untouched heading changed when blocks overlap", () => {
     const segments = pageChangeSegments("[a]: x\nAA\n---", "[a]: y\nAA\n---");
-    expect(segments.flatMap((s) => (s.kind === "unchanged" ? [] : [s.block.source]))).toEqual([
+    expect(segments.flatMap((s) => (s.kind === "unchanged" || s.kind === "spacing" ? [] : [s.block.source]))).toEqual([
       "[a]: x\nAA\n---",
       "[a]: y\nAA\n---",
     ]);

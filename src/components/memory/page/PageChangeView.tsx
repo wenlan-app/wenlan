@@ -1,28 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useId, useMemo, useState, type ElementType, type ReactNode } from "react";
+import { useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
-import type { Nodes } from "mdast";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import remarkParse from "remark-parse";
-import { unified } from "unified";
 import { MIN_FOLDED_UNCHANGED_BLOCKS, pageChangeSegments, type ChangedBlock } from "../../../lib/pageChangeBlocks";
 import { remarkCallouts, remarkObsidianEmbeds } from "../../../lib/readingObsidian";
-import { diffTokens, diffWords, MAX_DIFF_CELLS, type DiffSegment, type TokenEdit } from "../../../lib/wordDiff";
+import { diffWords, type DiffSegment } from "../../../lib/wordDiff";
 import { markdownComponents } from "../ContentRenderer";
 import "./PageChangeView.css";
-
-/** A word of formatted prose: its text and the inline styles around it, outermost first. */
-interface StyledWord {
-  text: string;
-  styles: string[];
-}
 
 type Part =
   | { kind: "unchanged"; blocks: string[] }
   | { kind: "removed" | "added"; block: ChangedBlock }
   | { kind: "changed"; words: DiffSegment[] }
-  | { kind: "changedProse"; tag: string; words: TokenEdit<StyledWord>[] };
+  | { kind: "spacing" };
 
 /** Prose kinds whose one-for-one edit reads best as the words that changed. */
 const PROSE = new Set(["paragraph", "heading", "list"]);
@@ -31,43 +22,10 @@ const PROSE = new Set(["paragraph", "heading", "list"]);
 const exactWords = (before: string, after: string) =>
   diffWords(before, after, (text) => text.match(/\s+|\S+/g) ?? [], (token) => token);
 
-const parser = unified().use(remarkParse).use(remarkGfm);
-
-/** A paragraph or heading as its styled words with the tag it shows in, or null for anything else. */
-function proseWords(source: string): { tag: string; words: StyledWord[] } | null {
-  const [node, ...rest] = parser.parse(source).children;
-  if (!node || rest.length || (node.type !== "paragraph" && node.type !== "heading")) return null;
-  const words: StyledWord[] = [];
-  const walk = (child: Nodes, styles: string[]) => {
-    if (child.type === "text") {
-      for (const token of child.value.match(/\s+|\S+/g) ?? []) words.push({ text: token, styles });
-    } else if (child.type === "inlineCode") words.push({ text: child.value, styles: [...styles, "code"] });
-    else if (child.type === "break") words.push({ text: "\n", styles: [...styles, "br"] });
-    else if ("children" in child) for (const inner of child.children) walk(inner, child.type === "paragraph" || child.type === "heading" ? styles : [...styles, child.type]);
-  };
-  walk(node, []);
-  return { tag: node.type === "heading" ? `h${node.depth}` : "p", words };
-}
-
-/** Formatted text shows spacing the same however much there is, so only a block written on one
- * line with single plain spaces, and no backslash at its end, can show formatted without hiding a
- * change. Decided on the page's own text: Markdown drops some spacing when it reads it. */
-const plainSource = (source: string) => !/[^\S ]| {2}|\\$/.test(source);
-
-/** A same-kind paragraph or heading pair as formatted words, or null when its tag changed,
- * it is too long, either side's own text is not plain, or its words are the same. */
-function formattedChange(was: ChangedBlock, now: ChangedBlock): Part | null {
-  if (was.display !== "rendered" || now.display !== "rendered" || !plainSource(was.source) || !plainSource(now.source)) return null;
-  const [a, b] = [proseWords(was.source), proseWords(now.source)];
-  if (!a || !b || a.tag !== b.tag || a.words.length * b.words.length > MAX_DIFF_CELLS) return null;
-  const words = diffTokens(a.words, b.words, (word) => `${word.styles.join(",")}\u0000${/\S/.test(word.text) ? word.text : " "}`);
-  return words.some((word) => word.kind !== "same") ? { kind: "changedProse", tag: a.tag, words } : null;
-}
-
 /** Between two unchanged runs, one removed and one added block read as one
- * word diff when either can't show formatted, or when both are the same kind
- * of prose; a paragraph or heading pair keeps its formatting. Every other change keeps its own blocks: nothing guesses which old
- * block became which new one. */
+ * word diff over the page's own text when either can't show formatted, or when
+ * both are the same kind of prose. Every other change keeps its own blocks:
+ * nothing guesses which old block became which new one. */
 function changeParts(before: string, after: string): Part[] {
   const parts: Part[] = [];
   let removed: ChangedBlock[] = [];
@@ -76,7 +34,7 @@ function changeParts(before: string, after: string): Part[] {
     const [was, now] = [removed[0], added[0]];
     if (removed.length === 1 && added.length === 1
       && (was.display === "fallback" || now.display === "fallback" || (was.type === now.type && PROSE.has(was.type)))) {
-      parts.push(formattedChange(was, now) ?? { kind: "changed", words: exactWords(was.source, now.source) });
+      parts.push({ kind: "changed", words: exactWords(was.source, now.source) });
       removed = [];
       added = [];
       return;
@@ -90,7 +48,8 @@ function changeParts(before: string, after: string): Part[] {
     if (segment.kind === "unchanged") {
       flush();
       parts.push({ kind: "unchanged", blocks: segment.blocks });
-    } else if (segment.kind === "removed") removed.push(segment.block);
+    } else if (segment.kind === "spacing") parts.push(segment);
+    else if (segment.kind === "removed") removed.push(segment.block);
     else added.push(segment.block);
   }
   flush();
@@ -142,23 +101,17 @@ function Marked({ kind, children }: { kind: DiffSegment["kind"]; children: React
   return <span>{children}</span>;
 }
 
+/** Symbols for spacing; every other kind of space shares one. */
 const BLANK_SYMBOLS: Record<string, string> = { " ": "\u00B7", "\t": "\u2192", "\n": "\u21B5" };
 
-/** Spacing that alone was removed or added, drawn as symbols and named, since blank marks look alike.
+/** Spacing that alone was removed or added, drawn as symbols, since blank marks look alike.
  * An added line break also breaks the line, so the new layout still reads. */
 function Blank({ kind, text }: { kind: "del" | "ins"; text: string }) {
   const { t } = useTranslation();
-  const count = (match: (char: string) => boolean) => Array.from(text).filter(match).length;
-  const named = [
-    ["pageHistory.blankSpaces", count((char) => char === " ")],
-    ["pageHistory.blankTabs", count((char) => char === "\t")],
-    ["pageHistory.blankLineBreaks", count((char) => char === "\n")],
-    ["pageHistory.blankOtherSpaces", count((char) => !(char in BLANK_SYMBOLS))],
-  ] as const;
   const shown = Array.from(text, (char) => (BLANK_SYMBOLS[char] ?? "\u237D") + (kind === "ins" && char === "\n" ? "\n" : "")).join("");
   const Tag = kind;
   return <Tag>
-    <span className="sr-only">{t(kind === "del" ? "pageHistory.removedWords" : "pageHistory.addedWords")} {named.filter(([, n]) => n > 0).map(([key, n]) => t(key, { count: n })).join(", ")}</span>
+    <span className="sr-only">{t(kind === "del" ? "pageHistory.removedWords" : "pageHistory.addedWords")} {t("pageHistory.spacing")}</span>
     <span className="page-change__blank" aria-hidden="true">{shown}</span>
   </Tag>;
 }
@@ -168,32 +121,6 @@ function Words({ words }: { words: DiffSegment[] }) {
     {words.map((word, i) => word.kind !== "same" && !/\S/.test(word.text)
       ? <Blank key={i} kind={word.kind} text={word.text} />
       : <Marked key={i} kind={word.kind}>{word.text}</Marked>)}
-  </div>;
-}
-
-const STYLE_TAGS: Record<string, ElementType> = { strong: "strong", emphasis: "em", delete: "s", code: "code" };
-
-function StyledText({ word }: { word: StyledWord }) {
-  if (word.styles.includes("br")) return <br />;
-  return word.styles.reduceRight<ReactNode>((inner, style) => {
-    const Tag = STYLE_TAGS[style] ?? "span";
-    return <Tag>{inner}</Tag>;
-  }, word.text);
-}
-
-/** A paragraph or heading in its page look, the words that changed marked inside it. */
-function ProseWords({ tag, words }: { tag: string; words: TokenEdit<StyledWord>[] }) {
-  const runs: { kind: DiffSegment["kind"]; words: StyledWord[] }[] = [];
-  for (const { kind, token } of words) {
-    const last = runs[runs.length - 1];
-    if (last?.kind === kind) last.words.push(token);
-    else runs.push({ kind, words: [token] });
-  }
-  const Block = (SAFE_COMPONENTS as Record<string, ElementType>)[tag] ?? tag;
-  return <div className="content-renderer page-change__words">
-    <Block>{runs.map((run, i) => <Marked key={i} kind={run.kind}>
-      {run.words.map((word, j) => <StyledText key={j} word={word} />)}
-    </Marked>)}</Block>
   </div>;
 }
 
@@ -207,7 +134,7 @@ export function PageChangeView({ before, after }: { before: string; after: strin
     {parts.map((part, i) => {
       if (part.kind === "unchanged") return <UnchangedRun key={i} blocks={part.blocks} />;
       if (part.kind === "changed") return <ChangedPart key={i} kind="changed"><Words words={part.words} /></ChangedPart>;
-      if (part.kind === "changedProse") return <ChangedPart key={i} kind="changed"><ProseWords tag={part.tag} words={part.words} /></ChangedPart>;
+      if (part.kind === "spacing") return <ChangedPart key={i} kind="changed"><p className="page-change__spacing">{t("pageHistory.onlySpacing")}</p></ChangedPart>;
       return <ChangedPart key={i} kind={part.kind}>
         {part.block.display === "rendered"
           ? <Formatted source={part.block.source} />

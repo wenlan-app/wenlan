@@ -33,7 +33,9 @@ export interface ChangedBlock {
 export type PageChangeSegment =
   | { kind: "unchanged"; blocks: string[]; count: number }
   | { kind: "removed"; block: ChangedBlock }
-  | { kind: "added"; block: ChangedBlock };
+  | { kind: "added"; block: ChangedBlock }
+  /** The text changed, but only in spacing no block holds, such as blank lines between blocks. */
+  | { kind: "spacing" };
 
 const parser = unified().use(remarkParse).use(remarkGfm);
 
@@ -144,13 +146,14 @@ export function pageChangeSegments(before: string, after: string): PageChangeSeg
   const b = splitPage(after);
   const pairs = a && b ? matchBlocks(a.map((block) => block.source), b.map((block) => block.source)) : null;
   const segments = a && b && pairs ? blockSegments(a, b, pairs) : null;
-  // A page that can't be split, a change past MAX_EDITS, or an edit the blocks
-  // missed (such as an extra blank line) shows as the whole page on both sides.
-  if (!segments || (normalize(before) !== normalize(after) && segments.every((s) => s.kind === "unchanged"))) {
+  // A page that can't be split, or a change past MAX_EDITS, shows as the whole page on both sides.
+  if (!segments) {
     const whole = (kind: "removed" | "added", text: string): PageChangeSegment[] =>
       normalize(text).trim() ? [{ kind, block: { source: normalize(text), display: "fallback", type: "page" } }] : [];
     return [...whole("removed", before), ...whole("added", after)];
   }
+  // Spacing no block holds isn't diffed: the change says only that spacing changed.
+  if (normalize(before) !== normalize(after) && segments.every((s) => s.kind === "unchanged")) return [{ kind: "spacing" }];
   return segments;
 }
 

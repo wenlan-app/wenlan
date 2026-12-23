@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { i18n } from "../../../i18n";
 import ContentRenderer from "../ContentRenderer";
@@ -46,26 +46,22 @@ describe("PageChangeView", () => {
     expect(screen.getByText("Beta.")).toBeTruthy();
   });
 
-  it("shows a changed heading as one heading with the changed word marked", () => {
+  it("shows a changed heading as one change with the changed word marked in its own text", () => {
     const { container } = render(<PageChangeView before={blocks("# Plan", "Keep.")} after={blocks("# Plans", "Keep.")} />);
     const [changed] = marked(container, "changed");
-    const heading = within(changed).getByRole("heading", { level: 1 });
-    expect(heading.querySelector("del")?.textContent).toBe("Removed: Plan");
-    expect(heading.querySelector("ins")?.textContent).toBe("Added: Plans");
+    expect(changed.textContent).toBe("Changed# Removed: PlanAdded: Plans");
     expect(marked(container, "removed")).toHaveLength(0);
   });
 
-  it("marks only the changed words of a one-sentence edit and keeps its formatting", () => {
+  it("marks only the changed words of a one-sentence edit, in the page's own text", () => {
     const { container } = render(<PageChangeView
       before={blocks("Intro.", "Tram **28** runs until 10 pm on *weekdays*.", "Outro.")}
       after={blocks("Intro.", "Tram **28** runs until 11 pm on *weekdays*.", "Outro.")}
     />);
     const [changed] = marked(container, "changed");
-    const paragraph = changed.querySelector(".page-change__body p");
-    expect(paragraph?.querySelector("strong")?.textContent).toBe("28");
-    expect(paragraph?.querySelector("em")?.textContent).toBe("weekdays");
     expect(Array.from(changed.querySelectorAll("del, ins"), (mark) => mark.textContent)).toEqual(["Removed: 10", "Added: 11"]);
-    expect(paragraph?.textContent).not.toContain("**");
+    expect(changed.textContent).toContain("Tram **28** runs until");
+    expect(changed.querySelector("strong")).toBeNull();
   });
 
   it("marks a change to spacing inside formatted text, falling back to the exact word diff", () => {
@@ -80,7 +76,7 @@ describe("PageChangeView", () => {
       const { container } = render(<PageChangeView before={blocks("Intro.", was)} after={blocks("Intro.", now)} />);
       const [changed] = marked(container, "changed");
       expect(changed.querySelector(".page-change__body p, .page-change__body h1")).toBeNull();
-      expect(blanks(changed)).toEqual([["Removed: 2 spaces", "··"], ["Added: 1 space", "·"]]);
+      expect(blanks(changed)).toEqual([["Removed: spacing", "··"], ["Added: spacing", "·"]]);
       expect(marked(container, "removed")).toHaveLength(0);
     });
   }
@@ -94,7 +90,7 @@ describe("PageChangeView", () => {
     const { container } = render(<PageChangeView before={blocks("Intro.", "#  Gate A")} after={blocks("Intro.", "# Gate B")} />);
     const [changed] = marked(container, "changed");
     expect(changed.querySelector(".page-change__body h1")).toBeNull();
-    expect(blanks(changed)).toEqual([["Removed: 2 spaces", "··"], ["Added: 1 space", "·"]]);
+    expect(blanks(changed)).toEqual([["Removed: spacing", "··"], ["Added: spacing", "·"]]);
     expect(changed.querySelector("ins:not(:has(.page-change__blank))")?.textContent).toBe("Added: B");
   });
 
@@ -102,21 +98,41 @@ describe("PageChangeView", () => {
     const { container } = render(<PageChangeView before={blocks("Intro.", "Stop here  \nthen go.")} after={blocks("Intro.", "Stop here\nthen go.")} />);
     const [changed] = marked(container, "changed");
     expect(changed.querySelector(".page-change__body p")).toBeNull();
-    expect(blanks(changed)).toEqual([["Removed: 2 spaces, 1 line break", "··↵"], ["Added: 1 line break", "↵\n"]]);
+    expect(blanks(changed)).toEqual([["Removed: spacing", "··↵"], ["Added: spacing", "↵\n"]]);
   });
 
-  it("shows an added blank line and a removed one as visible marks, each named", () => {
+  it("says only spacing changed for an added blank line and a removed one", () => {
     const added = render(<PageChangeView before={"Intro.\n\nOutro."} after={"Intro.\n\n\nOutro."} />);
-    expect(blanks(added.container)).toEqual([["Removed: 2 line breaks", "↵↵"], ["Added: 3 line breaks", "↵\n↵\n↵\n"]]);
+    expect(marked(added.container, "changed").map((block) => block.textContent)).toEqual(["ChangedOnly spacing or blank lines changed"]);
+    expect(added.container.querySelector("del, ins")).toBeNull();
     added.unmount();
     const removed = render(<PageChangeView before={"Intro.\n\n\nOutro."} after={"Intro.\n\nOutro."} />);
-    expect(blanks(removed.container)).toEqual([["Removed: 3 line breaks", "↵↵↵"], ["Added: 2 line breaks", "↵\n↵\n"]]);
+    expect(marked(removed.container, "changed").map((block) => block.textContent)).toEqual(["ChangedOnly spacing or blank lines changed"]);
   });
 
-  it("marks a change to formatting alone, such as a word made bold", () => {
+  it("marks a leading space that left along with a word edit", () => {
+    const { container } = render(<PageChangeView before={blocks("Intro.", " Gate A")} after={blocks("Intro.", "Gate B")} />);
+    const [changed] = marked(container, "changed");
+    expect(changed.querySelector(".page-change__blank")?.closest("del")).toBeTruthy();
+    expect(changed.querySelector("del:has(.page-change__blank) .sr-only")?.textContent).toBe("Removed: spacing");
+    expect(changed.querySelector("ins")?.textContent).toBe("Added: B");
+  });
+
+  it("marks a non-breaking space written as &nbsp; in the page's own text", () => {
+    const { container } = render(<PageChangeView before={blocks("Intro.", "Gate&nbsp;A closes")} after={blocks("Intro.", "Gate A opens")} />);
+    const [changed] = marked(container, "changed");
+    expect(changed.querySelector("del")?.textContent).toContain("&nbsp;");
+  });
+
+  it("says only spacing changed when the page gained nothing but blanks", () => {
+    const { container } = render(<PageChangeView before="" after={"   \n"} />);
+    expect(marked(container, "changed")[0]?.textContent).toBe("ChangedOnly spacing or blank lines changed");
+  });
+
+  it("marks a change to formatting alone, such as a word made bold, as its own text", () => {
     const { container } = render(<PageChangeView before={blocks("Intro.", "Book ahead.")} after={blocks("Intro.", "Book **ahead**.")} />);
     const [changed] = marked(container, "changed");
-    expect(changed.querySelector("ins strong")?.textContent).toBe("ahead");
+    expect(changed.querySelector("ins")?.textContent).toBe("Added: **ahead**.");
     expect(changed.querySelector("del")?.textContent).toBe("Removed: ahead.");
   });
 
@@ -207,7 +223,7 @@ describe("PageChangeView", () => {
   it("marks spacing that alone changed in a table, as written", () => {
     const { container } = render(<PageChangeView before={blocks("Intro.", "| a |\n| --- |")} after={blocks("Intro.", "|  a |\n| --- |")} />);
     const [changed] = marked(container, "changed");
-    expect(blanks(changed)).toEqual([["Removed: 1 space", "·"], ["Added: 2 spaces", "··"]]);
+    expect(blanks(changed)).toEqual([["Removed: spacing", "·"], ["Added: spacing", "··"]]);
     expect(marked(container, "removed")).toHaveLength(0);
   });
 
