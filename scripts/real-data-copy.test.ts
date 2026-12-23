@@ -1,6 +1,6 @@
 // @vitest-environment node
 import { createHash } from "node:crypto";
-import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { execFile, spawnSync } from "node:child_process";
@@ -55,8 +55,7 @@ function fixture() {
   homes.push(home, outside);
   const dataDirs = [join(home, ".local/share/wenlan"), join(home, "Library/Application Support/wenlan")];
   for (const dir of dataDirs) mkdirSync(dir, { recursive: true });
-  const make = () => {
-    const dest = join(home, "copies");
+  const make = (dest = join(home, "copies")) => {
     const run = spawnSync(TEST_BASH, [SCRIPT, "--dest", dest], { cwd: home, env: { ...process.env, HOME: home, WENLAN_REAL_COPY_MIN_FREE_GB: "0" }, encoding: "utf8", timeout: 60_000 });
     return { ...run, copy: () => join(dest, readdirSync(dest)[0]) };
   };
@@ -82,16 +81,17 @@ describe("real-data-copy.sh", () => {
   unix("copies only what it names: the database, pages, the embedding model and three settings", () => {
     const { home, outside, dataDirs, make } = fixture();
     for (const dir of dataDirs) {
-      write(dir, "person.key", "publisher.key", "shared-spaces.json", "rulesync/personal.json", "checkouts/aa.json", "logs/daemon.log", "memorydb/origin_memory.backup", "memorydb/fastembed_cache/blobs/abc");
+      write(dir, "person.key", "publisher.key", "rulesync/personal.json", "checkouts/aa.json", "logs/daemon.log", "memorydb/origin_memory.backup", "memorydb/fastembed_cache/blobs/abc");
+      writeFileSync(join(dir, "shared-spaces.json"), "{}");
       mkdirSync(join(dir, "memorydb/fastembed_cache/snapshots"));
       symlinkSync("../blobs/abc", join(dir, "memorydb/fastembed_cache/snapshots/model.onnx")); // as the model cache links its files
-      sql("c.execute('create table memories (id text)')", join(dir, "memorydb/origin_memory.db"));
-      writeFileSync(join(dir, "config.json"), JSON.stringify({ setup_completed: true, ui_language: "zh-TW", space_folders: { a: "b" }, knowledge_path: outside, sources: [{ id: "s", path: outside }], external_llm_api_key: "x", background_ai_enabled: true }));
+      sql("c.execute('create table memories (source text, url text)')", join(dir, "memorydb/origin_memory.db"));
+      writeFileSync(join(dir, "config.json"), JSON.stringify({ setup_completed: true, ui_language: "zh-TW", space_folders: true, knowledge_path: join(home, "Notes"), sources: [{ id: "s", path: outside }], external_llm_api_key: "x", background_ai_enabled: true }));
     }
-    write(join(home, ".wenlan/pages"), "page.md", "sub/image.png", ".wenlan/state.json", ".wenlan/run.lock", ".git/config", "api.key", "Keychains/login.md", "notes.txt");
-    write(home, ".wenlan/specs/plan.md", ".agents/skills/own/SKILL.md", ".claude/rules/own.md", ".codex/auth.json", "Library/Keychains/login.keychain-db");
+    write(join(home, "Notes"), "page.md", "sub/image.png", ".wenlan/state.json", ".wenlan/run.lock", ".git/config", "api.key", "Keychains/login.md", "notes.txt");
+    write(home, ".wenlan/pages/not-in-use.md", ".wenlan/specs/plan.md", ".agents/skills/own/SKILL.md", ".claude/rules/own.md", ".codex/auth.json", "Library/Keychains/login.keychain-db");
     write(outside, "secret.md");
-    symlinkSync(join(outside, "secret.md"), join(home, ".wenlan/pages/away.md"));
+    symlinkSync(join(outside, "secret.md"), join(home, "Notes/away.md"));
     const before = [outside, ...dataDirs].map(snapshot);
     const run = make();
     expect(run.status, run.stderr).toBe(0);
@@ -103,7 +103,7 @@ describe("real-data-copy.sh", () => {
       "data/pages/.wenlan/state.json", "data/pages/page.md", "data/pages/sub/image.png",
     ]);
     expect(links(copy)).toEqual([]);
-    expect(JSON.parse(readFileSync(join(copy, "data/config.json"), "utf8"))).toEqual({ setup_completed: true, ui_language: "zh-TW", space_folders: { a: "b" }, knowledge_path: join(copy, "data/pages"), background_ai_enabled: false });
+    expect(JSON.parse(readFileSync(join(copy, "data/config.json"), "utf8"))).toEqual({ setup_completed: true, ui_language: "zh-TW", space_folders: true, knowledge_path: join(copy, "data/pages"), background_ai_enabled: false });
     expect(lstatSync(join(copy, "data/config.json")).mode & 0o777).toBe(0o600);
     expect(readFileSync(join(copy, "copy-summary.txt"), "utf8")).toContain("links left out (they lead outside their part, or nowhere): 1\n  data/pages/away.md -> ");
   }, 60_000);
@@ -149,6 +149,8 @@ describe("real-data-copy.sh", () => {
         "c.execute('create table page_code_basis (repo_root text)')",
         "c.execute('create table agent_sessions (cwd text, transcript_path text)')",
         "c.execute('create table source_sync_state (source_id text, file_path text)')",
+        "c.execute('create table memories (source text, url text)')",
+        "c.executemany('insert into memories values (?,?)', [('local_files','file:///r/a.md'), ('local_files','https://a'), ('memory','file:///r/b.md')])",
         "c.executemany('insert into document_enrichment_queue values (?,?)', [('/r/a','queued'), ('/r/b','failed'), ('/r/c','done')])",
         "c.execute(\"insert into page_code_basis values ('/r')\")",
         "c.executemany('insert into agent_sessions values (?,?)', [('/r','/r/t.jsonl'), ('/r',None)])",
@@ -159,15 +161,16 @@ describe("real-data-copy.sh", () => {
     const run = make();
     expect(run.status, run.stderr).toBe(0);
     expect(dataDirs.map(snapshot)).toEqual(before);
-    const rows = JSON.parse(sql("print(json.dumps({t: c.execute('select * from '+t).fetchall() for t in ['document_enrichment_queue','page_code_basis','agent_sessions','source_sync_state']}))", join(run.copy(), "data/memorydb/origin_memory.db")));
+    const rows = JSON.parse(sql("print(json.dumps({t: c.execute('select * from '+t).fetchall() for t in ['document_enrichment_queue','page_code_basis','agent_sessions','source_sync_state','memories']}))", join(run.copy(), "data/memorydb/origin_memory.db")));
     expect(rows).toEqual({
       document_enrichment_queue: [["/r/a", "done"], ["/r/b", "done"], ["/r/c", "done"]],
       page_code_basis: [],
       agent_sessions: [["/r", null], ["/r", null]],
       source_sync_state: [["skills", "own"], ["directory-a", "/r/a.md"]],
+      memories: [["local_files", null], ["local_files", "https://a"], ["memory", "file:///r/b.md"]],
     });
     const summary = readFileSync(join(run.copy(), "copy-summary.txt"), "utf8");
-    for (const line of ["queued document jobs closed: 2", "code citations dropped: 1", "session transcripts unlinked: 1", "AI memory import records dropped: 1", "skill file suggestions dropped: 1"]) {
+    for (const line of ["queued document jobs closed: 2", "code citations dropped: 1", "session transcripts unlinked: 1", "AI memory import records dropped: 1", "skill file suggestions dropped: 1", "stored file addresses cleared: 1"]) {
       expect(summary).toContain(`\n${line}\n`);
     }
   }, 60_000);
@@ -186,6 +189,46 @@ describe("real-data-copy.sh", () => {
     expect(run.status).not.toBe(0);
     expect(run.stderr).toMatch(/database could not be updated: refused/);
     expect(readdirSync(join(home, "copies"))).toEqual([]);
+  }, 60_000);
+
+  unix("refuses a destination inside any folder the real settings name, and writes nothing", () => {
+    const { home, outside, dataDirs, make } = fixture();
+    const named = ["pages", "next", "vault", "docs", "team"].map((name) => join(outside, name));
+    const [pages, next, vault, docs, team] = named;
+    for (const folder of named) write(folder, "page.md");
+    for (const dir of dataDirs) {
+      writeFileSync(join(dir, "config.json"), JSON.stringify({ knowledge_path: pages, pending_knowledge_path: next, linked_vaults: [{ path: vault, folder: "v" }], sources: [{ id: "s", path: docs }] }));
+      writeFileSync(join(dir, "shared-spaces.json"), JSON.stringify({ spaces: { a: { folder: team } } }));
+    }
+    mkdirSync(join(home, ".wenlan"));
+    symlinkSync(join(outside, "default"), join(home, ".wenlan/pages"));
+    mkdirSync(join(outside, "default"));
+    const before = snapshot(outside);
+    for (const folder of [...named, join(outside, "default")]) {
+      const run = make(join(folder, "copies"));
+      expect(run.status, folder).not.toBe(0);
+      expect(run.stderr).toMatch(/destination is inside real data/);
+    }
+    expect(snapshot(outside)).toEqual(before);
+  }, 60_000);
+
+  unix("copies the model cache even through a link, and keeps no copy whose model reference is not a commit id", () => {
+    const { home, outside, dataDirs, make } = fixture();
+    write(outside, "blobs/abc");
+    mkdirSync(join(outside, "refs"));
+    writeFileSync(join(outside, "refs/main"), "738cad1c");
+    for (const dir of dataDirs) {
+      mkdirSync(join(dir, "memorydb"));
+      symlinkSync(outside, join(dir, "memorydb/fastembed_cache"));
+    }
+    const run = make();
+    expect(run.status, run.stderr).toBe(0);
+    expect(files(join(run.copy(), "data/memorydb/fastembed_cache"))).toEqual(["blobs/abc", "refs/main"]);
+    writeFileSync(join(outside, "refs/main"), join(home, "elsewhere"));
+    const refused = make(join(home, "other"));
+    expect(refused.status).not.toBe(0);
+    expect(refused.stderr).toMatch(/not a model commit id/);
+    expect(readdirSync(join(home, "other"))).toEqual([]);
   }, 60_000);
 
   unix("writes nothing outside when the data folder links pages to ..", () => {
@@ -230,13 +273,13 @@ describe("real-data-copy.sh", () => {
     expect(snapshot(outside)).toEqual(before);
   }, 60_000);
 
-  it.skipIf(process.platform === "win32")("starts no daemon on a copy that was never sealed", () => {
-    const { home } = fixture();
+  it.skipIf(process.platform === "win32")("starts no daemon on a copy that was never sealed, or has changed since", () => {
+    const { home, outside } = fixture();
     const copy = join(home, "copy");
     mkdirSync(join(copy, "data"), { recursive: true });
     mkdirSync(join(copy, "ai-tools/home"), { recursive: true });
     // No binaries there, so a copy that passes the check still starts nothing.
-    const start = () => spawnSync(TEST_BASH, [DAEMON, copy], { env: { ...process.env, WENLAN_BIN_DIR: join(home, "none") }, encoding: "utf8", timeout: 20_000 });
+    const start = (bin = "none") => spawnSync(TEST_BASH, [DAEMON, copy, "--port", "17975"], { env: { ...process.env, HOME: home, WENLAN_BIN_DIR: join(home, bin) }, encoding: "utf8", timeout: 20_000 });
     const unsealed = start();
     expect(unsealed.status).not.toBe(0);
     expect(unsealed.stderr).toMatch(/has no \.sealed/);
@@ -246,7 +289,34 @@ describe("real-data-copy.sh", () => {
     rmSync(join(copy, ".sealed"));
     writeFileSync(join(copy, ".sealed"), "");
     expect(start().stderr).toMatch(/missing \S*wenlan-server/);
-  });
+    // A stand-in that only says what it was started with.
+    mkdirSync(join(home, "bin"));
+    for (const name of ["wenlan", "wenlan-server", "wenlan-mcp"]) writeFileSync(join(home, "bin", name), '#!/bin/sh\nenv > "$TMPDIR/env"\n', { mode: 0o755 });
+    const env = join(copy, "daemon/env");
+    const refused = (why: RegExp) => {
+      expect(start("bin").stderr).toMatch(why);
+      expect(existsSync(env), String(why)).toBe(false);
+    };
+    const config = join(copy, "data/config.json");
+    writeFileSync(config, JSON.stringify({ pending_knowledge_path: join(copy, "data/next") }));
+    refused(/a pages folder move is waiting/);
+    writeFileSync(config, JSON.stringify({ knowledge_path: outside }));
+    refused(/name a folder outside it/);
+    rmSync(config);
+    const ref = join(copy, "data/memorydb/fastembed_cache/models--a/refs/main");
+    mkdirSync(dirname(ref), { recursive: true });
+    writeFileSync(ref, outside);
+    refused(/not a model commit id/);
+    writeFileSync(ref, "738cad1c");
+    symlinkSync(outside, join(copy, "data/pages"));
+    refused(/the copy holds links/);
+    unlinkSync(join(copy, "data/pages"));
+    start("bin");
+    const got = readFileSync(env, "utf8").split("\n");
+    expect(got).toContain(`HF_HOME=${join(realpathSync(copy), "data/memorydb/fastembed_cache")}`);
+    expect(got).toContain("HF_HUB_OFFLINE=1");
+    expect(got).toContain("HF_ENDPOINT=http://127.0.0.1:0");
+  }, 60_000);
 
   // Needs built binaries (WENLAN_BIN_DIR), the embedding model
   // (FASTEMBED_CACHE_DIR) and lsof, so it runs only where both are named.
@@ -254,7 +324,9 @@ describe("real-data-copy.sh", () => {
   const embed = process.env.FASTEMBED_CACHE_DIR;
   const live = it.skipIf(process.platform === "win32" || !bin || !embed || spawnSync("lsof", ["-v"]).error !== undefined);
 
-  live("a daemon on a copy of a running one has its data, and a minute of use opens nothing outside it", async () => {
+  // The samples miss what is open only briefly, and the start itself: finding
+  // nothing outside does not prove the copy is isolated.
+  live("a daemon on a copy of a running one has its data, and a minute of samples sees nothing open outside it", async () => {
     const { home, outside, dataDirs, make } = fixture();
     const setup = join(home, "setup");
     mkdirSync(join(setup, "ai-tools/home"), { recursive: true });
@@ -277,7 +349,8 @@ describe("real-data-copy.sh", () => {
       const run = daemon(copy, "--port", port);
       expect(run.status, run.stderr).toBe(0);
     };
-    const api = async (port: string, path: string, body?: object) => (await fetch(`http://127.0.0.1:${port}${path}`, body && { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })).text();
+    // No kept connection: the copy's daemon is restarted on the same port.
+    const api = async (port: string, path: string, body?: object) => (await fetch(`http://127.0.0.1:${port}${path}`, { headers: { connection: "close", "content-type": "application/json" }, ...(body && { method: "POST", body: JSON.stringify(body) }) })).text();
     let copy = "";
     try {
       start(setup, "17975");
@@ -326,6 +399,10 @@ describe("real-data-copy.sh", () => {
       }
       expect(inside).toContain(join(copy, "data/memorydb/origin_memory.db")); // the samples do see its files
       expect([...elsewhere]).toEqual([]);
+      // What the daemon wrote in the copy does not stop the next start.
+      expect(daemon(copy, "--stop").status).toBe(0);
+      start(copy, "17977");
+      expect(await api("17977", "/api/memory/recent")).toContain("KEPT-4b7a");
     } finally {
       daemon(setup, "--stop");
       if (copy) daemon(copy, "--stop");

@@ -10,7 +10,7 @@
 #                    <stamp>/ai-tools/home, so rule and skill delivery lands here.
 #   ai-tools/config/ fake config dir for the same delivery code
 #   data/            WENLAN_DATA_DIR: the database and a new config.json
-#   data/pages/      the pages folder (copied from ~/.wenlan/pages)
+#   data/pages/      the pages folder config.json names, else ~/.wenlan/pages
 #   copy-summary.txt what was copied, what was switched off, sizes
 #   .sealed          written last; real-data-daemon.sh refuses a copy without it
 # real-data-copy-seal.py does the file work and is all that writes .sealed.
@@ -20,11 +20,12 @@
 # settings setup_completed, ui_language and space_folders. AI tools' rules,
 # skills and logins, the rules-sync folder, keys, keychains, sources, watched
 # folders, backups and logs all stay behind, so what they feed is empty in a
-# copy. The copy holds no links.
+# copy. The copy holds no links. A --dest inside a folder the real settings name
+# (pages, vaults, sources, shared Spaces) is refused.
 #
 # Then what would reach outside the copy is switched off in its database: queued
-# document jobs, code citations, session transcripts, AI memory import records
-# and skill file suggestions. Other stored paths stay as text.
+# document jobs, code citations, session transcripts, AI memory import records,
+# skill file suggestions and stored file addresses. Other stored paths stay as text.
 #
 # Next: scripts/real-data-daemon.sh <dest>/<stamp>
 set -euo pipefail
@@ -35,7 +36,7 @@ DEST_ROOT="${WENLAN_REAL_COPY_ROOT:-$REAL_HOME/wenlan-real-copy}"
 while (($#)); do
   case "$1" in
     --dest) DEST_ROOT="$2"; shift 2 ;;
-    -h|--help) sed -n '2,29p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,30p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done

@@ -6,14 +6,15 @@ Reads the real folders; never writes to them. No name passes through a shell.
 Only what is named here is copied: the database, the pages, the embedding model
 and a few plain settings. The copy holds no links: every file in it is one this
 run made. Only seal() writes `.sealed`, and real-data-daemon.sh refuses a copy
-without it.
+without it, then runs the seal's checks again before every start.
 
   real-data-copy-seal.py check REAL_DATA COPY
   real-data-copy-seal.py copy  REAL_DATA COPY
   real-data-copy-seal.py add   COPY PART SOURCE   copy SOURCE to COPY/PART
   real-data-copy-seal.py seal  COPY               a setup built by hand
+  real-data-copy-seal.py recheck COPY             the seal's checks, before a start
 """
-import contextlib, json, os, shutil, sqlite3, stat, subprocess, sys
+import contextlib, json, os, re, shutil, sqlite3, stat, subprocess, sys
 
 HOME = os.environ["HOME"]
 DB_FILES = ("origin_memory.db", "origin_memory.db-wal", "origin_memory.db-shm", "origin_memory.db-journal")
@@ -45,6 +46,11 @@ SWITCHES = (
     # crates/wenlan-server/src/skill_grow.rs:4985.
     ("source_sync_state", "skill file suggestions dropped",
      "DELETE FROM source_sync_state WHERE source_id = 'skills' AND file_path LIKE 'suggestion:%'"),
+    # Adding a folder source looks up every stored file address on the disk:
+    # crates/wenlan-server/src/source_routes.rs:837-847,
+    # crates/wenlan-core/src/db/legacy_directory_copies.rs:27-29.
+    ("memories", "stored file addresses cleared",
+     "UPDATE memories SET url = NULL WHERE source = 'local_files' AND url LIKE 'file://%'"),
 )
 summary, dropped = [], []
 
@@ -68,6 +74,27 @@ def disk_path(p):
         return None
     return os.path.realpath(p)
 
+def settings(folder, name="config.json"):
+    """A data folder's settings file, or {} when there is none."""
+    try:
+        with open(os.path.join(folder, name), encoding="utf-8") as f:
+            return json.load(f)
+    except FileNotFoundError:
+        return {}
+    except ValueError:
+        sys.exit(f"refusing: {shorten(os.path.join(folder, name))} could not be read, so its folders are not known")
+
+def named_folders(folder):
+    """Every folder a data folder's settings name: pages, a waiting pages move,
+    linked vaults, sources, watched folders and shared Spaces."""
+    config, shared = settings(folder), settings(folder, "shared-spaces.json")
+    named = [config.get("knowledge_path"), config.get("pending_knowledge_path")]
+    named += [entry.get("path") for key in ("linked_vaults", "sources") for entry in config.get(key) or []]
+    named += config.get("watch_paths") or []
+    shares = [*(shared.get("spaces") or {}).values(), *(shared.get("pages") or {}).values(), shared.get("library") or {}]
+    named += [share.get("folder") for share in shares]
+    return [name for name in named if name]
+
 def check(real_data, copy):
     """Refuses a destination before anything is written."""
     if not os.path.isdir(real_data):
@@ -75,9 +102,11 @@ def check(real_data, copy):
     if os.path.lexists(copy):
         sys.exit(f"refusing: {copy} already exists")
     copy = os.path.realpath(copy)
-    for root in (real_data, os.path.join(HOME, ".wenlan")):
+    # Real data, and every folder its settings name, wherever that is.
+    own = os.path.join(HOME, ".wenlan")
+    for root in (real_data, os.path.join(real_data, "pages"), own, os.path.join(own, "pages"), *named_folders(real_data)):
         if under(copy.casefold(), os.path.realpath(root).casefold()):
-            sys.exit("refusing: destination is inside real data")
+            sys.exit(f"refusing: destination is inside real data: {shorten(root)}")
     # The copy's fake home must not sit inside a Git checkout: Wenlan then treats
     # every AI tool folder in it as part of that project and refuses to write it.
     # Any ancestor with a .git entry counts, even an empty one, as Wenlan reads it.
@@ -187,9 +216,31 @@ def switch_off():
         sys.exit(f"refusing: the copy's database could not be updated: {e}")
     con.close()
 
+def check_copy():
+    """What must hold when the copy is sealed, and again before every start."""
+    no_links()
+    data = os.path.join(COPY, "data")
+    # The daemon moves the pages there as it starts, before it looks at where they
+    # are: crates/wenlan-server/src/main/startup.rs:31, core pages_folder.rs:308-312.
+    if settings(data).get("pending_knowledge_path"):
+        sys.exit("refusing: a pages folder move is waiting in the copy's config.json")
+    for folder in named_folders(data):
+        # The daemon runs in daemon/, so a relative name starts there.
+        if not under(os.path.realpath(os.path.join(COPY, "daemon", folder)), COPY):
+            sys.exit(f"refusing: the copy's settings name a folder outside it: {shorten(folder)}")
+    # The model library puts a cache reference's text into a path as it is
+    # (hf-hub-0.4.3/src/lib.rs:141-146), so a reference must be a commit id.
+    cache = os.path.join(data, "memorydb/fastembed_cache")
+    for dirpath, _, filenames in os.walk(cache):
+        if "refs" in os.path.relpath(dirpath, cache).split(os.sep):
+            for path in (os.path.join(dirpath, name) for name in filenames):
+                with open(path, "rb") as f:
+                    if not re.fullmatch(rb"[0-9a-f]+", f.read()):
+                        sys.exit(f"refusing: not a model commit id: {os.path.relpath(path, COPY)}")
+
 def seal(report=None):
     """Called last, after every copy and switch_off(). The only writer of `.sealed`."""
-    no_links()
+    check_copy()
     if report is not None:
         with new_file(os.path.join(COPY, "copy-summary.txt")) as f:
             f.write(report.encode("utf-8", "surrogateescape"))
@@ -199,15 +250,8 @@ def seal(report=None):
 
 def write_settings(real_data):
     """Writes the copy's config.json: the settings it keeps, and its own pages."""
-    kept = {}
-    try:
-        with open(os.path.join(real_data, "config.json"), encoding="utf-8") as f:
-            real = json.load(f)
-        kept = {key: real[key] for key in SETTINGS if key in real}
-    except FileNotFoundError:
-        pass
-    except (ValueError, TypeError):
-        note("config.json could not be read; none of its settings are in the copy")
+    real = settings(real_data)
+    kept = {key: real[key] for key in SETTINGS if key in real}
     kept["knowledge_path"] = os.path.join(COPY, "data/pages")
     kept["background_ai_enabled"] = False
     path = os.path.join(COPY, "data/config.json")
@@ -250,12 +294,24 @@ def make(real_data):
                 os.remove(os.path.join(into, name))
     else:
         sys.exit("refusing: the database kept changing while it was copied; try again")
-    # The embedding model, so the copy needs no download.
-    copy_part(memorydb, "fastembed_cache", os.path.join(into, "fastembed_cache"))
+    # The embedding model, as the daemon on the copy downloads nothing. The cache
+    # folder may be a link to elsewhere: its files are copied all the same.
+    cache = os.path.join(memorydb, "fastembed_cache")
+    if os.path.lexists(cache):
+        copy(cache, os.path.join(into, "fastembed_cache"), os.path.realpath(cache))
 
-    own = os.path.join(HOME, ".wenlan")
-    pages = own if os.path.lexists(os.path.join(own, "pages")) else real_data
-    copy_part(pages, "pages", os.path.join(data, "pages"), pages=True)
+    # The pages folder in use: the one config.json names, else ~/.wenlan/pages.
+    # Each Space's folder is inside it (core space_folders.rs:1-12), and so is the
+    # mirror of a linked vault (core linked_vault.rs:9-18).
+    named = settings(real_data).get("knowledge_path")
+    if named:
+        if not os.path.isdir(named):
+            sys.exit(f"refusing: the pages folder config.json names is not there: {shorten(named)}")
+        copy(named, os.path.join(data, "pages"), os.path.realpath(named), pages=True)
+    else:
+        own = os.path.join(HOME, ".wenlan")
+        pages = own if os.path.lexists(os.path.join(own, "pages")) else real_data
+        copy_part(pages, "pages", os.path.join(data, "pages"), pages=True)
 
     write_settings(real_data)
     note("copied: the database, the pages, the embedding model and those settings; nothing else")
@@ -294,6 +350,8 @@ elif mode == "add":
     os.makedirs(os.path.dirname(os.path.join(COPY, part)), exist_ok=True)
     copy(source, os.path.join(COPY, part), os.path.realpath(source))
     note_dropped()
+elif mode == "recheck":
+    check_copy()
 else:
     switch_off()
     seal()

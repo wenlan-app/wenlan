@@ -6,10 +6,12 @@
 #   scripts/real-data-daemon.sh <copy dir> [--port N]   start, verify, print env
 #   scripts/real-data-daemon.sh <copy dir> --stop        stop the recorded pid
 #
-# The daemon gets HOME, WENLAN_DATA_DIR, WENLAN_DEV_STATE_DIR, CODEX_HOME and
-# TMPDIR inside the copy, its own port, WENLAN_NO_AUTOSTART=1, and of your
-# environment only the program path, language, logging and library settings: any
-# other variable could name a real folder. It is stopped again unless
+# Before every start the copy is checked again, as when it was sealed.
+# The daemon gets HOME, WENLAN_DATA_DIR, WENLAN_DEV_STATE_DIR, CODEX_HOME, TMPDIR
+# and the model cache inside the copy, no way to download a model, its own port,
+# WENLAN_NO_AUTOSTART=1, and of your environment only the program path, language,
+# logging and library settings: any other variable could name a real folder. It is
+# stopped again unless
 # /api/health's data root and /api/knowledge/path are both inside the copy. It
 # runs detached, so it outlives the shell that started it.
 #
@@ -68,6 +70,8 @@ fi
 if curl -fsS -m 2 "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then
   echo "port $PORT already answers: pick another with --port" >&2; exit 1
 fi
+# The seal is not taken on trust: the copy may have changed since.
+python3 "$(dirname "$0")/real-data-copy-seal.py" recheck "$COPY"
 
 FAKE_HOME="$COPY/ai-tools/home"
 DATA="$COPY/data"
@@ -102,6 +106,11 @@ env = {k: os.environ[k] for k in keep if k in os.environ}
 env.update(HOME=home, WENLAN_DATA_DIR=data, WENLAN_DEV_STATE_DIR=state,
            CODEX_HOME=os.path.join(home, ".codex"), TMPDIR=os.path.dirname(pidfile),
            WENLAN_PORT=port, WENLAN_NO_AUTOSTART="1")
+# The model comes from the copy's cache, and a missing one is not downloaded.
+# fastembed 5.13.1 reads HF_HOME and HF_ENDPOINT (src/common.rs:170-174). Neither
+# it nor hf-hub 0.4.3 reads HF_HUB_OFFLINE, so the dead address is what stops it.
+env.update(HF_HOME=os.path.join(data, "memorydb/fastembed_cache"),
+           HF_HUB_OFFLINE="1", HF_ENDPOINT="http://127.0.0.1:0")
 if os.fork():
     os.wait(); sys.exit(0)  # first child writes the pid file before exiting
 os.setsid()
