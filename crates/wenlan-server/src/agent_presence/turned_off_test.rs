@@ -16,45 +16,11 @@ use wenlan_types::requests::{
     PERSON_KEY_HEADER,
 };
 
+use crate::page_routes::create_page_endpoint_tests::DataDirGuard;
 use crate::router::AppRouter;
 use crate::state::ServerState;
 
 const TOOL: &str = "off-bot";
-
-/// Point the data root at a scratch folder so page writes never reach the
-/// person's own pages.
-struct DataDirGuard {
-    previous: Option<std::ffi::OsString>,
-    _tmp: tempfile::TempDir,
-}
-
-impl DataDirGuard {
-    fn new() -> Self {
-        let tmp = tempfile::tempdir().unwrap();
-        let pages = tmp.path().join("pages");
-        std::fs::create_dir_all(&pages).unwrap();
-        std::fs::write(
-            tmp.path().join("config.json"),
-            json!({ "knowledge_path": pages.to_string_lossy() }).to_string(),
-        )
-        .unwrap();
-        let previous = std::env::var_os("WENLAN_DATA_DIR");
-        std::env::set_var("WENLAN_DATA_DIR", tmp.path());
-        Self {
-            previous,
-            _tmp: tmp,
-        }
-    }
-}
-
-impl Drop for DataDirGuard {
-    fn drop(&mut self) {
-        match &self.previous {
-            Some(value) => std::env::set_var("WENLAN_DATA_DIR", value),
-            None => std::env::remove_var("WENLAN_DATA_DIR"),
-        }
-    }
-}
 
 struct Fixture {
     app: AppRouter,
@@ -377,12 +343,18 @@ async fn a_tool_turned_off_still_reads() {
         assert_eq!(status, StatusCode::OK, "{method} {uri}: {answer}");
     }
     // Reads that send a body: the lint an MCP tool hands its judgements to,
-    // and the next page of a repair plan. Each may still fail on its own
-    // terms, but not because the tool is turned off.
+    // the next page of a repair plan, how a repair is going, and the lines a
+    // page cites from code. Each may still fail on its own terms, but not
+    // because the tool is turned off.
     for uri in [
-        "/api/lint?profile=deep&agent_assist=true",
-        "/api/repairs/plan/entries",
+        "/api/lint?profile=deep&agent_assist=true".to_string(),
+        "/api/repairs/plan/entries".to_string(),
+        "/api/repairs/status".to_string(),
+        "/api/repairs/prepare-operation/status".to_string(),
+        format!("/api/pages/{}/code-basis/cited", f.page),
+        format!("/api/pages/{}/code-basis/lines", f.page),
     ] {
+        let uri = uri.as_str();
         let (status, answer) = send(&f.app, Caller::Tool(TOOL), Method::POST, uri, json!({})).await;
         assert_ne!(status, StatusCode::FORBIDDEN, "{uri}: {answer}");
     }
@@ -531,6 +503,12 @@ async fn a_tool_turned_off_is_refused_when_only_the_body_names_it() {
                 format!("/api/memory/entities/{}/observations", f.from_entity),
                 json!({"content": "Alpha lends to Beta", "source_agent": agent}),
             ),
+            (
+                "entity",
+                "/api/memory/entities".to_string(),
+                json!({"name": format!("Gamma from {agent}"), "entity_type": "concept",
+                       "source_agent": agent}),
+            ),
         ]
     };
     let before = snapshot(&f).await;
@@ -552,6 +530,7 @@ async fn a_tool_turned_off_is_refused_when_only_the_body_names_it() {
     let after = snapshot(&f).await;
     assert_eq!(after.relations, before.relations + 2);
     assert_eq!(after.observations, before.observations + 2);
+    assert_eq!(after.entities, before.entities + 1);
 }
 
 /// An AI session's requests name the tool in `x-wenlan-session` alone, as
@@ -701,6 +680,49 @@ async fn only_the_person_sets_how_far_a_tool_is_trusted() {
         f.db.get_agent(tool).await.unwrap().unwrap().trust_level,
         "full"
     );
+}
+
+/// Connecting a tool is what trusts one nobody has set yet. Connecting it
+/// again, as the plugin does at the start of every session, never changes a
+/// level the person chose, and never turns a tool back on.
+#[tokio::test]
+async fn connecting_a_tool_again_keeps_the_level_the_person_set() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _env = DataDirGuard::new();
+    let f = fixture().await;
+    for (tool, trust) in [("review-bot", "review"), ("search-bot", "unknown")] {
+        f.db.register_trusted_agent(tool).await.unwrap();
+        f.db.update_agent(tool, None, None, None, Some(trust), None)
+            .await
+            .unwrap();
+    }
+    let level = |tool: &'static str| {
+        let db = f.db.clone();
+        async move {
+            let agent = db.get_agent(tool).await.unwrap().unwrap();
+            (agent.trust_level, agent.enabled)
+        }
+    };
+    for tool in ["review-bot", "search-bot", TOOL] {
+        let before = level(tool).await;
+        for caller in [Caller::Unnamed, Caller::Tool(tool)] {
+            send(
+                &f.app,
+                caller,
+                Method::POST,
+                "/api/agents",
+                json!({"name": tool}),
+            )
+            .await;
+            assert_eq!(level(tool).await, before, "{tool} from {caller:?}");
+        }
+    }
+    assert_eq!(level("review-bot").await, ("review".to_string(), true));
+    assert_eq!(level("search-bot").await, ("unknown".to_string(), true));
+    assert!(!level(TOOL).await.1, "the tool stays off");
 }
 
 /// While a repair holds the writer, the repair-only router answers; a tool

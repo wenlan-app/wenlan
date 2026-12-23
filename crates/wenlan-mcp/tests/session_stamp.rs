@@ -398,3 +398,47 @@ async fn an_archive_through_delete_page_carries_the_session() {
         Some("claude-code:abc-123")
     );
 }
+
+#[tokio::test]
+async fn forget_and_confirm_carry_the_session() {
+    let _guard = ENV_LOCK.lock().await;
+    clear_env();
+    std::env::set_var("WENLAN_SESSION", "claude-code:abc-123");
+    let mock = MockServer::start().await;
+    mount_daemon(&mock).await;
+    Mock::given(method("DELETE"))
+        .and(path("/api/memory/delete/mem_s1"))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(serde_json::json!({"deleted": true})),
+        )
+        .mount(&mock)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/memory/confirm/mem_s1"))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(serde_json::json!({"confirmed": true, "updated": true})),
+        )
+        .mount(&mock)
+        .await;
+    let server = server(&mock, TransportMode::Stdio);
+
+    let forget = server.forget_impl("mem_s1").await.unwrap();
+    let confirm = server.confirm_memory_impl("mem_s1").await.unwrap();
+    clear_env();
+    assert!(is_ok(&forget), "{forget:?}");
+    assert!(is_ok(&confirm), "{confirm:?}");
+
+    let requests = sent(&mock).await;
+    for wanted in ["/api/memory/delete/mem_s1", "/api/memory/confirm/mem_s1"] {
+        let request = requests
+            .iter()
+            .find(|r| r.url.path() == wanted)
+            .unwrap_or_else(|| panic!("{wanted} reached the daemon"));
+        assert_eq!(
+            session_header(request).as_deref(),
+            Some("claude-code:abc-123"),
+            "{wanted}"
+        );
+    }
+}

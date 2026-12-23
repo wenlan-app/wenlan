@@ -647,15 +647,17 @@ async fn handle_store_memory_inner(
             s.llm.clone(),
         )
     };
-    let trust_level = if resolved_agent == "unknown" {
-        // No agent identified at all → local/first-party write, full trust.
+    // The trust comes from the one answer to which tool is calling, so a
+    // write that names its tool only by its session gets the trust the person
+    // set for that tool, not the full trust of an unnamed local write.
+    let calling = crate::agent_presence::calling_tool(&headers, req.source_agent.as_deref());
+    let trust_level = if calling.name().is_none() {
+        // The person, or Wenlan's own call: full trust.
         "full".to_string()
     } else {
         #[cfg(test)]
         wait_at_store_lock_test_hook(StoreLockTestStage::AgentGate).await;
-        db.check_agent_for_write(&resolved_agent)
-            .await
-            .map_err(ServerError::from)?
+        calling.trust_for_write(&db).await?
     };
     // Placeholder classification. The ambient classification lane may replace
     // these via `db.apply_enrichment(...)` and `db.set_document_tags(...)`
@@ -5091,6 +5093,54 @@ mod gated_store_tests {
             .expect("staged row must appear in the pending-revisions queue");
         assert_eq!(card.target_source_id, "mem_a1b2c3");
         assert_eq!(card.source_agent.as_deref(), Some("cursor"));
+    }
+
+    /// A write that names its tool only by its AI session gets the trust the
+    /// person set for that tool, not the full trust of an unnamed local write.
+    #[tokio::test]
+    async fn store_named_only_by_its_session_gets_the_tools_review_trust() {
+        let (state, _tmp) = build_state_with_db().await;
+        seed_target(
+            &state,
+            "mem_a1b2c3",
+            "The team meeting is on Tuesday at 10am",
+        )
+        .await;
+        set_agent_trust(&state, "cursor", "review").await;
+        let app = crate::router::build_router(state.clone());
+
+        let body = serde_json::json!({
+            "content": "The team meeting is on Wednesday at 10am",
+            "supersedes": "mem_a1b2c3",
+        });
+        let resp = app
+            .oneshot(
+                Request::builder()
+                    .method("POST")
+                    .uri("/api/memory/store")
+                    .header("content-type", "application/json")
+                    .header(wenlan_types::SESSION_HEADER, "cursor:abc-123")
+                    .body(Body::from(body.to_string()))
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(resp.into_body(), 1_048_576)
+            .await
+            .unwrap();
+        let resp: wenlan_types::responses::StoreMemoryResponse =
+            serde_json::from_slice(&bytes).unwrap();
+        assert!(resp.gated, "the replacement waits for the person");
+        let s = state.read().await;
+        let target =
+            s.db.as_ref()
+                .unwrap()
+                .get_memory_detail("mem_a1b2c3")
+                .await
+                .unwrap()
+                .expect("the replaced memory still stands");
+        assert!(target.confirmed);
     }
 
     #[tokio::test]

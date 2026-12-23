@@ -371,7 +371,11 @@ async fn handle_steep_new_commit_inner(
                 .filter(|s| !s.is_empty());
             // The tool writing the note is registered like a memory writer,
             // so its recall sees the notes it wrote.
-            crate::agent_presence::note_page_writer(&db, named).await?;
+            crate::agent_presence::note_page_writer(
+                &db,
+                &crate::agent_presence::calling_tool(&headers, None),
+            )
+            .await?;
             let agent = named.unwrap_or("steep").to_string();
             let session = crate::session_routes::extract_session_ref(&headers);
             let write_started_at = chrono::Utc::now().timestamp();

@@ -1477,7 +1477,11 @@ async fn handle_create_page_inner(
 
     // The tool writing is registered like a memory writer, so its recall
     // sees the page it is about to write.
-    crate::agent_presence::note_page_writer(&db, Some(&agent)).await?;
+    crate::agent_presence::note_page_writer(
+        &db,
+        &crate::agent_presence::calling_tool(&headers, None),
+    )
+    .await?;
 
     let write_started_at = chrono::Utc::now().timestamp();
     let asked = std::time::Instant::now();
@@ -2882,7 +2886,11 @@ pub async fn handle_refresh_page(
     let write_started_at = chrono::Utc::now().timestamp();
     let db = state.read().await.db.clone();
     if let Some(db) = &db {
-        crate::agent_presence::note_page_writer(db, proposer.as_deref()).await?;
+        crate::agent_presence::note_page_writer(
+            db,
+            &crate::agent_presence::calling_tool(&headers, None),
+        )
+        .await?;
     }
     let page_id = id.clone();
     let result = handle_refresh_page_inner(
@@ -3606,7 +3614,11 @@ pub async fn handle_restore_page_version(
     }
     let session = crate::session_routes::extract_session_ref(&headers);
     let write_started_at = chrono::Utc::now().timestamp();
-    crate::agent_presence::note_page_writer(&db, proposer.as_deref()).await?;
+    crate::agent_presence::note_page_writer(
+        &db,
+        &crate::agent_presence::calling_tool(&headers, None),
+    )
+    .await?;
     let refresh = wenlan_types::requests::RefreshPageRequest {
         organize_space: None,
         organize_run_id: None,
@@ -4082,7 +4094,7 @@ mod page_inventory_tests;
 mod revisions_history_tests;
 
 #[cfg(test)]
-mod create_page_endpoint_tests {
+pub(crate) mod create_page_endpoint_tests {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use serde_json::json;
@@ -4093,13 +4105,15 @@ mod create_page_endpoint_tests {
     use crate::state::ServerState;
     use wenlan_types::requests::CreateConceptRequest;
 
-    struct DataDirGuard {
+    /// Point the data root at a scratch folder so page writes never reach
+    /// the person's own pages.
+    pub(crate) struct DataDirGuard {
         previous: Option<std::ffi::OsString>,
         _tmp: tempfile::TempDir,
     }
 
     impl DataDirGuard {
-        fn new() -> Self {
+        pub(crate) fn new() -> Self {
             let tmp = tempfile::tempdir().unwrap();
             let pages = tmp.path().join("pages");
             std::fs::create_dir_all(&pages).unwrap();

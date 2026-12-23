@@ -5458,7 +5458,10 @@ impl WenlanMcpServer {
             format!("/api/memory/delete/{}", memory_id)
         };
 
-        let resp: ForgetMemoryResponse = try_call!(self.client.delete(&path), "delete");
+        // Through the session client, as every other write, so the daemon
+        // knows which tool's session asked.
+        let client = self.session_client(None).await;
+        let resp: ForgetMemoryResponse = try_call!(client.delete(&path), "delete");
 
         let mut text = match (resp.deleted, resp.restorable) {
             (true, true) => "Memory forgotten: it is out of search and pages, and can be restored",
@@ -5553,8 +5556,8 @@ impl WenlanMcpServer {
             )]));
         }
         let path = format!("/api/memory/confirm/{}", memory_id);
-        match self
-            .client
+        let client = self.session_client(None).await;
+        match client
             .post::<serde_json::Value, ConfirmResponse>(&path, &serde_json::json!({}))
             .await
         {
