@@ -90,8 +90,8 @@ describe("page history", () => {
     await user.click(screen.getByRole("button", { name: /See what changed: .*Lisbon trams/ }));
     const dialog = await screen.findByRole("dialog");
     const text = await within(dialog).findByTestId("history-change-text");
-    expect(text.querySelector("del")?.textContent).toContain("10");
-    expect(text.querySelector("ins")?.textContent).toContain("11");
+    expect(text.querySelector('[data-page-change="removed"]')?.textContent).toBe("RemovedTram 28 runs until 10 pm.");
+    expect(text.querySelector('[data-page-change="added"]')?.textContent).toBe("AddedTram 28 runs until 11 pm.");
     expect(getPageRevisions).toHaveBeenCalledWith("page-1", true);
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -149,7 +149,7 @@ describe("See what changed", () => {
   });
 
   const lines = (reworded: Record<number, string> = {}) =>
-    Array.from({ length: 10 }, (_, i) => reworded[i + 1] ?? `Line ${i + 1} stays as it was.`).join("\n");
+    Array.from({ length: 10 }, (_, i) => reworded[i + 1] ?? `Line ${i + 1} stays as it was.`).join("\n\n");
 
   async function open(before: string, after: string) {
     const current: PageHistoryItem = { kind: "ai_edit", at: NOW - 5, version: 2, edited_by: "agent_refresh", text: after };
@@ -167,7 +167,9 @@ describe("See what changed", () => {
   it("opens at the first change, not at the top of the page", async () => {
     const text = await open(lines(), lines({ 6: "Line 6 stays as it was, and now says more." }));
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
-    expect(scrollIntoView.mock.contexts[0]).toBe(text.querySelector("ins, del"));
+    const first = text.querySelector("[data-page-change]");
+    expect(first?.textContent).toBe("RemovedLine 6 stays as it was.");
+    expect(scrollIntoView.mock.contexts[0]).toBe(first);
     // At the start of the change, so one taller than the view does not open with its first lines above it.
     expect(scrollIntoView).toHaveBeenCalledWith({ block: "start" });
   });

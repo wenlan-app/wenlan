@@ -1,0 +1,105 @@
+/* SPDX-License-Identifier: AGPL-3.0-only */
+.page-change {
+  display: grid;
+  gap: 10px;
+  white-space: normal;
+}
+
+.page-change__none {
+  margin: 0;
+}
+
+.page-change__unchanged {
+  display: grid;
+  gap: 4px;
+  color: var(--mem-text-secondary);
+}
+
+.page-change__fold {
+  justify-self: start;
+  padding: 2px 8px;
+  border: 1px solid var(--mem-border);
+  border-radius: var(--mem-r-4);
+  background: transparent;
+  color: var(--mem-text-secondary);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.page-change__fold:hover {
+  color: var(--mem-text);
+}
+
+.page-change__fold:focus-visible {
+  outline: 2px solid var(--mem-focus-ring);
+  outline-offset: 2px;
+}
+
+.page-change__fold + .page-change__unchanged {
+  margin-top: 8px;
+}
+
+.page-change__block {
+  padding: 6px 12px 8px;
+  border-left: 3px solid var(--change-mark);
+  border-radius: var(--mem-r-4);
+  background: color-mix(in srgb, var(--change-mark) 12%, transparent);
+  /* Room above a change that opens at the top of the text, so a fold button just before it shows whole. */
+  scroll-margin-top: 3.5em;
+}
+
+.page-change__block--removed {
+  --change-mark: var(--mem-signal-clay);
+}
+
+.page-change__block--added {
+  --change-mark: var(--mem-signal-leaf);
+}
+
+.page-change__block--changed {
+  --change-mark: var(--mem-border);
+  background: transparent;
+}
+
+.page-change__label {
+  margin: 0 0 2px;
+  color: var(--mem-text-secondary);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.page-change__block--removed .page-change__body {
+  color: var(--mem-text-secondary);
+  text-decoration: line-through;
+}
+
+.page-change__source {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.page-change__source ins,
+.page-change__source del {
+  border-radius: var(--mem-r-3);
+  padding: 0 2px;
+}
+
+.page-change__source ins {
+  background: color-mix(in srgb, var(--mem-signal-leaf) 26%, transparent);
+  text-decoration: none;
+}
+
+.page-change__source del {
+  background: color-mix(in srgb, var(--mem-signal-clay) 24%, transparent);
+}
+
+/* A marked block holds its own text snugly; the page's spacing stays between blocks. The page's
+ * renderer sets its margins inline, so only !important trims them here. */
+.page-change__body > .content-renderer > :first-child {
+  margin-top: 0 !important;
+}
+
+.page-change__body > .content-renderer > :last-child {
+  margin-bottom: 0 !important;
+}

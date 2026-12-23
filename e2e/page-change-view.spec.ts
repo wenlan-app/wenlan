@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { expect, test, type Page } from "@playwright/test";
+import { collectBrowserErrors, installTauriMock } from "./tauriMock";
+import { createSpacesNavigationFixture } from "./fixtures/spacesNavigation";
+import { openWikiNote } from "./helpers/wikiWorkspace";
+
+const paragraphs = (topic: string, count: number) =>
+  Array.from({ length: count }, (_, i) => `${topic} note ${i + 1}: the tram stops near the river, and the walk up the hill takes about ten minutes.`);
+
+const BEFORE = [
+  "# Lisbon trip",
+  ...paragraphs("Arrival", 4),
+  "## Getting around",
+  ...paragraphs("Transit", 2),
+  "| Line | Last tram |\n| --- | --- |\n| 28 | 10 pm |\n| 15 | 11 pm |",
+  ...paragraphs("Evening", 2),
+  "- Pastéis de Belém\n- Time Out Market",
+  ...paragraphs("Closing", 3),
+].join("\n\n");
+
+const AFTER = [
+  "# Lisbon trip",
+  ...paragraphs("Arrival", 4),
+  "## Getting around the city",
+  ...paragraphs("Transit", 2),
+  "| Line | Last tram |\n| --- | --- |\n| 28 | 11 pm |\n| 15 | 11 pm |",
+  ...paragraphs("Evening", 2),
+  "- Pastéis de Belém\n- Time Out Market\n- **A Cevicheria**, book ahead",
+  "Trams are busiest *before nine*, so start early.",
+  ...paragraphs("Closing", 3),
+].join("\n\n");
+
+async function openChange(page: Page, theme: "light" | "dark", width: number) {
+  await page.setViewportSize({ width, height: width < 600 ? 812 : 900 });
+  const errors = collectBrowserErrors(page);
+  const fixture = createSpacesNavigationFixture();
+  const at = Math.floor(Date.now() / 1000) - 600;
+  await installTauriMock(page, {
+    locale: "en",
+    rawActions: [],
+    localStorage: { "wenlan-theme": theme },
+    fixture: { ...fixture, pages: fixture.pages.map((p) => p.id === "page-history" ? { ...p, content: AFTER, version: 2 } : p) },
+  });
+  await page.addInitScript(({ before, after, at }) => {
+    const invoke = window.__TAURI_INTERNALS__!.invoke;
+    window.__TAURI_INTERNALS__!.invoke = async (command, args) => {
+      if (command === "get_page_revisions" && (args as { pageId?: string } | undefined)?.pageId === "page-history") {
+        return {
+          page_id: "page-history", current_version: 2, user_edited: false, entries: [],
+          history: [
+            { kind: "ai_edit", at, version: 2, edited_by: "agent_refresh", agent: "codex", changed_sentences: 4, text: after },
+            { kind: "person_edit", at: at - 3600, version: 1, edited_by: "manual_edit", agent: "", changed_sentences: 1, text: before },
+          ],
+        };
+      }
+      return invoke(command, args);
+    };
+  }, { before: BEFORE, after: AFTER, at });
+  await page.goto("/");
+  await openWikiNote(page, "History semantics");
+  // The page line belongs to the new sidebar, which is still an experiment: turn it on with the page open.
+  await page.evaluate(() => {
+    window.localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    window.dispatchEvent(new Event("wenlan-experiment-changed"));
+  });
+  await page.getByRole("button", { name: "See what changed", exact: true }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog).toBeVisible();
+  return { dialog, errors };
+}
+
+test.use({ deviceScaleFactor: 2 });
+
+test("the page line opens a long change formatted, folded and marked in words", async ({ page }, testInfo) => {
+  const { dialog, errors } = await openChange(page, "light", 1280);
+  const text = dialog.getByTestId("history-change-text");
+
+  // The heading reads as a heading on both sides, each side named in words.
+  const removed = text.locator('[data-page-change="removed"]').first();
+  await expect(removed).toContainText("Removed");
+  await expect(removed.getByRole("heading", { name: "Getting around", exact: true })).toBeVisible();
+  await expect(text.locator('[data-page-change="added"]').first().getByRole("heading", { name: "Getting around the city" })).toBeVisible();
+  // A long change opens with its first change in view; the unchanged start folds above it.
+  const [box, first] = [await text.boundingBox(), await removed.boundingBox()];
+  expect(first!.y).toBeGreaterThanOrEqual(box!.y);
+  expect(first!.y + first!.height).toBeLessThanOrEqual(box!.y + box!.height);
+
+  // The table cannot show formatted: its one cell change reads as a word diff.
+  const changed = text.locator('[data-page-change="changed"]');
+  await expect(changed.locator("del")).toHaveText(/10/);
+  await expect(changed.locator("ins")).toHaveText(/11/);
+  await expect(text.locator("table")).toHaveCount(0);
+
+  // The five unchanged blocks above the first change fold; the two between changes show in full.
+  await expect(text.getByRole("button", { name: "Show 5 unchanged parts" })).toHaveAttribute("aria-expanded", "false");
+  // The first fold, found by place: its name changes once it opens.
+  const fold = text.getByRole("button").first();
+  await expect(text.getByText(/^Transit note 1:/)).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("cv2-1280-light.png"), animations: "disabled" });
+  // Further down: a list grew an item, and a new paragraph followed it, both formatted.
+  await expect(text.locator('[data-page-change="added"] strong')).toHaveText("A Cevicheria");
+  await expect(text.locator('[data-page-change="added"] em')).toHaveText("before nine");
+  await text.evaluate((el) => { el.scrollTop = el.scrollHeight; });
+  await page.screenshot({ path: testInfo.outputPath("cv2-1280-light-end.png"), animations: "disabled" });
+
+  await fold.focus();
+  await page.keyboard.press("Enter");
+  await expect(fold).toHaveAttribute("aria-expanded", "true");
+  await expect(fold).toHaveText("Hide unchanged parts");
+  await expect(text.getByText(/^Arrival note 1:/)).toBeVisible();
+  await page.screenshot({ path: testInfo.outputPath("cv2-1280-light-unfolded.png"), animations: "disabled" });
+  expect(errors.pageErrors).toEqual([]);
+});
+
+for (const [theme, width] of [["dark", 1280], ["light", 375], ["dark", 375]] as const) {
+  test(`the change reads at ${width} in ${theme}`, async ({ page }, testInfo) => {
+    const { dialog, errors } = await openChange(page, theme, width);
+    await expect(dialog.locator('[data-page-change="changed"] ins')).toHaveText(/11/);
+    await page.screenshot({ path: testInfo.outputPath(`cv2-${width}-${theme}.png`), animations: "disabled" });
+    expect(errors.pageErrors).toEqual([]);
+  });
+}

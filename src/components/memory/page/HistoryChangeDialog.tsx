@@ -4,10 +4,9 @@ import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { getPageRevisions, type PageHistoryItem, type SharedStatus } from "../../../lib/tauri";
-import { diffWords } from "../../../lib/wordDiff";
-import { DiffText } from "../ReviewDialog";
 import { Button } from "../settings/primitives";
 import { historyItemLabel, historyItemQuote } from "./historyItems";
+import { PageChangeView } from "./PageChangeView";
 import "./BasisDiffDialog.css";
 
 interface HistoryChangeDialogProps {
@@ -75,14 +74,10 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action }: H
     () => (textsQuery.data ? historyTexts(textsQuery.data.history ?? [], item) : null),
     [textsQuery.data, item],
   );
-  const segments = useMemo(
-    () => (texts?.after != null && texts.before != null ? diffWords(texts.before, texts.after) : []),
-    [texts],
-  );
 
   // A long page opens at the start of its first change, not at its top; a change taller than the view still shows its first lines.
   useEffect(() => {
-    textRef.current?.querySelector("ins, del")?.scrollIntoView?.({ block: "start" });
+    textRef.current?.querySelector("[data-page-change]")?.scrollIntoView?.({ block: "start" });
   }, [texts]);
 
   let body;
@@ -98,9 +93,8 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action }: H
       <div className="basis-diff__text" data-testid="history-change-text">{texts.after}</div>
     </>;
   } else {
-    const changed = segments.some((segment) => segment.kind !== "same");
     body = <div className="basis-diff__text" data-testid="history-change-text" ref={textRef}>
-      {changed ? <DiffText segments={segments} /> : t("pageHistory.noTextChange")}
+      <PageChangeView before={texts.before} after={texts.after} />
     </div>;
   }
 
