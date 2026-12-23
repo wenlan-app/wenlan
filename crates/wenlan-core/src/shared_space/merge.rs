@@ -103,9 +103,13 @@ pub(crate) fn is_nearer(text: &str, a: &str, b: &str) -> bool {
 
 /// `line` without its indent and its list, number or checkbox marks.
 fn without_marker(line: &str) -> &str {
-    line.trim_start_matches(|c: char| {
-        c.is_whitespace() || c.is_ascii_digit() || "-*+[]xX.)".contains(c)
-    })
+    let line = line.trim_start();
+    let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    let line = match rest.strip_prefix(['.', ')']) {
+        Some(item) if rest.len() < line.len() && item.starts_with([' ', '\t']) => item,
+        _ => line,
+    };
+    line.trim_start_matches([' ', '\t', '-', '*', '+', '[', ']', 'x', 'X'])
 }
 
 fn line_by_line(base: &[&str], ours: &Side<'_>, theirs: &Side<'_>) -> String {
@@ -572,6 +576,7 @@ mod tests {
             ("a/- buy milk", "a/- buy mlik", "a", true),
             ("a/- [x] c", "a/- [ ] c", "a", true),
             ("a//b more", "a//b", "a", true),
+            ("a/- 09:45", "a/- 09:30", "a", true),
             // Added by another editor, which never had the line in `a`.
             ("a/- [ ] call mom", "a/- [ ] milk", "a", false),
             ("a/\t- [ ] eggs", "a/\t- [ ] milk", "a", false),
