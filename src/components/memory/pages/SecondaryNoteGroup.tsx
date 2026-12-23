@@ -202,7 +202,12 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
     show(parked?.view ?? null);
   };
   useImperativeHandle(ref, () => ({ flush, open, restore,
-    park: () => ({ tabs: tabsRef.current, view: viewRef.current, drafts: new Map(draftIdentityByTab.current) }), contains: next => !!findTab(next),
+    park: () => {
+      // The tab's copy knows the draft a save just made; the open view may not.
+      const current = viewRef.current;
+      const view = (current && tabsRef.current.find(tab => matchesNote(tab, current))?.view) ?? current;
+      return { tabs: tabsRef.current, view, drafts: new Map(draftIdentityByTab.current) };
+    }, contains: next => !!findTab(next),
     reorder: (key, beforeKey) => updateTabs(reorderNoteTab(tabsRef.current, key, beforeKey)),
     move: async (key, beforeKey) => { const tab = tabsRef.current.find(item => item.key === key); if (tab) await transfer(tab, beforeKey); },
     removePage,

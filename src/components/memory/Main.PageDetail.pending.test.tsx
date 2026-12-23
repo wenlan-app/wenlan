@@ -749,6 +749,25 @@ describe("Main published PageDetail navigation guards", () => {
     } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
 
+  it("a new page in the right group comes back with the draft its save made", async () => {
+    localStorage.setItem("wenlan-experiment-new-sidebar", "on");
+    vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
+    flushHarness.enabled = true;
+    flushHarness.flush.mockResolvedValue(true);
+    try {
+      const { user } = renderMain({ initialPageId: "page-one" });
+      const right = await moveToRightGroup(user);
+      await waitFor(() => expect(within(right).getByRole("button", { name: "New page" })).toBeEnabled());
+      await user.click(within(right).getByRole("button", { name: "New page" }));
+      await within(right).findByTestId("draft-editor");
+      flushHarness.draftIdentity = { draftId: "draft-right", version: 1 };
+      await pickSide(user, "Acme");
+      await waitFor(() => expect(screen.queryByTestId("draft-editor")).toBeNull());
+      await pickSide(user, "Private");
+      expect(await screen.findByTestId("draft-editor")).toHaveTextContent("Unhydrated draft");
+    } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
+  });
+
   it("a page deleted while its side was set aside does not come back with it", async () => {
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
     vi.mocked(listShares).mockResolvedValue(teamShares("Team A"));
