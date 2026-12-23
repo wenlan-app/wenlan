@@ -41,6 +41,12 @@ fn moved_code_gets_new_line_numbers_without_a_model() {
         format!("// new header\n// two\n{CODE}"),
     )
     .unwrap();
+    // Git on Windows can check the page out with CRLF.
+    let file = repo.path().join("wiki/pages/b.md");
+    let crlf = std::fs::read_to_string(&file)
+        .unwrap()
+        .replace('\n', "\r\n");
+    std::fs::write(&file, crlf).unwrap();
     let found = check(repo.path(), "wiki").unwrap();
     assert_eq!(found.moved().count(), 1);
     assert_eq!(found.to_rewrite().count(), 0);
@@ -52,7 +58,7 @@ fn moved_code_gets_new_line_numbers_without_a_model() {
         page.contains("- [`src/lib.rs` lines 5-7](../../src/lib.rs#L5-L7)"),
         "{page}"
     );
-    assert!(!page.contains("L3-L5"), "{page}");
+    assert!(!page.contains("L3-L5") && !page.contains('\r'), "{page}");
     assert!(page.contains("`b` returns one."));
     assert!(check(repo.path(), "wiki").unwrap().pages.is_empty());
 }
@@ -185,13 +191,5 @@ fn every_tool_may_edit_pages_and_read_history_in_a_refresh() {
             "--no-ask-user",
             "-s"
         ]
-    );
-}
-
-#[test]
-fn a_page_checked_out_with_crlf_is_still_as_the_refresh_wrote_it() {
-    assert_eq!(
-        file_digest("# Map\r\nText\r\n"),
-        file_digest("# Map\nText\n")
     );
 }
