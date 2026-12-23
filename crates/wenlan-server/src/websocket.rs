@@ -64,7 +64,7 @@ pub struct IngestCompleteData {
 /// WS /ws/updates
 ///
 /// The headers of the upgrade say who is asking, for the whole connection: an
-/// ingest from a tool the person turned off is refused, as its HTTP writes are.
+/// ingest from a tool turned off after it connected is refused too.
 pub async fn handle_ws_upgrade(
     ws: WebSocketUpgrade,
     State(state): State<Arc<RwLock<ServerState>>>,

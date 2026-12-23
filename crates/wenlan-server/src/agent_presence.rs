@@ -189,72 +189,24 @@ pub async fn note_page_writer(
     }
 }
 
-/// The requests that change something and stay open to a tool the person
-/// turned off, as (method, route). Each changes none of the person's data:
-/// - reads that send their question in a POST body: a tool turned off still
-///   reads, as its GET reads do (a preview of a public webpage is one);
-/// - `POST /api/sessions`: the handshake an MCP server makes when it starts,
-///   which only names the session its later reads belong to.
+/// Refuse every request, reads included, when it comes from a tool the person
+/// turned off, before any handler runs: some reads write down what they saw.
 ///
-/// Every other POST, PUT, PATCH or DELETE from a tool turned off is refused
-/// by [`refuse_a_tool_turned_off`].
-pub(crate) const OPEN_TO_A_TOOL_TURNED_OFF: &[(&str, &str)] = &[
-    ("POST", "/api/search"),
-    ("POST", "/api/context"),
-    ("POST", "/api/brief"),
-    ("POST", "/api/check"),
-    ("POST", "/api/check/context"),
-    ("POST", "/api/lint"),
-    ("POST", "/api/memory/search"),
-    ("POST", "/api/memory/list"),
-    ("POST", "/api/memory/entities/list"),
-    ("POST", "/api/memory/entities/query"),
-    ("POST", "/api/memory/entities/search"),
-    ("POST", "/api/pages/search"),
-    ("POST", "/api/repairs/plan/entries"),
-    ("POST", "/api/repairs/status"),
-    ("POST", "/api/repairs/prepare-operation/status"),
-    ("POST", "/api/pages/{id}/code-basis/cited"),
-    ("POST", "/api/pages/{id}/code-basis/lines"),
-    ("POST", "/api/themes/check"),
-    ("POST", "/api/rules/personal/show"),
-    ("POST", "/api/rules/personal/skills/read"),
-    ("POST", "/api/webpage/fetch"),
-    ("POST", "/api/sessions"),
-];
-
-/// Refuse a request that would change something when it comes from a tool
-/// the person turned off, before any handler runs.
-///
-/// Reads, and the routes in [`OPEN_TO_A_TOOL_TURNED_OFF`], pass. Everything
-/// else goes through [`refuse_changes_from_a_tool_turned_off`].
+/// The person's app names no tool and no session, so it still reads and turns
+/// the tool back on. A name in a request body is out of sight here; the
+/// handlers that take one call [`refuse_changes_from_a_tool_turned_off`].
 pub(crate) async fn refuse_a_tool_turned_off(
     axum::extract::State(state): axum::extract::State<crate::state::SharedState>,
     request: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> axum::response::Response {
-    use axum::http::Method;
     use axum::response::IntoResponse;
-    let changes = matches!(
-        *request.method(),
-        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
-    );
-    let route = request
-        .extensions()
-        .get::<axum::extract::MatchedPath>()
-        .map(|path| path.as_str().to_owned());
-    let open = OPEN_TO_A_TOOL_TURNED_OFF.contains(&(
-        request.method().as_str(),
-        route.as_deref().unwrap_or_default(),
-    ));
-    if changes && !open {
-        // Only `Sync` parts across the lookup: the request body is not
-        // `Sync`, so a borrow of the whole request may not live across it.
-        if let Err(refusal) =
-            refuse_changes_from_a_tool_turned_off(&state, request.headers(), None).await
-        {
-            return refusal.into_response();
-        }
+    // Only `Sync` parts across the lookup: the request body is not `Sync`, so
+    // a borrow of the whole request may not live across it.
+    if let Err(refusal) =
+        refuse_changes_from_a_tool_turned_off(&state, request.headers(), None).await
+    {
+        return refusal.into_response();
     }
     next.run(request).await
 }
@@ -325,15 +277,15 @@ fn tool_family(name: &str) -> String {
     format!("{family}{member}")
 }
 
-/// The one rule for a tool the person turned off: refuse a change when any
-/// name on the request is that tool.
+/// The one rule for a tool the person turned off: refuse the request when any
+/// name on it is that tool.
 ///
 /// A request names a tool in `x-agent-name` (the CLI's `--agent-name` too), in
-/// the `x-wenlan-session` it writes for, and in `body_agent`, the
-/// `source_agent` a few requests carry in their body. Names are compared by
+/// the `x-wenlan-session` it comes from, and in `body_agent`, the tool a few
+/// requests name in their body (`source_agent`, or a handshake's `session`). Names are compared by
 /// [`tool_family`], and the person's marker does not lift the refusal. A name
 /// is only looked up, never registered. A name in `x-agent-name` that cannot
-/// be read is refused too, and so is a change when the lookup fails: nobody
+/// be read is refused too, and so is a request when the lookup fails: nobody
 /// can tell whether the tool is still on.
 pub(crate) async fn refuse_changes_from_a_tool_turned_off(
     state: &crate::state::SharedState,

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
-//! A tool the person turned off changes nothing, and cannot turn itself back
-//! on; the person still can, from the app, the web page and the terminal.
+//! A tool the person turned off gets no answer and changes nothing, and cannot
+//! turn itself back on; the person still can, from the app, the web page and
+//! the terminal.
 
 use std::sync::Arc;
 
@@ -15,6 +16,7 @@ use wenlan_types::requests::{
     CreateConceptRequest, CreateEntityRequest, CALLER_HEADER, PERSON_CALLER_VALUE,
     PERSON_KEY_HEADER,
 };
+use wenlan_types::sessions::SessionRef;
 
 use crate::page_routes::create_page_endpoint_tests::DataDirGuard;
 use crate::router::AppRouter;
@@ -353,44 +355,100 @@ async fn a_tool_name_that_cannot_be_read_changes_nothing() {
     }
 }
 
+/// A tool turned off gets no answer either: some reads write down what they
+/// saw. The person's app names no tool, so it still reads and turns it on.
 #[tokio::test]
-async fn a_tool_turned_off_still_reads() {
+async fn a_tool_turned_off_reads_nothing() {
     let _lock = crate::TEST_DATA_DIR_LOCK
         .get_or_init(|| tokio::sync::Mutex::new(()))
         .lock()
         .await;
     let _env = DataDirGuard::new();
     let f = fixture().await;
-
-    for (method, uri, body) in [
+    let session = format!("{TOOL}:sess-1");
+    let reads = [
+        (Method::GET, "/api/health".to_string(), Value::Null),
+        (Method::GET, "/api/pages".to_string(), Value::Null),
+        (Method::GET, "/api/steep/worklist".to_string(), Value::Null),
         (Method::GET, format!("/api/pages/{}", f.page), Value::Null),
-        (Method::GET, format!("/api/agents/{TOOL}"), Value::Null),
+        (Method::POST, "/api/brief".to_string(), json!({})),
         (
             Method::POST,
             "/api/memory/search".to_string(),
             json!({"query": "rust ownership"}),
         ),
+    ];
+    for caller in [
+        Caller::Tool(TOOL),
+        Caller::Session(&session),
+        Caller::MarkedSession(&session),
     ] {
-        let (status, answer) = send(&f.app, Caller::Tool(TOOL), method.clone(), &uri, body).await;
-        assert_eq!(status, StatusCode::OK, "{method} {uri}: {answer}");
+        for (method, uri, body) in reads.clone() {
+            let (status, answer) = send(&f.app, caller, method, &uri, body).await;
+            assert_eq!(status, StatusCode::FORBIDDEN, "{caller:?} {uri}: {answer}");
+        }
     }
-    // Reads that send a body: the lint an MCP tool hands its judgements to,
-    // the next page of a repair plan, how a repair is going, a preview of a
-    // public webpage, and the lines a page cites from code. Each may still
-    // fail on its own terms, but not because the tool is turned off.
-    for uri in [
-        "/api/lint?profile=deep&agent_assist=true".to_string(),
-        "/api/repairs/plan/entries".to_string(),
-        "/api/repairs/status".to_string(),
-        "/api/repairs/prepare-operation/status".to_string(),
-        "/api/webpage/fetch".to_string(),
-        format!("/api/pages/{}/code-basis/cited", f.page),
-        format!("/api/pages/{}/code-basis/lines", f.page),
-    ] {
-        let uri = uri.as_str();
-        let (status, answer) = send(&f.app, Caller::Tool(TOOL), Method::POST, uri, json!({})).await;
+    for (method, uri, body) in reads {
+        let (status, answer) = send(&f.app, Caller::DesktopApp, method, &uri, body).await;
         assert_ne!(status, StatusCode::FORBIDDEN, "{uri}: {answer}");
     }
+
+    let (status, answer) = send(
+        &f.app,
+        Caller::DesktopApp,
+        Method::PUT,
+        &format!("/api/agents/{TOOL}"),
+        json!({"enabled": true}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    let (status, answer) = send(
+        &f.app,
+        Caller::Tool(TOOL),
+        Method::GET,
+        "/api/pages",
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+}
+
+/// Nor is its handshake taken, which rewrites what Wenlan keeps about the
+/// session, whether it sends the session header or names it in the body alone.
+#[tokio::test]
+async fn a_tool_turned_off_cannot_open_a_session() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _env = DataDirGuard::new();
+    let f = fixture().await;
+    let session = format!("{TOOL}:sess-1");
+    let id = wenlan_core::db::sessions::session_row_id(&SessionRef::parse(&session).unwrap());
+
+    for caller in [Caller::Session(&session), Caller::Unnamed] {
+        let (status, answer) = send(
+            &f.app,
+            caller,
+            Method::POST,
+            "/api/sessions",
+            json!({"session": session, "title": "Opened while off"}),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{caller:?}: {answer}");
+        assert!(f.db.get_session(&id).await.unwrap().is_none(), "{caller:?}");
+    }
+
+    f.db.register_trusted_agent("on-bot").await.unwrap();
+    let (status, answer) = send(
+        &f.app,
+        Caller::Session("on-bot:sess-1"),
+        Method::POST,
+        "/api/sessions",
+        json!({"session": "on-bot:sess-1", "title": "Opened while on"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
 }
 
 #[tokio::test]
@@ -667,7 +725,8 @@ async fn another_name_of_a_tool_turned_off_changes_nothing() {
     }
 }
 
-/// The WebSocket's ingest is a write too.
+/// The WebSocket's ingest is a write too, also on a socket the tool opened
+/// before it was turned off.
 #[tokio::test]
 async fn a_tool_turned_off_cannot_ingest_over_the_websocket() {
     use futures::{SinkExt, StreamExt};
@@ -702,7 +761,18 @@ async fn a_tool_turned_off_cannot_ingest_over_the_websocket() {
                 .headers_mut()
                 .insert("x-agent-name", name.parse().unwrap());
         }
+        if name.is_some() {
+            assert!(tokio_tungstenite::connect_async(request.clone())
+                .await
+                .is_err());
+            f.db.update_agent(TOOL, None, None, Some(true), None, None)
+                .await
+                .unwrap();
+        }
         let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        f.db.update_agent(TOOL, None, None, Some(false), None, None)
+            .await
+            .unwrap();
         socket
             .send(Message::Text(ingest(source_id).into()))
             .await

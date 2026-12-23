@@ -148,7 +148,7 @@ pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) 
             crate::space_header::guard_space_id,
         ))
         // After the person gate has said who is asking: a tool the person
-        // turned off changes nothing.
+        // turned off gets no answer and changes nothing.
         .route_layer(axum::middleware::from_fn_with_state(
             state.clone(),
             crate::agent_presence::refuse_a_tool_turned_off,
@@ -220,7 +220,7 @@ pub fn build_repair_router(state: SharedState) -> AppRouter {
         },
         truth_guard::guard,
     ))
-    // A tool the person turned off may not apply or cancel a repair either.
+    // A tool the person turned off gets nothing from the repair routes either.
     .route_layer(axum::middleware::from_fn_with_state(
         state.clone(),
         crate::agent_presence::refuse_a_tool_turned_off,

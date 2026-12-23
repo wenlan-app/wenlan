@@ -517,3 +517,67 @@ async fn the_other_page_writes_carry_the_session() {
         ]
     );
 }
+
+/// A session the AI tool's own environment names goes with every request the
+/// stdio server sends: the health handshake, the announcement and the tools
+/// that stamp nothing.
+#[tokio::test]
+async fn the_environment_session_goes_with_every_request() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let mock = MockServer::start().await;
+    mount_daemon(&mock).await;
+    let home = tempfile::tempdir().unwrap();
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_wenlan-mcp"))
+        .args(["--origin-url", &mock.uri()])
+        .env("HOME", home.path())
+        .env("WENLAN_DATA_DIR", home.path())
+        .env("WENLAN_NO_AUTOSTART", "1")
+        .env("WENLAN_SESSION", "codex:abc-123")
+        .env_remove("CODEX_THREAD_ID")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut answers = BufReader::new(child.stdout.take().unwrap()).lines();
+    for message in [
+        serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-03-26", "capabilities": {},
+            "clientInfo": {"name": "wenlan-cli", "version": "1"}}}),
+        serde_json::json!({"jsonrpc": "2.0", "method": "notifications/initialized"}),
+        serde_json::json!({"jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": {
+            "name": "create_entity",
+            "arguments": {"name": "Gamma", "entity_type": "concept"}}}),
+    ] {
+        stdin
+            .write_all(format!("{message}\n").as_bytes())
+            .await
+            .unwrap();
+    }
+    loop {
+        let line = tokio::time::timeout(std::time::Duration::from_secs(60), answers.next_line())
+            .await
+            .unwrap()
+            .unwrap()
+            .expect("the server answers the call");
+        if serde_json::from_str::<serde_json::Value>(&line).unwrap()["id"] == 2 {
+            break;
+        }
+    }
+
+    let requests = mock.received_requests().await.unwrap();
+    let paths: Vec<_> = requests.iter().map(|r| r.url.path()).collect();
+    assert!(paths.contains(&"/api/health"), "{paths:?}");
+    assert!(paths.contains(&"/api/memory/entities"), "{paths:?}");
+    for request in &requests {
+        assert_eq!(
+            session_header(request).as_deref(),
+            Some("codex:abc-123"),
+            "{}",
+            request.url.path()
+        );
+    }
+}

@@ -93,6 +93,32 @@ pub struct AmbientJobSweepResult {
     pub elapsed_ms: u128,
 }
 
+/// The AI session this run of `wenlan` belongs to. `main` sets it once, so
+/// every client sends it, the ones built to act as the person included.
+static RUN_SESSION: std::sync::OnceLock<SessionRef> = std::sync::OnceLock::new();
+
+pub fn set_run_session(session: Option<SessionRef>) {
+    if let Some(session) = session {
+        let _ = RUN_SESSION.set(session);
+    }
+}
+
+/// The HTTP client for a command that asks the daemon without a
+/// [`WenlanClient`]: its requests name the run's AI session too.
+pub fn run_http_client() -> reqwest::Client {
+    let mut headers = HeaderMap::new();
+    if let Some(value) = RUN_SESSION
+        .get()
+        .and_then(|session| HeaderValue::from_str(&session.to_string()).ok())
+    {
+        headers.insert(SESSION_HEADER, value);
+    }
+    reqwest::Client::builder()
+        .default_headers(headers)
+        .build()
+        .expect("building Wenlan HTTP client")
+}
+
 pub struct WenlanClient {
     base_url: String,
     http: reqwest::Client,
@@ -192,6 +218,12 @@ impl WenlanClient {
             http = http.no_proxy().redirect(reqwest::redirect::Policy::none());
         }
         let mut headers = HeaderMap::new();
+        if let Some(session) = RUN_SESSION.get() {
+            headers.insert(
+                SESSION_HEADER,
+                HeaderValue::from_str(&session.to_string()).context("invalid session value")?,
+            );
+        }
         if let Some(agent_name) = agent_name {
             headers.insert(
                 "x-agent-name",
@@ -256,6 +288,16 @@ impl WenlanClient {
         }
         self.session = session;
         Ok(self)
+    }
+
+    /// A client for a request made as the person: of the default headers only
+    /// the session goes with it.
+    fn own_client(&self) -> reqwest::ClientBuilder {
+        let mut headers = HeaderMap::new();
+        if let Some(session) = self.headers.get(SESSION_HEADER) {
+            headers.insert(SESSION_HEADER, session.clone());
+        }
+        reqwest::Client::builder().default_headers(headers)
     }
 
     /// The session this client writes for, if any.
@@ -1920,7 +1962,8 @@ impl WenlanClient {
             "Wenlan could not read the person key. Run this from your own account with the local daemon running.",
         )?;
         let url = format!("{}{path}", self.base_url);
-        let http = reqwest::Client::builder()
+        let http = self
+            .own_client()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -1955,7 +1998,8 @@ impl WenlanClient {
             "Wenlan could not read the person key. Run this from your own account with the local daemon running.",
         )?;
         let url = format!("{}{path}", self.base_url);
-        let http = reqwest::Client::builder()
+        let http = self
+            .own_client()
             .no_proxy()
             .redirect(reqwest::redirect::Policy::none())
             .build()
@@ -2077,9 +2121,9 @@ impl WenlanClient {
             !require_key || key.is_some(),
             "Wenlan could not read the person key. Run this from your own account with the local daemon running."
         );
-        // A client of its own: no default header may ride along, and the
-        // key never goes through a proxy or a redirect.
-        let mut http = reqwest::Client::builder();
+        // A client of its own: of the default headers only the session rides
+        // along, and the key never goes through a proxy or a redirect.
+        let mut http = self.own_client();
         if key.is_some() {
             http = http.no_proxy().redirect(reqwest::redirect::Policy::none());
         }
@@ -2297,9 +2341,9 @@ impl WenlanClient {
             ONLY_YOU_MANAGE_THE_TEAM
         );
         let key = self.person_key().await;
-        // A client of its own: no default header may ride along, and the
-        // key never goes through a proxy or a redirect.
-        let mut http = reqwest::Client::builder();
+        // A client of its own: of the default headers only the session rides
+        // along, and the key never goes through a proxy or a redirect.
+        let mut http = self.own_client();
         if key.is_some() {
             http = http.no_proxy().redirect(reqwest::redirect::Policy::none());
         }

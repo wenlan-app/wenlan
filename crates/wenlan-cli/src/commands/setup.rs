@@ -6,7 +6,7 @@ use std::io::{self, IsTerminal, Write};
 use std::path::{Path, PathBuf};
 use wenlan_core::{config, on_device_models};
 
-use crate::client::{origin_host_from_env, WenlanClient};
+use crate::client::{origin_host_from_env, run_http_client, WenlanClient};
 
 #[path = "secret_input.rs"]
 mod secret_input;
@@ -1078,7 +1078,7 @@ fn configured_model() -> Option<&'static on_device_models::OnDeviceModel> {
 
 async fn print_daemon_health() -> Option<wenlan_core::home_bin::Version> {
     let url = origin_url("/api/health");
-    match reqwest::get(&url).await {
+    match run_http_client().get(&url).send().await {
         Ok(resp) if resp.status().is_success() => {
             println!("Daemon: running on {url}");
             match resp.json::<wenlan_types::responses::HealthResponse>().await {
@@ -1252,7 +1252,7 @@ fn print_downgrade_barrier_hint() {
 async fn print_reranker_status() {
     use wenlan_types::responses::RerankerStatus;
     let url = origin_url("/api/status");
-    let Ok(resp) = reqwest::get(&url).await else {
+    let Ok(resp) = run_http_client().get(&url).send().await else {
         return;
     };
     let Ok(status) = resp.json::<wenlan_types::responses::StatusResponse>().await else {
@@ -1287,7 +1287,7 @@ fn origin_url(path: &str) -> String {
 }
 
 async fn get_json(path: &str) -> anyhow::Result<serde_json::Value> {
-    let resp = reqwest::Client::new().get(origin_url(path)).send().await?;
+    let resp = run_http_client().get(origin_url(path)).send().await?;
     if !resp.status().is_success() {
         return Err(anyhow::anyhow!("HTTP {}", resp.status()));
     }
@@ -1295,7 +1295,7 @@ async fn get_json(path: &str) -> anyhow::Result<serde_json::Value> {
 }
 
 async fn post_json(path: &str, body: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
-    let resp = reqwest::Client::new()
+    let resp = run_http_client()
         .post(origin_url(path))
         .json(body)
         .send()
@@ -1307,7 +1307,7 @@ async fn post_json(path: &str, body: &serde_json::Value) -> anyhow::Result<serde
 }
 
 async fn put_json(path: &str, body: &serde_json::Value) -> anyhow::Result<serde_json::Value> {
-    let resp = reqwest::Client::new()
+    let resp = run_http_client()
         .put(origin_url(path))
         .json(body)
         .send()
@@ -1319,10 +1319,7 @@ async fn put_json(path: &str, body: &serde_json::Value) -> anyhow::Result<serde_
 }
 
 async fn delete(path: &str) -> anyhow::Result<()> {
-    let resp = reqwest::Client::new()
-        .delete(origin_url(path))
-        .send()
-        .await?;
+    let resp = run_http_client().delete(origin_url(path)).send().await?;
     if !resp.status().is_success() {
         return Err(anyhow::anyhow!("HTTP {}", resp.status()));
     }
