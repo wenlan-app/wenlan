@@ -94,6 +94,15 @@ pub(super) struct KeyWrite {
     pub(super) updates: Vec<super::personal_settings::Update>,
     #[serde(default)]
     pub(super) restore: bool,
+    /// SHA-256 of the file being written; none when it is being removed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) wanted: Option<String>,
+    /// SHA-256 of the settings file this write replaces.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(super) seen: Option<String>,
+    /// The write failed and left no settings file, only the temp.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(super) lost: bool,
 }
 
 fn temp_path(destination: &Path, identity: &[u8]) -> Result<PathBuf> {
@@ -134,28 +143,43 @@ pub(super) fn begin_write(
     manifest: &mut Manifest,
     destination: &Path,
     updates: Vec<super::personal_settings::Update>,
+    desired: &Snapshot,
 ) -> Result<PathBuf> {
-    begin_write_kind(setup, manifest, destination, updates, false)
+    begin_write_kind(setup, manifest, destination, updates, false, desired)
 }
 
 pub(super) fn begin_restore_write(
     setup: &Setup,
     manifest: &mut Manifest,
     destination: &Path,
+    desired: &Snapshot,
 ) -> Result<PathBuf> {
     if let Some(write) = manifest
         .keys
         .writes
-        .iter()
+        .iter_mut()
         .find(|write| write.destination == destination && write.restore)
     {
         anyhow::ensure!(
             write.temp == settings_temp(destination)?,
             "the restore cleanup path does not match its destination"
         );
-        return Ok(write.temp.clone());
+        let temp = write.temp.clone();
+        let wanted = wanted_digest(desired);
+        if write.wanted != wanted {
+            write.wanted = wanted;
+            setup.save(manifest)?;
+        }
+        return Ok(temp);
     }
-    begin_write_kind(setup, manifest, destination, Vec::new(), true)
+    begin_write_kind(setup, manifest, destination, Vec::new(), true, desired)
+}
+
+fn wanted_digest(desired: &Snapshot) -> Option<String> {
+    match desired {
+        Snapshot::File { bytes, .. } => Some(crate::rulesync_apply::key_digest(bytes)),
+        _ => None,
+    }
 }
 
 fn begin_write_kind(
@@ -164,6 +188,7 @@ fn begin_write_kind(
     destination: &Path,
     updates: Vec<super::personal_settings::Update>,
     restore: bool,
+    desired: &Snapshot,
 ) -> Result<PathBuf> {
     anyhow::ensure!(
         !manifest
@@ -178,10 +203,53 @@ fn begin_write_kind(
         temp: settings_temp(destination)?,
         updates,
         restore,
+        wanted: wanted_digest(desired),
+        seen: None,
+        lost: false,
     };
     manifest.keys.writes.push(write.clone());
     setup.save(manifest)?;
     Ok(write.temp)
+}
+
+/// Writes the settings file whose write `temp` records, and remembers when
+/// that failed with the file gone, so its only copy is not cleaned away.
+pub(super) fn apply_write(
+    setup: &Setup,
+    root: &FileRoot,
+    manifest: &mut Manifest,
+    temp: &Path,
+    seen: &Snapshot,
+    desired: &Snapshot,
+) -> Result<ApplyOutcome> {
+    let write = manifest
+        .keys
+        .writes
+        .iter_mut()
+        .find(|write| write.temp == temp)
+        .context("the settings cleanup record disappeared")?;
+    let destination = write.destination.clone();
+    write.seen = wanted_digest(seen);
+    write.lost = false;
+    setup.save(manifest)?;
+    match root.apply_key_file(&destination, temp, seen, desired) {
+        Ok(outcome) => Ok(outcome),
+        Err(error) => {
+            let gone = |path: &Path| {
+                std::fs::symlink_metadata(setup.home.join(path))
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+            };
+            if crate::rulesync_apply::key_file_lost(&error) || gone(&destination) && !gone(temp) {
+                for write in &mut manifest.keys.writes {
+                    if write.temp == temp {
+                        write.lost = true;
+                    }
+                }
+                setup.save(manifest)?;
+            }
+            Err(error.into())
+        }
+    }
 }
 
 pub(super) fn finish_write(
@@ -200,7 +268,13 @@ pub(super) fn finish_write(
         write.temp == settings_temp(&write.destination)?,
         "the settings cleanup path does not match its recorded destination"
     );
-    root.cleanup_key_temp(&write.destination, temp)?;
+    root.recover_key_temp(
+        &write.destination,
+        temp,
+        write.wanted.as_deref(),
+        write.seen.as_deref(),
+        write.lost,
+    )?;
     manifest.keys.writes.retain(|write| write.temp != temp);
     setup.save(manifest)
 }
@@ -290,7 +364,13 @@ impl Setup {
                 write.temp == settings_temp(&write.destination)?,
                 "the settings cleanup path does not match its recorded destination"
             );
-            root.cleanup_key_temp(&write.destination, &write.temp)?;
+            root.recover_key_temp(
+                &write.destination,
+                &write.temp,
+                write.wanted.as_deref(),
+                write.seen.as_deref(),
+                write.lost,
+            )?;
         }
         for intent in &manifest.keys.intents {
             if !intent.temp.as_os_str().is_empty() {
@@ -315,7 +395,13 @@ impl Setup {
                 write.temp == settings_temp(&write.destination)?,
                 "the settings cleanup path does not match its recorded destination"
             );
-            root.cleanup_key_temp(&write.destination, &write.temp)?;
+            root.recover_key_temp(
+                &write.destination,
+                &write.temp,
+                write.wanted.as_deref(),
+                write.seen.as_deref(),
+                write.lost,
+            )?;
             if write.restore {
                 continue;
             }
@@ -624,8 +710,8 @@ impl Setup {
             } else {
                 with_bytes(&live.snapshot, next)
             };
-        let temp = begin_restore_write(self, manifest, &path)?;
-        let outcome = root.apply_key_file(&path, &temp, &live.snapshot, &desired)?;
+        let temp = begin_restore_write(self, manifest, &path, &desired)?;
+        let outcome = apply_write(self, root, manifest, &temp, &live.snapshot, &desired)?;
         let mut finish_generic_write = false;
         match outcome {
             ApplyOutcome::Applied => {

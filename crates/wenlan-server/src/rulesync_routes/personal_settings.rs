@@ -1342,8 +1342,10 @@ impl Setup {
         }
         for (path, seen, bytes, updates) in direct {
             let desired = with_bytes(&seen, bytes);
-            let temp = super::key_shares::begin_write(self, manifest, &path, updates.clone())?;
-            let outcome = root.apply_key_file(&path, &temp, &seen, &desired)?;
+            let temp =
+                super::key_shares::begin_write(self, manifest, &path, updates.clone(), &desired)?;
+            let outcome =
+                super::key_shares::apply_write(self, root, manifest, &temp, &seen, &desired)?;
             if outcome == ApplyOutcome::Applied {
                 settle(manifest, &path, updates);
                 self.save(manifest)?;

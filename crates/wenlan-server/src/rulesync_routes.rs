@@ -2429,8 +2429,13 @@ pub(crate) fn seed_recorded_key_temp_for_shared_edits_get_test() -> Result<PathB
     }
     let adoption = discover_adoption(&setup.home)?;
     let mut manifest = Manifest::new(PersonalMaster::new(&adoption), BTreeMap::new());
-    let temp =
-        key_shares::begin_write(&setup, &mut manifest, Path::new(".claude.json"), Vec::new())?;
+    let temp = key_shares::begin_write(
+        &setup,
+        &mut manifest,
+        Path::new(".claude.json"),
+        Vec::new(),
+        &Snapshot::Absent,
+    )?;
     let path = setup.home.join(temp);
     std::fs::write(&path, b"recorded temporary key file")?;
     Ok(path)
@@ -23189,6 +23194,7 @@ mod tests {
             &mut manifest,
             Path::new(".claude.json"),
             Vec::new(),
+            &Snapshot::Absent,
         )
         .unwrap();
         fs::write(f.setup.home.join(&temp), b"interrupted temp").unwrap();
