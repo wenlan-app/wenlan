@@ -66,7 +66,8 @@ selected explicitly with `-p wenlan-app`.
   linked. Previews stop and are removed by themselves when the PR merges or closes.
 - Work that changes rules, skills, sync or delivery is not done on sample data alone:
   also run the changed journey on a copy of a real setup (`scripts/real-data-copy.sh`,
-  then `scripts/real-data-daemon.sh <copy>`). The copy reads the real folders and never
+  then `scripts/real-data-daemon.sh <copy>` in the background; it stops when the
+  script ends). The copy reads the real folders and never
   writes them; sample data hides what real setups hold (dead links, old lines, huge skills).
 - Rules, skills, sync or keys work: run `scripts/product-check.sh --fresh`; report it in "How verified".
 - Test lists for completeness and readability with `crates/wenlan-server/src/large_library_fixture.rs`.
