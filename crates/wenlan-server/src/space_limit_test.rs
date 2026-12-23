@@ -371,6 +371,12 @@ async fn saving_a_link_never_takes_it_from_another_space() {
     assert_eq!(call(&app, WORK, "DELETE", copy, json!({})).await.0, 404);
     assert!(saved_in("clinic").await);
     assert_eq!(call(&app, CLINIC, "DELETE", copy, json!({})).await.0, 200);
+    assert_eq!(call(&app, CLINIC, "DELETE", copy, json!({})).await.0, 404);
+    // A link saved under the id of a clinic memory gives no way to that memory.
+    let body = json!({"url": "mem_clinic_0", "title": "x", "content": "a work note"});
+    call(&app, WORK, "POST", "/api/ingest/webpage", body).await;
+    let memory = "/api/documents/memory/mem_clinic_0";
+    assert_eq!(call(&app, WORK, "DELETE", memory, json!({})).await.0, 404);
 }
 
 #[tokio::test]

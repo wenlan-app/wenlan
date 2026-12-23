@@ -1132,7 +1132,7 @@ impl MemoryDB {
         Ok(labels)
     }
 
-    /// Which of `ids` name a memory, saved link, page or topic inside `scope`, whatever its
+    /// Which of `ids` name a memory, page or topic inside `scope`, whatever its
     /// status. An id that names nothing is left out like one filed elsewhere, so
     /// a caller limited to one Space cannot tell the two apart. For
     /// [`ReadScope::Global`] every id is kept: that caller has no limit.
@@ -1155,7 +1155,7 @@ impl MemoryDB {
                 |column: &str| format!("COALESCE({column}, '{}') = ?1", super::UNFILED_SPACE_ID);
             let sql = format!(
                 "SELECT source_id FROM memories \
-                  WHERE source IN ('memory', 'webpage') AND source_id IN ({marks}) AND {} \
+                  WHERE source = 'memory' AND source_id IN ({marks}) AND {} \
                  UNION SELECT id FROM pages WHERE id IN ({marks}) AND {} \
                  UNION SELECT epm.entity_id FROM entity_page_map epm \
                   JOIN pages p ON p.id = epm.page_id \

@@ -645,7 +645,20 @@ pub async fn handle_delete_document(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    crate::memory_routes::refuse_memory_outside_space(&state, &headers, &source_id).await?;
+    if source == "webpage" {
+        // A saved link is keyed by text the caller chose, so it is never looked
+        // up together with memory and page ids.
+        if let Some(limit) = crate::space_header::space_from_headers(&headers)? {
+            let scope =
+                crate::read_scope::effective_read_scope(&db, None, Some(limit.as_str())).await?;
+            let saved_in = db.saved_link_space(&source_id).await?;
+            if !saved_in.is_some_and(|space| scope.matches(space.as_deref())) {
+                return Err(ServerError::NotFound("saved link not found".into()));
+            }
+        }
+    } else {
+        crate::memory_routes::refuse_memory_outside_space(&state, &headers, &source_id).await?;
+    }
     db.delete_by_source_id(&source, &source_id)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
