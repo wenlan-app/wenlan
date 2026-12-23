@@ -3,7 +3,7 @@ import { useId, useMemo, useState, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
-import { MIN_FOLDED_UNCHANGED_BLOCKS, pageChangeSegments, type ChangedBlock } from "../../../lib/pageChangeBlocks";
+import { MIN_FOLDED_UNCHANGED_BLOCKS, pageChangeSegments, spacingOnly, UNUSUAL_RUNS, type ChangedBlock } from "../../../lib/pageChangeBlocks";
 import { remarkCallouts, remarkObsidianEmbeds } from "../../../lib/readingObsidian";
 import { diffWords, type DiffSegment } from "../../../lib/wordDiff";
 import { markdownComponents } from "../ContentRenderer";
@@ -115,10 +115,10 @@ function Blank({ kind, text }: { kind: "del" | "ins"; text: string }) {
 }
 
 /** Marked text with no spacing hidden: a single plain space and a line break show as
- * themselves; two or more plain spaces, and any other kind of space, show as symbols,
+ * themselves; two or more plain spaces, and any other invisible character, show as symbols,
  * the raw run kept for a screen reader. */
 function Spaced({ text }: { text: string }) {
-  return text.split(/( {2,}|[^\S \n]+)/).map((run, i) => i % 2 === 0 ? run : <span key={i}>
+  return text.split(UNUSUAL_RUNS).map((run, i) => i % 2 === 0 ? run : <span key={i}>
     <span className="page-change__blank" aria-hidden="true">{symbols(run, false)}</span>
     <span className="sr-only">{run}</span>
   </span>);
@@ -134,7 +134,7 @@ function WholeBlock({ kind, source }: { kind: "removed" | "added"; source: strin
 function Words({ words }: { words: DiffSegment[] }) {
   return <div className="page-change__source page-change__words">
     {words.map((word, i) => word.kind === "same" ? <span key={i}>{word.text}</span>
-      : !/\S/.test(word.text) ? <Blank key={i} kind={word.kind} text={word.text} />
+      : spacingOnly(word.text) ? <Blank key={i} kind={word.kind} text={word.text} />
       : <Marked key={i} kind={word.kind}><Spaced text={word.text} /></Marked>)}
   </div>;
 }

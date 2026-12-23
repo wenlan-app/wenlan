@@ -16,6 +16,18 @@ import { unified } from "unified";
 /** An unchanged run this long or longer is worth folding behind a click. */
 export const MIN_FOLDED_UNCHANGED_BLOCKS = 3;
 
+/** One character that can't be seen: whitespace, any Unicode space, or a format character
+ * such as a zero-width space, a joiner, a byte order mark or a bidi mark. */
+const INVISIBLE = String.raw`[\p{Cf}\p{Z}\s]`;
+
+/** Runs that would hide in marked text: two or more plain spaces, or invisible characters
+ * other than a single plain space or line break. Split by it, odd parts are the runs. */
+export const UNUSUAL_RUNS = new RegExp(String.raw`( {2,}|(?:(?![ \n])${INVISIBLE})+)`, "u");
+
+/** Text made only of characters that can't be seen. */
+const ONLY_INVISIBLE = new RegExp(String.raw`^${INVISIBLE}*$`, "u");
+export const spacingOnly = (text: string) => ONLY_INVISIBLE.test(text);
+
 /** Past this many removed plus added blocks, the change shows as the whole
  * page, which keeps the search bounded on a page rewritten end to end. */
 const MAX_EDITS = 2000;
@@ -125,8 +137,6 @@ export function pageChangeSegments(before: string, after: string): PageChangeSeg
   return shown;
 }
 
-/** Text with nothing but whitespace, a non-breaking space included. */
-const spacingOnly = (text: string) => !/\S/.test(text);
 
 function blockSegments(a: ChangedBlock[], b: ChangedBlock[], pairs: [number, number][]): PageChangeSegment[] {
   const segments: PageChangeSegment[] = [];

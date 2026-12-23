@@ -176,6 +176,19 @@ describe("PageChangeView", () => {
     expect(ins?.textContent).toBe("Added: to··  the gate ");
   });
 
+  it("shows a zero-width space inside a word mark", () => {
+    const { container } = render(<PageChangeView before={blocks("Intro.", "Gate A closes")} after={blocks("Intro.", "Gate\u200BB closes")} />);
+    const ins = marked(container, "changed")[0].querySelector("ins");
+    expect(ins?.querySelector(".page-change__blank")?.textContent).toBe("\u237D");
+    expect(ins?.querySelector(".sr-only:not(:first-child)")?.textContent).toBe("\u200B");
+  });
+
+  it("says only spacing changed when the page gained a block of only a zero-width space", () => {
+    const { container } = render(<PageChangeView before={blocks("Intro.")} after={blocks("Intro.", "\u200B")} />);
+    expect(marked(container, "changed").map((block) => block.textContent)).toEqual(["ChangedOnly spacing or blank lines changed"]);
+    expect(marked(container, "added")).toHaveLength(0);
+  });
+
   it("marks a change to formatting alone, such as a word made bold, as its own text", () => {
     const { container } = render(<PageChangeView before={blocks("Intro.", "Book ahead.")} after={blocks("Intro.", "Book **ahead**.")} />);
     const [changed] = marked(container, "changed");
