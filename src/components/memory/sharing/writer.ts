@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { TFunction } from "i18next";
-import { isThePerson, isUnnamedAgent, resolveAgentDisplayName, WENLAN_WORKER_IDS } from "../../../lib/agents";
+import { isThePerson, isUnnamedAgent, KNOWN_CLIENT_NAMES, resolveAgentDisplayName, WENLAN_WORKER_IDS } from "../../../lib/agents";
 import { RULE_REMOVED_IN_APP, type AgentConnection, type SharedStatus } from "../../../lib/tauri";
 
 export type Writer =
@@ -56,8 +56,12 @@ function personWriter(id: string, context: WriterContext, via: "app" | "file" | 
 function toolWriter(rawId: string, context: WriterContext): Writer {
   const id = rawId.trim();
   if (isUnnamedAgent(id)) return { kind: "unnamed" };
-  const name = resolveAgentDisplayName(id, [...(context.connectedTools ?? [])]);
-  return { kind: "tool", id, name };
+  // Only a tool Wenlan knows, or one the person connected, is named: "you", "terminal" or a made-up slug is not a name to print.
+  const key = id.toLowerCase();
+  const known = Object.prototype.hasOwnProperty.call(KNOWN_CLIENT_NAMES, key)
+    || (context.connectedTools ?? []).some((tool) => tool.name.trim().toLowerCase() === key);
+  if (!known) return { kind: "unnamed" };
+  return { kind: "tool", id, name: resolveAgentDisplayName(id, [...(context.connectedTools ?? [])]) };
 }
 
 function escapedToolWriter(rawName: string, context: WriterContext): Writer {
@@ -154,7 +158,6 @@ export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
   if (isWenlanWriter(editedBy)) return { kind: "wenlan" };
   if (editedBy.startsWith("tool:")) return escapedToolWriter(editedBy.slice(5), context);
   if (editedBy.startsWith("ai:")) return aiToolWriter(editedBy.slice(3), context);
-  if (editedBy === "terminal") return toolWriter("terminal", context);
   if (editedBy === "rule_save" && agent === RULE_REMOVED_IN_APP) return { kind: "you", via: "app" };
   if (editedBy === "agent_refresh" || editedBy === "agent_create" || editedBy === "person_asked"
       || editedBy === "own_device_ai" || editedBy === "rule_save") {
