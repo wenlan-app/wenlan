@@ -50,6 +50,12 @@
   overflow-wrap: anywhere;
 }
 
+/* Room above a change that opens at the top of the text, so the line before it shows. */
+.basis-diff__text ins,
+.basis-diff__text del {
+  scroll-margin-top: 2.5em;
+}
+
 .basis-diff__heading {
   margin: 0 0 6px;
   color: var(--mem-text-secondary);

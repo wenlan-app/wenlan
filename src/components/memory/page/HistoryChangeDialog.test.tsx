@@ -168,5 +168,7 @@ describe("See what changed", () => {
     const text = await open(lines(), lines({ 6: "Line 6 stays as it was, and now says more." }));
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
     expect(scrollIntoView.mock.contexts[0]).toBe(text.querySelector("ins, del"));
+    // At the start of the change, so one taller than the view does not open with its first lines above it.
+    expect(scrollIntoView).toHaveBeenCalledWith({ block: "start" });
   });
 });

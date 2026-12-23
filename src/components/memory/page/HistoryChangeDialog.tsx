@@ -80,9 +80,9 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action }: H
     [texts],
   );
 
-  // A long page opens at its first change, not at its top.
+  // A long page opens at the start of its first change, not at its top; a change taller than the view still shows its first lines.
   useEffect(() => {
-    textRef.current?.querySelector("ins, del")?.scrollIntoView?.({ block: "center" });
+    textRef.current?.querySelector("ins, del")?.scrollIntoView?.({ block: "start" });
   }, [texts]);
 
   let body;
