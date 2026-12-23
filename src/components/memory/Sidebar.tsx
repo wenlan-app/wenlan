@@ -2,7 +2,6 @@
 import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
 import { GearSix, Plus, SidebarSimple } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
-import type { TFunction } from "i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import IdentityCard from "./IdentityCard";
 import { PrimaryNavigation, SIDEBAR_RECENT_LISTED, type RecentNavigationPage } from "./navigation/PrimaryNavigation";
@@ -13,7 +12,7 @@ import { useRulesSetup } from "./skills/useRulesSetup";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import { SearchEntry } from "./SearchEntry";
 import ActivityStatus from "./activity/ActivityStatus";
-import { getPageRevisions, listHeldSkills, listSpaces, type RegisteredSource, type SharedStatus } from "../../lib/tauri";
+import { getPageRevisions, listHeldSkills, listSpaces, type RegisteredSource } from "../../lib/tauri";
 import { NewSidebarSpaces } from "./navigation/NewSidebarSpaces";
 import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
@@ -25,9 +24,8 @@ import "./navigation/notes-sidebar.css";
 import { isWebBuild } from "../../web/runtime";
 import { isTeamMemberMode } from "../../web/team";
 import { TeamAccountMenu } from "../../web/TeamAccountMenu";
-import { historyRows } from "./page/historyItems";
-import { sharedWriter } from "./sharing/sharing";
-import { WENLAN_WRITERS, writerAgentName } from "./sharing/teamPeople";
+import { changedByAfterVisit } from "./page/changedByAfterVisit";
+export { changedByAfterVisit } from "./page/changedByAfterVisit";
 import { useScope } from "./team/scope";
 
 interface SidebarProps {
@@ -93,29 +91,8 @@ function closeAfterNavigation<Arguments extends readonly unknown[]>(
   };
 }
 
-const PERSON_EDITORS = new Set(["manual_edit", "fs_edit", "human", "own_device", "person_create", "revision_accept", "publish", "restore"]);
-
 export function shouldShowNewSidebar(enabled: boolean, teamMember: boolean): boolean {
   return enabled && !teamMember;
-}
-
-export function changedByAfterVisit(
-  visitedAt: number, revisions: Awaited<ReturnType<typeof getPageRevisions>> | undefined,
-  t: TFunction, shares?: readonly SharedStatus[],
-): string | undefined {
-  if (!revisions) return undefined;
-  for (const change of historyRows(revisions.history, revisions.entries)) {
-    if ((change.kind !== "person_edit" && change.kind !== "ai_edit") || change.at * 1000 <= visitedAt) continue;
-    const actor = change.edited_by ?? "";
-    if (shares?.some(share => actor === `shared_person:${share.member_id}`)) continue;
-    const member = sharedWriter(actor, shares, t);
-    if (member) return member;
-    if (actor.startsWith("shared_person:")) return undefined;
-    if (change.kind === "person_edit" || PERSON_EDITORS.has(actor)) continue;
-    if (WENLAN_WRITERS.has(actor)) return t("team.changes.wenlan");
-    return writerAgentName(t, change.agent) ?? undefined;
-  }
-  return undefined;
 }
 
 function PageChange({ id, visitedAt }: { id: string; visitedAt: number }) {
