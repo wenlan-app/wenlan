@@ -987,9 +987,12 @@ export default function Main({
     inventoryScope: wikiInventoryMode === "folders" && (view.kind === "pages" || view.kind === "page" || view.kind === "page-draft")
       ? view.inventoryScope : undefined,
   });
-  // The right group opens it in the Space the central group would: navigateTo's team side and showView's team member rules.
+  // The right group opens it in the Space and folder the central group would: navigateTo's team side, showView's team member rules, and the
+  // browsed folder PageDraftEditor falls back to. With the new sidebar off it keeps its old draft: no Space, the root.
   const newSecondaryDraft = (): NoteView | null => {
-    const next = onSide(newPageDraft());
+    if (!newSidebarOn) return { kind: "page-draft", space: null };
+    const draft = newPageDraft();
+    const next = onSide({ ...draft, folderPath: draft.folderPath ?? (draft.inventoryScope ? inventoryFolderPath(draft.inventoryScope) ?? undefined : undefined) });
     return next.kind === "page-draft" ? inMemberSpace(next) : null;
   };
   const noteTabStrip = <NoteTabs tabs={noteTabs}
