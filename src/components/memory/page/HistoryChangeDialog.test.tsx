@@ -67,6 +67,15 @@ describe("page history", () => {
     expect(historyTexts(history, history[2])).toEqual({ before: null, after: "Tram 28 runs late." });
   });
 
+  it("an edit compares with the version last opened when that is older, else with the edit before it", () => {
+    const row = (version: number, text: string | null): PageHistoryItem => ({ kind: "ai_edit", at: NOW - 100 + version, version, edited_by: "agent_refresh", text });
+    const rows = [row(4, "Four."), row(3, "Three."), row(2, null), row(1, "One.")];
+    expect(historyTexts(rows, rows[0], 1).before).toBe("One.");
+    // A version whose text is not kept compares with the last one that is.
+    expect(historyTexts(rows, rows[0], 2).before).toBe("One.");
+    for (const since of [undefined, 3, 4, 9, 0]) expect(historyTexts(rows, rows[0], since).before, String(since)).toBe("Three.");
+  });
+
   it("UX-HIST-1: a source's new version is in the same list as the edits", () => {
     renderInfo();
     const list = screen.getByRole("list", { name: "Revision history" });

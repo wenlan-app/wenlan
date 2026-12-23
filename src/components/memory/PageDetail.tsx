@@ -89,6 +89,7 @@ import { setTaskDone } from "./page/look/lookCheck";
 import { pageLooksEnabled } from "./page/look/lookFeature";
 import { pinPage, renamePinnedPage, unpinPage, usePinnedPages } from "./navigation/pinnedPages";
 import { SCOPE_PRIVATE, useScope } from "./team/scope";
+import { markPageShown, pageLastShown } from "../../lib/lastLooked";
 import PageInfoDrawer from "./page/PageInfoDrawer";
 import { DetailInfoContent, DetailReadingFrame } from "./DetailLayout";
 import { InfoAction } from "./page/InfoAction";
@@ -717,8 +718,18 @@ export default function PageDetail({
   const reportedPageTitle = page ? howIWorkPageTitle(page, t) : null;
   const [newSidebar] = useExperiment("new-sidebar");
   const side = teamScope.team?.key ?? SCOPE_PRIVATE;
-  // A team page restored before its team is known would be marked on Private; and with no answer, on no side.
+  // A team page restored before its team is known would be recorded on Private; and with no answer, on no side.
   const sideKnown = !teamScope.teamData || teamScope.teamData.ready;
+  // Opening the page in the main view records the version shown, for Recent to compare with later; the right-hand pane records nothing.
+  const openKey = newSidebar && noteGroup?.id !== "secondary" && !isTeamMemberMode() && !teamAccess.teamLibrary && sideKnown && page != null
+    ? `${side}\n${pageId}` : null;
+  const [lastOpened, setLastOpened] = useState<{ key: string; version?: number }>();
+  useEffect(() => {
+    if (openKey === null || page == null) return;
+    // The version before this open is what "See what changed" compares with.
+    setLastOpened({ key: openKey, version: pageLastShown(side, pageId) });
+    markPageShown(side, pageId, page.version);
+  }, [openKey]);
   const reportedVersion = newSidebar && !isTeamMemberMode() ? page?.version : undefined;
   const reportingEdit = newSidebar && !isTeamMemberMode() && editing;
   useEffect(() => {
@@ -3087,10 +3098,11 @@ export default function PageDetail({
           </div>
         )}
 
-        {/* Only the main page view, once its side is known and under the app's own title: a design or the editor draws it elsewhere. */}
+        {/* Only the main page view, under the app's own title: a design or the editor draws it elsewhere. */}
         {newSidebar && noteGroup?.id !== "secondary" && !pageLook.shown && !hideOuterTitleWhileEditing && !renaming
-          && !isTeamMemberMode() && !teamAccess.teamLibrary && sideKnown && page != null && (
-          <PageChangedLine key={`changed:${pageId}:${side}`} pageId={pageId} side={side} revisions={pageRevisions} version={page.version} shares={shares.data} />
+          && !isTeamMemberMode() && !teamAccess.teamLibrary && page != null && (
+          <PageChangedLine pageId={pageId} revisions={pageRevisions} version={page.version}
+            since={lastOpened?.key === openKey ? lastOpened?.version : undefined} shares={shares.data} />
         )}
 
         {pageLook.failed && !pageLook.shown && pageLook.mode === "look" && (

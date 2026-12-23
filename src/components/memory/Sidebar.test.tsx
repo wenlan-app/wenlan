@@ -132,25 +132,41 @@ describe("Sidebar workspace", () => {
     expect(await within(await screen.findByRole("group", { name: "Recent" })).findByText("Changed by Claude Code")).toBeVisible();
   });
 
-  it("shows an unnamed change in Recent as changed, never drops it, under the key the page view reads", async () => {
+  it("shows a change in Recent only while it is newer than the version last opened, and none when it is not clear who made it", async () => {
     setExperiment("new-sidebar", true);
     activePages.mockResolvedValue([{ id: "p1", title: "Pricing", status: "active", storage_path: "Pricing.md" }]);
     localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({
       version: 1, entries: [{ id: "p1", title: "Pricing", visitedAt: Date.now() - 5000 }],
     }));
-    markPageShown("private", "p1", 1);
-    const revisions = vi.fn(() => ({ entries: [], history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000), version: 2, edited_by: "title_rename" }] }));
-    vi.mocked(invoke).mockImplementation(async command => command === "get_page_revisions" ? revisions() : undefined);
+    let agent = "claude-code";
+    vi.mocked(invoke).mockImplementation(async command => command === "get_page_revisions"
+      ? { entries: [], history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000), version: 2, edited_by: "agent_refresh", agent }] }
+      : undefined);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(
+    const view = () => (
       <QueryClientProvider client={client}>
         <Sidebar newSidebar mode="labels" hidden={false} onEntityClick={vi.fn()} onOpenPinnedPage={vi.fn()} />
-      </QueryClientProvider>,
+      </QueryClientProvider>
     );
+    const { rerender } = render(view());
     const recent = await screen.findByRole("group", { name: "Recent" });
-    expect(await within(recent).findByText("Changed today")).toBeVisible();
-    expect(within(recent).queryByText(/Changed by/)).toBeNull();
-    expect(client.getQueryData(["page-revisions", "p1"])).toBeDefined();
+    // A page never opened in the main view has no record to be newer than.
+    await waitFor(() => expect(client.getQueryData(["page-revisions", "p1"])).toBeDefined());
+    expect(within(recent).queryByText(/Changed/)).toBeNull();
+    markPageShown("private", "p1", 1);
+    rerender(view());
+    expect(await within(recent).findByText("Changed by Claude Code")).toBeVisible();
+    // The same version by a writer nobody can be sure of is not announced.
+    agent = "you";
+    await act(async () => { await client.invalidateQueries({ queryKey: ["page-revisions", "p1"] }); });
+    await waitFor(() => expect(within(recent).queryByText(/Changed/)).toBeNull());
+    agent = "claude-code";
+    await act(async () => { await client.invalidateQueries({ queryKey: ["page-revisions", "p1"] }); });
+    expect(await within(recent).findByText("Changed by Claude Code")).toBeVisible();
+    // Opening the page in the main view records that version, and Recent stops announcing it.
+    markPageShown("private", "p1", 2);
+    rerender(view());
+    expect(within(recent).queryByText(/Changed/)).toBeNull();
   });
 
   it("ignores the experiment for a team member in the browser", () => {

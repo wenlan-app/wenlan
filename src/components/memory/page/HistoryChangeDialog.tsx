@@ -19,6 +19,8 @@ interface HistoryChangeDialogProps {
   shares?: readonly SharedStatus[];
   /** Shown beside Close, such as a way back to the text before the change. */
   action?: ReactNode;
+  /** The version last opened: the change compares with that text, when it is kept. */
+  since?: number;
 }
 
 function sameItem(a: PageHistoryItem, b: PageHistoryItem): boolean {
@@ -32,12 +34,14 @@ function sameItem(a: PageHistoryItem, b: PageHistoryItem): boolean {
 /**
  * The text before and after one change. An edit compares with the edit just
  * before it; a source's new version compares with that source's version
- * before it in the same history. `before` is null when no earlier text is
- * kept.
+ * before it in the same history; with `since`, an edit compares with the
+ * text at that version or the last kept before it. `before` is null when no
+ * earlier text is kept.
  */
 export function historyTexts(
   history: readonly PageHistoryItem[],
   item: PageHistoryItem,
+  since?: number,
 ): { before: string | null; after: string | null } {
   const index = history.findIndex((candidate) => sameItem(candidate, item));
   const found = index >= 0 ? history[index] : item;
@@ -48,12 +52,14 @@ export function historyTexts(
       candidate.kind === "source_update" && candidate.source?.page_id === found.source?.page_id);
     return { before: previous?.source?.text ?? null, after: found.source?.text ?? null };
   }
-  const previous = older.find((candidate) => candidate.kind !== "source_update" && candidate.text != null);
+  const kept = (candidate: PageHistoryItem) => candidate.kind !== "source_update" && candidate.text != null;
+  const previous = (since != null ? older.find((candidate) => kept(candidate) && candidate.version != null && candidate.version <= since) : undefined)
+    ?? older.find(kept);
   return { before: previous?.text ?? null, after: found.text ?? null };
 }
 
 /** What one entry of the page's history changed (docs/ux/spec.md, UX-HIST-2). */
-export function HistoryChangeDialog({ pageId, item, onClose, shares, action }: HistoryChangeDialogProps) {
+export function HistoryChangeDialog({ pageId, item, onClose, shares, action, since }: HistoryChangeDialogProps) {
   const { t, i18n } = useTranslation();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -71,8 +77,8 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action }: H
   }, []);
 
   const texts = useMemo(
-    () => (textsQuery.data ? historyTexts(textsQuery.data.history ?? [], item) : null),
-    [textsQuery.data, item],
+    () => (textsQuery.data ? historyTexts(textsQuery.data.history ?? [], item, since) : null),
+    [textsQuery.data, item, since],
   );
   const segments = useMemo(
     () => (texts?.after != null && texts.before != null ? diffWords(texts.before, texts.after) : []),

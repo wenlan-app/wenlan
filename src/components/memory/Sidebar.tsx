@@ -24,8 +24,7 @@ import "./navigation/notes-sidebar.css";
 import { isWebBuild } from "../../web/runtime";
 import { isTeamMemberMode } from "../../web/team";
 import { TeamAccountMenu } from "../../web/TeamAccountMenu";
-import { changedLabel } from "./page/PageChangedLine";
-import { unseenPageChange } from "./page/unseenPageChange";
+import { latestPageChange } from "./page/latestPageChange";
 import { pageLastShown } from "../../lib/lastLooked";
 import { SCOPE_PRIVATE, useScope } from "./team/scope";
 
@@ -97,7 +96,7 @@ export function shouldShowNewSidebar(enabled: boolean, teamMember: boolean): boo
 }
 
 function PageChange({ id }: { id: string }) {
-  const { t, i18n } = useTranslation();
+  const { t } = useTranslation();
   const { team, teamData } = useScope();
   const client = useQueryClient();
   const { data } = useQuery({
@@ -112,9 +111,11 @@ function PageChange({ id }: { id: string }) {
       void client.invalidateQueries({ queryKey: ["page-revisions", id] });
     }
   }), [client, id]);
-  const change = unseenPageChange(pageLastShown(team?.key ?? SCOPE_PRIVATE, id), data, t, teamData?.shares);
-  if (!change) return null;
-  return <span className="notes-new-sidebar-author">{change.name ? t("sidebar.changedBy", { name: change.name }) : changedLabel(t, i18n.language, change.item, null)}</span>;
+  // The page line's change, while it is newer than the version last opened in the main view; a page never opened shows none.
+  const change = latestPageChange(data, t, teamData?.shares);
+  const lastOpened = pageLastShown(team?.key ?? SCOPE_PRIVATE, id);
+  if (!change || lastOpened === undefined || change.item.version <= lastOpened) return null;
+  return <span className="notes-new-sidebar-author">{t("sidebar.changedBy", { name: change.name })}</span>;
 }
 
 export default function Sidebar({

@@ -1,0 +1,70 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+import { describe, expect, it } from "vitest";
+import { i18n } from "../../../i18n";
+import type { PageChangelogEntry, PageHistoryItem, SharedStatus } from "../../../lib/tauri";
+import { latestPageChange } from "./latestPageChange";
+
+const t = i18n.t.bind(i18n);
+const edit = (version: number, over: Partial<PageHistoryItem> = {}): PageHistoryItem => ({
+  kind: "ai_edit", at: 1000 + version * 10, version, edited_by: "agent_refresh", agent: "claude-code", changed_sentences: 2, ...over,
+});
+const own = (version: number, over: Partial<PageHistoryItem> = {}) => edit(version, { kind: "person_edit", edited_by: "manual_edit", agent: null, ...over });
+const revisions = (history: PageHistoryItem[], entries: PageChangelogEntry[] = [], current_version = 9) => (
+  { page_id: "p", current_version, user_edited: false, entries, history }
+);
+
+describe("latestPageChange", () => {
+  it("is the latest version that changed the text, and nothing once your own edit is the latest", () => {
+    expect(latestPageChange(revisions([edit(3), own(2), edit(1)]), t)).toMatchObject({ item: { version: 3 }, name: "Claude Code" });
+    expect(latestPageChange(revisions([own(3), edit(2)]), t)).toBeNull();
+    expect(latestPageChange(undefined, t)).toBeNull();
+  });
+
+  it("skips a rename, a citation run and a refresh that left the text as it was, and counts an unknown amount", () => {
+    const skipped = [
+      edit(5, { edited_by: "title_rename", agent: null }),
+      edit(4, { edited_by: "citation_backfill", agent: null }),
+      edit(3, { changed_sentences: 0 }),
+    ];
+    expect(latestPageChange(revisions([...skipped, edit(2)]), t)).toMatchObject({ item: { version: 2 } });
+    // A skipped version is not a change by whoever wrote it, and does not hide that you were the last to change the text.
+    expect(latestPageChange(revisions([...skipped, own(2), edit(1)]), t)).toBeNull();
+    expect(latestPageChange(revisions([edit(3, { changed_sentences: null })]), t)).toMatchObject({ item: { version: 3 } });
+  });
+
+  it("names nobody it cannot be sure of, and then shows nothing", () => {
+    for (const over of [{ edited_by: "agent_refresh", agent: "you" }, { edited_by: "restore", agent: null }, { edited_by: "agent_refresh", agent: null }]) {
+      expect(latestPageChange(revisions([edit(3, over)]), t), JSON.stringify(over)).toBeNull();
+    }
+  });
+
+  it("waits while the history is behind the page", () => {
+    expect(latestPageChange(revisions([edit(3)], [], 3), t, undefined, 3)).toMatchObject({ item: { version: 3 } });
+    expect(latestPageChange(revisions([edit(2)], [], 2), t, undefined, 3)).toBeNull();
+  });
+
+  it("takes the writer of a history seed from its version's changelog entry, else shows nothing", () => {
+    const seed = edit(1, { edited_by: "migration_87", agent: null });
+    const entry = { version: 1, at: 1010, edited_by: "agent_refresh", agent: "codex" };
+    expect(latestPageChange(revisions([seed], [entry]), t)).toMatchObject({ name: "ChatGPT / Codex" });
+    expect(latestPageChange(revisions([seed], [{ ...entry, version: 2 }]), t)).toBeNull();
+    expect(latestPageChange(revisions([seed], [{ ...entry, edited_by: "migration_78", agent: undefined }]), t)).toBeNull();
+  });
+
+  it("names a teammate's version as a teammate, by no name, in every spelling and language, and none of yours", () => {
+    const shares = [{ kind: "space", target: "Work", folder: "", member_id: "me", member_name: "Dee",
+      members: [{ id: "me", name: "Dee" }, { id: "ben", name: "Ben" }] }] as unknown as SharedStatus[];
+    const named = (edited_by: string, lng = "en", kind: PageHistoryItem["kind"] = "person_edit") =>
+      latestPageChange(revisions([edit(3, { kind, edited_by, agent: null })]), i18n.getFixedT(lng), shares)?.name;
+    for (const actor of ["shared_person:ben", "shared-person:ben"]) {
+      expect(named(actor), actor).toBe("a teammate");
+      expect(named(actor, "zh-Hans"), actor).toBe("一位队友");
+      expect(named(actor, "zh-Hant"), actor).toBe("一位隊友");
+    }
+    for (const actor of ["shared_ai:ben", "shared-ai:ben"]) {
+      expect(named(actor, "en", "ai_edit"), actor).toBe("a teammate's AI tool");
+      expect(named(actor, "zh-Hant", "ai_edit"), actor).toBe("一位隊友的 AI 工具");
+    }
+    expect(named("shared_person:me")).toBeUndefined();
+  });
+});

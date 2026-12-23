@@ -13,66 +13,69 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
 }));
 
 const NOW = Math.floor(Date.now() / 1000);
-const aiEdit = (version: number): PageHistoryItem => ({ kind: "ai_edit", at: NOW - 100 + version, version, edited_by: "agent_refresh", agent: "codex" });
+const aiEdit = (version: number, over: Partial<PageHistoryItem> = {}): PageHistoryItem => ({ kind: "ai_edit", at: NOW - 100 + version, version, edited_by: "agent_refresh", agent: "codex", ...over });
 const ownEdit: PageHistoryItem = { kind: "person_edit", at: NOW - 97, version: 3, edited_by: "manual_edit", agent: "" };
 const revisions = (history: PageHistoryItem[]) => ({ page_id: "p", current_version: history[0].version ?? 0, user_edited: false, entries: [], history });
+let client: QueryClient;
+const line = (history: PageHistoryItem[], since?: number) => (
+  <QueryClientProvider client={client}>
+    <PageChangedLine pageId="p" revisions={revisions(history)} version={history[0].version ?? 0} since={since} />
+  </QueryClientProvider>
+);
 
 describe("PageChangedLine", () => {
   beforeEach(() => {
     localStorage.clear();
-    markPageShown("private", "p", 1);
+    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   });
 
-  it("says when, and not by whom, if it is not clear who made the change", () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    for (const edit of [{ edited_by: "title_rename", agent: "" }, { edited_by: "agent_refresh", agent: "you" }]) {
-      localStorage.clear();
-      markPageShown("private", "p", 1);
-      const { unmount } = render(
-        <QueryClientProvider client={client}>
-          <PageChangedLine pageId="p" side="private" revisions={revisions([{ ...aiEdit(2), ...edit }])} version={2} />
-        </QueryClientProvider>,
-      );
-      expect(screen.getByText(/^Changed today/).textContent).toMatch(/^Changed today ·/);
+  it("states who changed the page last and when, today or days ago", () => {
+    const { unmount } = render(line([aiEdit(2)]));
+    expect(screen.getByText(/^Changed today by ChatGPT \/ Codex/)).toBeVisible();
+    expect(screen.getByRole("button", { name: "See what changed" })).toBeVisible();
+    unmount();
+    render(line([aiEdit(2, { at: NOW - 3 * 86400 })]));
+    expect(screen.getByText(/^Changed 3d ago by ChatGPT \/ Codex/)).toBeVisible();
+  });
+
+  it("is a fact about the page: showing it records nothing, and recording the page as opened does not clear it", () => {
+    markPageShown("private", "p", 1);
+    const { rerender } = render(line([aiEdit(2)]));
+    expect(readLastLooked("private").pages).toEqual([["p", 1]]);
+    markPageShown("private", "p", 2);
+    rerender(line([aiEdit(2)]));
+    expect(screen.getByText(/^Changed today by/)).toBeVisible();
+  });
+
+  it("is not there when your own edit is the latest, or when it is not clear who made the change", () => {
+    for (const history of [[ownEdit, aiEdit(2)], [aiEdit(2, { agent: "you" })], [aiEdit(2, { edited_by: "title_rename", agent: "" })]]) {
+      const { unmount } = render(line(history));
+      expect(screen.queryByText(/^Changed/), JSON.stringify(history[0])).toBeNull();
       unmount();
     }
   });
 
   it("does not reopen the dialog of version 2 when version 4 arrives after your own version 3", async () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const view = (history: PageHistoryItem[]) => (
-      <QueryClientProvider client={client}><PageChangedLine pageId="p" side="private" revisions={revisions(history)} version={history[0].version ?? 0} /></QueryClientProvider>
-    );
-    const { rerender } = render(view([aiEdit(2)]));
+    const { rerender } = render(line([aiEdit(2)]));
     await userEvent.setup().click(screen.getByRole("button", { name: "See what changed" }));
     expect(await screen.findByRole("dialog")).toBeVisible();
 
-    rerender(view([ownEdit, aiEdit(2)]));
+    rerender(line([ownEdit, aiEdit(2)]));
     expect(screen.queryByRole("dialog")).toBeNull();
-    rerender(view([aiEdit(4), ownEdit, aiEdit(2)]));
+    rerender(line([aiEdit(4), ownEdit, aiEdit(2)]));
     expect(await screen.findByRole("button", { name: "See what changed" })).toBeVisible();
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("marks the page shown once the line is up, keeps what it showed for the stay, and waits for the history", () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    const view = (history: ReturnType<typeof revisions> | undefined) => (
-      <QueryClientProvider client={client}><PageChangedLine pageId="p" side="private" revisions={history} version={2} /></QueryClientProvider>
-    );
-    const { rerender } = render(view(undefined));
-    expect(readLastLooked("private").pages).toEqual([["p", 1]]);
-    rerender(view(revisions([aiEdit(2)])));
-    expect(screen.getByText(/^Changed today/)).toBeVisible();
-    expect(readLastLooked("private").pages).toEqual([["p", 2]]);
-    // The line stays for this stay even though the page is now marked shown.
-    rerender(view(revisions([aiEdit(2)])));
-    expect(screen.getByText(/^Changed today/)).toBeVisible();
-  });
-
-  it("marks the page shown when there is nothing to show", () => {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    render(<QueryClientProvider client={client}><PageChangedLine pageId="p" side="private" revisions={revisions([ownEdit])} version={3} /></QueryClientProvider>);
-    expect(screen.queryByText(/^Changed/)).toBeNull();
-    expect(readLastLooked("private").pages).toEqual([["p", 3]]);
+  it("compares the change with the version last opened", async () => {
+    const { getPageRevisions } = await import("../../../lib/tauri");
+    const texts = [aiEdit(4, { text: "Four." }), aiEdit(3, { text: "Three." }), aiEdit(2, { text: "Two." })];
+    for (const [since, before] of [[2, "Two."], [undefined, "Three."]] as const) {
+      vi.mocked(getPageRevisions).mockResolvedValueOnce({ page_id: "p", current_version: 4, user_edited: false, entries: [], history: texts });
+      const { unmount } = render(line([aiEdit(4), aiEdit(3), aiEdit(2)], since));
+      await userEvent.setup().click(screen.getByRole("button", { name: "See what changed" }));
+      expect((await screen.findByTestId("history-change-text")).textContent, String(since)).toContain(before);
+      unmount();
+    }
   });
 });
