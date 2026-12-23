@@ -409,6 +409,15 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
     act(() => { view.dispatch({ selection: { anchor: view.state.doc.length } }); });
     await waitFor(() => expect(tauriMocks.renamePage).toHaveBeenCalledWith(PAGE.id, "Renamed here", expect.any(Number)));
     expect(tauriMocks.updatePage).toHaveBeenCalledWith(expect.objectContaining({ content: expect.stringContaining("# Renamed here") }));
+
+    // A title another page has is said on the page.
+    tauriMocks.renamePage.mockRejectedValueOnce(new Error("page title already exists"));
+    act(() => { view.dispatch({ changes: { from: 2, to: 14, insert: "Taken" }, selection: { anchor: 4 } }); });
+    act(() => { view.dispatch({ selection: { anchor: view.state.doc.length } }); });
+    expect(await screen.findByText("Another page already has this title. Choose a different title.")).toBeInTheDocument();
+    act(() => { view.dispatch({ changes: { from: 2, to: 7, insert: "Renamed here" }, selection: { anchor: 3 } }); });
+    act(() => { view.dispatch({ selection: { anchor: view.state.doc.length } }); });
+    await waitFor(() => expect(screen.queryByText("Another page already has this title. Choose a different title.")).toBeNull());
   });
 
   it("keeps the page name when its title line is emptied", async () => {

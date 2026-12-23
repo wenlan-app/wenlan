@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { QueryClient } from "@tanstack/react-query";
 import { deletePage, discardPageDraft, getPage, type Page } from "../../../lib/tauri";
+import { unpinPage } from "../navigation/pinnedPages";
 
 /**
  * Delete a page from a list row (the folder tree). A published
@@ -26,6 +27,7 @@ export async function deleteWikiPage(
       }
     }
   } else await deletePage(id);
+  unpinPage(id);
   void queryClient.invalidateQueries({ queryKey: ["page", id], refetchType: "none" });
   void queryClient.invalidateQueries({ queryKey: ["pages"] });
   void queryClient.invalidateQueries({ queryKey: ["knowledge-graph"] });

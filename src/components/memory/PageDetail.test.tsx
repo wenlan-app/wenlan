@@ -5,6 +5,7 @@ import { describe, it, expect, vi, beforeAll, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { isPagePinned, pinPage } from "./navigation/pinnedPages";
 import PageDetail from "./PageDetail";
 import { i18n } from "../../i18n";
 import {
@@ -371,11 +372,12 @@ describe("PageDetail", () => {
     expect(screen.getByRole("button", { name: "Reload page" })).toBeInTheDocument();
   });
 
-  it("asks for review after a policy denial and retains the original page title", async () => {
+  it.each([
+    ["page_review_required: review this page before renaming", "Review this page before renaming it."],
+    ["page title already exists", "Another page already has this title. Choose a different title."],
+  ])("says why a rename was refused and retains the original page title: %s", async (reason, says) => {
     const { renamePage } = await import("../../lib/tauri");
-    (renamePage as ReturnType<typeof vi.fn>).mockRejectedValueOnce(
-      new Error("page_review_required: review this page before renaming"),
-    );
+    (renamePage as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error(reason));
     const { user } = renderWithQuery(<PageDetail {...defaultProps} />);
 
     await screen.findByRole("heading", { level: 1, name: "libSQL Architecture" });
@@ -384,7 +386,7 @@ describe("PageDetail", () => {
     await user.type(screen.getByRole("textbox", { name: "Page title" }), "Proposed title");
     await user.click(screen.getByRole("button", { name: "Save title" }));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent("Review this page before renaming it.");
+    expect(await screen.findByRole("alert")).toHaveTextContent(says);
     expect(screen.getByRole("textbox", { name: "Page title" })).toHaveValue("Proposed title");
     expect(screen.queryByRole("button", { name: "Reload page" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Cancel rename" }));
@@ -810,9 +812,12 @@ describe("PageDetail", () => {
     expect(deletePage).not.toHaveBeenCalled();
 
     confirmSpy.mockReturnValue(true);
+    pinPage({ id: "concept_abc", title: "libSQL Architecture" });
     await user.click(trigger);
     await user.click(screen.getByRole("menuitem", { name: "Delete page" }));
     await waitFor(() => expect(deletePage).toHaveBeenCalledWith("concept_abc"));
+    // A page that is gone leaves no row under Pinned.
+    await waitFor(() => expect(isPagePinned("concept_abc")).toBe(false));
 
     const css = readFileSync(resolve("src/index.css"), "utf8");
     expect(css).toMatch(

@@ -3430,6 +3430,10 @@ fn refusal_next_step(status: u16, reason: Option<&str>) -> Option<&'static str> 
             "The page changed after you read it. Read it again with read_page and retry with \
              its new version.",
         ),
+        Some("page_sources_required") => Some(
+            "This page is written from saved memories, so each write needs their ids in \
+             source_memory_ids. get_page_sources lists the ones it has now; pass them again.",
+        ),
         Some("too_short") => Some("Write a full sentence, with the reason, and save it again."),
         // Any other code the daemon already explained in its own way; a step
         // by status could contradict it (a person-only refusal is not a
@@ -7900,6 +7904,10 @@ fn restore_version_refusal(reason: &str, page_id: &str, version: i64) -> Option<
         format!("Not restored: putting version {version} back would change the person's own sentences. Do it only when the person explicitly asked you to in this conversation: retry with person_asked set to their exact words. Never set it on your own judgment.")
     } else if code == Code::PersonAskedInvalid.as_str() {
         "Not restored: person_asked must quote the person's own words, not blank and at most 500 characters.".to_string()
+    } else if is_source_read_refusal(reason) {
+        format!("Not restored: version {version} of page {page_id} cites a source that cannot be read where the page lives: it is gone, in another Space, changing, or too large. Write the part you need again with write_page, and cite only sources you can still read.")
+    } else if code == "page_sources_required" {
+        format!("Not restored: version {version} of page {page_id} had no sources, and the page has some now. Write that text with write_page and the ids get_page_sources lists.")
     } else {
         return None;
     };
@@ -14273,6 +14281,13 @@ mod tests {
             refusal_next_step(409, None)
         );
         assert_eq!(refusal_next_step(500, Some("mystery")), None);
+        assert!(refusal_next_step(422, Some("page_sources_required"))
+            .is_some_and(|step| step.contains("source_memory_ids")));
+        let gone = "source_read_refused: positions=1 target=space";
+        for reason in [gone, "page_sources_required"] {
+            assert!(restore_version_refusal(reason, "page_1", 2)
+                .is_some_and(|text| text.starts_with("Not restored: version 2")));
+        }
     }
 
     #[test]
