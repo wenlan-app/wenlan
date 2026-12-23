@@ -129,6 +129,30 @@ describe("PageChangeView", () => {
     expect(marked(container, "changed")[0]?.textContent).toBe("ChangedOnly spacing or blank lines changed");
   });
 
+  it("word-diffs a changed quote in its own text, so an embed that changed shows", () => {
+    const { container } = render(<PageChangeView before={blocks("Intro.", "> ![[old.png|Map]]")} after={blocks("Intro.", "> ![[new.png|Map]]")} />);
+    const [changed] = marked(container, "changed");
+    expect(changed.querySelector("del")?.textContent).toBe("Removed: ![[old.png|Map]]");
+    expect(changed.querySelector("ins")?.textContent).toBe("Added: ![[new.png|Map]]");
+  });
+
+  it("shows spacing in blocks that changed side by side, each block as its own text", () => {
+    const { container } = render(<PageChangeView
+      before={blocks("Intro.", "#  Gate", "Some text.")}
+      after={blocks("Intro.", "# Gate", "Other text.")}
+    />);
+    const removed = marked(container, "removed");
+    expect(removed.map((block) => block.querySelector(".page-change__blank")?.textContent)).toEqual(["··", undefined]);
+    expect(removed[0].querySelector("del .sr-only")?.textContent).toBe("Removed: ");
+    expect(container.querySelector("h1")).toBeNull();
+  });
+
+  it("says only spacing changed when the page gained a block of only a non-breaking space", () => {
+    const { container } = render(<PageChangeView before={blocks("Intro.")} after={blocks("Intro.", "\u00A0")} />);
+    expect(marked(container, "changed").map((block) => block.textContent)).toEqual(["ChangedOnly spacing or blank lines changed"]);
+    expect(marked(container, "added")).toHaveLength(0);
+  });
+
   it("marks a change to formatting alone, such as a word made bold, as its own text", () => {
     const { container } = render(<PageChangeView before={blocks("Intro.", "Book ahead.")} after={blocks("Intro.", "Book **ahead**.")} />);
     const [changed] = marked(container, "changed");
@@ -143,14 +167,12 @@ describe("PageChangeView", () => {
     expect(changed.querySelector(".page-change__source")?.textContent?.startsWith("- Ramiro\n- Time Out ")).toBe(true);
   });
 
-  it("shows both sides of a changed quote, or of a paragraph that became a heading", () => {
-    for (const [was, now] of [["> Keep left.", "> Keep right."], ["Getting around", "## Getting around"]]) {
-      const { container, unmount } = render(<PageChangeView before={blocks("Intro.", was)} after={blocks("Intro.", now)} />);
-      expect(marked(container, "changed")).toHaveLength(0);
-      expect(marked(container, "removed")).toHaveLength(1);
-      expect(marked(container, "added")).toHaveLength(1);
-      unmount();
-    }
+  it("shows both sides of a paragraph that became a heading, each as its own text", () => {
+    const { container } = render(<PageChangeView before={blocks("Intro.", "Getting around")} after={blocks("Intro.", "## Getting around")} />);
+    expect(marked(container, "changed")).toHaveLength(0);
+    expect(marked(container, "removed").map((block) => block.textContent)).toEqual(["RemovedRemoved: Getting around"]);
+    expect(marked(container, "added").map((block) => block.textContent)).toEqual(["AddedAdded: ## Getting around"]);
+    expect(container.querySelector("h2")).toBeNull();
   });
 
   it("keeps each side's own spacing in a word diff that also changed indentation", () => {
@@ -207,17 +229,16 @@ describe("PageChangeView", () => {
     expect(container.querySelector("a")).toBeNull();
   });
 
-  it("shows unpaired blocks that can't show formatted as written, each with its mark", () => {
+  it("shows unpaired blocks as their own text, each whole in one mark", () => {
     const { container } = render(<PageChangeView
       before={blocks("Intro.", "| a |\n| --- |\n| 1 |")}
       after={blocks("Intro.", "| a |\n| --- |\n| 2 |", "A new **closing** line.")}
     />);
-    expect(container.querySelector("ins, del")).toBeNull();
     const [removed] = marked(container, "removed");
     const added = marked(container, "added");
-    expect(removed.textContent).toBe("Removed| a |\n| --- |\n| 1 |");
-    expect(added.map((block) => block.textContent)).toEqual(["Added| a |\n| --- |\n| 2 |", "AddedA new closing line."]);
-    expect(added[1].querySelector("strong")?.textContent).toBe("closing");
+    expect(removed.querySelector("del")?.textContent).toBe("Removed: | a |\n| --- |\n| 1 |");
+    expect(added.map((block) => block.querySelector("ins")?.textContent)).toEqual(["Added: | a |\n| --- |\n| 2 |", "Added: A new **closing** line."]);
+    expect(container.querySelector("strong, table")).toBeNull();
   });
 
   it("marks spacing that alone changed in a table, as written", () => {
@@ -241,8 +262,8 @@ describe("PageChangeView", () => {
     expect(screen.getByRole("button", { name: "顯示 3 段沒變的內容" })).toBeTruthy();
     expect(marked(container, "changed")).toHaveLength(0);
     // A table and a paragraph both changed: two removed and two added, so none pair up.
-    expect(marked(container, "removed").map((block) => block.textContent)).toEqual(["刪除| 天氣 |\n| --- |\n| 下雨 |", "刪除今天出門。"]);
-    expect(marked(container, "added").map((block) => block.textContent)).toEqual(["新增| 天氣 |\n| --- |\n| 晴天 |", "新增今天在家。"]);
+    expect(marked(container, "removed").map((block) => block.textContent)).toEqual(["刪除刪除： | 天氣 |\n| --- |\n| 下雨 |", "刪除刪除： 今天出門。"]);
+    expect(marked(container, "added").map((block) => block.textContent)).toEqual(["新增新增： | 天氣 |\n| --- |\n| 晴天 |", "新增新增： 今天在家。"]);
   });
 
   it("word-diffs a Chinese table cell", async () => {

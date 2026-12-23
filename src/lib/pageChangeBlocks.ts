@@ -1,5 +1,4 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import type { Nodes } from "mdast";
 import remarkGfm from "remark-gfm";
 import remarkParse from "remark-parse";
 import { unified } from "unified";
@@ -10,8 +9,8 @@ import { unified } from "unified";
  * Blocks are matched on their exact source. Between two matches, the blocks
  * that left come first and the blocks that arrived follow, each in its own
  * version's order; nothing guesses which old block became which new one. A
- * changed block says whether it is safe to show formatted (`rendered`) or
- * should show its word diff instead (`fallback`).
+ * block that left or arrived holding only whitespace is spacing, like blank
+ * lines between blocks: it is not diffed.
  */
 
 /** An unchanged run this long or longer is worth folding behind a click. */
@@ -21,11 +20,8 @@ export const MIN_FOLDED_UNCHANGED_BLOCKS = 3;
  * page, which keeps the search bounded on a page rewritten end to end. */
 const MAX_EDITS = 2000;
 
-export type BlockDisplay = "rendered" | "fallback";
-
 export interface ChangedBlock {
   source: string;
-  display: BlockDisplay;
   /** The Markdown kind of block, such as `paragraph` or `table`; `page` for the whole page shown as one. */
   type: string;
 }
@@ -38,33 +34,6 @@ export type PageChangeSegment =
   | { kind: "spacing" };
 
 const parser = unified().use(remarkParse).use(remarkGfm);
-
-/** Only plain prose shows formatted: headings, paragraphs, lists without
- * checkboxes and quotes, holding text, emphasis, bold, strikethrough, inline
- * code and line breaks. Anything else (links, tables, code, HTML, images,
- * definitions, unknown syntax) falls back. */
-function renders(node: Nodes): boolean {
-  if (!node.position) return false;
-  switch (node.type) {
-    case "text":
-    case "inlineCode":
-    case "break":
-      return true;
-    case "listItem":
-      if (node.checked != null) return false;
-      return node.children.every(renders);
-    case "heading":
-    case "paragraph":
-    case "blockquote":
-    case "list":
-    case "emphasis":
-    case "strong":
-    case "delete":
-      return node.children.every(renders);
-    default:
-      return false;
-  }
-}
 
 // The parser drops leading BOMs, which would shift every slice.
 function normalize(markdown: string): string {
@@ -82,12 +51,12 @@ function splitPage(markdown: string): ChangedBlock[] | null {
       const end = node.position?.end.offset;
       if (start == null || end == null) return null;
       // From the start of its line, so a change to its indentation still counts.
-      // Blank lines between blocks belong to none; an edit to only them still shows, as the whole page.
+      // Blank lines between blocks belong to none.
       const from = text.lastIndexOf("\n", start - 1) + 1;
       // Blocks that overlap can't be told apart cleanly.
       if (from < previousEnd) return null;
       previousEnd = end;
-      blocks.push({ source: text.slice(from, end), display: renders(node) ? "rendered" : "fallback", type: node.type });
+      blocks.push({ source: text.slice(from, end), type: node.type });
     }
   } catch {
     // Very deep nesting can overflow the parser; show the whole page as text.
@@ -147,23 +116,24 @@ export function pageChangeSegments(before: string, after: string): PageChangeSeg
   const pairs = a && b ? matchBlocks(a.map((block) => block.source), b.map((block) => block.source)) : null;
   const segments = a && b && pairs ? blockSegments(a, b, pairs) : null;
   // A page that can't be split, or a change past MAX_EDITS, shows as the whole page on both sides.
-  if (!segments) {
-    const whole = (kind: "removed" | "added", text: string): PageChangeSegment[] =>
-      normalize(text).trim() ? [{ kind, block: { source: normalize(text), display: "fallback", type: "page" } }] : [];
-    return [...whole("removed", before), ...whole("added", after)];
-  }
-  // Spacing no block holds isn't diffed: the change says only that spacing changed.
-  if (normalize(before) !== normalize(after) && segments.every((s) => s.kind === "unchanged")) return [{ kind: "spacing" }];
-  return segments;
+  const whole = (kind: "removed" | "added", text: string): PageChangeSegment[] =>
+    spacingOnly(text) ? [] : [{ kind, block: { source: normalize(text), type: "page" } }];
+  const shown = segments ?? [...whole("removed", before), ...whole("added", after)];
+  // Spacing isn't diffed: when nothing else changed, the change says only that spacing did.
+  if (normalize(before) !== normalize(after) && shown.every((s) => s.kind === "unchanged")) return [{ kind: "spacing" }];
+  return shown;
 }
+
+/** Text with nothing but whitespace, a non-breaking space included. */
+const spacingOnly = (text: string) => !/\S/.test(text);
 
 function blockSegments(a: ChangedBlock[], b: ChangedBlock[], pairs: [number, number][]): PageChangeSegment[] {
   const segments: PageChangeSegment[] = [];
   let i = 0;
   let j = 0;
   const changes = (iEnd: number, jEnd: number) => {
-    while (i < iEnd) segments.push({ kind: "removed", block: a[i++] });
-    while (j < jEnd) segments.push({ kind: "added", block: b[j++] });
+    for (; i < iEnd; i++) if (!spacingOnly(a[i].source)) segments.push({ kind: "removed", block: a[i] });
+    for (; j < jEnd; j++) if (!spacingOnly(b[j].source)) segments.push({ kind: "added", block: b[j] });
   };
   for (const [ai, bj] of pairs) {
     changes(ai, bj);

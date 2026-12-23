@@ -15,25 +15,20 @@ type Part =
   | { kind: "changed"; words: DiffSegment[] }
   | { kind: "spacing" };
 
-/** Prose kinds whose one-for-one edit reads best as the words that changed. */
-const PROSE = new Set(["paragraph", "heading", "list"]);
-
 /** Every token, whitespace included, compared exactly: each side keeps its own spacing and indentation. */
 const exactWords = (before: string, after: string) =>
   diffWords(before, after, (text) => text.match(/\s+|\S+/g) ?? [], (token) => token);
 
-/** Between two unchanged runs, one removed and one added block read as one
- * word diff over the page's own text when either can't show formatted, or when
- * both are the same kind of prose. Every other change keeps its own blocks:
- * nothing guesses which old block became which new one. */
+/** Between two unchanged runs, one removed and one added block of the same kind
+ * read as one word diff over the page's own text. Every other change keeps its
+ * own blocks: nothing guesses which old block became which new one. */
 function changeParts(before: string, after: string): Part[] {
   const parts: Part[] = [];
   let removed: ChangedBlock[] = [];
   let added: ChangedBlock[] = [];
   const flush = () => {
     const [was, now] = [removed[0], added[0]];
-    if (removed.length === 1 && added.length === 1
-      && (was.display === "fallback" || now.display === "fallback" || (was.type === now.type && PROSE.has(was.type)))) {
+    if (removed.length === 1 && added.length === 1 && was.type === now.type) {
       parts.push({ kind: "changed", words: exactWords(was.source, now.source) });
       removed = [];
       added = [];
@@ -56,8 +51,8 @@ function changeParts(before: string, after: string): Part[] {
   return parts;
 }
 
-/** The page's own Markdown look, with nothing that loads or runs: a diagram or
- * any code shows as its text, and an image as its description. */
+/** The page's own Markdown look for unchanged text, with nothing that loads or
+ * runs: a diagram or any code shows as its text, and an image as its description. */
 const SAFE_COMPONENTS = {
   ...markdownComponents,
   pre: ({ children }: { children?: ReactNode }) => <pre>{children}</pre>,
@@ -104,16 +99,33 @@ function Marked({ kind, children }: { kind: DiffSegment["kind"]; children: React
 /** Symbols for spacing; every other kind of space shares one. */
 const BLANK_SYMBOLS: Record<string, string> = { " ": "\u00B7", "\t": "\u2192", "\n": "\u21B5" };
 
-/** Spacing that alone was removed or added, drawn as symbols, since blank marks look alike.
- * An added line break also breaks the line, so the new layout still reads. */
+/** Whitespace drawn as symbols, since blank marks look alike; a line break can also
+ * break the line, so the layout still reads. */
+const symbols = (text: string, breaks: boolean) =>
+  Array.from(text, (char) => (BLANK_SYMBOLS[char] ?? "\u237D") + (breaks && char === "\n" ? "\n" : "")).join("");
+
+/** Spacing that alone was removed or added, drawn as symbols and spoken as spacing. */
 function Blank({ kind, text }: { kind: "del" | "ins"; text: string }) {
   const { t } = useTranslation();
-  const shown = Array.from(text, (char) => (BLANK_SYMBOLS[char] ?? "\u237D") + (kind === "ins" && char === "\n" ? "\n" : "")).join("");
   const Tag = kind;
-  return <Tag>
+  return <Tag className="page-change__blank-mark">
     <span className="sr-only">{t(kind === "del" ? "pageHistory.removedWords" : "pageHistory.addedWords")} {t("pageHistory.spacing")}</span>
-    <span className="page-change__blank" aria-hidden="true">{shown}</span>
+    <span className="page-change__blank" aria-hidden="true">{symbols(text, kind === "ins")}</span>
   </Tag>;
+}
+
+/** A block that left or arrived whole, as its own text in one mark. A single space or line
+ * break shows as itself; any other whitespace run shows as symbols, so no spacing hides. */
+function WholeBlock({ kind, source }: { kind: "removed" | "added"; source: string }) {
+  const runs = source.match(/\s+|\S+/g) ?? [];
+  return <div className="page-change__source page-change__words">
+    <Marked kind={kind === "removed" ? "del" : "ins"}>
+      {runs.map((run, i) => /\S/.test(run) || run === " " || run === "\n" ? run : <span key={i}>
+        <span className="page-change__blank" aria-hidden="true">{symbols(run, true)}</span>
+        <span className="sr-only">{run}</span>
+      </span>)}
+    </Marked>
+  </div>;
 }
 
 function Words({ words }: { words: DiffSegment[] }) {
@@ -124,8 +136,8 @@ function Words({ words }: { words: DiffSegment[] }) {
   </div>;
 }
 
-/** One page change as the page reads: unchanged text, then each block that
- * left or arrived, formatted where that is safe and as written otherwise. */
+/** One page change as the page reads: unchanged text formatted, and every block
+ * that changed, left or arrived as the page's own text. */
 export function PageChangeView({ before, after }: { before: string; after: string }) {
   const { t } = useTranslation();
   const parts = useMemo(() => changeParts(before, after), [before, after]);
@@ -135,11 +147,7 @@ export function PageChangeView({ before, after }: { before: string; after: strin
       if (part.kind === "unchanged") return <UnchangedRun key={i} blocks={part.blocks} />;
       if (part.kind === "changed") return <ChangedPart key={i} kind="changed"><Words words={part.words} /></ChangedPart>;
       if (part.kind === "spacing") return <ChangedPart key={i} kind="changed"><p className="page-change__spacing">{t("pageHistory.onlySpacing")}</p></ChangedPart>;
-      return <ChangedPart key={i} kind={part.kind}>
-        {part.block.display === "rendered"
-          ? <Formatted source={part.block.source} />
-          : <div className="page-change__source">{part.block.source}</div>}
-      </ChangedPart>;
+      return <ChangedPart key={i} kind={part.kind}><WholeBlock kind={part.kind} source={part.block.source} /></ChangedPart>;
     })}
   </div>;
 }

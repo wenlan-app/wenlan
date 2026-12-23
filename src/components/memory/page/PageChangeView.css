@@ -102,7 +102,12 @@
   color: var(--mem-text-secondary);
 }
 
-.page-change__words del:has(> .page-change__blank) {
+/* Inside a removed block, symbols sit in their own box, which a strike does not cross. */
+.page-change__words del .page-change__blank {
+  display: inline-block;
+}
+
+.page-change__words del.page-change__blank-mark {
   text-decoration: none;
   outline: 1px dashed var(--mem-signal-clay);
   outline-offset: -1px;
@@ -110,14 +115,4 @@
 
 .page-change__words del {
   background: color-mix(in srgb, var(--mem-signal-clay) 24%, transparent);
-}
-
-/* A marked block holds its own text snugly; the page's spacing stays between blocks. The page's
- * renderer sets its margins inline, so only !important trims them here. */
-.page-change__body > .content-renderer > :first-child {
-  margin-top: 0 !important;
-}
-
-.page-change__body > .content-renderer > :last-child {
-  margin-bottom: 0 !important;
 }

@@ -102,19 +102,21 @@ test("the page line opens a long change formatted, folded and marked in words", 
   // The first fold, found by place: its name changes once it opens.
   const fold = text.getByRole("button").first();
   await expect(text.getByText(/^Transit note 1:/)).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("cv2e-1280-light.png"), animations: "disabled" });
-  // Further down: a list grew an item, and a new paragraph followed it, both formatted.
-  await expect(text.locator('[data-page-change="added"] strong')).toHaveText("A Cevicheria");
-  await expect(text.locator('[data-page-change="added"] em')).toHaveText("before nine");
+  await page.screenshot({ path: testInfo.outputPath("cv2f-1280-light.png"), animations: "disabled" });
+  // Further down: a list grew an item, and a new paragraph followed it, each whole as the page's own text.
+  const added = text.locator('[data-page-change="added"] ins');
+  await expect(added.filter({ hasText: "**A Cevicheria**" })).toHaveCount(1);
+  await expect(added.filter({ hasText: "*before nine*" })).toHaveCount(1);
+  await expect(text.locator('[data-page-change] strong, [data-page-change] em')).toHaveCount(0);
   await text.evaluate((el) => { el.scrollTop = el.scrollHeight; });
-  await page.screenshot({ path: testInfo.outputPath("cv2e-1280-light-end.png"), animations: "disabled" });
+  await page.screenshot({ path: testInfo.outputPath("cv2f-1280-light-end.png"), animations: "disabled" });
 
   await fold.focus();
   await page.keyboard.press("Enter");
   await expect(fold).toHaveAttribute("aria-expanded", "true");
   await expect(fold).toHaveText("Hide unchanged parts");
   await expect(text.getByText(/^Arrival note 1:/)).toBeVisible();
-  await page.screenshot({ path: testInfo.outputPath("cv2e-1280-light-unfolded.png"), animations: "disabled" });
+  await page.screenshot({ path: testInfo.outputPath("cv2f-1280-light-unfolded.png"), animations: "disabled" });
   expect(errors.pageErrors).toEqual([]);
 });
 
@@ -124,7 +126,7 @@ for (const [theme, width] of [["dark", 1280], ["light", 375], ["dark", 375]] as 
     const table = dialog.locator('[data-page-change="changed"]').nth(1);
     await expect(table.locator("ins", { hasText: "11" })).toHaveText(/11/);
     await expect(table.locator(".page-change__blank").last()).toBeVisible();
-    await page.screenshot({ path: testInfo.outputPath(`cv2e-${width}-${theme}.png`), animations: "disabled" });
+    await page.screenshot({ path: testInfo.outputPath(`cv2f-${width}-${theme}.png`), animations: "disabled" });
     expect(errors.pageErrors).toEqual([]);
   });
 }
