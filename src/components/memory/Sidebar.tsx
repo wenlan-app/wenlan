@@ -12,8 +12,8 @@ import { rulePreview, rulesStoreReadable, storeRuleTiles, useRulesOverview } fro
 import { useRulesSetup } from "./skills/useRulesSetup";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import { SearchEntry } from "./SearchEntry";
-import ActivityStatus from "./activity/ActivityStatus";
-import { getPageRevisions, listHeldSkills, listSpaces, type RegisteredSource, type SharedStatus } from "../../lib/tauri";
+import ActivityStatus, { brokenSources } from "./activity/ActivityStatus";
+import { getPageRevisions, listHeldSkills, listRegisteredSources, listSpaces, type RegisteredSource, type SharedStatus } from "../../lib/tauri";
 import { NewSidebarSpaces } from "./navigation/NewSidebarSpaces";
 import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
@@ -139,6 +139,19 @@ function PageChange({ id, visitedAt }: { id: string; visitedAt: number }) {
   return <span className="notes-new-sidebar-author">{t("sidebar.changedBy", { name })}</span>;
 }
 
+/** The old sidebar's Activity row, shown only while a source cannot be
+ *  reached: the same warning, and the same way to the source. */
+function BrokenSourcesStatus(props: {
+  readonly compact: boolean;
+  readonly current: boolean;
+  readonly onOpenActivity: () => void;
+  readonly onOpenSource: (source: RegisteredSource | null) => void;
+}) {
+  const sources = useQuery({ queryKey: ["registeredSources"], queryFn: () => listRegisteredSources(), refetchInterval: 60_000, retry: false });
+  if (brokenSources(sources.data).length === 0) return null;
+  return <ActivityStatus {...props} />;
+}
+
 export default function Sidebar({
   activeNavigation = null,
   hidden,
@@ -232,11 +245,16 @@ export default function Sidebar({
   const closeOverlay = overlay ? onRequestClose : undefined;
   const sidebarVisible = overlay ? open : !hidden;
 
+  // The new sidebar's drawer focuses its first control that can take focus.
+  // Off, it tries the first control, as before, and a disabled one keeps
+  // focus where it was.
   useEffect(() => {
     if (!overlay || !open) return;
-    const first = asideRef.current?.querySelector<HTMLElement>("button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1']):not(:disabled)");
+    const first = asideRef.current?.querySelector<HTMLElement>(useNewSidebar
+      ? "button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1']):not(:disabled)"
+      : "button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])");
     first?.focus();
-  }, [open, overlay]);
+  }, [open, overlay, useNewSidebar]);
 
   const trapFocus = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Tab" || !overlay) return;
@@ -353,6 +371,16 @@ export default function Sidebar({
           />
         </div>
         <div className={`notes-rail-utilities${compact ? " notes-rail-utilities--icons" : ""}`}>
+          {/* The new sidebar has Activity in its list, so a source that cannot be
+              reached is said here only then, where the old sidebar says it. */}
+          {sidebarVisible && useNewSidebar && (!web || !onNavigateHome) && onNavigateActivity && onOpenSource && (
+            <BrokenSourcesStatus
+              compact={compact}
+              current={activityCurrent}
+              onOpenActivity={closeAfterNavigation(onNavigateActivity, closeOverlay)}
+              onOpenSource={closeAfterNavigation(onOpenSource, closeOverlay)}
+            />
+          )}
           {/* The service speaks in Activity's place, so the footer keeps its rows. */}
           {sidebarVisible && !web && !useNewSidebar && (
             <ServiceStatus compact={compact}>

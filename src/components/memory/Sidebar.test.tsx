@@ -110,6 +110,28 @@ describe("Sidebar workspace", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toHaveFocus();
   });
 
+  it("with the new sidebar off, opening the drawer while Search is disabled leaves focus where it was, as before", () => {
+    renderSidebar({ presentation: "overlay", open: true, onOpenSearch: vi.fn(), searchDisabled: true });
+    expect(document.body).toHaveFocus();
+  });
+
+  it("UX-FIND-4 with the new sidebar, says a source cannot be reached and goes straight to it", async () => {
+    const broken = { id: "gone", path: "/Volumes/Backup/Research/", status: { Unavailable: "missing" } };
+    vi.mocked(invoke).mockImplementation(async command => command === "list_registered_sources" ? [broken] : command === "list_spaces" ? [] : undefined);
+    const openSource = vi.fn();
+    renderSidebar({ newSidebar: true, onNavigateActivity: vi.fn(), onOpenSource: openSource });
+    await userEvent.click(await screen.findByRole("button", { name: "1 source can't be reached" }));
+    await userEvent.click(within(screen.getByTestId("activity-summary-sources")).getByRole("button", { name: "Take a look" }));
+    expect(openSource).toHaveBeenCalledWith(broken);
+  });
+
+  it("with the new sidebar, shows no Activity row of its own while every source can be reached", async () => {
+    vi.mocked(invoke).mockImplementation(async command => command === "list_registered_sources" || command === "list_spaces" ? [] : undefined);
+    renderSidebar({ newSidebar: true, onNavigateActivity: vi.fn(), onOpenSource: vi.fn() });
+    expect(await screen.findByRole("button", { name: "All Spaces" })).toBeVisible();
+    expect(screen.queryByTestId("activity-status")).toBeNull();
+  });
+
   it("shows a retry on missing team data and retains lists after a failed refetch", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     let fail = true;
