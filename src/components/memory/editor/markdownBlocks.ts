@@ -384,12 +384,21 @@ const markdownBlockTheme = EditorView.theme({
   ".cm-md-table-link": {
     color: "var(--mem-link)",
   },
-  // The transparent borders are the space around the box. The radius makes up for their width.
+  // The transparent borders are the space around the box, there only while its
+  // first or last line is drawn: scrolled deep into a long block it has neither.
+  // The radius makes up for their width.
+  ".cm-md-code:has(> .cm-writing-fenced-code-first)": {
+    borderTop: "5px solid transparent",
+    borderTopLeftRadius: "var(--mem-radius-sm) calc(var(--mem-radius-sm) + 5px)",
+    borderTopRightRadius: "var(--mem-radius-sm) calc(var(--mem-radius-sm) + 5px)",
+  },
+  ".cm-md-code:has(> .cm-writing-fenced-code-last)": {
+    borderBottom: "9px solid transparent",
+    borderBottomLeftRadius: "var(--mem-radius-sm) calc(var(--mem-radius-sm) + 9px)",
+    borderBottomRightRadius: "var(--mem-radius-sm) calc(var(--mem-radius-sm) + 9px)",
+  },
   ".cm-md-code": {
     boxSizing: "border-box",
-    borderTop: "5px solid transparent",
-    borderBottom: "9px solid transparent",
-    borderRadius: "var(--mem-radius-sm) / calc(var(--mem-radius-sm) + 5px) calc(var(--mem-radius-sm) + 5px) calc(var(--mem-radius-sm) + 9px) calc(var(--mem-radius-sm) + 9px)",
     backgroundClip: "padding-box",
     overflowX: "auto",
     overflowY: "hidden",

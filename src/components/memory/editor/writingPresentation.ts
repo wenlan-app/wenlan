@@ -331,14 +331,21 @@ export function setReferenceGesture(view: EditorView, active: boolean): void {
  */
 function drawnRanges(view: EditorView): { from: number; to: number }[] {
   const { doc, selection } = view.state;
-  const ranges = [...view.visibleRanges];
+  const ranges = view.visibleRanges.map(({ from, to }) => ({ from, to }));
   for (const pos of new Set([selection.main.anchor, selection.main.head])) {
     const line = doc.lineAt(pos);
     const from = doc.line(Math.max(1, line.number - 1)).from;
     const { to } = doc.line(Math.min(doc.lines, line.number + 1));
-    if (ranges.every((range) => to < range.from || from > range.to)) ranges.push({ from, to });
+    ranges.push({ from, to });
   }
-  return ranges;
+  ranges.sort((a, b) => a.from - b.from);
+  const merged: typeof ranges = [];
+  for (const range of ranges) {
+    const last = merged[merged.length - 1];
+    if (last && range.from <= last.to) last.to = Math.max(last.to, range.to);
+    else merged.push(range);
+  }
+  return merged;
 }
 
 class WritingPresentationValue {
