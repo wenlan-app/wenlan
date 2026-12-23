@@ -39,6 +39,39 @@ path security relay/src/*
 path security .github/workflows/claude.yml
 removed security crates/* \b(require_(person|owner|member|local_person|local_person_at|local_rules_access|personal_scope|personal_rules_writer|person_to_accept|private_permissions)|check_publish_access\w*)\b
 
+# Who a request comes from, and what a team member may do.
+path security crates/wenlan-server/src/security.rs
+path security crates/wenlan-server/src/team_actor.rs
+path security crates/wenlan-server/src/team_app_gate.rs
+path security crates/wenlan-server/src/team_device.rs
+path security crates/wenlan-server/src/team_policy.rs
+path security crates/wenlan-server/src/team_policy/*
+path security crates/wenlan-core/src/team.rs
+path security crates/wenlan-types/src/person_key.rs
+path security crates/wenlan-server/src/web_static.rs
+path security crates/wenlan-mcp/src/plan_answer.rs
+path security crates/wenlan-mcp/src/serve.rs
+removed security crates/* \b(caller_is_person|authenticate|require_(pass|session|local_reader|memory_answer|undo_answer|ai_tool|project_review|the_person_at_a_terminal)|manager_person|joining_person|BindScope|bind_scope_from_env|PERSON_CALLER_VALUE|(post_json|team_call)_as_person)\b
+removed security app/src/* \b(post_json|team_call)_as_person\b
+# team_routes.rs changes often, so only adding, removing or re-declaring its access
+# functions waits. An edit inside one passes: the independent reviewer adds
+# `needs-maintainer` for that.
+added security crates/wenlan-server/src/team_routes.rs \bfn (manager_person|joining_person|require_member|member_key_may_write|credential_may_reach|same_site_as_host|set_admin_here|handle_\w*(member|invite|admin|join|key|compromised)\w*)\b
+removed security crates/wenlan-server/src/team_routes.rs \bfn (manager_person|joining_person|require_member|member_key_may_write|credential_may_reach|same_site_as_host|set_admin_here|handle_\w*(member|invite|admin|join|key|compromised)\w*)\b
+# Saved keys, and links from outside this computer.
+path security crates/wenlan-core/src/rulesync_credentials.rs
+path security crates/wenlan-server/src/rulesync_routes/key_shares.rs
+path security crates/wenlan-server/src/remote_link_routes.rs
+path security crates/wenlan-remote-link/src/*
+path security crates/wenlan-mcp/src/auth.rs
+path security crates/wenlan-mcp/src/token.rs
+path security app/src/pairing_link.rs
+path security app/src/remote_access.rs
+added security crates/* api_key
+removed security crates/* api_key
+added security app/src/* api_key
+removed security app/src/* api_key
+
 path data crates/wenlan-core/src/migrations/*
 added data crates/wenlan-core/src/db.rs (?i)\b(alter\s+table|drop\s+table|drop\s+column|pragma\s+user_version)\b
 added data crates/* \bremove_dir_all\b
