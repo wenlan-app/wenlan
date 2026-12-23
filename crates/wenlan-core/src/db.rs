@@ -64468,12 +64468,14 @@ impl MemoryDB {
 
     /// Publish the searchable sync receipt but keep model-derived enrichment
     /// pending until an explicitly authorized provider becomes available.
+    /// `reason` is kept on the row when something went wrong while preparing it.
     pub async fn defer_document_enrichment_until_provider(
         &self,
         source_id: &str,
         file_path: &str,
         mtime_ns: i64,
         content_hash: &str,
+        reason: Option<&str>,
     ) -> Result<(), WenlanError> {
         self.finish_document_enrichment_with_receipt(
             source_id,
@@ -64481,7 +64483,7 @@ impl MemoryDB {
             mtime_ns,
             content_hash,
             "waiting_for_provider",
-            None,
+            reason,
         )
         .await
     }

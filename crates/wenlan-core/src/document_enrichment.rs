@@ -599,6 +599,7 @@ async fn run_document_enrichment_with_request_budget(
             Some(_) => okf_description(db, &page_id).await,
             None => None,
         };
+        let mut stub_page_failed = false;
         if let Err(e) = write_document_source_page(
             db,
             entry,
@@ -611,17 +612,8 @@ async fn run_document_enrichment_with_request_budget(
         )
         .await
         {
-            log::warn!("[doc-enrich] {file_path}: stub source page write failed: {e}; pausing");
-            pause(db, entry, "source page write failed").await;
-            return DocumentEnrichmentOutcome {
-                doc_source_id,
-                page_id,
-                chunk_ids,
-                summary: body,
-                entities: Vec::new(),
-                completed: false,
-                paused: true,
-            };
+            log::warn!("[doc-enrich] {file_path}: stub source page write failed: {e}");
+            stub_page_failed = true;
         }
         if llm_failed {
             pause(db, entry, "analysis LLM failed").await;
@@ -637,7 +629,8 @@ async fn run_document_enrichment_with_request_budget(
         }
         // The deterministic preparation is searchable, but model-derived
         // enrichment remains parked until the user authorizes a provider.
-        if !complete_with_sync_receipt(db, entry, true, None).await {
+        let reason = stub_page_failed.then_some("source page write failed");
+        if !complete_with_sync_receipt(db, entry, true, reason).await {
             return DocumentEnrichmentOutcome {
                 doc_source_id,
                 page_id,
@@ -832,6 +825,7 @@ async fn yield_document_slice(
 
 /// Atomically record the file's tracked `source_sync_state` and transition the
 /// queue row to its next durable state. A failed receipt pauses the row for retry.
+/// `reason` stays on the finished row (why it is unreadable, or what failed).
 /// The scan-side mtime+hash skip and the deletion diff both read this table:
 /// without the write, a directory file is re-enqueued on every sync and its
 /// chunks are never reaped after deletion.
@@ -846,7 +840,7 @@ async fn complete_with_sync_receipt(
     db: &MemoryDB,
     entry: &DocEnrichmentQueueEntry,
     wait_for_provider: bool,
-    unreadable: Option<&str>,
+    reason: Option<&str>,
 ) -> bool {
     let path = PathBuf::from(&entry.file_path);
     let stat = tokio::task::spawn_blocking(move || {
@@ -881,9 +875,10 @@ async fn complete_with_sync_receipt(
             &entry.file_path,
             mtime_ns,
             &hash,
+            reason,
         )
         .await
-    } else if let Some(reason) = unreadable {
+    } else if let Some(reason) = reason {
         db.complete_unreadable_document(&entry.source_id, &entry.file_path, mtime_ns, &hash, reason)
             .await
     } else {
@@ -2733,14 +2728,21 @@ mod tests {
         let outcome =
             run_document_enrichment(&db, &entry, None, None, &PromptRegistry::default()).await;
 
-        assert!(outcome.paused && !outcome.completed);
+        assert!(!outcome.completed);
         let q = db
             .get_queue_entry("folder-notes", &file_path)
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(q.status, "paused");
+        assert_eq!(q.status, "waiting_for_provider");
         assert_eq!(q.error_detail.as_deref(), Some("source page write failed"));
+        assert!(
+            db.get_sync_state("folder-notes", &file_path)
+                .await
+                .unwrap()
+                .is_some(),
+            "the file keeps its sync receipt"
+        );
     }
 
     #[tokio::test]
