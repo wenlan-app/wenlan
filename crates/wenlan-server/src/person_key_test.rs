@@ -1536,6 +1536,25 @@ async fn team_member_routes_refuse_an_ai_tool() {
             r#"{"admin":true}"#,
         ),
         ("DELETE", format!("/api/team/members/{id}"), ""),
+        // Running the team, and this person's own place in one.
+        ("PUT", "/api/team".to_string(), r#"{"name":"New"}"#),
+        (
+            "POST",
+            "/api/team/spaces".to_string(),
+            r#"{"space":"Notes"}"#,
+        ),
+        (
+            "POST",
+            "/api/team/start".to_string(),
+            r#"{"name":"New","person":"Owner"}"#,
+        ),
+        ("POST", "/api/team/stop".to_string(), ""),
+        ("DELETE", "/api/team/my-tools/x".to_string(), ""),
+        (
+            "DELETE",
+            "/api/team/membership?url=http%3A%2F%2Fteam.test%3A7879".to_string(),
+            "",
+        ),
         // Joining a team, both ways.
         (
             "POST",
@@ -1585,6 +1604,12 @@ async fn team_member_routes_refuse_an_ai_tool() {
             let changed = std::fs::read(&path).unwrap() != before;
             let expected = if uri.ends_with("/admin") {
                 crate::team_routes::ONLY_THE_PERSON_GRANTS_ADMIN
+            } else if ["/team", "/spaces", "/start", "/stop", "/my-tools/x"]
+                .iter()
+                .any(|end| uri.ends_with(end))
+                || *method == "DELETE" && uri.contains("/membership?")
+            {
+                crate::team_routes::ONLY_THE_PERSON_RUNS_THE_TEAM
             } else if uri.ends_with("/membership") || uri.ends_with("/shared/sync") {
                 crate::team_routes::ONLY_THE_PERSON_JOINS
             } else {
@@ -1616,6 +1641,7 @@ async fn team_member_routes_refuse_an_ai_tool() {
     assert_eq!(response.status(), StatusCode::OK);
     // The person changes the team as before, and makes Amy an admin.
     for (method, uri, body) in [
+        ("PUT", "/api/team".to_string(), r#"{"name":"New"}"#),
         (
             "PUT",
             format!("/api/team/members/{id}"),

@@ -13,7 +13,8 @@
 //! `shared`: `parent`, `merged`, `author` (`member`, `kind` person or ai,
 //! `agent`), `ts`, and `deleted: true` on a tombstone (the person forgot the
 //! memory here; the version keeps its last text, so a restore brings it
-//! back). Versions are written once, named by the sha256 of their bytes, and
+//! back. One the person deleted for good holds no text, and the versions it
+//! replaces are removed from the folder on the next pass). Versions are written once, named by the sha256 of their bytes, and
 //! the head is picked the way a page's is (`version::head_of`): later `ts`
 //! wins, the larger sha when they tie. `ts` is when the memory was edited
 //! (older Wenlans wrote the time of the sync). Text that lost is kept by the
@@ -87,6 +88,13 @@ pub(super) struct MemVersion {
     pub file: MemoryFile,
     /// [`state_digest`] of `file`.
     pub digest: String,
+}
+
+impl MemVersion {
+    /// Written for a memory the person deleted for good: it holds no text.
+    fn is_delete_marker(&self) -> bool {
+        self.meta.deleted && self.file.text.is_empty()
+    }
 }
 
 impl Versioned for Arc<MemVersion> {
@@ -454,6 +462,8 @@ struct MemPass<'a> {
     settings: &'a ShareSettings,
     folder: &'a Path,
     own_spaces: &'a HashSet<String>,
+    /// The memories the person deleted for good here.
+    deleted_for_good: HashSet<String>,
     /// Version files this pass could not read yet.
     unread: u32,
 }
@@ -482,6 +492,7 @@ pub(super) async fn sync(
         settings,
         folder,
         own_spaces,
+        deleted_for_good: db.permanently_deleted_memories().await?,
         unread: read.skipped,
     };
     super::forget_held_of_other_folder(db, &held_key(), folder).await?;
@@ -617,6 +628,9 @@ impl MemPass<'_> {
                 let behind = head.as_ref().is_none_or(|head| {
                     (head.winner.digest != here.digest
                         || head.winner.meta.deleted != here.forgotten)
+                        && !(self.unread == 0
+                            && head.winner.is_delete_marker()
+                            && super::deleted_since(held.ts.as_deref(), &head.winner.meta.ts))
                         && !super::comes_after(versions, head.winner, &held.sha)
                 });
                 if behind && self.unread == 0 && !self.settings.read_only {
@@ -638,6 +652,16 @@ impl MemPass<'_> {
             }
             _ => match self.newest_with(versions, here) {
                 Some(version) => (Some(version), false),
+                // Nothing is remembered, and the versions this memory came
+                // from were removed by a delete: take it, never share the
+                // memory again.
+                None if held.is_none()
+                    && head
+                        .as_ref()
+                        .is_some_and(|head| head.winner.is_delete_marker()) =>
+                {
+                    (None, false)
+                }
                 None => {
                     gone = held.map(|held| held.sha.clone());
                     // Forgotten or restored here: made over the version with
@@ -663,6 +687,13 @@ impl MemPass<'_> {
             // Already the head.
             return Ok(Some(mine(&head.winner.sha, &head.winner.meta.ts)));
         }
+        if here.forgotten {
+            if let Some(head) = head.as_ref().filter(|head| head.winner.is_delete_marker()) {
+                // Deleted for good on another computer: whatever changed on the
+                // forgotten copy here (its Space's name), its text stays here.
+                return Ok(Some(mine(&head.winner.sha, &head.winner.meta.ts)));
+            }
+        }
         if changed && !self.settings.read_only {
             let parent = base.map(|base| base.sha.clone()).or(gone);
             let merged = held.map(|held| held.merged.clone()).unwrap_or_default();
@@ -670,7 +701,22 @@ impl MemPass<'_> {
                 Some(ts) => ts,
                 None => self.edited_at(id, here, base).await?,
             };
-            return match self.export(id, here, &ts, parent, merged).await? {
+            // A restore comes after the delete it undoes, and counts like it:
+            // not less because an AI tool saved the memory first.
+            let restored = held.filter(|held| held.deleted && !here.forgotten);
+            let mut author = self.author_of(here);
+            if restored.is_some() {
+                author.kind = AuthorKind::Person;
+                author.agent = None;
+            }
+            let ts = restored
+                .and_then(|held| version::ts_key(held.ts.as_deref()?))
+                .map(|at| at + chrono::Duration::milliseconds(1))
+                .filter(|after| version::ts_key(&ts) < Some(*after))
+                .map_or(ts.clone(), |after| {
+                    after.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+                });
+            return match self.export(id, here, author, &ts, parent, merged).await? {
                 Some(sha) => {
                     counts.memories_exported += 1;
                     Ok(Some(mine(&sha, &ts)))
@@ -818,6 +864,32 @@ impl MemPass<'_> {
             return Ok(None);
         };
         let winner = head.winner;
+        if winner.is_delete_marker() && self.deleted_for_good.contains(id) {
+            // The pass after the marker was written, so the marker reaches
+            // the other computer first.
+            self.remove_replaced(id, winner, versions).await;
+            // Text written after the marker, by another of the person's
+            // computers that had not seen it: a new marker names it too.
+            let named = winner.parents();
+            if !self.settings.read_only
+                && versions.iter().any(|version| {
+                    version.meta.author.member == self.settings.member_id
+                        && !version.is_delete_marker()
+                        && !named.contains(&version.sha.as_str())
+                })
+            {
+                if let Some(sha) = self.export_tombstone(id, &head, versions).await? {
+                    counts.memories_exported += 1;
+                    return Ok(Some(MHeld {
+                        sha,
+                        digest: held.map_or_else(String::new, |held| held.digest.clone()),
+                        deleted: true,
+                        merged: Vec::new(),
+                        ts: None,
+                    }));
+                }
+            }
+        }
         // A memory of a Space that has its own share is taken through that
         // share, which carries no memories: it stays in the folder only.
         if self.leaves_to_own_share(winner) {
@@ -838,14 +910,18 @@ impl MemPass<'_> {
                     .iter()
                     .any(|v| v.sha == before.sha && v.file.text != winner.file.text)
         };
+        // Forgotten first and then deleted for good: that version still holds
+        // the text, so the marker takes its place too.
+        let holds_deleted_text =
+            winner.meta.deleted && self.deleted_for_good.contains(id) && !winner.is_delete_marker();
         match held {
             // The person deleted it here for good. It is not made again: the
             // others get a version that forgets it.
-            Some(before) if !before.deleted && !edited_since(before) => {
-                if winner.meta.deleted || self.settings.read_only {
+            Some(before) if holds_deleted_text || (!before.deleted && !edited_since(before)) => {
+                if (winner.meta.deleted && !holds_deleted_text) || self.settings.read_only {
                     return Ok(Some(deleted(&winner.sha, &before.digest)));
                 }
-                match self.export_tombstone(id, &head).await? {
+                match self.export_tombstone(id, &head, versions).await? {
                     Some(sha) => {
                         counts.memories_exported += 1;
                         Ok(Some(deleted(&sha, &before.digest)))
@@ -993,6 +1069,7 @@ impl MemPass<'_> {
         &self,
         id: &str,
         here: &Local,
+        author: Author,
         ts: &str,
         parent: Option<String>,
         merged: Vec<String>,
@@ -1000,7 +1077,7 @@ impl MemPass<'_> {
         let meta = MemMeta {
             parent,
             merged,
-            author: self.author_of(here),
+            author,
             ts: ts.to_string(),
             deleted: here.forgotten,
         };
@@ -1008,30 +1085,87 @@ impl MemPass<'_> {
     }
 
     /// Writes a version that forgets the head, for a memory the person
-    /// deleted here for good. It keeps the head's text.
+    /// deleted here for good. It keeps the head's text only when this
+    /// database does not know the person asked for the delete.
     async fn export_tombstone(
         &self,
         id: &str,
         head: &Head<'_, Arc<MemVersion>>,
+        versions: &Versions,
     ) -> Result<Option<String>, WenlanError> {
         let winner = head.winner;
+        let mut marker = None;
+        let mut merged: Vec<String> = head
+            .leaves
+            .iter()
+            .filter(|leaf| leaf.sha != winner.sha)
+            .map(|leaf| leaf.sha.clone())
+            .collect();
+        if self.deleted_for_good.contains(id) {
+            let mut file = MemoryFile::new(id, "");
+            file.space = winner.file.space.clone();
+            marker = Some((state_digest(&file), file));
+            merged = versions
+                .iter()
+                .filter(|version| version.sha != winner.sha)
+                .map(|version| version.sha.clone())
+                .collect();
+            if winner.is_delete_marker() {
+                // What it named may still be on a computer that was away.
+                merged.extend(winner.parents().into_iter().map(String::from));
+                merged.sort();
+                merged.dedup();
+            }
+        }
         let meta = MemMeta {
             parent: Some(winner.sha.clone()),
-            merged: head
-                .leaves
-                .iter()
-                .filter(|leaf| leaf.sha != winner.sha)
-                .map(|leaf| leaf.sha.clone())
-                .collect(),
+            merged,
             author: Author {
                 member: self.settings.member_id.clone(),
                 kind: AuthorKind::Person,
                 agent: None,
             },
-            ts: now_ts(),
+            // A marker made again is no later delete: a restore since wins.
+            ts: if winner.is_delete_marker() {
+                winner.meta.ts.clone()
+            } else {
+                now_ts()
+            },
             deleted: true,
         };
-        self.write(id, &winner.file, &winner.digest, meta).await
+        match &marker {
+            Some((digest, file)) => self.write(id, file, digest, meta).await,
+            None => self.write(id, &winner.file, &winner.digest, meta).await,
+        }
+    }
+
+    /// Removes the versions of memory `id` that `marker` replaces. The
+    /// library is one person's, so every version in it is theirs.
+    async fn remove_replaced(&self, id: &str, marker: &Arc<MemVersion>, versions: &Versions) {
+        let replaced: HashSet<&str> = marker.parents().into_iter().collect();
+        let shas: Vec<String> = versions
+            .iter()
+            .filter(|version| version.meta.author.member == self.settings.member_id)
+            .filter(|version| replaced.contains(version.sha.as_str()))
+            .map(|version| version.sha.clone())
+            .collect();
+        if shas.is_empty() {
+            return;
+        }
+        let folder = self.folder.to_path_buf();
+        let member = self.settings.member_id.clone();
+        let memory = id.to_string();
+        let removed = tokio::task::spawn_blocking(move || {
+            version::remove_versions(&folder, &member, MEMORIES_DIR, &memory, &shas)
+        })
+        .await
+        .map_err(std::io::Error::other)
+        .and_then(|removed| removed);
+        if let Err(error) = removed {
+            log::warn!(
+                "[shared_space] versions of deleted memory {id} stay in the folder: {error}"
+            );
+        }
     }
 
     async fn write(

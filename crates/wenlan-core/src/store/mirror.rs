@@ -17,6 +17,7 @@
 //! Everything is written under `<data root>/files-mirror/`. The person's
 //! pages folder is only read (its `state.json` and file ids), never written.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Instant;
@@ -120,20 +121,27 @@ const COLLAPSE_FLOOR: usize = 20;
 /// database that came back empty or damaged must not empty the copy it
 /// could be rebuilt from. Pages and memories are compared apart, and only
 /// what the export writes a file for is counted, so many memories (or
-/// derived rows, which get no file) cannot hide lost pages.
+/// derived rows, which get no file) cannot hide lost pages. What the person
+/// deleted for good is not lost, and is not counted.
 pub async fn refuse_a_collapse(db: &MemoryDB, files: &Path) -> Result<(), WenlanError> {
     let Some(old) = crate::store::export::read_manifest(files) else {
         return Ok(());
     };
-    let listed = |types: &[&str]| {
+    let listed = |types: &[&str], deleted: &HashSet<String>| {
         old.files
             .iter()
-            .filter(|file| types.contains(&file.file_type.as_str()))
+            .filter(|file| types.contains(&file.file_type.as_str()) && !deleted.contains(&file.id))
             .count()
     };
     let (listed_pages, listed_memories) = (
-        listed(&["page", "archived_page"]),
-        listed(&["memory", "original"]),
+        listed(
+            &["page", "archived_page"],
+            &db.permanently_deleted_pages().await?,
+        ),
+        listed(
+            &["memory", "original"],
+            &db.permanently_deleted_memories().await?,
+        ),
     );
     if listed_pages < COLLAPSE_FLOOR && listed_memories < COLLAPSE_FLOOR {
         return Ok(());

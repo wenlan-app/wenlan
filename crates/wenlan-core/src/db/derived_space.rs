@@ -21,7 +21,7 @@
 use super::MemoryDB;
 use crate::shared_space;
 use crate::WenlanError;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use wenlan_types::WriteSpaceTarget;
 
@@ -33,6 +33,11 @@ pub struct SpaceFacts {
     /// shared through. `None` when the sharing settings could not be read:
     /// then nothing is known to be safe.
     shared: Option<BTreeMap<String, PathBuf>>,
+    /// Every Space that has a share folder or a team server, also one nobody
+    /// else has joined yet. `None` when the settings could not be read.
+    set_up_to_share: Option<BTreeSet<String>>,
+    /// Every page shared alone, by id. `None` as above.
+    pages_set_up_to_share: Option<BTreeSet<String>>,
     /// Repositories tied to a Space by `wenlan init` / `wenlan repo bind`:
     /// the repository's folder and the Space.
     bindings: Vec<(PathBuf, String)>,
@@ -66,6 +71,8 @@ impl SpaceFacts {
             .collect();
         Self {
             shared,
+            set_up_to_share: shared_space::spaces_set_up_to_share(settings).ok(),
+            pages_set_up_to_share: shared_space::pages_set_up_to_share(settings).ok(),
             bindings,
             spaces_file: spaces_file.map(Path::to_path_buf),
             home: home.map(Path::to_path_buf),
@@ -88,6 +95,8 @@ impl SpaceFacts {
     pub fn nothing_shared() -> Self {
         Self {
             shared: Some(BTreeMap::new()),
+            set_up_to_share: Some(BTreeSet::new()),
+            pages_set_up_to_share: Some(BTreeSet::new()),
             ..Self::default()
         }
     }
@@ -98,6 +107,38 @@ impl SpaceFacts {
         self.shared
             .as_ref()
             .map(|shared| shared.contains_key(space))
+    }
+
+    /// Whether the AI may put text or a title from `other` into a page in
+    /// `space`: always within one Space, otherwise only when nobody else
+    /// reads the page's Space or can come to: what is written stays in the
+    /// page, and whoever joins the share folder later reads it. A Space whose
+    /// sharing cannot be read counts as shared.
+    /// `page` is the page's id when it exists already. The people one page is
+    /// shared with were given that page only, so it takes nothing from another
+    /// page, also not from its own Space.
+    pub fn may_mix(&self, page: Option<&str>, space: Option<&str>, other: Option<&str>) -> bool {
+        let filed = |space: Option<&str>| {
+            crate::space_context::normalize_unfiled_space(space.map(str::to_string))
+        };
+        if page.is_some_and(|page| self.shared_alone(page)) {
+            return false;
+        }
+        let space = filed(space);
+        space == filed(other)
+            || space.is_none_or(|space| {
+                self.set_up_to_share
+                    .as_ref()
+                    .is_some_and(|spaces| !spaces.contains(&space))
+            })
+    }
+
+    /// Whether the page with this id is shared on its own; yes when the
+    /// sharing settings cannot be read.
+    pub fn shared_alone(&self, page: &str) -> bool {
+        self.pages_set_up_to_share
+            .as_ref()
+            .is_none_or(|pages| pages.contains(page))
     }
 
     /// Every folder the person tied to a Space: repository bindings and

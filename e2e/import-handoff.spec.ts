@@ -8,6 +8,7 @@
 // that those memories are searchable now, and points to Activity for the
 // background work that continues after the import.
 //
+import { openActivity } from "./helpers/primaryNavigation";
 import { expect, test, type Page } from "@playwright/test";
 import { collectBrowserErrors, installTauriMock } from "./tauriMock";
 
@@ -158,15 +159,9 @@ test("an import hands background work to Activity after returning to the workspa
   await installHandoffMock(page);
   await page.goto("/");
 
-  // The idle Activity rail stays neutral before the import begins.
-  const statusLine = page.getByTestId("activity-status");
-  await expect(statusLine).toHaveAccessibleName("Activity");
-  await expect(statusLine).not.toHaveAttribute("data-state");
-
-  // Account menu → Settings → Sources → Add source → Past AI chats → the
+  // Settings → Sources → Add source → Past AI chats → the
   // quick paste for tools whose memory is in their cloud.
-  await page.getByRole("button", { name: /account menu/i }).click();
-  await page.getByRole("menuitem", { name: "Settings" }).click();
+  await page.locator(".memory-sidebar").getByRole("button", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: "Sources", exact: true }).click();
   await page.getByRole("button", { name: /^Add (your first )?source/ }).first().click();
   await page.getByRole("button", { name: /^Past AI chats/ }).click();
@@ -230,20 +225,9 @@ test("an import hands background work to Activity after returning to the workspa
   await historyBack.click();
   await expect(page.getByRole("navigation", { name: "Primary navigation" })).toBeVisible();
 
-  // The sidebar's Activity status now reflects the background work handed off
-  // by this import. Its summary shows Pages only (no Memories row: the app has
-  // no Memories view anywhere else).
-  await expect(statusLine).toHaveAttribute("data-state", "organizing", { timeout: 15_000 });
-  await expect(statusLine).toHaveAccessibleName("Activity, Steeping");
-  await expect(page.getByTestId("activity-status-icon")).toHaveAttribute(
-    "data-icon-state",
-    "organizing",
-  );
-  await statusLine.click();
-  const popover = page.getByRole("dialog", { name: "Background activity" });
-  await expect(popover).toBeVisible();
-  await expect(popover.getByTestId("activity-asset-pages")).toBeVisible();
-  await expect(popover.getByTestId("activity-asset-memories")).toHaveCount(0);
+  // Activity shows the background work handed off by this import.
+  await openActivity(page);
+  await expect(page.getByTestId("activity-now-running")).toBeVisible({ timeout: 15_000 });
 
   expect(errors.pageErrors).toEqual([]);
   expect(errors.consoleErrors).toEqual([]);

@@ -492,9 +492,25 @@ fn launch_scope_pins_one_space_or_asks_for_the_whole_library() {
         mcp_scope_env(&pinned),
         [
             ("WENLAN_SPACE", "review".to_string()),
+            ("WENLAN_SPACE_ID", "unbound".to_string()),
             ("WENLAN_DEFAULT_SPACE", String::new()),
         ]
     );
+
+    // The id is kept from the first start until the person allows a Space again.
+    let (dir, store, _) = configured();
+    let on = store.load().unwrap().unwrap();
+    store.bind_space_id(on.revision(), "id-one").unwrap();
+    let bound = store.bind_space_id(on.revision(), "id-two").unwrap();
+    assert_eq!(mcp_scope_env(&bound)[1].1, "id-one");
+    // An app of 0.24.0 refuses a profile with a field it does not know.
+    let saved = std::fs::read(dir.path().join("relay/connection.dat")).unwrap();
+    assert!(!String::from_utf8_lossy(&saved).contains("space_id"));
+    let again = store.load().unwrap().unwrap();
+    assert_eq!(again.space_id(), Some("id-one"));
+    let off = store.disable(again.revision()).unwrap();
+    assert_eq!(store.enable(off.revision()).unwrap().space_id(), None);
+    assert_eq!(store.load().unwrap().unwrap().space_id(), None);
 
     let (_dir, _store, whole) = whole_library();
     let args = mcp_args("http://127.0.0.1:17917", 18080, &whole);
@@ -508,6 +524,7 @@ fn launch_scope_pins_one_space_or_asks_for_the_whole_library() {
         mcp_scope_env(&whole),
         [
             ("WENLAN_SPACE", String::new()),
+            ("WENLAN_SPACE_ID", String::new()),
             ("WENLAN_DEFAULT_SPACE", String::new()),
         ]
     );

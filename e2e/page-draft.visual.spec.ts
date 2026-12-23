@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
+import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { expect, test, type Page } from "@playwright/test";
@@ -16,16 +17,8 @@ async function settle(page: Page): Promise<void> {
   await expect(page.locator("main")).toBeVisible();
 }
 
-async function openPrimaryDestination(
-  page: Page,
-  destination: "Docs" | "Spaces",
-): Promise<void> {
-  const navigation = page.getByRole("navigation", { name: "Primary navigation" });
-  const sidebar = page.locator('aside[aria-label="Primary navigation"]');
-  if (await sidebar.getAttribute("aria-hidden") === "true") {
-    await page.getByTitle("Show sidebar").click();
-  }
-  await navigation.getByRole("button", { name: destination, exact: true }).click();
+async function openDestination(page: Page, destination: "Docs" | "Spaces"): Promise<void> {
+  await openPrimaryDestination(page, destination);
   if (destination === "Docs") await expect(page.locator(".wiki-workspace")).toBeVisible();
   else await expect(page.getByRole("heading", { level: 1, name: destination })).toBeAttached();
 }
@@ -58,7 +51,7 @@ test("captures direct Page authoring from the tab action and Space detail", asyn
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.goto("/");
 
-  await openPrimaryDestination(page, "Docs");
+  await openDestination(page, "Docs");
   await settle(page);
   const newPageMetrics = await controlMetrics(page, "New page");
   await page.screenshot({
@@ -79,7 +72,7 @@ test("captures direct Page authoring from the tab action and Space detail", asyn
   await page.getByRole("button", { name: "Back", exact: true }).click();
   expect(runtime.calls().filter((call) => call.command === "create_page_draft")).toEqual([]);
 
-  await openPrimaryDestination(page, "Spaces");
+  await openDestination(page, "Spaces");
   await settle(page);
   const newSpaceMetrics = await controlMetrics(page, "New");
   expect(newPageMetrics.height).toBeGreaterThanOrEqual(32);
@@ -100,7 +93,7 @@ test("captures direct Page authoring from the tab action and Space detail", asyn
     fullPage: false,
   });
 
-  await page.getByRole("button", { name: "New page", exact: true }).click();
+  await page.getByRole("main").getByRole("button", { name: "New page", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Title", exact: true })).toBeVisible();
   const spaceDraftForm = page.getByRole("region", { name: "New page", exact: true });
   await expect(spaceDraftForm.getByRole("combobox")).toHaveCount(0);
@@ -128,13 +121,13 @@ test("keeps the editor axis stable on wide screens and title conflicts readable 
   });
   await page.setViewportSize({ width: 1920, height: 900 });
   await page.goto("/");
-  await openPrimaryDestination(page, "Spaces");
+  await openDestination(page, "Spaces");
   await page
     .getByTestId("space-row-space-wenlan")
     .getByRole("button", { name: "Wenlan", exact: true })
     .click();
   await expect(page.getByRole("heading", { level: 1, name: "Wenlan" })).toBeVisible();
-  await page.getByRole("button", { name: "New page", exact: true }).click();
+  await page.getByRole("main").getByRole("button", { name: "New page", exact: true }).click();
   await expect(page.getByRole("region", { name: "New page", exact: true })).toBeVisible();
   const draftContentEdge = await page.locator(".page-draft-editor").evaluate((element) => {
     const rect = element.getBoundingClientRect();

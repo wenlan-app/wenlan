@@ -198,7 +198,7 @@ test("UX-HOME-8: a refresh reopens the screen, the page and the tabs this browse
  await page.getByRole("tab",{name:"Fixture architecture",exact:true}).click();
  await refresh();await sameTabs("Fixture architecture");
  // Settings comes back, with the tabs beside it.
- await page.locator(".identity-menu-trigger").click();await page.getByRole("menuitem",{name:"Settings",exact:true}).click();const settingsHeading=page.locator("main h1").first();await expect(settingsHeading).toBeVisible();const settingsTitle=await settingsHeading.textContent();
+ await page.locator(".memory-sidebar").getByRole("button",{name:"Settings",exact:true}).click();const settingsHeading=page.locator("main h1").first();await expect(settingsHeading).toBeVisible();const settingsTitle=await settingsHeading.textContent();
  await refresh();await expect(page.locator("main h1").first()).toHaveText(settingsTitle!);
  // A new page being written: the same draft, not the page read last (the 2026-12-12 report).
  await page.getByRole("button",{name:"Back",exact:true}).click();await expect(tabs).toHaveCount(2);

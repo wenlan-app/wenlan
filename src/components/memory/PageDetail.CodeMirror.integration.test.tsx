@@ -422,6 +422,8 @@ describe("PageDetail with the real MarkdownEditor and CodeMirror", () => {
   });
 
   it("keeps the page line when the title is the document's own first heading", async () => {
+    // Earlier tests here open the same page: start with no recorded visit.
+    localStorage.clear();
     tauriMocks.getPage.mockResolvedValue({ ...PAGE, content: `# ${PAGE.title}\n\nBody copy.\n` });
     tauriMocks.getPageRevisions.mockResolvedValue({
       page_id: PAGE.id, current_version: PAGE.version, user_edited: false, stale_reason: null, entries: [],

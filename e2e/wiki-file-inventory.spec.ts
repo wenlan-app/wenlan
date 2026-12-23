@@ -25,9 +25,8 @@ for (const locale of ["en"] as const) for (const width of [1280,375]) {
   await list.getByRole("button",{name:/Fixture architecture$/}).click();
   const editor=page.locator(".cm-content[contenteditable=true]");
   await expect(editor).toContainText("Fixture architecture");
-  // The open page lights its section on the left (the wide window shows
-  // the left side); the left side lists no pages.
-  if(width===1280) await expect(page.locator(".notes-rail-nav").getByRole("button",{name:"Docs",exact:true})).toHaveAttribute("aria-current","page");
+  // The open page lights its own row under Recent (the wide window shows the left side).
+  if(width===1280) await expect(page.locator('.notes-rail-nav [aria-current="page"]')).toHaveText(/Fixture architecture/);
   await expect(page.locator(".notes-rail-nav .notes-inventory-page")).toHaveCount(0);
   await page.locator(".workspace-history-navigation").getByRole("button",{name:copy.back,exact:true}).click();
   // Back returns to the folder the page was opened from.
@@ -92,9 +91,9 @@ test("an existing folder-and-Space draft survives reload, then auto-finalizes an
  await expect(dialog).toBeHidden();
  await expect(page.locator(".cm-content[contenteditable=true]")).toContainText("Updated content survives reload and move.");
  await expect(page.locator(".page-detail")).toBeVisible();
- // The moved page is still the open one: its tab is selected and its section lit.
+ // The moved page is still the open one: its tab is selected and one sidebar row is lit.
  await expect(page.getByRole("tab",{name:"Folder draft after reload",exact:true})).toHaveAttribute("aria-selected","true");
- await expect(page.locator(".notes-rail-nav").getByRole("button",{name:"Docs",exact:true})).toHaveAttribute("aria-current","page");
+ await expect(page.locator('.notes-rail-nav [aria-current="page"]')).toHaveCount(1);
  const moves=runtime.calls().filter(call=>call.command==="page_move");
  expect(moves).toHaveLength(2);
  expect(moves[0].args).toMatchObject({id:draftId,folderPath:"Reading"});

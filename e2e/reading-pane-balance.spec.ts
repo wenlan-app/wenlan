@@ -87,7 +87,7 @@ for (const cfg of [
     await balancedStart(".source-document-page > .reading-document-frame");
     await capture("source-info-closed");
 
-    await openPrimaryDestination(page, t.sidebar.pages, t.sidebar.more);
+    await openPrimaryDestination(page, t.sidebar.pages);
     await openWikiNote(page, "Fixture architecture");
     await expect(page.locator(".page-detail .cm-content")).toBeVisible();
     await readable(".page-detail-document", ".note-group-content");

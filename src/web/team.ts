@@ -8,6 +8,10 @@
 import { isWebBuild } from "./runtime";
 import { forgetCurrentView } from "../lib/currentView";
 import { experimentShown } from "../lib/experiments";
+import { forgetPagesShown } from "../lib/lastLooked";
+import { RECENT_PAGES_STORAGE_KEY } from "../lib/recentPages";
+import { RECENT_PLACES_STORAGE_KEY } from "../lib/recentPlaces";
+import { RECENT_SPACES_STORAGE_KEY } from "../lib/recentSpaces";
 
 export const TEAM_KEY_STORAGE = "wenlan.team.key";
 export const TEAM_GATE_PREFIX = "/team/v1/app";
@@ -33,6 +37,20 @@ export function readTeamKey(): string | null {
   }
 }
 
+/** The next person in this browser sees neither this one's screen nor what
+ *  they opened. */
+function forgetWhatWasOpened(): void {
+  forgetCurrentView();
+  forgetPagesShown();
+  try {
+    for (const key of [RECENT_PAGES_STORAGE_KEY, RECENT_PLACES_STORAGE_KEY, RECENT_SPACES_STORAGE_KEY]) {
+      window.localStorage.removeItem(key);
+    }
+  } catch {
+    // Storage blocked: nothing was kept.
+  }
+}
+
 /** Forgets the key in this browser and goes back to the empty `/app`. */
 export function forgetTeamKey(): void {
   try {
@@ -40,8 +58,7 @@ export function forgetTeamKey(): void {
   } catch {
     // Nothing stored, or storage blocked: either way nothing is kept.
   }
-  // The next person in this tab does not open on this one's screen.
-  forgetCurrentView();
+  forgetWhatWasOpened();
   window.location.assign("/app");
 }
 
@@ -205,7 +222,7 @@ async function endSessions(path: string): Promise<void> {
     // Offline: the cookie stays, and the reload below shows the truth.
   }
   resetTeamMe();
-  forgetCurrentView();
+  forgetWhatWasOpened();
   window.location.assign("/app");
 }
 

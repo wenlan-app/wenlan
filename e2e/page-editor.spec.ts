@@ -380,7 +380,7 @@ test("flushes the newest draft before sidebar navigation leaves the page", async
   // Read at once: a navigate-first-then-save bug still has the delayed write
   // in flight here and would show version 7.
   expect(await storedPage(page)).toMatchObject({ content: draft, version: 8 });
-  await expect(page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Docs", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Pages", exact: true })).toHaveAttribute("aria-current", "page");
   expect(updateCalls(controller)).toHaveLength(1);
   expect(updateCalls(controller)[0]).toMatchObject({
     content: draft,

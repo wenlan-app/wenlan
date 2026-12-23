@@ -13,6 +13,7 @@ const ROUTES: &[(Method, &str)] = &[
     (Method::Get, "/api/retrievals/recent"),
     (Method::Get, "/api/activities"),
     (Method::Get, "/api/tags"),
+    (Method::Get, "/api/memory/rejections"),
 ];
 
 async fn json_body(response: Response<Body>) -> (StatusCode, Value) {
@@ -31,6 +32,7 @@ pub async fn unknown_selectors_are_rejected() {
         "/api/retrievals/recent?limit=1",
         "/api/activities?limit=1",
         "/api/tags",
+        "/api/memory/rejections?limit=1",
     ] {
         let response = fixture
             .send(HttpMethod::GET, uri, None, Some("missing-space"))
@@ -215,6 +217,51 @@ pub async fn projections_exclude_cross_scope_and_orphan_owners() {
         );
     }
 
+    // Rejected captures: a stored one shows where its memory is, a refused one
+    // where it was meant to go, and one with no known Space only unlimited.
+    for (id, memory, space) in [
+        ("rej-work", Some("work-event"), Some("personal")),
+        ("rej-personal", Some("personal-event"), Some("personal")),
+        ("rej-refused-work", None, Some("work")),
+        ("rej-gone-space", None, Some("no-such-space")),
+        ("rej-unfiled", None, None),
+    ] {
+        fixture
+            .db
+            .log_rejection(id, id, None, "too_short", None, None, None, memory, space)
+            .await
+            .unwrap();
+    }
+    for (space, expected) in [
+        (Some("work"), vec!["rej-refused-work", "rej-work"]),
+        (Some("uncategorized"), vec!["rej-unfiled"]),
+        (
+            None,
+            vec![
+                "rej-gone-space",
+                "rej-personal",
+                "rej-refused-work",
+                "rej-unfiled",
+                "rej-work",
+            ],
+        ),
+    ] {
+        let (_, body) = json_body(
+            fixture
+                .send(HttpMethod::GET, "/api/memory/rejections", None, space)
+                .await,
+        )
+        .await;
+        let mut ids: Vec<&str> = body
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| row["id"].as_str().unwrap())
+            .collect();
+        ids.sort_unstable();
+        assert_eq!(ids, expected, "{space:?}");
+    }
+
     let (status, tags) = json_body(
         fixture
             .send(HttpMethod::GET, "/api/tags", None, Some("work"))
@@ -315,7 +362,7 @@ pub async fn event_scope_is_applied_before_limit() {
 }
 
 pub fn registry_matches_completed_contracts() {
-    assert_eq!(ROUTES.len(), 4);
+    assert_eq!(ROUTES.len(), 5);
     for (method, path) in ROUTES {
         let actual = route(*method, path).expect("cataloged derived route");
         assert_eq!(

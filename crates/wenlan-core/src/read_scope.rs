@@ -19,6 +19,16 @@ impl ReadScope {
             }
         }
     }
+
+    /// The value a stored row's Space column holds for this scope, or `None`
+    /// for a caller with no limit.
+    pub fn stored_space(&self) -> Option<&str> {
+        match self {
+            Self::Global => None,
+            Self::Space(space) => Some(space),
+            Self::Uncategorized => Some(crate::db::UNFILED_SPACE_ID),
+        }
+    }
 }
 
 #[derive(Debug, thiserror::Error)]

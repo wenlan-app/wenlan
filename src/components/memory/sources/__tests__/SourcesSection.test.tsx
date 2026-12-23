@@ -238,7 +238,7 @@ describe("SourcesSection", () => {
       vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(status({ undecided: true, ready: false }));
       const second = render(<SourcesSection />, { wrapper });
       row = await screen.findByTestId("sources-ai-memory-row");
-      expect(row).toHaveTextContent("Waiting for background AI · choose an AI in Settings");
+      expect(row).toHaveTextContent("Waiting for background AI · turn it on and add or update Claude Code, or choose Anthropic as the synthesis model in Settings");
       expect(within(row).queryByRole("button", { name: /Turn on|Start/ })).not.toBeInTheDocument();
       second.unmount();
 
@@ -277,7 +277,7 @@ describe("SourcesSection", () => {
       vi.mocked(tauri.getAiMemoryImport).mockResolvedValue(status({ on: false, ready: false }));
       render(<SourcesSection />, { wrapper });
       row = await screen.findByTestId("sources-ai-memory-row");
-      expect(row).toHaveTextContent("Off · choose an AI in Settings first");
+      expect(row).toHaveTextContent("Off · to read them, turn on background AI and add or update Claude Code, or choose Anthropic as the synthesis model in Settings");
       expect(within(row).queryByRole("button")).not.toBeInTheDocument();
     });
 

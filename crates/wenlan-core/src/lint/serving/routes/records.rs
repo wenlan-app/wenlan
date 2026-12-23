@@ -26,7 +26,7 @@ pub(super) const ROUTES: &[SensitiveReadRoute] = &[
     row!(Get,"/api/activity","background_work_counts",NoSelector,UnauthenticatedLocal,Global,NoGate,NotApplicable,AggregateOnly),
     row!(Get,"/api/memory/{source_id}/enrichment-status","memory_detail",HeaderOnly,UnauthenticatedLocal,MemorySpace,SingleId404,Rejected,Forbidden),
     row!(Get,"/api/memory/{id}/revisions","memory_revisions",HeaderOnly,UnauthenticatedLocal,MemorySpace,SingleId404,Rejected,Forbidden),
-    row!(Get,"/api/memory/rejections","memory_rejections",NoSelector,UnauthenticatedLocal,Global,NoGate,NotApplicable,GlobalRead),
+    row!(Get,"/api/memory/rejections","memory_rejections",HeaderOnly,UnauthenticatedLocal,MemorySpace,NoGate,Rejected,Forbidden),
     row!(Get,"/api/refinery/queue","refinement_queue",QueryThenHeader,UnauthenticatedLocal,MemorySpace,BatchFiltered,Rejected,MixedRowsAndAggregates),
     row!(Get,"/api/indexed-files","indexed_files",HeaderOnly,UnauthenticatedLocal,MemorySpace,NoGate,Rejected,Forbidden),
     row!(Get,"/api/chunks/{source_id}","document_chunks",HeaderOnly,UnauthenticatedLocal,MemorySpace,SingleId404,Rejected,Forbidden),

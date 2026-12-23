@@ -265,6 +265,7 @@ fn hosted_pass_and_review_database_calls_match_the_guarded_inventory() {
             "list_pages_by_space",
             "list_pages_by_space",
             "get_page",
+            "permanently_deleted_pages",
             "personal_rule_page_ids",
             "shared_folder_pages",
             "shared_folder_pages",

@@ -157,6 +157,9 @@ export function PrimaryNavigation({
   const recent = compact ? [] : newSidebar
     ? recentPages.filter(page => (page.kind ?? "page") === "page" && !pinnedPages.some(pin => pin.id === page.id)).slice(0, 3)
     : recentPages.slice(0, SIDEBAR_RECENT_LISTED);
+  // An open page lights its own row; with no row on screen, its section stays lit.
+  const openPageListed = newSidebar && !compact
+    && [...recent, ...(starredOpen ? pinnedPages : [])].some(page => page.id === activePinnedPageId);
   const sectionLabel: Record<PageSection | "spaces", string> = { docs: labels.pages, skills: labels.skills, rules: labels.rules, spaces: labels.spaces };
   const sectionIcon: Record<PageSection | "spaces", ReactNode> = {
     docs: pageIcon,
@@ -176,7 +179,7 @@ export function PrimaryNavigation({
   return (
     <nav aria-label={labels.navigation} className={`notes-rail-nav${newSidebar ? " notes-rail-nav--new" : ""}${compact ? " notes-rail-nav--icons" : " notes-rail-nav--labels"}`}>
       {destinations.map((destination) => (
-        <NavButton active={active === destination.key && !(newSidebar && activePinnedPageId)}
+        <NavButton active={active === destination.key && !openPageListed}
           compact={compact} icon={destination.icon} key={destination.key} label={destination.label} onClick={destination.onClick} />
       ))}
       {onOpenPinnedPage && (!newSidebar || !compact) && pinnedPages.length > 0 && (

@@ -99,7 +99,7 @@ describe("Sidebar workspace", () => {
     render(<QueryClientProvider client={client}><ScopeProvider value={scope}><Sidebar newSidebar mode="labels" hidden={false} onEntityClick={vi.fn()} onCreatePage={vi.fn()} /></ScopeProvider></QueryClientProvider>);
 
     expect(screen.getByRole("button", { name: "New page" })).toBeDisabled();
-    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load your team's pages.");
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load your pages.");
     await userEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(retry).toHaveBeenCalledOnce();
   });
@@ -134,6 +134,7 @@ describe("Sidebar workspace", () => {
   });
 
   it("shows a retry on missing team data and retains lists after a failed refetch", async () => {
+    setExperiment("new-sidebar", false);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     let fail = true;
     vi.mocked(invoke).mockImplementation(async command => {
@@ -277,11 +278,12 @@ describe("Sidebar workspace", () => {
       if (command === "rules_setup_status") return { enabled: false };
       return undefined;
     });
-    renderSidebar({ newSidebar: true, activeSpaceId: "Shared", onNavigateActivity: vi.fn(), onNavigateSpaces: openSpaces, onNavigateSettings: vi.fn() });
+    renderSidebar({ newSidebar: true, activeNavigation: "spaces", activeSpaceId: "Shared", onNavigateActivity: vi.fn(), onNavigateSpaces: openSpaces, onNavigateSettings: vi.fn() });
     const more = await screen.findByRole("button", { name: "More (2)" });
     expect(screen.getByTitle("Shared")).toBeVisible();
     expect(screen.getByTitle("Shared")).toHaveAttribute("aria-current", "page");
     expect(screen.getByTitle("Shared")).toHaveAttribute("data-active", "true");
+    expect(more).not.toHaveAttribute("aria-current");
     expect(screen.getByRole("button", { name: "Pages" })).toBeVisible();
     expect(screen.getByRole("button", { name: "Skills" })).toBeVisible();
     expect(screen.getAllByRole("button").pop()).toBe(screen.getByRole("button", { name: "Settings" }));
@@ -295,8 +297,9 @@ describe("Sidebar workspace", () => {
       if (command === "list_spaces") return [{ id: "1", name: "First" }, { id: "2", name: "Second" }];
       return undefined;
     });
-    renderSidebar({ newSidebar: true });
-    expect(await screen.findByRole("button", { name: "More (2)" })).toBeVisible();
+    // An open Space with no row of its own is marked on the last row.
+    renderSidebar({ newSidebar: true, activeNavigation: "spaces", activeSpaceId: "2" });
+    expect(await screen.findByRole("button", { name: "More (2)" })).toHaveAttribute("aria-current", "page");
     expect(screen.queryByTitle("First")).toBeNull();
     expect(calls.mock.calls.map(([command]) => command).filter(command =>
       ["rules_setup_status", "rules_setup_personal_overview", "rules_setup_held_skills"].includes(command))).toEqual([]);

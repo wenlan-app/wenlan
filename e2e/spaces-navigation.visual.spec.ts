@@ -52,7 +52,7 @@ async function assertRedesignedSurface(page: Page, name: string): Promise<boolea
   expect(overflow.main).toBeLessThanOrEqual(1);
   if (wikiLibrary) {
     const reading=page.locator(".wiki-workspace-reading");
-    await expect(reading.getByRole("heading", { level: 1, name: "Docs", exact: true })).toBeVisible();
+    await expect(reading.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
     await expect(reading.locator(".asset-card, .wiki-table, .wiki-folder-lenses")).toHaveCount(0);
     // Docs lists its pages once, in the main area, never as a second list.
     await expect(reading.locator(".section-list")).toHaveCount(1);
@@ -162,7 +162,6 @@ async function assertRedesignedSurface(page: Page, name: string): Promise<boolea
     if (await sidebar.getAttribute("aria-hidden") === "false") {
       const navigation = page.getByRole("navigation", { name: "Primary navigation" });
       await expect(navigation.locator('[aria-current="page"]')).toHaveCount(1);
-      await expect(navigation.getByRole("button", { name: "Spaces", exact: true })).toHaveAttribute("aria-current", "page");
       const navFonts = await navigation.getByRole("button").evaluateAll((nodes) => nodes.map((node) => Number.parseFloat(getComputedStyle(node).fontSize)));
       for (const font of navFonts) expect(font, "shared navigation must remain readable").toBeGreaterThanOrEqual(13);
     }
@@ -225,15 +224,15 @@ async function openSidebar(page: Page): Promise<void> {
 
 async function openSpaces(page: Page): Promise<void> {
   await openSidebar(page);
-  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Spaces", exact: true }).click();
+  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Spaces" })).toBeVisible();
   await expect(page.locator(".spaces-overview-header")).toBeVisible();
 }
 
 async function openWiki(page: Page): Promise<void> {
   await openSidebar(page);
-  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Docs", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Docs", exact: true })).toBeVisible();
+  await page.getByRole("navigation", { name: "Primary navigation" }).getByRole("button", { name: "Pages", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
 }
 
 async function captureFourSurfaces(page: Page, label: string): Promise<void> {

@@ -5,7 +5,7 @@ import { SettingRow } from "../primitives";
 import { SettingsGroup } from "../SettingsView";
 
 /**
- * Screens still being tried, each off until turned on. A tab of its own, so
+ * Screens still being tried. A tab of its own, so
  * a switch that reshapes Home is found by name instead of at the bottom of
  * General. Turning one off hides a screen; the background runs either way.
  */

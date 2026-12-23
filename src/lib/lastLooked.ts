@@ -40,3 +40,18 @@ export function markPageShown(side: string, id: string, version: number): void {
     // Storage is a convenience; the viewed content remains usable without it.
   }
 }
+
+/** Forgets every page's record, for the next person in this browser. */
+export function forgetPagesShown(): void {
+  try {
+    const storage = globalThis.localStorage;
+    // Read every key first: removing one moves the others' places.
+    const keys = Array.from({ length: storage.length }, (_, index) => storage.key(index));
+    for (const key of keys) {
+      if (key?.startsWith(LAST_LOOKED_STORAGE_PREFIX)) storage.removeItem(key);
+    }
+    listeners.forEach((listener) => listener());
+  } catch {
+    // Storage blocked: nothing was kept.
+  }
+}

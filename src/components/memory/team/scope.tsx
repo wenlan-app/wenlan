@@ -119,9 +119,9 @@ export function ScopeBlockedNotice({ scope }: { readonly scope: ScopeState }) {
   const { t } = useTranslation();
   if (!scopeBlocked(scope) || !scope.teamData) return null;
   if (scope.teamData.error) {
-    return <p role="alert">{t("sidebar.scopeLoadFailed")} <button type="button" onClick={scope.teamData.retry}>{t("sidebar.retry")}</button></p>;
+    return <p className="scope-notice" role="alert">{t("sidebar.scopeLoadFailed")} <button type="button" onClick={scope.teamData.retry}>{t("sidebar.retry")}</button></p>;
   }
-  return <p role="status">{t("sidebar.loadingSpaces")}</p>;
+  return <p className="scope-notice" role="status">{t("sidebar.loadingSpaces")}</p>;
 }
 
 /** The old browser sidebar has no switch and shows every Space. The new

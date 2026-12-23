@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Which conversations search may read the words of (UX-FIND-1).
 
-use std::collections::HashSet;
+use std::collections::HashMap;
 
 use super::sessions::SESSION_COLUMNS;
 use super::{MemoryDB, UNFILED_SPACE_ID};
@@ -137,20 +137,20 @@ impl MemoryDB {
             found
         };
         if !matches!(scope, ReadScope::Global) && found.iter().any(|c| c.thing.is_some()) {
-            let visible: HashSet<String> = self
+            // Under the name this caller may read, too.
+            let visible: HashMap<String, Option<String>> = self
                 .list_things(scope, None)
                 .await?
                 .into_iter()
-                .map(|t| t.id)
+                .map(|t| (t.id, t.title))
                 .collect();
             for conversation in &mut found {
-                if conversation
-                    .thing
-                    .as_ref()
-                    .is_some_and(|t| !visible.contains(&t.id))
-                {
-                    conversation.thing = None;
-                }
+                conversation.thing = conversation.thing.take().and_then(|thing| {
+                    visible.get(&thing.id).map(|title| ThingRef {
+                        id: thing.id,
+                        title: title.clone(),
+                    })
+                });
             }
         }
         Ok(found)

@@ -250,6 +250,7 @@ impl Member {
             role: self.role,
             admin: self.is_admin(),
             sign_in: self.sign_in(),
+            library_access: self.library_access(),
         }
     }
 
@@ -384,6 +385,10 @@ pub struct TeamFile {
     /// from the app (`WENLAN_TEAM_ADDR` wins over it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub listen: Option<String>,
+    /// The port it last listened on, kept while the team is stopped so that
+    /// starting it again reaches the same members.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_port: Option<u16>,
     /// The address put in invite links.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
@@ -402,6 +407,7 @@ impl Default for TeamFile {
             members: Vec::new(),
             everyone: BTreeMap::new(),
             listen: None,
+            last_port: None,
             url: None,
         }
     }
@@ -585,13 +591,20 @@ pub fn rename_team(path: &Path, name: &str) -> Result<TeamInfo, WenlanError> {
 /// address put in invite links.
 pub fn set_listen(path: &Path, listen: Option<&str>, url: Option<&str>) -> Result<(), WenlanError> {
     let listen = listen.map(str::trim).filter(|addr| !addr.is_empty());
-    if let Some(addr) = listen {
-        addr.parse::<std::net::SocketAddr>().map_err(|_| {
-            WenlanError::Validation(format!("{addr:?} is not an address to listen on"))
-        })?;
-    }
+    let port = listen
+        .map(|addr| {
+            addr.parse::<std::net::SocketAddr>()
+                .map(|addr| addr.port())
+                .map_err(|_| {
+                    WenlanError::Validation(format!("{addr:?} is not an address to listen on"))
+                })
+        })
+        .transpose()?;
     change_team(path, |file| {
         file.listen = listen.map(str::to_string);
+        if port.is_some() {
+            file.last_port = port;
+        }
         if let Some(url) = url.map(str::trim).filter(|url| !url.is_empty()) {
             file.url = Some(url.trim_end_matches('/').to_string());
         }
@@ -713,6 +726,37 @@ pub fn forget_space_access(path: &Path, space: &str) -> Result<(), WenlanError> 
         }
         Ok(())
     })
+}
+
+/// The Space `space`, hosted in `folder`, is deleted or taken off the team:
+/// everyone's access to it ends, and its pages leave the team library.
+pub fn end_hosted_space(path: &Path, space: &str, folder: &Path) -> Result<(), WenlanError> {
+    forget_space_access(path, space)?;
+    crate::team_library::Library::new(path.to_owned(), false)
+        .end_hosted_space(folder)
+        .map_err(|error| match error {
+            crate::team_library::LibraryError::Storage(error) => error,
+            other => WenlanError::Generic(other.to_string()),
+        })
+}
+
+/// Whether the team already uses `to`, in any letter case, for a Space other
+/// than `from`: a team library Space, or access given to anyone.
+pub fn space_name_in_use(path: &Path, from: &str, to: &str) -> Result<bool, WenlanError> {
+    let file = read_team(path)?;
+    let wanted = to.trim().to_lowercase();
+    let taken = |name: &str| name != from.trim() && name.to_lowercase() == wanted;
+    let paused = paused_spaces(&path.with_file_name(shared_space::SETTINGS_FILE))?;
+    Ok(paused.iter().any(|(name, _)| taken(name))
+        || file.everyone.keys().any(|name| taken(name))
+        || file
+            .members
+            .iter()
+            .filter(|member| member.is_active())
+            .any(|member| member.spaces.keys().any(|name| taken(name)))
+        || crate::team_library::groups_in(path, &file)?
+            .iter()
+            .any(|group| taken(&group.name)))
 }
 
 /// Moves every access to the Space `from` (everyone's and each member's)
@@ -857,12 +901,16 @@ fn find_mut<'a>(file: &'a mut TeamFile, id: &str) -> Result<&'a mut Member, Wenl
         .ok_or_else(|| WenlanError::NotFound(format!("member {id}")))
 }
 
-/// Renames a member or changes their Spaces.
+/// Renames a member or changes their Spaces. With `only_these`, `spaces` is
+/// all they can use, as for a guest invited with only those: everything open
+/// to the team ends for them ([`set_library_access`] gives it back). Refused
+/// for an admin, who works across the whole team.
 pub fn update_member(
     path: &Path,
     id: &str,
     name: Option<&str>,
     spaces: Option<&[TeamSpaceAccess]>,
+    only_these: bool,
 ) -> Result<Member, WenlanError> {
     let name = name.map(clean_name).transpose()?;
     change_team(path, |file| {
@@ -870,17 +918,30 @@ pub fn update_member(
         if !member.is_active() {
             return Err(WenlanError::Validation(format!("member {id} was removed")));
         }
+        let limit = only_these && spaces.is_some() && member.role != TeamRole::Owner;
+        if limit && member.is_admin() {
+            return Err(WenlanError::Validation(format!(
+                "{0} is an admin, and an admin works across the whole team. Take admin away first (`wenlan team role \"{0}\" member`), then choose their Spaces.",
+                member.name
+            )));
+        }
         if let Some(name) = name {
             member.name = name;
         }
         if let Some(spaces) = spaces {
             member.spaces = access_map(spaces);
+            if limit {
+                member.library_access = None;
+                member.space_only = true;
+            }
         }
         Ok(member.clone())
     })
 }
 
 /// Changes an active member's team-wide grant. Space grants are independent.
+/// Giving it to a guest limited to some Spaces makes them a member of the
+/// whole team.
 pub fn set_library_access(
     path: &Path,
     actor: &str,
@@ -892,12 +953,15 @@ pub fn set_library_access(
             return Err(WenlanError::Validation("Team owner required".into()));
         }
         let member = find_active(file, id)?;
-        if member.role == TeamRole::Owner || member.space_only {
+        if member.role == TeamRole::Owner {
             return Err(WenlanError::Validation(
-                "The owner and Space-only guests have fixed team access".into(),
+                "The owner has fixed team access".into(),
             ));
         }
         member.library_access = access;
+        if access.is_some() {
+            member.space_only = false;
+        }
         Ok(())
     })
 }
@@ -1055,8 +1119,8 @@ pub fn set_admin(path: &Path, id: &str, admin: bool) -> Result<Member, WenlanErr
                 member.name
             )));
         }
-        // A guest given only some Spaces has fixed team access, as for the
-        // team-wide grant ([`set_library_access`]).
+        // A guest given only some Spaces is not on the whole team until
+        // they are given team-wide access ([`set_library_access`]).
         if admin && member.space_only {
             return Err(WenlanError::Validation(format!(
                 "{} is a guest with only some Spaces. Only a member of the whole team can be an admin.",
@@ -1561,12 +1625,27 @@ pub fn authenticate(path: &Path, key: &str) -> Result<Option<Authenticated>, Wen
 
 // ===== Hosted Spaces =====
 
-/// The Spaces this Wenlan hosts for the team, with their folders.
+/// The Spaces this Wenlan hosts for the team, with their folders. One that is
+/// paused ([`shared_space::hosted_share_pause`]) is left out.
 pub fn hosted_spaces(settings_path: &Path) -> Result<Vec<(String, PathBuf)>, WenlanError> {
+    hosted_shares(settings_path, false)
+}
+
+/// The hosted Spaces that are paused, with their folders.
+pub fn paused_spaces(settings_path: &Path) -> Result<Vec<(String, PathBuf)>, WenlanError> {
+    hosted_shares(settings_path, true)
+}
+
+fn hosted_shares(
+    settings_path: &Path,
+    paused: bool,
+) -> Result<Vec<(String, PathBuf)>, WenlanError> {
     Ok(shared_space::shares_at(settings_path)?
         .into_iter()
         .filter_map(|(scope, settings)| match scope {
-            Scope::Space(name) if settings.hosted => Some((name, PathBuf::from(settings.folder))),
+            Scope::Space(name) if settings.hosted && settings.paused == paused => {
+                Some((name, PathBuf::from(settings.folder)))
+            }
             _ => None,
         })
         .collect())

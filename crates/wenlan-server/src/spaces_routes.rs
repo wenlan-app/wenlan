@@ -141,6 +141,8 @@ pub async fn handle_create_space(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
+    // A share left behind by an earlier Space of this name is not this one's.
+    end_leftover_shares(&db, req.name.trim()).await?;
     let space = db
         .create_space(&req.name, req.description.as_deref(), false)
         .await
@@ -149,11 +151,15 @@ pub async fn handle_create_space(
 }
 
 pub async fn handle_update_space(
+    headers: axum::http::HeaderMap,
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(name): Path<String>,
     Json(req): Json<UpdateSpaceRequest>,
 ) -> Result<Json<wenlan_core::db::Space>, ServerError> {
     let new_name = req.new_name.as_deref().unwrap_or(&name);
+    if new_name.trim() != name {
+        crate::team_routes::team_space_person(&headers, &name, true).await?;
+    }
     let space =
         crate::team_routes::rename_space(&state, &name, new_name, req.description.as_deref())
             .await?;
@@ -161,6 +167,7 @@ pub async fn handle_update_space(
 }
 
 pub async fn handle_delete_space(
+    headers: axum::http::HeaderMap,
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(name): Path<String>,
 ) -> Result<Json<serde_json::Value>, ServerError> {
@@ -168,29 +175,36 @@ pub async fn handle_delete_space(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
+    crate::team_routes::team_space_person(&headers, &name, false).await?;
+    // A paused team Space of this name is not the one being deleted.
+    let scope = wenlan_core::shared_space::Scope::Space(name.clone());
+    let settings = wenlan_core::shared_space::settings_path();
+    let another = wenlan_core::shared_space::hosted_share_pause(&db, &settings, &scope)
+        .await?
+        .is_some();
     db.delete_space(&name, "keep")
         .await
         .map_err(ServerError::from)?;
-    // A deleted Space this server hosted for its team stops being hosted.
-    let scope = wenlan_core::shared_space::Scope::Space(name.clone());
-    let settings = wenlan_core::shared_space::settings_path();
-    if wenlan_core::shared_space::share_settings_at(&settings, &scope)?
-        .is_some_and(|share| share.hosted)
-    {
-        wenlan_core::shared_space::leave_at(&settings, &scope)?;
-        forget_team_access(&scope)?;
+    if !another {
+        end_space_share(&name)?;
     }
     Ok(Json(serde_json::json!({"deleted": name})))
 }
 
 pub async fn handle_move_space(
     State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(limited): crate::space_header::SpaceHeader,
     Path((from, to)): Path<(String, String)>,
 ) -> Result<Json<serde_json::Value>, ServerError> {
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
+    if limited.is_some() {
+        return Err(ServerError::ValidationError(
+            "this caller is limited to one Space, so it cannot move one Space into another".into(),
+        ));
+    }
     // `From<WenlanError>` keeps `Validation` (a refused merge) a 400, not a 500.
     let affected = db.reassign_memories_space(&from, &to).await?;
     Ok(Json(serde_json::json!({"affected": affected})))
@@ -336,6 +350,17 @@ async fn shared_sync(
         ),
         page => page,
     };
+    // A hosted Space's identity on the team is its folder's: with another
+    // folder the team library would answer nobody.
+    if wenlan_core::shared_space::share_settings_at(&settings, &scope)?
+        .is_some_and(|share| share.hosted && std::path::Path::new(&share.folder) != folder)
+    {
+        return Err(ServerError::ValidationError(
+            "This Space is shared with your team from its own folder, so it cannot use another \
+             one. Stop sharing it first."
+                .into(),
+        ));
+    }
     let member_id = req
         .member_id
         .as_deref()
@@ -544,21 +569,71 @@ fn shared_leave(
 ) -> Result<Json<wenlan_types::responses::SuccessResponse>, ServerError> {
     let settings = wenlan_core::shared_space::settings_path();
     let hosted = wenlan_core::shared_space::share_settings_at(&settings, scope)?
-        .is_some_and(|share| share.hosted);
+        .filter(|share| share.hosted);
     if !wenlan_core::shared_space::leave_at(&settings, scope)? {
         return Err(ServerError::NotFound("not shared from here".into()));
     }
-    if hosted {
-        forget_team_access(scope)?;
+    if let Some(share) = hosted {
+        forget_team_access(scope, &share.folder)?;
     }
     Ok(Json(wenlan_types::responses::SuccessResponse { ok: true }))
 }
 
+/// Ends the share of the Space `name`, which is gone, so a later Space of
+/// the same name starts private. The shared folder keeps its files.
+fn end_space_share(name: &str) -> Result<(), ServerError> {
+    let scope = wenlan_core::shared_space::Scope::Space(name.to_string());
+    let settings = wenlan_core::shared_space::settings_path();
+    if let Some(share) = wenlan_core::shared_space::share_settings_at(&settings, &scope)? {
+        wenlan_core::shared_space::leave_at(&settings, &scope)?;
+        if share.hosted {
+            forget_team_access(&scope, &share.folder)?;
+        }
+    }
+    Ok(())
+}
+
+/// Ends any share left under `name`, in any letter case, by a Space that is
+/// gone: the caller is about to give the name to another Space. The share of
+/// a Space that is here is never touched, and one hosted for the team is
+/// paused, not ended: only the person takes its pages from the team.
+pub(crate) async fn end_leftover_shares(
+    db: &wenlan_core::db::MemoryDB,
+    name: &str,
+) -> Result<(), ServerError> {
+    let settings = wenlan_core::shared_space::settings_path();
+    for (scope, share) in wenlan_core::shared_space::shares_at(&settings)? {
+        let wenlan_core::shared_space::Scope::Space(shared) = &scope else {
+            continue;
+        };
+        if shared.to_lowercase() != name.to_lowercase() || db.get_space(shared).await?.is_some() {
+            continue;
+        }
+        if share.hosted {
+            wenlan_core::shared_space::update_share(&settings, &scope, |share| {
+                share.local_id.get_or_insert_default();
+                share.paused = true;
+            })?;
+        } else {
+            end_space_share(shared)?;
+        }
+    }
+    Ok(())
+}
+
 /// A Space this server stops hosting for its team takes the team's access
-/// to it along: a later Space of the same name starts open to nobody.
-fn forget_team_access(scope: &wenlan_core::shared_space::Scope) -> Result<(), ServerError> {
+/// to it and its pages in the team library along: a later Space of the same
+/// name starts empty and open to nobody.
+fn forget_team_access(
+    scope: &wenlan_core::shared_space::Scope,
+    folder: &str,
+) -> Result<(), ServerError> {
     if let wenlan_core::shared_space::Scope::Space(name) = scope {
-        wenlan_core::team::forget_space_access(&wenlan_core::team::team_path(), name)?;
+        wenlan_core::team::end_hosted_space(
+            &wenlan_core::team::team_path(),
+            name,
+            std::path::Path::new(folder),
+        )?;
     }
     Ok(())
 }
@@ -592,11 +667,23 @@ pub async fn handle_shared_status(
 }
 
 /// DELETE /api/spaces/{name}/shared — stops sharing the Space from here.
-/// The pages here and everything in the folder stay as they are.
+/// The pages here and everything in the folder stay as they are; a Space
+/// hosted for the team takes the pages sent to it off the team.
 pub async fn handle_shared_leave(
+    headers: axum::http::HeaderMap,
     State(state): State<Arc<RwLock<ServerState>>>,
     Path(name): Path<String>,
 ) -> Result<Json<wenlan_types::responses::SuccessResponse>, ServerError> {
+    let name = name.trim().to_string();
+    crate::team_routes::team_space_person(&headers, &name, false).await?;
+    // A paused team Space may have no Space here any more.
+    let scope = wenlan_core::shared_space::Scope::Space(name.clone());
+    let settings = wenlan_core::shared_space::settings_path();
+    if wenlan_core::shared_space::share_settings_at(&settings, &scope)?
+        .is_some_and(|share| share.hosted)
+    {
+        return shared_leave(&scope);
+    }
     shared_leave(&space_scope(&state, &name).await?)
 }
 
@@ -770,6 +857,7 @@ pub async fn handle_toggle_space_starred(
 /// POST /api/documents/{source_id}/space — assign a document to a space (domain)
 pub async fn handle_set_document_space(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: axum::http::HeaderMap,
     Path(source_id): Path<String>,
     Json(req): Json<wenlan_types::requests::SetDocumentSpaceRequest>,
 ) -> Result<Json<wenlan_types::responses::SuccessResponse>, ServerError> {
@@ -777,6 +865,7 @@ pub async fn handle_set_document_space(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
+    crate::memory_routes::refuse_memory_outside_space(&state, &headers, &source_id).await?;
     let requested_space = Some(req.space_name);
     let registered_space =
         registered_request_space(&db, &requested_space, "set_document_space").await?;
