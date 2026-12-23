@@ -22,13 +22,14 @@ type EditWriter = { edited_by?: string | null; agent?: string | null };
 type ActivityWriter = { agent_name: string };
 type RawWriter = EditWriter | ActivityWriter;
 
+// `restore` is not here: it is Wenlan putting an entity back, not the person.
 const PERSON_WRITERS = new Set([
   "manual_edit", "fs_edit", "human", "own_device", "person_create",
-  "revision_accept", "publish", "restore", "person",
+  "revision_accept", "publish", "person",
 ]);
 const WENLAN_WRITERS = new Set([
   "distill", "re_distill", "page_growth", "refinery_merge", "citation_backfill",
-  "link_rename", "create",
+  "link_rename", "create", "wenlan-skills",
 ]);
 const PERSON_ID = /^person:.+$/;
 
@@ -129,7 +130,7 @@ export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
   if (!editedBy) return { kind: "unnamed" };
   if (PERSON_WRITERS.has(editedBy)) {
     const via = editedBy === "fs_edit" ? "file" :
-      ["manual_edit", "person_create", "revision_accept", "publish", "restore"].includes(editedBy) ? "app" : "unknown";
+      ["manual_edit", "person_create", "revision_accept", "publish"].includes(editedBy) ? "app" : "unknown";
     if (context.ownerId) return personWriter(context.ownerId, context, via);
     return { kind: "you", via };
   }
@@ -147,7 +148,11 @@ export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
       name: context.t("sharing.memberAi", { name: person.name }),
     };
   }
-  if (isWenlanWriter(editedBy)) return { kind: "wenlan" };
+  if (isWenlanWriter(editedBy)) {
+    // A Wenlan job run for a tool that is named (re_distill by codex) reads as that tool.
+    const forTool = agent && !isWenlanWriter(agent) ? toolWriter(agent, context) : null;
+    return forTool?.kind === "tool" ? forTool : { kind: "wenlan" };
+  }
   if (editedBy.startsWith("tool:")) return escapedToolWriter(editedBy.slice(5), context);
   if (editedBy.startsWith("ai:")) return aiToolWriter(editedBy.slice(3), context);
   if (editedBy === "rule_save" && agent === RULE_REMOVED_IN_APP) return { kind: "you", via: "app" };
@@ -155,6 +160,7 @@ export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
       || editedBy === "own_device_ai" || editedBy === "rule_save") {
     if (!agent) return { kind: "unnamed" };
     if (agent.startsWith("tool:")) return escapedToolWriter(agent.slice(5), context);
+    if (isWenlanWriter(agent)) return { kind: "wenlan" };
     const teamTool = teamToolWriter(agent, context);
     if (teamTool) return teamTool;
     const ownerTool = ownerAiWriter(context);
