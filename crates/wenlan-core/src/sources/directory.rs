@@ -36,14 +36,16 @@ const SKIP_DIRS: &[&str] = &[
 ];
 
 /// One walk of a folder: the files to read, and what kept others from being
-/// read. What a path in `unreadable` gave before must never be removed as if it
-/// had been deleted.
+/// read. A path in `unreadable` or `too_large` is still there, so what it gave
+/// before must never be removed as if it had been deleted.
 #[derive(Debug, Default, PartialEq)]
 pub struct FolderScan {
     /// Every file to read, sorted.
     pub files: Vec<PathBuf>,
     /// Folders (or entries) the computer would not let us look into.
     pub unreadable: Vec<PathBuf>,
+    /// Files of a supported kind over its size limit.
+    pub too_large: Vec<PathBuf>,
 }
 
 impl FolderScan {
@@ -109,7 +111,8 @@ pub fn scan_directory(root: &Path) -> Vec<PathBuf> {
     scan_folder(root).files
 }
 
-/// [`scan_directory`], also saying what it could not read.
+/// [`scan_directory`], also saying what it could not read or left out for
+/// its size.
 pub fn scan_folder(root: &Path) -> FolderScan {
     let mut scan = FolderScan::default();
 
@@ -221,6 +224,8 @@ fn walk_recursive(root: &Path, dir: &Path, scan: &mut FolderScan) {
         } else if file_type.is_file() && directory_path_is_allowed(root, &path, false) {
             if is_indexable(&path) {
                 scan.files.push(path);
+            } else if is_directory_format_supported(&path) {
+                scan.too_large.push(path);
             }
         }
     }

@@ -114,7 +114,8 @@ pub struct SyncStatsResponse {
 pub struct SkippedFile {
     pub path: String,
     /// `unreadable` (a folder that could not be opened; what came from it
-    /// before is kept), `link_index` (a list of links to other notes; those notes are read
+    /// before is kept), `too_large_kept` (the file grew past the size limit;
+    /// its last text is kept), `link_index` (a list of links to other notes; those notes are read
     /// instead), `wenlan_page` (one of Wenlan's own pages), `empty`, or
     /// `too_short` (the text left is too short or only boilerplate).
     pub reason: String,
@@ -122,6 +123,7 @@ pub struct SkippedFile {
 
 pub(crate) const SKIPPED_FILES_LIMIT: usize = 50;
 pub(crate) const SKIP_REASON_UNREADABLE: &str = "unreadable";
+const SKIP_REASON_TOO_LARGE_KEPT: &str = "too_large_kept";
 
 /// Detect Google Drive File Provider paths on macOS. Files at these paths are
 /// often "online-only" placeholders — `std::fs::read_to_string()` blocks and
@@ -837,6 +839,12 @@ pub(crate) async fn sync_directory_source(
     };
 
     let files = &scan.files;
+    let too_large: std::collections::HashSet<String> = scan
+        .too_large
+        .iter()
+        .map(|path| path.to_string_lossy().to_string())
+        .collect();
+    let mut too_large_kept: Vec<String> = Vec::new();
 
     let knowledge_path = config.knowledge_path_or_default();
     let legacy_paths = db.legacy_directory_copy_paths().await.map_err(|error| {
@@ -879,8 +887,8 @@ pub(crate) async fn sync_directory_source(
 
     // Deletion propagation & rename optimization setup (§4/§5):
     // - The root is live, so any tracked file NOT in the current scan vanished,
-    //   unless the scan could not look into its folder. Those keep their last
-    //   text.
+    //   unless the scan saw it as too large to read or could not look into its
+    //   folder. Those keep their last text.
     // - Capture content_hash of vanished files for rename optimization.
     // - If a new file's hash matches a vanished file's, rebind chunks instead of
     //   delete+enqueue (pure-DB op: UPDATE memories.source_id old→new).
@@ -896,6 +904,10 @@ pub(crate) async fn sync_directory_source(
             if scanned.contains(&tracked_path)
                 || scan.may_still_exist(std::path::Path::new(&tracked_path))
             {
+                continue;
+            }
+            if too_large.contains(&tracked_path) {
+                too_large_kept.push(tracked_path);
                 continue;
             }
             // Fetch the vanished file's sync state to get its content_hash.
@@ -1159,11 +1171,21 @@ pub(crate) async fn sync_directory_source(
         }
     }
 
+    if let Err(error) = db
+        .mark_documents_too_large(&id, &too_large_kept, SKIP_REASON_TOO_LARGE_KEPT)
+        .await
+    {
+        tracing::warn!("[sync] {id}: could not record files over the size limit: {error}");
+    }
     let unreadable = scan
         .unreadable
         .iter()
         .map(|path| (path.to_string_lossy().to_string(), SKIP_REASON_UNREADABLE));
+    let kept = too_large_kept
+        .into_iter()
+        .map(|path| (path, SKIP_REASON_TOO_LARGE_KEPT));
     let skipped_files = unreadable
+        .chain(kept)
         .take(SKIPPED_FILES_LIMIT)
         .map(|(path, reason)| SkippedFile {
             path,
@@ -2137,8 +2159,8 @@ mod tests {
         );
     }
 
-    /// A folder that cannot be opened is still there: the text read from it
-    /// before stays.
+    /// A folder that cannot be opened, and a file that grew past the size
+    /// limit, are both still there: neither may lose the text read before.
     #[cfg(unix)]
     #[tokio::test]
     async fn sync_keeps_the_text_of_files_it_cannot_read_right_now() {
@@ -2153,8 +2175,11 @@ mod tests {
         let locked_dir = source_root.path().join("locked");
         std::fs::create_dir(&locked_dir).unwrap();
         let locked_path = locked_dir.join("notes.txt");
+        let grown_path = source_root.path().join("journal.txt");
         let locked_text = "Notes inside a folder that closes later.";
+        let grown_text = "The journal before it grew very long.";
         std::fs::write(&locked_path, locked_text).unwrap();
+        std::fs::write(&grown_path, grown_text).unwrap();
 
         let source_id = "directory-notes".to_string();
         register_directory_source(&source_id, source_root.path());
@@ -2162,6 +2187,16 @@ mod tests {
         let (db, _db_dir) = new_test_db().await;
         let locked_doc =
             seed_document(&db, &source_id, &locked_path, &knowledge_path, locked_text).await;
+        let grown_doc =
+            seed_document(&db, &source_id, &grown_path, &knowledge_path, grown_text).await;
+        db.enqueue_document(&source_id, &grown_path.to_string_lossy(), Some("hash"))
+            .await
+            .unwrap();
+        db.mark_done(&source_id, &grown_path.to_string_lossy())
+            .await
+            .unwrap();
+
+        std::fs::write(&grown_path, "long line\n".repeat(120_000)).unwrap();
         std::fs::set_permissions(&locked_dir, std::fs::Permissions::from_mode(0o000)).unwrap();
         // The superuser opens every folder, so nothing is locked for it.
         let locked = std::fs::read_dir(&locked_dir).is_err();
@@ -2169,25 +2204,35 @@ mod tests {
             db: Some(db.clone()),
             ..ServerState::default()
         }));
-        let synced = handle_sync_source(State(state), Path(source_id)).await;
+        let synced = handle_sync_source(State(state.clone()), Path(source_id.clone())).await;
         std::fs::set_permissions(&locked_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
         let Json(stats) = synced.expect("sync should succeed");
 
-        assert!(!db
-            .get_memories_by_source_id("memory", &locked_doc)
-            .await
-            .unwrap()
-            .is_empty());
-        if locked {
-            assert_eq!(
-                stats.skipped_files,
-                [SkippedFile {
-                    path: locked_dir.to_string_lossy().to_string(),
-                    reason: SKIP_REASON_UNREADABLE.to_string(),
-                }]
+        for doc in [&locked_doc, &grown_doc] {
+            assert!(
+                !db.get_memories_by_source_id("memory", doc)
+                    .await
+                    .unwrap()
+                    .is_empty(),
+                "{doc} lost its text"
             );
+        }
+        let reported = |path: &std::path::Path, reason: &str| {
+            stats
+                .skipped_files
+                .iter()
+                .any(|file| std::path::Path::new(&file.path) == path && file.reason == reason)
+        };
+        assert!(reported(&grown_path, SKIP_REASON_TOO_LARGE_KEPT));
+        if locked {
+            assert!(reported(&locked_dir, SKIP_REASON_UNREADABLE));
             assert_eq!(stats.errors, 1);
         }
+        let Json(unreadable) = handle_unreadable_files(State(state), Path(source_id))
+            .await
+            .unwrap();
+        assert_eq!(unreadable.len(), 1);
+        assert_eq!(std::path::Path::new(&unreadable[0].path), grown_path);
     }
 
     #[tokio::test]

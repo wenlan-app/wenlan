@@ -644,6 +644,9 @@ pub struct ConceptScan {
     /// `INSTRUCTIONS.md` files that could not be read or parsed, with the
     /// failure detail, sorted by path. They are neither concepts nor
     /// confirmed untyped, so a caller must neither import nor delete them.
+    ///
+    /// A concept file over the size limit is here too: it is still in the
+    /// bundle, so what it imported before stays.
     pub unresolved: Vec<(std::path::PathBuf, String)>,
     /// Folders that could not be read. Nothing below them was seen, so
     /// nothing below them may be taken for deleted.
@@ -674,6 +677,10 @@ fn scan_bundle_with(
     let mut scan = ConceptScan::default();
     let folder = crate::sources::directory::scan_folder(bundle_root);
     scan.unreadable = folder.unreadable;
+    for path in folder.too_large {
+        scan.unresolved
+            .push((path, "too large to read".to_string()));
+    }
     for path in folder.files {
         if is_reserved(&path) || under_wenlan_export(bundle_root, &path, &mut exported) {
             continue;

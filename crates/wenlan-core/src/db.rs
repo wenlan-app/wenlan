@@ -64431,8 +64431,33 @@ impl MemoryDB {
         .await
     }
 
+    /// Record which of a source's stored files are now over the size limit
+    /// and so still show their last text. Replaces the earlier record, so a
+    /// file that fits again is no longer listed.
+    pub async fn mark_documents_too_large(
+        &self,
+        source_id: &str,
+        file_paths: &[String],
+        reason: &str,
+    ) -> Result<(), WenlanError> {
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE document_enrichment_queue
+             SET error_detail = CASE
+                 WHEN file_path IN (SELECT value FROM json_each(?2)) THEN ?3 END
+             WHERE source_id = ?1 AND status IN ('done', 'waiting_for_provider')
+               AND (error_detail = ?3
+                    OR file_path IN (SELECT value FROM json_each(?2)))",
+            libsql::params![source_id, serde_json::to_string(file_paths)?, reason],
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("mark_documents_too_large: {e}")))?;
+        Ok(())
+    }
+
     /// A source's files that will never be read, with why: finished as
-    /// unreadable, or paused past the retry cap. Ordered by path.
+    /// unreadable, grown past the size limit (their last text is kept), or
+    /// paused past the retry cap. Ordered by path.
     pub async fn list_unreadable_documents_for_source(
         &self,
         source_id: &str,
@@ -64442,7 +64467,7 @@ impl MemoryDB {
             .query(
                 "SELECT file_path, COALESCE(error_detail, '') FROM document_enrichment_queue
                  WHERE source_id = ?1
-                   AND ((status = 'done' AND error_detail IS NOT NULL)
+                   AND ((status IN ('done', 'waiting_for_provider') AND error_detail IS NOT NULL)
                         OR (status = 'paused' AND attempt_count >= ?2))
                  ORDER BY file_path",
                 libsql::params![source_id, Self::DOC_ENRICHMENT_MAX_ATTEMPTS],

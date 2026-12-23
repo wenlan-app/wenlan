@@ -449,6 +449,7 @@ fn format_stats(id: &str, stats: &SyncStats) -> String {
 fn skip_reason_text(code: &str) -> &str {
     match code {
         "unreadable" => "could not be opened, so nothing from it was changed; check its permissions and sync again",
+        "too_large_kept" => "is now too large to read, so Wenlan keeps the text it read before; split the file to update it",
         "link_index" => "is a list of links; the notes it links to are read instead",
         "wenlan_page" => "is one of Wenlan's own pages",
         "empty" => "has no text",
@@ -574,13 +575,16 @@ mod tests {
     fn format_stats_says_why_a_file_was_not_read() {
         let s = SyncStats {
             skipped_files: vec![wenlan_types::responses::SkippedSourceFile {
-                path: "/notes/private".to_string(),
-                reason: "unreadable".to_string(),
+                path: "/notes/journal.md".to_string(),
+                reason: "too_large_kept".to_string(),
             }],
             ..stats(1, 0, 1, 0)
         };
         let out = format_stats("directory-notes", &s);
-        assert!(out.contains("/notes/private: could not be opened"), "{out}");
+        assert!(
+            out.contains("/notes/journal.md: is now too large to read"),
+            "{out}"
+        );
     }
 
     #[test]
