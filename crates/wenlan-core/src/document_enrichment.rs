@@ -915,19 +915,7 @@ async fn pause(db: &MemoryDB, entry: &DocEnrichmentQueueEntry, reason: &str) {
         )
         .await
     {
-        // Track the paused file (mtime 0: the next sync re-hashes it) so a
-        // later sync neither recounts it nor leaves its chunks behind if it is
-        // deleted.
-        Ok(true) => {
-            if let Some(hash) = entry.content_hash.as_deref() {
-                if let Err(e) = db
-                    .upsert_sync_state(&entry.source_id, &entry.file_path, 0, hash)
-                    .await
-                {
-                    log::warn!("[doc-enrich] {}: sync receipt failed: {e}", entry.file_path);
-                }
-            }
-        }
+        Ok(true) => {}
         Ok(false) => log::info!(
             "[doc-enrich] {}: stale worker did not pause a newer generation",
             entry.file_path
@@ -2233,14 +2221,6 @@ mod tests {
         assert_eq!(q.status, "paused");
         assert_eq!(q.attempt_count, 1);
         assert!(q.next_retry_at.is_some());
-
-        // The paused file stays tracked, so a later sync neither recounts it
-        // nor leaves its chunks behind if it is deleted.
-        assert!(db
-            .get_sync_state("folder-notes", &file_path)
-            .await
-            .unwrap()
-            .is_some());
     }
 
     #[tokio::test]
@@ -2761,44 +2741,6 @@ mod tests {
             .unwrap();
         assert_eq!(q.status, "paused");
         assert_eq!(q.error_detail.as_deref(), Some("source page write failed"));
-    }
-
-    #[tokio::test]
-    async fn a_file_paused_after_a_failed_page_write_stays_tracked() {
-        let (db, dir) = test_db().await;
-        let path = write_doc(dir.path());
-        let file_path = path.to_string_lossy().to_string();
-        let content_hash = file_hash(&path);
-        db.enqueue_document("folder-notes", &file_path, Some(&content_hash))
-            .await
-            .unwrap();
-        let entry = db.claim_next_pending().await.unwrap().expect("claim");
-        {
-            let conn = db.test_primary_session().await;
-            conn.execute_batch(
-                "CREATE TRIGGER abort_source_page_write
-                 BEFORE INSERT ON pages
-                 BEGIN SELECT RAISE(ABORT, 'blocked source page write'); END;",
-            )
-            .await
-            .unwrap();
-        }
-
-        run_document_enrichment(&db, &entry, None, None, &PromptRegistry::default()).await;
-
-        // Directory sync reads this receipt to skip the file instead of counting
-        // it again, and to remove its text when the file is deleted.
-        let receipt = db
-            .get_sync_state("folder-notes", &file_path)
-            .await
-            .unwrap()
-            .expect("a paused file keeps its sync receipt");
-        assert_eq!(receipt.content_hash, content_hash);
-        assert!(db
-            .list_sync_state_paths("folder-notes")
-            .await
-            .unwrap()
-            .contains(&file_path));
     }
 
     #[tokio::test]
