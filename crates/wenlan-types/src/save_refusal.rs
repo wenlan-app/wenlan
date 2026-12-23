@@ -54,10 +54,12 @@ pub fn for_tools(reason: &str) -> Option<String> {
             .and_then(|rest| rest.split_once(end))
             .map(|(name, _)| name)
     };
-    if reason == link_saved_elsewhere(None)
-        || around(LINK_ELSEWHERE, ", and Wenlan keeps")
-            .and_then(|place| place.strip_prefix("in Space \"")?.strip_suffix('"'))
-            .is_some_and(|space| link_saved_elsewhere(Some(space)) == reason)
+    if reason == link_saved_elsewhere(None) {
+        return Some(reason.to_string());
+    }
+    if around(LINK_ELSEWHERE, ", and Wenlan keeps")
+        .and_then(|place| place.strip_prefix("in Space \"")?.strip_suffix('"'))
+        .is_some_and(|space| link_saved_elsewhere(Some(space)) == reason)
     {
         return Some(LINK_ELSEWHERE_FOR_TOOLS.to_string());
     }
