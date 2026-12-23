@@ -301,7 +301,8 @@ pub fn is_reserved_ingest_root(path: &Path, knowledge_path: &Path) -> bool {
 pub enum FileOutcome {
     /// File parsed into one or more provenance-stamped documents.
     Ingested(Vec<RawDocument>),
-    /// File was not opened: an unsupported kind, or over its size limit.
+    /// File holds nothing Wenlan can read: an unsupported kind, over its size
+    /// limit, or binary data under a text name.
     /// Carries a human reason. Says nothing about the text it holds.
     NotRead(String),
     /// File was read but holds nothing worth ingesting (empty, image-only PDF,
@@ -366,12 +367,18 @@ pub fn file_to_documents(
     let docs = match ext.as_str() {
         "md" => {
             let content = decode_text_bytes(&bytes);
+            if let Some(detail) = binary_content_detail(&content) {
+                return FileOutcome::NotRead(detail);
+            }
             // note_to_documents handles frontmatter + wikilinks additively; on
             // plain (non-vault) markdown it just yields the body as one doc.
             note_to_documents(source_id, Path::new(&provenance), &content, mtime)
         }
         "txt" => {
             let content = decode_text_bytes(&bytes);
+            if let Some(detail) = binary_content_detail(&content) {
+                return FileOutcome::NotRead(detail);
+            }
             vec![raw_file_document(
                 source_id,
                 &provenance,
@@ -938,17 +945,14 @@ fn rewrite_form_fonts(
 }
 
 /// Decode raw file bytes to a `String`, tolerating non-UTF-8 encodings.
-/// BOM detection first (UTF-8/16/32), then valid-UTF-8 fast path, then a
-/// UTF-16 heuristic (null-byte density), finally a Windows-1252 (latin1) decode
-/// which is lossless for single-byte inputs.
+/// BOM detection first (UTF-8/16), then a UTF-16 heuristic (null-byte density;
+/// before UTF-8, because ASCII in UTF-16 is also valid UTF-8 full of NULs),
+/// then valid UTF-8, then an East Asian encoding (Big5, GBK, Shift-JIS and so
+/// on), finally Windows-1252, which is lossless for single-byte inputs.
 pub(crate) fn decode_text_bytes(bytes: &[u8]) -> String {
     if let Some((encoding, bom_len)) = encoding_rs::Encoding::for_bom(bytes) {
         let (text, _, _) = encoding.decode(&bytes[bom_len..]);
         return text.into_owned();
-    }
-
-    if let Ok(text) = std::str::from_utf8(bytes) {
-        return text.to_string();
     }
 
     if looks_like_utf16_le(bytes) {
@@ -960,8 +964,51 @@ pub(crate) fn decode_text_bytes(bytes: &[u8]) -> String {
         return text.into_owned();
     }
 
-    let (text, _, _) = encoding_rs::WINDOWS_1252.decode(bytes);
-    text.into_owned()
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_string();
+    }
+
+    decode_east_asian(bytes)
+        .unwrap_or_else(|| encoding_rs::WINDOWS_1252.decode(bytes).0.into_owned())
+}
+
+/// The text when `bytes` look like an East Asian encoding. The detector takes
+/// a lone Western symbol for one too ("25 \u{B5}m" as Big5) and a line
+/// of dashes, so two different such characters must stand side by side.
+fn decode_east_asian(bytes: &[u8]) -> Option<String> {
+    let mut detector = chardetng::EncodingDetector::new(chardetng::Iso2022JpDetection::Deny);
+    detector.feed(bytes, true);
+    let encoding = detector.guess(None, chardetng::Utf8Detection::Deny);
+    if encoding.is_single_byte() {
+        return None;
+    }
+    let (text, _) = encoding.decode_without_bom_handling(bytes);
+    let side_by_side = text
+        .chars()
+        .zip(text.chars().skip(1))
+        .any(|(a, b)| a != b && is_cjk_char(a) && is_cjk_char(b));
+    side_by_side.then(|| text.into_owned())
+}
+
+/// Why decoded content is not text a person wrote, or `None` when it is.
+/// Binary data under a text name decodes to control and replacement
+/// characters; real text has almost none. Escape and backspace count as text:
+/// logs carry them for color.
+pub(crate) fn binary_content_detail(content: &str) -> Option<String> {
+    let mut total = 0usize;
+    let mut unreadable = 0usize;
+    for c in content.chars() {
+        total += 1;
+        let layout = matches!(c, '\t' | '\n' | '\r' | '\u{08}' | '\u{0C}' | '\u{1B}');
+        if c == '\u{FFFD}' || (c.is_control() && !layout) {
+            unreadable += 1;
+        }
+    }
+    (unreadable * 50 > total).then(|| {
+        "not readable as text: the file holds binary data or an unknown encoding; \
+         if it is a text file, save it as UTF-8 and add it again"
+            .to_string()
+    })
 }
 
 fn looks_like_utf16_le(bytes: &[u8]) -> bool {
@@ -1394,6 +1441,91 @@ pub(crate) mod tests {
             assert_eq!(
                 docs[0].metadata.get("extension").map(String::as_str),
                 Some("txt")
+            );
+        }
+    }
+
+    #[test]
+    fn file_to_documents_reads_east_asian_encodings() {
+        let tmp = TempDir::new().unwrap();
+        let traditional = "會議記錄：我們決定下週二開始測試新的資料庫，並且請小美準備報告。";
+        let mixed = "Meeting notes for the Taipei launch: 請小美準備報告 before Tuesday.";
+        let simplified = "会议记录：我们决定下周二开始测试新的数据库，并且请小美准备报告。";
+        let japanese = "会議の記録です。来週の火曜日に新しいデータベースのテストを始めます。";
+        for (name, encoding, text) in [
+            ("big5.txt", encoding_rs::BIG5, traditional),
+            ("big5.md", encoding_rs::BIG5, traditional),
+            ("mixed-big5.txt", encoding_rs::BIG5, mixed),
+            ("gbk.txt", encoding_rs::GBK, simplified),
+            ("sjis.txt", encoding_rs::SHIFT_JIS, japanese),
+        ] {
+            let (bytes, _, unmappable) = encoding.encode(text);
+            assert!(!unmappable, "{name}");
+            let path = create_file(tmp.path(), name, &bytes);
+            match file_to_documents("src1", &path, None) {
+                FileOutcome::Ingested(docs) => {
+                    assert!(
+                        docs[0].content.contains(text),
+                        "{name}: {}",
+                        docs[0].content
+                    )
+                }
+                other => panic!("expected {name} to be read, got {other:?}"),
+            }
+        }
+    }
+
+    #[test]
+    fn western_text_with_a_few_symbols_stays_western() {
+        for text in [
+            "The ticket costs £50 at the door.",
+            "A hair is 25 µm wide and weighs 50 µg.",
+            "Cut it to ±5 mm, then add ½ cup.",
+            "Café résumé, naïve façade, señor.",
+            "“Größe” – über alles…",
+            "Notes\n————————\nDon’t forget the milk.\n••••\n",
+        ] {
+            let (bytes, _, unmappable) = encoding_rs::WINDOWS_1252.encode(text);
+            assert!(!unmappable, "{text}");
+            assert_eq!(decode_text_bytes(&bytes), text);
+        }
+    }
+
+    #[test]
+    fn file_to_documents_reads_utf16_without_a_mark_and_refuses_binary() {
+        let tmp = TempDir::new().unwrap();
+        let text = "Plain UTF-16 text without a byte order mark, with enough words to keep.";
+        let bytes: Vec<u8> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        let path = create_file(tmp.path(), "utf16.txt", &bytes);
+        match file_to_documents("src1", &path, None) {
+            FileOutcome::Ingested(docs) => assert_eq!(docs[0].content, text),
+            other => panic!("expected utf-16 text, got {other:?}"),
+        }
+
+        let log = "\u{1B}[32mINFO\u{1B}[0m started the server on this computer\n".repeat(20);
+        let path = create_file(tmp.path(), "colored.txt", log.as_bytes());
+        assert!(matches!(
+            file_to_documents("src1", &path, None),
+            FileOutcome::Ingested(_)
+        ));
+
+        // A fixed pseudo-random run, like a compressed file, and a sparse one.
+        let mut state = 0x2545_F491u32;
+        let noise: Vec<u8> = (0..4096)
+            .map(|_| {
+                state ^= state << 13;
+                state ^= state >> 17;
+                state ^= state << 5;
+                (state >> 24) as u8
+            })
+            .collect();
+        let mut sparse = b"header with a few plain words in it".to_vec();
+        sparse.extend([0u8; 400]);
+        for (name, bytes) in [("noise.md", &noise), ("sparse.txt", &sparse)] {
+            let path = create_file(tmp.path(), name, bytes);
+            assert!(
+                matches!(file_to_documents("src1", &path, None), FileOutcome::NotRead(reason) if reason.contains("not readable as text")),
+                "{name}"
             );
         }
     }
