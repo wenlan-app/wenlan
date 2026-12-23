@@ -547,6 +547,7 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
     }
     let environment_agent = std::env::var("WENLAN_AGENT_NAME").ok();
     let agent_name = resolve_agent_name(cli.agent_name.as_deref(), environment_agent.as_deref());
+    client::set_run_agent(agent_name.as_deref());
     client::set_run_session(
         wenlan_types::session_context::resolve_session_from_env(cli.session.as_deref()).session,
     );

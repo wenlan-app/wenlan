@@ -20,6 +20,7 @@ class H(http.server.BaseHTTPRequestHandler):
     def do_POST(self):
         n = int(self.headers.get("content-length") or 0)
         open(os.path.join(base, "request"), "wb").write(self.rfile.read(n))
+        open(os.path.join(base, "headers"), "w").write(str(self.headers))
         body = open(os.path.join(base, "response"), "rb").read()
         self.send_response(200); self.send_header("content-type", "application/json")
         self.send_header("content-length", str(len(body))); self.end_headers(); self.wfile.write(body)
@@ -40,6 +41,7 @@ cat >"$tmpbase/bin/wenlan" <<'SH'
 #!/usr/bin/env bash
 printf '%s\n' "${WENLAN_NO_AUTOSTART:-unset}" >>"$WENLAN_STUB_RECORD"
 printf '%s\n' "$*" >>"$WENLAN_STUB_ARGS"
+printf '%s\n' "${WENLAN_AGENT_NAME:-unset}" >>"$WENLAN_STUB_ARGS.agent"
 exit 1
 SH
 chmod +x "$tmpbase/bin/wenlan"
@@ -112,4 +114,21 @@ big=$(printf '{"cwd":"%s"}' "$PWD" | WENLAN_HOST="$host" WENLAN_SPACE=work bash 
 printf '%s' "$big" | grep -Fq 'recently-changed: changed last'
 if printf '%s' "$big" | grep -Fq 'old-000'; then echo "oldest line was not the one cut" >&2; exit 1; fi
 [ "$(printf '%s' "$big" | wc -c | tr -d ' ')" -le 8000 ]
-printf '8 passed, 0 failed\n'
+# The hook says which tool and conversation is asking, on its own requests
+# and on the `wenlan` command it runs.
+ask_as() { # host tool as WENLAN_HOOK_HOST, session id
+    printf '{"cwd":"%s","session_id":"%s"}' "$PWD" "$2" |
+        env -u WENLAN_AGENT_NAME -u WENLAN_SESSION PATH="$tmpbase/bin:$PATH" \
+            WENLAN_HOOK_HOST="$1" WENLAN_HOST="$host" WENLAN_SPACE=work \
+            WENLAN_STUB_RECORD="$tmpbase/wenlan-env" \
+            WENLAN_STUB_ARGS="$tmpbase/wenlan-args" bash "$HOOK" >/dev/null
+}
+: >"$tmpbase/wenlan-args.agent"
+ask_as "" abc-123
+grep -iq '^x-agent-name: claude-code$' "$tmpbase/headers"
+grep -iq '^x-wenlan-session: claude-code:abc-123$' "$tmpbase/headers"
+grep -qx 'claude-code' "$tmpbase/wenlan-args.agent"
+ask_as codex 019a-77b
+grep -iq '^x-agent-name: codex$' "$tmpbase/headers"
+grep -iq '^x-wenlan-session: codex:019a-77b$' "$tmpbase/headers"
+printf '10 passed, 0 failed\n'

@@ -20,14 +20,32 @@ command -v python3 >/dev/null 2>&1 || exit 0
 
 HOST="${WENLAN_HOST:-http://127.0.0.1:7878}"
 
-WENLAN_PAGES_HOST="$HOST" python3 -I -c '
+# Say which AI tool and conversation is asking, so a tool the person turned
+# off is not answered.
+input=""
+if [ ! -t 0 ]; then
+  IFS= read -r -t 2 -d '' input 2>/dev/null || true
+fi
+sid=$(printf '%s' "$input" | tr -d '\r\n' |
+  sed -n 's/.*"session_id"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1)
+session="${WENLAN_SESSION:-}"
+case "$sid" in
+  '' | *[!A-Za-z0-9._-]*) ;;
+  *) session="claude-code:$sid" ;;
+esac
+
+WENLAN_PAGES_HOST="$HOST" WENLAN_PAGES_AGENT="${WENLAN_AGENT_NAME:-claude-code}" WENLAN_PAGES_SESSION="$session" python3 -I -c '
 import json, os, sys, urllib.request
 
 host = os.environ.get("WENLAN_PAGES_HOST", "").rstrip("/")
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
+headers = {"x-agent-name": os.environ["WENLAN_PAGES_AGENT"]}
+if os.environ["WENLAN_PAGES_SESSION"]:
+    headers["x-wenlan-session"] = os.environ["WENLAN_PAGES_SESSION"]
+
 def get(path):
-    with opener.open(host + path, timeout=2) as response:
+    with opener.open(urllib.request.Request(host + path, headers=headers), timeout=2) as response:
         return json.load(response)
 
 try:

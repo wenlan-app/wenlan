@@ -103,10 +103,22 @@ pub fn set_run_session(session: Option<SessionRef>) {
     }
 }
 
+/// The AI tool this run of `wenlan` was named as, set like [`RUN_SESSION`].
+static RUN_AGENT: std::sync::OnceLock<HeaderValue> = std::sync::OnceLock::new();
+
+pub fn set_run_agent(name: Option<&str>) {
+    if let Some(name) = name.and_then(|name| HeaderValue::from_str(name).ok()) {
+        let _ = RUN_AGENT.set(name);
+    }
+}
+
 /// The HTTP client for a command that asks the daemon without a
-/// [`WenlanClient`]: its requests name the run's AI session too.
+/// [`WenlanClient`]: its requests name the run's AI tool and session too.
 pub fn run_http_client() -> reqwest::Client {
     let mut headers = HeaderMap::new();
+    if let Some(name) = RUN_AGENT.get() {
+        headers.insert("x-agent-name", name.clone());
+    }
     if let Some(value) = RUN_SESSION
         .get()
         .and_then(|session| HeaderValue::from_str(&session.to_string()).ok())

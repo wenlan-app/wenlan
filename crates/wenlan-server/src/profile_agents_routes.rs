@@ -249,11 +249,12 @@ pub async fn handle_update_agent(
     }
     // Snapshot the DB Arc; the guard must not be held across the DB awaits
     // below (AGENTS.md: never hold a tokio RwLock guard across .await).
-    let (db, page_root) = {
+    let (db, page_root, tool_switched_off) = {
         let s = state.read().await;
         (
             s.db.clone().ok_or(ServerError::DbNotInitialized)?,
             s.lint_config.page_root().map(std::path::Path::to_path_buf),
+            s.tool_switched_off.clone(),
         )
     };
     db.get_agent(&name)
@@ -270,6 +271,9 @@ pub async fn handle_update_agent(
     )
     .await
     .map_err(|e| ServerError::Internal(e.to_string()))?;
+    if req.enabled == Some(false) {
+        tool_switched_off.send_replace(());
+    }
     if req.enabled.is_some() {
         // A tool turned off loses Wenlan's rules in its own file right away.
         crate::skill_grow::sync_rules_files_quietly(&db, page_root.as_deref()).await;

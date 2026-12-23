@@ -159,7 +159,7 @@ pub async fn run_setup(client: &WenlanClient, args: SetupArgs) -> anyhow::Result
         println!("{note}");
     }
     if args.basic {
-        configure_basic_memory()?;
+        configure_basic_memory().await?;
         println!("Wenlan is set up for local memory.");
         println!("Storage, search, recall, and MCP memory work without a local model or API key.");
         println!("Steep (background upkeep) is off.");
@@ -591,7 +591,7 @@ async fn interactive_setup() -> anyhow::Result<()> {
     let choice = prompt_line("Choose 1, 2, or 3 [1]: ")?;
     match choice.trim() {
         "" | "1" => {
-            configure_basic_memory()?;
+            configure_basic_memory().await?;
             println!("Wenlan is set up for local memory.");
             Ok(())
         }
@@ -753,6 +753,7 @@ async fn set_anthropic_key(key: String) -> anyhow::Result<()> {
     let body = serde_json::json!({ "api_key": key });
     match put_json("/api/setup/anthropic-key", &body).await {
         Ok(_) => println!("Anthropic key saved and active in the running daemon."),
+        Err(err) if !daemon_unreachable(&err) => return Err(err),
         Err(_) => {
             let mut cfg = config::load_config();
             cfg.setup_completed = true;
@@ -767,6 +768,7 @@ async fn set_anthropic_key(key: String) -> anyhow::Result<()> {
 async fn clear_anthropic_key() -> anyhow::Result<()> {
     match delete("/api/setup/anthropic-key").await {
         Ok(_) => println!("Anthropic key cleared from the running daemon."),
+        Err(err) if !daemon_unreachable(&err) => return Err(err),
         Err(_) => {
             let mut cfg = config::load_config();
             cfg.anthropic_api_key = None;
@@ -784,7 +786,14 @@ fn mark_setup_completed() -> anyhow::Result<()> {
     Ok(())
 }
 
-fn configure_basic_memory() -> anyhow::Result<()> {
+async fn configure_basic_memory() -> anyhow::Result<()> {
+    // The daemon is asked first: if it answers with a refusal, nothing is
+    // written.
+    if let Err(err) = get_json("/api/config").await {
+        if !daemon_unreachable(&err) {
+            return Err(err);
+        }
+    }
     let mut cfg = config::load_config();
     cfg.setup_completed = true;
     cfg.on_device_model = None;
@@ -1280,6 +1289,13 @@ async fn print_reranker_status() {
     if mode == "off" {
         println!("  (set WENLAN_RERANKER_MODE=lite|full to enable cross-encoder rerank)");
     }
+}
+
+/// Whether nothing answered at the daemon's address. Only then may a command
+/// write the config file in the daemon's place.
+fn daemon_unreachable(err: &anyhow::Error) -> bool {
+    err.downcast_ref::<reqwest::Error>()
+        .is_some_and(reqwest::Error::is_connect)
 }
 
 fn origin_url(path: &str) -> String {

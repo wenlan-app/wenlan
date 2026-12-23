@@ -800,6 +800,110 @@ async fn a_tool_turned_off_cannot_ingest_over_the_websocket() {
     assert_eq!(answers[1]["type"], "ingest_complete", "{}", answers[1]);
 }
 
+/// The chat checks name their session in the body, and that counts too.
+#[tokio::test]
+async fn a_tool_turned_off_gets_no_chat_check_for_the_session_in_its_body() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _env = DataDirGuard::new();
+    let f = fixture().await;
+    let session = format!("{TOOL}:sess-1");
+    for (uri, body) in [
+        (
+            "/api/check",
+            json!({"reply": "Let us switch databases.", "session": session}),
+        ),
+        (
+            "/api/check/context",
+            json!({"prompt": "Should we switch databases?", "session": session}),
+        ),
+    ] {
+        let (status, answer) = send(&f.app, Caller::Unnamed, Method::POST, uri, body).await;
+        assert_eq!(status, StatusCode::FORBIDDEN, "{uri}: {answer}");
+        assert_eq!(answer["error"], format!("Agent '{TOOL}' is disabled"));
+    }
+}
+
+/// Turning a tool off closes the sockets it already has open, and no other.
+#[tokio::test]
+async fn turning_a_tool_off_closes_its_open_websockets() {
+    use futures::{SinkExt, StreamExt};
+    use tokio_tungstenite::tungstenite::{client::IntoClientRequest, Message};
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _env = DataDirGuard::new();
+    let f = fixture().await;
+    f.db.update_agent(TOOL, None, None, Some(true), None, None)
+        .await
+        .unwrap();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let app = f.app.clone();
+    let server = tokio::spawn(async move {
+        axum::serve(listener, app.into_make_service())
+            .await
+            .unwrap();
+    });
+    let subscribe = json!({"type": "subscribe", "channels": ["index_progress"]}).to_string();
+    let wait = std::time::Duration::from_secs(30);
+    let mut sockets = Vec::new();
+    for name in [TOOL, "on-bot"] {
+        let mut request = format!("ws://{address}/ws/updates")
+            .into_client_request()
+            .unwrap();
+        request
+            .headers_mut()
+            .insert("x-agent-name", name.parse().unwrap());
+        let (mut socket, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        socket
+            .send(Message::Text(subscribe.clone().into()))
+            .await
+            .unwrap();
+        tokio::time::timeout(wait, socket.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        sockets.push(socket);
+    }
+
+    let (status, answer) = send(
+        &f.app,
+        Caller::DesktopApp,
+        Method::PUT,
+        &format!("/api/agents/{TOOL}"),
+        json!({"enabled": false}),
+    )
+    .await;
+    assert!(status.is_success(), "{status} {answer}");
+
+    let closed = tokio::time::timeout(wait, sockets[0].next())
+        .await
+        .expect("the socket is closed");
+    assert!(
+        matches!(closed, None | Some(Ok(Message::Close(_)))),
+        "{closed:?}"
+    );
+    sockets[1]
+        .send(Message::Text(subscribe.into()))
+        .await
+        .unwrap();
+    let answer = tokio::time::timeout(wait, sockets[1].next())
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert!(
+        answer.to_text().unwrap().contains("index_progress"),
+        "{answer:?}"
+    );
+    server.abort();
+}
+
 /// Trust decides whether a tool's replacements wait for the person, so a
 /// tool may not set its own.
 #[tokio::test]

@@ -8293,9 +8293,18 @@ impl WenlanMcpServer {
 
     /// Read the working rules once at start (local stdio only) so the
     /// instructions carry them: an AI tool with no rule file follows them
-    /// without having to think of calling `read_space_rules`. A daemon that
-    /// does not answer quickly changes nothing.
+    /// without having to think of calling `read_space_rules`. With no
+    /// configured name the daemon cannot tell who is asking yet, so
+    /// `initialize` reads them once the client has said.
     pub async fn with_startup_rules(mut self) -> Self {
+        if self.agent_identity.is_explicit() {
+            self.startup_rules = self.read_startup_rules().await;
+        }
+        self
+    }
+
+    /// A daemon that does not answer quickly changes nothing.
+    async fn read_startup_rules(&self) -> Option<String> {
         if self.transport != TransportMode::Stdio
             || self.agent_identity.team_member().is_some()
             || !matches!(
@@ -8303,16 +8312,14 @@ impl WenlanMcpServer {
                 ToolProfile::Standard | ToolProfile::Daily | ToolProfile::Plugin
             )
         {
-            return self;
+            return None;
         }
         if let Some(folder_space) = &self.folder_space {
             folder_space.refresh(&self.client).await;
         }
         let space = effective_space(&None);
-        if let Some(response) = self.client.startup_rules(space.as_deref()).await {
-            self.startup_rules = startup_rules_note(&response.lines);
-        }
-        self
+        let response = self.client.startup_rules(space.as_deref()).await?;
+        startup_rules_note(&response.lines)
     }
 
     /// Set the tool exposure profile without changing the existing constructor
@@ -10589,7 +10596,7 @@ impl ServerHandler for WenlanMcpServer {
             let name = &client_info.client_info.name;
             if self.agent_identity.observe_mcp_client(name) {
                 tracing::info!("MCP client identity resolved from initialize: {}", name);
-            } else if !name.is_empty() {
+            } else if !name.is_empty() && self.agent_identity.current() != *name {
                 tracing::info!(
                     "MCP client identified as {}; using configured identity {}",
                     name,
@@ -10626,6 +10633,20 @@ impl ServerHandler for WenlanMcpServer {
         if !restored {
             if let Some(base) = info.instructions.take() {
                 info.instructions = Some(self.with_owner_rules(base).await);
+            }
+        }
+        // A local client with no configured name has only now said who it is,
+        // so its startup rules are read here, under that name.
+        let name = &request.client_info.name;
+        if self.transport == TransportMode::Stdio
+            && !self.agent_identity.is_explicit()
+            && !name.is_empty()
+        {
+            self.agent_identity.observe_mcp_client(name);
+            if let (Some(rules), Some(instructions)) =
+                (self.read_startup_rules().await, info.instructions.as_mut())
+            {
+                *instructions = format!("{rules}\n\n{instructions}");
             }
         }
         Ok(info)

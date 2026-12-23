@@ -581,3 +581,66 @@ async fn the_environment_session_goes_with_every_request() {
         );
     }
 }
+
+/// A client with no configured name says who it is at `initialize`, so the
+/// startup rules are asked for only then, under that name.
+#[tokio::test]
+async fn startup_rules_wait_until_the_client_says_who_it_is() {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+
+    let mock = MockServer::start().await;
+    Mock::given(method("GET"))
+        .and(path("/api/skills/rules"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+            "space_id": "", "space_name": "",
+            "lines": [{"id": "preference:mem_pnpm", "kind": "rule",
+                "text": "Use pnpm, not npm.", "source_page_id": "",
+                "source_page_title": "", "source_revision": 0,
+                "source_revision_at": 0, "source_quote": "",
+                "person_edited": false, "general": true}]
+        })))
+        .mount(&mock)
+        .await;
+    let home = tempfile::tempdir().unwrap();
+    let mut child = tokio::process::Command::new(env!("CARGO_BIN_EXE_wenlan-mcp"))
+        .args(["--origin-url", &mock.uri()])
+        .env("HOME", home.path())
+        .env("WENLAN_DATA_DIR", home.path())
+        .env("WENLAN_NO_AUTOSTART", "1")
+        .env_remove("WENLAN_SESSION")
+        .env_remove("CODEX_THREAD_ID")
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .unwrap();
+    let mut stdin = child.stdin.take().unwrap();
+    let mut answers = BufReader::new(child.stdout.take().unwrap()).lines();
+    let initialize = serde_json::json!({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+        "protocolVersion": "2025-03-26", "capabilities": {},
+        "clientInfo": {"name": "codex-mcp-client", "version": "1"}}});
+    stdin
+        .write_all(format!("{initialize}\n").as_bytes())
+        .await
+        .unwrap();
+    let answer = tokio::time::timeout(std::time::Duration::from_secs(60), answers.next_line())
+        .await
+        .unwrap()
+        .unwrap()
+        .expect("the server answers initialize");
+    let answer: serde_json::Value = serde_json::from_str(&answer).unwrap();
+    let instructions = answer["result"]["instructions"].as_str().unwrap();
+    assert!(
+        instructions.contains("Use pnpm, not npm."),
+        "{instructions}"
+    );
+
+    let requests = mock.received_requests().await.unwrap();
+    let asked: Vec<_> = requests
+        .iter()
+        .filter(|r| r.url.path() == "/api/skills/rules")
+        .map(|r| r.headers.get("x-agent-name").unwrap().to_str().unwrap())
+        .collect();
+    assert_eq!(asked, ["codex-mcp-client"]);
+}

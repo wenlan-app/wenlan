@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::agent_presence::refuse_changes_from_a_tool_turned_off;
+use crate::error::ServerError;
 use crate::route_registry::{get, TrackedRouter};
 use crate::state::{ServerState, SharedState};
 use axum::{
@@ -63,27 +65,44 @@ pub struct IngestCompleteData {
 
 /// WS /ws/updates
 ///
-/// The headers of the upgrade say who is asking, for the whole connection: an
-/// ingest from a tool turned off after it connected is refused too.
+/// The headers of the upgrade say who is asking, for the whole connection: a
+/// tool turned off after it connected has its socket closed.
 pub async fn handle_ws_upgrade(
     ws: WebSocketUpgrade,
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: axum::http::HeaderMap,
-) -> Response {
-    ws.on_upgrade(move |socket| handle_ws_connection(socket, state, headers))
+) -> Result<Response, ServerError> {
+    // Listen first, then apply the rule again, so a tool turned off while it
+    // connects is not missed.
+    let switched_off = state.read().await.tool_switched_off.subscribe();
+    refuse_changes_from_a_tool_turned_off(&state, &headers, None).await?;
+    Ok(ws.on_upgrade(move |socket| handle_ws_connection(socket, state, headers, switched_off)))
 }
 
 async fn handle_ws_connection(
     mut socket: WebSocket,
     state: Arc<RwLock<ServerState>>,
     headers: axum::http::HeaderMap,
+    mut switched_off: tokio::sync::watch::Receiver<()>,
 ) {
     tracing::info!("WebSocket client connected");
 
     #[allow(unused_assignments)]
     let mut subscribed_channels: Vec<String> = vec![];
 
-    while let Some(msg) = socket.recv().await {
+    loop {
+        let msg = tokio::select! {
+            biased;
+            Ok(()) = switched_off.changed() => {
+                if refuse_changes_from_a_tool_turned_off(&state, &headers, None).await.is_ok() {
+                    continue;
+                }
+                let _ = socket.send(Message::Close(None)).await;
+                break;
+            }
+            msg = socket.recv() => msg,
+        };
+        let Some(msg) = msg else { break };
         let msg = match msg {
             Ok(msg) => msg,
             Err(e) => {
@@ -109,14 +128,11 @@ async fn handle_ws_connection(
                     }
                 }
                 Ok(WsClientMessage::Ingest { data }) => {
-                    let result = match crate::agent_presence::refuse_changes_from_a_tool_turned_off(
-                        &state, &headers, None,
-                    )
-                    .await
-                    {
-                        Ok(()) => handle_ws_ingest(&state, data).await,
-                        Err(refusal) => Err(refusal.to_string()),
-                    };
+                    let result =
+                        match refuse_changes_from_a_tool_turned_off(&state, &headers, None).await {
+                            Ok(()) => handle_ws_ingest(&state, data).await,
+                            Err(refusal) => Err(refusal.to_string()),
+                        };
                     let msg = match result {
                         Ok(complete) => WsServerMessage::IngestComplete { data: complete },
                         Err(e) => WsServerMessage::Error {
