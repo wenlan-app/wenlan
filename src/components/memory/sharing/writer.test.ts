@@ -179,6 +179,7 @@ describe("resolveWriter", () => {
     expect(resolveWriter({ agent_name: "wenlan-cli" }, context)).toEqual(terminal);
     expect(resolveWriter({ edited_by: "agent_refresh", agent: "wenlan-cli" }, context)).toEqual(terminal);
     expect(resolveWriter({ edited_by: "ai:wenlan-cli" }, context)).toEqual(terminal);
+    expect(resolveWriter({ edited_by: "re_distill", agent: "wenlan-cli" }, context)).toEqual({ kind: "wenlan" });
   });
 
   it("reads any wenlan-* job as Wenlan, however it is recorded", () => {
