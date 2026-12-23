@@ -3457,6 +3457,7 @@ fn tool_error(e: WenlanError, verb: &str) -> CallToolResult {
                 .unwrap_or_default();
             match reason {
                 Some(reason) => {
+                    let reason = reason.trim_end_matches('.');
                     format!("Wenlan daemon returned HTTP {status}: {reason}. {step}{outcome}")
                 }
                 None => format!("Wenlan daemon returned HTTP {status}. {step}{outcome}"),
