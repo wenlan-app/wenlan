@@ -208,6 +208,36 @@ type Step =
   | { op: "ins"; block: Block }
   | { op: "change"; before: Block; after: Block };
 
+type FoldedStep = Step | { op: "fold" };
+
+/** Unchanged blocks kept beside a change, and how many more it takes to fold a run. */
+const FOLD_CONTEXT = 1;
+const FOLD_MIN = 3;
+
+/** The target of the link a fold is written as, so a view can show it as a control. */
+export const FOLD_HREF = "#show-unchanged";
+
+/** A run of unchanged blocks keeps one block of context beside each change; what is left, when it is three blocks or more, becomes one `fold`. */
+function foldSteps(steps: Step[]): FoldedStep[] {
+  if (steps.every((step) => step.op === "same")) return steps;
+  const out: FoldedStep[] = [];
+  let i = 0;
+  while (i < steps.length) {
+    if (steps[i].op !== "same") {
+      out.push(steps[i++]);
+      continue;
+    }
+    let end = i;
+    while (end < steps.length && steps[end].op === "same") end++;
+    const head = i === 0 ? 0 : FOLD_CONTEXT;
+    const tail = end === steps.length ? 0 : FOLD_CONTEXT;
+    if (end - i - head - tail < FOLD_MIN) out.push(...steps.slice(i, end));
+    else out.push(...steps.slice(i, i + head), { op: "fold" }, ...steps.slice(end - tail, end));
+    i = end;
+  }
+  return out;
+}
+
 /** Block steps in reading order: unchanged, removed, added, or reworded. */
 export function blockSteps(before: string, after: string): Step[] {
   const a = splitBlocks(before);
@@ -417,8 +447,8 @@ function renderChange(before: Block, after: Block, side: Side): string {
   }
 }
 
-/** Markdown for one view of the diff: both sides marked, or one side alone. */
-export function markdownDiff(before: string, after: string, side: Side): string {
+/** Markdown for one view of the diff: both sides marked, or one side alone. With `fold`, long unchanged runs shrink to one link of that text. */
+export function markdownDiff(before: string, after: string, side: Side, fold?: string): string {
   const out: string[] = [];
   let previous: Block | null = null;
   const emit = (block: Block, markdown: string) => {
@@ -431,7 +461,12 @@ export function markdownDiff(before: string, after: string, side: Side): string 
     out.push(markdown);
     previous = block;
   };
-  blockSteps(before, after).forEach((step, index) => {
+  const steps: FoldedStep[] = fold === undefined ? blockSteps(before, after) : foldSteps(blockSteps(before, after));
+  steps.forEach((step, index) => {
+    if (step.op === "fold") {
+      emit({ kind: "paragraph", prefix: "", body: "", raw: "", blankBefore: true }, `[${fold}](${FOLD_HREF})`);
+      return;
+    }
     // An unchanged leading `# Title` repeats the title the dialog already
     // shows above the diff; a renamed one stays, marked.
     if (index === 0 && step.op === "same" && step.block.kind === "heading" && step.block.prefix.trim() === "#")

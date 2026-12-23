@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useId, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { getPageRevisions, type PageHistoryItem, type SharedStatus } from "../../../lib/tauri";
 import { diffWords } from "../../../lib/wordDiff";
-import { DiffText } from "../ReviewDialog";
+import ContentRenderer from "../ContentRenderer";
+import MarkdownDiff from "../MarkdownDiff";
+import { DEL_STYLE, INS_STYLE } from "../ReviewDialog";
 import { Button } from "../settings/primitives";
 import { historyItemLabel, historyItemQuote } from "./historyItems";
 import "./BasisDiffDialog.css";
@@ -63,6 +65,10 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, sin
   const { t, i18n } = useTranslation();
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
+  const textRef = useRef<HTMLDivElement>(null);
+  const [showAll, setShowAll] = useState(false);
+  const [shown, setShown] = useState(0);
+  const [changeCount, setChangeCount] = useState(0);
   const textsQuery = useQuery({
     queryKey: ["page-revisions-text", pageId],
     queryFn: () => getPageRevisions(pageId, true),
@@ -85,6 +91,23 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, sin
     [texts],
   );
 
+  // Each changed block once, in reading order: the places "Next change" goes to.
+  const changeBlocks = () => [...new Set(Array.from(
+    textRef.current?.querySelectorAll("ins[data-diff], del[data-diff]") ?? [],
+    (mark) => mark.closest("p, li, h1, h2, h3, h4, h5, h6, pre, tr") ?? mark,
+  ))];
+  // A long page opens at its first change, not at its top.
+  useEffect(() => {
+    const blocks = changeBlocks();
+    setChangeCount(blocks.length);
+    setShown(0);
+    blocks[0]?.scrollIntoView?.({ block: "center" });
+  }, [texts]);
+  const fold = useMemo(
+    () => (showAll ? undefined : { label: t("pageHistory.unchangedFold"), onShow: () => setShowAll(true) }),
+    [showAll, t],
+  );
+
   let body;
   if (textsQuery.isPending) {
     body = <p className="basis-diff__status" role="status">{t("pageHistory.loading")}</p>;
@@ -95,12 +118,16 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, sin
   } else if (texts.before == null) {
     body = <>
       <p className="basis-diff__status">{t(item.version === 1 ? "pageHistory.firstVersion" : "pageHistory.noEarlier")}</p>
-      <div className="basis-diff__text" data-testid="history-change-text">{texts.after}</div>
+      <div className="basis-diff__text" data-testid="history-change-text" style={{ whiteSpace: "normal" }}>
+        <ContentRenderer content={texts.after} variant="detail" />
+      </div>
     </>;
   } else {
     const changed = segments.some((segment) => segment.kind !== "same");
-    body = <div className="basis-diff__text" data-testid="history-change-text">
-      {changed ? <DiffText segments={segments} /> : t("pageHistory.noTextChange")}
+    body = <div className="basis-diff__text" data-testid="history-change-text" ref={textRef} style={{ whiteSpace: "normal" }}>
+      {changed
+        ? <MarkdownDiff before={texts.before} after={texts.after} side="unified" insStyle={INS_STYLE} delStyle={DEL_STYLE} fold={fold} />
+        : t("pageHistory.noTextChange")}
     </div>;
   }
 
@@ -140,6 +167,14 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, sin
         )}
         {body}
         <div className="basis-diff__actions">
+          {changeCount > 1 && <>
+            <span className="basis-diff__versions" style={{ alignSelf: "center" }}>{t("pageHistory.changeCount", { current: shown + 1, total: changeCount })}</span>
+            <Button variant="secondary" onClick={() => {
+              const next = (shown + 1) % changeCount;
+              setShown(next);
+              changeBlocks()[next]?.scrollIntoView?.({ block: "center" });
+            }}>{t("pageHistory.nextChange")}</Button>
+          </>}
           {action}
           <Button variant="secondary" onClick={onClose}>{t("pageHistory.close")}</Button>
         </div>

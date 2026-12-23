@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it, vi } from "vitest";
-import { render, screen, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { PageHistoryItem } from "../../../lib/tauri";
@@ -138,5 +138,75 @@ describe("page history", () => {
     if (text != null) {
       expect(within(dialog).getByTestId("history-change-text").textContent).toBe(text);
     }
+  });
+});
+
+describe("See what changed", () => {
+  const scrollIntoView = vi.fn();
+  beforeEach(() => {
+    scrollIntoView.mockClear();
+    Element.prototype.scrollIntoView = scrollIntoView;
+  });
+  afterEach(() => {
+    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+  });
+
+  const paragraphs = (reworded: Record<number, string> = {}) =>
+    Array.from({ length: 10 }, (_, i) => reworded[i + 1] ?? `Paragraph ${i + 1} stays as it was.`).join("\n\n");
+
+  async function open(before: string, after: string) {
+    const current: PageHistoryItem = { kind: "ai_edit", at: NOW - 5, version: 2, edited_by: "agent_refresh", text: after };
+    const earlier: PageHistoryItem = { kind: "person_edit", at: NOW - 9, version: 1, edited_by: "manual_edit", text: before };
+    getPageRevisions.mockResolvedValueOnce({ page_id: "page-1", current_version: 2, user_edited: true, entries: [], history: [current, earlier] });
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(
+      <QueryClientProvider client={client}>
+        <HistoryChangeDialog pageId="page-1" item={current} onClose={vi.fn()} />
+      </QueryClientProvider>,
+    );
+    return within(await screen.findByRole("dialog")).findByTestId("history-change-text");
+  }
+
+  it("opens at the first change, not at the top of the page", async () => {
+    const text = await open(paragraphs(), paragraphs({ 6: "Paragraph 6 stays as it was, and now says more." }));
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    expect(scrollIntoView.mock.contexts[0]).toBe(text.querySelector("ins")?.closest("p"));
+    expect(screen.queryByRole("button", { name: "Next change" })).toBeNull();
+  });
+
+  it("with several changes, Next change goes to each in turn and back to the first", async () => {
+    const text = await open(
+      paragraphs(),
+      paragraphs({ 3: "Paragraph 3 stays as it was, and now says more.", 9: "Paragraph 9 stays as it was, and now says more." }),
+    );
+    const marks = () => Array.from(text.querySelectorAll("ins")).map((mark) => mark.closest("p"));
+    const scrolledTo = () => scrollIntoView.mock.contexts[scrollIntoView.mock.contexts.length - 1];
+    expect(screen.getByText("Change 1 of 2")).toBeTruthy();
+    const next = screen.getByRole("button", { name: "Next change" });
+    await userEvent.click(next);
+    expect(screen.getByText("Change 2 of 2")).toBeTruthy();
+    expect(scrolledTo()).toBe(marks()[1]);
+    await userEvent.click(next);
+    expect(screen.getByText("Change 1 of 2")).toBeTruthy();
+    expect(scrolledTo()).toBe(marks()[0]);
+  });
+
+  it("folds the long unchanged parts and opens them on a click", async () => {
+    const text = await open(paragraphs(), paragraphs({ 6: "Paragraph 6 stays as it was, and now says more." }));
+    expect(within(text).queryByText("Paragraph 2 stays as it was.")).toBeNull();
+    expect(within(text).getByText("Paragraph 5 stays as it was.")).toBeTruthy();
+    const folds = within(text).getAllByRole("button", { name: "Show unchanged text" });
+    expect(folds).toHaveLength(2);
+    await userEvent.click(folds[0]);
+    expect(within(text).getByText("Paragraph 2 stays as it was.")).toBeTruthy();
+    expect(within(text).queryByRole("button", { name: "Show unchanged text" })).toBeNull();
+  });
+
+  it("shows the text as the page shows it, not as Markdown", async () => {
+    const text = await open("## Plan\n\nBook the **tram** early.", "## Plan\n\nBook the **tram** very early.");
+    expect(text.querySelector("h2")?.textContent).toBe("Plan");
+    expect(text.querySelector("strong")?.textContent).toBe("tram");
+    expect(text.textContent).not.toMatch(/##|\*\*/);
+    expect(text.querySelector("ins")?.textContent).toContain("very");
   });
 });

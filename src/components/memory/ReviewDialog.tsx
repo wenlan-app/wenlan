@@ -488,14 +488,14 @@ export function useReviewItemSummary(item: ReviewItem | null): {
 // A clear green and red, the same strength in both themes: the sage accent
 // read as grey behind rendered page text, and the light theme's danger tint
 // almost vanished behind struck-through words.
-const INS_STYLE: React.CSSProperties = {
+export const INS_STYLE: React.CSSProperties = {
   backgroundColor: "color-mix(in srgb, var(--mem-signal-leaf) 26%, transparent)",
   textDecoration: "none",
   borderRadius: "var(--mem-r-3)",
   padding: "0 2px",
 };
 
-const DEL_STYLE: React.CSSProperties = {
+export const DEL_STYLE: React.CSSProperties = {
   backgroundColor: "color-mix(in srgb, var(--mem-signal-clay) 24%, transparent)",
   borderRadius: "var(--mem-r-3)",
   padding: "0 2px",

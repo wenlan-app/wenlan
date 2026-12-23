@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   DEL_CLOSE,
   DEL_OPEN,
+  FOLD_HREF,
   INS_CLOSE,
   INS_OPEN,
   markdownDiff,
@@ -86,5 +87,21 @@ describe("markdownDiff", () => {
   it("leaves out an unchanged leading # title, which the dialog already shows", () => {
     expect(markdownDiff("# Title\n\nold", "# Title\n\nnew", "after")).toBe(`${INS_OPEN}new${INS_CLOSE}`);
     expect(readable(markdownDiff("# Title a\n\nx", "# Title b\n\nx", "unified"))).toBe("# Title [-a-] {+b+}\n\nx");
+  });
+
+  it("folds a run of three or more unchanged blocks, keeping one beside each change", () => {
+    const page = (changed: Record<number, string> = {}) =>
+      Array.from({ length: 12 }, (_, i) => changed[i + 1] ?? `Block ${i + 1} stays.`).join("\n\n");
+    const out = markdownDiff(
+      page(),
+      page({ 3: "Block 3 stays, and says more.", 9: "Block 9 stays, and says more." }),
+      "unified",
+      "Show unchanged text",
+    );
+    // Blocks 4 to 8 are five between the two changes: one stays beside each, three fold.
+    // Blocks 1 and 2, and 10 to 12, are too few to fold.
+    expect(out.split(`](${FOLD_HREF})`).length - 1).toBe(1);
+    for (const kept of [1, 2, 4, 8, 10, 11, 12]) expect(out).toContain(`Block ${kept} stays.`);
+    for (const folded of [5, 6, 7]) expect(out).not.toContain(`Block ${folded} stays.`);
   });
 });
