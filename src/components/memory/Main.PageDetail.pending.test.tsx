@@ -669,6 +669,16 @@ describe("Main published PageDetail navigation guards", () => {
     } finally { localStorage.removeItem("wenlan-scope"); }
   });
 
+  it("on a team with no Space to write in, a New page started from the Wiki is refused with the reason", async () => {
+    const refused = vi.spyOn(toast, "error").mockImplementation(() => "");
+    try {
+      const { user } = openOnTeamSide([["Team A", true]], "Team A");
+      await user.click(await screen.findByRole("button", { name: "Create note draft" }));
+      await waitFor(() => expect(refused).toHaveBeenCalledWith("You can’t create pages in this team."));
+      expect(screen.queryByTestId("draft-editor")).toBeNull();
+    } finally { localStorage.removeItem("wenlan-scope"); }
+  });
+
   it("moves focus into the central group's content when its Home is gone and New page waits for the teams", async () => {
     homeHarness.retired = true;
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");

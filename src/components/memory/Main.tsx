@@ -870,6 +870,8 @@ export default function Main({
     // Until the teams load, a new page has no side to go to; a draft already
     // started has one.
     if (scopeBlocked(scope) && next.kind === "page-draft" && next.sessionKey == null && !next.draftId) { onRefused?.(); return; }
+    // A team with no Space to write in has nowhere to save a new page, from any button.
+    if (teamCreateBlocked && next.kind === "page-draft" && next.sessionKey == null && !next.draftId) { toast.error(teamCreateBlocked); onRefused?.(); return; }
     if (movingNoteRef.current) return;
     if (exampleWikiActive() && next.kind === "page-draft") { showExampleWikiReadOnly(); onRefused?.(); return; }
     if (isNoteView(next) && secondaryGroupRef.current?.contains(next)) {
