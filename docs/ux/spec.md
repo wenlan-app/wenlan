@@ -1121,7 +1121,11 @@ and wait for evidence that people need them.
   says which section of it matched best, so the AI tool can read that part
   first. When the lookup finds a memory that a page is built from, that page
   comes along too, after the real page hits and under the same Space and
-  permission rules.
+  permission rules. `wenlan recall` in the person's own terminal finds
+  pages too, with no tool name needed; an AI tool that names itself or its
+  session keeps its own permission. (Qi-Xuan's choice, 2026-12-23.) Tests
+  `ux_find_7_the_persons_own_lookup_reads_pages` and
+  `ux_find_7_recall_asks_as_the_person_unless_a_tool_is_named`.
   原文：「所以我們切段的，不是也會在向量用上？這樣可以不只找頁，一次也能先找到段？」（2026-11-22 01:30Z）「那繼續」（2026-11-22 02:31Z）
 - **UX-FIND-8** `shipped` In the browser, every page, memory, skill and rule,
   and the Activity screen, has an address that opens it directly: `#/page/ID`,
