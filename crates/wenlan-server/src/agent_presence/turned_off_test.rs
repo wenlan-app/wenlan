@@ -782,3 +782,158 @@ async fn a_change_is_refused_when_nobody_can_tell_whether_the_tool_is_on() {
     .unwrap();
     assert_eq!(f.db.count_entities().await.unwrap(), before);
 }
+
+/// A call the team gate forwards: its secret, the Space, and either a
+/// member's AI tool (`<tool>@team.<member>`) or the member in person.
+async fn send_forwarded(
+    app: &AppRouter,
+    tool: Option<&str>,
+    method: Method,
+    uri: &str,
+    body: Value,
+) -> (StatusCode, Value) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(uri)
+        .header("content-type", "application/json")
+        .header(crate::space_header::HEADER_NAME, "Design")
+        .header(
+            crate::team_actor::SECRET_HEADER,
+            crate::team_actor::secret(),
+        );
+    request = match tool {
+        Some(tool) => request.header("x-agent-name", tool),
+        None => request
+            .header(crate::team_actor::KIND_HEADER, "person")
+            .header(crate::team_actor::MEMBER_HEADER, "m1"),
+    };
+    let body = if body.is_null() {
+        Body::empty()
+    } else {
+        Body::from(body.to_string())
+    };
+    let response = app
+        .clone()
+        .oneshot(request.body(body).unwrap())
+        .await
+        .unwrap();
+    let status = response.status();
+    let bytes = axum::body::to_bytes(response.into_body(), 1_048_576)
+        .await
+        .unwrap();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn a_tool_turned_off_cannot_write_a_team_page() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _env = DataDirGuard::new();
+    let f = fixture().await;
+    let off = "off-bot@team.m1";
+    let on = "on-bot@team.m1";
+    f.db.register_trusted_agent(off).await.unwrap();
+    f.db.update_agent(off, None, None, Some(false), None, None)
+        .await
+        .unwrap();
+    f.db.create_space("Design", None, false).await.unwrap();
+    let page = wenlan_core::post_write::create_page_with_floor(
+        &f.db,
+        CreateConceptRequest {
+            title: "Team Rust Notes".to_string(),
+            content: "Notes the team keeps together.".to_string(),
+            summary: None,
+            entity_id: None,
+            space: Some("Design".into()).into(),
+            source_memory_ids: Vec::new(),
+            creation_kind: Some("authored".to_string()),
+            workspace: Some("Design".to_string()),
+        },
+        "host",
+        None,
+        1,
+    )
+    .await
+    .unwrap();
+    let title = |db: Arc<MemoryDB>, id: String| async move {
+        db.get_page(&id).await.unwrap().unwrap().title
+    };
+    let rename = |to: &str, version: i64| json!({"title": to, "expected_version": version});
+    let version = || async { f.db.get_page(&page.id).await.unwrap().unwrap().version };
+    let pages_before = f.db.count_active_pages().await.unwrap();
+
+    let uri = format!("/api/pages/{}/rename", page.id);
+    let (status, answer) = send_forwarded(
+        &f.app,
+        Some(off),
+        Method::POST,
+        &uri,
+        rename("Renamed While Off", version().await),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert_eq!(answer["error"], format!("Agent '{off}' is disabled"));
+    let (status, answer) = send_forwarded(
+        &f.app,
+        Some(off),
+        Method::POST,
+        "/api/pages",
+        json!({"title": "Team Page While Off", "content": "Rust lifetimes keep references valid"}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{answer}");
+    assert_eq!(
+        title(f.db.clone(), page.id.clone()).await,
+        "Team Rust Notes"
+    );
+    assert_eq!(f.db.count_active_pages().await.unwrap(), pages_before);
+
+    // The team's own forwarded writes still go through: a member's tool that
+    // is on, and the member in person.
+    let (status, answer) = send_forwarded(
+        &f.app,
+        Some(on),
+        Method::POST,
+        &uri,
+        rename("Team Rust Notes By Tool", version().await),
+    )
+    .await;
+    assert!(status.is_success(), "{status}: {answer}");
+    assert_eq!(
+        title(f.db.clone(), page.id.clone()).await,
+        "Team Rust Notes By Tool"
+    );
+    let (status, answer) = send_forwarded(
+        &f.app,
+        None,
+        Method::POST,
+        &uri,
+        rename("Team Rust Notes By Member", version().await),
+    )
+    .await;
+    assert!(status.is_success(), "{status}: {answer}");
+    assert_eq!(
+        title(f.db.clone(), page.id.clone()).await,
+        "Team Rust Notes By Member"
+    );
+
+    // And the person.
+    let (status, answer) = send(
+        &f.app,
+        Caller::DesktopApp,
+        Method::POST,
+        &uri,
+        rename("Team Rust Notes By You", version().await),
+    )
+    .await;
+    assert!(status.is_success(), "{status}: {answer}");
+    assert_eq!(
+        title(f.db.clone(), page.id.clone()).await,
+        "Team Rust Notes By You"
+    );
+}

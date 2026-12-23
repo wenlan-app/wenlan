@@ -258,8 +258,11 @@ pub(crate) async fn refuse_a_tool_turned_off(
 /// writes for, or `body_agent`, the `source_agent` a few older requests still
 /// carry in their body.
 ///
-/// The person (`caller_is_person`), a teammate the team gate forwards, and
-/// Wenlan's own calls pass. A name is only looked up, never registered, and
+/// The person (`caller_is_person`) and Wenlan's own calls pass. A call the
+/// team gate forwards is told apart by `x-agent-name` alone, the
+/// `<tool>@team.<member>` name the team server gives a member's AI tool, so
+/// a team member acting in person (no tool name) passes and a member's tool
+/// the person turned off does not. A name is only looked up, never registered, and
 /// its length does not matter. A tool turned off gets the same 403 a capture
 /// from it gets. When the lookup fails, the change is refused too: nobody can
 /// tell whether the tool is still on.
@@ -268,12 +271,16 @@ pub(crate) async fn refuse_changes_from_a_tool_turned_off(
     headers: &axum::http::HeaderMap,
     body_agent: Option<&str>,
 ) -> Result<(), crate::error::ServerError> {
-    if crate::memory_routes::caller_is_person(headers)
-        || !crate::team_actor::can_read_private_memories(headers)
-    {
+    if crate::memory_routes::caller_is_person(headers) {
         return Ok(());
     }
-    let session_tool = crate::session_routes::extract_session_ref(headers).map(|s| s.tool);
+    let forwarded = !crate::team_actor::can_read_private_memories(headers);
+    let session_tool = if forwarded {
+        None
+    } else {
+        crate::session_routes::extract_session_ref(headers).map(|s| s.tool)
+    };
+    let body_agent = if forwarded { None } else { body_agent };
     let named = headers
         .get("x-agent-name")
         .and_then(|value| value.to_str().ok());
