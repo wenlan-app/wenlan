@@ -1865,3 +1865,63 @@ fn a_refused_model_install_downloads_nothing_itself() {
     let printed = String::from_utf8_lossy(&output.stdout);
     assert!(printed.contains("Downloading directly"), "{output:?}");
 }
+
+#[test]
+fn a_handoff_file_session_does_not_stand_in_for_the_caller() {
+    let temp = tempfile::tempdir().unwrap();
+    let file = temp.path().join("handoff.json");
+    std::fs::write(
+        &file,
+        json!({
+            "schema": "wenlan.handoff.v1",
+            "session": "claude-code:other",
+            "request": {
+                "space": "work",
+                "caller_id": "handoff-cli",
+                "operation_id": "other-session",
+                "mutations": [{"kind": "add", "text": "one line", "state": "active"}]
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let handoff = |health_accepts: &str| {
+        let health = json!({"status": "ok", "db_initialized": true, "version": "0.0.0"});
+        let receipt = json!({
+            "space": "work", "brief_version": 1,
+            "applied": [], "conflicts": [], "warnings": []
+        });
+        let (host, requests) = common::spawn_stub(vec![
+            (
+                "GET /api/health",
+                format!("AUTH403 x-wenlan-session {health_accepts} {health}"),
+            ),
+            (
+                "POST /api/handoff",
+                format!("AUTH403 x-wenlan-session claude-code:other {receipt}"),
+            ),
+        ]);
+        let output = cli()
+            .env("WENLAN_HOST", host)
+            .env("WENLAN_SESSION", "codex:sess-1")
+            .args(["--space", "work", "handoff", "--file"])
+            .arg(&file)
+            .output()
+            .unwrap();
+        let lines: Vec<String> = requests.try_iter().map(|(line, _)| line).collect();
+        (output, lines)
+    };
+
+    // The daemon refuses the caller: nothing is sent under the file's session.
+    let (output, lines) = handoff("claude-code:other");
+    assert!(!output.status.success(), "{output:?}");
+    let said = String::from_utf8_lossy(&output.stderr);
+    // The stub's refusal sentence, shown to the caller as it is.
+    assert!(said.contains("auth required"), "{output:?}");
+    assert_eq!(lines, ["GET /api/health"]);
+
+    // It accepts the caller: the write is credited to the file's session.
+    let (output, lines) = handoff("codex:sess-1");
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(lines, ["GET /api/health", "POST /api/handoff"]);
+}

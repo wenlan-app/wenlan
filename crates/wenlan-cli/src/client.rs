@@ -690,6 +690,10 @@ impl WenlanClient {
     ) -> Result<wenlan_types::HandoffReceipt> {
         if session == self.session.as_ref() {
             self.announce_session().await;
+        } else if self.session.is_some() && session.is_some() {
+            // The file's session replaces the caller's header below, so the
+            // daemon is asked as the caller before anything is sent.
+            self.health().await?;
         }
         let url = format!("{}/api/handoff", self.base_url);
         let mut builder = self.http.post(&url).json(request);
