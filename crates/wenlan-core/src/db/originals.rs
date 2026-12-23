@@ -178,6 +178,45 @@ impl MemoryDB {
             .map(|row| record_from_row(&row)))
     }
 
+    /// Whether another page's original is kept in the same file.
+    pub(crate) async fn original_file_has_other_page(
+        &self,
+        record: &OriginalRecord,
+    ) -> Result<bool, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT 1 FROM originals WHERE file_path = ?1 AND page_id != ?2 LIMIT 1",
+                libsql::params![record.file_path.as_str(), record.page_id.as_str()],
+            )
+            .await
+            .map_err(db_error("original file pages"))?;
+        Ok(rows
+            .next()
+            .await
+            .map_err(db_error("original file page row"))?
+            .is_some())
+    }
+
+    /// Remove a deleted page's original. A later version that replaced it
+    /// then names the version before it, so the rest stay one line.
+    pub(crate) async fn delete_original(&self, record: &OriginalRecord) -> Result<(), WenlanError> {
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE originals SET replaces = ?2 WHERE replaces = ?1",
+            libsql::params![record.page_id.as_str(), record.replaces.as_deref()],
+        )
+        .await
+        .map_err(db_error("relink original versions"))?;
+        conn.execute(
+            "DELETE FROM originals WHERE page_id = ?1",
+            libsql::params![record.page_id.as_str()],
+        )
+        .await
+        .map_err(db_error("delete original"))?;
+        Ok(())
+    }
+
     /// Every original kept for one conversation, in artifact id order.
     pub async fn originals_for_conversation(
         &self,

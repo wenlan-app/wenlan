@@ -19,6 +19,7 @@ use wenlan_core::db::page_map::{
 };
 use wenlan_core::db::page_map_independent::canonical_idea_id;
 use wenlan_core::db::MemoryDB;
+use wenlan_core::read_scope::ReadScope;
 use wenlan_core::truth_contract::TruthGrant;
 use wenlan_types::page_map::{
     CreateMapEdgeRequest, CreateMapNodeRequest, DeleteMapEdgeRequest, DeleteMapNodeRequest,
@@ -29,6 +30,7 @@ use wenlan_types::page_map::{
 
 use crate::error::ServerError;
 use crate::route_registry::{get, patch, post, put, TrackedRouter};
+use crate::space_header::SpaceHeader;
 use crate::state::{ServerState, SharedState};
 
 pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<SharedState> {
@@ -70,19 +72,28 @@ const MUTATION_GRANT: TruthGrant = TruthGrant::Automatic;
 /// Every page lookup in this module goes through here so a page the caller was
 /// not granted reads as **absent** rather than as a page whose existence leaks
 /// through a probe. `filter_page` collapses `Hidden` to `None`, which is what
-/// makes that the same answer a genuinely missing page already gets.
+/// makes that the same answer a genuinely missing page already gets. A page
+/// outside the caller's Space reads as absent too.
 async fn visible_page(
     db: &MemoryDB,
     grant: &TruthGrant,
+    scope: &ReadScope,
     page_id: &str,
 ) -> Result<Option<wenlan_core::pages::Page>, ServerError> {
-    let page = db.get_page(page_id).await?;
+    let page = db.get_page_scoped(page_id, scope).await?;
     Ok(wenlan_core::truth_adapter::filter_page(db, grant, page).await?)
 }
 
-async fn ensure_page_is_active(db: &MemoryDB, page_id: &str) -> Result<(), ServerError> {
+/// The scope of a change to this page's map: the page must be active and in the
+/// Space the request is limited to, or it is not there.
+async fn active_page_scope(
+    db: &MemoryDB,
+    header_space: Option<&str>,
+    page_id: &str,
+) -> Result<ReadScope, ServerError> {
+    let scope = crate::read_scope::effective_read_scope(db, None, header_space).await?;
     let page = db
-        .get_page(page_id)
+        .get_page_scoped(page_id, &scope)
         .await?
         .ok_or_else(|| ServerError::NotFound(format!("page {page_id} not found")))?;
     if page.status != "active" {
@@ -90,7 +101,7 @@ async fn ensure_page_is_active(db: &MemoryDB, page_id: &str) -> Result<(), Serve
             "Page {page_id} is not active"
         )));
     }
-    Ok(())
+    Ok(scope)
 }
 
 fn root_node_id(nodes: &[CoreNode]) -> Option<String> {
@@ -98,6 +109,10 @@ fn root_node_id(nodes: &[CoreNode]) -> Option<String> {
         .iter()
         .find(|n| n.parent_id.is_none())
         .map(|n| n.id.clone())
+}
+
+async fn in_scope(db: &MemoryDB, scope: &ReadScope, id: &str) -> Result<bool, ServerError> {
+    Ok(!db.ids_in_scope(&[id.to_string()], scope).await?.is_empty())
 }
 
 /// `ref_state` is computed at read time, never stored: live iff the node's
@@ -109,22 +124,27 @@ fn root_node_id(nodes: &[CoreNode]) -> Option<String> {
 async fn compute_ref_state(
     db: &MemoryDB,
     grant: &TruthGrant,
+    scope: &ReadScope,
     ref_kind: &str,
     ref_id: &str,
 ) -> Result<RefState, ServerError> {
     let live = match ref_kind {
-        "memory" => db.get_memory_type(ref_id).await?.is_some(),
-        "entity" => db.get_entity_name_type(ref_id).await?.is_some(),
+        "memory" => {
+            db.get_memory_type(ref_id).await?.is_some() && in_scope(db, scope, ref_id).await?
+        }
+        "entity" => {
+            db.get_entity_name_type(ref_id).await?.is_some() && in_scope(db, scope, ref_id).await?
+        }
         // A page this caller may not see has to read as ABSENT to the probe,
         // otherwise the map leaks the existence of a page that was never
         // granted. The resulting answer is "link unresolved" -- `Dangling`, the
         // shape a broken ref already has -- not an error.
-        "page" => visible_page(db, grant, ref_id).await?.is_some(),
+        "page" => visible_page(db, grant, scope, ref_id).await?.is_some(),
         // Same for a section ref, with prose on top: the heading check reads
         // the page's body, so an ungranted page must not reach it. A reduced
         // entry carries an empty body, which lands on `false` for free.
         "section" => match ref_id.split_once('#') {
-            Some((page_id, heading_slug)) => match visible_page(db, grant, page_id).await? {
+            Some((page_id, heading_slug)) => match visible_page(db, grant, scope, page_id).await? {
                 Some(page) => wenlan_core::page_map_improve::extract_headings(&page.content)
                     .iter()
                     .any(|h| wenlan_core::export::obsidian::slugify(h) == heading_slug),
@@ -147,9 +167,10 @@ async fn compute_ref_state(
 async fn wire_node(
     db: &MemoryDB,
     grant: &TruthGrant,
+    scope: &ReadScope,
     node: CoreNode,
 ) -> Result<WireNode, ServerError> {
-    let ref_state = compute_ref_state(db, grant, &node.ref_kind, &node.ref_id).await?;
+    let ref_state = compute_ref_state(db, grant, scope, &node.ref_kind, &node.ref_id).await?;
     Ok(WireNode {
         id: node.id,
         parent_id: node.parent_id,
@@ -183,6 +204,7 @@ fn wire_edge(edge: CoreEdge) -> WireEdge {
 async fn build_map_response(
     db: &MemoryDB,
     grant: &TruthGrant,
+    scope: &ReadScope,
     page_id: &str,
     data: PageMapData,
 ) -> Result<PageMapResponse, ServerError> {
@@ -193,7 +215,7 @@ async fn build_map_response(
         .and_then(|v| serde_json::from_str::<PageMapViewport>(v).ok());
     let mut nodes = Vec::with_capacity(data.nodes.len());
     for node in data.nodes {
-        nodes.push(wire_node(db, grant, node).await?);
+        nodes.push(wire_node(db, grant, scope, node).await?);
     }
     let edges = data.edges.into_iter().map(wire_edge).collect();
     Ok(PageMapResponse {
@@ -216,15 +238,14 @@ async fn build_map_response(
 async fn resolve_outline_links(
     db: &MemoryDB,
     grant: &TruthGrant,
+    scope: &ReadScope,
     page: &wenlan_core::pages::Page,
     outline: &mut [wenlan_core::page_outline::OutlineNode],
 ) -> Result<(), ServerError> {
     if outline.iter().all(|node| node.links.is_empty()) {
         return Ok(());
     }
-    let outbound = db
-        .get_page_outbound_links_scoped(&page.id, &wenlan_core::read_scope::ReadScope::Global)
-        .await?;
+    let outbound = db.get_page_outbound_links_scoped(&page.id, scope).await?;
     let by_label: std::collections::HashMap<String, String> = outbound
         .into_iter()
         .filter_map(|link| {
@@ -241,7 +262,7 @@ async fn resolve_outline_links(
                 continue;
             };
             if !targets.contains_key(id) {
-                let seen = visible_page(db, grant, id)
+                let seen = visible_page(db, grant, scope, id)
                     .await?
                     .filter(|target| target.status == "active")
                     .map(|target| {
@@ -279,6 +300,7 @@ pub struct MapIncludeQuery {
 /// exist.
 pub async fn handle_get_page_map(
     State(state): State<Arc<RwLock<ServerState>>>,
+    SpaceHeader(header_space): SpaceHeader,
     Path(page_id): Path<String>,
     view: crate::truth_guard::TruthView,
     Query(query): Query<MapIncludeQuery>,
@@ -287,14 +309,15 @@ pub async fn handle_get_page_map(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    let page = visible_page(&db, &view.grant, &page_id)
+    let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    let page = visible_page(&db, &view.grant, &scope, &page_id)
         .await?
         .ok_or_else(|| ServerError::NotFound(format!("page {page_id} not found")))?;
 
     let include_dismissed = query.include.as_deref() == Some("dismissed");
     let data = db.get_page_map(&page_id, include_dismissed).await?;
     let response = match data {
-        Some(data) => build_map_response(&db, &view.grant, &page_id, data).await?,
+        Some(data) => build_map_response(&db, &view.grant, &scope, &page_id, data).await?,
         None => PageMapResponse {
             page_id,
             revision: 0,
@@ -311,7 +334,7 @@ pub async fn handle_get_page_map(
     // the page, drawn as a tree, so they are never stored or proposed.
     let mut response = response;
     response.outline = wenlan_core::page_outline::page_outline(&page.content, &page.title);
-    resolve_outline_links(&db, &view.grant, &page, &mut response.outline).await?;
+    resolve_outline_links(&db, &view.grant, &scope, &page, &mut response.outline).await?;
     response.page_version = Some(page.version);
     Ok(Json(response))
 }
@@ -319,6 +342,7 @@ pub async fn handle_get_page_map(
 /// PUT /api/pages/{id}/map/layout
 pub async fn handle_put_page_map_layout(
     State(state): State<Arc<RwLock<ServerState>>>,
+    SpaceHeader(header_space): SpaceHeader,
     Path(page_id): Path<String>,
     Json(req): Json<PutPageMapLayoutRequest>,
 ) -> Result<Json<PageMapResponse>, ServerError> {
@@ -326,7 +350,7 @@ pub async fn handle_put_page_map_layout(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    ensure_page_is_active(&db, &page_id).await?;
+    let scope = active_page_scope(&db, header_space.as_deref(), &page_id).await?;
 
     let viewport_json = req
         .viewport
@@ -356,7 +380,7 @@ pub async fn handle_put_page_map_layout(
         )
         .await?;
     Ok(Json(
-        build_map_response(&db, &MUTATION_GRANT, &page_id, data).await?,
+        build_map_response(&db, &MUTATION_GRANT, &scope, &page_id, data).await?,
     ))
 }
 
@@ -376,6 +400,7 @@ pub async fn handle_put_page_map_layout(
 /// without the client already knowing the root's freshly-minted id.
 pub async fn handle_create_map_node(
     State(state): State<Arc<RwLock<ServerState>>>,
+    SpaceHeader(header_space): SpaceHeader,
     Path(page_id): Path<String>,
     Json(req): Json<CreateMapNodeRequest>,
 ) -> Result<Json<NodeMutationResponse>, ServerError> {
@@ -383,7 +408,7 @@ pub async fn handle_create_map_node(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    ensure_page_is_active(&db, &page_id).await?;
+    let scope = active_page_scope(&db, header_space.as_deref(), &page_id).await?;
 
     let ref_kind = req
         .ref_kind
@@ -437,11 +462,11 @@ pub async fn handle_create_map_node(
     match outcome {
         CreateNodeOutcome::Created(node) => Ok(Json(NodeMutationResponse {
             revision: base_revision + 1,
-            node: wire_node(&db, &MUTATION_GRANT, node).await?,
+            node: wire_node(&db, &MUTATION_GRANT, &scope, node).await?,
         })),
         CreateNodeOutcome::Duplicate(node) => Ok(Json(NodeMutationResponse {
             revision: base_revision,
-            node: wire_node(&db, &MUTATION_GRANT, node).await?,
+            node: wire_node(&db, &MUTATION_GRANT, &scope, node).await?,
         })),
         CreateNodeOutcome::Tombstoned => Err(ServerError::Conflict(format!(
             "node for {ref_kind}:{ref_id} was previously dismissed under this parent"
@@ -452,6 +477,7 @@ pub async fn handle_create_map_node(
 /// PATCH /api/pages/{id}/map/nodes/{node_id}
 pub async fn handle_patch_map_node(
     State(state): State<Arc<RwLock<ServerState>>>,
+    SpaceHeader(header_space): SpaceHeader,
     Path((page_id, node_id)): Path<(String, String)>,
     Json(req): Json<PatchMapNodeRequest>,
 ) -> Result<Json<NodeMutationResponse>, ServerError> {
@@ -459,7 +485,7 @@ pub async fn handle_patch_map_node(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    ensure_page_is_active(&db, &page_id).await?;
+    let scope = active_page_scope(&db, header_space.as_deref(), &page_id).await?;
 
     let base_revision = req.base_revision;
     let patch = NodePatch {
@@ -474,13 +500,14 @@ pub async fn handle_patch_map_node(
         .await?;
     Ok(Json(NodeMutationResponse {
         revision: base_revision + 1,
-        node: wire_node(&db, &MUTATION_GRANT, node).await?,
+        node: wire_node(&db, &MUTATION_GRANT, &scope, node).await?,
     }))
 }
 
 /// DELETE /api/pages/{id}/map/nodes/{node_id}
 pub async fn handle_delete_map_node(
     State(state): State<Arc<RwLock<ServerState>>>,
+    SpaceHeader(header_space): SpaceHeader,
     Path((page_id, node_id)): Path<(String, String)>,
     Json(req): Json<DeleteMapNodeRequest>,
 ) -> Result<Json<NodeMutationResponse>, ServerError> {
@@ -488,14 +515,14 @@ pub async fn handle_delete_map_node(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    ensure_page_is_active(&db, &page_id).await?;
+    let scope = active_page_scope(&db, header_space.as_deref(), &page_id).await?;
 
     let node = db
         .delete_map_node(&page_id, req.base_revision, &node_id)
         .await?;
     Ok(Json(NodeMutationResponse {
         revision: req.base_revision + 1,
-        node: wire_node(&db, &MUTATION_GRANT, node).await?,
+        node: wire_node(&db, &MUTATION_GRANT, &scope, node).await?,
     }))
 }
 
@@ -507,6 +534,7 @@ pub async fn handle_delete_map_node(
 /// absent map surfaces its natural 404 here.
 pub async fn handle_create_map_edge(
     State(state): State<Arc<RwLock<ServerState>>>,
+    SpaceHeader(header_space): SpaceHeader,
     Path(page_id): Path<String>,
     Json(req): Json<CreateMapEdgeRequest>,
 ) -> Result<Json<EdgeMutationResponse>, ServerError> {
@@ -514,7 +542,7 @@ pub async fn handle_create_map_edge(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    ensure_page_is_active(&db, &page_id).await?;
+    active_page_scope(&db, header_space.as_deref(), &page_id).await?;
 
     let outcome = db
         .create_map_edge(
@@ -546,6 +574,7 @@ pub async fn handle_create_map_edge(
 /// PATCH /api/pages/{id}/map/edges/{edge_id}
 pub async fn handle_patch_map_edge(
     State(state): State<Arc<RwLock<ServerState>>>,
+    SpaceHeader(header_space): SpaceHeader,
     Path((page_id, edge_id)): Path<(String, String)>,
     Json(req): Json<PatchMapEdgeRequest>,
 ) -> Result<Json<EdgeMutationResponse>, ServerError> {
@@ -553,7 +582,7 @@ pub async fn handle_patch_map_edge(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    ensure_page_is_active(&db, &page_id).await?;
+    active_page_scope(&db, header_space.as_deref(), &page_id).await?;
 
     let base_revision = req.base_revision;
     let patch = EdgePatch {
@@ -572,6 +601,7 @@ pub async fn handle_patch_map_edge(
 /// DELETE /api/pages/{id}/map/edges/{edge_id}
 pub async fn handle_delete_map_edge(
     State(state): State<Arc<RwLock<ServerState>>>,
+    SpaceHeader(header_space): SpaceHeader,
     Path((page_id, edge_id)): Path<(String, String)>,
     Json(req): Json<DeleteMapEdgeRequest>,
 ) -> Result<Json<EdgeMutationResponse>, ServerError> {
@@ -579,7 +609,7 @@ pub async fn handle_delete_map_edge(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    ensure_page_is_active(&db, &page_id).await?;
+    active_page_scope(&db, header_space.as_deref(), &page_id).await?;
 
     let edge = db
         .delete_map_edge(&page_id, req.base_revision, &edge_id)
@@ -593,13 +623,14 @@ pub async fn handle_delete_map_edge(
 /// DELETE /api/pages/{id}/map (reset)
 pub async fn handle_reset_page_map(
     State(state): State<Arc<RwLock<ServerState>>>,
+    SpaceHeader(header_space): SpaceHeader,
     Path(page_id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ServerError> {
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    ensure_page_is_active(&db, &page_id).await?;
+    active_page_scope(&db, header_space.as_deref(), &page_id).await?;
 
     db.reset_page_map(&page_id).await?;
     Ok(Json(serde_json::json!({"status": "reset"})))
@@ -619,13 +650,14 @@ pub async fn handle_reset_page_map(
 /// `status = "suggested"`.
 pub async fn handle_improve_page_map(
     State(state): State<Arc<RwLock<ServerState>>>,
+    SpaceHeader(header_space): SpaceHeader,
     Path(page_id): Path<String>,
 ) -> Result<Json<PageMapResponse>, ServerError> {
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    ensure_page_is_active(&db, &page_id).await?;
+    let scope = active_page_scope(&db, header_space.as_deref(), &page_id).await?;
 
     wenlan_core::page_map_improve::improve_page_map(&db, &page_id).await?;
 
@@ -633,7 +665,7 @@ pub async fn handle_improve_page_map(
     // None arm is defensive and mirrors GET's empty-map shape.
     let data = db.get_page_map(&page_id, false).await?;
     let response = match data {
-        Some(data) => build_map_response(&db, &MUTATION_GRANT, &page_id, data).await?,
+        Some(data) => build_map_response(&db, &MUTATION_GRANT, &scope, &page_id, data).await?,
         None => PageMapResponse {
             page_id,
             revision: 0,
@@ -777,6 +809,7 @@ mod tests {
 
         let Json(response) = handle_get_page_map(
             State(state),
+            SpaceHeader(None),
             Path(page_id.clone()),
             crate::truth_guard::TruthView::automatic(),
             Query(MapIncludeQuery { include: None }),
@@ -799,6 +832,7 @@ mod tests {
 
         let result = handle_get_page_map(
             State(state),
+            SpaceHeader(None),
             Path("nonexistent-page".to_string()),
             crate::truth_guard::TruthView::automatic(),
             Query(MapIncludeQuery { include: None }),
@@ -819,6 +853,7 @@ mod tests {
 
         let result = handle_create_map_node(
             State(state),
+            SpaceHeader(None),
             Path(page_id),
             Json(CreateMapNodeRequest {
                 base_revision: 0,
@@ -844,6 +879,7 @@ mod tests {
 
         let result = handle_create_map_node(
             State(state),
+            SpaceHeader(None),
             Path("nonexistent-page".to_string()),
             Json(create_node_request("mem-1", 0)),
         )
@@ -870,6 +906,7 @@ mod tests {
         for page_id in [draft.id, archived_id] {
             let result = handle_create_map_node(
                 State(state.clone()),
+                SpaceHeader(None),
                 Path(page_id.clone()),
                 Json(create_node_request("mem-1", 0)),
             )
@@ -898,6 +935,7 @@ mod tests {
         // sends that back as base_revision.
         let Json(response) = handle_create_map_node(
             State(state),
+            SpaceHeader(None),
             Path(page_id),
             Json(create_node_request("mem-1", 0)),
         )
@@ -919,6 +957,7 @@ mod tests {
 
         let Json(created) = handle_create_map_node(
             State(state.clone()),
+            SpaceHeader(None),
             Path(page_id.clone()),
             Json(CreateMapNodeRequest {
                 base_revision: 0,
@@ -947,6 +986,7 @@ mod tests {
 
         let Json(full_map) = handle_get_page_map(
             State(state),
+            SpaceHeader(None),
             Path(page_id),
             crate::truth_guard::TruthView::automatic(),
             Query(MapIncludeQuery { include: None }),
@@ -971,6 +1011,7 @@ mod tests {
         ] {
             let result = handle_create_map_node(
                 State(state.clone()),
+                SpaceHeader(None),
                 Path(page_id.clone()),
                 Json(CreateMapNodeRequest {
                     base_revision: 0,
@@ -996,6 +1037,7 @@ mod tests {
 
         let Json(first) = handle_create_map_node(
             State(state.clone()),
+            SpaceHeader(None),
             Path(page_id.clone()),
             Json(create_node_request("mem-1", 0)),
         )
@@ -1004,6 +1046,7 @@ mod tests {
 
         let Json(second) = handle_create_map_node(
             State(state),
+            SpaceHeader(None),
             Path(page_id),
             Json(create_node_request("mem-1", first.revision)),
         )
@@ -1026,6 +1069,7 @@ mod tests {
 
         let Json(created) = handle_create_map_node(
             State(state.clone()),
+            SpaceHeader(None),
             Path(page_id.clone()),
             Json(create_node_request("mem-1", 0)),
         )
@@ -1034,6 +1078,7 @@ mod tests {
 
         let Json(deleted) = handle_delete_map_node(
             State(state.clone()),
+            SpaceHeader(None),
             Path((page_id.clone(), created.node.id.clone())),
             Json(DeleteMapNodeRequest {
                 base_revision: created.revision,
@@ -1044,6 +1089,7 @@ mod tests {
 
         let result = handle_create_map_node(
             State(state),
+            SpaceHeader(None),
             Path(page_id),
             Json(create_node_request("mem-1", deleted.revision)),
         )
@@ -1064,6 +1110,7 @@ mod tests {
 
         let Json(created) = handle_create_map_node(
             State(state.clone()),
+            SpaceHeader(None),
             Path(page_id.clone()),
             Json(create_node_request("mem-1", 0)),
         )
@@ -1073,6 +1120,7 @@ mod tests {
 
         let Json(patched) = handle_patch_map_node(
             State(state.clone()),
+            SpaceHeader(None),
             Path((page_id.clone(), created.node.id.clone())),
             Json(PatchMapNodeRequest {
                 base_revision: stale_revision,
@@ -1093,6 +1141,7 @@ mod tests {
 
         let result = handle_patch_map_node(
             State(state),
+            SpaceHeader(None),
             Path((page_id, created.node.id)),
             Json(PatchMapNodeRequest {
                 base_revision: stale_revision,
@@ -1122,6 +1171,7 @@ mod tests {
 
         let result = handle_delete_map_node(
             State(state),
+            SpaceHeader(None),
             Path((page_id, root_id)),
             Json(DeleteMapNodeRequest { base_revision }),
         )
@@ -1146,6 +1196,7 @@ mod tests {
 
         let Json(map) = handle_get_page_map(
             State(state),
+            SpaceHeader(None),
             Path(page_id),
             crate::truth_guard::TruthView::automatic(),
             Query(MapIncludeQuery { include: None }),
@@ -1175,6 +1226,7 @@ mod tests {
 
         let Json(map) = handle_get_page_map(
             State(state),
+            SpaceHeader(None),
             Path(page_id),
             crate::truth_guard::TruthView::automatic(),
             Query(MapIncludeQuery { include: None }),
@@ -1212,6 +1264,7 @@ mod tests {
 
         let Json(created) = handle_create_map_node(
             State(state.clone()),
+            SpaceHeader(None),
             Path(page_id.clone()),
             Json(create_node_request("mem-1", 0)),
         )
@@ -1219,6 +1272,7 @@ mod tests {
         .unwrap();
         let _ = handle_delete_map_node(
             State(state.clone()),
+            SpaceHeader(None),
             Path((page_id.clone(), created.node.id.clone())),
             Json(DeleteMapNodeRequest {
                 base_revision: created.revision,
@@ -1229,6 +1283,7 @@ mod tests {
 
         let Json(without) = handle_get_page_map(
             State(state.clone()),
+            SpaceHeader(None),
             Path(page_id.clone()),
             crate::truth_guard::TruthView::automatic(),
             Query(MapIncludeQuery { include: None }),
@@ -1242,6 +1297,7 @@ mod tests {
 
         let Json(with) = handle_get_page_map(
             State(state),
+            SpaceHeader(None),
             Path(page_id),
             crate::truth_guard::TruthView::automatic(),
             Query(MapIncludeQuery {
@@ -1264,9 +1320,10 @@ mod tests {
         let page_id = seed_test_page(&db, "Improve Route Page").await;
         let state = state_with_db(db);
 
-        let Json(response) = handle_improve_page_map(State(state), Path(page_id.clone()))
-            .await
-            .expect("improve should return 200 for an existing page");
+        let Json(response) =
+            handle_improve_page_map(State(state), SpaceHeader(None), Path(page_id.clone()))
+                .await
+                .expect("improve should return 200 for an existing page");
 
         assert_eq!(response.page_id, page_id);
         // init_page_map lifts the absent-map sentinel (0) to revision 1, then
@@ -1287,8 +1344,12 @@ mod tests {
         let (db, _tmp) = new_test_db().await;
         let state = state_with_db(db);
 
-        let result =
-            handle_improve_page_map(State(state), Path("nonexistent-page".to_string())).await;
+        let result = handle_improve_page_map(
+            State(state),
+            SpaceHeader(None),
+            Path("nonexistent-page".to_string()),
+        )
+        .await;
 
         match result {
             Err(ServerError::NotFound(_)) => {}
@@ -1345,9 +1406,10 @@ mod tests {
         let page_id = seed_test_page(&db, "Disabled Flag Page").await;
         let state = state_with_db(db);
 
-        let Json(response) = handle_improve_page_map(State(state), Path(page_id))
-            .await
-            .expect("explicit improve must run even with auto_suggest disabled");
+        let Json(response) =
+            handle_improve_page_map(State(state), SpaceHeader(None), Path(page_id))
+                .await
+                .expect("explicit improve must run even with auto_suggest disabled");
         assert!(
             response.nodes.iter().any(|n| n.status == "suggested"),
             "explicit improve route must suggest regardless of the config flag"
@@ -1368,6 +1430,7 @@ mod tests {
         let state = state_with_db(db);
         let result = handle_create_map_node(
             State(state),
+            SpaceHeader(None),
             Path(page_id),
             Json(create_node_request("mem-1", 0)),
         )
@@ -1387,9 +1450,15 @@ mod tests {
         let ref_id = format!("{page_id}#{slug}");
 
         assert_eq!(
-            compute_ref_state(&db, &TruthGrant::Automatic, "section", &ref_id)
-                .await
-                .unwrap(),
+            compute_ref_state(
+                &db,
+                &TruthGrant::Automatic,
+                &ReadScope::Global,
+                "section",
+                &ref_id
+            )
+            .await
+            .unwrap(),
             RefState::Live
         );
 
@@ -1399,9 +1468,15 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            compute_ref_state(&db, &TruthGrant::Automatic, "section", &ref_id)
-                .await
-                .unwrap(),
+            compute_ref_state(
+                &db,
+                &TruthGrant::Automatic,
+                &ReadScope::Global,
+                "section",
+                &ref_id
+            )
+            .await
+            .unwrap(),
             RefState::Dangling
         );
     }

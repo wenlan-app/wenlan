@@ -371,6 +371,17 @@ pub async fn add_observation(
     agent: &str,
     scope: &ReadScope,
 ) -> Result<WriteResult, WenlanError> {
+    add_observation_from(db, req, agent, scope, None).await
+}
+
+/// [`add_observation`] for a fact learnt from the memory `source_memory_id`.
+pub(crate) async fn add_observation_from(
+    db: &MemoryDB,
+    req: AddObservationRequest,
+    agent: &str,
+    scope: &ReadScope,
+    source_memory_id: Option<&str>,
+) -> Result<WriteResult, WenlanError> {
     // Pre-write validation
     if !db.entity_exists_in_scope(scope, &req.entity_id).await? {
         return Err(WenlanError::Validation(format!(
@@ -398,6 +409,7 @@ pub async fn add_observation(
             content,
             req.source_agent.as_deref(),
             req.confidence,
+            source_memory_id,
         )
         .await?;
     let mut warnings: Vec<String> = Vec::new();

@@ -517,6 +517,33 @@ impl MemoryDB {
         Ok(out)
     }
 
+    /// [`Self::code_basis_locators_by_page`] for a repository other people can
+    /// read: without the pages that were written from a note or chat deleted
+    /// since. Deleting it takes it off the page's source list, but its words
+    /// can still be in the text, also after an edit or a refresh cleared the
+    /// page's `source_removed` mark.
+    pub async fn repository_code_bases(
+        &self,
+    ) -> Result<HashMap<String, Vec<CodeBasisLocator>>, WenlanError> {
+        let mut bases = self.code_basis_locators_by_page().await?;
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT src_id FROM edges \
+                 WHERE edge_type = 'cites' AND src_kind = 'page' AND dst_kind = 'memory' \
+                   AND json_extract(payload, '$.source_deleted') = 1 \
+                 UNION SELECT id FROM pages WHERE stale_reason = 'source_removed'",
+                (),
+            )
+            .await
+            .map_err(decode("repository_code_bases"))?;
+        while let Some(row) = rows.next().await.map_err(decode("repository_code_bases"))? {
+            let page_id: String = row.get(0).map_err(decode("repository_code_bases"))?;
+            bases.remove(&page_id);
+        }
+        Ok(bases)
+    }
+
     /// The code bases of many notes that are NOT `ok`, keyed by note. Notes with
     /// nothing to look at are absent, so a list of mostly-quiet notes stays
     /// small.

@@ -33,7 +33,9 @@
 //! A version's content is its title (the page's own `title` key), its body
 //! and whether it archives the page ([`State`]): a rename is a new version
 //! even when the body is the same, and so is an archive (a tombstone that
-//! keeps the last title and body, so a restore brings them back).
+//! keeps the last title and body, so a restore brings them back). Only the
+//! version written for a page the person deleted for good holds no text
+//! ([`delete_marker`]); each member who has the page still has its text.
 //!
 //! `parent` is left out on a page's first version, `merged` when it is
 //! empty and `archived` when it is false. The file is named by the sha256 of its bytes, so a file that is
@@ -53,6 +55,9 @@ const SHARED_KEY: &str = "shared";
 
 /// The frontmatter key of a library version's Space (see `Scope::Library`).
 pub const SPACE_KEY: &str = "space";
+
+/// The frontmatter key of a [`delete_marker`].
+const DELETED_KEY: &str = "deleted";
 
 /// `members/<member_id>/pages/<page_id>/<sha256>.md`.
 pub const MEMBERS_DIR: &str = "members";
@@ -178,6 +183,70 @@ impl PageVersion {
             _ => None,
         }
     }
+
+    /// Whether this is a [`delete_marker`]: it archives the page and holds
+    /// none of its text.
+    pub fn is_delete_marker(&self) -> bool {
+        self.meta.archived
+            && matches!(
+                self.page.other.get(DELETED_KEY),
+                Some(serde_yaml::Value::Bool(true))
+            )
+    }
+}
+
+/// The page file of a version that tells the others the person deleted
+/// `page` for good: none of its words, only its id and (the library) its
+/// Space. The title is a fixed one, and the text is empty, so a Wenlan from
+/// before these markers can take it like any archived version.
+pub fn delete_marker(page: &PageFile) -> PageFile {
+    let mut marker = PageFile::new("Deleted page", "");
+    marker.id = page.id.clone();
+    marker.kind = page.kind;
+    marker
+        .other
+        .insert(key(DELETED_KEY), serde_yaml::Value::Bool(true));
+    if let Some(space) = page.other.get(SPACE_KEY) {
+        marker.other.insert(key(SPACE_KEY), space.clone());
+    }
+    marker
+}
+
+/// Removes `member`'s versions `shas` of `id` from `kind`, also from the
+/// second folder Google Drive makes ([`sub_dirs`]). One that is already gone
+/// is fine.
+pub(super) fn remove_versions(
+    folder: &Path,
+    member: &str,
+    kind: &str,
+    id: &str,
+    shas: &[String],
+) -> std::io::Result<()> {
+    if !is_safe_id(member) || !is_safe_id(id) {
+        return Ok(());
+    }
+    let named = |dir: &Path, name: &str| -> Vec<PathBuf> {
+        sub_dirs(dir)
+            .into_iter()
+            .filter(|(found, _)| found == name)
+            .map(|(_, path)| path)
+            .collect()
+    };
+    for member_dir in named(&folder.join(MEMBERS_DIR), member) {
+        for dir in named(&member_dir.join(kind), id) {
+            for sha in shas {
+                for ext in [VERSION_EXT, OLD_VERSION_EXT] {
+                    match std::fs::remove_file(dir.join(format!("{sha}.{ext}"))) {
+                        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                            return Err(error)
+                        }
+                        _ => {}
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
 }
 
 pub fn sha256_hex(bytes: &[u8]) -> String {

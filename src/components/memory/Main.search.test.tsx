@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { useEffect, useState, type ComponentProps } from "react";
 import { i18n } from "../../i18n";
+import * as teamWeb from "../../web/team";
 import { RECENT_PAGES_STORAGE_KEY } from "../../lib/recentPages";
 import { RECENT_SPACES_STORAGE_KEY } from "../../lib/recentSpaces";
 import type { Page, SearchResult, SharedStatus, Space } from "../../lib/tauri";
@@ -2236,6 +2237,23 @@ describe("Main search", () => {
     await user.click(screen.getByRole("button", { name: "Open Page: Research pages" }));
     expect(await screen.findByTestId("page-detail")).toBeInTheDocument();
     expect(screen.queryByRole("dialog", { name: "Search" })).not.toBeInTheDocument();
+  });
+
+  it("a team server's shared browser shows no recent page this member cannot read", async () => {
+    localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({
+      version: 1,
+      entries: [{ id: "page-of-another-member", title: "Layoffs plan", visitedAt: Date.now() }],
+    }));
+    const member = vi.spyOn(teamWeb, "isTeamMemberMode").mockReturnValue(true);
+    try {
+      const user = userEvent.setup();
+      renderMain();
+      await user.click(screen.getByRole("button", { name: "Search" }));
+      expect(await screen.findByRole("dialog", { name: "Search" })).toBeInTheDocument();
+      expect(screen.queryByText(/Layoffs plan/)).not.toBeInTheDocument();
+    } finally {
+      member.mockRestore();
+    }
   });
 
   it("filters recent pages to the selected side in personal web Search", async () => {

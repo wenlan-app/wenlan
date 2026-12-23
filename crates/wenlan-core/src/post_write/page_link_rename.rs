@@ -176,7 +176,11 @@ pub(crate) async fn update_links_to_renamed_page(
         if changed == 0 {
             continue;
         }
-        if !source.same_space || !source.rewritable || !linkable {
+        if !source.same_space
+            || !source.rewritable
+            || !linkable
+            || shared_alone(&source.page_id).await
+        {
             counts.not_updated += 1;
             continue;
         }
@@ -326,7 +330,7 @@ pub(crate) async fn update_links_to_renamed_headings(
         if changed == 0 {
             continue;
         }
-        if !source.same_space || !source.rewritable {
+        if !source.same_space || !source.rewritable || shared_alone(&source.page_id).await {
             counts.not_updated += 1;
             continue;
         }
@@ -343,6 +347,18 @@ pub(crate) async fn update_links_to_renamed_headings(
         .await?;
     }
     Ok(counts)
+}
+
+/// Whether other people were given this one page: another page's new name is
+/// not theirs to read, so the link stays as it is.
+async fn shared_alone(page_id: &str) -> bool {
+    let page_id = page_id.to_string();
+    // Reads the sharing settings: not on the async thread.
+    tokio::task::spawn_blocking(move || {
+        crate::db::derived_space::SpaceFacts::here().shared_alone(&page_id)
+    })
+    .await
+    .unwrap_or(true)
 }
 
 /// Write `content`, a body of `page` that differs only in link targets or

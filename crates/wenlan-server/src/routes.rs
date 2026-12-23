@@ -704,13 +704,18 @@ fn foreground_rebuild_llm<'a>(
 /// Its manifest shape is `MarkerShape::None`, so `view.grant` always resolves to
 /// `Automatic` today. Taking the view anyway is what keeps that a fact about the
 /// manifest rather than an assumption baked into the handler.
+///
+/// A request limited to one Space (the Space header) gets only that Space's
+/// clusters, stale pages and link topics, and a target outside it answers as
+/// one that does not exist.
 pub async fn handle_distill(
     State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     view: crate::truth_guard::TruthView,
     body: axum::body::Bytes,
 ) -> Result<Json<serde_json::Value>, ServerError> {
     let telemetry = { state.read().await.telemetry.clone() };
-    let result = handle_distill_inner(State(state), view, body).await;
+    let result = handle_distill_inner(State(state), header_space, view, body).await;
     match &result {
         Ok(Json(response)) if distill_response_generated(response) => {
             telemetry.record(TelemetryEvent::WikiGenerated)
@@ -759,6 +764,7 @@ fn stale_list_truncated(total: usize, listed: usize) -> bool {
 
 async fn handle_distill_inner(
     State(state): State<Arc<RwLock<ServerState>>>,
+    header_space: Option<String>,
     view: crate::truth_guard::TruthView,
     body: axum::body::Bytes,
 ) -> Result<Json<serde_json::Value>, ServerError> {
@@ -780,6 +786,14 @@ async fn handle_distill_inner(
             (s.db.clone(), s.tuning.distillation.clone())
         };
         let db = db.ok_or(ServerError::Internal("DB not initialized".into()))?;
+        // The grid counts every Space and names each one.
+        if header_space.is_some() {
+            return Err(ServerError::ValidationError(
+                "sweep reads every Space, and this caller is limited to one. \
+                 Run it without a Space."
+                    .to_string(),
+            ));
+        }
         let report = wenlan_core::refinery::formation_sweep(&db, &tuning).await?;
         let payload = serde_json::to_value(report)
             .map_err(|e| ServerError::Internal(format!("formation sweep serialize: {e}")))?;
@@ -810,9 +824,27 @@ async fn handle_distill_inner(
         Some(config.knowledge_path_or_default())
     };
 
+    use wenlan_core::read_scope::ReadScope;
+    use wenlan_core::synthesis::distill::DistillTarget;
+    let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
     let target = match req.target.as_deref() {
         Some(raw) if !raw.is_empty() => {
-            match wenlan_core::refinery::resolve_distill_target(&db, raw).await? {
+            let resolved = wenlan_core::refinery::resolve_distill_target(&db, raw).await?;
+            let resolved = match resolved {
+                Some(DistillTarget::Page(id) | DistillTarget::Entity { id, .. })
+                    if db
+                        .ids_in_scope(std::slice::from_ref(&id), &scope)
+                        .await?
+                        .is_empty() =>
+                {
+                    // A topic elsewhere may carry this Space's own name.
+                    matches!(&scope, ReadScope::Space(space) if space == raw.trim())
+                        .then(|| DistillTarget::Domain(raw.trim().to_string()))
+                }
+                Some(DistillTarget::Domain(space)) if !scope.matches(Some(&space)) => None,
+                resolved => resolved,
+            };
+            match resolved {
                 Some(t) => Some(t),
                 None => {
                     return Ok(Json(serde_json::json!({
@@ -895,8 +927,13 @@ async fn handle_distill_inner(
         Some(wenlan_core::synthesis::distill::DistillTarget::Domain(d)) => (None, Some(d.clone())),
         Some(wenlan_core::synthesis::distill::DistillTarget::Page(_)) | None => (None, None),
     };
+    // A limited caller reads its own Space whatever the target: a topic of that
+    // Space can be named by memories and pages of others.
+    let limited_space = scope.stored_space().map(str::to_string);
+    let stale_space_filter = limited_space.clone().or(stale_space_filter);
+    let target = target.or_else(|| limited_space.map(DistillTarget::Domain));
 
-    let result = wenlan_core::refinery::distill_pages_scoped(
+    let mut result = wenlan_core::refinery::distill_pages_scoped(
         &db,
         None, // route never invokes daemon LLM; caller synthesizes pending
         &prompts,
@@ -905,6 +942,9 @@ async fn handle_distill_inner(
         target,
     )
     .await?;
+    result
+        .pending
+        .retain(|cluster| scope.matches(cluster.space.as_deref()));
 
     // Shared "fully covered" rule with refinery (subset OR Jaccard >= 0.8):
     // those clusters never need synth from either path.
@@ -941,6 +981,7 @@ async fn handle_distill_inner(
         .flatten()
         .map(|m| m.page_id.clone())
         .collect();
+    let in_scope = db.ids_in_scope(&overlap_candidates, &scope).await?;
     let visible_overlaps: std::collections::HashSet<String> =
         wenlan_core::truth_adapter::filter_page_refs(
             &db,
@@ -951,6 +992,7 @@ async fn handle_distill_inner(
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?
         .into_iter()
+        .filter(|page_id| in_scope.contains(page_id))
         .collect();
 
     let mut filtered_pending: Vec<serde_json::Value> = Vec::new();
@@ -1074,10 +1116,9 @@ async fn handle_distill_inner(
         // Same rows-then-fold shape as GET /api/pages/orphan-links, and for the
         // same reason: a label leaks the page whose body it was lifted out of,
         // and the aggregate twin would compute its counts and its 100-row cap
-        // over pages this caller cannot see. `Global` keeps this feed's existing
-        // unscoped reach -- the route already ignored the request's Space here.
+        // over pages this caller cannot see.
         let rows = db
-            .list_orphan_link_rows_scoped(&wenlan_core::read_scope::ReadScope::Global)
+            .list_orphan_link_rows_scoped(&scope)
             .await
             .map_err(|e| ServerError::Internal(e.to_string()))?;
         let rows = wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, rows, |row| {
@@ -1138,10 +1179,11 @@ async fn handle_distill_inner(
 /// it to the user.
 pub async fn handle_redistill(
     State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Path(page_id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ServerError> {
     let telemetry = { state.read().await.telemetry.clone() };
-    let result = handle_redistill_inner(State(state), Path(page_id)).await;
+    let result = handle_redistill_inner(State(state), header_space, Path(page_id)).await;
     match &result {
         Ok(Json(response)) if distill_response_generated(response) => {
             telemetry.record(TelemetryEvent::WikiGenerated)
@@ -1154,6 +1196,7 @@ pub async fn handle_redistill(
 
 async fn handle_redistill_inner(
     State(state): State<Arc<RwLock<ServerState>>>,
+    header_space: Option<String>,
     Path(page_id): Path<String>,
 ) -> Result<Json<serde_json::Value>, ServerError> {
     let (db, llm, api_llm, external_llm, prompts) = {
@@ -1167,6 +1210,8 @@ async fn handle_redistill_inner(
         )
     };
     let db = db.ok_or(ServerError::Internal("DB not initialized".into()))?;
+
+    crate::read_scope::require_in_scope(&db, header_space.as_deref(), &page_id, "page").await?;
 
     let knowledge_path = {
         let config = wenlan_core::config::load_config();

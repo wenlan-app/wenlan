@@ -189,10 +189,16 @@ async fn pages_follow_their_space_and_their_folder_on_disk() {
     assert!(md_files(root).contains("定位.md"));
 
     // The person renames a Space's folder in Finder: the Space is renamed.
+    // What it is shared through goes with it, never on to a later "Wenlan".
+    let shared = tempfile::tempdir().unwrap();
+    let at = |name: &str| crate::shared_space::Scope::Space(name.into());
+    crate::shared_space::join_at(&settings, &at("Wenlan"), shared.path(), "Me").unwrap();
     std::fs::rename(root.join("Wenlan"), root.join("工作")).unwrap();
     crate::export::knowledge::follow_external_moves(root).unwrap();
     let stats = arrange(&db, root, &settings, &[]).await.unwrap();
     assert_eq!(stats.renamed, 1, "{stats:?}");
+    let share = |name| crate::shared_space::share_settings_at(&settings, &at(name)).unwrap();
+    assert!(share("Wenlan").is_none() && share("工作").is_some());
     assert_eq!(page_space(&db, "p-b").await.as_deref(), Some("工作"));
     let text = std::fs::read_to_string(root.join("工作/品牌/計畫.md")).unwrap();
     assert!(text.contains("工作") && !text.contains("Wenlan"), "{text}");

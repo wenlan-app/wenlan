@@ -122,7 +122,13 @@ pub async fn handle_create_entity(
         Some(name) => WriteSpaceTarget::Named(name.clone()),
         None => WriteSpaceTarget::Uncategorized,
     };
-    let result = wenlan_core::post_write::create_entity(&db, req, &agent).await?;
+    // A caller limited to one Space gets a topic of the Space it writes to.
+    let scope = match (&header_space, resolved.space_name.as_ref()) {
+        (None, _) => wenlan_core::read_scope::ReadScope::Global,
+        (Some(_), Some(name)) => wenlan_core::read_scope::ReadScope::Space(name.clone()),
+        (Some(_), None) => wenlan_core::read_scope::ReadScope::Uncategorized,
+    };
+    let result = crate::memory_routes::create_entity_in_scope(&db, req, &agent, &scope).await?;
     let persisted_space = db.get_entity_detail(&result.id).await?.entity.space;
     let (space_source, write_outcome) = if result.wrote {
         (
