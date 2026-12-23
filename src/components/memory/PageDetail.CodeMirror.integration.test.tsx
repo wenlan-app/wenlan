@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import PageDetail from "./PageDetail";
+import { loadCodeMirrorEditor } from "./editor/loadCodeMirrorEditor";
 import {
   editorViewFromTextbox,
   installCodeMirrorDomPolyfills,
@@ -52,8 +53,10 @@ const PAGE = {
   last_modified: "2026-07-20T00:00:00+00:00",
 };
 
-beforeAll(() => {
+// Loaded up front, so the first test does not wait for the editor's code.
+beforeAll(async () => {
   installCodeMirrorDomPolyfills();
+  await loadCodeMirrorEditor();
 });
 
 beforeEach(() => {
