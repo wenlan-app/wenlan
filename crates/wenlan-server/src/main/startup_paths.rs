@@ -27,7 +27,8 @@ fn keep_to_owner(root: &Path) {
         std::fs::set_permissions(root, std::fs::Permissions::from_mode(mode & 0o700))
     });
     if let Err(error) = closed {
-        tracing::warn!("[startup] data folder stays open to other accounts: {error}");
+        // Also built without the daemon's logger (scripts/platform-contracts).
+        eprintln!("[startup] data folder stays open to other accounts: {error}");
     }
 }
 

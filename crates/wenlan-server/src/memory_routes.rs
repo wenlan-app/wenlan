@@ -4694,8 +4694,14 @@ mod novelty_store_tests {
     #[tokio::test]
     async fn a_secret_cut_from_the_text_is_not_in_the_title() {
         let (state, db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
-        for title in [None, Some("password=tulipdemo1 for the page")] {
-            let mut request = store_request("password=tulipdemo1 opens the demo admin page", None);
+        for (text, title) in [
+            ("password=tulipdemo1 opens the demo admin page", None),
+            (
+                "password=tulipdemo1 is for the staging site",
+                Some("password=tulipdemo1 for the page"),
+            ),
+        ] {
+            let mut request = store_request(text, None);
             request.title = title.map(str::to_string);
             let response = handle_store_memory(
                 State(state.clone()),

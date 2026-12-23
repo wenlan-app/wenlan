@@ -362,10 +362,10 @@ async fn saving_a_link_never_takes_it_from_another_space() {
     assert_eq!(status, 422, "{reply}");
     assert!(!reply.to_string().contains("clinic"), "{reply}");
     assert!(saved_in("clinic").await);
-    // Again from its own Space, then moved by a caller with no limit.
+    // Again from its own Space; no save moves it, not one with no limit either.
     assert_eq!(save(CLINIC, None, "the clinic letter, again").await.0, 200);
-    assert_eq!(save(None, WORK, "a work note").await.0, 200);
-    assert!(saved_in("work").await);
+    assert_eq!(save(None, WORK, "a work note").await.0, 409);
+    assert!(saved_in("clinic").await);
 }
 
 #[tokio::test]
