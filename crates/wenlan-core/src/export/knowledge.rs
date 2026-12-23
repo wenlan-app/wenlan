@@ -10873,7 +10873,7 @@ mod tests {
             .write_page_in_folder(&guard, &restored, Some("Gone"))
             .unwrap();
         assert!(
-            path.ends_with("/rust-ownership.md") && !path.contains("Gone"),
+            Path::new(&path).ends_with("rust-ownership.md") && !path.contains("Gone"),
             "{path}"
         );
         assert!(!dir.path().join("Gone").exists());

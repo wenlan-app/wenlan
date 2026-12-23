@@ -2844,7 +2844,8 @@ mod tests {
         let home = Path::new("/home/person");
         let generated = ["Prefer tests.".to_owned()];
         let base = master.base_rule_text("codexcli", &generated, home);
-        let pointer = "- Before a PR, read /home/person/.wenlan/rules/pr-proof.md\n";
+        let file = home.join(read_when_needed_path("pr-proof"));
+        let pointer = format!("- Before a PR, read {}\n", file.display());
         assert!(base.contains(&format!("## Read when needed\n\n{pointer}")));
         assert!(base.find("Read when needed") < base.find("## My rules\n\n- Prefer tests."));
         assert!(!base.contains("How I work"), "{base}");
@@ -3106,12 +3107,14 @@ mod tests {
             ..serde_json::from_str(r#"{"token":"t","files":[]}"#).unwrap()
         };
         shorten_read_when_needed_pointers(&mut plan, home);
-        let shown = "--- f\n+++ f\n@@ -1,1 +1,3 @@\n-Keep /home/ada/.wenlan/rules/pr-proof.md as text\n+- Before a pull request, read ~/.wenlan/rules/pr-proof.md\n+- Before a pull request, read /home/ada/.wenlan/rules/pr-proof.md.bak\n";
+        let shown = format!(
+            "--- f\n+++ f\n@@ -1,1 +1,3 @@\n-Keep /home/ada/.wenlan/rules/pr-proof.md as text\n+- Before a pull request, read ~/.wenlan/rules/pr-proof.md\n+{pointer}.bak\n"
+        );
         assert_eq!(plan.files[0].diff, shown);
         assert_eq!(plan.files[1].diff, shown);
         assert_eq!(
             plan.files[1].text_diff,
-            Some(AdoptionTextDiff::Extracted { diff: shown.into() })
+            Some(AdoptionTextDiff::Extracted { diff: shown })
         );
     }
 

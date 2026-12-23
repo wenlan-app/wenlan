@@ -8889,6 +8889,8 @@ async fn ux_skill_38_a_removed_rule_leaves_the_checkout() {
         std::fs::remove_file(&mapping).unwrap();
         std::fs::write(&mapping, mapping_text).unwrap();
     }
+    #[cfg(not(unix))]
+    person_saves(&scratch, &page, "No rules now.\n").await;
     sync_tools(&scratch).await;
     let after_removal = read(&file);
     assert!(after_removal.contains(mine), "{after_removal}");

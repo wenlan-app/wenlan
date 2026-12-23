@@ -1346,7 +1346,8 @@ fn a_merged_refresh_is_told_apart_from_a_persons_edit() {
             .find(|file| {
                 std::fs::read_to_string(clone.join(file))
                     .unwrap()
-                    .contains(&format!("origin_id: {id}\n"))
+                    .lines()
+                    .any(|line| line == format!("origin_id: {id}"))
             })
             .unwrap()
             .to_owned()

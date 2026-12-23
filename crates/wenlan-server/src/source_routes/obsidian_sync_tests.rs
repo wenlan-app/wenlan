@@ -48,7 +48,9 @@ fn long_note(topic: &str) -> String {
 }
 
 fn write(root: &Path, rel: &str, text: &str) -> PathBuf {
-    let path = root.join(rel);
+    let path = rel
+        .split('/')
+        .fold(root.to_owned(), |path, part| path.join(part));
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(&path, text).unwrap();
     // Push the mtime forward so a rewrite inside the same clock tick is

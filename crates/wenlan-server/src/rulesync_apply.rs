@@ -3330,6 +3330,8 @@ mod tests {
         let name = Path::new("skill");
         let path = scratch.path().join(name);
         fs::create_dir(&path).unwrap();
+        // The scratch folder's own entries are meant for folders only.
+        icacls(&path, &["/reset"]);
         icacls(&path, &["/grant", "*S-1-1-0:(R)"]);
         let seen = root.read(name, false).unwrap();
         let desired = Snapshot::file(b"Replacement\n".to_vec());
