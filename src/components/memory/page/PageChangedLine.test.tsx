@@ -12,6 +12,9 @@ vi.mock("../../../lib/tauri", async (importOriginal) => ({
   getPageRevisions: vi.fn(async () => ({ page_id: "p", current_version: 2, user_edited: false, entries: [], history: [] })),
 }));
 
+// Midday, so "today" never crosses midnight; only Date is faked, so RTL's timers stay real.
+vi.useFakeTimers({ toFake: ["Date"] });
+vi.setSystemTime(new Date(2026, 5, 15, 12, 0, 0));
 const NOW = Math.floor(Date.now() / 1000);
 const aiEdit = (version: number, over: Partial<PageHistoryItem> = {}): PageHistoryItem => ({ kind: "ai_edit", at: NOW - 100 + version, version, edited_by: "agent_refresh", agent: "codex", changed_sentences: 1, ...over });
 const ownEdit: PageHistoryItem = { kind: "person_edit", at: NOW - 97, version: 3, edited_by: "manual_edit", agent: "", changed_sentences: 1 };
