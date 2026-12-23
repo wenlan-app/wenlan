@@ -16,8 +16,9 @@
 #                  AI tool files (scripts/real-data-copy.sh); never writes the
 #                  real folders
 #   --bin DIR      folder holding wenlan, wenlan-server and wenlan-mcp
-#   --out DIR      a new folder for the setups, the results and scorecard.md;
-#                  one that exists is refused
+#   --out DIR      a new folder directly under ~/wenlan-real-copy/product-check
+#                  for the setups, the results and scorecard.md; any other path,
+#                  and one that exists, is refused
 #   --embed-cache  a fastembed_cache folder to copy into the fresh setup, so
 #                  the daemon starts without downloading a model
 #   --publish      after the page is written: replace the Wenlan page
@@ -59,7 +60,7 @@ while (($#)); do
     --sha) SHA="$2"; shift 2 ;;
     --web-from) WEB_FROM="$2"; shift 2 ;;
     --judge) JUDGE=1; shift ;;
-    -h|--help) sed -n '4,41p' "$0"; exit 0 ;;
+    -h|--help) sed -n '4,42p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -69,7 +70,15 @@ for b in wenlan wenlan-server wenlan-mcp; do
   [[ -x $BIN/$b ]] || { echo "missing $BIN/$b" >&2; exit 1; }
 done
 BIN="$(cd "$BIN" && pwd -P)"
-# Made here, so nothing already on disk is read as tonight's or written over.
+# Made here, so nothing already on disk is read as tonight's or written over, and
+# only directly under one root. Checked before anything is written, on real paths:
+# a link on the way cannot lead anywhere else.
+python3 -c 'import os, sys
+home, out = sys.argv[1:]
+parent, name = os.path.split(out)
+root = os.path.join(os.path.realpath(home), "wenlan-real-copy", "product-check")
+sys.exit(name in ("", ".", "..") or os.path.realpath(parent or ".") != root)' "$HOME" "$OUT" \
+  || { echo "refusing: --out must be a new folder directly under $HOME/wenlan-real-copy/product-check: $OUT" >&2; exit 1; }
 mkdir -p "$(dirname "$OUT")"
 mkdir "$OUT" || { echo "refusing: --out must be a path that does not exist yet: $OUT" >&2; exit 1; }
 OUT="$(cd "$OUT" && pwd -P)"

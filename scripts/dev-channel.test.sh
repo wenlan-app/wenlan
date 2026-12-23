@@ -656,7 +656,7 @@ check "the product check does not start in the day" '[ ! -e "$root/state/product
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$root/state/product-check.log" ] && break; /bin/sleep 0.5; done
 check "the product check starts at night on main's build" \
-  'grep -q -- "--fresh --your-setup --bin $(dev "$root")/builds/current --out $(dev "$root")/product-check/[0-9-]*/result --embed-cache" "$root/state/product-check.log" && grep -q -- "--publish --sha " "$root/state/product-check.log" && ! grep -q -- "--web-from" "$root/state/product-check.log"'
+  'grep -q -- "--fresh --your-setup --bin $(dev "$root")/builds/current --out $root/home/wenlan-real-copy/product-check/[0-9-]* --embed-cache" "$root/state/product-check.log" && grep -q -- "--publish --sha " "$root/state/product-check.log" && ! grep -q -- "--web-from" "$root/state/product-check.log"'
 check "the product check runs from its own copy of main's scripts" \
   '[ -f "$(ls -d "$(dev "$root")"/product-check/*/ | head -1)check/scripts/product-check.sh" ]'
 NIGHTLY_HOUR=04 run "$root" update >/dev/null 2>&1 || true
@@ -671,6 +671,15 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$root/state/product-check.log" ] && brea
 check "the product check walks the web screens when the build has the walk" \
   'grep -q -- "--web-from $(dev "$root")/src --judge" "$root/state/product-check.log"'
 rm -rf "$(dev "$root")/product-check" "$root/state/product-check.log" "$(dev "$root")/src/scripts/product_check_web.cjs"
+# Nights past two weeks are only named, with their size: a person deletes them.
+night="$(dev "$root")/product-check/2000-01-01"
+result="$root/home/wenlan-real-copy/product-check/2000-01-02"
+mkdir -p "$night/check" "$result/setups"; touch -t 200001010000 "$night" "$result"
+NIGHTLY_HOUR=03 run "$root" nightly >"$root/state/nightly.out" 2>&1 || true
+for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$root/state/product-check.log" ] && break; /bin/sleep 0.5; done
+check "old nights are named with their size, and kept" \
+  '[ -d "$night/check" ] && [ -d "$result/setups" ] && grep -qE "^[ 0-9.]+[BKMG]?[[:space:]]+$night\$" "$root/state/nightly.out" && grep -qE "^[ 0-9.]+[BKMG]?[[:space:]]+$result\$" "$root/state/nightly.out"'
+rm -rf "$(dev "$root")/product-check" "$root/home/wenlan-real-copy" "$root/state/product-check.log" "$root/state/nightly.out"
 touch "$(dev "$root")/product-check.off"
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 /bin/sleep 1
