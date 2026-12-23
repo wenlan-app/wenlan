@@ -2264,13 +2264,18 @@ async fn pages_archived_long_ago_do_not_hide_a_pass_that_archives_most_pages_in_
 impl Member {
     /// A memory saved the way a capture is stored.
     async fn save_memory(&self, id: &str, text: &str, space: Option<&str>) {
+        self.save_memory_ago(id, text, space, 0).await;
+    }
+
+    /// [`Self::save_memory`], `seconds` ago.
+    async fn save_memory_ago(&self, id: &str, text: &str, space: Option<&str>, seconds: i64) {
         self.db
             .upsert_documents(vec![crate::sources::RawDocument {
                 source: "memory".to_string(),
                 source_id: id.to_string(),
                 title: text.chars().take(30).collect(),
                 content: text.to_string(),
-                last_modified: chrono::Utc::now().timestamp(),
+                last_modified: chrono::Utc::now().timestamp() - seconds,
                 memory_type: Some("fact".to_string()),
                 space: space.map(str::to_string),
                 source_agent: Some("claude-code".to_string()),
@@ -3356,6 +3361,58 @@ async fn ux_skill_9_a_how_i_work_page_stays_with_its_person() {
 // ===== Two computers of one person, one of them offline for a while =====
 
 #[tokio::test]
+async fn the_later_memory_edit_wins_and_the_other_stays_in_its_history() {
+    let chosen = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(chosen.path()).await;
+    let id = "mem_dentist";
+    a.save_memory_ago(id, "The dentist is on MONDAY.", None, 300)
+        .await;
+    lib_settle(&a, &b, chosen.path()).await;
+
+    // B edits offline; A edits later and syncs first.
+    b.save_memory_ago(id, "The dentist is on TUESDAY.", None, 200)
+        .await;
+    a.save_memory_ago(id, "The dentist is on FRIDAY.", None, 100)
+        .await;
+    a.lib_sync(chosen.path(), None).await.unwrap();
+    let me = a.library_member_id();
+    b.lib_sync(chosen.path(), Some(&me)).await.unwrap();
+    let got = b.lib_sync(chosen.path(), Some(&me)).await.unwrap();
+    assert_eq!(got.conflicts, 1, "{got:?}");
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        assert_eq!(
+            computer.memory_text(id).await.as_deref(),
+            Some("The dentist is on FRIDAY.")
+        );
+        let history: Vec<String> = computer
+            .db
+            .get_version_chain(id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|item| item.content)
+            .collect();
+        assert_eq!(
+            history,
+            ["The dentist is on TUESDAY.", "The dentist is on FRIDAY."]
+        );
+    }
+
+    // A pin and an edit of the text made at the same time both stay.
+    b.save_memory_ago(id, "The dentist is on SUNDAY.", None, 0)
+        .await;
+    a.db.pin_memory(id).await.unwrap();
+    b.lib_sync(chosen.path(), Some(&me)).await.unwrap();
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        let memory = computer.db.get_memory_detail(id).await.unwrap().unwrap();
+        assert_eq!(memory.content, "The dentist is on SUNDAY.");
+        assert!(memory.pinned, "the pin stays");
+    }
+}
+
+#[tokio::test]
 async fn text_typed_offline_stays_when_the_other_computer_moves_or_deletes_the_page() {
     let chosen = tempfile::tempdir().unwrap();
     let (a, b) = library_pair(chosen.path()).await;
@@ -3405,4 +3462,26 @@ async fn a_space_rename_stays_for_a_page_edited_offline() {
         a.db.get_space(SPACE).await.unwrap().is_none(),
         "the old name is not made again where the Space was renamed"
     );
+}
+
+#[tokio::test]
+async fn a_memory_forgotten_while_syncing_to_another_folder_is_forgotten_on_both() {
+    let chosen = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(chosen.path()).await;
+    let me = a.library_member_id();
+    a.save_memory("mem_tea", "Mara drinks green tea.", None)
+        .await;
+    lib_settle(&a, &b, chosen.path()).await;
+
+    assert!(leave_at(&a.settings(), &library()).unwrap());
+    a.lib_sync(other.path(), None).await.unwrap();
+    a.db.forget_memory("mem_tea", "person", "test")
+        .await
+        .unwrap();
+    assert!(leave_at(&a.settings(), &library()).unwrap());
+    a.lib_sync(chosen.path(), Some(&me)).await.unwrap();
+    lib_settle(&a, &b, chosen.path()).await;
+    assert_eq!(b.memory_rows("mem_tea").await, (1, true));
+    assert_eq!(a.memory_rows("mem_tea").await, (1, true));
 }

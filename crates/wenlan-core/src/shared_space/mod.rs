@@ -1326,19 +1326,19 @@ fn held_space(page: &Page) -> String {
 /// line of parents (or merged into it). A parent whose file cannot be read
 /// still names its sha, so a version can be known to come after one that is
 /// not in the folder this pass.
-fn comes_after(versions: &[PageVersion], version: &PageVersion, ancestor: &str) -> bool {
+fn comes_after<T: version::Versioned>(versions: &[T], version: &T, ancestor: &str) -> bool {
     let mut seen = HashSet::new();
     let mut todo = vec![version];
     while let Some(at) = todo.pop() {
-        if at.sha == ancestor {
+        if at.sha() == ancestor {
             return true;
         }
-        for parent in at.meta.parent.iter().chain(at.meta.merged.iter()) {
+        for parent in at.parents() {
             if parent == ancestor {
                 return true;
             }
-            if seen.insert(parent.as_str()) {
-                if let Some(next) = versions.iter().find(|v| &v.sha == parent) {
+            if seen.insert(parent) {
+                if let Some(next) = versions.iter().find(|v| v.sha() == parent) {
                     todo.push(next);
                 }
             }
@@ -4711,17 +4711,12 @@ fn pick<'a>(base: &str, ours: &'a str, theirs: &'a str) -> Option<&'a str> {
 }
 
 /// The nearest version both `a` and `b` come from.
-fn common_base<'a>(
-    versions: &'a [PageVersion],
-    a: &'a PageVersion,
-    b: &'a PageVersion,
-) -> Option<&'a PageVersion> {
-    use version::Versioned;
-    let by_sha: HashMap<&str, &PageVersion> = versions
+fn common_base<'a, T: version::Versioned>(versions: &'a [T], a: &'a T, b: &'a T) -> Option<&'a T> {
+    let by_sha: HashMap<&str, &T> = versions
         .iter()
-        .map(|version| (version.sha.as_str(), version))
+        .map(|version| (version.sha(), version))
         .collect();
-    let ancestors = |from: &'a PageVersion| -> Vec<&'a str> {
+    let ancestors = |from: &'a T| -> Vec<&'a str> {
         let mut order: Vec<&'a str> = Vec::new();
         let mut seen: HashSet<&'a str> = HashSet::new();
         let mut queue: std::collections::VecDeque<&'a str> = from.parents().into();
