@@ -2380,7 +2380,7 @@ impl SkillState<Vec<u8>> {
         }
         // A check that cannot be read shows no reason; the send refuses it.
         if !from_tool {
-            proposal.hold = sent::save_hold(setup, self, id, draft, files).unwrap_or(None);
+            proposal.hold = sent::waiting_hold(setup, self, id, draft, files).unwrap_or(None);
         }
         let held;
         let current = self

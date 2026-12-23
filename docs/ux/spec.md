@@ -4561,9 +4561,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   the ID. A save from an AI tool on this computer goes to the tools by
   itself, as in UX-SKILL-45, when all of these hold: the skill is one the
   person already holds and every connected tool that has it gets it the same
-  way; it did not come from an author; the save changes only files the skill
-  already has, with no file added, deleted or given other permissions; it
-  holds nothing that can run, nothing that looks like a key and no hidden or
+  way; it did not come from an author; the save changes files the skill
+  already has or adds plain documents (`.md` or `.txt`, never over a file a
+  tool already has; Undo removes them), with no other file added, none deleted
+  and none given other permissions; a card that already waits because it adds
+  a file stays the person's to answer; it holds nothing that can run, nothing that looks like a key and no hidden or
   direction-changing character, by the checks a web app's suggestion passes;
   and no other version waits beside it; a skill brought in from the tools
   and not yet saved by Wenlan goes on only while every tool still holds the
