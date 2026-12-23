@@ -68,7 +68,7 @@ describe("PageChangeView", () => {
     const { container } = render(<PageChangeView before={blocks("Intro.", "Gate\u3000\u3000A")} after={blocks("Intro.", "Gate B")} />);
     const [changed] = marked(container, "changed");
     expect(changed.querySelector(".page-change__body p")).toBeNull();
-    expect(Array.from(changed.querySelectorAll("del, ins"), (mark) => mark.textContent)).toEqual(["Removed: \u3000\u3000A", "Added:  B"]);
+    expect(Array.from(changed.querySelectorAll("del, ins"), (mark) => mark.textContent)).toEqual(["Removed: \u237D\u237D\u3000\u3000A", "Added:  B"]);
   });
 
   for (const [kind, was, now] of [["paragraph", "Gate  A", "Gate A"], ["heading", "# Gate  A", "# Gate A"]]) {
@@ -153,6 +153,29 @@ describe("PageChangeView", () => {
     expect(marked(container, "added")).toHaveLength(0);
   });
 
+  it("shows a space that became a non-breaking space next to a word change", () => {
+    const { container } = render(<PageChangeView before={blocks("Intro.", "Gate A closes")} after={blocks("Intro.", "Gate\u00A0B closes")} />);
+    const ins = marked(container, "changed")[0].querySelector("ins");
+    expect(ins?.querySelector(".page-change__blank")?.textContent).toBe("\u237D");
+    expect(ins?.textContent).toBe("Added: \u237D\u00A0B");
+  });
+
+  it("shows a non-breaking space in a block too long to diff by word", () => {
+    const words = Array.from({ length: 1001 }, (_, i) => `w${i}`);
+    const after = [...words];
+    after[500] = `${after[500]}\u00A0${after[501]}`;
+    after.splice(501, 1);
+    const { container } = render(<PageChangeView before={blocks("Intro.", words.join(" "))} after={blocks("Intro.", after.join(" "))} />);
+    const ins = marked(container, "changed")[0].querySelector("ins");
+    expect(Array.from(ins?.querySelectorAll(".page-change__blank") ?? [], (blank) => blank.textContent)).toEqual(["\u237D"]);
+  });
+
+  it("shows two or more plain spaces inside a word mark as symbols, a single space as itself", () => {
+    const { container } = render(<PageChangeView before={blocks("Intro.", "Go now.")} after={blocks("Intro.", "Go to  the gate now.")} />);
+    const ins = marked(container, "changed")[0].querySelector("ins");
+    expect(ins?.textContent).toBe("Added: to··  the gate ");
+  });
+
   it("marks a change to formatting alone, such as a word made bold, as its own text", () => {
     const { container } = render(<PageChangeView before={blocks("Intro.", "Book ahead.")} after={blocks("Intro.", "Book **ahead**.")} />);
     const [changed] = marked(container, "changed");
@@ -180,15 +203,19 @@ describe("PageChangeView", () => {
     const after = "```\nif ready:\nrun(new)\n```";
     const { container } = render(<PageChangeView before={blocks("Intro.", before)} after={blocks("Intro.", after)} />);
     const [changed] = marked(container, "changed");
-    const words = Array.from(changed.querySelector(".page-change__source")?.children ?? []).map((part) => ({
-      tag: part.tagName,
-      text: (part.textContent ?? "").replace(/^(Removed|Added): /, ""),
-    }));
+    // Each part's raw text: its spacing symbols are drawn for the eye only.
+    const raw = (part: Element) => {
+      const copy = part.cloneNode(true) as Element;
+      copy.querySelectorAll(".page-change__blank").forEach((blank) => blank.remove());
+      return (copy.textContent ?? "").replace(/^(Removed|Added): /, "");
+    };
+    const words = Array.from(changed.querySelector(".page-change__source")?.children ?? []).map((part) => ({ tag: part.tagName, text: raw(part) }));
     const side = (skip: string) => words.filter((word) => word.tag !== skip).map((word) => word.text).join("");
     expect(side("INS")).toBe(before);
     expect(side("DEL")).toBe(after);
     // The indentation that left is marked removed, not shown as if it stayed.
     expect(words.find((word) => word.tag === "DEL")?.text).toContain("    run(old)");
+    expect(changed.querySelector("del .page-change__blank")?.textContent).toBe("····");
     expect(words.find((word) => word.tag === "INS")?.text).toMatch(/^run\(new\)/);
   });
 

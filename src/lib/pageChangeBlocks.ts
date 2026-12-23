@@ -111,8 +111,9 @@ function backtrack(trace: Int32Array[], n: number, m: number): [number, number][
 /** The change from `before` to `after`, as unchanged runs, removed blocks and
  * added blocks in reading order. */
 export function pageChangeSegments(before: string, after: string): PageChangeSegment[] {
-  const a = splitPage(before);
-  const b = splitPage(after);
+  // Blocks of only whitespace are spacing: left out before matching, so moving one changes nothing else.
+  const a = splitPage(before)?.filter((block) => !spacingOnly(block.source));
+  const b = splitPage(after)?.filter((block) => !spacingOnly(block.source));
   const pairs = a && b ? matchBlocks(a.map((block) => block.source), b.map((block) => block.source)) : null;
   const segments = a && b && pairs ? blockSegments(a, b, pairs) : null;
   // A page that can't be split, or a change past MAX_EDITS, shows as the whole page on both sides.
@@ -132,8 +133,8 @@ function blockSegments(a: ChangedBlock[], b: ChangedBlock[], pairs: [number, num
   let i = 0;
   let j = 0;
   const changes = (iEnd: number, jEnd: number) => {
-    for (; i < iEnd; i++) if (!spacingOnly(a[i].source)) segments.push({ kind: "removed", block: a[i] });
-    for (; j < jEnd; j++) if (!spacingOnly(b[j].source)) segments.push({ kind: "added", block: b[j] });
+    while (i < iEnd) segments.push({ kind: "removed", block: a[i++] });
+    while (j < jEnd) segments.push({ kind: "added", block: b[j++] });
   };
   for (const [ai, bj] of pairs) {
     changes(ai, bj);

@@ -170,6 +170,10 @@ describe("pageChangeSegments", () => {
     expect(outline(pageChangeSegments(page("A", "B", "C"), page("A", "\u00A0", "B", "D")))).toEqual(["= 2", "- C", "+ D"]);
   });
 
+  it("leaves blocks of only whitespace out of the matching, so moving one changes only spacing", () => {
+    expect(outline(pageChangeSegments(page("A", "B", "\u00A0"), page("A", "\u00A0", "B")))).toEqual(["~ spacing"]);
+  });
+
   it("says only spacing changed on a page of nothing but blanks, and nothing for a line-ending change", () => {
     expect(outline(pageChangeSegments("", "   \n"))).toEqual(["~ spacing"]);
     expect(outline(pageChangeSegments("\n", "\n\n"))).toEqual(["~ spacing"]);

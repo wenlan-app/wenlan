@@ -114,25 +114,28 @@ function Blank({ kind, text }: { kind: "del" | "ins"; text: string }) {
   </Tag>;
 }
 
-/** A block that left or arrived whole, as its own text in one mark. A single space or line
- * break shows as itself; any other whitespace run shows as symbols, so no spacing hides. */
+/** Marked text with no spacing hidden: a single plain space and a line break show as
+ * themselves; two or more plain spaces, and any other kind of space, show as symbols,
+ * the raw run kept for a screen reader. */
+function Spaced({ text }: { text: string }) {
+  return text.split(/( {2,}|[^\S \n]+)/).map((run, i) => i % 2 === 0 ? run : <span key={i}>
+    <span className="page-change__blank" aria-hidden="true">{symbols(run, false)}</span>
+    <span className="sr-only">{run}</span>
+  </span>);
+}
+
+/** A block that left or arrived whole, as its own text in one mark. */
 function WholeBlock({ kind, source }: { kind: "removed" | "added"; source: string }) {
-  const runs = source.match(/\s+|\S+/g) ?? [];
   return <div className="page-change__source page-change__words">
-    <Marked kind={kind === "removed" ? "del" : "ins"}>
-      {runs.map((run, i) => /\S/.test(run) || run === " " || run === "\n" ? run : <span key={i}>
-        <span className="page-change__blank" aria-hidden="true">{symbols(run, true)}</span>
-        <span className="sr-only">{run}</span>
-      </span>)}
-    </Marked>
+    <Marked kind={kind === "removed" ? "del" : "ins"}><Spaced text={source} /></Marked>
   </div>;
 }
 
 function Words({ words }: { words: DiffSegment[] }) {
   return <div className="page-change__source page-change__words">
-    {words.map((word, i) => word.kind !== "same" && !/\S/.test(word.text)
-      ? <Blank key={i} kind={word.kind} text={word.text} />
-      : <Marked key={i} kind={word.kind}>{word.text}</Marked>)}
+    {words.map((word, i) => word.kind === "same" ? <span key={i}>{word.text}</span>
+      : !/\S/.test(word.text) ? <Blank key={i} kind={word.kind} text={word.text} />
+      : <Marked key={i} kind={word.kind}><Spaced text={word.text} /></Marked>)}
   </div>;
 }
 
