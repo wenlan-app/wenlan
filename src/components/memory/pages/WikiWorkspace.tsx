@@ -136,10 +136,9 @@ export function WikiWorkspace({
   useReportWorkspaceDemand("list", WIKI_LIST_DOCKED_WIDTH);
   const closeDrawer = useCallback(() => setFolderOpen(false), []);
   const openDrawer = useCallback(() => setFolderOpen(true), []);
-  const hidden = directoryHidden && inventoryMode !== "archived";
 
   return (
-    <div className="wiki-workspace" data-directory-hidden={hidden ? "true" : undefined}>
+    <div className="wiki-workspace" data-directory-hidden={directoryHidden ? "true" : undefined}>
       <button
         type="button"
         className="wiki-workspace-folders-toggle"

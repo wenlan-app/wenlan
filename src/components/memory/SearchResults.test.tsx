@@ -4,6 +4,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../i18n";
+import type { ShownTeamPage } from "./team/joinedLibrary";
 import { SearchResults, matchingThings, mentionsAnyWord, readable } from "./SearchResults";
 import type { ActivityResponse, ActivityStep, ConversationHit, EntitySearchResult, Page, SearchResult, ThingSummary } from "../../lib/tauri";
 
@@ -53,6 +54,9 @@ type Groups = {
   sourceResults?: SearchResult[];
   entityResults?: EntitySearchResult[];
   conversationsLoading?: boolean;
+  joinedResults?: ShownTeamPage[];
+  joinedUnavailable?: boolean;
+  onRetryJoined?: () => void;
 };
 
 function renderResults(data: ActivityResponse, sourceResults: SearchResult[] = [result], groups: Groups = {}, query = "delta") {
@@ -65,6 +69,9 @@ function renderResults(data: ActivityResponse, sourceResults: SearchResult[] = [
         query={query}
         thingResults={groups.thingResults ?? []}
         conceptResults={groups.conceptResults ?? []}
+        joinedResults={groups.joinedResults}
+        joinedUnavailable={groups.joinedUnavailable}
+        onRetryJoined={groups.onRetryJoined}
         archivedResults={groups.archivedResults}
         conversationHits={groups.conversationHits ?? []}
         sourceResults={groups.sourceResults ?? sourceResults}
@@ -121,6 +128,36 @@ describe("SearchResults close matches", () => {
     expect(within(screen.getByRole("region", { name: "Topics" })).getByText("Kubernetes")).toBeInTheDocument();
     expect(within(screen.getByRole("region", { name: "Might be related" })).getByText("Unrelated")).toBeInTheDocument();
     expect(screen.queryByText(/No close matches/)).not.toBeInTheDocument();
+  });
+
+  it("counts a joined team's title match as close, under Pages", async () => {
+    const joined = { page: { id: "tp1", title: "Zorblaxquint plan" }, teamId: "team1", space: "Shared" } as unknown as ShownTeamPage;
+    renderResults(activity(), [], {
+      joinedResults: [joined],
+      conceptResults: [page("p1", "Release notes", "how we ship")],
+    }, "zorblaxquint");
+    const pages = await screen.findByRole("region", { name: "Pages" });
+    expect(within(pages).getByText("Shared")).toBeInTheDocument();
+    expect(screen.queryByText(/No close matches/)).not.toBeInTheDocument();
+    expect(within(screen.getByRole("region", { name: "Might be related" })).getByText("Release notes")).toBeInTheDocument();
+  });
+
+  it("does not say no close matches while the joined team is out of reach", async () => {
+    renderResults(activity(), [], {
+      joinedUnavailable: true,
+      conceptResults: [page("p1", "Release notes", "how we ship")],
+    }, "zorblaxquint");
+    const warning = await screen.findByText(/Can't reach the team server right now/);
+    const loose = screen.getByRole("region", { name: "Might be related" });
+    expect(warning.compareDocumentPosition(loose) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(screen.queryByText(/No close matches/)).not.toBeInTheDocument();
+  });
+
+  it("shows only the warning when the joined team is out of reach and nothing else was found", async () => {
+    renderResults(activity(), [], { joinedUnavailable: true }, "zorblaxquint");
+    expect(await screen.findByText(/Can't reach the team server right now/)).toBeInTheDocument();
+    expect(screen.queryByText(/No close matches/)).not.toBeInTheDocument();
+    expect(screen.queryByRole("region", { name: "Might be related" })).not.toBeInTheDocument();
   });
 
   it("reads words without punctuation, skips short ones, and splits CJK from Latin", () => {
@@ -191,6 +228,20 @@ const hit: ConversationHit = {
 };
 
 describe("UX-FIND-1 one search box", () => {
+  it("keeps local results visible when the team search is unavailable and offers retry", async () => {
+    const retry = vi.fn();
+    renderResults(activity(), [], {
+      joinedUnavailable: true,
+      onRetryJoined: retry,
+      conceptResults: [{ id: "p1", title: "Gion notes", summary: null, content: "Gion notes body", domain: null } as unknown as Page],
+    }, "gion");
+    const warning = screen.getByRole("status");
+    const page = screen.getByRole("button", { name: /Gion notes/ });
+    expect(warning).toHaveTextContent("Can't reach the team server right now.");
+    expect(warning.compareDocumentPosition(page) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await userEvent.click(within(warning).getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
   it("orders groups: working on, pages, what was said, topics", async () => {
     renderResults(activity(), [], {
       thingResults: [thing],

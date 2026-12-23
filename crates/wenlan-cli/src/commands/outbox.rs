@@ -23,6 +23,27 @@ struct StatusOutput {
     failed: usize,
     queued_files: Vec<String>,
     failed_files: Vec<String>,
+    /// Why each failed file was refused, in the same order.
+    failed_reasons: Vec<String>,
+}
+
+/// Why Wenlan refused a failed file, from the receipt kept next to it.
+fn failed_reason(file: &std::path::Path) -> String {
+    let receipt = std::fs::read(format!("{}.receipt.json", file.display()))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .unwrap_or_default();
+    let body = &receipt["body"];
+    let reason = [
+        &body["error"],
+        &body["detail"],
+        &body["reason"],
+        body,
+        &receipt["error"],
+    ]
+    .into_iter()
+    .find_map(|value| value.as_str());
+    reason.unwrap_or("Wenlan kept no reason").to_owned()
 }
 
 pub async fn run(
@@ -42,6 +63,11 @@ pub async fn run(
                     .iter()
                     .map(|path| path.display().to_string())
                     .collect(),
+                failed_reasons: status
+                    .failed
+                    .iter()
+                    .map(|path| failed_reason(path))
+                    .collect(),
                 failed_files: status
                     .failed
                     .iter()
@@ -57,8 +83,12 @@ pub async fn run(
                             println!("  {file}");
                         }
                         println!("Failed: {}", output.failed);
-                        for file in &output.failed_files {
-                            println!("  {file}");
+                        for (file, reason) in output.failed_files.iter().zip(&output.failed_reasons)
+                        {
+                            println!("  {file}\n    Not saved: {reason}");
+                        }
+                        if output.failed > 0 {
+                            println!("Each file still holds its text. Fix the cause, then save that text again.");
                         }
                     }
                 }

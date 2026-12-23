@@ -1,5 +1,49 @@
 # Changelog
 
+## [0.24.1](https://github.com/wenlan-app/wenlan/compare/v0.24.0...v0.24.1) (2026-12-23)
+
+
+### Features
+
+* **pages:** read one exact page version through the same scope and truth checks ([#1818](https://github.com/wenlan-app/wenlan/issues/1818)) ([5ed2dc9](https://github.com/wenlan-app/wenlan/commit/5ed2dc950d573b7a9ee210a8c0bdec6a2e04e579))
+* **rules:** offer Bring in on the Rules page from the start ([#1833](https://github.com/wenlan-app/wenlan/issues/1833)) ([4360f6f](https://github.com/wenlan-app/wenlan/commit/4360f6f6e39af85f8bd2f9473809afbbe1fc7622))
+
+
+### Bug Fixes
+
+* a shared MCP server never breaks or blocks a tool's own settings ([#1813](https://github.com/wenlan-app/wenlan/issues/1813)) ([075a8b1](https://github.com/wenlan-app/wenlan/commit/075a8b15e5c6cfdf322cca1da65db8e15c2bb468))
+* **activity:** a teammate's change reads as "a teammate", and waiting changes read in plain words ([#1847](https://github.com/wenlan-app/wenlan/issues/1847)) ([6158e07](https://github.com/wenlan-app/wenlan/commit/6158e07ac248c73bb929f1ec2d8b9a00b6624f1a))
+* **activity:** name the person who accepts a change, and stop cutting memory cards at numbers ([#1848](https://github.com/wenlan-app/wenlan/issues/1848)) ([f6b3e38](https://github.com/wenlan-app/wenlan/commit/f6b3e38f791099157bc562548bd717e0d37f9662))
+* **activity:** name the person who accepts or dismisses a change, and stop cutting memory cards at numbers ([f6b3e38](https://github.com/wenlan-app/wenlan/commit/f6b3e38f791099157bc562548bd717e0d37f9662))
+* **ci:** saved-key, sign-in and team-access changes wait for the maintainer ([#1846](https://github.com/wenlan-app/wenlan/issues/1846)) ([0ff7b02](https://github.com/wenlan-app/wenlan/commit/0ff7b02b7f0f75329a829629dfead1567737b3ff))
+* **cli:** wenlan recall finds your pages too ([#1827](https://github.com/wenlan-app/wenlan/issues/1827)) ([2d94925](https://github.com/wenlan-app/wenlan/commit/2d94925c4cfff265fcfb405474194064d00b7011))
+* **docs:** ask about Space folders only once there is a Space ([#1826](https://github.com/wenlan-app/wenlan/issues/1826)) ([62d5033](https://github.com/wenlan-app/wenlan/commit/62d5033b20d57e3a5b83cecf1203ea663491e810))
+* Enter during a search, what a waiting rule card says, and whose writing a refusal names ([#1816](https://github.com/wenlan-app/wenlan/issues/1816)) ([a4c85fb](https://github.com/wenlan-app/wenlan/commit/a4c85fb001a2599ac381907835cff4545f7908cf))
+* **home:** say to restart an added AI tool until it reaches Wenlan ([#1823](https://github.com/wenlan-app/wenlan/issues/1823)) ([d5659d6](https://github.com/wenlan-app/wenlan/commit/d5659d660f08032bff40f3b6ccb3333629553132))
+* **knowledge-check:** don't offer Repair on Windows, and free a check stuck there ([#1838](https://github.com/wenlan-app/wenlan/issues/1838)) ([eea9a12](https://github.com/wenlan-app/wenlan/commit/eea9a12697157e02d3fd40896400deae7ebf8532))
+* **memories:** By project names the folder the system holds back ([#1825](https://github.com/wenlan-app/wenlan/issues/1825)) ([5e62bae](https://github.com/wenlan-app/wenlan/commit/5e62bae208c1e473ed795fb2bcbe32e15a7860e3))
+* name unnamed writers the same on the web, close nightly-check gaps, one tile per project name ([#1790](https://github.com/wenlan-app/wenlan/issues/1790)) ([9f6dd69](https://github.com/wenlan-app/wenlan/commit/9f6dd694cc3ddb01e0de041ffbf0ad6bb0fac990))
+* **npm:** say "wenlan start" on Linux without systemd ([#1830](https://github.com/wenlan-app/wenlan/issues/1830)) ([3c86fc5](https://github.com/wenlan-app/wenlan/commit/3c86fc57d42bf54e455a1c7d562d20645c2d9576))
+* **rules:** a suggestion waiting before an update can still be accepted ([#1839](https://github.com/wenlan-app/wenlan/issues/1839)) ([103d3f8](https://github.com/wenlan-app/wenlan/commit/103d3f8436e841185008464a3a484fd86d9d23d5))
+* **rules:** Bring in on Windows keeps lines from a loaded file with their tool ([#1850](https://github.com/wenlan-app/wenlan/issues/1850)) ([6c2c7aa](https://github.com/wenlan-app/wenlan/commit/6c2c7aad47b70e1eb211ea6a1ac9c84d5826a448))
+* **rules:** one unwritable settings file no longer stops MCP servers reaching the others ([#1828](https://github.com/wenlan-app/wenlan/issues/1828)) ([85b2b61](https://github.com/wenlan-app/wenlan/commit/85b2b61c9db43df9eedaa58714fea9253891e28c))
+* **rules:** Restore leaves an edited rules file and puts the others back ([#1831](https://github.com/wenlan-app/wenlan/issues/1831)) ([2313125](https://github.com/wenlan-app/wenlan/commit/2313125da4f849819534d1bc9b6155eb0a03f067))
+* **rules:** writing rules, skills and settings files no longer fails on Windows ([#1842](https://github.com/wenlan-app/wenlan/issues/1842)) ([6a2502a](https://github.com/wenlan-app/wenlan/commit/6a2502a00726c237b8059a903011f8f13e514c72))
+* **search:** keep search, Spaces and the file copy fast on big libraries ([#1836](https://github.com/wenlan-app/wenlan/issues/1836)) ([7cdbd67](https://github.com/wenlan-app/wenlan/commit/7cdbd678a6c3c65c8f4f813ff6a47adab13fc753))
+* **skills:** say which AI tool saved a skill ([#1840](https://github.com/wenlan-app/wenlan/issues/1840)) ([014e276](https://github.com/wenlan-app/wenlan/commit/014e276b7b9f5ff6fdcc3069944f7bbc434470b7))
+* **sources:** a file whose page could not be written says why and stays tracked ([#1837](https://github.com/wenlan-app/wenlan/issues/1837)) ([bd3f3e2](https://github.com/wenlan-app/wenlan/commit/bd3f3e24dd5be83a6a7055cc450b1a29b1caa9f7))
+* **team:** a team hosted on Windows can save its rules ([#1844](https://github.com/wenlan-app/wenlan/issues/1844)) ([145898a](https://github.com/wenlan-app/wenlan/commit/145898a6cf7ddc370ae89832d2319fb3218affae))
+* **team:** a withdrawn team page says it is no longer shared ([#1820](https://github.com/wenlan-app/wenlan/issues/1820)) ([c7314b6](https://github.com/wenlan-app/wenlan/commit/c7314b6484e6db78ed4a46437008297a495d50e7))
+* **team:** a withdrawn team page says it is no longer shared, not that the server is down ([c7314b6](https://github.com/wenlan-app/wenlan/commit/c7314b6484e6db78ed4a46437008297a495d50e7))
+* **team:** say when a team link stopped working and what the team library holds ([#1841](https://github.com/wenlan-app/wenlan/issues/1841)) ([93fc2f2](https://github.com/wenlan-app/wenlan/commit/93fc2f2c40b9bc788bd21e58906d9cc7b4227987))
+* **ui:** design audit fixes for search, Activity, Graph and Settings ([#1791](https://github.com/wenlan-app/wenlan/issues/1791)) ([438c450](https://github.com/wenlan-app/wenlan/commit/438c4501fd2f2e080ed069276f039f7dc0ca1324))
+* Undo codes that always fail, and lost words in See changes on a skill ([#1796](https://github.com/wenlan-app/wenlan/issues/1796)) ([fbf764f](https://github.com/wenlan-app/wenlan/commit/fbf764f519a4d7f76afc88ba1692147262b7a3c4))
+* **vault:** a note that cannot be read is not a deleted note ([#1814](https://github.com/wenlan-app/wenlan/issues/1814)) ([70a6856](https://github.com/wenlan-app/wenlan/commit/70a6856037d0456a7cdd95a0c91c6625c0b5b330))
+* **web:** Activity says "by you" for your own acts, and where its list stops ([#1821](https://github.com/wenlan-app/wenlan/issues/1821)) ([685bd68](https://github.com/wenlan-app/wenlan/commit/685bd68c9a90bd6558a5f949ce120412d52179b6))
+* **web:** load the page list once when the web app opens ([#1843](https://github.com/wenlan-app/wenlan/issues/1843)) ([6b5614b](https://github.com/wenlan-app/wenlan/commit/6b5614b06bbee12f375b0009cfe255c67b01b79a))
+* **windows:** a failed settings write never loses the tool's settings file ([3461863](https://github.com/wenlan-app/wenlan/commit/346186340abe3e9a9505a723bad47f906572ede4))
+* **windows:** a settings write cut short no longer loses the tool's settings file ([#1849](https://github.com/wenlan-app/wenlan/issues/1849)) ([3461863](https://github.com/wenlan-app/wenlan/commit/346186340abe3e9a9505a723bad47f906572ede4))
+
 ## [0.24.0](https://github.com/wenlan-app/wenlan/compare/v0.23.5...v0.24.0) (2026-12-22)
 
 

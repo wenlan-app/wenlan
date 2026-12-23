@@ -106,6 +106,8 @@ import { ReferencePreview } from "./links/ReferencePreview";
 import { ReferenceNavigationProvider } from "./links/ReferenceNavigationContext";
 import type { ReferencePreviewRequest, ReferenceTarget } from "./links/referenceTypes";
 import { isWebBuild } from "../../web/runtime";
+import { isTeamMemberMode } from "../../web/team";
+import { useExperiment } from "../../lib/experiments";
 import { useTeamAccess } from "../../web/teamAccess";
 import PageCanvas from "./PageCanvas";
 import {
@@ -470,6 +472,12 @@ export default function PageDetail({
   const [saveState, setSaveState] = useState<PageSaveCoordinatorState>({
     phase: "idle",
   });
+  // Why the last save did not go through. It stays shown while a retry runs,
+  // so the notice does not blink.
+  const [saveProblem, setSaveProblem] = useState<Extract<
+    PageSaveCoordinatorState,
+    { phase: "retryable" | "failed" | "upgrade_required" }
+  > | null>(null);
   const [conflictLatest, setConflictLatest] =
     useState<ConflictLatestSource>({ kind: "idle" });
   const [editValidation, setEditValidation] = useState<string | null>(null);
@@ -712,10 +720,15 @@ export default function PageDetail({
       : t("pageDetail.reviewUnsupported");
 
   const reportedPageTitle = page ? howIWorkPageTitle(page, t) : null;
+  const [newSidebar] = useExperiment("new-sidebar");
+  const reportedVersion = newSidebar && !isTeamMemberMode() ? page?.version : undefined;
+  const reportingEdit = newSidebar && !isTeamMemberMode() && editing;
   useEffect(() => {
     if (page == null) return;
+    // A dirty editor can keep an older document while the canonical page changes.
+    if (reportingEdit && editorPageRef.current && editorPageRef.current.version !== page.version) return;
     onPageLoaded?.({ id: page.id, status: page.status, title: reportedPageTitle ?? page.title });
-  }, [onPageLoaded, page?.id, page?.status, reportedPageTitle]);
+  }, [onPageLoaded, page?.id, page?.status, reportedPageTitle, reportedVersion, reportingEdit]);
 
   // A pinned row keeps the page's current name.
   useEffect(() => {
@@ -812,18 +825,25 @@ export default function PageDetail({
   ]), [outboundTargetByLabel, pageId, pickedLinkTargets]);
 
   // `[[Title]]` names a note in the page's own Space and `[[Space/Title]]` one
-  // in another, so the `[[` menu reads every Space.
+  // in another, so the `[[` menu reads every Space: one read per Space, so not
+  // before a `[` is typed or that menu opens. From then on this page's editor
+  // session keeps the list live, so a rename or save refreshes it.
+  const [linkListWantedIn, setLinkListWantedIn] = useState<string | null>(null);
+  const linkListPlace = `${page?.id}:${editorSessionEpoch}`;
+  const wantLinkList = () => setLinkListWantedIn(linkListPlace);
   const linkSpace = page?.space ?? null;
   const { data: linkCandidates } = useQuery({
     // Under ["pages"] so every rename and delete that refreshes the library refreshes this too.
     queryKey: ["pages", "link-notes", linkSpace],
     queryFn: () => loadAllLinkCandidates(linkSpace),
-    enabled: editing && !!page,
+    enabled: editing && !!page && linkListWantedIn === linkListPlace,
     staleTime: 30_000,
-    retry: false,
+    // One more try, for a menu already waiting on the first read.
+    retry: 1,
   });
-  const linkNotes = useMemo((): LinkCompletionNote[] => (
-    page ? linkNotesFor({ page, ownSpace: linkSpace, spaces: linkCandidates ?? [] }) : []
+  const linkNotes = useMemo((): LinkCompletionNote[] | null => (
+    // No menu until there is a list, rather than say that nothing matches.
+    page && linkCandidates ? linkNotesFor({ page, ownSpace: linkSpace, spaces: linkCandidates }) : null
   ), [linkCandidates, linkSpace, page]);
 
   const showWikiLinkPreview = useCallback((targetId: string, anchor: HTMLAnchorElement, keyboard: boolean) => {
@@ -1118,6 +1138,11 @@ export default function PageDetail({
   const updateSaveState = useCallback((next: PageSaveCoordinatorState) => {
     saveStateRef.current = next;
     setSaveState(next);
+    if (next.phase === "retryable" || next.phase === "failed" || next.phase === "upgrade_required") {
+      setSaveProblem(next);
+    } else if (next.phase !== "pending") {
+      setSaveProblem(null);
+    }
   }, []);
 
   useEffect(() => {
@@ -2645,6 +2670,7 @@ export default function PageDetail({
   const canRenamePage = !howIWorkPage && !exampleWiki && !teamAccess.member && page.status === "active" &&
     page.creation_kind !== "entity" && page.creation_kind !== "source" &&
     page.creation_kind !== "imported";
+  const canSaveMine = canonicalPage !== null && conflictLatest.kind === "loaded" && conflictLatest.page.status === "active";
   const renameDisabled = storedActionPending || canvasSwitchPending || editing || editDirty || saveState.phase !== "idle" ||
     !!editorStatus?.compositionActive || renameMutation.isPending;
   const titleRenameDisabled = storedActionPending || canvasSwitchPending ||
@@ -3306,142 +3332,159 @@ export default function PageDetail({
             </div>
           ) : (
             <div className="page-editor-stack flex flex-col gap-2">
-              {saveState.phase === "conflict" && (
-                <div role="alert" className="page-editor-notice">
-                  <strong>{t("pageDetail.editor.conflictTitle")}</strong>
-                  <div>{t(canonicalPage === null ? "pageDetail.editor.failure.notFound" : "pageDetail.editor.conflictBody")}</div>
-                  {conflictLatest.kind === "loading" && (
-                    <div role="status">
-                      {t("pageDetail.editor.latestLoading")}
+              <div className="page-editor-notices">
+                {saveState.phase === "conflict" && (
+                  <div role="alert" className="page-editor-notice">
+                    <strong>{t("pageDetail.editor.conflictTitle")}</strong>
+                    <div>
+                      {t(canonicalPage === null
+                        ? "pageDetail.editor.failure.notFound"
+                        : conflictLatest.kind === "loaded" && conflictLatest.page.status !== "active"
+                          ? "pageDetail.editor.conflictArchived"
+                          : "pageDetail.editor.conflictBody")}
+                      {canSaveMine && ` ${t("pageDetail.editor.conflictSaveMine")}`}
                     </div>
-                  )}
-                  {conflictLatest.kind === "error" && (
-                    <div>{t("pageDetail.editor.latestLoadFailed")}</div>
-                  )}
-                  {conflictLatest.kind === "loaded" && (
-                    <details>
-                      <summary>
-                        {t("pageDetail.editor.latestSource", {
-                          version: conflictLatest.page.version,
-                        })}
-                      </summary>
-                      <pre>{conflictLatest.page.content}</pre>
-                    </details>
-                  )}
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      className="page-editor-action"
-                      onClick={handleCopyDraft}
-                    >
-                      {t("pageDetail.editor.copyDraft")}
-                    </button>
-                    {conflictLatest.kind === "error" ? (
-                      <button
-                        type="button"
-                        className="page-editor-action"
-                        onClick={() => {
-                          if (saveStateRef.current.phase === "conflict") {
-                            void fetchConflictLatest(
-                              saveStateRef.current.pending.operationId,
-                            );
-                          }
-                        }}
-                      >
-                        {t("pageDetail.editor.retryLatest")}
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        className="page-editor-action"
-                        onClick={handleReloadLatest}
-                        disabled={conflictLatest.kind !== "loaded"}
-                      >
-                        {t("pageDetail.editor.reloadLatest")}
-                      </button>
+                    {conflictLatest.kind === "loading" && (
+                      <div role="status">
+                        {t("pageDetail.editor.latestLoading")}
+                      </div>
                     )}
-                    {canonicalPage === null && (
-                      <button
-                        type="button"
-                        className="page-editor-action"
-                        onClick={handleDiscardDeletedDraft}
-                      >
-                        {t("pageDetail.editor.discard")}
-                      </button>
+                    {conflictLatest.kind === "error" && (
+                      <div>{t("pageDetail.editor.latestLoadFailed")}</div>
                     )}
-                    <button
-                      type="button"
-                      className="page-editor-action"
-                      onClick={() => editorRef.current?.focus()}
-                    >
-                      {t("pageDetail.editor.keepEditing")}
-                    </button>
-                  </div>
-                </div>
-              )}
-              {saveState.phase === "retryable" && (
-                <div role="alert" className="page-editor-notice">
-                  {failureMessage(
-                    saveState.failure.outcome === "transport"
-                      ? "transport"
-                      : saveState.failure.kind,
-                  )}
-                  {saveState.failure.outcome !== "transport" &&
-                    saveState.failure.message && (
+                    {conflictLatest.kind === "loaded" && (
                       <details>
                         <summary>
-                          {t("pageDetail.editor.technicalDetails")}
+                          {t("pageDetail.editor.latestSource", {
+                            version: conflictLatest.page.version,
+                          })}
                         </summary>
-                        {saveState.failure.message}
+                        <pre>{conflictLatest.page.content}</pre>
                       </details>
                     )}
-                  <button
-                    type="button"
-                    className="page-editor-action"
-                    onClick={handleCopyDraft}
-                  >
-                    {t("pageDetail.editor.copyDraft")}
-                  </button>
-                </div>
-              )}
-              {saveState.phase === "upgrade_required" && (
-                <div role="alert" className="page-editor-notice">
-                  {t("pageDetail.editor.upgradeRequired", {
-                    floor: saveState.requiredFloor,
-                    version: saveState.reportedVersion,
-                  })}
-                  <button
-                    type="button"
-                    className="page-editor-action"
-                    onClick={handleCopyDraft}
-                  >
-                    {t("pageDetail.editor.copyDraft")}
-                  </button>
-                </div>
-              )}
-              {saveState.phase === "failed" && (
-                <div role="alert" className="page-editor-notice">
-                  {failureMessage(saveState.failure.kind)}
-                  {saveState.failure.message && (
-                    <details>
-                      <summary>{t("pageDetail.editor.technicalDetails")}</summary>
-                      {saveState.failure.message}
-                    </details>
-                  )}
-                  <button
-                    type="button"
-                    className="page-editor-action"
-                    onClick={handleCopyDraft}
-                  >
-                    {t("pageDetail.editor.copyDraft")}
-                  </button>
-                </div>
-              )}
-              {editValidation && (
-                <div role="alert" className="page-editor-notice">
-                  {editValidation}
-                </div>
-              )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        className="page-editor-action"
+                        onClick={handleCopyDraft}
+                      >
+                        {t("pageDetail.editor.copyDraft")}
+                      </button>
+                      {conflictLatest.kind === "error" ? (
+                        <button
+                          type="button"
+                          className="page-editor-action"
+                          onClick={() => {
+                            if (saveStateRef.current.phase === "conflict") {
+                              void fetchConflictLatest(
+                                saveStateRef.current.pending.operationId,
+                              );
+                            }
+                          }}
+                        >
+                          {t("pageDetail.editor.retryLatest")}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          className="page-editor-action"
+                          onClick={handleReloadLatest}
+                          disabled={conflictLatest.kind !== "loaded"}
+                        >
+                          {t("pageDetail.editor.reloadLatest")}
+                        </button>
+                      )}
+                      {canonicalPage === null && (
+                        <button
+                          type="button"
+                          className="page-editor-action"
+                          onClick={handleDiscardDeletedDraft}
+                        >
+                          {t("pageDetail.editor.discard")}
+                        </button>
+                      )}
+                      {canSaveMine && (
+                        <button
+                          type="button"
+                          className="page-editor-action"
+                          onClick={() => {
+                            void autosave.saveOverLatest();
+                            editorRef.current?.focus();
+                          }}
+                        >
+                          {t("pageDetail.editor.saveMine")}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                )}
+                {saveProblem?.phase === "retryable" && (
+                  <div role="alert" className="page-editor-notice">
+                    {failureMessage(
+                      saveProblem.failure.outcome === "transport"
+                        ? "transport"
+                        : saveProblem.failure.kind,
+                    )}
+                    {saveProblem.failure.outcome !== "transport" &&
+                      saveProblem.failure.message && (
+                        <details>
+                          <summary>
+                            {t("pageDetail.editor.technicalDetails")}
+                          </summary>
+                          {saveProblem.failure.message}
+                        </details>
+                      )}
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button type="button" className="page-editor-action" onClick={() => { void autosave.retry(); editorRef.current?.focus(); }}>
+                        {t("pageDetail.editor.retry")}
+                      </button>
+                      <button type="button" className="page-editor-action" onClick={handleCopyDraft}>
+                        {t("pageDetail.editor.copyDraft")}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {saveProblem?.phase === "upgrade_required" && (
+                  <div role="alert" className="page-editor-notice">
+                    {t("pageDetail.editor.upgradeRequired", {
+                      floor: saveProblem.requiredFloor,
+                      version: saveProblem.reportedVersion,
+                    })}
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button type="button" className="page-editor-action" onClick={() => { void autosave.retry(); editorRef.current?.focus(); }}>
+                        {t("pageDetail.editor.retry")}
+                      </button>
+                      <button type="button" className="page-editor-action" onClick={handleCopyDraft}>
+                        {t("pageDetail.editor.copyDraft")}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {saveProblem?.phase === "failed" && (
+                  <div role="alert" className="page-editor-notice">
+                    {failureMessage(saveProblem.failure.kind)}
+                    {saveProblem.failure.message && (
+                      <details>
+                        <summary>{t("pageDetail.editor.technicalDetails")}</summary>
+                        {saveProblem.failure.message}
+                      </details>
+                    )}
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button type="button" className="page-editor-action" onClick={() => { void autosave.retry(); editorRef.current?.focus(); }}>
+                        {t("pageDetail.editor.retry")}
+                      </button>
+                      <button type="button" className="page-editor-action" onClick={handleCopyDraft}>
+                        {t("pageDetail.editor.copyDraft")}
+                      </button>
+                    </div>
+                  </div>
+                )}
+                {editValidation && (
+                  <div role="alert" className="page-editor-notice">
+                    {editValidation}
+                  </div>
+                )}
+              </div>
               {editorSessionId === editorFallbackSessionId && (
                 <div role="alert" className="page-editor-notice">
                   <strong>{t("pageDetail.editor.fallbackTitle")}</strong>
@@ -3455,11 +3498,6 @@ export default function PageDetail({
                     ? t("pageDetail.editor.unsaved")
                     : t("pageDetail.editor.saved")}
               </div>
-              {(saveState.phase === "retryable" || saveState.phase === "failed" || saveState.phase === "upgrade_required") && (
-                <button type="button" className="page-editor-action self-start" onClick={() => void autosave.retry()}>
-                  {t("pageDetail.editor.retry")}
-                </button>
-              )}
               {page.status === "active" && <p
                 id="page-markdown-editor-description"
                 className="sr-only"
@@ -3494,6 +3532,8 @@ export default function PageDetail({
                   describedBy="page-markdown-editor-description"
                   wikiLinkTargets={editorWikiLinkTargets}
                   linkNotes={linkNotes}
+                  onLinkMenuChange={(open) => { if (open) wantLinkList(); }}
+                  onLinkBracket={wantLinkList}
                   onLinkPick={pickLink}
                   sourceLinks={sourceLinks}
                   onSavePastedSource={savePastedSource}

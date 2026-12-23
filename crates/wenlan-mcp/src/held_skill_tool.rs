@@ -73,6 +73,16 @@ pub struct ReadSkillParams {
 /// What the AI tool is told when the daemon refuses. Daemon text is never
 /// relayed: only these fixed sentences, chosen by the daemon's reason code.
 fn refusal_text(error: WenlanError) -> &'static str {
+    // A daemon that knows the route always names what is missing.
+    if matches!(
+        error,
+        WenlanError::Api {
+            status: 404,
+            reason: None
+        }
+    ) {
+        return "The Wenlan that is running does not know skills yet, so it may be an older version. The person can run `wenlan restart`, then try again.";
+    }
     let code = match &error {
         WenlanError::Api {
             reason: Some(reason),

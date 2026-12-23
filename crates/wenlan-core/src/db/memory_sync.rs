@@ -20,6 +20,26 @@ use crate::store::rebuild::memories::{fields_text, seconds_of};
 const TITLE_CHARS: usize = 60;
 
 impl MemoryDB {
+    /// When memory `source_id`, forgotten here, was forgotten (seconds), from
+    /// its changelog's last entry.
+    pub(crate) async fn forgotten_at(&self, source_id: &str) -> Result<Option<i64>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT json_extract(changelog, '$[#-1].at') FROM memories \
+                 WHERE source_id = ?1 AND chunk_index = 0 \
+                   AND supersede_mode = 'evicted' AND json_valid(changelog) LIMIT 1",
+                libsql::params![source_id],
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("forgotten_at: {e}")))?;
+        let row = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("forgotten_at row: {e}")))?;
+        Ok(row.and_then(|row| row.get::<Option<i64>>(0).ok().flatten()))
+    }
+
     /// Makes the memory `file` here: a new one with the file's id, or the
     /// existing one replaced, as a capture would store it (no vector yet,
     /// no enrichment receipt, so the catch-up and the ambient lanes take

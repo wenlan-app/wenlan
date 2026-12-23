@@ -2004,6 +2004,7 @@ export const DEFAULTS: Record<string, unknown> = {
   list_watch_paths: [],
   list_sources: [],
   list_registered_sources: [],
+  list_unreadable_files: [],
   list_pending_imports: [],
   get_index_status: {
     indexing: false,

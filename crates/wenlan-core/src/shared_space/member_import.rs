@@ -100,6 +100,7 @@ impl Pass<'_> {
                 version
             }),
             space: None,
+            ts: None,
         }))
     }
 
@@ -144,7 +145,11 @@ impl Pass<'_> {
         };
         // The member's new page had no host-issued stay. Publish a new root
         // with that witness before any further edit is taken.
-        let Some(sha) = self.export_page(&current, &[], None, None, None).await? else {
+        let ts = super::edit_ts(&current.last_modified);
+        let Some(sha) = self
+            .export_page(&current, &[], None, None, None, &ts)
+            .await?
+        else {
             counts.skipped += 1;
             return Ok(None);
         };
@@ -153,6 +158,7 @@ impl Pass<'_> {
             sha,
             version: Some(current.version),
             space: None,
+            ts: None,
         }))
     }
 }
