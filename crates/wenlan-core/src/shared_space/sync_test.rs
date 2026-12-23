@@ -3104,6 +3104,11 @@ async fn an_ai_change_on_a_locked_page_waits_for_every_member_and_one_decision_c
     crate::post_write::dismiss_pending_revision(&a.db, &card, "wenlan-app")
         .await
         .unwrap();
+    a.sync(&folder).await;
+    assert!(
+        open_cards(&a).await.is_empty(),
+        "an answered card is not asked again"
+    );
     settle(&a, &b, &folder).await;
     assert!(open_cards(&b).await.is_empty());
     assert!(walk(&folder).contains("decision: rejected"));

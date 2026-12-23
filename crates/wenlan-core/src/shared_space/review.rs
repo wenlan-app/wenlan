@@ -247,6 +247,7 @@ impl Pass<'_> {
                         proposal_stay(&proposals, &card.page, &sha),
                     )
                     .await?;
+                    decided.entry(card.page).or_default().insert(sha.clone());
                     review.staged.remove(&sha);
                 }
             }
@@ -285,6 +286,10 @@ impl Pass<'_> {
                         proposal_stay(&proposals, &card.page, sha),
                     )
                     .await?;
+                    decided
+                        .entry(card.page.clone())
+                        .or_default()
+                        .insert(sha.to_string());
                     review.shared.remove(&card_id);
                 }
                 PageCardState::Closed => {
@@ -296,6 +301,10 @@ impl Pass<'_> {
                         proposal_stay(&proposals, &card.page, sha),
                     )
                     .await?;
+                    decided
+                        .entry(card.page.clone())
+                        .or_default()
+                        .insert(sha.to_string());
                     review.shared.remove(&card_id);
                 }
             }
