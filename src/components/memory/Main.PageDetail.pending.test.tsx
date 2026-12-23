@@ -667,20 +667,15 @@ describe("Main published PageDetail navigation guards", () => {
     } finally { localStorage.removeItem("wenlan-scope"); localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });
 
-  // The server takes a member's folder only when it is their Space's name or inside it (member_folders.rs `folder_path`).
-  it.each([
-    ["Team B/Docs", "drops a folder in another Space", ""],
-    ["Team A/Docs", "keeps a folder inside the chosen Space", "Team A/Docs"],
-    ["Team A", "keeps the Space's own top folder", "Team A"],
-    ["Team AB/Docs", "drops a folder whose name only starts like the Space", ""],
-  ])("in the team browser, the central New page on %s %s", async (browsed, _what, expected) => {
+  it("in the team browser, the central New page takes the open folder as before, while the right one starts at the root", async () => {
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
     vi.mocked(listPages).mockImplementation(async (status) => status === "active" ? [listed("page-one", "page-one.md"), listed("page-two", "page-two.md")] as never : []);
     const access = teamAccessFor({ member_id: "m", name: "Ari", spaces: [{ space: "Team A", access: "write" }, { space: "Team B", access: "write" }] });
     try {
-      const { fromRight, fromCentral } = await newPagesFromBothGroups({ kind: "page", pageId: "page-one", inventoryScope: `folder:${browsed}` }, access);
+      const { fromRight, fromCentral } = await newPagesFromBothGroups({ kind: "page", pageId: "page-one", inventoryScope: "folder:Team B/Docs" }, access);
       expect(fromCentral).toHaveAttribute("data-space", "Team A");
-      expect(fromCentral).toHaveAttribute("data-folder", expected);
+      expect(fromCentral).toHaveAttribute("data-folder", "Team B/Docs");
+      expect(fromRight).toHaveAttribute("data-space", "Team A");
       expect(fromRight).toHaveAttribute("data-folder", "");
     } finally { localStorage.removeItem("wenlan-experiment-new-sidebar"); }
   });

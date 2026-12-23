@@ -458,15 +458,10 @@ export default function Main({
   };
   const openSearchRef = useRef(openSearch);
   openSearchRef.current = openSearch;
-  // A team member writes a new page only in a Space they may write in; none, no page. Its folder must be the Space's name or inside it (member_folders.rs `folder_path`).
-  const inMemberSpace = (draft: PageDraft): PageDraft | null => {
-    if (!teamAccess.member) return draft;
-    const space = teamAccess.canEdit(draft.space) ? draft.space : teamAccess.writable[0];
-    if (!space) return null;
-    const folder = draft.folderPath ?? (draft.inventoryScope ? inventoryFolderPath(draft.inventoryScope) : null);
-    if (!folder || folder === space || folder.startsWith(`${space}/`)) return { ...draft, space };
-    return { ...draft, space, folderPath: undefined, inventoryScope: undefined };
-  };
+  // A team member writes a new page only in a Space they may write in; none, no page.
+  const inMemberSpace = (draft: PageDraft): PageDraft | null =>
+    !teamAccess.member || teamAccess.canEdit(draft.space) ? draft
+      : teamAccess.writable.length === 0 ? null : { ...draft, space: teamAccess.writable[0] };
   // `preview`: a page opened by one click (the tree, a list, Back) takes the preview tab's place instead of adding a tab.
   const showView = (next: View, dismissSearchOverlay = true, preview?: { title?: string }) => {
     // The example wiki is read-only: no draft opens inside it.
