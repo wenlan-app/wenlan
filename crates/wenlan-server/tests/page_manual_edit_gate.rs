@@ -825,3 +825,36 @@ async fn a_save_takes_in_the_edit_waiting_in_the_page_file_first() {
         .iter()
         .any(|version| version.content == "More prose edited directly in the vault."));
 }
+
+/// The client goes away during a save (a reload): the save finishes, and the
+/// page's file gets the text the page has.
+#[tokio::test]
+async fn a_save_finishes_when_the_client_goes_away() {
+    let (app, tmp, db) = common::test_app().await;
+    let page_id =
+        common::create_page_fixture(&db, "Going away", "Old text.", None, &[], "authored").await;
+    let before = db.get_page(&page_id).await.unwrap().unwrap();
+    let root = tmp.path().join("pages");
+    KnowledgeProjectionWrite::new(root.clone(), &db)
+        .write_page(&before)
+        .unwrap();
+
+    let save = app.oneshot(post_page(
+        &page_id,
+        serde_json::json!({ "content": "New text.", "expected_version": before.version }),
+    ));
+    // Asked for once, then dropped as a closed connection drops it.
+    assert!(tokio::time::timeout(std::time::Duration::ZERO, save)
+        .await
+        .is_err());
+
+    for _ in 0..200 {
+        let page = db.get_page(&page_id).await.unwrap().unwrap();
+        let file = std::fs::read_to_string(projected_page_path(&root, &db, &page_id)).unwrap();
+        if page.content == "New text." && file.contains("New text.") {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("the save stopped when its client went away");
+}

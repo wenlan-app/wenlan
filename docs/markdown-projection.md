@@ -40,7 +40,10 @@ the bytes are not the ones last written) by merging it line by line with the pag
 from the version it was made on. Where both changed the same lines the file's text
 becomes the page and the replaced text stays in its history. A recorded file whose
 front matter is broken or gone is still its page, known by its path. If history does
-not hold the version the edit was made on, the file is left alone.
+not hold the version the edit was made on, the file is left alone. A file one version
+ahead that holds Wenlan's own bytes is a write that stopped before the database had
+it; its text is taken in, recorded as an edit from the folder. Page write requests
+run to the end when the client goes away.
 
 Before replacement, the writer moves the old inode into
 `.wenlan/projection-recovery/`, validates the inode actually moved, and installs

@@ -15,7 +15,8 @@
 //! still holds the bytes Wenlan wrote is only behind, and is skipped rather
 //! than rolling the DB back. One that differs from those bytes is a person's
 //! edit of an older version, and is put together with the page
-//! ([`take_in_older_edit`]).
+//! ([`take_in_older_edit`]). A file one version ahead that holds Wenlan's own
+//! bytes is a write that stopped before the DB had it; its text is taken in.
 //!
 //! v1 is poll-only, runs on the same cadence as the refinery scheduler
 //! tick. An event-driven `notify` watcher is a follow-up if 30-second
@@ -694,6 +695,7 @@ async fn sync_one_file(
     if let Some(file) = person_file {
         if file.digest.as_deref()
             == Some(crate::sources::directory::sha256_hex(raw.as_bytes()).as_str())
+            && file.version != existing.version + 1
         {
             return Ok(Outcome::Unchanged);
         }
@@ -710,7 +712,10 @@ async fn sync_one_file(
         if own_bytes && md_version < existing.version {
             return Ok(Outcome::SkippedDaemonAhead { page_id });
         }
-        if own_bytes {
+        // One version ahead, with no write under way (checked above): the
+        // write stopped after its file and before the database. The file
+        // may be the only place that text is, so it is read like an edit.
+        if own_bytes && md_version != existing.version + 1 {
             return Ok(Outcome::Unchanged);
         }
         if !own_bytes && (md_version < existing.version || broken_text.is_some()) {
@@ -2208,6 +2213,28 @@ mod tests {
             let again = sync_filesystem_edits(&db, dir.path()).await.unwrap();
             assert_eq!((again.applied, again.errors), (0, 0), "{id}: {again:?}");
         }
+    }
+
+    /// Stopped after the file and before the database: the file may hold the
+    /// only copy of that text, so the page gets it.
+    #[tokio::test]
+    async fn a_write_stopped_before_the_database_is_taken_in() {
+        let (db, _ddir) = fresh_db().await;
+        let dir = TempDir::new().unwrap();
+        let (page, writer, source) = projected_external_page(&db, &dir).await;
+        let mut next = page.clone();
+        next.content = "saved just before the stop".into();
+        next.version += 1;
+        project_page(&db, &writer, &next);
+
+        let stats = sync_filesystem_edits(&db, dir.path()).await.unwrap();
+        assert_eq!(stats.applied, 1);
+        let now = db.get_page(&page.id).await.unwrap().unwrap();
+        assert_eq!((now.content, now.version), (next.content, next.version));
+        let raw = std::fs::read_to_string(dir.path().join(source)).unwrap();
+        assert!(raw.contains("saved just before the stop"));
+        let again = sync_filesystem_edits(&db, dir.path()).await.unwrap();
+        assert_eq!((again.applied, again.errors), (0, 0));
     }
 
     fn backdate_missing(dir: &Path) {

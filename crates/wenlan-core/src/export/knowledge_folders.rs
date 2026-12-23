@@ -461,6 +461,8 @@ pub struct PersonPageFile {
     pub file: String,
     /// SHA-256 of the bytes last recorded for it.
     pub digest: Option<String>,
+    /// The page version those bytes hold.
+    pub version: i64,
     pub frontmatter: String,
 }
 
@@ -487,6 +489,7 @@ pub fn person_page_files(path: &Path) -> Result<HashMap<String, PersonPageFile>,
                     PersonPageFile {
                         file: entry.file,
                         digest: entry.content_sha256,
+                        version: entry.version,
                         frontmatter,
                     },
                 ))
