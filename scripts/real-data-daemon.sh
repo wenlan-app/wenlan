@@ -6,10 +6,12 @@
 #   scripts/real-data-daemon.sh <copy dir> [--port N]   start, verify, print env
 #   scripts/real-data-daemon.sh <copy dir> --stop        stop the recorded pid
 #
-# The daemon gets HOME, WENLAN_DATA_DIR, WENLAN_DEV_STATE_DIR and CODEX_HOME
-# inside the copy, its own port and WENLAN_NO_AUTOSTART=1. It is
-# stopped again unless /api/health's data root and /api/knowledge/path are both
-# inside the copy. It runs detached, so it outlives the shell that started it.
+# The daemon gets HOME, WENLAN_DATA_DIR, WENLAN_DEV_STATE_DIR, CODEX_HOME and
+# TMPDIR inside the copy, its own port, WENLAN_NO_AUTOSTART=1, and of your
+# environment only the program path, language, logging and library settings: any
+# other variable could name a real folder. It is stopped again unless
+# /api/health's data root and /api/knowledge/path are both inside the copy. It
+# runs detached, so it outlives the shell that started it.
 #
 # The env file it writes (<copy>/scratch.env) is what any CLI, MCP or AI-tool
 # run against the copy must source. wenlan-mcp ignores the environment for its
@@ -94,9 +96,11 @@ LOG="$STATE/wenlan-server.log"
 python3 - "$TARGET/wenlan-server" "$LOG" "$PIDFILE" "$FAKE_HOME" "$DATA" "$COPY" "$PORT" <<'PY'
 import os, sys
 server, log, pidfile, home, data, state, port = sys.argv[1:]
-env = {k: v for k, v in os.environ.items() if not k.startswith("WENLAN_")}
+keep = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "RUST_LOG", "RUST_BACKTRACE",
+        "LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH", "ORT_DYLIB_PATH")
+env = {k: os.environ[k] for k in keep if k in os.environ}
 env.update(HOME=home, WENLAN_DATA_DIR=data, WENLAN_DEV_STATE_DIR=state,
-           CODEX_HOME=os.path.join(home, ".codex"),
+           CODEX_HOME=os.path.join(home, ".codex"), TMPDIR=os.path.dirname(pidfile),
            WENLAN_PORT=port, WENLAN_NO_AUTOSTART="1")
 if os.fork():
     os.wait(); sys.exit(0)  # first child writes the pid file before exiting

@@ -16,7 +16,7 @@ part of packaging behavior, not generic local helpers.
 | Host process primitives | `lib/host-process.sh` | sourced by `dev-runtime.sh` and both smokes; tri-state port/liveness/image probes, path spelling, identity-checked kill |
 | Evidence wrapper | `attest.sh` | portable replacement for the personal `~/.claude/bin/attest.sh`; appends to `.claude/attest.jsonl` and fails when it cannot |
 | Negative controls | `negative-controls/` | each reverts one half of a shipped remedy and FAILS if the defending suite stays green; see its README |
-| Real-setup copy | `real-data-copy.sh`, `real-data-copy-seal.py`, `real-data-daemon.sh` | read-only copy of the person's real Wenlan data and AI tool files, plus a scratch daemon refused unless its data root and pages are inside the copy |
+| Real-setup copy | `real-data-copy.sh`, `real-data-copy-seal.py`, `real-data-daemon.sh` | copy of the person's database, pages, embedding model and three settings (no AI tool files), with what reaches outside switched off, plus a scratch daemon refused unless its data root and pages are inside the copy; after changing these, run `real-data-copy.test.ts` with `WENLAN_BIN_DIR` and `FASTEMBED_CACHE_DIR` set, which adds the live check |
 | Real-setup shapes | `real-setup-shapes.py` | structure-only inventory of a copied AI-tool home |
 | Surface smokes | `smoke-cli.sh`, `smoke-mcp.sh` | isolated port + data dir + pages dir; asserted teardown; exact ledger multiset |
 | Version lockstep | `release-version-sync.test.ts` | app, Cargo, Tauri versions must match |
