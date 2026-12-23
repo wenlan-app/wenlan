@@ -27,9 +27,10 @@ export function PageChangedLine({ pageId, lastShown, revisions, version, shares 
   const { item, name } = change;
   const date = new Date(item.at * 1000);
   const today = date.toDateString() === new Date().toDateString();
-  const label = today ? t("sidebar.pageChangedToday", { name }) : t("sidebar.pageChangedWhen", {
-    name, when: relativeTime(item.at, t, i18n.language),
-  });
+  const when = relativeTime(item.at, t, i18n.language);
+  const label = name
+    ? (today ? t("sidebar.pageChangedToday", { name }) : t("sidebar.pageChangedWhen", { name, when }))
+    : (today ? t("sidebar.pageChangedTodayNoName") : t("sidebar.pageChangedWhenNoName", { when }));
   return <>
     <p className="text-sm text-[var(--mem-text-tertiary)]">
       {label} · <button type="button" style={{ textDecoration: "underline" }} onClick={() => {

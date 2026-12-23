@@ -132,6 +132,21 @@ describe("Sidebar workspace", () => {
     expect(await within(await screen.findByRole("group", { name: "Recent" })).findByText("Changed by Claude Code")).toBeVisible();
   });
 
+  it("names nobody in Recent when it is not clear who made the change", async () => {
+    setExperiment("new-sidebar", true);
+    activePages.mockResolvedValue([{ id: "p1", title: "Pricing", status: "active", storage_path: "Pricing.md" }]);
+    localStorage.setItem(RECENT_PAGES_STORAGE_KEY, JSON.stringify({
+      version: 1, entries: [{ id: "p1", title: "Pricing", visitedAt: Date.now() - 5000 }],
+    }));
+    markPageShown("private", "p1", 1);
+    const revisions = vi.fn(() => ({ entries: [], history: [{ kind: "ai_edit", at: Math.floor(Date.now() / 1000), version: 2, edited_by: "title_rename" }] }));
+    vi.mocked(invoke).mockImplementation(async command => command === "get_page_revisions" ? revisions() : undefined);
+    renderSidebar({ newSidebar: true, onOpenPinnedPage: vi.fn() });
+    const recent = await screen.findByRole("group", { name: "Recent" });
+    await waitFor(() => expect(revisions).toHaveBeenCalled());
+    expect(within(recent).queryByText(/Changed by/)).toBeNull();
+  });
+
   it("ignores the experiment for a team member in the browser", () => {
     expect(shouldShowNewSidebar(true, true)).toBe(false);
     expect(shouldShowNewSidebar(true, false)).toBe(true);

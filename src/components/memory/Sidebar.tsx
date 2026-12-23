@@ -112,7 +112,7 @@ function PageChange({ id }: { id: string }) {
     }
   }), [client, id]);
   const change = unseenPageChange(pageLastShown(team?.key ?? SCOPE_PRIVATE, id), data, t, teamData?.shares);
-  if (!change) return null;
+  if (!change?.name) return null;
   return <span className="notes-new-sidebar-author">{t("sidebar.changedBy", { name: change.name })}</span>;
 }
 

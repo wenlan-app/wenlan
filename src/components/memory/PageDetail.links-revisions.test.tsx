@@ -71,6 +71,12 @@ beforeAll(() => {
   installCodeMirrorDomPolyfills();
 });
 
+// The history is fetched once the page is in; a click before its result lands on links it re-renders away.
+async function historyLoaded() {
+  await waitFor(() => expect(tauriMocks.getPageRevisions).toHaveBeenCalled());
+  await act(async () => {});
+}
+
 async function openPageInfo(user: ReturnType<typeof userEvent.setup>) {
   await user.click(screen.getByRole("button", { name: i18n.t("pageInspector.info") }));
   return screen.getByRole("dialog", { name: i18n.t("pageInspector.label") });
@@ -208,6 +214,7 @@ describe("PageDetail page links", () => {
     const { user } = renderWithQuery(<PageDetail {...defaultProps} />);
 
     expect(await screen.findByText("Link Test Page")).toBeInTheDocument();
+    await historyLoaded();
     const aliasLink = await screen.findByRole("link", { name: "Alias Text" });
     const headingLink = await screen.findByRole("link", { name: "Renamed [linked] *page*" });
     expect(screen.queryByRole("link", { name: "Resolved Link" })).toBeNull();
@@ -242,6 +249,7 @@ describe("PageDetail page links", () => {
 
     const { user } = renderWithQuery(<PageDetail {...defaultProps} />);
 
+    await historyLoaded();
     await user.click(await screen.findByRole("link", { name: "Home/Travel plan" }));
     expect(defaultProps.onPageClick).toHaveBeenCalledWith("travel-page");
     // A link in the same Space still follows its note's current title.

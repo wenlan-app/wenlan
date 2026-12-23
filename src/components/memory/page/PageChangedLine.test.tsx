@@ -17,6 +17,19 @@ const ownEdit: PageHistoryItem = { kind: "person_edit", at: NOW - 97, version: 3
 const revisions = (history: PageHistoryItem[]) => ({ page_id: "p", current_version: history[0].version ?? 0, user_edited: false, entries: [], history });
 
 describe("PageChangedLine", () => {
+  it("says when, and not by whom, if it is not clear who made the change", () => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    for (const edit of [{ edited_by: "title_rename", agent: "" }, { edited_by: "agent_refresh", agent: "you" }]) {
+      const { unmount } = render(
+        <QueryClientProvider client={client}>
+          <PageChangedLine pageId="p" lastShown={1} revisions={revisions([{ ...aiEdit(2), ...edit }])} version={2} />
+        </QueryClientProvider>,
+      );
+      expect(screen.getByText(/^Changed today/).textContent).toMatch(/^Changed today ·/);
+      unmount();
+    }
+  });
+
   it("does not reopen the dialog of version 2 when version 4 arrives after your own version 3", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     const view = (history: PageHistoryItem[]) => (

@@ -112,11 +112,11 @@ function storedTeamToolWriter(agent: string, context: WriterContext): Writer | n
   return id ? memberAiWriter(id, context) : null;
 }
 
-/** A writer as a name in a sentence ("by you"), worded as Activity words it. */
-export function writerName(writer: Writer, t: TFunction): string {
+/** A writer as a name in a sentence ("by you"), worded as Activity words it. `null` when nobody can be named. */
+export function writerName(writer: Writer, t: TFunction): string | null {
   if (writer.kind === "you") return t("activity.you");
   if (writer.kind === "wenlan") return t("team.changes.wenlan");
-  if (writer.kind === "unnamed") return t("activity.unnamedTool");
+  if (writer.kind === "unnamed") return null;
   return writer.name;
 }
 

@@ -1817,14 +1817,16 @@ describe("new sidebar page change line", () => {
     page_id: "concept_abc", current_version: 3, user_edited: false, entries: [],
     history: [{ kind: "ai_edit" as const, at: editedAt, version: 3, edited_by: "agent_refresh", agent: "Codex" }],
   };
+  // The history is fetched per page version; the mocked page is at version 3.
+  const REVISIONS_KEY = ["page-revisions", "concept_abc", 3];
   const seen = () => markPageShown("private", "concept_abc", 2);
-  const scope = (team: TeamGroup | null, ready?: boolean): ScopeState => ({
+  const scope = (team: TeamGroup | null, state?: "loading" | "failed" | "ready"): ScopeState => ({
     teams: [], team, setScope: () => {}, teamSpaces: new Set(), inScope: () => true, teamWritable: [],
-    ...(ready === undefined ? {} : { teamData: { ready, error: false, retry: () => {}, shares: undefined } }),
+    ...(state === undefined ? {} : { teamData: { ready: state === "ready", error: state === "failed", retry: () => {}, shares: undefined } }),
   });
   const setup = (data: Awaited<ReturnType<typeof import("../../lib/tauri").getPageRevisions>> = revisions) => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(["page-revisions", "concept_abc"], data);
+    client.setQueryData(REVISIONS_KEY, data);
     return renderWithQuery(<PageDetail {...props} />, client);
   };
   beforeEach(async () => {
@@ -1882,7 +1884,7 @@ describe("new sidebar page change line", () => {
     expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]);
     // A parent rerender must not recapture the version this stay just marked.
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(["page-revisions", "concept_abc"], revisions);
+    client.setQueryData(REVISIONS_KEY, revisions);
     rerender(<QueryClientProvider client={client}><PageDetail {...props} /></QueryClientProvider>);
     expect(screen.getByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
   });
@@ -1906,7 +1908,7 @@ describe("new sidebar page change line", () => {
     markPageShown("private", "concept_abc", 3);
     markPageShown("team-a", "concept_abc", 2);
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(["page-revisions", "concept_abc"], revisions);
+    client.setQueryData(REVISIONS_KEY, revisions);
     const view = (team: TeamGroup | null) => (
       <QueryClientProvider client={client}><ScopeProvider value={scope(team)}><PageDetail {...props} /></ScopeProvider></QueryClientProvider>
     );
@@ -1920,7 +1922,7 @@ describe("new sidebar page change line", () => {
   it("does not mark a page shown while its pane is hidden", async () => {
     seen();
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(["page-revisions", "concept_abc"], revisions);
+    client.setQueryData(REVISIONS_KEY, revisions);
     const view = (hidden: boolean) => <QueryClientProvider client={client}><PageDetail {...props} hidden={hidden} /></QueryClientProvider>;
     const { rerender } = render(view(true));
     await screen.findByRole("heading", { name: "libSQL Architecture" });
@@ -1930,18 +1932,43 @@ describe("new sidebar page change line", () => {
     expect(screen.getByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
   });
 
-  it("marks a restored team page only on its own side, once the sides are known", async () => {
+  it("marks a restored team page only once its team is known, and never when the team lookup fails", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(["page-revisions", "concept_abc"], revisions);
-    const view = (team: TeamGroup | null, ready: boolean) => (
-      <QueryClientProvider client={client}><ScopeProvider value={scope(team, ready)}><PageDetail {...props} /></ScopeProvider></QueryClientProvider>
+    client.setQueryData(REVISIONS_KEY, revisions);
+    const view = (team: TeamGroup | null, state: "loading" | "failed" | "ready") => (
+      <QueryClientProvider client={client}><ScopeProvider value={scope(team, state)}><PageDetail {...props} /></ScopeProvider></QueryClientProvider>
     );
-    const { rerender } = render(view(null, false));
+    const { rerender } = render(view(null, "loading"));
     await screen.findByRole("heading", { name: "libSQL Architecture" });
+    rerender(view(null, "failed"));
     expect(readLastLooked("private").pages).toEqual([]);
-    rerender(view({ key: "team-a" } as TeamGroup, true));
+    expect(readLastLooked("team-a").pages).toEqual([]);
+    rerender(view({ key: "team-a" } as TeamGroup, "ready"));
     await waitFor(() => expect(readLastLooked("team-a").pages).toEqual([["concept_abc", 3]]));
     expect(readLastLooked("private").pages).toEqual([]);
+  });
+
+  it("marks the page shown on open without waiting for its history", async () => {
+    seen();
+    const { getPageRevisions } = await import("../../lib/tauri");
+    (getPageRevisions as ReturnType<typeof vi.fn>).mockRejectedValueOnce(new Error("history unavailable"));
+    renderWithQuery(<PageDetail {...props} />, new QueryClient({ defaultOptions: { queries: { retry: false } } }));
+    await waitFor(() => expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]));
+    expect(screen.queryByText(/Changed /)).toBeNull();
+  });
+
+  it("fetches the history once for each page version, and not again on a page poll", async () => {
+    const { getPage, getPageRevisions } = await import("../../lib/tauri");
+    const revisionsMock = getPageRevisions as ReturnType<typeof vi.fn>;
+    revisionsMock.mockClear();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    renderWithQuery(<PageDetail {...props} />, client);
+    await waitFor(() => expect(revisionsMock).toHaveBeenCalledTimes(1));
+    await client.refetchQueries({ queryKey: ["page", "concept_abc"] });
+    expect(revisionsMock).toHaveBeenCalledTimes(1);
+    (getPage as ReturnType<typeof vi.fn>).mockResolvedValueOnce({ ...client.getQueryData<object>(["page", "concept_abc"]), version: 4 });
+    await client.refetchQueries({ queryKey: ["page", "concept_abc"] });
+    await waitFor(() => expect(revisionsMock).toHaveBeenCalledTimes(2));
   });
 
   it("credits the writer of the version on screen, and none when the history lacks that version", async () => {
@@ -1956,36 +1983,5 @@ describe("new sidebar page change line", () => {
     setup({ ...revisions, current_version: 4, history: [cursor, { ...revisions.history[0], version: 2 }] });
     await screen.findByRole("heading", { name: "libSQL Architecture" });
     expect(screen.queryByText(/Changed .*by/)).toBeNull();
-  });
-
-  it("tries the history again on the next page poll after a failed catch-up, and marks the page only then", async () => {
-    seen();
-    const { getPageRevisions } = await import("../../lib/tauri");
-    (getPageRevisions as ReturnType<typeof vi.fn>)
-      .mockRejectedValueOnce(new Error("history unavailable"))
-      .mockResolvedValueOnce(revisions);
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    client.setQueryData(["page-revisions", "concept_abc"], { ...revisions, current_version: 2, history: [{ ...revisions.history[0], version: 2 }] });
-    renderWithQuery(<PageDetail {...props} />, client);
-    await waitFor(() => expect(getPageRevisions).toHaveBeenCalled());
-    await screen.findByRole("heading", { name: "libSQL Architecture" });
-    expect(screen.queryByText(/Changed .*by/)).toBeNull();
-    expect(readLastLooked("private").pages).toEqual([["concept_abc", 2]]);
-    await client.refetchQueries({ queryKey: ["page", "concept_abc"] });
-    expect(await screen.findByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
-    await waitFor(() => expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]));
-  });
-
-  it("names no writer until the history reaches the version on screen", async () => {
-    markPageShown("private", "concept_abc", 1);
-    const { getPageRevisions } = await import("../../lib/tauri");
-    const fresh = deferred<typeof revisions>();
-    (getPageRevisions as ReturnType<typeof vi.fn>).mockImplementationOnce(() => fresh.promise);
-    // The page is at version 3; this history stops at version 2, by someone else.
-    setup({ ...revisions, current_version: 2, history: [{ kind: "ai_edit" as const, at: editedAt - 1, version: 2, edited_by: "agent_refresh", agent: "cursor" }] });
-    await screen.findByRole("heading", { name: "libSQL Architecture" });
-    expect(screen.queryByText(/Changed .*by/)).toBeNull();
-    fresh.resolve(revisions);
-    expect(await screen.findByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
   });
 });
