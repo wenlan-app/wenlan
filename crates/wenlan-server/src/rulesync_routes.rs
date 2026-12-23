@@ -22983,9 +22983,7 @@ mod tests {
             include_str!("../../wenlan-core/src/rulesync_personal.rs"),
             include_str!("../../wenlan-core/src/rulesync_delivery_worktrees.rs"),
         ];
-        // A Windows checkout may end lines with CRLF.
-        let resources = include_str!("../../../src/i18n/resources.ts").replace("\r\n", "\n");
-        let messages: Vec<_> = resources
+        let messages: Vec<_> = include_str!("../../../src/i18n/resources.ts")
             .split("  rulesSetup: {\n")
             .skip(1)
             .map(|section| {

@@ -52,3 +52,11 @@ retries = 2
 [profile.ci]
 retries = 1
 final-status-level = "flaky"
+
+# The daily Windows run (.github/workflows/windows-unit.yml): as `ci`, and a
+# test that hangs is stopped after five minutes and named, instead of holding
+# the runner until the job times out.
+[profile.windows]
+retries = 1
+final-status-level = "flaky"
+slow-timeout = { period = "60s", terminate-after = 5 }
