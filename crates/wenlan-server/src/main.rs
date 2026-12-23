@@ -902,19 +902,6 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
     // read from this data root. Made on the first start; never logged.
     wenlan_server::person_key::install_from(&wenlan_root);
 
-    // A stop in the middle of a rules render leaves its private folder behind.
-    // This process holds the data root and has not rendered yet, so none is in use.
-    let stages_root = wenlan_root.clone();
-    let _ = tokio::task::spawn_blocking(move || {
-        for parent in [stages_root.join("rulesync"), stages_root] {
-            let removed = wenlan_core::rulesync_renderer::remove_old_stages(&parent);
-            if removed > 0 {
-                tracing::info!(removed, "removed leftover rules folders");
-            }
-        }
-    })
-    .await;
-
     // Clean up any key-bearing rules temporary left by an interrupted write
     // before the rules watcher or request handlers can inspect that state.
     match tokio::task::spawn_blocking(wenlan_server::recover_rulesync_on_startup).await {
