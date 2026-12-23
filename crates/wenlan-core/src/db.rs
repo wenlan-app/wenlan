@@ -64918,7 +64918,8 @@ impl MemoryDB {
 
     /// A source's files that will never be read, with why: finished as
     /// unreadable, grown past the size limit (their last text is kept), or
-    /// paused past the retry cap. Ordered by path.
+    /// paused past the retry cap. Also those read but without a page until a
+    /// model makes one (`PAGE_WAITS_FOR_MODEL`). Ordered by path.
     pub async fn list_unreadable_documents_for_source(
         &self,
         source_id: &str,
@@ -64926,7 +64927,8 @@ impl MemoryDB {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
-                "SELECT file_path, COALESCE(error_detail, '') FROM document_enrichment_queue
+                "SELECT file_path, COALESCE(error_detail, ''), status = 'waiting_for_provider'
+                 FROM document_enrichment_queue
                  WHERE source_id = ?1
                    AND ((status IN ('done', 'waiting_for_provider') AND error_detail IS NOT NULL)
                         OR (status = 'paused' AND attempt_count >= ?2))
@@ -64947,6 +64949,32 @@ impl MemoryDB {
             let detail: String = row.get(1).map_err(|e| {
                 WenlanError::VectorDb(format!("list_unreadable_documents col: {e}"))
             })?;
+            let waiting: i64 = row.get(2).map_err(|e| {
+                WenlanError::VectorDb(format!("list_unreadable_documents col: {e}"))
+            })?;
+            let no_page =
+                waiting == 1 && detail == crate::document_enrichment::SOURCE_PAGE_NOT_WRITTEN;
+            if no_page {
+                // A page the person edited or archived is kept as it is, which
+                // is not a file without a page.
+                let page_id = crate::document_enrichment::source_page_id(source_id, &path);
+                let mut page = conn
+                    .query("SELECT 1 FROM pages WHERE id = ?1", [page_id])
+                    .await
+                    .map_err(|e| {
+                        WenlanError::VectorDb(format!("list_unreadable_documents page: {e}"))
+                    })?;
+                let has_page = page.next().await.map_err(|e| {
+                    WenlanError::VectorDb(format!("list_unreadable_documents page: {e}"))
+                })?;
+                if has_page.is_none() {
+                    out.push((
+                        path,
+                        wenlan_types::sources::PAGE_WAITS_FOR_MODEL.to_string(),
+                    ));
+                }
+                continue;
+            }
             out.push((path, detail));
         }
         Ok(out)

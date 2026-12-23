@@ -20,7 +20,7 @@ use wenlan_core::folder_check::plain_path;
 
 use crate::client::{SyncStats, WenlanClient};
 use crate::output::{print_json, ResolvedFormat};
-use wenlan_types::sources::Source;
+use wenlan_types::sources::{Source, PAGE_WAITS_FOR_MODEL};
 
 #[derive(clap::Subcommand)]
 pub enum SourcesCommand {
@@ -483,6 +483,7 @@ fn skip_reason_text(code: &str) -> &str {
         "unreadable" => "could not be opened, so nothing from it was changed; check its permissions and sync again",
         "too_large_kept" => "is now too large to read, so Wenlan keeps the text it read before; split the file to update it",
         "link_index" => "is a list of links; the notes it links to are read instead",
+        PAGE_WAITS_FOR_MODEL => "was read and can be searched, but has no page until an AI model is ready to make one; see `wenlan steep status`",
         "wenlan_page" => "is one of Wenlan's own pages",
         "empty" => "has no text",
         "too_short" => "has too little text",

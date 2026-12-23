@@ -79,9 +79,9 @@ fn binding(space: &str, repo_root: &Path) -> String {
 }
 
 /// `wenlan status` first asks the daemon for its health, for Steep, for
-/// pages waiting to follow another page and for what your AI tools remember.
-/// The stub serves one request per route it was given, so each of those four
-/// needs a slot; this one matches
+/// pages waiting to follow another page, for what your AI tools remember, for
+/// linked vaults and for sources. The stub serves one request per route it was
+/// given, so each of those six needs a slot; this one matches
 /// none and answers "no such route".
 const STATUS_CALL: (&str, String) = ("(health or Steep)", String::new());
 
@@ -315,6 +315,8 @@ fn ux_cli_5_status_shows_the_space_and_repository_of_this_folder() {
         STATUS_CALL,
         STATUS_CALL,
         STATUS_CALL,
+        STATUS_CALL,
+        STATUS_CALL,
         ("GET /api/spaces", json!([space("acme-api")]).to_string()),
         (
             "GET /api/spaces/acme-api/wiki/repo",
@@ -333,6 +335,8 @@ fn ux_cli_5_status_shows_the_space_and_repository_of_this_folder() {
 fn status_in_a_repository_wenlan_does_not_know_names_init() {
     let (_dir, repo, home) = repository("acme-api");
     let (host, _requests) = spawn_stub(vec![
+        STATUS_CALL,
+        STATUS_CALL,
         STATUS_CALL,
         STATUS_CALL,
         STATUS_CALL,

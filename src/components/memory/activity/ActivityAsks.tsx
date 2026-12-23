@@ -2,6 +2,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { NoteSuggestionsSummary, useAllNoteProposals } from "../sources/VaultNotes";
 import { LINKED_VAULTS_QUERY_KEY, LinkedVaultAsk, vaultToAsk } from "../sources/LinkedVaultAsk";
+import { LinkedVaultKept } from "../sources/LinkedVaultKept";
 import { useWritePages, WritePagesLine } from "../askAi/WritePages";
 import { HomeNightLines } from "../pages/HomeNightLines";
 import { SkillHomeLine } from "../skills/SkillHomeLine";
@@ -33,6 +34,7 @@ export function ActivityAsks({ onOpenNoteSuggestion, onConnectTool, onOpenIntell
     <div className="mem-activity-asks" data-testid="activity-asks">
       {onOpenNoteSuggestion ? <NoteSuggestionsSummary onOpen={onOpenNoteSuggestion} /> : null}
       {web ? null : <LinkedVaultAsk />}
+      <LinkedVaultKept />
       {web ? null : (
         <WritePagesLine state={writePages} pages={pages} onConnectTool={onConnectTool} onUseLocalModel={onOpenIntelligence} />
       )}

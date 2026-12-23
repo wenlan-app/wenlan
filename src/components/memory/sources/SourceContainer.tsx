@@ -10,6 +10,7 @@ import {
   listIndexedFiles,
   listRegisteredSources,
   listUnreadableFiles,
+  PAGE_WAITS_FOR_MODEL,
   openFile,
   getChunks,
   readSourceDir,
@@ -166,7 +167,13 @@ export default function SourceContainer({ location, search, filter, lens, onSear
     enabled: !!source,
     refetchInterval: 10_000,
   });
-  const unreadable = useMemo(() => new Set((unreadableQuery.data ?? []).map(normalized)), [unreadableQuery.data]);
+  const unreadable = useMemo(() => new Map((unreadableQuery.data ?? []).map((file) => [normalized(file.path), file.reason])), [unreadableQuery.data]);
+  const unreadableText = (path: string, indexed: boolean) => {
+    const reason = unreadable.get(normalized(path));
+    if (reason === undefined) return null;
+    if (reason === PAGE_WAITS_FOR_MODEL) return t("sourceAccess.pageWaitsForModel");
+    return t(indexed ? "sourceAccess.keptLastText" : "sourceAccess.unreadable");
+  };
   const infoState = useDetailInfoOpen(`source-container:${location.sourceId}`);
   const pagesFolder = usePagesFolder(source?.source_type === "obsidian");
   const infoToggleRef = useRef<HTMLButtonElement>(null);
@@ -234,7 +241,7 @@ export default function SourceContainer({ location, search, filter, lens, onSear
       id: path,
       title: entry.name,
       metadata: entry.isDirectory ? t("sourceLibrary.folder")
-        : unreadable.has(normalized(path)) ? t(indexed ? "sourceAccess.keptLastText" : "sourceAccess.unreadable") : presentation.format,
+        : unreadableText(path, !!indexed) ?? presentation.format,
       kind,
       onSelect: () => {
         if (entry.isDirectory) {
@@ -308,7 +315,7 @@ export default function SourceContainer({ location, search, filter, lens, onSear
     </div>} infoContent={<><section>
       <h3 className="note-info-section-heading">{t("sourceAccess.index")}</h3>
       <dl className="source-info-metadata">
-        <div><dt>{t("sourceAccess.status")}</dt><dd>{unreadable.has(normalized(selectedPath)) ? t(selectedIndexed ? "sourceAccess.keptLastText" : "sourceAccess.unreadable") : t(selectedIndexed ? "sourceAccess.inLibrary" : "sourceAccess.indexing")}</dd></div>
+        <div><dt>{t("sourceAccess.status")}</dt><dd>{unreadableText(selectedPath, !!selectedIndexed) ?? t(selectedIndexed ? "sourceAccess.inLibrary" : "sourceAccess.indexing")}</dd></div>
         {selectedIndexed && <div><dt>{t("sourceAccess.indexedAs")}</dt><dd>{t(selectedIndexed.chunk_count === 1 ? "sourceAccess.onePassage" : "sourceAccess.passages", { count: selectedIndexed.chunk_count })}</dd></div>}
         <div><dt>{t("sourceAccess.localFile")}</dt><dd className="source-container-path">{selectedPath}</dd></div>
       </dl>

@@ -56,6 +56,9 @@ use crate::sources::{Source, SourceType};
 #[cfg(test)]
 use wenlan_types::requests::CreateConceptRequest;
 
+/// Why a prepared document has no page: writing it failed.
+pub(crate) const SOURCE_PAGE_NOT_WRITTEN: &str = "source page write failed";
+
 /// Rolling-digest character cap (~15K).
 const DIGEST_CHAR_CAP: usize = 15_000;
 
@@ -643,7 +646,7 @@ async fn run_document_enrichment_with_request_budget(
         }
         // The deterministic preparation is searchable, but model-derived
         // enrichment remains parked until the user authorizes a provider.
-        let reason = stub_page_failed.then_some("source page write failed");
+        let reason = stub_page_failed.then_some(SOURCE_PAGE_NOT_WRITTEN);
         if !complete_with_sync_receipt(db, entry, true, reason).await {
             return DocumentEnrichmentOutcome {
                 doc_source_id,
@@ -717,7 +720,7 @@ async fn run_document_enrichment_with_request_budget(
     .await
     {
         log::warn!("[doc-enrich] {file_path}: source page write failed: {e}; pausing");
-        pause(db, entry, "source page write failed").await;
+        pause(db, entry, SOURCE_PAGE_NOT_WRITTEN).await;
         return DocumentEnrichmentOutcome {
             doc_source_id,
             page_id,
