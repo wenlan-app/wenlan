@@ -147,6 +147,9 @@ mod truth_error_seam_test;
 mod presence_review_test;
 
 #[cfg(test)]
+mod space_limit_test;
+
+#[cfg(test)]
 #[path = "truth_status_test.rs"]
 mod truth_status_test;
 

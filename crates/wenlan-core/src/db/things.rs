@@ -668,7 +668,9 @@ impl MemoryDB {
     /// for a week, or hidden from home since its last activity, is still
     /// listed, marked `quiet`, so search finds it while home leaves it out. A Space-scoped caller
     /// sees a thing when one of its conversations ran in that Space or its
-    /// Brief item is there, and sees no other Space named.
+    /// Brief item is there, and sees no other Space named. A thing may span
+    /// Spaces: where it stands, and a name the AI gave it, then come only from
+    /// its conversations and Brief item in the caller's Space.
     pub async fn list_things(
         &self,
         scope: &ReadScope,
@@ -725,7 +727,11 @@ impl MemoryDB {
         struct Row {
             summary: ThingSummary,
             item_text: Option<String>,
+            /// Its Brief item is in the caller's Space.
+            item_in_scope: bool,
             unfiled: bool,
+            /// Something in it is outside the caller's Space.
+            foreign: bool,
         }
         let mut things: Vec<Row> = Vec::new();
         while let Some(row) = rows.next().await.map_err(db_err("things list row"))? {
@@ -758,6 +764,7 @@ impl MemoryDB {
             // wrote in its handoff, not the person's own thinking: it stays on
             // the Space's Brief and in search, never on home (UX-HOME-6).
             let from_brief = row.get::<i64>(12).unwrap_or(0) != 0;
+            let item_in_scope = from_brief && scope.matches(item_space.as_deref());
             things.push(Row {
                 summary: ThingSummary {
                     id: row.get::<String>(0).unwrap_or_default(),
@@ -769,8 +776,13 @@ impl MemoryDB {
                     quiet: hidden || from_brief || now - last_activity_at > THING_QUIET_AFTER_SECS,
                     dreamed_at: row.get::<Option<i64>>(11).unwrap_or(None),
                 },
-                item_text: row.get::<Option<String>>(4).unwrap_or(None),
+                item_text: row
+                    .get::<Option<String>>(4)
+                    .unwrap_or(None)
+                    .filter(|_| item_in_scope),
+                item_in_scope,
                 unfiled: false,
+                foreign: from_brief && !item_in_scope,
             });
         }
         drop(rows);
@@ -798,9 +810,13 @@ impl MemoryDB {
             let Some(&i) = index.get(&row.get::<String>(0).unwrap_or_default()) else {
                 continue;
             };
-            match crate::space_context::normalize_unfiled_space(
+            let space = crate::space_context::normalize_unfiled_space(
                 row.get::<Option<String>>(1).unwrap_or(None),
-            ) {
+            );
+            if !scope.matches(space.as_deref()) {
+                things[i].foreign = true;
+            }
+            match space {
                 Some(space) => {
                     if !things[i].summary.spaces.contains(&space) {
                         things[i].summary.spaces.push(space);
@@ -835,25 +851,29 @@ impl MemoryDB {
             let Some(&i) = index.get(&row.get::<String>(0).unwrap_or_default()) else {
                 continue;
             };
-            if things[i].summary.status_line.is_none() {
+            // The line speaks for every conversation in the thing.
+            if things[i].summary.status_line.is_none() && !things[i].foreign {
                 things[i].summary.status_line = Some(row.get::<String>(1).unwrap_or_default());
             }
         }
         drop(rows);
 
         // Else where its newest conversation Wenlan read stands.
+        let mut session_sql = vec![format!("t.merged_into IS NULL{only_sql}")];
+        super::push_read_scope_filter_folded(scope, "a.space", &mut session_sql, &mut params);
+        let session_sql = session_sql.join(" AND ");
         let mut rows = conn
             .query(
                 &format!(
                     "SELECT ts.thing_id, l.status
                        FROM thing_sessions ts
                        JOIN things t ON t.id = ts.thing_id
+                       JOIN agent_sessions a ON a.id = ts.session_id
                        JOIN conversation_labels l ON l.session_id = ts.session_id
-                      WHERE t.merged_into IS NULL AND l.work = 1
-                        AND trim(l.status) <> ''{only_sql}
+                      WHERE {session_sql} AND l.work = 1 AND trim(l.status) <> ''
                       ORDER BY l.last_at DESC"
                 ),
-                libsql::params_from_iter(params),
+                libsql::params_from_iter(params.clone()),
             )
             .await
             .map_err(db_err("things read status"))?;
@@ -870,6 +890,55 @@ impl MemoryDB {
             }
         }
         drop(rows);
+
+        // A name the AI gave a thing may come from a conversation of another
+        // Space. It stays when a conversation in scope has it too; else the
+        // newest one's own title stands in.
+        if things.iter().any(|row| row.foreign) {
+            let mut titles: HashMap<usize, Vec<String>> = HashMap::new();
+            let mut rows = conn
+                .query(
+                    &format!(
+                        "SELECT ts.thing_id, l.title, a.title
+                           FROM thing_sessions ts
+                           JOIN things t ON t.id = ts.thing_id
+                           JOIN agent_sessions a ON a.id = ts.session_id
+                           LEFT JOIN conversation_labels l ON l.session_id = ts.session_id
+                          WHERE {session_sql}
+                          ORDER BY a.last_write_at DESC, a.id"
+                    ),
+                    libsql::params_from_iter(params),
+                )
+                .await
+                .map_err(db_err("things scoped titles"))?;
+            while let Some(row) = rows
+                .next()
+                .await
+                .map_err(db_err("things scoped titles row"))?
+            {
+                let Some(&i) = index.get(&row.get::<String>(0).unwrap_or_default()) else {
+                    continue;
+                };
+                titles.entry(i).or_default().extend(
+                    [1, 2]
+                        .into_iter()
+                        .filter_map(|column| row.get::<Option<String>>(column).unwrap_or(None))
+                        .filter_map(|title| clean_thing_title(&title)),
+                );
+            }
+            for (i, row) in things.iter_mut().enumerate() {
+                if !row.foreign || row.item_in_scope || row.summary.title_by != ThingActor::Ai {
+                    continue;
+                }
+                let own = titles.remove(&i).unwrap_or_default();
+                row.summary.title = row
+                    .summary
+                    .title
+                    .take()
+                    .filter(|title| own.contains(title))
+                    .or_else(|| own.into_iter().next());
+            }
+        }
 
         let mut out: Vec<ThingSummary> = things
             .into_iter()
@@ -1033,14 +1102,14 @@ impl MemoryDB {
             .dream_points(&thing.id)
             .await?
             .into_iter()
-            .filter(|point| !point.decided)
+            .filter(|point| !point.decided && scope.matches(point.space.as_deref()))
             .map(|point| point.id)
             .collect();
         let mut unread_tools = self.thing_unread_tools(&thing.id, scope).await?;
         let unread = unread_tools.len();
         unread_tools.sort();
         unread_tools.dedup();
-        let tidied = self.thing_tidies(&thing.id).await?;
+        let tidied = self.thing_tidies(&thing.id, scope).await?;
         Ok(Some(ThingDetailResponse {
             thing,
             sessions,
@@ -1076,6 +1145,29 @@ impl MemoryDB {
                 id: row.get::<String>(0).unwrap_or_default(),
                 title: row.get::<Option<String>>(1).unwrap_or(None),
             });
+        }
+        Ok(out)
+    }
+
+    /// [`Self::session_things`] as a caller limited to `scope` sees them:
+    /// only the things it may see, under the names it may read.
+    pub async fn session_things_in(
+        &self,
+        session_id: &str,
+        scope: &ReadScope,
+    ) -> Result<Vec<ThingRef>, WenlanError> {
+        let things = self.session_things(session_id).await?;
+        if matches!(scope, ReadScope::Global) {
+            return Ok(things);
+        }
+        let mut out = Vec::new();
+        for thing in things {
+            if let Some(seen) = self.get_thing(&thing.id, scope).await? {
+                out.push(ThingRef {
+                    id: seen.id,
+                    title: seen.title,
+                });
+            }
         }
         Ok(out)
     }

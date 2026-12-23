@@ -75,6 +75,12 @@ static RE_SK_LIVE_TEST: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"sk_(?:live|test)_[A-Za-z0-9]{20,}").unwrap());
 static RE_OPENAI_KEY: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"sk-[A-Za-z0-9]{32,}").unwrap());
+// Keys with a named kind (`sk-ant-api03-…`, `sk-proj-…`) hold `-` and `_` too.
+// Hyphenated words can look the same, so the tail is long (a real one has far
+// more than 40 characters) and [`has_named_sk_key`] also wants what a random
+// key has: a digit and both letter cases.
+static RE_NAMED_SK_KEY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\bsk-(?:ant|proj|svcacct|admin)-([A-Za-z0-9_-]{40,})").unwrap());
 static RE_GITHUB_TOKEN: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"gh[ps]_[A-Za-z0-9]{36,}").unwrap());
 static RE_GITLAB_TOKEN: LazyLock<Regex> =
@@ -329,6 +335,15 @@ fn is_single_word_ack(lower: &str) -> bool {
 
 // ── Credential checks ──────────────────────────────────────────────────────
 
+fn has_named_sk_key(text: &str) -> bool {
+    RE_NAMED_SK_KEY.captures_iter(text).any(|found| {
+        let key = &found[1];
+        key.contains(|c: char| c.is_ascii_digit())
+            && key.contains(|c: char| c.is_ascii_uppercase())
+            && key.contains(|c: char| c.is_ascii_lowercase())
+    })
+}
+
 /// Returns the name of the first credential pattern matched, or None.
 fn check_credentials(text: &str) -> Option<String> {
     if RE_SK_LIVE_TEST.is_match(text) {
@@ -336,6 +351,9 @@ fn check_credentials(text: &str) -> Option<String> {
     }
     if RE_OPENAI_KEY.is_match(text) {
         return Some("openai_key".to_string());
+    }
+    if has_named_sk_key(text) {
+        return Some("api_key".to_string());
     }
     if RE_GITHUB_TOKEN.is_match(text) {
         return Some("github_token".to_string());
@@ -778,6 +796,29 @@ mod tests {
     }
 
     #[test]
+    fn test_rejects_named_sk_keys_but_not_hyphenated_words() {
+        let g = gate();
+        let random = "aB3_dE5-fG7hJ9kL1mN2_pQ4rS6-tU8vW0xYaB3_dE5-fG7hJ9";
+        for kind in ["ant-api03", "proj", "svcacct"] {
+            let r = g.check_content(&format!("The demo key is sk-{kind}-{random} for the page"));
+            assert!(
+                matches!(&r.reason, Some(RejectionReason::CredentialLeak(k)) if k == "api_key"),
+                "{kind}: {:?}",
+                r.reason
+            );
+        }
+        for words in [
+            "The branch sk-proj-rename-the-settings-page-2026 holds the settings work for review",
+            "The branch sk-proj-OAuth2-login-for-desktop-app holds the login work for review",
+            "The branch sk-admin-Dashboard-2026-redesign holds the dashboard work for review",
+            "The task-ant-Colony-Optimisation-Run-42-results folder has the notes we compared",
+        ] {
+            let r = g.check_content(words);
+            assert!(r.admitted, "{words}: {:?}", r.reason);
+        }
+    }
+
+    #[test]
     fn test_rejects_github_token() {
         let g = gate();
         let r = g.check_content(
@@ -1125,13 +1166,18 @@ mod integration_tests {
                 Some(&reason.detail()),
                 r.scores.novelty_score,
                 None,
+                None,
+                None,
             )
             .await
             .unwrap();
         }
 
         // Verify the rejection was logged
-        let rejections = db.get_rejections(10, None).await.unwrap();
+        let rejections = db
+            .get_rejections(10, None, &crate::read_scope::ReadScope::Global)
+            .await
+            .unwrap();
         assert_eq!(rejections.len(), 1);
         assert_eq!(rejections[0].id, "rej_roundtrip_test");
         assert_eq!(rejections[0].rejection_reason, "noise_pattern");

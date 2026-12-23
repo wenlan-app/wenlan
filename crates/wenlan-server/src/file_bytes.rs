@@ -119,6 +119,9 @@ pub async fn handle_upload_chat_export(
 /// The bytes of the image or video `GET /api/attachments/resolve` finds, with
 /// ranges so a video can be scrubbed. An SVG is a document too: opened by its
 /// address it may run nothing and load nothing.
+///
+/// Only for the person's own pages in a browser, which names no Space. Pictures
+/// are kept without a Space, so a caller limited to one gets none.
 pub async fn handle_attachment_file(
     State(state): State<SharedState>,
     space: crate::space_header::SpaceHeader,
@@ -126,6 +129,9 @@ pub async fn handle_attachment_file(
     Query(query): Query<ResolveEmbedQuery>,
     request: Request,
 ) -> Result<Response, ServerError> {
+    if space.0.is_some() {
+        return Err(ServerError::NotFound("embed not found".into()));
+    }
     let found = find_embed(&state, space, view, query).await?;
     let mime = content_type(&found.absolute)
         .ok_or_else(|| ServerError::NotFound("embed not found".into()))?;

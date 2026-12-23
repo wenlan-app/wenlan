@@ -57,13 +57,14 @@ pub enum TeamCmd {
         #[arg(long = "as", value_name = "YOUR NAME")]
         person: Option<String>,
         /// The address others reach this computer at, put in every invite
-        /// link. Left out, Wenlan picks one: its Tailscale address first,
+        /// link. Left out, the team's last one, else Wenlan picks one: its Tailscale address first,
         /// else its address on the local network. A loopback address
         /// (`http://127.0.0.1:<PORT>`, `localhost`) keeps the team on this
         /// computer only: nothing else on the network can reach it.
         #[arg(long)]
         url: Option<String>,
-        /// The port the team listens on. Left out, 7879.
+        /// The port the team listens on. Left out, the team's last one, else
+        /// 7879.
         #[arg(long)]
         port: Option<u16>,
     },
@@ -93,7 +94,7 @@ pub enum TeamCmd {
         #[arg(long)]
         url: Option<String>,
     },
-    /// Rename a member or replace the Spaces they can use.
+    /// Rename a member or replace what they can use.
     Update {
         /// The member's name, or their id from `wenlan team status --format json`.
         #[arg(value_name = "MEMBER")]
@@ -102,7 +103,8 @@ pub enum TeamCmd {
         #[arg(long)]
         name: Option<String>,
         /// A Space the member can use, `Space` or `Space:read`. Repeat for
-        /// more; the list replaces the current one.
+        /// more; the list replaces the current one, team-wide access too
+        /// (`wenlan team grant` gives that back).
         #[arg(long = "access", value_name = "SPACE[:read]", value_parser = parse_space_access)]
         spaces: Vec<TeamSpaceAccess>,
     },
@@ -315,18 +317,28 @@ pub async fn run(
             if name.is_none() && spaces.is_empty() {
                 bail!("nothing to change: give --name or at least one --access");
             }
-            let member_id = member_id(client, &member).await?;
+            let status = client.team_status().await?;
+            let before = resolve_member(&status.members, &member)?;
+            let member_id = before.id.clone();
+            let replaces = !spaces.is_empty();
             let member = client
                 .team_update_member(
                     &member_id,
                     &TeamUpdateMemberRequest {
                         name,
-                        spaces: (!spaces.is_empty()).then_some(spaces),
+                        spaces: replaces.then_some(spaces),
+                        only_these: replaces,
                     },
                 )
                 .await?;
             output(format, quiet, &member, || {
-                println!("Updated {}: {}.", member.name, access_list(&member.spaces));
+                println!("Updated {}: {}.", member.name, member_access(&member));
+                if before.library_access.is_some() && member.library_access.is_none() {
+                    println!(
+                        "They no longer have everything open to the team. To give it back: wenlan team grant \"{}\" read",
+                        member.name
+                    );
+                }
             })
         }
         TeamCmd::Remove { member } => {
@@ -618,7 +630,7 @@ fn resolve_member<'a>(members: &'a [TeamMember], given: &str) -> Result<&'a Team
         several => {
             let ids = several
                 .iter()
-                .map(|member| format!("  {}  {}", member.id, access_list(&member.spaces)))
+                .map(|member| format!("  {}  {}", member.id, member_access(member)))
                 .collect::<Vec<_>>()
                 .join("\n");
             bail!(
@@ -725,6 +737,25 @@ fn access_list(spaces: &[TeamSpaceAccess]) -> String {
         })
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+/// Everything a member can use: their own Spaces and their team-wide access.
+fn member_access(member: &TeamMember) -> String {
+    access_and_wide(&member.spaces, member.library_access)
+}
+
+/// `spaces`, then the team-wide access that opens Spaces beyond them.
+fn access_and_wide(spaces: &[TeamSpaceAccess], wide: Option<TeamAccess>) -> String {
+    let wide = match wide {
+        None => return access_list(spaces),
+        Some(TeamAccess::Read) => "everything open to the team (read)",
+        Some(TeamAccess::Write) => "everything open to the team",
+    };
+    if spaces.is_empty() {
+        wide.to_string()
+    } else {
+        format!("{} + {wide}", access_list(spaces))
+    }
 }
 
 /// The Spaces of one joined team here, from everything this Wenlan syncs.
@@ -896,12 +927,15 @@ fn print_own_team(status: &TeamStatus, reach: Option<&TeamLibraryReach>) {
         } else {
             member.name.clone()
         };
-        let library = reach.and_then(|reach| reach.members.get(&member.id));
+        // Team-wide access already covers what the library opens to them.
+        let library = reach
+            .filter(|_| member.library_access.is_none())
+            .and_then(|reach| reach.members.get(&member.id));
         let spaces = with_library(&member.spaces, library.map_or(&[], Vec::as_slice));
-        let spaces = if spaces.is_empty() && reach.is_none() {
+        let spaces = if spaces.is_empty() && reach.is_none() && member.library_access.is_none() {
             "not shown here".to_string()
         } else {
-            access_list(&spaces)
+            access_and_wide(&spaces, member.library_access)
         };
         println!("{name:<20} {spaces}{link_only}");
     }
@@ -1270,12 +1304,14 @@ async fn leave(
     let (joined, shares) = joined(client).await?;
     let team = pick_team(&joined, given.as_deref())?;
     let label = team_label(team);
+    // Forgetting comes first: only the person may do it, so a refusal stops
+    // here with every Space still syncing.
+    client.team_forget_membership(&team.url).await?;
     let mut spaces = Vec::new();
     for share in team_shares(&shares, &team.url) {
         client.shared_leave(&share.target).await?;
         spaces.push(share.target.clone());
     }
-    client.team_forget_membership(&team.url).await?;
     let left = LeftTeam {
         url: team.url.clone(),
         spaces,
@@ -1324,6 +1360,7 @@ mod tests {
             role: Default::default(),
             admin: false,
             sign_in: None,
+            library_access: None,
         }
     }
 

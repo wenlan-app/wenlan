@@ -2043,10 +2043,24 @@ pub(crate) async fn refresh_page_with_candidate_sources(
     // locked gets the preview card an explicit "Update from sources" stages
     // (below).
     let has_basis = db.page_has_basis(page_id).await?;
-    let bases = if has_basis {
-        db.list_basis_context(page_id).await?
+    // One text is written for everyone who reads the page, so only pages of its
+    // own Space go into it: text from another Space would reach readers who
+    // may not see that Space. A page shared alone takes from no other page.
+    // The ones left out stay as they were, unconfirmed.
+    let (bases, left_out_bases): (Vec<_>, Vec<_>) = if has_basis {
+        use crate::space_context::normalize_unfiled_space;
+        // Reads the sharing settings: not on the async thread.
+        let alone = tokio::task::spawn_blocking(crate::db::derived_space::SpaceFacts::here)
+            .await
+            .unwrap_or_default()
+            .shared_alone(page_id);
+        let space = normalize_unfiled_space(page.space.clone());
+        db.list_basis_context(page_id)
+            .await?
+            .into_iter()
+            .partition(|basis| !alone && normalize_unfiled_space(basis.space.clone()) == space)
     } else {
-        Vec::new()
+        (Vec::new(), Vec::new())
     };
 
     // Rebuild from the page's CURRENT sources: join table first, JSON column
@@ -2060,6 +2074,17 @@ pub(crate) async fn refresh_page_with_candidate_sources(
         source_ids = candidate_sources.to_vec();
     }
     if source_ids.is_empty() && bases.is_empty() {
+        if !left_out_bases.is_empty() {
+            return Ok(RefreshOutcome {
+                discard_reason: Some(
+                    "the pages it relies on were left out, because they are in another \
+                     Space or this page is, or may be, shared on its own; update it \
+                     yourself"
+                        .into(),
+                ),
+                ..RefreshOutcome::default()
+            });
+        }
         log::warn!("[refresh] page '{}' has no sources, skipping", page.id);
         return Ok(RefreshOutcome::default());
     }
@@ -2104,10 +2129,13 @@ pub(crate) async fn refresh_page_with_candidate_sources(
     // stages a revision card, whatever the note's ownership, and the card
     // remembers which version of each basis it read. Accepting it confirms the
     // ones that still match. A note without a basis never takes this branch.
+    // An automatic refresh that left out a basis of another Space waits as a
+    // card too: the new text may have lost what came from that note.
     let automatic_basis_refresh =
         has_basis && reason == RefreshReason::SourceChanged && candidate_sources.is_none();
     let basis_preview = has_basis
         && (user_forced_write
+            || (reason == RefreshReason::SourceChanged && !left_out_bases.is_empty())
             || (automatic_basis_refresh
                 && crate::post_write::machine_write_requires_review(
                     crate::post_write::Writer::Pipeline(
@@ -5611,6 +5639,89 @@ The app process is the only writer [3].\n\n## Backup\n\nNightly copy to iCloud D
             after.refresh_blocked_reason, None,
             "the staged successful proposal replaces the old error state"
         );
+    }
+
+    /// A rewrite reads the pages a page relies on in its own Space, never one
+    /// from another Space, which its readers may not see.
+    #[tokio::test]
+    async fn a_refresh_leaves_out_a_base_from_another_space() {
+        let (db, _db_dir) = crate::db::tests::test_db().await;
+        let now = chrono::Utc::now().to_rfc3339();
+        upsert_test_sources(
+            &db,
+            &[("mem_launch", "The launch is in May.")],
+            Some("work"),
+        )
+        .await;
+        for (id, body, space, sources) in [
+            (
+                "launch",
+                "The launch is in May [1].",
+                "work",
+                vec!["mem_launch"],
+            ),
+            ("ours", "The venue is the harbour hall.", "work", vec![]),
+            ("private", "The doctor is on Friday.", "personal", vec![]),
+        ] {
+            db.insert_page(id, id, None, body, None, Some(space), &sources, &now)
+                .await
+                .unwrap();
+        }
+        for base in ["ours", "private"] {
+            let version = db.get_page(base).await.unwrap().unwrap().version;
+            db.mark_page_basis("launch", base, version, "test")
+                .await
+                .unwrap();
+        }
+        let provider = Arc::new(BoundedRecordingProvider::new(
+            "The launch is in May [1].",
+            100_000,
+        ));
+        let llm: Arc<dyn LlmProvider> = provider.clone();
+        force_redistill_single(&db, Some(&llm), &PromptRegistry::default(), "launch", None)
+            .await
+            .unwrap();
+        let prompt = provider.calls().join("\n");
+        assert!(prompt.contains("harbour hall"), "{prompt}");
+        assert!(!prompt.contains("doctor"), "{prompt}");
+
+        // The automatic refresh reads the same bases. While one was left out it
+        // waits as a card; without it, the page is rewritten in place.
+        let llm: Arc<dyn LlmProvider> = Arc::new(BoundedRecordingProvider::new(
+            "The launch is still in May [1].",
+            100_000,
+        ));
+        for left_out in [true, false] {
+            if !left_out {
+                db.unmark_page_basis("launch", "private").await.unwrap();
+            }
+            db.set_page_stale("launch", "source_updated").await.unwrap();
+            let before = db.get_page("launch").await.unwrap().unwrap();
+            let outcome = refresh_page(
+                &db,
+                &llm,
+                &PromptRegistry::default(),
+                "launch",
+                RefreshReason::SourceChanged,
+                None,
+            )
+            .await
+            .unwrap();
+            assert_eq!((outcome.gated, outcome.wrote), (left_out, !left_out));
+            let after = db.get_page("launch").await.unwrap().unwrap();
+            assert_eq!(after.content == before.content, left_out);
+        }
+
+        // With nothing else to read, the person is told why nothing happened.
+        let version = db.get_page("private").await.unwrap().unwrap().version;
+        db.mark_page_basis("ours", "private", version, "test")
+            .await
+            .unwrap();
+        let outcome =
+            force_redistill_single(&db, Some(&llm), &PromptRegistry::default(), "ours", None)
+                .await
+                .unwrap();
+        assert!(!outcome.wrote && outcome.discard_reason.is_some());
     }
 
     #[tokio::test]

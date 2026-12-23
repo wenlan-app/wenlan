@@ -1299,3 +1299,56 @@ async fn renaming_a_heading_retargets_section_links_to_it() {
     .await;
     assert_eq!(none, (0, 0, 0));
 }
+
+#[tokio::test]
+async fn a_page_shared_alone_does_not_take_the_new_name_of_another_page() {
+    let root = tempfile::tempdir().unwrap();
+    crate::shared_space::join_at(
+        &root.path().join("shared-spaces.json"),
+        &crate::shared_space::Scope::Page("page-shared-alone".into()),
+        &root.path().join("team"),
+        "me",
+    )
+    .unwrap();
+    temp_env::async_with_vars([("WENLAN_DATA_DIR", Some(root.path()))], async {
+        let body = "See [[Old]] and [[Old#Then]].";
+        let fixture = fixture(&[
+            ("page-a", "Old", "work", "## Now", 0, 0, "distilled"),
+            (
+                "page-shared-alone",
+                "Shared",
+                "work",
+                body,
+                0,
+                0,
+                "distilled",
+            ),
+        ])
+        .await;
+        let db = &fixture.db;
+        let counts = update_links_to_renamed_headings(
+            db,
+            "page-a",
+            "## Then",
+            "## Now",
+            &ReadScope::Global,
+            None,
+        )
+        .await;
+        assert_eq!((counts.0, counts.2), (0, 1), "{counts:?}");
+        let response = rename_page(db, "page-a", "New", 3, &ReadScope::Global, None)
+            .await
+            .unwrap();
+        assert_eq!(response.links_updated, 0);
+        assert_eq!(response.links_not_updated, 1);
+        assert_eq!(
+            db.get_page("page-shared-alone")
+                .await
+                .unwrap()
+                .unwrap()
+                .content,
+            body
+        );
+    })
+    .await;
+}

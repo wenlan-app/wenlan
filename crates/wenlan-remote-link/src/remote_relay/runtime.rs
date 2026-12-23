@@ -201,14 +201,20 @@ fn serve_args(kind: McpKind, origin_url: &str, port: u16, profile: &Profile) -> 
 /// The scope reaches the sidecar only through its environment. One Space is a
 /// strict pin. The whole library clears both Space variables, so nothing the
 /// app inherited can narrow it, and `--whole-library` refuses a pin anyway.
-pub fn mcp_scope_env(profile: &Profile) -> [(&'static str, String); 2] {
-    let pinned = if profile.whole_library() {
-        String::new()
+/// The Space's id goes with its name, so the daemon can refuse a different
+/// Space that took the name; "unbound" matches no Space.
+pub fn mcp_scope_env(profile: &Profile) -> [(&'static str, String); 3] {
+    let (pinned, space_id) = if profile.whole_library() {
+        (String::new(), String::new())
     } else {
-        profile.space().to_string()
+        (
+            profile.space().to_string(),
+            profile.space_id().unwrap_or("unbound").to_string(),
+        )
     };
     [
         ("WENLAN_SPACE", pinned),
+        ("WENLAN_SPACE_ID", space_id),
         ("WENLAN_DEFAULT_SPACE", String::new()),
     ]
 }

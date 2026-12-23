@@ -1135,6 +1135,143 @@ async fn a_page_deleted_here_is_not_made_again_and_is_archived_for_the_others() 
     assert_eq!(b.sync(&folder).await, zero());
 }
 
+impl Member {
+    /// The person deletes page `id` for good.
+    async fn delete_for_good(&self, id: &str) {
+        let audit = crate::db::PageRemovalAudit {
+            agent: "person",
+            title: "",
+        };
+        self.db.delete_page_recorded(id, Some(audit)).await.unwrap();
+    }
+
+    /// As a rebuilt database: what was last in step is forgotten.
+    async fn forget_held(&self) {
+        self.db
+            .set_app_metadata(&held_key(&space().key()), "{}")
+            .await
+            .unwrap();
+    }
+}
+
+fn files_with(folder: &Path, text: &str) -> usize {
+    walk(folder).matches(text).count()
+}
+
+#[tokio::test]
+async fn a_page_deleted_for_good_leaves_none_of_this_computers_text_in_the_folder() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().to_path_buf();
+    let a = Member::new("Qi-Xuan").await;
+    let b = Member::new("Ana").await;
+    let c = Member::new("Bo").await;
+    let space_name = || SPACE.to_string().into();
+    let id = a.write("Pay", "KUDU one.", space_name()).await;
+    let kept = a.write("Band", "The Swing Trio.", space_name()).await;
+    a.sync(&folder).await;
+    b.sync(&folder).await;
+    c.sync(&folder).await;
+    b.edit(&id, "KUDU two, by ANA.").await;
+    b.sync(&folder).await;
+    a.sync(&folder).await;
+    a.edit(&id, "KUDU three.").await;
+    a.sync(&folder).await;
+    b.sync(&folder).await;
+    let text = walk(&folder);
+    assert!(text.contains("KUDU one.") && text.contains("KUDU three."));
+
+    a.delete_for_good(&id).await;
+    assert_eq!(a.sync(&folder).await, counts(1, 0), "the marker");
+    assert!(
+        walk(&folder).contains("KUDU three."),
+        "this computer's files go only after the marker is there"
+    );
+    assert_eq!(a.sync(&folder).await, zero());
+    let text = walk(&folder);
+    assert!(!text.contains("KUDU one.") && !text.contains("KUDU three."));
+    assert_eq!(files_with(&folder, "ANA"), 1, "B's own file is B's");
+    assert_eq!(files_with(&folder, "The Swing Trio."), 1, "the neighbour");
+
+    // B was in step, C is two versions behind: both only archive the page.
+    for (member, body) in [(&b, "KUDU three."), (&c, "KUDU one.")] {
+        assert_eq!(member.sync(&folder).await, counts(0, 1));
+        // A database rebuilt since writes nothing either.
+        member.forget_held().await;
+        for _ in 0..2 {
+            assert_eq!(member.sync(&folder).await, zero());
+        }
+        let page = member.page(&id).await.unwrap();
+        assert_eq!(page.status, "archived");
+        assert_eq!((page.title.as_str(), page.content.as_str()), ("Pay", body));
+        assert_eq!(member.page(&kept).await.unwrap().status, "active");
+    }
+    assert_eq!(a.sync(&folder).await, zero());
+    assert!(a.page(&id).await.is_none(), "not made again");
+    assert_eq!(a.page(&kept).await.unwrap().status, "active");
+
+    // One who has the page can still bring it back.
+    b.restore(&id).await;
+    assert_eq!(b.sync(&folder).await, counts(1, 0));
+    assert_eq!(a.sync(&folder).await, counts(0, 1));
+    assert_eq!(a.content(&id).await, "KUDU three.");
+}
+
+#[tokio::test]
+async fn a_rebuilt_copy_takes_a_delete_for_good_and_does_not_share_the_page_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().to_path_buf();
+    let a = Member::new("Qi-Xuan").await;
+    let b = Member::new("Ana").await;
+    let id = a.write("Pay", "KUDU.", SPACE.to_string().into()).await;
+    a.sync(&folder).await;
+    b.sync(&folder).await;
+    a.delete_for_good(&id).await;
+    a.sync(&folder).await;
+    a.sync(&folder).await;
+
+    b.forget_held().await;
+    assert_eq!(b.sync(&folder).await, counts(0, 1));
+    assert_eq!(b.page(&id).await.unwrap().status, "archived");
+    assert_eq!(b.sync(&folder).await, zero());
+    assert_eq!(files_with(&folder, "KUDU"), 0);
+
+    // Brought back by the other member, the page is not a deleted one any more.
+    assert_eq!(a.db.permanently_deleted_pages().await.unwrap().len(), 1);
+    b.restore(&id).await;
+    b.sync(&folder).await;
+    a.sync(&folder).await;
+    assert_eq!(a.content(&id).await, "KUDU.");
+    assert!(a.db.permanently_deleted_pages().await.unwrap().is_empty());
+    // Lost later, it is not one the person deleted.
+    a.db.delete_page(&id).await.unwrap();
+    assert!(a.db.permanently_deleted_pages().await.unwrap().is_empty());
+}
+
+/// Archived first, so the folder's latest version already archives the page.
+#[tokio::test]
+async fn an_archived_page_deleted_for_good_leaves_none_of_its_text_either() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().to_path_buf();
+    let a = Member::new("Qi-Xuan").await;
+    let space_name = || SPACE.to_string().into();
+    let id = a.write("Pay", "KUDU.", space_name()).await;
+    let kept = a.write("Band", "The Swing Trio.", space_name()).await;
+    a.sync(&folder).await;
+    a.archive(&id).await;
+    a.archive(&kept).await;
+    a.sync(&folder).await;
+    assert_eq!(files_with(&folder, "KUDU."), 2);
+    a.delete_for_good(&id).await;
+    // A page gone without the person's delete keeps its archived version.
+    a.db.delete_page(&kept).await.unwrap();
+    assert_eq!(a.sync(&folder).await, counts(1, 0), "the marker");
+    for _ in 0..2 {
+        assert_eq!(a.sync(&folder).await, zero());
+    }
+    assert_eq!(files_with(&folder, "KUDU."), 0);
+    assert_eq!(files_with(&folder, "The Swing Trio."), 2);
+}
+
 #[tokio::test]
 async fn an_edit_made_elsewhere_after_the_copy_deleted_here_brings_the_page_back() {
     let folder = tempfile::tempdir().unwrap();
@@ -2459,10 +2596,37 @@ async fn an_edit_on_the_other_computer_and_a_delete_reach_back() {
     lib_settle(&a, &b, chosen.path()).await;
     assert_eq!(b.memory_rows("mem_tea").await, (1, false));
 
-    // A permanent delete on A is forgotten for the others too.
+    // A permanent delete on A is forgotten for the others too, and its text
+    // leaves the folder; a neighbour's stays.
     tick().await;
-    a.db.delete_by_source_id("memory", "mem_tea").await.unwrap();
+    a.save_memory("mem_near", "The kettle is in the hall.", None)
+        .await;
+    // One more, forgotten before it is deleted for good.
+    a.db.create_space("Home", None, false).await.unwrap();
+    a.save_memory("mem_attic", "The box is in the attic.", Some("Home"))
+        .await;
     lib_settle(&a, &b, chosen.path()).await;
+    tick().await;
+    a.db.forget_memory("mem_attic", "person", "test")
+        .await
+        .unwrap();
+    lib_settle(&a, &b, chosen.path()).await;
+    let words = b.db.get_memory_detail("mem_tea").await.unwrap().unwrap();
+    let engine = library::engine_folder(chosen.path());
+    assert!(walk(&engine).contains(&words.content));
+    a.db.delete_memory_permanently("mem_tea").await.unwrap();
+    a.db.delete_memory_permanently("mem_attic").await.unwrap();
+    lib_settle(&a, &b, chosen.path()).await;
+    lib_settle(&a, &b, chosen.path()).await;
+    // The forgotten copy on B moves with its Space; its text does not go back.
+    b.db.update_space("Home", "House", None).await.unwrap();
+    lib_settle(&a, &b, chosen.path()).await;
+    lib_settle(&a, &b, chosen.path()).await;
+    let text = walk(&engine);
+    assert!(!text.contains("The box is in the attic."), "{text}");
+    assert!(!text.contains(&words.content), "{text}");
+    assert!(text.contains("The kettle is in the hall."));
+    assert_eq!(b.memory_rows("mem_near").await, (1, false));
     assert_eq!(b.memory_rows("mem_tea").await, (1, true));
     assert_eq!(a.memory_rows("mem_tea").await.0, 0, "not made again on A");
 }
@@ -3525,6 +3689,56 @@ async fn ux_skill_9_a_how_i_work_page_stays_with_its_person() {
     assert_eq!(kept.content, "- [rule] Discuss the approach first.");
 }
 
+#[tokio::test]
+async fn a_new_space_never_takes_over_the_share_of_a_deleted_one() {
+    let me = Member::new("Me").await;
+    let folder = tempfile::tempdir().unwrap();
+    me.sync(folder.path()).await;
+    let shared = || share_settings_at(&me.settings(), &space()).unwrap();
+    assert!(shared().unwrap().local_id.is_some());
+
+    // Made again by something that knows nothing of shares, like a Brief.
+    me.db.delete_space(SPACE, "keep").await.unwrap();
+    let paused = me.auto_all(None).await;
+    assert!(shared().is_some(), "{paused:?}");
+    me.db.create_space(SPACE, None, false).await.unwrap();
+    me.auto_all(None).await;
+    assert!(shared().is_none(), "the new Space took the old share over");
+
+    // Sharing it by hand shares the one that is here now.
+    me.sync(folder.path()).await;
+    me.auto_all(None).await;
+    assert!(shared().is_some());
+
+    // A share left behind when the last Space went, by an earlier version.
+    leave_at(&me.settings(), &space()).unwrap();
+    for space in me.db.list_spaces().await.unwrap() {
+        me.db.delete_space(&space.name, "keep").await.unwrap();
+    }
+    join_at(&me.settings(), &space(), folder.path(), "Me").unwrap();
+    assert_eq!(end_orphan_shares(&me.db, &me.settings()).await.unwrap(), 0);
+    me.db.create_space(SPACE, None, false).await.unwrap();
+    me.auto_all(None).await;
+    assert!(shared().is_none());
+}
+
+#[tokio::test]
+async fn a_pass_that_began_before_a_delete_does_not_share_the_new_space() {
+    let me = Member::new("Me").await;
+    let folder = tempfile::tempdir().unwrap();
+    me.sync(folder.path()).await;
+    let begun = share_settings_at(&me.settings(), &space())
+        .unwrap()
+        .unwrap();
+    me.db.delete_space(SPACE, "keep").await.unwrap();
+    leave_at(&me.settings(), &space()).unwrap();
+    me.db.create_space(SPACE, None, false).await.unwrap();
+    let ran = run_pass(&me.db, &space(), begun, &me.settings(), None, true, &[])
+        .await
+        .unwrap();
+    assert!(ran.is_err());
+}
+
 // ===== Two computers of one person, one of them offline for a while =====
 
 #[tokio::test]
@@ -3599,6 +3813,147 @@ async fn the_later_memory_edit_wins_and_the_other_stays_in_its_history() {
         let memory = computer.db.get_memory_detail(id).await.unwrap().unwrap();
         assert_eq!(memory.content, "The dentist is on SUNDAY.");
         assert!(memory.pinned, "the pin stays");
+    }
+}
+
+/// Deleted for good, the text sync kept as an earlier version goes too, from
+/// this computer and from the folder.
+#[tokio::test]
+async fn a_memory_deleted_for_good_takes_the_text_that_lost_with_it() {
+    let chosen = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(chosen.path()).await;
+    let id = "mem_dentist";
+    a.save_memory_ago(id, "The dentist is on MONDAY.", None, 300)
+        .await;
+    lib_settle(&a, &b, chosen.path()).await;
+    b.save_memory_ago(id, "The dentist is on TUESDAY.", None, 200)
+        .await;
+    a.save_memory_ago(id, "The dentist is on FRIDAY.", None, 100)
+        .await;
+    a.lib_sync(chosen.path(), None).await.unwrap();
+    for _ in 0..2 {
+        lib_settle(&a, &b, chosen.path()).await;
+    }
+    let earlier = a.db.get_version_chain(id).await.unwrap()[0]
+        .source_id
+        .clone();
+    assert_ne!(earlier, id);
+    // An edit keeps the earlier text tied to the memory.
+    a.db.update_memory(id, "The dentist is on SUNDAY.")
+        .await
+        .unwrap();
+
+    tick().await;
+    a.db.delete_memory_permanently(id).await.unwrap();
+    for _ in 0..3 {
+        lib_settle(&a, &b, chosen.path()).await;
+    }
+    assert_eq!(a.memory_rows(id).await.0, 0);
+    assert_eq!(a.memory_rows(&earlier).await.0, 0);
+    let text = walk(&library::engine_folder(chosen.path()));
+    assert!(!text.contains("The dentist is on"), "{text}");
+    for id in [id, &earlier] {
+        assert_eq!(b.memory_rows(id).await, (1, true), "{id}");
+    }
+}
+
+/// Another computer that had not seen a delete for good writes its text
+/// again: it leaves the folder, and no page or memory comes back.
+#[tokio::test]
+async fn text_written_after_a_delete_for_good_leaves_the_folder_again() {
+    // `edited`: typed offline before it. Otherwise the cloud drive delivers
+    // the removed files before the marker, which looks like a lost file.
+    for edited in [true, false] {
+        let chosen = tempfile::tempdir().unwrap();
+        let (a, b) = library_pair(chosen.path()).await;
+        let me = a.library_member_id();
+        let id = a.write("Pay", "KUDU one.", SPACE.to_string().into()).await;
+        a.save_memory_ago("mem_pay", "KUDU is what Dana earns.", None, 300)
+            .await;
+        lib_settle(&a, &b, chosen.path()).await;
+        if edited {
+            b.edit(&id, "KUDU two, typed offline.").await;
+            b.save_memory_ago("mem_pay", "KUDU is what Dana earned.", None, 200)
+                .await;
+            tick().await;
+        }
+        a.delete_for_good(&id).await;
+        a.db.delete_memory_permanently("mem_pay").await.unwrap();
+        let engine = library::engine_folder(chosen.path());
+        let before: Vec<_> = folder_files(&engine).into_iter().map(|(p, _)| p).collect();
+        a.lib_sync(chosen.path(), None).await.unwrap();
+        let markers: Vec<_> = folder_files(&engine)
+            .into_iter()
+            .filter(|(path, _)| !before.contains(path))
+            .collect();
+        a.lib_sync(chosen.path(), None).await.unwrap();
+        assert_eq!(files_with(&engine, "KUDU"), 0);
+        if !edited {
+            for (path, _) in &markers {
+                std::fs::remove_file(engine.join(path)).unwrap();
+            }
+            b.lib_sync(chosen.path(), Some(&me)).await.unwrap();
+            assert!(files_with(&engine, "KUDU") > 0, "B wrote its copy again");
+            for (path, bytes) in &markers {
+                std::fs::write(engine.join(path), bytes).unwrap();
+            }
+        }
+        for _ in 0..3 {
+            lib_settle(&a, &b, chosen.path()).await;
+        }
+        assert_eq!(files_with(&engine, "KUDU"), 0, "edited: {edited}");
+        assert!(a.page(&id).await.is_none());
+        assert_eq!(a.memory_rows("mem_pay").await.0, 0);
+        let kept = b.page(&id).await.unwrap();
+        assert_eq!(kept.status, "archived");
+        assert!(kept
+            .content
+            .starts_with(if edited { "KUDU two" } else { "KUDU one" }));
+        assert_eq!(b.memory_rows("mem_pay").await, (1, true));
+        for computer in [&a, &b] {
+            let pages = computer.db.list_pages("active", 50, 0).await.unwrap();
+            assert!(pages.iter().all(|page| !page.content.contains("KUDU")));
+        }
+    }
+}
+
+/// Naming a late edit in a new marker is no later delete: a page the person
+/// restored in between stays restored.
+#[tokio::test]
+async fn a_restore_wins_over_a_marker_made_again_for_a_late_edit() {
+    let chosen = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(chosen.path()).await;
+    let me = a.library_member_id();
+    let id = a.write("Pay", "KUDU one.", SPACE.to_string().into()).await;
+    a.save_memory_ago("mem_pay", "KUDU is what Dana earns.", None, 300)
+        .await;
+    lib_settle(&a, &b, chosen.path()).await;
+    b.save_memory_ago("mem_pay", "KUDU is what Dana earned.", None, 200)
+        .await;
+    b.edit(&id, "KUDU two, typed offline.").await;
+    tick().await;
+    a.delete_for_good(&id).await;
+    a.db.delete_memory_permanently("mem_pay").await.unwrap();
+    a.lib_sync(chosen.path(), None).await.unwrap();
+    for _ in 0..2 {
+        b.lib_sync(chosen.path(), Some(&me)).await.unwrap();
+    }
+    assert_eq!(b.page(&id).await.unwrap().status, "archived");
+    tick().await;
+    b.restore(&id).await;
+    assert_eq!(b.memory_rows("mem_pay").await, (1, true));
+    b.db.restore_forgotten_memory("mem_pay", "person")
+        .await
+        .unwrap();
+    // The cloud drive has not delivered the restore to A yet.
+    a.lib_sync(chosen.path(), None).await.unwrap();
+    tick().await;
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        let page = computer.page(&id).await.unwrap();
+        assert_eq!(page.status, "active");
+        assert_eq!(page.content, "KUDU two, typed offline.");
+        assert_eq!(computer.memory_rows("mem_pay").await, (1, false));
     }
 }
 

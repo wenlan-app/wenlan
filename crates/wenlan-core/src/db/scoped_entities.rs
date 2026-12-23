@@ -112,7 +112,7 @@ impl MemoryDB {
              JOIN pages p ON p.id = epm.page_id \
              WHERE p.kind = 'entity' AND p.status = 'active' AND {} \
              ORDER BY p.entity_updated_at DESC, epm.entity_id ASC",
-            super::ENTITY_LIFECYCLE_COLUMNS,
+            super::entity_lifecycle_columns(scope),
             conditions.join(" AND ")
         );
         let mut rows = conn
@@ -184,7 +184,7 @@ impl MemoryDB {
              WHERE {where_sql} \
              ORDER BY p.entity_updated_at DESC, epm.entity_id ASC \
              LIMIT ? OFFSET ?",
-            super::ENTITY_LIFECYCLE_COLUMNS
+            super::entity_lifecycle_columns(scope)
         );
         let mut page_values = values;
         page_values.push(libsql::Value::Integer(i64::from(limit)));
@@ -235,7 +235,7 @@ impl MemoryDB {
              FROM entity_page_map epm \
              JOIN pages p ON p.id = epm.page_id \
              WHERE p.kind = 'entity' AND {} LIMIT 1",
-            super::ENTITY_LIFECYCLE_COLUMNS,
+            super::entity_lifecycle_columns(scope),
             conditions.join(" AND ")
         );
         let mut rows = conn
@@ -254,8 +254,17 @@ impl MemoryDB {
 
         let mut observation_rows = conn
             .query(
-                "SELECT id, entity_id, content, source_agent, confidence, confirmed, created_at \
-                 FROM observations WHERE entity_id = ?1 ORDER BY created_at DESC",
+                // A fact is shown only when the memory it was taken from is in
+                // the caller's Space; one with no known memory is left out.
+                &format!(
+                    "SELECT o.id, o.entity_id, o.content, o.source_agent, o.confidence, \
+                            o.confirmed, o.created_at \
+                     FROM observations o \
+                     JOIN entity_page_map epm ON epm.entity_id = o.entity_id \
+                     JOIN pages p ON p.id = epm.page_id AND p.kind = 'entity' \
+                     WHERE o.entity_id = ?1 AND {} ORDER BY o.created_at DESC",
+                    super::memory_in_topic_space("o.source_memory_id", "p")
+                ),
                 libsql::params![entity_id],
             )
             .await
@@ -325,6 +334,10 @@ impl MemoryDB {
             ),
             ReadScope::Global => unreachable!(),
         };
+        // Like a fact, a relation is shown only through the memory it was
+        // learnt from; one with no known memory is left out.
+        let from_space =
+            super::memory_in_topic_space("json_extract(r.payload, '$.source_memory_id')", "e");
         let relation_sql = format!(
             "SELECT r.edge_id, r.semantic_type, json_extract(r.payload, '$.source_agent'), \
                     COALESCE(json_extract(r.payload, '$.asserted_at'), r.created_at), \
@@ -335,7 +348,7 @@ impl MemoryDB {
              JOIN pages e ON e.id = epm.page_id AND e.kind = 'entity' AND e.status = 'active' \
              WHERE r.edge_type = 'relates' AND r.valid_until IS NULL \
                AND r.semantic_type IS NOT NULL \
-               AND r.src_id = ?1 {endpoint_filter} \
+               AND r.src_id = ?1 {endpoint_filter} AND {from_space} \
              UNION ALL \
              SELECT r.edge_id, r.semantic_type, json_extract(r.payload, '$.source_agent'), \
                     COALESCE(json_extract(r.payload, '$.asserted_at'), r.created_at), \
@@ -346,7 +359,7 @@ impl MemoryDB {
              JOIN pages e ON e.id = epm.page_id AND e.kind = 'entity' AND e.status = 'active' \
              WHERE r.edge_type = 'relates' AND r.valid_until IS NULL \
                AND r.semantic_type IS NOT NULL \
-               AND r.dst_id = ?1 {endpoint_filter} \
+               AND r.dst_id = ?1 {endpoint_filter} AND {from_space} \
              ORDER BY 4 DESC"
         );
         let mut relation_values = vec![libsql::Value::Text(entity_id.to_string())];
@@ -521,7 +534,7 @@ impl MemoryDB {
             ),
             ReadScope::Global => unreachable!(),
         };
-        let lifecycle = super::ENTITY_LIFECYCLE_COLUMNS;
+        let lifecycle = super::entity_lifecycle_columns(scope);
         let sql = format!(
             "SELECT epm.entity_id, p.title, p.entity_type, p.space, p.source_agent, p.confidence, \
                     p.entity_confirmed, p.entity_created_at, p.entity_updated_at, p.aliases, \
@@ -762,12 +775,13 @@ impl MemoryDB {
             .collect::<Vec<_>>()
             .join(",");
         let limit_parameter = visible_ids.len() + 1;
+        let in_space = super::memory_in_topic_space("o.source_memory_id", "e");
         let sql = format!(
             "SELECT o.id, o.content, e.title, o.created_at, o.source_agent, o.confidence \
              FROM observations o \
              JOIN entity_page_map epm ON o.entity_id = epm.entity_id \
              JOIN pages e ON e.id = epm.page_id AND e.kind = 'entity' AND e.status = 'active' \
-             WHERE o.entity_id IN ({placeholders}) \
+             WHERE o.entity_id IN ({placeholders}) AND {in_space} \
              ORDER BY o.confidence DESC NULLS LAST, o.created_at DESC \
              LIMIT ?{limit_parameter}"
         );
@@ -872,17 +886,29 @@ impl MemoryDB {
         // `edge_type='relates' AND valid_until IS NULL AND semantic_type IS
         // NOT NULL`. Endpoint membership is checked in Rust against the
         // already-scoped id set above rather than re-joining
-        // `entity_page_map`/`pages` twice more here.
+        // `entity_page_map`/`pages` twice more here. A limited caller also
+        // needs the memory the relation was learnt from to be in its Space.
+        let (from_space, relation_params) = match scope.stored_space() {
+            None => ("", Vec::new()),
+            Some(space) => (
+                "AND EXISTS (SELECT 1 FROM memories m \
+                  WHERE m.source_id = json_extract(edges.payload, '$.source_memory_id') \
+                    AND COALESCE(m.space, '00000000-0000-4000-8000-000000000001') = ?1)",
+                vec![libsql::Value::Text(space.to_string())],
+            ),
+        };
         let mut relation_rows = conn
             .query(
-                "SELECT edge_id, src_id, dst_id, semantic_type, \
-                        json_extract(payload, '$.source_agent'), \
-                        COALESCE(json_extract(payload, '$.asserted_at'), created_at) AS asserted_ts \
-                 FROM edges \
-                 WHERE edge_type = 'relates' AND valid_until IS NULL \
-                   AND semantic_type IS NOT NULL \
-                 ORDER BY asserted_ts DESC, edge_id ASC",
-                (),
+                &format!(
+                    "SELECT edge_id, src_id, dst_id, semantic_type, \
+                            json_extract(payload, '$.source_agent'), \
+                            COALESCE(json_extract(payload, '$.asserted_at'), created_at) AS asserted_ts \
+                     FROM edges \
+                     WHERE edge_type = 'relates' AND valid_until IS NULL \
+                       AND semantic_type IS NOT NULL {from_space} \
+                     ORDER BY asserted_ts DESC, edge_id ASC"
+                ),
+                libsql::params_from_iter(relation_params),
             )
             .await
             .map_err(|error| {
@@ -1308,7 +1334,7 @@ fn page_link(
 }
 
 /// Decode one entity row. Columns 0-9 are the entity's own fields; columns
-/// 10-12 are [`super::ENTITY_LIFECYCLE_COLUMNS`], which every SELECT feeding
+/// 10-12 are [`super::entity_lifecycle_columns(scope)`], which every SELECT feeding
 /// this function appends in that order.
 fn entity_from_row(row: &libsql::Row, context: &str) -> Result<Entity, WenlanError> {
     let confirmed = row

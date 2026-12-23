@@ -1,0 +1,170 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Which pages and memories the person deleted for good (migration 177).
+//!
+//! Only ids, never text. A row is written in the same transaction as the
+//! delete, so whatever keeps copies elsewhere (the shared folder, the readable
+//! copies) can tell a delete the person asked for from a page that went
+//! missing, and only then drop its own copy.
+
+use std::collections::HashSet;
+
+use super::MemoryDB;
+use crate::error::WenlanError;
+
+pub(super) const PERMANENT_DELETES_DDL: &str = "
+    CREATE TABLE IF NOT EXISTS permanent_deletes (
+        kind TEXT NOT NULL CHECK (kind IN ('page','memory')),
+        id TEXT NOT NULL,
+        deleted_at INTEGER NOT NULL,
+        PRIMARY KEY (kind, id)
+    );
+";
+
+fn db_err(context: &str) -> impl Fn(libsql::Error) -> WenlanError + '_ {
+    move |e| WenlanError::VectorDb(format!("{context}: {e}"))
+}
+
+/// Record the delete of `id` inside the transaction that deletes it.
+pub(super) async fn record_on(
+    conn: &libsql::Connection,
+    kind: &str,
+    id: &str,
+) -> Result<(), WenlanError> {
+    conn.execute(
+        "INSERT OR REPLACE INTO permanent_deletes (kind, id, deleted_at) VALUES (?1, ?2, ?3)",
+        libsql::params![kind, id, chrono::Utc::now().timestamp()],
+    )
+    .await
+    .map(|_| ())
+    .map_err(db_err("record permanent delete"))
+}
+
+/// While `on`, SQLite overwrites what a statement deletes with zeros instead
+/// of leaving the text in the file's unused space.
+pub(super) async fn overwrite_deleted(conn: &libsql::Connection, on: bool) {
+    let pragma = if on {
+        "PRAGMA secure_delete = ON"
+    } else {
+        "PRAGMA secure_delete = OFF"
+    };
+    if let Err(error) = conn.query(pragma, ()).await {
+        log::warn!("[permanent_delete] {pragma}: {error}");
+    }
+}
+
+/// After a permanent delete committed: empties the database's write-ahead
+/// file and closes the write log's segment, which both still hold the text.
+/// Best effort: the delete itself is done, and a reader that keeps the
+/// write-ahead file busy only delays this to a later checkpoint.
+pub(super) async fn drop_journals(conn: &libsql::Connection) {
+    let folded = async {
+        let mut rows = conn.query("PRAGMA wal_checkpoint(TRUNCATE)", ()).await?;
+        rows.next().await.map(|_| ())
+    }
+    .await;
+    if let Err(error) = folded {
+        log::warn!("[permanent_delete] checkpoint: {error}");
+    }
+    let log = match MemoryDB::main_db_path(conn).await {
+        Ok(path) => crate::store::write_log::registered(std::path::Path::new(&path)),
+        Err(error) => {
+            log::warn!("[permanent_delete] database path: {error}");
+            None
+        }
+    };
+    if let Some(Err(error)) = log.map(|log| log.close_segment()) {
+        log::warn!("[permanent_delete] write log segment not closed: {error}");
+    }
+}
+
+impl MemoryDB {
+    /// The pages the person deleted for good that are still gone. A page id
+    /// can be made again (another member restored it): then the record goes,
+    /// or losing that page later would count as a delete the person asked for.
+    pub async fn permanently_deleted_pages(&self) -> Result<HashSet<String>, WenlanError> {
+        self.permanently_deleted("page", "id IN (SELECT id FROM pages)")
+            .await
+    }
+
+    /// The memories the person deleted for good that are still gone, as
+    /// [`Self::permanently_deleted_pages`].
+    pub async fn permanently_deleted_memories(&self) -> Result<HashSet<String>, WenlanError> {
+        self.permanently_deleted(
+            "memory",
+            "EXISTS (SELECT 1 FROM memories m WHERE m.source_id = permanent_deletes.id)",
+        )
+        .await
+    }
+
+    async fn permanently_deleted(
+        &self,
+        kind: &str,
+        made_again: &str,
+    ) -> Result<HashSet<String>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                &format!("SELECT id, {made_again} FROM permanent_deletes WHERE kind = ?1"),
+                [kind],
+            )
+            .await
+            .map_err(db_err("permanent deletes"))?;
+        let mut ids = HashSet::new();
+        let mut again = false;
+        while let Some(row) = rows.next().await.map_err(db_err("permanent delete row"))? {
+            if row.get(1).map_err(db_err("permanent delete made again"))? {
+                again = true;
+            } else {
+                ids.insert(row.get(0).map_err(db_err("permanent delete id"))?);
+            }
+        }
+        drop(rows);
+        if again {
+            // The readable copies read a snapshot opened read-only, where this
+            // fails; the live database drops the record at its own next read.
+            let sql = format!("DELETE FROM permanent_deletes WHERE kind = ?1 AND {made_again}");
+            if let Err(error) = conn.execute(&sql, [kind]).await {
+                log::debug!("[permanent_delete] records made again kept: {error}");
+            }
+        }
+        Ok(ids)
+    }
+
+    /// The person deletes memory `source_id` for good.
+    pub async fn delete_memory_permanently(&self, source_id: &str) -> Result<(), WenlanError> {
+        let conn = self.conn.lock().await;
+        conn.execute("BEGIN", ())
+            .await
+            .map_err(db_err("delete memory begin"))?;
+        overwrite_deleted(&conn, true).await;
+        let result = async {
+            // The earlier texts library sync kept of it go too.
+            let earlier = Self::earlier_memory_ids(&conn, source_id).await?;
+            for id in std::iter::once(source_id).chain(earlier.iter().map(String::as_str)) {
+                self.delete_by_source_id_in_transaction(&conn, "memory", id, false)
+                    .await?;
+                record_on(&conn, "memory", id).await?;
+            }
+            // The first-memory milestone quotes the memory it was fired for.
+            conn.execute(
+                "UPDATE onboarding_milestones SET payload = json_remove(payload, '$.preview')
+                 WHERE json_valid(payload) AND json_extract(payload, '$.memory_id') = ?1",
+                libsql::params![source_id],
+            )
+            .await
+            .map_err(db_err("delete memory milestone"))?;
+            Ok(())
+        }
+        .await;
+        overwrite_deleted(&conn, false).await;
+        if let Err(error) = result {
+            let _ = conn.execute("ROLLBACK", ()).await;
+            return Err(error);
+        }
+        super::commit_or_rollback(&conn)
+            .await
+            .map_err(db_err("delete memory commit"))?;
+        drop_journals(&conn).await;
+        Ok(())
+    }
+}

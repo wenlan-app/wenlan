@@ -53,7 +53,13 @@ pub(crate) async fn generate_decision_logs(
         let burst_start = burst.iter().map(|m| m.3).min().unwrap_or(0);
         let burst_end = burst.iter().map(|m| m.3).max().unwrap_or(0);
 
-        if db.has_recap_covering_range(burst_start, burst_end).await? {
+        // A burst holds one Space, and its log is filed there.
+        let space = crate::refinery::burst_space(burst[0]);
+
+        if db
+            .has_recap_covering_range(space, burst_start, burst_end)
+            .await?
+        {
             continue;
         }
 
@@ -100,10 +106,10 @@ pub(crate) async fn generate_decision_logs(
             (summary, raw_context)
         };
 
-        let recap_id = crate::synthesis::recaps::burst_recap_id(
-            "decision",
-            burst.iter().map(|(id, _, _, _)| id.as_str()),
-        );
+        let source_ids: Vec<&str> = burst.iter().map(|(id, _, _, _)| id.as_str()).collect();
+        let recap_id =
+            crate::synthesis::recaps::burst_recap_id("decision", source_ids.iter().copied());
+        let structured = serde_json::json!({ "source_ids": source_ids }).to_string();
         let doc = crate::sources::RawDocument {
             source: "memory".to_string(),
             source_id: recap_id,
@@ -114,13 +120,14 @@ pub(crate) async fn generate_decision_logs(
             last_modified: burst_end,
             metadata: std::collections::HashMap::new(),
             memory_type: Some("decision".to_string()),
-            space: None,
+            space: space.map(str::to_string),
             source_agent: Some("refinery".to_string()),
             confidence: Some(0.5),
             confirmed: None,
             supersedes: None,
             pending_revision: false,
             is_recap: true,
+            structured_fields: Some(structured),
             ..Default::default()
         };
         db.upsert_documents(vec![doc]).await?;
@@ -186,6 +193,16 @@ mod tests {
             doc.last_modified = now - 60 * i as i64;
             db.upsert_documents(vec![doc]).await.unwrap();
         }
+        // The same hour in another Space: too few there for a log of its own,
+        // and none of it goes into this Space's.
+        let mut doc = make_memory(
+            "dec_private",
+            "Decided to see the doctor",
+            "decision",
+            "personal",
+        );
+        doc.last_modified = now - 90;
+        db.upsert_documents(vec![doc]).await.unwrap();
 
         let generated = generate_decision_logs(
             &db,
@@ -212,7 +229,9 @@ mod tests {
             .await
             .unwrap();
         let recap = results.iter().find(|r| r.source_id.starts_with("recap_"));
-        assert!(recap.is_some(), "should find a decision log recap");
+        let recap = recap.expect("should find a decision log recap");
+        assert_eq!(recap.space.as_deref(), Some("engineering"));
+        assert!(!recap.content.contains("doctor"), "{}", recap.content);
     }
 
     #[test]

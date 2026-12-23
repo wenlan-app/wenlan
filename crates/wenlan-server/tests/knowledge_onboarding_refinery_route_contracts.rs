@@ -354,6 +354,14 @@ async fn a_pages_tags_and_its_image_embeds_read_as_obsidian_reads_them() {
     let uri = format!("/api/attachments/file?name={}", stored.path);
     let (status, bytes) = request_bytes(&router, Method::GET, &uri, Body::empty()).await;
     assert_eq!((status, bytes.as_slice()), (StatusCode::OK, png));
+    // A caller limited to one Space gets no picture: a picture has no Space.
+    let limited = Request::builder()
+        .uri(&uri)
+        .header("x-wenlan-space", "work")
+        .body(Body::empty())
+        .unwrap();
+    let response = router.clone().oneshot(limited).await.unwrap();
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
     for (name, why) in [("up.png", "not a picture"), ("up.html", "not media")] {
         let (status, _) = upload(name, b"<script>").await;
         assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{why}");

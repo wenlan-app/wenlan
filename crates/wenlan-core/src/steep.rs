@@ -860,6 +860,25 @@ async fn basis_changed(db: &MemoryDB, page: &crate::pages::Page) -> Result<bool,
         .any(|basis| basis.state == crate::db::BASIS_STATE_PENDING))
 }
 
+/// Whether text of the pages in `contexts` may go into `page`, whose readers
+/// may be other people.
+async fn may_read_bases(page: &crate::pages::Page, contexts: &[crate::db::BasisContext]) -> bool {
+    if contexts.is_empty() {
+        return true;
+    }
+    // Reads the sharing settings: not on the async thread.
+    let facts = tokio::task::spawn_blocking(crate::db::derived_space::SpaceFacts::here)
+        .await
+        .unwrap_or_default();
+    contexts.iter().all(|context| {
+        facts.may_mix(
+            Some(&page.id),
+            page.space.as_deref(),
+            context.space.as_deref(),
+        )
+    })
+}
+
 /// The pages `page` relies on, as the claim shows them, and the
 /// `(page id, version)` a commit checks; or the answer that leaves the note
 /// to the user when one of them is outside the caller's Space.
@@ -871,7 +890,16 @@ async fn claim_bases(
     let rows = db.list_page_basis(&page.id).await?;
     let mut bases = Vec::new();
     let mut snap = Vec::new();
-    for context in db.list_basis_context(&page.id).await? {
+    let contexts = db.list_basis_context(&page.id).await?;
+    if !may_read_bases(page, &contexts).await {
+        return Ok(Err(needs_you(
+            page,
+            "This page relies on another page, and Wenlan cannot confirm that everyone who can \
+             read this one may read that one. Update it yourself, so nothing from the other page is shared by mistake."
+                .into(),
+        )));
+    }
+    for context in contexts {
         let id = context.snapshot.basis_page_id.clone();
         let pending = rows
             .iter()
@@ -1270,8 +1298,8 @@ fn replayed(stored: &str) -> Result<SteepCommit, WenlanError> {
     })
 }
 
-const CHANGED: &str = "the page or its sources changed since you claimed it, so nothing was \
-                       written; claim it again and work from the new snapshot";
+const CHANGED: &str = "the page, its sources or its sharing changed since you claimed it, so \
+                       nothing was written; claim it again and work from the new snapshot";
 
 /// The code bases a `code_changed` claim is about, while each still is what
 /// the claim saw: the same stored anchor, still `pending`, still judged
@@ -1541,6 +1569,14 @@ pub async fn commit(
     {
         release();
         return Err(SteepError::Changed(CHANGED.into()));
+    }
+    // Nor was the page shared since, with people who may not read them.
+    if action == STEEP_ACTION_REWRITE && !snapshot.bases.is_empty() {
+        let page = page.as_ref().expect("page was checked above");
+        if !may_read_bases(page, &db.list_basis_context(&page_id).await?).await {
+            release();
+            return Err(SteepError::Changed(CHANGED.into()));
+        }
     }
     let basis_work = snapshot.stale_reason == STEEP_REASON_BASIS_CHANGED;
 
