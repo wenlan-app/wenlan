@@ -187,3 +187,11 @@ fn every_tool_may_edit_pages_and_read_history_in_a_refresh() {
         ]
     );
 }
+
+#[test]
+fn a_page_checked_out_with_crlf_is_still_as_the_refresh_wrote_it() {
+    assert_eq!(
+        file_digest("# Map\r\nText\r\n"),
+        file_digest("# Map\nText\n")
+    );
+}

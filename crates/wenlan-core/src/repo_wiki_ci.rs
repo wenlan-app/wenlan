@@ -59,9 +59,13 @@ pub struct ManifestPage {
 }
 
 /// SHA-256 of a page file's text, as [`ManifestPage::written`] records it.
+/// Line endings do not count: git on Windows can check a page out with CRLF.
 pub fn file_digest(text: &str) -> String {
     use sha2::Digest as _;
-    format!("{:x}", sha2::Sha256::digest(text.as_bytes()))
+    format!(
+        "{:x}",
+        sha2::Sha256::digest(text.replace("\r\n", "\n").as_bytes())
+    )
 }
 
 /// Whether the page file `file` (relative to the wiki folder), reading
