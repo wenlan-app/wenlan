@@ -611,7 +611,17 @@ async fn run_document_enrichment_with_request_budget(
         )
         .await
         {
-            log::warn!("[doc-enrich] {file_path}: stub source page write failed: {e}");
+            log::warn!("[doc-enrich] {file_path}: stub source page write failed: {e}; pausing");
+            pause(db, entry, "source page write failed").await;
+            return DocumentEnrichmentOutcome {
+                doc_source_id,
+                page_id,
+                chunk_ids,
+                summary: body,
+                entities: Vec::new(),
+                completed: false,
+                paused: true,
+            };
         }
         if llm_failed {
             pause(db, entry, "analysis LLM failed").await;
@@ -2697,6 +2707,40 @@ mod tests {
             evidence_before.len(),
             "failed replacement must preserve Page provenance"
         );
+    }
+
+    #[tokio::test]
+    async fn a_file_whose_page_could_not_be_written_shows_why() {
+        let (db, dir) = test_db().await;
+        let path = write_doc(dir.path());
+        let file_path = path.to_string_lossy().to_string();
+        let content_hash = file_hash(&path);
+        db.enqueue_document("folder-notes", &file_path, Some(&content_hash))
+            .await
+            .unwrap();
+        let entry = db.claim_next_pending().await.unwrap().expect("claim");
+        {
+            let conn = db.test_primary_session().await;
+            conn.execute_batch(
+                "CREATE TRIGGER abort_source_page_write
+                 BEFORE INSERT ON pages
+                 BEGIN SELECT RAISE(ABORT, 'blocked source page write'); END;",
+            )
+            .await
+            .unwrap();
+        }
+
+        let outcome =
+            run_document_enrichment(&db, &entry, None, None, &PromptRegistry::default()).await;
+
+        assert!(outcome.paused && !outcome.completed);
+        let q = db
+            .get_queue_entry("folder-notes", &file_path)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(q.status, "paused");
+        assert_eq!(q.error_detail.as_deref(), Some("source page write failed"));
     }
 
     #[tokio::test]
