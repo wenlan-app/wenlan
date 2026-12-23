@@ -826,8 +826,16 @@ impl FileRoot {
         }
         #[cfg(windows)]
         if let Snapshot::File { mode, .. } = desired {
-            let replaced = open_windows_entry(&parent, name)?;
-            mode.set(&replaced)?;
+            use cap_std::fs::OpenOptionsExt as _;
+            // Windows changes a file's read-only mark only through a handle
+            // opened for it.
+            const FILE_READ_ATTRIBUTES: u32 = 0x80;
+            const FILE_WRITE_ATTRIBUTES: u32 = 0x100;
+            let mut options = OpenOptions::new();
+            options
+                .access_mode(FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES)
+                .follow(FollowSymlinks::No);
+            mode.set(&parent.open_with(name, &options)?)?;
         }
         #[cfg(test)]
         crash_at("key-renamed", name);
