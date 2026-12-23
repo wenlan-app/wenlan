@@ -975,6 +975,7 @@ pub struct StagedBasisMark {
 pub struct BasisContext {
     pub title: String,
     pub content: String,
+    pub space: Option<String>,
     pub snapshot: BasisSnapshotEntry,
 }
 
@@ -1356,7 +1357,8 @@ impl MemoryDB {
     }
 
     /// R9: the bases a note may read when it is updated from its sources: state
-    /// `ok` or `pending`, active (in any Space), and still the same
+    /// `ok` or `pending`, active (in any Space: the caller decides whether a
+    /// base from another Space may be used), and still the same
     /// incarnation that was marked. Each carries the text and the snapshot a
     /// revision card records. One consistent read per basis (text, version and
     /// incarnation come from the same row). Oldest first.
@@ -1367,7 +1369,8 @@ impl MemoryDB {
         let conn = self.conn.lock().await;
         let mut rows = conn
             .query(
-                "SELECT p.id, p.title, p.content, p.version, COALESCE(p.incarnation, '') \
+                "SELECT p.id, p.title, p.content, p.version, COALESCE(p.incarnation, ''), \
+                        p.space \
                  FROM page_basis b \
                  JOIN pages p ON p.id = b.basis_page_id AND p.incarnation = b.basis_incarnation \
                  WHERE b.page_id = ?1 AND b.state IN ('ok', 'pending') \
@@ -1388,6 +1391,7 @@ impl MemoryDB {
             let content: String = row.get(2).map_err(decode)?;
             out.push(BasisContext {
                 title: row.get(1).map_err(decode)?,
+                space: row.get(5).map_err(decode)?,
                 snapshot: BasisSnapshotEntry {
                     basis_page_id: row.get(0).map_err(decode)?,
                     incarnation: row.get(4).map_err(decode)?,

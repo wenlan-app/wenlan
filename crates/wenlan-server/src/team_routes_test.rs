@@ -2579,7 +2579,7 @@ async fn rulesync_team_project_review_requires_a_current_write_session() {
         .unwrap();
     assert_eq!(approved.markdown, "Review every edit");
 
-    team::update_member(&f.state.team_path, &f.reader.0.id, None, Some(&[])).unwrap();
+    team::update_member(&f.state.team_path, &f.reader.0.id, None, Some(&[]), false).unwrap();
     let (status, _) = call(&f.state, Method::GET, files, Some(&f.reader.1), vec![]).await;
     assert_eq!(status, StatusCode::FORBIDDEN);
 }
@@ -3483,4 +3483,296 @@ async fn the_owner_manages_people_and_admins_on_the_server_itself() {
     )
     .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+/// A deleted Space ends its share, whichever kind, and a hosted Space never
+/// takes a name whose access other people already have.
+#[tokio::test]
+async fn a_deleted_or_renamed_space_never_reaches_another_spaces_people() {
+    let scratch = tempfile::tempdir().unwrap();
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "team_routes::team_routes_test::a_deleted_or_renamed_space_never_reaches_another_spaces_people",
+        &[],
+        scratch.path(),
+    ) {
+        return;
+    }
+    let (f, db) = fixture_in_data_root(HostedMode::Migrated).await;
+    let settings = f.state.settings_path.clone();
+    assert_eq!(settings, shared_space::settings_path());
+    let app = crate::router::build_router(Arc::new(tokio::sync::RwLock::new(
+        crate::state::ServerState {
+            db: Some(db.clone()),
+            ..Default::default()
+        },
+    )));
+    let send = |method: &str, uri: &str, body: &str| {
+        app.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("content-type", "application/json")
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+    };
+    let as_person = |method: &str, uri: &str, body: &str| {
+        app.clone().oneshot(
+            Request::builder()
+                .method(method)
+                .uri(uri)
+                .header("content-type", "application/json")
+                .header(
+                    wenlan_types::requests::CALLER_HEADER,
+                    wenlan_types::requests::PERSON_CALLER_VALUE,
+                )
+                .header(
+                    wenlan_types::requests::PERSON_KEY_HEADER,
+                    crate::person_key::test_key(),
+                )
+                .body(Body::from(body.to_string()))
+                .unwrap(),
+        )
+    };
+    let shared = |name: &str| {
+        shared_space::share_settings_at(&settings, &Scope::Space(name.into()))
+            .unwrap()
+            .is_some()
+    };
+
+    // A Space the team uses changes only for the person.
+    let before = std::fs::read(&f.state.team_path).unwrap();
+    for (method, uri, body) in [
+        ("PUT", "/api/spaces/Design", r#"{"new_name":"Plans"}"#),
+        ("DELETE", "/api/spaces/Design", ""),
+        ("DELETE", "/api/spaces/Design/shared", ""),
+        ("DELETE", "/api/spaces/Design%20/shared", ""),
+        (
+            "POST",
+            "/api/spaces/Design/shared/sync",
+            r#"{"folder":"/another/folder"}"#,
+        ),
+    ] {
+        let refused = send(method, uri, body).await.unwrap();
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY, "{uri}");
+        assert_eq!(std::fs::read(&f.state.team_path).unwrap(), before);
+        assert!(shared("Design"));
+        assert!(db.get_space("Design").await.unwrap().is_some());
+    }
+
+    // Cy has access to "Other": Design cannot become it, in any letter case.
+    let refused = as_person("PUT", "/api/spaces/Design", r#"{"new_name":"other"}"#)
+        .await
+        .unwrap();
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    assert_eq!(std::fs::read(&f.state.team_path).unwrap(), before);
+    assert!(shared("Design"));
+
+    // A Space shared only through a folder.
+    let folder = scratch.path().join("shared-notes");
+    let notes = Scope::Space("Notes".into());
+    let me = SpaceMember {
+        id: "me".into(),
+        name: "Me".into(),
+    };
+    shared_space::ensure_space_file(&folder, &notes, "Notes", &me).unwrap();
+    db.create_space("Notes", None, false).await.unwrap();
+    shared_space::join_at(&settings, &notes, &folder, "Me").unwrap();
+    assert!(shared("Notes"));
+    let deleted = send("DELETE", "/api/spaces/Notes", "").await.unwrap();
+    assert_eq!(deleted.status(), StatusCode::OK);
+    assert!(!shared("Notes"), "the folder share outlived its Space");
+    assert!(
+        folder.join("space.json").exists(),
+        "the folder keeps its files"
+    );
+
+    // Web access allowed into one Space stops there, though a new Space has
+    // its name; a caller that sends no id is a local tool and goes on.
+    let web = |id: &str| {
+        let mut request = Request::builder()
+            .uri("/api/memory/list?space=Trip")
+            .header("x-wenlan-space", "Trip");
+        if !id.is_empty() {
+            request = request.header(crate::space_header::SPACE_ID_HEADER, id);
+        }
+        app.clone().oneshot(request.body(Body::empty()).unwrap())
+    };
+    let allowed = db.create_space("Trip", None, false).await.unwrap().id;
+    let served = web(&allowed).await.unwrap().status();
+    assert_ne!(served, StatusCode::UNPROCESSABLE_ENTITY);
+    send("DELETE", "/api/spaces/Trip", "").await.unwrap();
+    db.create_space("Trip", None, false).await.unwrap();
+    let refused = web(&allowed).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(web("").await.unwrap().status(), served);
+
+    // A share an earlier version left behind ends when the name is used again.
+    shared_space::join_at(&settings, &notes, &folder, "Me").unwrap();
+    let created = send("POST", "/api/spaces", r#"{"name":"Notes"}"#)
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::OK);
+    assert!(!shared("Notes"), "a new Space took over an old share");
+
+    // So does one whose name another Space is given by a rename.
+    db.delete_space("Notes", "keep").await.unwrap();
+    shared_space::join_at(&settings, &notes, &folder, "Me").unwrap();
+    db.create_space("Diary", None, false).await.unwrap();
+    let renamed = send("PUT", "/api/spaces/Diary", r#"{"new_name":"notes"}"#)
+        .await
+        .unwrap();
+    assert_eq!(renamed.status(), StatusCode::OK);
+    assert!(!shared("Notes") && !shared("notes"));
+
+    // At start, a share whose Space is gone ends; the others stay.
+    let gone = Scope::Space("Gone".into());
+    shared_space::join_at(&settings, &gone, &folder, "Me").unwrap();
+    let ended = shared_space::end_orphan_shares(&db, &settings)
+        .await
+        .unwrap();
+    assert_eq!(ended, 1);
+    assert!(!shared("Gone") && shared("Design"));
+
+    // A hosted Space takes its team access with it, and what was sent to it:
+    // a new team Space of the same name is another one, and empty.
+    let library = wenlan_core::team_library::Library::new(f.state.team_path.clone(), false);
+    let owner = team::ensure_owner(&f.state.team_path, "Host").unwrap();
+    let host = crate::team_routes::library::Host::new(&f.state.team_path, false);
+    host.migrate(&f.state).await.unwrap();
+    let old = library.create_group(&owner.id, "Design", true).unwrap();
+    let draft = serde_json::from_value(serde_json::json!({
+        "kind": "page", "title": "Reviewed", "body": "ZREVIEWED", "space_id": old.id,
+    }))
+    .unwrap();
+    let review = library.preview(&owner.id, draft).unwrap();
+    let sent = library.publish(&owner.id, review).unwrap();
+    assert!(library.current(&sent.item_id).unwrap().is_some());
+
+    // The library was replaced: the Space named Design is another one now.
+    // The team's is closed to everyone and kept, whatever happens to this one.
+    let design = Scope::Space("Design".into());
+    let bind = |id: String| {
+        shared_space::update_share(&settings, &design, |share| share.local_id = Some(id)).unwrap()
+    };
+    let reads = || {
+        let reader = library.reader(&f.reader.0.id, None).unwrap();
+        reader.can_read(Some(&old.id))
+    };
+    let grants = || team::read_team(&f.state.team_path).unwrap().members;
+    let before = grants();
+    assert!(reads());
+    bind("the-one-before".into());
+    shared_space::end_orphan_shares(&db, &settings)
+        .await
+        .unwrap();
+    host.migrate(&f.state).await.unwrap();
+    assert!(!reads() && team::hosted_spaces(&settings).unwrap().is_empty());
+    assert!(library.create_group(&owner.id, "Design", true).is_err());
+    let rename = r#"{"new_name":"Design"}"#;
+    let refused = send("PUT", "/api/spaces/Trip", rename).await.unwrap();
+    assert_eq!(refused.status(), StatusCode::CONFLICT);
+    for (method, uri, body) in [
+        ("DELETE", "/api/spaces/Design", ""),
+        ("POST", "/api/spaces", r#"{"name":"Design"}"#),
+    ] {
+        let done = as_person(method, uri, body).await.unwrap();
+        assert_eq!(done.status(), StatusCode::OK);
+        host.migrate(&f.state).await.unwrap();
+        assert!(shared("Design") && !reads(), "{method}");
+        assert!(library.current(&sent.item_id).unwrap().is_some());
+        assert_eq!(grants(), before);
+    }
+    // Back again, it opens as it was.
+    bind(db.get_space("Design").await.unwrap().unwrap().id);
+    shared_space::end_orphan_shares(&db, &settings)
+        .await
+        .unwrap();
+    host.migrate(&f.state).await.unwrap();
+    assert!(reads() && library.current(&sent.item_id).unwrap().is_some());
+
+    let deleted = as_person("DELETE", "/api/spaces/Design", "").await.unwrap();
+    assert_eq!(deleted.status(), StatusCode::OK);
+    assert!(!shared("Design"));
+    let team = team::read_team(&f.state.team_path).unwrap();
+    assert!(team
+        .members
+        .iter()
+        .all(|m| !m.spaces.contains_key("Design")));
+    assert!(library.current(&sent.item_id).unwrap().is_none());
+    let new = library.create_group(&owner.id, "Design", true).unwrap();
+    assert_ne!(new.id, old.id);
+    let reader = library.reader(&owner.id, None).unwrap();
+    assert_eq!(reader.page_heads(Some(&new.id)).count(), 0);
+}
+
+/// Turning a stopped team on again keeps its address and port, so members
+/// reach it and a team kept to this computer is not opened to the network.
+#[tokio::test]
+async fn a_stopped_team_starts_again_where_it_was() {
+    let scratch = tempfile::tempdir().unwrap();
+    if !crate::person_key::person_key_test::in_isolated_child(
+        "team_routes::team_routes_test::a_stopped_team_starts_again_where_it_was",
+        &[],
+        scratch.path(),
+    ) {
+        return;
+    }
+    let (_f, db) = fixture_in_data_root(HostedMode::Migrated).await;
+    let state = Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
+        db: Some(db),
+        ..Default::default()
+    }));
+    let mut person = HeaderMap::new();
+    person.insert(
+        wenlan_types::requests::CALLER_HEADER,
+        wenlan_types::requests::PERSON_CALLER_VALUE.parse().unwrap(),
+    );
+    let start = |url: Option<&str>, port: Option<u16>| {
+        handle_start_team(
+            person.clone(),
+            State(state.clone()),
+            Json(TeamStartRequest {
+                name: "Acme".into(),
+                person: "Olga".into(),
+                url: url.map(str::to_string),
+                port,
+            }),
+        )
+    };
+    let kept = || {
+        let file = team::read_team(&team::team_path()).unwrap();
+        (file.listen.unwrap(), file.url.unwrap())
+    };
+    let here = "http://127.0.0.1:18055";
+    let _ = start(Some(here), Some(18055)).await.unwrap();
+    let first = kept();
+    assert_eq!(first, ("127.0.0.1:18055".into(), here.into()));
+    let _ = handle_stop_team(person.clone()).await.unwrap();
+    let _ = start(None, None).await.unwrap();
+    assert_eq!(kept(), first);
+
+    // Another port goes into the links too; an update that stopped the team
+    // before its port was kept takes it from the address.
+    let _ = start(None, Some(18056)).await.unwrap();
+    let moved = (
+        "127.0.0.1:18056".to_string(),
+        "http://127.0.0.1:18056".to_string(),
+    );
+    assert_eq!(kept(), moved);
+    let mut file = team::read_team(&team::team_path()).unwrap();
+    (file.last_port, file.listen) = (None, None);
+    std::fs::write(team::team_path(), serde_json::to_vec(&file).unwrap()).unwrap();
+    let _ = start(None, None).await.unwrap();
+    assert_eq!(kept(), moved);
+    // A proxy's address has no port of the team's: it stays as given.
+    let proxy = "https://wiki.example.com";
+    let _ = start(Some(proxy), Some(18056)).await.unwrap();
+    let _ = start(None, Some(18057)).await.unwrap();
+    assert_eq!(kept().1, proxy);
+
+    // Control: an address the person gives is used, on the usual port.
+    let lan = "http://100.80.1.2:7879";
+    let _ = start(Some(lan), None).await.unwrap();
+    assert_eq!(kept(), ("0.0.0.0:7879".into(), lan.into()));
 }

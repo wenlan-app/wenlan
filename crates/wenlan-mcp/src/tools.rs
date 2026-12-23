@@ -3418,6 +3418,11 @@ fn refusal_next_step(status: u16, reason: Option<&str>) -> Option<&'static str> 
             "Wenlan already has this (the same text or title). Use recall or list_pages to \
              find the existing one, or make this one different.",
         ),
+        Some("web_access_space_gone") => Some(
+            "The Space this connection was allowed into was renamed or deleted, so nothing was \
+             read or saved. Tell the person: to go on, connect again in Wenlan and choose a \
+             Space.",
+        ),
         Some("page_space_title_taken") => {
             Some("Another page in that Space has this title. Choose a different title.")
         }
@@ -4174,8 +4179,8 @@ impl WenlanMcpServer {
     }
 
     /// An id-based web-write call is checked against the connection's Space
-    /// before it acts. The daemon scopes reads and rename by `x-wenlan-space`
-    /// but does not scope memory delete, page delete or page refresh, so
+    /// before it acts. The daemon scopes reads, rename and delete by
+    /// `x-wenlan-space` but does not scope page refresh, so
     /// without this check a pinned connection could change an item that sits
     /// in another Space. A whole-library connection has no pin and no check.
     fn web_write_space_guard(&self) -> bool {
@@ -4399,9 +4404,9 @@ impl WenlanMcpServer {
         let space_arg = effective_space(&params.space);
         let client = self.session_client(params.session.as_deref()).await;
 
-        // `supersedes` names an existing memory by id. The daemon applies it
-        // without looking at that memory's Space, so a pinned web connection
-        // may only replace a memory it can see.
+        // `supersedes` names an existing memory by id. The daemon refuses one
+        // outside the caller's Space; a pinned web connection is told so in
+        // its own words.
         if let Some(target) = params.supersedes.as_deref() {
             if self.web_write_space_guard() {
                 let Some(encoded) = Self::web_write_memory_path_id(target) else {
@@ -6154,6 +6159,8 @@ impl WenlanMcpServer {
     pub async fn steep_impl(&self, params: SteepParams) -> Result<CallToolResult, McpError> {
         let action = params.action;
         let session_arg = params.session.clone();
+        // A strict Space pin wins over the call's own argument.
+        let space = crate::lock_state::locked_space().or_else(|| params.space.clone());
         // Claiming hands out source text and commit writes notes: both stay
         // on the machine running Wenlan.
         if !matches!(action, SteepAction::List | SteepAction::New)
@@ -6206,7 +6213,7 @@ impl WenlanMcpServer {
                 if let Some(cursor) = params.cursor.as_deref().filter(|c| !c.is_empty()) {
                     path.push_str(&format!("&cursor={}", url_encode_simple(cursor)));
                 }
-                if let Some(space) = params.space.as_deref().filter(|s| !s.is_empty()) {
+                if let Some(space) = space.as_deref().filter(|s| !s.is_empty()) {
                     path.push_str(&format!("&space={}", url_encode_simple(space)));
                 }
                 self.client
@@ -6240,7 +6247,7 @@ impl WenlanMcpServer {
                 if let Some(cursor) = params.cursor.as_deref().filter(|c| !c.is_empty()) {
                     path.push_str(&format!("&cursor={}", url_encode_simple(cursor)));
                 }
-                if let Some(space) = params.space.as_deref().filter(|s| !s.is_empty()) {
+                if let Some(space) = space.as_deref().filter(|s| !s.is_empty()) {
                     path.push_str(&format!("&space={}", url_encode_simple(space)));
                 }
                 self.client
@@ -7819,7 +7826,11 @@ impl WenlanMcpServer {
     ) -> Result<CallToolResult, McpError> {
         let resp: Vec<wenlan_types::import::PendingImport> =
             try_call!(self.client.get("/api/import/state"), "list_pending_imports");
-        let pretty = if self.transport == TransportMode::Http {
+        // The file path is for the person's own tools, not for a remote one or
+        // one limited to a Space: an import belongs to no Space.
+        let pretty = if self.transport == TransportMode::Http
+            || crate::lock_state::locked_space().is_some()
+        {
             let progress: Vec<PendingImportProgress> =
                 resp.iter().map(PendingImportProgress::from).collect();
             serde_json::to_string_pretty(&progress)
@@ -18155,6 +18166,73 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn steep_lists_keep_to_the_locked_space() {
+        // Holds off the tests that set the process-wide lock.
+        let _guard = crate::lock_state::ENV_LOCK.lock().await;
+        for (lock, asked) in [(Some("work"), "work"), (None, "clinic")] {
+            let mock = wiremock::MockServer::start().await;
+            let server = WenlanMcpServer::new(
+                WenlanClient::new(mock.uri()),
+                TransportMode::Stdio,
+                "claude".into(),
+                None,
+            );
+            for action in ["list", "new"] {
+                let params = serde_json::json!({"action": action, "space": "clinic"});
+                let call = server.steep_impl(serde_json::from_value(params).unwrap());
+                let _ = crate::lock_state::with_session_pin(lock.map(String::from), call).await;
+            }
+            let queries: Vec<String> = mock
+                .received_requests()
+                .await
+                .unwrap()
+                .iter()
+                .map(|request| request.url.query().unwrap_or_default().to_string())
+                .collect();
+            assert_eq!(queries.len(), 2, "{queries:?}");
+            assert!(
+                queries
+                    .iter()
+                    .all(|query| query.ends_with(&format!("space={asked}"))),
+                "lock {lock:?}: {queries:?}"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn pending_imports_show_no_file_path_under_a_space_lock() {
+        let _guard = crate::lock_state::ENV_LOCK.lock().await;
+        std::env::remove_var("WENLAN_SPACE");
+        crate::lock_state::init_from_env();
+        let mock = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/api/import/state"))
+            .respond_with(
+                wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!([{
+                    "id": "imp_1", "vendor": "chatgpt", "stage": "parsing",
+                    "source_path": "/home/me/clinic-export.zip",
+                    "processed_conversations": 1, "total_conversations": 9
+                }])),
+            )
+            .mount(&mock)
+            .await;
+        let server = WenlanMcpServer::new(
+            WenlanClient::new(mock.uri()),
+            TransportMode::Stdio,
+            "claude".into(),
+            None,
+        );
+        for (lock, path_shown) in [(Some("work"), false), (None, true)] {
+            let call = server.list_pending_imports_impl(ListPendingImportsParams {});
+            let result = crate::lock_state::with_session_pin(lock.map(String::from), call)
+                .await
+                .unwrap();
+            let text = serde_json::to_string(&result).unwrap();
+            assert!(text.contains("imp_1"), "{text}");
+            assert_eq!(text.contains("clinic-export"), path_shown, "{text}");
+        }
+    }
+
+    #[tokio::test]
     async fn steep_claim_and_commit_stay_on_the_local_machine() {
         let server = make_server(TransportMode::Http, "web", None);
         for action in [
@@ -20668,6 +20746,105 @@ mod tests {
         assert_eq!(
             actual, expected,
             "MCP tool surface drifted — every add/remove must edit expected_tool_surface() deliberately"
+        );
+    }
+
+    /// Every tool says how it behaves under a strict `WENLAN_SPACE` lock, so a
+    /// new one cannot be added without deciding it.
+    #[test]
+    fn every_tool_says_how_it_behaves_under_a_space_lock() {
+        // Reads and changes only the locked Space.
+        const SCOPED: &[&str] = &[
+            "add_rule",
+            "brief",
+            "capture",
+            "confirm_memory",
+            "create_entity",
+            "delete_page",
+            "dismiss_revision",
+            "distill",
+            "forget",
+            "get_memory_revisions",
+            "get_page_links",
+            "get_page_revisions",
+            "get_page_sources",
+            "handoff",
+            "lint",
+            "list_entities",
+            "list_pages",
+            "list_pending",
+            "list_pending_revisions",
+            "list_refinements",
+            "list_rejections",
+            "move_page",
+            "page_basis",
+            "propose_source_classifications",
+            "read_entity",
+            "read_memory",
+            "read_organize_run",
+            "read_page",
+            "read_page_look",
+            "read_research_dispute",
+            "read_source",
+            "read_space_rules",
+            "recall",
+            "reject_refinement",
+            "remove_rule",
+            "rename_page",
+            "report_space_rule_use",
+            "restore_page_version",
+            "save_source",
+            "set_page_look",
+            "steep",
+            "thing_map",
+            "update_brief",
+            "update_organize_run",
+            "write_page",
+        ];
+        // Always refused.
+        const REFUSED: &[&str] = &[
+            "accept_refinement",
+            "accept_revision",
+            "answer_rule_plan",
+            "create_folder",
+            "decide_held_memory",
+            "propose_personal_rules",
+            "set_page_space",
+        ];
+        // Shows and changes nothing that belongs to a Space.
+        const NO_SPACE: &[&str] = &["list_pending_imports", "search_skills", "theme"];
+        // Not proven either way yet. Move a tool out of here once it is; do not
+        // add a new one.
+        const UNCHECKED: &[&str] = &[
+            "ai_memory",
+            "ask_to_sync_rules",
+            "attach_file",
+            "check_reply",
+            "create_relation",
+            "doc_fix",
+            "keep_original",
+            "lint_repair_apply",
+            "lint_repair_prepare",
+            "lint_repair_verify",
+            "list_folders",
+            "list_skills",
+            "offer_team_rule_change",
+            "offer_team_skill_change",
+            "page_code_basis",
+            "propose_note_change",
+            "propose_research_dispute",
+            "read_personal_rules",
+            "read_skill",
+            "save_skill",
+            "withdraw_skill",
+        ];
+        let mut stated = [SCOPED, REFUSED, NO_SPACE, UNCHECKED].concat();
+        stated.sort_unstable();
+        let mut tools = expected_tool_surface();
+        tools.sort_unstable();
+        assert_eq!(
+            stated, tools,
+            "a tool must stand in exactly one list: what does it do when WENLAN_SPACE limits it to one Space?"
         );
     }
 

@@ -10,8 +10,29 @@ pub fn prepare_default_home(
         return Ok(false);
     }
     std::fs::create_dir_all(selected)?;
+    keep_to_owner(selected);
     Ok(may_use_default_home(false, selected, data_local))
 }
+
+/// Closes the data root to other accounts on this computer. A folder whose
+/// mode cannot be changed (a mount owned by another user) stays as it is.
+#[cfg(unix)]
+fn keep_to_owner(root: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let closed = std::fs::metadata(root).and_then(|metadata| {
+        let mode = metadata.permissions().mode();
+        if mode & 0o077 == 0 {
+            return Ok(());
+        }
+        std::fs::set_permissions(root, std::fs::Permissions::from_mode(mode & 0o700))
+    });
+    if let Err(error) = closed {
+        tracing::warn!("[startup] data folder stays open to other accounts: {error}");
+    }
+}
+
+#[cfg(not(unix))]
+fn keep_to_owner(_root: &Path) {}
 
 /// Desktop sidecars explicitly pass the default root too. Decide from the
 /// selected filesystem identity, not from the presence of an environment flag.
@@ -45,8 +66,26 @@ mod tests {
         std::fs::create_dir_all(&legacy_home).unwrap();
         let selected = base.join("wenlan");
         assert!(!selected.exists());
+        // Made owner-only, and closed again at a start that finds it open.
+        #[cfg(unix)]
+        let mode = |path: &Path| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o777
+        };
         assert!(prepare_default_home(false, &selected, Some(&base)).unwrap());
         assert!(selected.is_dir());
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(mode(&selected), 0o700);
+            let beside = base.join("beside");
+            std::fs::create_dir(&beside).unwrap();
+            for path in [&selected, &beside] {
+                std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+            assert!(prepare_default_home(false, &selected, Some(&base)).unwrap());
+            assert_eq!((mode(&selected), mode(&beside)), (0o700, 0o755));
+        }
         assert!(legacy_home.is_dir());
         let repair = base.join("origin");
         assert!(!prepare_default_home(true, &repair, Some(&base)).unwrap());

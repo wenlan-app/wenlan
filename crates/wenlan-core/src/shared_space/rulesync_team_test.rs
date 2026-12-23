@@ -387,7 +387,7 @@ async fn rulesync_team_uses_space_grants_and_retains_only_approved_offline_layer
         approved
     );
 
-    team::update_member(&fixture.team, &fixture.reader.0.id, None, Some(&[])).unwrap();
+    team::update_member(&fixture.team, &fixture.reader.0.id, None, Some(&[]), false).unwrap();
     let reader = team::authenticate(&fixture.team, &fixture.reader.1)
         .unwrap()
         .unwrap()
@@ -642,7 +642,7 @@ async fn rulesync_team_shares_only_approved_safe_skills_from_the_exact_project()
         .iter()
         .any(|file| file.text == "Updated checklist"));
 
-    team::update_member(&fixture.team, &fixture.reader.0.id, None, Some(&[])).unwrap();
+    team::update_member(&fixture.team, &fixture.reader.0.id, None, Some(&[]), false).unwrap();
     let member = team::authenticate(&fixture.team, &fixture.reader.1)
         .unwrap()
         .unwrap()

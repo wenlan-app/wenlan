@@ -155,12 +155,14 @@ fn compute_warnings_and_extraction(
 
 /// Record and render the soft near-duplicate flag for an admitted memory.
 /// The batcher and fallback store paths both call this after persistence so
-/// their response and rejection-log behavior cannot drift.
+/// their response and rejection-log behavior cannot drift. `stored` is the
+/// admitted memory's id and Space.
 async fn record_near_duplicate_flag(
     db: &wenlan_core::db::MemoryDB,
     log_rejections: bool,
     content: &str,
     source_agent: Option<&str>,
+    stored: (&str, Option<&str>),
     near_duplicate: Option<(String, f64)>,
 ) -> Option<(NearDuplicate, String)> {
     let (source_id, similarity) = near_duplicate?;
@@ -184,6 +186,8 @@ async fn record_near_duplicate_flag(
                 Some(&detail),
                 Some(similarity),
                 Some(&source_id),
+                Some(stored.0),
+                stored.1,
             )
             .await
         {
@@ -283,6 +287,50 @@ async fn plan_capture_entity(
     })
 }
 
+/// Create a topic for a caller that may see only `scope`. Creating resolves the
+/// name across every Space, so it can return a topic the caller may not see.
+/// The caller then gets a topic of its own, exactly as for a name no Space
+/// holds, so the reply cannot tell it the name exists elsewhere.
+pub(crate) async fn create_entity_in_scope(
+    db: &wenlan_core::db::MemoryDB,
+    request: wenlan_types::requests::CreateEntityRequest,
+    agent: &str,
+    scope: &wenlan_core::read_scope::ReadScope,
+) -> Result<wenlan_core::post_write::WriteResult, wenlan_core::WenlanError> {
+    let mut result = wenlan_core::post_write::create_entity(db, request.clone(), agent).await?;
+    if *scope == wenlan_core::read_scope::ReadScope::Global
+        || db.entity_visible_in_scope(&result.id, scope).await?
+    {
+        return Ok(result);
+    }
+    let name = request.name.trim();
+    let mut own = None;
+    for candidate in db.entity_name_candidates(name).await? {
+        if db
+            .entity_visible_in_scope(&candidate.entity_id, scope)
+            .await?
+        {
+            own = Some(candidate.entity_id);
+            break;
+        }
+    }
+    result.wrote = own.is_none();
+    result.id = match own {
+        Some(id) => id,
+        None => {
+            db.store_entity(
+                name,
+                request.entity_type.trim(),
+                request.space.as_deref(),
+                request.source_agent.as_deref(),
+                request.confidence,
+            )
+            .await?
+        }
+    };
+    Ok(result)
+}
+
 /// Link a stored memory to the entity its capture named, creating the entity
 /// first when the plan says so. The memory is already stored, so a failure
 /// here becomes a warning and never fails the write. Linking goes through
@@ -319,39 +367,7 @@ async fn link_capture_entity(
                 source_agent: (agent != "unknown").then(|| agent.to_string()),
                 confidence: None,
             };
-            match wenlan_core::post_write::create_entity(db, request, agent).await {
-                // Creating resolves the name across every Space, so it can
-                // return an entity the Space-locked caller may not link. The
-                // caller then gets a new entity in its own Space, exactly as
-                // for a name no Space holds, so the reply cannot tell it the
-                // name exists elsewhere.
-                Ok(result)
-                    if *scope != wenlan_core::read_scope::ReadScope::Global
-                        && !db
-                            .entity_visible_in_scope(&result.id, scope)
-                            .await
-                            .unwrap_or(false) =>
-                {
-                    match db
-                        .store_entity(
-                            &name,
-                            &entity_type,
-                            space,
-                            (agent != "unknown").then_some(agent),
-                            None,
-                        )
-                        .await
-                    {
-                        Ok(id) => id,
-                        Err(e) => {
-                            warnings.push(format!(
-                                "entity \"{name}\" could not be created, so this memory is not \
-                                 linked: {e}"
-                            ));
-                            return None;
-                        }
-                    }
-                }
+            match create_entity_in_scope(db, request, agent, scope).await {
                 Ok(result) => result.id,
                 Err(e) => {
                     warnings.push(format!(
@@ -529,6 +545,23 @@ async fn handle_store_memory_inner(
         ));
     }
 
+    // A Space-locked caller (the `x-wenlan-space` header) links only an
+    // entity in its own Space, the same as every other by-id write, and is
+    // told nothing about a like memory elsewhere.
+    // The header is only a fallback for where the memory lands, so a name the
+    // daemon does not know must not fail the store: it still narrows the
+    // lookup, to a Space that holds nothing.
+    let caller_scope = match header_space
+        .as_deref()
+        .map(str::trim)
+        .filter(|h| !h.is_empty())
+    {
+        None => wenlan_core::read_scope::ReadScope::Global,
+        Some(header) => crate::read_scope::effective_read_scope(&db, None, Some(header))
+            .await
+            .unwrap_or_else(|_| wenlan_core::read_scope::ReadScope::Space(header.to_string())),
+    };
+
     // Dedup check
     #[cfg(test)]
     wait_at_store_lock_test_hook(StoreLockTestStage::Dedup).await;
@@ -585,9 +618,12 @@ async fn handle_store_memory_inner(
             .take(12)
             .collect::<String>()
     );
-    let title = req
-        .title
-        .unwrap_or_else(|| truncate_for_title(&req.content));
+    // From the text as it is stored, before the cut to title length can split
+    // a secret so that it is no longer recognised.
+    let title = match &req.title {
+        Some(title) => wenlan_core::privacy::redact_pii(title),
+        None => truncate_for_title(&wenlan_core::privacy::redact_pii(&req.content)),
+    };
 
     // Phase 1: Agent gating. A loaded model slot is capability, not consent.
     //
@@ -657,28 +693,13 @@ async fn handle_store_memory_inner(
     // before anything is written; a new name that comes with its type is
     // created after the store succeeds (`link_capture_entity`), so a rejected
     // memory never leaves an orphan entity behind.
-    // A Space-locked caller (the `x-wenlan-space` header) links only an
-    // entity in its own Space, the same as every other by-id write.
-    // The header is only a fallback for where the memory lands, so a name the
-    // daemon does not know must not fail the store: it still narrows the
-    // lookup, to a Space that holds no entities.
-    let entity_scope = match header_space
-        .as_deref()
-        .map(str::trim)
-        .filter(|h| !h.is_empty())
-    {
-        None => wenlan_core::read_scope::ReadScope::Global,
-        Some(header) => crate::read_scope::effective_read_scope(&db, None, Some(header))
-            .await
-            .unwrap_or_else(|_| wenlan_core::read_scope::ReadScope::Space(header.to_string())),
-    };
     let entity_plan = match (
         req.entity_id.as_deref(),
         req.entity.as_deref().map(str::trim),
     ) {
         (Some(direct_id), _) => {
-            if entity_scope != wenlan_core::read_scope::ReadScope::Global
-                && !db.entity_visible_in_scope(direct_id, &entity_scope).await?
+            if caller_scope != wenlan_core::read_scope::ReadScope::Global
+                && !db.entity_visible_in_scope(direct_id, &caller_scope).await?
             {
                 return Err(ServerError::NotFound(format!(
                     "entity {direct_id} not found, so nothing was stored"
@@ -689,7 +710,7 @@ async fn handle_store_memory_inner(
         (None, Some(name)) if !name.is_empty() => {
             #[cfg(test)]
             wait_at_store_lock_test_hook(StoreLockTestStage::EntityResolution).await;
-            plan_capture_entity(&db, name, req.entity_type.as_deref(), &entity_scope).await?
+            plan_capture_entity(&db, name, req.entity_type.as_deref(), &caller_scope).await?
         }
         _ => CaptureEntity::None,
     };
@@ -730,6 +751,7 @@ async fn handle_store_memory_inner(
     // An absent agent resolved to "unknown" was already granted "full" above, so
     // a first-party local write is never gated. An append is never gated.
     if let Some(target) = req.supersedes.as_deref() {
+        crate::read_scope::require_in_scope(&db, header_space.as_deref(), target, "memory").await?;
         crate::note_routes::refuse_ai_change_to_note(&headers, target)?;
         // Replacing a held memory would decide it: that is the person's.
         refuse_ai_deciding_hold(&db, &headers, target).await?;
@@ -945,6 +967,8 @@ async fn handle_store_memory_inner(
                                 Some(&detail),
                                 None,
                                 similar_to.as_deref(),
+                                None,
+                                final_domain.as_deref(),
                             )
                             .await
                         {
@@ -1023,6 +1047,8 @@ async fn handle_store_memory_inner(
                             Some(&reason.detail()),
                             gate_result.scores.novelty_score,
                             similar_source_id.as_deref(),
+                            None,
+                            final_domain.as_deref(),
                         )
                         .await
                     {
@@ -1075,9 +1101,24 @@ async fn handle_store_memory_inner(
         tuning.gate.log_rejections,
         &doc_content_for_log,
         doc_agent_for_log.as_deref(),
+        (&source_id, final_domain.as_deref()),
         near_duplicate,
     )
     .await;
+    // The flag above is logged for the person either way. A caller limited to
+    // one Space is not told of a like memory in another (UX-CHAT-9).
+    // The memory is stored by now: when that cannot be read, only the hint goes.
+    let near_duplicate_response = match near_duplicate_response {
+        Some((near, warning))
+            if origin_db
+                .ids_in_scope(std::slice::from_ref(&near.source_id), &caller_scope)
+                .await
+                .is_ok_and(|inside| !inside.is_empty()) =>
+        {
+            Some((near, warning))
+        }
+        _ => None,
+    };
     if let Some((_, warning)) = &near_duplicate_response {
         warnings.push(warning.clone());
     }
@@ -1132,7 +1173,7 @@ async fn handle_store_memory_inner(
         &source_id,
         entity_plan,
         persisted_space.as_deref(),
-        &entity_scope,
+        &caller_scope,
         &resolved_agent,
         &mut warnings,
     )
@@ -1828,6 +1869,24 @@ pub(crate) async fn refuse_ai_deciding_hold(
     Ok(())
 }
 
+/// Refuse a by-id write to a memory outside the Space this request is limited
+/// to, as if the memory did not exist.
+pub(crate) async fn refuse_memory_outside_space(
+    state: &SharedState,
+    headers: &HeaderMap,
+    source_id: &str,
+) -> Result<(), ServerError> {
+    let Some(space) = crate::space_header::space_from_headers(headers)? else {
+        return Ok(());
+    };
+    let db = {
+        let s = state.read().await;
+        s.db.clone().ok_or(ServerError::DbNotInitialized)?
+    };
+    crate::read_scope::require_in_scope(&db, Some(&space), source_id, "memory").await?;
+    Ok(())
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(untagged)]
 pub enum ConfirmBody {
@@ -1843,6 +1902,7 @@ pub async fn handle_confirm_memory(
     body: Option<Json<ConfirmBody>>,
 ) -> Result<Json<ConfirmResponse>, ServerError> {
     use wenlan_types::requests::{HeldMemoryChoice, UpdateMemoryRequest};
+    refuse_memory_outside_space(&state, &headers, &id).await?;
     let answer = match body.map(|b| b.0) {
         Some(ConfirmBody::Held(answer)) => answer,
         Some(ConfirmBody::Confirm(req)) => {
@@ -2111,6 +2171,7 @@ pub async fn handle_delete_memory(
 ) -> Result<Json<ForgetMemoryResponse>, ServerError> {
     let is_person = caller_is_person(&headers);
     crate::note_routes::refuse_change_to_note(is_person, &source_id)?;
+    refuse_memory_outside_space(&state, &headers, &source_id).await?;
     if query.permanent && !is_person {
         tracing::warn!(
             source_id = %source_id,
@@ -2183,7 +2244,7 @@ pub async fn handle_delete_memory(
         }));
     }
 
-    db.delete_by_source_id("memory", &source_id)
+    db.delete_memory_permanently(&source_id)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;
     tracing::info!(source_id = %source_id, agent = %agent, "deleted a memory permanently");
@@ -2213,6 +2274,7 @@ pub async fn handle_restore_memory(
     headers: HeaderMap,
     Path(source_id): Path<String>,
 ) -> Result<Json<RestoreMemoryResponse>, ServerError> {
+    refuse_memory_outside_space(&state, &headers, &source_id).await?;
     let (db, agent) = {
         let s = state.read().await;
         let db = s.db.clone().ok_or(ServerError::DbNotInitialized)?;
@@ -2290,9 +2352,11 @@ pub struct ReclassifyMemoryResponse {
 
 pub async fn handle_reclassify_memory(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: HeaderMap,
     Path(source_id): Path<String>,
     Json(req): Json<ReclassifyMemoryRequest>,
 ) -> Result<Json<ReclassifyMemoryResponse>, ServerError> {
+    refuse_memory_outside_space(&state, &headers, &source_id).await?;
     let parsed: MemoryType = req
         .memory_type
         .parse()
@@ -2485,6 +2549,20 @@ pub async fn handle_dismiss_revision(
         s.db.as_ref().ok_or(ServerError::DbNotInitialized)?.clone()
     };
     let agent = who_dismissed(&headers);
+    // A caller limited to one Space dismisses only a revision its own
+    // pending-revisions list shows.
+    let header_space = crate::space_header::space_from_headers(&headers)?;
+    let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    let id = if scope == wenlan_core::read_scope::ReadScope::Global {
+        id
+    } else {
+        db.list_pending_revisions_scoped(i64::MAX as usize, &scope)
+            .await?
+            .into_iter()
+            .find(|item| item.revision_source_id == id || item.target_source_id == id)
+            .map(|item| item.revision_source_id)
+            .ok_or_else(|| ServerError::NotFound(format!("No pending revision for {id}")))?
+    };
     let result = wenlan_core::post_write::dismiss_pending_revision(&db, &id, &agent).await?;
     Ok(Json(result))
 }
@@ -2498,6 +2576,7 @@ pub async fn handle_dismiss_contradiction(
     headers: axum::http::HeaderMap,
     Path(source_id): Path<String>,
 ) -> Result<Json<wenlan_types::ContradictionDismissResponse>, ServerError> {
+    refuse_memory_outside_space(&state, &headers, &source_id).await?;
     let db = {
         let s = state.read().await;
         s.db.as_ref().ok_or(ServerError::DbNotInitialized)?.clone()
@@ -2700,6 +2779,7 @@ pub async fn handle_get_nurture_cards(
 /// GET /api/memory/rejections
 pub async fn handle_get_rejections(
     State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     axum::extract::Query(params): axum::extract::Query<HashMap<String, String>>,
 ) -> Result<Json<Vec<wenlan_core::db::RejectionRecord>>, ServerError> {
     let limit: usize = params
@@ -2713,7 +2793,10 @@ pub async fn handle_get_rejections(
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
-    let records = db.get_rejections(limit, reason_owned.as_deref()).await?;
+    let scope = crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    let records = db
+        .get_rejections(limit, reason_owned.as_deref(), &scope)
+        .await?;
     Ok(Json(records))
 }
 
@@ -2749,6 +2832,7 @@ pub async fn handle_update_memory(
     Path(id): Path<String>,
     Json(req): Json<wenlan_types::requests::UpdateMemoryRequest>,
 ) -> Result<Json<wenlan_types::responses::SuccessResponse>, ServerError> {
+    refuse_memory_outside_space(&state, &headers, &id).await?;
     crate::note_routes::refuse_ai_change_to_note(&headers, &id)?;
     let db = {
         let s = state.read().await;
@@ -2802,7 +2886,11 @@ pub async fn handle_update_memory(
         && db.release_hold(&id).await?
     {
         if let Some(content) = &req.content {
-            db.update_title(&id, &truncate_for_title(content)).await?;
+            db.update_title(
+                &id,
+                &truncate_for_title(&wenlan_core::privacy::redact_pii(content)),
+            )
+            .await?;
         }
     }
     let preference_after = crate::skill_grow::is_person_preference(&db, &id).await;
@@ -3122,6 +3210,7 @@ pub async fn handle_set_stability(
     Path(id): Path<String>,
     Json(req): Json<wenlan_types::requests::SetStabilityRequest>,
 ) -> Result<Json<wenlan_types::responses::SuccessResponse>, ServerError> {
+    refuse_memory_outside_space(&state, &headers, &id).await?;
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
@@ -3144,6 +3233,7 @@ pub async fn handle_correct_memory(
     Path(id): Path<String>,
     Json(req): Json<wenlan_types::requests::CorrectMemoryRequest>,
 ) -> Result<Json<serde_json::Value>, ServerError> {
+    refuse_memory_outside_space(&state, &headers, &id).await?;
     let (db, llm) = {
         let s = state.read().await;
         let db = s.db.clone().ok_or(ServerError::DbNotInitialized)?;
@@ -4548,7 +4638,14 @@ mod novelty_store_tests {
             .iter()
             .any(|warning| warning.contains("near_duplicate:")));
 
-        let rejections = db.get_rejections(10, Some("near_duplicate")).await.unwrap();
+        let rejections = db
+            .get_rejections(
+                10,
+                Some("near_duplicate"),
+                &wenlan_core::read_scope::ReadScope::Global,
+            )
+            .await
+            .unwrap();
         assert_eq!(rejections.len(), 1);
         assert_eq!(rejections[0].rejection_reason, "near_duplicate");
         let expected_detail = format!(
@@ -4567,6 +4664,57 @@ mod novelty_store_tests {
             rejections[0].similarity_score,
             Some(near_duplicate.similarity)
         );
+
+        // Deleting the stored memory for good takes its copy here with it,
+        // and nothing else's.
+        db.log_rejection(
+            "rej_neighbour",
+            "a neighbour's words",
+            None,
+            "near_duplicate",
+            None,
+            None,
+            None,
+            Some("mem_existing"),
+            None,
+        )
+        .await
+        .unwrap();
+        db.delete_by_source_id("memory", &response.source_id)
+            .await
+            .unwrap();
+        let left = db
+            .get_rejections(10, None, &wenlan_core::read_scope::ReadScope::Global)
+            .await
+            .unwrap();
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].content, "a neighbour's words");
+    }
+
+    #[tokio::test]
+    async fn a_secret_cut_from_the_text_is_not_in_the_title() {
+        let (state, db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
+        for title in [None, Some("password=tulipdemo1 for the page")] {
+            let mut request = store_request("password=tulipdemo1 opens the demo admin page", None);
+            request.title = title.map(str::to_string);
+            let response = handle_store_memory(
+                State(state.clone()),
+                HeaderMap::new(),
+                crate::space_header::SpaceHeader(None),
+                Json(request),
+            )
+            .await
+            .unwrap()
+            .0;
+            let stored = db
+                .get_memory_detail(&response.source_id)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!stored.content.contains("tulipdemo1"), "{}", stored.content);
+            assert!(!stored.title.contains("tulipdemo1"), "{}", stored.title);
+            assert!(stored.title.contains("page"), "{}", stored.title);
+        }
     }
 
     #[tokio::test]
@@ -4667,7 +4815,14 @@ mod novelty_store_tests {
             .iter()
             .any(|warning| warning.contains("near_duplicate:")));
 
-        let rejections = db.get_rejections(10, Some("near_duplicate")).await.unwrap();
+        let rejections = db
+            .get_rejections(
+                10,
+                Some("near_duplicate"),
+                &wenlan_core::read_scope::ReadScope::Global,
+            )
+            .await
+            .unwrap();
         assert_eq!(
             rejections.len(),
             1,

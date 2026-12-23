@@ -265,7 +265,6 @@ pub async fn global_routes_enforce_scope_contracts() {
             "/api/import/batches/missing-batch/status",
             "/api/import/batches/{batch_id}/status",
         ),
-        ("/api/memory/rejections", "/api/memory/rejections"),
         ("/api/capture-stats", "/api/capture-stats"),
         ("/api/activity", "/api/activity"),
         ("/api/trust/scan", "/api/trust/scan"),

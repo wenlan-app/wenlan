@@ -1132,6 +1132,55 @@ impl MemoryDB {
         Ok(labels)
     }
 
+    /// Which of `ids` name a memory, page or topic inside `scope`, whatever its
+    /// status. An id that names nothing is left out like one filed elsewhere, so
+    /// a caller limited to one Space cannot tell the two apart. For
+    /// [`ReadScope::Global`] every id is kept: that caller has no limit.
+    pub async fn ids_in_scope(
+        &self,
+        ids: &[String],
+        scope: &ReadScope,
+    ) -> Result<HashSet<String>, WenlanError> {
+        let Some(space) = scope.stored_space() else {
+            return Ok(ids.iter().cloned().collect());
+        };
+        let mut found = HashSet::new();
+        let conn = self.conn.lock().await;
+        for chunk in ids.chunks(200) {
+            let marks = (2..chunk.len() + 2)
+                .map(|n| format!("?{n}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let inside =
+                |column: &str| format!("COALESCE({column}, '{}') = ?1", super::UNFILED_SPACE_ID);
+            let sql = format!(
+                "SELECT source_id FROM memories \
+                  WHERE source = 'memory' AND source_id IN ({marks}) AND {} \
+                 UNION SELECT id FROM pages WHERE id IN ({marks}) AND {} \
+                 UNION SELECT epm.entity_id FROM entity_page_map epm \
+                  JOIN pages p ON p.id = epm.page_id \
+                  WHERE epm.entity_id IN ({marks}) AND {}",
+                inside("space"),
+                inside("workspace"),
+                inside("p.space"),
+            );
+            let mut params = vec![libsql::Value::Text(space.to_string())];
+            params.extend(chunk.iter().cloned().map(libsql::Value::Text));
+            let mut rows = conn
+                .query(&sql, params)
+                .await
+                .map_err(|error| WenlanError::VectorDb(format!("ids_in_scope: {error}")))?;
+            while let Some(row) = rows
+                .next()
+                .await
+                .map_err(|error| WenlanError::VectorDb(format!("ids_in_scope row: {error}")))?
+            {
+                found.insert(row.get::<String>(0).unwrap_or_default());
+            }
+        }
+        Ok(found)
+    }
+
     /// Fenced: `kind='entity'` dual-write shadow pages stay excluded, so a
     /// by-id read on a mutation/export path resolves a stub as absent (None).
     /// For the browse-facing twin that returns stub pages by id (Q1 read

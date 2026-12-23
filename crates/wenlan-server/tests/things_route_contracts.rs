@@ -803,8 +803,10 @@ async fn ux_find_1_search_finds_what_was_said_with_the_lines_around_it() {
         "/api/conversations/search?q=Kyoto".to_string(),
         format!("/api/sessions/{session_id}/lines"),
     ] {
-        let (status, _) = call(&router, Method::GET, &uri, None, Caller::Agent("codex")).await;
-        assert_ne!(status, StatusCode::OK, "{uri} is for the person");
+        for caller in [Caller::Agent("codex"), Caller::Unmarked] {
+            let (status, _) = call(&router, Method::GET, &uri, None, caller).await;
+            assert_ne!(status, StatusCode::OK, "{uri} is for the person");
+        }
     }
     let (status, body) = call(
         &router,
@@ -1265,29 +1267,19 @@ async fn an_untitled_conversation_is_named_by_what_the_person_said_first_for_the
         Some("Why does this card say untitled?")
     );
 
-    // The app reads it with no agent name, as it reads the conversation's
-    // lines; an AI tool never gets the person's words as a title (UX-FIND-1).
-    let (_, body) = call(
-        &router,
-        Method::GET,
-        &format!("/api/things/{thing_id}"),
-        None,
-        Caller::Unmarked,
-    )
-    .await;
-    assert!(body
-        .to_string()
-        .contains("Why does this card say untitled?"));
-
+    // An AI tool never gets the person's words as a title (UX-FIND-1), and a
+    // caller that does not say who it is counts as one.
     for uri in [
         format!("/api/sessions/{session_id}"),
         format!("/api/things/{thing_id}"),
     ] {
-        let (status, body) = call(&router, Method::GET, &uri, None, Caller::Reader).await;
-        assert_eq!(status, StatusCode::OK, "{uri}: {body}");
-        assert!(
-            !body.to_string().contains("Why does this card"),
-            "{uri} leaked the person's words: {body}"
-        );
+        for caller in [Caller::Reader, Caller::Unmarked] {
+            let (status, body) = call(&router, Method::GET, &uri, None, caller).await;
+            assert_eq!(status, StatusCode::OK, "{uri}: {body}");
+            assert!(
+                !body.to_string().contains("Why does this card"),
+                "{uri} leaked the person's words: {body}"
+            );
+        }
     }
 }

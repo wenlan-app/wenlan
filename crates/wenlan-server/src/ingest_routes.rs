@@ -463,6 +463,17 @@ async fn handle_ingest_webpage_inner(
     let mut resolved_write_space = db
         .resolve_write_space(&req.space, header_space.as_deref())
         .await?;
+    // Saving a link again replaces its one copy. A caller limited to one Space
+    // must not take that copy away from another, and is not told which holds it.
+    let caller_scope =
+        crate::read_scope::effective_read_scope(&db, None, header_space.as_deref()).await?;
+    if db.webpage_saved_outside(&req.url, &caller_scope).await? {
+        return Err(ServerError::ValidationError(
+            "This link is already saved outside the Space this connection is limited to. \
+             Nothing was saved or changed. Tell the person"
+                .to_string(),
+        ));
+    }
     // One copy of a link is kept. A save that names another Space would take
     // the copy away from the Space it is in; one that names none updates the
     // copy where it is. `create_only` never replaces a copy, so it goes on to
@@ -626,12 +637,14 @@ async fn handle_ingest_memory_inner(
 /// DELETE /api/documents/:source/:source_id
 pub async fn handle_delete_document(
     State(state): State<Arc<RwLock<ServerState>>>,
+    headers: axum::http::HeaderMap,
     Path((source, source_id)): Path<(String, String)>,
 ) -> Result<Json<DeleteResponse>, ServerError> {
     let db = {
         let s = state.read().await;
         s.db.clone().ok_or(ServerError::DbNotInitialized)?
     };
+    crate::memory_routes::refuse_memory_outside_space(&state, &headers, &source_id).await?;
     db.delete_by_source_id(&source, &source_id)
         .await
         .map_err(|e| ServerError::Internal(e.to_string()))?;

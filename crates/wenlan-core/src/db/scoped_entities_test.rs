@@ -474,10 +474,14 @@ async fn get_entity_detail_scoped_requires_matching_relation_endpoints() {
         )
         .await
         .unwrap();
-    db.create_relation(&work, &work_peer, "related_to", None, None, None, None)
+    db.upsert_documents(vec![memory_doc("relation-source", "work")])
         .await
         .unwrap();
-    db.create_relation(&work, &personal, "related_to", None, None, None, None)
+    let source = Some("relation-source");
+    db.create_relation(&work, &work_peer, "related_to", None, None, None, source)
+        .await
+        .unwrap();
+    db.create_relation(&work, &personal, "related_to", None, None, None, source)
         .await
         .unwrap();
     // G6 Stage 1.2 Trap 2: the reader's relation `id` is now the active
@@ -612,6 +616,9 @@ async fn get_entity_detail_scoped_reads_edges() {
         .create_entity("G6 Scoped Wenlan", "project", Some("g6_scoped_space_a"))
         .await
         .unwrap();
+    db.upsert_documents(vec![memory_doc("relation-source", "g6_scoped_space_a")])
+        .await
+        .unwrap();
     db.create_relation(
         &alice,
         &wenlan,
@@ -619,7 +626,7 @@ async fn get_entity_detail_scoped_reads_edges() {
         Some("claude"),
         Some(0.9),
         Some("seen"),
-        None,
+        Some("relation-source"),
     )
     .await
     .unwrap();
@@ -858,13 +865,25 @@ async fn change_entity_type_in_scope_updates_only_the_live_type_and_filter_proje
     )
     .await
     .unwrap();
-    db.create_relation(&entity_id, &peer_id, "related_to", None, None, None, None)
-        .await
-        .unwrap();
     db.upsert_documents(vec![memory_doc("type-change-memory", "work")])
         .await
         .unwrap();
+    let source = Some("type-change-memory");
+    db.create_relation(&entity_id, &peer_id, "related_to", None, None, None, source)
+        .await
+        .unwrap();
     db.link_memory_entities("type-change-memory", &[&entity_id])
+        .await
+        .unwrap();
+    // A limited caller reads only facts learnt from its own Space's memories.
+    db.conn
+        .lock()
+        .await
+        .execute(
+            "UPDATE observations SET source_memory_id = 'type-change-memory'
+              WHERE entity_id = ?1",
+            libsql::params![entity_id.clone()],
+        )
         .await
         .unwrap();
     db.confirm_entity(&entity_id, true).await.unwrap();
@@ -1118,25 +1137,53 @@ async fn get_knowledge_graph_scoped_returns_whole_scope_and_drops_out_of_scope_r
         .await
         .unwrap();
 
-    db.create_relation(&work_a, &work_b, "related_to", None, None, None, None)
+    db.upsert_documents(vec![
+        memory_doc("graph-memory-unlinked", "work"),
+        memory_doc("graph-memory-personal", "personal"),
+    ])
+    .await
+    .unwrap();
+    let source = Some("graph-memory-unlinked");
+    db.create_relation(&work_a, &work_b, "related_to", None, None, None, source)
         .await
         .unwrap();
-    db.create_relation(&work_b, &work_c, "related_to", None, None, None, None)
+    db.create_relation(&work_b, &work_c, "related_to", None, None, None, source)
         .await
         .unwrap();
     // Far endpoint is in another space: scoping must drop this relation
     // entirely rather than surfacing a dangling endpoint.
-    db.create_relation(&work_a, &personal, "related_to", None, None, None, None)
+    db.create_relation(&work_a, &personal, "related_to", None, None, None, source)
         .await
         .unwrap();
 
     db.upsert_documents(vec![
         memory_doc("graph-memory-linked-two", "work"),
         memory_doc("graph-memory-linked-one", "work"),
-        memory_doc("graph-memory-unlinked", "work"),
     ])
     .await
     .unwrap();
+    // Between two topics of this Space, but learnt from another Space's memory
+    // or from nobody knows where: for a caller with no limit only.
+    for (from, to, source) in [
+        (&work_a, &work_c, Some("graph-memory-personal")),
+        (&work_c, &work_a, None),
+    ] {
+        db.create_relation(from, to, "related_to", None, None, None, source)
+            .await
+            .unwrap();
+    }
+    let everything = db
+        .get_knowledge_graph_scoped(&ReadScope::Global)
+        .await
+        .unwrap();
+    assert_eq!(everything.relations.len(), 5);
+    for (scope, seen) in [
+        (ReadScope::Global, 4),
+        (ReadScope::Space("work".to_string()), 1),
+    ] {
+        let detail = db.get_entity_detail_scoped(&work_a, &scope).await.unwrap();
+        assert_eq!(detail.relations.len(), seen, "{scope:?}");
+    }
     db.link_memory_entities(
         "graph-memory-linked-two",
         &[work_a.as_str(), work_b.as_str()],
@@ -1207,7 +1254,11 @@ async fn get_knowledge_graph_scoped_drops_stored_self_loop_relations() {
         .store_entity("Self loop B", "topic", Some("work"), None, Some(0.9))
         .await
         .unwrap();
-    db.create_relation(&a, &b, "related_to", None, None, None, None)
+    db.upsert_documents(vec![memory_doc("relation-source", "work")])
+        .await
+        .unwrap();
+    let source = Some("relation-source");
+    db.create_relation(&a, &b, "related_to", None, None, None, source)
         .await
         .unwrap();
     {
@@ -1517,5 +1568,77 @@ async fn get_knowledge_graph_scoped_returns_wiki_pages_and_typed_page_links() {
                 endpoint.kind, endpoint.id
             );
         }
+    }
+}
+
+/// A topic page shows a caller limited to its Space only the facts learnt
+/// from that Space's memories; a caller with no limit still sees them all.
+#[tokio::test]
+async fn topic_facts_from_another_space_stay_out_of_a_scoped_read() {
+    let (db, _tmp) = test_db().await;
+    let topic = db
+        .create_entity("Shared topic", "topic", Some("work"))
+        .await
+        .unwrap();
+    db.upsert_documents(vec![
+        memory_doc("work-memory", "work"),
+        memory_doc("personal-memory", "personal"),
+    ])
+    .await
+    .unwrap();
+    for (fact, source) in [
+        ("launches in May", Some("work-memory")),
+        ("saw a doctor in May", Some("personal-memory")),
+        ("has no known source", None),
+    ] {
+        let id = db.add_observation(&topic, fact, None, None).await.unwrap();
+        db.conn
+            .lock()
+            .await
+            .execute(
+                "UPDATE observations SET source_memory_id = ?1 WHERE id = ?2",
+                libsql::params![source, id],
+            )
+            .await
+            .unwrap();
+    }
+    for source in ["work-memory", "personal-memory"] {
+        db.link_memory_entities(source, &[topic.as_str()])
+            .await
+            .unwrap();
+    }
+
+    let work = ReadScope::Space("work".to_string());
+    for (scope, facts, memories) in [(&work, 1, 1), (&ReadScope::Global, 3, 2)] {
+        let detail = db.get_entity_detail_scoped(&topic, scope).await.unwrap();
+        assert_eq!(detail.observations.len(), facts, "{scope:?}");
+        assert_eq!(detail.entity.memory_count, memories, "{scope:?}");
+        let listed = db
+            .get_observations_for_entities_scoped(std::slice::from_ref(&topic), 10, scope)
+            .await
+            .unwrap();
+        assert_eq!(listed.len(), facts, "{scope:?}");
+    }
+    let seen = db.get_entity_detail_scoped(&topic, &work).await.unwrap();
+    assert_eq!(seen.observations[0].content, "launches in May");
+
+    // A fact the extraction saved with no source gets one when a memory of
+    // this Space says it again, not from another Space's memory. One that was
+    // typed stays without.
+    for (fact, agent) in [("opens at nine", "post_ingest"), ("is run by Ana", "codex")] {
+        db.add_observation(&topic, fact, Some(agent), None)
+            .await
+            .unwrap();
+    }
+    for (source, facts) in [("personal-memory", 1), ("work-memory", 2)] {
+        for fact in ["Opens at nine", "is run by Ana"] {
+            let (_, created) = db
+                .add_observation_dedup(&topic, fact, Some("post_ingest"), None, Some(source))
+                .await
+                .unwrap();
+            assert!(!created);
+        }
+        let seen = db.get_entity_detail_scoped(&topic, &work).await.unwrap();
+        assert_eq!(seen.observations.len(), facts, "{source}");
     }
 }

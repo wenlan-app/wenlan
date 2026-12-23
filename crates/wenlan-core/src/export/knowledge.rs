@@ -1946,6 +1946,88 @@ impl KnowledgeWriter {
         Ok(evicted.len())
     }
 
+    /// Remove the copies Wenlan itself kept of pages the person deleted for
+    /// good: the displaced files in `.wenlan/projection-recovery/`, and the
+    /// ones an archive put in `archive/` or in the Space's member archive.
+    /// Only a file named or stamped with exactly one of `page_ids` goes; one
+    /// that names no page stays. Returns how many files were removed.
+    ///
+    /// Not part of [`Self::remove_page`], which also undoes a page that could
+    /// not be created and whose earlier copies are not the caller's to drop.
+    pub fn remove_kept_copies(
+        &self,
+        guard: &crate::page_projection_tracker::PageProjectionWriteGuard,
+        page_ids: &std::collections::HashSet<String>,
+    ) -> Result<usize, WenlanError> {
+        self.validate_guard(guard)?;
+        if page_ids.is_empty() || !self.path.exists() {
+            return Ok(0);
+        }
+        let open = |parent: &Dir, name: &str| match parent.open_dir_nofollow(name) {
+            Ok(directory) => Ok(Some(directory)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(WenlanError::Io(error)),
+        };
+        KnowledgeProjectionWrite::with_projection_capabilities(&self.path, |capabilities| {
+            let mut removed = 0;
+            if let Some(recovery) = open(&capabilities.wenlan, "projection-recovery")? {
+                removed += Self::remove_files_if(&recovery, &|name| {
+                    name.strip_suffix(".md")
+                        .and_then(|stem| stem.rsplit_once('.'))
+                        .is_some_and(|(id, unique)| {
+                            page_ids.contains(id) && uuid::Uuid::parse_str(unique).is_ok()
+                        })
+                })?;
+            }
+            if let Some(archive) = open(&capabilities.root, "archive")? {
+                removed += Self::remove_files_if(&archive, &|name| {
+                    Self::read_origin_stamp_in(&archive, name)
+                        .is_some_and(|(id, _)| page_ids.contains(&id))
+                })?;
+            }
+            let mut state = folders::read_state_strict(&capabilities.wenlan)?;
+            let kept: Vec<(String, String)> = state
+                .member_archived_files
+                .iter()
+                .filter(|(id, _)| page_ids.contains(*id))
+                .map(|(id, file)| (id.clone(), file.clone()))
+                .collect();
+            for (id, file) in &kept {
+                if Self::read_origin_stamp(&capabilities.root, file)
+                    .is_some_and(|(origin, _)| origin == *id)
+                {
+                    let (directory, name) = folders::page_parent(&capabilities.root, file)?;
+                    directory.remove_file(&name)?;
+                    removed += 1;
+                }
+                state.member_archived_files.remove(id);
+            }
+            if !kept.is_empty() {
+                self.save_state_cap(&capabilities.wenlan, &state)?;
+            }
+            Ok(removed)
+        })
+    }
+
+    /// Remove the regular files directly inside `directory` whose name
+    /// `chosen` accepts. Folders and symlinks are never touched.
+    fn remove_files_if(
+        directory: &Dir,
+        chosen: &dyn Fn(&str) -> bool,
+    ) -> Result<usize, WenlanError> {
+        let mut removed = 0;
+        for entry in directory.entries()? {
+            let entry = entry?;
+            let name = entry.file_name();
+            let Some(name) = name.to_str() else { continue };
+            if entry.file_type()?.is_file() && chosen(name) {
+                directory.remove_file(name)?;
+                removed += 1;
+            }
+        }
+        Ok(removed)
+    }
+
     /// The `origin_id` and `origin_version` in a projected file's frontmatter,
     /// read from a bounded head without following a symlink. `None` when the
     /// file is gone, unreadable, or carries no `origin_id`.
@@ -6270,6 +6352,19 @@ impl KnowledgeProjectionWrite {
     /// out of the pages folder never discloses anything.
     pub fn archive_pages(&self, pages: &[(String, i64)]) -> Result<usize, WenlanError> {
         self.writer.archive_pages(&self.guard, pages)
+    }
+
+    /// See [`KnowledgeWriter::page_files`].
+    pub fn page_files(&self) -> HashMap<String, String> {
+        self.writer.page_files()
+    }
+
+    /// See [`KnowledgeWriter::remove_kept_copies`].
+    pub fn remove_kept_copies(
+        &self,
+        page_ids: &std::collections::HashSet<String>,
+    ) -> Result<usize, WenlanError> {
+        self.writer.remove_kept_copies(&self.guard, page_ids)
     }
 
     /// See [`KnowledgeWriter::forget_stale_archive_markers`].

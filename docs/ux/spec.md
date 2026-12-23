@@ -431,7 +431,9 @@ and wait for evidence that people need them.
   When a source changes, the automatic update goes sentence by sentence
   instead, on a page you edited too: the AI's own sentences change in place
   and yours stay, with a proposal only when their facts changed. A page that
-  relies on other pages follows the same rule. Each page has one Lock switch, off by
+  relies on other pages follows the same rule; the update reads only those in
+  its own Space, never one from another Space, and while the page relies on
+  one from another Space the update waits as a review card. Each page has one Lock switch, off by
   default; there is no "may edit directly" mode. The AI proposes a change to
   your sentence only when the facts changed: a source no longer supports it or
   it has gone out of date. It never proposes a rewording. When you explicitly
@@ -1577,7 +1579,10 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   reaches the repository until the person merges.
   The rules sit under the heading "Project rules", and the team section,
   when there is one, under "Team rules". The files in the repository name
-  no Space, team or person; those names stay in Wenlan. When Wenlan knows
+  no Space, team or person; those names stay in Wenlan. This holds for the
+  pages there too. A page taken out of the Space leaves with the next wiki
+  pull request, the last one included, and a page written from a note that
+  was deleted for good does not go in. When Wenlan knows
   the day a section's version was approved, one line under its heading
   says the layer and that day ("Project rules · approved 2026-11-27");
   otherwise there is no such line. Headings of earlier blocks are still
@@ -5186,10 +5191,15 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   on a line of its own. A change to a rule or skill shows while Wenlan keeps its
   undo, and a longer span says so. The same item read again by the same tool within a minute is
   one line, and nothing is counted. It shows today; `--days N` (1 to 90, today
-  included) and `--kind page|rule|skill|memory` change that. An empty result says
+  included) and `--kind page|rule|skill|memory` change that. A terminal limited
+  to one Space (`WENLAN_SPACE`) is refused `activity` and `undo`, which read
+  every Space, and every `spaces` command but `list` and `show`, which change
+  Spaces; its `curate`, `entities`, `pages lock` and `spaces list` keep to
+  that Space. An empty result says
   what would show there and how to look further back; what could not be read, or
   is too much to list, is said, on the web too: its list ends by saying that it
   holds only the newest events. Tests
+  `a_terminal_limited_to_one_space_keeps_to_it`,
   `ux_cli_20_today_and_cut_note`,
   `ux_cli_20_sections_are_split_and_newest_first`,
   `ux_cli_20_undo_stands_only_on_the_change_it_undoes`,

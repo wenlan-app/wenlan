@@ -14,6 +14,9 @@
 use std::sync::RwLock;
 
 static LOCKED: RwLock<Option<String>> = RwLock::new(None);
+/// The id of the locked Space, set only by web access, which must not follow
+/// the name to another Space (`WENLAN_SPACE_ID`).
+static LOCKED_ID: RwLock<Option<String>> = RwLock::new(None);
 static DEFAULT: RwLock<Option<String>> = RwLock::new(None);
 /// The Space the server's working folder points at (`folder_space`). Last in
 /// the chain: a strict pin, a `space` argument and `WENLAN_DEFAULT_SPACE`
@@ -50,6 +53,11 @@ pub fn init_from_env() {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     *LOCKED.write().expect("lock_state write lock poisoned") = value;
+    let id = std::env::var("WENLAN_SPACE_ID")
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    *LOCKED_ID.write().expect("lock_state write lock poisoned") = id;
     let default = std::env::var("WENLAN_DEFAULT_SPACE")
         .ok()
         .map(|s| s.trim().to_string())
@@ -64,6 +72,17 @@ pub fn locked_space() -> Option<String> {
         return Some(pin);
     }
     LOCKED
+        .read()
+        .expect("lock_state read lock poisoned")
+        .clone()
+}
+
+/// Return the locked Space's id from `WENLAN_SPACE_ID`, when web access set it.
+pub fn locked_space_id() -> Option<String> {
+    if session_pin().is_some() {
+        return None;
+    }
+    LOCKED_ID
         .read()
         .expect("lock_state read lock poisoned")
         .clone()

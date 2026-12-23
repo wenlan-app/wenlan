@@ -481,10 +481,10 @@ async fn step4_review_publishes_only_approved_snapshot_and_retries_once() {
     );
 }
 
-/// A guest limited to the Spaces in their invite has fixed access: `grant`
-/// is refused with a reason and a 422, not a bare 503.
+/// `grant` gives a guest limited to some Spaces the whole team. The owner has
+/// fixed access: refused with a reason and a 422, not a bare 503.
 #[tokio::test]
-async fn granting_a_space_only_guest_is_refused_with_a_reason() {
+async fn granting_a_guest_opens_the_team_and_granting_the_owner_is_refused() {
     use wenlan_types::team_library::TeamTerminalAction;
     let (f, _) = profiles().await;
     let local = wenlan_core::db::MemoryDB::new(
@@ -493,7 +493,7 @@ async fn granting_a_space_only_guest_is_refused_with_a_reason() {
     )
     .await
     .unwrap();
-    team::ensure_owner(&f.state.team_path, "Host").unwrap();
+    let owner = team::ensure_owner(&f.state.team_path, "Host").unwrap();
     let (guest, _) = team::invite_with_key(
         &f.state.team_path,
         "Guest",
@@ -505,17 +505,18 @@ async fn granting_a_space_only_guest_is_refused_with_a_reason() {
     )
     .unwrap();
     let host = f.state.library.as_ref().unwrap();
-    let error = library::terminal_action(
-        host,
-        &f.state,
-        &local,
-        TeamTerminalAction::SetGrant {
-            member_id: guest.id,
-            access: Some(TeamAccess::Write),
-        },
-    )
-    .await
-    .unwrap_err();
+    let grant = |member_id| TeamTerminalAction::SetGrant {
+        member_id,
+        access: Some(TeamAccess::Write),
+    };
+    library::terminal_action(host, &f.state, &local, grant(guest.id.clone()))
+        .await
+        .unwrap();
+    let guest = team::member_by_id(&f.state.team_path, &guest.id).unwrap();
+    assert_eq!(guest.unwrap().library_access(), Some(TeamAccess::Write));
+    let error = library::terminal_action(host, &f.state, &local, grant(owner.id))
+        .await
+        .unwrap_err();
     use axum::response::IntoResponse;
     let response = library::failure(error).into_response();
     assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
@@ -551,7 +552,7 @@ async fn step4_human_write_recheck_forget_and_withdraw() {
         .0,
         StatusCode::FORBIDDEN
     );
-    team::update_member(&f.state.team_path, &f.writer.0.id, None, Some(&[])).unwrap();
+    team::update_member(&f.state.team_path, &f.writer.0.id, None, Some(&[]), false).unwrap();
     assert_eq!(confirm(&f, &cookie, &p).await.0, StatusCode::FORBIDDEN);
     let (status, pages) = read(&f, &f.writer.1, &format!("{LIBRARY}/pages")).await;
     assert_eq!(status, StatusCode::OK);
@@ -690,6 +691,56 @@ async fn step4_human_write_recheck_forget_and_withdraw() {
     )
     .await;
     assert_eq!(reply.status(), StatusCode::UNAUTHORIZED);
+}
+
+/// Sending a page again takes back the line that was removed and the memory
+/// that was unticked, also from the older versions other members can reach.
+#[tokio::test]
+async fn sending_again_takes_back_the_old_line_and_the_unticked_memory() {
+    let (f, _) = profiles().await;
+    let cookie = f.state.sessions.create_fresh(&f.writer.0.id).unwrap();
+    let mut draft = page("Public line. ZOLDLINE.", None);
+    draft["memories"] = json!([{"title":"One","body":"ZMEMONE"}, {"title":"Two","body":"ZMEMTWO"}]);
+    let receipt = publish(&f, &cookie, draft.clone()).await;
+    let id = receipt["item_id"].as_str().unwrap();
+    let one = receipt["memory_ids"][0].as_str().unwrap();
+    draft["item_id"] = json!(id);
+    draft["expected_revision"] = json!(1);
+    draft["memories"] = json!([{"title":"Two","body":"ZMEMTWO"}]);
+
+    // Only the tick changed: that alone is something to send.
+    let review = preview(&f, &cookie, draft.clone()).await;
+    assert_ne!(review["unchanged"], true, "{review}");
+    assert_eq!(confirm(&f, &cookie, &review).await.0, StatusCode::OK);
+    assert_eq!(
+        read(&f, &f.reader.1, &format!("{LIBRARY}/memories/{one}"))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    let sources = read(&f, &f.reader.1, &format!("{LIBRARY}/pages/{id}/sources"))
+        .await
+        .1;
+    assert!(
+        !sources.contains("ZMEMONE")
+            && sources.contains("ZMEMTWO")
+            && sources.contains("private source"),
+        "{sources}"
+    );
+
+    draft["expected_revision"] = json!(2);
+    draft["body"] = json!("Public line.");
+    publish(&f, &cookie, draft).await;
+    let history = format!("{LIBRARY}/pages/{id}/history");
+    let (status, seen) = read(&f, &f.reader.1, &history).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        seen.contains("Public line.") && !seen.contains("ZOLDLINE"),
+        "{seen}"
+    );
+    // The person who sent it still has every version.
+    let own = read(&f, &f.writer.1, &history).await.1;
+    assert!(own.contains("ZOLDLINE"), "{own}");
 }
 
 #[tokio::test]

@@ -35,11 +35,16 @@ async fn note(db: &MemoryDB, id: &str, title: &str, content: &str, kind: &str) {
 /// `lead` is the page others follow; `intro` relies on it at its first
 /// version, then `lead` changes.
 async fn lead_changed(db: &MemoryDB) {
+    lead_changed_under(db, "intro").await;
+}
+
+/// The same with `intro` called `citer`. The sharing settings are found
+/// through the environment, which every test running now reads, so a page
+/// shared alone needs an id of its own.
+async fn lead_changed_under(db: &MemoryDB, citer: &str) {
     note(db, "lead", "Positioning", LEAD_V1, "authored").await;
-    note(db, "intro", "Introduction", CITER_V1, "authored").await;
-    db.mark_page_basis("intro", "lead", 1, "human")
-        .await
-        .unwrap();
+    note(db, citer, "Introduction", CITER_V1, "authored").await;
+    db.mark_page_basis(citer, "lead", 1, "human").await.unwrap();
     db.update_page_content("lead", LEAD_V2, &[], "manual_edit")
         .await
         .unwrap();
@@ -260,4 +265,104 @@ async fn sentences_the_person_wrote_follow_the_page_too() {
         db.list_page_basis(&intro).await.unwrap()[0].state,
         BASIS_STATE_OK
     );
+}
+
+/// In a Space shared with other people, a page that relies on a page outside
+/// it is left to the person: the rewrite would copy that page's text to them.
+#[tokio::test]
+async fn a_shared_page_relying_on_another_space_is_left_to_the_person() {
+    let page_alone = crate::shared_space::Scope::Page("intro-shared".into());
+    let space = crate::shared_space::Scope::Space("team".into());
+    // A share folder nobody else has joined yet counts: they read it later.
+    // A page shared alone takes nothing from a page of its own Space either.
+    for (shared, joined, scope) in [
+        (true, true, &space),
+        (true, false, &space),
+        (true, true, &page_alone),
+        (false, false, &space),
+    ] {
+        let plan = if shared {
+            STEEP_PLAN_NEEDS_YOU
+        } else {
+            STEEP_PLAN_REWRITE
+        };
+        let root = tempfile::tempdir().unwrap();
+        if shared {
+            let settings = crate::shared_space::join_at(
+                &root.path().join("shared-spaces.json"),
+                scope,
+                &root.path().join("team"),
+                "me",
+            )
+            .unwrap();
+            if !joined {
+                let me = crate::shared_space::SpaceMember {
+                    id: settings.member_id,
+                    name: "me".into(),
+                };
+                crate::shared_space::ensure_space_file(
+                    &root.path().join("team"),
+                    scope,
+                    "team",
+                    &me,
+                )
+                .unwrap();
+                let shared = crate::shared_space::spaces_shared_with_others(
+                    &root.path().join("shared-spaces.json"),
+                );
+                assert!(shared.unwrap().is_empty());
+            }
+        }
+        temp_env::async_with_vars([("WENLAN_DATA_DIR", Some(root.path()))], async {
+            let (db, _dir) = test_db().await;
+            lead_changed_under(&db, "intro-shared").await;
+            if scope == &space {
+                db.set_page_workspace("intro-shared", Some("team"))
+                    .await
+                    .unwrap();
+            }
+            let claimed = claim(&db, "intro-shared", &ReadScope::Global, None)
+                .await
+                .unwrap();
+            assert_eq!(claimed.plan, plan, "shared: {shared}");
+            assert_eq!(claimed.bases.is_empty(), shared);
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_page_shared_after_the_claim_refuses_the_commit() {
+    let root = tempfile::tempdir().unwrap();
+    temp_env::async_with_vars([("WENLAN_DATA_DIR", Some(root.path()))], async {
+        let (db, _dir) = test_db().await;
+        lead_changed_under(&db, "intro-shared-later").await;
+        let claim = claim(&db, "intro-shared-later", &ReadScope::Global, None)
+            .await
+            .unwrap();
+        crate::shared_space::join_at(
+            &root.path().join("shared-spaces.json"),
+            &crate::shared_space::Scope::Page("intro-shared-later".into()),
+            &root.path().join("team"),
+            "me",
+        )
+        .unwrap();
+        let refused = commit(
+            &db,
+            claim.token.as_deref().unwrap(),
+            STEEP_ACTION_REWRITE,
+            Some(CITER_V2),
+            &[],
+            None,
+            Some("claude-code"),
+        )
+        .await;
+        assert!(
+            matches!(refused, Err(SteepError::Changed(_))),
+            "{refused:?}"
+        );
+        let after = db.get_page("intro-shared-later").await.unwrap().unwrap();
+        assert_eq!(after.content, CITER_V1, "nothing written");
+    })
+    .await;
 }

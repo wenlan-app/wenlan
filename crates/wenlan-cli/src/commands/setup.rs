@@ -91,7 +91,7 @@ pub enum EnrichmentCommand {
     },
     /// Turn off all model-backed background work without removing providers.
     Disable,
-    /// Steep once now: organize what came in and write new pages from it.
+    /// Steep once now: organize what came in, write new pages from it, and add recaps.
     Run,
 }
 
@@ -409,8 +409,9 @@ pub async fn run_enrichment(
     }
 }
 
-/// `wenlan steep run`: the same full pass the background runs every few
-/// hours, now. Page writing uses the page model from `steep configure`;
+/// `wenlan steep run`: one full pass now. It does more than the background,
+/// which only organizes and writes or updates pages: recaps and decision logs
+/// are written only here. Page writing uses the page model from `steep configure`;
 /// without one nothing is written and the person is told how to choose one.
 async fn run_steep_now(
     client: &WenlanClient,

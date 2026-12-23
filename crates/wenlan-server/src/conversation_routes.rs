@@ -28,7 +28,6 @@ use wenlan_types::conversations::{
 };
 
 use crate::error::ServerError;
-use crate::memory_routes::extract_agent_name;
 use crate::route_registry::{get, TrackedRouter};
 use crate::space_header::SpaceHeader;
 use crate::state::SharedState;
@@ -59,10 +58,11 @@ pub(crate) fn register(router: TrackedRouter<SharedState>) -> TrackedRouter<Shar
         .route("/api/memories/{source_id}/said", get(handle_memory_said))
 }
 
-/// Whether this caller may read the person's words in a conversation: the
-/// app, which sends no agent name. Every AI tool names itself (UX-FIND-1).
+/// Whether this caller may read the person's words in a conversation: only the
+/// person, from the app or a browser Wenlan opened (UX-FIND-1). A caller that
+/// gives no name proves nothing.
 pub(crate) fn may_read_conversation_words(headers: &HeaderMap) -> bool {
-    extract_agent_name(headers, None) == "unknown"
+    crate::memory_routes::caller_is_person(headers)
 }
 
 fn require_person(headers: &HeaderMap) -> Result<(), ServerError> {

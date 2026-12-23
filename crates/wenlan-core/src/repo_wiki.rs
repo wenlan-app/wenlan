@@ -1836,6 +1836,17 @@ fn wiki_file_edits(repo: &Path, tree: &str, folder: &str) -> Vec<WikiFileEdit> {
     edits
 }
 
+/// Whether `dir` holds anything but empty folders, which git does not keep.
+fn holds_a_file(dir: &Path) -> std::io::Result<bool> {
+    for entry in std::fs::read_dir(dir)? {
+        let entry = entry?;
+        if !entry.file_type()?.is_dir() || holds_a_file(&entry.path())? {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
 /// Files the export writes in `folder`, which it rewrites every time.
 fn written_by_export(path: &str, folder: &str) -> bool {
     let Some(rest) = path.strip_prefix(&format!("{folder}/")) else {
@@ -2033,6 +2044,7 @@ struct PrBody<'a> {
     rules: usize,
     /// Every project rule was removed in Wenlan, and this takes them out.
     rules_removed: bool,
+    pages_removed: bool,
     /// `AGENTS.md` is a link, so Wenlan left it and `CLAUDE.md` unchanged.
     agents_linked: bool,
     project_paths: &'a [String],
@@ -2054,6 +2066,7 @@ fn pr_body_for_test(binding: &RepoWikiBinding, fixes: Vec<&RepoDocFix>) -> Strin
         kept: 0,
         rules: 0,
         rules_removed: false,
+        pages_removed: false,
         agents_linked: false,
         project_paths: &[],
         project_adoptions: &[],
@@ -2073,6 +2086,7 @@ fn pr_body(body: PrBody<'_>) -> String {
         kept,
         rules,
         rules_removed,
+        pages_removed,
         agents_linked,
         project_paths,
         project_adoptions,
@@ -2114,6 +2128,13 @@ fn pr_body(body: PrBody<'_>) -> String {
             " Every project rule was removed in Wenlan, so this takes them out of Wenlan's part \
              of `AGENTS.md`; the rest of the file is unchanged.",
         );
+    }
+    if pages_removed {
+        out.push_str(&format!(
+            " No page of Wenlan's belongs in this repository any more, so this takes them out \
+             of `{}/`.",
+            binding.folder
+        ));
     }
     if !project_paths.is_empty() {
         out.push_str("\n\nProject rules are updated in ");
@@ -2502,12 +2523,22 @@ fn publish_inner(
         })
     };
     let all_rules_removed = rules_known && !rules_given;
+    // The same for the pages: none is left that may go in (archived, moved to
+    // another Space, or resting on notes now), so the ones this Wenlan put
+    // there go out. A page that only waits for its code stays.
+    let all_pages_removed = input.pages.is_empty() && (pushed_before || binding.take_over);
+    let holds_our_pages = |tree: &str| {
+        tree_file(&repo, tree, &format!("{folder}/{BUNDLE_MARKER}"))
+            .and_then(|marker| serde_json::from_str::<serde_json::Value>(&marker).ok())
+            .is_some_and(|marker| marker["files"].as_array().is_some_and(|f| !f.is_empty()))
+            && tree_file(&repo, tree, "AGENTS.md").is_some_and(|text| ours(&text))
+    };
     let slug = github_slug(&remote);
     // The open wiki pull request, asked only when its rules matter. With
     // `gh` it is the open pull request GitHub names; without it, a wiki
     // branch the default branch has not taken in yet.
     let mut open_pr: Option<String> = None;
-    let branch_open = (all_rules_removed || !rules_known)
+    let branch_open = (all_rules_removed || !rules_known || all_pages_removed)
         && tree_exists(&repo, &branch_tree)
         && match (input.gh.as_ref(), slug.as_ref()) {
             (Some(gh), Some(slug)) => match open_pull_request(gh, &input.worktree, slug) {
@@ -2525,6 +2556,9 @@ fn publish_inner(
         };
     let rules_on_branch = all_rules_removed && branch_open && holds_our_rules(&branch_tree);
     let rules_to_take_out = all_rules_removed && (holds_our_rules(&base_tree) || rules_on_branch);
+    let pages_on_branch = all_pages_removed && branch_open && holds_our_pages(&branch_tree);
+    let pages_on_base = all_pages_removed && holds_our_pages(&base_tree);
+    let pages_to_take_out = pages_on_base || pages_on_branch;
     // Rules unread: the block keeps the ones it holds now, in the open pull
     // request when that is ours, else on the default branch.
     let rules = match input.rules {
@@ -2540,7 +2574,7 @@ fn publish_inner(
                 .unwrap_or_default()
         }
     };
-    if nothing_new && !rules_to_take_out && project.is_none() {
+    if nothing_new && !rules_to_take_out && !pages_to_take_out && project.is_none() {
         return Ok(nothing(result(
             RepoWikiPublishStatus::NothingToPublish,
             0,
@@ -2660,12 +2694,13 @@ fn publish_inner(
                 .flat_map(|files| files.keys().cloned()),
         )?;
         let holds_wiki = !ready.is_empty()
-            || tree_blob(
-                &repo,
-                &revision,
-                &format!("{folder}/{}", crate::repo_wiki_ci::CODE_FILE),
-            )
-            .is_some();
+            || !pages_on_base
+                && tree_blob(
+                    &repo,
+                    &revision,
+                    &format!("{folder}/{}", crate::repo_wiki_ci::CODE_FILE),
+                )
+                .is_some();
         let plan = observed.plan(
             &staged?,
             holds_wiki.then_some(folder.as_str()),
@@ -2683,6 +2718,7 @@ fn publish_inner(
         && !open_fix
         && !rules_given
         && !rules_to_take_out
+        && !pages_to_take_out
         && !project_plan
             .as_ref()
             .is_some_and(|(_, plan)| plan.changes())
@@ -2707,7 +2743,7 @@ fn publish_inner(
             page
         })
         .collect();
-    let export = !pages.is_empty();
+    let export = !pages.is_empty() || pages_on_base;
     if export {
         let target = input.worktree.join(&folder);
         let target_existed = target.exists();
@@ -2768,6 +2804,33 @@ fn publish_inner(
             &kept_files,
         )?;
     }
+    // No page is left, nor one somebody edited: the folder goes too, but for
+    // files a person wrote, which the marker does not list. Beside those the
+    // marker stays, listing nothing, so a later page can be published here.
+    let clear_folder = pages_on_base && kept_edits.is_empty();
+    if clear_folder {
+        let target = input.worktree.join(&folder);
+        let marker = std::fs::read_to_string(target.join(BUNDLE_MARKER))?;
+        let mut listed: serde_json::Value = serde_json::from_str(&marker)?;
+        for name in ["index.md", "README.md"] {
+            if listed["files"]
+                .as_array()
+                .is_some_and(|files| files.iter().any(|file| file == name))
+            {
+                std::fs::remove_file(target.join(name))?;
+            }
+        }
+        std::fs::remove_file(target.join(crate::repo_wiki_ci::CODE_FILE))?;
+        std::fs::remove_file(target.join(BUNDLE_MARKER))?;
+        if holds_a_file(&target)? {
+            listed["files"] = serde_json::json!([]);
+            listed["digests"] = serde_json::json!({});
+            std::fs::write(
+                target.join(BUNDLE_MARKER),
+                serde_json::to_vec_pretty(&listed)?,
+            )?;
+        }
+    }
 
     // Doc fixes, against the default branch. One whose old text is gone was
     // merged or overtaken; one in a file people changed on the wiki branch
@@ -2803,12 +2866,11 @@ fn publish_inner(
     // The rules go into `AGENTS.md` with or without pages. The block points
     // at the wiki folder only when the repository holds one: written now, or
     // merged earlier and still on the default branch.
-    let holds_wiki = export
-        || input
-            .worktree
-            .join(&folder)
-            .join(crate::repo_wiki_ci::CODE_FILE)
-            .is_file();
+    let holds_wiki = input
+        .worktree
+        .join(&folder)
+        .join(crate::repo_wiki_ci::CODE_FILE)
+        .is_file();
     let writes_block = export || rules_given || rules_to_take_out;
     let agents_linked = project.is_none() && is_link(&input.worktree.join("AGENTS.md"));
     if writes_block && project.is_none() {
@@ -2819,7 +2881,7 @@ fn publish_inner(
             &input.publisher,
         )?;
     }
-    if export {
+    if export && !clear_folder {
         maintain_gitattributes(&input.worktree, &folder)?;
     }
     crate::repo_wiki_github::maintain_workflow(
@@ -2849,7 +2911,7 @@ fn publish_inner(
         .map_err(|error| WenlanError::Generic(format!("git diff: {error}")))?
         .success()
         || only_bookkeeping_changed(&input.worktree, &folder);
-    if unchanged && !rules_on_branch {
+    if unchanged && !rules_on_branch && !pages_on_branch {
         return Ok(settled(result(
             RepoWikiPublishStatus::NoChanges,
             page_count,
@@ -2858,8 +2920,8 @@ fn publish_inner(
             None,
         )));
     }
-    // The open pull request still carries rules that are all taken away, and
-    // nothing else is left to change: it is closed, never left empty.
+    // The open pull request still carries rules or pages that are all taken
+    // away, and nothing else is left to change: it is closed, never left empty.
     if unchanged {
         if let (Some(gh), Some(slug), Some(url)) = (input.gh.as_ref(), slug.as_ref(), &open_pr) {
             let mut command = Command::new(gh);
@@ -2870,7 +2932,11 @@ fn publish_inner(
                 "--repo",
                 slug,
                 "--comment",
-                "Wenlan: every rule was removed, nothing left to change.",
+                if pages_on_branch {
+                    "Wenlan: every page was removed, nothing left to change."
+                } else {
+                    "Wenlan: every rule was removed, nothing left to change."
+                },
                 "--delete-branch",
             ]);
             match run(command, "gh pr close") {
@@ -2984,6 +3050,7 @@ fn publish_inner(
             0
         },
         rules_removed: rules_to_take_out && !unchanged && !agents_linked,
+        pages_removed: pages_on_base && !unchanged,
         agents_linked: agents_linked && writes_block,
         project_paths: &project_paths,
         project_adoptions: project_plan

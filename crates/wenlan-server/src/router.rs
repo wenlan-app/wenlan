@@ -141,6 +141,10 @@ pub fn build_router_with_shutdown(state: SharedState, shutdown: ShutdownHandle) 
             state.clone(),
             crate::team_actor::guard_private_memory,
         ))
+        .route_layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            crate::space_header::guard_space_id,
+        ))
         // The person marker counts only next to the person key; the key
         // itself never reaches a handler.
         .layer(axum::middleware::from_fn(crate::person_key::gate))

@@ -14,6 +14,7 @@ const MAX_ERROR_RESPONSE_BYTES: usize = 64 * 1024;
 /// Mirrors the daemon's `X-Wenlan-Space` constant (daemon dual-reads the legacy x-origin-space).
 /// HTTP normalises to lowercase.
 const SPACE_HEADER: &str = "x-wenlan-space";
+const SPACE_ID_HEADER: &str = "x-wenlan-space-id";
 
 #[cfg(feature = "in-process-test")]
 type InProcessTransport = Arc<
@@ -435,6 +436,9 @@ impl WenlanClient {
         }
         if let Some(space) = crate::lock_state::locked_space() {
             req = req.header(SPACE_HEADER, space);
+            if let Some(id) = crate::lock_state::locked_space_id() {
+                req = req.header(SPACE_ID_HEADER, id);
+            }
         }
         req
     }
@@ -784,11 +788,13 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
     {
         return Some(reason);
     }
-    // The fixed refusals of deciding a held memory hold no submitted text.
+    // The fixed refusals of deciding a held memory, and of saving a link, hold
+    // no submitted text.
     if matches!(
         reason.as_str(),
         "This memory changed. Ask again to see the current versions."
             | "A tool's rule file needs review first. Review it in Rules, then confirm this preference again."
+            | "This link is already saved outside the Space this connection is limited to. Nothing was saved or changed. Tell the person"
     ) {
         return Some(reason);
     }
@@ -871,6 +877,7 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
             | "page_space_not_movable"
             | "page_space_unknown"
             | "unknown Space"
+            | "web_access_space_gone"
             | "page_space_needs_global_scope"
             | "look_refused"
             | "rule_save_refused"
@@ -1148,6 +1155,7 @@ mod tests {
         // Share ENV_LOCK with lock_state::tests to prevent env var races.
         let _guard = crate::lock_state::ENV_LOCK.blocking_lock();
         std::env::set_var("WENLAN_SPACE", "career");
+        std::env::set_var("WENLAN_SPACE_ID", "id-1");
         crate::lock_state::init_from_env();
 
         let client = Client::new();
@@ -1156,8 +1164,10 @@ mod tests {
         let req = builder.build().unwrap();
         let header = req.headers().get(SPACE_HEADER).unwrap();
         assert_eq!(header.to_str().unwrap(), "career");
+        assert_eq!(req.headers().get(SPACE_ID_HEADER).unwrap(), "id-1");
 
         // Clean up.
+        std::env::remove_var("WENLAN_SPACE_ID");
         std::env::remove_var("WENLAN_SPACE");
         crate::lock_state::init_from_env();
     }

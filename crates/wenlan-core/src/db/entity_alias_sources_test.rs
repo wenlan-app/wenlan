@@ -302,7 +302,9 @@ async fn ux_graph_9_ambient_lane_does_not_double_claim_an_auto_alias() {
         .await
         .unwrap();
     let near = NEAR.to_lowercase();
-    db.add_auto_alias(&other, &near, "concept").await.unwrap();
+    db.add_auto_alias(&other, &near, "concept", None)
+        .await
+        .unwrap();
     assert_eq!(
         db.entity_alias_source(&other, NEAR).await.unwrap(),
         Some(source::AUTO.to_string())
@@ -365,7 +367,7 @@ async fn ux_graph_9_merge_keeps_auto_aliases_auto_and_the_merged_name_exact() {
         .store_entity("Slithy Tove Burrow", "concept", None, Some("test"), None)
         .await
         .unwrap();
-    db.add_auto_alias(&loser, "borogove nest", "concept")
+    db.add_auto_alias(&loser, "borogove nest", "concept", None)
         .await
         .unwrap();
     // A stray auto row for the loser's own name, so the merge has to clear it.
@@ -489,7 +491,7 @@ async fn ux_graph_9_merge_never_reattaches_a_name_detached_from_the_canonical() 
         .store_entity("Slithy Tove Burrow", "concept", None, Some("test"), None)
         .await
         .unwrap();
-    db.add_auto_alias(&loser, "borogove nest", "concept")
+    db.add_auto_alias(&loser, "borogove nest", "concept", None)
         .await
         .unwrap();
     db.add_entity_alias("mome rath", &loser, "auto")
@@ -624,4 +626,30 @@ async fn ux_graph_9_minhash_never_merges_a_detached_name_back() {
         assert!(!aliases_of(&db, &topic_id).await.contains(&near));
     })
     .await;
+}
+
+/// A name used in another Space still finds the topic, but is not written on
+/// it, where that topic's Space would read it. The same Space's name is.
+#[tokio::test]
+async fn a_name_from_another_space_is_not_written_on_the_topic() {
+    for (mention_space, stored) in [("personal", false), ("work", true)] {
+        let (db, _dir) = test_db().await;
+        let (topic_id, _) = db
+            .resolve_or_create_entity(TOPIC, "project", Some("work"), Some("test"), None)
+            .await
+            .unwrap();
+        assert_pair_merges_by_vector(&db, &topic_id).await;
+        let (resolved, created) = db
+            .resolve_or_create_entity(NEAR, "project", Some(mention_space), Some("test"), None)
+            .await
+            .unwrap();
+        assert_eq!((resolved.as_str(), created), (topic_id.as_str(), false));
+        assert_eq!(
+            aliases_of(&db, &topic_id)
+                .await
+                .contains(&NEAR.to_lowercase()),
+            stored,
+            "{mention_space}"
+        );
+    }
 }

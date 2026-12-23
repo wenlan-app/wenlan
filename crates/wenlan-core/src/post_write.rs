@@ -21,6 +21,7 @@ mod page_removal;
 mod page_revision;
 mod page_update;
 
+pub(crate) use self::entity_graph::add_observation_from;
 pub use self::entity_graph::{
     add_observation, create_entity, create_relation, create_relation_with_span,
 };

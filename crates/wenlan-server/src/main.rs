@@ -944,6 +944,11 @@ async fn run_daemon(startup_repair_claim: Option<StartupRepairClaim>) -> anyhow:
                 let supervisor = std::sync::Arc::new(
                     wenlan_remote_link::supervisor::RemoteLinkSupervisor::new(config),
                 );
+                wenlan_server::remote_link_routes::bind_web_access_space(
+                    &supervisor,
+                    server_state.db.as_deref(),
+                )
+                .await;
                 if let Err(_error) = supervisor.start_from_saved_profile().await {
                     tracing::warn!("remote link did not resume from its saved profile");
                 }

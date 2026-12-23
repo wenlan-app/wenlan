@@ -1881,6 +1881,9 @@ export interface TeamMember {
   /** How they sign in. Left out for someone who has only a key, and by an
    *  older server. */
   sign_in?: TeamMemberSignIn | null;
+  /** Everything open to the whole team, besides `spaces`. Left out for
+   *  someone without it, and by an older server. */
+  library_access?: TeamAccess | null;
 }
 
 /** How a member signs in, as the owner sees it: never a whole email. */

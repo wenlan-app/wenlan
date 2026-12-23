@@ -479,6 +479,14 @@ fn parse_cli() -> anyhow::Result<Option<Cli>> {
     ))
 }
 
+/// The one Space `WENLAN_SPACE` limits this terminal to.
+fn strict_space() -> Option<String> {
+    std::env::var("WENLAN_SPACE")
+        .ok()
+        .map(|space| space.trim().to_string())
+        .filter(|space| !space.is_empty())
+}
+
 fn main() -> anyhow::Result<ExitCode> {
     // Debug clap derive builders nest and grow with every subcommand
     // (measured 2026-11 on macOS debug: Commands::augment_subcommands 446 KB,
@@ -1022,9 +1030,20 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         let strict_space = std::env::var("WENLAN_SPACE").ok();
         effective_cli_space =
             resolve_native_read_space(strict_space.as_deref(), cli.space.as_deref(), false)?;
+        // `sources save` names a `--space` in its request, so that only
+        // `WENLAN_SPACE` limits what it may replace.
+        let save_with_space_flag = strict_space.is_none_or(|space| space.trim().is_empty())
+            && matches!(
+                &cli.command,
+                Commands::Sources {
+                    command: commands::ingest::SourcesCommand::Save { .. }
+                }
+            );
         client::WenlanClient::from_env_with_context(
             agent_name.as_deref(),
-            effective_cli_space.as_deref(),
+            effective_cli_space
+                .as_deref()
+                .filter(|_| !save_with_space_flag),
         )?
         .with_session(session.clone())?
         .with_recovery(recovery_enabled)
@@ -1046,7 +1065,20 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
         if !team_rules && (cli.space.is_some() || cli.all_spaces) {
             anyhow::bail!("--space/--all-spaces are not supported by this command");
         }
-        base_client
+        match (strict_space(), &cli.command) {
+            // These read rules, skills and pages of every Space at once.
+            (Some(_), Commands::Activity { .. } | Commands::Undo { .. }) => anyhow::bail!(
+                "WENLAN_SPACE limits this terminal to one Space. Run `wenlan activity` and `wenlan undo` without WENLAN_SPACE."
+            ),
+            // The daemon holds these requests to the Space they carry.
+            (
+                Some(space),
+                Commands::Curate { .. } | Commands::Entities { .. } | Commands::Pages { .. },
+            ) => client::WenlanClient::from_env_with_context(agent_name.as_deref(), Some(&space))?
+                .with_session(session.clone())?
+                .with_recovery(recovery_enabled),
+            _ => base_client,
+        }
     };
     if matches!(
         &cli.command,
@@ -1329,7 +1361,9 @@ async fn dispatch(cli: Cli) -> anyhow::Result<ExitCode> {
             commands::curate::run(&client, format, cli.quiet, action).await?
         }
         Commands::Agents { cmd } => commands::agents::run(&client, format, cli.quiet, cmd).await?,
-        Commands::Spaces { cmd } => commands::space::run(&client, format, cli.quiet, cmd).await?,
+        Commands::Spaces { cmd } => {
+            commands::space::run(&client, format, cli.quiet, strict_space().as_deref(), cmd).await?
+        }
         Commands::Team { cmd } => commands::team::run(&client, format, cli.quiet, cmd).await?,
         Commands::Login(args) => commands::login::run(args, cli.quiet).await?,
         Commands::Outbox { command } => {

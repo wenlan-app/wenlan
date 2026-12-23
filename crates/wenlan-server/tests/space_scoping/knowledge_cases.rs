@@ -239,16 +239,16 @@ pub async fn detail_and_relation_endpoints_are_scoped() {
     let work = seed_entity(&fixture, "Work anchor", Some("work")).await;
     let work_peer = seed_entity(&fixture, "Work peer", Some("work")).await;
     let personal = seed_entity(&fixture, "Personal peer", Some("personal")).await;
-    fixture
-        .db
-        .create_relation(&work, &work_peer, "related_to", None, None, None, None)
-        .await
-        .unwrap();
-    fixture
-        .db
-        .create_relation(&work, &personal, "related_to", None, None, None, None)
-        .await
-        .unwrap();
+    // A limited caller sees a relation only through a memory of its Space.
+    let source = "mem_scope_relation";
+    fixture.seed_wave_1_memory(source, Some("work"), 1).await;
+    for to in [&work_peer, &personal] {
+        fixture
+            .db
+            .create_relation(&work, to, "related_to", None, None, None, Some(source))
+            .await
+            .unwrap();
+    }
     // G6 Stage 1.2 wire-visible id swap (spec Trap 2): the wire `id` is now
     // the active edge's content-addressed edge_id, not the `relations` row
     // uuid `create_relation` returns.

@@ -2095,3 +2095,59 @@ async fn a_line_added_between_rows_that_were_apart_is_only_a_move() {
     );
     assert_eq!(brief_code_basis_pending(&db, SPACE).await.unwrap(), Some(0));
 }
+
+// ---------------------------------------------------------------------------
+// What a repository may take
+// ---------------------------------------------------------------------------
+
+/// Deleting the note a page was written from takes it off the page's list of
+/// sources, not its words out of the text: the page never goes into the
+/// repository, also after the `source_removed` mark is gone.
+#[tokio::test]
+async fn a_page_written_from_a_deleted_note_stays_out_of_the_repository() {
+    let (db, _dir) = test_db().await;
+    let repo = Repo::new();
+    repo.write("lib.rs", &numbered(4));
+    db.conn
+        .lock()
+        .await
+        .execute(
+            "INSERT INTO memories (id, content, source, source_id, title, chunk_index, last_modified, chunk_type)
+             VALUES ('row-m1', 'The yearly fee is nine hundred.', 'memory', 'm1', 'Fee', 0, 1, 'text')",
+            (),
+        )
+        .await
+        .unwrap();
+    db.insert_page_with_kind(
+        "notes",
+        "Notes",
+        None,
+        "The yearly fee is nine hundred.",
+        None,
+        Some(SPACE),
+        &["m1"],
+        T0,
+        "authored",
+        "confirmed",
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+    page(&db, "code", "Code", SPACE).await;
+    for id in ["notes", "code"] {
+        rely(&db, id, &[repo.input("lib.rs", 1, 2)]).await;
+    }
+    db.delete_by_source_id("memory", "m1").await.unwrap();
+    let notes = db.get_page("notes").await.unwrap().unwrap();
+    assert!(notes.source_memory_ids.is_empty(), "{notes:?}");
+
+    // Marked, then with the mark cleared the way a saved edit clears it.
+    for mark in [Some("source_removed"), None] {
+        let notes = db.get_page("notes").await.unwrap().unwrap();
+        assert_eq!(notes.stale_reason.as_deref(), mark);
+        let bases = db.repository_code_bases().await.unwrap();
+        assert_eq!(bases.keys().collect::<Vec<_>>(), ["code"], "mark {mark:?}");
+        db.clear_page_staleness("notes").await.unwrap();
+    }
+}

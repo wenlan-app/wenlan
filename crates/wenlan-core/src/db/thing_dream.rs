@@ -118,6 +118,30 @@ impl DreamEntry {
     }
 }
 
+/// The Space each of `ids` is filed in, for the memories that still exist.
+pub(super) async fn memory_spaces(
+    conn: &libsql::Connection,
+    ids: &[String],
+) -> Result<HashMap<String, Option<String>>, WenlanError> {
+    let mut rows = conn
+        .query(
+            "SELECT source_id, space FROM memories
+              WHERE source = 'memory' AND chunk_index = 0
+                AND source_id IN (SELECT value FROM json_each(?1))",
+            libsql::params![serde_json::to_string(ids)?],
+        )
+        .await
+        .map_err(db_err("memory spaces"))?;
+    let mut spaces = HashMap::new();
+    while let Some(row) = rows.next().await.map_err(db_err("memory spaces row"))? {
+        spaces.insert(
+            row.get::<String>(0).unwrap_or_default(),
+            row.get::<Option<String>>(1).unwrap_or(None),
+        );
+    }
+    Ok(spaces)
+}
+
 impl MemoryDB {
     /// Migration 156: the two history operations and `dreamed_at`. A crash
     /// before the version bump replays cleanly: the column is added only
@@ -752,13 +776,20 @@ impl MemoryDB {
         scope: &ReadScope,
     ) -> Result<Option<ThingDream>, WenlanError> {
         let nights = self.dream_nights(thing_id).await?;
-        let Some((_, _, night)) = nights
+        let Some((_, _, mut night)) = nights
             .into_iter()
             .rev()
             .find(|(_, undone, night)| !undone && night.entry.is_night())
         else {
             return Ok(None);
         };
+        // A limited caller counts only the points in its own Space.
+        if !matches!(scope, ReadScope::Global) {
+            self.retain_memories_in_scope(&mut night.entry.decided, scope)
+                .await?;
+            self.retain_memories_in_scope(&mut night.entry.open, scope)
+                .await?;
+        }
         let conclusion = if night.entry.conclusion.is_empty() {
             Vec::new()
         } else {
@@ -792,6 +823,22 @@ impl MemoryDB {
                 .collect(),
             conclusion,
         }))
+    }
+
+    /// Keep only the ids of memories filed in `scope`.
+    async fn retain_memories_in_scope(
+        &self,
+        ids: &mut Vec<String>,
+        scope: &ReadScope,
+    ) -> Result<(), WenlanError> {
+        let conn = self.conn.lock().await;
+        let spaces = memory_spaces(&conn, ids).await?;
+        ids.retain(|id| {
+            spaces
+                .get(id)
+                .is_some_and(|space| scope.matches(space.as_deref()))
+        });
+        Ok(())
     }
 
     /// Put the conclusion on the night `seq` that [`Self::record_dream`]
@@ -891,7 +938,7 @@ impl MemoryDB {
             for id in &tidy.replaced {
                 let mut rows = conn
                     .query(
-                        "SELECT content FROM memories
+                        "SELECT content, space FROM memories
                           WHERE source = 'memory' AND source_id = ?1 AND chunk_index = 0
                             AND supersede_mode = 'evicted'",
                         libsql::params![id.as_str()],
@@ -899,7 +946,9 @@ impl MemoryDB {
                     .await
                     .map_err(db_err("tidy said"))?;
                 if let Some(row) = rows.next().await.map_err(db_err("tidy said row"))? {
-                    tidy.said.push(row.get::<String>(0).unwrap_or_default());
+                    if scope.matches(row.get::<Option<String>>(1).unwrap_or(None).as_deref()) {
+                        tidy.said.push(row.get::<String>(0).unwrap_or_default());
+                    }
                 }
             }
         }
@@ -908,8 +957,13 @@ impl MemoryDB {
 
     /// What a thing's nights tidied that can still be taken back one at a
     /// time (UX-GRAPH-7): nights not taken back, whose hidden rows are still
-    /// hidden, newest first, with the text that was there.
-    pub async fn thing_tidies(&self, thing_id: &str) -> Result<Vec<ThingTidy>, WenlanError> {
+    /// hidden, newest first, with the text that was there. Texts, and tidies
+    /// kept, of a memory outside `scope` are left out.
+    pub async fn thing_tidies(
+        &self,
+        thing_id: &str,
+        scope: &ReadScope,
+    ) -> Result<Vec<ThingTidy>, WenlanError> {
         let nights = self.dream_nights(thing_id).await?;
         let conn = self.conn.lock().await;
         let mut out = Vec::new();
@@ -924,7 +978,7 @@ impl MemoryDB {
                 }
                 let mut rows = conn
                     .query(
-                        "SELECT 1 FROM memories
+                        "SELECT space FROM memories
                           WHERE source = 'memory' AND source_id = ?1 AND chunk_index = 0
                             AND COALESCE(supersede_mode, '') <> 'evicted'",
                         libsql::params![new.as_str()],
@@ -935,7 +989,9 @@ impl MemoryDB {
                     .next()
                     .await
                     .map_err(db_err("tidy stands row"))?
-                    .is_some();
+                    .is_some_and(|row| {
+                        scope.matches(row.get::<Option<String>>(0).unwrap_or(None).as_deref())
+                    });
                 drop(rows);
                 if !standing {
                     continue;
@@ -948,14 +1004,21 @@ impl MemoryDB {
                 for id in old {
                     let mut rows = conn
                         .query(
-                            "SELECT content FROM memories
+                            "SELECT content, space FROM memories
                               WHERE source = 'memory' AND source_id = ?1 AND chunk_index = 0
                                 AND supersede_mode = 'evicted'",
                             libsql::params![id.as_str()],
                         )
                         .await
                         .map_err(db_err("tidy hidden"))?;
-                    if let Some(row) = rows.next().await.map_err(db_err("tidy hidden row"))? {
+                    if let Some(row) = rows
+                        .next()
+                        .await
+                        .map_err(db_err("tidy hidden row"))?
+                        .filter(|row| {
+                            scope.matches(row.get::<Option<String>>(1).unwrap_or(None).as_deref())
+                        })
+                    {
                         replaced.push(ThingReplaced {
                             source_id: id,
                             text: row.get::<String>(0).unwrap_or_default(),
