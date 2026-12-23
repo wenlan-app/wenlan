@@ -58,6 +58,8 @@ interface SidebarProps {
   readonly switcher?: (compact: boolean) => React.ReactNode;
   readonly newSidebar?: boolean;
   readonly onCreatePage?: () => void;
+  /** Why New page is off right now; it also shows on the button. */
+  readonly createUnavailable?: string;
   readonly onOpenAbout?: () => void;
   readonly onOpenSearch?: (trigger: HTMLButtonElement) => void;
   readonly searchOpen?: boolean;
@@ -162,6 +164,7 @@ export default function Sidebar({
   switcher,
   newSidebar = false,
   onCreatePage,
+  createUnavailable,
   onOpenAbout,
   onOpenSearch,
   searchOpen = false,
@@ -291,7 +294,7 @@ export default function Sidebar({
       >
         {useNewSidebar ? <div className={`notes-new-sidebar-place${compact ? " notes-new-sidebar-place--compact" : ""}`}>
           {switcher?.(compact)}
-          <button aria-label={t("sidebar.newNote")} className="notes-new-sidebar-create" disabled={!onCreatePage || blocked} onClick={closeAfterNavigation(onCreatePage, closeOverlay)} title={t("sidebar.newNote")} type="button"><Plus aria-hidden="true" size={20} /></button>
+          <button aria-label={t("sidebar.newNote")} className="notes-new-sidebar-create" disabled={!onCreatePage || blocked || !!createUnavailable} onClick={closeAfterNavigation(onCreatePage, closeOverlay)} title={createUnavailable ?? t("sidebar.newNote")} type="button"><Plus aria-hidden="true" size={20} /></button>
         </div> : !web && switcher?.(compact)}
         {onOpenSearch && (
           <div className={`notes-sidebar-search${compact ? " notes-sidebar-search--compact" : ""}${useNewSidebar ? " notes-sidebar-search--new" : ""}`}>

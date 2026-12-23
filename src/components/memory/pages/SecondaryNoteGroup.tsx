@@ -36,8 +36,10 @@ interface Props {
   onFocus: () => void;
   onNavigationIntent: () => void;
   onNavigate: (view: View) => void;
-  /** The draft a New page starts, or null when the current side refuses one. */
-  onNewPage: () => NoteView | null;
+  /** The draft a New page starts from the page in focus, or null when the current side refuses one. */
+  onNewPage: (focus: NoteView) => NoteView | null;
+  /** Why New page is off right now. */
+  createUnavailable?: string;
   onOpenNote: (view: NoteView) => void;
   onMove: (tab: PageTab, commit: () => boolean, beforeKey?: string | null) => Promise<boolean>;
   onPageDeleted?: (pageId: string) => void;
@@ -48,7 +50,7 @@ interface Props {
 }
 
 /** An independent editor owner; moving its portal never recreates its draft. */
-export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(function SecondaryNoteGroup({ host, onPresenceChange, onFocus, onNavigationIntent, onNavigate, onNewPage, onOpenNote, onMove, onPageDeleted, movingNote = false, allocateDraftSession, readingPositions, selections: sharedSelections }, ref) {
+export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(function SecondaryNoteGroup({ host, onPresenceChange, onFocus, onNavigationIntent, onNavigate, onNewPage, createUnavailable, onOpenNote, onMove, onPageDeleted, movingNote = false, allocateDraftSession, readingPositions, selections: sharedSelections }, ref) {
   const { t } = useTranslation();
   const exampleWiki = useExampleWikiActive();
   const teamAccess = useTeamAccess();
@@ -264,8 +266,8 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
         tabs={tabs} activeKey={tabs.find(tab => matchesNote(tab, view))?.key} contentId="wiki-secondary-note-content"
         groupId="secondary" tabListLabel={t("pages.groups.right")} moveLabel={t("pages.groups.moveToCentral")}
         onMoveToOtherGroup={tab => { if (!movingNote) void transfer(tab); }} onSelect={tab => { if (!movingNote) void open(tab.view); }} onClose={tab => void close(tab)}
-        createDisabled={scopeBlocked(scope)}
-        onCreate={exampleWiki || readOnlyMember ? undefined : () => { const next = !movingNote && onNewPage(); if (next) void open(next); }} />}>
+        createDisabled={scopeBlocked(scope)} createUnavailable={createUnavailable}
+        onCreate={exampleWiki || readOnlyMember ? undefined : () => { const next = !movingNote && onNewPage(view); if (next) void open(next); }} />}>
         {view.kind === "page" ? <PageDetail onRegisterArchive={registerArchive} pageId={view.pageId} projectionIssue={view.projectionIssue}
           onDeleted={pageId => onPageDeleted ? onPageDeleted(pageId) : removePage(pageId)}
           onProjectionResolved={() => replace({ ...view, projectionIssue: undefined })}

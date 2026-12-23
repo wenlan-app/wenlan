@@ -230,6 +230,7 @@ vi.mock("./Sidebar", () => ({
     onNavigateSettings?: () => void;
     onNavigateSpaces?: (create: boolean) => void;
     onCreatePage?: () => void;
+    createUnavailable?: string;
     onOpenSearch?: (trigger: HTMLButtonElement) => void;
     onRequestClose?: () => void;
     searchDisabled?: boolean;
@@ -258,7 +259,7 @@ vi.mock("./Sidebar", () => ({
       </button>
       <ActivityStatus onOpenActivity={props.onNavigateActivity ?? (() => {})} current={props.activityCurrent} />
       <button type="button" onClick={props.onNavigateHome}>Open home</button>
-      <button type="button" onClick={props.onCreatePage}>Sidebar new page</button>
+      <button type="button" disabled={!!props.createUnavailable} title={props.createUnavailable} onClick={props.onCreatePage}>Sidebar new page</button>
       <button type="button" onClick={props.onNavigatePages}>Open wiki</button>
       <button type="button" onClick={props.onNavigateSettings}>Open settings</button>
       <button type="button" onClick={props.onNavigateGraph}>Open graph</button>
@@ -1550,15 +1551,18 @@ describe("Main search", () => {
     expect(await screen.findByTestId("page-draft-editor")).toHaveAttribute("data-space", "Work");
   });
 
-  it("tells an owner to share a Space when their team has none", async () => {
+  it("turns New page off and tells an owner to share a Space when their team has none", async () => {
     localStorage.setItem("wenlan-experiment-new-sidebar", "on");
     const team = { key: "hosted", hosted: true, shares: [] } as unknown as NonNullable<import("./team/scope").ScopeState["team"]>;
     testScope.value = { teams: [team], team, setScope: vi.fn(), teamSpaces: new Set(), inScope: () => false, teamWritable: [] };
     const error = vi.spyOn(toast, "error");
     const user = userEvent.setup();
     renderMain();
-    await user.click(screen.getByRole("button", { name: "Sidebar new page" }));
-    expect(error).toHaveBeenCalledWith("This team has no Space yet. Share one of your Spaces with the team first.");
+    const button = screen.getByRole("button", { name: "Sidebar new page" });
+    expect(button).toBeDisabled();
+    expect(button).toHaveAttribute("title", "This team has no Space yet. Share one of your Spaces with the team first.");
+    await user.click(button);
+    expect(error).not.toHaveBeenCalled();
     expect(screen.queryByTestId("page-draft-editor")).not.toBeInTheDocument();
     error.mockRestore();
   });
