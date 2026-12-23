@@ -18,8 +18,7 @@ vi.setSystemTime(new Date(2026, 5, 15, 12, 0, 0));
 const NOW = Math.floor(Date.now() / 1000);
 const aiEdit = (version: number, over: Partial<PageHistoryItem> = {}): PageHistoryItem => ({ kind: "ai_edit", at: NOW - 100 + version, version, edited_by: "agent_refresh", agent: "codex", changed_sentences: 1, ...over });
 const ownEdit: PageHistoryItem = { kind: "person_edit", at: NOW - 97, version: 3, edited_by: "manual_edit", agent: "", changed_sentences: 1 };
-// Each history starts with the page's first version, which is never a change.
-const revisions = (history: PageHistoryItem[]) => ({ page_id: "p", current_version: history[0].version ?? 0, user_edited: false, entries: [], history: [...history, { kind: "ai_edit" as const, at: 1, version: 0, edited_by: "create", changed_sentences: 1 }] });
+const revisions = (history: PageHistoryItem[]) => ({ page_id: "p", current_version: history[0].version ?? 0, user_edited: false, entries: [], history });
 let client: QueryClient;
 const line = (history: PageHistoryItem[], version = history[0].version ?? 0, since?: number) => (
   <QueryClientProvider client={client}>
@@ -80,7 +79,7 @@ describe("PageChangedLine", () => {
   it("compares the change with the version just before it", async () => {
     const { getPageRevisions } = await import("../../../lib/tauri");
     const texts = [aiEdit(4, { text: "One. Two. Three. Four." }), aiEdit(3, { text: "One. Two. Three." }), aiEdit(2, { text: "One. Two." })];
-    vi.mocked(getPageRevisions).mockResolvedValueOnce({ page_id: "p", current_version: 4, user_edited: false, entries: [], history: [...texts, { kind: "ai_edit" as const, at: 1, version: 0, edited_by: "create", changed_sentences: 1 }] });
+    vi.mocked(getPageRevisions).mockResolvedValueOnce({ page_id: "p", current_version: 4, user_edited: false, entries: [], history: texts });
     render(line([aiEdit(4), aiEdit(3), aiEdit(2)]));
     await userEvent.setup().click(screen.getByRole("button", { name: "See what changed" }));
     const text = await screen.findByTestId("history-change-text");

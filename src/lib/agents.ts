@@ -115,7 +115,7 @@ function prettifySlug(slug: string): string {
     .join(" ");
 }
 
-const SESSION_ID_TAIL = /[:\s_-]*[0-9a-f]{8}(?:[-_ ][0-9a-f]{4}){3}[-_ ][0-9a-f]{12}$/iu;
+export const SESSION_ID_TAIL = /[:\s_-]*[0-9a-f]{8}(?:[-_ ][0-9a-f]{4}){3}[-_ ][0-9a-f]{12}$/iu;
 
 /**
  * Names the daemon records when a request named no tool: the bare `wenlan`

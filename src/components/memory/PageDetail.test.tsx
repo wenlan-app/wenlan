@@ -1821,7 +1821,7 @@ describe("new sidebar page change line", () => {
   const editedAt = Math.floor(Date.now() / 1000) - 60;
   const revisions = {
     page_id: "concept_abc", current_version: 3, user_edited: false, entries: [],
-    history: [{ kind: "ai_edit" as const, at: editedAt, version: 3, edited_by: "agent_refresh", agent: "Codex", changed_sentences: 1 }, { kind: "ai_edit" as const, at: 1, version: 0, edited_by: "create", changed_sentences: 1 }],
+    history: [{ kind: "ai_edit" as const, at: editedAt, version: 3, edited_by: "agent_refresh", agent: "Codex", changed_sentences: 1 }],
   };
   // The one key the sidebar reads the same history under.
   const REVISIONS_KEY = ["page-revisions", "concept_abc"];
@@ -1930,13 +1930,13 @@ describe("new sidebar page change line", () => {
   });
 
   it("hides when the person removed a saved rule in the app", async () => {
-    setup({ ...revisions, history: [{ kind: "ai_edit" as const, at: editedAt, version: 3, edited_by: "rule_save", agent: "wenlan-app", changed_sentences: 1 }, { kind: "ai_edit" as const, at: 1, version: 0, edited_by: "create", changed_sentences: 1 }] });
+    setup({ ...revisions, history: [{ kind: "ai_edit" as const, at: editedAt, version: 3, edited_by: "rule_save", agent: "wenlan-app", changed_sentences: 1 }] });
     await screen.findByRole("heading", { name: "libSQL Architecture" });
     expect(screen.queryByText(/Changed .*by/)).toBeNull();
   });
 
   it("hides while the history is behind the page", async () => {
-    setup({ ...revisions, current_version: 2, history: [{ ...revisions.history[0], version: 2 }, { kind: "ai_edit" as const, at: 1, version: 0, edited_by: "create", changed_sentences: 1 }] });
+    setup({ ...revisions, current_version: 2, history: [{ ...revisions.history[0], version: 2 }] });
     await screen.findByRole("heading", { name: "libSQL Architecture" });
     expect(screen.queryByText(/Changed .*by/)).toBeNull();
   });

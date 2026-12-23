@@ -9,10 +9,8 @@ const edit = (version: number, over: Partial<PageHistoryItem> = {}): PageHistory
   kind: "ai_edit", at: 1000 + version * 10, version, edited_by: "agent_refresh", agent: "claude-code", changed_sentences: 2, ...over,
 });
 const own = (version: number, over: Partial<PageHistoryItem> = {}) => edit(version, { kind: "person_edit", edited_by: "manual_edit", agent: null, ...over });
-// Each history starts with the page's first version, which is never a change.
-const created = edit(0, { edited_by: "create", agent: null });
 const revisions = (history: PageHistoryItem[], entries: PageChangelogEntry[] = [], current_version = 9) => (
-  { page_id: "p", current_version, user_edited: false, entries, history: [...history, created] }
+  { page_id: "p", current_version, user_edited: false, entries, history }
 );
 
 describe("latestPageChange", () => {
@@ -20,8 +18,13 @@ describe("latestPageChange", () => {
     const page = (history: PageHistoryItem[]) => ({ page_id: "p", current_version: 1, user_edited: false, entries: [], history });
     expect(latestPageChange(page([edit(1, { edited_by: "create", agent: null })]), t)).toBeNull();
     expect(latestPageChange(page([edit(1)]), t)).toBeNull();
-    expect(latestPageChange(page([edit(1, { edited_by: "migration_87", agent: null })]), t)).toBeNull();
+    // A history seed is a first version whatever its number, even with a changelog entry naming a writer.
+    const seeded = { page_id: "p", current_version: 4, user_edited: false, history: [edit(4, { edited_by: "migration_87", agent: null })],
+      entries: [{ version: 4, edited_by: "agent_refresh", agent: "codex" }] as unknown as PageChangelogEntry[] };
+    expect(latestPageChange(seeded, t)).toBeNull();
     expect(latestPageChange(page([edit(2), edit(1, { edited_by: "create", agent: null })]), t)).toMatchObject({ item: { version: 2 }, name: "Claude Code" });
+    // A page older than its history: a lone later version is a change.
+    expect(latestPageChange({ ...page([edit(6)]), current_version: 6 }, t)).toMatchObject({ item: { version: 6 }, name: "Claude Code" });
   });
 
   it("is the latest version that changed the text, and nothing once your own edit is the latest", () => {
@@ -117,10 +120,11 @@ describe("latestPageChange", () => {
     expect(latestPageChange(revisions(history, [], 4), t, undefined, 4)).toBeNull();
   });
 
-  it("takes the writer of a history seed from its version's changelog entry, else shows nothing", () => {
+  it("shows nothing for a history seed: it is the page's first recorded version, whoever its changelog entry names", () => {
     const seed = edit(1, { edited_by: "migration_87", agent: null });
     const entry = { version: 1, at: 1010, edited_by: "agent_refresh", agent: "codex" };
-    expect(latestPageChange(revisions([seed], [entry]), t)).toMatchObject({ name: "ChatGPT / Codex" });
+    expect(latestPageChange(revisions([seed], [entry]), t)).toBeNull();
+    expect(latestPageChange(revisions([{ ...seed, version: 5 }], [{ ...entry, version: 5 }]), t)).toBeNull();
     expect(latestPageChange(revisions([seed], [{ ...entry, version: 2 }]), t)).toBeNull();
     expect(latestPageChange(revisions([seed], [{ ...entry, edited_by: "migration_78", agent: undefined }]), t)).toBeNull();
   });

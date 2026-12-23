@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import type { TFunction } from "i18next";
-import { isThePerson, isUnnamedAgent, KNOWN_CLIENT_NAMES, resolveAgentDisplayName, WENLAN_WORKER_IDS } from "../../../lib/agents";
+import { isThePerson, isUnnamedAgent, KNOWN_CLIENT_NAMES, resolveAgentDisplayName, SESSION_ID_TAIL, WENLAN_WORKER_IDS } from "../../../lib/agents";
 import { RULE_REMOVED_IN_APP, type AgentConnection, type SharedStatus } from "../../../lib/tauri";
 import { isToolId, SHARED_WRITER } from "./teamPeople";
 
@@ -69,14 +69,16 @@ function personWriter(id: string, context: WriterContext, via: "app" | "file" | 
 // `unknown: false` leaves a tool Wenlan doesn't know unnamed, for a Wenlan job run for it and for Activity's names.
 function toolWriter(rawId: string, context: WriterContext, unknown = true): Writer {
   const id = rawId.trim();
-  if (!id || isUnnamedAgent(id)) return { kind: "unnamed" };
+  // A bare `terminal` is a command run with no tool name, often the person (UX-SKILL-14): nobody is named.
+  const base = id.replace(SESSION_ID_TAIL, "").trim();
+  if (!id || isUnnamedAgent(id) || /^terminal$/i.test(base)) return { kind: "unnamed" };
   const key = id.toLowerCase();
   const known = Object.prototype.hasOwnProperty.call(KNOWN_CLIENT_NAMES, key)
     || (context.connectedTools ?? []).some((tool) => tool.name.trim().toLowerCase() === key);
   if (known || id === TERMINAL_ID) return { kind: "tool", id, name: resolveAgentDisplayName(id, [...(context.connectedTools ?? [])]) };
   if (!unknown) return { kind: "unnamed" };
   // An AI tool Wenlan doesn't know is named as page history names it; "you", "terminal", a person's id or a bare id is not a name to print.
-  const printable = !/^(you|terminal)$/i.test(id) && !PERSON_ID.test(id) && !isThePerson(id) && !isToolId(id);
+  const printable = !/^you$/i.test(base) && !PERSON_ID.test(base) && !isThePerson(base) && !isToolId(id) && !isToolId(base);
   return { kind: "tool", id, name: printable ? resolveAgentDisplayName(id, [...(context.connectedTools ?? [])]) : context.t("sharing.anAiTool") };
 }
 
