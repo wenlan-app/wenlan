@@ -491,6 +491,8 @@ pub struct MemberRevisions {
     entries: Vec<MemberRevision>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     history: Vec<MemberHistory>,
+    #[serde(skip)]
+    snapshots: std::collections::HashMap<i64, String>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -537,6 +539,17 @@ struct MemberHistorySource {
 }
 
 impl MemberRevisions {
+    /// Returns text only for a version shown in the member's history.
+    pub fn history_text(&self, version: i64) -> Option<&str> {
+        (self
+            .history
+            .iter()
+            .any(|item| item.version == Some(version))
+            || self.entries.iter().any(|entry| entry.version == version))
+        .then(|| self.snapshots.get(&version).map(String::as_str))
+        .flatten()
+    }
+
     /// The shared history builder supplies witnessed, citation-free text and
     /// discards events outside that history before folding or measuring diffs.
     pub fn new(
@@ -544,6 +557,7 @@ impl MemberRevisions {
         entries: Vec<PageChangelogEntry>,
         history: Vec<PageHistoryItem>,
         witnessed: &HashSet<i64>,
+        snapshots: std::collections::HashMap<i64, String>,
     ) -> Self {
         let version = |number: &i64| witnessed.contains(number);
         Self {
@@ -584,6 +598,7 @@ impl MemberRevisions {
                     first_version: item.first_version.filter(version),
                 })
                 .collect(),
+            snapshots,
         }
     }
 }

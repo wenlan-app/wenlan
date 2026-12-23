@@ -257,6 +257,13 @@ pub enum PageResponse<Local, Member> {
     Member(Member),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(untagged)]
+pub enum MemberRevisionsResponse {
+    List(core_view::MemberRevisions),
+    Version { version: i64, text: String },
+}
+
 impl<Local, Member> std::fmt::Debug for PageResponse<Local, Member> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
@@ -323,6 +330,7 @@ member_bodies!(
     core_view::MemberPageDetail,
     core_view::MemberPageRead,
     core_view::MemberRevisions,
+    MemberRevisionsResponse,
     core_view::MemberManualWrite,
     core_view::MemberCreate,
     core_view::MemberWrite,

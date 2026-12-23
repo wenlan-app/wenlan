@@ -18,6 +18,13 @@ pub struct PageSourceSet {
 
 const SHARED_PAGE_DELETION_PREFIX: &str = "shared_space.deleted:";
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScopedPageVersion {
+    pub workspace: Option<String>,
+    pub version: i64,
+    pub incarnation: String,
+}
+
 fn numbered_conditions(conditions: &[String], start: usize) -> String {
     let mut parameter = start;
     conditions
@@ -169,6 +176,100 @@ pub struct OrphanLinkRow {
 }
 
 impl MemoryDB {
+    /// Snapshot page identity and version for IDs visible in the requested scope.
+    pub async fn scoped_page_versions(
+        &self,
+        page_ids: &[String],
+        scope: &ReadScope,
+    ) -> Result<HashMap<String, ScopedPageVersion>, WenlanError> {
+        let mut out = HashMap::new();
+        if page_ids.is_empty() {
+            return Ok(out);
+        }
+        let conn = self.conn.lock().await;
+        for chunk in page_ids.chunks(400) {
+            let (scope_sql, scope_value) = page_scope_clause(scope, "p.workspace", chunk.len() + 1);
+            let ids = (1..=chunk.len())
+                .map(|index| format!("?{index}"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let sql = format!(
+                "SELECT p.id, p.workspace, p.version, p.incarnation FROM pages p WHERE p.id IN ({ids}){scope_sql}"
+            );
+            let mut params = chunk
+                .iter()
+                .map(|id| libsql::Value::from(id.as_str()))
+                .collect::<Vec<_>>();
+            if let Some(value) = scope_value {
+                params.push(value);
+            }
+            let mut rows = conn
+                .query(&sql, params)
+                .await
+                .map_err(|error| WenlanError::VectorDb(format!("scoped_page_versions: {error}")))?;
+            while let Some(row) = rows.next().await.map_err(|error| {
+                WenlanError::VectorDb(format!("scoped_page_versions next: {error}"))
+            })? {
+                out.insert(
+                    row.get::<String>(0).unwrap_or_default(),
+                    ScopedPageVersion {
+                        workspace: row
+                            .get::<Option<String>>(1)
+                            .unwrap_or(None)
+                            .filter(|workspace| workspace != super::UNFILED_SPACE_ID),
+                        version: row.get(2).unwrap_or_default(),
+                        incarnation: row.get(3).map_err(|error| {
+                            WenlanError::VectorDb(format!(
+                                "scoped_page_versions incarnation: {error}"
+                            ))
+                        })?,
+                    },
+                );
+            }
+        }
+        Ok(out)
+    }
+    /// Read one page-history snapshot only while the page remains in scope.
+    pub async fn get_page_history_at_scoped(
+        &self,
+        page_id: &str,
+        version: i64,
+        scope: &ReadScope,
+    ) -> Result<Option<super::PageHistoryEntry>, WenlanError> {
+        let (scope_sql, scope_value) = page_scope_clause(scope, "p.workspace", 3);
+        let sql = format!(
+            "SELECT h.version, h.title, h.content, h.source_memory_ids, h.edited_by, h.created_at \
+             FROM page_history h JOIN pages p ON p.id = h.page_id \
+             WHERE h.page_id = ?1 AND h.version = ?2 AND h.version <= p.version{scope_sql}"
+        );
+        let mut params = vec![
+            libsql::Value::Text(page_id.to_string()),
+            libsql::Value::Integer(version),
+        ];
+        params.extend(scope_value);
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(&sql, params)
+            .await
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+        let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+        else {
+            return Ok(None);
+        };
+        let source_ids_json: String = row.get(3).unwrap_or_else(|_| "[]".to_string());
+        Ok(Some(super::PageHistoryEntry {
+            version: row.get(0).unwrap_or(0),
+            title: row.get(1).unwrap_or(None),
+            content: row.get(2).unwrap_or_default(),
+            source_memory_ids: serde_json::from_str(&source_ids_json).unwrap_or_default(),
+            edited_by: row.get(4).unwrap_or_default(),
+            created_at: row.get(5).unwrap_or(0),
+        }))
+    }
+
     /// A member may introduce a new page, or upload to an existing published
     /// page in their Space. A retired ID remains governed by sync's tombstone.
     pub async fn member_may_upload_page_version(
