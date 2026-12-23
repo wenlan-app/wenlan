@@ -1489,6 +1489,10 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   attach_image_url_to_page: async (): Promise<never> => {
     throw new Error("Pasting web images requires the native Wenlan app.");
   },
+  // Preview must not bring real chats in; WEB_HANDLERS sends the ZIP.
+  import_chat_export_file: async (): Promise<never> => {
+    throw new Error("Preview does not import chats. Use Wenlan in the browser or the app.");
+  },
 
   // Saving a pasted link as a source (PageDetail). Mirrors app/src/api.rs:
   // a create-only ingest fails closed on 409 instead of replacing the page.
