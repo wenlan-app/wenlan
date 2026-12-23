@@ -60,6 +60,7 @@ describe("steady marks", () => {
     ["heading joined to the line above", "one|\n## two", "Delete", "one|two"],
     ["line under a code block", "```\na\n```\n|b", "Backspace", "```\na|\n```\nb"],
     ["quoted line above a quoted code block", "> qa|\n> ```js\n> ab\n> ```", "Delete", "> qa|\n> ```js\n> ab\n> ```"],
+    ["empty quoted line above a quoted code block", "> a\n> |\n> ```\n> cd\n> ```", "Delete", "> a\n> ```\n> |cd\n> ```"],
     ["end of a code block", "```\na|\n```\nb", "Delete", "```\na|\n```\nb"],
     ["an empty code block in a list", "- ```js\n|\n  ```", "Backspace", "- |"],
     ["start of a quoted line of code", "> ```js\n> x\n> |y\n> ```", "Backspace", "> ```js\n> x|y\n> ```"],
@@ -164,6 +165,9 @@ describe("steady marks", () => {
     const view = edit("**bo|ld** te|xt");
     view.contentDOM.dispatchEvent(new CompositionEvent("compositionstart"));
     expect(show(view)).toBe("**bo|**xt");
+    const line = edit("z\n|ab\n|```\ncd\n```");
+    line.contentDOM.dispatchEvent(new CompositionEvent("compositionstart"));
+    expect(show(line)).toBe("z\n|\n```\ncd\n```");
   });
 
   it("leaves a quoted code block whole when its fence line is joined to the text above", () => {
