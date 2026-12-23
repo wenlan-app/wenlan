@@ -579,16 +579,15 @@ and wait for evidence that people need them.
   quiet line each and only when there is one: "Didn't get one conversation"
   for one with no transcript to read (its tool keeps none Wenlan can read, or
   it was deleted; counted only since the thing was last read, in the Space you
-  can see), naming the tool when it is one; "waits for AI" for one due on
-  a night when this computer had no AI model for the night (or background AI
-  is off), until a later night reads it, with what reads it: background AI on
-  and Claude Code added or updated, or Anthropic as the synthesis model. That wait
+  can see), naming the tool when it is one; "will be read once AI is
+  available" for one due on a night when this computer had no AI model for
+  the night (or background AI is off), until a later night reads it. That wait
   is kept in memory, per computer, and cleared whenever the model is there.
   Read ones stay in the steeped line. Tests:
   `ux_chat_5_a_conversation_from_a_tool_with_no_transcript_reader_is_not_got`,
   `ux_chat_5_a_due_conversation_is_waiting_until_a_night_reads_it`,
   `ux_chat_5_conversations_wait_only_while_the_night_has_no_model`, and in
-  `ThingDetail.test.tsx` the "didn't get", "waits for AI" and
+  `ThingDetail.test.tsx` the "didn't get", "once AI is available" and
   "Traditional Chinese" lines.
   The same reading also keeps what you would want the next time you work with
   AI tools, apart from the points: how you want AI tools to work for you (a
