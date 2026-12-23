@@ -210,6 +210,10 @@ function naturalLanguage(item: AgentActivityItem, t: TFunction, language: string
       return t("activity.natural.pageGrow");
     case "page_update":
       return t("activity.natural.pageUpdate");
+    case "page_revision_card":
+      return pageTitle
+        ? t("activity.natural.pageRevisionCard", { title: truncate(pageTitle, 40) })
+        : t("activity.natural.pageRevisionCardUntitled");
     case "page_create":
       return count > 0
         ? t("activity.natural.pageCreateWithMemories", { count })
@@ -871,7 +875,9 @@ function ActivityEntry({
   const skillName = item.action === "held_skill_read" ? stringField(detail, "skill_name") : null;
   const heldSkillIsAvailable = !!skillName && heldSkillNames.includes(skillName);
   const memoryOpens = item.opens?.filter((target) => target.kind === "memory") ?? [];
-  const memoryEntries: { title: string; id?: string }[] = [
+  // A waiting change names its page in the sentence; the memory it rests on
+  // is the card itself, whose title is not for a person to read.
+  const memoryEntries: { title: string; id?: string }[] = item.action === "page_revision_card" ? [] : [
     ...memoryOpens,
     ...item.memory_titles
       .filter((title) => !memoryOpens.some((target) => target.title === title))

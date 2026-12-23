@@ -269,6 +269,28 @@ describe("ActivityFeed teammate wording", () => {
     expect(await screen.findAllByText("by a teammate’s AI tool")).toHaveLength(3);
   });
 
+  it.each([
+    ["en", "A change to “Tea” is waiting"],
+    ["zh-Hans", "「Tea」有一处改动待确认"],
+    ["zh-Hant", "「Tea」有一處改動待確認"],
+  ])("a waiting change to a page reads in plain words in %s", async (language, sentence) => {
+    await i18n.changeLanguage(language);
+    activityMock.mockResolvedValue([
+      activity({
+        id: 1,
+        agent_name: "codex",
+        action: "page_revision_card",
+        memory_titles: ["Revision: Tea"],
+        opens: [{ kind: "page", id: "page-tea", title: "Tea" }],
+      }),
+    ]);
+
+    renderActivityFeed();
+
+    expect(await screen.findByText(sentence)).toBeInTheDocument();
+    expect(screen.queryByText(/Revision:/)).not.toBeInTheDocument();
+  });
+
   it("zh-Hans says 活动 where the feed could not be read", async () => {
     await i18n.changeLanguage("zh-Hans");
     activityMock.mockRejectedValue(new Error("activity read failed"));
