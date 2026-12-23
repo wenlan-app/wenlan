@@ -1069,6 +1069,26 @@ function Stop-Daemon {
     return [pscustomobject]@{ State = $state; Detail = $detail; Health = $reach.State }
 }
 
+# What a daemon that did not come back left behind. Printed to the job log, not
+# recorded as rows: the rows give the verdict, this says where to look.
+function Show-DaemonTrail([string]$When) {
+    Write-Host "daemon trail ($When):"
+    $files = @(
+        (Join-Path $DataDir "logs\wenlan-server.log"),
+        (Join-Path $DataDir "logs\wenlan-server.bootstrap.log"),
+        (Join-Path $script:GauntletOut "checks\autostart-recovery (wenlan.exe memories --limit 1).log")
+    )
+    foreach ($file in $files) {
+        Write-Host "--- $file"
+        if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file -Tail 40 -ErrorAction SilentlyContinue | ForEach-Object { Write-Host $_ } }
+        else { Write-Host "absent" }
+    }
+    $task = Invoke-Native "schtasks.exe" @("/query", "/tn", $script:TaskName, "/v", "/fo", "LIST")
+    Write-Host "--- schtasks /query"
+    Write-Host $task.Output
+    $global:LASTEXITCODE = 0
+}
+
 # The rows this channel owes. Declared before the run, not derived from it: a
 # list generated from the checks that executed would shrink silently with them.
 # The helpers declare their own rows (cli-*, mcp-*) from their own inputs.
@@ -1331,6 +1351,7 @@ try {
         if ($h.State -eq "down") { throw "health unreachable after recovery: $($h.Detail)" }
         throw "could not measure whether the daemon recovered: $($h.Detail); recorded as unproven, not as recovered"
     }
+    Show-DaemonTrail "after the recovery check"
 
     # `background off` STOPS the task and changes its autostart state. Same
     # door as `background on`, same licence required, and here the stricter one:
@@ -1360,6 +1381,7 @@ try {
         & wenlan.exe background on
     }
     if (Wait-Health -Url $Health -Seconds 120) { Assert-Version -Url $Health -Expected $Version }
+    else { Show-DaemonTrail "after background on did not bring it back" }
 } finally {
     # The cleanup copy of the same door. This used to run unconditionally, so a
     # run that had correctly refused to END or DELETE a stranger's task would
