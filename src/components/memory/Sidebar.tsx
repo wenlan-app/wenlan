@@ -113,7 +113,9 @@ export function changedByAfterVisit(
     if (actor.startsWith("shared_person:")) return undefined;
     if (change.kind === "person_edit" || PERSON_EDITORS.has(actor)) continue;
     if (WENLAN_WRITERS.has(actor)) return t("team.changes.wenlan");
-    return writerAgentName(t, change.agent) ?? undefined;
+    // An id nothing recognizes would print as itself: no name then.
+    const tool = writerAgentName(t, change.agent);
+    return tool && tool !== change.agent?.trim() ? tool : undefined;
   }
   return undefined;
 }

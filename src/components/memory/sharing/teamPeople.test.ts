@@ -88,6 +88,11 @@ describe("names in a team member's browser", () => {
     expect(teamAiWriter(t, "migration_87", "wenlan-skills")).toBeNull();
     expect(teamAiWriter(t, "agent_create", "wenlan-skills")).toBeNull();
     expect(writerAgentName(t, "you")).toBeNull();
+    expect(writerAgentName(t, "you@team.ben2")).toBeNull();
+    expect(writerAgentName(t, "you@team.cy9")).toBeNull();
+    setTeamPeople(null);
+    expect(writerAgentName(t, "you@team.ben2")).toBeNull();
+    setTeamPeople("amy1", [{ id: "lin0", name: "Lin", owner: true }, { id: "amy1", name: "Amy" }, { id: "ben2", name: "Ben" }]);
     expect(historyItemLabel(t, row("agent_refresh", "you"))).not.toMatch(/You/);
   });
 

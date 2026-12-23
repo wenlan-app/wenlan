@@ -99,9 +99,9 @@ export function teamAiWriter(t: TFunction, editedBy: string | null | undefined, 
  */
 export function writerAgentName(t: TFunction, agent: string | null | undefined): string | null {
   const name = agent?.trim();
-  // An AI change is never "You": a tool that calls itself that has no name to print.
-  if (name?.toLowerCase() === "you") return null;
   const team = name ? /^(.+)@team\.([A-Za-z0-9_-]+)$/.exec(name) : null;
+  // An AI change is never "You": a tool that calls itself that has no name to print.
+  if ((team?.[1] ?? name)?.toLowerCase() === "you") return null;
   if (!team) return agentDisplayName(name);
   const person = people.get(team[2]);
   return person ? teammate(t, person, true) : agentDisplayName(team[1]);

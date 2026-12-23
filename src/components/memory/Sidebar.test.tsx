@@ -143,6 +143,16 @@ describe("Sidebar workspace", () => {
     expect(changedByAfterVisit(100_000, mixed, i18n.t, shares)).toBe("a teammate");
   });
 
+  it("never shows an agent id nothing recognizes, and never reads you@team.<member> as You", () => {
+    const revisions = (agent: string) => ({
+      page_id: "p1", current_version: 2, user_edited: false, entries: [],
+      history: [{ kind: "ai_edit", at: 101, edited_by: "agent_refresh", agent }],
+    }) as NonNullable<Parameters<typeof changedByAfterVisit>[1]>;
+    expect(changedByAfterVisit(100_000, revisions("tool:the terminal"), i18n.t)).toBeUndefined();
+    expect(changedByAfterVisit(100_000, revisions("you@team.ben"), i18n.t)).toBeUndefined();
+    expect(changedByAfterVisit(100_000, revisions("cursor"), i18n.t)).toBe("Cursor");
+  });
+
   it("ignores the experiment for a team member in the browser", () => {
     expect(shouldShowNewSidebar(true, true)).toBe(false);
     expect(shouldShowNewSidebar(true, false)).toBe(true);
