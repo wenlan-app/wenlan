@@ -562,7 +562,8 @@ pub fn dream_quiet_since(now: i64, local_hour: u32) -> i64 {
 }
 
 /// Read the things that went on for points, if any are due. Returns the
-/// things read and the points written.
+/// things read and the points written. Nothing starts while background AI is
+/// off; a reading already asking the model finishes.
 #[allow(clippy::too_many_arguments)]
 async fn dream_once(
     db: &MemoryDB,
@@ -574,7 +575,7 @@ async fn dream_once(
     writer: &dyn PointWriter,
     pages_folder: &std::path::Path,
 ) -> Result<(usize, usize), String> {
-    if now < backoff.dream.1 {
+    if now < backoff.dream.1 || !background_ai_on() {
         return Ok((0, 0));
     }
     let due = db
