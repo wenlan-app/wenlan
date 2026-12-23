@@ -242,6 +242,8 @@ const INTRO_TABS: Partial<Record<View["kind"], IntroTab>> = {
  *  when the sidebar is narrower than they are. */
 const HEADER_TOOLS_WIDTH = 32 + 12 + 66;
 
+type PageDraft = Extract<View, { kind: "page-draft" }>;
+
 export default function Main({
   initialView,
   initialMemoryId,
@@ -456,14 +458,18 @@ export default function Main({
   };
   const openSearchRef = useRef(openSearch);
   openSearchRef.current = openSearch;
+  // A team member writes a new page only in a Space they may write in; none, no page.
+  const inMemberSpace = (draft: PageDraft): PageDraft | null =>
+    !teamAccess.member || teamAccess.canEdit(draft.space) ? draft
+      : teamAccess.writable.length === 0 ? null : { ...draft, space: teamAccess.writable[0] };
   // `preview`: a page opened by one click (the tree, a list, Back) takes the preview tab's place instead of adding a tab.
   const showView = (next: View, dismissSearchOverlay = true, preview?: { title?: string }) => {
     // The example wiki is read-only: no draft opens inside it.
     if (exampleWikiActive() && next.kind === "page-draft") { showExampleWikiReadOnly(); return; }
-    // A team member writes a new page only in a Space they may write in.
-    if (teamAccess.member && next.kind === "page-draft") {
-      if (teamAccess.writable.length === 0) return;
-      if (!teamAccess.canEdit(next.space)) next = { ...next, space: teamAccess.writable[0] };
+    if (next.kind === "page-draft") {
+      const draft = inMemberSpace(next);
+      if (!draft) return;
+      next = draft;
     }
     setOwnershipNotice(null);
     if (dismissSearchOverlay) dismissSearch();
@@ -828,53 +834,11 @@ export default function Main({
     const space = here && scope.teamWritable.includes(here) ? here : scope.teamWritable[0];
     return space ? { ...next, space } : next;
   };
-  // A team with no Space this person can write in has nowhere to put a page:
-  // every New page button stays off and says so.
-  const teamCreateBlocked = teamSide && scope.teamWritable.length === 0
-    ? t(teamSide.hosted ? "sidebar.teamHasNoSpace" : "sidebar.cannotCreateInTeam") : undefined;
-  // The one decision behind every New page button, for the page in focus: the
-  // draft to open, or null after saying why not.
-  const newPageDraft = (focus: View, folderPath?: string): Extract<View, { kind: "page-draft" }> | null => {
-    if (focus.kind === "team-page") { toast.error(t("sidebar.cannotCreateInTeam")); return null; }
-    if (exampleWiki) { showExampleWikiReadOnly(); return null; }
-    const currentPage = focus.kind === "page" ? pagesOnSide.find((page) => page.id === focus.pageId) : undefined;
-    const archivedPage = focus.kind === "page" && loadedPageStatusRef.current.get(focus.pageId) === "archived";
-    if (focus.kind === "page" && !currentPage && !archivedPage) { toast.error(t("sidebar.cannotCreateFromPage")); return null; }
-    const currentPageSpace = archivedPage ? null : currentPage?.space;
-    const currentSpace = focus.kind === "space" ? focus.spaceName
-      : focus.kind === "page" ? currentPageSpace ?? null
-        : focus.kind === "page-draft" ? focus.space : null;
-    if (!teamSide && currentSpace && !scope.inScope(currentSpace)) { toast.error(t("sidebar.cannotCreateInCurrentSpace")); return null; }
-    if (teamSide && currentSpace && !scope.teamWritable.includes(currentSpace)) { toast.error(t("sidebar.cannotCreateInTeam")); return null; }
-    // Until the teams load, a Space may be a team's, and Private never inherits one.
-    const createSpace = teamSide
-      ? currentSpace ?? scope.teamWritable[0] ?? null
-      : currentSpace && scope.teamData?.ready !== false && scope.inScope(currentSpace) ? currentSpace : null;
-    // The owner writes in every Space of the team, so an empty list
-    // means the team has none yet, not that this person may not write.
-    if (teamCreateBlocked && createSpace === null) { toast.error(teamCreateBlocked); return null; }
-    return {
-      kind: "page-draft",
-      space: createSpace,
-      folderPath,
-      inventoryScope: wikiInventoryMode === "folders" && (focus.kind === "pages" || focus.kind === "page" || focus.kind === "page-draft")
-        ? focus.inventoryScope : undefined,
-    };
-  };
-  // The sidebar and the central tab strip act on the central group's page and
-  // folder, as the sidebar always has; the right group's button acts on its own page.
-  const createCentralPage = () => {
-    const next = newPageDraft(view, wikiInventoryMode === "folders" ? creationFolderPath ?? undefined : undefined);
-    if (next) navigateTo(next);
-  };
   const navigateTo = (requested: View, onRefused?: () => void, preview?: { title?: string }, onAccepted?: () => void) => {
     let next = onSide(requested);
     // Until the teams load, a new page has no side to go to; a draft already
-    // started has one, and so does a restored draft tab, which has no id yet.
-    const startsNewPage = next.kind === "page-draft" && next.sessionKey == null && !next.draftId && !findPrimaryNoteTab(next);
-    if (scopeBlocked(scope) && startsNewPage) { onRefused?.(); return; }
-    // A team with no Space to write in has nowhere to save a new page, from any button.
-    if (teamCreateBlocked && startsNewPage) { toast.error(teamCreateBlocked); onRefused?.(); return; }
+    // started has one.
+    if (scopeBlocked(scope) && next.kind === "page-draft" && next.sessionKey == null && !next.draftId) { onRefused?.(); return; }
     if (movingNoteRef.current) return;
     if (exampleWikiActive() && next.kind === "page-draft") { showExampleWikiReadOnly(); onRefused?.(); return; }
     if (isNoteView(next) && secondaryGroupRef.current?.contains(next)) {
@@ -1015,13 +979,26 @@ export default function Main({
       if (tab) moveToSecondary(tab, beforeKey);
     } else void secondaryGroupRef.current?.move(tabKey, beforeKey);
   };
+  // The draft both groups' New page buttons start.
+  const newPageDraft = (): PageDraft => ({
+    kind: "page-draft",
+    space: null,
+    folderPath: wikiInventoryMode === "folders" ? creationFolderPath ?? undefined : undefined,
+    inventoryScope: wikiInventoryMode === "folders" && (view.kind === "pages" || view.kind === "page" || view.kind === "page-draft")
+      ? view.inventoryScope : undefined,
+  });
+  // The right group opens it in the Space the central group would: navigateTo's team side and showView's team member rules.
+  const newSecondaryDraft = (): NoteView | null => {
+    const next = onSide(newPageDraft());
+    return next.kind === "page-draft" ? inMemberSpace(next) : null;
+  };
   const noteTabStrip = <NoteTabs tabs={noteTabs}
     activeKey={isTabView(view) ? noteTabs.find(tab => matchesNote(tab, view))?.key : undefined}
     onSelect={tab => { focusPrimaryGroup(); navigateTo(tab.view); }} onClose={closeNoteTab} onKeep={tab => keepTab(tab.key)}
     onHome={noHome ? undefined : () => { focusPrimaryGroup(); navigateHome(); }} homeActive={view.kind === "home"}
     onMoveToOtherGroup={moveToSecondary} moveLabel={t("pages.groups.moveToRight")}
-    createDisabled={scopeBlocked(scope)} createUnavailable={teamCreateBlocked}
-    onCreate={exampleWiki || (teamAccess.member && teamAccess.writable.length === 0) ? undefined : createCentralPage} />;
+    createDisabled={scopeBlocked(scope)}
+    onCreate={exampleWiki || (teamAccess.member && teamAccess.writable.length === 0) ? undefined : () => navigateTo(newPageDraft())} />;
 
   const navigateSpaces = (create: boolean) => navigateTo(create
     ? { kind: "spaces", create: true } : { kind: "spaces" });
@@ -1403,7 +1380,6 @@ export default function Main({
   }, [mobileSearchOpen, spaces]);
 
   const loadedPageStatusRef = useRef(new Map<string, Page["status"]>());
-  const handleSecondaryPageStatus = useCallback((id: string, status: Page["status"]) => { loadedPageStatusRef.current.set(id, status); }, []);
   const handlePageLoaded = useCallback((page: Pick<Page, "id" | "status" | "title">) => {
     loadedPageStatusRef.current.set(page.id, page.status);
     if (page.status === "active") deletedPageIdsRef.current.delete(page.id);
@@ -1941,8 +1917,32 @@ export default function Main({
             onNavigateGraph={teamSide ? undefined : () => navigateTo({ kind: "graph" })}
             onNavigateSpaces={navigateSpaces}
             newSidebar={newSidebarOn}
-            onCreatePage={createCentralPage}
-            createUnavailable={teamCreateBlocked}
+            onCreatePage={() => {
+              if (view.kind === "team-page") { toast.error(t("sidebar.cannotCreateInTeam")); return; }
+              if (exampleWiki) { showExampleWikiReadOnly(); return; }
+              const currentPage = view.kind === "page" ? pagesOnSide.find((page) => page.id === view.pageId) : undefined;
+              const archivedPage = newSidebarOn && view.kind === "page" && loadedPageStatusRef.current.get(view.pageId) === "archived";
+              if (view.kind === "page" && !currentPage && !archivedPage) { toast.error(t("sidebar.cannotCreateFromPage")); return; }
+              const currentPageSpace = archivedPage ? null : currentPage?.space;
+              const currentSpace = view.kind === "space" ? view.spaceName
+                : view.kind === "page" ? currentPageSpace ?? null
+                  : view.kind === "page-draft" ? view.space : null;
+              if (!teamSide && currentSpace && !scope.inScope(currentSpace)) { toast.error(t("sidebar.cannotCreateInCurrentSpace")); return; }
+              if (teamSide && currentSpace && !scope.teamWritable.includes(currentSpace)) { toast.error(t("sidebar.cannotCreateInTeam")); return; }
+              const createSpace = teamSide
+                ? currentSpace ?? scope.teamWritable[0] ?? null
+                : currentSpace && scope.inScope(currentSpace) ? currentSpace : null;
+              // The owner writes in every Space of the team, so an empty list
+              // means the team has none yet, not that this person may not write.
+              if (teamSide && createSpace === null) { toast.error(t(teamSide.hosted && scope.teamWritable.length === 0 ? "sidebar.teamHasNoSpace" : "sidebar.cannotCreateInTeam")); return; }
+              navigateTo({
+                kind: "page-draft",
+                space: createSpace,
+                folderPath: wikiInventoryMode === "folders" ? creationFolderPath ?? undefined : undefined,
+                inventoryScope: wikiInventoryMode === "folders" && (view.kind === "pages" || view.kind === "page" || view.kind === "page-draft")
+                  ? view.inventoryScope : undefined,
+              });
+            }}
             switcher={web && (!newSidebarOn || teamAccess.member) ? undefined : (compact) => (
               <ScopeSwitcher
                 compact={compact}
@@ -2440,7 +2440,7 @@ export default function Main({
         onPageDeleted={handlePageDeleted}
         onPresenceChange={setSecondaryPresence} onFocus={focusSecondaryGroup}
         onNavigationIntent={() => { groupNavigationCancelRef.current?.(); }}
-        onNavigate={navigateTo} onNewPage={newPageDraft} onPageStatus={handleSecondaryPageStatus} createUnavailable={teamCreateBlocked} onOpenNote={next => {
+        onNavigate={navigateTo} onNewPage={newSecondaryDraft} onOpenNote={next => {
           if (findPrimaryNoteTab(next)) {
             setOwnershipNotice({ side: "primary", note: next });
           }

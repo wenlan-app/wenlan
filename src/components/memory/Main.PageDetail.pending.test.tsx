@@ -10,7 +10,8 @@ import { clearPendingPairingCode, setPendingPairingCode } from "../../lib/pairin
 import { createRef } from "react";
 import { SecondaryNoteGroup, type SecondaryNoteGroupHandle } from "./pages/SecondaryNoteGroup";
 import { ScopeProvider } from "./team/scope";
-import { listPagesExplicitBrowse, listShares } from "../../lib/tauri";
+import { TeamAccessProvider, teamAccessFor, type TeamAccess } from "../../web/teamAccess";
+import { listPages, listShares } from "../../lib/tauri";
 
 const archiveHarness = vi.hoisted(() => ({ enabled: true, action: vi.fn<(id:string)=>Promise<boolean>>(), handled: vi.fn() }));
 // These walk the Home row of a library that keeps its home (UX-HOME-8), unless a test retires it.
@@ -51,7 +52,7 @@ vi.mock("../../lib/tauri", async (importOriginal) => ({
   listMemoriesRich: vi.fn().mockResolvedValue([]),
   listSpaces: vi.fn().mockResolvedValue([]),
   listShares: vi.fn().mockResolvedValue([]),
-  listPagesExplicitBrowse: vi.fn().mockResolvedValue([]),
+  listPages: vi.fn().mockRejectedValue(new Error("page list not mocked")),
   getMemoryStats: vi.fn().mockResolvedValue({
     total: 0,
     new_today: 0,
@@ -86,7 +87,6 @@ vi.mock("./PageDetail", async () => {
     onBack?: () => void;
     onDeleted?: (pageId: string) => void;
     onPageLoadFailed?: (pageId: string) => void;
-    onPageLoaded?: (page: { id: string; status: "archived"; title: string }) => void;
     onEditDirtyChange?: (dirty: boolean) => void;
     onSavePendingChange?: (pending: boolean) => void;
     pageId: string;
@@ -107,9 +107,6 @@ vi.mock("./PageDetail", async () => {
       <h1>{props.pageId === "page-two" ? "Second page" : "Pending page"}</h1>
       <button type="button" onClick={() => props.onPageLoadFailed?.(props.pageId)}>
         Fail page load
-      </button>
-      <button type="button" onClick={() => props.onPageLoaded?.({ id: props.pageId, status: "archived", title: "Archived page" })}>
-        Finish loading archived page
       </button>
       <button type="button" onClick={() => props.onEditDirtyChange?.(true)}>
         Make page dirty
@@ -227,6 +224,7 @@ vi.mock("./pages/PageDraftEditor", async () => {
   return { PageDraftEditor: React.forwardRef((props: {
     draftId?: string;
     space?: string | null;
+    folderPath?: string;
     onBack?: () => void;
     onDraftIdentity?: (draftId: string) => void;
   }, ref) => {
@@ -236,7 +234,7 @@ vi.mock("./pages/PageDraftEditor", async () => {
       requestBack: async () => {},
     }));
     return (
-      <div data-testid="draft-editor" data-space={props.space ?? ""}>
+      <div data-testid="draft-editor" data-space={props.space ?? ""} data-folder={props.folderPath ?? ""}>
         {props.draftId && <p>Unhydrated draft</p>}
         <button type="button" onClick={() => {
           flushHarness.draftIdentity = { draftId: "draft-x", version: 1 };
@@ -300,24 +298,23 @@ interface RenderMainProps {
   onRegisterQuitGuard?: (guard: (() => Promise<boolean>) | null) => void;
 }
 
-function renderMain(props: RenderMainProps = { initialPageId: "page-one" }) {
+function renderMain(props: RenderMainProps = { initialPageId: "page-one" }, access?: TeamAccess) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
   });
-  const rendered = render(
-    <QueryClientProvider client={client}>
-      <Main {...props} />
-    </QueryClientProvider>,
-  );
+  const tree = (nextProps: RenderMainProps) => {
+    const main = (
+      <QueryClientProvider client={client}>
+        <Main {...nextProps} />
+      </QueryClientProvider>
+    );
+    return access ? <TeamAccessProvider value={access}>{main}</TeamAccessProvider> : main;
+  };
+  const rendered = render(tree(props));
   return {
     user: userEvent.setup(),
     ...rendered,
-    rerenderMain: (nextProps: RenderMainProps) =>
-      rendered.rerender(
-        <QueryClientProvider client={client}>
-          <Main {...nextProps} />
-        </QueryClientProvider>,
-      ),
+    rerenderMain: (nextProps: RenderMainProps) => rendered.rerender(tree(nextProps)),
   };
 }
 
@@ -325,7 +322,7 @@ describe("Main published PageDetail navigation guards", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     vi.mocked(listShares).mockResolvedValue([]);
-    vi.mocked(listPagesExplicitBrowse).mockResolvedValue([]);
+    vi.mocked(listPages).mockRejectedValue(new Error("page list not mocked"));
     homeHarness.retired = false;
     archiveHarness.enabled = true; archiveHarness.action.mockReset().mockResolvedValue(true); vi.mocked(toast).mockClear(); archiveHarness.handled.mockReset();
     flushHarness.enabled = false;
@@ -610,113 +607,51 @@ describe("Main published PageDetail navigation guards", () => {
     expect(document.activeElement?.closest('[data-note-tab-group="primary"]')).not.toBeNull();
   });
 
-  // page-one is listed in `pageSpace`; null leaves it out, as an archived page is.
-  const listPageOne = (pageSpace: string | null) => vi.mocked(listPagesExplicitBrowse).mockImplementation(async (status) => status === "active" && pageSpace ? [{
-    id: "page-one", title: "Pending page", content: "", summary: null, entity_id: null, domain: null, space: pageSpace,
-    source_memory_ids: [], version: 1, status: "active", creation_kind: "authored", review_status: "unconfirmed",
-    created_at: "", last_compiled: "", last_modified: "",
-  }] : []);
-  // A team's side with page-one open; `spaces` lists each team Space and whether it is view-only.
-  const openOnTeamSide = (spaces: readonly (readonly [string, boolean])[], pageSpace: string | null) => {
-    localStorage.setItem("wenlan-scope", "team:t1");
-    vi.mocked(listShares).mockResolvedValue(spaces.map(([target, read_only]) => ({ kind: "space", target, host: "https://team.example.com", team: { id: "t1", name: "Acme" }, read_only }) as never));
-    listPageOne(pageSpace);
-    return renderMain({ initialPageId: "page-one" });
-  };
   const moveToRightGroup = async (user: ReturnType<typeof userEvent.setup>) => {
     await user.pointer({ keys: "[MouseRight]", target: document.querySelector<HTMLElement>('[data-note-tab-group="primary"] [role="tab"][aria-selected="true"]')! });
     await user.click(screen.getByRole("menuitem", { name: "Move to right group" }));
     return screen.findByRole("region", { name: "Right pages" });
   };
 
-  it("on a team's side, the right group's New page starts in the Space of the page open there", async () => {
-    try {
-      const { user } = openOnTeamSide([["Team A", false], ["Team B", false]], "Team B");
-      const right = await moveToRightGroup(user);
-      await user.click(within(right).getByRole("button", { name: "New page" }));
-      expect(await within(right).findByTestId("draft-editor")).toHaveAttribute("data-space", "Team B");
-    } finally { localStorage.removeItem("wenlan-scope"); }
-  });
-
-  it("on a team's side, the right group's New page is refused beside a view-only page, as the sidebar refuses it", async () => {
-    const refused = vi.spyOn(toast, "error").mockImplementation(() => "");
-    try {
-      const { user } = openOnTeamSide([["Team A", true], ["Team B", false]], "Team A");
-      const right = await moveToRightGroup(user);
-      await user.click(within(right).getByRole("button", { name: "New page" }));
-      await waitFor(() => expect(refused).toHaveBeenCalledWith("You can’t create pages in this team."));
-      expect(within(right).queryByTestId("draft-editor")).toBeNull();
-    } finally { localStorage.removeItem("wenlan-scope"); }
-  });
-
-  it("on a team with no Space to write in, the right group's New page is off and opens no draft", async () => {
-    const refused = vi.spyOn(toast, "error").mockImplementation(() => "");
-    try {
-      const { user } = openOnTeamSide([["Team A", true]], "Team A");
-      const right = await moveToRightGroup(user);
-      expect(within(right).getByRole("button", { name: "New page" })).toBeDisabled();
-      expect(within(right).getByRole("button", { name: "New page" })).toHaveAttribute("title", "You can’t create pages in this team.");
-      await user.click(within(right).getByRole("button", { name: "New page" }));
-      expect(screen.queryByTestId("draft-editor")).toBeNull();
-      expect(refused).not.toHaveBeenCalled();
-    } finally { localStorage.removeItem("wenlan-scope"); }
-  });
-
-  it("on a team with no Space to write in, the central tab strip's New page is off and opens no draft", async () => {
-    const refused = vi.spyOn(toast, "error").mockImplementation(() => "");
-    try {
-      const { user } = openOnTeamSide([["Team A", true]], "Team A");
-      const central = document.querySelector<HTMLElement>('[data-note-tab-group="primary"]')!;
-      await waitFor(() => expect(within(central).getByRole("button", { name: "New page" })).toBeDisabled());
-      expect(within(central).getByRole("button", { name: "New page" })).toHaveAttribute("title", "You can’t create pages in this team.");
-      await user.click(within(central).getByRole("button", { name: "New page" }));
-      expect(screen.queryByTestId("draft-editor")).toBeNull();
-      expect(refused).not.toHaveBeenCalled();
-    } finally { localStorage.removeItem("wenlan-scope"); }
-  });
-
-  it("on a team with no Space to write in, a New page started from the Wiki is refused with the reason", async () => {
-    const refused = vi.spyOn(toast, "error").mockImplementation(() => "");
-    try {
-      const { user } = openOnTeamSide([["Team A", true]], "Team A");
-      await user.click(await screen.findByRole("button", { name: "Create note draft" }));
-      await waitFor(() => expect(refused).toHaveBeenCalledWith("You can’t create pages in this team."));
-      expect(screen.queryByTestId("draft-editor")).toBeNull();
-    } finally { localStorage.removeItem("wenlan-scope"); }
-  });
-
-  it("on Private, a New page does not inherit the Space of a page opened before the teams load", async () => {
-    vi.mocked(listShares).mockImplementation(() => new Promise(() => undefined));
-    listPageOne("Team A");
-    const { user } = renderMain({ initialPageId: "page-one" });
-    await waitFor(() => expect(listPagesExplicitBrowse).toHaveBeenCalledTimes(2));
-    await act(async () => {});
-    await user.click(within(document.querySelector<HTMLElement>('[data-note-tab-group="primary"]')!).getByRole("button", { name: "New page" }));
-    expect(await screen.findByTestId("draft-editor")).toHaveAttribute("data-space", "");
-  });
-
-  it("on a team's side, the right group's New page works beside an archived page it opened itself", async () => {
-    const refused = vi.spyOn(toast, "error").mockImplementation(() => "");
-    try {
-      const { user } = openOnTeamSide([["Team A", false]], null);
-      const right = await moveToRightGroup(user);
-      await user.click(within(right).getByRole("button", { name: "Finish loading archived page" }));
-      await user.click(within(right).getByRole("button", { name: "New page" }));
-      expect(await within(right).findByTestId("draft-editor")).toHaveAttribute("data-space", "Team A");
-      expect(refused).not.toHaveBeenCalled();
-    } finally { localStorage.removeItem("wenlan-scope"); }
-  });
-
-  it("on a team with no Space to write in, a restored blank draft tab still reopens", async () => {
+  it("on a team's side, the right group's New page opens in the team's writable Space", async () => {
     localStorage.setItem("wenlan-scope", "team:t1");
-    vi.mocked(listShares).mockResolvedValue([{ kind: "space", target: "Team A", host: "https://team.example.com", team: { id: "t1", name: "Acme" }, read_only: true } as never]);
+    vi.mocked(listShares).mockResolvedValue([{ kind: "space", target: "Team Space", host: "https://team.example.com", team: { id: "t1", name: "Acme" }, read_only: false } as never]);
     try {
-      const { user } = renderMain({ initialView: { kind: "page-draft", space: null } });
-      expect(await screen.findByTestId("draft-editor")).toBeInTheDocument();
-      await user.click(screen.getByRole("button", { name: "Sidebar Home" }));
-      await waitFor(() => expect(screen.queryByTestId("draft-editor")).toBeNull());
-      await user.click(within(document.querySelector<HTMLElement>('[data-note-tab-group="primary"]')!).getAllByRole("tab")[0]!);
-      expect(await screen.findByTestId("draft-editor")).toBeInTheDocument();
+      const { user } = renderMain({ initialPageId: "page-one" });
+      const right = await moveToRightGroup(user);
+      await waitFor(() => expect(within(right).getByRole("button", { name: "New page" })).toBeEnabled());
+      await user.click(within(right).getByRole("button", { name: "New page" }));
+      expect(await within(right).findByTestId("draft-editor")).toHaveAttribute("data-space", "Team Space");
+    } finally { localStorage.removeItem("wenlan-scope"); }
+  });
+
+  it.each([["on a team's side", false], ["in the team browser", true]])("%s, the right group's New page starts the same draft as the central one", async (_name, browser) => {
+    if (!browser) localStorage.setItem("wenlan-scope", "team:t1");
+    vi.mocked(listShares).mockResolvedValue(browser ? [] : ["Team A", "Team B"].map((target) => ({ kind: "space", target, host: "https://team.example.com", team: { id: "t1", name: "Acme" }, read_only: false }) as never));
+    const access = browser ? teamAccessFor({ member_id: "m", name: "Ari", spaces: [{ space: "Team A", access: "write" }, { space: "Team B", access: "write" }] }) : undefined;
+    const listed = (id: string, storage_path: string) => ({
+      id, title: id, content: "", summary: null, entity_id: null, domain: null, space: "Team B", storage_path,
+      source_memory_ids: [], version: 1, status: "active", creation_kind: "authored", review_status: "unconfirmed",
+      created_at: "", last_compiled: "", last_modified: "",
+    });
+    vi.mocked(listPages).mockImplementation(async (status) => status === "active" ? [listed("page-one", "Notes/page-one.md"), listed("page-two", "Docs/page-two.md")] as never : []);
+    try {
+      const { user } = renderMain({ initialPageId: "page-one" }, access);
+      await user.click(screen.getByRole("button", { name: "Wiki directory second page" }));
+      const central = document.querySelector<HTMLElement>('[data-note-tab-group="primary"]')!;
+      await user.pointer({ keys: "[MouseRight]", target: within(central).getAllByRole("tab")[0]! });
+      await user.click(screen.getByRole("menuitem", { name: "Move to right group" }));
+      const right = await screen.findByRole("region", { name: "Right pages" });
+      await waitFor(() => expect(within(central).getByRole("button", { name: "New page" })).toBeEnabled());
+      await user.click(within(right).getByRole("button", { name: "New page" }));
+      const fromRight = await within(right).findByTestId("draft-editor");
+      await user.click(within(central).getByRole("button", { name: "New page" }));
+      await waitFor(() => expect(screen.getAllByTestId("draft-editor")).toHaveLength(2));
+      const fromCentral = screen.getAllByTestId("draft-editor").find((editor) => !right.contains(editor))!;
+      expect(fromRight).toHaveAttribute("data-space", "Team A");
+      expect(fromRight).toHaveAttribute("data-folder", "Docs");
+      expect(fromCentral.dataset.space).toBe(fromRight.dataset.space);
+      expect(fromCentral.dataset.folder).toBe(fromRight.dataset.folder);
     } finally { localStorage.removeItem("wenlan-scope"); }
   });
 
