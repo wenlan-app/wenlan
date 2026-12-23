@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { mkdir, writeFile } from "node:fs/promises";
+import { openPrimaryDestination } from "./helpers/primaryNavigation";
 import path from "node:path";
 import { homedir } from "node:os";
 import { expect, test } from "@playwright/test";
@@ -23,12 +24,8 @@ test("captures Simplified Chinese Space and Entity dossiers at physical DPR2", a
   await mkdir(evidenceDir, { recursive: true });
   await installTauriMock(page, { locale: "zh-Hans", localStorage: { "wenlan-spaces-view-mode": "rows" }, rawActions: [] });
   await page.goto("/");
-  await page.getByTitle("显示侧边栏").click();
-  await page
-    .getByRole("navigation", { name: "主导航" })
-    .getByRole("button", { name: "空间", exact: true })
-    .click();
-  await page.getByRole("button", { name: "Wenlan", exact: true }).click();
+  await openPrimaryDestination(page, "空间");
+  await page.getByRole("main").getByRole("button", { name: "Wenlan", exact: true }).click();
   await expect(page.getByRole("tab")).toHaveCount(0);
   await expect(page.locator(".space-dossier-archive,.space-dossier-entities")).toHaveCount(0);
   await expect(page.locator("aside.memory-sidebar")).toHaveAttribute("aria-hidden", "true");

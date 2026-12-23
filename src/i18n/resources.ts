@@ -2767,7 +2767,7 @@ const en = {
     privacyLabel: "Privacy",
     privacyPolicyLabel: "Privacy policy",
     home: "Back to home",
-    backToDocs: "Back to Docs",
+    backToDocs: "Back to Pages",
     manageHint: "Manage agents, sources, and preferences.",
     groups: {
       general: {
@@ -2826,8 +2826,8 @@ const en = {
       experimentThingsTitle: "What you're working on",
       experimentBadge: "Beta",
       experimentThingsDescription: "Show the work Wenlan sorts out of your AI chats on Home. Wenlan keeps sorting it in the background either way.",
-      experimentNewSidebarTitle: "Try the new sidebar",
-      experimentNewSidebarDescription: "Try the new sidebar layout. Your current layout is available when you turn this off. A change applies after a reload.",
+      experimentNewSidebarTitle: "New sidebar",
+      experimentNewSidebarDescription: "Turn it off to go back to the old layout for now. A change applies after a reload.",
       experimentReloadToSee: "Reload Wenlan to see it.",
       runAtLoginTitle: "Run Wenlan in background at login",
       runAtLoginDescription:
@@ -3172,7 +3172,7 @@ const en = {
     moreSpaces: "More ({{count}})",
     allSpaces: "All Spaces",
     loadingSpaces: "Loading your Spaces…",
-    scopeLoadFailed: "Couldn't load your team's pages.",
+    scopeLoadFailed: "Couldn't load your pages.",
     spacesLoadFailed: "Could not load your Spaces.",
     retry: "Retry",
     changedBy: "Changed by {{name}}",
@@ -7510,7 +7510,7 @@ const zhHans = {
     privacyLabel: "隐私",
     privacyPolicyLabel: "隐私声明",
     home: "回到首页",
-    backToDocs: "回到文档",
+    backToDocs: "回到页面",
     manageHint: "管理代理、来源和偏好设置。",
     groups: {
       general: {
@@ -7569,8 +7569,8 @@ const zhHans = {
       experimentThingsTitle: "正在做的事",
       experimentBadge: "Beta",
       experimentThingsDescription: "在首页显示文澜从你和 AI 的对话里整理出的事。不管开不开，后台都会照常整理。",
-      experimentNewSidebarTitle: "试用新侧边栏",
-      experimentNewSidebarDescription: "试用新的侧边栏布局。关闭后可恢复当前布局。更改在重新加载后生效。",
+      experimentNewSidebarTitle: "新侧边栏",
+      experimentNewSidebarDescription: "关闭后会暂时回到旧布局。更改在重新加载后生效。",
       experimentReloadToSee: "重新加载 Wenlan 即可看到。",
       runAtLoginTitle: "登录时在后台运行文澜",
       runAtLoginDescription:
@@ -7907,7 +7907,7 @@ const zhHans = {
     moreSpaces: "更多（{{count}}）",
     allSpaces: "所有空间",
     loadingSpaces: "正在加载你的空间…",
-    scopeLoadFailed: "无法加载团队页面。",
+    scopeLoadFailed: "无法加载你的页面。",
     spacesLoadFailed: "无法加载你的空间。",
     retry: "重试",
     changedBy: "由 {{name}} 修改",
@@ -12220,7 +12220,7 @@ const zhHant = {
     privacyLabel: "隱私",
     privacyPolicyLabel: "隱私聲明",
     home: "回到首頁",
-    backToDocs: "回到文件",
+    backToDocs: "回到頁面",
     manageHint: "管理代理、來源和偏好設定。",
     groups: {
       general: {
@@ -12279,8 +12279,8 @@ const zhHant = {
       experimentThingsTitle: "正在做的事",
       experimentBadge: "Beta",
       experimentThingsDescription: "在首頁顯示文瀾從你和 AI 的對話裡整理出的事。不管開不開，後台都會照常整理。",
-      experimentNewSidebarTitle: "試用新側邊欄",
-      experimentNewSidebarDescription: "試用新的側邊欄配置。關閉後可恢復目前配置。變更在重新載入後生效。",
+      experimentNewSidebarTitle: "新側邊欄",
+      experimentNewSidebarDescription: "關閉後會暫時回到舊配置。變更在重新載入後生效。",
       experimentReloadToSee: "重新載入 Wenlan 即可看到。",
       runAtLoginTitle: "登入時在背景執行文瀾",
       runAtLoginDescription:
@@ -12617,7 +12617,7 @@ const zhHant = {
     moreSpaces: "更多（{{count}}）",
     allSpaces: "所有空間",
     loadingSpaces: "正在載入你的空間…",
-    scopeLoadFailed: "無法載入團隊頁面。",
+    scopeLoadFailed: "無法載入你的頁面。",
     spacesLoadFailed: "無法載入你的空間。",
     retry: "重試",
     changedBy: "由 {{name}} 修改",

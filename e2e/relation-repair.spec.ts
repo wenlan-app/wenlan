@@ -22,7 +22,7 @@ for (const locale of supportedAppLocales) {
     const mock = await installTauriMock(page, { locale, rawActions: [], fixture });
     await page.setViewportSize(locale === "en" ? { width: 1280, height: 900 } : { width: 1000, height: 800 });
     await page.goto("/");
-    await openPrimaryDestination(page, copy.sidebar.spaces, copy.sidebar.more);
+    await openPrimaryDestination(page, copy.sidebar.spaces);
     await page.getByRole("button", {
       name: copy.spaces.overview.card.open.replace("{{name}}", "Wenlan"),
       exact: true,

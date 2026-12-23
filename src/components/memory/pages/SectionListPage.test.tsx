@@ -458,7 +458,7 @@ describe("section list page", () => {
   it("UX-FIND-4: Docs shows folders as cards with their page counts, then the pages in no folder with when each last changed", async () => {
     const handlers = setup();
     const user = userEvent.setup();
-    expect(await screen.findByRole("heading", { level: 1, name: "Docs" })).toBeInTheDocument();
+    expect(await screen.findByRole("heading", { level: 1, name: "Pages" })).toBeInTheDocument();
     const folders = await screen.findByRole("list", { name: "Folders" });
     // Rules and Skills are sections of their own, never folders under Docs.
     expect(within(folders).getAllByRole("button").map((card) => card.textContent)).toEqual(["Work2", "Empty0"]);
@@ -478,7 +478,7 @@ describe("section list page", () => {
     expect(await screen.findByRole("button", { name: "Research" })).toHaveTextContent("Research1");
     expect(screen.getByRole("button", { name: "Open Plan" })).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Open Deep" })).not.toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Docs" }));
+    await user.click(screen.getByRole("button", { name: "Pages" }));
     expect(handlers.onBrowseFolder).toHaveBeenCalledWith(null);
   });
 

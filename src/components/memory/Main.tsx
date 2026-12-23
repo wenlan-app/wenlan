@@ -1828,6 +1828,7 @@ export default function Main({
     <OrganizeActionsContext.Provider value={organizeActions}>
     <div
       className="memory-shell h-screen w-full"
+      data-new-sidebar={newSidebarOn || undefined}
       data-sidebar-layout={sidebarLayout}
       data-sidebar-auto-transition={autoSidebar.transitioning || undefined}
       data-note-workspace={isWikiWorkspaceView || undefined}
@@ -1942,7 +1943,7 @@ export default function Main({
             onNavigateGraph={teamSide ? undefined : () => navigateTo({ kind: "graph" })}
             onNavigateSpaces={navigateSpaces}
             newSidebar={newSidebarOn}
-            onCreatePage={() => {
+            onCreatePage={newSidebarOn && exampleWiki ? undefined : () => {
               if (view.kind === "team-page") { toast.error(t("sidebar.cannotCreateInTeam")); return; }
               if (exampleWiki) { showExampleWikiReadOnly(); return; }
               const currentPage = view.kind === "page" ? pagesOnSide.find((page) => page.id === view.pageId) : undefined;

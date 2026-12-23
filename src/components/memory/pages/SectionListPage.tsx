@@ -38,6 +38,7 @@ import { RULES_FOLDER_NAMES, SKILLS_FOLDER_NAMES, folderSection, sectionFolderPa
 import { SpaceFoldersPrompt } from "./SpaceFoldersPrompt";
 import { KNOWLEDGE_FOLDERS_QUERY_KEY, useKnowledgeFolders } from "./useKnowledgeFolders";
 import { useSectionPages } from "./useSectionPages";
+import { useExperiment } from "../../../lib/experiments";
 import { ARCHIVED_PAGES_QUERY_KEY, EXPLICIT_BROWSE_QUERY_POLICY, isKnowledgePage, listAllArchivedPagesExplicitBrowse } from "./listAllPages";
 import "./archivedNotes.css";
 import "./sectionList.css";
@@ -349,7 +350,11 @@ export function SectionListPage({
   for (const page of spaceRulePages) spacePageCount.set(ruleSpace(page), (spacePageCount.get(ruleSpace(page)) ?? 0) + 1);
   const pageRows = section === "rules" ? rows.filter((page) => !spaceRulePages.includes(page)) : rows;
 
-  const sectionTitle = t(section === "docs" ? "sidebar.pages" : section === "skills" ? "sidebar.skills" : "sidebar.rules");
+  // The list goes by the name of the sidebar row that opens it.
+  const [newSidebar] = useExperiment("new-sidebar");
+  const sectionTitle = t(section === "docs" ? (newSidebar ? "sidebar.notes" : "sidebar.pages") : section === "skills" ? "sidebar.skills" : "sidebar.rules");
+  // With no folders above them, the pages need no label that repeats the title.
+  const pagesLabel = section === "docs" && (!newSidebar || folder !== null || folderCards.length > 0);
   const folderName = folder === null ? null : folder.split("/").pop() ?? folder;
   const parentPath = folder === null ? null : folder.includes("/") ? folder.slice(0, folder.lastIndexOf("/")) : null;
   const parentName = parentPath === null ? sectionTitle : parentPath.split("/").pop() ?? parentPath;
@@ -625,9 +630,9 @@ export function SectionListPage({
           )}
           {section !== "rules" && shownPageRows.length > 0 && (
             <>
-              {section === "docs" && <h2 className="section-list-label" id={`${id}-pages`}>{t("sections.pages")}</h2>}
+              {pagesLabel && <h2 className="section-list-label" id={`${id}-pages`}>{t("sections.pages")}</h2>}
               {section === "skills" && heldRows.length > 0 && <h2 className="section-list-label" id={`${id}-pages`}>{t("rulesSetup.skillList.pages", { count: shownPageRows.length })}</h2>}
-              <ul className="section-list-pages" aria-labelledby={section === "docs" || (section === "skills" && heldRows.length > 0) ? `${id}-pages` : `${id}-title`}>
+              <ul className="section-list-pages" aria-labelledby={pagesLabel || (section === "skills" && heldRows.length > 0) ? `${id}-pages` : `${id}-title`}>
                 {shownPageRows.map((page) => {
                   const draft = page.status === "draft";
                   const rowTitle = draft && !page.title.trim() ? t("pages.overview.untitledDraft") : displayTitle(howIWorkPageTitle(page, t));

@@ -92,7 +92,8 @@ test("archive keeps the tab read only; Archived pages restores, through a title 
   });
 
   // The home's Archived pages list holds what is left, and restores from it.
-  await openPrimaryDestination(page, "Home");
+  await openPrimaryDestination(page, "Docs");
+  await page.locator(".note-tab-home").click();
   await page.locator(".wiki-archive-entry").click();
   const archived = directory.getByRole("region", { name: "Archived pages" });
   await expect(archived.locator(".wiki-archived-open")).toHaveText([/^History semantics/]);

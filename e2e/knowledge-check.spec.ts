@@ -2,13 +2,9 @@
 import { expect, test, type Page } from '@playwright/test';
 import { resources } from '../src/i18n/resources';
 import { collectBrowserErrors, installTauriMock } from './tauriMock';
+import { openActivity } from './helpers/primaryNavigation';
 import { knowledgeLibrary, installKnowledgeProtocol } from './fixtures/knowledgeCheck';
 
-async function openActivity(page: Page) {
-  if (!await page.getByTestId('activity-status').isVisible()) await page.locator('[data-sidebar-toggle=true]').click();
-  await page.getByTestId('activity-status').click();
-  await page.getByTestId('activity-summary-open').click();
-}
 async function start(page: Page, { locale = 'en', theme = 'light', width = 1440, mode = 'normal' }:
   {locale?: 'en'|'zh-Hant'|'zh-Hans';theme?:string;width?:number;mode?: Parameters<typeof installKnowledgeProtocol>[1]} = {}) {
   await page.setViewportSize({width,height:960});

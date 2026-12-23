@@ -309,7 +309,7 @@ export default function Sidebar({
       >
         {useNewSidebar ? <div className={`notes-new-sidebar-place${compact ? " notes-new-sidebar-place--compact" : ""}`}>
           {switcher?.(compact)}
-          <button aria-label={t("sidebar.newNote")} className="notes-new-sidebar-create" disabled={!onCreatePage || blocked} onClick={closeAfterNavigation(onCreatePage, closeOverlay)} title={t("sidebar.newNote")} type="button"><Plus aria-hidden="true" size={20} /></button>
+          {onCreatePage && <button aria-label={t("sidebar.newNote")} className="notes-new-sidebar-create" disabled={blocked} onClick={closeAfterNavigation(onCreatePage, closeOverlay)} title={t("sidebar.newNote")} type="button"><Plus aria-hidden="true" size={20} /></button>}
         </div> : !web && switcher?.(compact)}
         {onOpenSearch && (
           <div className={`notes-sidebar-search${compact ? " notes-sidebar-search--compact" : ""}${useNewSidebar ? " notes-sidebar-search--new" : ""}`}>
@@ -317,8 +317,8 @@ export default function Sidebar({
           </div>
         )}
         <div className="notes-icon-rail">
-          {useNewSidebar && teamData?.error && <div role="alert">{t(blocked ? "sidebar.scopeLoadFailed" : "sidebar.spacesLoadFailed")} <button type="button" onClick={teamData.retry}>{t("sidebar.retry")}</button></div>}
-          {useNewSidebar && blocked && !teamData?.error && <div role="status">{t("sidebar.loadingSpaces")}</div>}
+          {useNewSidebar && teamData?.error && <div className="scope-notice" role="alert">{t(blocked ? "sidebar.scopeLoadFailed" : "sidebar.spacesLoadFailed")} <button type="button" onClick={teamData.retry}>{t("sidebar.retry")}</button></div>}
+          {useNewSidebar && blocked && !teamData?.error && <div className="scope-notice" role="status">{t("sidebar.loadingSpaces")}</div>}
           <PrimaryNavigation
             active={activeNavigation}
             compact={compact}
@@ -344,6 +344,7 @@ export default function Sidebar({
               <NewSidebarSpaces
                 spaces={spaces ?? []}
                 activeSpaceId={activeSpaceId}
+                current={activeNavigation === "spaces"}
                 compact={compact}
                 onOpen={closeAfterNavigation(onOpenSpace, closeOverlay)}
                 onMore={closeAfterNavigation(() => onNavigateSpaces(false), closeOverlay)}

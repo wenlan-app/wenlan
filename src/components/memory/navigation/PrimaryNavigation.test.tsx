@@ -98,6 +98,9 @@ describe("PrimaryNavigation", () => {
     rerender(navigation("Two", ["Two", "One"]));
     expect(screen.getByRole("button", { current: "page" })).toBe(screen.getByTitle("Two"));
     expect(screen.getByTitle("One")).not.toHaveAttribute("data-active");
+    // A page with no row of its own leaves its section lit.
+    rerender(navigation("Three", ["Two", "One"]));
+    expect(screen.getByRole("button", { current: "page" })).toHaveAccessibleName("Docs");
   });
 
   it("UX-FIND-4: shows the same rows in the same order, with no More menu, Topics, Memories or Sources", () => {

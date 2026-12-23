@@ -8,9 +8,9 @@ import type { Page as KnowledgePage } from "../src/lib/tauri";
 async function openWiki(page: Page): Promise<void> {
   await page
     .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("button", { name: "Docs", exact: true })
+    .getByRole("button", { name: "Pages", exact: true })
     .click();
-  await expect(page.getByRole("heading", { level: 1, name: "Docs", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
 }
 
 async function openFixtureArchitecture(page: Page): Promise<void> {
@@ -82,10 +82,10 @@ test("keeps every enabled primary destination inside the Review command contract
 
   const navigation = page.getByRole("navigation", { name: "Primary navigation" });
 
-  await navigation.getByRole("button", { name: "Docs", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Docs", exact: true })).toBeVisible();
+  await navigation.getByRole("button", { name: "Pages", exact: true }).click();
+  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
 
-  await navigation.getByRole("button", { name: "Spaces", exact: true }).click();
+  await navigation.getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ }).click();
   await expect(page.getByRole("heading", { level: 1, name: "Spaces" })).toBeVisible();
 
   await openPrimaryDestination(page, "Graph");
@@ -98,8 +98,8 @@ test("keeps every enabled primary destination inside the Review command contract
   // which is outside this Review command contract. source-library.spec covers it.
 
   await openPrimaryDestination(page, "Docs");
-  await expect(page.getByRole("heading", { level: 1, name: "Docs", exact: true })).toBeVisible();
-  await expect(navigation.getByRole("button", { name: "Docs", exact: true })).toHaveAttribute("aria-current", "page");
+  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
+  await expect(navigation.getByRole("button", { name: "Pages", exact: true })).toHaveAttribute("aria-current", "page");
   await expect(navigation.locator('[aria-current="page"]')).toHaveCount(1);
 
   await page.waitForTimeout(250);
@@ -147,7 +147,7 @@ test("proves Review identity and exercises Wiki Page mutations", async ({ page }
   await page.getByRole("button", { name: "Page actions" }).click();
   await page.getByRole("menuitem", { name: "Delete page" }).click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Delete page", exact: true }).click();
-  await expect(page.getByRole("heading", { level: 1, name: "Docs", exact: true })).toBeVisible();
+  await expect(page.getByRole("heading", { level: 1, name: "Pages", exact: true })).toBeVisible();
   expect(await findWikiNote(page, "Fixture architecture")).toBeNull();
   expect(await storedReviewPage(page, "page-architecture")).toBeNull();
 
@@ -244,7 +244,7 @@ test("creates a Space and navigates to its rendered detail", async ({ page }) =>
 
   await page
     .getByRole("navigation", { name: "Primary navigation" })
-    .getByRole("button", { name: "Spaces", exact: true })
+    .getByRole("button", { name: /^(All Spaces|More \(\d+\))$/ })
     .click();
   await expect(page.getByRole("heading", { level: 1, name: "Spaces" })).toBeVisible();
 

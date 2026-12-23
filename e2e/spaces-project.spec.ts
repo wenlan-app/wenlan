@@ -69,7 +69,7 @@ test("UX-SPACE-1 a Space without a Brief is its pages alone, and new pages inher
   await expect(page.getByRole("heading", { name: "讀書會", level: 1 })).toBeVisible();
   await expect.poll(() => controller.calls().some(call => call.command === "get_space_brief")).toBe(true);
   await expect(page.getByTestId("space-brief")).toHaveCount(0);
-  await page.getByRole("button", { name: "New page", exact: true }).click();
+  await page.getByRole("main").getByRole("button", { name: "New page", exact: true }).click();
   await expect(page.getByRole("textbox", { name: "Content", exact: true })).toBeVisible();
   // New notes inherit their Space without an extra creation form.
   await expect(page.getByRole("region", { name: "New page", exact: true }).getByRole("combobox")).toHaveCount(0);

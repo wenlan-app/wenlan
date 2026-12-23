@@ -103,7 +103,7 @@ for (const viewport of [{ width: 1280, height: 900 }, { width: 375, height: 812 
       await page.locator('[data-sidebar-toggle="true"]').click();
       await expect(sidebar(page)).toHaveAttribute("aria-hidden", "true");
     }
-    await page.getByRole("button", { name: "New page", exact: true }).click();
+    await page.locator(".note-tab-create").click();
     await title(page).fill("Popup Escape synthetic draft");
     await content(page).fill("The writing session stays here.");
     await showSidebar(page);
