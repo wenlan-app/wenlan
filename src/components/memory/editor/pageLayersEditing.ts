@@ -51,7 +51,10 @@ class FoldLineWidget extends WidgetType {
       event.preventDefault();
       this.onOpen(view);
     });
-    return button;
+    const row = document.createElement("div");
+    row.className = "cm-page-layer-row";
+    row.append(button);
+    return row;
   }
 
   ignoreEvent() {
@@ -128,11 +131,17 @@ export function pageLayersEditing(initial: PageLayersSettings | null): Extension
       decorations: buildDecorations(state, initial, false),
     })),
     EditorView.theme({
+      // Padding, not margin, which CodeMirror does not count.
+      ".cm-page-layer-row": {
+        padding: "12px 0",
+      },
+      ".cm-page-layer-row + .cm-page-layer-row": {
+        paddingTop: "0",
+      },
       ".cm-page-layer-fold": {
         display: "block",
-        // Not margin, which CodeMirror does not count.
         margin: "0",
-        padding: "12px 0",
+        padding: "0",
         border: "none",
         background: "none",
         color: "var(--mem-text-tertiary)",
