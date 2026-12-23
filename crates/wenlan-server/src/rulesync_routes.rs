@@ -16951,6 +16951,7 @@ mod tests {
                 .output()
                 .unwrap();
             assert!(result.status.success(), "{result:?}");
+            eprintln!("DIAG {}", String::from_utf8_lossy(&result.stdout));
             String::from_utf8_lossy(&result.stdout)
                 .lines()
                 .any(|line| line.contains("(I)") && line.contains("(DENY)") && line.contains("(X)"))

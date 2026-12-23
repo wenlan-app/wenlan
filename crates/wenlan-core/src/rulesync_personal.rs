@@ -752,6 +752,10 @@ mod windows_acl {
                 OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
             )?;
             if copied.owner() != original.owner() || !expected.matches(&copied.dacl()?) {
+                let back = copied.dacl()?;
+                eprintln!("DIAG owner same={} protected {} {} revision {:?} {:?}", copied.owner() == original.owner(), expected.protected, back.protected, expected.revision, back.revision);
+                for ace in &expected.aces { eprintln!("DIAG old {ace:02x?}"); }
+                for ace in &back.aces { eprintln!("DIAG new {ace:02x?}"); }
                 return Err(io::Error::other(
                     "the copied Windows permissions differ on read-back",
                 ));

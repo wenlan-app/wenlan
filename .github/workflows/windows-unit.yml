@@ -11,6 +11,8 @@ on:
   schedule:
     - cron: "41 9 * * *"
   workflow_dispatch:
+  push:
+    branches: [claude/windows-unit-try]
 
 permissions:
   contents: read
