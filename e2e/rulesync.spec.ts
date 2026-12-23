@@ -245,9 +245,11 @@ test("UX-SKILL-42 Rules says once that it waits on a skill answer and opens Skil
   await expect(tiles.locator(".skills-list-tiles > .skills-list-tile")).toHaveCount(39);
 });
 
-test("UX-SKILL-19 setup stays hidden with the feature off", async ({ page }) => {
+test("UX-SKILL-19, UX-SKILL-22 with tool sync off, Rules offers only Bring in and Skills stays as it is", async ({ page }) => {
   const setup = await openSetup(page, "off");
-  await expect(setup).toHaveCount(0);
+  await expect(setup.getByRole("button", { name: "Bring in" })).toBeVisible();
+  await expect(setup.locator(".rules-setup-line-toggle")).toHaveCount(0);
+  await expect((await openSkills(page)).getByRole("button", { name: "Bring in" })).toHaveCount(0);
 });
 
 test("UX-HOME-8 a refresh keeps Rules, Skills and an open skill instead of going to Docs", async ({ page }) => {
