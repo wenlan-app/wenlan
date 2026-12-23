@@ -9,7 +9,7 @@ import ContentRenderer from "../ContentRenderer";
 import MarkdownDiff from "../MarkdownDiff";
 import { DEL_STYLE, INS_STYLE } from "../ReviewDialog";
 import { Button } from "../settings/primitives";
-import { historyItemLabel, historyItemQuote } from "./historyItems";
+import { historyItemLabel, historyItemQuote, isTextChange } from "./historyItems";
 import "./BasisDiffDialog.css";
 
 interface HistoryChangeDialogProps {
@@ -38,8 +38,8 @@ function sameItem(a: PageHistoryItem, b: PageHistoryItem): boolean {
  * before it; a source's new version compares with that source's version
  * before it in the same history; with `since`, an edit compares with the
  * text at that version (from the changelog when the history groups it into
- * one row) or the last kept before it. `before` is null when no earlier text
- * is kept.
+ * one row), else with the nearest earlier edit. `before` is null when no
+ * earlier text is kept.
  */
 export function historyTexts(
   history: readonly PageHistoryItem[],
@@ -56,13 +56,16 @@ export function historyTexts(
       candidate.kind === "source_update" && candidate.source?.page_id === found.source?.page_id);
     return { before: previous?.source?.text ?? null, after: found.source?.text ?? null };
   }
-  // Grouped saves are one row, but the changelog keeps the text of each version.
+  // The text at the version last opened, when it is kept (grouped saves are one row, but the changelog keeps the text of each version);
+  // else the nearest earlier version that changed the text and is kept. Never one at or after the change: a version is not compared with itself.
   const opened = since != null && found.version != null && since < found.version
-    ? entries.find((entry) => entry.version === since && entry.text != null) : undefined;
-  if (opened) return { before: opened.text ?? null, after: found.text ?? null };
-  const kept = (candidate: PageHistoryItem) => candidate.kind !== "source_update" && candidate.text != null;
-  const previous = (since != null ? older.find((candidate) => kept(candidate) && candidate.version != null && candidate.version <= since) : undefined)
-    ?? older.find(kept);
+    ? [...entries, ...history.filter((candidate) => candidate.kind !== "source_update")]
+      .find((candidate) => candidate.version === since && candidate.text != null)
+    : undefined;
+  const previous = opened ?? history
+    .filter((candidate) => candidate.kind !== "source_update" && candidate.text != null && candidate.version != null
+      && candidate.version < (found.version ?? Infinity) && isTextChange(candidate))
+    .sort((a, b) => (b.version ?? 0) - (a.version ?? 0))[0];
   return { before: previous?.text ?? null, after: found.text ?? null };
 }
 
@@ -97,17 +100,23 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, sin
     [texts],
   );
 
-  // Each changed block once, in reading order: the places "Next change" goes to.
-  const changeBlocks = () => [...new Set(Array.from(
-    textRef.current?.querySelectorAll("ins[data-diff], del[data-diff]") ?? [],
-    (mark) => mark.closest("p, li, h1, h2, h3, h4, h5, h6, pre, tr") ?? mark,
-  ))];
+  // The first changed mark of each changed block, in reading order: the places "Next change" goes to. A long block, such as code, is
+  // reached at its first change, not at its middle.
+  const changeMarks = () => {
+    const seen = new Set<Element>();
+    return Array.from(textRef.current?.querySelectorAll("ins[data-diff], del[data-diff]") ?? []).filter((mark) => {
+      const block = mark.closest("p, li, h1, h2, h3, h4, h5, h6, pre, tr") ?? mark;
+      if (seen.has(block)) return false;
+      seen.add(block);
+      return true;
+    });
+  };
   // A long page opens at its first change, not at its top.
   useEffect(() => {
-    const blocks = changeBlocks();
-    setChangeCount(blocks.length);
+    const marks = changeMarks();
+    setChangeCount(marks.length);
     setShown(0);
-    blocks[0]?.scrollIntoView?.({ block: "center" });
+    marks[0]?.scrollIntoView?.({ block: "center" });
   }, [texts]);
   const fold = useMemo(
     () => (showAll ? undefined : { label: t("pageHistory.unchangedFold"), onShow: () => setShowAll(true) }),
@@ -178,7 +187,7 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action, sin
             <Button variant="secondary" onClick={() => {
               const next = (shown + 1) % changeCount;
               setShown(next);
-              changeBlocks()[next]?.scrollIntoView?.({ block: "center" });
+              changeMarks()[next]?.scrollIntoView?.({ block: "center" });
             }}>{t("pageHistory.nextChange")}</Button>
           </>}
           {action}

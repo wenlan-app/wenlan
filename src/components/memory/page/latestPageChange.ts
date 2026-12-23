@@ -2,12 +2,13 @@
 import type { TFunction } from "i18next";
 import type { getPageRevisions, PageHistoryItem, SharedStatus } from "../../../lib/tauri";
 import { resolveWriter } from "../sharing/writer";
-import { historyRows } from "./historyItems";
+import { historyRows, isTextChange } from "./historyItems";
 
 /** The latest edit that changed the page's text, and who made it, when it is certain that was not you: an AI
  *  tool, a teammate or Wenlan. `null` when no edit changed the text, when the latest one is yours or not clearly
- *  someone else's, or when the history is behind `version`, the page on screen. A rename or a citation run
- *  changes no text. The page line and Recent both read this, so they cannot disagree. */
+ *  someone else's, when a teammate is named before the member list is known, or when the history is behind
+ *  `version`, the page on screen. Only a writer known to write text counts: a rename, a link rewrite, a citation
+ *  run or an unknown writer changes none. The page line and Recent both read this, so they cannot disagree. */
 export function latestPageChange(
   revisions: Awaited<ReturnType<typeof getPageRevisions>> | undefined,
   t: TFunction, shares?: readonly SharedStatus[], version?: number,
@@ -23,9 +24,11 @@ export function latestPageChange(
         : undefined;
       return entry ? { ...row, edited_by: entry.edited_by, agent: entry.agent ?? null } : row;
     })
-    .find((row) => row.edited_by !== "title_rename" && row.edited_by !== "citation_backfill" && row.changed_sentences !== 0);
+    .find(isTextChange);
   if (!item) return null;
   const writer = resolveWriter(item, { shares, t });
+  // Who a member is, and whether it was you, waits for the member list: no line until it is known.
+  if (shares === undefined && (writer.kind === "teammate" || (writer.kind === "tool" && writer.id.startsWith("shared_ai:")))) return null;
   // A row filed as a person's edit is never credited to Wenlan or a tool: unclear means no line.
   if (item.kind === "person_edit" && writer.kind !== "teammate") return null;
   const name = writer.kind === "wenlan" ? t("team.changes.wenlan") : writer.kind === "teammate" || writer.kind === "tool" ? writer.name : null;

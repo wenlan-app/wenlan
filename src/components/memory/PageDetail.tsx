@@ -594,6 +594,7 @@ export default function PageDetail({
     isLoadingError: pageLoadFailed,
     isFetching: pageIsFetching,
     isFetchedAfterMount: pageFetched,
+    isSuccess: pageLoaded,
     refetch: refetchPage,
   } = useQuery({
     queryKey: ["page", pageId],
@@ -722,8 +723,8 @@ export default function PageDetail({
   // A team page restored before its team is known would be recorded on Private; and with no answer, on no side.
   const sideKnown = !teamScope.teamData || teamScope.teamData.ready;
   // Opening the page in the main view records the version shown, for Recent to compare with later; the right-hand pane records nothing.
-  // A copy kept from an earlier visit is not the version shown: it waits for the page to load.
-  const openKey = newSidebar && noteGroup?.id !== "secondary" && !isTeamMemberMode() && !teamAccess.teamLibrary && sideKnown && pageFetched && page != null
+  // A copy kept from an earlier visit is not the version shown, and neither is one a failed load left: it waits for the page to load.
+  const openKey = newSidebar && noteGroup?.id !== "secondary" && !isTeamMemberMode() && !teamAccess.teamLibrary && sideKnown && pageFetched && pageLoaded && page != null
     ? `${side}\n${pageId}` : null;
   // The version before this open is what "See what changed" compares with: read once per open, so a repeated effect cannot move it.
   const openedBefore = useRef<{ key: string; version?: number } | undefined>(undefined);

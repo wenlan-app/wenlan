@@ -214,12 +214,9 @@ type FoldedStep = Step | { op: "fold" };
 const FOLD_CONTEXT = 1;
 const FOLD_MIN = 3;
 
-/** The target of the link a fold is written as, so a view can show it as a control. A private-use character, like the marks: page text has no such link. */
-export const FOLD_HREF = "#\uE004";
-
-/** A link or footnote definition is never folded: the links that use it would read as plain text. */
-const DEFINITION = /^ {0,3}\[[^\]]+\]:/;
-const foldable = (step: Step) => step.op === "same" && !DEFINITION.test(step.block.raw);
+/** A link or footnote definition, at any depth (in a quote or a list). A text with one is never folded: each piece is shown on its own, and the links that use it would read as plain text. */
+const DEFINITION = /^[\s>*+\-\d.)]*\[[^\]]+\]:/m;
+const foldable = (step: Step) => step.op === "same";
 
 /** A run of unchanged blocks keeps one block of context beside each change; what is left, when it is three blocks or more, becomes one `fold`. */
 function foldSteps(steps: Step[]): FoldedStep[] {
@@ -456,8 +453,8 @@ function renderChange(before: Block, after: Block, side: Side): string {
   }
 }
 
-/** Markdown for one view of the diff: both sides marked, or one side alone. With `fold`, long unchanged runs shrink to one link of that text. */
-export function markdownDiff(before: string, after: string, side: Side, fold?: string): string {
+/** Markdown for some steps of a diff, in reading order. `first` is whether they begin the text. */
+function renderSteps(steps: Step[], side: Side, first: boolean): string {
   const out: string[] = [];
   let previous: Block | null = null;
   const emit = (block: Block, markdown: string) => {
@@ -470,15 +467,10 @@ export function markdownDiff(before: string, after: string, side: Side, fold?: s
     out.push(markdown);
     previous = block;
   };
-  const steps: FoldedStep[] = fold === undefined ? blockSteps(before, after) : foldSteps(blockSteps(before, after));
   steps.forEach((step, index) => {
-    if (step.op === "fold") {
-      emit({ kind: "paragraph", prefix: "", body: "", raw: "", blankBefore: true }, `[${fold}](${FOLD_HREF})`);
-      return;
-    }
     // An unchanged leading `# Title` repeats the title the dialog already
     // shows above the diff; a renamed one stays, marked.
-    if (index === 0 && step.op === "same" && step.block.kind === "heading" && step.block.prefix.trim() === "#")
+    if (first && index === 0 && step.op === "same" && step.block.kind === "heading" && step.block.prefix.trim() === "#")
       return;
     if (step.op === "same") emit(step.block, step.block.raw);
     else if (step.op === "del") {
@@ -488,6 +480,22 @@ export function markdownDiff(before: string, after: string, side: Side, fold?: s
     } else emit(side === "before" ? step.before : step.after, renderChange(step.before, step.after, side));
   });
   return out.join("");
+}
+
+/** Markdown for one view of the diff: both sides marked, or one side alone. */
+export function markdownDiff(before: string, after: string, side: Side): string {
+  return renderSteps(blockSteps(before, after), side, true);
+}
+
+/** The same, in the pieces between long unchanged runs: a view puts a control of its own where each run was. One piece when nothing folds. */
+export function markdownDiffFolded(before: string, after: string, side: Side): string[] {
+  const steps = blockSteps(before, after);
+  const pieces: Step[][] = [[]];
+  for (const step of DEFINITION.test(before) || DEFINITION.test(after) ? steps : foldSteps(steps)) {
+    if (step.op === "fold") pieces.push([]);
+    else pieces[pieces.length - 1].push(step);
+  }
+  return pieces.map((piece, index) => renderSteps(piece, side, index === 0));
 }
 
 interface HastLike {

@@ -71,8 +71,8 @@ describe("page history", () => {
     const row = (version: number, text: string | null): PageHistoryItem => ({ kind: "ai_edit", at: NOW - 100 + version, version, edited_by: "agent_refresh", text });
     const rows = [row(4, "Four."), row(3, "Three."), row(2, null), row(1, "One.")];
     expect(historyTexts(rows, rows[0], 1).before).toBe("One.");
-    // A version whose text is not kept compares with the last one that is.
-    expect(historyTexts(rows, rows[0], 2).before).toBe("One.");
+    // A version whose text is not kept compares with the nearest earlier one that is, not the first.
+    expect(historyTexts(rows, rows[0], 2).before).toBe("Three.");
     for (const since of [undefined, 3, 4, 9, 0]) expect(historyTexts(rows, rows[0], since).before, String(since)).toBe("Three.");
   });
 
@@ -85,7 +85,7 @@ describe("page history", () => {
     ];
     const entries = [3, 2].map((version) => ({ version, at: NOW - 30 + version, edited_by: "manual_edit", text: `Version ${version}.` }));
     expect(historyTexts(rows, rows[0], 3, entries).before).toBe("Version 3.");
-    expect(historyTexts(rows, rows[0], 3).before).toBe("One.");
+    expect(historyTexts(rows, rows[0], 3).before).toBe("Four.");
     // Only an older version is the one to compare with.
     expect(historyTexts(rows, rows[0], 5, [{ ...entries[0], version: 5 }]).before).toBe("Four.");
   });
@@ -112,6 +112,13 @@ describe("page history", () => {
     expect(getPageRevisions).toHaveBeenCalledWith("page-1", true);
     await user.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("a citation run or a link rewrite is never the text a change compares with, even listed after it in the same second", () => {
+    const row = (version: number, edited_by: string, text: string): PageHistoryItem => ({ kind: "ai_edit", at: NOW - 10, version, edited_by, agent: null, text });
+    const rows = [row(4, "agent_refresh", "Four."), row(5, "citation_backfill", "Four. [1]"), row(3, "link_rename", "Three. See [[New]]."), row(2, "agent_refresh", "Two.")];
+    expect(historyTexts(rows, rows[0]).before).toBe("Two.");
+    expect(historyTexts(rows, rows[0], 9).before).toBe("Two.");
   });
 
   it("UX-HIST-2: the first edit compares with the page as it was created, which is listed as its birth", async () => {
@@ -184,7 +191,7 @@ describe("See what changed", () => {
   it("opens at the first change, not at the top of the page", async () => {
     const text = await open(paragraphs(), paragraphs({ 6: "Paragraph 6 stays as it was, and now says more." }));
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
-    expect(scrollIntoView.mock.contexts[0]).toBe(text.querySelector("ins")?.closest("p"));
+    expect(scrollIntoView.mock.contexts[0]).toBe(text.querySelector("ins, del"));
     expect(screen.queryByRole("button", { name: "Next change" })).toBeNull();
   });
 
@@ -193,7 +200,7 @@ describe("See what changed", () => {
       paragraphs(),
       paragraphs({ 3: "Paragraph 3 stays as it was, and now says more.", 9: "Paragraph 9 stays as it was, and now says more." }),
     );
-    const marks = () => Array.from(text.querySelectorAll("ins")).map((mark) => mark.closest("p"));
+    const marks = () => Array.from(text.querySelectorAll("p")).flatMap((paragraph) => paragraph.querySelector("ins, del") ?? []);
     const scrolledTo = () => scrollIntoView.mock.contexts[scrollIntoView.mock.contexts.length - 1];
     expect(screen.getByText("Change 1 of 2")).toBeTruthy();
     const next = screen.getByRole("button", { name: "Next change" });
@@ -217,9 +224,25 @@ describe("See what changed", () => {
   });
 
   it("a link of the page's own stays a link, even one that looks like the fold", async () => {
-    const text = await open("Go to [Jump](#show-unchanged) now.", "Go to [Jump](#show-unchanged) right now.");
-    expect(within(text).queryByRole("button", { name: "Jump" })).toBeNull();
+    const text = await open("Go to [Jump](#show-unchanged) and [Skip](#%EE%80%84) now.", "Go to [Jump](#show-unchanged) and [Skip](#%EE%80%84) right now.");
+    expect(within(text).queryByRole("button", { name: /Jump|Skip/ })).toBeNull();
     expect(within(text).getByText("Jump").closest("a")?.getAttribute("href")).toBe("#show-unchanged");
+    expect(within(text).getByText("Skip").closest("a")?.getAttribute("href")).toBe("#%EE%80%84");
+  });
+
+  it("keeps a link that a quoted definition explains, instead of folding the definition away", async () => {
+    const blocks = (first: string) => [first, "Block 2.", "Block 3.", "> [foo]: /abc", "Block 5.", "Block 6.", "Block 7.", "Block 8."].join("\n\n");
+    const text = await open(blocks("See [foo] here."), blocks("See [foo] here, and there."));
+    expect(within(text).getByRole("link", { name: "foo" }).getAttribute("href")).toBe("/abc");
+  });
+
+  it("opens a long block of code at its first change, not at the block", async () => {
+    const code = (changed: number[]) => "```\n" + Array.from({ length: 40 }, (_, i) => changed.includes(i) ? `line ${i} changed` : `line ${i}`).join("\n") + "\n```";
+    const text = await open(code([]), code([1, 38]));
+    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
+    const mark = text.querySelector("ins[data-diff], del[data-diff]");
+    expect(mark?.closest("pre")).not.toBeNull();
+    expect(scrollIntoView.mock.contexts[0]).toBe(mark);
   });
 
   it("shows the text as the page shows it, not as Markdown", async () => {

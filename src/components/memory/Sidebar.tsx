@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
+import { forwardRef, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { GearSix, Plus, SidebarSimple } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
@@ -25,7 +25,7 @@ import { isWebBuild } from "../../web/runtime";
 import { isTeamMemberMode } from "../../web/team";
 import { TeamAccountMenu } from "../../web/TeamAccountMenu";
 import { latestPageChange } from "./page/latestPageChange";
-import { pageLastShown } from "../../lib/lastLooked";
+import { pageLastShown, subscribeLastLooked } from "../../lib/lastLooked";
 import { SCOPE_PRIVATE, useScope } from "./team/scope";
 
 interface SidebarProps {
@@ -113,7 +113,8 @@ function PageChange({ id }: { id: string }) {
   }), [client, id]);
   // The page line's change, while it is newer than the version last opened in the main view; a page never opened shows none.
   const change = latestPageChange(data, t, teamData?.shares);
-  const lastOpened = pageLastShown(team?.key ?? SCOPE_PRIVATE, id);
+  const side = team?.key ?? SCOPE_PRIVATE;
+  const lastOpened = useSyncExternalStore(subscribeLastLooked, () => pageLastShown(side, id));
   if (!change || lastOpened === undefined || change.item.version <= lastOpened) return null;
   return <span className="notes-new-sidebar-author">{t("sidebar.changedBy", { name: change.name })}</span>;
 }

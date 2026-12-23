@@ -2019,4 +2019,17 @@ describe("new sidebar page change line", () => {
     renderWithQuery(<PageDetail {...props} />, client);
     await waitFor(() => expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]));
   });
+
+  it("records nothing for a load that failed, and the version it loads when it is tried again", async () => {
+    const { getPage } = await import("../../lib/tauri");
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(["page", "concept_abc"], { ...(await getPage("concept_abc", "explicit")), version: 1 });
+    client.setQueryData(REVISIONS_KEY, revisions);
+    vi.mocked(getPage).mockRejectedValueOnce(new Error("offline"));
+    renderWithQuery(<PageDetail {...props} />, client);
+    await waitFor(() => expect(client.getQueryState(["page", "concept_abc"])?.status).toBe("error"));
+    expect(readLastLooked("private").pages).toEqual([]);
+    await act(async () => { await client.refetchQueries({ queryKey: ["page", "concept_abc"] }); });
+    await waitFor(() => expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]));
+  });
 });

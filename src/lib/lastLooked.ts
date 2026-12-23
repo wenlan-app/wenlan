@@ -100,6 +100,14 @@ export function pageLastShown(side: string, id: string): number | undefined {
   return readLastLooked(side).pages.find(([seenId]) => seenId === id)?.[1];
 }
 
+const listeners = new Set<() => void>();
+
+/** Calls `listener` after any record changes, so what shows it follows the store. */
+export function subscribeLastLooked(listener: () => void): () => void {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
 function write(side: string, update: (current: LastLooked) => LastLooked): void {
   const target = storage();
   if (target === null) return;
@@ -107,7 +115,10 @@ function write(side: string, update: (current: LastLooked) => LastLooked): void 
   try {
     const next = update(parse(target.getItem(key)));
     const raw = JSON.stringify(next);
-    if (raw.length <= MAX_RECORD_LENGTH) target.setItem(key, raw);
+    if (raw.length <= MAX_RECORD_LENGTH) {
+      target.setItem(key, raw);
+      listeners.forEach((listener) => listener());
+    }
   } catch {
     // Storage is a convenience; the viewed content remains usable without it.
   }

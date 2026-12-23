@@ -148,13 +148,12 @@ describe("Sidebar workspace", () => {
         <Sidebar newSidebar mode="labels" hidden={false} onEntityClick={vi.fn()} onOpenPinnedPage={vi.fn()} />
       </QueryClientProvider>
     );
-    const { rerender } = render(view());
+    render(view());
     const recent = await screen.findByRole("group", { name: "Recent" });
     // A page never opened in the main view has no record to be newer than.
     await waitFor(() => expect(client.getQueryData(["page-revisions", "p1"])).toBeDefined());
     expect(within(recent).queryByText(/Changed/)).toBeNull();
-    markPageShown("private", "p1", 1);
-    rerender(view());
+    act(() => markPageShown("private", "p1", 1));
     expect(await within(recent).findByText("Changed by Claude Code")).toBeVisible();
     // The same version by a writer nobody can be sure of is not announced.
     agent = "you";
@@ -163,9 +162,8 @@ describe("Sidebar workspace", () => {
     agent = "claude-code";
     await act(async () => { await client.invalidateQueries({ queryKey: ["page-revisions", "p1"] }); });
     expect(await within(recent).findByText("Changed by Claude Code")).toBeVisible();
-    // Opening the page in the main view records that version, and Recent stops announcing it.
-    markPageShown("private", "p1", 2);
-    rerender(view());
+    // Opening the page in the main view records that version, and Recent stops announcing it, with no other render.
+    act(() => markPageShown("private", "p1", 2));
     expect(within(recent).queryByText(/Changed/)).toBeNull();
   });
 

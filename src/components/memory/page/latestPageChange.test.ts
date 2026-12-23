@@ -20,9 +20,11 @@ describe("latestPageChange", () => {
     expect(latestPageChange(undefined, t)).toBeNull();
   });
 
-  it("skips a rename, a citation run and a refresh that left the text as it was, and counts an unknown amount", () => {
+  it("counts only a writer known to write text: a rename, a link rewrite, a citation run, an unknown writer and a refresh that left the text as it was are skipped", () => {
     const skipped = [
-      edit(5, { edited_by: "title_rename", agent: null }),
+      edit(7, { edited_by: "title_rename", agent: null }),
+      edit(6, { edited_by: "link_rename", agent: null }),
+      edit(5, { edited_by: "mystery_writer", agent: null }),
       edit(4, { edited_by: "citation_backfill", agent: null }),
       edit(3, { changed_sentences: 0 }),
     ];
@@ -30,6 +32,16 @@ describe("latestPageChange", () => {
     // A skipped version is not a change by whoever wrote it, and does not hide that you were the last to change the text.
     expect(latestPageChange(revisions([...skipped, own(2), edit(1)]), t)).toBeNull();
     expect(latestPageChange(revisions([edit(3, { changed_sentences: null })]), t)).toMatchObject({ item: { version: 3 } });
+  });
+
+  it("names no teammate, and not you as one, before the member list is known", () => {
+    const mine = edit(3, { kind: "person_edit", edited_by: "shared_person:me", agent: null });
+    const shares = [{ kind: "space", target: "Work", folder: "", member_id: "me", member_name: "Dee", members: [{ id: "me", name: "Dee" }] }] as unknown as SharedStatus[];
+    expect(latestPageChange(revisions([mine]), t, undefined)).toBeNull();
+    expect(latestPageChange(revisions([edit(3, { edited_by: "shared_ai:ben", agent: null })]), t, undefined)).toBeNull();
+    expect(latestPageChange(revisions([edit(3, { edited_by: "shared_ai:ben", agent: null })]), t, shares)).toMatchObject({ name: "a teammate's AI tool" });
+    // A tool or Wenlan does not depend on the member list.
+    expect(latestPageChange(revisions([edit(3)]), t, undefined)).toMatchObject({ name: "Claude Code" });
   });
 
   it("names nobody it cannot be sure of, and then shows nothing", () => {
