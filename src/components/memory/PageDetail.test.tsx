@@ -9,6 +9,8 @@ import PageDetail from "./PageDetail";
 import { i18n } from "../../i18n";
 import { setExperiment } from "../../lib/experiments";
 import { LAST_LOOKED_STORAGE_PREFIX, markPageShown, readLastLooked } from "../../lib/lastLooked";
+import { ScopeProvider, type ScopeState } from "./team/scope";
+import type { TeamGroup } from "./team/TeamPage";
 import {
   editorViewFromTextbox,
   installCodeMirrorDomPolyfills,
@@ -1823,11 +1825,13 @@ describe("new sidebar page change line", () => {
   };
   beforeEach(async () => {
     localStorage.removeItem(`${LAST_LOOKED_STORAGE_PREFIX}private`);
+    localStorage.removeItem(`${LAST_LOOKED_STORAGE_PREFIX}team-a`);
     setExperiment("new-sidebar", true);
     await i18n.changeLanguage("en");
   });
   afterEach(() => {
     localStorage.removeItem(`${LAST_LOOKED_STORAGE_PREFIX}private`);
+    localStorage.removeItem(`${LAST_LOOKED_STORAGE_PREFIX}team-a`);
     setExperiment("new-sidebar", false);
   });
 
@@ -1892,5 +1896,48 @@ describe("new sidebar page change line", () => {
     seen();
     setup();
     expect(await screen.findByRole("button", { name: "See what changed" })).toHaveStyle({ textDecoration: "underline" });
+  });
+
+  it("takes the team's last look, not Private's, once a restored team page learns its team", async () => {
+    markPageShown("private", "concept_abc", 3);
+    markPageShown("team-a", "concept_abc", 2);
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(["page-revisions", "concept_abc"], revisions);
+    const scope = (team: TeamGroup | null): ScopeState =>
+      ({ teams: [], team, setScope: () => {}, teamSpaces: new Set(), inScope: () => true, teamWritable: [] });
+    const view = (team: TeamGroup | null) => (
+      <QueryClientProvider client={client}><ScopeProvider value={scope(team)}><PageDetail {...props} /></ScopeProvider></QueryClientProvider>
+    );
+    const { rerender } = render(view(null));
+    await screen.findByRole("heading", { name: "libSQL Architecture" });
+    expect(screen.queryByText(/Changed .*by/)).toBeNull();
+    rerender(view({ key: "team-a" } as TeamGroup));
+    expect(await screen.findByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
+  });
+
+  it("does not mark a page shown while its pane is hidden", async () => {
+    seen();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(["page-revisions", "concept_abc"], revisions);
+    const view = (hidden: boolean) => <QueryClientProvider client={client}><PageDetail {...props} hidden={hidden} /></QueryClientProvider>;
+    const { rerender } = render(view(true));
+    await screen.findByRole("heading", { name: "libSQL Architecture" });
+    expect(readLastLooked("private").pages).toEqual([["concept_abc", 2]]);
+    rerender(view(false));
+    await waitFor(() => expect(readLastLooked("private").pages).toEqual([["concept_abc", 3]]));
+    expect(screen.getByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
+  });
+
+  it("names no writer until the history reaches the version on screen", async () => {
+    markPageShown("private", "concept_abc", 1);
+    const { getPageRevisions } = await import("../../lib/tauri");
+    const fresh = deferred<typeof revisions>();
+    (getPageRevisions as ReturnType<typeof vi.fn>).mockImplementationOnce(() => fresh.promise);
+    // The page is at version 3; this history stops at version 2, by someone else.
+    setup({ ...revisions, current_version: 2, history: [{ kind: "ai_edit" as const, at: editedAt - 1, version: 2, edited_by: "agent_refresh", agent: "cursor" }] });
+    await screen.findByRole("heading", { name: "libSQL Architecture" });
+    expect(screen.queryByText(/Changed .*by/)).toBeNull();
+    fresh.resolve(revisions);
+    expect(await screen.findByText(/Changed .*by ChatGPT \/ Codex/)).toBeVisible();
   });
 });

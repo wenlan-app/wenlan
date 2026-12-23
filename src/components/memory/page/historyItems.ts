@@ -3,10 +3,13 @@ import type { TFunction } from "i18next";
 import { RULE_REMOVED_IN_APP, type PageChangelogEntry, type PageHistoryItem, type SharedStatus } from "../../../lib/tauri";
 import { sharedWriter } from "../sharing/sharing";
 import { teamAiWriter, writerAgentName } from "../sharing/teamPeople";
+import { resolveWriter } from "../sharing/writer";
 import { revisionWriterLabel } from "./format";
 
 // The writers the daemon records for a person (app editor, vault file edit).
 const PERSON_WRITERS = new Set(["manual_edit", "fs_edit", "human", "own_device"]);
+// The labels that carry an AI tool's name ("Updated by {{agent}}").
+const NAMED_AI_WRITERS = new Set(["agent_refresh", "agent_create", "person_asked"]);
 
 /** Who archived or restored a page, as a name for a sentence: a member,
  * you, or an AI tool. `null` when nobody was recorded (an archive or restore
@@ -56,9 +59,12 @@ export function historyItemLabel(
   if (item.restored_from != null) {
     return t("pageHistory.restored", { version: item.restored_from });
   }
+  // The page line names this writer with the same function.
+  const writer = NAMED_AI_WRITERS.has(item.edited_by ?? "") ? resolveWriter(item, { shares, t }) : null;
   return sharedWriter(item.edited_by, shares, t)
     ?? teamAiWriter(t, item.edited_by, item.agent)
-    ?? revisionWriterLabel(t, item.edited_by ?? "", item.agent, entry?.char_delta ?? ruleDelta(item));
+    ?? revisionWriterLabel(t, item.edited_by ?? "", writer ? (writer.kind === "tool" ? writer.name : null) : item.agent,
+      entry?.char_delta ?? ruleDelta(item));
 }
 
 /** Whether a rule change added or took out text, from the daemon's own

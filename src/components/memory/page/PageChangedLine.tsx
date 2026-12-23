@@ -17,7 +17,11 @@ export function PageChangedLine({ pageId, lastShown, revisions, shares }: {
   const [openItem, setOpenItem] = useState<PageHistoryItem | null>(null);
   const queryClient = useQueryClient();
   const change = unseenPageChange(lastShown, revisions, t, shares);
-  if (!change) return null;
+  if (!change) {
+    // A dialog left open for an older change must not come back with the next one.
+    if (openItem) setOpenItem(null);
+    return null;
+  }
   const { item, name } = change;
   const date = new Date(item.at * 1000);
   const today = date.toDateString() === new Date().toDateString();

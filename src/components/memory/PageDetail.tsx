@@ -185,6 +185,8 @@ interface PageDetailProps {
   onOpenReview?: (itemId?: string) => void;
   onDismissAttachedPageNotice?: () => void;
   onPageLoaded?: (page: Pick<Page, "id" | "status" | "title">) => void;
+  /** A pane that stays mounted while detached: a page is not shown there, so it is not marked shown. */
+  hidden?: boolean;
   /** The page could not be loaded, so its tab can stop waiting for a name. */
   onPageLoadFailed?: (pageId: string) => void;
   onSavePendingChange?: (pending: boolean) => void;
@@ -350,6 +352,7 @@ export default function PageDetail({
   onOpenReview,
   onDismissAttachedPageNotice,
   onPageLoaded,
+  hidden = false,
   onPageLoadFailed,
   onSavePendingChange,
   onEditDirtyChange,
@@ -719,11 +722,12 @@ export default function PageDetail({
   const [newSidebar] = useExperiment("new-sidebar");
   const side = teamScope.team?.key ?? SCOPE_PRIVATE;
   // Snapshot before this stay marks the page shown, and keep it for this stay.
-  const previousShown = useRef<{ id: string; version: number | undefined } | null>(null);
-  if (previousShown.current?.id !== pageId) {
-    previousShown.current = { id: pageId, version: pageLastShown(side, pageId) };
+  // Per side too: a team page opens before the team is known, as Private.
+  const previousShown = useRef<{ id: string; side: string; version: number | undefined } | null>(null);
+  if (previousShown.current?.id !== pageId || previousShown.current.side !== side) {
+    previousShown.current = { id: pageId, side, version: pageLastShown(side, pageId) };
   }
-  const reportedVersion = newSidebar && !isTeamMemberMode() ? page?.version : undefined;
+  const reportedVersion = newSidebar && !isTeamMemberMode() && !hidden ? page?.version : undefined;
   const reportingEdit = newSidebar && !isTeamMemberMode() && editing;
   useEffect(() => {
     if (page == null) return;
@@ -3094,7 +3098,9 @@ export default function PageDetail({
         )}
 
         {/* Only under the app's own title: a design or the editor draws the title elsewhere. */}
-        {newSidebar && !pageLook.shown && !hideOuterTitleWhileEditing && !renaming && !isTeamMemberMode() && !teamAccess.teamLibrary && !revisionsError && (
+        {/* Only once the history reaches the version on screen: an older one names the wrong writer. */}
+        {newSidebar && !pageLook.shown && !hideOuterTitleWhileEditing && !renaming && !isTeamMemberMode() && !teamAccess.teamLibrary && !revisionsError
+          && page != null && pageRevisions != null && pageRevisions.current_version >= page.version && (
           <PageChangedLine key={`changed:${pageId}`} pageId={pageId} lastShown={previousShown.current.version} revisions={pageRevisions} shares={shares.data} />
         )}
 
