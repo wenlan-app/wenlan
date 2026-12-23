@@ -46,9 +46,10 @@ FILES="$(dirname "$0")/real-data-copy-seal.py"
 pid_alive() { kill -0 "$1" 2>/dev/null; }
 # When $pid started, in one form whatever the shell's language and time zone.
 started() { LC_ALL=C TZ=UTC0 ps -o lstart= -p "$pid" 2>/dev/null | xargs || true; }
-# A dead daemon's pid goes to other programs.
+# A dead daemon's pid goes to other programs. args= begins with the program's whole
+# path on macOS and Linux; comm= on Linux is only its name. The path may hold spaces.
 stop_own() {
-  if [[ -n $born && "$(ps -o comm= -p "$pid" 2>/dev/null)" == "$SERVER" && "$(started)" == "$born" ]]; then
+  if [[ -n $born && "$(ps -ww -o args= -p "$pid" 2>/dev/null) " == "$SERVER "* && "$(started)" == "$born" ]]; then
     kill "$pid"
   else
     echo "pid $pid is not the copy's daemon; nothing was stopped" >&2; return 1

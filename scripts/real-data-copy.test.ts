@@ -81,7 +81,7 @@ function fixture() {
 // A sealed, empty copy, and stand-in programs that only say what they were started with.
 function standIn() {
   const { home, outside } = fixture();
-  const copy = join(home, "copy");
+  const copy = join(home, "a copy"); // a space, as in "Application Support"
   mkdirSync(join(copy, "data"), { recursive: true });
   mkdirSync(join(copy, "ai-tools/home"), { recursive: true });
   writeFileSync(join(copy, ".sealed"), "");
@@ -470,8 +470,8 @@ describe("real-data-copy.sh", () => {
     }
   }, 60_000);
 
-  // macOS only: there `ps -o comm=` is the program's whole path. A sandbox may refuse ps.
-  it.skipIf(process.platform !== "darwin" || spawnSync("ps", ["-p", "1"]).error !== undefined)("kills a pid only when its program and start time are the copy's daemon's", async () => {
+  // A sandbox may refuse ps.
+  it.skipIf(process.platform === "win32" || spawnSync("ps", ["-p", "1"]).error !== undefined)("kills a pid only when its program and start time are the copy's daemon's", async () => {
     const { home, outside, copy } = standIn();
     const pidfile = join(copy, "daemon/wenlan-server.pid");
     const pid = () => parseInt(readFileSync(pidfile, "utf8"), 10);
