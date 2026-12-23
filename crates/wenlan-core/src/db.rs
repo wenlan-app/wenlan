@@ -25946,13 +25946,23 @@ impl MemoryDB {
 
     async fn list_spaces_inner(&self, include_counts: bool) -> Result<Vec<Space>, WenlanError> {
         let conn = self.conn.lock().await;
+        // Memories are counted in one pass over all Spaces. Counting inside each
+        // Space's row read every memory again for every Space.
         let mut rows = conn
             .query(
-                "SELECT s.id, s.name, s.description, s.suggested, s.created_at, s.updated_at,
-                        CASE WHEN ?2 THEN (SELECT COUNT(DISTINCT c.source_id) FROM memories c WHERE c.space = s.name AND c.source = 'memory' AND c.pending_revision = 0 AND COALESCE(c.is_recap, 0) = 0 AND c.source_id NOT IN (SELECT supersedes FROM memories WHERE supersedes IS NOT NULL AND pending_revision = 0 AND source = 'memory' GROUP BY supersedes)) ELSE 0 END as mem_count,
+                "WITH mem_counts AS MATERIALIZED (
+                     SELECT c.space AS space, COUNT(DISTINCT c.source_id) AS n
+                     FROM memories c
+                     WHERE ?2 AND c.source = 'memory' AND c.pending_revision = 0
+                       AND COALESCE(c.is_recap, 0) = 0
+                       AND c.source_id NOT IN (SELECT supersedes FROM memories WHERE supersedes IS NOT NULL AND pending_revision = 0 AND source = 'memory' GROUP BY supersedes)
+                     GROUP BY c.space)
+                 SELECT s.id, s.name, s.description, s.suggested, s.created_at, s.updated_at,
+                        COALESCE(mc.n, 0) as mem_count,
                         CASE WHEN ?2 THEN (SELECT COUNT(*) FROM entity_page_map epm JOIN pages p ON p.id = epm.page_id WHERE p.space = s.name AND p.kind = 'entity' AND p.status = 'active') ELSE 0 END as ent_count,
                         s.sort_order, s.starred, s.is_default
                  FROM spaces s
+                 LEFT JOIN mem_counts mc ON mc.space = s.name
                  WHERE s.id != ?1
                  ORDER BY s.starred DESC, s.sort_order, s.name",
                 libsql::params![UNFILED_SPACE_ID, i64::from(include_counts)],
@@ -28041,7 +28051,7 @@ impl MemoryDB {
         let query = format!(
             "SELECT c.source_id, vector_distance_cos(c.embedding, vector32(?1))
              FROM vector_top_k('memories_vec_idx', vector32(?1), 8) AS vt
-             JOIN memories c ON c.rowid = vt.id
+             CROSS JOIN memories c ON c.rowid = vt.id
              WHERE c.source = 'memory' AND c.pending_revision = 0
                AND (?2 IS NULL OR c.source_id != ?2)
                AND {hidden_by_superseder}
@@ -28106,7 +28116,7 @@ impl MemoryDB {
         let query = format!(
             "SELECT c.source_id, vector_distance_cos(c.embedding, vector32(?1))
              FROM vector_top_k('memories_vec_idx', vector32(?1), 8) AS vt
-             JOIN memories c ON c.rowid = vt.id
+             CROSS JOIN memories c ON c.rowid = vt.id
              WHERE c.source = 'memory' AND c.pending_revision = 0
                AND (?2 IS NULL OR c.source_id != ?2)
                AND {hidden_by_superseder}
@@ -29594,7 +29604,7 @@ impl MemoryDB {
                 format!(
                     "{projection}
                      FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt
-                     JOIN memories c ON c.rowid = vt.id
+                     CROSS JOIN memories c ON c.rowid = vt.id
                      WHERE 1=1 {supersedes_exclusion} {vec_filter}"
                 )
             } else {
@@ -29988,7 +29998,7 @@ impl MemoryDB {
                 format!(
                     "{projection}
                      FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt
-                     JOIN memories c ON c.rowid = vt.id
+                     CROSS JOIN memories c ON c.rowid = vt.id
                      WHERE 1=1 {supersedes_exclusion} {vec_filter}"
                 )
             } else {
@@ -30814,7 +30824,7 @@ impl MemoryDB {
                 ReadScope::Global => (
                     format!(
                         "{projection} FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt \
-                         JOIN memories c ON c.rowid = vt.id WHERE c.source = 'episode' AND {not_held}"
+                         CROSS JOIN memories c ON c.rowid = vt.id WHERE c.source = 'episode' AND {not_held}"
                     ),
                     vec![
                         libsql::Value::Text(vec_str.clone()),
@@ -30994,8 +31004,8 @@ impl MemoryDB {
                     "SELECT cv.parent_id,
                               vector_distance_cos(cv.embedding, vector32(?1)) AS dist
                        FROM vector_top_k('child_vectors_vec_idx', vector32(?1), ?2) AS vt
-                       JOIN child_vectors cv ON cv.rowid = vt.id
-                       JOIN memories m ON m.source_id = cv.parent_id
+                       CROSS JOIN child_vectors cv ON cv.rowid = vt.id
+                       CROSS JOIN memories m ON m.source_id = cv.parent_id
                                       AND m.source = 'memory' AND m.chunk_index = 0
                        WHERE cv.parent_kind = 'memory'
                          AND COALESCE(m.pending_revision, 0) = 0
@@ -32750,7 +32760,7 @@ impl MemoryDB {
                         vector_distance_cos(c.embedding, vector32(?1)),
                         c.importance, c.event_date, c.content_hash
                  FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt
-                 JOIN memories c ON c.rowid = vt.id
+                 CROSS JOIN memories c ON c.rowid = vt.id
                  WHERE c.pending_revision = 0 AND c.space = ?3"
                     .to_string(),
                 vec![
@@ -32771,7 +32781,7 @@ impl MemoryDB {
                         vector_distance_cos(c.embedding, vector32(?1)),
                         c.importance, c.event_date, c.content_hash
                  FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt
-                 JOIN memories c ON c.rowid = vt.id
+                 CROSS JOIN memories c ON c.rowid = vt.id
                  WHERE c.pending_revision = 0"
                     .to_string(),
                 vec![
@@ -33040,8 +33050,8 @@ impl MemoryDB {
         let sql = format!(
             "SELECT epm.entity_id, p.title, p.entity_type, p.space, p.source_agent, p.confidence, p.entity_confirmed, p.entity_created_at, p.entity_updated_at, vector_distance_cos(p.embedding, vector32(?1)) AS dist, p.aliases, {ENTITY_LIFECYCLE_COLUMNS}
                    FROM vector_top_k('idx_pages_embedding', vector32(?1), ?2) AS vt
-                   JOIN pages p ON p.rowid = vt.id
-                   JOIN entity_page_map epm ON epm.page_id = p.id
+                   CROSS JOIN pages p ON p.rowid = vt.id
+                   CROSS JOIN entity_page_map epm ON epm.page_id = p.id
                    WHERE p.kind = 'entity' AND p.status = 'active'
                    ORDER BY dist ASC
                    LIMIT ?3"
@@ -33735,7 +33745,7 @@ impl MemoryDB {
             format!(
                 "SELECT {select}, vector_distance_cos(s.embedding, vector32(?1)) AS dist \
                  FROM vector_top_k('idx_summary_nodes_embedding', vector32(?1), ?2) AS vt \
-                 JOIN summary_nodes s ON s.rowid = vt.id \
+                 CROSS JOIN summary_nodes s ON s.rowid = vt.id \
                  WHERE s.level = 0 AND s.status = 'active'"
             )
         } else {
@@ -49180,7 +49190,7 @@ impl MemoryDB {
                     c.content_hash, c.source_agent, \
                     vector_distance_cos(c.embedding, vector32(?1)) AS dist \
              FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt \
-             JOIN memories c ON c.rowid = vt.id \
+             CROSS JOIN memories c ON c.rowid = vt.id \
              WHERE {side_predicate} \
                AND ((?3 IS NULL AND (c.space IS NULL OR c.space = '00000000-0000-4000-8000-000000000001')) OR c.space = ?3) \
                AND c.source_id != ?4 \
@@ -51327,7 +51337,7 @@ impl MemoryDB {
                                ) \
                              THEN 1 ELSE 0 END AS eligible \
                  FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt \
-                 JOIN memories m ON m.rowid = vt.id \
+                 CROSS JOIN memories m ON m.rowid = vt.id \
                  LEFT JOIN entity_page_map epm ON epm.entity_id = m.entity_id \
                  LEFT JOIN pages p ON p.id = epm.page_id AND p.kind = 'entity' AND p.status = 'active'"
                 ),
@@ -60952,11 +60962,13 @@ impl MemoryDB {
         };
 
         // --- Vector search via DiskANN index ---
+        // CROSS JOIN keeps the index lookup first: it runs once, and its
+        // nearest-first order is the rank the fusion below uses.
         let mut vector_results: Vec<(String, f64, Page)> = Vec::new();
         let vec_sql = format!(
             "SELECT {}, vector_distance_cos(c.embedding, vector32(?1)) AS dist \
              FROM vector_top_k('idx_pages_embedding', vector32(?1), ?2) AS vt \
-             JOIN pages c ON c.rowid = vt.id \
+             CROSS JOIN pages c ON c.rowid = vt.id \
              WHERE c.status = 'active'{type_clause}{entity_clause}",
             concept_select,
         );
@@ -64236,7 +64248,9 @@ impl MemoryDB {
             drop(rows);
             conn.execute(
                 "UPDATE document_enrichment_queue
-                 SET status = 'in_progress', updated_at = ?3
+                 SET status = 'in_progress', updated_at = ?3,
+                     error_detail = CASE WHEN status = 'waiting_for_provider'
+                                         THEN NULL ELSE error_detail END
                  WHERE source_id = ?1 AND file_path = ?2",
                 libsql::params![picked.0.clone(), picked.1.clone(), now],
             )
@@ -64540,12 +64554,14 @@ impl MemoryDB {
 
     /// Publish the searchable sync receipt but keep model-derived enrichment
     /// pending until an explicitly authorized provider becomes available.
+    /// `reason` is kept on the row when something went wrong while preparing it.
     pub async fn defer_document_enrichment_until_provider(
         &self,
         source_id: &str,
         file_path: &str,
         mtime_ns: i64,
         content_hash: &str,
+        reason: Option<&str>,
     ) -> Result<(), WenlanError> {
         self.finish_document_enrichment_with_receipt(
             source_id,
@@ -64553,7 +64569,7 @@ impl MemoryDB {
             mtime_ns,
             content_hash,
             "waiting_for_provider",
-            None,
+            reason,
         )
         .await
     }

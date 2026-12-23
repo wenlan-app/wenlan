@@ -1439,13 +1439,18 @@ fn describe_received(received: &TeamRulesReceived) -> String {
         out.push_str(&format!("Team: {name}\n"));
         match &team.fetched_at {
             Some(at) => out.push_str(&format!("  Last received: {}\n", one_line(at))),
+            None if team.link_ended || team.not_asked => {}
             None => out.push_str("  Nothing received yet.\n"),
         }
-        if !team.reachable {
+        if team.link_ended {
+            out.push_str(&format!("  {}\n", super::LINK_ENDED));
+        } else if team.not_asked {
+            out.push_str("  Not checked yet: Wenlan asks the team server within a few minutes.\n");
+        } else if !team.reachable {
             out.push_str(if team.fetched_at.is_some() {
-                "  The team server could not be reached last time; these are the rules received before.\n"
+                "  The team server did not send its rules last time; these are the ones received before.\n"
             } else {
-                "  The team server could not be reached yet; Wenlan tries again by itself.\n"
+                "  The team server has not sent its rules yet; Wenlan asks again by itself.\n"
             });
         } else if team.fetched_at.is_some()
             && team.scopes.is_empty()
@@ -2185,6 +2190,27 @@ mod share_command_tests {
         assert!(cli.command.require_person(false).is_ok());
     }
 
+    /// A server that was not asked yet, or that no longer accepts this
+    /// person's link, is not one that did not send its rules.
+    #[test]
+    fn received_blames_the_server_only_for_not_answering() {
+        let one = |state: &str| {
+            describe_received(
+                &serde_json::from_value(serde_json::json!({"teams": [
+                    {"team": "Acme", "url": "http://a.test:7879", "reachable": false,
+                     "scopes": [], state: true}
+                ]}))
+                .unwrap(),
+            )
+        };
+        assert!(one("not_asked").contains("Not checked yet"));
+        assert!(one("link_ended").contains("Your link to this team stopped working."));
+        for said in [one("not_asked"), one("link_ended")] {
+            assert!(!said.contains("not sen"), "{said}");
+            assert!(!said.contains("Nothing received"), "{said}");
+        }
+    }
+
     /// Each team, each page under where it applies in plain words, and
     /// the pages kept out; no ids or versions.
     #[test]
@@ -2207,7 +2233,7 @@ mod share_command_tests {
         let said = describe_received(&received);
         for expected in [
             "Team: Fixture team\n  Last received: 2026-12-09T10:00:00Z\n",
-            "could not be reached last time; these are the rules received before.",
+            "did not send its rules last time; these are the ones received before.",
             "\n  Everywhere\n      - Write the test first.\n",
             "In the project \"Roadmap\" (its repository is on this computer)\n      - Ship behind a flag.",
             "In the project \"Later\" (the team has not linked a repository to it yet)",

@@ -613,6 +613,7 @@ async fn run_document_enrichment_with_request_budget(
             Some(_) => okf_description(db, &page_id).await,
             None => None,
         };
+        let mut stub_page_failed = false;
         if let Err(e) = write_document_source_page(
             db,
             entry,
@@ -626,6 +627,7 @@ async fn run_document_enrichment_with_request_budget(
         .await
         {
             log::warn!("[doc-enrich] {file_path}: stub source page write failed: {e}");
+            stub_page_failed = true;
         }
         if llm_failed {
             pause(db, entry, "analysis LLM failed").await;
@@ -641,7 +643,8 @@ async fn run_document_enrichment_with_request_budget(
         }
         // The deterministic preparation is searchable, but model-derived
         // enrichment remains parked until the user authorizes a provider.
-        if !complete_with_sync_receipt(db, entry, true, None).await {
+        let reason = stub_page_failed.then_some("source page write failed");
+        if !complete_with_sync_receipt(db, entry, true, reason).await {
             return DocumentEnrichmentOutcome {
                 doc_source_id,
                 page_id,
@@ -836,6 +839,7 @@ async fn yield_document_slice(
 
 /// Atomically record the file's tracked `source_sync_state` and transition the
 /// queue row to its next durable state. A failed receipt pauses the row for retry.
+/// `reason` stays on the finished row (why it is unreadable, or what failed).
 /// The scan-side mtime+hash skip and the deletion diff both read this table:
 /// without the write, a directory file is re-enqueued on every sync and its
 /// chunks are never reaped after deletion.
@@ -850,7 +854,7 @@ async fn complete_with_sync_receipt(
     db: &MemoryDB,
     entry: &DocEnrichmentQueueEntry,
     wait_for_provider: bool,
-    unreadable: Option<&str>,
+    reason: Option<&str>,
 ) -> bool {
     let path = PathBuf::from(&entry.file_path);
     let stat = tokio::task::spawn_blocking(move || {
@@ -885,9 +889,10 @@ async fn complete_with_sync_receipt(
             &entry.file_path,
             mtime_ns,
             &hash,
+            reason,
         )
         .await
-    } else if let Some(reason) = unreadable {
+    } else if let Some(reason) = reason {
         db.complete_unreadable_document(&entry.source_id, &entry.file_path, mtime_ns, &hash, reason)
             .await
     } else {
@@ -2740,6 +2745,62 @@ mod tests {
             evidence_before.len(),
             "failed replacement must preserve Page provenance"
         );
+    }
+
+    #[tokio::test]
+    async fn a_file_whose_page_could_not_be_written_shows_why() {
+        let (db, dir) = test_db().await;
+        let path = write_doc(dir.path());
+        let file_path = path.to_string_lossy().to_string();
+        let content_hash = file_hash(&path);
+        db.enqueue_document("folder-notes", &file_path, Some(&content_hash))
+            .await
+            .unwrap();
+        let entry = db.claim_next_pending().await.unwrap().expect("claim");
+        {
+            let conn = db.test_primary_session().await;
+            conn.execute_batch(
+                "CREATE TRIGGER abort_source_page_write
+                 BEFORE INSERT ON pages
+                 BEGIN SELECT RAISE(ABORT, 'blocked source page write'); END;",
+            )
+            .await
+            .unwrap();
+        }
+
+        let outcome =
+            run_document_enrichment(&db, &entry, None, None, &PromptRegistry::default()).await;
+
+        assert!(!outcome.completed);
+        let q = db
+            .get_queue_entry("folder-notes", &file_path)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(q.status, "waiting_for_provider");
+        assert_eq!(q.error_detail.as_deref(), Some("source page write failed"));
+        assert!(
+            db.get_sync_state("folder-notes", &file_path)
+                .await
+                .unwrap()
+                .is_some(),
+            "the file keeps its sync receipt"
+        );
+
+        db.claim_next_pending().await.unwrap().expect("reclaim");
+        let q = db
+            .get_queue_entry("folder-notes", &file_path)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((q.status.as_str(), q.error_detail), ("in_progress", None));
+        db.reset_in_progress_documents().await.unwrap();
+        let q = db
+            .get_queue_entry("folder-notes", &file_path)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((q.status.as_str(), q.error_detail), ("pending", None));
     }
 
     #[tokio::test]

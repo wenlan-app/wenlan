@@ -2287,6 +2287,12 @@ impl WenlanClient {
         resp.json().await.context("parsing the team response")
     }
 
+    /// The team library's own Spaces and who can use them, on the computer
+    /// that hosts the team. Only the person is told.
+    pub async fn team_library_reach(&self) -> Result<wenlan_types::team_library::TeamLibraryReach> {
+        self.get_local_as_person("/api/team/library/reach").await
+    }
+
     /// `POST /api/team/start`: make this computer a team's server.
     pub async fn team_start(
         &self,

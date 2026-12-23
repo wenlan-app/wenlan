@@ -283,7 +283,7 @@ export const enActivityStatus = {
 };
 
 export const hansActivityStatus = {
-  title: "动态",
+  title: "活动",
   state: {
     up_to_date: "已就绪",
     off: "随叫",
@@ -381,8 +381,8 @@ export const hansActivityStatus = {
   nowWaiting: "等待电脑空闲时继续。",
   nowPaused: "沉淀已暂停。",
   nowUnknown: "目前工作状态暂时无法读取。",
-  eventsLoading: "正在加载最近动态…",
-  eventsError: "无法加载最近动态。",
+  eventsLoading: "正在加载最近活动…",
+  eventsError: "无法加载最近活动。",
   readAgain: "重新读取",
   needsYou: "活动：有事需要你",
   sourcesBroken_one: "{{count}} 个来源连不上",
@@ -481,13 +481,13 @@ export const hansActivityStatus = {
     found_other: "{{count}} 条已发现，未应用",
   },
   importHandoff_one:
-    "已存入 {{count}} 条记忆，现在即可搜索。文澜会在后台继续整理。可在「动态」查看后续进度。",
+    "已存入 {{count}} 条记忆，现在即可搜索。文澜会在后台继续整理。可在「活动」查看后续进度。",
   importHandoff_other:
-    "已存入 {{count}} 条记忆，现在即可搜索。文澜会在后台继续整理。可在「动态」查看后续进度。",
+    "已存入 {{count}} 条记忆，现在即可搜索。文澜会在后台继续整理。可在「活动」查看后续进度。",
   importHandoffOnDemand_one:
-    "已存入 {{count}} 条记忆，现在即可搜索。你请 AI 工具整理时，它会写成页面。可在「动态」查看进度。",
+    "已存入 {{count}} 条记忆，现在即可搜索。你请 AI 工具整理时，它会写成页面。可在「活动」查看进度。",
   importHandoffOnDemand_other:
-    "已存入 {{count}} 条记忆，现在即可搜索。你请 AI 工具整理时，它会写成页面。可在「动态」查看进度。",
+    "已存入 {{count}} 条记忆，现在即可搜索。你请 AI 工具整理时，它会写成页面。可在「活动」查看进度。",
   layoutSetting: "动态摘要的位置",
   layoutSettingHelp: "「当前」摘要在动态页面中的位置。仅保存在本设备。",
   layout: {

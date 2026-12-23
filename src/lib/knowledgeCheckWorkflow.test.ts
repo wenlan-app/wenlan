@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import type { RepairApplyReceipt, RepairLintReport, RepairManifest, RepairPlanEntry, RepairPlanSummary, RepairVerificationReceipt } from "./repairTypes";
 import { isAutomaticRepair, knowledgeEntryKey, KnowledgeCheckController } from "./knowledgeCheckWorkflow";
 
@@ -55,6 +55,8 @@ function harness(overrides: Record<string, unknown> = {}) {
 const PAGE = 100;
 
 describe("knowledge check workflow", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
+
   it("checks general only, validates complete pagination, and never applies during check", async () => {
     const h = harness();
     await h.controller.check();
@@ -214,6 +216,55 @@ describe("knowledge check workflow", () => {
     expect(h.deps.repairApply).toHaveBeenCalledTimes(1);
     expect(h.deps.repairVerify).toHaveBeenCalledTimes(1);
     expect(h.controller.getSnapshot().results[key]).toBe("verified");
+    await h.controller.check();
+    expect(h.controller.getSnapshot().phase).toBe("ready");
+  });
+
+  it("frees a batch the daemon refused as unsupported on this platform, and only that refusal", async () => {
+    const refusal = 'HTTP POST /api/repairs/status returned 422 Unprocessable Entity: {"error":"lint_repair_unsupported_platform"}';
+    const repairOperationStatus = vi.fn().mockRejectedValueOnce(new Error("daemon unreachable")).mockRejectedValue(refusal);
+    const h = harness({ repairApply: vi.fn(async () => { throw refusal.replace("status", "apply"); }), repairOperationStatus });
+    await h.controller.check();
+    const key = knowledgeEntryKey(h.entries[0]);
+    await h.controller.repair([key]);
+    const restarted = new KnowledgeCheckController(h.deps as never);
+    await restarted.initialize();
+    expect(restarted.getSnapshot().recoveryRequired).toBe(true);
+    await restarted.recover();
+    expect(restarted.getSnapshot().recoveryRequired).toBe(true);
+    await restarted.recover();
+    expect(restarted.getSnapshot().recoveryRequired).toBe(false);
+    expect(restarted.getSnapshot().results[key]).toBe("failed");
+    const again = new KnowledgeCheckController(h.deps as never);
+    await again.initialize();
+    expect(again.getSnapshot().recoveryRequired).toBe(false);
+    await again.check();
+    expect(again.getSnapshot().phase).toBe("ready");
+    expect(h.deps.repairApply).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps a stuck batch locked on a timeout, a connection error, any 500 or another 422, even on Windows; only the exact platform refusal frees it", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0");
+    const repairOperationStatus = vi.fn()
+      .mockRejectedValueOnce("HTTP POST /api/repairs/status: error sending request for url (http://127.0.0.1:7878/api/repairs/status): operation timed out")
+      .mockRejectedValueOnce("HTTP POST /api/repairs/status: error sending request for url (http://127.0.0.1:7878/api/repairs/status): client error (Connect)")
+      .mockRejectedValueOnce('HTTP POST /api/repairs/status returned 500 Internal Server Error: {"error":"IO error: Permission denied (os error 13)"}')
+      .mockRejectedValueOnce('HTTP POST /api/repairs/status returned 500 Internal Server Error: {"error":"IO error: No such file or directory (os error 2)"}')
+      .mockRejectedValueOnce('HTTP POST /api/repairs/status returned 500 Internal Server Error: {"error":"IO error: The system cannot find the path specified. (os error 3)"}')
+      .mockRejectedValueOnce('HTTP POST /api/repairs/status returned 500 Internal Server Error: {"error":"lint_repair_unsupported_platform"}')
+      .mockRejectedValueOnce('HTTP POST /api/repairs/status returned 422 Unprocessable Entity: {"error":"lint_repair_unsupported_platform_v2"}')
+      .mockRejectedValue('HTTP POST /api/repairs/status returned 422 Unprocessable Entity: {"error":"lint_repair_unsupported_platform"}');
+    const h = harness({ repairApply: vi.fn(async () => { throw "HTTP POST /api/repairs/apply: error sending request: operation timed out"; }), repairOperationStatus });
+    await h.controller.check();
+    const key = knowledgeEntryKey(h.entries[0]);
+    await h.controller.repair([key]);
+    for (let attempt = 0; attempt < 7; attempt += 1) {
+      await h.controller.recover();
+      expect(h.controller.getSnapshot().recoveryRequired).toBe(true);
+    }
+    await h.controller.recover();
+    expect(h.controller.getSnapshot().recoveryRequired).toBe(false);
+    expect(repairOperationStatus).toHaveBeenCalledTimes(8);
     await h.controller.check();
     expect(h.controller.getSnapshot().phase).toBe("ready");
   });

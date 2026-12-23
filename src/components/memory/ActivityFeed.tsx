@@ -10,7 +10,7 @@ import {
   listAgents,
   type AgentActivityItem,
 } from "../../lib/tauri";
-import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, toolFamilyOf } from "../../lib/agents";
+import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, teammateKey, teammateLabel, toolFamilyOf } from "../../lib/agents";
 import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
 import ActivityNow from "./activity/ActivityNow";
@@ -210,6 +210,12 @@ function naturalLanguage(item: AgentActivityItem, t: TFunction, language: string
       return t("activity.natural.pageGrow");
     case "page_update":
       return t("activity.natural.pageUpdate");
+    case "page_revision_card":
+      return pageTitle
+        ? t("activity.natural.pageRevisionCard", { title: truncate(displayTitle(pageTitle), 40) })
+        : t("activity.natural.pageRevisionCardUntitled");
+    case "page_revision_replaced":
+      return t("activity.natural.pageRevisionReplaced");
     case "page_create":
       return count > 0
         ? t("activity.natural.pageCreateWithMemories", { count })
@@ -326,6 +332,9 @@ function actionLabel(action: string, t: TFunction): string {
       return t("activity.actions.pageGrow");
     case "page_update":
       return t("activity.actions.pageUpdate");
+    case "page_revision_card":
+    case "page_revision_replaced":
+      return t("activity.actions.waitingChange");
     case "page_attach":
       return t("activity.actions.pageAttach");
     case "page_skip_user_edited":
@@ -508,11 +517,18 @@ export default function ActivityFeed({
   // A tool's spellings ("codex", "codex-mcp-client"; "chatgpt", "chatgpt-mcp")
   // share one filter entry: same tool family, or the same name to a person.
   const toolFamily = (name: string) => {
+    const teammate = teammateKey(name);
+    if (teammate) return teammate;
     const connection = connectedAgents.find((agent) => agent.name === name);
-    return toolFamilyOf({ name, agent_type: connection?.agent_type ?? "" });
+    const family = toolFamilyOf({ name, agent_type: connection?.agent_type ?? "" });
+    // A session id stripped off a name must not leave a teammate's id behind.
+    return teammateKey(family) ? name : family;
   };
+  // A teammate's key comes from the raw id alone, and a tool's from its label
+  // under `tool:`, so no label or name can land on a teammate's.
   const toolKey = (name: string) =>
-    resolveAgentActionName(toolFamily(name), connectedAgents).trim().toLowerCase();
+    teammateKey(name) ??
+    `tool:${resolveAgentActionName(toolFamily(name), connectedAgents).trim().toLowerCase()}`;
 
   const agents = useMemo(() => {
     const counts = new Map<string, number>();
@@ -567,9 +583,10 @@ export default function ActivityFeed({
   }, [activities, t]);
 
   // Reset filters if their selected value no longer appears in the feed
-  // (e.g., paginated out after a refetch).
+  // (e.g., paginated out after a refetch). The agent filter also clears once
+  // its dropdown is hidden for want of a second choice: it could not be undone.
   useEffect(() => {
-    if (agentFilter !== null && !agents.includes(agentFilter)) {
+    if (agentFilter !== null && (agents.length < 2 || !agents.includes(agentFilter))) {
       setAgentFilter(null);
     }
   }, [agentFilter, agents]);
@@ -580,13 +597,16 @@ export default function ActivityFeed({
   }, [actionFilter, actions]);
 
   const sameTool = (a: string, b: string) => a === b || toolKey(a) === toolKey(b);
+  // One label can cover several teammates: only the same actor folds.
+  const sameActor = (a: string, b: string) =>
+    a === b || (!teammateKey(a) && !teammateKey(b) && toolKey(a) === toolKey(b));
 
   const visibleActivities = activities.filter((a) => {
     if (agentFilter && !sameTool(a.agent_name, agentFilter)) return false;
     if (actionFilter && actionLabel(a.action, t) !== actionFilter) return false;
     return true;
   });
-  const foldedActivities = foldReadEvents(visibleActivities, sameTool);
+  const foldedActivities = foldReadEvents(visibleActivities, sameActor);
 
   const pageTitle = (
     <h1
@@ -693,7 +713,7 @@ export default function ActivityFeed({
   const grouped = groupActivities(foldedActivities);
 
   const agentLabelForMessage = agentFilter
-    ? resolveAgentDisplayName(agentFilter, connectedAgents)
+    ? (teammateLabel(agentFilter) ?? resolveAgentDisplayName(agentFilter, connectedAgents))
     : null;
   const emptyReason = actionFilter
     ? agentLabelForMessage
@@ -739,7 +759,7 @@ export default function ActivityFeed({
               label={t("activity.filters.agent")}
               items={agents}
               selected={agentFilter}
-              renderLabel={(id) => resolveAgentActionName(id, connectedAgents)}
+              renderLabel={(id) => teammateLabel(id) ?? resolveAgentActionName(id, connectedAgents)}
               onSelect={setAgentFilter}
             />
           )}
@@ -860,7 +880,10 @@ function ActivityEntry({
   const skillName = item.action === "held_skill_read" ? stringField(detail, "skill_name") : null;
   const heldSkillIsAvailable = !!skillName && heldSkillNames.includes(skillName);
   const memoryOpens = item.opens?.filter((target) => target.kind === "memory") ?? [];
-  const memoryEntries: { title: string; id?: string }[] = [
+  // A waiting change says it in the sentence; the memory it rests on is the
+  // card itself, whose title is not for a person to read.
+  const isWaitingChange = item.action === "page_revision_card" || item.action === "page_revision_replaced";
+  const memoryEntries: { title: string; id?: string }[] = isWaitingChange ? [] : [
     ...memoryOpens,
     ...item.memory_titles
       .filter((title) => !memoryOpens.some((target) => target.title === title))
@@ -1078,7 +1101,9 @@ function ActivityEntry({
                 color: "var(--mem-text-tertiary)",
               }}
             >
-              {item.detail}
+              {item.detail === "forgotten on another computer"
+                ? t("activity.forgottenElsewhere")
+                : item.detail}
             </span>
           )}
       </div>
