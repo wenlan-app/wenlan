@@ -14,6 +14,7 @@ type NoteTabsProps<T extends NoteTab> = {
   readonly onKeep?: (tab: T) => void;
   /** Omitted where no page can be created, such as the read-only example wiki. */
   readonly onCreate?: () => void;
+  readonly createDisabled?: boolean;
   readonly contentId?: string;
   readonly onMoveToOtherGroup?: (tab: T) => void;
   readonly moveLabel?: string;
@@ -24,13 +25,32 @@ type NoteTabsProps<T extends NoteTab> = {
   readonly homeActive?: boolean;
 };
 
+const PRIMARY_CONTENT_ID = "wiki-note-content";
+
+/** Puts focus in a group that lost the element that held it: the first target
+ *  that takes it (New page waits while the teams load, and Home can be hidden
+ *  or absent), else the group's content, focusable only until focus moves on,
+ *  so a click inside it later never stops there. */
+export function focusGroup(targets: readonly (HTMLElement | null | undefined)[], contentId = PRIMARY_CONTENT_ID) {
+  for (const target of targets) {
+    target?.focus();
+    if (target && document.activeElement === target) return;
+  }
+  const content = document.getElementById(contentId);
+  if (!content) return;
+  content.tabIndex = -1;
+  content.addEventListener("blur", () => content.removeAttribute("tabindex"), { once: true });
+  content.focus();
+}
+
 type TabContextMenu<T extends NoteTab> = { readonly tab: T; readonly invoker: HTMLButtonElement; readonly x: number; readonly y: number };
 
-export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelect, onClose, onKeep, onCreate, contentId = "wiki-note-content", onMoveToOtherGroup, moveLabel, groupId = "primary", tabListLabel, onHome, homeActive = false }: NoteTabsProps<T>) {
+export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelect, onClose, onKeep, onCreate, createDisabled = false, contentId = PRIMARY_CONTENT_ID, onMoveToOtherGroup, moveLabel, groupId = "primary", tabListLabel, onHome, homeActive = false }: NoteTabsProps<T>) {
   const { t } = useTranslation();
   const id = useId();
   const list = useRef<HTMLDivElement>(null);
   const createButton = useRef<HTMLButtonElement>(null);
+  const homeButton = useRef<HTMLButtonElement>(null);
   const closing = useRef<{ key: string; index: number } | null>(null);
   const menuRef = useRef<HTMLDivElement>(null);
   const menuItemRef = useRef<HTMLButtonElement>(null);
@@ -45,13 +65,13 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
     if (!pending || tabs.some(tab => tab.key === pending.key)) return;
     closing.current = null;
     if (tabs.length === 0) {
-      createButton.current?.focus();
+      focusGroup([createButton.current, homeButton.current], contentId);
       return;
     }
     const buttons = list.current?.querySelectorAll<HTMLButtonElement>('[role="tab"]');
     const active = tabs.findIndex(tab => tab.key === activeKey);
     buttons?.[active >= 0 ? active : Math.min(pending.index, tabs.length - 1)]?.focus();
-  }, [tabs, activeKey]);
+  }, [tabs, activeKey, contentId]);
   useEffect(() => {
     const strip = list.current;
     if (!strip) return;
@@ -111,7 +131,7 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
   // Tauri only drags the window when the pressed element itself is marked, so
   // the strip and its list mark themselves; the tabs and buttons stay clickable.
   return <div className="note-tabs" data-note-tab-group={groupId} data-tauri-drag-region>
-    {onHome && <button type="button" className="note-tab-home" aria-label={t("pages.tabs.home")} title={t("pages.tabs.home")}
+    {onHome && <button type="button" className="note-tab-home" aria-label={t("pages.tabs.home")} title={t("pages.tabs.home")} ref={homeButton}
       data-active={homeActive} aria-current={homeActive ? "page" : undefined} onClick={onHome}>
       <House size={18} aria-hidden="true" />
     </button>}
@@ -182,7 +202,7 @@ export function NoteTabs<T extends NoteTab = NoteTab>({ tabs, activeKey, onSelec
         onMoveToOtherGroup(target);
       }}>{moveLabel}</button>}
     </div>, document.body)}
-    {onCreate && <button type="button" className="note-tab-create" aria-label={t("pages.overview.newPage")} title={t("pages.overview.newPage")} onClick={onCreate} ref={createButton}>
+    {onCreate && <button type="button" className="note-tab-create" aria-label={t("pages.overview.newPage")} title={t("pages.overview.newPage")} onClick={onCreate} disabled={createDisabled} ref={createButton}>
       <Plus size={18} aria-hidden="true" />
     </button>}
   </div>;

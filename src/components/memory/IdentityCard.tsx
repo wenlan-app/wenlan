@@ -17,9 +17,10 @@ interface IdentityCardProps {
   onOpenAbout?: () => void;
   /** Lets "What your AI can do" send the user to connect a tool. */
   onConnectTool?: () => void;
+  showSettings?: boolean;
 }
 
-export default function IdentityCard({ compact = true, onOpenDetail, onOpenSettings, onOpenAbout, onConnectTool }: IdentityCardProps) {
+export default function IdentityCard({ compact = true, onOpenDetail, onOpenSettings, onOpenAbout, onConnectTool, showSettings = true }: IdentityCardProps) {
   const { t } = useTranslation();
   const [menuOpen, setMenuOpen] = useState(false);
   const [keyboardNavigation, setKeyboardNavigation] = useState(false);
@@ -186,7 +187,7 @@ export default function IdentityCard({ compact = true, onOpenDetail, onOpenSetti
             <span aria-hidden="true" className="notes-navigation-glyph"><Sparkle /></span>
             {t("askAi.entry")}
           </button>
-          <button
+          {showSettings && <button
             className="identity-menu-item"
             onClick={() => {
               setMenuOpen(false);
@@ -198,7 +199,7 @@ export default function IdentityCard({ compact = true, onOpenDetail, onOpenSetti
           >
             <span aria-hidden="true" className="notes-navigation-glyph"><GearSix /></span>
             {t("identityCard.settings")}
-          </button>
+          </button>}
           <button
             className="identity-menu-item"
             onClick={() => { setMenuOpen(false); onOpenAbout?.(); }}

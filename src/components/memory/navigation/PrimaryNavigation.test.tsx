@@ -2,7 +2,8 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { PrimaryNavigation } from "./PrimaryNavigation";
+import { Pulse } from "@phosphor-icons/react";
+import { NEW_SIDEBAR_ORDER, PrimaryNavigation } from "./PrimaryNavigation";
 import type { GlobalNavigation } from "./viewState";
 
 const labels = {
@@ -44,6 +45,61 @@ function railLabels() {
 }
 
 describe("PrimaryNavigation", () => {
+  it("renders the experimental rows in the exported order, then foldable Starred and three unpinned visits", async () => {
+    const user = userEvent.setup();
+    const unpin = vi.fn();
+    const newLabels = { ...labels, activity: "Activity", pages: "Pages", pinned: "Starred", recent: "Recent" };
+    render(<PrimaryNavigation
+      {...SECTIONS}
+      active={null}
+      labels={{ ...newLabels, unpin: (title) => `Unpin ${title}` }}
+      newSidebar
+      onNavigateActivity={vi.fn()}
+      onNavigateSpaces={vi.fn()}
+      onOpenPinnedPage={vi.fn()}
+      onUnpinPage={unpin}
+      pinnedPages={[{ id: "1", title: "Pinned page" }]}
+      recentPages={["Pinned page", "One", "Two", "Three", "Four"].map((title, i) => ({
+        id: String(i + 1), title, section: "docs",
+      }))}
+    />);
+    expect(railLabels().slice(0, NEW_SIDEBAR_ORDER.length)).toEqual(NEW_SIDEBAR_ORDER.map(key => newLabels[key]));
+    const pulse = render(<Pulse size={16} />).container.querySelector("svg");
+    expect(screen.getByRole("button", { name: "Activity" }).querySelector("svg")?.innerHTML).toBe(pulse?.innerHTML);
+    const toggle = screen.getByRole("button", { name: "Starred" });
+    const recent = screen.getByRole("group", { name: "Recent" });
+    expect(screen.getByRole("group", { name: "Starred" })).toContainElement(screen.getByTitle("Pinned page"));
+    expect([...recent.querySelectorAll("button")].map(button => button.textContent)).toEqual(["One", "Two", "Three"]);
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryByTitle("Pinned page")).toBeNull();
+    expect(recent).toHaveTextContent("Three");
+    await user.click(toggle);
+    await user.click(screen.getByRole("button", { name: "Unpin Pinned page" }));
+    expect(unpin).toHaveBeenCalledWith("1");
+  });
+
+  it("new sidebar omits empty section headings", () => {
+    render(<PrimaryNavigation {...SECTIONS} active={null} newSidebar onNavigateSpaces={vi.fn()}
+      labels={{ ...labels, activity: "Activity", pinned: "Starred", recent: "Recent" }} />);
+    expect(screen.queryByText(/^(Starred|Recent|Spaces)$/)).toBeNull();
+  });
+
+  it("keeps only the open page current when a visit moves it to the top of Recent", async () => {
+    const open = vi.fn();
+    const navigation = (current: string, titles: string[]) => (
+      <PrimaryNavigation {...SECTIONS} newSidebar active="pages" activePinnedPageId={current}
+        labels={{ ...labels, recent: "Recent" }} onOpenPinnedPage={open} onNavigateSpaces={vi.fn()}
+        recentPages={titles.map(title => ({ id: title, title, section: "docs" }))} />
+    );
+    const { rerender } = render(navigation("One", ["One", "Two"]));
+    await userEvent.click(screen.getByTitle("Two"));
+    expect(open).toHaveBeenCalledWith("Two");
+    rerender(navigation("Two", ["Two", "One"]));
+    expect(screen.getByRole("button", { current: "page" })).toBe(screen.getByTitle("Two"));
+    expect(screen.getByTitle("One")).not.toHaveAttribute("data-active");
+  });
+
   it("UX-FIND-4: shows the same rows in the same order, with no More menu, Topics, Memories or Sources", () => {
     renderNavigation("pages");
     expect(railLabels()).toEqual(["Home", "Spaces", "Rules", "Plugins", "Docs", "Graph"]);

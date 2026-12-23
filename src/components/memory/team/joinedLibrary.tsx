@@ -9,6 +9,7 @@ import { HOME_RECENT_LISTED } from "../pages/NewPagesList";
 import { useScope } from "./scope";
 import { isWebBuild } from "../../../web/runtime";
 import { isTeamMemberMode } from "../../../web/team";
+import { useExperiment } from "../../../lib/experiments";
 import type { TeamGroup } from "./TeamPage";
 
 export const JOINED_TEAM_LIBRARY_QUERY_KEY = ["team-joined-library"] as const;
@@ -37,7 +38,11 @@ export function JoinedTeamLibraryGroups({
 }) {
   const { t } = useTranslation();
   const query = useJoinedTeamLibrary();
-  const groups = query.data?.teams ?? [];
+  const scope = useScope();
+  const [newSidebar] = useExperiment("new-sidebar");
+  const scopedWeb = isWebBuild() && !isTeamMemberMode() && newSidebar;
+  const groups = (query.data?.teams ?? []).filter(({ team }) => !scopedWeb
+    || (!!scope.team && !scope.team.hosted && (scope.team.key === `team:${team?.id}` || scope.team.team?.id === team?.id)));
 
   if (groups.length === 0) return null;
 
@@ -185,13 +190,14 @@ function shownTeamsDown(
       && (team === "every" || team.key === `team:${info?.id}` || team.team?.id === info?.id));
 }
 
-/** Which joined teams' pages the window's side shows: the shown joined team;
- *  in a browser, which has no side switch and shows every Space, all of them. */
+/** Which joined teams' pages the window's side shows. The old browser sidebar
+ *  has no switch, so it shows all joined teams. */
 export function useShownJoinedSide(): TeamGroup | "every" | null {
   const scope = useScope();
+  const [newSidebar] = useExperiment("new-sidebar");
   if (scope.team) return scope.team.hosted ? null : scope.team;
   // A team member's browser reads the team's server itself: it joined none.
-  return isWebBuild() && !isTeamMemberMode() ? "every" : null;
+  return isWebBuild() && !isTeamMemberMode() && !newSidebar ? "every" : null;
 }
 
 /** Whether Docs should wait or not say "No pages yet": the shown joined team

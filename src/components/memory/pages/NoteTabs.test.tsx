@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { NoteTabs } from "./NoteTabs";
@@ -197,6 +197,35 @@ describe("NoteTabs", () => {
     await waitFor(() => expect(screen.getByRole("tab", { name: "Second page" })).toHaveFocus());
     await user.click(screen.getByRole("button", { name: "New page" }));
     expect(props.onCreate).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    ["New page", { createDisabled: false, home: true }],
+    ["Home", { createDisabled: true, home: true }],
+    ["the group's content", { createDisabled: true, home: false }],
+  ] as const)("moves focus to %s after the last tab closes, never to the page body", async (target, { createDisabled, home }) => {
+    const user = userEvent.setup();
+    const content = document.createElement("div");
+    content.id = "wiki-note-content";
+    document.body.append(content);
+    try {
+      const { props, rerender } = renderTabs({ tabs: [tabs[0]], onHome: home ? vi.fn() : undefined, createDisabled });
+      screen.getByRole("button", { name: "Close First page" }).focus();
+      await user.keyboard("{Enter}");
+      expect(props.onClose).toHaveBeenCalledWith(tabs[0]);
+      rerender(<NoteTabs {...props} tabs={[]} activeKey={undefined} />);
+      expect(document.body).not.toHaveFocus();
+      if (target === "the group's content") {
+        expect(content).toHaveFocus();
+        // Focusable only until focus moves on.
+        act(() => content.blur());
+        expect(content).not.toHaveAttribute("tabindex");
+      } else {
+        expect(screen.getByRole("button", { name: target })).toHaveFocus();
+      }
+    } finally {
+      content.remove();
+    }
   });
 });
 
