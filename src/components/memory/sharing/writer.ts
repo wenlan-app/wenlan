@@ -2,6 +2,7 @@
 import type { TFunction } from "i18next";
 import { isThePerson, isUnnamedAgent, KNOWN_CLIENT_NAMES, resolveAgentDisplayName, WENLAN_WORKER_IDS } from "../../../lib/agents";
 import { RULE_REMOVED_IN_APP, type AgentConnection, type SharedStatus } from "../../../lib/tauri";
+import { SHARED_WRITER } from "./teamPeople";
 
 export type Writer =
   | { kind: "you"; via: "app" | "file" | "unknown" }
@@ -44,7 +45,11 @@ function members(context: WriterContext) {
 }
 
 function isSelf(id: string, context: WriterContext): boolean {
-  return id === context.memberId || (context.shares?.some((share) => share.member_id === id) ?? false);
+  if (id === context.memberId) return true;
+  const shares = context.shares ?? [];
+  // The same id can be another person in another share: then it is not clearly you.
+  return shares.some((share) => share.member_id === id)
+    && !shares.some((share) => share.member_id !== id && share.members.some((person) => person.id === id));
 }
 
 // `named: false` is for an id a version carries: it says a teammate wrote it, and reads as "a teammate".
@@ -136,7 +141,7 @@ export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
     if (context.ownerId) return personWriter(context.ownerId, context, via);
     return { kind: "you", via };
   }
-  const shared = /^shared[_-](person|ai):([A-Za-z0-9_-]+)$/.exec(editedBy);
+  const shared = SHARED_WRITER.exec(editedBy);
   if (shared) {
     return shared[1] === "person" ? personWriter(shared[2], context, "unknown", false) : memberAiWriter(shared[2], context, false);
   }

@@ -80,6 +80,17 @@ describe("names in a team member's browser", () => {
     expect(changeWho("create", undefined, t, null)).toBe("Wenlan");
   });
 
+  it("credits no one, owner or you, for Wenlan's own migration or skills work, or for an AI change named you", () => {
+    const row = (edited_by: string, agent?: string) => ({ kind: "ai_edit", at: 1, version: 2, edited_by, agent }) as PageHistoryItem;
+    for (const item of [row("migration_87", "wenlan-skills"), row("agent_create", "wenlan-skills")]) {
+      expect(historyItemLabel(t, item), item.edited_by ?? "").not.toMatch(/Lin/);
+    }
+    expect(teamAiWriter(t, "migration_87", "wenlan-skills")).toBeNull();
+    expect(teamAiWriter(t, "agent_create", "wenlan-skills")).toBeNull();
+    expect(writerAgentName(t, "you")).toBeNull();
+    expect(historyItemLabel(t, row("agent_refresh", "you"))).not.toMatch(/You/);
+  });
+
   it("names nothing outside a member's browser or for a stranger", () => {
     expect(teamWriter("shared_person:cy9", t)).toBeNull();
     // A teammate the list lacks is no one's AI tool either, in any spelling.

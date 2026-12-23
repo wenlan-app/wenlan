@@ -79,6 +79,8 @@ export function teamWriter(editedBy: string | null | undefined, t: TFunction): s
  */
 export function teamAiWriter(t: TFunction, editedBy: string | null | undefined, agent?: string | null): string | null {
   if (!me || !editedBy || OWNER_WRITERS.has(editedBy) || WENLAN_WRITERS.has(editedBy)) return null;
+  // Wenlan's own migration and skills work is not the owner's AI tool.
+  if (/^migration_\d+$/.test(editedBy) || agent?.trim() === "wenlan-skills") return null;
   if (/^shared[_-](person|ai):/.test(editedBy)) return null;
   // A page an internal caller made without naming anyone: Wenlan's own work.
   if (editedBy === "create") return t("team.changes.wenlan");
@@ -97,6 +99,8 @@ export function teamAiWriter(t: TFunction, editedBy: string | null | undefined, 
  */
 export function writerAgentName(t: TFunction, agent: string | null | undefined): string | null {
   const name = agent?.trim();
+  // An AI change is never "You": a tool that calls itself that has no name to print.
+  if (name?.toLowerCase() === "you") return null;
   const team = name ? /^(.+)@team\.([A-Za-z0-9_-]+)$/.exec(name) : null;
   if (!team) return agentDisplayName(name);
   const person = people.get(team[2]);
