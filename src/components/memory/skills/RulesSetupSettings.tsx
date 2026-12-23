@@ -21,7 +21,7 @@ import { isWebBuild } from "../../../web/runtime";
 import { CommandText } from "../../../web/CommandText";
 import { RulesSetupDiff, RulesSetupPathText } from "./RulesSetupDiff";
 import { rulesSetupFileLabel, rulesSetupMessage, rulesSetupName, rulesSetupNotice, rulesSetupPointedFile, rulesSetupSkillSource, isPointedFileCode } from "./rulesSetupText";
-import { RULES_DELIVERY_QUERY_KEY, readHealth, refreshRulesSetup, useReviewReadCap, useRulesSetup, useRulesSetupRead, useRulesSetupReview } from "./useRulesSetup";
+import { RULES_DELIVERY_QUERY_KEY, readHealth, refreshRulesSetup, useReviewReadCap, useRulesSetup, useRulesSetupOffer, useRulesSetupRead, useRulesSetupReview } from "./useRulesSetup";
 
 import "./rulesSetup.css";
 
@@ -38,7 +38,9 @@ interface RulesSetupSettingsProps {
 }
 
 export function RulesSetupSettings({ onSkills = false, menuSlot, onOpenPageId, onOpenSkills, skillSearch }: RulesSetupSettingsProps = {}) {
-  const status = useRulesSetup();
+  const setup = useRulesSetup();
+  const offer = useRulesSetupOffer(!onSkills);
+  const status = setup ?? offer;
   return status ? <EnabledRulesSetupSettings status={status} onSkills={onSkills} skillSearch={skillSearch} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
     onOpenSkills={onOpenSkills} /> : null;
 }
@@ -58,12 +60,12 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
   // The tool whose row the list should bring into view and open.
   const [focusTool, setFocusTool] = useState<string | null>(null);
   const [showTools, setShowTools] = useState(false);
-  const review = useRulesSetupReview(true);
+  const review = useRulesSetupReview(status.enabled);
   // A busy refresh keeps the last list; one that failed otherwise shows its
   // error and none of the old rows.
   // A first read that runs past the busy retries' two minutes offers Try
   // again instead of loading on and on.
-  const reviewCap = useReviewReadCap(review);
+  const reviewCap = useReviewReadCap(review, status.enabled);
   const readState = readHealth(review);
   const reviewHealth = reviewCap.over && readState !== "failed" ? "stillBusy" : readState;
   const reviewData = reviewHealth === "failed" ? undefined : review.data;
@@ -71,6 +73,8 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
   // Set while the dialog shows the plan for one tool that keeps its own version.
   const [sharedAgain, setSharedAgain] = useState<{ tool: string; name: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  // What Bring in is doing while its button is grey.
+  const [bringIn, setBringIn] = useState<"adoptReading" | "adoptWorking" | null>(null);
   // The tool whose one-tool preview is being prepared; it can take a while.
   const [preparing, setPreparing] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ failed: boolean; message: string; notices?: (RulesSetupNotice | undefined)[]; undoId?: string } | null>(null);
@@ -79,6 +83,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
     setBusy(true);
     setFeedback(null);
     setPreparing(oneTool?.name ?? null);
+    setBringIn(oneTool ? null : "adoptReading");
     try {
       const plan = oneTool ? await previewUseSharedAgain(oneTool.tool) : await previewRulesAdoption();
       setSharedAgain(oneTool ?? null);
@@ -91,6 +96,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
       setFeedback({ failed: true, message: reason ? t("rulesSetup.previewRefused", { message: reason }) : t("rulesSetup.previewFailed") });
     } finally {
       setBusy(false);
+      setBringIn(null);
       setPreparing(null);
     }
   }
@@ -113,6 +119,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
     } finally {
       await refreshRulesSetup(client, refreshSkills);
       setBusy(false);
+      setBringIn(null);
     }
   }
 
@@ -146,7 +153,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
     dialog.files.some((file) => !dialog.skipped_files?.includes(file.path)) ||
     !!dialog.settings?.files.length || !!dialog.settings?.notice
   );
-  const delivery = useQuery({ queryKey: RULES_DELIVERY_QUERY_KEY, queryFn: getRulesDelivery, staleTime: 30_000, retry: false });
+  const delivery = useQuery({ queryKey: RULES_DELIVERY_QUERY_KEY, queryFn: getRulesDelivery, enabled: status.enabled, staleTime: 30_000, retry: false });
   const connected = new Set((delivery.data ?? []).filter((tool) => tool.connected).map((tool) => tool.id));
   // A tool that keeps its own version of its rule file is left alone on purpose
   // (UX-SKILL-37): its row says so, but it needs no attention and no sync. Wenlan
@@ -260,9 +267,11 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
         {web ? <CommandText i18nKey="rulesSetup.adoptWeb" command="wenlan rules adopt" className="rules-setup-status" data-testid="rules-adopt-web-pointer" />
           : <Button type="button" variant="primary" disabled={busy} onClick={() => void preview()}>{t("rulesSetup.adoptOpen")}</Button>}
       </div>}
+      {/* The button waits while the tools are read or written, so say what it waits for. */}
+      {bringIn && <p className="rules-setup-status" role="status">{t(`rulesSetup.${bringIn}`)}</p>}
       {/* One quiet line: which tools use the rules and whether they are current.
           The tools' names and details open on request. */}
-      <div className="rules-setup-line" style={onSkills && !showSync && menuSlot ? { display: "none" } : undefined}>
+      {status.enabled && <div className="rules-setup-line" style={onSkills && !showSync && menuSlot ? { display: "none" } : undefined}>
         {/* The Skills tab starts at its filters and tiles, like Plugins and Connectors (UX-SKILL-42); the tools' status is on Rules. */}
         {!onSkills && <button type="button" className="rules-setup-line-toggle" aria-expanded={showTools} onClick={() => setShowTools(!showTools)}
           aria-label={pill > 0 ? `${toolsLine} · ${t("rulesSetup.need.pill", { count: pill })}` : undefined}>
@@ -282,7 +291,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
           const more = <OverflowMenu className="rules-setup-more" label={t(onSkills ? "rulesSetup.moreSkillsActions" : "rulesSetup.moreActions")} disabled={busy} items={menu} />;
           return menuSlot ? createPortal(more, menuSlot) : more;
         })()}
-      </div>
+      </div>}
       {/* One short line however many there are; opening it says which, and how to share each. */}
       {rulesPage && !!status.mcp_key_notices?.length && <details className="rules-setup-status rules-setup-key-notices">
         <summary>{t("rulesSetup.keyNotices", { count: status.mcp_key_notices.length })}</summary>
@@ -344,7 +353,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
             if (yes && canConfirmAdoption && sharedAgain) {
               const { tool, name } = sharedAgain;
               void run(() => applySharedRulesAgain(tool, dialog.token), t("rulesSetup.useSharedAgainDone", { tool: name }), true);
-            } else if (yes && canConfirmAdoption) void run(() => adoptRulesSetup(dialog.token), t("rulesSetup.adoptDone"), true);
+            } else if (yes && canConfirmAdoption) { setBringIn("adoptWorking"); void run(() => adoptRulesSetup(dialog.token), t("rulesSetup.adoptDone"), true); }
             else { setDialog(null); setSharedAgain(null); }
           }}
         />

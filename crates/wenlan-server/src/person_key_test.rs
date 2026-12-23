@@ -1177,6 +1177,84 @@ async fn rulesync_router_refuses_session_when_feature_off() {
     }
 }
 
+/// Bring in is offered while tool sync is off; only the person's yes to a
+/// current preview may turn it on.
+#[tokio::test]
+async fn ux_skill_22_a_refused_bring_in_leaves_tool_sync_off() {
+    let scratch = tempfile::tempdir().unwrap();
+    if !in_isolated_child(
+        "person_key::person_key_test::ux_skill_22_a_refused_bring_in_leaves_tool_sync_off",
+        &[("WENLAN_RULESYNC_BINARY", "/bin/false")],
+        scratch.path(),
+    ) {
+        return;
+    }
+    let app = crate::router::build_router(state());
+    let send = |method: &str, path: &str, body: serde_json::Value, session: bool| {
+        let mut request = HttpRequest::builder()
+            .method(method)
+            .uri(path)
+            .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+            .header(PERSON_KEY_HEADER, test_key())
+            .header("content-type", "application/json");
+        if session {
+            request = request.header(wenlan_types::SESSION_HEADER, "codex:fixture");
+        }
+        let request = request.body(Body::from(body.to_string())).unwrap();
+        let app = app.clone();
+        async move {
+            let response = app.oneshot(request).await.unwrap();
+            let ok = response.status().is_success();
+            let bytes = axum::body::to_bytes(response.into_body(), 65536)
+                .await
+                .unwrap();
+            let answer: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+            (ok, answer)
+        }
+    };
+    let status = || {
+        send(
+            "GET",
+            "/api/rules/setup/status",
+            serde_json::Value::Null,
+            false,
+        )
+    };
+    let (_, off) = status().await;
+    assert_eq!(off["enabled"], false, "{off}");
+    assert_eq!(off["can_adopt"], true, "{off}");
+
+    let stale = serde_json::json!({ "token": "stale" });
+    for session in [true, false] {
+        let (ok, answer) = send("POST", "/api/rules/setup/adopt", stale.clone(), session).await;
+        assert!(!ok, "{answer}");
+        assert_eq!(
+            refusal(&answer).contains(wenlan_core::rulesync_personal::SYNC_OFF),
+            session,
+            "{answer}"
+        );
+        assert!(!wenlan_core::rulesync_personal::enabled());
+    }
+
+    // An AI tool's Bring in waits behind other work while the person turns
+    // tool sync off: it is refused, and tool sync stays off.
+    wenlan_core::rulesync_personal::set_enabled(true).unwrap();
+    let busy = crate::skill_grow::SKILLS_MUTATION_LOCK.lock().await;
+    let waiting = send("POST", "/api/rules/setup/adopt", stale, true);
+    let switch_off = async {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        wenlan_core::rulesync_personal::set_enabled(false).unwrap();
+        drop(busy);
+    };
+    let ((ok, answer), ()) = tokio::join!(waiting, switch_off);
+    assert!(!ok, "{answer}");
+    assert!(
+        refusal(&answer).contains(wenlan_core::rulesync_personal::SYNC_OFF),
+        "{answer}"
+    );
+    assert!(!wenlan_core::rulesync_personal::enabled());
+}
+
 #[tokio::test]
 async fn rulesync_router_session_access_matrix() {
     if std::env::var_os("WENLAN_RULESYNC_ISOLATED_CHILD").is_none() {
