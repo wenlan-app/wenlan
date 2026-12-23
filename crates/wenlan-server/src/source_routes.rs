@@ -418,7 +418,7 @@ fn add_source_conflict(
 ) -> Option<String> {
     if config.sources.iter().any(|s| {
         let known = s.path.to_string_lossy().into_owned();
-        wenlan_core::folder_check::plain_path(known) == path.to_string_lossy()
+        std::path::Path::new(&wenlan_core::folder_check::plain_path(known)) == path
     }) {
         return Some(format!(
             "Source already registered for path: {}",

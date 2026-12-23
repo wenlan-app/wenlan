@@ -69,9 +69,11 @@ fn ux_hand_2_stop_reminder_is_wired_to_its_behavioral_test() {
     assert!(
         stop.as_array()
             .is_some_and(|entries| entries.iter().any(|entry| {
-                entry["command"]
-                    .as_str()
-                    .is_some_and(|command| command.ends_with("/handoff-reminder.sh"))
+                entry["command"].as_str().is_some_and(|command| {
+                    command
+                        .trim_end_matches('"')
+                        .ends_with("/handoff-reminder.sh")
+                })
             })),
         "the 80% reminder must run at end-of-turn through Stop"
     );
