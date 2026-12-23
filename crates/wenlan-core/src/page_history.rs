@@ -367,7 +367,8 @@ async fn build_page_history_inner(
     }
 
     for basis in db.list_page_basis(page_id).await? {
-        if !visible_bases.contains(&basis.basis_page_id) {
+        // A basis that is gone, or whose id another page now has, adds nothing.
+        if !visible_bases.contains(&basis.basis_page_id) || basis.current_version.is_none() {
             continue;
         }
         let rows = match shared_scope {

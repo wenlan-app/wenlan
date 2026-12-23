@@ -77,6 +77,7 @@ pub mod page_map;
 pub mod page_map_independent;
 mod page_rename;
 mod page_restore;
+mod page_reuse;
 mod page_space_move;
 mod permanent_deletes;
 mod removal;
@@ -260,6 +261,8 @@ mod page_looks_test;
 mod page_rename_test;
 #[cfg(test)]
 mod page_restore_test;
+#[cfg(test)]
+mod page_reuse_test;
 #[cfg(test)]
 mod page_space_move_test;
 #[cfg(test)]
@@ -35398,6 +35401,9 @@ impl MemoryDB {
         if old_page_id == new_page_id {
             return Ok(());
         }
+        page_reuse::clear_on(conn, new_page_id)
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("rebind SOURCE Page earlier rows: {e}")))?;
         // `kind` is re-derived rather than copied: migration 89 mapped only
         // `creation_kind='imported'` onto 'source', so a pre-89 SOURCE page still
         // carries kind='concept'. This clone is a NEW row with a new id and no
@@ -56054,6 +56060,12 @@ impl MemoryDB {
         }
         let citations_json = stamped_citations.as_deref();
 
+        if let Err(e) = page_reuse::clear_on(&conn, id).await {
+            let _ = conn.execute("ROLLBACK", ()).await;
+            return Err(WenlanError::VectorDb(format!(
+                "insert_page earlier rows: {e}"
+            )));
+        }
         let concept_result = match &embedding_sql {
             Some(emb) => {
                 conn.execute(
