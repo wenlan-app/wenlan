@@ -58,14 +58,14 @@ describe("resolveWriter", () => {
     expect(resolveWriter({ edited_by: "person_asked", agent: "claude-code" }, context)).toMatchObject({ kind: "tool", id: "claude-code" });
     expect(resolveWriter({ edited_by: "own_device_ai", agent: "claude-code" }, context)).toMatchObject({ kind: "tool", id: "claude-code" });
     expect(resolveWriter({ edited_by: "terminal" }, context)).toMatchObject({ kind: "tool", id: "terminal" });
-    expect(resolveWriter({ edited_by: "tool:Wenlan App" }, context)).toEqual({ kind: "tool", id: "Wenlan App", name: "Wenlan App" });
-    expect(resolveWriter({ edited_by: "tool:api:x" }, context)).toEqual({ kind: "tool", id: "api:x", name: "api:x" });
-    expect(resolveWriter({ edited_by: "rule_save", agent: "tool:Wenlan App" }, context)).toEqual({ kind: "tool", id: "Wenlan App", name: "Wenlan App" });
-    expect(resolveWriter({ edited_by: "rule_save", agent: "tool:api:x" }, context)).toEqual({ kind: "tool", id: "api:x", name: "api:x" });
-    expect(resolveWriter({ edited_by: "ai:tool:Wenlan App" }, context)).toEqual({ kind: "tool", id: "Wenlan App", name: "Wenlan App" });
-    expect(resolveWriter({ edited_by: "ai:tool:api:x" }, context)).toEqual({ kind: "tool", id: "api:x", name: "api:x" });
-    expect(resolveWriter({ edited_by: "ai:tool:unknown" }, { ...context, ownerId: "ben2" })).toEqual({ kind: "tool", id: "unknown", name: "unknown" });
-    expect(resolveWriter({ agent_name: "tool:Wenlan App" }, context)).toEqual({ kind: "tool", id: "Wenlan App", name: "Wenlan App" });
+    expect(resolveWriter({ edited_by: "tool:Wenlan App" }, context)).toEqual({ kind: "tool", id: "Wenlan App", name: "an AI tool that calls itself “Wenlan App”" });
+    expect(resolveWriter({ edited_by: "tool:api:x" }, context)).toEqual({ kind: "tool", id: "api:x", name: "an AI tool that calls itself “api:x”" });
+    expect(resolveWriter({ edited_by: "rule_save", agent: "tool:Wenlan App" }, context)).toEqual({ kind: "tool", id: "Wenlan App", name: "an AI tool that calls itself “Wenlan App”" });
+    expect(resolveWriter({ edited_by: "rule_save", agent: "tool:api:x" }, context)).toEqual({ kind: "tool", id: "api:x", name: "an AI tool that calls itself “api:x”" });
+    expect(resolveWriter({ edited_by: "ai:tool:Wenlan App" }, context)).toEqual({ kind: "tool", id: "Wenlan App", name: "an AI tool that calls itself “Wenlan App”" });
+    expect(resolveWriter({ edited_by: "ai:tool:api:x" }, context)).toEqual({ kind: "tool", id: "api:x", name: "an AI tool that calls itself “api:x”" });
+    expect(resolveWriter({ edited_by: "ai:tool:unknown" }, { ...context, ownerId: "ben2" })).toEqual({ kind: "tool", id: "unknown", name: "an AI tool that calls itself “unknown”" });
+    expect(resolveWriter({ agent_name: "tool:Wenlan App" }, context)).toEqual({ kind: "tool", id: "Wenlan App", name: "an AI tool that calls itself “Wenlan App”" });
     expect(resolveWriter({ edited_by: "rule_save", agent: "terminal" }, context)).toMatchObject({ kind: "tool", id: "terminal" });
     expect(resolveWriter({ agent_name: "api:x" }, context)).toEqual({ kind: "tool", id: "api:x", name: "Api:x" });
   });
@@ -94,11 +94,15 @@ describe("resolveWriter", () => {
     expect(resolveWriter({}, context)).toEqual({ kind: "unnamed" });
   });
 
-  it("never reads a tool as you, and words a tool with no name as Activity does", () => {
-    for (const raw of [{ edited_by: "tool:you" }, { edited_by: "rule_save", agent: "tool:你" }, { agent_name: "tool:You" }]) {
-      expect(resolveWriter(raw, context), JSON.stringify(raw)).toMatchObject({ kind: "tool", name: expect.stringMatching(/^“.+”$/u) });
+  it("reads every tool: name as an AI tool that calls itself that, never as you, the terminal or Wenlan", () => {
+    for (const name of ["you", "你", "terminal", "終端機", "文瀾", "Wenlan"]) {
+      for (const raw of [{ edited_by: `tool:${name}` }, { edited_by: "rule_save", agent: `tool:${name}` }, { agent_name: `tool:${name}` }]) {
+        expect(resolveWriter(raw, context), JSON.stringify(raw)).toEqual({ kind: "tool", id: name, name: `an AI tool that calls itself “${name}”` });
+      }
     }
-    expect(resolveWriter({ agent_name: "tool:you" }, context)).toEqual({ kind: "tool", id: "you", name: "“you”" });
+  });
+
+  it("words a tool with no name, and the person, as Activity does", () => {
     for (const agent of ["api", "unknown", "system", "agent_refresh"]) {
       expect(resolveWriter({ edited_by: "agent_refresh", agent }, context), agent).toEqual({ kind: "unnamed" });
     }
@@ -106,5 +110,10 @@ describe("resolveWriter", () => {
       expect(resolveWriter({ agent_name }, context), agent_name).toEqual({ kind: "you", via: "unknown" });
     }
     expect(resolveWriter({ agent_name: "agent-refresh" }, context)).toEqual({ kind: "unnamed" });
+  });
+
+  it("reads a shared person whose member details have not loaded as a teammate, not a tool", () => {
+    expect(resolveWriter({ edited_by: "shared_person:ben2" }, { t })).toEqual({ kind: "teammate", id: "ben2", name: "a teammate" });
+    expect(resolveWriter({ edited_by: "manual_edit" }, { t, ownerId: "ben2" })).toEqual({ kind: "teammate", id: "ben2", name: "a teammate" });
   });
 });
