@@ -161,7 +161,7 @@ export function resolveWriter(raw: RawWriter, context: WriterContext): Writer {
   }
   if (isWenlanWriter(editedBy)) {
     // A Wenlan job run for a tool that is named (re_distill by codex) reads as that tool.
-    const forTool = agent && !isWenlanWriter(agent) ? toolWriter(agent, context) : null;
+    const forTool = agent && agent !== TERMINAL_ID && !isWenlanWriter(agent) ? toolWriter(agent, context) : null;
     return forTool?.kind === "tool" ? forTool : { kind: "wenlan" };
   }
   if (editedBy.startsWith("tool:")) return escapedToolWriter(editedBy.slice(5), context, false);
