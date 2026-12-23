@@ -174,8 +174,8 @@ describe("resolveWriter", () => {
     expect(resolveWriter({ edited_by: "re_distill", agent: "codex" }, context)).toMatchObject({ kind: "tool", name: "ChatGPT / Codex" });
   });
 
-  it("reads the wenlan command with no tool name as a nameless tool, never as Wenlan", () => {
-    const terminal = { kind: "unnamed" };
+  it("names the wenlan command as Activity does, never as Wenlan", () => {
+    const terminal = { kind: "tool", id: "wenlan-cli", name: "Wenlan CLI" };
     expect(resolveWriter({ agent_name: "wenlan-cli" }, context)).toEqual(terminal);
     expect(resolveWriter({ edited_by: "agent_refresh", agent: "wenlan-cli" }, context)).toEqual(terminal);
     expect(resolveWriter({ edited_by: "ai:wenlan-cli" }, context)).toEqual(terminal);
