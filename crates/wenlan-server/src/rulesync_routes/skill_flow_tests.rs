@@ -405,15 +405,44 @@ fn ux_skill_55_accept_undo_restores_skill_and_waiting_card() {
     save(&f, "codex", "First suggestion.\n");
     save(&f, "other", "Second suggestion.\n");
     let card = pending(&f).remove(0);
+    let savers = || skills::kept_skill_savers(&f.setup.data).unwrap();
+    assert!(savers().is_empty());
     review(&f, &card.id, Accept);
+    // The skills list names the tool whose text it is now, and no longer
+    // once that text is undone.
+    assert_eq!(savers().values().collect::<Vec<_>>(), ["other"]);
     let receipt = lines(&f).remove(0);
     skills::undo_sent_edit(&f.setup, &receipt.id, fixture_skill_renderer).unwrap();
     assert!(copy(&f).contains(FIRST));
+    assert!(savers().is_empty());
     let restored = pending(&f);
     assert_eq!(restored[0].id, card.id);
     assert_eq!(restored[0].other_versions.len(), 1);
     assert!(!flow(&f));
     assert_eq!(pending(&f)[0].id, card.id);
+}
+
+#[test]
+fn undo_gives_the_credit_back_with_the_text() {
+    use wenlan_types::rulesync_skill::SkillReviewAction::Accept;
+    let f = held();
+    let saver = || {
+        let savers = skills::kept_skill_savers(&f.setup.data).unwrap();
+        savers.get(NAME).cloned()
+    };
+    save(&f, "codex", "Hand small jobs to a helper you trust.\n");
+    review(&f, &pending(&f).remove(0).id, Accept);
+    assert_eq!(saver().as_deref(), Some("codex"));
+    save(&f, "claude-code", "Hand small jobs to a helper you know.\n");
+    assert!(flow(&f));
+    assert_eq!(saver().as_deref(), Some("claude-code"));
+    let id = lines(&f)
+        .into_iter()
+        .map(|line| line.id)
+        .find(|id| id.ends_with(&format!("save:{NAME}")))
+        .unwrap();
+    skills::undo_sent_edit(&f.setup, &id, fixture_skill_renderer).unwrap();
+    assert_eq!(saver().as_deref(), Some("codex"));
 }
 
 #[test]

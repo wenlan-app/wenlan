@@ -1480,7 +1480,17 @@ fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsRe
                     .collect();
                 format!("added by you in {}", and_list(&names))
             }
-            SkillSetBy::Saved => "saved by you".to_owned(),
+            SkillSetBy::Saved { by: Some(tool) } => {
+                let name = wenlan_core::rulesync_personal::PERSONAL_TARGETS
+                    .iter()
+                    .find(|target| {
+                        target.agent == *tool
+                            || target.agent == "codex" && tool == "codex-mcp-client"
+                    })
+                    .map_or("an AI tool", |target| target.tool.display_name());
+                format!("saved by {name}")
+            }
+            SkillSetBy::Saved { by: None } => "saved by you".to_owned(),
             SkillSetBy::Installed { source } => format!("installed from {}", one_line(source)),
             SkillSetBy::Wenlan => "Wenlan's own skill".to_owned(),
         });
@@ -2872,6 +2882,13 @@ mod tests {
                         source: "acme/skills".into(),
                     }),
                 ),
+                skill(
+                    "saved-by-tool",
+                    HeldSkillStore::Saved,
+                    Some(SkillSetBy::Saved {
+                        by: Some("codex".into()),
+                    }),
+                ),
                 skill("recall", HeldSkillStore::Builtin, Some(SkillSetBy::Wenlan)),
                 skill(
                     "cite",
@@ -2896,6 +2913,7 @@ mod tests {
             "- pdf  All tools, installed from acme/skills\n",
             "- cite  All tools, added by you in Claude Code and Codex\n",
             "- recall  All tools, Wenlan's own skill\n",
+            "- saved-by-tool  All tools, saved by Codex\n",
         ] {
             assert!(text.contains(line), "{text}");
         }
