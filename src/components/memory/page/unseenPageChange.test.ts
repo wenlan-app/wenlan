@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { describe, expect, it } from "vitest";
 import { i18n } from "../../../i18n";
-import type { PageChangelogEntry, PageHistoryItem } from "../../../lib/tauri";
+import type { PageChangelogEntry, PageHistoryItem, SharedStatus } from "../../../lib/tauri";
 import { unseenPageChange } from "./unseenPageChange";
 
 const t = i18n.t.bind(i18n);
@@ -39,5 +39,22 @@ describe("unseenPageChange", () => {
     expect(unseenPageChange(0, revisions([seed], [entry]), t)).toMatchObject({ name: "ChatGPT / Codex" });
     expect(unseenPageChange(0, revisions([seed], [{ ...entry, version: 2 }]), t)).toMatchObject({ name: null });
     expect(unseenPageChange(0, revisions([seed], [{ ...entry, edited_by: "migration_78", agent: undefined }]), t)).toMatchObject({ name: null });
+  });
+
+  it("names a teammate's version as a teammate, by no name, in every spelling and language, and raises nothing for your own", () => {
+    const shares = [{ kind: "space", target: "Work", folder: "", member_id: "me", member_name: "Dee",
+      members: [{ id: "me", name: "Dee" }, { id: "ben", name: "Ben" }] }] as unknown as SharedStatus[];
+    const named = (edited_by: string, lng = "en", kind: PageHistoryItem["kind"] = "person_edit") =>
+      unseenPageChange(2, revisions([edit(3, { kind, edited_by, agent: null })]), i18n.getFixedT(lng), shares, 3)?.name;
+    for (const actor of ["shared_person:ben", "shared-person:ben"]) {
+      expect(named(actor), actor).toBe("a teammate");
+      expect(named(actor, "zh-Hans"), actor).toBe("一位队友");
+      expect(named(actor, "zh-Hant"), actor).toBe("一位隊友");
+    }
+    for (const actor of ["shared_ai:ben", "shared-ai:ben"]) {
+      expect(named(actor, "en", "ai_edit"), actor).toBe("a teammate's AI tool");
+      expect(named(actor, "zh-Hant", "ai_edit"), actor).toBe("一位隊友的 AI 工具");
+    }
+    expect(named("shared_person:me")).toBeUndefined();
   });
 });
