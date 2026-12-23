@@ -35,8 +35,9 @@
 #
 # Every setup this makes is a scratch copy with its own port, data root and
 # fake home, and is removed at the end, but only when its IN-USE file still
-# names this run. A setup that could not be made or started is listed on the
-# page as not run: never a pass.
+# names this run. A fresh or teammate folder already there is remade only when
+# it has an IN-USE file from this script; otherwise the run stops. A setup that
+# could not be made or started is listed on the page as not run: never a pass.
 #
 # Every catch the maintainer makes becomes a journey here, or a line in
 # scripts/product_check_catches.json, the same day.
@@ -78,6 +79,22 @@ mkdir -p "$SCRATCH"
 EXPECT=""
 LOGF="$OUT/run.log"
 log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$LOGF" >&2; }
+
+# Makes a setup folder. One already there is deleted only when it holds the
+# IN-USE file this script writes: anything else is someone's.
+new_setup() {
+  local dir="$1"
+  if [[ -e $dir || -L $dir ]]; then
+    if [[ ! -f $dir/IN-USE || "$(cat "$dir/IN-USE")" != "product-check "* ]]; then
+      log "refusing: $dir has no IN-USE file from this script, so it was not deleted"
+      exit 1
+    fi
+    chmod -R u+w "$dir" 2>>"$LOGF" || true
+    rm -rf "$dir"
+  fi
+  mkdir -p "$dir/data" "$dir/ai-tools/home" "$dir/ai-tools/config"
+  printf '%s\n' "$RUN_ID" >"$dir/IN-USE"
+}
 
 # Removes a setup only when its IN-USE file names this run.
 remove_setup() {
@@ -135,10 +152,7 @@ check_setup() (
 if ((FRESH)); then
   EXPECT="fresh"
   dir="$SCRATCH/fresh"
-  [[ -d $dir ]] && { chmod -R u+w "$dir" 2>>"$LOGF" || true; }
-  rm -rf "$dir"
-  mkdir -p "$dir/data" "$dir/ai-tools/home" "$dir/ai-tools/config"
-  printf '%s\n' "$RUN_ID" >"$dir/IN-USE"
+  new_setup "$dir"
   h="$dir/ai-tools/home"
   mkdir -p "$h/.claude/skills/explain-simply" "$h/.codex" "$h/.gemini" "$h/.cursor" "$h/.agents"
   printf '# My rules\n- Reply in English.\n- Keep answers short.\n' >"$h/.claude/CLAUDE.md"
@@ -158,10 +172,8 @@ if ((FRESH)); then
     || log "fresh: the setup was not sealed; see $LOGF"
   # The teammate: the same two tools and rules, nothing else.
   mate="$SCRATCH/teammate"
-  [[ -d $mate ]] && { chmod -R u+w "$mate" 2>>"$LOGF" || true; }
-  rm -rf "$mate"
-  mkdir -p "$mate/data" "$mate/ai-tools/home/.claude" "$mate/ai-tools/home/.codex" "$mate/ai-tools/config"
-  printf '%s\n' "$RUN_ID" >"$mate/IN-USE"
+  new_setup "$mate"
+  mkdir -p "$mate/ai-tools/home/.claude" "$mate/ai-tools/home/.codex"
   cp "$h/.claude/CLAUDE.md" "$mate/ai-tools/home/.claude/CLAUDE.md"
   cp "$h/.codex/AGENTS.md" "$mate/ai-tools/home/.codex/AGENTS.md"
   if [[ -n $EMBED ]]; then

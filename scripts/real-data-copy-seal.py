@@ -299,8 +299,10 @@ def check_copy():
     if settings(data).get("pending_knowledge_path"):
         sys.exit("refusing: a pages folder move is waiting in the copy's config.json")
     for folder in named_folders(data):
-        # The daemon runs in daemon/, so a relative name starts there.
-        if not under(os.path.realpath(os.path.join(COPY, "daemon", folder)), COPY):
+        # The daemon and this check would each start a relative name somewhere else.
+        if not os.path.isabs(folder):
+            sys.exit(f"refusing: the copy's settings name a relative folder: {shorten(folder)}")
+        if not under(os.path.realpath(folder), COPY):
             sys.exit(f"refusing: the copy's settings name a folder outside it: {shorten(folder)}")
     # The model library puts a reference's text into a path as it is
     # (hf-hub-0.4.3/src/lib.rs:141-146), so it must be the one copy_model() wrote.

@@ -2,7 +2,8 @@
 # Start (or stop) a scratch wenlan-server on a copy made by real-data-copy.sh.
 # Builds nothing: it takes the binaries already in this checkout's target dir, or
 # in WENLAN_BIN_DIR when set. The daemon runs from its own copy of wenlan-server
-# in <copy>/bin, and --stop kills no process that runs anything else.
+# in <copy>/bin. A recorded pid is killed only while it is listed as that program
+# and as started when the pid file says.
 #
 #   scripts/real-data-daemon.sh <copy dir> [--port N]   start, verify, print env
 #   scripts/real-data-daemon.sh <copy dir> --stop        stop the recorded pid
@@ -38,19 +39,20 @@ while (($#)); do
 done
 
 STATE="$COPY/daemon"
-PIDFILE="$STATE/wenlan-server.pid"
-# The daemon's program, and how it is told from another that now has its pid.
+PIDFILE="$STATE/wenlan-server.pid" # the pid, then when it started
 SERVER="$COPY/bin/wenlan-server"
 FILES="$(dirname "$0")/real-data-copy-seal.py"
 
 pid_alive() { kill -0 "$1" 2>/dev/null; }
-runs_server() {
-  local file
-  [[ /proc/$1/exe -ef $SERVER ]] && return 0
-  while read -r file; do
-    [[ $file -ef $SERVER ]] && return 0
-  done < <(lsof -w -a -p "$1" -d txt -Fn 2>/dev/null | sed -n 's/^n//p')
-  return 1
+# When $pid started, in one form whatever the shell's language and time zone.
+started() { LC_ALL=C TZ=UTC0 ps -o lstart= -p "$pid" 2>/dev/null | xargs || true; }
+# A dead daemon's pid goes to other programs.
+stop_own() {
+  if [[ -n $born && "$(ps -o comm= -p "$pid" 2>/dev/null)" == "$SERVER" && "$(started)" == "$born" ]]; then
+    kill "$pid"
+  else
+    echo "pid $pid is not the copy's daemon; nothing was stopped" >&2; return 1
+  fi
 }
 
 # The copy is checked before the pid file is touched: a link could lead it, or
@@ -60,10 +62,9 @@ if ((STOP)); then
   # still be stopped.
   python3 "$FILES" files "$COPY"
   [[ -f "$PIDFILE" ]] || { echo "no recorded daemon for $COPY"; exit 0; }
-  pid="$(cat "$PIDFILE")"
+  read -r pid born <"$PIDFILE" || true
   if pid_alive "$pid"; then
-    runs_server "$pid" || { echo "pid $pid is not running $SERVER; not stopped" >&2; exit 1; }
-    kill "$pid"
+    stop_own || exit 1
     for _ in $(seq 1 60); do pid_alive "$pid" || break; sleep 0.5; done
     pid_alive "$pid" && { echo "pid $pid did not exit" >&2; exit 1; }
   fi
@@ -83,8 +84,8 @@ for bin in wenlan-server wenlan-mcp wenlan; do
   [[ -x "$TARGET/$bin" ]] || { echo "missing $TARGET/$bin: build first (cargo build -p wenlan-server -p wenlan-mcp -p wenlan)" >&2; exit 1; }
 done
 
-if [[ -f "$PIDFILE" ]] && pid_alive "$(cat "$PIDFILE")"; then
-  echo "a daemon for this copy is already running (pid $(cat "$PIDFILE"))" >&2; exit 1
+if [[ -f "$PIDFILE" ]] && pid="$(cut -d' ' -f1 "$PIDFILE")" && pid_alive "$pid"; then
+  echo "a daemon for this copy is already running (pid $pid)" >&2; exit 1
 fi
 if curl -fsS -m 2 "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then
   echo "port $PORT already answers: pick another with --port" >&2; exit 1
@@ -97,18 +98,21 @@ mv -f "$SERVER.new" "$SERVER" # in one step, even when TARGET is the copy's bin/
 FAKE_HOME="$COPY/ai-tools/home"
 DATA="$COPY/data"
 HOST="http://127.0.0.1:$PORT"
+# Quoted for a shell and for product_check.py, which reads the file with shlex.
+# Not printf %q: the macOS bash writes a name beyond ASCII in a form shlex cannot read.
+q() { python3 -c 'import shlex,sys; print(shlex.quote(sys.argv[1]))' "$1"; }
 cat >"$COPY/scratch.env" <<EOF
 # source this before any CLI, MCP or AI-tool run against the copy
-export HOME="$FAKE_HOME"
-export WENLAN_DATA_DIR="$DATA"
-export WENLAN_DEV_STATE_DIR="$COPY"
+export HOME=$(q "$FAKE_HOME")
+export WENLAN_DATA_DIR=$(q "$DATA")
+export WENLAN_DEV_STATE_DIR=$(q "$COPY")
 # No CLAUDE_CONFIG_DIR: with it set, Claude Code looks for a login under another
 # keychain name and reports "Not logged in". HOME alone points it at the copy.
-export CODEX_HOME="$FAKE_HOME/.codex"
-export WENLAN_PORT="$PORT"
-export WENLAN_HOST="$HOST"
+export CODEX_HOME=$(q "$FAKE_HOME/.codex")
+export WENLAN_PORT=$(q "$PORT")
+export WENLAN_HOST=$(q "$HOST")
 export WENLAN_NO_AUTOSTART=1
-export WENLAN_BIN="$TARGET"
+export WENLAN_BIN=$(q "$TARGET")
 unset WENLAN_SESSION
 EOF
 # An MCP config a Claude run can pass with --mcp-config --strict-mcp-config.
@@ -149,16 +153,18 @@ os.execve(server, [server], env)
 PY
 
 pid="$(cat "$PIDFILE")"
+born="$(started)"
+echo "$pid $born" >"$PIDFILE"
 echo "started wenlan-server pid $pid on $HOST (log: $LOG)"
+refuse() { echo "REFUSING: $1" >&2; stop_own && { rm -f "$PIDFILE"; echo "stopped pid $pid" >&2; }; exit 1; }
 ok=0
 for _ in $(seq 1 240); do
   pid_alive "$pid" || { echo "daemon exited during start; last log lines:" >&2; tail -20 "$LOG" >&2; rm -f "$PIDFILE"; exit 1; }
   if curl -fsS -m 2 "$HOST/api/health" >/dev/null 2>&1; then ok=1; break; fi
   sleep 1
 done
-((ok)) || { echo "no health answer after 240 s; stopping" >&2; kill "$pid"; exit 1; }
+((ok)) || refuse "no health answer after 240 s"
 
-refuse() { echo "REFUSING: $1; stopping pid $pid" >&2; kill "$pid"; rm -f "$PIDFILE"; exit 1; }
 inside() { python3 -c 'import os,sys; a,b=map(os.path.realpath,sys.argv[1:]); sys.exit(0 if a==b or a.startswith(b+os.sep) else 1)' "$1" "$2"; }
 health="$(curl -fsS -m 5 "$HOST/api/health")"
 kpath="$(curl -fsS -m 5 "$HOST/api/knowledge/path")"
