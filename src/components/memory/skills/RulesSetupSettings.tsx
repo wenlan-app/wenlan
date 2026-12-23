@@ -73,7 +73,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
   const [busy, setBusy] = useState(false);
   // The tool whose one-tool preview is being prepared; it can take a while.
   const [preparing, setPreparing] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ failed: boolean; message: string; notices?: (RulesSetupNotice | undefined)[]; undoId?: string } | null>(null);
+  const [feedback, setFeedback] = useState<{ failed: boolean; message: string; notices?: (RulesSetupNotice | undefined)[]; undoId?: string; left?: RulesSyncReport["left_as_edited"] } | null>(null);
 
   async function preview(oneTool?: { tool: string; name: string }) {
     setBusy(true);
@@ -84,10 +84,11 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
       setSharedAgain(oneTool ?? null);
       setDialog(plan);
     } catch (error) {
-      // One tool's preview is refused for a reason the person can act on
-      // (its file is a link, say), so that reason is shown as it came back.
-      // Only the daemon's own sentence, never the request line around it.
-      const reason = oneTool ? daemonErrorMessage(error) : null;
+      // A preview is refused for a reason the person can act on (a file is a
+      // link, say, or was changed since Restore), so that reason is shown as
+      // it came back. Only the daemon's own sentence, never the request line
+      // around it.
+      const reason = daemonErrorMessage(error);
       setFeedback({ failed: true, message: reason ? t("rulesSetup.previewRefused", { message: reason }) : t("rulesSetup.previewFailed") });
     } finally {
       setBusy(false);
@@ -106,6 +107,7 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
         failed: false,
         message: result.blocked.length ? t("rulesSetup.setupRemaining") : success,
         undoId: result.bring_in_undo_id,
+        left: result.left_as_edited,
         notices: [...(result.notice_codes ?? []), ...result.blocked.map((_, index) => result.blocked_codes?.[index])],
       });
     } catch {
@@ -323,6 +325,10 @@ function EnabledRulesSetupSettings({ status, onSkills, menuSlot, onOpenPageId, o
             {!!feedback.notices?.length && <ul className="rules-setup-files">
               {feedback.notices.map((notice, index) => <li key={index}>{rulesSetupNotice(t, i18n.language, notice)}</li>)}
             </ul>}
+            {feedback.left?.map((file) => <div key={file.tool}>
+              <p>{t(file.original ? "rulesSetup.restoreLeft" : "rulesSetup.restoreLeftNoOriginal", { tool: file.tool })}</p>
+              {file.original && <pre className="rules-need-skill-text" dir="auto">{file.original}</pre>}
+            </div>)}
           </div>
         )}
       {dialog && createPortal(dialog === "restore" ? (

@@ -2906,8 +2906,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   where they wrote it. Copies sent only by Wenlan are removed. Bringing
   in the setup again reads the retained rules from the tool files.
   Restore leaves a file in place with a reason if it cannot separate the
-  original text and later edits safely, including a rewrite of an original
-  rule. The backup stays available for review.
+  original text and later edits safely, and then puts no other file back
+  either. The backup stays available for review.
+  A rule file where the person changed or removed a line from before Wenlan
+  stays as it is while every other file goes back. Restore names it, shows its
+  saved original and keeps a copy of that original. Bringing in the setup again
+  reads that tool's rules from the file. When Wenlan also holds newer rules for
+  that tool, Bring in is refused until the person settles the two, and the app
+  and the terminal show that reason.
   Restore keeps the backup when an unreviewed spelling differs at any point
   in the path or when a needed parent disappeared outside an approved change.
   On Windows, restore keeps the backup when it cannot verify its recorded owner
@@ -2916,8 +2922,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文：「我希望能把現有電腦上的一套改成用 wenlan 這套，目標就是減少摩擦和增加開發體驗，包含技能等等這些」（2026-11-20 08:11Z）。英譯待 Qi-Xuan 確認："I want to switch the setup on my current computer to Wenlan's system to reduce friction and improve the development experience, including skills."
   Tests `ux_skill_15_rulesync_adopt_and_restore_exact_bytes_and_links`, `codex_delivery_reports_its_link_and_managed_state`, `personal_rules_dry_run_labels_skill_sources`, `adopted_skill_updates_share_the_registry_check_without_applying`, `personal_rules_dry_run_previews_the_generated_codex_header_change`, `adoption_replaces_the_codex_header_and_restore_keeps_the_script`, `personal_rules_dry_run_leaves_an_oversized_skill_unmanaged`, `personal_rules_dry_run_names_git_destinations_and_plans_codex_link_replacement`, `rulesync_share_writes_codex_and_cursor_skills_at_their_native_paths`, `rulesync_more_personal_targets_round_trip_with_pinned_binary`, `rulesync_adds_cursor_to_the_existing_adoption_and_restores_every_tool`, `cursor_body_edits_are_promoted_but_header_edits_are_refused` and `cursor_legacy_file_migration_requires_receipt_equality`.
   Tests `rulesync_restore_keeps_accepted_tool_only_lines_in_byte_order`,
-  `rulesync_restore_blocks_a_settled_rewrite_of_an_original_rule`,
+  `rulesync_restore_leaves_a_settled_rewrite_of_an_original_rule`,
+  `rulesync_restore_leaves_a_rewritten_shared_rule_without_an_original`,
+  `rulesync_restore_leaves_a_file_and_bringing_in_takes_only_the_team_part`,
   `rulesync_restore_then_adopt_keeps_the_rule_tool_only`,
+  `a_rule_saved_after_restore_never_replaces_a_file_restore_left`,
   `rulesync_restore_rechecks_rule_additions_on_retry`, and
   `rulesync_restore_keeps_a_shared_addition_only_in_its_donor`.
 

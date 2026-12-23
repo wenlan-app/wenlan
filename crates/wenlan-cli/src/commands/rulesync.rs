@@ -6030,6 +6030,7 @@ mod tests {
             proposals: Vec::new(),
             message: "Brought in your rules".into(),
             bring_in_undo_id: None,
+            left_as_edited: Vec::new(),
         };
         report.block(
             RulesSetupCode::AdoptedSyncPending,
@@ -6714,6 +6715,7 @@ mod tests {
             message: format!("Checked the local tool setup\n{note}"),
             kept_in_place: Vec::new(),
             bring_in_undo_id: None,
+            left_as_edited: Vec::new(),
         };
         assert_eq!(
             report_for_a_person(&report, false, &[note.into()]),
@@ -6733,6 +6735,7 @@ mod tests {
             message: "Checked the local tool setup".into(),
             kept_in_place: Vec::new(),
             bring_in_undo_id: None,
+            left_as_edited: Vec::new(),
         };
         assert!(report_for_a_person(&report, false, &[])
             .contains("Blocked .codex/AGENTS.md: Review your changes before syncing.\n"));
@@ -6758,6 +6761,7 @@ mod tests {
                 },
             ],
             bring_in_undo_id: None,
+            left_as_edited: Vec::new(),
         };
         let summary = "Kept 5 settings in place in their own tools because they may hold keys or cannot be copied.\n";
         assert_eq!(
