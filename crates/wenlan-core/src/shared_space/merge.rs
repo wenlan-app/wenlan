@@ -60,8 +60,12 @@ fn region<'a>(base: &[&'a str], ours: &[&'a str], theirs: &[&'a str]) -> Option<
 /// there once, also when `theirs` typed on. Texts too far apart to match line
 /// by line are [`merge3`]d, or `theirs`.
 pub fn merge3_or_theirs(base: &str, ours: &str, theirs: &str) -> String {
-    let lines = units(base);
-    let (Some(mine), Some(other)) = (Side::of(&lines, ours), Side::of(&lines, theirs)) else {
+    // A fence left open could pair with the next block's: then every line is
+    // on its own.
+    let whole_code = [base, ours, theirs].into_iter().all(fences_close);
+    let lines = units(base, whole_code);
+    let side = |text| Side::of(&lines, units(text, whole_code));
+    let (Some(mine), Some(other)) = (side(ours), side(theirs)) else {
         return merge3(base, ours, theirs).unwrap_or_else(|| theirs.to_string());
     };
     line_by_line(&lines, &mine, &other)
@@ -114,8 +118,7 @@ struct Side<'a> {
 
 impl<'a> Side<'a> {
     /// `None` when what differs is too long to match line by line.
-    fn of(base: &[&'a str], text: &'a str) -> Option<Self> {
-        let text = units(text);
+    fn of(base: &[&'a str], text: Vec<&'a str>) -> Option<Self> {
         let mut side = Side {
             lines: vec![None; base.len()],
             added: vec![Vec::new(); base.len() + 1],
@@ -205,49 +208,60 @@ fn same_lines(was: &[&str], now: &[&str]) -> Option<Vec<(usize, usize)>> {
     Some(out)
 }
 
-/// The lines of `text`, a code block or a table counting as one line: half of
-/// one means nothing. A fence that never closes is a line like any other.
-fn units(text: &str) -> Vec<&str> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    let (mut out, mut at, mut from) = (Vec::new(), 0, 0);
-    while at < lines.len() {
-        let end = if let Some((mark, long, info)) = fence(lines[at]) {
-            let closes = |line: &&str| {
-                fence(line).is_some_and(|(closing, length, rest)| {
-                    closing == mark && length >= long && rest.is_empty()
-                })
-            };
-            // Inline code is not a fence.
-            let opens = mark == '~' || !info.contains('`');
-            let close = lines[at + 1..].iter().position(closes);
-            close.filter(|_| opens).map_or(at, |close| at + 1 + close)
-        } else {
-            let row = |line: &&&str| line.trim_start().starts_with('|');
-            let rows = lines[at..].iter().take_while(row).count();
-            at + rows.max(1) - 1
-        };
-        let length = lines[at..=end]
-            .iter()
-            .map(|line| line.len() + 1)
-            .sum::<usize>()
-            - 1;
-        out.push(&text[from..from + length]);
-        from += length + 1;
-        at = end + 1;
+/// The lines of `text`, a table, and with `whole_code` a code block, counting
+/// as one line: half of one means nothing.
+fn units(text: &str, whole_code: bool) -> Vec<&str> {
+    let mut out = Vec::new();
+    let (mut start, mut end) = (0, 0);
+    let mut code = None;
+    let mut in_table = false;
+    for line in text.split('\n') {
+        let row = code.is_none() && line.trim_start().starts_with('|');
+        if end > 0 && code.is_none() && !(in_table && row) {
+            out.push(&text[start..end - 1]);
+            start = end;
+        }
+        in_table = row;
+        if whole_code {
+            code = in_code(code, line);
+        }
+        end += line.len() + 1;
     }
+    out.push(&text[start..]);
     out
 }
 
-/// The mark, how many of it, and what follows, of a line that starts with a
-/// code fence.
-fn fence(line: &str) -> Option<(char, usize, &str)> {
+/// Every code block of `text` ends before the next one starts.
+fn fences_close(text: &str) -> bool {
+    let mut open = None;
+    text.split('\n').all(|line| {
+        let now = in_code(open, line);
+        let starts_inside = match (open, in_code(None, line)) {
+            (Some((mark, least)), Some((next, long))) => {
+                now.is_some() && next == mark && long >= least
+            }
+            _ => false,
+        };
+        open = now;
+        !starts_inside
+    }) && open.is_none()
+}
+
+/// The code fence that is open after `line`, as its mark and how many of it,
+/// given the one open before.
+fn in_code(open: Option<(char, usize)>, line: &str) -> Option<(char, usize)> {
     let line = line.trim();
-    let mark = line
-        .chars()
-        .next()
-        .filter(|mark| matches!(mark, '`' | '~'))?;
+    let Some(mark) = line.chars().next().filter(|mark| matches!(mark, '`' | '~')) else {
+        return open;
+    };
     let long = line.chars().take_while(|c| *c == mark).count();
-    (long >= 3).then(|| (mark, long, &line[long..]))
+    let info = &line[long..];
+    match open {
+        Some((opened, least)) if mark == opened && long >= least && info.is_empty() => None,
+        // Inline code is not a fence.
+        None if long >= 3 && (mark == '~' || !info.contains('`')) => Some((mark, long)),
+        _ => open,
+    }
 }
 
 /// How many letters the lines of `a` and `b` start with in common.
@@ -420,6 +434,24 @@ mod tests {
                 "A//```/x//B//C//D",
                 "A//B2//C//D",
                 "A//```/x//B2//C//D",
+            ),
+            (
+                "A//B//```js/x/```//C",
+                "A//```//B//```js/x/```//C",
+                "A//B2//```js/x/```//C",
+                "A//```//B2//```js/x/```//C",
+            ),
+            (
+                "A//B//```js/x/```//C",
+                "A//B2//```js/x/```//C",
+                "A//```//B//```js/x/```//C",
+                "A//```//B2//```js/x/```//C",
+            ),
+            (
+                "A//B//```/x/```//C",
+                "A//```//B//```/x/```//C",
+                "A//B2//```/x/```//C",
+                "A//```//B2//```/x/```//C",
             ),
             (
                 "A//```x``` y//B//C",
