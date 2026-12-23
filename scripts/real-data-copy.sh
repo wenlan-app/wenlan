@@ -12,6 +12,10 @@
 #   data/            WENLAN_DATA_DIR (library db, rules and skills store, config)
 #   data/pages/      the pages folder (copied from ~/.wenlan/pages)
 #   copy-summary.txt what was copied, sizes, links handled, what was skipped
+#   .sealed          written last; real-data-daemon.sh refuses a copy without it
+#
+# First every file and link is copied as it is, a link as a link. Then the copy
+# is sealed: each link that leads out of it becomes a real copy, or goes.
 #
 # Skipped on purpose: model caches are cloned, not copied, where APFS allows
 # it; backups, logs, chat histories and sessions are left out; the team,
@@ -32,7 +36,7 @@ while (($#)); do
   case "$1" in
     --dest) DEST_ROOT="$2"; shift 2 ;;
     --with-tool-logins) WITH_LOGINS=1; shift ;;
-    -h|--help) sed -n '2,24p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0"; exit 0 ;;
     *) echo "unknown argument: $1" >&2; exit 2 ;;
   esac
 done
@@ -76,25 +80,14 @@ FAKE_HOME="$COPY/ai-tools/home"
 DATA="$COPY/data"
 mkdir -p "$FAKE_HOME" "$COPY/ai-tools/config" "$DATA"
 ln -s ai-tools/home "$COPY/home"
-SUMMARY="$COPY/copy-summary.txt"
-: >"$SUMMARY"
-note() { printf '%s\n' "$*" | tee -a "$SUMMARY"; }
-
-# Nothing is written through a link an earlier step copied in: it may lead out of
-# the copy. The link pass below then makes it a real copy, or removes it.
-writable() {
-  python3 -c 'import os,sys
-dst, copy = sys.argv[1], os.path.realpath(sys.argv[2]) + os.sep
-sys.exit(not all((os.path.realpath(p) + os.sep).startswith(copy) for p in (os.path.dirname(dst), dst)))' "$1" "$COPY" && return 0
-  note "not written, a link there leads out of the copy: ${1#$COPY/}"
-  return 1
-}
+# The summary is held here and written once the copy is sealed.
+SUMMARY=""
+note() { printf '%s\n' "$*"; SUMMARY+="$*"$'\n'; }
 
 # rsync one real path into the copy. Missing sources are noted, not fatal.
 copy_tree() {
   local src="$1" dst="$2"; shift 2
   if [[ ! -e "$src" && ! -L "$src" ]]; then note "skip (absent): ${src/#$REAL_HOME/~}"; return 0; fi
-  writable "$dst" || return 0
   mkdir -p "$(dirname "$dst")"
   if [[ -d "$src" && ! -L "$src" ]]; then
     rsync -a "$@" "$src/" "$dst/"
@@ -103,20 +96,15 @@ copy_tree() {
   fi
 }
 
-# APFS clone (no extra disk) when possible, else a plain copy.
-clone_file() {
+# APFS clone (no extra disk) when possible, else a plain copy. A link stays a link.
+clone() {
   local src="$1" dst="$2"
   [[ -e "$src" ]] || return 0
-  writable "$dst" || return 0
   mkdir -p "$(dirname "$dst")"
-  cp -c -p "$src" "$dst" 2>/dev/null || cp -p "$src" "$dst"
-}
-clone_tree() {
-  local src="$1" dst="$2"
-  [[ -d "$src" ]] || return 0
-  writable "$dst" || return 0
-  mkdir -p "$(dirname "$dst")"
-  cp -c -R -p "$src" "$dst" 2>/dev/null || rsync -a "$src/" "$dst/"
+  if [[ -L "$src" ]]; then cp -P "$src" "$dst"
+  elif [[ -d "$src" ]]; then cp -c -R -p "$src" "$dst" 2>/dev/null || rsync -a "$src/" "$dst/"
+  else cp -c -p "$src" "$dst" 2>/dev/null || cp -p "$src" "$dst"
+  fi
 }
 
 note "real-data copy $STAMP"
@@ -126,7 +114,10 @@ note "data dir:  $DATA"
 note ""
 
 # --- Wenlan data root -------------------------------------------------------
-copy_tree "$REAL_DATA" "$DATA" \
+# data/pages is ~/.wenlan/pages where that exists: one step writes it, not two.
+own_pages=""
+[[ -e "$REAL_HOME/.wenlan/pages" || -L "$REAL_HOME/.wenlan/pages" ]] && own_pages=1
+copy_tree "$REAL_DATA" "$DATA" ${own_pages:+--exclude=/pages} \
   --exclude 'memorydb' --exclude 'memorydb-backups/' --exclude 'logs/' \
   --exclude 'outbox/' --exclude 'team.json' --exclude 'team.lock' \
   --exclude 'shared-spaces.json' --exclude 'shared-spaces.lock' \
@@ -140,10 +131,10 @@ for f in "$REAL_DATA/memorydb"/*; do
   case "$name" in
     *backup*|pre_migration_*|fastembed_cache) continue ;;
   esac
-  if [[ -d "$f" ]]; then clone_tree "$f" "$DATA/memorydb/$name"; else clone_file "$f" "$DATA/memorydb/$name"; fi
+  clone "$f" "$DATA/memorydb/$name"
 done
 # The embedding model, cloned so the copy needs no download.
-clone_tree "$REAL_DATA/memorydb/fastembed_cache" "$DATA/memorydb/fastembed_cache"
+clone "$REAL_DATA/memorydb/fastembed_cache" "$DATA/memorydb/fastembed_cache"
 # rulesync-stage-*: short-lived folders a running Wenlan creates and removes; a file
 # vanishing mid-copy made rsync fail and the whole copy stop.
 note "skipped from data root: backups, logs, outbox, team/shared-space files, person key, publisher, models, in-progress rule staging"
@@ -187,77 +178,52 @@ done
 for item in steering skills; do
   copy_tree "$REAL_HOME/.kiro/$item" "$FAKE_HOME/.kiro/$item"
 done
-# Any other file Wenlan already manages for a tool (its rules-sync state names
-# them), so the copy does not read as "removed outside Wenlan".
-if [[ -f "$DATA/rulesync/personal.json" ]]; then
-  python3 - "$DATA/rulesync/personal.json" "$REAL_HOME" "$FAKE_HOME" <<'PY' | while IFS= read -r rel; do
-import json, os, re, sys
-state, real, fake = sys.argv[1:]
-roots = (".claude/", ".codex/", ".agents/", ".config/", ".copilot/", ".cursor/", ".gemini/")
-for rel in sorted(set(re.findall(r'"(\.[A-Za-z][\w.-]*/[^"\\]+)"', open(state).read()))):
-    if rel.startswith(roots) and ".." not in rel.split("/") and not os.path.lexists(os.path.join(fake, rel)) \
-            and os.path.isfile(os.path.join(real, rel)) and not rel.endswith("auth.json"):
-        print(rel)
-PY
-    writable "$FAKE_HOME/$rel" || continue
-    mkdir -p "$(dirname "$FAKE_HOME/$rel")"
-    cp -p "$REAL_HOME/$rel" "$FAKE_HOME/$rel"
-    note "managed file copied: ~/$rel"
-  done
-fi
 note "skipped from tools: chat history, projects, sessions, logs, caches, plugins, extensions; tool logins only with --with-tool-logins"
 
-if ((WITH_LOGINS)); then
-  for f in .codex/auth.json .config/muse/auth.json; do
-    # -ef: the copy's folder is a link to the real one, so this is the same file.
-    if [[ -f "$REAL_HOME/$f" && ! "$REAL_HOME/$f" -ef "$FAKE_HOME/$f" ]] && writable "$FAKE_HOME/$f"; then
-      install -m 600 "$REAL_HOME/$f" "$FAKE_HOME/$f"
-      note "tool login copied (private): ~/$f"
-    fi
-  done
-  # Claude Code keeps its login in the macOS keychain, which it finds through
-  # HOME. A link lets a run in the fake home use it; nothing is copied.
-  if [[ "$(uname)" == Darwin && -d "$REAL_HOME/Library/Keychains" ]]; then
-    mkdir -p "$FAKE_HOME/Library"
-    ln -s "$REAL_HOME/Library/Keychains" "$FAKE_HOME/Library/Keychains"
-    note "Claude Code login: fake home links to the real keychain folder (read for login)"
-  fi
+# Claude Code keeps its login in the macOS keychain, which it finds through
+# HOME. A link lets a run in the fake home use it; nothing is copied.
+if ((WITH_LOGINS)) && [[ "$(uname)" == Darwin && -d "$REAL_HOME/Library/Keychains" ]]; then
+  mkdir -p "$FAKE_HOME/Library"
+  ln -s "$REAL_HOME/Library/Keychains" "$FAKE_HOME/Library/Keychains"
+  note "Claude Code login: fake home links to the real keychain folder (read for login)"
 fi
 
-# --- Rewrite links and paths that point into the real home ------------------
-# Only paths into folders this copy holds are moved. A link to anything else
-# (repos, installed tools) becomes a real copy of it, or is removed, so a write
-# in the copy never reaches the person's files.
-python3 - "$REAL_HOME" "$FAKE_HOME" "$DATA" "$REAL_DATA" "$SUMMARY" "$WITH_LOGINS" <<'PY'
+# --- Seal the copy, then rewrite paths that point into the real home ---------
+# A link to a place this copy holds is moved there. Any other link out (repos,
+# installed tools) becomes a real copy of it, or is removed, so a write in the
+# copy never reaches the person's files.
+REPORT="$(mktemp "${TMPDIR:-/tmp}/real-data-copy.XXXXXX")"
+trap 'rm -f "$REPORT"' EXIT
+python3 - "$REAL_HOME" "$FAKE_HOME" "$DATA" "$REAL_DATA" "$REPORT" "$WITH_LOGINS" <<'PY'
 import json, os, re, shutil, sqlite3, stat, sys
-real_home, fake_home, data, real_data, summary, with_logins = sys.argv[1:]
+real_home, fake_home, data, real_data, report, with_logins = sys.argv[1:]
 copied = [".wenlan", ".claude", ".codex", ".agents", ".config/muse", ".copilot", ".gemini", ".cursor",
           ".config/opencode", ".config/zed", ".codeium/windsurf", ".kiro"]
-out = open(summary, "a")
+out = open(report, "w")
 def note(s):
     print(s); out.write(s + "\n")
-
-def map_path(p):
-    """Real path -> copy path, or None when the copy does not hold it."""
-    if p == real_data or p.startswith(real_data + "/"):
-        return data + p[len(real_data):]
-    pages = os.path.join(real_home, ".wenlan/pages")
-    if p == pages or p.startswith(pages + "/"):
-        return os.path.join(data, "pages") + p[len(pages):]
-    for c in copied:
-        root = os.path.join(real_home, c)
-        if p == root or p.startswith(root + "/"):
-            return os.path.join(fake_home, c) + p[len(root):]
-    return None
 
 def under(p, root):
     return p == root or p.startswith(root.rstrip(os.sep) + os.sep)
 
+def map_path(p, home=real_home, library=real_data):
+    """Real path -> copy path, or None when the copy does not hold it."""
+    if under(p, library):
+        return data + p[len(library):]
+    pages = os.path.join(home, ".wenlan/pages")
+    if under(p, pages):
+        return os.path.join(data, "pages") + p[len(pages):]
+    for c in copied:
+        # A tool folder that is itself a link is named either way.
+        for root in (os.path.join(home, c), os.path.realpath(os.path.join(home, c))):
+            if under(p, root):
+                return os.path.join(fake_home, c) + p[len(root):]
+    return None
+
 def origin(p):
     """The path in the real tree that a path of the copy was copied from."""
     pages, real_pages = os.path.join(data, "pages"), os.path.join(real_home, ".wenlan/pages")
-    # data/pages is ~/.wenlan/pages, unless the data root has a link by that name.
-    if under(p, pages) and os.path.lexists(real_pages) and not os.path.islink(os.path.join(real_data, "pages")):
+    if under(p, pages) and os.path.lexists(real_pages):
         return real_pages + p[len(pages):]
     if under(p, data):
         return real_data + p[len(data):]
@@ -273,37 +239,11 @@ def walk(root):
 # The one link made on purpose, and only with --with-tool-logins; it stays.
 keychain = os.path.join(fake_home, "Library/Keychains") if with_logins == "1" else None
 
-links_moved = 0
-for root in (fake_home, data):
-    for dirpath, dirnames, filenames in walk(root):
-        for name in dirnames + filenames:
-            full = os.path.join(dirpath, name)
-            if not os.path.islink(full) or full == keychain:
-                continue
-            target = os.readlink(full)
-            if not os.path.isabs(target):
-                # A relative link means what it means where it was copied from,
-                # not what the same text reaches from inside the copy.
-                meant = os.path.normpath(os.path.join(os.path.dirname(origin(full)), target))
-                if map_path(meant) != os.path.normpath(os.path.join(dirpath, target)):
-                    os.remove(full); os.symlink(meant, full)
-                continue
-            # A link in data/ is not moved: it becomes a real copy below.
-            new = map_path(target) if root == fake_home else None
-            if new:
-                os.remove(full); os.symlink(new, full); links_moved += 1
-note("")
-note(f"links rewritten into the copy: {links_moved}")
-if keychain and os.path.islink(keychain):
-    note("NOT sealed: links to the real keychain for logins")
-    note(f"  Library/Keychains -> {os.readlink(keychain).replace(real_home, '~')}")
-
-# Every other link that leads out of the copy becomes a real copy, or goes.
 copy = os.path.dirname(data)
 copy_real = os.path.realpath(copy)
 
-def links():
-    for dirpath, dirnames, filenames in walk(copy):
+def links(root):
+    for dirpath, dirnames, filenames in walk(root):
         for name in dirnames + filenames:
             full = os.path.join(dirpath, name)
             if os.path.islink(full) and full != keychain:
@@ -312,7 +252,7 @@ def links():
 def shown(p):
     return os.path.relpath(p, fake_home if under(p, fake_home) else copy)
 
-removed, left_out = [], []
+brought_in, removed, left_out = [], [], []
 # A link's target brings no .git, and no logins or secrets unless
 # --with-tool-logins asked for them.
 secret_file = re.compile(r"^auth\.json$|(^|[._-])credentials(\.|$)|\.env(\.|$)")
@@ -352,19 +292,65 @@ def real_copy(src, dst, above=()):
             os.remove(dst)  # half written
         removed.append(f"{shown(dst)} -> {src.replace(real_home, '~')}")
 
-brought_in = []
-for full in sorted(links()):
+def replace(full, meant):
     target = os.readlink(full)
-    source = os.path.join(os.path.dirname(full), target)
-    # Judged by where the link itself points: one aimed at another link inside
-    # the copy stays, and is right once that other link is a real copy.
-    aim = os.path.normpath(source)
-    if under(aim, os.path.normpath(copy)) or under(aim, copy_real):
-        continue
     os.remove(full)
-    real_copy(source, full)
+    real_copy(meant, full)
     if os.path.lexists(full):
         brought_in.append(f"{shown(full)} -> {target.replace(real_home, '~')}")
+
+# What each link meant where it was copied from, all read before any changes.
+# realpath, not normpath: ".." after a linked folder leaves the link's target.
+meant = {full: os.path.realpath(os.path.join(os.path.dirname(origin(full)), os.readlink(full)))
+         for root in (fake_home, data) for full in links(root)}
+home_real, library_real = os.path.realpath(real_home), os.path.realpath(real_data)
+moving = {}
+for full in sorted(meant):
+    new = map_path(meant[full], home_real, library_real)
+    # A tool folder that is itself a link maps to its own place: copy it in.
+    if new and not under(new, full) and os.path.exists(meant[full]):
+        moving[full] = new
+    else:
+        replace(full, meant[full])
+links_moved = 0
+for full, new in moving.items():
+    if not os.path.lexists(new):
+        replace(full, meant[full])  # the copy does not hold it after all
+    elif os.path.realpath(full) != os.path.realpath(new):
+        os.remove(full); os.symlink(new, full); links_moved += 1
+for full in list(links(copy)):
+    if not os.path.exists(full):
+        removed.append(f"{shown(full)} -> {os.readlink(full).replace(real_home, '~')}")
+        os.remove(full)
+
+note("")
+# Any other file Wenlan already manages for a tool (its rules-sync state names
+# them), so the copy does not read as "removed outside Wenlan".
+state = os.path.join(data, "rulesync/personal.json")
+if os.path.isfile(state):
+    roots = (".claude/", ".codex/", ".agents/", ".config/", ".copilot/", ".cursor/", ".gemini/")
+    for rel in sorted(set(re.findall(r'"(\.[A-Za-z][\w.-]*/[^"\\]+)"', open(state).read()))):
+        src, dst = os.path.join(real_home, rel), os.path.join(fake_home, rel)
+        if rel.startswith(roots) and ".." not in rel.split("/") and not os.path.lexists(dst) \
+                and os.path.isfile(src) and not rel.endswith("auth.json"):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            real_copy(src, dst)
+            if os.path.isfile(dst):
+                note(f"managed file copied: ~/{rel}")
+if with_logins == "1":
+    for rel in (".codex/auth.json", ".config/muse/auth.json"):
+        src, dst = os.path.join(real_home, rel), os.path.join(fake_home, rel)
+        if os.path.isfile(src):
+            os.makedirs(os.path.dirname(dst), exist_ok=True)
+            real_copy(src, dst)
+            if os.path.isfile(dst):
+                os.chmod(dst, 0o600)
+                note(f"tool login copied (private): ~/{rel}")
+
+note(f"links rewritten into the copy: {links_moved}")
+if keychain and os.path.islink(keychain):
+    note("NOT sealed: links to the real keychain for logins")
+    note(f"  Library/Keychains -> {os.readlink(keychain).replace(real_home, '~')}")
 note(f"links replaced by a real copy: {len(brought_in)}")
 for line in brought_in:
     note(f"  {line}")
@@ -374,7 +360,7 @@ for line in removed:
 note(f"left out of what was copied in (.git, logins, secrets): {len(left_out)}")
 for line in left_out:
     note(f"  {line}")
-escaping = [shown(p) for p in links() if not under(os.path.realpath(p), copy_real)]
+escaping = [shown(p) for p in links(copy) if not under(os.path.realpath(p), copy_real)]
 if escaping:
     sys.exit("links still leading outside the copy: " + ", ".join(escaping))
 
@@ -485,6 +471,7 @@ for f in left[:15]:
 PY
 
 # --- Summary ------------------------------------------------------------------
+SUMMARY+="$(cat "$REPORT")"$'\n'
 note ""
 note "sizes:"
 for p in "$DATA/memorydb" "$DATA/pages" "$DATA/rulesync" "$FAKE_HOME/.wenlan" \
@@ -495,4 +482,15 @@ done
 note "  (memorydb files are APFS clones where possible: they use no extra disk until changed)"
 note ""
 note "next: scripts/real-data-daemon.sh $COPY"
+# Only now, with no link leading out, the summary and the mark of a finished copy.
+printf '%s' "$SUMMARY" | python3 -c '
+import os, stat, sys
+copy = sys.argv[1]
+if not stat.S_ISDIR(os.lstat(copy).st_mode):
+    sys.exit("the copy folder is not a real folder: " + copy)
+for name, body in (("copy-summary.txt", sys.stdin.buffer.read()), (".sealed", b"")):
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW
+    with os.fdopen(os.open(os.path.join(copy, name), flags, 0o666), "wb") as f:
+        f.write(body)
+' "$COPY"
 echo "$COPY"

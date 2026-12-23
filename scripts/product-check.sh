@@ -139,6 +139,8 @@ if ((FRESH)); then
   mkdir -p "$dir/data" "$dir/ai-tools/home" "$dir/ai-tools/config"
   printf '%s\n' "$RUN_ID" >"$dir/IN-USE"
   ln -s ai-tools/home "$dir/home"
+  # Built here with no link to anything real, so it gets the mark the daemon asks for.
+  : >"$dir/.sealed"
   h="$dir/ai-tools/home"
   mkdir -p "$h/.claude/skills/explain-simply" "$h/.codex" "$h/.gemini" "$h/.cursor" "$h/.agents"
   printf '# My rules\n- Reply in English.\n- Keep answers short.\n' >"$h/.claude/CLAUDE.md"
@@ -161,6 +163,7 @@ if ((FRESH)); then
   mkdir -p "$mate/data" "$mate/ai-tools/home/.claude" "$mate/ai-tools/home/.codex" "$mate/ai-tools/config"
   printf '%s\n' "$RUN_ID" >"$mate/IN-USE"
   ln -s ai-tools/home "$mate/home"
+  : >"$mate/.sealed"
   cp "$h/.claude/CLAUDE.md" "$mate/ai-tools/home/.claude/CLAUDE.md"
   cp "$h/.codex/AGENTS.md" "$mate/ai-tools/home/.codex/AGENTS.md"
   if [[ -n $EMBED ]]; then

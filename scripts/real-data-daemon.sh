@@ -49,6 +49,9 @@ if ((STOP)); then
   rm -f "$PIDFILE"; echo "stopped pid $pid"; exit 0
 fi
 
+# real-data-copy.sh writes this last: without it a link may still reach real files.
+[[ -f "$COPY/.sealed" ]] || { echo "refusing: $COPY has no .sealed, so it is not a finished copy" >&2; exit 1; }
+
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
 # WENLAN_BIN_DIR: a folder of built binaries (the dev channel's builds), instead of
 # this checkout's target/debug.

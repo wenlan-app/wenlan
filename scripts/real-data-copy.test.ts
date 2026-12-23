@@ -8,8 +8,24 @@ import { resolveTestBash } from "./lib/test-bash";
 
 const TEST_BASH = resolveTestBash();
 const SCRIPT = resolve(__dirname, "real-data-copy.sh");
+const DAEMON = resolve(__dirname, "real-data-daemon.sh");
 const homes: string[] = [];
 afterEach(() => { for (const h of homes.splice(0)) rmSync(h, { recursive: true, force: true }); });
+
+// A fake home with an empty data folder, a folder beside it, and one run of the script.
+function fixture() {
+  const home = mkdtempSync(join(tmpdir(), "real-copy-"));
+  const outside = mkdtempSync(join(tmpdir(), "real-copy-outside-"));
+  homes.push(home, outside);
+  const dataDirs = [join(home, ".local/share/wenlan"), join(home, "Library/Application Support/wenlan")];
+  for (const dir of dataDirs) mkdirSync(dir, { recursive: true });
+  const make = () => {
+    const dest = join(home, "copies");
+    const run = spawnSync(TEST_BASH, [SCRIPT, "--dest", dest], { cwd: home, env: { ...process.env, HOME: home, WENLAN_REAL_COPY_MIN_FREE_GB: "0" }, encoding: "utf8", timeout: 60_000 });
+    return { ...run, copy: () => join(dest, readdirSync(dest)[0]) };
+  };
+  return { home, outside, dataDirs, make };
+}
 
 describe("real-data-copy.sh", () => {
   it("refuses a destination inside a Git folder, even one whose .git is empty, and writes nothing", () => {
@@ -209,4 +225,66 @@ describe("real-data-copy.sh", () => {
     expect(readdirSync(join(copy, "data/memorydb"), { recursive: true }).map(String).sort()).toEqual(["fastembed_cache", "fastembed_cache/model", "origin_memory.db"]);
     expect(existsSync(join(copy, "ai-tools/home/.config/muse/auth.json"))).toBe(true);
   }, 60_000);
+
+  it.skipIf(process.platform === "win32" || spawnSync("rsync", ["--version"]).error !== undefined)("writes nothing outside when the data folder links pages to ..", () => {
+    const { home, outside, dataDirs, make } = fixture();
+    for (const dir of dataDirs) symlinkSync("..", join(dir, "pages"));
+    writeFileSync(join(outside, "log"), "kept\n");
+    mkdirSync(join(home, ".wenlan/pages"), { recursive: true });
+    symlinkSync(join(outside, "log"), join(home, ".wenlan/pages/copy-summary.txt"));
+    const run = make();
+    expect(readFileSync(join(outside, "log"), "utf8")).toBe("kept\n");
+    expect(run.status, run.stderr).toBe(0);
+    expect(lstatSync(join(run.copy(), "copy-summary.txt")).isFile()).toBe(true);
+    expect(existsSync(join(run.copy(), ".sealed"))).toBe(true);
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32" || spawnSync("rsync", ["--version"]).error !== undefined)("filters a managed file that is a link like any other link", () => {
+    const { home, outside, dataDirs, make } = fixture();
+    mkdirSync(join(outside, "credentials"));
+    writeFileSync(join(outside, "credentials/token"), "x\n");
+    writeFileSync(join(outside, "rules.md"), "# Rules\n");
+    mkdirSync(join(home, ".claude"));
+    symlinkSync(join(outside, "credentials/token"), join(home, ".claude/login.md"));
+    symlinkSync(join(outside, "rules.md"), join(home, ".claude/extra.md"));
+    for (const dir of dataDirs) {
+      mkdirSync(join(dir, "rulesync"));
+      writeFileSync(join(dir, "rulesync/personal.json"), JSON.stringify({ files: [".claude/login.md", ".claude/extra.md"] }));
+    }
+    const run = make();
+    expect(run.status, run.stderr).toBe(0);
+    const claude = join(run.copy(), "ai-tools/home/.claude");
+    expect(readdirSync(claude)).toEqual(["extra.md"]);
+    expect(lstatSync(join(claude, "extra.md")).isFile()).toBe(true);
+    expect(readFileSync(join(claude, "extra.md"), "utf8")).toBe("# Rules\n");
+    expect(readFileSync(join(run.copy(), "copy-summary.txt"), "utf8")).toContain("\n  .claude/login.md -> ");
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32" || spawnSync("rsync", ["--version"]).error !== undefined)("reads .. after a linked folder as the disk does", () => {
+    const { home, outside, make } = fixture();
+    const skills = join(home, ".agents/skills");
+    mkdirSync(skills, { recursive: true });
+    mkdirSync(join(outside, "folder"));
+    writeFileSync(join(outside, "notes"), "right\n");
+    writeFileSync(join(skills, "notes"), "wrong\n");
+    symlinkSync(join(outside, "folder"), join(skills, "a-hop"));
+    symlinkSync("a-hop/../notes", join(skills, "z-alias"));
+    const run = make();
+    expect(run.status, run.stderr).toBe(0);
+    expect(readFileSync(join(run.copy(), "ai-tools/home/.agents/skills/z-alias"), "utf8")).toBe("right\n");
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32")("starts no daemon on a copy that was never sealed", () => {
+    const { home } = fixture();
+    const copy = join(home, "copy");
+    mkdirSync(join(copy, "data"), { recursive: true });
+    mkdirSync(join(copy, "ai-tools/home"), { recursive: true });
+    // No binaries there, so a copy that passes the check still starts nothing.
+    const start = () => spawnSync(TEST_BASH, [DAEMON, copy], { env: { ...process.env, WENLAN_BIN_DIR: join(home, "none") }, encoding: "utf8", timeout: 20_000 });
+    const unsealed = start();
+    expect(unsealed.status).not.toBe(0);
+    expect(unsealed.stderr).toMatch(/has no \.sealed/);
+    writeFileSync(join(copy, ".sealed"), "");
+    expect(start().stderr).toMatch(/missing \S*wenlan-server/);
+  });
 });
