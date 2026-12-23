@@ -11,8 +11,8 @@
 //! Rules, in the order the derivation applies them:
 //!
 //! - A page body splits into sentence units: every line, then
-//!   [`crate::faithfulness::sentence_spans`] inside the line (the sentence
-//!   boundary the citation checker uses), refined so a common abbreviation's
+//!   [`crate::faithfulness::sentence_spans`] inside the line (the base
+//!   sentence boundary), refined so a common abbreviation's
 //!   full stop (`a.m.`) does not end a sentence and Chinese or Japanese
 //!   `。！？` does.
 //! - Each version is aligned with the one before it by LCS over normalized
@@ -167,21 +167,21 @@ fn line_unit_ranges(line: &str) -> Vec<(usize, usize)> {
 /// Where each sentence of `bare` (one line, markers removed) starts.
 ///
 /// The base boundary is [`crate::faithfulness::sentence_spans`]. Two
-/// refinements apply to sentence units only, because the citation checker
-/// and claim identity pin that boundary's offsets:
+/// refinements apply on top, because claim identity pins that boundary's
+/// offsets:
 ///
 /// - A full stop that ends a common abbreviation (`a.m.`, `e.g.`, `Dr.`)
 ///   does not end the sentence.
 /// - Chinese and Japanese end sentences with `。！？` and need no space
 ///   after them, so each one (plus any closing quote or bracket after it)
-///   ends a sentence too.
+///   ends a sentence too. The citation checker adds the same ones.
 fn sentence_starts(bare: &str) -> Vec<usize> {
     let mut starts: Vec<usize> = crate::faithfulness::sentence_spans(bare)
         .into_iter()
         .map(|(start, _)| start)
         .filter(|&start| start == 0 || !ends_with_abbreviation(&bare[..start]))
         .collect();
-    starts.extend(cjk_sentence_starts(bare));
+    starts.extend(crate::faithfulness::cjk_sentence_starts(bare));
     starts.sort_unstable();
     starts.dedup();
     starts
@@ -207,31 +207,6 @@ fn ends_with_abbreviation(before: &str) -> bool {
         .unwrap_or("")
         .to_lowercase();
     ABBREVIATIONS.contains(&token.as_str())
-}
-
-/// Sentence starts after `。！？` (and any closing quotes or brackets right
-/// after them) that the ASCII boundary does not see.
-fn cjk_sentence_starts(bare: &str) -> Vec<usize> {
-    const ENDS: &[char] = &['。', '！', '？'];
-    const CLOSERS: &[char] = &['」', '』', '”', '’', '）', ')', '】', '"', '\''];
-    let mut starts = Vec::new();
-    let mut chars = bare.char_indices().peekable();
-    while let Some((_, ch)) = chars.next() {
-        if !ENDS.contains(&ch) {
-            continue;
-        }
-        while let Some(&(_, next)) = chars.peek() {
-            if ENDS.contains(&next) || CLOSERS.contains(&next) || next.is_whitespace() {
-                chars.next();
-            } else {
-                break;
-            }
-        }
-        if let Some(&(start, _)) = chars.peek() {
-            starts.push(start);
-        }
-    }
-    starts
 }
 
 /// One step of an alignment between an old and a new unit list.

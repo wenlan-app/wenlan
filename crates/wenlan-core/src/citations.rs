@@ -466,6 +466,57 @@ pub(crate) fn retain_unchanged_sentence_references(
     kept
 }
 
+/// The sentences a citation is judged by, and which of them each marker
+/// belongs to. `bare` is the body without its markers; `at` holds where each
+/// marker was, in order.
+///
+/// Chinese and Japanese end a sentence with `。！？` and put no space after it,
+/// so [`crate::faithfulness::sentence_spans`] alone reads a whole page as one
+/// sentence, and a correct line fails because of what is written around it.
+fn cited_sentences(bare: &str, at: &[usize]) -> (Vec<(usize, usize)>, Vec<usize>) {
+    let cjk = crate::faithfulness::cjk_sentence_starts(bare);
+    let mut spans = Vec::new();
+    let mut next = cjk.iter().copied().peekable();
+    for (mut start, end) in crate::faithfulness::sentence_spans(bare) {
+        while let Some(cut) = next.next_if(|&cut| cut < end) {
+            if cut > start {
+                spans.push((start, cut));
+                start = cut;
+            }
+        }
+        spans.push((start, end));
+    }
+    let is_cjk_start = |index: usize| {
+        spans
+            .get(index)
+            .is_some_and(|span| cjk.binary_search(&span.0).is_ok())
+    };
+    let owners = at
+        .iter()
+        .map(|&at| {
+            let index = spans.iter().rposition(|span| span.0 <= at).unwrap_or(0);
+            // What stands between the last word or full stop and the marker.
+            let gap = bare[..at]
+                .trim_end_matches(|c: char| !c.is_alphanumeric() && !"。！？".contains(c))
+                .len();
+            if bare[gap..at].contains('\n') {
+                // `[2] 第二句` on a line of its own cites what follows it,
+                // though the cut falls after the space.
+                let ahead = spans.get(index + 1).map_or("", |next| &bare[at..next.0]);
+                let opens_next =
+                    is_cjk_start(index + 1) && ahead.trim().is_empty() && !ahead.contains('\n');
+                index + usize::from(opens_next)
+            } else {
+                // `第一句。[1]第二句` and `**第一句。**[1]第二句`: the marker
+                // stands at or just inside the second sentence, before any
+                // word of it, and cites the first.
+                index - usize::from(index > 0 && is_cjk_start(index) && gap <= spans[index].0)
+            }
+        })
+        .collect();
+    (spans, owners)
+}
+
 /// Exact occurrence groups used by process_citation_output's union check.
 /// An incomplete or mismatched map cannot prove any independent claim safe.
 pub(crate) fn citation_claim_groups(
@@ -485,13 +536,11 @@ pub(crate) fn citation_claim_groups(
     if markers.len() != citations.len() {
         return None;
     }
-    let spans = crate::faithfulness::sentence_spans(&bare);
-    if spans.is_empty() {
-        return None;
-    }
+    let at = markers.iter().map(|&(_, at)| at).collect::<Vec<_>>();
+    let (_, owners) = cited_sentences(&bare, &at);
     let mut groups: Vec<Vec<u32>> = Vec::new();
     let mut previous = None;
-    for (index, (marker, at)) in markers.into_iter().enumerate() {
+    for (index, ((marker, _), span)) in markers.into_iter().zip(owners).enumerate() {
         let occurrence = u32::try_from(index + 1).ok()?;
         if citations
             .iter()
@@ -501,12 +550,25 @@ pub(crate) fn citation_claim_groups(
         {
             return None;
         }
-        let span = spans.iter().rposition(|s| s.0 <= at).unwrap_or(0);
         if previous != Some(span) {
             groups.push(Vec::new());
             previous = Some(span);
         }
         groups.last_mut()?.push(occurrence);
+    }
+    // Pages checked before `。！？` ended a sentence were judged a whole page
+    // at a time, so a source could pass only with its neighbours' help. Cited
+    // alone, it cannot have: its sentence is no proof of what was checked.
+    let leaned_on_others = |group: &Vec<u32>| {
+        let [occurrence] = group[..] else {
+            return false;
+        };
+        citations
+            .iter()
+            .any(|c| c.occurrence == occurrence && c.status == "verified" && c.score < 0.5)
+    };
+    if groups.iter().any(leaned_on_others) {
+        return None;
     }
     Some(groups)
 }
@@ -937,11 +999,11 @@ fn process_with_chunks(
     }
     bare_body.push_str(&clean_body[last_end..]);
 
-    // Sentence spans over the bare body. The boundary rule lives in
-    // `faithfulness::sentence_spans` and only there — this path needs the
-    // offsets (to attribute each marker to its sentence), which is why it
-    // takes the span form rather than `split_sentences`.
-    let spans = crate::faithfulness::sentence_spans(&bare_body);
+    let at = marker_positions
+        .iter()
+        .map(|&(_, at)| at)
+        .collect::<Vec<_>>();
+    let (spans, owners) = cited_sentences(&bare_body, &at);
 
     // Paragraph spans (blank-line delimited) for the fallback scope: small
     // on-device models attach markers to a paragraph's closing elaboration
@@ -964,18 +1026,11 @@ fn process_with_chunks(
 
     let mut i = 0;
     while i < marker_positions.len() {
-        let span_idx = spans
-            .iter()
-            .rposition(|s| s.0 <= marker_positions[i].1)
-            .unwrap_or(0);
+        let span_idx = owners[i];
         let mut group = vec![marker_positions[i]];
         let mut j = i + 1;
         while j < marker_positions.len() {
-            let next_span_idx = spans
-                .iter()
-                .rposition(|s| s.0 <= marker_positions[j].1)
-                .unwrap_or(0);
-            if next_span_idx != span_idx {
+            if owners[j] != span_idx {
                 break;
             }
             group.push(marker_positions[j]);
@@ -4888,5 +4943,82 @@ mod tests {
             !message.contains("7878") && !message.contains("elsewhere"),
             "{message}"
         );
+    }
+
+    fn statuses(body: &str, sources: &[NumberedSource]) -> Vec<(u32, String, String)> {
+        process_citation_output(body, sources)
+            .1
+            .into_iter()
+            .map(|c| (c.marker, c.status, c.scope))
+            .collect()
+    }
+
+    const LAUNCH: &str = "發布日期定在一月十二日星期二。";
+    const PRICE: &str = "專業版每人每月十二美元。";
+    const LONG_ASIDE: &str = "週末大家一起去爬山，天氣很好，山上很涼，回程還吃了很好吃的牛肉麵和甜點，晚上又看了一部很長的老電影。";
+
+    /// Sources that say more than the page does, as saved notes do; a source
+    /// no longer than its sentence would pass against any page holding it.
+    fn long_sources() -> Vec<NumberedSource> {
+        let rest = "其他議題包含客服排班、伺服器搬遷、會計報表、辦公室租約、新人訓練、印刷廠報價、攝影棚檔期、字型授權與倉庫盤點。";
+        numbered(&[&format!("{LAUNCH}{rest}"), &format!("{PRICE}{rest}")])
+    }
+
+    #[test]
+    fn a_chinese_sentence_is_checked_apart_from_what_stands_beside_it() {
+        let sources = long_sources();
+        let ok = |marker| (marker, "verified".to_string(), "sentence".to_string());
+        let bare = LAUNCH.trim_end_matches('。');
+        for body in [
+            format!("{LAUNCH}[1]{LONG_ASIDE}"),
+            format!("{LAUNCH} [1] {LONG_ASIDE}"),
+            format!("{LONG_ASIDE}{LAUNCH}[1]"),
+            format!("{LONG_ASIDE}\n{LAUNCH} [1]\n{LONG_ASIDE}"),
+            format!("{bare}[1]。{LONG_ASIDE}"),
+            format!("{bare}！[1]{LONG_ASIDE}"),
+            format!("{bare}？[1]{LONG_ASIDE}"),
+            // Closing quotes and Markdown belong to the sentence they close.
+            format!("他說：「{LAUNCH}」[1]{LONG_ASIDE}"),
+            format!("『{LAUNCH}』[1]{LONG_ASIDE}"),
+            format!("《{LAUNCH}》[1]{LONG_ASIDE}"),
+            format!("**{LAUNCH}**[1]{LONG_ASIDE}"),
+            // A marker that opens a line cites that line.
+            format!("{LONG_ASIDE}\n[1]{LAUNCH}{LONG_ASIDE}"),
+            format!("{LONG_ASIDE}\n[1] {LAUNCH}{LONG_ASIDE}"),
+            format!("{LONG_ASIDE}\n- [1] {LAUNCH}\n- {LONG_ASIDE}"),
+            // English beside Chinese.
+            format!("We went hiking together last weekend and enjoyed wonderful mountain weather. {LAUNCH}[1]Everybody watched another classic movie before heading home."),
+        ] {
+            assert_eq!(statuses(&body, &sources), [ok(1)], "{body}");
+        }
+        for body in [
+            format!("{LAUNCH}[1]{PRICE}[2]{LONG_ASIDE}"),
+            format!("**{LAUNCH}**[1]{PRICE}[2]{LONG_ASIDE}"),
+            format!("[1] {LAUNCH}\n[2] {PRICE}"),
+            format!("{LAUNCH}[1]\n[2] {PRICE}"),
+        ] {
+            assert_eq!(statuses(&body, &sources), [ok(1), ok(2)], "{body}");
+        }
+    }
+
+    #[test]
+    fn a_chinese_sentence_its_source_does_not_say_stays_unverified() {
+        let body = format!("{LONG_ASIDE}[1]{PRICE}[2]");
+        let got = statuses(&body, &long_sources());
+        assert_eq!((got[0].0, got[0].1.as_str()), (1, "unverified"));
+        assert_eq!((got[1].0, got[1].1.as_str()), (2, "verified"));
+    }
+
+    #[test]
+    fn a_changed_source_only_doubts_the_chinese_sentence_that_cites_it() {
+        let body = format!("{LAUNCH}[1]{PRICE}[2]");
+        let mut citations = process_citation_output(&body, &long_sources()).1;
+        assert_eq!(
+            citation_claim_groups(&body, &citations),
+            Some(vec![vec![1], vec![2]])
+        );
+        // Checked under the old boundary, it passed only together with [1].
+        citations[1].score = 0.2;
+        assert_eq!(citation_claim_groups(&body, &citations), None);
     }
 }
