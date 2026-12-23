@@ -131,3 +131,46 @@ for (const [theme, width] of [["dark", 1280], ["light", 375], ["dark", 375]] as 
     expect(errors.pageErrors).toEqual([]);
   });
 }
+
+for (const theme of ["light", "dark"] as const) {
+  test(`Space recent changes keep their time at 390 in ${theme}, with a long title cut short`, async ({ page }, testInfo) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    const errors = collectBrowserErrors(page);
+    const at = Date.now() - 3_600_000;
+    await installTauriMock(page, {
+      locale: "en",
+      rawActions: [],
+      localStorage: { "wenlan-theme": theme, "wenlan-experiment-new-sidebar": "on" },
+      fixture: createSpacesNavigationFixture(),
+      pageScenario: {
+        recentChanges: [
+          { page_id: "page-history", title: "Quarterly planning review for the Europe launch, partner onboarding and support", change_kind: "revised", changed_at_ms: at, edited_by: "shared_ai:bo", changed_sentences: 1 },
+          { page_id: "page-architecture", title: "Launch checklist", change_kind: "revised", changed_at_ms: at - 1000, edited_by: "shared_person:amy", changed_sentences: 2 },
+        ],
+      },
+    });
+    await page.addInitScript(() => {
+      const invoke = window.__TAURI_INTERNALS__!.invoke;
+      window.__TAURI_INTERNALS__!.invoke = async (command, args) => {
+        if (command === "list_shares") return { shares: [{ kind: "space", target: "Wenlan", folder: "/tmp/s", member_id: "me", member_name: "Qi", members: [{ id: "me", name: "Qi" }, { id: "bo", name: "Bo" }, { id: "amy", name: "Amy" }] }] };
+        if (command === "team_status") return { members: [], spaces: [] };
+        if (command === "team_memberships") return [];
+        return invoke(command, args);
+      };
+    });
+    await page.goto("/");
+    await page.getByRole("region", { name: "Recent Spaces" }).getByRole("button", { name: /^Wenlan/ }).click();
+    const changes = page.locator(".space-recent-changes");
+    await expect(changes.getByRole("button")).toHaveCount(2);
+    // Each row's count and time stay on screen; the long title is the part cut short.
+    for (const meta of await changes.locator(".space-recent-changes-meta").all()) {
+      const box = await meta.boundingBox();
+      expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+    }
+    const long = changes.locator(".space-recent-changes-what").first();
+    expect(await long.evaluate((el) => el.scrollWidth > el.clientWidth && el.getBoundingClientRect().right <= 390)).toBe(true);
+    await changes.screenshot({ path: testInfo.outputPath(`space-recent-changes-390-${theme}.png`), animations: "disabled" });
+    await page.screenshot({ path: testInfo.outputPath(`space-recent-changes-390-${theme}-page.png`), animations: "disabled" });
+    expect(errors.pageErrors).toEqual([]);
+  });
+}
