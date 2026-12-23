@@ -2331,7 +2331,22 @@ impl WenlanClient {
         session_id: &str,
     ) -> Result<Option<wenlan_types::SessionDetailResponse>, String> {
         let path = format!("/api/sessions/{}", percent_encode_path_segment(session_id));
-        self.get_optional_json(&path).await
+        let resp = person_key_client()
+            .get(self.url(&path))
+            .headers(person_headers())
+            .send()
+            .await
+            .map_err(|e| format!("HTTP GET {path}: {e}"))?;
+        if resp.status() == reqwest::StatusCode::NOT_FOUND {
+            return Ok(None);
+        }
+        if !resp.status().is_success() {
+            return Err(format!("HTTP GET {path} returned {}", resp.status()));
+        }
+        resp.json()
+            .await
+            .map(Some)
+            .map_err(|e| format!("Parse {path}: {e}"))
     }
 
     /// `GET /api/things`: things with the newest activity first.
@@ -2350,7 +2365,7 @@ impl WenlanClient {
     /// `GET /api/things/{id}`: one thing with its conversations and pages.
     pub async fn get_thing(&self, id: &str) -> Result<wenlan_types::ThingDetailResponse, String> {
         let path = format!("/api/things/{}", percent_encode_path_segment(id));
-        self.get_json(&path).await
+        self.get_json_as_person(&path).await
     }
 
     /// `GET /api/things/{id}/map`: the thing's map of points (UX-VIEW-7); empty
@@ -2383,7 +2398,7 @@ impl WenlanClient {
             "/api/conversations/search?q={}&limit={limit}",
             percent_encode_path_segment(query)
         );
-        self.get_json(&path).await
+        self.get_json_as_person(&path).await
     }
 
     /// `GET /api/sessions/{id}/lines`: the whole conversation (UX-FIND-2).
@@ -2395,7 +2410,7 @@ impl WenlanClient {
             "/api/sessions/{}/lines",
             percent_encode_path_segment(session_id)
         );
-        self.get_json(&path).await
+        self.get_json_as_person(&path).await
     }
 
     /// `GET /api/memories/{source_id}/said`: the lines of its conversation a
@@ -2408,7 +2423,7 @@ impl WenlanClient {
             "/api/memories/{}/said",
             percent_encode_path_segment(source_id)
         );
-        self.get_json(&path).await
+        self.get_json_as_person(&path).await
     }
 
     /// `PATCH /api/things/{id}`: the person renames a thing (person marker).

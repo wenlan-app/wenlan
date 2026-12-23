@@ -712,6 +712,48 @@ fn team_update_without_changes_is_refused_before_any_call() {
         .stderr(predicates::str::contains("nothing to change"));
 }
 
+/// `--access` is all they can use from then on: team-wide access goes with
+/// it, the reply says so, and `status` never hides it.
+#[test]
+fn team_update_access_ends_team_wide_access_and_says_so() {
+    let wide = json!({ "id": "m1", "name": "Amy", "spaces": [], "added_at": "2026-11-15T00:00:00Z",
+                       "library_access": "read" });
+    let mut limited = wide.clone();
+    limited["spaces"] = json!([{ "space": "Product", "access": "read" }]);
+    limited.as_object_mut().unwrap().remove("library_access");
+    let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", "{}".to_string()),
+        ("GET /api/team", team_status(vec![wide.clone()])),
+        ("PUT /api/team/members/m1", limited.to_string()),
+    ]);
+    let (ok, stdout, stderr) = run(
+        &host,
+        &["team", "update", "Amy", "--access", "Product:read"],
+    );
+    assert!(ok, "{stderr}");
+    assert!(
+        stdout.contains("Updated Amy: Product (read).")
+            && stdout.contains("no longer have everything open to the team")
+            && stdout.contains("wenlan team grant \"Amy\" read"),
+        "{stdout}"
+    );
+    let sent = served(&requests);
+    let body: serde_json::Value = serde_json::from_str(&sent.last().unwrap().1).unwrap();
+    assert_eq!(body["only_these"], json!(true));
+
+    let (host, _requests) = common::spawn_stub(vec![
+        ("GET /api/team", team_status(vec![wide])),
+        ("GET /api/team/membership", "[]".to_string()),
+        ("GET /api/shared", json!({"shares": []}).to_string()),
+    ]);
+    let (ok, stdout, stderr) = run(&host, &["team", "status"]);
+    assert!(ok, "{stderr}");
+    assert!(
+        stdout.contains("everything open to the team (read)"),
+        "{stdout}"
+    );
+}
+
 #[test]
 fn team_join_as_requires_space() {
     cli()
@@ -958,6 +1000,7 @@ fn team_draft_restores_specific_inactive_page_error() {
 #[test]
 fn start_sends_the_team_and_says_what_comes_next() {
     let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", "{}".to_string()),
         ("POST /api/team/start", team_status(vec![])),
         ("GET /api/team/firewall", "null".to_string()),
     ]);
@@ -970,13 +1013,14 @@ fn start_sends_the_team_and_says_what_comes_next() {
     );
     assert!(stdout.contains("wenlan team invite <NAME>"), "{stdout}");
     let sent = served(&requests);
-    let body: serde_json::Value = serde_json::from_str(&sent[0].1).unwrap();
+    let body: serde_json::Value = serde_json::from_str(&sent[1].1).unwrap();
     assert_eq!(body, json!({ "name": "Acme", "person": "Qi" }));
 }
 
 #[test]
 fn start_reports_a_blocking_windows_firewall() {
     let (host, _requests) = common::spawn_stub(vec![
+        ("GET /api/health", "{}".to_string()),
         ("POST /api/team/start", team_status(vec![])),
         (
             "GET /api/team/firewall",
@@ -992,7 +1036,10 @@ fn start_reports_a_blocking_windows_firewall() {
 #[test]
 fn ux_cli_4_a_daemon_refusal_is_shown_as_its_own_sentence() {
     // The stub answers an unknown route with 404 {"error":"no such route"}.
-    let (host, _requests) = common::spawn_stub(vec![("GET /nothing", String::new())]);
+    let (host, _requests) = common::spawn_stub(vec![
+        ("GET /api/health", "{}".to_string()),
+        ("GET /nothing", String::new()),
+    ]);
     let (ok, _stdout, stderr) = run(&host, &["team", "rename", "Acme"]);
     assert!(!ok);
     assert!(stderr.contains("no such route"), "{stderr}");
@@ -1013,19 +1060,19 @@ fn team_member_changes_refuse_an_ai_tool_before_the_daemon() {
             (&["team", "join", LINK][..], "Only you can join a team"),
             (
                 &["team", "invite", "Amy"][..],
-                "Only you can change who is on the team",
+                "Only you can change your team",
             ),
             (
                 &["team", "update", "Amy", "--name", "Amy B"][..],
-                "Only you can change who is on the team",
+                "Only you can change your team",
             ),
             (
                 &["team", "remove", "Amy"][..],
-                "Only you can change who is on the team",
+                "Only you can change your team",
             ),
             (
                 &["team", "new-key", "Amy"][..],
-                "Only you can change who is on the team",
+                "Only you can change your team",
             ),
             (
                 &["team", "role", "Amy", "admin"][..],
@@ -1480,6 +1527,7 @@ fn join_list_joins_nothing() {
 #[test]
 fn leave_stops_every_space_of_the_team_then_forgets_it() {
     let (host, requests) = common::spawn_stub(vec![
+        ("GET /api/health", "{}".to_string()),
         (
             "GET /api/shared",
             json!({ "shares": [share("Product")] }).to_string(),
@@ -1505,7 +1553,7 @@ fn leave_stops_every_space_of_the_team_then_forgets_it() {
         "{stdout}"
     );
     let sent = served(&requests);
-    assert_eq!(sent.len(), 4, "{sent:?}");
+    assert_eq!(sent.len(), 5, "{sent:?}");
     assert!(sent[3].0.starts_with("DELETE /api/team/membership?url="));
 }
 

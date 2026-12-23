@@ -97,6 +97,8 @@ pub const TABLE_CLASSES: &[(&str, TableClass)] = {
         ("served_points", History),
         ("presence_nonces", History),
         ("rejected_memories", History),
+        // What the person deleted for good: ids only.
+        ("permanent_deletes", History),
         ("page_truth_state", History),
         ("page_draft_create_requests", History),
         ("session_reads", History),

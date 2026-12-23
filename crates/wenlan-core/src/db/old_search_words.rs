@@ -2,8 +2,9 @@
 //! What was searched for is forgotten after [`SEARCH_WORDS_KEPT_DAYS`]
 //! (docs/PRIVACY.md). That a search happened, by whom, when and what it
 //! found stays in `agent_activity`. The file copy follows the database, and
-//! the write log starts a new segment every day.
+//! the write log's segment is closed so the next refresh removes it.
 
+use super::permanent_deletes::{drop_journals, overwrite_deleted};
 use super::MemoryDB;
 use crate::error::WenlanError;
 
@@ -32,23 +33,21 @@ impl MemoryDB {
         ] {
             loop {
                 let conn = self.conn.lock().await;
-                // Without this SQLite leaves the words of these rows in the
-                // file's freed space.
-                conn.execute_batch("PRAGMA secure_delete = ON")
-                    .await
-                    .map_err(failed)?;
+                overwrite_deleted(&conn, true).await;
                 let done = conn
                     .execute(statement, libsql::params![cutoff, ROWS_AT_ONCE])
                     .await;
-                let reset = conn.execute_batch("PRAGMA secure_delete = OFF").await;
+                overwrite_deleted(&conn, false).await;
                 drop(conn);
                 let rows = done.map_err(failed)?;
-                reset.map_err(failed)?;
                 erased += rows;
                 if rows < ROWS_AT_ONCE as u64 {
                     break;
                 }
             }
+        }
+        if erased > 0 {
+            drop_journals(&*self.conn.lock().await).await;
         }
         Ok(erased)
     }

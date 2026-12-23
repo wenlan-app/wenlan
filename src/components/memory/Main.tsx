@@ -132,6 +132,7 @@ import "./assets/collectionToolbar.css";
 import { folderScope, inventoryFolderPath, pageFolderPath } from "./pages/pageInventory";
 import { FindSkillsView } from "./skills/FindSkillsView";
 import { useSavedRulesPageIds } from "./skills/useSavedRulesPages";
+import { isTeamMemberMode } from "../../web/team";
 import { isWebBuild } from "../../web/runtime";
 import { useTeamAccess } from "../../web/teamAccess";
 
@@ -1232,7 +1233,8 @@ export default function Main({
   const pageIdsOnSide = new Set((newSidebarOn ? pagesOnSide.filter((page) => scope.inScope(page.space)) : pagesOnSide).map((page) => page.id));
   const isRecentOnSide = (item: RecentSearchItem) => item.kind === "space" ? scope.inScope(item.title) : pageIdsOnSide.has(item.id);
   const recentOnSide = newSidebarOn ? recentSearchItems.filter(isRecentOnSide).slice(0, 6)
-    : scope.teams.length > 0 ? recentSearchItems.slice(0, 6).filter(isRecentOnSide)
+    // A team server's browser may be shared: only pages this member reads.
+    : scope.teams.length > 0 || isTeamMemberMode() ? recentSearchItems.slice(0, 6).filter(isRecentOnSide)
       : recentSearchItems.slice(0, 6);
 
   const searchLoading = !!displayedSearchQuery.trim() && (

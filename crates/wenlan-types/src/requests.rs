@@ -251,7 +251,7 @@ pub struct ChatContextRequest {
 
 // ===== Knowledge graph =====
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CreateEntityRequest {
     pub name: String,
     pub entity_type: String,

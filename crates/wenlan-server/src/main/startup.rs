@@ -142,6 +142,12 @@ pub(super) async fn prepare_startup_state(
     };
     let db_arc = Arc::new(db);
     server_state.db = Some(db_arc.clone());
+    let sharing = wenlan_core::shared_space::settings_path();
+    match wenlan_core::shared_space::end_orphan_shares(&db_arc, &sharing).await {
+        Ok(0) => {}
+        Ok(ended) => tracing::info!("[startup] ended {ended} shares of deleted Spaces"),
+        Err(e) => tracing::warn!("[startup] shares of deleted Spaces: {e}"),
+    }
 
     // Legacy Markdown is imported once into daemon-owned Brief state. The source
     // remains untouched until a later successful update replaces it with a receipt.
@@ -522,6 +528,20 @@ pub(super) async fn prepare_startup_state(
                             }
                         }
                         Err(e) => tracing::warn!("[reconcile] list active pages failed: {e}"),
+                    }
+
+                    // A stop between a permanent delete and its cleanup left
+                    // copies of the deleted page behind; finish it.
+                    match db_arc.permanently_deleted_pages().await {
+                        Ok(deleted) => {
+                            wenlan_server::page_routes::clear_kept_copies(
+                                &db_arc,
+                                &projection,
+                                &deleted,
+                            )
+                            .await
+                        }
+                        Err(e) => tracing::warn!("[reconcile] list deleted pages failed: {e}"),
                     }
 
                     // A cutover ceremony that was killed mid-flight left the

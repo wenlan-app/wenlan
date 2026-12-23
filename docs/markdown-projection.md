@@ -54,8 +54,9 @@ Before replacement, the writer moves the old inode into
 `.wenlan/projection-recovery/`, validates the inode actually moved, and installs
 the new file with a create-only hard link. An external editor recreating the old
 pathname cannot be overwritten. Editors still writing through an open old
-handle keep a reachable recovery file. These recovery copies are retained; this
-change does not automatically merge them or delete them. A reader can briefly
+handle keep a reachable recovery file. These recovery copies are retained and
+never merged; only deleting the page permanently removes that page's copies
+here and in `archive/`. A reader can briefly
 observe a missing pathname during installation, but never partial new prose.
 Filesystems without hard-link support report `pending` and preserve the DB save.
 

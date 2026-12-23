@@ -182,7 +182,7 @@ describe("AiMemoryDialog", () => {
     expect(await screen.findByText("Codex: 12 waiting for background AI")).toBeInTheDocument();
     expect(screen.queryByText("Codex: read, nothing kept")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Take back from Claude Code" })).toBeInTheDocument();
-    expect(screen.getByTestId("ai-memory-no-model")).toHaveTextContent("Choose an AI in Settings to read the 12 waiting memories.");
+    expect(screen.getByTestId("ai-memory-no-model")).toHaveTextContent("To read the 12 waiting memories, turn on background AI and add or update Claude Code, or choose Anthropic as the synthesis model in Settings.");
     expect(screen.getByRole("button", { name: "Stop following Codex" })).toBeInTheDocument();
   });
 
@@ -278,7 +278,7 @@ describe("AiMemoryDialog", () => {
     // Nobody decided, no background AI: it waits.
     vi.mocked(tauri.getAiMemoryImport).mockResolvedValue({ found, ready: false, import: null });
     const second = renderDialog();
-    expect(await screen.findByText("Waiting for background AI. Choose an AI in Settings first.")).toBeInTheDocument();
+    expect(await screen.findByText("Waiting for background AI. Turn it on and add or update Claude Code, or choose Anthropic as the synthesis model in Settings.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Turn off" })).toBeInTheDocument();
     second.unmount();
 

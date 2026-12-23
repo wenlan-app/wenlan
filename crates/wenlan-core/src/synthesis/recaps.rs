@@ -103,7 +103,7 @@ pub async fn generate_recaps_public(
 }
 
 /// Generate recaps from recent non-recap memories.
-/// Groups memories into 30-min activity bursts; generates a recap for each burst
+/// Groups the memories of each Space into 30-min activity bursts; generates a recap for each burst
 /// with 3+ memories that isn't already covered by an existing recap.
 pub(crate) async fn generate_recaps(
     db: &MemoryDB,
@@ -140,8 +140,14 @@ pub(crate) async fn generate_recaps(
         let burst_start = burst.iter().map(|m| m.3).min().unwrap_or(0);
         let burst_end = burst.iter().map(|m| m.3).max().unwrap_or(0);
 
+        // A burst holds one Space, and its recap is filed there.
+        let space = crate::refinery::burst_space(burst[0]);
+
         // Skip if a recap already covers this burst
-        if db.has_recap_covering_range(burst_start, burst_end).await? {
+        if db
+            .has_recap_covering_range(space, burst_start, burst_end)
+            .await?
+        {
             continue;
         }
 
@@ -154,19 +160,6 @@ pub(crate) async fn generate_recaps(
             })
             .collect();
 
-        // Determine the dominant space
-        let mut domain_counts: std::collections::HashMap<String, usize> =
-            std::collections::HashMap::new();
-        for (_, _, space, _) in burst.iter() {
-            if let Some(d) = space {
-                *domain_counts.entry(d.clone()).or_insert(0) += 1;
-            }
-        }
-        let dominant_domain = domain_counts
-            .into_iter()
-            .max_by_key(|(_, count)| *count)
-            .map(|(d, _)| d);
-
         // Build raw context from burst
         let burst_slice: Vec<(String, String, Option<String>, i64)> =
             burst.iter().map(|m| (*m).clone()).collect();
@@ -175,7 +168,7 @@ pub(crate) async fn generate_recaps(
 
         // Send to LLM for synthesis (or generate without LLM)
         let (recap_summary, recap_content) = if let Some(llm) = llm {
-            let domain_hint = dominant_domain.as_deref().unwrap_or("general");
+            let domain_hint = space.unwrap_or("general");
             let combined = contents
                 .iter()
                 .enumerate()
@@ -237,7 +230,7 @@ pub(crate) async fn generate_recaps(
             last_modified: burst_end,
             metadata: std::collections::HashMap::new(),
             memory_type: Some("fact".to_string()),
-            space: dominant_domain,
+            space: space.map(str::to_string),
             source_agent: Some("refinery".to_string()),
             confidence: Some(0.5),
             confirmed: None,
@@ -365,6 +358,62 @@ mod tests {
             .await
             .unwrap();
         assert!(!results.is_empty(), "recap should be searchable as fact");
+    }
+
+    /// Work done in two Spaces in the same hour gets one recap per Space, each
+    /// from that Space's memories alone. A recap an older version mixed is
+    /// kept, but only a caller with no limit reads it.
+    #[tokio::test]
+    async fn a_recap_never_mixes_spaces() {
+        let (db, _dir) = test_db().await;
+        let now = chrono::Utc::now().timestamp();
+        for i in 0..5 {
+            for space in ["work", "personal"] {
+                let mut doc = make_memory(
+                    &format!("{space}_{i}"),
+                    &format!("Note {i} about the {space} matter"),
+                    "fact",
+                    space,
+                );
+                doc.last_modified = now - 60 * i64::from(i);
+                db.upsert_documents(vec![doc]).await.unwrap();
+            }
+        }
+        let generated = generate_recaps(
+            &db,
+            None,
+            &PromptRegistry::default(),
+            &crate::tuning::RefineryConfig::default(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(generated, 2);
+
+        let mut mixed = make_memory("recap_old", "An old mixed recap", "fact", "work");
+        mixed.is_recap = true;
+        mixed.structured_fields =
+            Some(serde_json::json!({"source_ids": ["work_0", "personal_0"]}).to_string());
+        db.upsert_documents(vec![mixed]).await.unwrap();
+
+        let recaps = |scope: ReadScope| {
+            let db = &db;
+            async move {
+                db.list_memories_scoped(&scope, None, None, None, 100)
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .filter(|memory| memory.is_recap)
+                    .map(|memory| memory.content)
+                    .collect::<Vec<_>>()
+            }
+        };
+        for (space, other) in [("work", "personal"), ("personal", "work")] {
+            let seen = recaps(ReadScope::Space(space.into())).await;
+            assert_eq!(seen.len(), 1, "{space}: {seen:?}");
+            assert!(seen[0].contains(space), "{seen:?}");
+            assert!(!seen[0].contains(other), "{seen:?}");
+        }
+        assert_eq!(recaps(ReadScope::Global).await.len(), 3);
     }
 
     /// A burst from earlier in the day gets one recap, however many times the

@@ -197,9 +197,101 @@ fn spaces_delete_says_teammates_lose_access_when_this_computer_hosts_the_space()
         .assert()
         .failure()
         .stderr(predicates::str::contains(
-            "Delete the Space 'wenlan'? The pages in it stay. Your teammates lose access to the Space.",
+            "Delete the Space 'wenlan'? Your own pages in it stay. Pages sent to it leave the team, and your teammates lose access.",
         ));
     assert!(requests
         .try_iter()
         .all(|(line, _)| !line.starts_with("DELETE")));
+
+    // An AI session cannot do it, even with --yes; a Space of one's own it can.
+    let (base, requests) = common::spawn_stub(vec![
+        ("GET /api/spaces", spaces_json(&["wenlan"])),
+        ("GET /api/shared", shared.to_string()),
+    ]);
+    cli()
+        .env("WENLAN_HOST", &base)
+        .args([
+            "--agent-name",
+            "codex",
+            "spaces",
+            "delete",
+            "wenlan",
+            "--yes",
+        ])
+        .assert()
+        .failure()
+        .stderr(predicates::str::contains("Only you can change your team"));
+    assert!(requests
+        .try_iter()
+        .all(|(line, _)| !line.starts_with("DELETE")));
+}
+
+/// `WENLAN_SPACE` limits this terminal to one Space, so no command shows or
+/// changes an item of another one. The stub refuses a request without the Space.
+#[test]
+fn a_terminal_limited_to_one_space_keeps_to_it() {
+    let run = |routes: Vec<(&'static str, String)>, space: Option<&str>, args: &[&str]| {
+        let (base, _requests) = common::spawn_stub(routes);
+        let mut command = cli();
+        command.env("WENLAN_HOST", &base).args(args);
+        match space {
+            Some(space) => command.env("WENLAN_SPACE", space),
+            None => command.env_remove("WENLAN_SPACE"),
+        };
+        let output = command.output().unwrap();
+        let text = [output.stdout, output.stderr].concat();
+        (
+            output.status.success(),
+            String::from_utf8_lossy(&text).into_owned(),
+        )
+    };
+    let spaces = || vec![("GET /api/spaces", spaces_json(&["Work", "Clinic"]))];
+
+    let (ok, text) = run(spaces(), Some("Work"), &["spaces", "list"]);
+    assert!(
+        ok && text.contains("Work") && !text.contains("Clinic"),
+        "{text}"
+    );
+    let (ok, text) = run(spaces(), None, &["spaces", "list"]);
+    assert!(
+        ok && text.contains("Work") && text.contains("Clinic"),
+        "{text}"
+    );
+    let (ok, text) = run(vec![], Some("Work"), &["spaces", "show", "Clinic"]);
+    assert!(!ok && text.contains("limits this terminal"), "{text}");
+
+    let scoped = |body: &str| format!("AUTH403 x-wenlan-space Work {body}");
+    let entities = vec![(
+        "POST /api/memory/entities/query",
+        scoped(r#"{"entities":[]}"#),
+    )];
+    let (ok, text) = run(entities, Some("Work"), &["entities", "list"]);
+    assert!(ok, "{text}");
+    let lock = vec![(
+        "PUT /api/pages/page_x/review-required",
+        scoped(r#"{"page_id":"page_x","review_required":true,"ai_edits":"locked"}"#),
+    )];
+    let (ok, text) = run(lock, Some("Work"), &["pages", "lock", "page_x"]);
+    assert!(ok, "{text}");
+    let curate = vec![("GET /api/memory/pending-revisions?limit=20", scoped("[]"))];
+    let (ok, text) = run(curate, Some("Work"), &["curate"]);
+    assert!(ok, "{text}");
+
+    for command in [
+        &["activity"][..],
+        &["undo"],
+        &["spaces", "delete", "Clinic", "--yes"],
+        &["spaces", "delete", "nope", "--yes"],
+        &["spaces", "default"],
+        &["spaces", "default", "Clinic"],
+        &["spaces", "add", "New"],
+        &["spaces", "move", "Clinic", "Work"],
+        &["spaces", "share-sync", "Clinic", "--folder", "/tmp/f"],
+    ] {
+        let (ok, text) = run(spaces(), Some("Work"), command);
+        assert!(
+            !ok && text.contains("WENLAN_SPACE limits this terminal to one Space."),
+            "{text}"
+        );
+    }
 }

@@ -150,12 +150,17 @@ pub async fn write_space(
 
 /// One look's pass: up to [`SPACES_PER_LOOK`] kept Spaces whose Brief has no
 /// current plain lines. Returns the Spaces written and the items closed.
+/// Nothing starts while background AI is off; a Space already asking the
+/// model finishes.
 pub async fn plain_once(
     db: &MemoryDB,
     model: &Arc<dyn LlmProvider>,
     language: &str,
     now: i64,
 ) -> Result<(usize, usize), String> {
+    if !wenlan_core::config::load_config().background_ai_enabled() {
+        return Ok((0, 0));
+    }
     let spaces = db.list_spaces().await.map_err(|e| e.to_string())?;
     let mut written = 0;
     let mut closed = 0;

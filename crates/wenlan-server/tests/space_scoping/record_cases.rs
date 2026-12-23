@@ -620,7 +620,7 @@ pub async fn refinery_queue_research_payloads_are_scoped() {
     for (space, allowed, forbidden) in [
         (
             "work",
-            ["class-work", "dispute-work", "generic-global"],
+            ["class-work", "dispute-work"],
             [
                 "private-classification-personal",
                 "private-dispute-personal",
@@ -628,7 +628,7 @@ pub async fn refinery_queue_research_payloads_are_scoped() {
         ),
         (
             "personal",
-            ["class-personal", "dispute-personal", "generic-global"],
+            ["class-personal", "dispute-personal"],
             ["private-classification-work", "private-dispute-work"],
         ),
     ] {
@@ -663,8 +663,8 @@ pub async fn refinery_queue_research_payloads_are_scoped() {
         }
         assert!(!serialized.contains("private-orphan-dispute"));
         assert!(
-            serialized.contains("legacy-global-source"),
-            "generic legacy proposals retain their existing global semantics"
+            !serialized.contains("generic-global"),
+            "a card whose source has no known Space is not shown inside {space}"
         );
     }
     let (status, result) = json_body(

@@ -254,14 +254,32 @@ pub(crate) async fn rename_space(
             }
         }
     }
-    if renaming && share.is_some() {
-        if shared_space::share_settings_at(&settings, &Scope::Space(new_name.to_string()))?
-            .is_some()
-        {
-            return Err(ServerError::ValidationError(format!(
-                "{new_name} is shared from here already"
-            )));
+    if renaming {
+        // A paused team Space keeps its name until it is taken off the team.
+        let (settings, wanted) = (settings.clone(), new_name.to_lowercase());
+        let paused = blocking(move || team::paused_spaces(&settings)).await?;
+        if let Some((kept, _)) = paused.iter().find(|(kept, _)| {
+            let kept = kept.to_lowercase();
+            kept == wanted || kept == name.to_lowercase()
+        }) {
+            return Err(wenlan_core::WenlanError::Conflict(format!(
+                "A paused team Space uses the name \"{kept}\". Take it off the team first."
+            ))
+            .into());
         }
+    }
+    if renaming && share.as_ref().is_some_and(|share| share.hosted) {
+        // Access is kept by name, so a name the team already uses would open
+        // this Space to that one's members.
+        let (from, to) = (name.to_string(), new_name.to_string());
+        if blocking(move || team::space_name_in_use(&team::team_path(), &from, &to)).await? {
+            return Err(wenlan_core::WenlanError::Conflict(format!(
+                "The team already uses the name \"{new_name}\". Choose another name."
+            ))
+            .into());
+        }
+    }
+    if renaming && share.is_some() {
         let owned = blocking({
             let settings = settings.clone();
             move || shared_space::owned_team(&settings)
@@ -279,6 +297,11 @@ pub(crate) async fn rename_space(
                     on_server(&owned, reqwest::Method::POST, "/spaces", json_of(&request)).await?;
             }
         }
+    }
+    if renaming {
+        // No Space has this name, so a share under it belongs to one that is
+        // gone, and this Space must not take it over.
+        crate::spaces_routes::end_leftover_shares(&db, new_name).await?;
     }
     let space = db
         .update_space(name, new_name, description)
@@ -450,8 +473,10 @@ pub async fn handle_team_status() -> Result<Json<TeamStatus>, ServerError> {
 /// PUT /api/team — names the team; members' Wenlans show the name on their
 /// next sync pass.
 pub async fn handle_rename_team(
+    headers: HeaderMap,
     Json(req): Json<TeamRenameRequest>,
 ) -> Result<Json<wenlan_types::team::TeamInfo>, ServerError> {
+    running_person(&headers)?;
     if let Some(owned) = managed_elsewhere().await? {
         let info: wenlan_types::team::TeamInfo =
             on_server(&owned, reqwest::Method::PUT, "", json_of(&req)).await?;
@@ -521,6 +546,63 @@ pub(crate) const SERVER_TOO_OLD_FOR_ADMINS: &str = "The team server is too old t
 pub(crate) const ONLY_THE_PERSON_GRANTS_ADMIN: &str = "Only the person can make someone an admin \
      of the team or take it back. They run: wenlan team role MEMBER admin (or member to take it \
      back)";
+
+/// The refusal of the team's own switches to anyone but the person.
+pub(crate) const ONLY_THE_PERSON_RUNS_THE_TEAM: &str = "Only the person can start, stop, rename \
+     or leave a team, give it a Space, or remove one of their AI tools from it. They do it in \
+     their own terminal (wenlan team) or on the Team page in Wenlan.";
+
+/// Starting, stopping, renaming or leaving a team, hosting a Space for it and
+/// removing one's own tool from it. Their key proves the person also on a
+/// Wenlan that listens beyond this computer, where a server's owner uses the
+/// command line on that server.
+fn running_person(headers: &HeaderMap) -> Result<(), ServerError> {
+    proven_person(headers, ONLY_THE_PERSON_RUNS_THE_TEAM)
+}
+
+fn proven_person(headers: &HeaderMap, refusal: &str) -> Result<(), ServerError> {
+    if crate::memory_routes::caller_is_person(headers)
+        && !headers.contains_key(wenlan_types::SESSION_HEADER)
+    {
+        return Ok(());
+    }
+    Err(ServerError::ValidationError(refusal.into()))
+}
+
+/// The refusal to change a Space the team uses for anyone but the person.
+pub(crate) const ONLY_THE_PERSON_CHANGES_A_TEAM_SPACE: &str = "Only the person can rename, \
+     delete or stop sharing a Space their team uses. They do it in Wenlan. In their own terminal \
+     they can delete it with: wenlan spaces delete NAME";
+
+/// Renaming, deleting or no longer sharing the Space `name` when this
+/// computer hosts it for a team, or renaming it on the team server this
+/// person runs. Any other Space is not the team's and passes.
+pub(crate) async fn team_space_person(
+    headers: &HeaderMap,
+    name: &str,
+    renaming: bool,
+) -> Result<(), ServerError> {
+    let scope = Scope::Space(name.to_string());
+    let teams = blocking(move || {
+        let settings = shared_space::settings_path();
+        let Some(share) = shared_space::share_settings_at(&settings, &scope)? else {
+            return Ok(false);
+        };
+        Ok(share.hosted
+            || renaming
+                && match share.host {
+                    Some(host) => {
+                        shared_space::owned_team(&settings)?.is_some_and(|(url, _)| url == host.url)
+                    }
+                    None => false,
+                })
+    })
+    .await?;
+    if !teams {
+        return Ok(());
+    }
+    proven_person(headers, ONLY_THE_PERSON_CHANGES_A_TEAM_SPACE)
+}
 
 /// The owner's member management answers only the person using this
 /// computer: checked before anything is read, changed or forwarded to a
@@ -616,6 +698,7 @@ pub async fn handle_update_member(
             &id,
             req.name.as_deref(),
             req.spaces.as_deref(),
+            req.only_these,
         )
     })
     .await?;
@@ -870,9 +953,11 @@ async fn link_address() -> Result<Option<String>, ServerError> {
 /// POST /api/team/spaces: manages a legacy hosted Space's name or inherited
 /// grant. New team groups and publications use the team library.
 pub async fn handle_host_space(
+    headers: HeaderMap,
     State(state): State<SharedState>,
     Json(req): Json<TeamHostSpaceRequest>,
 ) -> Result<Json<wenlan_types::shared_space::SharedSyncCounts>, ServerError> {
+    running_person(&headers)?;
     if let Some(owned) = managed_elsewhere().await? {
         // The server makes the Space; this computer follows it at once.
         let counts = on_server(&owned, reqwest::Method::POST, "/spaces", json_of(&req)).await?;
@@ -949,9 +1034,11 @@ pub async fn handle_join(
 /// team, names its owner (the person here, as the team sees what they
 /// write), and turns the team listener on, now and after every restart.
 pub async fn handle_start_team(
+    headers: HeaderMap,
     State(state): State<SharedState>,
     Json(req): Json<TeamStartRequest>,
 ) -> Result<Json<TeamStatus>, ServerError> {
+    running_person(&headers)?;
     // Left out (a terminal's `wenlan team start` without `--as`): the name
     // this person already has here.
     let person = match req.person.trim() {
@@ -963,16 +1050,42 @@ pub async fn handle_start_team(
             "your name needs 1 to 80 characters".into(),
         ));
     }
-    let port = req.port.unwrap_or(DEFAULT_TEAM_PORT);
-    let url = match req
+    // Left out, a team that ran before keeps its address and port: members
+    // still reach it, and one kept to this computer stays that way.
+    let saved = blocking(|| team::read_team(&team::team_path())).await?;
+    let given_url = match req
         .url
         .as_deref()
         .map(str::trim)
         .filter(|url| !url.is_empty())
     {
         Some(url) => Some(remote::check_url(url).map_err(ServerError::ValidationError)?),
-        None => suggested_urls(port).into_iter().next(),
+        None => None,
     };
+    let same_address = given_url.is_none() || given_url == saved.url;
+    // The port in the saved address, when it is the one the team listened on
+    // (a proxy's address has none, or another).
+    let mut saved_url = saved.url;
+    let saved_address = saved_url
+        .as_deref()
+        .and_then(|url| reqwest::Url::parse(url).ok())
+        .filter(|url| url.scheme() == "http" && url.port().is_some())
+        .filter(|url| saved.last_port.is_none() || saved.last_port == url.port());
+    let saved_port = saved
+        .last_port
+        .or(saved_address.as_ref().and_then(reqwest::Url::port));
+    let port = req
+        .port
+        .or(saved_port.filter(|_| same_address))
+        .unwrap_or(DEFAULT_TEAM_PORT);
+    if let Some(mut address) = saved_address {
+        if address.set_port(Some(port)).is_ok() {
+            saved_url = Some(address.as_str().trim_end_matches('/').to_string());
+        }
+    }
+    let url = given_url
+        .or(saved_url)
+        .or_else(|| suggested_urls(port).into_iter().next());
     let db = { state.read().await.db.clone() }.ok_or(ServerError::DbNotInitialized)?;
     if let Some(profile) = db
         .get_profile()
@@ -1006,7 +1119,8 @@ pub async fn handle_start_team(
 /// POST /api/team/stop: turns the team listener off: members' computers
 /// stop syncing with this one until it is on again. The team, its people
 /// and Spaces stay. (A listener set by `WENLAN_TEAM_ADDR` stays on.)
-pub async fn handle_stop_team() -> Result<Json<TeamStatus>, ServerError> {
+pub async fn handle_stop_team(headers: HeaderMap) -> Result<Json<TeamStatus>, ServerError> {
+    running_person(&headers)?;
     blocking(|| team::set_listen(&team::team_path(), None, None)).await?;
     LISTEN.send_replace(None);
     handle_team_status().await
@@ -1431,9 +1545,11 @@ pub async fn handle_my_tools(
 /// DELETE /api/team/my-tools/{id}?url= — removes one of this person's AI
 /// tools on that team; it is refused at its next request.
 pub async fn handle_remove_my_tool(
+    headers: HeaderMap,
     Path(id): Path<String>,
     Query(query): Query<MyToolsQuery>,
 ) -> Result<Json<wenlan_types::team::TeamToolsOnServer>, ServerError> {
+    running_person(&headers)?;
     let mut teams = joined(query.url.as_deref()).await?;
     if teams.len() != 1 {
         return Err(ServerError::ValidationError(
@@ -1457,8 +1573,10 @@ pub async fn handle_remove_my_tool(
 
 /// DELETE /api/team/membership?url= — this person left the team at `url`.
 pub async fn handle_forget_membership(
+    headers: HeaderMap,
     Query(query): Query<MembershipQuery>,
 ) -> Result<Json<serde_json::Value>, ServerError> {
+    running_person(&headers)?;
     let url = remote::check_url(&query.url).map_err(ServerError::ValidationError)?;
     blocking(move || shared_space::forget_membership(&shared_space::settings_path(), &url)).await?;
     Ok(Json(serde_json::json!({ "left": true })))
@@ -3409,6 +3527,7 @@ async fn update_member_here(state: &TeamState, id: &str, req: Request) -> Respon
             &id,
             request.name.as_deref(),
             request.spaces.as_deref(),
+            request.only_these,
         )
     })
     .await;
