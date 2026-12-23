@@ -395,10 +395,11 @@ describe("real-data-copy.sh", () => {
       refused();
       unlinkSync(at);
     }
+    rmSync(root, { recursive: true });
     const alias = join(outside, "home");
     symlinkSync(home, alias);
-    refused(alias); // no link in either name, but the real path is not the one written
-    expect(existsSync(join(root, "product-check"))).toBe(false);
+    refused(alias);
+    expect(existsSync(root)).toBe(false); // the home is a link: refused before anything is made
   }, 60_000);
 
   unix("product-check.sh signals no daemon script that has already exited", () => {

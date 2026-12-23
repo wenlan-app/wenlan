@@ -68,12 +68,14 @@ for b in wenlan wenlan-server wenlan-mcp; do
   [[ -x $BIN/$b ]] || { echo "missing $BIN/$b" >&2; exit 1; }
 done
 BIN="$(cd "$BIN" && pwd -P)"
-# Only into real folders: a link could lead the results anywhere.
-for d in "$HOME/wenlan-real-copy" "$HOME/wenlan-real-copy/product-check"; do
-  [[ -e $d || -L $d ]] || mkdir "$d"
+# Only into real folders: a link could lead the results anywhere. All are checked
+# before anything is made.
+for d in "$HOME" "$HOME/wenlan-real-copy" "$HOME/wenlan-real-copy/product-check"; do
+  [[ -e $d || -L $d ]] || continue
   [[ -d $d && ! -L $d && "$(cd "$d" && pwd -P)" == "$d" ]] \
     || { echo "refusing: $d must be a real folder, with no link in its path" >&2; exit 1; }
 done
+mkdir -p "$HOME/wenlan-real-copy/product-check"
 # A new folder each run, so nothing already on disk is read as tonight's or
 # written over: mkdir without -p fails on one that exists.
 OUT="$HOME/wenlan-real-copy/product-check/$(date +%Y%m%d-%H%M%S)-$RANDOM"
@@ -89,12 +91,16 @@ log() { printf '%s %s\n' "$(date -u +%H:%M:%S)" "$*" | tee -a "$LOGF" >&2; }
 # The folders of a setup, inside the new folder made for it.
 new_setup() { mkdir -p "$1/data" "$1/ai-tools/home" "$1/ai-tools/config"; }
 
-# Starts a setup's daemon script as a child of this shell, and waits until it says
-# its daemon is verified. Killing it stops the daemon.
+# Starts a setup's daemon script as a child of this shell; save $! right after.
+# Killing it stops the daemon.
 start_daemon() {
   WENLAN_BIN_DIR="$BIN" bash "$REPO/scripts/real-data-daemon.sh" "$1" --port "$2" >>"$LOGF" 2>&1 &
-  until grep -q "^ready: kill $!," "$LOGF"; do
-    kill -0 "$!" 2>/dev/null || return 1
+}
+
+# Waits until daemon script $1 says its daemon is verified; fails if it exits first.
+ready() {
+  until grep -q "^ready: kill $1," "$LOGF"; do
+    kill -0 "$1" 2>/dev/null || return 1
     sleep 1
   done
 }
@@ -108,10 +114,12 @@ check_setup() (
   unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME COPILOT_HOME \
     CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_HOME CURSOR_HOME
   local name="$1" dir="$2" port="$3" member="${4:-}"
-  # The daemons stop when this subshell does. Only those still running are
-  # signalled: the pid of one that has exited may be another program's by now.
-  trap 'running=$(jobs -pr); [[ -z $running ]] || kill $running 2>/dev/null || true; wait' EXIT
-  if ! start_daemon "$dir" "$port"; then
+  # The daemons stop when this subshell does. One that has exited is only waited
+  # for: its pid may be another program's by now. Not local: the trap reads them.
+  daemon=""; mate_daemon=""
+  trap 'for pid in $mate_daemon $daemon; do if kill -0 $pid 2>/dev/null; then kill $pid 2>/dev/null || true; fi; wait $pid 2>/dev/null || true; done' EXIT
+  start_daemon "$dir" "$port"; daemon=$!
+  if ! ready "$daemon"; then
     log "$name: the scratch daemon did not start; see $LOGF"
     return 1
   fi
@@ -126,7 +134,8 @@ check_setup() (
   [[ -n $WEB_FROM ]] && web=(--web-from "$WEB_FROM")
   # A teammate: a second fresh setup, joined to a scratch team this one starts.
   if [[ -n $member ]]; then
-    if start_daemon "$member" $((port + 2)) \
+    start_daemon "$member" $((port + 2)); mate_daemon=$!
+    if ready "$mate_daemon" \
       && ( source "$member/scratch.env" && cd "$HOME" && "$BIN/wenlan" setup --basic --yes --format table ) >>"$LOGF" 2>&1; then
       web+=(--member-env "$member/scratch.env")
     else

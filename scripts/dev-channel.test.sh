@@ -8,8 +8,6 @@ set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TMP_ROOT=$(mktemp -d)
-# The nightly refuses a folder reached through a link, and macOS's temp folder is one.
-TMP_ROOT=$(cd "$TMP_ROOT" && pwd -P)
 trap 'chmod -R u+rwX "$TMP_ROOT" 2>/dev/null; rm -rf "$TMP_ROOT"' EXIT
 
 VERSION=0.22.10
@@ -649,21 +647,18 @@ check "cleanup removes leftover build folders" '[ ! -e "$p81/target" ]'
 # main's own copy of the script, on main's build, in the background.
 rm -f "$(dev "$root")/previews.off"
 mkdir -p "$(dev "$root")/src/scripts"
-for f in product_check.py product_check_catches.json real-data-copy.sh real-data-copy-seal.py real-data-daemon.sh; do
+for f in product_check.py product_check_catches.json real-data-copy.sh real-data-daemon.sh; do
   echo "# $f" >"$(dev "$root")/src/scripts/$f"
 done
-printf '#!/usr/bin/env bash\necho "$*" >>"%s/state/product-check.log"\necho "results: %s/state/results"\n' "$root" "$root" >"$(dev "$root")/src/scripts/product-check.sh"
-stages() { ls -d "$root"/home/wenlan-real-copy/product-check/check.* 2>/dev/null || true; }
+printf '#!/usr/bin/env bash\necho "$*" >>"%s/state/product-check.log"\n' "$root" >"$(dev "$root")/src/scripts/product-check.sh"
 NIGHTLY_HOUR=13 run "$root" nightly >/dev/null 2>&1 || true
 check "the product check does not start in the day" '[ ! -e "$root/state/product-check.log" ] && [ ! -e "$(dev "$root")/product-check" ]'
-NIGHTLY_HOUR=03 run "$root" nightly >"$root/state/nightly.out" 2>&1 || true
+NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$root/state/product-check.log" ] && break; /bin/sleep 0.5; done
 check "the product check starts at night on main's build" \
-  'grep -q -- "--fresh --your-setup --bin $(dev "$root")/builds/current --embed-cache" "$root/state/product-check.log" && grep -q -- "--publish --sha " "$root/state/product-check.log" && ! grep -q -- "--web-from" "$root/state/product-check.log"'
+  'grep -q -- "--fresh --your-setup --bin $(dev "$root")/builds/current --out $(dev "$root")/product-check/" "$root/state/product-check.log" && grep -q -- "--publish --sha " "$root/state/product-check.log" && ! grep -q -- "--web-from" "$root/state/product-check.log"'
 check "the product check runs from its own copy of main's scripts" \
-  '[ -f "$(stages)/scripts/product-check.sh" ]'
-check "the night's log names the results folder the check printed" \
-  'grep -q " nightly: results in $root/state/results\$" "$root/state/nightly.out"'
+  '[ -f "$(ls -d "$(dev "$root")"/product-check/*/ | head -1)check/scripts/product-check.sh" ]'
 NIGHTLY_HOUR=04 run "$root" update >/dev/null 2>&1 || true
 /bin/sleep 1
 check "the product check runs once a night" '[ "$(wc -l <"$root/state/product-check.log")" -eq 1 ]'
@@ -676,15 +671,6 @@ for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$root/state/product-check.log" ] && brea
 check "the product check walks the web screens when the build has the walk" \
   'grep -q -- "--web-from $(dev "$root")/src --judge" "$root/state/product-check.log"'
 rm -rf "$(dev "$root")/product-check" "$root/state/product-check.log" "$(dev "$root")/src/scripts/product_check_web.cjs"
-# Nights past two weeks are only named, with their size: a person deletes them.
-night="$(dev "$root")/product-check/2000-01-01"
-result="$root/home/wenlan-real-copy/product-check/2000-01-02"
-mkdir -p "$night/check" "$result/setups"; touch -t 200001010000 "$night" "$result"
-NIGHTLY_HOUR=03 run "$root" nightly >"$root/state/nightly.out" 2>&1 || true
-for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$root/state/product-check.log" ] && break; /bin/sleep 0.5; done
-check "old nights are named with their size, and kept" \
-  '[ -d "$night/check" ] && [ -d "$result/setups" ] && grep -qE "^[ 0-9.]+[BKMG]?[[:space:]]+$night\$" "$root/state/nightly.out" && grep -qE "^[ 0-9.]+[BKMG]?[[:space:]]+$result\$" "$root/state/nightly.out"'
-rm -rf "$(dev "$root")/product-check" "$root/home/wenlan-real-copy" "$root/state/product-check.log" "$root/state/nightly.out"
 touch "$(dev "$root")/product-check.off"
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 /bin/sleep 1
@@ -693,25 +679,13 @@ check "product-check.off turns it off" '[ ! -e "$root/state/product-check.log" ]
 rm -f "$(dev "$root")/product-check.off"
 d="$(dev "$root")/product-check/$(date +%Y-%m-%d)"
 mkdir -p "$d"; echo 1 >"$d/tries"
-before="$(stages | wc -l)"
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 for _ in 1 2 3 4 5 6 7 8 9 10; do [ -s "$root/state/product-check.log" ] && break; /bin/sleep 0.5; done
 check "a start that died is tried again" '[ -s "$root/state/product-check.log" ] && [ -e "$d/started" ] && [ "$(cat "$d/tries")" = 2 ]'
-check "each try copies the scripts into a new folder" '[ "$(stages | wc -l)" -eq $((before + 1)) ]'
 rm -rf "$d" "$root/state/product-check.log"; mkdir -p "$d"; echo 3 >"$d/tries"
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 /bin/sleep 1
 check "a night stops trying after three starts" '[ ! -e "$root/state/product-check.log" ]'
-for at in wenlan-real-copy wenlan-real-copy/product-check; do
-  rm -rf "$(dev "$root")/product-check" "$root/home/wenlan-real-copy" "$root/elsewhere" "$root/state/product-check.log"
-  mkdir -p "$root/elsewhere" "$(dirname "$root/home/$at")"
-  ln -s "$root/elsewhere" "$root/home/$at"
-  NIGHTLY_HOUR=03 run "$root" nightly >"$root/state/nightly.out" 2>&1 || true
-  /bin/sleep 1
-  check "no script copy goes through a link at $at" \
-    '[ -z "$(ls -A "$root/elsewhere")" ] && [ ! -e "$root/state/product-check.log" ] && grep -q "must be a real folder" "$root/state/nightly.out"'
-done
-rm -rf "$root/home/wenlan-real-copy" "$root/state/product-check.log"
 rm -rf "$d"; touch "$(dev "$root")/product-check.off"
 rm -f "$(dev "$root")/product-check.off" "$(dev "$root")/src/scripts/real-data-daemon.sh"
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true

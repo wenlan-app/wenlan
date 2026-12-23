@@ -75,10 +75,8 @@
 # checks) on main's live build: once on a fresh setup and once on a copy of
 # your setup that never writes the real folders. The result goes to the Wenlan
 # page "Nightly product check" and to a status on main's commit; a daily cloud
-# workflow says so when a night was missed. The script copy (a new folder each
-# try) and the results go under ~/wenlan-real-copy/product-check/, the log to
-# ~/.wenlan-dev/product-check/<date>/. Nothing there is deleted: the log names
-# the folders older than two weeks. `touch ~/.wenlan-dev/product-check.off`
+# workflow says so when a night was missed. Output stays in
+# ~/.wenlan-dev/product-check/<date>/. `touch ~/.wenlan-dev/product-check.off`
 # turns it off.
 #
 # Disk: main and every preview build into ONE cargo target folder,
@@ -1277,7 +1275,7 @@ cmd_previews() {
 # own so it outlives the watcher's run. WENLAN_DEV_NIGHTLY_HOUR (for tests)
 # replaces the clock's hour.
 cmd_nightly() {
-  local hour day out stage results bin embed build sha f tries d _ web
+  local hour day out bin embed build sha f tries _ web
   [[ -f $DEV_ROOT/product-check.off ]] && return 0
   hour="${WENLAN_DEV_NIGHTLY_HOUR:-$(date +%H)}"
   hour=$((10#$hour))
@@ -1298,22 +1296,13 @@ cmd_nightly() {
   sha=$(git -C "$SRC" rev-parse --verify --quiet "$build^{commit}" 2>/dev/null || true)
   [[ -n $sha ]] || { say "nightly: cannot tell which commit $build is"; return 0; }
   embed="$DATA_ROOT/memorydb/fastembed_cache"
-  mkdir -p "$out"
+  mkdir -p "$out/check/scripts"
   echo $((tries + 1)) >"$out/tries"
-  # Only into real folders: a link could lead the script copy anywhere.
-  for d in "$HOME/wenlan-real-copy" "$HOME/wenlan-real-copy/product-check"; do
-    [[ -e $d || -L $d ]] || mkdir "$d"
-    [[ -d $d && ! -L $d && "$(cd "$d" && pwd -P)" == "$d" ]] \
-      || { say "nightly: $d must be a real folder, with no link in its path; skipped"; return 0; }
-  done
   # The check runs from its own copy of main's scripts, so the watcher's next
-  # checkout can't change them halfway through the night. The copy goes in a new
-  # folder every time.
-  stage="$(mktemp -d "$HOME/wenlan-real-copy/product-check/check.XXXXXX")"
-  mkdir "$stage/scripts"
+  # checkout can't change them halfway through the night.
   # They come from the built commit itself, not from the working tree.
-  for f in product-check.sh product_check.py product_check_catches.json real-data-copy.sh real-data-copy-seal.py real-data-daemon.sh; do
-    if ! git -C "$SRC" show "$sha:scripts/$f" >"$stage/scripts/$f" 2>/dev/null; then
+  for f in product-check.sh product_check.py product_check_catches.json real-data-copy.sh real-data-daemon.sh; do
+    if ! git -C "$SRC" show "$sha:scripts/$f" >"$out/check/scripts/$f" 2>/dev/null; then
       say "nightly: $build has no scripts/$f; skipped tonight"
       return 0
     fi
@@ -1321,13 +1310,13 @@ cmd_nightly() {
   # The web walk is optional: a build from before it existed is still checked.
   # An older check script would refuse --web-from, so it is passed only with the walk.
   web=()
-  if git -C "$SRC" show "$sha:scripts/product_check_web.cjs" >"$stage/scripts/product_check_web.cjs" 2>/dev/null; then
+  if git -C "$SRC" show "$sha:scripts/product_check_web.cjs" >"$out/check/scripts/product_check_web.cjs" 2>/dev/null; then
     web=(--web-from "$SRC")
   else
-    rm -f "$stage/scripts/product_check_web.cjs"
+    rm -f "$out/check/scripts/product_check_web.cjs"
   fi
   # Look-and-wording notes by Astra through Codex, when this build's check has them.
-  grep -q -- '--judge)' "$stage/scripts/product-check.sh" && web+=(--judge)
+  grep -q -- '--judge)' "$out/check/scripts/product-check.sh" && web+=(--judge)
   say "nightly: product check started ($out)"
   # In a session of its own, so it outlives the watcher's run; launchd ends the
   # run's whole process group when it exits. The child writes `started` only
@@ -1339,21 +1328,17 @@ try:
 except OSError:
     pass
 open(sys.argv[1], "w").close()
-os.execv(sys.argv[2], sys.argv[2:])' "$out/started" /bin/bash "$stage/scripts/product-check.sh" --fresh --your-setup \
-    --bin "$bin" --embed-cache "$embed" --publish --sha "$sha" ${web[@]+"${web[@]}"} >"$out/nightly.log" 2>&1 &
-  # The check names its own results folder and prints it first.
-  results=""
+os.execv(sys.argv[2], sys.argv[2:])' "$out/started" /bin/bash "$out/check/scripts/product-check.sh" --fresh --your-setup \
+    --bin "$bin" --out "$out" --embed-cache "$embed" --publish --sha "$sha" ${web[@]+"${web[@]}"} >"$out/nightly.log" 2>&1 &
   for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20; do
-    results="$(sed -n 's/^results: //p' "$out/nightly.log" 2>/dev/null || true)"
-    [[ -e $out/started && -n $results ]] && break
+    [[ -e $out/started ]] && break
     /bin/sleep 0.5
   done
   [[ -e $out/started ]] || say "nightly: the product check did not start; trying again next round"
-  [[ -z $results ]] || say "nightly: results in $results"
-  # Nights past two weeks are only named, with their size: a person deletes them.
-  local old
-  old="$(find "$DEV_ROOT/product-check" "$HOME/wenlan-real-copy/product-check" -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec du -sh {} + 2>/dev/null || true)"
-  [[ -z $old ]] || say "nightly: folders older than two weeks, to delete by hand:"$'\n'"$old"
+  # Old nights past two weeks are removed; the Wenlan page keeps the latest.
+  # Copies of a real setup can hold read-only folders: make them writable first.
+  find "$DEV_ROOT/product-check" -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec chmod -R u+w {} + 2>/dev/null || true
+  find "$DEV_ROOT/product-check" -mindepth 1 -maxdepth 1 -type d -mtime +14 -exec rm -rf {} + 2>/dev/null || true
 }
 
 case "${1:-}" in
