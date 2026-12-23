@@ -3352,3 +3352,57 @@ async fn ux_skill_9_a_how_i_work_page_stays_with_its_person() {
     assert_eq!(kept.status, "active");
     assert_eq!(kept.content, "- [rule] Discuss the approach first.");
 }
+
+// ===== Two computers of one person, one of them offline for a while =====
+
+#[tokio::test]
+async fn text_typed_offline_stays_when_the_other_computer_moves_or_deletes_the_page() {
+    let chosen = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(chosen.path()).await;
+    let moved = a.write("Plan", "May.", SPACE.to_string().into()).await;
+    let deleted = a.write("Menu", "Fish.", SPACE.to_string().into()).await;
+    lib_settle(&a, &b, chosen.path()).await;
+
+    b.edit(&moved, "May.\n\nTyped offline.").await;
+    b.edit(&deleted, "Fish.\n\nTyped offline.").await;
+    tick().await;
+    a.move_to(&moved, Some("Private")).await;
+    a.archive(&deleted).await;
+    a.lib_sync(chosen.path(), None).await.unwrap();
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        assert_eq!(computer.content(&moved).await, "May.\n\nTyped offline.");
+        assert_eq!(computer.space_of(&moved).await.as_deref(), Some("Private"));
+        assert_eq!(computer.page(&deleted).await.unwrap().status, "archived");
+    }
+    a.restore(&deleted).await;
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        assert_eq!(computer.content(&deleted).await, "Fish.\n\nTyped offline.");
+        assert_eq!(computer.page(&deleted).await.unwrap().status, "active");
+    }
+}
+
+#[tokio::test]
+async fn a_space_rename_stays_for_a_page_edited_offline() {
+    let chosen = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(chosen.path()).await;
+    let id = a.write("Menu", "Fish.", SPACE.to_string().into()).await;
+    lib_settle(&a, &b, chosen.path()).await;
+
+    a.db.update_space(SPACE, "Hochzeit", None).await.unwrap();
+    tick().await;
+    b.edit(&id, "Fish and rice.").await;
+    b.lib_sync(chosen.path(), Some(&a.library_member_id()))
+        .await
+        .unwrap();
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        assert_eq!(computer.space_of(&id).await.as_deref(), Some("Hochzeit"));
+        assert_eq!(computer.content(&id).await, "Fish and rice.");
+    }
+    assert!(
+        a.db.get_space(SPACE).await.unwrap().is_none(),
+        "the old name is not made again where the Space was renamed"
+    );
+}
