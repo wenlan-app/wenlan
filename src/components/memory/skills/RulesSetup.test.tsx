@@ -522,6 +522,22 @@ it.each(["rule_file_unreadable", "rule_file_credential", "rule_encoding"])("UX-S
   expect(await screen.findByText(i18n.t("rulesSetup.need.pill", { count: 2 }))).toBeInTheDocument();
 });
 
+it("UX-SKILL-15: a refused Bring in shows the reason it was refused", async () => {
+  await i18n.changeLanguage("en");
+  const reason = "Codex has rules in Wenlan and in its own file. Reconcile them first.";
+  mock.mockImplementation(async (command) => {
+    if (command === "rules_setup_status") return { ...status, adopted: false, can_adopt: true, can_restore: false };
+    if (command === "rules_setup_review_list") return queue(status);
+    if (command === "rules_setup_adopt_preview") throw `HTTP POST /api/rules/setup/adopt/preview returned 409 Conflict: ${JSON.stringify({ error: reason })}`;
+    return undefined;
+  });
+  mount(<RulesSetupSettings />);
+  await userEvent.click(await screen.findByRole("button", { name: i18n.t("rulesSetup.adoptOpen") }));
+  const alert = await screen.findByRole("alert");
+  expect(alert).toHaveTextContent(`Couldn’t open the preview: ${reason}`);
+  expect(alert).not.toHaveTextContent("HTTP POST");
+});
+
 it("UX-SKILL-37: a refused one-tool preview shows the reason it was refused", async () => {
   await i18n.changeLanguage("en");
   const counts = { rules: 1, skills: 0, commands: 0, subagents: 0, mcp: 0 };
@@ -1400,6 +1416,39 @@ describe("setup settings", () => {
     expect(mock.mock.calls.filter(([command]) => command === "rules_setup_adopt")).toEqual([["rules_setup_adopt", { token: plan.token }]]);
   });
 
+  it("UX-SKILL-22: offers Bring in while tool sync is off, reads nothing else, and turns on with the yes", async () => {
+    const off = { enabled: false, adopted: false, can_adopt: true, can_restore: false, in_sync: false, proposals: [], review_tools: {} };
+    let approved = false;
+    let showPlan = (_: typeof plan) => {};
+    mock.mockImplementation(async (command) => {
+      if (command === "rules_setup_status") return approved ? status : off;
+      if (command === "rules_setup_adopt_preview") return new Promise((resolve) => { showPlan = resolve as typeof showPlan; });
+      if (command === "rules_setup_adopt") { approved = true; return receipt; }
+      if (command === "rules_setup_review_list") return queue(status);
+      return receipt;
+    });
+    const user = userEvent.setup();
+    mount(<RulesSetupSettings />);
+    const start = await screen.findByRole("button", { name: "Bring in" });
+    expect(screen.queryByRole("button", { name: i18n.t("rulesSetup.line.noTools") })).toBeNull();
+    expect(new Set(mock.mock.calls.map(([command]) => command))).not.toContain("rules_setup_review_list");
+    await user.click(start);
+    // Grey only while it says what it is doing.
+    expect(start).toBeDisabled();
+    expect(screen.getByText("Reading what your AI tools use…")).toBeVisible();
+    await act(async () => showPlan(plan));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: "Bring in" }));
+    expect(await screen.findByText(i18n.t("rulesSetup.adoptDone"))).toBeVisible();
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Bring in" })).toBeNull());
+  });
+
+  it("keeps the Skills page as it was while tool sync is off", async () => {
+    answers({ ...status, enabled: false, adopted: false, can_adopt: true });
+    mount(<RulesSetupSettings onSkills />);
+    await waitFor(() => expect(mock).toHaveBeenCalledWith("rules_setup_status"));
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
   it("UX-SKILL-56: offers one-step Undo for rules moved by Bring in", async () => {
     answers({ ...status, adopted: false, can_restore: false });
     mock.mockImplementation(async (command) => {
@@ -1602,7 +1651,7 @@ describe("setup settings", () => {
     await user.click(await screen.findByRole("button", { name: "More rules actions" }));
     await user.click(screen.getByRole("menuitem", { name: "Restore" }));
     const dialog = within(await screen.findByRole("alertdialog"));
-    expect(dialog.getByText("Edits you made since then stay where they are for review.")).toBeInTheDocument();
+    expect(dialog.getByText("Edits you made since then stay where they are.")).toBeInTheDocument();
     expect(invoke).not.toHaveBeenCalledWith("rules_setup_restore");
     await user.click(dialog.getByRole("button", { name: "Cancel" }));
     expect(invoke).not.toHaveBeenCalledWith("rules_setup_restore");
@@ -1740,6 +1789,22 @@ describe("UX-SKILL-23: localized setup messages and labels without paths or file
     const feedback = await screen.findByRole("status", { name: i18n.t("rulesSetup.syncDone") });
     expect(within(feedback).getByText(messages.shared_rule_rejected)).toBeVisible();
     assertSafe(feedback.textContent ?? "");
+  });
+
+  it("UX-SKILL-15: names a rules file restore left as it is and shows its original", async () => {
+    mock.mockImplementation(async (command) => command === "rules_setup_status" ? { ...status, can_restore: true }
+      : command === "rules_setup_review_list" ? queue(status) : {
+        ...receipt,
+        left_as_edited: [{ tool: "Codex", original: "---\nscope: mine\n---\n# Codex\nMy old rule." }, { tool: "Cursor" }],
+      });
+    const user = userEvent.setup();
+    mount(<RulesSetupSettings />);
+    await user.click(await screen.findByRole("button", { name: "More rules actions" }));
+    await user.click(screen.getByRole("menuitem", { name: i18n.t("rulesSetup.restoreOpen") }));
+    await user.click(within(await screen.findByRole("alertdialog")).getByRole("button", { name: i18n.t("rulesSetup.restore") }));
+    const feedback = await screen.findByRole("status", { name: i18n.t("rulesSetup.restoreDone") });
+    expect(feedback).toHaveTextContent(/Codex: you changed one of your own rules .* The original:.*scope: mine.*My old rule\./u);
+    expect(within(feedback).getByText(i18n.t("rulesSetup.restoreLeftNoOriginal", { tool: "Cursor" }))).toBeVisible();
   });
 
   it("UX-SKILL-23: renders every code through Traditional Chinese feedback", async () => {

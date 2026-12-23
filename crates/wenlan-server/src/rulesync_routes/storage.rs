@@ -837,6 +837,7 @@ fn map_contents<From, To>(
             .iter()
             .map(|(path, snap)| Ok((path.clone(), map_snapshot(snap, None)?)))
             .collect::<Result<_>>()?,
+        left_rule_files: manifest.left_rule_files.clone(),
         restored_tool_file_fingerprints: manifest.restored_tool_file_fingerprints.clone(),
         #[cfg(windows)]
         windows_backup_owners: manifest.windows_backup_owners.clone(),

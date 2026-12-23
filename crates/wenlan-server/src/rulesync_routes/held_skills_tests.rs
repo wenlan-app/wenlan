@@ -801,7 +801,7 @@ fn held_skills_say_who_set_each_one() {
         set_by,
         BTreeMap::from([
             ("cite", None),
-            ("notes", Some(SkillSetBy::Saved)),
+            ("notes", Some(SkillSetBy::Saved { by: None })),
             (
                 "pdf",
                 Some(SkillSetBy::Installed {

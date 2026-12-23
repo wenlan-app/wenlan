@@ -209,6 +209,10 @@ pub struct TeamMembershipInfo {
     /// said (`TeamMe::library_spaces`). Not synced here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub library_spaces: Vec<TeamSpaceAccess>,
+    /// The server answered that it no longer accepts this person's link:
+    /// they were removed, or a new link was made for them.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub link_ended: bool,
 }
 
 /// Body of `PUT /api/team/members/{id}/admin` (and the team server's
@@ -1532,6 +1536,13 @@ pub struct TeamRulesReceivedTeam {
     /// Whether the server could be reached the last time this computer
     /// asked. When it could not, `scopes` are the ones received before.
     pub reachable: bool,
+    /// This computer has not asked the server yet, so `reachable` says
+    /// nothing.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub not_asked: bool,
+    /// As [`TeamMembershipInfo::link_ended`].
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub link_ended: bool,
     pub scopes: Vec<TeamRulesReceivedScope>,
     /// Pages this computer did not take, with why.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]

@@ -184,6 +184,24 @@ function automaticRepairShape(entry: RepairPlanEntry): boolean {
   return false;
 }
 
+/** The daemon refuses every repair step on Windows (`ensure_repair_artifacts_supported`
+ * in crates/wenlan-core/src/repair.rs), so the app must not offer one there. The app
+ * and its daemon run on the same computer, so the webview's user agent names the
+ * daemon's platform. An unknown user agent still offers repair: the daemon refuses it
+ * safely, and `recover` frees a batch it refused. Used only to hide the button. */
+export function repairRunsHere(ua: string | undefined = globalThis.navigator?.userAgent): boolean {
+  return !(ua && /\bWindows\b/.test(ua));
+}
+/** True only for the daemon's exact refusal of repair on this platform: a 422 whose
+ * JSON body is `{"error":"lint_repair_unsupported_platform"}` (the app's post_json
+ * error reads `HTTP POST <path> returned <status>: <body>`). */
+function daemonRefusesRepairHere(error: unknown): boolean {
+  const body = /^HTTP POST \S+ returned 422 [^:]*: (.*)$/s.exec(errorText(error))?.[1];
+  if (body === undefined) return false;
+  try { const parsed: unknown = JSON.parse(body); return isObject(parsed) && parsed.error === "lint_repair_unsupported_platform"; }
+  catch { return false; }
+}
+
 function browserStorage(): Storage {
   if (typeof window === "undefined" || !window.localStorage) throw new Error("knowledge check progress storage is unavailable");
   return window.localStorage;
@@ -393,7 +411,17 @@ export class KnowledgeCheckController {
         const manifest = item.entry.resolution.manifest;
         if (!(await this.deps.repairValidateManifest(manifest))) throw new Error("saved repair manifest is stale or invalid");
         const approval = applyRequestForManifest(manifest);
-        const statusValue = await this.deps.repairOperationStatus(approval);
+        let statusValue: RepairOperationStatus;
+        try { statusValue = await this.deps.repairOperationStatus(approval); }
+        catch (error) {
+          // Only this daemon answer frees the batch: such a daemon refuses apply
+          // before it writes (repair.rs ensure_repair_artifacts_supported), so the
+          // saved repair was never applied. Anything else stays locked.
+          if (!daemonRefusesRepairHere(error)) throw error;
+          batch.stage = "abandoned"; batch.results[key] = "failed"; batch.currentKey = null; this.persist(batch);
+          this.set({ phase: "paused", entries: batch.items.map((i) => i.entry), results: { ...batch.results }, total: batch.items.length, completed: Object.values(batch.results).filter((x) => x === "verified").length, recoveryRequired: false, error: "The daemon cannot finish this repair; run a fresh check to continue" });
+          return;
+        }
         if (!validateRepairOperationStatus(statusValue, manifest)) throw new Error("repair operation status is not bound to the saved manifest");
         const state = statusValue.state;
         if (state.phase === "prepared") {
