@@ -90,6 +90,10 @@ class MaintainerGate(unittest.TestCase):
         for line in ("-    if !caller_is_person(headers) {", "-    require_local_reader(&headers)?;"):
             self.assertIn("security", check([path], {path: [line]})[0])
 
+    def test_new_typed_yes_as_the_person_waits(self):
+        cli = "crates/wenlan-cli/src/commands/page_tools.rs"
+        self.assertTrue(check([cli], {cli: ["+    let person = confirm_is_the_persons("]}))
+
     def test_exact_path_rules_name_files_that_exist(self):
         # A renamed file would otherwise drop out of the gate unseen.
         for rule in RULES:
