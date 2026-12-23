@@ -1254,6 +1254,32 @@ fn recent_versions_at_scoped_snapshot(
         .collect()
 }
 
+/// Recheck the rows a per-version list is about to return. A page hidden or
+/// moved Space after its candidates were checked must not come back. `cut_short`
+/// is left as the list said: a stated limit may claim more rows than remain.
+async fn recent_versions_still_visible(
+    db: &wenlan_core::db::MemoryDB,
+    grant: &wenlan_core::truth_contract::TruthGrant,
+    scope: &wenlan_core::read_scope::ReadScope,
+    changes: Vec<wenlan_types::PageVersionChange>,
+    snapshot: &std::collections::HashMap<String, wenlan_core::db::ScopedPageVersion>,
+) -> Result<Vec<wenlan_types::PageVersionChange>, ServerError> {
+    let ids = snapshot.keys().cloned().collect::<Vec<_>>();
+    let current = db.scoped_page_versions(&ids, scope).await?;
+    let changes = recent_versions_at_scoped_snapshot(changes, snapshot, &current);
+    Ok(
+        wenlan_core::truth_adapter::filter_page_refs_at_scoped_state(
+            db,
+            grant,
+            changes,
+            scope,
+            snapshot,
+            |change| change.page_id.as_str(),
+        )
+        .await?,
+    )
+}
+
 /// GET /api/retrievals/recent - Recent agent retrieval events joined to page titles.
 pub async fn handle_recent_retrievals(
     State(state): State<Arc<RwLock<ServerState>>>,
@@ -1366,12 +1392,8 @@ pub async fn handle_recent_page_changes(
             .list_recent_version_changes_scoped(limit, &scope, &visible)
             .await
             .map_err(|e| ServerError::Internal(e.to_string()))?;
-        let ids = snapshot.keys().cloned().collect::<Vec<_>>();
-        let current = db
-            .scoped_page_versions(&ids, &scope)
-            .await
-            .map_err(|e| ServerError::Internal(e.to_string()))?;
-        let changes = recent_versions_at_scoped_snapshot(changes, &snapshot, &current);
+        let changes =
+            recent_versions_still_visible(&db, &view.grant, &scope, changes, &snapshot).await?;
         return Ok(crate::page_routes::PageResponse::Local(
             RecentChangesResponse::Versions(PerVersionChangesResponse { changes, cut_short }),
         ));
@@ -1603,6 +1625,81 @@ mod recent_endpoints_tests {
                 .map(|change| change.page_id.as_str())
                 .collect::<Vec<_>>(),
             vec!["stable"]
+        );
+    }
+
+    #[tokio::test]
+    async fn per_version_recheck_drops_a_page_hidden_after_its_candidates_were_listed() {
+        let root = tempfile::tempdir().unwrap();
+        let db =
+            wenlan_core::db::MemoryDB::new(root.path(), Arc::new(wenlan_core::events::NoopEmitter))
+                .await
+                .unwrap();
+        db.set_truth_cutover_generation(1).await.unwrap();
+        db.set_app_metadata("claim_promoter_enforcement", "1")
+            .await
+            .unwrap();
+        let mut ids = Vec::new();
+        for title in ["Stays visible", "Hidden after listing"] {
+            let page = wenlan_core::post_write::create_page(
+                &db,
+                wenlan_types::requests::CreateConceptRequest {
+                    title: title.into(),
+                    content: "Body".into(),
+                    summary: None,
+                    entity_id: None,
+                    space: None::<String>.into(),
+                    source_memory_ids: Vec::new(),
+                    creation_kind: Some("authored".into()),
+                    workspace: None,
+                },
+                "test",
+                None,
+            )
+            .await
+            .unwrap();
+            ids.push(page.id);
+        }
+        let scope = wenlan_core::read_scope::ReadScope::Global;
+        let (changes, _, snapshot) = db
+            .list_recent_version_changes_scoped(10, &scope, &ids)
+            .await
+            .unwrap();
+        assert_eq!(changes.len(), 2);
+
+        // The truth gate hides the second page after the list was read.
+        let hidden = db.get_page(&ids[1]).await.unwrap().unwrap();
+        let conn = libsql::Builder::new_local(root.path().join("origin_memory.db"))
+            .build()
+            .await
+            .unwrap()
+            .connect()
+            .unwrap();
+        conn.execute(
+            "INSERT INTO page_truth_state(page_id,page_version,support_status,human_reviewed,updated_at,evaluated_at) VALUES(?1,?2,'provisional',0,1,1)",
+            libsql::params![hidden.id.as_str(), hidden.version],
+        )
+        .await
+        .unwrap();
+        conn.execute(
+            "INSERT INTO claim_derivation_markers(page_id,page_version,page_version_digest,extractor_version,inventory_count,created_at) VALUES(?1,?2,?3,1,0,1)",
+            libsql::params![hidden.id.as_str(), hidden.version, wenlan_core::provenance::revision_content_digest(&hidden.content)],
+        )
+        .await
+        .unwrap();
+
+        let kept = super::recent_versions_still_visible(
+            &db,
+            &wenlan_core::truth_contract::TruthGrant::Automatic,
+            &scope,
+            changes,
+            &snapshot,
+        )
+        .await
+        .unwrap();
+        assert_eq!(
+            kept.iter().map(|c| c.page_id.as_str()).collect::<Vec<_>>(),
+            vec![ids[0].as_str()]
         );
     }
 
