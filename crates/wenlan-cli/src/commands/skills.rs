@@ -1480,7 +1480,17 @@ fn held_for_a_person(held: &HeldSkillsList, installed: Option<&InstalledSkillsRe
                     .collect();
                 format!("added by you in {}", and_list(&names))
             }
-            SkillSetBy::Saved => "saved by you".to_owned(),
+            SkillSetBy::Saved { by: Some(tool) } => {
+                let name = wenlan_core::rulesync_personal::PERSONAL_TARGETS
+                    .iter()
+                    .find(|target| {
+                        target.agent == *tool
+                            || target.agent == "codex" && tool == "codex-mcp-client"
+                    })
+                    .map_or("an AI tool", |target| target.tool.display_name());
+                format!("saved by {name}")
+            }
+            SkillSetBy::Saved { by: None } => "saved by you".to_owned(),
             SkillSetBy::Installed { source } => format!("installed from {}", one_line(source)),
             SkillSetBy::Wenlan => "Wenlan's own skill".to_owned(),
         });
@@ -2872,6 +2882,13 @@ mod tests {
                         source: "acme/skills".into(),
                     }),
                 ),
+                skill(
+                    "saved-by-tool",
+                    HeldSkillStore::Saved,
+                    Some(SkillSetBy::Saved {
+                        by: Some("codex".into()),
+                    }),
+                ),
                 skill("recall", HeldSkillStore::Builtin, Some(SkillSetBy::Wenlan)),
                 skill(
                     "cite",
@@ -2896,6 +2913,7 @@ mod tests {
             "- pdf  All tools, installed from acme/skills\n",
             "- cite  All tools, added by you in Claude Code and Codex\n",
             "- recall  All tools, Wenlan's own skill\n",
+            "- saved-by-tool  All tools, saved by Codex\n",
         ] {
             assert!(text.contains(line), "{text}");
         }
@@ -4503,12 +4521,17 @@ mod receipt_tests {
             "Wenlan · page created\n\"Plan\" · Space: Work\n  Open http://127.0.0.1:7878/#/page/page_1");
         assert_eq!(page_receipt(&Caller::default(), "page_1", "Plan", "renamed", Some("old\nvalue"), None),
             "Wenlan · page renamed\n\"Plan\"\n  before: old value\n  Open http://127.0.0.1:7878/#/page/page_1");
-        let stored = serde_json::from_value(serde_json::json!({
-            "source_id": "m1", "chunks_created": 1, "memory_type": "fact", "space": "Work"
-        }))
-        .unwrap();
+        let mut stored: wenlan_types::responses::StoreMemoryResponse =
+            serde_json::from_value(serde_json::json!({
+                "source_id": "m1", "chunks_created": 1, "memory_type": "fact", "space": "Work"
+            }))
+            .unwrap();
         assert_eq!(capture_receipt("A note", &stored, base),
             "Wenlan · memory created\n\"A note\" · Space: Work\n  Open http://127.0.0.1:7878/#/memory/m1");
+        let cut = wenlan_core::privacy::cut_out_notice("Call Ana on 415-555-0123").unwrap();
+        assert!(cut.contains("a phone number"), "{cut}");
+        stored.warnings = vec![cut.clone()];
+        assert!(capture_receipt("A note", &stored, base).ends_with(&format!("\n{cut}")));
     }
 
     #[test]

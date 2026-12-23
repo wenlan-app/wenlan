@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { createPortal } from "react-dom";
-import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { SearchModal } from "./SearchModal";
 import { isInputCompositionActive } from "../../lib/inputComposition";
 import { RecentlyOpened, type RecentSearchItem } from "./RecentlyOpened";
@@ -64,8 +64,8 @@ import SettingsSidebar from "./settings/SettingsSidebar";
 import SpaceDetail from "./SpaceDetail";
 import { ThingDetail } from "./things/ThingDetail";
 import { SpacesOverview } from "./spaces";
-import { ScopeProvider, useShownScope } from "./team/scope";
-import { shownJoinedTeamPages, useJoinedTeamLibrary } from "./team/joinedLibrary";
+import { ScopeBlockedNotice, ScopeProvider, scopeBlocked, useShownScope } from "./team/scope";
+import { shownJoinedTeamPages, shownTeamsDown, teamName, useJoinedTeamLibrary } from "./team/joinedLibrary";
 import { ScopeSwitcher } from "./team/ScopeSwitcher";
 import { TeamJoinedPage } from "./team/TeamJoinedPage";
 import { PagesOverview } from "./pages/PagesOverview";
@@ -83,7 +83,7 @@ import { WikiWorkspace } from "./pages/WikiWorkspace";
 import { WIKI_DIRECTORY_ID, WikiDirectory, type WikiInventoryMode } from "./pages/WikiDirectory";
 import { useLibraryInventory } from "./pages/useLibraryInventory";
 import { SecondaryNoteGroup, type SecondaryNoteGroupHandle } from "./pages/SecondaryNoteGroup";
-import { NoteTabs } from "./pages/NoteTabs";
+import { focusGroup, NoteTabs } from "./pages/NoteTabs";
 import { isNoteView, isTabView, isTileView, matchesNote, noteId, noteReadingKey, keepNoteTab, noteReadingPositionsFor, openPreviewNoteTab, promoteNoteTab, reorderNoteTab, tileTabKey, upsertNoteTab, type NoteTab, type NoteView, type PageTab, type TabView, type TileView } from "./pages/noteTabState";
 import { EntitiesView } from "./entities/EntitiesView";
 import {
@@ -242,6 +242,8 @@ const INTRO_TABS: Partial<Record<View["kind"], IntroTab>> = {
  *  when the sidebar is narrower than they are. */
 const HEADER_TOOLS_WIDTH = 32 + 12 + 66;
 
+type PageDraft = Extract<View, { kind: "page-draft" }>;
+
 export default function Main({
   initialView,
   initialMemoryId,
@@ -278,6 +280,19 @@ export default function Main({
     setSecondaryOpen(present);
     if (!present) { focusedGroup.current = "primary"; setActiveNoteGroupId("primary"); }
   }, []);
+  const [newSidebarOn] = useExperiment("new-sidebar");
+  // The right group takes its whole strip with it when its last tab closes, so
+  // focus it held falls to the page body: with the new sidebar it goes to the
+  // group that stays. Off, it stays where it fell, as before.
+  const secondaryWasOpen = useRef(false);
+  useLayoutEffect(() => {
+    if (newSidebarOn && secondaryWasOpen.current && !secondaryOpen && document.activeElement === document.body) {
+      const strip = document.querySelector('[data-note-tab-group="primary"]');
+      const find = (selector: string) => strip?.querySelector<HTMLElement>(selector);
+      focusGroup([find('[role="tab"][aria-selected="true"]'), find(".note-tab-create"), find(".note-tab-home")]);
+    }
+    secondaryWasOpen.current = secondaryOpen;
+  }, [secondaryOpen, newSidebarOn]);
   const pendingDraftNavigationRef = useRef<{
     readonly action: (sourceView: View) => void;
     readonly refuse: () => void;
@@ -445,14 +460,18 @@ export default function Main({
   };
   const openSearchRef = useRef(openSearch);
   openSearchRef.current = openSearch;
+  // A team member writes a new page only in a Space they may write in; none, no page.
+  const inMemberSpace = (draft: PageDraft): PageDraft | null =>
+    !teamAccess.member || teamAccess.canEdit(draft.space) ? draft
+      : teamAccess.writable.length === 0 ? null : { ...draft, space: teamAccess.writable[0] };
   // `preview`: a page opened by one click (the tree, a list, Back) takes the preview tab's place instead of adding a tab.
   const showView = (next: View, dismissSearchOverlay = true, preview?: { title?: string }) => {
     // The example wiki is read-only: no draft opens inside it.
     if (exampleWikiActive() && next.kind === "page-draft") { showExampleWikiReadOnly(); return; }
-    // A team member writes a new page only in a Space they may write in.
-    if (teamAccess.member && next.kind === "page-draft") {
-      if (teamAccess.writable.length === 0) return;
-      if (!teamAccess.canEdit(next.space)) next = { ...next, space: teamAccess.writable[0] };
+    if (next.kind === "page-draft") {
+      const draft = inMemberSpace(next);
+      if (!draft) return;
+      next = draft;
     }
     setOwnershipNotice(null);
     if (dismissSearchOverlay) dismissSearch();
@@ -817,8 +836,19 @@ export default function Main({
     const space = here && scope.teamWritable.includes(here) ? here : scope.teamWritable[0];
     return space ? { ...next, space } : next;
   };
+  // With the new sidebar, a new page on a team's side goes in a Space of the
+  // team this person may write in: with none, it is refused, never Private.
+  const refusesTeamDraft = (next: View): boolean => {
+    if (!newSidebarOn || !teamSide || next.kind !== "page-draft" || next.space || next.draftId || next.sessionKey != null) return false;
+    toast.error(t(teamSide.hosted ? "sidebar.teamHasNoSpace" : "sidebar.cannotCreateInTeam"));
+    return true;
+  };
   const navigateTo = (requested: View, onRefused?: () => void, preview?: { title?: string }, onAccepted?: () => void) => {
     let next = onSide(requested);
+    // Until the teams load, a new page has no side to go to; a draft already
+    // started has one.
+    if (scopeBlocked(scope) && next.kind === "page-draft" && next.sessionKey == null && !next.draftId) { onRefused?.(); return; }
+    if (refusesTeamDraft(next)) { onRefused?.(); return; }
     if (movingNoteRef.current) return;
     if (exampleWikiActive() && next.kind === "page-draft") { showExampleWikiReadOnly(); onRefused?.(); return; }
     if (isNoteView(next) && secondaryGroupRef.current?.contains(next)) {
@@ -959,18 +989,28 @@ export default function Main({
       if (tab) moveToSecondary(tab, beforeKey);
     } else void secondaryGroupRef.current?.move(tabKey, beforeKey);
   };
+  // The draft the central group's New page button starts.
+  const newPageDraft = (): PageDraft => ({
+    kind: "page-draft",
+    space: null,
+    folderPath: wikiInventoryMode === "folders" ? creationFolderPath ?? undefined : undefined,
+    inventoryScope: wikiInventoryMode === "folders" && (view.kind === "pages" || view.kind === "page" || view.kind === "page-draft")
+      ? view.inventoryScope : undefined,
+  });
+  // The right group opens at the root of the Space the central group would use: navigateTo's team side and showView's team member rules.
+  // With the new sidebar off it keeps its old draft: no Space.
+  const newSecondaryDraft = (): NoteView | null => {
+    if (!newSidebarOn) return { kind: "page-draft", space: null };
+    const next = onSide({ kind: "page-draft", space: null });
+    return next.kind === "page-draft" && !refusesTeamDraft(next) ? inMemberSpace(next) : null;
+  };
   const noteTabStrip = <NoteTabs tabs={noteTabs}
     activeKey={isTabView(view) ? noteTabs.find(tab => matchesNote(tab, view))?.key : undefined}
     onSelect={tab => { focusPrimaryGroup(); navigateTo(tab.view); }} onClose={closeNoteTab} onKeep={tab => keepTab(tab.key)}
     onHome={noHome ? undefined : () => { focusPrimaryGroup(); navigateHome(); }} homeActive={view.kind === "home"}
     onMoveToOtherGroup={moveToSecondary} moveLabel={t("pages.groups.moveToRight")}
-    onCreate={exampleWiki || (teamAccess.member && teamAccess.writable.length === 0) ? undefined : () => navigateTo({
-      kind: "page-draft",
-      space: null,
-      folderPath: wikiInventoryMode === "folders" ? creationFolderPath ?? undefined : undefined,
-      inventoryScope: wikiInventoryMode === "folders" && (view.kind === "pages" || view.kind === "page" || view.kind === "page-draft")
-        ? view.inventoryScope : undefined,
-    })} />;
+    createDisabled={scopeBlocked(scope)}
+    onCreate={exampleWiki || (teamAccess.member && teamAccess.writable.length === 0) ? undefined : () => navigateTo(newPageDraft())} />;
 
   const navigateSpaces = (create: boolean) => navigateTo(create
     ? { kind: "spaces", create: true } : { kind: "spaces" });
@@ -1123,10 +1163,11 @@ export default function Main({
   const displayedSearchQuery = pendingDraftSearchQuery ?? query;
   // Memories are the AI's notes, not what was said: search shows the
   // conversation's own words instead (UX-FIND-1), and source passages with them.
-  const { pages: pagesOnSide } = useLibraryInventory();
+  const { pages: inventoryPages } = useLibraryInventory();
+  // Main reads this before it provides ScopeContext to its children.
+  const pagesOnSide = scopeBlocked(scope) ? [] : inventoryPages;
   // Search follows the side shown. A team's side finds only the team's
   // pages: conversations, sources, topics and things are the person's own.
-  const split = scope.teams.length > 0;
   const onTeamSide = Boolean(teamSide);
   const sourceResults = onTeamSide || web ? [] : results.filter((result) => searchResultTarget(result).kind === "file");
 
@@ -1140,9 +1181,13 @@ export default function Main({
     enabled: debouncedQuery.length > 0,
   });
 
+  // With the new sidebar on a computer on a team, Search asks for more pages
+  // and keeps the shown side's first five, so another side's matches never
+  // crowd them out. Off, it asks for five, as before.
+  const pagesBySide = newSidebarOn && scope.teams.length > 0;
   const { data: conceptResults = [], isFetching: conceptSearchLoading, error: conceptSearchError } = useQuery({
-    queryKey: ["searchPages", debouncedQuery],
-    queryFn: () => searchPages(debouncedQuery, 5),
+    queryKey: pagesBySide ? ["searchPages", debouncedQuery, "by-side"] : ["searchPages", debouncedQuery],
+    queryFn: () => searchPages(debouncedQuery, pagesBySide ? 50 : 5),
     enabled: debouncedQuery.length > 0,
   });
 
@@ -1155,7 +1200,6 @@ export default function Main({
   // What you're working on: the home list, matched here by title. An
   // experiment: while it is off, search shows no things either.
   const [thingsOn] = useExperiment("things");
-  const [newSidebarOn] = useExperiment("new-sidebar");
   const { data: allThings = [] } = useQuery({
     queryKey: THINGS_QUERY_KEY,
     queryFn: listThings,
@@ -1173,14 +1217,23 @@ export default function Main({
   const archivedResults = archivedPages
     .filter(page => isKnowledgePage(page) && scope.inScope(page.space) && matchesAllWords(page.title, debouncedQuery))
     .slice(0, 3);
-  const pageResultsOnSide = conceptResults.filter((page) => scope.inScope(page.space));
+  const pageResultsOnSide = conceptResults.filter((page) => scope.inScope(page.space)).slice(0, pagesBySide ? 5 : undefined);
   const joinedSearch = useJoinedTeamLibrary({ enabled: newSidebarOn && !!teamSide && !teamSide.hosted && debouncedQuery.trim().length > 0 });
   const joinedResults = !newSidebarOn ? [] : shownJoinedTeamPages(joinedSearch.data, teamSide)
     .filter(({ page }) => matchesAllWords(page.title, debouncedQuery));
-  const pageIdsOnSide = new Set(pagesOnSide.map((page) => page.id));
-  const recentOnSide = split
-    ? recentSearchItems.filter((item) => item.kind === "space" ? scope.inScope(item.title) : pageIdsOnSide.has(item.id))
-    : recentSearchItems;
+  // A link the team server no longer accepts is not the server being away:
+  // it says so, with no Retry (UX-TEAM-MEMBER-8).
+  const joinedSide = newSidebarOn ? teamSide : null;
+  const joinedLinkEnded = shownTeamsDown("link_ended", joinedSearch.data, joinedSide)[0];
+  const joinedUnavailable = !!joinedSide && !joinedSide.hosted
+    && (joinedSearch.isError || shownTeamsDown("away", joinedSearch.data, joinedSide).length > 0);
+  // The new sidebar keeps the side's newest six. Off, it takes the newest six,
+  // then keeps the side's when this computer is on a team, as before.
+  const pageIdsOnSide = new Set((newSidebarOn ? pagesOnSide.filter((page) => scope.inScope(page.space)) : pagesOnSide).map((page) => page.id));
+  const isRecentOnSide = (item: RecentSearchItem) => item.kind === "space" ? scope.inScope(item.title) : pageIdsOnSide.has(item.id);
+  const recentOnSide = newSidebarOn ? recentSearchItems.filter(isRecentOnSide).slice(0, 6)
+    : scope.teams.length > 0 ? recentSearchItems.slice(0, 6).filter(isRecentOnSide)
+      : recentSearchItems.slice(0, 6);
 
   const searchLoading = !!displayedSearchQuery.trim() && (
     displayedSearchQuery !== debouncedQuery || memorySearchLoading || entitySearchLoading || conceptSearchLoading || (newSidebarOn && !!teamSide && !teamSide.hosted && joinedSearch.isPending)
@@ -1345,9 +1398,9 @@ export default function Main({
       title: entry.name,
       visitedAt: entry.visitedAt,
     }));
+    // Kept whole: Search takes six of these (see recentOnSide).
     setRecentSearchItems([...pages, ...recentSpaces]
-      .sort((left, right) => right.visitedAt - left.visitedAt || left.kind.localeCompare(right.kind) || left.id.localeCompare(right.id))
-      .slice(0, 6));
+      .sort((left, right) => right.visitedAt - left.visitedAt || left.kind.localeCompare(right.kind) || left.id.localeCompare(right.id)));
   }, [mobileSearchOpen, spaces]);
 
   const loadedPageStatusRef = useRef(new Map<string, Page["status"]>());
@@ -1733,7 +1786,8 @@ export default function Main({
   const docsTreeShown = (view.kind === "pages" && (view.section ?? "docs") === "docs")
     || (view.kind === "page" && (!openPage || pageSection(openPage, shellLayout, savedRulesPages) === "docs"))
     || (view.kind === "page-draft" && folderSection(view.folderPath ?? null, shellLayout) === "docs");
-  const wikiDirectoryTarget = isWikiWorkspaceView && (wikiInventoryMode === "archived" || docsTreeShown) ? workspaceDirectoryHost : null;
+  const wikiDirectoryShown = !scopeBlocked(scope) && (wikiInventoryMode === "archived" || docsTreeShown);
+  const wikiDirectoryTarget = isWikiWorkspaceView && wikiDirectoryShown ? workspaceDirectoryHost : null;
   const wikiDirectory = (
     <WikiDirectory
       key={exampleWiki ? "example" : "own"}
@@ -1872,7 +1926,8 @@ export default function Main({
             onConnectTool={() => navigateTo({ kind: "connect-agent" })}
             onNavigateHome={noHome ? undefined : navigateHome}
             onNavigatePages={() => navigateSection("docs")}
-            onNavigateSkills={() => openDirectory("plugins")}
+            // The old sidebar names this row Plugins; the new one names it Skills.
+            onNavigateSkills={() => openDirectory(newSidebarOn ? "skills" : "plugins")}
             onNavigateRules={() => navigateSection("rules")}
             onOpenSkill={openSkillTile}
             onOpenRule={openRuleTile}
@@ -2005,7 +2060,7 @@ export default function Main({
             <WikiWorkspace key={exampleWiki ? "example" : "own"}
               // Home holds what is in motion; the directory of every page
               // belongs to the Wiki.
-              directoryHidden={!docsTreeShown}
+              directoryHidden={!wikiDirectoryShown}
               tabs={noteTabStrip} onGroupFocus={focusPrimaryGroup} onGlobalToolsHost={setGroupToolsHost}
               onSharedReadingHost={setSharedReadingHost} onSharedToolsHost={setSharedToolsHost}
               secondaryOpen={secondaryOpen} onSecondaryHost={setSecondaryHost}
@@ -2027,7 +2082,7 @@ export default function Main({
               onArchiveOpenPage={archiveOpenPage}
               onRestorePage={handlePageRestored}
             >
-              {view.kind === "pages" ? <SectionListPage
+              {scopeBlocked(scope) ? <ScopeBlockedNotice scope={scope} /> : view.kind === "pages" ? <SectionListPage
                 key={`${view.section ?? "docs"}:${view.inventoryScope ?? "all"}`}
                 section={view.section ?? "docs"}
                 gone={view.gone}
@@ -2090,6 +2145,8 @@ export default function Main({
             <EntitiesView
               onEntityClick={handleEntityClick}
             />
+          ) : view.kind === "spaces" && scopeBlocked(scope) ? (
+            <ScopeBlockedNotice scope={scope} />
           ) : view.kind === "spaces" ? (
             <SpacesOverview
               createIntent={view.create}
@@ -2105,6 +2162,8 @@ export default function Main({
               onSpaceDeleted={handleSpaceDeleted}
               onSpaceRenamed={handleSpaceRenamed}
             />
+          ) : view.kind === "space" && scopeBlocked(scope) ? (
+            <ScopeBlockedNotice scope={scope} />
           ) : view.kind === "space" ? (
             <SpaceDetail
               copy={spaceDetailCopy}
@@ -2180,7 +2239,7 @@ export default function Main({
               onDirectoryHost={setWorkspaceDirectoryHost}
               onInventoryModeChange={setWikiInventoryMode}
               inventoryScope={wikiInventoryScope}
-              directoryHidden={!docsTreeShown}
+              directoryHidden={!wikiDirectoryShown}
               currentPageId={view.draftId ?? null}
               currentFolderPath={view.folderPath}
               filter={pageInventoryFilter}
@@ -2237,7 +2296,7 @@ export default function Main({
               onDirectoryHost={setWorkspaceDirectoryHost}
               onInventoryModeChange={setWikiInventoryMode}
               inventoryScope={wikiInventoryScope}
-              directoryHidden={!docsTreeShown}
+              directoryHidden={!wikiDirectoryShown}
               currentPageId={view.pageId}
               filter={pageInventoryFilter}
               onFilterChange={setPageInventoryFilter}
@@ -2288,7 +2347,7 @@ export default function Main({
               externalDirectory
               onDirectoryHost={setWorkspaceDirectoryHost}
               onInventoryModeChange={setWikiInventoryMode}
-              directoryHidden={!docsTreeShown}
+              directoryHidden={!wikiDirectoryShown}
               filter={pageInventoryFilter}
               onFilterChange={setPageInventoryFilter}
               onBrowse={(scope) => navigateTo({ kind: "pages", inventoryScope: scope })}
@@ -2406,7 +2465,7 @@ export default function Main({
         onPageDeleted={handlePageDeleted}
         onPresenceChange={setSecondaryPresence} onFocus={focusSecondaryGroup}
         onNavigationIntent={() => { groupNavigationCancelRef.current?.(); }}
-        onNavigate={navigateTo} onOpenNote={next => {
+        onNavigate={navigateTo} onNewPage={newSecondaryDraft} onOpenNote={next => {
           if (findPrimaryNoteTab(next)) {
             setOwnershipNotice({ side: "primary", note: next });
           }
@@ -2428,12 +2487,12 @@ export default function Main({
         inputRef={searchInputRef}
         returnFocusRef={searchReturnFocusRef}
         fallbackFocusRef={searchFallbackFocusRef}
-        loading={searchLoading}
-        error={searchError}
+        loading={!scopeBlocked(scope) && searchLoading}
+        error={!scopeBlocked(scope) && searchError}
         onQueryChange={handleSearchQueryChange}
         onClose={dismissSearch}
       >
-        <RecentlyOpened
+        {scopeBlocked(scope) ? <ScopeBlockedNotice scope={scope} /> : <RecentlyOpened
           query={displayedSearchQuery}
           items={recentOnSide}
           onSelect={(item) => {
@@ -2442,13 +2501,14 @@ export default function Main({
               ? { kind: "page", pageId: item.id }
               : { kind: "space", spaceId: item.id, spaceName: item.title });
           }}
-        />
-        <SearchResults
+        />}
+        {!scopeBlocked(scope) && <SearchResults
           query={displayedSearchQuery}
           thingResults={thingResults}
           conceptResults={pageResultsOnSide}
           joinedResults={joinedResults}
-          joinedUnavailable={newSidebarOn && !!teamSide && !teamSide.hosted && (joinedSearch.isError || (joinedSearch.data?.teams ?? []).some(({ team, library }) => team?.id === teamSide.team?.id && library.state === "unreachable"))}
+          joinedUnavailable={joinedUnavailable}
+          joinedLinkEnded={joinedLinkEnded ? teamName(joinedLinkEnded.team, t("team.unnamed")) : undefined}
           onRetryJoined={() => { void joinedSearch.refetch(); }}
           archivedResults={archivedResults}
           conversationHits={onTeamSide ? [] : conversationHits}
@@ -2463,7 +2523,7 @@ export default function Main({
           onOpenPage={(pageId) => { dismissSearch(); navigateTo({ kind: "page", pageId }); }}
           onOpenTeamPage={(teamId, pageId) => { dismissSearch(); navigateTo({ kind: "team-page", teamId, pageId }); }}
           onOpenEntity={(entityId) => { dismissSearch(); handleEntityClick(entityId); }}
-        />
+        />}
       </SearchModal>
       <NoteTabDragProvider onDrop={dropNoteTab} disabled={movingNote || !isWikiWorkspaceView || mobileSearchOpen} />
     </div>

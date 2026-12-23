@@ -41,6 +41,7 @@
 //!    restore, rename or archive. A title another page here already has is
 //!    given the writer's name, and that title is shared as an edit made
 //!    here, so neither page is lost and every member ends with the same.
+//!    (In the library the page with the larger id is the one renamed.)
 //!
 //! A page the person deleted here is not made again: the next pass writes a
 //! version that archives it for the others (they can restore it), and only
@@ -317,6 +318,10 @@ pub struct Membership {
     /// Only for showing: they are not synced here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub library_spaces: Vec<wenlan_types::team::TeamSpaceAccess>,
+    /// The server refused `key` the last time it was asked who it belongs
+    /// to. Off again once it accepts it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub link_ended: bool,
 }
 
 /// Keeps that this person is on the team at `url` as `me` says, with
@@ -353,6 +358,7 @@ pub(crate) fn keep_membership(
         admin: me.admin && me.role != wenlan_types::team::TeamRole::Owner,
         rule_grants: Some(grants.clone()),
         library_spaces: me.library_spaces.clone(),
+        link_ended: false,
     };
     change_settings(path, |store| {
         if only_current
@@ -400,6 +406,34 @@ pub(crate) fn keep_membership(
                 store.teams.insert(url.to_string(), team.clone());
                 changed = true;
             }
+            // A new link can name the same team at another address: the
+            // address whose link stopped working is no team of its own. One
+            // that Spaces here still sync through stays, so they keep
+            // saying their link ended.
+            let replaced: Vec<String> = store
+                .memberships
+                .iter()
+                .filter(|(other, old)| {
+                    old.link_ended
+                        && other.as_str() != url
+                        && !store.spaces.values().any(|share| {
+                            share.host.as_ref().is_some_and(|host| host.url == **other)
+                        })
+                        && store
+                            .teams
+                            .get(*other)
+                            .is_some_and(|known| known.id == team.id)
+                })
+                .map(|(other, _)| other.clone())
+                .collect();
+            for other in replaced {
+                store.memberships.remove(&other);
+                store.team_rules.remove(&other);
+                changed = true;
+                if let Err(error) = received_rules::forget(path, &other) {
+                    received = Err(error);
+                }
+            }
         }
         if let Some(layers) = store.team_rules.get_mut(url) {
             let before = layers.len();
@@ -420,6 +454,19 @@ pub(crate) fn keep_membership(
         }
         (changed, received)
     })?
+}
+
+/// Keeps that the server at `url` no longer accepts `key`, while this
+/// computer still uses that key for it.
+pub(crate) fn mark_link_ended(path: &Path, url: &str, key: &str) -> Result<(), WenlanError> {
+    change_settings(path, |store| {
+        let ended = store
+            .memberships
+            .get_mut(url)
+            .filter(|membership| membership.key == key && !membership.link_ended)
+            .map(|membership| membership.link_ended = true);
+        (ended.is_some(), ())
+    })
 }
 
 /// Forgets the team at `url` (this person left it).
@@ -679,6 +726,7 @@ pub fn membership_infos_at(
             owner: membership.owner,
             admin: membership.admin,
             library_spaces: membership.library_spaces.clone(),
+            link_ended: membership.link_ended,
         })
         .collect())
 }
@@ -1269,6 +1317,9 @@ struct Held {
     /// version; this tells that move from one still to be taken.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     space: Option<String>,
+    /// When the version was made: kept if its file is lost and written again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ts: Option<String>,
 }
 
 /// Exact version hashes the host has published in the current page stay.
@@ -1325,19 +1376,19 @@ fn held_space(page: &Page) -> String {
 /// line of parents (or merged into it). A parent whose file cannot be read
 /// still names its sha, so a version can be known to come after one that is
 /// not in the folder this pass.
-fn comes_after(versions: &[PageVersion], version: &PageVersion, ancestor: &str) -> bool {
+fn comes_after<T: version::Versioned>(versions: &[T], version: &T, ancestor: &str) -> bool {
     let mut seen = HashSet::new();
     let mut todo = vec![version];
     while let Some(at) = todo.pop() {
-        if at.sha == ancestor {
+        if at.sha() == ancestor {
             return true;
         }
-        for parent in at.meta.parent.iter().chain(at.meta.merged.iter()) {
+        for parent in at.parents() {
             if parent == ancestor {
                 return true;
             }
-            if seen.insert(parent.as_str()) {
-                if let Some(next) = versions.iter().find(|v| &v.sha == parent) {
+            if seen.insert(parent) {
+                if let Some(next) = versions.iter().find(|v| v.sha() == parent) {
                     todo.push(next);
                 }
             }
@@ -3066,7 +3117,8 @@ impl Pass<'_> {
             if hosted_versions.is_empty() && !versions.is_empty() {
                 // Legacy files and files from a prior stay have no edge to
                 // this stay. Share the live page as a new root.
-                let Some(sha) = self.export_page(page, &[], None, None, None).await? else {
+                let ts = edit_ts(&page.last_modified);
+                let Some(sha) = self.export_page(page, &[], None, None, None, &ts).await? else {
                     counts.skipped += 1;
                     return Ok(None);
                 };
@@ -3075,6 +3127,7 @@ impl Pass<'_> {
                     sha,
                     version: Some(page.version),
                     space: self.held_space_of(&page.id).await?,
+                    ts: None,
                 }));
             }
             &hosted_versions
@@ -3097,6 +3150,7 @@ impl Pass<'_> {
         // parent named all the same, so an edit made elsewhere since is a
         // second leaf (the conflict is kept), never written over.
         let mut parent_sha = None;
+        let mut lost_ts = None;
         // The version this page was last in step with, and whether it was
         // changed here since.
         let (base, changed) = match (held, recorded) {
@@ -3126,16 +3180,28 @@ impl Pass<'_> {
             // gone), but the page did not change here since: it is not an
             // edit made here. Only a head known to come after that version
             // is taken; an older one never is, and the page waits.
+            // When nothing in the folder is still to be read, the file is
+            // lost, and the page here is written again.
             (Some(held), None) if untouched(held) => {
-                if let Some(head) = head.as_ref() {
-                    if self.version_state(head.winner) != state
+                let behind = head.as_ref().is_none_or(|head| {
+                    self.version_state(head.winner) != state
                         && !comes_after(versions, head.winner, &held.sha)
-                    {
-                        counts.skipped += 1;
-                        return Ok(None);
-                    }
+                });
+                if behind
+                    && self.unread == 0
+                    && !self.settings.read_only
+                    && !self.settings.hosted
+                    && self.settings.host.is_none()
+                {
+                    parent_sha = Some(held.sha.as_str());
+                    lost_ts = held.ts.clone();
+                    (None, true)
+                } else if behind && head.is_some() {
+                    counts.skipped += 1;
+                    return Ok(None);
+                } else {
+                    (self.newest_with(versions, &state), false)
                 }
-                (self.newest_with(versions, &state), false)
             }
             // Changed here, over a version that cannot be read this pass:
             // writing it now would be written over whatever the others did
@@ -3157,10 +3223,11 @@ impl Pass<'_> {
                 None => (None, true),
             },
         };
-        let at = |sha: &str| Held {
+        let at = |sha: &str, ts: &str| Held {
             sha: sha.to_string(),
             version: Some(page.version),
             space: here_space.clone(),
+            ts: Some(ts.to_string()),
         };
         if let Some(head) = head.as_ref().filter(|head| {
             let mut seen = self.version_state(head.winner);
@@ -3176,7 +3243,7 @@ impl Pass<'_> {
         }) {
             // Already the head (an edit made here and elsewhere alike, or a
             // version taken earlier).
-            return Ok(Some(at(&head.winner.sha)));
+            return Ok(Some(at(&head.winner.sha, &head.winner.meta.ts)));
         }
         let team_rules = rulesync_team::is_master_page(&page.id);
         if team_rules && changed {
@@ -3211,13 +3278,14 @@ impl Pass<'_> {
             }
         }
         if changed {
+            let ts = lost_ts.unwrap_or_else(|| edit_ts(&page.last_modified));
             return match self
-                .export_page(page, versions, head.as_ref(), base, parent_sha)
+                .export_page(page, versions, head.as_ref(), base, parent_sha, &ts)
                 .await?
             {
                 Some(sha) => {
                     counts.exported += 1;
-                    Ok(Some(at(&sha)))
+                    Ok(Some(at(&sha, &ts)))
                 }
                 None => {
                     counts.skipped += 1;
@@ -3245,7 +3313,7 @@ impl Pass<'_> {
         // members): put together when they changed different lines, else
         // both kept, the one made here as a second page.
         let together = match mine {
-            Some(mine) => together(versions, mine, head.winner),
+            Some(mine) => together(versions, mine, head.winner, self.library),
             None => Together::Notice,
         };
         if self.settings.hosted && !rulesync_team::is_master_page(&page.id) {
@@ -3279,16 +3347,36 @@ impl Pass<'_> {
             }
         }
         let page = &page;
-        let applied = self.apply_version(page, head.winner).await?;
+        // The library: what the edit made here changed and the head did not
+        // goes in with the head, so a Space renamed or a text typed here is
+        // not undone. A lock changed here goes in everywhere. The next pass
+        // shares the page as it is then.
+        let kept = mine.and_then(|mine| {
+            let mut kept = Some(mine)
+                .filter(|_| self.library)
+                .and_then(|mine| with_edit_here(versions, mine, head.winner, &together))
+                .unwrap_or_else(|| head.winner.clone());
+            kept.meta.locked = locked_together(versions, mine, head.winner);
+            (&kept != head.winner).then_some(kept)
+        });
+        let applied = self
+            .apply_version(page, kept.as_ref().unwrap_or(head.winner))
+            .await?;
         if applied.wrote && applied.complete {
             counts.applied += 1;
             if lost {
                 let merged = match (&together, mine) {
-                    (Together::Merged(merged), _) => {
-                        self.write_merged(&page.id, applied.at, merged).await?
+                    // Archived with both texts already.
+                    (Together::Merged(_), _) if head.winner.meta.archived => true,
+                    (Together::Merged(merged), Some(mine)) => {
+                        let writer = writer_edited_by(&mine.meta.author, &self.settings.member_id);
+                        self.write_merged(&page.id, applied.at, merged, &writer)
+                            .await?
                     }
                     (Together::Both, Some(mine)) => {
-                        self.keep_as_second_page(page, mine).await?;
+                        let beside = kept.as_ref().unwrap_or(head.winner);
+                        let page = self.reload(&page.id).await?;
+                        self.keep_as_second_page(&page, mine, beside).await?;
                         false
                     }
                     _ => false,
@@ -3311,8 +3399,18 @@ impl Pass<'_> {
         }
         Ok(Some(Held {
             sha: head.winner.sha.clone(),
-            version: Some(applied.at),
-            space: self.held_space_of(&page.id).await?,
+            version: Some(if self.library && kept.is_some() {
+                page.version
+            } else {
+                applied.at
+            }),
+            space: match kept {
+                Some(_) if self.library => {
+                    Some(named_space(head.winner.space()).unwrap_or("").to_string())
+                }
+                _ => self.held_space_of(&page.id).await?,
+            },
+            ts: Some(head.winner.meta.ts.clone()),
         }))
     }
 
@@ -3355,6 +3453,7 @@ impl Pass<'_> {
             sha: sha.to_string(),
             version: None,
             space: None,
+            ts: None,
         };
         // Deleted here over a version that is no longer the head: someone
         // edited it elsewhere since, never seen here. That edit is not
@@ -3412,6 +3511,7 @@ impl Pass<'_> {
                         sha: winner.sha.clone(),
                         version: Some(at),
                         space: self.held_space_of(id).await?,
+                        ts: Some(winner.meta.ts.clone()),
                     }))
                 }
                 None => {
@@ -3425,6 +3525,10 @@ impl Pass<'_> {
     /// `wanted`, or, when another active page of this Space here has that
     /// title, the title with the writer's name (and a number if that is
     /// taken too), so neither page is lost or merged.
+    ///
+    /// In the library both pages are on both computers, so both name the
+    /// same one: the page with the larger id. When that is the page already
+    /// here, it is renamed and `id` keeps `wanted`.
     async fn free_title(
         &self,
         id: &str,
@@ -3441,8 +3545,67 @@ impl Pass<'_> {
             .map(String::as_str)
             .unwrap_or("shared");
         let candidate = free_name(&taken, wanted, name);
+        // An archived page needs no title of its own here: a page in use
+        // is not renamed for it.
+        if self.library
+            && !writer.meta.archived
+            && self.rename_holder(id, wanted, writer, &candidate).await?
+        {
+            return Ok(wanted.to_string());
+        }
         log::info!("[shared_space] {id}: the title {wanted:?} is taken here; it is {candidate:?}");
         Ok(candidate)
+    }
+
+    /// Renames the library's page that holds the title `wanted` here to
+    /// `candidate`, when its id is larger than `id`. `false` when it is not
+    /// renamed.
+    async fn rename_holder(
+        &self,
+        id: &str,
+        wanted: &str,
+        writer: &PageVersion,
+        candidate: &str,
+    ) -> Result<bool, WenlanError> {
+        let space = self.target_space(writer);
+        let key = MemoryDB::page_title_key(wanted);
+        let holders: Vec<Page> = self
+            .db
+            .list_pages_by_space("active", Some(&space), 1_000_000, 0)
+            .await?
+            .into_iter()
+            .filter(|page| {
+                page.id != id
+                    && page.space.as_deref() == named_space(Some(&space))
+                    && MemoryDB::page_title_key(&page.title) == key
+            })
+            .collect();
+        let [holder] = holders.as_slice() else {
+            return Ok(false);
+        };
+        if holder.id.as_str() < id || !self.space_pages.contains_key(&holder.id) {
+            return Ok(false);
+        }
+        let renamed = self
+            .db
+            .rename_page(
+                &holder.id,
+                candidate,
+                holder.version,
+                &ReadScope::Global,
+                self.knowledge_path,
+            )
+            .await;
+        match renamed {
+            Ok(_) => {
+                log::info!(
+                    "[shared_space] {}: its title {wanted:?} is taken by {id}; it is {candidate:?}",
+                    holder.id
+                );
+                Ok(true)
+            }
+            Err(error) => skipped_write(&holder.id, error),
+        }
     }
 
     /// The titles other pages hold in the Space `writer`'s page goes to.
@@ -3494,6 +3657,7 @@ impl Pass<'_> {
         id: &str,
         applied_at: i64,
         merged: &Merged,
+        edited_by: &str,
     ) -> Result<bool, WenlanError> {
         let mut current = self.reload(id).await?;
         // Edited here since the head was applied: that edit is never written
@@ -3511,7 +3675,7 @@ impl Pass<'_> {
                     caller_id: None,
                     operation_id: None,
                 },
-                edited_by: OWN_DEVICE_PERSON,
+                edited_by,
                 knowledge_path: self.knowledge_path,
                 basis: crate::db::BasisWrite::default(),
             };
@@ -3555,11 +3719,12 @@ impl Pass<'_> {
 
     /// Keeps `mine`, an edit made here that could not be put together with
     /// the head, as a second page next to it, named after this computer (the
-    /// library) or this member.
+    /// library) or this member. `beside` is the version `page` holds now.
     async fn keep_as_second_page(
         &self,
         page: &Page,
         mine: &PageVersion,
+        beside: &PageVersion,
     ) -> Result<(), WenlanError> {
         let who = if self.library {
             library::computer_name()
@@ -3572,7 +3737,7 @@ impl Pass<'_> {
         if self.db.get_page(&id).await?.is_some() {
             return Ok(());
         }
-        let taken = self.taken_titles(&id, mine).await?;
+        let taken = self.taken_titles(&id, beside).await?;
         let title = free_name(&taken, &mine.page.title, &who);
         let space = match self.scope {
             Scope::Space(space) => Some(space.clone()).into(),
@@ -3666,12 +3831,19 @@ impl Pass<'_> {
             complete: false,
             at: current.version,
         };
-        let title = if head.meta.archived && current.status == "archived" {
+        // The library: an archived page takes the head's text too, or a
+        // restore here would bring the older one back for every computer.
+        let newer_text = self.library
+            && version::body_digest(
+                &self.shared_body(&current.content, &local_citations(&current)),
+            ) != head.meta.body_digest;
+        let stays_archived = head.meta.archived && current.status == "archived" && !newer_text;
+        let title = if stays_archived {
             current.title.clone()
         } else {
             self.free_title(id, &head.page.title, head).await?
         };
-        if current.status == "archived" && !head.meta.archived {
+        if current.status == "archived" && !stays_archived {
             let retitle = (title != current.title).then_some(title.as_str());
             let restored = self
                 .db
@@ -3679,6 +3851,19 @@ impl Pass<'_> {
                 .await;
             match restored {
                 Ok(_) => {}
+                // A kind of page no restore brings back: its text here stays.
+                Err(crate::db::RestorePageError::Refused {
+                    code:
+                        wenlan_types::responses::RestorePageErrorCode::PageNotRestorable
+                        | wenlan_types::responses::RestorePageErrorCode::PageTitleFixed,
+                    ..
+                }) if head.meta.archived => {
+                    return Ok(Applied {
+                        wrote,
+                        complete: true,
+                        at: current.version,
+                    });
+                }
                 Err(crate::db::RestorePageError::Refused { code, .. }) => {
                     log::warn!("[shared_space] {id} not restored this pass: {code:?}");
                     return Ok(stopped(wrote, &current));
@@ -4006,6 +4191,7 @@ impl Pass<'_> {
         head: Option<&version::Head<'_>>,
         base: Option<&PageVersion>,
         parent_sha: Option<&str>,
+        ts: &str,
     ) -> Result<Option<String>, WenlanError> {
         let db = self.db;
         if !version::is_safe_id(&page.id) {
@@ -4024,9 +4210,42 @@ impl Pass<'_> {
         // An edit of a version that is not in the folder names that version
         // as its parent, whatever else the folder holds.
         let (mut parent, mut merged) = match parent_sha {
-            Some(_) => (None, Vec::new()),
+            // The older versions this page had are behind it too, so one of
+            // them never stands beside it as an edit made at the same time.
+            Some(_) if !self.library => (None, Vec::new()),
+            Some(gone) => (
+                None,
+                head.iter()
+                    .flat_map(|head| head.leaves.iter())
+                    .filter(|leaf| history.contains(&leaf.meta.body_digest))
+                    .filter(|leaf| !comes_after(versions, **leaf, gone))
+                    .map(|leaf| leaf.sha.clone())
+                    .collect(),
+            ),
             None => base_of(&history, versions, head, base),
         };
+        if self.library {
+            // A move, a rename or an archive made elsewhere leaves the text
+            // as this page had it. It is not replaced by an edit made here
+            // that never saw it: the two are edits made at the same time.
+            let own = self.own_device();
+            let over = parent.or(base);
+            let page_space = named_space(page.space.as_deref());
+            merged.retain(|sha| {
+                let Some(leaf) = versions.iter().find(|version| &version.sha == sha) else {
+                    return true;
+                };
+                (leaf.meta.device.is_some() && leaf.meta.device == own)
+                    || ((leaf.page.title == page.title
+                        || over.is_some_and(|over| over.page.title == leaf.page.title))
+                        && (leaf.meta.archived == (page.status == "archived")
+                            || over.is_some_and(|over| over.meta.archived == leaf.meta.archived))
+                        && (named_space(leaf.space()) == page_space
+                            || over.is_some_and(|over| {
+                                named_space(over.space()) == named_space(leaf.space())
+                            })))
+            });
+        }
         let hosted_page = self.settings.hosted && !rulesync_team::is_master_page(&page.id);
         let stay = if hosted_page {
             let Some(stay) = db.shared_page_stay_token(page, &self.space).await? else {
@@ -4050,6 +4269,19 @@ impl Pass<'_> {
             parent = None;
             merged.clear();
         }
+        let locked = match parent {
+            Some(parent) => {
+                match self
+                    .take_merged_lock(page, parent, &merged, versions)
+                    .await?
+                {
+                    Some(locked) => locked,
+                    // Saved again during this pass: shared by the next one.
+                    None => return Ok(None),
+                }
+            }
+            None => page.review_required,
+        };
         let parent_sha = parent_sha.filter(|sha| {
             !hosted_page || base.is_some_and(|base| base.sha == *sha && base.meta.stay == stay)
         });
@@ -4105,9 +4337,9 @@ impl Pass<'_> {
                 },
                 None => self.author_of(page).await?,
             },
-            ts: edit_ts(&page.last_modified),
+            ts: ts.to_string(),
             archived: page.status == "archived",
-            locked: page.review_required,
+            locked,
             proposal: false,
             decides: None,
             device: self.own_device(),
@@ -4131,6 +4363,52 @@ impl Pass<'_> {
             }
         }
         self.write_as(&member, &page.id, text).await.map(Some)
+    }
+
+    /// The lock `page` is shared with, as an edit of `parent`. Someone who
+    /// only locked or unlocked it wrote a version with the text this page
+    /// had, so it counts as `merged` into this one: its lock is taken here
+    /// first, unless the lock was changed here too or `parent`'s own line
+    /// changed it back later than that version, made without it.
+    /// `None` when the page is no longer as `page`.
+    async fn take_merged_lock(
+        &self,
+        page: &Page,
+        parent: &PageVersion,
+        merged: &[String],
+        versions: &[PageVersion],
+    ) -> Result<Option<bool>, WenlanError> {
+        let here = page.review_required;
+        if here != parent.meta.locked {
+            return Ok(Some(here));
+        }
+        let last = lock_change(versions, parent);
+        let settled = |version: &PageVersion| {
+            last.is_some_and(|last| {
+                version::ts_key(&last.meta.ts) >= version::ts_key(&version.meta.ts)
+                    && !comes_after(versions, version, &last.sha)
+            })
+        };
+        let changed = versions.iter().filter(|version| {
+            merged.contains(&version.sha)
+                && !settled(version)
+                && locked_together(versions, version, parent) != here
+        });
+        for version in changed {
+            let taken = if self.settings.hosted {
+                self.member_writer().take_lock(page, version).await?
+            } else {
+                self.db.set_page_review_required(&page.id, !here).await?
+            };
+            if taken {
+                return Ok(Some(!here));
+            }
+            let now = self.reload(&page.id).await?;
+            if now.version != page.version || now.review_required != here {
+                return Ok(None);
+            }
+        }
+        Ok(Some(here))
     }
 
     /// Who wrote the page's current version here. On a team server, an edit
@@ -4463,8 +4741,8 @@ pub(crate) fn free_name(taken: &HashSet<String>, wanted: &str, who: &str) -> Str
 /// What becomes of an edit made here at the same time as the head, which
 /// won over it.
 enum Together {
-    /// Not two people's edits of the text (an AI tool's, an archive, a
-    /// move): the head is taken and the person told.
+    /// Not two people's edits of the text (an AI tool's, an archive): the
+    /// head is taken and the person told.
     Notice,
     /// Both edits, put together.
     Merged(Merged),
@@ -4478,21 +4756,82 @@ struct Merged {
     citations: Vec<crate::store::format::page::Citation>,
 }
 
-/// [`Together`] for `mine`, made here, and `winner`, the head.
-fn together(versions: &[PageVersion], mine: &PageVersion, winner: &PageVersion) -> Together {
+/// `winner` with what `mine` changed and it did not: the Space, and, when
+/// the head archives the page, both texts, so a restore brings back what was
+/// typed here. `None` when that is the head as it is.
+fn with_edit_here(
+    versions: &[PageVersion],
+    mine: &PageVersion,
+    winner: &PageVersion,
+    together: &Together,
+) -> Option<PageVersion> {
+    let mut kept = winner.clone();
+    let space = common_base(versions, mine, winner)
+        .and_then(|base| {
+            pick(
+                named_space(base.space()).unwrap_or(""),
+                named_space(mine.space()).unwrap_or(""),
+                named_space(winner.space()).unwrap_or(""),
+            )
+        })
+        .or(named_space(winner.space()))
+        .filter(|space| !space.is_empty());
+    if space != named_space(winner.space()) {
+        kept.page.other.shift_remove(version::SPACE_KEY);
+        if let Some(space) = space {
+            kept.page.other.insert(
+                serde_yaml::Value::String(version::SPACE_KEY.to_string()),
+                serde_yaml::Value::String(space.to_string()),
+            );
+        }
+    }
+    if let Together::Merged(merged) = together {
+        if winner.meta.archived {
+            kept.page.title = merged.title.clone();
+            kept.page.body = merged.body.clone();
+            kept.page.citations = merged.citations.clone();
+            kept.meta.body_digest = version::body_digest(&merged.body);
+        }
+    }
+    (&kept != winner).then_some(kept)
+}
+
+/// [`Together`] for `mine`, made here, and `winner`, the head. In the
+/// library a move or an archive on one side leaves the text of the other
+/// alone; so does a side that changed no text, whoever made it.
+fn together(
+    versions: &[PageVersion],
+    mine: &PageVersion,
+    winner: &PageVersion,
+    library: bool,
+) -> Together {
     use version::Versioned;
-    if !(mine.by_person() && winner.by_person())
-        || mine.meta.archived
-        || winner.meta.archived
-        || mine.space() != winner.space()
+    let people = mine.by_person() && winner.by_person();
+    if mine.meta.archived
+        || (!library && (!people || winner.meta.archived || mine.space() != winner.space()))
     {
         return Together::Notice;
     }
-    let Some(base) = common_base(versions, mine, winner) else {
-        return Together::Both;
+    let alike =
+        library && mine.page.title == winner.page.title && mine.page.body == winner.page.body;
+    let base = common_base(versions, mine, winner).or(alike.then_some(winner));
+    let Some(base) = base else {
+        return if people {
+            Together::Both
+        } else {
+            Together::Notice
+        };
     };
+    let same_text = |version: &PageVersion| {
+        version.page.title == base.page.title && version.page.body == base.page.body
+    };
+    if !people && !same_text(mine) && !same_text(winner) {
+        return Together::Notice;
+    }
     let title = match pick(&base.page.title, &mine.page.title, &winner.page.title) {
         Some(title) => title.to_string(),
+        // Only the titles differ: one page, with the head's.
+        None if mine.page.body == winner.page.body => winner.page.title.clone(),
         None => return Together::Both,
     };
     let Some(body) = merge::merge3(&base.page.body, &mine.page.body, &winner.page.body) else {
@@ -4516,6 +4855,40 @@ fn together(versions: &[PageVersion], mine: &PageVersion, winner: &PageVersion) 
     })
 }
 
+/// Whether the page is locked after `mine` and `winner`, made at the same
+/// time, are put together: as the side that locked or unlocked it since the
+/// version both come from left it. With no such version, a lock on either
+/// side stays.
+fn locked_together(versions: &[PageVersion], mine: &PageVersion, winner: &PageVersion) -> bool {
+    match common_base(versions, mine, winner) {
+        Some(base) if mine.meta.locked != base.meta.locked => mine.meta.locked,
+        Some(_) => winner.meta.locked,
+        None => mine.meta.locked || winner.meta.locked,
+    }
+}
+
+/// The version that last locked or unlocked the page on `head`'s line, or
+/// the one the line took that change from.
+fn lock_change<'a>(versions: &'a [PageVersion], head: &'a PageVersion) -> Option<&'a PageVersion> {
+    let mut at = head;
+    for _ in versions {
+        let sha = at.meta.parent.as_deref()?;
+        let before = versions.iter().find(|version| version.sha == sha)?;
+        at = if before.meta.locked == at.meta.locked {
+            before
+        } else {
+            let from = versions.iter().find(|version| {
+                at.meta.merged.contains(&version.sha) && version.meta.locked == at.meta.locked
+            });
+            match from {
+                Some(from) => from,
+                None => return Some(at),
+            }
+        };
+    }
+    None
+}
+
 /// One value two edits of `base` may each have changed.
 fn pick<'a>(base: &str, ours: &'a str, theirs: &'a str) -> Option<&'a str> {
     if ours == theirs || theirs == base {
@@ -4527,21 +4900,17 @@ fn pick<'a>(base: &str, ours: &'a str, theirs: &'a str) -> Option<&'a str> {
     }
 }
 
-/// The nearest version both `a` and `b` come from.
-fn common_base<'a>(
-    versions: &'a [PageVersion],
-    a: &'a PageVersion,
-    b: &'a PageVersion,
-) -> Option<&'a PageVersion> {
-    use version::Versioned;
-    let by_sha: HashMap<&str, &PageVersion> = versions
+/// The nearest version both `a` and `b` come from (one of the two when the
+/// other comes from it): no other such version comes after it.
+fn common_base<'a, T: version::Versioned>(versions: &'a [T], a: &'a T, b: &'a T) -> Option<&'a T> {
+    let by_sha: HashMap<&str, &T> = versions
         .iter()
-        .map(|version| (version.sha.as_str(), version))
+        .map(|version| (version.sha(), version))
         .collect();
-    let ancestors = |from: &'a PageVersion| -> Vec<&'a str> {
+    let line = |from: &'a T| -> Vec<&'a str> {
         let mut order: Vec<&'a str> = Vec::new();
         let mut seen: HashSet<&'a str> = HashSet::new();
-        let mut queue: std::collections::VecDeque<&'a str> = from.parents().into();
+        let mut queue = std::collections::VecDeque::from([from.sha()]);
         while let Some(sha) = queue.pop_front() {
             if !seen.insert(sha) {
                 continue;
@@ -4553,10 +4922,17 @@ fn common_base<'a>(
         }
         order
     };
-    let of_a: HashSet<&str> = ancestors(a).into_iter().collect();
-    ancestors(b)
+    let of_a: HashSet<&str> = line(a).into_iter().collect();
+    let mut common = line(b);
+    common.retain(|sha| of_a.contains(sha));
+    let earlier: HashSet<&str> = common
+        .iter()
+        .filter_map(|sha| by_sha.get(sha))
+        .flat_map(|version| version.parents())
+        .collect();
+    common
         .into_iter()
-        .find(|sha| of_a.contains(sha))
+        .find(|sha| !earlier.contains(sha))
         .and_then(|sha| by_sha.get(sha).copied())
 }
 

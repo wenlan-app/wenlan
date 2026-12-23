@@ -171,6 +171,7 @@ and wait for evidence that people need them.
 - **UX-TEAM-MEMBER-5** `shipped` A joined team page with no citations shows no Citations heading.
 - **UX-TEAM-MEMBER-6** `shipped` On a joined team's side, Home and Docs list that team's published pages (newest send first, with their Space or "Whole team", publisher and time), read-only, opening the team's copy; Docs never says "No pages yet" while the team has pages. Private and the hosted team show none of them; a browser, which has no side switch, shows every joined team's.
 - **UX-TEAM-MEMBER-7** `shipped` A view-only team member sees View only by the team name, readable Spaces without New, and no prompt to start writing; page info shows no broken time or sections the team cannot provide. Tests: `team.test.ts`, `TeamAccountMenu.test.tsx`, `SpacesOverview.creation.test.tsx`, `PagesOverview.test.tsx`, `PageDetail.team-member.test.tsx`.
+- **UX-TEAM-MEMBER-8** `shipped` When the team server no longer accepts a member's link (they were removed, or a new link was made), the team's pages, Settings › Team, `wenlan team status` and `wenlan team rules received` say the link stopped working and to ask the team's owner for a new one, with no Retry. Settings › Team names every joined team and offers to leave one that someone else owns. Tests: `joinedLibrary.test.tsx`, `TeamSection.test.tsx`, `team_cli.rs`.
 
 ## Handoff between AI sessions
 
@@ -370,6 +371,11 @@ and wait for evidence that people need them.
   your pages it only proposes a first sentence, which counts once you accept it.
   原文：「或著我們第一段全文就該是重點？」「這樣擷取第一段就不用重寫摘要」（2026-10-31 20:23–20:24）
   原文：讀的時候能選短或全文，是同一頁，不是兩份。「這些功能因為還不確定需求，可以用 Beta 啥的字眼」（2026-10-31）
+- **UX-SAVE-1** `shipped` The page editor saves by itself. When a save does
+  not go through, a notice stays in view above the text, says why, and saving
+  is tried again; it goes away once the text is saved. When the page changed
+  elsewhere, "Save mine" keeps your text and the other version stays in the
+  page's history. Tests: `pageAutosave.test.ts`, `PageDetail.test.tsx`.
 - **UX-VIEW-3** `shipped` The first screen is only for people; the details for
   AI are one collapsed section.
   原文：第一屏只有給人看的，給 AI 的細節是一個收起來的展開。
@@ -624,13 +630,13 @@ and wait for evidence that people need them.
   of what it replaces, and the old-memory pass files an old point into a
   shared Space only under the same rule. A note in a shared Space is never
   checked or changed from a conversation nothing ties to that Space. A
-  memory the store already has counts as kept: the store refuses a memory
-  that stands and starts the way the new one does, and the conversation then
-  counts as read (a shorter restatement of a longer memory is therefore not
-  stored, a known limit). One with the same words up to case and spacing, the
+  memory the store already has counts as kept: the store refuses only a
+  memory with the same whole text that stands in the same Space, and the
+  conversation then counts as read. One with the same words up to case and spacing, the
   same kind and the same Space is also linked to the conversation when
   nobody owns it. A memory another has replaced may be stated again (Friday,
-  Monday, Friday); a forgotten one still blocks, as before. A point the
+  Monday, Friday), a decision too; a night never writes a forgotten one again,
+  though the person or an AI tool may save it again. A point the
   store refuses for good (it counts characters, at least 10, so a short
   Chinese point is refused) is dropped and does not keep its conversation
   unread; a point whose Space is gone is kept personal instead. A memory the
@@ -667,7 +673,7 @@ and wait for evidence that people need them.
   `a_point_the_store_refuses_for_good_does_not_keep_its_conversation_unread`,
   `a_folder_mapped_to_another_space_is_not_backed_by_a_repository_named_like_the_team`,
   `ux_graph_7_a_working_memory_the_person_confirmed_is_never_tidied`,
-  `a_copy_check_does_not_count_a_replaced_memory`,
+  `only_the_same_standing_text_in_the_same_space_is_a_duplicate`,
   `the_daemons_store_decides_what_a_night_has_already_kept`,
   `a_refusal_that_will_not_change_is_dropped_and_a_missing_space_writes_personal`,
   `a_shared_space_reading_is_offered_no_unkept_map_points`,
@@ -873,7 +879,9 @@ and wait for evidence that people need them.
   (a change that takes out the person's lines with nothing in their place:
   a line counts as reworded, and goes on, only when it sits in a diff hunk
   with exactly one line out and one in, so ten lines replaced by ten others
-  wait with "it would take out 10 of the person's lines"; a line with hidden
+  wait with "it would take out 10 of the person's lines"; lines Wenlan added
+  from pages wait too, because one can hold words the person told a tool, but
+  the reply calls them "lines Wenlan added from pages"; a line with hidden
   characters, also at a line's edge, a change that would replace newer lines, a text
   the person undid or declined before, a tool's file that needs review first,
   a restore, an edit to page rules, a team's copies); a reworded line shows what it was
@@ -1121,7 +1129,11 @@ and wait for evidence that people need them.
   says which section of it matched best, so the AI tool can read that part
   first. When the lookup finds a memory that a page is built from, that page
   comes along too, after the real page hits and under the same Space and
-  permission rules.
+  permission rules. `wenlan recall` in the person's own terminal finds
+  pages too, with no tool name needed; an AI tool that names itself or its
+  session keeps its own permission. (Qi-Xuan's choice, 2026-12-23.) Tests
+  `ux_find_7_the_persons_own_lookup_reads_pages` and
+  `ux_find_7_recall_asks_as_the_person_unless_a_tool_is_named`.
   原文：「所以我們切段的，不是也會在向量用上？這樣可以不只找頁，一次也能先找到段？」（2026-11-22 01:30Z）「那繼續」（2026-11-22 02:31Z）
 - **UX-FIND-8** `shipped` In the browser, every page, memory, skill and rule,
   and the Activity screen, has an address that opens it directly: `#/page/ID`,
@@ -2906,8 +2918,14 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   where they wrote it. Copies sent only by Wenlan are removed. Bringing
   in the setup again reads the retained rules from the tool files.
   Restore leaves a file in place with a reason if it cannot separate the
-  original text and later edits safely, including a rewrite of an original
-  rule. The backup stays available for review.
+  original text and later edits safely, and then puts no other file back
+  either. The backup stays available for review.
+  A rule file where the person changed or removed a line from before Wenlan
+  stays as it is while every other file goes back. Restore names it, shows its
+  saved original and keeps a copy of that original. Bringing in the setup again
+  reads that tool's rules from the file. When Wenlan also holds newer rules for
+  that tool, Bring in is refused until the person settles the two, and the app
+  and the terminal show that reason.
   Restore keeps the backup when an unreviewed spelling differs at any point
   in the path or when a needed parent disappeared outside an approved change.
   On Windows, restore keeps the backup when it cannot verify its recorded owner
@@ -2916,8 +2934,11 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   原文：「我希望能把現有電腦上的一套改成用 wenlan 這套，目標就是減少摩擦和增加開發體驗，包含技能等等這些」（2026-11-20 08:11Z）。英譯待 Qi-Xuan 確認："I want to switch the setup on my current computer to Wenlan's system to reduce friction and improve the development experience, including skills."
   Tests `ux_skill_15_rulesync_adopt_and_restore_exact_bytes_and_links`, `codex_delivery_reports_its_link_and_managed_state`, `personal_rules_dry_run_labels_skill_sources`, `adopted_skill_updates_share_the_registry_check_without_applying`, `personal_rules_dry_run_previews_the_generated_codex_header_change`, `adoption_replaces_the_codex_header_and_restore_keeps_the_script`, `personal_rules_dry_run_leaves_an_oversized_skill_unmanaged`, `personal_rules_dry_run_names_git_destinations_and_plans_codex_link_replacement`, `rulesync_share_writes_codex_and_cursor_skills_at_their_native_paths`, `rulesync_more_personal_targets_round_trip_with_pinned_binary`, `rulesync_adds_cursor_to_the_existing_adoption_and_restores_every_tool`, `cursor_body_edits_are_promoted_but_header_edits_are_refused` and `cursor_legacy_file_migration_requires_receipt_equality`.
   Tests `rulesync_restore_keeps_accepted_tool_only_lines_in_byte_order`,
-  `rulesync_restore_blocks_a_settled_rewrite_of_an_original_rule`,
+  `rulesync_restore_leaves_a_settled_rewrite_of_an_original_rule`,
+  `rulesync_restore_leaves_a_rewritten_shared_rule_without_an_original`,
+  `rulesync_restore_leaves_a_file_and_bringing_in_takes_only_the_team_part`,
   `rulesync_restore_then_adopt_keeps_the_rule_tool_only`,
+  `a_rule_saved_after_restore_never_replaces_a_file_restore_left`,
   `rulesync_restore_rechecks_rule_additions_on_retry`, and
   `rulesync_restore_keeps_a_shared_addition_only_in_its_donor`.
 
@@ -3313,7 +3334,12 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   Skip applies to that release, and Update is UX-SKILL-41.
 - **UX-SKILL-22** `shipped` Bring in appears before adoption and opens the
   daemon’s plan with affected tools, counts, reasons for skipped items,
-  and settings changes. For each referenced rule file Wenlan finds, the preview
+  and settings changes. On the Rules page it is there from the start, also
+  while tool sync is still off: only the person’s yes to that plan turns tool
+  sync on, and a refused one leaves it off. A first one that stops partway keeps
+  it on, so Restore can put the files back. While its button is
+  grey, a line says what Wenlan is doing.
+  原文：選擇卡「Yes, show it straight away」（2026-12-22 17:08Z，問：規則頁一開始就放「搬進來」，按下預覽的確認才打開規則）。 For each referenced rule file Wenlan finds, the preview
   names the file and says it will stay in place after import. Approval binds
   the entire plan. Restore asks again and says later edits stay for review.
 - **UX-SKILL-23** `shipped` Rules setup renders daemon messages from

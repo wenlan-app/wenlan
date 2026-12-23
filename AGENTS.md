@@ -259,14 +259,18 @@ changes. The maintainer judges the result on the live dev build, not by reading 
 PR. Product direction, new features, and big design changes are decided by the
 maintainer before work starts (a sketch first, then the maintainer's OK); without
 that OK, do not build or enqueue them. Only these wait for the maintainer's explicit
-yes at merge: the Release PR, deleting the maintainer's data, login/auth/security
-changes, and anything posted outside the project. The `Maintainer gate` check decides
+yes at merge: the Release PR, deleting the maintainer's data, security changes
+(saved keys, sign-in, team access), and anything posted outside the project. The `Maintainer gate` check decides
 this from `.github/maintainer-gate.txt`, not from judgment: red means wait. The
 independent reviewer adds the `needs-maintainer` label when a PR changes direction or
 adds an unapproved feature; only after the maintainer's yes does the agent add
 `maintainer-ok`. Never edit the rule file to get a PR through. Keep PRs small; split one that still has findings after 2 review rounds. Put half-done
 features behind a switch that is off by default. When the maintainer reports a
 merged change as wrong, revert it or fix forward the same day.
+
+Before enqueueing, run `gh api repos/wenlan-app/wenlan/labels/merge-hold --jq .description`.
+"Held until <time>", not yet passed: a release is going out; enqueue after, unless the
+release thread named your PR. If reads keep failing, enqueue and say so.
 
 PRs land on `main` only through the merge queue (`gh pr merge <number>` enqueues), so
 never update a branch and rerun CI by hand to land it. Queue the Release PR alone and

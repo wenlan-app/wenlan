@@ -428,11 +428,7 @@ fn edit_toml(item: &mut Item, path: &[Part<'_>], value: toml_edit::Value) -> Res
                         bail!("expected a TOML table");
                     };
                     let child_table = child.as_table_mut().context("expected a table")?;
-                    let mut replacement = replacement.into_table();
-                    replacement.set_position(child_table.position().unwrap_or_default());
-                    *replacement.decor_mut() = child_table.decor().clone();
-                    *child_table = replacement;
-                    return Ok(());
+                    return replace_table(child_table, &replacement);
                 }
                 return edit_toml(child, rest, value);
             }
@@ -532,7 +528,8 @@ impl Node {
         depth: usize,
     ) -> Result<Option<JsonInsertion>> {
         let Some((first, rest)) = path.split_first() else {
-            bytes.splice(self.span.clone(), serde_json::to_vec(&value)?);
+            let next = replace_json(&bytes[self.span.clone()], value)?;
+            bytes.splice(self.span.clone(), next);
             return Ok(None);
         };
         let (last, mut addition) = match (first, &self.items) {
@@ -580,6 +577,155 @@ impl Node {
             comma,
         }))
     }
+}
+
+/// One JSON value's text changed to `value`. An object that holds comments is
+/// changed member by member, so its comments stay; a comment right before a
+/// member that goes away goes with it.
+fn replace_json(old: &[u8], value: Value) -> Result<Vec<u8>> {
+    let Items::Object(members) = json_tree(old)?.items else {
+        return Ok(serde_json::to_vec(&value)?);
+    };
+    let Value::Object(value) = value else {
+        return Ok(serde_json::to_vec(&value)?);
+    };
+    if !has_json_comment(old) {
+        return Ok(serde_json::to_vec(&Value::Object(value))?);
+    }
+    let mut next = old.to_vec();
+    for (name, _) in &members {
+        if !value.contains_key(name) {
+            let tree = json_tree(&next)?;
+            let Items::Object(left) = &tree.items else {
+                bail!("expected a settings object");
+            };
+            let index = left
+                .iter()
+                .position(|(key, _)| key == name)
+                .context("the settings entry is missing")?;
+            let mut scanner = Scanner {
+                bytes: &next,
+                at: left[index].1.span.end,
+            };
+            scanner.layout()?;
+            let followed = scanner.peek() == b',';
+            let after = scanner.at + usize::from(followed);
+            let Some(before) = index.checked_sub(1) else {
+                next.drain(1..after);
+                continue;
+            };
+            scanner.at = left[before].1.span.end;
+            scanner.layout()?;
+            let comma = scanner.at;
+            scanner.at += 1;
+            scanner.layout()?;
+            // A comment on the previous member's own line stays with it.
+            let line = own_line(&next[comma + 1..scanner.at]);
+            let end = if followed {
+                after
+            } else {
+                left[index].1.span.end
+            };
+            // Its line break stays too unless one follows, so a `//` comment
+            // never swallows what comes next.
+            let rest = next[end..].iter().find(|byte| !b" \t\r".contains(byte));
+            let mut kept = comma + 1 + line;
+            if line > 0 && next[kept] == b'\n' && rest != Some(&b'\n') {
+                kept += 1;
+            }
+            next.drain(kept..end);
+            if !followed {
+                next.remove(comma);
+            }
+        }
+    }
+    for (name, wanted) in value {
+        let tree = json_tree(&next)?;
+        let path = [Part::Key(&name)];
+        let current = tree
+            .node_at(&path)
+            .map(|node| parse_jsonc_value(&next[node.span.clone()]))
+            .transpose()?;
+        if current.as_ref() != Some(&wanted) {
+            tree.edit(&mut next, &path, wanted, 0)?;
+        }
+    }
+    Ok(next)
+}
+
+/// How much of the spacing and comments after a comma is on the comma's line.
+/// All of it when a comment there goes on to the next line.
+fn own_line(layout: &[u8]) -> usize {
+    let Some(end) = layout.iter().position(|byte| *byte == b'\n') else {
+        return 0;
+    };
+    let line = layout[..end].trim_ascii();
+    if line.is_empty() {
+        0
+    } else if line.starts_with(b"//") || line.ends_with(b"*/") {
+        end
+    } else {
+        layout.len()
+    }
+}
+
+fn has_json_comment(bytes: &[u8]) -> bool {
+    let mut at = 0;
+    while at < bytes.len() {
+        match bytes[at] {
+            b'"' => {
+                let mut scanner = Scanner { bytes, at };
+                match scanner.string() {
+                    Ok(text) => at = text.end,
+                    Err(_) => return false,
+                }
+            }
+            b'/' => return true,
+            _ => at += 1,
+        }
+    }
+    false
+}
+
+/// Changes a table to `new` key by key, so the comments on what stays are kept.
+/// A sub-table becomes a one-line table: an entry is one unbroken piece of text.
+fn replace_table(old: &mut dyn toml_edit::TableLike, new: &toml_edit::InlineTable) -> Result<()> {
+    let gone: Vec<_> = old
+        .iter()
+        .map(|(key, _)| key.to_owned())
+        .filter(|key| !new.contains_key(key))
+        .collect();
+    for key in gone {
+        old.remove(&key);
+    }
+    for (key, value) in new.iter() {
+        let Some(item) = old.get_mut(key) else {
+            old.insert(key, Item::Value(value.clone()));
+            continue;
+        };
+        let same = |item: &Item| {
+            let mut one = toml_edit::Table::new();
+            one.insert("entry", item.clone());
+            toml::from_str::<toml::Value>(&one.to_string()).ok()
+        };
+        let wanted = Item::Value(value.clone());
+        if item.is_value() && same(item).is_some_and(|current| Some(current) == same(&wanted)) {
+            continue;
+        }
+        match value {
+            toml_edit::Value::InlineTable(value) if item.is_inline_table() => {
+                let table = item.as_table_like_mut().context("expected a table")?;
+                replace_table(table, value)?;
+            }
+            _ if item.is_value() => edit_toml(item, &[], value.clone())?,
+            _ => {
+                // Its header's own spacing does not fit a one-line table.
+                old.remove(key);
+                old.insert(key, wanted);
+            }
+        }
+    }
+    Ok(())
 }
 
 fn nested(path: &[Part<'_>], value: Value) -> Result<Value> {

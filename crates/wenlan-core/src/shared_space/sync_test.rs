@@ -377,7 +377,7 @@ async fn a_page_reaches_the_other_member_and_three_edits_catch_up_in_one_sync() 
             b.member_id()
         };
         assert!(
-            relative.starts_with(&format!("members/{author}/pages/{id}/")),
+            Path::new(&relative).starts_with(format!("members/{author}/pages/{id}")),
             "{relative}"
         );
     }
@@ -1882,11 +1882,20 @@ async fn a_library_folder_is_not_a_space_folder_and_titles_clash_only_within_a_s
         .unwrap();
     assert_eq!(b.page(&a_plan_wedding).await.unwrap().title, "Plan");
     assert_eq!(b.page(&b_plan_other).await.unwrap().title, "Plan");
-    assert_eq!(
-        b.page(&a_plan_private).await.unwrap().title,
-        "Budget (Lucian)"
-    );
-    assert_eq!(b.page(&b_budget_same).await.unwrap().title, "Budget");
+    // The page with the larger id gets the name, on both computers, once.
+    lib_settle(&a, &b, folder.path()).await;
+    let (kept, renamed) = if a_plan_private < b_budget_same {
+        (&a_plan_private, &b_budget_same)
+    } else {
+        (&b_budget_same, &a_plan_private)
+    };
+    for computer in [&a, &b] {
+        assert_eq!(computer.page(kept).await.unwrap().title, "Budget");
+        assert_eq!(
+            computer.page(renamed).await.unwrap().title,
+            "Budget (Lucian)"
+        );
+    }
 }
 
 // ===== Layout, computers, the main computer and its jobs =====
@@ -2255,13 +2264,18 @@ async fn pages_archived_long_ago_do_not_hide_a_pass_that_archives_most_pages_in_
 impl Member {
     /// A memory saved the way a capture is stored.
     async fn save_memory(&self, id: &str, text: &str, space: Option<&str>) {
+        self.save_memory_ago(id, text, space, 0).await;
+    }
+
+    /// [`Self::save_memory`], `seconds` ago.
+    async fn save_memory_ago(&self, id: &str, text: &str, space: Option<&str>, seconds: i64) {
         self.db
             .upsert_documents(vec![crate::sources::RawDocument {
                 source: "memory".to_string(),
                 source_id: id.to_string(),
                 title: text.chars().take(30).collect(),
                 content: text.to_string(),
-                last_modified: chrono::Utc::now().timestamp(),
+                last_modified: chrono::Utc::now().timestamp() - seconds,
                 memory_type: Some("fact".to_string()),
                 space: space.map(str::to_string),
                 source_agent: Some("claude-code".to_string()),
@@ -2269,6 +2283,25 @@ impl Member {
             }])
             .await
             .unwrap();
+    }
+
+    async fn set_mode(&self, id: &str, mode: &str) {
+        self.db
+            .execute_batch_for_test(&format!(
+                "UPDATE memories SET supersede_mode = '{mode}' WHERE source_id = '{id}'"
+            ))
+            .await;
+    }
+
+    /// The memories a person sees in the list.
+    async fn listed_memories(&self) -> Vec<String> {
+        self.db
+            .list_memories(None, None, None, None, 100)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|memory| memory.source_id)
+            .collect()
     }
 
     async fn memory_text(&self, id: &str) -> Option<String> {
@@ -2300,7 +2333,7 @@ fn memory_files(folder: &Path) -> Vec<PathBuf> {
     folder_files(folder)
         .into_iter()
         .map(|(path, _)| path)
-        .filter(|path| path.to_string_lossy().contains("/memories/"))
+        .filter(|path| path.components().any(|part| part.as_os_str() == "memories"))
         .collect()
 }
 
@@ -2322,8 +2355,9 @@ async fn a_memory_reaches_the_other_computer_with_its_id_and_is_queued_to_be_fou
     assert_eq!(files.len(), 1);
     assert!(files[0].to_string_lossy().ends_with(".wlv"));
     assert!(files[0]
-        .to_string_lossy()
-        .contains(&format!("{}/memories/mem_otters/", a.library_member_id())));
+        .parent()
+        .unwrap()
+        .ends_with(format!("{}/memories/mem_otters", a.library_member_id())));
 
     let got = b
         .lib_sync(chosen.path(), Some(&a.library_member_id()))
@@ -3003,6 +3037,67 @@ async fn a_lock_set_on_one_side_reaches_the_other_and_so_does_the_unlock() {
 }
 
 #[tokio::test]
+async fn a_lock_changed_while_someone_else_edits_is_kept_on_both_sides() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().to_path_buf();
+    let a = Member::new("Qi-Xuan").await;
+    let b = Member::new("Ana").await;
+    let id = a
+        .write("Menu", "Fish or pasta.", SPACE.to_string().into())
+        .await;
+    settle(&a, &b, &folder).await;
+
+    // A locks, then unlocks the page while B edits the text, twice over:
+    // B's edit is shared after A's lock is in the folder, and before.
+    for (locked, a_first, text) in [
+        (true, true, "Fish, pasta or soup."),
+        (false, true, "Soup."),
+        (true, false, "Soup or salad."),
+        (false, false, "Salad."),
+    ] {
+        a.db.set_page_review_required(&id, locked).await.unwrap();
+        tick().await;
+        b.edit(&id, text).await;
+        if a_first {
+            a.sync(&folder).await;
+        }
+        b.sync(&folder).await;
+        settle(&a, &b, &folder).await;
+        for member in [&a, &b] {
+            assert_eq!(member.content(&id).await, text);
+            let kept = member.page(&id).await.unwrap().review_required;
+            assert_eq!(kept, locked, "{text}");
+        }
+    }
+
+    // B saves twice before A's next pass.
+    b.edit(&id, "Salad or soup.").await;
+    b.sync(&folder).await;
+    b.edit(&id, "Salad, soup or fish.").await;
+    a.db.set_page_review_required(&id, true).await.unwrap();
+    a.sync(&folder).await;
+    b.sync(&folder).await;
+    settle(&a, &b, &folder).await;
+    for member in [&a, &b] {
+        assert_eq!(member.content(&id).await, "Salad, soup or fish.");
+        assert!(member.page(&id).await.unwrap().review_required);
+    }
+
+    // B, who has the lock, edits and then unlocks. A's own edit under the
+    // lock, made before, does not lock the page again.
+    a.edit(&id, "Salad, soup or fish. Bread.").await;
+    tick().await;
+    b.edit(&id, "Salad, soup or fish. Wine.").await;
+    b.sync(&folder).await;
+    b.db.set_page_review_required(&id, false).await.unwrap();
+    b.sync(&folder).await;
+    settle(&a, &b, &folder).await;
+    for member in [&a, &b] {
+        assert!(!member.page(&id).await.unwrap().review_required);
+    }
+}
+
+#[tokio::test]
 async fn a_verified_deletion_identity_archives_the_matching_local_page() {
     let member = Member::new("Mina").await;
     let id = member
@@ -3058,6 +3153,92 @@ async fn ai_proposes(member: &Member, id: &str, content: &str) -> String {
 }
 
 #[tokio::test]
+async fn an_unlock_is_not_undone_by_an_older_edit_that_lost() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path().to_path_buf();
+    let a = Member::new("Qi-Xuan").await;
+    let b = Member::new("Ana").await;
+    let id = a
+        .write("Menu", "Fish or pasta.", SPACE.to_string().into())
+        .await;
+    settle(&a, &b, &folder).await;
+
+    // Both lock the page and change the same line; Ana's edit is the head.
+    a.edit(&id, "Fish or soup.").await;
+    a.db.set_page_review_required(&id, true).await.unwrap();
+    tick().await;
+    b.edit(&id, "Fish or salad.").await;
+    b.db.set_page_review_required(&id, true).await.unwrap();
+    a.sync(&folder).await;
+    b.sync(&folder).await;
+    a.sync(&folder).await;
+    assert_eq!(a.content(&id).await, "Fish or salad.");
+
+    b.db.set_page_review_required(&id, false).await.unwrap();
+    b.sync(&folder).await;
+    a.sync(&folder).await;
+    a.edit(&id, "Fish, salad or bread.").await;
+    settle(&a, &b, &folder).await;
+    for member in [&a, &b] {
+        assert_eq!(member.content(&id).await, "Fish, salad or bread.");
+        assert!(!member.page(&id).await.unwrap().review_required);
+    }
+
+    // Ana's edit takes a lock along, and her next one the unlock.
+    a.db.set_page_review_required(&id, true).await.unwrap();
+    a.sync(&folder).await;
+    tick().await;
+    b.edit(&id, "Fish or bread.").await;
+    b.sync(&folder).await;
+    assert!(b.page(&id).await.unwrap().review_required);
+    a.db.set_page_review_required(&id, false).await.unwrap();
+    a.sync(&folder).await;
+    b.edit(&id, "Bread.").await;
+    b.sync(&folder).await;
+    settle(&a, &b, &folder).await;
+    for member in [&a, &b] {
+        assert_eq!(member.content(&id).await, "Bread.");
+        assert!(!member.page(&id).await.unwrap().review_required);
+    }
+}
+
+#[tokio::test]
+async fn a_lock_changed_while_the_other_computer_edits_is_kept_in_the_library() {
+    let folder = tempfile::tempdir().unwrap();
+    let folder = folder.path();
+    let (a, b) = library_pair(folder).await;
+    let me = a.library_member_id();
+    a.db.create_space("Travel", None, false).await.unwrap();
+    let id = a
+        .write("Menu", "Fish or pasta.", SPACE.to_string().into())
+        .await;
+    lib_settle(&a, &b, folder).await;
+
+    for (locked, a_first, space, text) in [
+        (true, true, "Travel", "Fish, pasta or soup."),
+        (false, true, SPACE, "Soup."),
+        (true, false, "Travel", "Soup or salad."),
+        (false, false, SPACE, "Salad."),
+    ] {
+        a.db.set_page_review_required(&id, locked).await.unwrap();
+        a.move_to(&id, Some(space)).await;
+        tick().await;
+        b.edit(&id, text).await;
+        if a_first {
+            a.lib_sync(folder, None).await.unwrap();
+        }
+        b.lib_sync(folder, Some(&me)).await.unwrap();
+        lib_settle(&a, &b, folder).await;
+        for member in [&a, &b] {
+            assert_eq!(member.content(&id).await, text);
+            assert_eq!(member.space_of(&id).await.as_deref(), Some(space));
+            let kept = member.page(&id).await.unwrap().review_required;
+            assert_eq!(kept, locked, "{text}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn an_ai_change_on_a_locked_page_waits_for_every_member_and_one_decision_closes_it() {
     let folder = tempfile::tempdir().unwrap();
     let folder = folder.path().to_path_buf();
@@ -3104,6 +3285,11 @@ async fn an_ai_change_on_a_locked_page_waits_for_every_member_and_one_decision_c
     crate::post_write::dismiss_pending_revision(&a.db, &card, "wenlan-app")
         .await
         .unwrap();
+    a.sync(&folder).await;
+    assert!(
+        open_cards(&a).await.is_empty(),
+        "an answered card is not asked again"
+    );
     settle(&a, &b, &folder).await;
     assert!(open_cards(&b).await.is_empty());
     assert!(walk(&folder).contains("decision: rejected"));
@@ -3337,4 +3523,288 @@ async fn ux_skill_9_a_how_i_work_page_stays_with_its_person() {
     let kept = a.page(&rules).await.unwrap();
     assert_eq!(kept.status, "active");
     assert_eq!(kept.content, "- [rule] Discuss the approach first.");
+}
+
+// ===== Two computers of one person, one of them offline for a while =====
+
+#[tokio::test]
+async fn the_later_memory_edit_wins_and_the_other_stays_in_its_history() {
+    let chosen = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(chosen.path()).await;
+    let id = "mem_dentist";
+    a.save_memory_ago(id, "The dentist is on MONDAY.", None, 300)
+        .await;
+    lib_settle(&a, &b, chosen.path()).await;
+
+    // B edits offline; A edits later and syncs first.
+    b.save_memory_ago(id, "The dentist is on TUESDAY.", None, 200)
+        .await;
+    a.save_memory_ago(id, "The dentist is on FRIDAY.", None, 100)
+        .await;
+    a.lib_sync(chosen.path(), None).await.unwrap();
+    let me = a.library_member_id();
+    b.lib_sync(chosen.path(), Some(&me)).await.unwrap();
+    let got = b.lib_sync(chosen.path(), Some(&me)).await.unwrap();
+    assert_eq!(got.conflicts, 1, "{got:?}");
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        assert_eq!(
+            computer.memory_text(id).await.as_deref(),
+            Some("The dentist is on FRIDAY.")
+        );
+        let history: Vec<String> = computer
+            .db
+            .get_version_chain(id)
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|item| item.content)
+            .collect();
+        assert_eq!(
+            history,
+            ["The dentist is on TUESDAY.", "The dentist is on FRIDAY."]
+        );
+    }
+
+    // Forgetting and restoring it covers the earlier text, which is never
+    // shown on its own, also when the memory is a decision.
+    let earlier = a.db.get_version_chain(id).await.unwrap()[0]
+        .source_id
+        .clone();
+    for computer in [&a, &b] {
+        computer.set_mode(id, "archive").await;
+        assert_eq!(computer.listed_memories().await, [id]);
+        computer.set_mode(id, "hide").await;
+    }
+    a.db.forget_memory(id, "person", "test").await.unwrap();
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        assert!(computer.listed_memories().await.is_empty());
+        assert_eq!(computer.memory_rows(&earlier).await, (1, true));
+    }
+    a.db.restore_forgotten_memory(id, "person").await.unwrap();
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        assert_eq!(computer.listed_memories().await, [id]);
+        assert_eq!(computer.memory_rows(&earlier).await, (1, false));
+    }
+
+    // A pin and an edit of the text made at the same time both stay.
+    b.save_memory_ago(id, "The dentist is on SUNDAY.", None, 0)
+        .await;
+    a.db.pin_memory(id).await.unwrap();
+    b.lib_sync(chosen.path(), Some(&me)).await.unwrap();
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        let memory = computer.db.get_memory_detail(id).await.unwrap().unwrap();
+        assert_eq!(memory.content, "The dentist is on SUNDAY.");
+        assert!(memory.pinned, "the pin stays");
+    }
+}
+
+#[tokio::test]
+async fn text_typed_offline_stays_when_the_other_computer_moves_or_deletes_the_page() {
+    let chosen = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(chosen.path()).await;
+    let moved = a.write("Plan", "May.", SPACE.to_string().into()).await;
+    let deleted = a.write("Menu", "Fish.", SPACE.to_string().into()).await;
+    lib_settle(&a, &b, chosen.path()).await;
+
+    b.edit(&moved, "May.\n\nTyped offline.").await;
+    b.edit(&deleted, "Fish.\n\nTyped offline.").await;
+    tick().await;
+    a.move_to(&moved, Some("Private")).await;
+    a.archive(&deleted).await;
+    a.lib_sync(chosen.path(), None).await.unwrap();
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        assert_eq!(computer.content(&moved).await, "May.\n\nTyped offline.");
+        assert_eq!(computer.space_of(&moved).await.as_deref(), Some("Private"));
+        assert_eq!(computer.page(&deleted).await.unwrap().status, "archived");
+    }
+    a.restore(&deleted).await;
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        assert_eq!(computer.content(&deleted).await, "Fish.\n\nTyped offline.");
+        assert_eq!(computer.page(&deleted).await.unwrap().status, "active");
+    }
+}
+
+#[tokio::test]
+async fn a_space_rename_stays_for_a_page_edited_offline() {
+    let chosen = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(chosen.path()).await;
+    let id = a.write("Menu", "Fish.", SPACE.to_string().into()).await;
+    lib_settle(&a, &b, chosen.path()).await;
+
+    a.db.update_space(SPACE, "Hochzeit", None).await.unwrap();
+    tick().await;
+    b.edit(&id, "Fish and rice.").await;
+    b.lib_sync(chosen.path(), Some(&a.library_member_id()))
+        .await
+        .unwrap();
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        assert_eq!(computer.space_of(&id).await.as_deref(), Some("Hochzeit"));
+        assert_eq!(computer.content(&id).await, "Fish and rice.");
+    }
+    assert!(
+        a.db.get_space(SPACE).await.unwrap().is_none(),
+        "the old name is not made again where the Space was renamed"
+    );
+}
+
+#[tokio::test]
+async fn a_memory_forgotten_while_syncing_to_another_folder_is_forgotten_on_both() {
+    let chosen = tempfile::tempdir().unwrap();
+    let other = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(chosen.path()).await;
+    let me = a.library_member_id();
+    a.save_memory("mem_tea", "Mara drinks green tea.", None)
+        .await;
+    lib_settle(&a, &b, chosen.path()).await;
+
+    assert!(leave_at(&a.settings(), &library()).unwrap());
+    a.lib_sync(other.path(), None).await.unwrap();
+    a.db.forget_memory("mem_tea", "person", "test")
+        .await
+        .unwrap();
+    assert!(leave_at(&a.settings(), &library()).unwrap());
+    a.lib_sync(chosen.path(), Some(&me)).await.unwrap();
+    lib_settle(&a, &b, chosen.path()).await;
+    assert_eq!(b.memory_rows("mem_tea").await, (1, true));
+    assert_eq!(a.memory_rows("mem_tea").await, (1, true));
+}
+
+#[tokio::test]
+async fn a_version_file_lost_from_the_folder_is_written_again() {
+    let chosen = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(chosen.path()).await;
+    let id = a.write("Menu", "Fish.", SPACE.to_string().into()).await;
+    a.save_memory_ago("mem_tea", "Mara drinks green tea.", None, 100)
+        .await;
+    a.lib_sync(chosen.path(), None).await.unwrap();
+    remove_version_with(chosen.path(), "Fish.");
+    remove_version_with(chosen.path(), "green tea");
+
+    lib_settle(&a, &b, chosen.path()).await;
+    assert_eq!(b.content(&id).await, "Fish.");
+    assert!(b.memory_text("mem_tea").await.is_some());
+
+    // An older version still there is not taken over the lost one.
+    a.save_memory_ago("mem_tea", "Mara drinks black tea.", None, 50)
+        .await;
+    a.lib_sync(chosen.path(), None).await.unwrap();
+    remove_version_with(chosen.path(), "black tea");
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        assert_eq!(
+            computer.memory_text("mem_tea").await.as_deref(),
+            Some("Mara drinks black tea.")
+        );
+    }
+    // The other computer writes them again with the time they were made.
+    let me = a.library_member_id();
+    let times = |folder: &Path| {
+        let mut lines: Vec<String> = folder_files(folder)
+            .into_iter()
+            .filter_map(|(path, _)| std::fs::read_to_string(path).ok())
+            .filter(|text| text.contains("black tea") || text.contains("Fish."))
+            .flat_map(|text| {
+                text.lines()
+                    .filter(|line| line.trim_start().starts_with("ts:"))
+                    .map(str::to_string)
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        lines.sort();
+        lines.dedup();
+        lines
+    };
+    let before = times(chosen.path());
+    for (path, bytes) in folder_files(chosen.path()) {
+        let text = String::from_utf8_lossy(&bytes);
+        if text.contains("black tea") || text.contains("Fish.") {
+            std::fs::remove_file(path).unwrap();
+        }
+    }
+    tick().await;
+    b.lib_sync(chosen.path(), Some(&me)).await.unwrap();
+    let after = times(chosen.path());
+    assert_eq!(after.len(), 2, "the page and the memory");
+    assert!(after.iter().all(|ts| before.contains(ts)));
+}
+
+#[tokio::test]
+async fn an_archived_page_does_not_rename_the_page_in_use_with_its_title() {
+    let chosen = tempfile::tempdir().unwrap();
+    let (a, b) = library_pair(chosen.path()).await;
+    let on_a = a.write("Menu", "Fish.", SPACE.to_string().into()).await;
+    let on_b = b.write("Menu", "Rice.", SPACE.to_string().into()).await;
+    // The page with the smaller id is the archived one.
+    let (archived, active) = if on_a < on_b {
+        a.archive(&on_a).await;
+        (on_a, on_b)
+    } else {
+        b.archive(&on_b).await;
+        (on_b, on_a)
+    };
+    lib_settle(&a, &b, chosen.path()).await;
+    for computer in [&a, &b] {
+        assert_eq!(computer.page(&active).await.unwrap().title, "Menu");
+        assert_eq!(computer.page(&archived).await.unwrap().status, "archived");
+    }
+}
+
+#[tokio::test]
+async fn edits_on_three_computers_keep_one_page_and_every_memory_text() {
+    let chosen = tempfile::tempdir().unwrap();
+    let folder = chosen.path();
+    let (a, b) = library_pair(folder).await;
+    let me = a.library_member_id();
+    let c = Member::new("Third").await;
+    let settle = async || {
+        for _ in 0..6 {
+            a.lib_sync(folder, None).await.unwrap();
+            b.lib_sync(folder, Some(&me)).await.unwrap();
+            c.lib_sync(folder, Some(&me)).await.unwrap();
+        }
+    };
+    let page = a.write("Menu", "Fish.", SPACE.to_string().into()).await;
+    a.save_memory_ago("mem_dentist", "MONDAY", None, 400).await;
+    settle().await;
+
+    // All three rename the page and edit the memory before any of them syncs.
+    for (computer, title, day, ago) in [
+        (&b, "Lunch", "TUESDAY", 300),
+        (&c, "Dinner", "WEDNESDAY", 200),
+        (&a, "Supper", "FRIDAY", 100),
+    ] {
+        computer.rename(&page, title).await;
+        computer
+            .save_memory_ago("mem_dentist", day, None, ago)
+            .await;
+        tick().await;
+    }
+    settle().await;
+    for computer in [&a, &b, &c] {
+        let pages = computer
+            .db
+            .list_pages_by_space("active", Some(SPACE), 100, 0)
+            .await
+            .unwrap();
+        assert_eq!(pages.len(), 1, "one page, not one per title");
+        assert_eq!(pages[0].title, "Supper");
+        let mut texts: Vec<String> = computer
+            .db
+            .get_version_chain("mem_dentist")
+            .await
+            .unwrap()
+            .into_iter()
+            .map(|item| item.content)
+            .collect();
+        assert_eq!(texts.pop().as_deref(), Some("FRIDAY"));
+        texts.sort();
+        assert_eq!(texts, ["TUESDAY", "WEDNESDAY"]);
+    }
 }

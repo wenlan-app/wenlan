@@ -66,6 +66,12 @@ pub struct SyncStats {
     /// OKF sources only: files not yet handed to the queue after this sync.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_files: Option<u64>,
+    /// Files and folders this sync stored nothing from, each with why.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub skipped_files: Vec<wenlan_types::responses::SkippedSourceFile>,
+    /// How many files of a folder were left out for their kind or size.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<u64>,
 }
 
 /// Local mirror of the daemon's `AmbientSweepReport`/`AmbientJobSweepResult`
@@ -528,7 +534,9 @@ impl WenlanClient {
         Ok(())
     }
 
-    /// POST /api/memory/search — semantic recall for one query.
+    /// POST /api/memory/search — semantic recall for one query. With no AI
+    /// tool or session named it goes with the person key, so the daemon returns
+    /// the person's pages too; without a key it still finds memories.
     pub async fn recall(&self, query: String, limit: usize) -> Result<SearchMemoryResponse> {
         let request = SearchMemoryRequest {
             query,
@@ -539,7 +547,37 @@ impl WenlanClient {
             rerank: false,
         };
         self.announce_session().await;
-        self.post_json("/api/memory/search", &request).await
+        let path = "/api/memory/search";
+        let key = if self.names_an_agent() || self.session().is_some() {
+            None
+        } else {
+            self.person_key().await
+        };
+        let Some(key) = key else {
+            return self.post_json(path, &request).await;
+        };
+        // The key never goes through a proxy or a redirect.
+        let http = reqwest::Client::builder()
+            .default_headers(self.headers.clone())
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .context("building Wenlan HTTP client")?;
+        let url = format!("{}{path}", self.base_url);
+        let post = http
+            .post(&url)
+            .header(
+                wenlan_types::requests::CALLER_HEADER,
+                wenlan_types::requests::PERSON_CALLER_VALUE,
+            )
+            .header(wenlan_types::requests::PERSON_KEY_HEADER, key)
+            .json(&request);
+        let resp = self.send(post, &format!("POST {url} failed")).await?;
+        ensure_ok(resp, &url)
+            .await?
+            .json()
+            .await
+            .with_context(|| format!("parsing {path} response"))
     }
 
     /// Whether this client reads one Space (it sends `x-wenlan-space`).
@@ -2240,6 +2278,9 @@ impl WenlanClient {
             if msg.starts_with("Only the person") {
                 anyhow::bail!(NO_PERSON_KEY);
             }
+            if route_is_missing(status, &msg) {
+                anyhow::bail!(OLDER_DAEMON);
+            }
             if !msg.is_empty() {
                 anyhow::bail!("{msg}");
             }
@@ -2247,6 +2288,12 @@ impl WenlanClient {
         }
         let resp = ensure_team_success(resp, &url).await?;
         resp.json().await.context("parsing the team response")
+    }
+
+    /// The team library's own Spaces and who can use them, on the computer
+    /// that hosts the team. Only the person is told.
+    pub async fn team_library_reach(&self) -> Result<wenlan_types::team_library::TeamLibraryReach> {
+        self.get_local_as_person("/api/team/library/reach").await
     }
 
     /// `POST /api/team/start`: make this computer a team's server.
@@ -2955,6 +3002,16 @@ pub fn refusal_status(error: &anyhow::Error) -> Option<reqwest::StatusCode> {
     })
 }
 
+/// What to do when the running daemon has no route for this command.
+const OLDER_DAEMON: &str = "The Wenlan that is running does not know this command, so it may be \
+     an older version. Run `wenlan restart`, then try again.";
+
+/// The daemon's fixed answer for a path it has no route for. A missing page or
+/// memory names what was not found instead.
+fn route_is_missing(status: reqwest::StatusCode, body: &str) -> bool {
+    status == reqwest::StatusCode::NOT_FOUND && daemon_error_message(body) == "not found"
+}
+
 /// Non-success response -> a [`DaemonRefusal`] carrying the daemon's own
 /// words. Every generic request helper goes through this.
 async fn ensure_ok(resp: reqwest::Response, url: &str) -> Result<reqwest::Response> {
@@ -2966,7 +3023,11 @@ async fn ensure_ok(resp: reqwest::Response, url: &str) -> Result<reqwest::Respon
     Err(DaemonRefusal {
         status,
         url: url.to_owned(),
-        message: daemon_refusal_message(status, &body),
+        message: if route_is_missing(status, &body) {
+            OLDER_DAEMON.to_owned()
+        } else {
+            daemon_refusal_message(status, &body)
+        },
     }
     .into())
 }
@@ -3064,6 +3125,9 @@ async fn ensure_team_success(resp: reqwest::Response, url: &str) -> Result<reqwe
     let status = resp.status();
     let body = resp.text().await.unwrap_or_default();
     let msg = daemon_error_message(&body);
+    if route_is_missing(status, &body) {
+        anyhow::bail!(OLDER_DAEMON);
+    }
     if status.is_client_error() && !msg.is_empty() {
         anyhow::bail!("{msg}");
     }
@@ -3131,7 +3195,7 @@ pub(crate) fn build_list_request(
 mod tests {
     use super::{
         build_list_request, daemon_error_message, daemon_refusal_message,
-        daemon_supports_okf_export, refusal_status, DaemonRefusal, WenlanClient,
+        daemon_supports_okf_export, refusal_status, route_is_missing, DaemonRefusal, WenlanClient,
     };
 
     #[test]
@@ -3283,6 +3347,10 @@ mod tests {
             ),
         };
         assert_eq!(refusal.to_string(), "page not found");
+        let missing = reqwest::StatusCode::NOT_FOUND;
+        assert!(route_is_missing(missing, "not found"));
+        assert!(route_is_missing(missing, r#"{"error":"not found"}"#));
+        assert!(!route_is_missing(missing, r#"{"error":"page not found"}"#));
     }
 
     #[test]
@@ -3404,6 +3472,50 @@ mod tests {
             text.contains(&format!("GET {base}/api/health failed")),
             "{text}"
         );
+    }
+
+    /// UX-FIND-7: a recall with no AI tool named carries the person key, in the
+    /// Space it was given; one that names a tool or its session goes as that tool.
+    #[tokio::test]
+    async fn ux_find_7_recall_asks_as_the_person_unless_a_tool_is_named() {
+        use reqwest::header::HeaderValue;
+        let keys = tempfile::tempdir().unwrap();
+        let key = "5e".repeat(32);
+        std::fs::write(wenlan_types::person_key::path_in(keys.path()), &key).unwrap();
+        let answer = serde_json::json!({"results": [], "took_ms": 1.0}).to_string();
+        let (base, served) = crate::commands::page_tools::tests::daemon_answering(vec![answer; 3]);
+        let mut client = WenlanClient::for_test(&base).with_person_key_root(keys.path());
+        client
+            .headers
+            .insert("x-wenlan-space", HeaderValue::from_static("work"));
+        client.recall("trip".into(), 5).await.unwrap();
+        client
+            .headers
+            .insert("x-agent-name", HeaderValue::from_static("codex"));
+        client.recall("trip".into(), 5).await.unwrap();
+        client.headers.remove("x-agent-name");
+        client.session = Some(wenlan_types::SessionRef::parse("codex:thread-1").unwrap());
+        client
+            .session_announced
+            .set(())
+            .expect("no session call goes to the stub");
+        client.recall("trip".into(), 5).await.unwrap();
+        let requests = served.join().unwrap();
+        assert!(
+            requests[0].contains("x-wenlan-caller: person"),
+            "{}",
+            requests[0]
+        );
+        assert!(requests[0].contains(&key), "{}", requests[0]);
+        assert!(
+            requests[0].contains("x-wenlan-space: work"),
+            "{}",
+            requests[0]
+        );
+        for tool in &requests[1..] {
+            assert!(!tool.contains("x-wenlan-caller"), "{tool}");
+            assert!(!tool.contains(&key), "{tool}");
+        }
     }
 
     fn client_for(base_url: &str) -> WenlanClient {

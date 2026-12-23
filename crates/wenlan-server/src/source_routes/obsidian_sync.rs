@@ -12,6 +12,8 @@
 //! - A note that vanished from the vault (deleted or renamed) loses its
 //!   chunks and sync state; a renamed note is read again at its new path, so
 //!   nothing is stored twice.
+//! - Notes in a folder that cannot be read keep what they stored; the folder
+//!   counts as an error.
 //! - A missing or unreadable vault root marks the source unavailable and
 //!   deletes nothing, like the Directory sync's root guard.
 //! - A note the quality gate rejects keeps no sync state, so a later daemon
@@ -34,12 +36,14 @@ use std::sync::{Arc, LazyLock, Mutex};
 
 use wenlan_core::db::MemoryDB;
 use wenlan_core::quality_gate::QualityGate;
+use wenlan_core::sources::directory::FolderScan;
 use wenlan_core::sources::{logseq, obsidian};
 use wenlan_core::sources::{RawDocument, Source, SourceType};
 
 use super::{
     content_hash, directory_root_is_live, finalize_sync, is_google_drive_path,
     mark_source_unavailable, SkippedFile, SyncStatsResponse, SKIPPED_FILES_LIMIT,
+    SKIP_REASON_UNREADABLE,
 };
 use crate::error::ServerError;
 
@@ -200,15 +204,17 @@ fn vault_root_is_live(path: &Path) -> bool {
     path.is_dir() && directory_root_is_live(path)
 }
 
-/// The note files of a vault or graph. Wenlan's own pages folder is left
+/// The note files of a vault or graph, and the folders that could not be
+/// read. Wenlan's own pages folder is left
 /// out when the person put it inside the vault: those are pages, not notes.
-fn scan_notes(source_type: &SourceType, root: &Path) -> Vec<std::path::PathBuf> {
-    let notes = match source_type {
-        SourceType::Logseq => logseq::scan_graph(root),
-        _ => obsidian::scan_vault(root),
+fn scan_notes(source_type: &SourceType, root: &Path) -> FolderScan {
+    let mut scan = match source_type {
+        SourceType::Logseq => logseq::scan_graph_folder(root),
+        _ => obsidian::scan_vault_folder(root),
     };
     let pages = wenlan_core::config::load_config().knowledge_path_or_default();
-    wenlan_core::pages_folder::without_pages_folder(root, &pages, notes)
+    scan.files = wenlan_core::pages_folder::without_pages_folder(root, &pages, scan.files);
+    scan
 }
 
 fn note_documents(
@@ -239,7 +245,7 @@ async fn sync_obsidian_source_locked(
     let vault_root = source.path.clone();
     let vault_display = vault_root.display().to_string();
     let source_type = source.source_type.clone();
-    let md_files = tokio::task::spawn_blocking(move || {
+    let scan = tokio::task::spawn_blocking(move || {
         vault_root_is_live(&vault_root).then(|| scan_notes(&source_type, &vault_root))
     })
     .await
@@ -251,7 +257,7 @@ async fn sync_obsidian_source_locked(
     // Root guard: a vault that is gone or unreadable is "unavailable", not
     // "every note deleted". Nothing is removed; a later sync against a live
     // root flips the source back to Active.
-    let Some(md_files) = md_files else {
+    let Some(scan) = scan else {
         mark_source_unavailable(&id, "source path is missing or unreadable");
         return Ok(SyncStatsResponse {
             files_found: 0,
@@ -263,8 +269,11 @@ async fn sync_obsidian_source_locked(
             queued_files: None,
             waiting_files: None,
             skipped_files: Vec::new(),
+            left_out: None,
         });
     };
+
+    let md_files = &scan.files;
 
     let mut ingested: usize = 0;
     let mut skipped: usize = 0;
@@ -290,13 +299,23 @@ async fn sync_obsidian_source_locked(
         }
     };
 
+    // A folder that could not be read is an error, not a set of deletions.
+    for folder in &scan.unreadable {
+        errors += 1;
+        file_errors += 1;
+        note_skipped(folder, SKIP_REASON_UNREADABLE);
+    }
+
     // Notes that left the vault: a deletion, or the old half of a rename.
     let scanned: HashSet<String> = md_files
         .iter()
         .map(|path| path.to_string_lossy().to_string())
         .collect();
     let tracked = db.list_sync_state_paths(&id).await.unwrap_or_default();
-    for tracked_path in tracked.iter().filter(|path| !scanned.contains(*path)) {
+    for tracked_path in tracked
+        .iter()
+        .filter(|path| !scanned.contains(*path) && !scan.may_still_exist(Path::new(path)))
+    {
         let failures = delete_note_chunks_except(&db, &id, tracked_path, &HashSet::new()).await;
         if failures > 0 {
             // Keep the sync state so the next sync retries the cleanup.
@@ -310,7 +329,7 @@ async fn sync_obsidian_source_locked(
         set_gate_rejected(&id, tracked_path, None);
     }
 
-    for file_path in &md_files {
+    for file_path in md_files {
         if note_limit.is_some_and(|limit| stored_notes >= limit) {
             // The rest keep their old sync state and are read next time.
             break;
@@ -468,33 +487,10 @@ async fn sync_obsidian_source_locked(
         None,
     )
     .await?;
-    record_stored_count(&db, &id).await;
     Ok(SyncStatsResponse {
         skipped_files,
         ..stats
     })
-}
-
-/// `finalize_sync` adds this sync's upserts to `memory_count`, which for a
-/// vault that is re-read on every edit counts each edit again. Store the
-/// number of chunk documents the vault holds now instead.
-async fn record_stored_count(db: &MemoryDB, source_id: &str) {
-    let stored = match db
-        .list_source_ids_with_prefix("memory", &format!("{source_id}::"))
-        .await
-    {
-        Ok(ids) => ids.len() as u64,
-        Err(error) => {
-            tracing::warn!("[sync] stored count failed for {source_id}: {error}");
-            return;
-        }
-    };
-    let _ = wenlan_core::config::update_config(|config| {
-        if let Some(src) = config.sources.iter_mut().find(|s| s.id == source_id) {
-            src.memory_count = stored;
-        }
-        Ok(())
-    });
 }
 
 #[cfg(test)]

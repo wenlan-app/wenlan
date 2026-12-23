@@ -782,6 +782,10 @@ jobs:
               - 'crates/wenlan-core/src/document_enrichment.rs'
               - 'crates/wenlan-server/src/ingest_routes_regression_tests.rs'
               - 'crates/wenlan-server/src/source_routes.rs'
+              # A program Wenlan starts must not inherit its port on Windows (`cfg(windows)`).
+              - 'crates/wenlan-server/src/lifecycle.rs'
+              # A tool installed by npm on Windows takes no line break in its prompt (`cfg!(windows)`).
+              - 'crates/wenlan-cli/src/commands/wiki_refresh.rs'
               - 'crates/wenlan-cli/src/commands/mcp.rs'
               - 'crates/wenlan-cli/src/commands/mod.rs'
               - 'crates/wenlan-cli/src/commands/pages.rs'
@@ -877,6 +881,7 @@ jobs:
               # The library folder suggestion looks for Google Drive on the
               # D: to Z: drive roots only on Windows.
               - 'crates/wenlan-core/src/shared_space/library.rs'
+              - 'crates/wenlan-core/src/shared_space/version.rs'
               - 'crates/wenlan-core/src/repair.rs'
               - 'crates/wenlan-core/src/repair/**'
               - 'crates/wenlan-core/src/repair_plan/**'

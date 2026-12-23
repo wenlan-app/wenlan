@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { useTranslation } from "react-i18next";
-import { useExperiment } from "../../../../lib/experiments";
+import { useExperiment, useExperimentChoice } from "../../../../lib/experiments";
 import { SettingRow } from "../primitives";
 import { SettingsGroup } from "../SettingsView";
 
@@ -12,7 +12,9 @@ import { SettingsGroup } from "../SettingsView";
 export default function ExperimentsSection() {
   const { t } = useTranslation();
   const [things, setThings] = useExperiment("things");
-  const [newSidebar, setNewSidebar] = useExperiment("new-sidebar");
+  // The new sidebar changes on the next load; the switch shows the choice.
+  const [newSidebar, setNewSidebar] = useExperimentChoice("new-sidebar");
+  const [newSidebarShown] = useExperiment("new-sidebar");
   return (
     <>
       <p className="settings-view-intro">{t("settings.general.experimentsIntro")}</p>
@@ -30,6 +32,7 @@ export default function ExperimentsSection() {
           description={t("settings.general.experimentNewSidebarDescription")}
           enabled={newSidebar}
           onToggle={() => setNewSidebar(!newSidebar)}
+          statusLine={newSidebar !== newSidebarShown ? t("settings.general.experimentReloadToSee") : undefined}
         />
       </SettingsGroup>
     </>

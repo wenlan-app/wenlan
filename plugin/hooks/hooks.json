@@ -5,20 +5,20 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/check-daemon.sh"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/check-daemon.sh\""
           },
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/session-context.sh"
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/session-context.sh\""
           },
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/brief-context.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/brief-context.sh\"",
             "timeout": 5
           },
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/session-pages.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/session-pages.sh\"",
             "timeout": 5
           }
         ]
@@ -29,7 +29,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/prompt-context.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/prompt-context.sh\"",
             "timeout": 5
           }
         ]
@@ -40,12 +40,12 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/handoff-reminder.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/handoff-reminder.sh\"",
             "timeout": 5
           },
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/hooks/stop-check.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/hooks/stop-check.sh\"",
             "timeout": 5
           }
         ]

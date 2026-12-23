@@ -659,6 +659,7 @@ async fn ux_skill_36_skill_suggestions_refuse_other_connections_and_read_only_st
 
 #[tokio::test]
 async fn ux_skill_36_local_save_skill_keeps_its_fields_and_refuses_web_ones() {
+    let _env = crate::lock_state::ENV_LOCK.lock().await;
     let mock = MockServer::start().await;
     let local = server(mock.uri(), TransportMode::Stdio);
     let mut web_shaped = skill_to_save();

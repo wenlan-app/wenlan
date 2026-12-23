@@ -425,6 +425,57 @@ async fn saved_webpage_source_follows_write_space_precedence() {
         "create-only keeps the saved copy"
     );
 
+    // Saving a link into another Space must not take it from the one it is in.
+    let link = "https://mail.example/header";
+    for (space, header) in [
+        (Some(json!("personal")), None),
+        (None, Some("personal")),
+        (Some(Value::Null), None),
+    ] {
+        let mut body = save(link, space);
+        body["content"] = json!("Another Space's text for the same link.");
+        let (status, refused) = request_json(
+            &router,
+            Method::POST,
+            "/api/ingest/webpage",
+            Some(body),
+            header,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CONFLICT, "{refused}");
+        assert_eq!(
+            refused["error"],
+            wenlan_types::save_refusal::link_saved_elsewhere(Some("shared"))
+        );
+    }
+    let kept = db.get_memories_by_source_id("webpage", link).await.unwrap();
+    assert!(kept[0].content.contains("canary"), "{kept:?}");
+    // The same Space, or no Space named, updates the copy where it is.
+    for space in [Some(json!("shared")), None] {
+        let (status, saved) = request_json(
+            &router,
+            Method::POST,
+            "/api/ingest/webpage",
+            Some(save(link, space)),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::OK, "{saved}");
+        assert_eq!(saved["space"], "shared");
+    }
+
+    for blank in ["", "   "] {
+        let (status, refused) = request_json(
+            &router,
+            Method::POST,
+            "/api/spaces",
+            Some(json!({"name": blank})),
+            None,
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{refused}");
+    }
+
     let (status, missing) = request_json(
         &router,
         Method::POST,

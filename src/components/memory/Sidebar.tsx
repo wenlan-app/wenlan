@@ -11,8 +11,8 @@ import { rulePreview, rulesStoreReadable, storeRuleTiles, useRulesOverview } fro
 import { useRulesSetup } from "./skills/useRulesSetup";
 import { ReviewEnvironmentBadge } from "./navigation/ReviewEnvironmentBadge";
 import { SearchEntry } from "./SearchEntry";
-import ActivityStatus from "./activity/ActivityStatus";
-import { getPageRevisions, listHeldSkills, listSpaces, type RegisteredSource } from "../../lib/tauri";
+import ActivityStatus, { brokenSources } from "./activity/ActivityStatus";
+import { getPageRevisions, listHeldSkills, listRegisteredSources, listSpaces, type RegisteredSource } from "../../lib/tauri";
 import { NewSidebarSpaces } from "./navigation/NewSidebarSpaces";
 import { HELD_SKILLS_KEY } from "./skills/FindSkillsView";
 import { useExampleWikiActive } from "../../lib/exampleWiki/mode";
@@ -26,7 +26,7 @@ import { isTeamMemberMode } from "../../web/team";
 import { TeamAccountMenu } from "../../web/TeamAccountMenu";
 import { latestPageChange } from "./page/latestPageChange";
 import { pageLastShown, subscribeLastLooked } from "../../lib/lastLooked";
-import { SCOPE_PRIVATE, useScope } from "./team/scope";
+import { SCOPE_PRIVATE, useScope, scopeBlocked } from "./team/scope";
 
 interface SidebarProps {
   readonly activeNavigation?: GlobalNavigation | "activity" | null;
@@ -119,6 +119,19 @@ function PageChange({ id }: { id: string }) {
   return <span className="notes-new-sidebar-author">{t("sidebar.changedBy", { name: change.name })}</span>;
 }
 
+/** The old sidebar's Activity row, shown only while a source cannot be
+ *  reached: the same warning, and the same way to the source. */
+function BrokenSourcesStatus(props: {
+  readonly compact: boolean;
+  readonly current: boolean;
+  readonly onOpenActivity: () => void;
+  readonly onOpenSource: (source: RegisteredSource | null) => void;
+}) {
+  const sources = useQuery({ queryKey: ["registeredSources"], queryFn: () => listRegisteredSources(), refetchInterval: 60_000, retry: false });
+  if (brokenSources(sources.data).length === 0) return null;
+  return <ActivityStatus {...props} />;
+}
+
 export default function Sidebar({
   activeNavigation = null,
   hidden,
@@ -159,7 +172,9 @@ export default function Sidebar({
   const teamMember = isTeamMemberMode();
   const { t } = useTranslation();
   const useNewSidebar = shouldShowNewSidebar(newSidebar, teamMember);
-  const { teamData } = useScope();
+  const scope = useScope();
+  const { teamData } = scope;
+  const blocked = scopeBlocked(scope);
   const showLists = !useNewSidebar || teamData?.ready !== false;
   const [wideSearchHint, setWideSearchHint] = useState(false);
   useEffect(() => {
@@ -209,11 +224,16 @@ export default function Sidebar({
   const closeOverlay = overlay ? onRequestClose : undefined;
   const sidebarVisible = overlay ? open : !hidden;
 
+  // The new sidebar's drawer focuses its first control that can take focus.
+  // Off, it tries the first control, as before, and a disabled one keeps
+  // focus where it was.
   useEffect(() => {
     if (!overlay || !open) return;
-    const first = asideRef.current?.querySelector<HTMLElement>("button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])");
+    const first = asideRef.current?.querySelector<HTMLElement>(useNewSidebar
+      ? "button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex='-1']):not(:disabled)"
+      : "button, [href], input, select, textarea, [tabindex]:not([tabindex='-1'])");
     first?.focus();
-  }, [open, overlay]);
+  }, [open, overlay, useNewSidebar]);
 
   const trapFocus = (event: React.KeyboardEvent<HTMLElement>) => {
     if (event.key !== "Tab" || !overlay) return;
@@ -268,7 +288,7 @@ export default function Sidebar({
       >
         {useNewSidebar ? <div className={`notes-new-sidebar-place${compact ? " notes-new-sidebar-place--compact" : ""}`}>
           {switcher?.(compact)}
-          <button aria-label={t("sidebar.newNote")} className="notes-new-sidebar-create" disabled={!onCreatePage} onClick={closeAfterNavigation(onCreatePage, closeOverlay)} title={t("sidebar.newNote")} type="button"><Plus aria-hidden="true" size={20} /></button>
+          <button aria-label={t("sidebar.newNote")} className="notes-new-sidebar-create" disabled={!onCreatePage || blocked} onClick={closeAfterNavigation(onCreatePage, closeOverlay)} title={t("sidebar.newNote")} type="button"><Plus aria-hidden="true" size={20} /></button>
         </div> : !web && switcher?.(compact)}
         {onOpenSearch && (
           <div className={`notes-sidebar-search${compact ? " notes-sidebar-search--compact" : ""}${useNewSidebar ? " notes-sidebar-search--new" : ""}`}>
@@ -276,7 +296,8 @@ export default function Sidebar({
           </div>
         )}
         <div className="notes-icon-rail">
-          {useNewSidebar && teamData?.error && <div role="alert">{t("sidebar.spacesLoadFailed")} <button type="button" onClick={teamData.retry}>{t("sidebar.retry")}</button></div>}
+          {useNewSidebar && teamData?.error && <div role="alert">{t(blocked ? "sidebar.scopeLoadFailed" : "sidebar.spacesLoadFailed")} <button type="button" onClick={teamData.retry}>{t("sidebar.retry")}</button></div>}
+          {useNewSidebar && blocked && !teamData?.error && <div role="status">{t("sidebar.loadingSpaces")}</div>}
           <PrimaryNavigation
             active={activeNavigation}
             compact={compact}
@@ -326,6 +347,16 @@ export default function Sidebar({
           />
         </div>
         <div className={`notes-rail-utilities${compact ? " notes-rail-utilities--icons" : ""}`}>
+          {/* The new sidebar has Activity in its list, so a source that cannot be
+              reached is said here only then, where the old sidebar says it. */}
+          {sidebarVisible && useNewSidebar && (!web || !onNavigateHome) && onNavigateActivity && onOpenSource && (
+            <BrokenSourcesStatus
+              compact={compact}
+              current={false}
+              onOpenActivity={closeAfterNavigation(onNavigateActivity, closeOverlay)}
+              onOpenSource={closeAfterNavigation(onOpenSource, closeOverlay)}
+            />
+          )}
           {/* The service speaks in Activity's place, so the footer keeps its rows. */}
           {sidebarVisible && !web && !useNewSidebar && (
             <ServiceStatus compact={compact}>

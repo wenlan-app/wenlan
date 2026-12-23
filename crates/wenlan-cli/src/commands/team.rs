@@ -14,7 +14,7 @@ use wenlan_types::team::{
 
 use crate::client::WenlanClient;
 use crate::output::ResolvedFormat;
-use wenlan_types::team_library::TeamTerminalAction;
+use wenlan_types::team_library::{TeamLibraryReach, TeamTerminalAction};
 
 #[path = "team_library.rs"]
 mod library;
@@ -656,7 +656,18 @@ async fn invite(
     let issued = client
         .team_add_member(&TeamAddMemberRequest { name, spaces, url })
         .await?;
-    print_key(format, quiet, "Invited", &issued, Some(&before.everyone))
+    let reach = if quiet || format == ResolvedFormat::Json || before.remote.is_some() {
+        None
+    } else {
+        client.team_library_reach().await.ok()
+    };
+    let library = reach
+        .as_ref()
+        .and_then(|reach| reach.members.get(&issued.member.id));
+    let open = with_library(&before.everyone, library.map_or(&[], Vec::as_slice));
+    // Nothing is claimed about the library's Spaces when they were not told.
+    let open = (reach.is_some() || !open.is_empty()).then_some(open);
+    print_key(format, quiet, "Invited", &issued, open.as_deref())
 }
 
 fn output<T: serde::Serialize>(
@@ -673,6 +684,27 @@ fn output<T: serde::Serialize>(
         ResolvedFormat::Table => table(),
     }
     Ok(())
+}
+
+/// The team this computer runs or its owner manages from here, with the
+/// Spaces kept only in its library: `None` when this command was not told
+/// them (an AI tool runs it, or the server is elsewhere).
+async fn library_reach(client: &WenlanClient, status: &TeamStatus) -> Option<TeamLibraryReach> {
+    if status.remote.is_some() || !runs_a_team(status) {
+        return None;
+    }
+    client.team_library_reach().await.ok()
+}
+
+/// `spaces` and the library Spaces in `more` that are not in it yet.
+fn with_library(spaces: &[TeamSpaceAccess], more: &[TeamSpaceAccess]) -> Vec<TeamSpaceAccess> {
+    let mut all = spaces.to_vec();
+    for space in more {
+        if !all.iter().any(|own| own.space == space.space) {
+            all.push(space.clone());
+        }
+    }
+    all
 }
 
 fn read_only(spaces: &mut [TeamSpaceAccess]) {
@@ -719,6 +751,7 @@ fn joined_teams(
                 owner: false,
                 admin: false,
                 library_spaces: Vec::new(),
+                link_ended: false,
             });
         }
     }
@@ -755,10 +788,13 @@ async fn status(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> R
     if quiet {
         return Ok(());
     }
+    let reach = library_reach(client, &status).await;
     if format == ResolvedFormat::Json {
         let mut value = serde_json::to_value(&status)?;
         if let Some(object) = value.as_object_mut() {
             object.insert("joined".to_string(), serde_json::to_value(&joined)?);
+            // `null` when this command was not told them.
+            object.insert("library".to_string(), serde_json::to_value(&reach)?);
         }
         return crate::output::print_json(&value);
     }
@@ -770,7 +806,7 @@ async fn status(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> R
         return Ok(());
     }
     if runs || status.remote.is_some() {
-        print_own_team(&status);
+        print_own_team(&status, reach.as_ref());
     }
     for team in &joined {
         // The team this person owns and manages from here is shown above.
@@ -778,6 +814,10 @@ async fn status(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> R
             continue;
         }
         println!("Joined: {}", team_label(team));
+        if team.link_ended {
+            println!("  {LINK_ENDED}");
+            continue;
+        }
         let spaces = team_shares(&shares, &team.url);
         if spaces.is_empty() && team.library_spaces.is_empty() {
             println!("  No legacy Spaces are open to you yet. Published pages are read-only in the team library and appear in the app when the server is reachable.");
@@ -791,7 +831,14 @@ async fn status(client: &WenlanClient, format: ResolvedFormat, quiet: bool) -> R
     Ok(())
 }
 
-fn print_own_team(status: &TeamStatus) {
+/// The server no longer accepts this person's link.
+const LINK_ENDED: &str = "Your link to this team stopped working. Ask the team's owner for a new one, then: wenlan team join <INVITE LINK>";
+
+/// Said instead of "none" when this command was not told the Spaces of the
+/// team library.
+const LIBRARY_NOT_SHOWN: &str = "not shown here (to see the Spaces in the team library, run this yourself on the computer that hosts the team, with Wenlan up to date)";
+
+fn print_own_team(status: &TeamStatus, reach: Option<&TeamLibraryReach>) {
     match status.team.as_ref().and_then(|team| team.name.as_deref()) {
         Some(name) => println!("Team: {name}"),
         None => println!("Team: not named yet (wenlan team rename <NAME>)"),
@@ -806,10 +853,21 @@ fn print_own_team(status: &TeamStatus) {
     if let Some(url) = &status.url {
         println!("Invite links use: {url}");
     }
-    if status.spaces.is_empty() {
+    let mut hosted = status.spaces.clone();
+    for space in reach.map_or(&[][..], |reach| &reach.spaces) {
+        if !hosted.contains(space) {
+            hosted.push(space.clone());
+        }
+    }
+    if hosted.is_empty() && reach.is_none() {
+        println!("Hosted Spaces: {LIBRARY_NOT_SHOWN}");
+    } else if hosted.is_empty() {
         println!("Hosted Spaces: none (share from the app: Share → \"With <team>\", or run wenlan team create-space <NAME> then wenlan team publish page <ID> --space-id <ID>)");
     } else {
-        println!("Hosted Spaces: {}", status.spaces.join(", "));
+        println!("Hosted Spaces: {}", hosted.join(", "));
+        if reach.is_none() {
+            println!("  Spaces in the team library: {LIBRARY_NOT_SHOWN}");
+        }
     }
     if !status.everyone.is_empty() {
         println!("Open to everyone: {}", access_list(&status.everyone));
@@ -838,7 +896,14 @@ fn print_own_team(status: &TeamStatus) {
         } else {
             member.name.clone()
         };
-        println!("{:<20} {}{link_only}", name, access_list(&member.spaces));
+        let library = reach.and_then(|reach| reach.members.get(&member.id));
+        let spaces = with_library(&member.spaces, library.map_or(&[], Vec::as_slice));
+        let spaces = if spaces.is_empty() && reach.is_none() {
+            "not shown here".to_string()
+        } else {
+            access_list(&spaces)
+        };
+        println!("{name:<20} {spaces}{link_only}");
     }
 }
 
@@ -883,12 +948,7 @@ fn print_key(
                 println!("With the link only they can read. To write, they add Google or GitHub on the team's web page.");
             }
             if let Some(everyone) = everyone {
-                let mut spaces = issued.member.spaces.clone();
-                for space in everyone {
-                    if !spaces.iter().any(|own| own.space == space.space) {
-                        spaces.push(space.clone());
-                    }
-                }
+                let mut spaces = with_library(&issued.member.spaces, everyone);
                 if spaces.is_empty() {
                     println!(
                         "No Spaces are open to them yet. Share from the app: Share → \"With <team>\", or run wenlan team create-space <NAME> then wenlan team publish page <ID> --space-id <ID>.",
@@ -1372,6 +1432,7 @@ mod tests {
             owner: false,
             admin: false,
             library_spaces: Vec::new(),
+            link_ended: false,
         }
     }
 

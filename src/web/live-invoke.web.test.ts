@@ -6,6 +6,20 @@ import { liveInvoke } from "./live-invoke";
 describe("production browser adapter", () => {
   afterEach(() => vi.unstubAllGlobals());
 
+  it("reads only the asked part of a big library", async () => {
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async (url: string) => {
+      const query = new URL(url, "http://localhost").searchParams;
+      const offset = Number(query.get("offset"));
+      const length = Math.min(Number(query.get("limit")), 1200 - offset);
+      return new Response(JSON.stringify({ pages: Array.from({ length }, (_, index) => ({ id: `page_${offset + index}` })) }));
+    });
+    vi.stubGlobal("fetch", fetch);
+    const part = await liveInvoke("list_pages", { status: "active", limit: 500, offset: 1000 }) as { id: string }[];
+    expect(part.map((page) => page.id)).toEqual(Array.from({ length: 200 }, (_, index) => `page_${1000 + index}`));
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
   it("calls the daemon at the same origin", async () => {
     vi.stubGlobal("__WENLAN_WEB__", true);
     const fetch = vi.fn(async () => new Response(JSON.stringify({ background_ai_enabled: true })));
@@ -218,11 +232,17 @@ describe("owner web settings mappings", () => {
   });
 
   it("syncs a registered source for real instead of the preview simulation", async () => {
-    const last = stubDaemon({ files_found: 3, ingested: 2, skipped: 1, errors: 0 });
+    const last = stubDaemon({ files_found: 3, ingested: 2, skipped: 1, errors: 0, left_out: 4, queued_files: 5 });
     await expect(liveInvoke("sync_registered_source", { id: "src/1" })).resolves.toEqual({
-      files_found: 3, ingested: 2, skipped: 1, errors: 0, error_detail: null, skipped_files: [],
+      files_found: 3, ingested: 2, skipped: 1, errors: 0, error_detail: null, skipped_files: [], left_out: 4, queued_files: 5,
     });
     expect(last()).toMatchObject({ url: "/api/sources/src%2F1/sync", method: "POST" });
+  });
+
+  it("asks the daemon which files of a source it could not read", async () => {
+    const last = stubDaemon([{ path: "/notes/big.md", reason: "too_large_kept" }]);
+    await expect(liveInvoke("list_unreadable_files", { id: "src/1" })).resolves.toEqual(["/notes/big.md"]);
+    expect(last()).toMatchObject({ url: "/api/sources/src%2F1/unreadable-files", method: "GET" });
   });
 
   it("checks a typed folder path as the person, with the key", async () => {
@@ -305,6 +325,18 @@ describe("person key (UX-SKILL-13)", () => {
       ["/api/team/rules/proposals/a%2Fb/decision", "POST", { accept: true }],
       ["/api/team/rules/proposals/c/decision", "POST", { accept: false }],
     ]);
+    for (const [, init] of calls) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
+  });
+
+  it("accepting or dismissing a suggested change goes out as the person", async () => {
+    const { liveInvoke } = await import("./live-invoke");
+    vi.stubGlobal("__WENLAN_WEB__", true);
+    const fetch = vi.fn(async () => new Response("{}"));
+    vi.stubGlobal("fetch", fetch);
+    await liveInvoke("accept_pending_revision", { sourceId: "m1" });
+    await liveInvoke("dismiss_pending_revision", { sourceId: "m1" });
+    const calls = fetch.mock.calls as unknown as [string, RequestInit][];
+    expect(calls).toHaveLength(2);
     for (const [, init] of calls) expect(init.headers).toMatchObject({ "x-wenlan-caller": "person" });
   });
 

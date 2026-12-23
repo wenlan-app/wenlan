@@ -580,9 +580,10 @@ fn sanitize_name(raw: &str) -> Option<String> {
     if name.is_empty() {
         return None;
     }
+    // Windows takes everything before the first dot as the device's name.
     let stem = name.split('.').next().unwrap_or("").trim_end();
     if is_windows_reserved(stem) {
-        name.push('_');
+        name.insert(stem.len(), '_');
     }
     Some(name)
 }

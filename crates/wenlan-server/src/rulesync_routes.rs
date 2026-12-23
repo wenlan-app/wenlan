@@ -20,8 +20,7 @@ use fs2::FileExt;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use wenlan_core::rulesync_adopt::{
-    AdoptedSkill, Adoption, AdoptionEntry, AdoptionFile, CredentialLocations,
-    RuleCredentialLocation,
+    AdoptedSkill, Adoption, AdoptionEntry, CredentialLocations, RuleCredentialLocation,
 };
 use wenlan_core::rulesync_personal::credentials::{
     contains_credential_bytes, credential_line_numbers, CREDENTIAL_FILE_REASON,
@@ -282,7 +281,13 @@ fn setup_status(
     setup: impl FnOnce() -> Result<Setup>,
 ) -> Result<RulesSetupStatus> {
     if !enabled {
-        return Ok(RulesSetupStatus::default());
+        // Off, a setup that was never brought in can still be started: the
+        // person's yes to the preview is what turns tool sync on.
+        return Ok(RulesSetupStatus {
+            can_adopt: std::env::var_os("WENLAN_RULESYNC").is_none()
+                && setup().is_ok_and(|setup| setup.never_brought_in()),
+            ..Default::default()
+        });
     }
     let setup = setup()?;
     setup.status_for_caller(person)
@@ -316,12 +321,8 @@ async fn adopt_preview(
     headers: HeaderMap,
     Json(request): Json<AdoptPreviewRequest>,
 ) -> Result<Json<AdoptionPlan>, ServerError> {
+    // With tool sync off this still refuses an AI tool; a person may look.
     require_local_rules_access(&headers)?;
-    if !wenlan_core::rulesync_personal::enabled() {
-        return Err(ServerError::ValidationError(
-            wenlan_core::rulesync_personal::SYNC_OFF.into(),
-        ));
-    }
     tokio::task::spawn_blocking(move || Setup::system_ready()?.preview_adoption(&request.home))
         .await
         .map_err(|error| ServerError::Internal(error.to_string()))?
@@ -408,6 +409,36 @@ async fn adopt(
     Json(request): Json<AdoptRequest>,
 ) -> Result<Json<RulesSyncReport>, ServerError> {
     execute(state, headers, Operation::Adopt(request)).await
+}
+
+/// Tool sync turned on by a yes to Bring in. It goes off again unless that
+/// Bring in went through, also when the request is dropped halfway.
+struct SwitchedOnToAdopt {
+    keep: bool,
+}
+
+impl SwitchedOnToAdopt {
+    fn new() -> Result<Self> {
+        wenlan_core::rulesync_personal::set_enabled(true)?;
+        Ok(Self { keep: false })
+    }
+
+    /// Something to restore needs tool sync on: after any Bring in that went
+    /// through, and after a first one that stopped partway. A refused one
+    /// leaves it off, whatever an earlier setup left behind.
+    fn keeps_on(can_restore: bool, was_started: bool, went_through: bool) -> bool {
+        can_restore && (went_through || !was_started)
+    }
+}
+
+impl Drop for SwitchedOnToAdopt {
+    fn drop(&mut self) {
+        if !self.keep {
+            if let Err(error) = wenlan_core::rulesync_personal::set_enabled(false) {
+                tracing::warn!("[rules setup] tool sync could not be turned off again: {error:#}");
+            }
+        }
+    }
 }
 
 async fn share_preview(
@@ -853,8 +884,10 @@ async fn execute(
         operation,
         Operation::Sync | Operation::Adopt(_) | Operation::Share(_)
     ) {
+        // With tool sync off this refuses an AI tool's adoption too, so only
+        // a person's yes to the preview turns it on.
         require_local_rules_access(&headers)?;
-        if !wenlan_core::rulesync_personal::enabled() {
+        if !matches!(operation, Operation::Adopt(_)) && !wenlan_core::rulesync_personal::enabled() {
             return Err(ServerError::ValidationError(
                 wenlan_core::rulesync_personal::SYNC_OFF.into(),
             ));
@@ -868,6 +901,21 @@ async fn execute(
     } else {
         None
     };
+    // Under the lock, so no background pass sees tool sync on before the
+    // setup is brought in.
+    let mut switched_on = None;
+    if matches!(operation, Operation::Adopt(_)) && !wenlan_core::rulesync_personal::enabled() {
+        // An AI tool that waited for the lock may find tool sync off by now.
+        // Set by the environment, the saved switch has no say.
+        if ai_caller || std::env::var_os("WENLAN_RULESYNC").is_some() {
+            return Err(ServerError::ValidationError(
+                wenlan_core::rulesync_personal::SYNC_OFF.into(),
+            ));
+        }
+        switched_on = Some(
+            SwitchedOnToAdopt::new().map_err(|error| ServerError::Internal(error.to_string()))?,
+        );
+    }
     let has_db = state.read().await.db.is_some();
     // Adopt syncs right after it, so it needs the lines too. Only a Restore,
     // which puts back files as they were, and a setup with no library on
@@ -892,6 +940,7 @@ async fn execute(
         } else {
             Setup::system_ready()?
         };
+        let was_started = switched_on.is_some() && !setup.never_brought_in();
         let result: Result<RulesSyncReport> = match operation {
             Operation::Adopt(request) => {
                 if ai_caller || request.confirmed_plan_id.is_some() {
@@ -965,15 +1014,25 @@ async fn execute(
                 tracing::warn!(code = ?notice.code, "[rules setup] sync left this undelivered: {message}");
             }
         }
+        if let Some(switched_on) = &mut switched_on {
+            switched_on.keep = SwitchedOnToAdopt::keeps_on(
+                !setup.never_brought_in(),
+                was_started,
+                result.is_ok(),
+            );
+        }
         if auto_share_after && result.is_ok() {
             auto_share_logged(auto_share_after_sync);
         }
+        // The lock goes last, and only when the work is done, even if the
+        // request was dropped.
+        drop(switched_on);
+        drop(page_serial);
         result
     })
     .await
     .map_err(|error| ServerError::Internal(error.to_string()))?;
     let mut result = result.map_err(personal_rules::server_error)?;
-    drop(page_serial);
     if sync_checkouts {
         let (db, page_root) = {
             let state = state.read().await;
@@ -1396,22 +1455,9 @@ fn apply_brought_in_rule_defaults(
                     imported_shared = Some(safe);
                     continue;
                 }
-                let path_text = path.to_string_lossy();
-                for target in PERSONAL_TARGETS {
-                    let target_path = Path::new(target.rules.destination);
-                    let Some(AdoptionFile {
-                        before: AdoptionEntry::File(bytes),
-                        ..
-                    }) = adoption.files.get(target_path)
-                    else {
-                        continue;
-                    };
-                    let source_reference = std::str::from_utf8(bytes)
-                        .is_ok_and(|before| before.contains(path_text.as_ref()));
-                    if source_reference {
-                        let counts = imported_lines_by_tool
-                            .entry(target.id.to_owned())
-                            .or_default();
+                for (tool, loaded) in &adoption.loaded_by_tool {
+                    if loaded.contains(path) {
+                        let counts = imported_lines_by_tool.entry(tool.clone()).or_default();
                         for line in text.lines() {
                             *counts.entry(line.to_owned()).or_default() += 1;
                         }
@@ -1864,6 +1910,13 @@ fn append_brought_in_rule_notes(plan: &mut AdoptionPlan, notes: &BroughtInRuleNo
 }
 
 impl Setup {
+    /// No setup is in use here and no backup waits to be restored.
+    fn never_brought_in(&self) -> bool {
+        self.load_if_present().is_ok_and(|manifest| {
+            manifest.is_none_or(|manifest| !manifest.adopted && manifest.backup.is_empty())
+        })
+    }
+
     fn initial_status() -> RulesSetupStatus {
         RulesSetupStatus {
             enabled: true,
@@ -2429,8 +2482,13 @@ pub(crate) fn seed_recorded_key_temp_for_shared_edits_get_test() -> Result<PathB
     }
     let adoption = discover_adoption(&setup.home)?;
     let mut manifest = Manifest::new(PersonalMaster::new(&adoption), BTreeMap::new());
-    let temp =
-        key_shares::begin_write(&setup, &mut manifest, Path::new(".claude.json"), Vec::new())?;
+    let temp = key_shares::begin_write(
+        &setup,
+        &mut manifest,
+        Path::new(".claude.json"),
+        Vec::new(),
+        &Snapshot::Absent,
+    )?;
     let path = setup.home.join(temp);
     std::fs::write(&path, b"recorded temporary key file")?;
     Ok(path)
@@ -3327,6 +3385,11 @@ struct Manifest<Content = Vec<u8>> {
     /// A completed rule restore can differ from its immutable adoption snapshot.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     restored_rules: BTreeMap<PathBuf, Snapshot<Content>>,
+    /// Rule files restore leaves as they are because the person changed a
+    /// line from before Wenlan, each with the part Wenlan had written after
+    /// the own lines.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    left_rule_files: BTreeMap<PathBuf, String>,
     /// Fingerprints of regular tool files left by a completed setup restore.
     /// They allow re-enrollment only while the exact restored bytes remain.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
@@ -3489,6 +3552,7 @@ impl Manifest {
             authored_rules: BTreeMap::new(),
             rule_origins_tracked: true,
             restored_rules: BTreeMap::new(),
+            left_rule_files: BTreeMap::new(),
             restored_tool_file_fingerprints: BTreeMap::new(),
             #[cfg(windows)]
             windows_backup_owners: BTreeMap::new(),
@@ -4410,9 +4474,14 @@ impl Setup {
         };
         for tool in tools {
             let mut own = master.overlays[&tool].clone();
-            strip_old_project_section(&mut own);
+            let written_before =
+                existing.and_then(|manifest| manifest.kept_written_parts.get(&tool));
+            if written_before.is_none() {
+                strip_old_project_section(&mut own);
+            }
             view.overlays.insert(tool.clone(), own);
-            view.settle_written_part(&tool, generated, None, &self.home)
+            let written_before = written_before.map(String::as_str);
+            view.settle_written_part(&tool, generated, written_before, &self.home)
                 .map_err(|error| {
                     let file = personal_target(&tool)
                         .map_or(tool.as_str(), |target| target.rules.destination);
@@ -4855,6 +4924,14 @@ impl Setup {
     fn recover(&self, root: &FileRoot, manifest: &mut Manifest) -> Result<Option<RulesSyncReport>> {
         self.recover_pending(root, manifest)?;
         self.claim_key_intents(root, manifest)?;
+        self.recover_extension(root, manifest)
+    }
+
+    fn recover_extension(
+        &self,
+        root: &FileRoot,
+        manifest: &mut Manifest,
+    ) -> Result<Option<RulesSyncReport>> {
         if manifest.extension_paths.is_empty() {
             return Ok(None);
         }
@@ -5501,13 +5578,17 @@ impl Setup {
             result.blocked_codes.extend(checkouts.blocked_codes);
         }
         if manifest.delivered.is_empty() && manifest.pending.is_empty() && restored {
+            kept.extend(self.save_originals(&manifest, &mut result)?);
             let before_cleanup = manifest.clone();
             let mut restored_tool_file_fingerprints = BTreeMap::new();
             for target in PERSONAL_TARGETS {
-                if !manifest.master.overlays.contains_key(target.id) {
+                let path = Path::new(target.rules.destination);
+                // A left file never gives way to saved rules changed since.
+                if !manifest.master.overlays.contains_key(target.id)
+                    || manifest.left_rule_files.contains_key(path)
+                {
                     continue;
                 }
-                let path = Path::new(target.rules.destination);
                 let snapshot = manifest
                     .restored_rules
                     .get(path)
@@ -5537,6 +5618,20 @@ impl Setup {
             manifest.master = materialize_confirmed_tool_overrides(&manifest, &self.home);
             manifest.master.kept_own_rule_files.clear();
             manifest.kept_written_parts.clear();
+            // A file left as it is holds what the person last wrote. Bringing
+            // the setup in again reads their rules from it, not from an older
+            // copy, and takes out the part Wenlan wrote.
+            for (path, part) in std::mem::take(&mut manifest.left_rule_files) {
+                for target in PERSONAL_TARGETS {
+                    if path == Path::new(target.rules.destination) {
+                        let overlays = &mut manifest.master.overlays;
+                        overlays.insert(target.id.into(), String::new());
+                        manifest
+                            .kept_written_parts
+                            .insert(target.id.into(), part.clone());
+                    }
+                }
+            }
             manifest.master.unenrolled_overlays =
                 manifest.master.overlays.keys().cloned().collect();
             manifest.master.skills.clear();
@@ -5553,6 +5648,60 @@ impl Setup {
             result.message = format!("{}.\n{}", result.message, kept.join("\n"));
         }
         Ok(result)
+    }
+
+    /// Keep the originals of the rule files restore left as they were, since
+    /// the backup goes when restore is done, and name and show each one.
+    fn save_originals(
+        &self,
+        manifest: &Manifest,
+        result: &mut RulesSyncReport,
+    ) -> Result<Vec<String>> {
+        let folder = self
+            .data
+            .join("before-wenlan")
+            .join(chrono::Utc::now().format("%Y%m%d-%H%M%S-%3f").to_string());
+        let mut notes = Vec::new();
+        for path in manifest.left_rule_files.keys() {
+            let mut original_text = None;
+            let before = match &manifest.backup[path] {
+                Snapshot::Absent => "There was no file here before Wenlan.".to_owned(),
+                Snapshot::Symlink { target, .. } => {
+                    format!("Before Wenlan it was a link to {}.", target.display())
+                }
+                original => {
+                    let saved = folder.join(path);
+                    if let Some(parent) = saved.parent() {
+                        std::fs::create_dir_all(parent)?;
+                    }
+                    // Readable by the person only, whatever the original allowed.
+                    let mut copy = tempfile::NamedTempFile::new_in(&folder)?;
+                    std::io::Write::write_all(&mut copy, raw_text(original)?.as_bytes())?;
+                    copy.persist(&saved)
+                        .with_context(|| format!("write {}", saved.display()))?;
+                    let shown = text(original)?.trim_end().to_owned();
+                    let note = format!("The original is saved at {}:\n{shown}", saved.display());
+                    original_text = Some(shown);
+                    note
+                }
+            };
+            notes.push(format!(
+                "{}: you changed or removed one of your own rules in it, so restore left this file as it is. {before}",
+                path.display()
+            ));
+            if let Some(target) = PERSONAL_TARGETS
+                .iter()
+                .find(|target| path == Path::new(target.rules.destination))
+            {
+                result
+                    .left_as_edited
+                    .push(wenlan_types::rulesync::LeftRuleFile {
+                        tool: target.tool.display_name().to_owned(),
+                        original: original_text,
+                    });
+            }
+        }
+        Ok(notes)
     }
 
     /// Everything restore would refuse, found without writing anything.
@@ -5775,7 +5924,17 @@ impl Setup {
                 seen.clone()
             } else if restore_rule {
                 match restore_rules::restored_rule(manifest, &path, &seen) {
-                    Ok(snapshot) => snapshot,
+                    Ok(Some(snapshot)) => {
+                        manifest.left_rule_files.remove(&path);
+                        snapshot
+                    }
+                    Ok(None) => {
+                        let part = written_part(&manifest.delivered[&path].kind);
+                        manifest
+                            .left_rule_files
+                            .insert(path.clone(), part.unwrap_or_default());
+                        seen.clone()
+                    }
                     Err(error) => {
                         let step = if seen == Snapshot::Absent {
                             answer_card_step()
@@ -5962,6 +6121,7 @@ impl Setup {
             for (path, status) in self.apply_batch(root, manifest, operations, mode)? {
                 if status == ApplyOutcome::Applied
                     && !kept_directories.contains(&path)
+                    && !manifest.left_rule_files.contains_key(&path)
                     && !path_blocked(&retained_skills, &path)
                 {
                     result.written.push(path.display().to_string());
@@ -6100,18 +6260,30 @@ impl Setup {
         if self.finish_legacy_rule_import(&mut manifest)? {
             return Ok(report("Kept your saved Wenlan rules and tool files"));
         }
+        let unresolved;
         let recovered = if caller == SyncCaller::Agent {
             if !manifest.extension_paths.is_empty() || !manifest.pending.is_empty() {
                 return Ok(report(
                     "A tool update was interrupted. Open Wenlan to finish or undo it.",
                 ));
             }
-            self.claim_key_intents(&root, &mut manifest)?;
+            unresolved = self.reconcile_key_intents(&root, &mut manifest)?;
             None
         } else {
-            self.recover(&root, &mut manifest)?
+            self.recover_pending(&root, &mut manifest)?;
+            unresolved = self.reconcile_key_intents(&root, &mut manifest)?;
+            self.recover_extension(&root, &mut manifest)?
         };
         let mut result = self.sync_member(&root, &mut manifest, generated, caller)?;
+        for path in unresolved {
+            result.block(
+                Code::ReviewNeeded,
+                format!(
+                    "{}: Wenlan was interrupted while writing it, and it changed since. Put the changed setting back as it was, then sync again.",
+                    path.display()
+                ),
+            );
+        }
         if let Some(recovery) = recovered {
             result.message = format!("{}.\n{}", recovery.message, result.message);
             result.written.extend(recovery.written);
@@ -9745,6 +9917,18 @@ fn settle(manifest: &mut Manifest, operation: Pending) -> Result<()> {
     Ok(())
 }
 
+/// The part of a delivered rule file Wenlan wrote after the own lines.
+fn written_part(kind: &Kind) -> Option<String> {
+    match kind {
+        Kind::Rule {
+            base,
+            authored_ends: Some([_, end]),
+            ..
+        } => base.get(*end..).map(str::to_owned),
+        _ => None,
+    }
+}
+
 pub(crate) fn raw_text(snapshot: &Snapshot) -> Result<&str> {
     match snapshot {
         Snapshot::Absent => Ok(""),
@@ -9829,7 +10013,10 @@ fn check_settled_originals(
             continue;
         }
         let original = manifest.restored_rules.get(path).unwrap_or(original);
-        if kept_own_rule_file(manifest, path) {
+        if kept_own_rule_file(manifest, path)
+            || (manifest.left_rule_files.contains_key(path)
+                && !manifest.delivered.contains_key(path))
+        {
             continue;
         }
         if *original == Snapshot::Absent
@@ -11115,14 +11302,7 @@ fn release_kept_versions(manifest: &mut Manifest) {
         manifest.kept_written_parts.remove(&tool);
         if let Some(part) = paths
             .iter()
-            .find_map(|path| match &manifest.delivered[path].kind {
-                Kind::Rule {
-                    base,
-                    authored_ends: Some([_, end]),
-                    ..
-                } => base.get(*end..).map(str::to_owned),
-                _ => None,
-            })
+            .find_map(|path| written_part(&manifest.delivered[path].kind))
         {
             manifest.kept_written_parts.insert(tool.clone(), part);
         }
@@ -11287,6 +11467,7 @@ pub(crate) fn report(message: &str) -> RulesSyncReport {
         proposals: Vec::new(),
         message: message.into(),
         bring_in_undo_id: None,
+        left_as_edited: Vec::new(),
     }
 }
 
@@ -11630,6 +11811,11 @@ mod tests {
     pub(super) const SHARED_RULES: &str = ".agents/AGENTS.md";
     pub(super) const CLAUDE: &str = ".claude/CLAUDE.md";
     pub(super) const CODEX: &str = ".codex/AGENTS.md";
+
+    /// Text that names files, with `/` between folders on Windows too.
+    pub(super) fn slashes(text: impl AsRef<str>) -> String {
+        text.as_ref().replace('\\', "/")
+    }
 
     fn assert_block(report: &RulesSyncReport, legacy_text: &str, code: Code) {
         assert_eq!(
@@ -12561,7 +12747,10 @@ mod tests {
         ]
         .map(PathBuf::from);
         assert_eq!(
-            credential_notes(paths.iter()),
+            credential_notes(paths.iter())
+                .iter()
+                .map(slashes)
+                .collect::<Vec<_>>(),
             [
                 ".agents/skills/last30days: 3 files hold text that looks like a key, so Wenlan leaves them where they are.".to_owned(),
                 credential_note(Path::new(".claude/skills/docs/readme.md")),
@@ -12629,7 +12818,7 @@ mod tests {
         );
         let report = f.sync_generated(&[]);
         for path in flags {
-            assert!(report.message.contains(&credential_note(Path::new(path))));
+            assert!(slashes(&report.message).contains(&credential_note(Path::new(path))));
         }
         for (folder, file, contents) in &samples {
             assert_eq!(
@@ -15304,8 +15493,9 @@ mod tests {
     }
 
     #[test]
-    fn rulesync_restore_blocks_a_settled_rewrite_of_an_original_rule() {
+    fn rulesync_restore_leaves_a_settled_rewrite_of_an_original_rule() {
         let f = Fixture::new();
+        let (original, original_claude) = (f.text(CODEX), f.text(CLAUDE));
         f.adopt_from_plan();
         let edited = f
             .text(CODEX)
@@ -15318,9 +15508,101 @@ mod tests {
         );
 
         let restored = f.setup.restore().unwrap();
-        assert_block(&restored, "original rule", Code::RestoreBlocked);
+        assert!(restored.blocked.is_empty(), "{restored:?}");
         assert_eq!(f.text(CODEX), edited);
-        assert!(f.setup.load().unwrap().is_some());
+        assert_eq!(f.text(CLAUDE), original_claude);
+        // The saved original is shown, and a copy outlives the backup.
+        assert!(
+            restored.message.contains(original.trim_end()),
+            "{restored:?}"
+        );
+        let saved = restored.message.split("saved at ").nth(1).unwrap();
+        let saved = saved.split(":\n").next().unwrap();
+        assert_eq!(fs::read_to_string(saved).unwrap(), original);
+        assert_restored_unadopted_store(&f);
+
+        // Bringing in again keeps the person's rewrite, once.
+        f.write(CODEX, &format!("{edited}A line added after restore.\n"));
+        f.adopt_from_plan();
+        let manifest = f.setup.load().unwrap().unwrap();
+        assert!(manifest.delivered.contains_key(Path::new(CODEX)));
+        for line in ["Reviewed local rewrite.", "A line added after restore."] {
+            assert_eq!(f.text(CODEX).matches(line).count(), 1, "{}", f.text(CODEX));
+        }
+        for line in f.text(CODEX).lines().filter(|line| line.ends_with('.')) {
+            assert_eq!(f.text(CODEX).matches(line).count(), 1, "{}", f.text(CODEX));
+        }
+        assert!(!f.text(CLAUDE).contains("Reviewed local rewrite."));
+    }
+
+    /// The person had no rule file; they shared one rule from the file
+    /// Wenlan made and then rewrote it there. Nothing they wrote is lost.
+    #[test]
+    fn rulesync_restore_leaves_a_rewritten_shared_rule_without_an_original() {
+        let f = Fixture::new();
+        fs::remove_file(f.setup.home.join(CODEX)).unwrap();
+        f.adopt_from_plan();
+        accept_local_rule_additions(&f, "Only for Codex.\n");
+        f.write(CODEX, &format!("{}Shared from Codex.\n", f.text(CODEX)));
+        let card = pullback_file(&f.sync_with(""), CODEX);
+        let shared = review_file(&f, &card, PullbackAction::AllTools, None).unwrap();
+        assert!(shared.blocked.is_empty(), "{shared:?}");
+        f.sync_with("");
+        let edited = f
+            .text(CODEX)
+            .replace("Shared from Codex.", "Rewritten in Codex.");
+        assert!(edited.contains("Rewritten in Codex."), "{edited}");
+        f.write(CODEX, &edited);
+
+        let restored = f.setup.restore().unwrap();
+        assert!(restored.blocked.is_empty(), "{restored:?}");
+        assert_eq!(f.text(CODEX), edited);
+        assert!(
+            restored.message.contains("There was no file here before"),
+            "{restored:?}"
+        );
+        assert!(!restored.written.iter().any(|path| path == CODEX));
+        assert_eq!(restored.left_as_edited.len(), 1, "{restored:?}");
+        assert!(!f.text(CLAUDE).contains("Shared from Codex."));
+
+        f.adopt_from_plan();
+        for line in ["Rewritten in Codex.", "Only for Codex."] {
+            assert_eq!(f.text(CODEX).matches(line).count(), 1, "{}", f.text(CODEX));
+        }
+    }
+
+    /// A rule the person wrote below Wenlan's team part in a file restore
+    /// left alone is still theirs after the team part is gone.
+    #[test]
+    fn rulesync_restore_leaves_a_file_and_bringing_in_takes_only_the_team_part() {
+        let f = Fixture::new();
+        f.adopt_from_plan();
+        let part = wenlan_core::rulesync_team_part::team_section(
+            "Acme",
+            "2026-12-01",
+            "- Team says hello.\n",
+        );
+        f.sync_generated(&[wenlan_core::skill_grow::team_part_entry(&part)]);
+        assert!(f.text(CODEX).contains("Team says hello."));
+        let edited = f
+            .text(CODEX)
+            .replace("Codex only.", "Reviewed local rewrite.");
+        f.write(CODEX, &format!("{edited}\nMy rule below it.\n"));
+
+        let restored = f.setup.restore().unwrap();
+        assert!(restored.blocked.is_empty(), "{restored:?}");
+        assert_eq!(restored.left_as_edited.len(), 1, "{restored:?}");
+        f.adopt_from_plan();
+        let synced = f.sync_with("");
+        assert!(
+            synced.blocked.is_empty() && synced.proposals.is_empty(),
+            "{synced:?}"
+        );
+        let after = f.text(CODEX);
+        for line in ["Reviewed local rewrite.", "My rule below it."] {
+            assert_eq!(after.matches(line).count(), 1, "{after}");
+        }
+        assert!(!after.contains("Team says hello."), "{after}");
     }
 
     #[test]
@@ -15388,17 +15670,18 @@ mod tests {
         let claude_delivered = f.text(CLAUDE);
         f.write(
             CLAUDE,
-            &claude_delivered.replace("Claude only.", "The person rewrote this."),
+            &claude_delivered.replace(
+                "Claude only.",
+                "Claude only.\nAPI_KEY=sk-ant-api03-abcdefghijklmnopqrstuvwxyz",
+            ),
         );
         let before = tree(&f.setup.home);
 
         let refused = f.setup.restore().unwrap();
-        assert_block(&refused, "original rule", Code::RestoreBlocked);
         assert!(
             refused.message.starts_with("Restore changed nothing"),
             "{refused:?}"
         );
-        assert!(refused.blocked[0].ends_with(PUT_BACK_STEP), "{refused:?}");
         assert!(refused.written.is_empty(), "{refused:?}");
         assert_eq!(tree(&f.setup.home), before);
         assert!(f.setup.load().unwrap().unwrap().adopted);
@@ -15485,8 +15768,9 @@ mod tests {
         fs::remove_file(f.setup.home.join(shared)).unwrap();
         let synced = f.sync_with("");
         let card = pullback_file(&synced, command);
-        assert_eq!(card.removed, [command]);
-        assert_eq!(card.only_in_its_tool, [command]);
+        assert_eq!(card.removed.len(), 1);
+        assert_eq!(slashes(&card.removed[0]), command);
+        assert_eq!(card.only_in_its_tool, card.removed);
         let other = pullback_file(&synced, shared);
         assert!(other.only_in_its_tool.is_empty(), "{other:?}");
         let queue = review_list::local_queue(&f.setup).unwrap();
@@ -15849,6 +16133,16 @@ mod tests {
             outcome,
             [(command.to_owned(), ApplyOutcome::ChangedSincePlan)]
         );
+        if cfg!(windows) {
+            // Windows rereads the file before it records anything, so there
+            // is nothing to recover.
+            assert!(manifest.adopted && manifest.extension_paths.is_empty());
+            assert_eq!(
+                f.text(command.to_str().unwrap()),
+                "Saved during adoption.\n"
+            );
+            return;
+        }
         assert!(manifest.adopted && manifest.extension_paths.contains(command));
         drop(lock);
 
@@ -16057,7 +16351,8 @@ mod tests {
                 restored
                     .blocked
                     .iter()
-                    .any(|reason| reason.contains(copied) && reason.contains("spelling changed")),
+                    .any(|reason| slashes(reason).contains(copied)
+                        && reason.contains("spelling changed")),
                 "{restored:?}"
             );
             assert_eq!(f.text(renamed), "An edited command.\n");
@@ -16215,7 +16510,7 @@ mod tests {
         assert!(
             result.blocked.iter().any(|reason| {
                 reason.contains("original is missing")
-                    && reason.contains(original.to_str().unwrap())
+                    && slashes(reason).contains(original.to_str().unwrap())
             }),
             "{result:?}"
         );
@@ -16256,7 +16551,10 @@ mod tests {
             Code::OriginalChanged,
         );
         assert!(
-            retry.blocked.iter().any(|reason| reason.contains(first)),
+            retry
+                .blocked
+                .iter()
+                .any(|reason| slashes(reason).contains(first)),
             "{retry:?}"
         );
         assert!(f
@@ -16299,7 +16597,7 @@ mod tests {
         );
         assert_eq!(result.blocked.len(), 1, "{result:?}");
         let reason = &result.blocked[0];
-        assert!(reason.starts_with(second), "{reason}");
+        assert!(slashes(reason).starts_with(second), "{reason}");
         assert!(reason.contains(TO_REVIEW_COMMAND), "{reason}");
         assert!(reason.contains(SYNC_COMMAND), "{reason}");
         assert!(reason.ends_with("then run restore again."), "{reason}");
@@ -16348,7 +16646,7 @@ mod tests {
             Code::ChangedSinceDelivery,
         );
         let reason = &refused.blocked[0];
-        assert!(reason.starts_with(changed), "{reason}");
+        assert!(slashes(reason).starts_with(changed), "{reason}");
         assert!(reason.contains(TO_REVIEW_COMMAND), "{reason}");
         assert!(reason.contains(SYNC_COMMAND), "{reason}");
         assert!(
@@ -16402,7 +16700,7 @@ mod tests {
             refused
                 .blocked
                 .iter()
-                .any(|reason| reason.contains(".claude/skills/example")
+                .any(|reason| slashes(reason).contains(".claude/skills/example")
                     && reason.ends_with("then run restore again.")),
             "{refused:?}"
         );
@@ -16903,15 +17201,18 @@ mod tests {
             .unwrap();
         assert!(acl.status.success(), "{acl:?}");
 
-        let has_deny = |path: &Path| {
+        let acl_of = |path: &Path| {
             let result = std::process::Command::new("icacls")
                 .arg(path)
                 .output()
                 .unwrap();
             assert!(result.status.success(), "{result:?}");
-            String::from_utf8_lossy(&result.stdout)
+            String::from_utf8_lossy(&result.stdout).into_owned()
+        };
+        let has_deny = |path: &Path| {
+            acl_of(path)
                 .lines()
-                .any(|line| line.contains("(I)") && line.contains("(DENY)") && line.contains("(X)"))
+                .any(|line| line.contains("(I)") && line.contains("(DENY)") && line.contains("X)"))
         };
         f.write(command, "Original command.\n");
         assert!(has_deny(&path), "fixture did not inherit the deny ACE");
@@ -16936,7 +17237,8 @@ mod tests {
         assert_eq!(f.text(command), "Original command.\n");
         assert!(
             has_deny(&path),
-            "the replacement lost its inherited deny ACE"
+            "the replacement lost its inherited deny ACE: {}",
+            acl_of(&path)
         );
 
         let shared = ".claude/commands/shared.md";
@@ -19034,12 +19336,13 @@ mod tests {
                 restored
                     .blocked
                     .iter()
-                    .any(|message| message.starts_with(&relative.display().to_string())),
+                    .any(|message| slashes(message)
+                        .starts_with(&slashes(relative.to_string_lossy()))),
                 "{restored:?}"
             );
         }
         assert!(
-            restored.blocked.iter().any(|message| message
+            restored.blocked.iter().any(|message| slashes(message)
                 .starts_with(".claude/skills/example/docs changed since delivery")
                 && message.contains(TO_REVIEW_COMMAND)
                 && message.contains(SYNC_COMMAND)),
@@ -19148,7 +19451,8 @@ mod tests {
         let reason = if aliases { "spelling" } else { "missing" };
         assert!(
             restored.blocked.iter().any(|message| {
-                message.starts_with(&relative.display().to_string()) && message.contains(reason)
+                slashes(message).starts_with(&slashes(relative.to_string_lossy()))
+                    && message.contains(reason)
             }),
             "{restored:?}"
         );
@@ -19872,17 +20176,13 @@ mod tests {
         }
         assert!(!f.setup.home.join(uninstalled).exists());
         let current = f.text(edited);
-        let home = tree(&f.setup.home);
         let restored = f.setup.restore().unwrap();
-        assert_eq!(restored.blocked.len(), 1, "{restored:?}");
-        assert_block(&restored, "original rule", Code::RestoreBlocked);
-        // One refused file stops the whole restore: no other tool's file
-        // goes back while this one stays.
+        assert!(restored.blocked.is_empty(), "{restored:?}");
+        // The file with a changed original stays; every other goes back.
         assert_eq!(f.text(edited), current);
-        assert_eq!(tree(&f.setup.home), home);
-        assert_ne!(f.text(CLAUDE), original_claude);
-        assert_ne!(f.text(CODEX), original_codex);
-        assert!(f.setup.load().unwrap().unwrap().adopted);
+        assert_eq!(f.text(CLAUDE), original_claude);
+        assert_eq!(f.text(CODEX), original_codex);
+        assert!(restored.message.contains("OpenCode only."), "{restored:?}");
     }
 
     #[cfg(unix)]
@@ -21502,7 +21802,8 @@ mod tests {
             .unwrap();
 
         assert!(report.blocked.is_empty(), "{report:?}");
-        assert_eq!(report.written, [sidecar]);
+        assert_eq!(report.written.len(), 1);
+        assert_eq!(slashes(&report.written[0]), sidecar);
         assert_eq!(f.text(sidecar), updated);
         assert!(!f.setup.home.join(".agents/skills/social").exists());
     }
@@ -21904,6 +22205,11 @@ mod tests {
             f.write(path, "Original overlay.\n");
             let seen = root.read(Path::new(path), false).unwrap();
             manifest.backup.insert(path.into(), seen.clone());
+            #[cfg(windows)]
+            manifest.windows_backup_owners.insert(
+                path.into(),
+                root.windows_entry_owner(Path::new(path)).unwrap(),
+            );
             operations.push(Pending {
                 path: path.into(),
                 seen: seen.clone(),
@@ -23053,9 +23359,10 @@ mod tests {
         // Delete it: the card says so.
         fs::remove_file(f.setup.home.join(command)).unwrap();
         let deleted = pullback_file(&f.sync_with(""), command);
-        assert_eq!(deleted.removed, [command], "{deleted:?}");
+        assert_eq!(deleted.removed.len(), 1);
+        assert_eq!(slashes(&deleted.removed[0]), command, "{deleted:?}");
         let wire = serde_json::to_value(&deleted).unwrap();
-        assert_eq!(wire["removed"], serde_json::json!([command]));
+        assert_eq!(wire["removed"], serde_json::json!(deleted.removed));
         let older: PullbackCard = serde_json::from_value(serde_json::json!({
             "id": "c", "files": [command], "diff": "", "reason": ""
         }))
@@ -23096,13 +23403,40 @@ mod tests {
     }
 
     #[test]
+    fn ux_skill_22_bring_in_keeps_tool_sync_on_only_with_something_to_restore() {
+        for (can_restore, was_started, went_through, on) in [
+            (false, false, false, false), // the first one refused
+            (true, false, true, true),    // the first one went through
+            (true, false, false, true),   // the first one stopped partway
+            (true, true, true, true),     // a later one went through
+            (true, true, false, false),   // a later one refused
+        ] {
+            assert_eq!(
+                SwitchedOnToAdopt::keeps_on(can_restore, was_started, went_through),
+                on
+            );
+        }
+    }
+
+    #[test]
     fn rulesync_setup_status_is_read_only_and_reports_both_review_kinds() {
-        let off = setup_status(false, true, || {
-            panic!("disabled status must never locate the home")
-        })
-        .unwrap();
-        assert_eq!(off, RulesSetupStatus::default());
         let f = Fixture::new();
+        // Off and never brought in, Bring in is offered; nothing is written.
+        let off = || {
+            setup_status(false, true, || {
+                Ok(Setup::new(f.setup.home.clone(), f.setup.data.clone()))
+            })
+            .unwrap()
+        };
+        assert_eq!(
+            off(),
+            RulesSetupStatus {
+                can_adopt: true,
+                ..Default::default()
+            }
+        );
+        let no_home = setup_status(false, true, || anyhow::bail!("no tool home")).unwrap();
+        assert_eq!(no_home, RulesSetupStatus::default());
         let initial = f.setup.status().unwrap();
         assert!(initial.enabled);
         assert!(!initial.adopted && !initial.can_restore);
@@ -23189,6 +23523,7 @@ mod tests {
             &mut manifest,
             Path::new(".claude.json"),
             Vec::new(),
+            &Snapshot::Absent,
         )
         .unwrap();
         fs::write(f.setup.home.join(&temp), b"interrupted temp").unwrap();

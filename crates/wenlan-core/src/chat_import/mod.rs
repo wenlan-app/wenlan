@@ -18,6 +18,9 @@ use std::io::Cursor;
 /// memory pairs. Each pair becomes one message with role=Assistant (the
 /// response) and combined content.
 ///
+/// Assistant messages in a row are one reply: a tool step (a search, a file
+/// read) splits "Let me look that up" from the answer that follows it.
+///
 /// A user message with no reply after it is kept on its own as `User: ...`.
 /// It is often the user's last word in the chat (a decision, a correction)
 /// and the reply may only be missing because it was not text. An assistant
@@ -31,13 +34,17 @@ pub(crate) fn pair_messages(msgs: Vec<ParsedMessage>) -> Vec<ParsedMessage> {
             && msgs[i + 1].role == MessageRole::Assistant
         {
             let user = &msgs[i];
-            let asst = &msgs[i + 1];
+            let reply: Vec<&ParsedMessage> = msgs[i + 1..]
+                .iter()
+                .take_while(|m| m.role == MessageRole::Assistant)
+                .collect();
+            let text: Vec<&str> = reply.iter().map(|m| m.content.as_str()).collect();
             out.push(ParsedMessage {
                 role: MessageRole::Assistant,
-                content: format!("User: {}\nAssistant: {}", user.content, asst.content),
-                created_at: asst.created_at,
+                content: format!("User: {}\nAssistant: {}", user.content, text.join("\n\n")),
+                created_at: reply.iter().rev().find_map(|m| m.created_at),
             });
-            i += 2;
+            i += 1 + reply.len();
         } else if msgs[i].role == MessageRole::User {
             let user = &msgs[i];
             out.push(ParsedMessage {
@@ -58,6 +65,8 @@ pub(crate) fn pair_messages(msgs: Vec<ParsedMessage>) -> Vec<ParsedMessage> {
 pub struct ParsedConversationBatch {
     pub vendor: Vendor,
     pub conversations: Vec<ParsedConversation>,
+    /// Chats of the export that were not in a shape Wenlan can read.
+    pub conversations_unreadable: usize,
 }
 
 /// Attempt to parse a chat-export ZIP by trying each known parser in sequence.
@@ -73,10 +82,20 @@ pub fn dispatch_parse(zip_bytes: &[u8]) -> Result<ParsedConversationBatch, Impor
         if parser.can_parse(&mut archive) {
             let cursor = Cursor::new(zip_bytes);
             let mut archive = zip::ZipArchive::new(cursor)?;
-            let conversations = parser.parse(&mut archive)?;
+            let mut conversations_unreadable = 0;
+            let conversations = parser.parse(&mut archive, &mut conversations_unreadable)?;
+            if conversations.is_empty() && conversations_unreadable > 0 {
+                return Err(ImportError::InvalidFormat {
+                    reason: format!(
+                        "none of the {conversations_unreadable} chats in it could be read. \
+                         Download a new export and import that."
+                    ),
+                });
+            }
             return Ok(ParsedConversationBatch {
                 vendor: parser.vendor(),
                 conversations,
+                conversations_unreadable,
             });
         }
     }
@@ -112,6 +131,25 @@ mod pair_tests {
             ]
         );
         assert_eq!(out[1].role, MessageRole::User);
+    }
+
+    #[test]
+    fn a_reply_split_by_a_tool_step_is_kept_whole() {
+        let out = pair_messages(vec![
+            msg(MessageRole::User, "when does the ferry leave?"),
+            msg(MessageRole::Assistant, "Let me look that up for you."),
+            msg(MessageRole::Assistant, "It leaves at 11:25."),
+            msg(MessageRole::User, "thanks"),
+            msg(MessageRole::Assistant, "Safe trip!"),
+        ]);
+        let contents: Vec<&str> = out.iter().map(|m| m.content.as_str()).collect();
+        assert_eq!(
+            contents,
+            vec![
+                "User: when does the ferry leave?\nAssistant: Let me look that up for you.\n\nIt leaves at 11:25.",
+                "User: thanks\nAssistant: Safe trip!",
+            ]
+        );
     }
 
     #[test]

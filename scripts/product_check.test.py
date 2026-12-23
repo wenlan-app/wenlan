@@ -55,6 +55,31 @@ class ProductInventoryTest(unittest.TestCase):
         self.rules["origins"].pop(0)
         self.assertIn("2 of 2 shared rule lines", pc.who_set_it(self)[1])
 
+    def test_rules_are_read_when_a_list_of_changes_follows_them(self):
+        known = {"author": "person", "layer": {"kind": "shared"}}
+        answer = json.dumps({"text": "# Rules\nMine\n", "origins": [None, known]})
+        self.rules = {"text": answer + "\nChanges Wenlan made:\n- 1 rule added from the person's pages"}
+        self.assertEqual(pc.who_set_it(self)[0], pc.TRUE)
+        self.assertIn("every shared rule line", pc.rules_from_you(self)[1])
+        self.rules = {"text": "Wenlan could not read the rules."}
+        self.assertEqual(pc.who_set_it(self)[0], pc.UNCHECKED)
+        self.assertEqual(pc.rules_from_you(self)[0], pc.UNCHECKED)
+
+    def test_a_rule_line_without_the_persons_mark_is_named(self):
+        pages = {"proposer": "Wenlan pages", "confirmer": "wenlan"}
+        wrote, confirmed = {"author": "person"}, {"proposer": "codex", "confirmer": "person"}
+        on_a_page = dict(pages, pages=[{"author": "person"}])
+        linked = {"kept_shared": True, "pages": [dict(pages, confirmer="person")]}
+        self.rules = {"text": "# Rules\nPage line\nMine\nOld line\n", "origins": [None, pages, wrote, linked]}
+        status, summary, proof = pc.rules_from_you(self)
+        self.assertEqual(status, pc.PARTLY)
+        self.assertIn("2 of 3 shared rule lines", summary)
+        self.assertEqual(proof, ["  Page line (proposed by Wenlan pages)", "  Old line (proposed by unknown)"])
+        self.rules = {"text": "A\nB\nC\n", "origins": [wrote, confirmed, on_a_page]}
+        self.assertIn("every shared rule line", pc.rules_from_you(self)[1])
+        self.rules["origins"].pop()
+        self.assertEqual(pc.rules_from_you(self)[0], pc.UNCHECKED)
+
     def test_delivery_honors_selected_tools_and_requires_complete_evidence(self):
         scoped = {"held": True, "heldScope": {"kind": "tools", "tools": ["codexcli"]},
                   "name": "codex-only", "delivered": []}

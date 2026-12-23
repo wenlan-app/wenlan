@@ -31,6 +31,8 @@ interface SearchResultsProps {
   conceptResults: Page[];
   joinedResults?: ShownTeamPage[];
   joinedUnavailable?: boolean;
+  /** The joined team whose link its server no longer accepts. */
+  joinedLinkEnded?: string;
   onRetryJoined?: () => void;
   /** Archived pages whose title has every search word. The folder tree
    *  leaves them out, so search is where you find one to read or restore. */
@@ -111,6 +113,7 @@ export function SearchResults({
   conceptResults,
   joinedResults = [],
   joinedUnavailable = false,
+  joinedLinkEnded,
   onRetryJoined,
   archivedResults = [],
   conversationHits,
@@ -157,9 +160,10 @@ export function SearchResults({
   const preparingLine = preparing > 0
     ? <p className="search-modal-status" data-testid="search-preparing">{t("main.search.preparing", { count: preparing })}</p>
     : null;
-  const joinedWarning = joinedUnavailable ? <p className="search-modal-status" role="status">
-    {t("team.joinedUnreachable")} {onRetryJoined && <button className="search-quote-link" type="button" onClick={onRetryJoined}>{t("noteReview.retry")}</button>}
-  </p> : null;
+  const joinedWarning = joinedLinkEnded ? <p className="search-modal-status" role="status">{t("team.joinedLinkEnded", { team: joinedLinkEnded })}</p>
+    : joinedUnavailable ? <p className="search-modal-status" role="status">
+      {t("team.joinedUnreachable")} {onRetryJoined && <button className="search-quote-link" type="button" onClick={onRetryJoined}>{t("noteReview.retry")}</button>}
+    </p> : null;
   if (!loading && !error && !hasResults && conversationsLoading) {
     // Still reading conversations: say so, never a blank panel.
     return <>
@@ -171,7 +175,7 @@ export function SearchResults({
   const noneClose = !loading && !error && !hasResults;
   // With a joined team out of reach, whether anything there is close is not
   // known: the warning says so, and no "No close matches" line is shown.
-  const noCloseLine = noneClose && !joinedUnavailable
+  const noCloseLine = noneClose && !joinedWarning
     ? <p className="search-modal-status">{t("main.search.noResults", { query })}</p>
     : null;
   if (noneClose && !hasLoose) return <>{joinedWarning}{noCloseLine}{preparingLine}</>;

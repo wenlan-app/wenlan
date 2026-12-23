@@ -269,7 +269,10 @@ export interface SyncStats {
   errors: number;
   error_detail?: SyncErrorDetail | null;
   skipped_files?: Array<{ path: string; reason: string }>;
-  /** okf sources only: queued files not yet prepared after this sync. */
+  /** Folder sources only: files left out for their kind or size. */
+  left_out?: number;
+  /** Queued files not yet prepared after this sync. For a folder, set only
+   *  when the sync ran out of time to read them all. */
   queued_files?: number;
   /** okf sources only: files not yet handed to the queue after this sync. */
   waiting_files?: number;
@@ -1571,6 +1574,8 @@ export interface RulesSyncReport {
   proposals: PullbackCard[];
   message: string;
   bring_in_undo_id?: string;
+  /** Rule files restore left as they are, with their text before Wenlan. */
+  left_as_edited?: { tool: string; original?: string }[];
 }
 
 export const getRulesSetupStatus = () => invoke<RulesSetupStatus>("rules_setup_status");
@@ -1621,7 +1626,7 @@ export interface HeldSkill {
    *  all tools puts it in all of them. */
   leftOut?: string[];
   /** Who put it in the person's set; absent when that is not known. */
-  setBy?: { kind: "person_in_tool"; tool: string; also?: string[] } | { kind: "saved" } | { kind: "installed"; source: string } | { kind: "wenlan" };
+  setBy?: { kind: "person_in_tool"; tool: string; also?: string[] } | { kind: "saved"; by?: string } | { kind: "installed"; source: string } | { kind: "wenlan" };
   /** The managed tools whose skills folder holds it on disk now; absent for
    *  a Space's skill and without a setup. */
   delivered?: string[];
@@ -1940,6 +1945,8 @@ export interface TeamMembershipInfo {
   /** The team's owner made this person an admin, as the server last said. */
   admin?: boolean;
   library_spaces?: TeamSpaceAccess[];
+  /** The server no longer accepts this person's link. */
+  link_ended?: boolean;
 }
 
 /** A member and the key shown this once: show only `join_code`. */
@@ -2120,6 +2127,7 @@ export interface TeamLibrarySpace {
 
 export type JoinedTeamLibraryState =
   | { state: "ready"; spaces: TeamLibrarySpace[]; team_pages?: TeamPageSummary[]; truncated?: boolean }
+  /** Reason "link_ended": the server no longer accepts this person's link; only a new one helps. */
   | { state: "unreachable"; reason: string };
 
 export interface JoinedTeamLibrary {
@@ -6231,6 +6239,8 @@ export async function listPinnedMemories(): Promise<MemoryItem[]> {
 export interface ImportResult {
   imported: number;
   skipped: number;
+  /** Every line counted in `skipped`, with why. */
+  skipped_lines?: { text: string; reason: "too_short" | "heading" | "repeated" | "already_saved" | "empty" }[];
   breakdown: Record<string, number>;
   entities_created: number;
   observations_added: number;
@@ -6319,6 +6329,9 @@ export interface ImportChatExportResponse {
   vendor: string;
   conversations_total: number;
   conversations_new: number;
+  /** Chats imported before that went on since and got their new messages. */
+  conversations_updated?: number;
+  conversations_unreadable?: number;
   conversations_skipped_existing: number;
   memories_stored: number;
 }

@@ -246,7 +246,7 @@ pub enum AlignOp {
 
 /// Above this many cells the middle section is matched greedily instead of by
 /// a full LCS table.
-const LCS_CELL_LIMIT: usize = 4_000_000;
+pub(crate) const LCS_CELL_LIMIT: usize = 4_000_000;
 
 /// Align `old` with `new` by longest common subsequence. In each unmatched run
 /// between two matches, a unit that is a touch-up of an old one (word overlap

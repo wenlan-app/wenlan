@@ -777,6 +777,13 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
 
     let body: ApiErrorBody = serde_json::from_slice(bytes).ok()?;
     let reason = body.error.or(body.reason)?;
+    // Two refusals the daemon gives as a sentence.
+    if reason.starts_with("source_memory_ids must not be empty for a page that has sources") {
+        return Some("page_sources_required".to_owned());
+    }
+    if reason == "page title already exists" {
+        return Some("page_space_title_taken".to_owned());
+    }
     // Fixed personal-rule waits, and the fixed refusals of choosing a team,
     // hold no submitted text or paths.
     if wenlan_types::personal_rules::refusal::is_fixed(&reason)
@@ -791,6 +798,10 @@ pub(crate) fn parse_api_error_reason(bytes: &[u8]) -> Option<String> {
             | "A tool's rule file needs review first. Review it in Rules, then confirm this preference again."
     ) {
         return Some(reason);
+    }
+    // Why a save was refused, in fixed words.
+    if let Some(told) = wenlan_types::save_refusal::for_tools(&reason) {
+        return Some(told);
     }
     // A "needs review first" refusal keeps only its opening: tool names and
     // fixed words. The file and reason after it stay behind.
@@ -1010,6 +1021,53 @@ mod tests {
                 parse_api_error_reason(body).as_deref(),
                 Some("source_read_refused")
             );
+        }
+    }
+
+    #[test]
+    fn refusals_given_as_a_sentence_become_codes() {
+        for (body, code) in [
+            (
+                r#"{"error":"source_memory_ids must not be empty for a page that has sources; pass them"}"#,
+                "page_sources_required",
+            ),
+            (
+                r#"{"error":"page title already exists"}"#,
+                "page_space_title_taken",
+            ),
+        ] {
+            assert_eq!(
+                parse_api_error_reason(body.as_bytes()).as_deref(),
+                Some(code)
+            );
+        }
+    }
+
+    #[test]
+    fn a_refused_save_reaches_the_agent_with_its_reason_in_fixed_words() {
+        use wenlan_types::save_refusal::*;
+        let bad_type = "nonsense".parse::<wenlan_types::MemoryType>().unwrap_err();
+        for reason in [
+            DUPLICATE.to_string(),
+            TOO_SHORT.to_string(),
+            KNOWLEDGE_TOO_BROAD.to_string(),
+            SUPERSEDES_UNKNOWN.to_string(),
+        ] {
+            let body = serde_json::json!({ "error": reason }).to_string();
+            assert_eq!(parse_api_error_reason(body.as_bytes()), Some(reason));
+        }
+        for (reason, says) in [
+            (space_not_registered("nonsense"), "Space is not registered"),
+            (link_saved_elsewhere(Some("nonsense")), "already saved"),
+            (link_saved_elsewhere(None), "already saved"),
+            (bad_type, "use one of: identity"),
+        ] {
+            let body = serde_json::json!({ "error": reason }).to_string();
+            let told = parse_api_error_reason(body.as_bytes()).expect("the reason is told");
+            assert!(told.contains(says) && !told.contains("nonsense"), "{told}");
+            // The same opening with another ending is not one of these.
+            let body = serde_json::json!({ "error": format!("{reason} and more") }).to_string();
+            assert_eq!(parse_api_error_reason(body.as_bytes()), None);
         }
     }
 

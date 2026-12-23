@@ -2055,6 +2055,25 @@ fn unreachable_capture_and_brief_update_are_queued_and_status_is_offline() {
     assert_eq!(status_json["queued"], 2);
     assert_eq!(status_json["failed"], 0);
 
+    // A file Wenlan refused after it started says why.
+    let failed = runtime.data.path().join("outbox/failed");
+    fs::create_dir_all(&failed).unwrap();
+    fs::write(failed.join("1.json"), "{}").unwrap();
+    fs::write(
+        failed.join("1.json.receipt.json"),
+        r#"{"status":"failed","http_status":422,"body":{"error":"Space 'x' is not registered"}}"#,
+    )
+    .unwrap();
+    let refused = cli_with_isolated_runtime(&runtime)
+        .args(["outbox", "status", "--format", "table"])
+        .output()
+        .expect("run outbox status");
+    let refused = String::from_utf8(refused.stdout).unwrap();
+    assert!(
+        refused.contains("Not saved: Space 'x' is not registered"),
+        "{refused}"
+    );
+
     let files = fs::read_dir(runtime.data.path().join("outbox"))
         .unwrap()
         .map(|entry| entry.unwrap().path())

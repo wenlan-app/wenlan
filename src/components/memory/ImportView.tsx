@@ -154,6 +154,7 @@ export function ImportView({ onBack, onComplete, completeLabel, wizardMode, onPh
       const agg: ImportResult = {
         imported: 0,
         skipped: 0,
+        skipped_lines: [],
         breakdown: {},
         entities_created: 0,
         observations_added: 0,
@@ -168,6 +169,7 @@ export function ImportView({ onBack, onComplete, completeLabel, wizardMode, onPh
         });
         agg.imported += res.imported;
         agg.skipped += res.skipped;
+        agg.skipped_lines!.push(...(res.skipped_lines ?? []));
         agg.entities_created += res.entities_created;
         agg.observations_added += res.observations_added;
         agg.relations_created += res.relations_created;
@@ -510,6 +512,27 @@ export function ImportView({ onBack, onComplete, completeLabel, wizardMode, onPh
               )}
             </div>
           </div>
+
+          {/* What was left out and why, so a dropped line can be rewritten. */}
+          {(result?.skipped_lines?.length ?? 0) > 0 && (
+            <ul
+              className="mb-4"
+              style={{
+                fontFamily: "var(--mem-font-body)",
+                fontSize: "12px",
+                color: "var(--mem-text-secondary)",
+                maxHeight: "200px",
+                overflowY: "auto",
+                overflowWrap: "anywhere",
+              }}
+            >
+              {result!.skipped_lines!.map((line, index) => (
+                <li key={index}>
+                  {line.text} <span style={{ color: "var(--mem-text-tertiary)" }}>· {t(`importBatch.skippedReason.${line.reason}`)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
 
           {/* Type breakdown badges */}
           {breakdownEntries.length > 0 && (

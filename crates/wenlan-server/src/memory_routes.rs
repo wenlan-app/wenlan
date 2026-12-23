@@ -510,9 +510,11 @@ async fn handle_store_memory_inner(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: HeaderMap,
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
-    Json(req): Json<StoreMemoryRequest>,
+    Json(mut req): Json<StoreMemoryRequest>,
     is_open_question: bool,
 ) -> Result<Json<StoreMemoryResponse>, ServerError> {
+    // Some AI tools fill in every field: a blank id counts as left out.
+    req.supersedes = req.supersedes.filter(|id| !id.trim().is_empty());
     let db = {
         let state = state.read().await;
         state.db.clone().ok_or(ServerError::DbNotInitialized)?
@@ -523,16 +525,24 @@ async fn handle_store_memory_inner(
     let trimmed_content = req.content.trim();
     if trimmed_content.chars().count() < 10 {
         return Err(ServerError::ValidationError(
-            "Memory content must be at least 10 characters".into(),
+            wenlan_types::save_refusal::TOO_SHORT.into(),
         ));
     }
 
     // Dedup check
     #[cfg(test)]
     wait_at_store_lock_test_hook(StoreLockTestStage::Dedup).await;
-    if db.has_memory_content(&req.content).await.unwrap_or(false) {
+    let write_scope = match resolved_write_space.space_name.clone() {
+        Some(space) => wenlan_core::read_scope::ReadScope::Space(space),
+        None => wenlan_core::read_scope::ReadScope::Uncategorized,
+    };
+    if db
+        .has_standing_memory_content(&req.content, &write_scope)
+        .await
+        .unwrap_or(false)
+    {
         return Err(ServerError::ValidationError(
-            "Duplicate: a memory with this content already exists".into(),
+            wenlan_types::save_refusal::DUPLICATE.into(),
         ));
     }
 
@@ -551,8 +561,7 @@ async fn handle_store_memory_inner(
         None | Some("") => None,
         Some(mt) if MemoryType::is_knowledge_alias(mt) => {
             return Err(ServerError::ValidationError(
-                "memory_type \"knowledge\" is too broad to store; pass fact, lesson, or gotcha"
-                    .into(),
+                wenlan_types::save_refusal::KNOWLEDGE_TOO_BROAD.into(),
             ));
         }
         Some(mt) if MemoryType::is_profile_alias(mt) => {
@@ -724,6 +733,11 @@ async fn handle_store_memory_inner(
         crate::note_routes::refuse_ai_change_to_note(&headers, target)?;
         // Replacing a held memory would decide it: that is the person's.
         refuse_ai_deciding_hold(&db, &headers, target).await?;
+        if !db.source_id_exists(target).await? {
+            return Err(ServerError::NotFound(
+                wenlan_types::save_refusal::SUPERSEDES_UNKNOWN.into(),
+            ));
+        }
     }
     let mut pending_revision = req.supersedes.is_some() && trust_level != "full";
     // What the person confirmed is theirs: an AI tool's (or a night's) newer
@@ -1067,6 +1081,8 @@ async fn handle_store_memory_inner(
     if let Some((_, warning)) = &near_duplicate_response {
         warnings.push(warning.clone());
     }
+
+    warnings.extend(wenlan_core::privacy::cut_out_notice(&doc_content_for_log));
 
     if pending_revision {
         warnings.push(format!(
@@ -1520,20 +1536,7 @@ async fn handle_search_memory_inner(
         };
         match db {
             Some(db) => {
-                // Resolve caller trust from the `x-agent-name` header
-                // (mirror routes.rs handle_context: unknown→"unknown", else
-                // db.get_agent(name) → trust_level, default "unknown").
-                let agent_name = extract_agent_name(&headers, None);
-                let trust_level = if agent_name == "unknown" {
-                    "unknown".to_string()
-                } else {
-                    db.get_agent(&agent_name)
-                        .await
-                        .ok()
-                        .flatten()
-                        .map(|a| a.trust_level)
-                        .unwrap_or_else(|| "unknown".to_string())
-                };
+                let trust_level = caller_trust_level(&db, &headers).await;
                 let raw = db
                     .search_pages_scoped(
                         &req.query,
@@ -1725,10 +1728,19 @@ async fn pages_citing_top_memories(
         .collect()
 }
 
-/// The caller's trust level from its `x-agent-name` header, "unknown" when it
-/// names no registered agent (fail closed, as the page gate expects).
+/// The caller's trust level: its `x-agent-name` header, else the AI tool its
+/// session names, "unknown" when neither is a registered agent (fail closed, as
+/// the page gate expects). The person's own lookup, as `wenlan recall` sends
+/// it, reads every page (UX-FIND-7).
 async fn caller_trust_level(db: &wenlan_core::db::MemoryDB, headers: &HeaderMap) -> String {
-    let agent_name = extract_agent_name(headers, None);
+    let mut agent_name = extract_agent_name(headers, None);
+    if agent_name == "unknown" {
+        if let Some(session) = crate::session_routes::extract_session_ref(headers) {
+            agent_name = session.tool;
+        } else if caller_is_person(headers) && !headers.contains_key(wenlan_types::SESSION_HEADER) {
+            return "full".to_string();
+        }
+    }
     if agent_name == "unknown" {
         return "unknown".to_string();
     }
@@ -2384,7 +2396,8 @@ pub async fn handle_accept_revision(
         let s = state.read().await;
         s.db.as_ref().ok_or(ServerError::DbNotInitialized)?.clone()
     };
-    let agent = extract_agent_name(&headers, None);
+    // Only the person gets here, so the accept is recorded as theirs.
+    let agent = "human".to_string();
     let knowledge_path = wenlan_core::config::load_config().knowledge_path_or_default();
     let rule_edit = if crate::rulesync_routes::personal_rules::page_rules_merged()? {
         if let Some(card) = db
@@ -2453,6 +2466,15 @@ pub async fn handle_accept_revision(
     Ok(Json(result))
 }
 
+/// Whom Activity names for a dismissed card: the person, or the AI tool.
+fn who_dismissed(headers: &HeaderMap) -> String {
+    if caller_is_person(headers) {
+        "human".to_string()
+    } else {
+        extract_agent_name(headers, None)
+    }
+}
+
 pub async fn handle_dismiss_revision(
     State(state): State<Arc<RwLock<ServerState>>>,
     headers: axum::http::HeaderMap,
@@ -2462,7 +2484,7 @@ pub async fn handle_dismiss_revision(
         let s = state.read().await;
         s.db.as_ref().ok_or(ServerError::DbNotInitialized)?.clone()
     };
-    let agent = extract_agent_name(&headers, None);
+    let agent = who_dismissed(&headers);
     let result = wenlan_core::post_write::dismiss_pending_revision(&db, &id, &agent).await?;
     Ok(Json(result))
 }
@@ -2480,7 +2502,7 @@ pub async fn handle_dismiss_contradiction(
         let s = state.read().await;
         s.db.as_ref().ok_or(ServerError::DbNotInitialized)?.clone()
     };
-    let agent = extract_agent_name(&headers, None);
+    let agent = who_dismissed(&headers);
     let result = wenlan_core::post_write::dismiss_contradiction(&db, &source_id, &agent).await?;
     Ok(Json(result))
 }
@@ -4222,36 +4244,121 @@ mod novelty_store_tests {
         }
     }
 
-    /// The store's copy check does not count a memory a live superseder
-    /// hides: going back to an earlier decision (Friday, Monday, Friday) is
-    /// written. The same text while one stands is still refused, and so is a
-    /// shorter restatement of what stands (a known limit).
+    /// Only the same whole text, standing in the Space the memory goes to, is
+    /// a copy. One that merely starts the same way, one in another Space, a
+    /// replaced decision and a forgotten memory are not.
     #[tokio::test]
-    async fn a_copy_check_does_not_count_a_replaced_memory() {
-        let (state, _db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
-        let store = |text: &'static str, supersedes: Option<String>| {
+    async fn only_the_same_standing_text_in_the_same_space_is_a_duplicate() {
+        let (state, db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
+        db.create_space("one", None, false).await.unwrap();
+        db.create_space("two", None, false).await.unwrap();
+        let store = |text: &str, space: &str, supersedes: Option<&str>| {
+            let mut request = store_request(text, supersedes);
+            request.memory_type = Some("decision".into());
+            request.space = Some(space.to_string()).into();
             let state = state.clone();
             async move {
                 handle_store_memory(
                     State(state),
                     HeaderMap::new(),
                     crate::space_header::SpaceHeader(None),
-                    Json(store_request(text, supersedes.as_deref())),
+                    Json(request),
                 )
                 .await
                 .map(|response| response.0.source_id)
             }
         };
-        let friday = "Ship on Friday after QA signs off";
-        let a = store(friday, None).await.unwrap();
-        let b = store("Ship on Monday after the long weekend", Some(a))
+        let duplicate = |result: Result<String, ServerError>| matches!(result, Err(ServerError::ValidationError(m)) if m == wenlan_types::save_refusal::DUPLICATE);
+
+        // Long enough for several chunks, so a difference at the end is far
+        // past the first one.
+        let opening = "The weekly report covers every team and what it shipped. ".repeat(80);
+        let monday = format!("{opening}Monday: search is live.");
+        store(&monday, "one", None).await.unwrap();
+        store(
+            &format!("{opening}Tuesday: billing is broken."),
+            "one",
+            None,
+        )
+        .await
+        .expect("a different ending is a different memory");
+        store(opening.trim(), "one", None)
             .await
-            .unwrap();
-        store(friday, Some(b)).await.expect("going back is written");
+            .expect("the beginning of a stored memory is a different memory");
+        assert!(duplicate(store(&monday, "one", None).await));
+
+        let lucide = "Icons come from Lucide because it covers more of our set";
+        let first = store(lucide, "one", None).await.unwrap();
+        store(lucide, "two", None)
+            .await
+            .expect("each Space keeps its own copy");
+        assert!(duplicate(store(lucide, "one", None).await));
+        let phosphor = "Icons come from Phosphor because it has more weights";
+        let second = store(phosphor, "one", Some(&first)).await.unwrap();
+        let third = store(lucide, "one", Some(&second))
+            .await
+            .expect("a decision can be changed back");
+        assert!(duplicate(store(lucide, "one", None).await));
+
+        db.forget_memory(&third, "test", "gone").await.unwrap();
+        store(lucide, "one", None)
+            .await
+            .expect("a forgotten memory can be saved again");
+
+        // A blank `supersedes` counts as left out, and a text saved with
+        // something cut out of it is still the same text.
+        let with_email = "Ana answers support questions at ana@example.com";
+        let saved = store(with_email, "one", Some("")).await.unwrap();
+        let saved = db.get_memory_detail(&saved).await.unwrap().unwrap();
+        assert_eq!(saved.supersedes, None);
+        assert!(duplicate(store(with_email, "one", Some("  ")).await));
+    }
+
+    #[tokio::test]
+    async fn correcting_a_memory_that_does_not_exist_is_refused() {
+        let (state, db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
+        let text = "User prefers light mode when presenting";
+        let refused = handle_store_memory(
+            State(state),
+            HeaderMap::new(),
+            crate::space_header::SpaceHeader(None),
+            Json(store_request(text, Some("mem_ghost"))),
+        )
+        .await;
         assert!(matches!(
-            store(friday, None).await,
-            Err(ServerError::ValidationError(m)) if m.starts_with("Duplicate:")
+            refused,
+            Err(ServerError::NotFound(m)) if m == wenlan_types::save_refusal::SUPERSEDES_UNKNOWN
         ));
+        assert!(!db.has_memory_content(text).await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn a_save_says_when_something_was_cut_out() {
+        let (state, _db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
+        let mut warnings = Vec::new();
+        for text in [
+            "Ana answers support questions at ana@example.com",
+            "Ana answers support questions on weekdays",
+        ] {
+            let saved = handle_store_memory(
+                State(state.clone()),
+                HeaderMap::new(),
+                crate::space_header::SpaceHeader(None),
+                Json(store_request(text, None)),
+            )
+            .await
+            .unwrap()
+            .0;
+            warnings.push(
+                saved
+                    .warnings
+                    .into_iter()
+                    .find(|w| w.starts_with(wenlan_types::save_refusal::CUT_OUT)),
+            );
+        }
+        let notice = warnings[0].as_deref().expect("the cut is told");
+        assert!(notice.contains("an email address"), "{notice}");
+        assert_eq!(warnings[1], None, "nothing was cut");
     }
 
     async fn seed_preference(
@@ -5751,12 +5858,23 @@ mod search_quick_path_page_tests {
         app: AppRouter,
         agent: Option<&str>,
     ) -> wenlan_types::responses::SearchMemoryResponse {
+        let headers: Vec<_> = agent
+            .map(|name| ("x-agent-name", name))
+            .into_iter()
+            .collect();
+        search_with(app, &headers).await
+    }
+
+    async fn search_with(
+        app: AppRouter,
+        headers: &[(&str, &str)],
+    ) -> wenlan_types::responses::SearchMemoryResponse {
         let mut builder = Request::builder()
             .method("POST")
             .uri("/api/memory/search")
             .header("content-type", "application/json");
-        if let Some(a) = agent {
-            builder = builder.header("x-agent-name", a);
+        for (name, value) in headers {
+            builder = builder.header(*name, *value);
         }
         let resp = app
             .oneshot(
@@ -5923,6 +6041,44 @@ mod search_quick_path_page_tests {
         let app = crate::router::build_router(state);
         let unknown = search(app, None).await;
         assert!(unknown.linked_pages.is_none(), "{:?}", unknown.linked_pages);
+    }
+
+    /// UX-FIND-7: the person's own lookup reads the pages of the Space it asks
+    /// for. The mark without the key reads none, and an AI tool named by its
+    /// header or its session keeps its own permission, key or not.
+    #[tokio::test]
+    async fn ux_find_7_the_persons_own_lookup_reads_pages() {
+        use wenlan_types::requests::{CALLER_HEADER, PERSON_CALLER_VALUE, PERSON_KEY_HEADER};
+        let (state, _tmp, page_work_id, _page_cross_id) = build_state_with_pages().await;
+        let person = (CALLER_HEADER, PERSON_CALLER_VALUE);
+        let key = (PERSON_KEY_HEADER, crate::person_key::test_key());
+        let session = |value| (wenlan_types::SESSION_HEADER, value);
+        for (headers, reads) in [
+            (vec![person, key], true),
+            (vec![person], false),
+            (
+                vec![person, key, ("x-agent-name", "never-seen-tool")],
+                false,
+            ),
+            (vec![person, key, session("never-seen-tool:1")], false),
+            (vec![person, key, session("not a session")], false),
+            (vec![session("trusted-agent:1")], true),
+        ] {
+            let app = crate::router::build_router(state.clone());
+            let pages: Vec<String> = search_with(app, &headers)
+                .await
+                .supplemental_pages
+                .into_iter()
+                .flatten()
+                .map(|page| page.source_id)
+                .collect();
+            let expected = if reads {
+                vec![page_work_id.clone()]
+            } else {
+                vec![]
+            };
+            assert_eq!(pages, expected, "{headers:?}");
+        }
     }
 
     #[tokio::test]

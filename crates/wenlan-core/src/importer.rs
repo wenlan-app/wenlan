@@ -10,6 +10,7 @@ use crate::db::MemoryDB;
 use crate::error::WenlanError;
 use crate::extract::ExtractedEntity;
 use crate::sources::{compute_effective_confidence, RawDocument};
+use wenlan_types::responses::SkippedLine;
 
 /// Pre-compiled regexes for prefix stripping (compiled once).
 /// Matches: [2025-06-15] [type] - ... or [2025-06-15] - ...
@@ -29,8 +30,16 @@ pub const MAX_INPUT_BYTES: usize = 512_000;
 /// Maximum number of parsed memories allowed per import.
 pub const MAX_MEMORIES: usize = 500;
 
-/// Minimum character count for a memory to be kept (filters noise).
+/// An unmarked line is noise ("hi", "ok") only when it is below both floors.
+/// Words are counted the CJK-aware way, so "我女兒對花生過敏" is a memory;
+/// the character floor keeps a long line of a script without word spaces.
+const MIN_CONTENT_WORDS: usize = 2;
 const MIN_CONTENT_CHARS: usize = 20;
+
+fn is_too_short(content: &str) -> bool {
+    crate::quality_gate::meaningful_word_count(content) < MIN_CONTENT_WORDS
+        && content.chars().count() < MIN_CONTENT_CHARS
+}
 
 /// ChatGPT memory export section headers — not actual memories.
 /// Claude and ChatGPT memory export section headers — not actual memories.
@@ -186,8 +195,8 @@ fn is_paragraph_mode(text: &str) -> bool {
 /// whether the line carried an explicit export marker (a date prefix with a
 /// real calendar date, an `[unknown]` prefix, or a standalone `[type]` tag
 /// naming a valid type).
-/// A marked line is exempt from the `MIN_CONTENT_CHARS` floor in
-/// `parse_memories_counted` -- it's an explicit assertion, not free-form
+/// A marked line is exempt from the length floor in `parse_memories_counted`
+/// -- it's an explicit assertion, not free-form
 /// noise, even when short.
 fn strip_prefix(line: &str) -> (String, Option<i64>, Option<String>, bool) {
     let trimmed = line.trim();
@@ -258,23 +267,22 @@ fn is_code_fence(line: &str) -> bool {
 /// Parse raw text into a list of individual memories, keeping every entry
 /// [`parse_memories`] does. See it for the supported formats.
 ///
-/// Returns the kept memories alongside a count of entries dropped during
-/// parsing: too-short unmarked lines, empty-after-strip lines, known
+/// Returns the kept memories alongside the entries dropped during parsing,
+/// each with why: too-short unmarked lines, empty-after-strip lines, known
 /// section headers, and in-batch exact duplicates. Blank lines, separators
-/// (`---`, `===`, `***`), and code-fence lines are not counted -- they are
+/// (`---`, `===`, `***`), and code-fence lines are not listed -- they are
 /// formatting, not dropped content.
 ///
 /// A line carrying an explicit export marker (a real calendar date prefix,
-/// `[unknown]`, or a valid `[type]` tag) is exempt from the
-/// `MIN_CONTENT_CHARS` floor: it's an explicit assertion, not free-form
-/// noise, even when short. The floor still applies to everything else, so
-/// bare short lines, bracketed words that aren't a recognized type (e.g.
+/// `[unknown]`, or a valid `[type]` tag) is exempt from the length floor:
+/// it's an explicit assertion, not free-form noise, even when short. The floor still applies to everything else, so
+/// one-word lines, bracketed words that aren't a recognized type (e.g.
 /// `[notatype] - x`), and date-shaped prefixes that don't parse (e.g.
 /// `[2025-13-99] - x`) keep being filtered and counted.
 ///
 /// CRLF line endings are normalized to LF before mode detection, so a
 /// `\r\n\r\n`-separated paste parses exactly like its `\n\n` equivalent.
-pub fn parse_memories_counted(raw_text: &str) -> (Vec<ParsedMemory>, usize) {
+pub fn parse_memories_counted(raw_text: &str) -> (Vec<ParsedMemory>, Vec<SkippedLine>) {
     // Normalize CRLF to LF first: paragraph detection and the paragraph
     // split look for "\n\n", which a "\r\n\r\n" paste never contains. Line
     // mode is unaffected, since `str::lines()` already strips a trailing \r.
@@ -310,7 +318,13 @@ pub fn parse_memories_counted(raw_text: &str) -> (Vec<ParsedMemory>, usize) {
 
     let mut seen = HashSet::new();
     let mut result = Vec::new();
-    let mut dropped = 0usize;
+    let mut dropped = Vec::new();
+    let mut drop_line = |line: &str, reason: &str| {
+        dropped.push(SkippedLine {
+            text: line.to_string(),
+            reason: reason.to_string(),
+        });
+    };
 
     for block in &raw_blocks {
         let trimmed = block.trim();
@@ -332,26 +346,26 @@ pub fn parse_memories_counted(raw_text: &str) -> (Vec<ParsedMemory>, usize) {
         // Empty content after stripping (e.g. "[fact] - " with nothing
         // after the dash): drop and count, marked or not.
         if content.is_empty() {
-            dropped += 1;
+            drop_line(trimmed, "empty");
             continue;
         }
 
-        // Skip entries shorter than MIN_CONTENT_CHARS, unless the line
-        // carried an explicit export marker.
-        if !marked && content.chars().count() < MIN_CONTENT_CHARS {
-            dropped += 1;
+        // Skip entries below the length floor, unless the line carried an
+        // explicit export marker.
+        if !marked && is_too_short(&content) {
+            drop_line(trimmed, "too_short");
             continue;
         }
 
         // Skip known section headers (e.g. "Earlier context", "Top of mind")
         if SECTION_HEADERS.contains(&content.to_lowercase().as_str()) {
-            dropped += 1;
+            drop_line(trimmed, "heading");
             continue;
         }
 
         // Deduplicate exact matches
         if !seen.insert(content.clone()) {
-            dropped += 1;
+            drop_line(trimmed, "repeated");
             continue;
         }
 
@@ -376,9 +390,8 @@ pub fn parse_memories_counted(raw_text: &str) -> (Vec<ParsedMemory>, usize) {
 /// - Numbered lists (`1. `, `2. `, etc.)
 ///
 /// Skips empty lines, separators (`---`, `===`, `***`), code fences, and
-/// unmarked entries shorter than 20 characters (filters section headers and
-/// free-form noise; a line with an explicit export marker is exempt -- see
-/// [`parse_memories_counted`]). Deduplicates exact matches within the batch.
+/// unmarked one-word entries (filters free-form noise; a line with an
+/// explicit export marker is exempt -- see [`parse_memories_counted`]). Deduplicates exact matches within the batch.
 pub fn parse_memories(raw_text: &str) -> Vec<ParsedMemory> {
     parse_memories_counted(raw_text).0
 }
@@ -393,6 +406,9 @@ pub struct ImportResult {
     pub observations_added: usize,
     pub relations_created: usize,
     pub batch_id: String,
+    /// Every line counted in `skipped`, with why.
+    #[serde(default)]
+    pub skipped_lines: Vec<SkippedLine>,
 }
 
 /// Find indices of memories that already exist in the DB by exact content match.
@@ -504,7 +520,7 @@ async fn import_memories_no_llm_inner(
     if let Some(id) = batch_id {
         validate_batch_id(id)?;
     }
-    let (memories, parse_dropped) = parse_memories_counted(raw_text);
+    let (memories, mut skipped_lines) = parse_memories_counted(raw_text);
     validate_parsed_count(memories.len())?;
 
     let duplicates = find_duplicates(db, &memories).await;
@@ -519,9 +535,6 @@ async fn import_memories_no_llm_inner(
     };
     let now = chrono::Utc::now().timestamp();
     let mut imported = 0usize;
-    // Starts at the parse-time drop count (too-short, empty, headers,
-    // in-batch duplicates); DB duplicates are added to it below.
-    let mut skipped = parse_dropped;
     let mut breakdown: HashMap<String, usize> = HashMap::new();
 
     // Collect all non-duplicate docs for a single batch upsert
@@ -529,7 +542,10 @@ async fn import_memories_no_llm_inner(
 
     for (i, memory) in memories.iter().enumerate() {
         if duplicates.contains(&i) {
-            skipped += 1;
+            skipped_lines.push(SkippedLine {
+                text: memory.content.clone(),
+                reason: "already_saved".to_string(),
+            });
             continue;
         }
 
@@ -590,12 +606,13 @@ async fn import_memories_no_llm_inner(
 
     Ok(ImportResult {
         imported,
-        skipped,
+        skipped: skipped_lines.len(),
         breakdown,
         entities_created: 0,
         observations_added: 0,
         relations_created: 0,
         batch_id: batch_id.to_string(),
+        skipped_lines,
     })
 }
 
@@ -685,6 +702,30 @@ mod tests {
     }
 
     #[test]
+    fn short_memories_are_kept_and_dropped_lines_say_why() {
+        let (kept, dropped) = parse_memories_counted(
+            "我女兒對花生過敏\nI am vegetarian\nMy wife is Ana\nok\nTop of mind\nMy wife is Ana",
+        );
+        let kept: Vec<&str> = kept.iter().map(|m| m.content.as_str()).collect();
+        assert_eq!(
+            kept,
+            ["我女兒對花生過敏", "I am vegetarian", "My wife is Ana"]
+        );
+        let dropped: Vec<(&str, &str)> = dropped
+            .iter()
+            .map(|line| (line.text.as_str(), line.reason.as_str()))
+            .collect();
+        assert_eq!(
+            dropped,
+            [
+                ("ok", "too_short"),
+                ("Top of mind", "heading"),
+                ("My wife is Ana", "repeated"),
+            ]
+        );
+    }
+
+    #[test]
     fn test_skip_short_lines() {
         // Short words and section-header-style lines (< 20 chars) are filtered
         let input = "User is a software engineer\nhi\nok\nPersonal context\nTop of mind\nRecent months\nPrefers dark mode in editors";
@@ -742,7 +783,7 @@ mod tests {
         // A bracketed word that isn't in VALID_TYPES doesn't exempt the line
         // from the length floor: it's ordinary short noise, not an explicit
         // export marker.
-        let input = "[notatype] - x\n[fact] - Uses Rust daily";
+        let input = "[notatype] - !\n[fact] - Uses Rust daily";
         let result = parse_memories(input);
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].content, "Uses Rust daily");
@@ -823,7 +864,7 @@ mod tests {
         // hi (too short), "Top of mind" (header), and the repeat (duplicate)
         // are dropped and counted; the separator and both fence lines are
         // formatting and are not.
-        assert_eq!(dropped, 3);
+        assert_eq!(dropped.len(), 3);
     }
 
     #[test]
@@ -832,7 +873,7 @@ mod tests {
         // mode. The CRLF form has no "\n\n" in it until CRLF is normalized;
         // without that it falls back to line mode and splits each paragraph
         // into short fragments, keeping and dropping different content.
-        let lf = "[fact] - Uses Rust\nand Go\n\n[identity] - 住在\n台北\n\nhi\nthere\n\n[notatype] - x\ny\n\nUser is a software engineer\nwho ships Rust";
+        let lf = "[fact] - Uses Rust\nand Go\n\n[identity] - 住在\n台北\n\nhi\n!\n\n[notatype]\n-\n\nUser is a software engineer\nwho ships Rust";
         let crlf = lf.replace('\n', "\r\n");
         assert!(crlf.contains("\r\n\r\n"));
 
@@ -857,7 +898,7 @@ mod tests {
                 "User is a software engineer who ships Rust"
             ]
         );
-        assert_eq!(lf_dropped, 2);
+        assert_eq!(lf_dropped.len(), 2);
 
         assert_eq!(summarize(&crlf_memories), summarize(&lf_memories));
         assert_eq!(crlf_dropped, lf_dropped);
@@ -873,7 +914,7 @@ mod tests {
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].content, "Likes tea");
         assert!(result[0].extracted_date.is_some());
-        assert_eq!(dropped, 1);
+        assert_eq!(dropped.len(), 1);
     }
 
     #[test]
@@ -884,7 +925,7 @@ mod tests {
         assert_eq!(result[0].content, "Likes tea");
         assert_eq!(result[0].memory_type.as_deref(), Some("fact"));
         assert_eq!(result[0].extracted_date, None);
-        assert_eq!(dropped, 1);
+        assert_eq!(dropped.len(), 1);
     }
 
     // ── validation tests ───────────────────────────────────────────────

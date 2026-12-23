@@ -197,7 +197,7 @@ pub(super) async fn apply_fact_index_visibility(
         .query(
             "SELECT DISTINCT cv.parent_id
                FROM vector_top_k('child_vectors_vec_idx', ?1, ?2) AS vt
-               JOIN child_vectors cv ON cv.rowid=vt.id
+               CROSS JOIN child_vectors cv ON cv.rowid=vt.id
               WHERE cv.parent_kind='memory'
               ORDER BY cv.parent_id",
             libsql::params::Params::Positional(vec![

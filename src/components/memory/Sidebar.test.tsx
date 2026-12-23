@@ -92,6 +92,47 @@ describe("Sidebar workspace", () => {
     expect(await screen.findByRole("button", { name: "All Spaces" })).toBeVisible();
   });
 
+  it("disables New page and uses the team-page error copy while personal scope is blocked", async () => {
+    const retry = vi.fn();
+    const scope = { teams: [], team: null, setScope: () => {}, teamSpaces: new Set<string>(), inScope: () => false, teamWritable: [], blocked: true, teamData: { ready: false, error: true, retry, shares: undefined } } as import("./team/scope").ScopeState;
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><ScopeProvider value={scope}><Sidebar newSidebar mode="labels" hidden={false} onEntityClick={vi.fn()} onCreatePage={vi.fn()} /></ScopeProvider></QueryClientProvider>);
+
+    expect(screen.getByRole("button", { name: "New page" })).toBeDisabled();
+    expect(screen.getByRole("alert")).toHaveTextContent("Couldn't load your team's pages.");
+    await userEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(retry).toHaveBeenCalledOnce();
+  });
+
+  it("focuses an enabled drawer control when the switcher is disabled", () => {
+    const scope = { teams: [], team: null, setScope: vi.fn(), teamSpaces: new Set<string>(), inScope: () => false, teamWritable: [], blocked: true, teamData: { ready: false, error: true, retry: vi.fn(), shares: undefined } };
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    render(<QueryClientProvider client={client}><ScopeProvider value={scope}><Sidebar newSidebar mode="labels" hidden={false} presentation="overlay" open onEntityClick={vi.fn()} switcher={() => <button disabled>Switcher</button>} /></ScopeProvider></QueryClientProvider>);
+    expect(screen.getByRole("button", { name: "Retry" })).toHaveFocus();
+  });
+
+  it("with the new sidebar off, opening the drawer while Search is disabled leaves focus where it was, as before", () => {
+    renderSidebar({ presentation: "overlay", open: true, onOpenSearch: vi.fn(), searchDisabled: true });
+    expect(document.body).toHaveFocus();
+  });
+
+  it("UX-FIND-4 with the new sidebar, says a source cannot be reached and goes straight to it", async () => {
+    const broken = { id: "gone", path: "/Volumes/Backup/Research/", status: { Unavailable: "missing" } };
+    vi.mocked(invoke).mockImplementation(async command => command === "list_registered_sources" ? [broken] : command === "list_spaces" ? [] : undefined);
+    const openSource = vi.fn();
+    renderSidebar({ newSidebar: true, onNavigateActivity: vi.fn(), onOpenSource: openSource });
+    await userEvent.click(await screen.findByRole("button", { name: "1 source can't be reached" }));
+    await userEvent.click(within(screen.getByTestId("activity-summary-sources")).getByRole("button", { name: "Take a look" }));
+    expect(openSource).toHaveBeenCalledWith(broken);
+  });
+
+  it("with the new sidebar, shows no Activity row of its own while every source can be reached", async () => {
+    vi.mocked(invoke).mockImplementation(async command => command === "list_registered_sources" || command === "list_spaces" ? [] : undefined);
+    renderSidebar({ newSidebar: true, onNavigateActivity: vi.fn(), onOpenSource: vi.fn() });
+    expect(await screen.findByRole("button", { name: "All Spaces" })).toBeVisible();
+    expect(screen.queryByTestId("activity-status")).toBeNull();
+  });
+
   it("shows a retry on missing team data and retains lists after a failed refetch", async () => {
     const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity } } });
     let fail = true;
@@ -159,6 +200,13 @@ describe("Sidebar workspace", () => {
     agent = "you";
     await act(async () => { await client.invalidateQueries({ queryKey: ["page-revisions", "p1"] }); });
     await waitFor(() => expect(within(recent).queryByText(/Changed/)).toBeNull());
+    // A teammate's tool or an id nothing names never prints the id.
+    for (const raw of ["123456@team.ben", "123456"]) {
+      agent = raw;
+      await act(async () => { await client.invalidateQueries({ queryKey: ["page-revisions", "p1"] }); });
+      await waitFor(() => expect(client.getQueryData<{ history: { agent: string }[] }>(["page-revisions", "p1"])?.history[0].agent).toBe(raw));
+      expect(within(recent).queryByText(/123456/)).toBeNull();
+    }
     agent = "claude-code";
     await act(async () => { await client.invalidateQueries({ queryKey: ["page-revisions", "p1"] }); });
     expect(await within(recent).findByText("Changed by Claude Code")).toBeVisible();

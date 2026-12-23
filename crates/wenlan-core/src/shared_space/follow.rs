@@ -48,15 +48,19 @@ pub(super) async fn follow_teams(db: &MemoryDB, settings_path: &Path, rules_only
                     reason,
                     remote::SyncError::Revoked(_) | remote::SyncError::Refused(_)
                 ) {
+                    if matches!(reason, remote::SyncError::Revoked(_)) {
+                        if let Err(error) = super::mark_link_ended(settings_path, &url, &key) {
+                            log::warn!("[shared_space] team {url}: cannot keep that its link ended: {error}");
+                        }
+                    }
                     if let Err(error) =
                         super::clear_team_rule_layer(settings_path, &url, &key, None)
                     {
                         log::warn!("[shared_space] team {url}: cannot clear the refused Rules layer: {error}");
                     }
-                } else {
-                    // What was received before stays while the server is away.
-                    super::received_rules::mark_unreachable(settings_path, &url);
                 }
+                // What was received before stays while the server is away.
+                super::received_rules::mark_unreachable(settings_path, &url);
                 log::debug!("[shared_space] team {url}: not followed this time: {reason}");
                 continue;
             }
@@ -588,6 +592,7 @@ mod tests {
                 owner: false,
                 admin: false,
                 library_spaces: vec![roadmap.clone()],
+                link_ended: false,
             }]
         );
         // The owner made this person an admin: kept as the server said it,
@@ -600,14 +605,63 @@ mod tests {
         let listed = super::super::membership_infos_at(&settings).unwrap();
         assert!(listed[0].admin && !listed[0].owner);
         assert_eq!(serde_json::to_value(&listed[0]).unwrap()["admin"], true);
+        // The server refuses the link: kept until it accepts one again, and
+        // never for a key this computer no longer uses.
+        super::super::mark_link_ended(&settings, URL, "wlt_older").unwrap();
+        assert!(!super::super::membership_infos_at(&settings).unwrap()[0].link_ended);
+        super::super::mark_link_ended(&settings, URL, "wlt_secret").unwrap();
+        assert!(super::super::membership_infos_at(&settings).unwrap()[0].link_ended);
         // Taken back on the next round.
         super::super::remember_membership(&settings, URL, "wlt_secret", &member).unwrap();
-        assert!(!super::super::membership_infos_at(&settings).unwrap()[0].admin);
+        let listed = super::super::membership_infos_at(&settings).unwrap();
+        assert!(!listed[0].admin && !listed[0].link_ended);
         assert!(!serde_json::to_string(&listed)
             .unwrap()
             .contains("wlt_secret"));
 
-        super::super::forget_membership(&settings, URL).unwrap();
+        // A new link names the same team at another address: the address
+        // whose link stopped working goes, a working one stays.
+        let moved = "https://team.example.test";
+        super::super::remember_membership(&settings, moved, "wlt_new", &member).unwrap();
+        assert_eq!(
+            super::super::membership_infos_at(&settings).unwrap().len(),
+            2
+        );
+        super::super::mark_link_ended(&settings, URL, "wlt_secret").unwrap();
+        // Not while a Space here still syncs through the old address.
+        let through_old = ShareSettings {
+            member_id: "m1".into(),
+            member_name: "Bo".into(),
+            folder: String::new(),
+            host: Some(HostLink {
+                url: URL.into(),
+                key: "wlt_secret".into(),
+                space: "Docs".into(),
+                space_id: None,
+            }),
+            read_only: false,
+            hosted: false,
+            device_id: String::new(),
+        };
+        change_settings(&settings, |store| {
+            store.spaces.insert("Docs".into(), through_old);
+            (true, ())
+        })
+        .unwrap();
+        super::super::remember_membership(&settings, moved, "wlt_new", &member).unwrap();
+        let listed = super::super::membership_infos_at(&settings).unwrap();
+        assert!(listed.iter().any(|team| team.url == URL && team.link_ended));
+        change_settings(&settings, |store| {
+            store.spaces.remove("Docs");
+            (true, ())
+        })
+        .unwrap();
+        super::super::remember_membership(&settings, moved, "wlt_new", &member).unwrap();
+        let listed = super::super::membership_infos_at(&settings).unwrap();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].url, moved);
+
+        super::super::forget_membership(&settings, moved).unwrap();
         assert!(super::super::membership_infos_at(&settings)
             .unwrap()
             .is_empty());

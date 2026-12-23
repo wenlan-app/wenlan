@@ -37,7 +37,7 @@ describe("WikiWorkspace", () => {
     function BrowseArchive() {
       const [mode, setMode] = useState<"folders" | "archived">("folders");
       const [request, setRequest] = useState(0);
-      return <WikiWorkspace directoryHidden inventoryMode={mode} directoryOpenRequest={request}
+      return <WikiWorkspace directoryHidden={mode !== "archived"} inventoryMode={mode} directoryOpenRequest={request}
         onBrowse={vi.fn()} onCreatePage={vi.fn()} onOpenDraft={vi.fn()} onOpenPage={onOpenPage}>
         <button type="button" onClick={() => { setMode("archived"); setRequest(value => value + 1); }}>Browse archived notes</button>
         <textarea data-testid="retained-editor" defaultValue="unsaved text" />
@@ -257,10 +257,15 @@ describe("WikiWorkspace", () => {
     const props = { directoryHidden: true, onBrowse: vi.fn(), onCreatePage: vi.fn(), onOpenDraft: vi.fn(), onOpenPage: vi.fn() };
     const { container, rerender } = render(<WikiWorkspace {...props}><textarea data-testid="kept-editor" defaultValue="unsaved" /></WikiWorkspace>);
     const editor = screen.getByTestId("kept-editor");
+    const toggle = container.querySelector(".wiki-workspace-folders-toggle");
     expect(container.querySelector(".wiki-workspace")).toHaveAttribute("data-directory-hidden", "true");
     rerender(<WikiWorkspace {...props} inventoryMode="archived"><textarea data-testid="kept-editor" defaultValue="unsaved" /></WikiWorkspace>);
+    expect(container.querySelector(".wiki-workspace")).toHaveAttribute("data-directory-hidden", "true");
+    expect(toggle?.matches('.wiki-workspace[data-directory-hidden="true"] > .wiki-workspace-folders-toggle')).toBe(true);
+    rerender(<WikiWorkspace {...props} directoryHidden={false} inventoryMode="archived"><textarea data-testid="kept-editor" defaultValue="unsaved" /></WikiWorkspace>);
     expect(screen.getByTestId("archived-notes")).toBeInTheDocument();
     expect(container.querySelector(".wiki-workspace")).not.toHaveAttribute("data-directory-hidden");
+    expect(toggle?.matches('.wiki-workspace[data-directory-hidden="true"] > .wiki-workspace-folders-toggle')).toBe(false);
     expect(screen.getByTestId("kept-editor")).toBe(editor);
     expect(editor).toHaveValue("unsaved");
   });

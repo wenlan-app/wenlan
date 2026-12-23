@@ -93,6 +93,10 @@ fn received_rules_stay_while_the_server_is_away() {
     let empty = m.team();
     assert_eq!(empty.team.as_deref(), Some("Fixture team"));
     assert!(empty.scopes.is_empty() && empty.fetched_at.is_none() && !empty.reachable);
+    assert!(empty.not_asked);
+    // Asked while the server is away, before anything was ever received.
+    mark_unreachable(&m.settings, URL);
+    assert!(!m.team().not_asked && !m.team().reachable);
 
     m.answer(
         Ok(rules(vec![
@@ -110,7 +114,7 @@ fn received_rules_stay_while_the_server_is_away() {
 
     m.answer(Err(SyncError::Unavailable("away".into())), "t2");
     let away = m.team();
-    assert!(!away.reachable);
+    assert!(!away.reachable && !away.not_asked);
     assert_eq!(away.fetched_at.as_deref(), Some("t1"));
     assert_eq!(away.scopes, team.scopes);
     mark_unreachable(&m.settings, URL);
@@ -364,8 +368,12 @@ fn received_rules_have_their_own_file() {
         "{settings}"
     );
 
+    // Refused: that it was asked is kept, and nothing of the team's rules.
     m.answer(Err(SyncError::Revoked("removed".into())), "t2");
-    assert!(files().is_empty());
+    for name in files() {
+        let kept = std::fs::read_to_string(dir.join(name)).unwrap();
+        assert!(!kept.contains("A rule.") && !kept.contains("Roadmap"));
+    }
 
     let m = member();
     m.answer(Ok(rules(vec![scope("Roadmap", "- A rule.\n", None)])), "t1");

@@ -14,7 +14,7 @@ use sha2::{Digest, Sha256};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tokio::sync::RwLock;
-use wenlan_core::sources::directory::{is_reserved_ingest_root, scan_directory};
+use wenlan_core::sources::directory::{is_reserved_ingest_root, scan_folder};
 use wenlan_core::sources::obsidian::has_any_markdown;
 use wenlan_core::sources::{okf, Source};
 use wenlan_types::sources::{SourceType, SyncStatus};
@@ -94,33 +94,45 @@ pub struct SyncStatsResponse {
     /// deserialize cleanly and a `None` is omitted from the wire.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub paused: Option<String>,
-    /// OKF sources only: files handed to the document queue and not yet
-    /// prepared after this sync.
+    /// Files handed to the document queue and not yet prepared after this
+    /// sync. For a folder, set only when the sync ran out of time to read
+    /// them all; they are not counted in `ingested`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub queued_files: Option<u64>,
     /// OKF sources only: files not yet handed to the queue because a batch
     /// is still being prepared or this sync's batch was full.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting_files: Option<u64>,
-    /// Vault and Logseq syncs: files read this time that stored nothing,
-    /// each with why, so "1 skipped" is never left unexplained. Files skipped
-    /// because they did not change are not listed. Capped at
-    /// `SKIPPED_FILES_LIMIT`.
+    /// Files this sync stored nothing from, each with why, so "1 skipped" is
+    /// never left unexplained. Files skipped because they did not change are
+    /// not listed. Capped at `SKIPPED_FILES_LIMIT`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub skipped_files: Vec<SkippedFile>,
+    /// Folder sources only: how many files of the folder were left out for
+    /// their kind or size. `skipped_files` names them, up to its cap.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub left_out: Option<u64>,
 }
 
 /// A file a sync read but stored nothing from.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct SkippedFile {
     pub path: String,
-    /// `link_index` (a list of links to other notes; those notes are read
+    /// `unsupported` (a kind of file Wenlan does not read), `too_large` (over
+    /// the size limit, never read), `unreadable` (a folder that could not be opened; what came from it
+    /// before is kept), `too_large_kept` (the file grew past the size limit;
+    /// its last text is kept), `link_index` (a list of links to other notes; those notes are read
     /// instead), `wenlan_page` (one of Wenlan's own pages), `empty`, or
-    /// `too_short` (the text left is too short or only boilerplate).
+    /// `too_short` (the text left is too short or only boilerplate). For a
+    /// file the reader refused, the reader's own words.
     pub reason: String,
 }
 
 pub(crate) const SKIPPED_FILES_LIMIT: usize = 50;
+pub(crate) const SKIP_REASON_UNREADABLE: &str = "unreadable";
+const SKIP_REASON_TOO_LARGE_KEPT: &str = "too_large_kept";
+const SKIP_REASON_TOO_LARGE: &str = "too_large";
+const SKIP_REASON_UNSUPPORTED: &str = "unsupported";
 
 /// Detect Google Drive File Provider paths on macOS. Files at these paths are
 /// often "online-only" placeholders — `std::fs::read_to_string()` blocks and
@@ -166,7 +178,7 @@ pub async fn handle_list_sources(
             }
         }
     };
-    if let Some(db) = db {
+    if let Some(db) = &db {
         if !pending.is_empty() {
             let spaces = db.list_spaces().await?;
             for identity in pending {
@@ -227,6 +239,12 @@ pub async fn handle_list_sources(
         if source.source_type == SourceType::Directory && !source.is_file {
             source.is_file = source.path.is_file();
         }
+        // Files are read after the sync that found them, so count now.
+        if let (Some(db), false) = (&db, source.source_type == SourceType::Zotero) {
+            if let Some(stored) = stored_count(db, &source.id).await {
+                source.memory_count = stored;
+            }
+        }
     }
     Ok(Json(sources))
 }
@@ -240,7 +258,8 @@ pub async fn handle_add_source(
     crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Json(body): Json<AddSourceRequest>,
 ) -> Result<Json<Source>, ServerError> {
-    let path = PathBuf::from(&body.path);
+    // The terminal sends a full path the way Windows spells it, `\\?\C:\…`.
+    let path = PathBuf::from(wenlan_core::folder_check::plain_path(body.path.clone()));
     if !path.exists() {
         return Err(ServerError::ValidationError(format!(
             "Path does not exist: {}",
@@ -296,6 +315,11 @@ pub async fn handle_add_source(
                 return Err(ServerError::ValidationError(
                     "Path is not a file or directory".to_string(),
                 ));
+            }
+            if path.is_file() {
+                if let Some(refusal) = wenlan_core::sources::directory::refusal_for_file(&path) {
+                    return Err(ServerError::ValidationError(refusal));
+                }
             }
             let knowledge_path = config.knowledge_path_or_default();
             if is_reserved_ingest_root(&path, &knowledge_path) {
@@ -415,7 +439,10 @@ fn add_source_conflict(
     source_type: &SourceType,
     config: &wenlan_core::config::Config,
 ) -> Option<String> {
-    if config.sources.iter().any(|s| s.path == path) {
+    if config.sources.iter().any(|s| {
+        let known = s.path.to_string_lossy().into_owned();
+        std::path::Path::new(&wenlan_core::folder_check::plain_path(known)) == path
+    }) {
         return Some(format!(
             "Source already registered for path: {}",
             path.display()
@@ -657,6 +684,20 @@ fn content_hash_bytes(content: &[u8]) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// How many documents a folder source holds in Wenlan now.
+async fn stored_count(db: &wenlan_core::db::MemoryDB, source_id: &str) -> Option<u64> {
+    match db
+        .list_source_ids_with_prefix("memory", &format!("{source_id}::"))
+        .await
+    {
+        Ok(ids) => Some(ids.len() as u64),
+        Err(error) => {
+            tracing::warn!("[sync] stored count failed for {source_id}: {error}");
+            None
+        }
+    }
+}
+
 /// Finalize a sync by categorizing errors, updating source metadata in config,
 /// fetching paused status, and building the response.
 /// Shared by the Directory, OKF, and Obsidian syncs.
@@ -702,6 +743,8 @@ async fn finalize_sync(
         error_detail
     );
 
+    let stored = stored_count(&db, config_id).await;
+
     // Update source metadata in config. This is the canonical write path —
     // the Tauri-side `sync_registered_source` command used to also write here
     // which double-counted `memory_count`; it now skips the write.
@@ -709,7 +752,7 @@ async fn finalize_sync(
         if let Some(src) = config.sources.iter_mut().find(|s| s.id == config_id) {
             src.last_sync = Some(chrono::Utc::now().timestamp());
             src.file_count = files_found as u64;
-            src.memory_count = src.memory_count.saturating_add(ingested as u64);
+            src.memory_count = stored.unwrap_or(src.memory_count);
             src.last_sync_errors = errors as u64;
             src.last_sync_error_detail = error_detail.clone();
             // Recovery: a source that had gone Unavailable (missing/unreadable root)
@@ -744,6 +787,7 @@ async fn finalize_sync(
         queued_files: batch_counts.map(|counts| counts.queued_files),
         waiting_files: batch_counts.map(|counts| counts.waiting_files),
         skipped_files: Vec::new(),
+        left_out: None,
     })
 }
 
@@ -803,9 +847,17 @@ pub(crate) async fn sync_directory_source(
     let root = source.path.clone();
     let root_display = root.display().to_string();
     let pages = config.knowledge_path_or_default();
-    let files = tokio::task::spawn_blocking(move || {
+    let scan = tokio::task::spawn_blocking(move || {
         directory_root_is_live(&root).then(|| {
-            wenlan_core::pages_folder::without_pages_folder(&root, &pages, scan_directory(&root))
+            let mut scan = scan_folder(&root);
+            for files in [&mut scan.files, &mut scan.too_large, &mut scan.unsupported] {
+                *files = wenlan_core::pages_folder::without_pages_folder(
+                    &root,
+                    &pages,
+                    std::mem::take(files),
+                );
+            }
+            scan
         })
     })
     .await
@@ -814,7 +866,7 @@ pub(crate) async fn sync_directory_source(
             "directory filesystem task failed for source {id} at {root_display}: {error}"
         ))
     })?;
-    let Some(files) = files else {
+    let Some(scan) = scan else {
         mark_source_unavailable(&id, "source path is missing or unreadable");
         return Ok(DirectorySyncOutcome {
             stats: SyncStatsResponse {
@@ -827,11 +879,20 @@ pub(crate) async fn sync_directory_source(
                 queued_files: None,
                 waiting_files: None,
                 skipped_files: Vec::new(),
+                left_out: None,
             },
             newly_queued: 0,
             queued_paths: Vec::new(),
         });
     };
+
+    let files = &scan.files;
+    let too_large: std::collections::HashSet<String> = scan
+        .too_large
+        .iter()
+        .map(|path| path.to_string_lossy().to_string())
+        .collect();
+    let mut too_large_kept: Vec<String> = Vec::new();
 
     let knowledge_path = config.knowledge_path_or_default();
     let legacy_paths = db.legacy_directory_copy_paths().await.map_err(|error| {
@@ -873,7 +934,9 @@ pub(crate) async fn sync_directory_source(
         .collect();
 
     // Deletion propagation & rename optimization setup (§4/§5):
-    // - The root is live, so any tracked file NOT in the current scan vanished.
+    // - The root is live, so any tracked file NOT in the current scan vanished,
+    //   unless the scan saw it as too large to read or could not look into its
+    //   folder. Those keep their last text.
     // - Capture content_hash of vanished files for rename optimization.
     // - If a new file's hash matches a vanished file's, rebind chunks instead of
     //   delete+enqueue (pure-DB op: UPDATE memories.source_id old→new).
@@ -886,7 +949,13 @@ pub(crate) async fn sync_directory_source(
 
     if let Ok(tracked) = db.list_sync_state_paths(&id).await {
         for tracked_path in tracked {
-            if scanned.contains(&tracked_path) {
+            if scanned.contains(&tracked_path)
+                || scan.may_still_exist(std::path::Path::new(&tracked_path))
+            {
+                continue;
+            }
+            if too_large.contains(&tracked_path) {
+                too_large_kept.push(tracked_path);
                 continue;
             }
             // Fetch the vanished file's sync state to get its content_hash.
@@ -909,13 +978,17 @@ pub(crate) async fn sync_directory_source(
     let mut ingested: usize = 0;
     let mut newly_queued: usize = 0;
     let mut skipped: usize = 0;
-    let mut errors: usize = 0;
-    let mut file_errors: usize = 0;
-    let mut gdrive_errors: usize = 0;
+    let mut errors: usize = scan.unreadable.len();
+    let mut file_errors: usize = scan.unreadable.len();
+    let mut gdrive_errors: usize = scan
+        .unreadable
+        .iter()
+        .filter(|path| is_google_drive_path(path))
+        .count();
     let mut renamed_files: std::collections::HashSet<String> = std::collections::HashSet::new();
     let mut queued_paths: Vec<String> = Vec::new();
 
-    for file_path in &files {
+    for file_path in files {
         let file_key = file_path.to_string_lossy().to_string();
         let legacy_aliases = legacy_aliases_by_file
             .get(&file_key)
@@ -1146,18 +1219,57 @@ pub(crate) async fn sync_directory_source(
         }
     }
 
-    let stats = finalize_sync(
-        db,
-        &id,
-        files.len(),
-        ingested,
-        skipped,
-        errors,
-        file_errors,
-        gdrive_errors,
-        None,
-    )
-    .await?;
+    if let Err(error) = db
+        .mark_documents_too_large(&id, &too_large_kept, SKIP_REASON_TOO_LARGE_KEPT)
+        .await
+    {
+        tracing::warn!("[sync] {id}: could not record files over the size limit: {error}");
+    }
+    let unreadable = scan
+        .unreadable
+        .iter()
+        .map(|path| (path.to_string_lossy().to_string(), SKIP_REASON_UNREADABLE));
+    let left_out = scan.unsupported.len() + scan.too_large.len() - too_large_kept.len();
+    let too_large_new = scan
+        .too_large
+        .iter()
+        .map(|path| path.to_string_lossy().to_string())
+        .filter(|path| !too_large_kept.contains(path))
+        .map(|path| (path, SKIP_REASON_TOO_LARGE));
+    let unsupported = scan
+        .unsupported
+        .iter()
+        .map(|path| (path.to_string_lossy().to_string(), SKIP_REASON_UNSUPPORTED));
+    let kept = too_large_kept
+        .iter()
+        .map(|path| (path.clone(), SKIP_REASON_TOO_LARGE_KEPT));
+    let skipped_files = unreadable
+        .chain(kept)
+        .chain(too_large_new)
+        .chain(unsupported)
+        .take(SKIPPED_FILES_LIMIT)
+        .map(|(path, reason)| SkippedFile {
+            path,
+            reason: reason.to_string(),
+        })
+        .collect();
+
+    let stats = SyncStatsResponse {
+        skipped_files,
+        left_out: (left_out > 0).then_some(left_out as u64),
+        ..finalize_sync(
+            db,
+            &id,
+            files.len(),
+            ingested,
+            skipped,
+            errors,
+            file_errors,
+            gdrive_errors,
+            None,
+        )
+        .await?
+    };
     Ok(DirectorySyncOutcome {
         stats,
         newly_queued,
@@ -1276,22 +1388,14 @@ pub async fn handle_sync_source(
     }
 
     if matches!(source.source_type, SourceType::Directory | SourceType::Okf) {
-        let outcome = sync_directory_source(db.clone(), &source, &config).await?;
-        // Prepare what this sync queued now, so a changed file's text and its
-        // source page are current when the request returns instead of after
-        // the background lane gets to it (`wenlan sources add` again). An
-        // OKF bundle keeps its own batched import.
-        let left = if source.source_type == SourceType::Directory {
-            prepare_queued_documents(&state, &db, &source.id, &outcome.queued_paths).await
-        } else {
-            0
-        };
-        if outcome.newly_queued > 0 || left > 0 {
-            // Give newly queued files the bounded import lane so they are
-            // prepared and searchable without waiting for the idle gate.
-            crate::import_routes::request_import_priority(&state, &db, None).await;
-        }
-        return Ok(Json(outcome.stats));
+        // A task of its own: a caller that hangs up (Ctrl-C, a timeout) drops
+        // this handler, and that must not leave a file half read.
+        return tokio::spawn(sync_and_prepare_folder(state, db, source, config))
+            .await
+            .map_err(|error| {
+                ServerError::Internal(format!("Reading the folder stopped early: {error}"))
+            })?
+            .map(Json);
     }
 
     let quality_gate = {
@@ -1301,6 +1405,49 @@ pub async fn handle_sync_source(
     obsidian_sync::sync_obsidian_source(db, &quality_gate, &source)
         .await
         .map(Json)
+}
+
+async fn sync_and_prepare_folder(
+    state: Arc<RwLock<ServerState>>,
+    db: Arc<wenlan_core::db::MemoryDB>,
+    source: Source,
+    config: wenlan_core::config::Config,
+) -> Result<SyncStatsResponse, ServerError> {
+    let outcome = sync_directory_source(db.clone(), &source, &config).await?;
+    // Prepare what this sync queued now, so a changed file's text and its
+    // source page are current when the request returns instead of after
+    // the background lane gets to it (`wenlan sources add` again). An
+    // OKF bundle keeps its own batched import.
+    let left = if source.source_type == SourceType::Directory {
+        prepare_queued_documents(&state, &db, &source.id, &outcome.queued_paths).await
+    } else {
+        0
+    };
+    if outcome.newly_queued > 0 || left > 0 {
+        // Give newly queued files the bounded import lane so they are
+        // prepared and searchable without waiting for the idle gate.
+        crate::import_routes::request_import_priority(&state, &db, None).await;
+    }
+    let mut stats = outcome.stats;
+    if source.source_type == SourceType::Directory {
+        // The sync counted every changed file; now that they were read,
+        // count only the ones that gave text and say why the others did not.
+        let queued: std::collections::HashSet<&String> = outcome.queued_paths.iter().collect();
+        let not_read: Vec<SkippedFile> = db
+            .list_unreadable_documents_for_source(&source.id)
+            .await?
+            .into_iter()
+            .filter(|(path, _)| queued.contains(path))
+            .map(|(path, reason)| SkippedFile { path, reason })
+            .collect();
+        stats.ingested = stats.ingested.saturating_sub(not_read.len() + left);
+        stats.skipped += not_read.len();
+        // Before the left-out files, so the cap never hides them.
+        stats.skipped_files.splice(0..0, not_read);
+        stats.skipped_files.truncate(SKIPPED_FILES_LIMIT);
+        stats.queued_files = (left > 0).then_some(left as u64);
+    }
+    Ok(stats)
 }
 
 #[cfg(test)]
@@ -1581,6 +1728,7 @@ mod tests {
             queued_files: None,
             waiting_files: None,
             skipped_files: Vec::new(),
+            left_out: None,
         };
         let s = serde_json::to_string(&with).unwrap();
         assert!(
@@ -2107,6 +2255,82 @@ mod tests {
             matches!(loaded_source_status(&source_id), SyncStatus::Active),
             "a live-root sync leaves the source Active"
         );
+    }
+
+    /// A folder that cannot be opened, and a file that grew past the size
+    /// limit, are both still there: neither may lose the text read before.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn sync_keeps_the_text_of_files_it_cannot_read_right_now() {
+        use std::os::unix::fs::PermissionsExt;
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+
+        let source_root = tempfile::tempdir().unwrap();
+        let locked_dir = source_root.path().join("locked");
+        std::fs::create_dir(&locked_dir).unwrap();
+        let locked_path = locked_dir.join("notes.txt");
+        let grown_path = source_root.path().join("journal.txt");
+        let locked_text = "Notes inside a folder that closes later.";
+        let grown_text = "The journal before it grew very long.";
+        std::fs::write(&locked_path, locked_text).unwrap();
+        std::fs::write(&grown_path, grown_text).unwrap();
+
+        let source_id = "directory-notes".to_string();
+        register_directory_source(&source_id, source_root.path());
+        let knowledge_path = wenlan_core::config::load_config().knowledge_path_or_default();
+        let (db, _db_dir) = new_test_db().await;
+        let locked_doc =
+            seed_document(&db, &source_id, &locked_path, &knowledge_path, locked_text).await;
+        let grown_doc =
+            seed_document(&db, &source_id, &grown_path, &knowledge_path, grown_text).await;
+        db.enqueue_document(&source_id, &grown_path.to_string_lossy(), Some("hash"))
+            .await
+            .unwrap();
+        db.mark_done(&source_id, &grown_path.to_string_lossy())
+            .await
+            .unwrap();
+
+        std::fs::write(&grown_path, "long line\n".repeat(120_000)).unwrap();
+        std::fs::set_permissions(&locked_dir, std::fs::Permissions::from_mode(0o000)).unwrap();
+        // The superuser opens every folder, so nothing is locked for it.
+        let locked = std::fs::read_dir(&locked_dir).is_err();
+        let state = Arc::new(RwLock::new(ServerState {
+            db: Some(db.clone()),
+            ..ServerState::default()
+        }));
+        let synced = handle_sync_source(State(state.clone()), Path(source_id.clone())).await;
+        std::fs::set_permissions(&locked_dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let Json(stats) = synced.expect("sync should succeed");
+
+        for doc in [&locked_doc, &grown_doc] {
+            assert!(
+                !db.get_memories_by_source_id("memory", doc)
+                    .await
+                    .unwrap()
+                    .is_empty(),
+                "{doc} lost its text"
+            );
+        }
+        let reported = |path: &std::path::Path, reason: &str| {
+            stats
+                .skipped_files
+                .iter()
+                .any(|file| std::path::Path::new(&file.path) == path && file.reason == reason)
+        };
+        assert!(reported(&grown_path, SKIP_REASON_TOO_LARGE_KEPT));
+        if locked {
+            assert!(reported(&locked_dir, SKIP_REASON_UNREADABLE));
+            assert_eq!(stats.errors, 1);
+        }
+        let Json(unreadable) = handle_unreadable_files(State(state), Path(source_id))
+            .await
+            .unwrap();
+        assert_eq!(unreadable.len(), 1);
+        assert_eq!(std::path::Path::new(&unreadable[0].path), grown_path);
     }
 
     #[tokio::test]
@@ -2689,7 +2913,7 @@ mod tests {
             wenlan_core::post_write::PageWrite::Create {
                 page_id: Some(&old_source_page_id),
                 req: wenlan_types::requests::CreateConceptRequest {
-                    title: "Original Source Page".to_string(),
+                    title: "document".to_string(),
                     content: "Source Page body survives an identical-content rename.".to_string(),
                     summary: None,
                     entity_id: None,
@@ -2774,6 +2998,8 @@ mod tests {
             .unwrap()
             .expect("SOURCE Page identity should move with the file");
         assert_eq!(renamed_page.version, 1);
+        assert_eq!(renamed_page.title, "document_renamed");
+        assert_eq!(new_chunks[0].title, "document_renamed");
 
         // New sync_state exists with the new path.
         assert!(
@@ -2792,6 +3018,160 @@ mod tests {
                 .is_none(),
             "renamed file should NOT be queued (chunks reused, not re-enriched)"
         );
+    }
+
+    #[tokio::test]
+    async fn a_file_that_gave_no_text_is_not_counted_as_ingested() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let source_root = tempfile::tempdir().unwrap();
+        let root = source_root.path();
+        std::fs::write(
+            root.join("good.txt"),
+            "Good notes with enough words to be kept and found again later.",
+        )
+        .unwrap();
+        std::fs::write(root.join("fake.docx"), "not a Word document").unwrap();
+        std::fs::write(root.join("pic.png"), "png").unwrap();
+        std::fs::write(root.join("log.txt"), "long line\n".repeat(120_000)).unwrap();
+        let (db, _db_dir) = new_test_db().await;
+        let state = Arc::new(RwLock::new(ServerState {
+            db: Some(db.clone()),
+            ..ServerState::default()
+        }));
+        let refused = handle_add_source(
+            State(state.clone()),
+            crate::space_header::SpaceHeader(None),
+            Json(AddSourceRequest {
+                source_type: "directory".into(),
+                follow_changes: None,
+                path: root.join("pic.png").to_string_lossy().into_owned(),
+            }),
+        )
+        .await
+        .expect_err("a picture on its own is refused");
+        assert!(refused.to_string().contains("Save it as one of those"));
+
+        let source_id = "directory-notes".to_string();
+        register_directory_source(&source_id, root);
+        let Json(stats) = handle_sync_source(State(state.clone()), Path(source_id.clone()))
+            .await
+            .unwrap();
+        assert_eq!((stats.ingested, stats.skipped), (1, 1));
+        std::fs::write(
+            root.join("good.txt"),
+            "Good notes, edited, with enough words to be kept and found again.",
+        )
+        .unwrap();
+        let _ = handle_sync_source(State(state.clone()), Path(source_id.clone()))
+            .await
+            .unwrap();
+        let Json(sources) = handle_list_sources(State(state.clone())).await.unwrap();
+        assert_eq!(
+            sources[0].memory_count, 1,
+            "one file is kept, edited or not"
+        );
+        assert!(stats
+            .skipped_files
+            .iter()
+            .any(|file| file.path.ends_with("fake.docx") && !file.reason.is_empty()));
+        assert_eq!(stats.left_out, Some(2));
+        for (name, reason) in [("pic.png", "unsupported"), ("log.txt", "too_large")] {
+            assert!(stats
+                .skipped_files
+                .iter()
+                .any(|file| file.path.ends_with(name) && file.reason == reason));
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sync_whose_caller_hangs_up_still_reads_the_file() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let source_root = tempfile::tempdir().unwrap();
+        let path = source_root.path().join("long.txt");
+        std::fs::write(
+            &path,
+            "A long file whose reader was stopped with Ctrl-C half way through.",
+        )
+        .unwrap();
+        let source_id = "directory-notes".to_string();
+        register_directory_source(&source_id, source_root.path());
+        let (db, _db_dir) = new_test_db().await;
+        let server = ServerState {
+            db: Some(db.clone()),
+            ..ServerState::default()
+        };
+        let reading = server.ambient_run_lock.clone();
+        let state = Arc::new(RwLock::new(server));
+        let file_key = path.to_string_lossy().to_string();
+
+        let busy = reading.lock().await;
+        let sync = tokio::spawn(handle_sync_source(State(state), Path(source_id.clone())));
+        while db
+            .get_queue_entry(&source_id, &file_key)
+            .await
+            .unwrap()
+            .is_none()
+        {
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        sync.abort();
+        let _ = sync.await;
+        drop(busy);
+
+        let read = async {
+            while db
+                .get_sync_state(&source_id, &file_key)
+                .await
+                .unwrap()
+                .is_none()
+            {
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        };
+        tokio::time::timeout(std::time::Duration::from_secs(30), read)
+            .await
+            .expect("the file is read although nobody waits for the answer");
+    }
+
+    #[tokio::test]
+    async fn an_emptied_file_no_longer_answers_with_its_old_text() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let source_root = tempfile::tempdir().unwrap();
+        let path = source_root.path().join("plan.txt");
+        let text = "The harbour plan that was wiped from this file afterwards.";
+        let source_id = "directory-notes".to_string();
+        register_directory_source(&source_id, source_root.path());
+        let (db, _db_dir) = new_test_db().await;
+        let state = Arc::new(RwLock::new(ServerState {
+            db: Some(db.clone()),
+            ..ServerState::default()
+        }));
+        let doc = format!("{source_id}::{}", path.display());
+        let page_id =
+            wenlan_core::document_enrichment::source_page_id(&source_id, &path.to_string_lossy());
+
+        for (content, kept) in [(text, true), ("", false)] {
+            std::fs::write(&path, content).unwrap();
+            let _ = handle_sync_source(State(state.clone()), Path(source_id.clone()))
+                .await
+                .unwrap();
+            let passages = db.get_memories_by_source_id("memory", &doc).await.unwrap();
+            assert_eq!(!passages.is_empty(), kept);
+            let page = db.get_page(&page_id).await.unwrap().unwrap();
+            assert_eq!(page.content.contains(text), kept);
+        }
     }
 
     #[tokio::test]

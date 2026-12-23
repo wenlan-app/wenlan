@@ -25,7 +25,7 @@ import { notHeldSkillEntries, offerSkillEntries, receivedSkillEntries, useHostTe
 import { overviewHasRules, receivedHasRules, RulesStoreList, rulesStoreReadable, rulesTotal, teamHasRules, useHostTeamRules, useReceivedTeamRules, useRulesOverview } from "../skills/RulesStoreList";
 import { reviewItemTools } from "../skills/RulesSetupReviews";
 import { targetAgentId } from "../skills/RulesToolsHeader";
-import { readHealth, useRulesSetup, useRulesSetupRead, useRulesSetupReview } from "../skills/useRulesSetup";
+import { readHealth, useRulesSetup, useRulesSetupOffer, useRulesSetupRead, useRulesSetupReview } from "../skills/useRulesSetup";
 import { RulesReadState } from "../skills/RulesReadState";
 import { useScope } from "../team/scope";
 import { JoinedTeamPages, joinedTeamHoldsDocs, useJoinedTeamLibrary, useShownJoinedSide } from "../team/joinedLibrary";
@@ -121,6 +121,7 @@ export function SectionListPage({
   const member = teamAccess.member;
   const scope = useScope();
   const rulesSetup = useRulesSetup(section !== "docs" && !member);
+  const rulesOffer = useRulesSetupOffer(section === "rules" && !member);
   // The way back to archived pages, at the foot of Docs, only when there is one.
   const docsRoot = section === "docs" && folderPath === null && !exampleWiki && !scope.team && !member;
   const archiveEntry = !!onBrowseArchived && docsRoot;
@@ -569,7 +570,7 @@ export function SectionListPage({
           ) : <PluginDirectory key={tab} rows={heldSkills.data.pluginSkills ?? []} connectors={heldSkills.data.connectors ?? []}
             kind={tab} query={directoryQuery} onOpen={showPlugin} />
       ) : <>
-      {rulesSetup && <RulesSetupSettings onSkills={section === "skills"} skillSearch={skillSearch} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
+      {(rulesSetup || rulesOffer) && <RulesSetupSettings onSkills={section === "skills"} skillSearch={skillSearch} menuSlot={menuSlot} onOpenPageId={onOpenPageId}
         onOpenSkills={onOpenSkills} />}
       {section === "rules" && !rulesRead.refused && <RulesReadState health={rulesRead.health} retry={rulesRead.retry} className="section-list-state"
         failed={t(rulesRead.hasData ? "rulesSetup.statusStale" : "rulesSetup.statusReadFailed")} />}

@@ -223,6 +223,23 @@ describe("ImportView", () => {
     resolveImport(chunkResult());
   });
 
+  it("lists every skipped line with why", async () => {
+    (importMemories as ReturnType<typeof vi.fn>).mockResolvedValue(chunkResult({
+      skipped: 2,
+      skipped_lines: [
+        { text: "ok", reason: "too_short" },
+        { text: "I am vegetarian", reason: "already_saved" },
+      ],
+    }));
+    (getImportBatchStatus as ReturnType<typeof vi.fn>).mockResolvedValue(makeBatch());
+
+    renderImport();
+    startImport("ok\nI am vegetarian\nMy wife is Ana");
+
+    await screen.findByText("· too short to be a memory");
+    expect(screen.getByText("I am vegetarian")).toHaveTextContent("already saved");
+  });
+
   it("renders a failed phase as failed", async () => {
     let resolveImport!: (value: unknown) => void;
     (importMemories as ReturnType<typeof vi.fn>).mockImplementation(

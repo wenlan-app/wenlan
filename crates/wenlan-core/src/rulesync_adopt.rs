@@ -143,6 +143,8 @@ pub struct Adoption {
     /// Paths relative to the adopted home, including resolved link targets.
     pub sources: BTreeSet<PathBuf>,
     pub imported_rule_paths: BTreeSet<PathBuf>,
+    /// The files each tool's rules file loads, also through another file.
+    pub loaded_by_tool: BTreeMap<String, BTreeSet<PathBuf>>,
     pub files: BTreeMap<PathBuf, AdoptionFile>,
     pub links: BTreeMap<PathBuf, AdoptionLink>,
     pub skill_locations: BTreeMap<PathBuf, Option<SkillUpstream>>,
@@ -433,6 +435,7 @@ fn discover_using(
         skipped_rules,
         claude_imported_rules,
         imported_rule_paths,
+        loaded_by_tool,
         read_when_needed,
         skipped_pointers,
         rule_line_files,
@@ -482,6 +485,7 @@ fn discover_using(
         skills,
         sources,
         imported_rule_paths,
+        loaded_by_tool,
         files,
         links,
         skill_locations,
@@ -1241,6 +1245,7 @@ type RuleDiscovery = (
     BTreeMap<PathBuf, AdoptionSkip>,
     Option<BTreeSet<String>>,
     BTreeSet<PathBuf>,
+    BTreeMap<String, BTreeSet<PathBuf>>,
     BTreeMap<String, crate::rulesync_personal::ReadWhenNeeded>,
     BTreeMap<PathBuf, AdoptionSkip>,
     BTreeMap<String, BTreeSet<String>>,
@@ -1444,6 +1449,13 @@ fn discover_rules(
             }
         }
     }
+    let loaded_by_tool = inputs
+        .iter()
+        .map(|input| {
+            let loaded = input.imported.keys().cloned().collect();
+            (input.tool.to_owned(), loaded)
+        })
+        .collect();
     // Each tool's rule file, its text and what it imported, for pointers.
     let rule_texts: BTreeMap<String, RuleText> = inputs
         .iter()
@@ -1598,6 +1610,7 @@ fn discover_rules(
         skipped_rules,
         claude_imported_rules,
         referenced,
+        loaded_by_tool,
         read_when_needed,
         skipped_pointers,
         rule_line_files,

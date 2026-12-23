@@ -94,12 +94,20 @@ describe("ContentRenderer card variant", () => {
     const strong = container.querySelector("strong");
     expect(strong).not.toBeNull();
     expect(strong!.textContent).toBe("Context:");
+    expect(container.textContent).toBe("Context: auth rewrite …");
+  });
+
+  it("says there is more when structured content shows only its first line", () => {
+    const { container } = render(
+      <ContentRenderer content={"First line\nSecond line"} structuredFields='{"a":"b"}' variant="card" />
+    );
+    expect(container.textContent).toBe("First line …");
   });
 
   it("renders first list item for list content", () => {
     const content = "- Use libSQL\n- Keep local-first";
     render(<ContentRenderer content={content} variant="card" />);
-    expect(screen.getByText("Use libSQL")).toBeInTheDocument();
+    expect(screen.getByText("Use libSQL …")).toBeInTheDocument();
   });
 
   it("renders first sentence for prose content", () => {
@@ -107,7 +115,7 @@ describe("ContentRenderer card variant", () => {
       "We decided to use libSQL for storage. It supports vectors natively.";
     render(<ContentRenderer content={content} variant="card" />);
     expect(
-      screen.getByText("We decided to use libSQL for storage.")
+      screen.getByText("We decided to use libSQL for storage. …")
     ).toBeInTheDocument();
   });
 

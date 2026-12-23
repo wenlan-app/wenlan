@@ -489,17 +489,22 @@ function samePreviewPageScope(
     && normalizedSpace(page.space) === space;
 }
 
-async function listAllRemotePages(
+/** The daemon's pages from `start` on, up to `count` of them (all by default). */
+async function listRemotePages(
   status: string,
   domain: string | null,
   headers?: Record<string, string>,
+  start = 0,
+  count = Infinity,
 ): Promise<Record<string, unknown>[]> {
   const pages: Record<string, unknown>[] = [];
   const seenIds = new Set<string>();
-  const batchSize = isTeamMemberMode() ? 200 : PAGE_BATCH_SIZE;
-  let offset = 0;
+  const maxBatch = isTeamMemberMode() ? 200 : PAGE_BATCH_SIZE;
+  let offset = start;
 
   while (true) {
+    const batchSize = Math.min(maxBatch, count - pages.length);
+    if (batchSize <= 0) return pages;
     const wire = await get(
       `/api/pages${qs({ status, domain, limit: batchSize, offset })}`,
       headers,
@@ -528,16 +533,20 @@ function downloadComplete(): boolean {
 async function listPagesVia(a: any, headers?: Record<string, string>): Promise<unknown> {
   const status = typeof a?.status === "string" ? a.status : "active";
   const domain = normalizedSpace(a?.domain);
-  const remote = await listAllRemotePages(status, domain, headers);
   const local = [...PREVIEW_AUTHORED_PAGES.values()].filter((page) => {
     const statusMatches = page.status === status;
     const domainMatches = !domain || page.domain === domain || page.space === domain;
     return statusMatches && domainMatches;
   });
-  const localIds = new Set(local.map((page) => page.id));
-  const combined = [...local, ...remote.filter((page) => !localIds.has(page.id))];
   const offset = typeof a?.offset === "number" ? a.offset : 0;
   const limit = typeof a?.limit === "number" ? a.limit : undefined;
+  // Only preview pages shift the daemon's paging. Without any, ask for just the
+  // wanted part: a caller reading a big library part by part would otherwise
+  // load all of it again for each part.
+  if (local.length === 0) return listRemotePages(status, domain, headers, offset, limit);
+  const remote = await listRemotePages(status, domain, headers);
+  const localIds = new Set(local.map((page) => page.id));
+  const combined = [...local, ...remote.filter((page) => !localIds.has(page.id))];
   return combined.slice(offset, limit === undefined ? undefined : offset + limit);
 }
 
@@ -996,7 +1005,7 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
     }
     let title = generatedTitle ? generatedDraftTitle(content) : suppliedTitle;
     const space = normalizedSpace(draft.space);
-    const remotePages = await listAllRemotePages("active", space);
+    const remotePages = await listRemotePages("active", space);
     const activePages = [...PREVIEW_AUTHORED_PAGES.values(), ...remotePages];
     if (generatedTitle) {
       const occupiedTitles = new Set(activePages
@@ -1749,7 +1758,8 @@ export const HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   release_set_aside_material: (a) => post("/api/steep/new/set-aside/release", { item_ids: a?.itemIds ?? [] }),
   accept_pending_revision: (a) =>
     http("POST", `/api/memory/revision/${enc(a.sourceId)}/accept`, a.edit, AS_PERSON),
-  dismiss_pending_revision: (a) => post(`/api/memory/revision/${enc(a.sourceId)}/dismiss`),
+  dismiss_pending_revision: (a) =>
+    post(`/api/memory/revision/${enc(a.sourceId)}/dismiss`, undefined, AS_PERSON),
   accept_refinement: (a) => post(`/api/refinery/queue/${enc(a.id)}/accept`),
   reject_refinement: (a) => post(`/api/refinery/queue/${enc(a.id)}/reject`),
   list_decisions_cmd: () => get("/api/decisions?limit=200").then((r) => r.decisions ?? r),
@@ -1965,8 +1975,6 @@ export const DEFAULTS: Record<string, unknown> = {
   uploads_folder: "",
   delete_uploaded_file: null,
   disconnect_client: null,
-  // Preview sources have no files Wenlan failed to read.
-  list_unreadable_files: [],
   should_show_wizard: false,
   local_setup_completed: false,
   // Preview has no native LaunchAgent preflight. Its local app startup is
@@ -1996,6 +2004,7 @@ export const DEFAULTS: Record<string, unknown> = {
   list_watch_paths: [],
   list_sources: [],
   list_registered_sources: [],
+  list_unreadable_files: [],
   list_pending_imports: [],
   get_index_status: {
     indexing: false,
@@ -2240,6 +2249,10 @@ export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
   // app/src/search.rs `list_pending_imports`
   list_pending_imports: () => get("/api/import/state"),
   // app/src/search.rs `sync_registered_source`: every source syncs through the daemon.
+  // app/src/search.rs `list_unreadable_files`: the paths alone.
+  list_unreadable_files: (a) =>
+    get(`/api/sources/${enc(String(a?.id ?? ""))}/unreadable-files`).then((files) =>
+      Array.isArray(files) ? files.map((file) => file.path) : []),
   sync_registered_source: (a) =>
     post(`/api/sources/${enc(String(a?.id ?? ""))}/sync`).then((stats) => ({
       files_found: stats?.files_found ?? 0,
@@ -2248,6 +2261,8 @@ export const WEB_HANDLERS: Record<string, (a: any) => Promise<unknown>> = {
       errors: stats?.errors ?? 0,
       error_detail: stats?.error_detail ?? null,
       skipped_files: stats?.skipped_files ?? [],
+      left_out: stats?.left_out,
+      queued_files: stats?.queued_files,
     })),
 };
 

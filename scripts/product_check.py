@@ -51,6 +51,8 @@ LINES = [
      "checks": ["asks", "need_you", "one_card_per_skill", "skill_two_names"]},
     {"id": "layer-who", "text": "Each item shows its layer and who set it.",
      "checks": ["who_set_it"]},
+    {"id": "your-words", "text": "Rules come only from your own words; what Wenlan notices becomes memories, not rules.",
+     "checks": ["rules_from_you"]},
     {"id": "project", "text": "A project's own AGENTS.md applies to that place, for personal and team use.",
      "checks": ["project"]},
     {"id": "team-reach", "text": "Team rules and skills reach every teammate's tools by themselves; a member's own line wins.",
@@ -398,18 +400,65 @@ def asks(s):
     return PARTLY, "%d question(s) wait for you after the journeys ran." % len(items), proof
 
 
-def who_set_it(s):
+def read_shared_rules(s):
+    """read_personal_rules' answer. When Wenlan changed rules by itself, a prose
+    list of those changes follows the JSON, and the CLI wraps both in "text"."""
     data, _ = s.cli_json("tool", "call", "read_personal_rules", "layer=shared")
-    held, _ = s.cli_json("skills", "list")
-    if not isinstance((data or {}).get("text"), str) or not isinstance((held or {}).get("skills"), list):
-        return UNCHECKED, "Rule or skill information is unavailable.", []
+    if isinstance(data, dict) and set(data) == {"text"} and isinstance(data["text"], str):
+        try:
+            return json.JSONDecoder().raw_decode(data["text"])[0]
+        except ValueError:
+            return None
+    return data
+
+
+def shared_rule_lines(data):
+    """(physical lines, indexes of lines that carry a rule) of read_personal_rules' text."""
     # Origins follow physical lines, including blank lines and headings. Follow
     # rule_line_layers::rule_line for which of those actually carry a rule.
     text = data["text"]
     lines = text.split("\n") if text else []
     if text.endswith("\n"):
         lines.pop()
-    rules = [i for i, line in enumerate(lines) if line.strip() and not re.match(r"^#+(?:\s|$)", line.strip())]
+    return lines, [i for i, line in enumerate(lines) if line.strip() and not re.match(r"^#+(?:\s|$)", line.strip())]
+
+
+def from_person(origin):
+    """The person's own mark on a rule line: they wrote it, there or on a page
+    that also holds it, or said yes to it. A page's own confirmer does not
+    count: Wenlan writes "person" there when it links a line by itself."""
+    return origin.get("confirmer") == "person" or any(
+        mark.get("author") == "person" for mark in [origin] + (origin.get("pages") or []))
+
+
+def rules_from_you(s):
+    """Rules come only from the person's words. A line without their mark may
+    still be theirs, and only the shared rules are read here, so this never
+    says more than partly."""
+    data = read_shared_rules(s)
+    if not isinstance((data or {}).get("text"), str):
+        return UNCHECKED, "Rule information is unavailable.", []
+    lines, rules = shared_rule_lines(data)
+    origins = data.get("origins") or []
+    if not isinstance(origins, list) or len(origins) != len(lines):
+        return UNCHECKED, "Wenlan gave no origin for each rule line.", []
+    if not rules:
+        return UNCHECKED, "There are no shared rule lines here to check.", []
+    unmarked = [i for i in rules if not from_person(origins[i] or {})]
+    if unmarked:
+        proof = ["  %s (proposed by %s)" % (lines[i].strip()[:80], (origins[i] or {}).get("proposer") or "unknown")
+                 for i in unmarked[:5]]
+        return PARTLY, "%d of %d shared rule lines do not show that you wrote or confirmed them." % (
+            len(unmarked), len(rules)), proof
+    return PARTLY, "You wrote or confirmed every shared rule line; rules read only when needed were not checked.", []
+
+
+def who_set_it(s):
+    data = read_shared_rules(s)
+    held, _ = s.cli_json("skills", "list")
+    if not isinstance((data or {}).get("text"), str) or not isinstance((held or {}).get("skills"), list):
+        return UNCHECKED, "Rule or skill information is unavailable.", []
+    lines, rules = shared_rule_lines(data)
     origins = data.get("origins") or []
 
     def named(value):
@@ -1492,7 +1541,7 @@ def confirm_in_tool(s):
 
 
 JOURNEYS = {
-    "every_tool": every_tool, "asks": asks, "who_set_it": who_set_it, "keys": keys,
+    "every_tool": every_tool, "asks": asks, "who_set_it": who_set_it, "rules_from_you": rules_from_you, "keys": keys,
     "add_rule": add_rule, "edit_rule": edit_rule, "add_skill": add_skill, "differ_skill": differ_skill,
     "one_card_per_skill": one_card_per_skill, "skill_two_names": skill_two_names,
     "web_back_once": web_back_once, "web_shown_once": web_shown_once, "web_recent_all": web_recent_all,
@@ -1564,7 +1613,7 @@ def contain(args):
 
 # The skill-card journeys run after asks: the cards they make on purpose are not questions the journeys raised.
 RUN_ORDER = ["need_you", "every_tool", "keys", "add_rule", "edit_rule", "add_skill", "differ_skill", "asks", "who_set_it",
-             "one_card_per_skill", "skill_two_names", "project", "web_back_once", "web_shown_once", "web_recent_all",
+             "rules_from_you", "one_card_per_skill", "skill_two_names", "project", "web_back_once", "web_shown_once", "web_recent_all",
              "web_tiles_once", "web_refresh_same", "web_sidebar_even", "web_counts_once",
              "web_skills_loading", "confirm_in_tool", "memory_private", "team_reach", "team_lock"]
 

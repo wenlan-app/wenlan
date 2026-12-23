@@ -178,7 +178,7 @@ pub use page_basis::{
     BASIS_STATE_PENDING, BASIS_STATE_UNAVAILABLE,
 };
 pub use presence_review::ReviewOutcome;
-pub use scoped_pages::{MemberPageTarget, PageSourceSet};
+pub use scoped_pages::{MemberPageTarget, PageSourceSet, ScopedPageVersion};
 pub use truth_exposure::{
     CutoverFence, CutoverLease, CutoverPhase, TruthMarkerAudit, TRUTH_CUTOVER_FENCE_KEY,
     TRUTH_CUTOVER_GENERATION_KEY,
@@ -382,6 +382,10 @@ fn legacy_read_scope(space: Option<&str>) -> ReadScope {
     }
 }
 
+/// How the id of a memory starts that library sync made to keep a text that
+/// lost to another edit (`shared_space::memories`).
+pub(crate) const EARLIER_MEMORY_PREFIX: &str = "mem_earlier_";
+
 /// The scope half of a superseder correlated subquery, shared by the negative
 /// (`superseder_not_exists`) and positive (`superseder_archives`) forms so a
 /// reader cannot answer "is this row hidden?" and "is this row archived?" over
@@ -397,6 +401,10 @@ fn superseder_scope_guard(scope: &ReadScope, target_alias: &str) -> String {
     }
 }
 
+///
+/// A text sync kept as an earlier version of a memory
+/// ([`EARLIER_MEMORY_PREFIX`]) is only ever history: it stays hidden whatever
+/// the mode of the memory that replaced it.
 fn superseder_not_exists(
     scope: &ReadScope,
     target_alias: &str,
@@ -404,9 +412,10 @@ fn superseder_not_exists(
 ) -> String {
     let scope_guard = superseder_scope_guard(scope, target_alias);
     format!(
-        "NOT EXISTS (SELECT 1 FROM memories superseder \
+        "({target_alias}.source_id NOT GLOB '{EARLIER_MEMORY_PREFIX}*' \
+         AND NOT EXISTS (SELECT 1 FROM memories superseder \
          WHERE superseder.supersedes = {target_alias}.source_id \
-         AND {superseder_conditions}{scope_guard})"
+         AND {superseder_conditions}{scope_guard}))"
     )
 }
 
@@ -1893,10 +1902,15 @@ pub(crate) const UNFILED_SPACE_ID: &str = "00000000-0000-4000-8000-000000000001"
 /// Space name, so a one-Space grant can never be read as the whole library.
 pub(crate) const WHOLE_LIBRARY_SCOPE: &str = "*";
 
-/// Rejects the names a user may not give a Space: the uncategorized sentinel
-/// and the whole-library scope value.
+/// Rejects the names a user may not give a Space: a blank one, the
+/// uncategorized sentinel and the whole-library scope value.
 fn reject_reserved_space_name(name: &str) -> Result<(), WenlanError> {
     let name = name.trim();
+    if name.is_empty() {
+        return Err(WenlanError::Validation(
+            "A Space name cannot be blank, so nothing was changed. Give it a name.".to_string(),
+        ));
+    }
     if name == UNFILED_SPACE_ID {
         return Err(WenlanError::Validation(format!(
             "space name {UNFILED_SPACE_ID:?} is reserved for the uncategorized sentinel"
@@ -25946,13 +25960,23 @@ impl MemoryDB {
 
     async fn list_spaces_inner(&self, include_counts: bool) -> Result<Vec<Space>, WenlanError> {
         let conn = self.conn.lock().await;
+        // Memories are counted in one pass over all Spaces. Counting inside each
+        // Space's row read every memory again for every Space.
         let mut rows = conn
             .query(
-                "SELECT s.id, s.name, s.description, s.suggested, s.created_at, s.updated_at,
-                        CASE WHEN ?2 THEN (SELECT COUNT(DISTINCT c.source_id) FROM memories c WHERE c.space = s.name AND c.source = 'memory' AND c.pending_revision = 0 AND COALESCE(c.is_recap, 0) = 0 AND c.source_id NOT IN (SELECT supersedes FROM memories WHERE supersedes IS NOT NULL AND pending_revision = 0 AND source = 'memory' GROUP BY supersedes)) ELSE 0 END as mem_count,
+                "WITH mem_counts AS MATERIALIZED (
+                     SELECT c.space AS space, COUNT(DISTINCT c.source_id) AS n
+                     FROM memories c
+                     WHERE ?2 AND c.source = 'memory' AND c.pending_revision = 0
+                       AND COALESCE(c.is_recap, 0) = 0
+                       AND c.source_id NOT IN (SELECT supersedes FROM memories WHERE supersedes IS NOT NULL AND pending_revision = 0 AND source = 'memory' GROUP BY supersedes)
+                     GROUP BY c.space)
+                 SELECT s.id, s.name, s.description, s.suggested, s.created_at, s.updated_at,
+                        COALESCE(mc.n, 0) as mem_count,
                         CASE WHEN ?2 THEN (SELECT COUNT(*) FROM entity_page_map epm JOIN pages p ON p.id = epm.page_id WHERE p.space = s.name AND p.kind = 'entity' AND p.status = 'active') ELSE 0 END as ent_count,
                         s.sort_order, s.starred, s.is_default
                  FROM spaces s
+                 LEFT JOIN mem_counts mc ON mc.space = s.name
                  WHERE s.id != ?1
                  ORDER BY s.starred DESC, s.sort_order, s.name",
                 libsql::params![UNFILED_SPACE_ID, i64::from(include_counts)],
@@ -27962,32 +27986,128 @@ impl MemoryDB {
         Ok(())
     }
 
-    /// Falls back gracefully if the index has no data yet.
-    /// Check if a memory with this content already exists.
-    /// Uses prefix matching (first 200 chars) so long memories that were
-    /// chunked by `upsert_documents` can still be detected as duplicates.
-    /// A memory a live superseder hides does not count: a replaced decision
-    /// may be stated again (Friday, then Monday, then Friday). Forgotten and
-    /// pending ones still do.
+    /// Whether any Space holds a memory with this whole text. A memory a live
+    /// superseder hides does not count; forgotten and pending ones do.
     pub async fn has_memory_content(&self, content: &str) -> Result<bool, WenlanError> {
-        let prefix: String = content.chars().take(200).collect();
-        let pattern = format!("{}%", prefix.replace('%', "\\%").replace('_', "\\_"));
-        let sql = format!(
-            "SELECT 1 FROM memories m WHERE m.source = 'memory' AND m.chunk_index = 0
-             AND (m.content LIKE ?1 ESCAPE '\\' OR m.source_text LIKE ?1 ESCAPE '\\')
-             AND {} LIMIT 1",
+        let counts = not_hidden_by_superseder(&ReadScope::Global, "m");
+        self.has_whole_text(content, &ReadScope::Global, &counts)
+            .await
+    }
+
+    /// Whether `scope` holds a memory with this whole text that has not been
+    /// forgotten or replaced, so a decision can be changed back and a
+    /// forgotten memory saved again. A pending one still counts.
+    pub async fn has_standing_memory_content(
+        &self,
+        content: &str,
+        scope: &ReadScope,
+    ) -> Result<bool, WenlanError> {
+        let counts = format!(
+            "{} AND {} AND NOT {}",
+            not_self_archived("m"),
             not_hidden_by_superseder(&ReadScope::Global, "m"),
+            superseder_archives(&ReadScope::Global, "m"),
         );
+        self.has_whole_text(content, scope, &counts).await
+    }
+
+    /// Whether a memory with this whole text was forgotten, in any Space.
+    pub async fn has_forgotten_memory_content(&self, content: &str) -> Result<bool, WenlanError> {
+        self.has_whole_text(content, &ReadScope::Global, "m.supersede_mode = 'evicted'")
+            .await
+    }
+
+    /// Looks for `content` as given and as a save keeps it (redacted).
+    async fn has_whole_text(
+        &self,
+        content: &str,
+        scope: &ReadScope,
+        counts: &str,
+    ) -> Result<bool, WenlanError> {
+        let content = content.trim();
+        if self.has_exact_text(content, scope, counts).await? {
+            return Ok(true);
+        }
+        let redacted = redact_pii(content);
+        Ok(redacted != content && self.has_exact_text(&redacted, scope, counts).await?)
+    }
+
+    /// Compares trimmed `content` with every chunk of each memory in `scope`
+    /// that `counts` (SQL over `m`) lets through and that begins the same way.
+    async fn has_exact_text(
+        &self,
+        content: &str,
+        scope: &ReadScope,
+        counts: &str,
+    ) -> Result<bool, WenlanError> {
+        let mut conditions = vec!["m.source = 'memory' AND m.chunk_index = 0 AND (\
+             substr(?, 1, length(trim(m.content, char(9,10,13,32)))) \
+                 = trim(m.content, char(9,10,13,32)) \
+             OR trim(m.source_text, char(9,10,13,32)) = ?)"
+            .to_string()];
+        let mut values = vec![libsql::Value::Text(content.to_string()); 2];
+        push_read_scope_filter_folded(scope, "m.space", &mut conditions, &mut values);
+        let sql = format!(
+            "SELECT c.source_id, c.content, c.source_text FROM memories c \
+             WHERE c.source = 'memory' AND c.source_id IN \
+                 (SELECT m.source_id FROM memories m WHERE {} AND {counts}) \
+             ORDER BY c.source_id, c.chunk_index",
+            conditions.join(" AND "),
+        );
+        let db_err = |e: libsql::Error| WenlanError::VectorDb(format!("whole text match: {e}"));
         let conn = self.conn.lock().await;
         let mut rows = conn
-            .query(&sql, libsql::params![pattern])
+            .query(&sql, libsql::params_from_iter(values))
             .await
-            .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
-        Ok(rows
+            .map_err(db_err)?;
+        // What is left of `content` after the chunks read so far of one
+        // memory; `None` once a chunk differs. The chunker drops only the
+        // whitespace between chunks.
+        let mut current = String::new();
+        let mut rest: Option<&str> = None;
+        while let Some(row) = rows.next().await.map_err(db_err)? {
+            let source_id: String = row.get(0).map_err(db_err)?;
+            let chunk: String = row.get(1).map_err(db_err)?;
+            let original: Option<String> = row.get(2).map_err(db_err)?;
+            if original.is_some_and(|text| text.trim() == content) {
+                return Ok(true);
+            }
+            if source_id != current {
+                if rest == Some("") {
+                    return Ok(true);
+                }
+                current = source_id;
+                rest = Some(content);
+            }
+            rest = rest
+                .and_then(|text| text.strip_prefix(chunk.trim()))
+                .map(str::trim_start);
+        }
+        Ok(rest == Some(""))
+    }
+
+    /// The Space the saved copy of a link is in (`Some(None)`: no Space), or
+    /// `None` when the link is not saved.
+    pub async fn saved_link_space(&self, url: &str) -> Result<Option<Option<String>>, WenlanError> {
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(
+                "SELECT space FROM memories WHERE source = 'webpage' AND source_id = ?1 LIMIT 1",
+                libsql::params![url],
+            )
+            .await
+            .map_err(|e| WenlanError::VectorDb(format!("saved_link_space: {e}")))?;
+        let Some(row) = rows
             .next()
             .await
-            .map_err(|e| WenlanError::VectorDb(e.to_string()))?
-            .is_some())
+            .map_err(|e| WenlanError::VectorDb(format!("saved_link_space row: {e}")))?
+        else {
+            return Ok(None);
+        };
+        let space = row
+            .get::<Option<String>>(0)
+            .map_err(|e| WenlanError::VectorDb(format!("saved_link_space value: {e}")))?;
+        Ok(Some(crate::space_context::normalize_unfiled_space(space)))
     }
 
     /// Check if similar content already exists in the memory store.
@@ -28041,7 +28161,7 @@ impl MemoryDB {
         let query = format!(
             "SELECT c.source_id, vector_distance_cos(c.embedding, vector32(?1))
              FROM vector_top_k('memories_vec_idx', vector32(?1), 8) AS vt
-             JOIN memories c ON c.rowid = vt.id
+             CROSS JOIN memories c ON c.rowid = vt.id
              WHERE c.source = 'memory' AND c.pending_revision = 0
                AND (?2 IS NULL OR c.source_id != ?2)
                AND {hidden_by_superseder}
@@ -28106,7 +28226,7 @@ impl MemoryDB {
         let query = format!(
             "SELECT c.source_id, vector_distance_cos(c.embedding, vector32(?1))
              FROM vector_top_k('memories_vec_idx', vector32(?1), 8) AS vt
-             JOIN memories c ON c.rowid = vt.id
+             CROSS JOIN memories c ON c.rowid = vt.id
              WHERE c.source = 'memory' AND c.pending_revision = 0
                AND (?2 IS NULL OR c.source_id != ?2)
                AND {hidden_by_superseder}
@@ -29594,7 +29714,7 @@ impl MemoryDB {
                 format!(
                     "{projection}
                      FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt
-                     JOIN memories c ON c.rowid = vt.id
+                     CROSS JOIN memories c ON c.rowid = vt.id
                      WHERE 1=1 {supersedes_exclusion} {vec_filter}"
                 )
             } else {
@@ -29988,7 +30108,7 @@ impl MemoryDB {
                 format!(
                     "{projection}
                      FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt
-                     JOIN memories c ON c.rowid = vt.id
+                     CROSS JOIN memories c ON c.rowid = vt.id
                      WHERE 1=1 {supersedes_exclusion} {vec_filter}"
                 )
             } else {
@@ -30814,7 +30934,7 @@ impl MemoryDB {
                 ReadScope::Global => (
                     format!(
                         "{projection} FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt \
-                         JOIN memories c ON c.rowid = vt.id WHERE c.source = 'episode' AND {not_held}"
+                         CROSS JOIN memories c ON c.rowid = vt.id WHERE c.source = 'episode' AND {not_held}"
                     ),
                     vec![
                         libsql::Value::Text(vec_str.clone()),
@@ -30994,8 +31114,8 @@ impl MemoryDB {
                     "SELECT cv.parent_id,
                               vector_distance_cos(cv.embedding, vector32(?1)) AS dist
                        FROM vector_top_k('child_vectors_vec_idx', vector32(?1), ?2) AS vt
-                       JOIN child_vectors cv ON cv.rowid = vt.id
-                       JOIN memories m ON m.source_id = cv.parent_id
+                       CROSS JOIN child_vectors cv ON cv.rowid = vt.id
+                       CROSS JOIN memories m ON m.source_id = cv.parent_id
                                       AND m.source = 'memory' AND m.chunk_index = 0
                        WHERE cv.parent_kind = 'memory'
                          AND COALESCE(m.pending_revision, 0) = 0
@@ -32750,7 +32870,7 @@ impl MemoryDB {
                         vector_distance_cos(c.embedding, vector32(?1)),
                         c.importance, c.event_date, c.content_hash
                  FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt
-                 JOIN memories c ON c.rowid = vt.id
+                 CROSS JOIN memories c ON c.rowid = vt.id
                  WHERE c.pending_revision = 0 AND c.space = ?3"
                     .to_string(),
                 vec![
@@ -32771,7 +32891,7 @@ impl MemoryDB {
                         vector_distance_cos(c.embedding, vector32(?1)),
                         c.importance, c.event_date, c.content_hash
                  FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt
-                 JOIN memories c ON c.rowid = vt.id
+                 CROSS JOIN memories c ON c.rowid = vt.id
                  WHERE c.pending_revision = 0"
                     .to_string(),
                 vec![
@@ -33040,8 +33160,8 @@ impl MemoryDB {
         let sql = format!(
             "SELECT epm.entity_id, p.title, p.entity_type, p.space, p.source_agent, p.confidence, p.entity_confirmed, p.entity_created_at, p.entity_updated_at, vector_distance_cos(p.embedding, vector32(?1)) AS dist, p.aliases, {ENTITY_LIFECYCLE_COLUMNS}
                    FROM vector_top_k('idx_pages_embedding', vector32(?1), ?2) AS vt
-                   JOIN pages p ON p.rowid = vt.id
-                   JOIN entity_page_map epm ON epm.page_id = p.id
+                   CROSS JOIN pages p ON p.rowid = vt.id
+                   CROSS JOIN entity_page_map epm ON epm.page_id = p.id
                    WHERE p.kind = 'entity' AND p.status = 'active'
                    ORDER BY dist ASC
                    LIMIT ?3"
@@ -33735,7 +33855,7 @@ impl MemoryDB {
             format!(
                 "SELECT {select}, vector_distance_cos(s.embedding, vector32(?1)) AS dist \
                  FROM vector_top_k('idx_summary_nodes_embedding', vector32(?1), ?2) AS vt \
-                 JOIN summary_nodes s ON s.rowid = vt.id \
+                 CROSS JOIN summary_nodes s ON s.rowid = vt.id \
                  WHERE s.level = 0 AND s.status = 'active'"
             )
         } else {
@@ -34007,9 +34127,19 @@ impl MemoryDB {
                 }
             }
         }
-        let result = self
-            .delete_by_source_id_in_transaction(&conn, source, source_id, false)
-            .await;
+        let result = async {
+            let earlier = if source == "memory" {
+                Self::earlier_memory_ids(&conn, source_id).await?
+            } else {
+                Vec::new()
+            };
+            for id in std::iter::once(source_id).chain(earlier.iter().map(String::as_str)) {
+                self.delete_by_source_id_in_transaction(&conn, source, id, false)
+                    .await?;
+            }
+            Ok::<(), WenlanError>(())
+        }
+        .await;
         if let Err(error) = result {
             let _ = conn.execute("ROLLBACK", ()).await;
             return Err(error);
@@ -34389,24 +34519,7 @@ impl MemoryDB {
             None,
         )
         .await
-    }
-
-    /// Invalidate dependent Pages except for a machine-owned SOURCE Page whose
-    /// identity is moving in the same transaction. The renamed Page keeps its
-    /// compiled state current; other Pages may contain the old locator and must
-    /// still be rebuilt.
-    async fn mark_pages_depending_on_memory_source_except(
-        conn: &libsql::Connection,
-        source: &str,
-        source_id: &str,
-        excluded_page_id: &str,
-    ) -> Result<(), WenlanError> {
-        Self::mark_pages_depending_on_memory_sources_except(
-            conn,
-            &[(source.to_string(), source_id.to_string())],
-            Some(excluded_page_id),
-        )
-        .await
+        .map(|_| ())
     }
 
     /// Batch form of [`Self::mark_pages_depending_on_memory_source`]. Locator
@@ -34417,14 +34530,19 @@ impl MemoryDB {
         conn: &libsql::Connection,
         sources: &[(String, String)],
     ) -> Result<(), WenlanError> {
-        Self::mark_pages_depending_on_memory_sources_except(conn, sources, None).await
+        Self::mark_pages_depending_on_memory_sources_except(conn, sources, None)
+            .await
+            .map(|_| ())
     }
 
+    /// `excluded_page_id` is the SOURCE Page of a renamed document, whose own
+    /// identity moves in the same transaction and whose compiled state stays
+    /// current. Returns the pages it invalidated.
     async fn mark_pages_depending_on_memory_sources_except(
         conn: &libsql::Connection,
         sources: &[(String, String)],
         excluded_page_id: Option<&str>,
-    ) -> Result<(), WenlanError> {
+    ) -> Result<Vec<String>, WenlanError> {
         let mut unique_sources: Vec<_> = sources
             .iter()
             .filter(|(source, _)| source != "episode")
@@ -34498,6 +34616,7 @@ impl MemoryDB {
 
         let mut affected_pages: Vec<_> = affected_pages.into_iter().collect();
         affected_pages.sort_by(|left, right| left.0.cmp(&right.0));
+        let mut invalidated = Vec::with_capacity(affected_pages.len());
         for (page_id, changed_source_count) in affected_pages {
             citation_provenance::capture_sources_on(
                 conn,
@@ -34522,8 +34641,9 @@ impl MemoryDB {
                     "invalidate page {page_id} for dependent memory sources: {e}"
                 ))
             })?;
+            invalidated.push(page_id);
         }
-        Ok(())
+        Ok(invalidated)
     }
 
     /// Rebind chunks from one source_id to another. Used for rename optimization:
@@ -34633,17 +34753,20 @@ impl MemoryDB {
                 // argument should be a no-op.
                 Self::retract_support_for_rebound_source(&conn, old_source_id).await?;
 
-                if let Some((old_page_id, _)) = source_page_ids {
-                    Self::mark_pages_depending_on_memory_source_except(
+                let citing_pages = Self::mark_pages_depending_on_memory_sources_except(
+                    &conn,
+                    &[(source.to_string(), old_source_id.to_string())],
+                    source_page_ids.map(|(old_page_id, _)| old_page_id),
+                )
+                .await?;
+                for page_id in &citing_pages {
+                    citation_provenance::follow_renamed_source_on(
                         &conn,
-                        source,
+                        page_id,
                         old_source_id,
-                        old_page_id,
+                        new_source_id,
                     )
                     .await?;
-                } else {
-                    Self::mark_pages_depending_on_memory_source(&conn, source, old_source_id)
-                        .await?;
                 }
 
                 let mut page_rows = conn
@@ -35050,6 +35173,14 @@ impl MemoryDB {
             .map_err(|e| WenlanError::VectorDb(format!("rebind_source_id tags: {e}")))?;
             if let Some((old_page_id, new_page_id)) = source_page_ids {
                 Self::rebind_source_page_in_transaction(&conn, old_page_id, new_page_id).await?;
+                Self::retitle_renamed_file_on(
+                    &conn,
+                    source,
+                    old_source_id,
+                    new_source_id,
+                    new_page_id,
+                )
+                .await?;
             }
             // Dual-write (G6 Stage 0): the renames above move the legacy
             // stores onto the new identity, but edge ids are
@@ -35091,6 +35222,52 @@ impl MemoryDB {
                 "rebind_source_id commit: {error}"
             )));
         }
+        Ok(())
+    }
+
+    /// A document titled after its file takes the file's new name. A title
+    /// from inside the document stays as it is.
+    async fn retitle_renamed_file_on(
+        conn: &libsql::Connection,
+        source: &str,
+        old_source_id: &str,
+        new_source_id: &str,
+        source_page_id: &str,
+    ) -> Result<(), WenlanError> {
+        let stem = |id: &str| {
+            std::path::Path::new(id)
+                .file_stem()
+                .map(|stem| stem.to_string_lossy().into_owned())
+        };
+        let (Some(old_title), Some(new_title)) = (stem(old_source_id), stem(new_source_id)) else {
+            return Ok(());
+        };
+        if old_title == new_title {
+            return Ok(());
+        }
+        let error = |e| WenlanError::VectorDb(format!("retitle renamed file: {e}"));
+        // Later chunks carry the title plus the chunker's section label.
+        conn.execute(
+            "UPDATE memories SET title = ?1 || substr(title, length(?2) + 1)
+             WHERE source = ?3 AND source_id = ?4
+               AND (title = ?2
+                    OR substr(title, 1, length(?2) + 11) = ?2 || ' (section_h')",
+            libsql::params![
+                new_title.as_str(),
+                old_title.as_str(),
+                source,
+                new_source_id
+            ],
+        )
+        .await
+        .map_err(error)?;
+        conn.execute(
+            "UPDATE pages SET title = ?1
+             WHERE id = ?2 AND creation_kind = 'source' AND title = ?3",
+            libsql::params![new_title, source_page_id, old_title],
+        )
+        .await
+        .map_err(error)?;
         Ok(())
     }
 
@@ -35887,6 +36064,25 @@ impl MemoryDB {
                 deleted_sources.push((source, source_id));
             }
             drop(rows);
+            // A memory goes before its earlier texts, as when it is deleted by
+            // itself, so pages citing it go back to the memory it replaced.
+            let mut earlier_texts = Vec::new();
+            for (source, source_id) in &deleted_sources {
+                if source == "memory" {
+                    for id in Self::earlier_memory_ids(&conn, source_id).await? {
+                        kept_on_hold.remove(&id);
+                        let text = ("memory".to_string(), id);
+                        if !earlier_texts.contains(&text) {
+                            earlier_texts.push(text);
+                        }
+                    }
+                }
+            }
+            if !earlier_texts.is_empty() {
+                let among: HashSet<_> = earlier_texts.iter().cloned().collect();
+                deleted_sources.retain(|source| !among.contains(source));
+                deleted_sources.extend(earlier_texts);
+            }
             Self::mark_pages_depending_on_memory_sources(&conn, &deleted_sources).await?;
             for (source, source_id) in &deleted_sources {
                 self.delete_by_source_id_in_transaction(&conn, source, source_id, true)
@@ -37632,6 +37828,7 @@ impl MemoryDB {
              FROM memories
              WHERE source = 'memory'
                AND pending_revision = 0
+               AND COALESCE(supersede_mode, '') <> 'evicted'
                AND {hidden_by_superseder} AND {held_filter}"
         );
         let mut params: Vec<libsql::Value> = Vec::new();
@@ -49133,7 +49330,7 @@ impl MemoryDB {
                     c.content_hash, c.source_agent, \
                     vector_distance_cos(c.embedding, vector32(?1)) AS dist \
              FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt \
-             JOIN memories c ON c.rowid = vt.id \
+             CROSS JOIN memories c ON c.rowid = vt.id \
              WHERE {side_predicate} \
                AND ((?3 IS NULL AND (c.space IS NULL OR c.space = '00000000-0000-4000-8000-000000000001')) OR c.space = ?3) \
                AND c.source_id != ?4 \
@@ -51280,7 +51477,7 @@ impl MemoryDB {
                                ) \
                              THEN 1 ELSE 0 END AS eligible \
                  FROM vector_top_k('memories_vec_idx', vector32(?1), ?2) AS vt \
-                 JOIN memories m ON m.rowid = vt.id \
+                 CROSS JOIN memories m ON m.rowid = vt.id \
                  LEFT JOIN entity_page_map epm ON epm.entity_id = m.entity_id \
                  LEFT JOIN pages p ON p.id = epm.page_id AND p.kind = 'entity' AND p.status = 'active'"
                 ),
@@ -60905,11 +61102,13 @@ impl MemoryDB {
         };
 
         // --- Vector search via DiskANN index ---
+        // CROSS JOIN keeps the index lookup first: it runs once, and its
+        // nearest-first order is the rank the fusion below uses.
         let mut vector_results: Vec<(String, f64, Page)> = Vec::new();
         let vec_sql = format!(
             "SELECT {}, vector_distance_cos(c.embedding, vector32(?1)) AS dist \
              FROM vector_top_k('idx_pages_embedding', vector32(?1), ?2) AS vt \
-             JOIN pages c ON c.rowid = vt.id \
+             CROSS JOIN pages c ON c.rowid = vt.id \
              WHERE c.status = 'active'{type_clause}{entity_clause}",
             concept_select,
         );
@@ -64189,7 +64388,9 @@ impl MemoryDB {
             drop(rows);
             conn.execute(
                 "UPDATE document_enrichment_queue
-                 SET status = 'in_progress', updated_at = ?3
+                 SET status = 'in_progress', updated_at = ?3,
+                     error_detail = CASE WHEN status = 'waiting_for_provider'
+                                         THEN NULL ELSE error_detail END
                  WHERE source_id = ?1 AND file_path = ?2",
                 libsql::params![picked.0.clone(), picked.1.clone(), now],
             )
@@ -64431,8 +64632,33 @@ impl MemoryDB {
         .await
     }
 
+    /// Record which of a source's stored files are now over the size limit
+    /// and so still show their last text. Replaces the earlier record, so a
+    /// file that fits again is no longer listed.
+    pub async fn mark_documents_too_large(
+        &self,
+        source_id: &str,
+        file_paths: &[String],
+        reason: &str,
+    ) -> Result<(), WenlanError> {
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE document_enrichment_queue
+             SET error_detail = CASE
+                 WHEN file_path IN (SELECT value FROM json_each(?2)) THEN ?3 END
+             WHERE source_id = ?1 AND status IN ('done', 'waiting_for_provider')
+               AND (error_detail = ?3
+                    OR file_path IN (SELECT value FROM json_each(?2)))",
+            libsql::params![source_id, serde_json::to_string(file_paths)?, reason],
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("mark_documents_too_large: {e}")))?;
+        Ok(())
+    }
+
     /// A source's files that will never be read, with why: finished as
-    /// unreadable, or paused past the retry cap. Ordered by path.
+    /// unreadable, grown past the size limit (their last text is kept), or
+    /// paused past the retry cap. Ordered by path.
     pub async fn list_unreadable_documents_for_source(
         &self,
         source_id: &str,
@@ -64442,7 +64668,7 @@ impl MemoryDB {
             .query(
                 "SELECT file_path, COALESCE(error_detail, '') FROM document_enrichment_queue
                  WHERE source_id = ?1
-                   AND ((status = 'done' AND error_detail IS NOT NULL)
+                   AND ((status IN ('done', 'waiting_for_provider') AND error_detail IS NOT NULL)
                         OR (status = 'paused' AND attempt_count >= ?2))
                  ORDER BY file_path",
                 libsql::params![source_id, Self::DOC_ENRICHMENT_MAX_ATTEMPTS],
@@ -64468,12 +64694,14 @@ impl MemoryDB {
 
     /// Publish the searchable sync receipt but keep model-derived enrichment
     /// pending until an explicitly authorized provider becomes available.
+    /// `reason` is kept on the row when something went wrong while preparing it.
     pub async fn defer_document_enrichment_until_provider(
         &self,
         source_id: &str,
         file_path: &str,
         mtime_ns: i64,
         content_hash: &str,
+        reason: Option<&str>,
     ) -> Result<(), WenlanError> {
         self.finish_document_enrichment_with_receipt(
             source_id,
@@ -64481,7 +64709,7 @@ impl MemoryDB {
             mtime_ns,
             content_hash,
             "waiting_for_provider",
-            None,
+            reason,
         )
         .await
     }
@@ -65122,8 +65350,12 @@ impl MemoryDB {
                 // `url` is where the conversation opens in the vendor's app
                 // ("open in the original AI tool"); the vendor and its
                 // conversation id are in `source_id` and the session row.
-                "INSERT INTO memories (id, content, source, source_id, title, chunk_index, last_modified, chunk_type, word_count, created_at, origin_class, embedding, session_id, url, semantic_unit)
-                 VALUES (?1, ?2, 'memory', ?3, ?4, ?5, ?6, 'text', ?7, ?8, ?9, vector32(?10), ?11, ?12, ?13)",
+                // A chat already stored may have been moved: its new messages go
+                // to the Space it is in now, at the version its rows share.
+                "INSERT INTO memories (id, content, source, source_id, title, chunk_index, last_modified, chunk_type, word_count, created_at, origin_class, embedding, session_id, url, semantic_unit, space, version)
+                 VALUES (?1, ?2, 'memory', ?3, ?4, ?5, ?6, 'text', ?7, ?8, ?9, vector32(?10), ?11, ?12, ?13,
+                         COALESCE((SELECT space FROM memories WHERE source = 'memory' AND source_id = ?3 LIMIT 1), ?14),
+                         COALESCE((SELECT version FROM memories WHERE source = 'memory' AND source_id = ?3 LIMIT 1), 1))",
                 libsql::params![
                     memory_id,
                     content.clone(),
@@ -65139,6 +65371,7 @@ impl MemoryDB {
                     crate::chat_import::Vendor::from_source_id(source_id)
                         .map(|(vendor, id)| vendor.conversation_url(id)),
                     semantic_unit,
+                    UNFILED_SPACE_ID,
                 ],
             ).await {
                 let _ = conn.execute("ROLLBACK", ()).await;
@@ -65184,6 +65417,36 @@ impl MemoryDB {
             .await
             .map_err(|e| WenlanError::VectorDb(format!("batch import commit: {e}")))?;
         Ok(count)
+    }
+
+    /// Replace one imported chat turn with the longer text a newer export
+    /// holds for it, keeping its row and so every citation of it.
+    pub async fn extend_raw_import_memory(
+        &self,
+        row_id: &str,
+        content: &str,
+    ) -> Result<(), WenlanError> {
+        let embedding = self
+            .generate_embeddings_blocking(vec![content.to_string()])
+            .await?
+            .pop()
+            .ok_or_else(|| WenlanError::Embedding("extend import: no embedding".into()))?;
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE memories
+             SET content = ?2, embedding = vector32(?3), word_count = ?4, last_modified = ?5
+             WHERE id = ?1",
+            libsql::params![
+                row_id,
+                content,
+                Self::vec_to_sql(&embedding),
+                content.split_whitespace().count() as i64,
+                chrono::Utc::now().timestamp(),
+            ],
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("extend import memory: {e}")))?;
+        Ok(())
     }
 
     // ===== ImportState CRUD =====
