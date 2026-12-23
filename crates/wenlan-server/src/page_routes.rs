@@ -666,7 +666,14 @@ pub async fn handle_get_page_sources(
     if links && (db.page_source_set(&id, &scope).await? != page || full().await?.is_empty()) {
         return Err(ServerError::NotFound("page not found".into()));
     }
-    Ok(PageResponse::Local(result))
+    let (source_ids, citations) = db
+        .get_page_scoped(&id, &scope)
+        .await?
+        .map(|page| (page.source_memory_ids, page.citations))
+        .unwrap_or_default();
+    Ok(PageResponse::Local(
+        wenlan_core::citations::sources_in_marker_order(result, &source_ids, &citations),
+    ))
 }
 
 /// Refuse a page mutation that targets an entity's page, naming the entity and
