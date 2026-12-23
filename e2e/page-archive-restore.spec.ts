@@ -119,7 +119,7 @@ test("Archive from the Docs list, without deleting anything", async ({ page }) =
   expect(await listed(page, "Weekly fixture recap")).toBe(true);
   await sectionList(page).locator(".section-list-page-title").getByText("Weekly fixture recap", { exact: true }).click({ button: "right" });
   const treeMenu = page.getByRole("menu");
-  await expect(treeMenu.getByRole("menuitem")).toHaveText(["Open", "Pin", "Archive page", "Delete page"]);
+  await expect(treeMenu.getByRole("menuitem")).toHaveText(["Open", "Star", "Archive page", "Delete page"]);
   await treeMenu.getByRole("menuitem", { name: "Archive page" }).click();
   await confirm(page, "Archive page");
   await expect(sectionList(page).locator(".section-list-page-title").getByText("Weekly fixture recap", { exact: true })).toHaveCount(0);

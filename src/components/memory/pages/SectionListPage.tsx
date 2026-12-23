@@ -9,6 +9,7 @@ import { knowledgeFolderCreate, listHeldSkills, scanLocalSkills, type Page } fro
 import { confirmAction } from "../../../lib/confirmAction";
 import { formatTimeAgo } from "../../../lib/dateFormat";
 import { exampleWikiActive, useExampleWikiActive } from "../../../lib/exampleWiki/mode";
+import { isTeamMemberMode } from "../../../web/team";
 import { useTeamAccess } from "../../../web/teamAccess";
 import { pinPage, unpinPage, usePinnedPages } from "../navigation/pinnedPages";
 import { displayTitle } from "../../../lib/displayTitle";
@@ -351,7 +352,8 @@ export function SectionListPage({
   const pageRows = section === "rules" ? rows.filter((page) => !spaceRulePages.includes(page)) : rows;
 
   // The list goes by the name of the sidebar row that opens it.
-  const [newSidebar] = useExperiment("new-sidebar");
+  const [newSidebarChoice] = useExperiment("new-sidebar");
+  const newSidebar = newSidebarChoice && !isTeamMemberMode();
   const sectionTitle = t(section === "docs" ? (newSidebar ? "sidebar.notes" : "sidebar.pages") : section === "skills" ? "sidebar.skills" : "sidebar.rules");
   // With no folders above them, the pages need no label that repeats the title.
   const pagesLabel = section === "docs" && (!newSidebar || folder !== null || folderCards.length > 0);

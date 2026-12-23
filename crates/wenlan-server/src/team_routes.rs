@@ -389,20 +389,26 @@ async fn blocking<T: Send + 'static>(
         .map_err(ServerError::from)
 }
 
+/// How long the owned team's server may take before this computer answers alone.
+const STATUS_READ_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// GET /api/team — the member list (never a key) and the Spaces this
 /// Wenlan hosts for the team.
 pub async fn handle_team_status() -> Result<Json<TeamStatus>, ServerError> {
     if let Some(owned) = managed_elsewhere().await? {
         // Read for its owner. When the server cannot be reached, this
-        // computer says it is on no team of its own.
-        match on_server::<TeamStatus>(&owned, reqwest::Method::GET, "", None).await {
-            Ok(mut status) => {
+        // computer says it is on no team of its own. The window waits for this
+        // answer before it shows any page, so an unreachable server gets 5 s.
+        let read = on_server::<TeamStatus>(&owned, reqwest::Method::GET, "", None);
+        match tokio::time::timeout(STATUS_READ_LIMIT, read).await {
+            Ok(Ok(mut status)) => {
                 status.remote = Some(owned.0);
                 status.listening = None;
                 status.suggested_urls = Vec::new();
                 return Ok(Json(status));
             }
-            Err(error) => tracing::debug!("[team] the owned team was not read: {error}"),
+            Ok(Err(error)) => tracing::debug!("[team] the owned team was not read: {error}"),
+            Err(_) => tracing::debug!("[team] the owned team did not answer in time"),
         }
     }
     let status = blocking(|| {

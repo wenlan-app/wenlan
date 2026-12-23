@@ -333,7 +333,7 @@ export default function Sidebar({
               plugins: t("sections.plugins"),
               rules: t("sidebar.rules"),
               spaces: t("sidebar.spaces"),
-              pinned: useNewSidebar ? t("sidebar.starredPages") : t("sidebar.pinnedPages"),
+              pinned: t("sidebar.pinnedPages"),
               recent: t("sidebar.recentPages"),
               unpin: (title) => t("sidebar.unpinNamed", { title }),
             }}

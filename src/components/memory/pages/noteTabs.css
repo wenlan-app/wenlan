@@ -52,6 +52,7 @@
 }
 
 .note-tab-create:hover { background: var(--mem-hover); color: var(--mem-text); }
+.note-tab-create:disabled { opacity: .55; cursor: default; background: transparent; }
 .note-tab-create:focus-visible { outline: 2px solid var(--mem-text-secondary); outline-offset: 1px; }
 
 /* The Wiki home has no tab, so it keeps a fixed place at the start of the strip. */
