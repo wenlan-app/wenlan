@@ -1467,7 +1467,7 @@ fn pending_as_text(answer: &Value) -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -1690,7 +1690,9 @@ mod tests {
 
     /// A stand-in daemon that answers `answers` in order, one request each,
     /// and hands back what each request carried.
-    fn daemon_answering(answers: Vec<String>) -> (String, std::thread::JoinHandle<Vec<String>>) {
+    pub(crate) fn daemon_answering(
+        answers: Vec<String>,
+    ) -> (String, std::thread::JoinHandle<Vec<String>>) {
         use std::io::{BufRead, BufReader, Read};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());

@@ -123,7 +123,7 @@ fn key_share_temp(share: &KeyShare) -> Result<PathBuf> {
     temp_path(&share.destination, &identity)
 }
 
-fn settings_temp(destination: &Path) -> Result<PathBuf> {
+pub(super) fn settings_temp(destination: &Path) -> Result<PathBuf> {
     let identity = serde_json::to_vec(&("personal-settings-write", destination))?;
     temp_path(destination, &identity)
 }
@@ -302,12 +302,33 @@ impl Setup {
         Ok(())
     }
 
+    /// [`Self::reconcile_key_intents`], refusing when a write is unresolved.
+    pub(super) fn claim_key_intents(&self, root: &FileRoot, manifest: &mut Manifest) -> Result<()> {
+        let unresolved_writes = self.reconcile_key_intents(root, manifest)?;
+        anyhow::ensure!(
+            unresolved_writes.is_empty(),
+            "An interrupted personal settings write at {} no longer matches its recorded before or wanted entries. Its temp was cleaned and its intent was retained. Restore those entries to either recorded value, then retry rules sync or restore.",
+            unresolved_writes
+                .iter()
+                .map(|path| path.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        Ok(())
+    }
+
     /// Reconcile interrupted key shares. Generic settings writes have no
     /// byte-safe restore receipt after an ambiguous replacement, so their
     /// cleanup temp is removed while the durable intent remains for review.
-    pub(super) fn claim_key_intents(&self, root: &FileRoot, manifest: &mut Manifest) -> Result<()> {
+    /// Returns the files whose earlier write is unresolved, so sync can
+    /// report them and carry on with the rest.
+    pub(super) fn reconcile_key_intents(
+        &self,
+        root: &FileRoot,
+        manifest: &mut Manifest,
+    ) -> Result<Vec<PathBuf>> {
         if manifest.keys.intents.is_empty() && manifest.keys.writes.is_empty() {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let mut unresolved_writes = Vec::new();
         for write in manifest.keys.writes.clone() {
@@ -392,16 +413,7 @@ impl Setup {
             });
         }
         self.save(manifest)?;
-        anyhow::ensure!(
-            unresolved_writes.is_empty(),
-            "An interrupted personal settings write at {} no longer matches its recorded before or wanted entries. Its temp was cleaned and its intent was retained. Restore those entries to either recorded value, then retry rules sync or restore.",
-            unresolved_writes
-                .iter()
-                .map(|path| path.display().to_string())
-                .collect::<Vec<_>>()
-                .join(", ")
-        );
-        Ok(())
+        Ok(unresolved_writes)
     }
 
     /// The files that hold a key, which restore puts back one entry at a

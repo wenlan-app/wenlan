@@ -4866,6 +4866,14 @@ impl Setup {
     fn recover(&self, root: &FileRoot, manifest: &mut Manifest) -> Result<Option<RulesSyncReport>> {
         self.recover_pending(root, manifest)?;
         self.claim_key_intents(root, manifest)?;
+        self.recover_extension(root, manifest)
+    }
+
+    fn recover_extension(
+        &self,
+        root: &FileRoot,
+        manifest: &mut Manifest,
+    ) -> Result<Option<RulesSyncReport>> {
         if manifest.extension_paths.is_empty() {
             return Ok(None);
         }
@@ -6194,18 +6202,30 @@ impl Setup {
         if self.finish_legacy_rule_import(&mut manifest)? {
             return Ok(report("Kept your saved Wenlan rules and tool files"));
         }
+        let unresolved;
         let recovered = if caller == SyncCaller::Agent {
             if !manifest.extension_paths.is_empty() || !manifest.pending.is_empty() {
                 return Ok(report(
                     "A tool update was interrupted. Open Wenlan to finish or undo it.",
                 ));
             }
-            self.claim_key_intents(&root, &mut manifest)?;
+            unresolved = self.reconcile_key_intents(&root, &mut manifest)?;
             None
         } else {
-            self.recover(&root, &mut manifest)?
+            self.recover_pending(&root, &mut manifest)?;
+            unresolved = self.reconcile_key_intents(&root, &mut manifest)?;
+            self.recover_extension(&root, &mut manifest)?
         };
         let mut result = self.sync_member(&root, &mut manifest, generated, caller)?;
+        for path in unresolved {
+            result.block(
+                Code::ReviewNeeded,
+                format!(
+                    "{}: Wenlan was interrupted while writing it, and it changed since. Put the changed setting back as it was, then sync again.",
+                    path.display()
+                ),
+            );
+        }
         if let Some(recovery) = recovered {
             result.message = format!("{}.\n{}", recovery.message, result.message);
             result.written.extend(recovery.written);
