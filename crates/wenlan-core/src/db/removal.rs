@@ -453,15 +453,43 @@ impl MemoryDB {
         Self::finish_removal_transaction(&conn, result, "restore_forgotten_memory").await
     }
 
+    /// The earlier versions of memory `source_id` that library sync made,
+    /// which are forgotten, restored and deleted with it.
+    pub(super) async fn earlier_memory_ids(
+        conn: &libsql::Connection,
+        source_id: &str,
+    ) -> Result<Vec<String>, WenlanError> {
+        let sql = format!(
+            "WITH RECURSIVE earlier(id) AS ( \
+                 SELECT ?1 UNION \
+                 SELECT m.supersedes FROM memories m JOIN earlier ON m.source_id = earlier.id \
+                 WHERE m.source = 'memory' AND m.supersedes GLOB '{}*') \
+             SELECT id FROM earlier WHERE id <> ?1",
+            super::EARLIER_MEMORY_PREFIX
+        );
+        let mut rows = conn
+            .query(&sql, libsql::params![source_id])
+            .await
+            .map_err(db_err("earlier memories"))?;
+        let mut out = Vec::new();
+        while let Some(row) = rows.next().await.map_err(db_err("earlier memory"))? {
+            out.push(row.get::<String>(0).map_err(db_err("earlier memory id"))?);
+        }
+        Ok(out)
+    }
+
+    /// The rows of memory `source_id` and of its earlier versions.
     async fn forget_rows(
         conn: &libsql::Connection,
         source_id: &str,
     ) -> Result<Vec<ForgetRow>, WenlanError> {
+        let mut ids = Self::earlier_memory_ids(conn, source_id).await?;
+        ids.push(source_id.to_string());
         let mut rows = conn
             .query(
                 "SELECT id, COALESCE(version, 1), changelog, supersede_mode, held_reason IS NOT NULL FROM memories \
-                 WHERE source = 'memory' AND source_id = ?1",
-                libsql::params![source_id],
+                 WHERE source = 'memory' AND source_id IN (SELECT value FROM json_each(?1))",
+                libsql::params![serde_json::to_string(&ids)?],
             )
             .await
             .map_err(db_err("forget rows"))?;

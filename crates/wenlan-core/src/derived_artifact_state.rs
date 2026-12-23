@@ -29,13 +29,14 @@ pub(crate) fn summary_eligible_predicate(alias: &str) -> String {
     // 'hide'-mode superseders instead -- same predicate, no per-row subquery.
     let not_superseded = |alias: &str| {
         format!(
-            "{alias}.source_id NOT IN (
+            "{alias}.source_id NOT GLOB '{earlier}*' AND {alias}.source_id NOT IN (
                  SELECT superseder.supersedes FROM memories superseder
                   WHERE superseder.supersedes IS NOT NULL
                     AND superseder.pending_revision = 0
                     AND superseder.source = 'memory'
                     AND superseder.supersede_mode = 'hide'
-             )"
+             )",
+            earlier = crate::db::EARLIER_MEMORY_PREFIX
         )
     };
     let owner_not_superseded = not_superseded(alias);
