@@ -673,16 +673,9 @@ pub fn keep_received_for_test(
     )
 }
 
-/// What to keep after the server answered, given what was kept `before`;
-/// `None` when nothing is to be kept.
-fn keep_answer(
-    before: Option<&ReceivedRules>,
-    url: &str,
-    member_id: &str,
-    answer: Result<RulesAnswer, SyncError>,
-    at: String,
-) -> Option<ReceivedRules> {
-    let empty = || ReceivedRules {
+/// The record of a server that was asked and has given nothing.
+fn nothing_received(url: &str, member_id: &str) -> ReceivedRules {
+    ReceivedRules {
         url: url.to_string(),
         member_id: member_id.to_string(),
         etag: None,
@@ -694,7 +687,19 @@ fn keep_answer(
         skill_offers: Vec::new(),
         skill_scopes: Vec::new(),
         refused_skills: Vec::new(),
-    };
+    }
+}
+
+/// What to keep after the server answered, given what was kept `before`;
+/// `None` when nothing is to be kept.
+fn keep_answer(
+    before: Option<&ReceivedRules>,
+    url: &str,
+    member_id: &str,
+    answer: Result<RulesAnswer, SyncError>,
+    at: String,
+) -> Option<ReceivedRules> {
+    let empty = || nothing_received(url, member_id);
     let fresh = |etag: Option<String>,
                  scopes: Vec<TeamMemberRulesScope>,
                  offers: Vec<TeamRulesOwnOffer>,
@@ -733,7 +738,8 @@ fn keep_answer(
             kept.reachable = true;
             Some(kept)
         }
-        Err(SyncError::Revoked(_) | SyncError::Refused(_)) => None,
+        // Asked and refused: nothing of the team's is kept.
+        Err(SyncError::Revoked(_) | SyncError::Refused(_)) => Some(empty()),
         Err(_) => {
             let mut kept = before.cloned().unwrap_or_else(empty);
             kept.reachable = false;
@@ -745,11 +751,15 @@ fn keep_answer(
 /// The team server at `url` could not be reached: what was received before
 /// stays, marked as such.
 pub(super) fn mark_unreachable(settings_path: &Path, url: &str) {
-    let marked = change_settings(settings_path, |_| {
-        let marked = (|| match load(settings_path, url)? {
-            Some(mut kept) if kept.reachable => {
+    let marked = change_settings(settings_path, |store| {
+        let marked = (|| match (load(settings_path, url)?, store.memberships.get(url)) {
+            (Some(mut kept), _) if kept.reachable => {
                 kept.reachable = false;
                 write(settings_path, &kept)
+            }
+            // Asked, though nothing was ever received.
+            (None, Some(membership)) => {
+                write(settings_path, &nothing_received(url, &membership.member_id))
             }
             _ => Ok(()),
         })();
@@ -949,6 +959,11 @@ pub fn received_rules_at(
             url: url.to_string(),
             fetched_at: kept.as_ref().and_then(|kept| kept.fetched_at.clone()),
             reachable: kept.as_ref().is_some_and(|kept| kept.reachable),
+            not_asked: kept.is_none(),
+            link_ended: store
+                .memberships
+                .get(url)
+                .is_some_and(|membership| membership.link_ended),
             scopes: kept
                 .as_ref()
                 .map(|kept| kept.scopes.as_slice())
@@ -1064,6 +1079,8 @@ pub fn received_rules_at(
                 .or_else(|| Some(layer.name.clone()).filter(|name| !name.is_empty())),
             fetched_at: Some(layer.synced_at.clone()).filter(|at| !at.is_empty()),
             reachable: true,
+            not_asked: false,
+            link_ended: false,
             scopes: vec![TeamRulesReceivedScope {
                 place: TeamRulesPlace::Everywhere,
                 markdown: layer.markdown.clone(),

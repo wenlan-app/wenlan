@@ -155,10 +155,13 @@ fn encode_path_segment(text: &str) -> String {
     out
 }
 
+/// The server refused this person's key itself, so trying again is no help.
+pub const LINK_ENDED: &str = "the team server no longer accepts this member key (removed from the team, or a new key was made)";
+
 /// Why a call to the server did not work, in words for the pause reason.
 fn refused(url: &str, status: reqwest::StatusCode) -> String {
     match status.as_u16() {
-        401 => "the team server no longer accepts this member key (removed from the team, or a new key was made)".into(),
+        401 => LINK_ENDED.into(),
         403 => "the team server does not let this member use this Space".into(),
         404 => "the team server does not host this Space".into(),
         code => format!("the team server at {url} answered {code}"),

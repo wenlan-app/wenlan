@@ -458,6 +458,7 @@ async fn team_library_draft_and_spaces_are_routed_person_only() {
     for path in [
         draft_path.as_str(),
         "/api/team/library/spaces",
+        "/api/team/library/reach",
         sent_path.as_str(),
     ] {
         assert_eq!(
@@ -481,6 +482,26 @@ async fn team_library_draft_and_spaces_are_routed_person_only() {
             "person {path}"
         );
     }
+    // What the person's own `wenlan team status` reads: the Space and who has it.
+    let request = HttpRequest::builder()
+        .uri("/api/team/library/reach")
+        .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+        .header(PERSON_KEY_HEADER, key);
+    let response = app
+        .clone()
+        .oneshot(request.body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let reach: wenlan_types::team_library::TeamLibraryReach =
+        serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(reach.spaces, ["Product"]);
+    assert!(reach
+        .members
+        .values()
+        .any(|open| open[0].space == "Product"));
 }
 
 #[tokio::test]
@@ -501,6 +522,7 @@ async fn team_library_person_only_routes_refuse_an_external_bind() {
     for path in [
         "/api/team/library/draft?kind=page&id=page-1",
         "/api/team/library/spaces",
+        "/api/team/library/reach",
         "/api/team/library/sent?kind=page&id=page-1",
     ] {
         let request = HttpRequest::builder()
