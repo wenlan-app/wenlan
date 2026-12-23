@@ -499,10 +499,18 @@ fn cited_sentences(bare: &str, at: &[usize]) -> (Vec<(usize, usize)>, Vec<usize>
             let gap = bare[..at]
                 .trim_end_matches(|c: char| !c.is_alphanumeric() && !"。！？".contains(c))
                 .len();
-            if bare[gap..at].contains('\n') {
+            let ahead = spans.get(index + 1).map_or("", |next| &bare[at..next.0]);
+            let line = bare[..at].rfind('\n').map_or(0, |newline| newline + 1);
+            let item = bare[line..at].trim().strip_suffix(['.', ')']);
+            if !cjk.is_empty()
+                && item.is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+                && ahead.trim().is_empty()
+            {
+                // `1. [1] 第一句`: the item's number is not a sentence.
+                (index + 1).min(spans.len() - 1)
+            } else if bare[gap..at].contains('\n') {
                 // `[2] 第二句` on a line of its own cites what follows it,
                 // though the cut falls after the space.
-                let ahead = spans.get(index + 1).map_or("", |next| &bare[at..next.0]);
                 let opens_next =
                     is_cjk_start(index + 1) && ahead.trim().is_empty() && !ahead.contains('\n');
                 index + usize::from(opens_next)
@@ -540,7 +548,8 @@ pub(crate) fn citation_claim_groups(
     let (_, owners) = cited_sentences(&bare, &at);
     let mut groups: Vec<Vec<u32>> = Vec::new();
     let mut previous = None;
-    for (index, ((marker, _), span)) in markers.into_iter().zip(owners).enumerate() {
+    for (index, ((marker, _), span)) in markers.into_iter().zip(owners.iter().copied()).enumerate()
+    {
         let occurrence = u32::try_from(index + 1).ok()?;
         if citations
             .iter()
@@ -556,18 +565,24 @@ pub(crate) fn citation_claim_groups(
         }
         groups.last_mut()?.push(occurrence);
     }
-    // Pages checked before `。！？` ended a sentence were judged a whole page
-    // at a time, so a source could pass only with its neighbours' help. Cited
-    // alone, it cannot have: its sentence is no proof of what was checked.
-    let leaned_on_others = |group: &Vec<u32>| {
-        let [occurrence] = group[..] else {
-            return false;
-        };
-        citations
+    // A page checked before `。！？` ended a sentence was judged across them,
+    // so a source could pass there only with help from one that now belongs to
+    // another sentence. Such a verdict is no proof for its own sentence.
+    let mut across =
+        std::collections::BTreeMap::<usize, (std::collections::BTreeSet<usize>, bool)>::new();
+    let ascii = crate::faithfulness::sentence_spans(&bare);
+    for (index, (&at, &owner)) in at.iter().zip(&owners).enumerate() {
+        let span = ascii.iter().rposition(|span| span.0 <= at).unwrap_or(0);
+        let entry = across.entry(span).or_default();
+        entry.0.insert(owner);
+        entry.1 |= citations
             .iter()
-            .any(|c| c.occurrence == occurrence && c.status == "verified" && c.score < 0.5)
-    };
-    if groups.iter().any(leaned_on_others) {
+            .any(|c| c.occurrence as usize == index + 1 && c.status == "verified" && c.score < 0.5);
+    }
+    if across
+        .values()
+        .any(|(owners, leaned)| owners.len() > 1 && *leaned)
+    {
         return None;
     }
     Some(groups)
@@ -4996,6 +5011,8 @@ mod tests {
             format!("**{LAUNCH}**[1]{PRICE}[2]{LONG_ASIDE}"),
             format!("[1] {LAUNCH}\n[2] {PRICE}"),
             format!("{LAUNCH}[1]\n[2] {PRICE}"),
+            format!("1. [1] {LAUNCH}\n2. [2] {PRICE}"),
+            format!("{LONG_ASIDE}\n重點：\n1. [1] {LAUNCH}\n2. [2] {PRICE}"),
         ] {
             assert_eq!(statuses(&body, &sources), [ok(1), ok(2)], "{body}");
         }
@@ -5020,5 +5037,21 @@ mod tests {
         // Checked under the old boundary, it passed only together with [1].
         citations[1].score = 0.2;
         assert_eq!(citation_claim_groups(&body, &citations), None);
+
+        // The same with two sources to a sentence.
+        let body = format!("{LAUNCH}[1][2]{PRICE}[2]");
+        let mut citations = process_citation_output(&body, &long_sources()).1;
+        citations[0].status = "verified".into();
+        citations[0].score = 0.3;
+        assert_eq!(citation_claim_groups(&body, &citations), None);
+
+        // English sentences were always judged apart, so nothing changes.
+        let body = "The daemon binds to port 7878.[1] FastEmbed uses BGE-Base embeddings.[2]";
+        let mut citations = process_citation_output(body, &srcs()).1;
+        citations[0].score = 0.3;
+        assert_eq!(
+            citation_claim_groups(body, &citations),
+            Some(vec![vec![1], vec![2]])
+        );
     }
 }
