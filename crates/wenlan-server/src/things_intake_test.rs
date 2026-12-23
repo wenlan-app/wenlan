@@ -1181,7 +1181,7 @@ async fn tidy_dry_run() {
     let db = MemoryDB::new(std::path::Path::new(&dir), Arc::new(NoopEmitter))
         .await
         .unwrap();
-    let model = wenlan_core::agent_cli_llm::AgentCliProvider::find().expect("an AI tool CLI");
+    let model = wenlan_core::agent_cli_llm::AgentCliProvider::find().expect("Claude Code");
     let now = chrono::Utc::now().timestamp();
     let since = now - days * 86_400;
     let things = db.list_things(&ReadScope::Global, None).await.unwrap();

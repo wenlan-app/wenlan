@@ -54,7 +54,7 @@ async fn main() {
         None,
     ));
     let group: Arc<dyn LlmProvider> =
-        Arc::new(AgentCliProvider::find().expect("Claude Code or Codex is not installed"));
+        Arc::new(AgentCliProvider::find().expect("Claude Code is not installed"));
 
     let roots = wenlan_types::session_context::TranscriptRoots::from_env(dirs::home_dir());
     let now = chrono::Utc::now().timestamp();

@@ -8,7 +8,7 @@
 //! Runs only while background AI is on. The everyday model reads each
 //! conversation on this computer; the grouping model sees only the one-line
 //! labels. Grouping uses the synthesis model when one is set, else the
-//! person's own AI tool (Claude Code or Codex), which spends that tool's
+//! person's own Claude Code, which spends that tool's
 //! quota. With neither, nothing is read.
 //!
 //! At night the same grouping model reads the conversations of each thing
