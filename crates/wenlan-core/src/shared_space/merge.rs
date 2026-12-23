@@ -101,9 +101,11 @@ pub(crate) fn is_nearer(text: &str, a: &str, b: &str) -> bool {
     lines < other || typed_on && (lines == other || stretch(a) < stretch(b))
 }
 
-/// `line` without its list and checkbox marks.
+/// `line` without its indent and its list, number or checkbox marks.
 fn without_marker(line: &str) -> &str {
-    line.trim_start_matches([' ', '-', '*', '+', '[', ']', 'x'])
+    line.trim_start_matches(|c: char| {
+        c.is_whitespace() || c.is_ascii_digit() || "-*+[]xX.)".contains(c)
+    })
 }
 
 fn line_by_line(base: &[&str], ours: &Side<'_>, theirs: &Side<'_>) -> String {
@@ -572,6 +574,8 @@ mod tests {
             ("a//b more", "a//b", "a", true),
             // Added by another editor, which never had the line in `a`.
             ("a/- [ ] call mom", "a/- [ ] milk", "a", false),
+            ("a/\t- [ ] eggs", "a/\t- [ ] milk", "a", false),
+            ("a/10. eggs", "a/10. milk", "a", false),
             ("a//World", "a//Hello", "a", false),
         ] {
             let [text, a, b] = [text, a, b].map(|text| text.replace('/', "\n"));
