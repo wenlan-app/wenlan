@@ -130,13 +130,17 @@ describe("Sidebar workspace", () => {
     expect(writer("ai_edit", "agent_refresh", 99)).toBeUndefined();
     expect(writer("person_edit", "manual_edit")).toBeUndefined();
     expect(writer("person_edit", "shared_person:me")).toBeUndefined();
-    expect(writer("person_edit", "shared_person:ben")).toBe("Ben");
+    expect(writer("person_edit", "shared_person:ben")).toBe("a teammate");
+    expect(writer("person_edit", "shared-person:ben")).toBe("a teammate");
+    expect(writer("ai_edit", "shared_ai:ben")).toBe("a teammate's AI tool");
+    expect(writer("ai_edit", "shared-ai:ben")).toBe("a teammate's AI tool");
+    expect(writer("person_edit", "shared-person:me")).toBeUndefined();
     const mixed = { ...revisions("person_edit", 103, "shared_person:me", ""), history: [
       ...revisions("person_edit", 103, "shared_person:me", "").history ?? [],
       ...revisions("person_edit", 102, "shared_person:ben", "").history ?? [],
       ...revisions("ai_edit", 101, "agent_refresh", "cursor@team.ben").history ?? [],
     ] };
-    expect(changedByAfterVisit(100_000, mixed, i18n.t, shares)).toBe("Ben");
+    expect(changedByAfterVisit(100_000, mixed, i18n.t, shares)).toBe("a teammate");
   });
 
   it("ignores the experiment for a team member in the browser", () => {

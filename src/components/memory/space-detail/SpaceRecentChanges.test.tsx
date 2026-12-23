@@ -59,8 +59,8 @@ describe("recent changes on a shared Space", () => {
 
   it("names who changed which page and how many sentences, newest first", async () => {
     renderChanges();
-    expect(await screen.findByText("Amy changed Roadmap")).toBeInTheDocument();
-    expect(screen.getByText("Bo's AI tool added Pricing")).toBeInTheDocument();
+    expect(await screen.findByText("a teammate changed Roadmap")).toBeInTheDocument();
+    expect(screen.getByText("a teammate's AI tool added Pricing")).toBeInTheDocument();
     expect(screen.getByText("You changed Notes")).toBeInTheDocument();
     expect(screen.getByText(/^3 sentences · /)).toBeInTheDocument();
     expect(screen.getByText(/^New page · /)).toBeInTheDocument();
@@ -69,7 +69,7 @@ describe("recent changes on a shared Space", () => {
 
   it("opens the change and puts the earlier text back as this person's edit", async () => {
     renderChanges();
-    fireEvent.click(await screen.findByText("Amy changed Roadmap"));
+    fireEvent.click(await screen.findByText("a teammate changed Roadmap"));
     fireEvent.click(await screen.findByRole("button", { name: "Put back the earlier text" }));
     await waitFor(() => expect(updatePage).toHaveBeenCalledWith(expect.objectContaining({
       id: "p1", content: "Ship in June.", expectedVersion: 4, callerId: "wenlan-app",
@@ -80,14 +80,14 @@ describe("recent changes on a shared Space", () => {
   it("says so when the page changed again before the text could go back", async () => {
     vi.mocked(updatePage).mockResolvedValue({ outcome: "conflict", message: "version moved" });
     renderChanges();
-    fireEvent.click(await screen.findByText("Amy changed Roadmap"));
+    fireEvent.click(await screen.findByText("a teammate changed Roadmap"));
     fireEvent.click(await screen.findByRole("button", { name: "Put back the earlier text" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Couldn't put it back");
   });
 
   it("a team member who can edit the Space puts the earlier text back through the same save", async () => {
     renderChanges("write");
-    fireEvent.click(await screen.findByText("Amy changed Roadmap"));
+    fireEvent.click(await screen.findByText("a teammate changed Roadmap"));
     fireEvent.click(await screen.findByRole("button", { name: "Put back the earlier text" }));
     await waitFor(() => expect(updatePage).toHaveBeenCalledWith(expect.objectContaining({
       id: "p1", content: "Ship in June.", expectedVersion: 4,
@@ -96,7 +96,7 @@ describe("recent changes on a shared Space", () => {
 
   it("a team member who only reads the Space sees the change with no put back", async () => {
     renderChanges("read");
-    fireEvent.click(await screen.findByText("Amy changed Roadmap"));
+    fireEvent.click(await screen.findByText("a teammate changed Roadmap"));
     expect(await screen.findByRole("dialog")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Put back the earlier text" })).toBeNull();
     expect(updatePage).not.toHaveBeenCalled();
@@ -116,7 +116,7 @@ describe("recent changes on a shared Space", () => {
       { page_id: "p6", title: "Notes", change_kind: "archived", changed_at_ms: Date.now() - 180_000, edited_by: null },
     ]);
     renderChanges();
-    expect(await screen.findByText("Amy archived Roadmap")).toBeInTheDocument();
+    expect(await screen.findByText("a teammate archived Roadmap")).toBeInTheDocument();
     expect(screen.getByText("You restored Pricing")).toBeInTheDocument();
     expect(screen.getByText("Notes was archived")).toBeInTheDocument();
     expect(screen.queryByText(/New page/)).not.toBeInTheDocument();

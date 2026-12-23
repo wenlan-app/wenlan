@@ -58,10 +58,12 @@ describe("cloudName", () => {
 });
 
 describe("historyItemLabel", () => {
-  it("names the member behind a change taken from a shared folder", () => {
+  it("calls the member behind a change taken from a shared folder a teammate", () => {
     const item = { kind: "person_edit" as const, at: 1, version: 4, edited_by: "shared_person:yl" };
-    expect(historyItemLabel(t, item, shares)).toBe("Yiling");
-    expect(historyItemLabel(t, { ...item, edited_by: "shared_ai:yl" }, shares)).toBe("Yiling's AI tool");
+    expect(historyItemLabel(t, item, shares)).toBe("a teammate");
+    expect(historyItemLabel(t, { ...item, edited_by: "shared_ai:yl" }, shares)).toBe("a teammate's AI tool");
+    // Your own id is not "a teammate".
+    expect(historyItemLabel(t, { ...item, edited_by: "shared_person:me" }, shares)).toBe("Qi-Xuan");
     // Without the shares it falls back to the plain writer label.
     expect(historyItemLabel(t, item)).toBe(t("revisionLabel.writer.other"));
   });
