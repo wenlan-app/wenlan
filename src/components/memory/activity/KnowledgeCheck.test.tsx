@@ -136,6 +136,19 @@ describe("KnowledgeCheck", () => {
     expect(screen.queryByText(/needs? a manual step/)).not.toBeInTheDocument();
   });
 
+  it("never says manual step on Windows for an unstarted row during recovery or for a restored verified item", async () => {
+    vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0");
+    const entries = [readyEntry("eligible-link", true), readyEntry("memory-agent", true, "memory")];
+    await renderCheck(state({ phase: "paused", report: null, plan: null, entries, results: { "eligible-link": "applied_unverified", "memory-agent": "not_started" }, recoveryRequired: true }));
+    expect(screen.queryByText(/manual step/i)).not.toBeInTheDocument();
+    expect(screen.getByText("Not started")).toBeInTheDocument();
+    cleanup();
+    await renderCheck(state({ entries: [readyEntry("eligible-link", true)], results: { "eligible-link": "verified" } }));
+    fireEvent.click(await screen.findByRole("button", { name: /Verified/ }));
+    await screen.findByRole("dialog", { name: "Issue details" });
+    expect(screen.queryByText(/manual step/i)).not.toBeInTheDocument();
+  });
+
   it("waits for the user's click before checking and has no AI/deep-check action", async () => {
     await renderCheck({ phase: "idle", report: null, plan: null, entries: [], results: {}, error: null, recoveryRequired: false, completed: 0, total: 0 });
     expect(harness.controller.check).not.toHaveBeenCalled();

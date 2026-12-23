@@ -192,13 +192,7 @@ function automaticRepairShape(entry: RepairPlanEntry): boolean {
 export function repairRunsHere(ua: string | undefined = globalThis.navigator?.userAgent): boolean {
   return !(ua && /\bWindows\b/.test(ua));
 }
-/** The two daemon answers that free a saved repair: this daemon cannot repair at all
- * (it refuses apply before writing, repair.rs `ensure_repair_artifacts_supported`), or
- * it has no such manifest. The second has no code of its own: the manifest read's
- * NotFound becomes a 500 `"IO error: ... (os error 2)"` (os error 3, path not found,
- * on Windows) through `validate_manifest_scope_binding`. A timeout or a connection
- * error never matches, so it keeps the batch locked. */
-const DAEMON_NO_REPAIR = /"error":"lint_repair_unsupported_platform"|\/api\/repairs\/status returned 500 Internal Server Error: \{"error":"IO error: [^"]*\(os error [23]\)"\}/;
+const UNSUPPORTED_PLATFORM = "lint_repair_unsupported_platform";
 
 function browserStorage(): Storage {
   if (typeof window === "undefined" || !window.localStorage) throw new Error("knowledge check progress storage is unavailable");
@@ -412,7 +406,10 @@ export class KnowledgeCheckController {
         let statusValue: RepairOperationStatus;
         try { statusValue = await this.deps.repairOperationStatus(approval); }
         catch (error) {
-          if (!DAEMON_NO_REPAIR.test(errorText(error))) throw error;
+          // Only this daemon answer frees the batch: such a daemon refuses apply
+          // before it writes (repair.rs ensure_repair_artifacts_supported), so the
+          // saved repair was never applied. Anything else stays locked.
+          if (!errorText(error).includes(UNSUPPORTED_PLATFORM)) throw error;
           batch.stage = "abandoned"; batch.results[key] = "failed"; batch.currentKey = null; this.persist(batch);
           this.set({ phase: "paused", entries: batch.items.map((i) => i.entry), results: { ...batch.results }, total: batch.items.length, completed: Object.values(batch.results).filter((x) => x === "verified").length, recoveryRequired: false, error: "The daemon cannot finish this repair; run a fresh check to continue" });
           return;
