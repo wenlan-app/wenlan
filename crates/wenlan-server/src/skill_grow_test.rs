@@ -3986,7 +3986,7 @@ async fn ux_skill_8_delivery_reports_each_tool_from_the_files_as_they_are() {
             "display_name": "ChatGPT / Codex",
             "connected": true,
             "method": "file",
-            "path": codex.to_string_lossy(),
+            "path": delivered.path,
             "state": "delivered",
             "delivered_at": delivered.delivered_at,
             "rule_count": 1,

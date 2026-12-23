@@ -16,7 +16,7 @@ use wenlan_core::rulesync_adopt::MAX_ADOPTED_SKILL_BYTES;
 use wenlan_core::rulesync_personal::case_alias_in;
 #[cfg(windows)]
 use wenlan_core::rulesync_personal::{
-    check_windows_replacement, copy_windows_dacl, open_windows_tool_dir,
+    check_windows_replacement, copy_windows_dacl, keep_windows_dacl, open_windows_tool_dir,
     prepare_windows_file_replacement, read_windows_owner, windows_access_error,
     windows_permissions_error,
 };
@@ -2395,6 +2395,10 @@ fn replace_windows_live_file(
         ))));
     }
     stage.preserve = false;
+    keep_windows_dacl(
+        &open_windows_entry(&stage.dir, held)?,
+        &open_windows_entry(stage.parent, name)?,
+    )?;
     Ok(ApplyOutcome::Applied)
 }
 
