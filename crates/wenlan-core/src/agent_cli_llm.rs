@@ -18,10 +18,11 @@ const ANSWER_TIMEOUT: Duration = Duration::from_secs(5 * 60);
 
 /// The first Claude Code that keeps `@path` in the prompt as plain text when
 /// `CLAUDE_CODE_DISABLE_FILE_MENTIONS` is set; an older one is not asked.
-const CLAUDE_PLAIN_MENTIONS_SINCE: Version = (2, 1, 299);
+const CLAUDE_PLAIN_MENTIONS_SINCE: Version = (2, 1, 299, true);
 
-/// Major, minor and patch.
-type Version = (u32, u32, u32);
+/// Major, minor, patch, and whether it is a release: a prerelease such as
+/// `2.1.299-beta.1` comes before `2.1.299`.
+type Version = (u32, u32, u32, bool);
 
 /// Claude Code (`claude -p`, its small model) or Codex (`codex exec`).
 pub struct AgentCliProvider {
@@ -50,8 +51,10 @@ impl AgentCliProvider {
         })
     }
 
-    /// The program's arguments; the prompt goes on standard input.
-    fn args(agent: RepoWikiAgent, answer_file: &std::path::Path) -> Vec<String> {
+    /// The program's arguments; the prompt goes on standard input. The
+    /// answer file and the Codex model list are in `dir`.
+    fn args(agent: RepoWikiAgent, dir: &std::path::Path) -> Vec<String> {
+        let path = |name: &str| dir.join(name).to_string_lossy().into_owned();
         match agent {
             // The read-only sandbox keeps Codex from changing anything.
             RepoWikiAgent::Codex => vec![
@@ -74,8 +77,15 @@ impl AgentCliProvider {
                 "apps".into(),
                 "--disable".into(),
                 "view_image".into(),
+                // Its model list with no patch tool on any model (see
+                // `codex_models_without_patching`).
+                "-c".into(),
+                format!(
+                    "model_catalog_json={}",
+                    serde_json::Value::String(path(CODEX_MODELS))
+                ),
                 "--output-last-message".into(),
-                answer_file.to_string_lossy().into_owned(),
+                path(ANSWER_FILE),
                 "-".into(),
             ],
             _ => vec![
@@ -94,6 +104,9 @@ impl AgentCliProvider {
                 // on this computer is opened for the prompt.
                 "--disallowedTools".into(),
                 "Read(//**)".into(),
+                // A prompt that starts with `/name` is not run as a skill or
+                // command.
+                "--disable-slash-commands".into(),
                 "--output-format".into(),
                 "text".into(),
             ],
@@ -150,7 +163,10 @@ async fn run_agent_within(
 ) -> Result<String, LlmError> {
     let dir = tempfile::tempdir()
         .map_err(|e| LlmError::InferenceFailed(format!("agent temp dir: {e}")))?;
-    let answer_file = dir.path().join("answer.txt");
+    let work = dir.path().join("work");
+    std::fs::create_dir(&work)
+        .map_err(|e| LlmError::InferenceFailed(format!("agent temp dir: {e}")))?;
+    let answer_file = dir.path().join(ANSWER_FILE);
     let prompt = match &request.system_prompt {
         Some(system) => format!("{system}\n\n{}", request.user_prompt),
         None => request.user_prompt.clone(),
@@ -166,11 +182,12 @@ async fn run_agent_within(
     if agent == RepoWikiAgent::Claude {
         match claude_version(program).await {
             Some(version) if version >= CLAUDE_PLAIN_MENTIONS_SINCE => {}
-            Some((major, minor, patch)) => {
+            Some((major, minor, patch, release)) => {
+                let pre = if release { "" } else { " (a prerelease)" };
                 return Err(LlmError::InferenceFailed(format!(
-                    "Claude Code {major}.{minor}.{patch} is older than 2.1.299, the first that \
-                     keeps mentions in the prompt as plain text: update it"
-                )))
+                    "Claude Code {major}.{minor}.{patch}{pre} is older than 2.1.299, the first \
+                     that keeps mentions in the prompt as plain text: update it"
+                )));
             }
             None => {
                 return Err(LlmError::InferenceFailed(
@@ -179,10 +196,15 @@ async fn run_agent_within(
             }
         }
     }
+    if agent == RepoWikiAgent::Codex {
+        codex_models_without_patching(program, &dir.path().join(CODEX_MODELS))
+            .await
+            .ok_or_else(|| LlmError::InferenceFailed("codex did not list its models".into()))?;
+    }
     let mut command = tokio::process::Command::new(program);
     command
-        .args(AgentCliProvider::args(agent, &answer_file))
-        .current_dir(dir.path())
+        .args(AgentCliProvider::args(agent, dir.path()))
+        .current_dir(&work)
         .env("WENLAN_NO_AUTOSTART", "1")
         // Claude Code reads `@path` in the prompt as a file to attach: the
         // prompt's mentions stay plain text.
@@ -205,7 +227,41 @@ async fn run_agent_within(
             .map_err(|e| LlmError::InferenceFailed(format!("codex answer: {e}")))?,
         _ => String::from_utf8_lossy(&output.stdout).into_owned(),
     };
+    // Whitespace around the answer is trimmed, as it always was.
     Ok(unmask_signs(answer, &swaps).trim().to_string())
+}
+
+/// The answer file, beside the tool's folder.
+const ANSWER_FILE: &str = "answer.txt";
+
+/// Codex's model list for this call, beside the tool's folder.
+const CODEX_MODELS: &str = "models.json";
+
+/// Write to `to` the model list `program debug models` prints, with the
+/// patch tool off for every model, so the model only answers from the
+/// prompt. `None` when no list came.
+async fn codex_models_without_patching(
+    program: &std::path::Path,
+    to: &std::path::Path,
+) -> Option<()> {
+    let mut command = tokio::process::Command::new(program);
+    command
+        .args(["debug", "models"])
+        .current_dir(std::env::temp_dir())
+        .env("WENLAN_NO_AUTOSTART", "1");
+    let output = run_in_group(&mut command, b"", Duration::from_secs(30))
+        .await
+        .ok()??;
+    output.status.success().then_some(())?;
+    let mut list: serde_json::Value = serde_json::from_slice(&output.stdout).ok()?;
+    let models = list.get_mut("models")?.as_array_mut()?;
+    (!models.is_empty()).then_some(())?;
+    for model in models {
+        model
+            .as_object_mut()?
+            .insert("apply_patch_tool_type".into(), serde_json::Value::Null);
+    }
+    std::fs::write(to, serde_json::to_vec(&list).ok()?).ok()
 }
 
 /// Run `command` in a process group of its own, `input` on its standard
@@ -292,14 +348,16 @@ async fn claude_version_within(program: &std::path::Path, timeout: Duration) -> 
     parse_version(&String::from_utf8_lossy(&output.stdout))
 }
 
-/// `2.1.332` from `2.1.332 (Claude Code)` or `v2.1.300-beta.1`.
+/// `2.1.332` from `2.1.332 (Claude Code)`, or the prerelease
+/// `v2.1.300-beta.1`.
 fn parse_version(text: &str) -> Option<Version> {
     static LINE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"^\s*v?(\d+)\.(\d+)\.(\d+)(-[0-9A-Za-z.]+)?(\s|$)").expect("version")
     });
     let found = LINE.captures(text)?;
     let number = |at: usize| found.get(at)?.as_str().parse::<u32>().ok();
-    Some((number(1)?, number(2)?, number(3)?))
+    let release = found.get(4).is_none();
+    Some((number(1)?, number(2)?, number(3)?, release))
 }
 
 /// Signs Codex reads as commands anywhere in a prompt (`$skill`, `@path`),
@@ -326,11 +384,45 @@ fn mask_signs(text: &str) -> Option<(String, Vec<(char, char)>)> {
     Some((text, swaps))
 }
 
-/// `answer` with the swaps of [`mask_signs`] undone; nothing else changes.
+/// `answer` with the swaps of [`mask_signs`] undone, also where the model
+/// wrote a look-alike as a JSON escape (`\uFF04`, any case); nothing else
+/// changes.
 fn unmask_signs(answer: String, swaps: &[(char, char)]) -> String {
-    swaps.iter().fold(answer, |answer, (sign, stand_in)| {
-        answer.replace(*stand_in, &sign.to_string())
-    })
+    if swaps.is_empty() {
+        return answer;
+    }
+    let sign_for = |c: char| swaps.iter().find(|(_, s)| *s == c).map(|(sign, _)| *sign);
+    let mut out = String::with_capacity(answer.len());
+    let mut rest = answer.as_str();
+    while let Some(c) = rest.chars().next() {
+        let mut taken = c.len_utf8();
+        if let Some(sign) = sign_for(c) {
+            out.push(sign);
+        } else if c == '\\' {
+            let escaped = rest
+                .get(1..6)
+                .and_then(|e| e.strip_prefix('u'))
+                .filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()))
+                .and_then(|hex| u32::from_str_radix(hex, 16).ok())
+                .and_then(char::from_u32)
+                .and_then(sign_for);
+            match escaped {
+                Some(sign) => {
+                    out.push(sign);
+                    taken = 6;
+                }
+                // `\\` stays whole, so its second `\` starts no escape.
+                None => {
+                    taken += rest[1..].chars().next().map_or(0, char::len_utf8);
+                    out.push_str(&rest[..taken]);
+                }
+            }
+        } else {
+            out.push(c);
+        }
+        rest = &rest[taken..];
+    }
+    out
 }
 
 /// Stop every process in the tool's group (on Windows only the tool itself
@@ -415,14 +507,21 @@ mod tests {
 
     #[test]
     fn each_tool_is_asked_without_the_person_setup() {
-        let file = std::path::Path::new("answer.txt");
-        let claude = AgentCliProvider::args(RepoWikiAgent::Claude, file);
+        let dir = std::path::Path::new("call");
+        let claude = AgentCliProvider::args(RepoWikiAgent::Claude, dir);
         let at = claude
             .iter()
             .position(|a| a == "--disallowedTools")
             .unwrap();
         assert_eq!(claude[at + 1], "Read(//**)");
-        let codex = AgentCliProvider::args(RepoWikiAgent::Codex, file);
+        assert!(claude.iter().any(|a| a == "--disable-slash-commands"));
+        let codex = AgentCliProvider::args(RepoWikiAgent::Codex, dir);
+        let at = codex.iter().position(|a| a == "-c").unwrap();
+        let models = dir.join("models.json");
+        assert_eq!(
+            codex[at + 1],
+            format!("model_catalog_json=\"{}\"", models.display())
+        );
         assert!(codex.iter().any(|a| a == "--ignore-user-config"));
         assert!(codex.iter().any(|a| a == "--ephemeral"));
         let off: Vec<&str> = codex
@@ -451,7 +550,8 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let tool = dir.join("tool");
         let version = "[ \"$1\" = --version ] && { echo '2.1.332 (Claude Code)'; exit 0; }";
-        std::fs::write(&tool, format!("#!/bin/sh\n{version}\n{body}\n")).unwrap();
+        let models = "[ \"$1\" = debug ] && { echo '{\"models\":[{\"slug\":\"m\",\"apply_patch_tool_type\":\"freeform\"}]}'; exit 0; }";
+        std::fs::write(&tool, format!("#!/bin/sh\n{version}\n{models}\n{body}\n")).unwrap();
         std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
         tool
     }
@@ -464,8 +564,10 @@ mod tests {
         let tool = fake_tool(
             scratch.path(),
             &format!(
-                "out=''\nwhile [ $# -gt 0 ]; do [ \"$1\" = --output-last-message ] && out=\"$2\"; shift; done\n\
+                "out=''\nc=''\nwhile [ $# -gt 0 ]; do [ \"$1\" = --output-last-message ] && out=\"$2\"; \
+                 [ \"$1\" = -c ] && c=\"$2\"; shift; done\n\
                  r='{}'\ncat > \"$r.stdin\"\npwd > \"$r.pwd\"\nls -A > \"$r.ls\"\n\
+                 c=\"${{c#model_catalog_json=\\\"}}\"\n[ -n \"$c\" ] && cp \"${{c%\\\"}}\" \"$r.models\"\n\
                  printf %s \"$CLAUDE_CODE_DISABLE_FILE_MENTIONS\" > \"$r.env\"\n\
                  if [ -n \"$out\" ]; then cp \"$r.stdin\" \"$out\"; else cat \"$r.stdin\"; fi",
                 report.display()
@@ -486,6 +588,13 @@ mod tests {
                 !std::path::Path::new(folder.trim()).exists(),
                 "{agent:?}: {folder}"
             );
+            if agent == RepoWikiAgent::Codex {
+                let models: serde_json::Value = serde_json::from_str(&read("models")).unwrap();
+                assert_eq!(
+                    models,
+                    serde_json::json!({"models": [{"slug": "m", "apply_patch_tool_type": null}]})
+                );
+            }
             let given = read("stdin");
             assert_eq!(
                 given.contains("$HOME"),
@@ -502,10 +611,16 @@ mod tests {
 
     #[test]
     fn versions_are_read_from_the_version_line() {
-        assert_eq!(parse_version("2.1.332 (Claude Code)\n"), Some((2, 1, 332)));
-        assert_eq!(parse_version("2.1.299"), Some((2, 1, 299)));
-        assert_eq!(parse_version("2.1.300-beta.1"), Some((2, 1, 300)));
-        assert_eq!(parse_version("  v2.1.300-beta.1\n"), Some((2, 1, 300)));
+        assert_eq!(
+            parse_version("2.1.332 (Claude Code)\n"),
+            Some((2, 1, 332, true))
+        );
+        assert_eq!(parse_version("2.1.299"), Some((2, 1, 299, true)));
+        assert_eq!(parse_version("2.1.300-beta.1"), Some((2, 1, 300, false)));
+        assert_eq!(
+            parse_version("  v2.1.300-beta.1\n"),
+            Some((2, 1, 300, false))
+        );
         for odd in [
             "Claude Code",
             "Claude Code 2.1.332",
@@ -520,6 +635,9 @@ mod tests {
             assert_eq!(parse_version(odd), None, "{odd}");
         }
         assert!(parse_version("2.1.298").unwrap() < CLAUDE_PLAIN_MENTIONS_SINCE);
+        assert!(parse_version("2.1.299").unwrap() >= CLAUDE_PLAIN_MENTIONS_SINCE);
+        assert!(parse_version("2.1.299-beta.1").unwrap() < CLAUDE_PLAIN_MENTIONS_SINCE);
+        assert!(parse_version("2.1.300-beta.1").unwrap() >= CLAUDE_PLAIN_MENTIONS_SINCE);
         assert!(parse_version("2.10.0").unwrap() > CLAUDE_PLAIN_MENTIONS_SINCE);
     }
 
@@ -527,31 +645,65 @@ mod tests {
     #[tokio::test]
     async fn an_older_claude_code_is_not_asked() {
         use std::os::unix::fs::PermissionsExt;
+        for old in ["2.1.298", "2.1.299-beta.1"] {
+            let scratch = tempfile::tempdir().unwrap();
+            let asked = scratch.path().join("asked");
+            let tool = scratch.path().join("tool");
+            std::fs::write(
+                &tool,
+                format!(
+                    "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo '{old} (Claude Code)'; exit 0; }}\n\
+                     cat > '{}'\necho answer\n",
+                    asked.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let result = run_agent_within(
+                RepoWikiAgent::Claude,
+                &tool,
+                &request("hi"),
+                Duration::from_secs(20),
+            )
+            .await;
+            let Err(LlmError::InferenceFailed(text)) = result else {
+                panic!("{old}: {result:?}");
+            };
+            assert!(text.contains(&old[..7]), "{text}");
+            assert!(!asked.exists(), "{old}: the prompt was sent");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_codex_that_does_not_list_its_models_is_not_asked() {
+        use std::os::unix::fs::PermissionsExt;
         let scratch = tempfile::tempdir().unwrap();
         let asked = scratch.path().join("asked");
         let tool = scratch.path().join("tool");
-        std::fs::write(
-            &tool,
-            format!(
-                "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo '2.1.298 (Claude Code)'; exit 0; }}\n\
-                 cat > '{}'\necho answer\n",
-                asked.display()
-            ),
-        )
-        .unwrap();
-        std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let result = run_agent_within(
-            RepoWikiAgent::Claude,
-            &tool,
-            &request("hi"),
-            Duration::from_secs(20),
-        )
-        .await;
-        let Err(LlmError::InferenceFailed(text)) = result else {
-            panic!("{result:?}");
-        };
-        assert!(text.contains("2.1.298"), "{text}");
-        assert!(!asked.exists(), "the prompt was sent");
+        for list in ["exit 1", "echo '{\"models\":[]}'; exit 0"] {
+            std::fs::write(
+                &tool,
+                format!(
+                    "#!/bin/sh\n[ \"$1\" = debug ] && {{ {list}; }}\ncat > '{}'\n",
+                    asked.display()
+                ),
+            )
+            .unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let result = run_agent_within(
+                RepoWikiAgent::Codex,
+                &tool,
+                &request("hi"),
+                Duration::from_secs(20),
+            )
+            .await;
+            assert!(
+                matches!(&result, Err(LlmError::InferenceFailed(text)) if text.contains("models")),
+                "{list}: {result:?}"
+            );
+            assert!(!asked.exists(), "{list}: the prompt was sent");
+        }
     }
 
     #[cfg(unix)]
@@ -652,6 +804,28 @@ mod tests {
         .await
         .unwrap();
         assert_eq!(answer, "it costs \u{FF04}5 at \u{FF20}noon");
+        assert_eq!(unmask_signs("\\uFF04".into(), &[]), "\\uFF04");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_look_alike_written_as_a_json_escape_comes_back_as_its_sign() {
+        let scratch = tempfile::tempdir().unwrap();
+        let tool = fake_tool(
+            scratch.path(),
+            "while [ $# -gt 0 ]; do [ \"$1\" = --output-last-message ] && out=\"$2\"; shift; done\n\
+             cat > /dev/null\nprintf '%s' '{\"a\":\"\\uFF04x \\uff20y \\\\uFF04 \\uFE69\"}' > \"$out\"",
+        );
+        let answer = run_agent_within(
+            RepoWikiAgent::Codex,
+            &tool,
+            &request("$x @y"),
+            Duration::from_secs(20),
+        )
+        .await
+        .unwrap();
+        let value: serde_json::Value = serde_json::from_str(&answer).unwrap();
+        assert_eq!(value["a"], "$x @y \\uFF04 \u{FE69}");
     }
 
     #[cfg(unix)]
