@@ -877,6 +877,7 @@ jobs:
               # The library folder suggestion looks for Google Drive on the
               # D: to Z: drive roots only on Windows.
               - 'crates/wenlan-core/src/shared_space/library.rs'
+              - 'crates/wenlan-core/src/shared_space/version.rs'
               - 'crates/wenlan-core/src/repair.rs'
               - 'crates/wenlan-core/src/repair/**'
               - 'crates/wenlan-core/src/repair_plan/**'
