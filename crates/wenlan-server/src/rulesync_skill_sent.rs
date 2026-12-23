@@ -31,6 +31,9 @@ pub(super) struct SentEdit<Content = Vec<u8>> {
     /// The skill every tool used before the edit.
     pub before: BTreeMap<PathBuf, Content>,
     pub before_modes: SkillModes,
+    /// The AI tool whose save `before` was; `None` when it was the person's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_by: Option<String>,
     /// The tools that had been asked about this skill when the edit was sent.
     pub reviewed: BTreeSet<SavedSkillTool>,
     /// The skill with the edit.
@@ -61,6 +64,9 @@ pub(super) struct FlowedSave<Content = Vec<u8>> {
     /// The skill every tool used before the first of these saves.
     pub before: BTreeMap<PathBuf, Content>,
     pub before_modes: SkillModes,
+    /// The AI tool whose save `before` was; `None` when it was the person's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub before_by: Option<String>,
     pub reviewed: BTreeSet<SavedSkillTool>,
     /// The skill with the newest save.
     pub after: BTreeMap<PathBuf, Content>,
@@ -214,6 +220,7 @@ pub(super) fn record_answer(
         .previous
         .as_ref()
         .map_or_else(BTreeSet::new, |v| v.shared_reviewed.clone());
+    let before_by = answer.previous.as_ref().and_then(|v| v.saved_by.clone());
     let clock = now();
     let last_at = LAST_ANSWER_AT
         .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |last| {
@@ -243,6 +250,7 @@ pub(super) fn record_answer(
         tools,
         before: previous,
         before_modes,
+        before_by,
         reviewed,
         after: files.clone(),
         after_modes,
@@ -576,6 +584,7 @@ fn send(
             after_modes.clone(),
         ),
     };
+    let before_by = store.state.saved_by(&name);
     let Planned {
         prepared,
         tools,
@@ -610,6 +619,7 @@ fn send(
             tools,
             before,
             before_modes,
+            before_by,
             reviewed: connected,
             after,
             after_modes,
@@ -717,6 +727,7 @@ fn use_the_newest(
         tools,
         before,
         before_modes,
+        before_by: None,
         reviewed: BTreeSet::new(),
         after,
         after_modes,
@@ -1244,6 +1255,7 @@ pub(crate) fn flow_agent_save_where(
         store.save()?;
         return Ok(None);
     }
+    let before_by = store.state.saved_by(&name);
     let Planned {
         prepared,
         tools,
@@ -1284,6 +1296,7 @@ pub(crate) fn flow_agent_save_where(
         tools: tools.clone(),
         before,
         before_modes,
+        before_by,
         reviewed: connected,
         after: files,
         after_modes,
@@ -1297,6 +1310,7 @@ pub(crate) fn flow_agent_save_where(
         }
         record.before = old.before;
         record.before_modes = old.before_modes;
+        record.before_by = old.before_by;
         record.reviewed = old.reviewed;
         record.tools.extend(old.tools);
         record.tools.sort();
@@ -1627,6 +1641,7 @@ fn undo_flowed(
         flowed.before,
         flowed.before_modes,
     );
+    store.state.credit(&flowed.name, flowed.before_by);
     let sources = rulesync_personal::PERSONAL_TARGETS
         .iter()
         .filter(|target| flowed.tools.contains(&target.tool))
@@ -1894,6 +1909,7 @@ pub(crate) fn undo_sent_edit(
         sent.before,
         sent.before_modes,
     );
+    store.state.credit(&sent.name, sent.before_by);
     store
         .state
         .keep(&sent.name, own, sent.after, sent.after_modes);

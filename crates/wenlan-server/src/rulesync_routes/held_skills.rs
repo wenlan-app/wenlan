@@ -487,7 +487,7 @@ fn held_and_key_like(
         if let Some(mut skill) = one_skill(name.clone(), store, scope, files, state, owned) {
             if !skill.wenlan_owned {
                 skill.summary.set_by = match store {
-                    HeldSkillStore::Saved => Some(SkillSetBy::Saved),
+                    HeldSkillStore::Saved => Some(SkillSetBy::Saved { by: None }),
                     HeldSkillStore::Registry => {
                         sources.get(&name).map(|source| SkillSetBy::Installed {
                             source: source.clone(),
@@ -1482,7 +1482,11 @@ fn gather_in(
     // it is in now may not be where it was added: when the person removed it
     // from another tool, or left it out there, nothing is said.
     let ignored = crate::rulesync_registry::ignored_skill_folders(&setup.data)?;
+    let mut savers = crate::rulesync_registry::kept_skill_savers(&setup.data)?;
     for skill in &mut held {
+        if let Some(SkillSetBy::Saved { by }) = &mut skill.summary.set_by {
+            *by = savers.remove(&skill.summary.name);
+        }
         let personal = skill.summary.store == HeldSkillStore::Personal && !skill.wenlan_owned;
         let shared_from = manifest
             .as_ref()

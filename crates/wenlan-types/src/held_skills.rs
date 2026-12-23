@@ -38,8 +38,11 @@ pub enum SkillSetBy {
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         also: Vec<String>,
     },
-    /// The person saved it in Wenlan.
-    Saved,
+    /// Saved in Wenlan: by the person, or by the AI tool named in `by`.
+    Saved {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        by: Option<String>,
+    },
     /// Installed from this source (for example `owner/repo`).
     Installed { source: String },
     /// One of Wenlan's own skills.

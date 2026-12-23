@@ -904,6 +904,8 @@ const en = {
       setBy: {
         personInTool: "Added by you in {{tool}}",
         saved: "Saved by you",
+        savedByTool: "Saved by {{tool}}",
+        savedByAi: "Saved by an AI tool",
         installed: "Installed from {{source}}",
         byWenlan: "Wenlan’s own skill",
       },
@@ -5619,6 +5621,8 @@ const zhHans = {
       setBy: {
         personInTool: "你在 {{tool}} 里添加",
         saved: "你保存的",
+        savedByTool: "由 {{tool}} 保存",
+        savedByAi: "由 AI 工具保存",
         installed: "从 {{source}} 安装",
         byWenlan: "文澜自带的技能",
       },
@@ -10289,6 +10293,8 @@ const zhHant = {
       setBy: {
         personInTool: "你在 {{tool}} 裡新增",
         saved: "你儲存的",
+        savedByTool: "由 {{tool}} 儲存",
+        savedByAi: "由 AI 工具儲存",
         installed: "從 {{source}} 安裝",
         byWenlan: "文瀾自帶的技能",
       },
