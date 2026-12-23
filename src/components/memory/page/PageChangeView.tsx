@@ -40,8 +40,7 @@ function proseWords(source: string): { tag: string; words: StyledWord[] } | null
   const words: StyledWord[] = [];
   const walk = (child: Nodes, styles: string[]) => {
     if (child.type === "text") {
-      // Spacing shows the same however much there is, so any run of it is one space.
-      for (const token of child.value.match(/\s+|\S+/g) ?? []) words.push({ text: /\S/.test(token) ? token : " ", styles });
+      for (const token of child.value.match(/\s+|\S+/g) ?? []) words.push({ text: token, styles });
     } else if (child.type === "inlineCode") words.push({ text: child.value, styles: [...styles, "code"] });
     else if (child.type === "break") words.push({ text: "\n", styles: [...styles, "br"] });
     else if ("children" in child) for (const inner of child.children) walk(inner, child.type === "paragraph" || child.type === "heading" ? styles : [...styles, child.type]);
@@ -51,12 +50,20 @@ function proseWords(source: string): { tag: string; words: StyledWord[] } | null
 }
 
 /** A same-kind paragraph or heading pair as formatted words, or null when its tag changed,
- * it is too long, or nothing but the Markdown behind it changed. */
+ * it is too long, its spacing changed anywhere, or nothing but the Markdown behind it changed. */
 function formattedChange(was: ChangedBlock, now: ChangedBlock): Part | null {
   if (was.display !== "rendered" || now.display !== "rendered") return null;
   const [a, b] = [proseWords(was.source), proseWords(now.source)];
   if (!a || !b || a.tag !== b.tag || a.words.length * b.words.length > MAX_DIFF_CELLS) return null;
-  const words = diffTokens(a.words, b.words, (word) => `${word.styles.join(",")}\u0000${word.text}`);
+  // Spacing matches as spacing, so a word added with its space reads as one added run.
+  const words = diffTokens(a.words, b.words, (word) => `${word.styles.join(",")}\u0000${/\S/.test(word.text) ? word.text : " "}`);
+  // Spacing that changed in place would show as no change here; the exact word diff marks it.
+  let [i, j] = [0, 0];
+  for (const { kind } of words) {
+    if (kind === "same" && a.words[i].text !== b.words[j].text) return null;
+    if (kind !== "ins") i++;
+    if (kind !== "del") j++;
+  }
   return words.some((word) => word.kind !== "same") ? { kind: "changedProse", tag: a.tag, words } : null;
 }
 

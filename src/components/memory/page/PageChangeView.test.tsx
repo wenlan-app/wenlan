@@ -68,6 +68,13 @@ describe("PageChangeView", () => {
     expect(paragraph?.textContent).not.toContain("**");
   });
 
+  it("marks a change to spacing inside formatted text, falling back to the exact word diff", () => {
+    const { container } = render(<PageChangeView before={blocks("Intro.", "Gate\u3000\u3000A")} after={blocks("Intro.", "Gate B")} />);
+    const [changed] = marked(container, "changed");
+    expect(changed.querySelector(".page-change__body p")).toBeNull();
+    expect(Array.from(changed.querySelectorAll("del, ins"), (mark) => mark.textContent)).toEqual(["Removed: \u3000\u3000A", "Added:  B"]);
+  });
+
   it("marks a change to formatting alone, such as a word made bold", () => {
     const { container } = render(<PageChangeView before={blocks("Intro.", "Book ahead.")} after={blocks("Intro.", "Book **ahead**.")} />);
     const [changed] = marked(container, "changed");
