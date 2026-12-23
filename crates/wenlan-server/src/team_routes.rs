@@ -307,6 +307,9 @@ pub(crate) async fn rename_space(
         .update_space(name, new_name, description)
         .await
         .map_err(ServerError::from)?;
+    if renaming {
+        wenlan_core::config::rename_source_space(name, &space.name)?;
+    }
     if let Some(root) = page_root.filter(|_| renaming) {
         // After the answer: a large Space has many files.
         let (db, space) = (db.clone(), space.name.clone());

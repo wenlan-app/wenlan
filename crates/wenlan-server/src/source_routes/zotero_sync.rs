@@ -286,6 +286,7 @@ async fn validate_selection<C: ZoteroApi>(
 
 pub async fn handle_add_source(
     State(state): State<Arc<RwLock<ServerState>>>,
+    crate::space_header::SpaceHeader(header_space): crate::space_header::SpaceHeader,
     Json(body): Json<AddZoteroSourceRequest>,
 ) -> Result<Json<Source>, ServerError> {
     validate_collection_key(&body.collection_key)?;
@@ -305,6 +306,15 @@ pub async fn handle_add_source(
     if requested_space.is_empty() {
         return Err(ServerError::ValidationError(
             "Choose an explicit destination Space for the Zotero collection".into(),
+        ));
+    }
+    if super::space_limit(&state, header_space.as_deref())
+        .await?
+        .is_some_and(|limit| !limit.matches(Some(requested_space)))
+    {
+        return Err(ServerError::ValidationError(
+            "This connection is limited to one Space. Choose that Space for the Zotero collection."
+                .into(),
         ));
     }
 

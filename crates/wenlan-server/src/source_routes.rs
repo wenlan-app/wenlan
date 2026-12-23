@@ -2078,10 +2078,42 @@ mod tests {
 
         // Its own source works, and so does any source without a limit.
         for (space, id) in [(work_only(), &work.id), (SpaceHeader(None), &clinic.id)] {
-            handle_sync_source_checked(State(state.clone()), space, Path(id.clone()))
+            let _ = handle_sync_source_checked(State(state.clone()), space, Path(id.clone()))
                 .await
                 .unwrap();
         }
+
+        // A renamed Space keeps its sources, and a new one with the old name
+        // does not get them.
+        crate::team_routes::rename_space(&state, "clinic", "hospital", None)
+            .await
+            .unwrap();
+        db.create_space("clinic", None, false).await.unwrap();
+        for (space, expected) in [("hospital", vec![clinic.id.clone()]), ("clinic", vec![])] {
+            let limit = SpaceHeader(Some(space.into()));
+            let Json(seen) = handle_list_sources(State(state.clone()), limit)
+                .await
+                .unwrap();
+            let seen: Vec<_> = seen.into_iter().map(|source| source.id).collect();
+            assert_eq!(seen, expected, "{space}");
+        }
+
+        // A Zotero collection goes only into the Space the caller is limited to.
+        let refused = zotero_sync::handle_add_source(
+            State(state.clone()),
+            work_only(),
+            Json(
+                serde_json::from_value(
+                    serde_json::json!({"collection_key": "ABCD2345", "space": "hospital"}),
+                )
+                .unwrap(),
+            ),
+        )
+        .await;
+        assert!(
+            matches!(&refused, Err(ServerError::ValidationError(text)) if text.contains("limited to one Space")),
+            "{refused:?}"
+        );
     }
 
     #[tokio::test]

@@ -366,6 +366,11 @@ async fn saving_a_link_never_takes_it_from_another_space() {
     assert_eq!(save(CLINIC, None, "the clinic letter, again").await.0, 200);
     assert_eq!(save(None, WORK, "a work note").await.0, 409);
     assert!(saved_in("clinic").await);
+    // Only its own Space can delete it.
+    let copy = "/api/documents/webpage/https%3A%2F%2Fexample.com%2Fletter";
+    assert_eq!(call(&app, WORK, "DELETE", copy, json!({})).await.0, 404);
+    assert!(saved_in("clinic").await);
+    assert_eq!(call(&app, CLINIC, "DELETE", copy, json!({})).await.0, 200);
 }
 
 #[tokio::test]

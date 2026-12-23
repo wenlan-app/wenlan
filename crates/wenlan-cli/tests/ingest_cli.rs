@@ -348,6 +348,7 @@ fn sources_remove_takes_the_source_out_by_its_folder_name() {
     ]);
     cli()
         .env("WENLAN_HOST", &base)
+        .env("WENLAN_SPACE", "work")
         .args(["sources", "remove", "notes", "--yes"])
         .assert()
         .success()
@@ -358,6 +359,12 @@ fn sources_remove_takes_the_source_out_by_its_folder_name() {
     assert!(
         reqs.iter()
             .any(|r| r.method == "DELETE" && r.path == "/api/sources/directory-notes"),
+        "{reqs:?}"
+    );
+    // The terminal's limit goes with every request.
+    assert!(
+        reqs.iter()
+            .all(|r| r.space_header.as_deref() == Some("work")),
         "{reqs:?}"
     );
 }
