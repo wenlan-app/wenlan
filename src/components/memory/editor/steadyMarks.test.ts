@@ -59,6 +59,7 @@ describe("steady marks", () => {
     ["nested marks", "a ***bo***| c", "Backspace", "a ***b|*** c"],
     ["heading joined to the line above", "one|\n## two", "Delete", "one|two"],
     ["line under a code block", "```\na\n```\n|b", "Backspace", "```\na|\n```\nb"],
+    ["quoted line above a quoted code block", "> qa|\n> ```js\n> ab\n> ```", "Delete", "> qa|\n> ```js\n> ab\n> ```"],
     ["end of a code block", "```\na|\n```\nb", "Delete", "```\na|\n```\nb"],
     ["an empty code block in a list", "- ```js\n|\n  ```", "Backspace", "- |"],
     ["start of a quoted line of code", "> ```js\n> x\n> |y\n> ```", "Backspace", "> ```js\n> x|y\n> ```"],
@@ -79,6 +80,7 @@ describe("steady marks", () => {
     ["part of a link", "[la|bel](x.md) te|xt", "[la|](x.md)xt"],
     ["up to an opening fence", "tex|t\n|```js\na\n```\nend", "tex|\n```js\na\n```\nend"],
     ["up to a closing fence", "```\na\nb|c\n|```\nend", "```\na\nb|\n```\nend"],
+    ["up to a quoted opening fence", "> q|a\n|> ```js\n> ab\n> ```", "> q|\n> ```js\n> ab\n> ```"],
     ["from a closing fence down", "```\na\n|```\nen|d", "```\na\n```\n|d"],
     ["from above a code block to its closing fence", "te|xt\n```js\na\n|```\nend", "te|\nend"],
     ["last letter of nested marks", "***|a|*** b", "| b"],
@@ -104,6 +106,7 @@ describe("steady marks", () => {
     ["brackets as a callout title", "> [!note]|", "(a) b", "> [!note] (a) b|"],
     ["a wiki link as a callout title", "> [!note]|", "[[P]]", "> [!note] [[P]]|"],
     ["over the first word of a bold", "a| **one| two** b", "x", "ax| **two** b"],
+    ["over a picked last line of code", "```\nab\n|cd\n|```\nz", "X", "```\nab\nX|\n```\nz"],
     ["over a hidden closing fence", "```\na\n|```|\nb", "x", "```\nax|\n```\nb"],
     ["over everything", "|# T\n\nbody\n|", "x", "x|"],
     ["over part of a bold", "**bo|ld** te|xt", "x", "**box|**xt"],
@@ -132,6 +135,9 @@ describe("steady marks", () => {
     const inside = edit("ab **|cd ef**| gh");
     inside.dispatch(inside.state.update(inside.state.replaceSelection("pq\nrs"), { userEvent: "input.paste" }));
     expect(show(inside)).toBe("ab pq\nrs| gh");
+    const part = edit("a **b |c**| d");
+    part.dispatch(part.state.update(part.state.replaceSelection("X\nY"), { userEvent: "input.paste" }));
+    expect(show(part)).toBe("a **b** X\nY| d");
   });
 
   it("shows a link's address and a callout's mark while they are typed", () => {

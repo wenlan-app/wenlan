@@ -171,6 +171,16 @@ export function codeFencesAt(state: EditorState, pos: number): CodeFences | null
   return null;
 }
 
+/** A position at a line's hidden marks, moved to the text after them. */
+function afterQuoteMarks(state: EditorState, pos: number): number {
+  return Math.max(pos, hiddenPrefixEnd(state, state.doc.lineAt(pos)) ?? pos);
+}
+
+function isFenceLine(state: EditorState, line: Line): boolean {
+  const fences = codeFencesAt(state, line.from);
+  return fences?.opening.from === line.from || fences?.closing.from === line.from;
+}
+
 const revealMark = StateEffect.define<Span | null>();
 
 const revealedMark = StateField.define<Span | null>({
@@ -307,20 +317,21 @@ const keepCaretOutOfMarks = EditorState.transactionFilter.of((transaction) => {
  */
 function keepMarksPaired(
   state: EditorState, from: number, to: number, typed: string,
-): { changes: ChangeSpec[]; at: number } | null {
+): { changes: ChangeSpec[]; at: number; insert: string } | null {
   const above = codeFencesAt(state, from)?.closing;
   if (above && from >= above.from && to >= above.to && !markIsRevealed(state, above.from, above.to)) {
     // Only the hidden fence is picked: what is typed goes on in the code.
-    if (to === above.to) return { changes: [{ from: above.from - 1, insert: typed }], at: above.from - 1 };
+    if (to === above.to) return { changes: [{ from: above.from - 1, insert: typed }], at: above.from - 1, insert: typed };
     // Picked from below up to a hidden closing fence: the fence stays.
     const start = above.to + 1;
-    return keepMarksPaired(state, start, to, typed) ?? { changes: [{ from: start, to, insert: typed }], at: start };
+    return keepMarksPaired(state, start, to, typed) ?? { changes: [{ from: start, to, insert: typed }], at: start, insert: typed };
   }
   const kept: Span[] = [];
   const extra: Span[] = [];
   const spaces: ChangeSpec[] = [];
   let end = to;
   let at = from;
+  let insert = typed;
 
   const lastLine = state.doc.lineAt(to);
   const prefixEnd = hiddenPrefixEnd(state, lastLine);
@@ -329,12 +340,12 @@ function keepMarksPaired(
   if (joins && prefixEnd !== null && to < prefixEnd) end = prefixEnd;
   // Whole lines picked with a triple click: what is typed takes their place,
   // and the line below stays its own.
-  if (typed && !typed.endsWith("\n") && prefixEnd !== null && to === lastLine.from && from === state.doc.lineAt(from).from) {
+  if (typed && !typed.endsWith("\n") && (prefixEnd !== null || isFenceLine(state, lastLine)) && to === lastLine.from && from === state.doc.lineAt(from).from) {
     end = to - 1;
   }
 
   for (const pos of [from, to]) {
-    const fences = codeFencesAt(state, pos);
+    const fences = codeFencesAt(state, afterQuoteMarks(state, pos));
     if (!fences) continue;
     const { opening, closing } = fences;
     const touches = (fence: Line) => to >= fence.from && to <= Math.max(fence.from, hiddenPrefixEnd(state, fence) ?? 0);
@@ -396,6 +407,7 @@ function keepMarksPaired(
       const space = /[ \t]+$/.exec(state.sliceDoc(element.openTo, from))?.[0];
       if (space) spaces.push({ from: from - space.length, to: from });
       if (space && !newLine) spaces.push({ from: element.to, insert: space });
+      if (space && newLine && !/^\s/.test(typed)) insert = space + typed;
     } else if (from <= element.openTo) {
       const space = /^[ \t]+/.exec(state.sliceDoc(end, element.closeFrom))?.[0];
       if (space) {
@@ -406,7 +418,7 @@ function keepMarksPaired(
   }
   if (end === to && at === from && kept.length === 0 && extra.length === 0 && spaces.length === 0) return null;
 
-  const changes: ChangeSpec[] = typed ? [{ from: at, insert: typed }] : [];
+  const changes: ChangeSpec[] = insert ? [{ from: at, insert }] : [];
   const cut = (span: Span) => {
     let next = span.from;
     for (const mark of [...kept].sort((a, b) => a.from - b.from)) {
@@ -421,7 +433,7 @@ function keepMarksPaired(
     if (span.from < from) changes.push({ from: span.from, to: Math.min(span.to, from) });
     if (span.to > end) changes.push({ from: Math.max(span.from, end), to: span.to });
   }
-  return { changes: [...changes, ...spaces], at };
+  return { changes: [...changes, ...spaces], at, insert };
 }
 
 const keepMarksWhole = EditorState.transactionFilter.of((transaction): TransactionSpec | readonly TransactionSpec[] => {
@@ -453,7 +465,7 @@ const keepMarksWhole = EditorState.transactionFilter.of((transaction): Transacti
   const changes = ChangeSet.of(paired.changes, startState.doc.length);
   return {
     changes,
-    selection: EditorSelection.cursor(changes.mapPos(paired.at, -1) + typed.length),
+    selection: EditorSelection.cursor(changes.mapPos(paired.at, -1) + paired.insert.length),
     effects: transaction.effects,
     scrollIntoView: true,
     userEvent: transaction.annotation(Transaction.userEvent),
@@ -565,7 +577,7 @@ const deleteForward: Command = (view) => {
   if (head === line.to && head < state.doc.length) {
     const inside = codeFencesAt(state, head);
     if (inside && head === inside.closing.from - 1) return true;
-    const below = codeFencesAt(state, head + 1);
+    const below = codeFencesAt(state, afterQuoteMarks(state, head + 1));
     if (line.length > 0 && below && below.opening.from === head + 1) return true;
   }
   stepOverHiddenMarks(view, 1);
