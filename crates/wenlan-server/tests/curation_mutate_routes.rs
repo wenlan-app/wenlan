@@ -255,6 +255,11 @@ async fn ux_who_2_an_ai_caller_cannot_accept_a_revision_the_app_can() {
     let parsed: RevisionAcceptResponse = body_as_json(response).await;
     assert_eq!(parsed.target_source_id, "mem_ar3_target");
     assert!(db.list_pending_revisions(10).await.unwrap().is_empty());
+    // Activity names the person, not a tool with no name.
+    assert_eq!(
+        common::count_activity_for_action_and_agent(&db, "revision_accept", "human").await,
+        1
+    );
 }
 
 // ── dismiss_pending_revision HTTP tests ─────────────────────────────────────
@@ -350,6 +355,7 @@ async fn dismiss_revision_threads_x_agent_name() {
     let (router, _tmp, db) = common::test_app().await;
     seed_pending_revision_in_test_app(&db, "mem_dr3_target", "mem_dr3_rev").await;
     router
+        .clone()
         .oneshot(
             Request::builder()
                 .method("POST")
@@ -363,6 +369,30 @@ async fn dismiss_revision_threads_x_agent_name() {
     let count =
         common::count_activity_for_action_and_agent(&db, "revision_dismiss", "zed-test").await;
     assert_eq!(count, 1);
+
+    // The person's own dismiss, from the app or the web, is named as theirs.
+    seed_pending_revision_in_test_app(&db, "mem_dr4_target", "mem_dr4_rev").await;
+    for path in ["revision/mem_dr4_target", "contradiction/mem_dr4_target"] {
+        let request = Request::builder()
+            .method("POST")
+            .uri(format!("/api/memory/{path}/dismiss"))
+            .header(CALLER_HEADER, PERSON_CALLER_VALUE)
+            .header(
+                wenlan_types::requests::PERSON_KEY_HEADER,
+                common::person_key(),
+            )
+            .body(Body::empty())
+            .unwrap();
+        let response = router.clone().oneshot(request).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+    for action in ["revision_dismiss", "contradiction_dismiss"] {
+        assert_eq!(
+            common::count_activity_for_action_and_agent(&db, action, "human").await,
+            1,
+            "{action}"
+        );
+    }
 }
 
 // ── dismiss_contradiction ─────────────────────────────────────────────────────

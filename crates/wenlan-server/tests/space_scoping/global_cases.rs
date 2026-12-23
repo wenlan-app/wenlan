@@ -379,6 +379,7 @@ pub async fn global_routes_enforce_scope_contracts() {
         (Method::Post, "/api/team/library/terminal"),
         (Method::Get, "/api/team/joined/library"),
         (Method::Get, "/api/team/library/draft"),
+        (Method::Get, "/api/team/library/reach"),
         (Method::Get, "/api/team/library/spaces"),
         (Method::Get, "/api/team/library/sent"),
         (Method::Get, "/api/team/rules/shared"),

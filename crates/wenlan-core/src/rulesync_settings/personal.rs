@@ -528,6 +528,10 @@ pub enum ReceiptLayoutError {
     JsonComments,
     #[error("its settings file has surrounding content Wenlan cannot restore separately")]
     SurroundingContent,
+    #[error(
+        "a comment inside it may hold a key; take the key out of the comment, then sync again"
+    )]
+    CommentMayHoldKey,
 }
 
 impl RecordedEntry {
@@ -691,6 +695,15 @@ impl Location {
                 delivered: after[span].to_vec(),
             }
         };
+        // The receipt is stored, so it must not take a key along in a comment.
+        ensure!(
+            std::str::from_utf8(&receipt.delivered).is_ok_and(|text| {
+                self.comments(text).into_iter().all(|comment| {
+                    !text_risky(self.tool, comment) && leaf_safe(&without_catalog_names(comment))
+                })
+            }),
+            ReceiptLayoutError::CommentMayHoldKey
+        );
         Ok((edit.bytes, receipt))
     }
 
@@ -845,27 +858,35 @@ impl Location {
 
     /// A whole-file backup and exchange would also copy unrelated secrets.
     /// Such files can be inspected, but are ineligible for automatic writes.
-    pub fn snapshot_safe(&self, bytes: &[u8], doc: &Document) -> bool {
+    /// The comments in this file's text, or in one entry's.
+    fn comments<'a>(&self, text: &'a str) -> Vec<&'a str> {
         static JSON_TEXT: LazyLock<Regex> = LazyLock::new(|| {
             Regex::new(r#"(?s)"(?:[^"\\]|\\.)*"|//[^\r\n]*|/\*.*?\*/"#)
                 .expect("JSON strings and comments")
         });
+        if self.format == Format::Json {
+            JSON_TEXT
+                .find_iter(text)
+                .map(|item| item.as_str())
+                .filter(|item| item.starts_with('/'))
+                .collect()
+        } else {
+            text.lines()
+                .filter_map(|line| line.split_once('#').map(|(_, comment)| comment))
+                .collect()
+        }
+    }
+
+    pub fn snapshot_safe(&self, bytes: &[u8], doc: &Document) -> bool {
         // The raw text, comments included, is checked for key-looking parts
         // as well as the parsed values, and comments also for a credential
         // word followed by a value (`text_risky`).
         std::str::from_utf8(bytes).is_ok_and(|text| {
             leaf_safe(&without_catalog_names(text))
-                && if self.format == Format::Json {
-                    JSON_TEXT
-                        .find_iter(text)
-                        .map(|item| item.as_str())
-                        .filter(|item| item.starts_with('/'))
-                        .all(|comment| !text_risky(self.tool, comment))
-                } else {
-                    text.lines()
-                        .filter_map(|line| line.split_once('#').map(|(_, comment)| comment))
-                        .all(|comment| !text_risky(self.tool, comment))
-                }
+                && self
+                    .comments(text)
+                    .into_iter()
+                    .all(|comment| !text_risky(self.tool, comment))
         }) && material_safe(self.tool, &self.generic_part(doc))
             && doc.sections.iter().all(|&Section(feature, path, shape)| {
                 let Some(value) = lookup(&doc.raw, path.iter().copied()) else {
@@ -3138,6 +3159,105 @@ pub fn enrolled(home: &Path, location: &Location, tools: &BTreeSet<&str>) -> boo
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn putting_an_mcp_server_back_keeps_the_comments_inside_it() {
+        use super::super::{
+            document::{edit, Part},
+            parse_jsonc_value,
+        };
+        let wanted = serde_json::json!({"command": "old", "args": ["a"], "env": {"A": "1"}});
+        let back = |format, text: &str, section| {
+            let path = [Part::Key(section), Part::Key("docs")];
+            let bytes = edit(format, text.as_bytes(), &path, wanted.clone())
+                .unwrap()
+                .bytes;
+            String::from_utf8(bytes).unwrap()
+        };
+
+        let json = back(
+            Format::Json,
+            "{ \"mcp\": { \"docs\": {\n  // added with it\n  \"extra\": \"http://x\", /* the team's build */\n  \"command\": \"new\", // pinned\n  \"args\": [\"a\"],\n  // home only\n  \"env\": {/* one */ \"A\": \"2\", \"B\": \"3\"},\n} } }\n",
+            "mcp",
+        );
+        assert_eq!(
+            parse_jsonc_value(json.as_bytes()).unwrap()["mcp"]["docs"],
+            wanted
+        );
+        for kept in ["the team's build", "// pinned", "// home only", "/* one */"] {
+            assert!(json.contains(kept), "{kept}: {json}");
+        }
+        assert!(!json.contains("extra"), "{json}");
+        // The comment on the line before an added setting is not that
+        // setting's, whether the setting is last or in the middle.
+        for live in [
+            "{ \"mcp\": { \"docs\": {\n  \"command\": \"old\", \"args\": [\"a\"],\n  \"env\": {\"A\": \"1\"}, // pinned\n  // added\n  \"extra\": 1\n} } }",
+            "{ \"mcp\": { \"docs\": {\n  \"command\": \"old\", // pinned\r\n  \"extra\": 1,\r\n  \"args\": [\"a\"], \"env\": {\"A\": \"1\"}\n} } }",
+            "{ \"mcp\": { \"docs\": {\n  \"command\": \"old\", \"args\": [\"a\"], \"env\": {\"A\": \"1\"}, // pinned\n  \"extra\": 1} } }",
+            "{ \"mcp\": { \"docs\": {\n  \"command\": \"old\", // pinned\n  \"extra\": 1, \"args\": [\"a\"], \"env\": {\"A\": \"1\"}\n} } }",
+            "{ \"mcp\": { \"docs\": {\n  \"command\": \"old\", /* pinned\n  here */ \"extra\": 1, \"gone\": 2, // two\n  \"args\": [\"a\"], \"env\": {\"A\": \"1\"}\n} } }",
+        ] {
+            let json = back(Format::Json, live, "mcp");
+            let read = parse_jsonc_value(json.as_bytes()).unwrap();
+            assert_eq!(read["mcp"]["docs"], wanted, "{json}");
+            assert!(json.contains("pinned"), "{json}");
+        }
+
+        let toml = back(
+            Format::Toml,
+            "# servers\n[mcp_servers.docs]\n# the team's build\ncommand = \"new\" # pinned\nextra = 1\nargs = [\n  \"a\", # first\n]\n\n[other]\nx = 1 # mine\n",
+            "mcp_servers",
+        );
+        let read: toml::Value = toml::from_str(&toml).unwrap();
+        assert_eq!(
+            serde_json::to_value(&read["mcp_servers"]["docs"]).unwrap(),
+            wanted
+        );
+        for kept in [
+            "# servers",
+            "# the team's build",
+            "# pinned",
+            "# first",
+            "# mine",
+        ] {
+            assert!(toml.contains(kept), "{kept}: {toml}");
+        }
+        assert!(!toml.contains("extra"), "{toml}");
+
+        // A tool's own sub-table goes back to the one-line form Wenlan reads.
+        let table = back(
+            Format::Toml,
+            "[mcp_servers.docs]\ncommand = \"new\" # pinned\nargs = [\"a\"]\n\n[mcp_servers.docs.env]\nA = \"1\"\n",
+            "mcp_servers",
+        );
+        assert!(
+            table.contains("# pinned") && table.contains("env = { A = \"1\" }"),
+            "{table}"
+        );
+        assert!(!table.contains("docs.env"), "{table}");
+
+        // A comment that may hold a key is not copied into Wenlan's record.
+        let codex = file(".codex/config.toml");
+        let old = "[mcp_servers.docs]\ncommand = \"old\"\n";
+        let doc = codex.document(Some(old.as_bytes())).unwrap();
+        let entry = doc.reviewable_entries("codexcli").next().unwrap().clone();
+        let (_, receipt) = codex.edit_recorded(None, None, &entry).unwrap();
+        let live = "[mcp_servers.docs]\n# old API_TOKEN=sk-otherFixture0123456789abcdef\ncommand = \"new\"\n";
+        let error = codex
+            .edit_recorded(Some(&receipt), Some(live.as_bytes()), &entry)
+            .unwrap_err();
+        assert!(error.to_string().contains("may hold a key"), "{error}");
+
+        // Without comments the entry is written whole, as before.
+        assert_eq!(
+            back(
+                Format::Json,
+                "{\"mcp\":{\"docs\":{ \"command\":\"new\" }}}",
+                "mcp"
+            ),
+            format!("{{\"mcp\":{{\"docs\":{wanted}}}}}")
+        );
+    }
 
     fn file(path: &str) -> Location {
         DEFAULTS

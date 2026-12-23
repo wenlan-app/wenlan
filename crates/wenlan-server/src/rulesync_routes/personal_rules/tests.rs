@@ -2053,6 +2053,43 @@ fn a_space_rule_added_after_the_preview_keeps_a_waiting_shared_rule_plan() {
     assert!(find_plan(&fixture.setup, &plan.id, false).is_err());
 }
 
+/// A change waiting since before an update carries a signature the new version
+/// can't check. It still applies when the rules are as the person saw them,
+/// and is still refused when they are not.
+#[test]
+fn a_change_waiting_since_before_an_update_still_applies() {
+    let before_the_update = |fixture: &Fixture, id: &str| {
+        let path = fixture.setup.data.join(PLANS_FILE);
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        file[id]["signature"] = "made by an earlier version".into();
+        std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+    };
+    let fixture = adopted_fixture();
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let plan = propose(&fixture, edits.clone());
+    before_the_update(&fixture, &plan.id);
+    apply(&fixture, &plan).unwrap();
+    assert!(fixture
+        .text(super::super::tests::CODEX)
+        .contains("Added shared rule."));
+
+    let fixture = adopted_fixture();
+    let plan = propose(&fixture, edits);
+    before_the_update(&fixture, &plan.id);
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    manifest
+        .master
+        .shared
+        .push_str("An independent new rule.\n");
+    fixture.setup.save(&manifest).unwrap();
+    let error = apply(&fixture, &plan).unwrap_err().to_string();
+    assert!(error.contains("Propose the change again"), "{error}");
+    // The same rules are known as such whichever version signed them.
+    assert!(same_signature("0.24.0:ab12", "ab12") && same_signature("0.24.0:ab12", "0.25.0:ab12"));
+    assert!(!same_signature("0.24.0:ab12", "0.24.0:cd34"));
+}
+
 #[test]
 fn reloaded_plan_refuses_changed_shared_text() {
     let fixture = adopted_fixture();
@@ -2588,6 +2625,45 @@ fn ux_skill_56_sync_drops_only_tool_lines_that_repeat_shared_rules_and_can_undo(
         fixture.setup.load().unwrap().unwrap().master.overlays[CLAUDE_RULES]
             .contains("*   One   rule.")
     );
+}
+
+/// Restore left the Codex file as the person wrote it. A rule saved for Codex
+/// afterwards never replaces that file: Bring in asks to settle the two.
+#[test]
+fn a_rule_saved_after_restore_never_replaces_a_file_restore_left() {
+    let fixture = Fixture::new();
+    fixture.adopt_from_plan();
+    let edited = fixture
+        .text(CODEX)
+        .replace("Codex only.", "Rewritten in Codex.");
+    fixture.write(CODEX, &edited);
+    fixture.sync_generated(&[]);
+    let restored = fixture.setup.restore().unwrap();
+    assert_eq!(restored.left_as_edited.len(), 1, "{restored:?}");
+
+    let edit = |text: &str| PersonalRuleEdit {
+        layer: PersonalRuleLayer::Tool {
+            tool: "codexcli".into(),
+        },
+        text: text.into(),
+        remove: false,
+    };
+    let plan = propose(&fixture, vec![edit("Saved later.\n")]);
+    apply(&fixture, &plan).unwrap();
+    let existing = fixture.setup.adoptable_manifest().unwrap();
+    let Err(refused) = fixture.setup.discover_for_adoption(existing.as_ref()) else {
+        panic!("Bring in must not choose between the two");
+    };
+    let refused = refused.to_string();
+    assert!(refused.starts_with("Codex: "), "{refused}");
+    assert!(refused.contains("Reconcile them"), "{refused}");
+    assert_eq!(fixture.text(CODEX), edited);
+
+    // The step it names works.
+    let plan = propose(&fixture, vec![edit("")]);
+    apply(&fixture, &plan).unwrap();
+    fixture.adopt_from_plan();
+    assert!(fixture.text(CODEX).contains("Rewritten in Codex."));
 }
 
 #[test]

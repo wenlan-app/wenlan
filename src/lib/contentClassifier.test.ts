@@ -171,6 +171,15 @@ describe("normalizeContent", () => {
     expect(result).toContain("- session grouping");
   });
 
+  it.each([
+    "Moved the launch (was Dec 11) after the review (now Dec 12) went long",
+    "Moved the launch (was Dec 1) after the review (now Dec 2) went long",
+    "The trip (day 11) and the return (day 11) are both booked",
+    "Notes from (2024) and (2025) disagree on the budget",
+  ])("keeps numbers in brackets that do not count 1, 2, 3 as prose: %s", (text) => {
+    expect(normalizeContent(text)).toBe(text);
+  });
+
   it("handles numbered items with closing paren: 1) 2) 3)", () => {
     const text = "Steps: 1) install deps, 2) run tests, 3) deploy";
     const result = normalizeContent(text);
@@ -230,7 +239,7 @@ describe("extractPreview", () => {
     const text = "A".repeat(200) + ". Next sentence.";
     const result = extractPreview(text, "prose");
     expect(typeof result).toBe("string");
-    expect((result as string).length).toBeLessThanOrEqual(123); // 120 + "..."
+    expect((result as string).length).toBeLessThanOrEqual(122); // 120 + " …"
   });
 
   it("returns first non-empty line for mixed", () => {

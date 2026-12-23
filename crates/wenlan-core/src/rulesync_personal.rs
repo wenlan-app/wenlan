@@ -1149,7 +1149,8 @@ pub fn discover_additional_adoption_with_reenrollment(
                 || imported.is_empty()
                 || *imported == *saved
                 || restored_file_matches,
-            "{tool}: the saved tool rules and existing tool file differ. Reconcile them before Bring in."
+            "{}: the saved tool rules and existing tool file differ. Reconcile them before Bring in: add the saved rules you want to the file, then remove them from that tool's rules in Wenlan.",
+            personal_target(tool).map_or(tool.as_str(), |target| target.tool.display_name())
         );
         if !saved.is_empty() {
             imported.clone_from(saved);

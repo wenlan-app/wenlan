@@ -333,13 +333,19 @@ impl AuthoredRules {
     }
 }
 
-pub(super) fn restored_rule(manifest: &Manifest, path: &Path, seen: &Snapshot) -> Result<Snapshot> {
+/// What restore writes for a rule file, or nothing when the person changed or
+/// removed a line from before Wenlan: that file stays as it is.
+pub(super) fn restored_rule(
+    manifest: &Manifest,
+    path: &Path,
+    seen: &Snapshot,
+) -> Result<Option<Snapshot>> {
     let original = manifest
         .backup
         .get(path)
         .context("the backup is incomplete")?;
     if seen == original {
-        return Ok(original.clone());
+        return Ok(Some(original.clone()));
     }
     let delivery = &manifest.delivered[path];
     let latest = &delivery.delivered;
@@ -351,7 +357,7 @@ pub(super) fn restored_rule(manifest: &Manifest, path: &Path, seen: &Snapshot) -
                 && !manifest.delivery_issues.contains_key(path),
             "The file was removed."
         );
-        return Ok(original.clone());
+        return Ok(Some(original.clone()));
     }
     ensure!(
         match (latest, seen) {
@@ -363,12 +369,11 @@ pub(super) fn restored_rule(manifest: &Manifest, path: &Path, seen: &Snapshot) -
         "The file type or permissions changed since delivery."
     );
     let authored = AuthoredRules::from_file(manifest, path, seen, |_, _| Ok(()))?;
-    ensure!(
-        !authored.original_edited,
-        "An original rule or a rule you previously shared was edited or removed. The current file has been left in place."
-    );
+    if authored.original_edited {
+        return Ok(None);
+    }
     if authored.lines.is_empty() {
-        return Ok(original.clone());
+        return Ok(Some(original.clone()));
     }
     ensure!(
         !matches!(original, Snapshot::Symlink { .. }),
@@ -400,7 +405,7 @@ pub(super) fn restored_rule(manifest: &Manifest, path: &Path, seen: &Snapshot) -
         !snapshot_has_credentials(&restored),
         "{CREDENTIAL_FILE_REASON}"
     );
-    Ok(restored)
+    Ok(Some(restored))
 }
 
 fn is_blank(raw: &str) -> bool {

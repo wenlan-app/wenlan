@@ -318,6 +318,10 @@ pub struct Membership {
     /// Only for showing: they are not synced here.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub library_spaces: Vec<wenlan_types::team::TeamSpaceAccess>,
+    /// The server refused `key` the last time it was asked who it belongs
+    /// to. Off again once it accepts it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub link_ended: bool,
 }
 
 /// Keeps that this person is on the team at `url` as `me` says, with
@@ -354,6 +358,7 @@ pub(crate) fn keep_membership(
         admin: me.admin && me.role != wenlan_types::team::TeamRole::Owner,
         rule_grants: Some(grants.clone()),
         library_spaces: me.library_spaces.clone(),
+        link_ended: false,
     };
     change_settings(path, |store| {
         if only_current
@@ -401,6 +406,34 @@ pub(crate) fn keep_membership(
                 store.teams.insert(url.to_string(), team.clone());
                 changed = true;
             }
+            // A new link can name the same team at another address: the
+            // address whose link stopped working is no team of its own. One
+            // that Spaces here still sync through stays, so they keep
+            // saying their link ended.
+            let replaced: Vec<String> = store
+                .memberships
+                .iter()
+                .filter(|(other, old)| {
+                    old.link_ended
+                        && other.as_str() != url
+                        && !store.spaces.values().any(|share| {
+                            share.host.as_ref().is_some_and(|host| host.url == **other)
+                        })
+                        && store
+                            .teams
+                            .get(*other)
+                            .is_some_and(|known| known.id == team.id)
+                })
+                .map(|(other, _)| other.clone())
+                .collect();
+            for other in replaced {
+                store.memberships.remove(&other);
+                store.team_rules.remove(&other);
+                changed = true;
+                if let Err(error) = received_rules::forget(path, &other) {
+                    received = Err(error);
+                }
+            }
         }
         if let Some(layers) = store.team_rules.get_mut(url) {
             let before = layers.len();
@@ -421,6 +454,19 @@ pub(crate) fn keep_membership(
         }
         (changed, received)
     })?
+}
+
+/// Keeps that the server at `url` no longer accepts `key`, while this
+/// computer still uses that key for it.
+pub(crate) fn mark_link_ended(path: &Path, url: &str, key: &str) -> Result<(), WenlanError> {
+    change_settings(path, |store| {
+        let ended = store
+            .memberships
+            .get_mut(url)
+            .filter(|membership| membership.key == key && !membership.link_ended)
+            .map(|membership| membership.link_ended = true);
+        (ended.is_some(), ())
+    })
 }
 
 /// Forgets the team at `url` (this person left it).
@@ -680,6 +726,7 @@ pub fn membership_infos_at(
             owner: membership.owner,
             admin: membership.admin,
             library_spaces: membership.library_spaces.clone(),
+            link_ended: membership.link_ended,
         })
         .collect())
 }

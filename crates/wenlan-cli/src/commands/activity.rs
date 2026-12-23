@@ -53,6 +53,10 @@ struct Entry {
     lines: Vec<String>,
     #[serde(skip)]
     action: String,
+    /// A teammate's own actor id (empty for anyone else), so two teammates
+    /// shown under one label are still two actors.
+    #[serde(skip)]
+    actor: String,
 }
 
 #[derive(Debug, Default, Serialize)]
@@ -263,9 +267,11 @@ fn gather(
                 })
                 .count()
                 == 0;
-            // Wenlan's own writing names the tool it came from in the row.
-            let by = entry.tool == found.changed[row].tool
-                || (entry.tool == "Wenlan" && found.changed[row].action == "page_grow");
+            // Wenlan's own writing names the tool it came from in the row,
+            // and a teammate's change only joins that teammate's own row.
+            let by = (entry.tool == found.changed[row].tool
+                || (entry.tool == "Wenlan" && found.changed[row].action == "page_grow"))
+                && entry.actor == found.changed[row].actor;
             (alone && by).then_some(row)
         })
         .collect();
@@ -300,14 +306,19 @@ fn gather(
             (std::cmp::Reverse(entry.at), made)
         });
     }
-    let mut last: HashMap<(Kind, String, String), i64> = HashMap::new();
+    let mut last: HashMap<(Kind, String, String, String), i64> = HashMap::new();
     found.read.retain(|entry| {
         let item = if entry.id.is_empty() {
             &entry.name
         } else {
             &entry.id
         };
-        let key = (entry.kind, item.clone(), entry.tool.clone());
+        let key = (
+            entry.kind,
+            item.clone(),
+            entry.tool.clone(),
+            entry.actor.clone(),
+        );
         let again = last
             .get(&key)
             .is_some_and(|newer| newer - entry.at <= SAME_READ_SECS);
@@ -339,6 +350,7 @@ fn looked_up(row: &AgentActivityRow, tools: &HashMap<String, String>) -> Vec<Ent
                 id: item.id.clone(),
                 lines: Vec::new(),
                 action: row.action.clone(),
+                actor: actor_id(Some(&row.agent_name)),
             }
         })
         .collect()
@@ -401,6 +413,7 @@ fn one_item(
         id: id.to_owned(),
         lines: Vec::new(),
         action: row.action.clone(),
+        actor: actor_id(Some(&row.agent_name)),
     };
     let reads = row.action.ends_with("_read") || row.action == "skill_reported";
     if let Some(item) = item.filter(|_| !reads) {
@@ -485,6 +498,7 @@ fn from_change(
         id: id.clone(),
         lines: Vec::new(),
         action: String::new(),
+        actor: actor_id(change.by.as_deref()),
     };
     // A page archived since has no address that shows it.
     let archived = change.closed == Some(super::undo::Closed::Archived) || archived.contains(id);
@@ -532,11 +546,43 @@ pub(super) const WENLAN_WORKERS: &[&str] = &[
     "refinery_merge",
 ];
 
+/// How a teammate's change reads, from `shared_person:<id>` or
+/// `shared-person:<id>` (and `shared_ai:` / `shared-ai:` for their AI tool);
+/// the id is not shown. It is one id of letters, digits, `_` and `-`: anything
+/// else, such as `shared-ai:a:b`, is not a teammate.
+fn teammate(agent: &str) -> Option<&'static str> {
+    let spelled = agent.trim().to_lowercase().replace('-', "_");
+    let (kind, id) = spelled.split_once(':')?;
+    if id.is_empty()
+        || !id
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
+    {
+        return None;
+    }
+    match kind {
+        "shared_person" => Some("a teammate"),
+        "shared_ai" => Some("a teammate's AI tool"),
+        _ => None,
+    }
+}
+
+/// A teammate's own actor id, empty for anyone else. Two teammates share one
+/// label but not one id, so their rows are never folded together. The prefix is
+/// spelled one way, as page history and Activity spell it differently.
+fn actor_id(agent: Option<&str>) -> String {
+    let agent = agent.unwrap_or_default().trim();
+    match (teammate(agent), agent.split_once(':')) {
+        (Some(_), Some((kind, id))) => format!("{}:{id}", kind.to_lowercase().replace('-', "_")),
+        _ => String::new(),
+    }
+}
+
 /// The tool as the person knows it.
 pub(super) fn tool_name(agent: Option<&str>, tools: &HashMap<String, String>) -> String {
     let agent = agent.unwrap_or_default().trim().to_lowercase();
-    if agent.starts_with("shared_person:") {
-        return "a team member".into();
+    if let Some(label) = teammate(&agent) {
+        return label.into();
     }
     let slug = without_session(&agent);
     match slug {
@@ -618,15 +664,19 @@ fn shown(
             continue;
         }
         let mut part = format!("{title}\n");
-        let mut above = String::new();
+        let mut above = (String::new(), String::new());
         for entry in entries {
             let mut head = format!("  {}  {}", clock(entry.at, days > 1), entry.what);
             if !entry.tool.is_empty() {
                 head.push_str(&format!(" · {}", one_line(&entry.tool)));
             }
             head.push('\n');
-            // What one lookup read stands under one line.
-            if head != above || !entry.lines.is_empty() || entry.name.is_empty() {
+            // What one lookup read stands under one line, but never across two actors.
+            if head != above.0
+                || entry.actor != above.1
+                || !entry.lines.is_empty()
+                || entry.name.is_empty()
+            {
                 part.push_str(&head);
             }
             if !entry.name.is_empty() {
@@ -636,9 +686,9 @@ fn shown(
                 part.push_str(&format!("      {}\n", one_line(line)));
             }
             above = if entry.lines.is_empty() {
-                head
+                (head, entry.actor.clone())
             } else {
-                String::new()
+                (String::new(), String::new())
             };
         }
         parts.push(part);
@@ -718,6 +768,25 @@ mod tests {
         );
         for person in ["person", "own_device", "own-device", "manual-edit"] {
             assert_eq!(super::tool_name(Some(person), &tools), "you", "{person}");
+        }
+    }
+
+    #[test]
+    fn a_teammate_reads_as_a_teammate() {
+        let tools = std::collections::HashMap::new();
+        for person in ["shared_person:m_amy", "shared-person:m-amy"] {
+            assert_eq!(
+                super::tool_name(Some(person), &tools),
+                "a teammate",
+                "{person}"
+            );
+        }
+        for ai in ["shared_ai:m_amy", "shared-ai:m-amy"] {
+            assert_eq!(
+                super::tool_name(Some(ai), &tools),
+                "a teammate's AI tool",
+                "{ai}"
+            );
         }
     }
 
@@ -1023,6 +1092,109 @@ mod tests {
             None,
         );
         assert_eq!(out.matches("page read").count(), 3, "{out}");
+    }
+
+    #[test]
+    fn a_tool_named_shared_ai_is_not_a_teammate() {
+        let tools = HashMap::from([("shared-ai".to_owned(), "My Tool".to_owned())]);
+        assert_eq!(super::tool_name(Some("shared-ai"), &tools), "My Tool");
+        assert_eq!(
+            super::tool_name(Some("shared-ai"), &HashMap::new()),
+            "Shared AI"
+        );
+        assert_eq!(
+            super::tool_name(Some("shared-person"), &HashMap::new()),
+            "Shared Person"
+        );
+        for odd in [
+            "shared-ai:local:dev",
+            "shared-ai:local:0123abcd-0123-4abc-8abc-0123456789ab",
+            "shared_person:",
+            "shared-person:a b",
+        ] {
+            assert!(
+                !super::tool_name(Some(odd), &tools).starts_with("a teammate"),
+                "{odd}"
+            );
+            assert_eq!(super::actor_id(Some(odd)), "", "{odd}");
+        }
+    }
+
+    #[test]
+    fn a_teammates_undo_stays_on_their_own_change() {
+        let edit = |at, by: &str, code: &str| Candidate {
+            by: Some(by.into()),
+            ..page_change(at, code, None)
+        };
+        let rows = [
+            row(
+                9_000,
+                "shared_ai:m_amy",
+                "page_update",
+                "page_a",
+                "Harbour lamp rota",
+            ),
+            row(
+                9_003,
+                "shared_ai:m_bob",
+                "page_update",
+                "page_a",
+                "Harbour lamp rota",
+            ),
+        ];
+        let own = vec![
+            edit(9_000, "shared_ai:m_amy", "amy111"),
+            edit(9_003, "shared_ai:m_bob", "bob222"),
+        ];
+        let out = text(&rows, own, None);
+        assert_eq!(out.matches("page updated").count(), 2, "{out}");
+        assert_eq!(out.matches("Undo ").count(), 2, "{out}");
+        // One archive is `shared_person:m-amy` in history, `shared-person:m-amy` in Activity.
+        let archive = [row(
+            9_000,
+            "shared-person:m-amy",
+            "page_update",
+            "page_a",
+            "Harbour lamp rota",
+        )];
+        let out = text(
+            &archive,
+            vec![edit(9_001, "shared_person:m-amy", "amy111")],
+            None,
+        );
+        assert_eq!(out.matches("page updated").count(), 1, "{out}");
+        assert_eq!(out.matches("Undo ").count(), 1, "{out}");
+        // Bob's change is logged before Amy's: by time and label alone they would swap.
+        let crossed = vec![
+            edit(9_001, "shared_ai:m_bob", "bob222"),
+            edit(9_002, "shared_ai:m_amy", "amy111"),
+        ];
+        let out = text(&rows, crossed, None);
+        assert_eq!(out.matches("page updated").count(), 4, "{out}");
+        assert_eq!(out.matches("Undo ").count(), 2, "{out}");
+    }
+
+    #[test]
+    fn two_teammates_reading_one_page_stay_two_lines() {
+        let read = |at, agent| row(at, agent, "page_read", "page_a", "Harbour lamp rota");
+        for (amy, bob) in [
+            ("shared_ai:m_amy", "shared_ai:m_bob"),
+            ("shared-ai:m-amy", "shared-ai:m-bob"),
+            ("shared_person:m_amy", "shared_person:m_bob"),
+        ] {
+            let out = text(
+                &[
+                    read(1_000, amy),
+                    read(1_020, amy),
+                    read(1_030, bob),
+                    read(1_040, bob),
+                ],
+                vec![],
+                None,
+            );
+            assert_eq!(out.matches("page read").count(), 2, "{amy} {bob}: {out}");
+            assert!(!out.contains("m_amy") && !out.contains("m-bob"), "{out}");
+        }
     }
 
     #[test]

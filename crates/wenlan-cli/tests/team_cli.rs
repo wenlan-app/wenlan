@@ -1109,6 +1109,104 @@ fn invite_says_which_spaces_the_person_gets() {
     assert_eq!(served(&requests).len(), 3);
 }
 
+/// Spaces made in the team library are not hosted Spaces: `team status` and
+/// `team invite` count them too, and never say "none" when they were not told.
+#[test]
+fn library_spaces_count_as_open_to_people() {
+    let data = scratch_person_key();
+    let health =
+        json!({"status":"ok","db_initialized":true,"version":"test","data_root":data.path()})
+            .to_string();
+    let reach = format!(
+        "AUTH403 {} {} {}",
+        wenlan_types::requests::PERSON_KEY_HEADER,
+        "ab".repeat(32),
+        json!({
+            "spaces": ["Product"],
+            "members": { "m1": [{ "space": "Product", "access": "read", "id": "s1" }] }
+        })
+    );
+    let hosted_none = |members| {
+        let mut status: serde_json::Value = serde_json::from_str(&team_status(members)).unwrap();
+        status["spaces"] = json!([]);
+        status.to_string()
+    };
+    let listed = || {
+        vec![
+            ("GET /api/team", hosted_none(vec![member("m1", "Amy")])),
+            ("GET /api/shared", json!({ "shares": [] }).to_string()),
+            ("GET /api/team/membership", "[]".to_string()),
+            ("GET /api/health", health.clone()),
+            ("GET /api/team/library/reach", reach.clone()),
+        ]
+    };
+    let (host, _requests) = common::spawn_stub(listed());
+    let (ok, stdout, stderr) = run_with_data(&host, data.path(), &["team", "status"]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("Hosted Spaces: Product"), "{stdout}");
+    let amy = stdout.lines().find(|line| line.starts_with("Amy")).unwrap();
+    assert!(amy.contains("Product (read)"), "{stdout}");
+
+    // Without the person's key the list is not told, and nothing is made up.
+    let no_key = tempfile::tempdir().expect("data dir without a key");
+    let mut routes = listed();
+    for (route, answer) in &mut routes {
+        if *route == "GET /api/health" {
+            *answer = json!({"status":"ok","db_initialized":true,"version":"test","data_root":no_key.path()})
+                .to_string();
+        }
+    }
+    let (host, _requests) = common::spawn_stub(routes);
+    let (ok, stdout, stderr) = run_with_data(&host, no_key.path(), &["team", "status"]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("Hosted Spaces: not shown here"), "{stdout}");
+    assert!(!stdout.contains("no Spaces"), "{stdout}");
+
+    let (host, _requests) = common::spawn_stub(vec![
+        ("GET /api/team", hosted_none(vec![])),
+        ("GET /api/health", health.clone()),
+        (
+            "POST /api/team/members",
+            json!({ "member": member("m1", "Amy"), "key": "wlt_abc", "join_code": LINK })
+                .to_string(),
+        ),
+        ("GET /api/team/library/reach", reach.clone()),
+        ("GET /nothing", String::new()),
+    ]);
+    let (ok, stdout, stderr) = run_with_data(&host, data.path(), &["team", "invite", "Amy"]);
+    assert!(ok, "{stderr}");
+    assert!(stdout.contains("They can use: Product (read)"), "{stdout}");
+}
+
+/// UX-TEAM-MEMBER-8
+#[test]
+fn a_link_that_stopped_working_is_said_with_the_way_back() {
+    let (host, _requests) = common::spawn_stub(vec![
+        (
+            "GET /api/team",
+            json!({ "members": [], "spaces": [] }).to_string(),
+        ),
+        ("GET /api/shared", json!({ "shares": [] }).to_string()),
+        (
+            "GET /api/team/membership",
+            json!([{
+                "url": SERVER,
+                "team": { "id": "t1", "name": "Acme" },
+                "library_spaces": [{ "space": "Product", "access": "read" }],
+                "link_ended": true
+            }])
+            .to_string(),
+        ),
+    ]);
+    let (ok, stdout, stderr) = run(&host, &["team", "status"]);
+    assert!(ok, "{stderr}");
+    assert!(
+        stdout.contains("Your link to this team stopped working. Ask the team's owner"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("Product"), "{stdout}");
+}
+
 #[test]
 fn invite_refuses_a_name_already_on_the_team() {
     let (host, requests) = common::spawn_stub(vec![(
