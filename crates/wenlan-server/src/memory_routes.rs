@@ -732,6 +732,11 @@ async fn handle_store_memory_inner(
         crate::note_routes::refuse_ai_change_to_note(&headers, target)?;
         // Replacing a held memory would decide it: that is the person's.
         refuse_ai_deciding_hold(&db, &headers, target).await?;
+        if !db.source_id_exists(target).await? {
+            return Err(ServerError::NotFound(
+                wenlan_types::save_refusal::SUPERSEDES_UNKNOWN.into(),
+            ));
+        }
     }
     let mut pending_revision = req.supersedes.is_some() && trust_level != "full";
     // What the person confirmed is theirs: an AI tool's (or a night's) newer
@@ -4286,6 +4291,24 @@ mod novelty_store_tests {
         store(lucide, "one", None)
             .await
             .expect("a forgotten memory can be saved again");
+    }
+
+    #[tokio::test]
+    async fn correcting_a_memory_that_does_not_exist_is_refused() {
+        let (state, db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
+        let text = "User prefers light mode when presenting";
+        let refused = handle_store_memory(
+            State(state),
+            HeaderMap::new(),
+            crate::space_header::SpaceHeader(None),
+            Json(store_request(text, Some("mem_ghost"))),
+        )
+        .await;
+        assert!(matches!(
+            refused,
+            Err(ServerError::NotFound(m)) if m == wenlan_types::save_refusal::SUPERSEDES_UNKNOWN
+        ));
+        assert!(!db.has_memory_content(text).await.unwrap());
     }
 
     async fn seed_preference(
