@@ -52,6 +52,7 @@ pub mod responses;
 pub mod rulesync;
 pub mod rulesync_settings;
 pub mod rulesync_skill;
+pub mod save_refusal;
 pub mod session_context;
 pub mod sessions;
 pub mod shared_space;

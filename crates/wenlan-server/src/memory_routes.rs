@@ -530,9 +530,17 @@ async fn handle_store_memory_inner(
     // Dedup check
     #[cfg(test)]
     wait_at_store_lock_test_hook(StoreLockTestStage::Dedup).await;
-    if db.has_memory_content(&req.content).await.unwrap_or(false) {
+    let write_scope = match resolved_write_space.space_name.clone() {
+        Some(space) => wenlan_core::read_scope::ReadScope::Space(space),
+        None => wenlan_core::read_scope::ReadScope::Uncategorized,
+    };
+    if db
+        .has_standing_memory_content(&req.content, &write_scope)
+        .await
+        .unwrap_or(false)
+    {
         return Err(ServerError::ValidationError(
-            "Duplicate: a memory with this content already exists".into(),
+            wenlan_types::save_refusal::DUPLICATE.into(),
         ));
     }
 
@@ -4218,36 +4226,66 @@ mod novelty_store_tests {
         }
     }
 
-    /// The store's copy check does not count a memory a live superseder
-    /// hides: going back to an earlier decision (Friday, Monday, Friday) is
-    /// written. The same text while one stands is still refused, and so is a
-    /// shorter restatement of what stands (a known limit).
+    /// Only the same whole text, standing in the Space the memory goes to, is
+    /// a copy. One that merely starts the same way, one in another Space, a
+    /// replaced decision and a forgotten memory are not.
     #[tokio::test]
-    async fn a_copy_check_does_not_count_a_replaced_memory() {
-        let (state, _db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
-        let store = |text: &'static str, supersedes: Option<String>| {
+    async fn only_the_same_standing_text_in_the_same_space_is_a_duplicate() {
+        let (state, db, _tmp) = state_with_seed("User prefers dark mode for all IDEs").await;
+        db.create_space("one", None, false).await.unwrap();
+        db.create_space("two", None, false).await.unwrap();
+        let store = |text: &str, space: &str, supersedes: Option<&str>| {
+            let mut request = store_request(text, supersedes);
+            request.memory_type = Some("decision".into());
+            request.space = Some(space.to_string()).into();
             let state = state.clone();
             async move {
                 handle_store_memory(
                     State(state),
                     HeaderMap::new(),
                     crate::space_header::SpaceHeader(None),
-                    Json(store_request(text, supersedes.as_deref())),
+                    Json(request),
                 )
                 .await
                 .map(|response| response.0.source_id)
             }
         };
-        let friday = "Ship on Friday after QA signs off";
-        let a = store(friday, None).await.unwrap();
-        let b = store("Ship on Monday after the long weekend", Some(a))
+        let duplicate = |result: Result<String, ServerError>| matches!(result, Err(ServerError::ValidationError(m)) if m == wenlan_types::save_refusal::DUPLICATE);
+
+        // Long enough for several chunks, so a difference at the end is far
+        // past the first one.
+        let opening = "The weekly report covers every team and what it shipped. ".repeat(80);
+        let monday = format!("{opening}Monday: search is live.");
+        store(&monday, "one", None).await.unwrap();
+        store(
+            &format!("{opening}Tuesday: billing is broken."),
+            "one",
+            None,
+        )
+        .await
+        .expect("a different ending is a different memory");
+        store(opening.trim(), "one", None)
             .await
-            .unwrap();
-        store(friday, Some(b)).await.expect("going back is written");
-        assert!(matches!(
-            store(friday, None).await,
-            Err(ServerError::ValidationError(m)) if m.starts_with("Duplicate:")
-        ));
+            .expect("the beginning of a stored memory is a different memory");
+        assert!(duplicate(store(&monday, "one", None).await));
+
+        let lucide = "Icons come from Lucide because it covers more of our set";
+        let first = store(lucide, "one", None).await.unwrap();
+        store(lucide, "two", None)
+            .await
+            .expect("each Space keeps its own copy");
+        assert!(duplicate(store(lucide, "one", None).await));
+        let phosphor = "Icons come from Phosphor because it has more weights";
+        let second = store(phosphor, "one", Some(&first)).await.unwrap();
+        let third = store(lucide, "one", Some(&second))
+            .await
+            .expect("a decision can be changed back");
+        assert!(duplicate(store(lucide, "one", None).await));
+
+        db.forget_memory(&third, "test", "gone").await.unwrap();
+        store(lucide, "one", None)
+            .await
+            .expect("a forgotten memory can be saved again");
     }
 
     async fn seed_preference(

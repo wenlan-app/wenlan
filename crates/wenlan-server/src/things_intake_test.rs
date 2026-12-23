@@ -3877,10 +3877,9 @@ async fn daemon_db() -> (Arc<MemoryDB>, DaemonWriter, tempfile::TempDir) {
 }
 
 /// Through the real store: a live copy is "already kept" and linked; a
-/// memory that only starts the same way is refused by the store and the
-/// conversation counts as read (a shorter restatement is not stored, a known
-/// limit); a replaced one may be stated again; a forgotten one is still
-/// refused, as before.
+/// memory that only starts the same way is its own memory and is written; a
+/// replaced one may be stated again; a forgotten one is still refused, since
+/// a night does not bring back what the person forgot.
 #[tokio::test]
 async fn the_daemons_store_decides_what_a_night_has_already_kept() {
     use wenlan_types::WriteSpaceTarget::Uncategorized;
@@ -3910,8 +3909,7 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
         .await,
         Kept::Already(_)
     ));
-    // A shorter restatement starts the same way: the store refuses it, the
-    // night counts it as kept and writes nothing.
+    // A shorter restatement only starts the same way: it is written.
     assert!(matches!(
         keep_memory(
             &db,
@@ -3921,13 +3919,8 @@ async fn the_daemons_store_decides_what_a_night_has_already_kept() {
             false
         )
         .await,
-        Kept::Already(_)
+        Kept::New(_)
     ));
-    assert!(db
-        .live_copies_of("We ship the new release on Friday", "fact")
-        .await
-        .unwrap()
-        .is_empty());
     // Replaced by Monday, then Friday again is written.
     let mut monday = daemon_request(
         "We ship the new release on Monday after the holiday",
