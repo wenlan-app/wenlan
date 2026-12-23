@@ -223,13 +223,41 @@ impl MemoryDB {
         Ok(out)
     }
 
-    /// The newest stored page versions within the caller's scope, one entry per
-    /// version. Reads `limit + 1` rows so `cut_short` is true exactly when more
-    /// than `limit` rows exist.
+    /// Pages in the caller's scope that have stored versions: the candidates a
+    /// caller runs its visibility check over before listing their versions.
+    pub async fn list_versioned_page_ids_scoped(
+        &self,
+        scope: &ReadScope,
+    ) -> Result<Vec<String>, WenlanError> {
+        let (scope_sql, scope_value) = page_scope_clause(scope, "p.workspace", 1);
+        let sql = format!(
+            "SELECT DISTINCT h.page_id FROM page_history h JOIN pages p ON p.id = h.page_id \
+             WHERE p.status IN ('active', 'archived'){scope_sql}"
+        );
+        let conn = self.conn.lock().await;
+        let mut rows = conn
+            .query(&sql, scope_value.into_iter().collect::<Vec<_>>())
+            .await
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?;
+        let mut ids = Vec::new();
+        while let Some(row) = rows
+            .next()
+            .await
+            .map_err(|e| WenlanError::VectorDb(e.to_string()))?
+        {
+            ids.push(row.get::<String>(0).unwrap_or_default());
+        }
+        Ok(ids)
+    }
+
+    /// The newest stored page versions of `page_ids` within the caller's scope,
+    /// one entry per version. Reads `limit + 1` rows so `cut_short` is true
+    /// exactly when more than `limit` rows exist among those pages.
     pub async fn list_recent_version_changes_scoped(
         &self,
         limit: i64,
         scope: &ReadScope,
+        page_ids: &[String],
     ) -> Result<
         (
             Vec<wenlan_types::PageVersionChange>,
@@ -238,14 +266,20 @@ impl MemoryDB {
         ),
         WenlanError,
     > {
-        let (scope_sql, scope_value) = page_scope_clause(scope, "p.workspace", 2);
+        let (scope_sql, scope_value) = page_scope_clause(scope, "p.workspace", 3);
         let sql = format!(
             "SELECT h.page_id, p.title, h.version, h.created_at, h.edited_by, p.workspace, p.version, p.incarnation \
              FROM page_history h JOIN pages p ON p.id = h.page_id \
-             WHERE p.status IN ('active', 'archived'){scope_sql} \
+             WHERE p.status IN ('active', 'archived') \
+             AND h.page_id IN (SELECT CAST(value AS TEXT) FROM json_each(?2)){scope_sql} \
              ORDER BY h.created_at DESC, h.page_id ASC, h.version DESC LIMIT ?1"
         );
-        let mut params = vec![libsql::Value::Integer(limit + 1)];
+        let ids_json = serde_json::to_string(page_ids)
+            .map_err(|e| WenlanError::VectorDb(format!("serialize feed page ids: {e}")))?;
+        let mut params = vec![
+            libsql::Value::Integer(limit + 1),
+            libsql::Value::Text(ids_json),
+        ];
         params.extend(scope_value);
         let conn = self.conn.lock().await;
         let mut rows = conn.query(&sql, params).await.map_err(|e| {

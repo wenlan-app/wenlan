@@ -49990,9 +49990,10 @@ async fn recent_version_feed_lists_every_version_newest_first_within_limit() {
         .unwrap();
     }
     let scope = crate::read_scope::ReadScope::Space("work".into());
+    let ids = db.list_versioned_page_ids_scoped(&scope).await.unwrap();
 
     let (changes, cut_short, _) = db
-        .list_recent_version_changes_scoped(3, &scope)
+        .list_recent_version_changes_scoped(3, &scope, &ids)
         .await
         .unwrap();
     assert!(!cut_short);
@@ -50003,7 +50004,7 @@ async fn recent_version_feed_lists_every_version_newest_first_within_limit() {
     assert!(changes.iter().all(|c| c.page_id == "recent-work"));
 
     let (changes, cut_short, _) = db
-        .list_recent_version_changes_scoped(2, &scope)
+        .list_recent_version_changes_scoped(2, &scope, &ids)
         .await
         .unwrap();
     assert!(cut_short);
@@ -50034,8 +50035,9 @@ async fn recent_version_feed_lists_every_version_newest_first_within_limit() {
         .await
         .unwrap();
     }
+    let ids = db.list_versioned_page_ids_scoped(&scope).await.unwrap();
     let (changes, cut_short, _) = db
-        .list_recent_version_changes_scoped(1, &scope)
+        .list_recent_version_changes_scoped(1, &scope, &ids)
         .await
         .unwrap();
     assert!(cut_short);
@@ -50076,8 +50078,9 @@ async fn scoped_version_snapshot_rejects_a_page_move_or_version_change() {
     .await
     .unwrap();
     let scope = crate::read_scope::ReadScope::Space("feed-a".into());
+    let ids = db.list_versioned_page_ids_scoped(&scope).await.unwrap();
     let (_, _, captured) = db
-        .list_recent_version_changes_scoped(10, &scope)
+        .list_recent_version_changes_scoped(10, &scope, &ids)
         .await
         .unwrap();
     assert!(captured.contains_key("moving-feed"));
@@ -50130,8 +50133,9 @@ async fn scoped_version_snapshot_rejects_recreated_page() {
     .await
     .unwrap();
     let scope = crate::read_scope::ReadScope::Space("work".into());
+    let ids = db.list_versioned_page_ids_scoped(&scope).await.unwrap();
     let (_, _, captured) = db
-        .list_recent_version_changes_scoped(10, &scope)
+        .list_recent_version_changes_scoped(10, &scope, &ids)
         .await
         .unwrap();
     db.delete_page("feed-aba").await.unwrap();

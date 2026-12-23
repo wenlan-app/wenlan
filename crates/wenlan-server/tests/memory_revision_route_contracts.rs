@@ -139,15 +139,17 @@ async fn per_version_feed_drops_pages_the_truth_gate_hides() {
     assert_eq!(body["changes"].as_array().unwrap().len(), 1, "{body}");
     assert_eq!(body["changes"][0]["page_id"], visible_id);
 
-    // Hidden versions still use up the limit: the six newest are hidden.
+    // Hidden versions use up no limit and leave no `cut_short`: the six newest
+    // are hidden, and the one visible row still comes back.
     let (_, body): (StatusCode, serde_json::Value) = request_typed(
         &router,
         "/api/pages/recent-changes?per_version=true&limit=6",
         None,
     )
     .await;
-    assert_eq!(body["changes"], serde_json::json!([]), "{body}");
-    assert_eq!(body["cut_short"], true);
+    assert_eq!(body["changes"].as_array().unwrap().len(), 1, "{body}");
+    assert_eq!(body["changes"][0]["page_id"], visible_id);
+    assert_eq!(body["cut_short"], false);
 }
 
 #[derive(Debug, Deserialize)]

@@ -1350,14 +1350,20 @@ pub async fn handle_recent_page_changes(
     }
     if q.per_version {
         let limit = q.limit.unwrap_or(10).clamp(1, MAX_PER_VERSION_LIMIT);
-        let (changes, cut_short, snapshot) = db
-            .list_recent_version_changes_scoped(limit, &scope)
+        // Hidden pages are dropped before the limit is applied, so they neither
+        // use up rows nor leave a `cut_short` that says more rows exist.
+        let candidates = db
+            .list_versioned_page_ids_scoped(&scope)
             .await
             .map_err(|e| ServerError::Internal(e.to_string()))?;
-        let changes =
-            wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, changes, |change| {
-                change.page_id.as_str()
+        let visible =
+            wenlan_core::truth_adapter::filter_page_refs(&db, &view.grant, candidates, |id| {
+                id.as_str()
             })
+            .await
+            .map_err(|e| ServerError::Internal(e.to_string()))?;
+        let (changes, cut_short, snapshot) = db
+            .list_recent_version_changes_scoped(limit, &scope, &visible)
             .await
             .map_err(|e| ServerError::Internal(e.to_string()))?;
         let ids = snapshot.keys().cloned().collect::<Vec<_>>();
