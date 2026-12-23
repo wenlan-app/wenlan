@@ -59,7 +59,7 @@ vi.mock("../../lib/tauri", () => ({
   unmarkPageBasis: vi.fn(),
 }));
 
-import { getPage, getPageSources, listPagesExplicitBrowse, listSpaces, markPageBasis, redistillPage, updatePage, type Space } from "../../lib/tauri";
+import { getPage, getPageLinks, getPageSources, listPagesExplicitBrowse, listSpaces, markPageBasis, redistillPage, updatePage, type Space } from "../../lib/tauri";
 import { EditorSelection } from "@codemirror/state";
 
 const oneSource = [{
@@ -111,6 +111,9 @@ beforeEach(() => {
   vi.mocked(updatePage).mockReset().mockResolvedValue({ outcome: "saved" } as never);
   vi.mocked(getPageSources).mockReset().mockResolvedValue(oneSource as never);
   vi.mocked(redistillPage).mockReset().mockResolvedValue({ status: "ok", updated: true } as never);
+  vi.mocked(getPageLinks).mockReset().mockResolvedValue({ outbound: [], inbound: [] } as never);
+  vi.mocked(listSpaces).mockReset().mockResolvedValue([]);
+  vi.mocked(listPagesExplicitBrowse).mockReset().mockResolvedValue([]);
 });
 
 async function typeAtEnd(text: string) {
@@ -323,5 +326,70 @@ describe("PageDetail with note bases", () => {
     act(() => { action.click(); });
     expect(await screen.findByText(i18n.t("noteBasis.markFailed"))).toBeInTheDocument();
     expect(view.state.doc.toString()).toBe("The plan costs 10 dollars. [[Price list]]");
+  });
+
+  it("reads the link list only while a [[ menu is open, and shows no menu before it is read", async () => {
+    let release!: (pages: Page[]) => void;
+    vi.mocked(listPagesExplicitBrowse).mockImplementation(() => new Promise((resolve) => { release = resolve; }));
+    const { client } = renderPage({}, { initialMode: "edit" });
+    await screen.findByRole("textbox", { name: "Page editor" });
+    await act(async () => {});
+    expect(listSpaces).not.toHaveBeenCalled();
+    expect(listPagesExplicitBrowse).not.toHaveBeenCalled();
+
+    const view = await typeAtEnd(" [[pri");
+    await waitFor(() => expect(listPagesExplicitBrowse).toHaveBeenCalledTimes(1));
+    // Still being read: no menu yet, so never one that says nothing matches.
+    expect(screen.queryByRole("listbox", { name: "Link a page" })).toBeNull();
+    expect(view.contentDOM.hasAttribute("aria-controls")).toBe(false);
+
+    await act(async () => release(linkCandidates));
+    const menu = await screen.findByRole("listbox", { name: "Link a page" });
+    const rows = [...menu.querySelectorAll('[role="option"]')];
+    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual(["Price list"]);
+    act(() => { rows[0].querySelector("button")!.click(); });
+    expect(view.state.doc.toString()).toBe("The plan costs 10 dollars. [[Price list]]");
+
+    // With the menu closed, a save refreshing the library does not read the list again.
+    vi.mocked(listPagesExplicitBrowse).mockResolvedValue(linkCandidates);
+    await act(() => client.invalidateQueries({ queryKey: ["pages"] }));
+    expect(listPagesExplicitBrowse).toHaveBeenCalledTimes(1);
+  });
+
+  it("does not read the link list for the next page when pages switch with the [[ menu open", async () => {
+    vi.mocked(listPagesExplicitBrowse).mockResolvedValue(linkCandidates);
+    const { rerender, client } = renderPage({}, { initialMode: "edit" });
+    await typeAtEnd(" [[pri");
+    await screen.findByRole("listbox", { name: "Link a page" });
+
+    vi.mocked(listPagesExplicitBrowse).mockClear();
+    vi.mocked(getPage).mockImplementation(async (id: string) => notePage({ id, title: "Other note", space: "other" } as Partial<Page>));
+    rerender(<QueryClientProvider client={client}>
+      <PageDetail pageId="note_b" onBack={vi.fn()} onMemoryClick={vi.fn()} onPageClick={vi.fn()} initialMode="edit" />
+    </QueryClientProvider>);
+    await screen.findByRole("heading", { level: 1, name: "Other note" });
+    await screen.findByRole("textbox", { name: "Page editor" });
+    await act(async () => {});
+    expect(listPagesExplicitBrowse).not.toHaveBeenCalled();
+  });
+
+  it("still opens the [[ menu when the link list cannot be read", async () => {
+    vi.mocked(listPagesExplicitBrowse).mockRejectedValue(new Error("boom"));
+    renderPage({}, { initialMode: "edit" });
+    await typeAtEnd(" [[pri");
+    expect(await screen.findByRole("listbox", { name: "Link a page" })).toHaveTextContent("No matching pages");
+  });
+
+  it.each(["read", "edit"] as const)("opens an existing [[link]] in %s mode without reading the link list", async (initialMode) => {
+    vi.mocked(getPageLinks).mockResolvedValue({ outbound: [{ label: "Price list", target_page_id: "basis_b" }], inbound: [] } as never);
+    const onPageClick = vi.fn();
+    const { user } = renderPage({ content: "See [[Price list]]." }, { initialMode, onPageClick });
+    if (initialMode === "edit") await screen.findByRole("textbox", { name: "Page editor" });
+    else expect(await screen.findByTestId("page-document-reading")).toBeInTheDocument();
+
+    await user.click(await screen.findByRole("link", { name: "Price list" }));
+    expect(onPageClick).toHaveBeenCalledWith("basis_b");
+    expect(listSpaces).not.toHaveBeenCalled();
+    expect(listPagesExplicitBrowse).not.toHaveBeenCalled();
   });
 });

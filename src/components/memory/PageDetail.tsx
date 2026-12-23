@@ -812,19 +812,23 @@ export default function PageDetail({
   ]), [outboundTargetByLabel, pageId, pickedLinkTargets]);
 
   // `[[Title]]` names a note in the page's own Space and `[[Space/Title]]` one
-  // in another, so the `[[` menu reads every Space.
+  // in another, so the `[[` menu reads every Space: one read per Space, so only
+  // while that menu is open. This holds the editor session that opened it.
+  const [linkMenuSession, setLinkMenuSession] = useState<string | null>(null);
   const linkSpace = page?.space ?? null;
-  const { data: linkCandidates } = useQuery({
+  const { data: linkCandidates, isError: linkListFailed } = useQuery({
     // Under ["pages"] so every rename and delete that refreshes the library refreshes this too.
     queryKey: ["pages", "link-notes", linkSpace],
     queryFn: () => loadAllLinkCandidates(linkSpace),
-    enabled: editing && !!page,
+    enabled: editing && !!page && linkMenuSession !== null && linkMenuSession === editorSessionId,
     staleTime: 30_000,
     retry: false,
   });
-  const linkNotes = useMemo((): LinkCompletionNote[] => (
-    page ? linkNotesFor({ page, ownSpace: linkSpace, spaces: linkCandidates ?? [] }) : []
-  ), [linkCandidates, linkSpace, page]);
+  const linkNotes = useMemo((): LinkCompletionNote[] | null => {
+    // Not read yet: the menu waits rather than say that nothing matches.
+    if (!linkCandidates && !linkListFailed) return null;
+    return page ? linkNotesFor({ page, ownSpace: linkSpace, spaces: linkCandidates ?? [] }) : [];
+  }, [linkCandidates, linkListFailed, linkSpace, page]);
 
   const showWikiLinkPreview = useCallback((targetId: string, anchor: HTMLAnchorElement, keyboard: boolean) => {
     if (wikiLinkPreviewLeaveTimerRef.current !== null) {
@@ -3494,6 +3498,7 @@ export default function PageDetail({
                   describedBy="page-markdown-editor-description"
                   wikiLinkTargets={editorWikiLinkTargets}
                   linkNotes={linkNotes}
+                  onLinkMenuChange={(open) => setLinkMenuSession(open ? editorSessionId : null)}
                   onLinkPick={pickLink}
                   sourceLinks={sourceLinks}
                   onSavePastedSource={savePastedSource}

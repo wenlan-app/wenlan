@@ -102,7 +102,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
   const minHeight = props.minHeight ?? 300;
   const slashLabelsRef = useRef<SlashLabels>({ label: t("slashEditing.label"), ...Object.fromEntries(slashItems.map((item) => [item.id, t(`slashEditing.${item.id}`)])) } as SlashLabels);
   const linkLabelsRef = useRef<LinkCompletionLabels>(linkCompletionLabels(t));
-  const linkNotesRef = useRef<readonly LinkCompletionNote[]>(props.linkNotes ?? []);
+  const linkNotesRef = useRef<readonly LinkCompletionNote[] | null>(props.linkNotes ?? null);
   const sourcePasteLabelsRef = useRef<SourcePasteLabels>(sourcePasteLabels(t));
   const mountRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef<EditorView | null>(null);
@@ -129,6 +129,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
     onWikiLinkPreview: props.onWikiLinkPreview,
     onWikiLinkPreviewLeave: props.onWikiLinkPreviewLeave,
     onLinkPick: props.onLinkPick,
+    onLinkMenuChange: props.onLinkMenuChange,
     onSavePastedSource: props.onSavePastedSource,
     mountSourceIcon: props.mountSourceIcon,
     mountSourceCard: props.mountSourceCard,
@@ -314,7 +315,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
   }, [props.sentenceAuthorship]);
 
   useLayoutEffect(() => {
-    linkNotesRef.current = props.linkNotes ?? [];
+    linkNotesRef.current = props.linkNotes ?? null;
     viewRef.current?.dispatch({ effects: refreshLinkCompletion.of(null) });
   }, [props.linkNotes]);
 
@@ -333,6 +334,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
       onWikiLinkPreview: props.onWikiLinkPreview,
       onWikiLinkPreviewLeave: props.onWikiLinkPreviewLeave,
       onLinkPick: props.onLinkPick,
+      onLinkMenuChange: props.onLinkMenuChange,
       onSavePastedSource: props.onSavePastedSource,
       mountSourceIcon: props.mountSourceIcon,
       mountSourceCard: props.mountSourceCard,
@@ -350,6 +352,7 @@ export const CodeMirrorMarkdownEditor = forwardRef<
     props.onWikiLinkPreview,
     props.onWikiLinkPreviewLeave,
     props.onLinkPick,
+    props.onLinkMenuChange,
     props.onSavePastedSource,
     props.mountSourceIcon,
     props.mountSourceCard,
@@ -632,11 +635,12 @@ export const CodeMirrorMarkdownEditor = forwardRef<
                 return save ? save(url, label) : Promise.reject(new Error("unavailable"));
               },
             }),
-            props.linkNotes ? createLinkCompletion({
+            props.linkNotes !== undefined ? createLinkCompletion({
               notes: () => linkNotesRef.current,
               labels: () => linkLabelsRef.current,
               blocked: actionsBlocked,
               onPick: (note, asSource) => callbacksRef.current.onLinkPick?.(note, asSource),
+              onOpenChange: (open) => callbacksRef.current.onLinkMenuChange?.(open),
             }).extension : [],
             createWikiLinkEditing(props.wikiLinkTargets ?? new Map(), {
               onActivate: (pageId, anchor) => callbacksRef.current.onWikiPageActivate?.(pageId, anchor),

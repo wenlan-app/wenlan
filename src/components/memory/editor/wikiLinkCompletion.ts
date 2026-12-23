@@ -142,11 +142,14 @@ function menuQuery(state: EditorState, menu: LinkMenu): string | null {
 }
 
 export function createLinkCompletion(options: {
-  notes(): readonly LinkCompletionNote[];
+  /** Null while the list is still being read: the menu stays off screen until then. */
+  notes(): readonly LinkCompletionNote[] | null;
   labels(): LinkCompletionLabels;
   blocked(view: EditorView): boolean;
   /** Called after the link is inserted; `asSource` when the writer chose "Use as a source". */
   onPick(note: LinkCompletionNote, asSource: boolean): void;
+  /** A `[[` menu opened or closed, so the host can read its notes only when asked. */
+  onOpenChange?(open: boolean): void;
 }): { extension: Extension; state: StateField<LinkState> } {
   const menuId = `page-link-${++nextMenuId}`;
   const state = StateField.define<LinkState>({
@@ -176,13 +179,14 @@ export function createLinkCompletion(options: {
   const matchesFor = (editorState: EditorState): LinkCompletionNote[] => {
     const menu = editorState.field(state).menu;
     const query = menu ? menuQuery(editorState, menu) : null;
-    return query === null ? [] : linkCompletionMatches(options.notes(), query);
+    return query === null ? [] : linkCompletionMatches(options.notes() ?? [], query);
   };
   const activeIndex = (menu: LinkMenu, count: number) => Math.min(menu.active, Math.max(0, count - 1));
   const close = (view: EditorView): boolean => {
     if (!view.state.field(state).menu) return false;
     view.dispatch({ effects: closeLinkCompletion.of(null) });
-    return true;
+    // A menu still waiting for its notes is not on screen, so the key goes on.
+    return options.notes() !== null;
   };
   /** Inserts the active row, or `clicked` when a row was clicked (by id, so a refreshed list cannot swap it). */
   const accept = (view: EditorView, asSource: boolean, clicked?: LinkCompletionNote): boolean => {
@@ -296,7 +300,7 @@ export function createLinkCompletion(options: {
     update();
     return { dom, update };
   };
-  const tooltip = (value: LinkState): Tooltip | null => value.menu ? {
+  const tooltip = (value: LinkState): Tooltip | null => value.menu && options.notes() !== null ? {
     pos: value.menu.from,
     above: false,
     create: createTooltip,
@@ -309,7 +313,7 @@ export function createLinkCompletion(options: {
       tooltips({ parent: document.body, position: "fixed", tooltipSpace: () => ({ left: 8, right: document.documentElement.clientWidth - 8, top: 60, bottom: window.innerHeight - 8 }) }),
       EditorView.contentAttributes.compute([state], (editorState): Record<string, string> => {
         const menu = editorState.field(state).menu;
-        if (!menu) return {};
+        if (!menu || options.notes() === null) return {};
         const count = matchesFor(editorState).length;
         return {
           "aria-autocomplete": "list",
@@ -327,6 +331,10 @@ export function createLinkCompletion(options: {
         { key: "Tab", run: (view) => !options.blocked(view) && close(view) },
       ])),
       EditorView.domEventHandlers({ blur: (_event, view) => { close(view); return false; } }),
+      EditorView.updateListener.of((update) => {
+        const open = update.state.field(state).menu !== null;
+        if (open !== (update.startState.field(state).menu !== null)) options.onOpenChange?.(open);
+      }),
       EditorView.theme({
         ".cm-link-menu": { padding: "4px", border: "1px solid var(--mem-border)", borderRadius: "var(--mem-radius-md)", backgroundColor: "var(--mem-detail-surface)", color: "var(--mem-text)", boxShadow: "0 6px 24px rgba(0,0,0,0.12)", width: "320px", maxWidth: "calc(100vw - 16px)", maxHeight: "min(320px, calc(100vh - 76px))", overflowY: "auto", fontFamily: "var(--mem-font-body, system-ui, sans-serif)", fontSize: "var(--mem-text-sm)", zIndex: "1200" },
         ".cm-link-option": { display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px", minHeight: "32px", padding: "4px 6px 4px 10px", borderRadius: "var(--mem-radius-sm)", cursor: "pointer" },

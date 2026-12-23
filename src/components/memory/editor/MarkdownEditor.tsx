@@ -110,8 +110,11 @@ export interface MarkdownEditorProps {
   onWikiPageActivate?(pageId: string, anchor: HTMLAnchorElement): void;
   onWikiLinkPreview?(pageId: string, anchor: HTMLAnchorElement, keyboard: boolean): void;
   onWikiLinkPreviewLeave?(): void;
-  /** Notes offered after typing `[[`. Leave unset to turn the menu off. */
-  linkNotes?: readonly LinkCompletionNote[];
+  /** Notes offered after typing `[[`. Leave unset to turn the menu off; null
+   *  while they are still being read, so the menu waits for them. */
+  linkNotes?: readonly LinkCompletionNote[] | null;
+  /** The `[[` menu opened or closed. */
+  onLinkMenuChange?(open: boolean): void;
   onLinkPick?(note: LinkCompletionNote, asSource: boolean): void;
   /** Links saved as this page's sources; they show their site's icon. */
   sourceLinks?: ReadonlyMap<string, SourceLinkInfo>;
