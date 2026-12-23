@@ -657,12 +657,12 @@ pub(super) async fn follow_renamed_source_on(
         return Ok(());
     };
     // With no citations the capture saves nothing, and the last one saved is
-    // about another source: that one stays.
-    if saved
-        .impacts
-        .last()
-        .is_some_and(|impact| impact.source_ids.iter().any(|id| id == old_id))
-    {
+    // from an earlier change: that one stays. The page already has the
+    // revision this rename gave it.
+    if saved.impacts.last().is_some_and(|impact| {
+        impact.source_revision == page.source_revision
+            && impact.source_ids.iter().any(|id| id == old_id)
+    }) {
         saved.impacts.pop();
         saved.affected_locators = std::mem::take(&mut saved.affected_before);
     }
