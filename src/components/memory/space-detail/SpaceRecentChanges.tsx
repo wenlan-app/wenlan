@@ -19,9 +19,7 @@ import { relativeMs } from "../page/format";
 import { lifecycleActorName } from "../page/historyItems";
 import { sharedWriter } from "../sharing/sharing";
 import { teamAiWriter, WENLAN_WRITERS as WENLAN, writerAgentName } from "../sharing/teamPeople";
-import { resolveWriter } from "../sharing/writer";
 import { useTeamAccess } from "../../../web/teamAccess";
-import { newSidebarShown } from "../../../web/team";
 import "./space-recent-changes.css";
 
 const SHOWN = 5;
@@ -35,17 +33,9 @@ const PERSON = new Set(["manual_edit", "fs_edit", "human", "own_device", "person
 export function changeWho(editedBy: string | null | undefined, shares: readonly SharedStatus[] | undefined, t: TFunction, agent?: string | null): string {
   const member = sharedWriter(editedBy, shares, t);
   if (member) return member;
-  // With the new sidebar shown, the page line's resolver says whose a change is: another member's, or their AI tool's, is never yours.
-  if (newSidebarShown()) {
-    const writer = resolveWriter({ edited_by: editedBy, agent }, { shares, t });
-    if (writer.kind === "teammate" || (writer.kind === "tool" && writer.id.startsWith("shared_ai:"))) return writer.name;
-    if (writer.kind === "wenlan") return t("team.changes.wenlan");
-  }
   // A member's AI tool connected through the team server names its member.
   const tool = editedBy === "agent_refresh" && agent?.includes("@team.") ? writerAgentName(t, agent) : null;
   if (tool) return tool;
-  // With the new sidebar shown, Wenlan's own jobs (any `wenlan-*` name) read as Wenlan, never as your AI tool.
-  if (newSidebarShown() && agent?.trim().startsWith("wenlan-")) return t("team.changes.wenlan");
   // In a member's browser, any other AI change is the owner's AI tool.
   const ai = teamAiWriter(t, editedBy, agent);
   if (ai) return ai;

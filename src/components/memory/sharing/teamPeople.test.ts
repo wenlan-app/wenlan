@@ -3,8 +3,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { i18n } from "../../../i18n";
 import { changeWho } from "../space-detail/SpaceRecentChanges";
 import { historyItemLabel } from "../page/historyItems";
-import type { PageHistoryItem, SharedStatus } from "../../../lib/tauri";
-import { setExperiment } from "../../../lib/experiments";
+import type { PageHistoryItem } from "../../../lib/tauri";
 import { setTeamPeople, teamWriter, writerAgentName } from "./teamPeople";
 
 const t = i18n.t.bind(i18n);
@@ -20,9 +19,6 @@ beforeEach(async () => {
 afterEach(() => setTeamPeople(null));
 
 describe("names in a team member's browser", () => {
-  // A team member's browser never shows the new sidebar.
-  beforeEach(() => setExperiment("new-sidebar", false));
-
   it("names the owner's own edits, each member's, and the member's own as theirs", () => {
     expect(teamWriter("manual_edit", t)).toBe("Lin");
     expect(teamWriter("person_create", t)).toBe("Lin");
@@ -80,38 +76,5 @@ describe("names in a team member's browser", () => {
     expect(teamWriter("manual_edit", t)).toBeNull();
     expect(changeWho("manual_edit", undefined, t)).toBe("You");
     expect(changeWho("agent_refresh", undefined, t, "claude-code")).toBe("Your AI tool");
-  });
-});
-
-describe("an AI tool's name outside a member's browser with the new sidebar on", () => {
-  beforeEach(() => { setTeamPeople(null); setExperiment("new-sidebar", true); });
-  afterEach(() => setExperiment("new-sidebar", false));
-
-  it("never reads a tool that calls itself you as you, a teammate's included", () => {
-    expect(writerAgentName(t, "you")).toBeNull();
-    expect(writerAgentName(t, "You@team.ben2")).toBeNull();
-    expect(historyItemLabel(t, { kind: "ai_edit", at: 1, version: 2, edited_by: "agent_refresh", agent: "you@team.ben2" } as PageHistoryItem)).not.toMatch(/\bYou\b/);
-    expect(writerAgentName(t, "claude-code")).toBe("Claude Code");
-  });
-
-  it("never names a change by an id: a bare number, a uuid or a hex run", () => {
-    for (const id of ["123456", "3f2b9c1e-8a4d-4f0e-9b7a-2c6d5e4f3a21", "9f8e7d6c5b4a"]) {
-      for (const agent of [id, `tool:${id}`]) {
-        for (const editedBy of ["agent_refresh", "agent_create", "person_asked", "rule_save"]) {
-          expect(historyItemLabel(t, { kind: "ai_edit", at: 1, version: 2, edited_by: editedBy, agent } as PageHistoryItem), `${editedBy} ${agent}`).not.toContain(id.slice(0, 6));
-        }
-        expect(historyItemLabel(t, { kind: "ai_edit", at: 1, version: 2, edited_by: "agent_refresh", agent } as PageHistoryItem), agent).toBe("Updated by an agent");
-      }
-    }
-  });
-
-  it("never shows the id in a team address, in recent changes or a change's title", () => {
-    const shares = [{ member_id: "me", members: [{ id: "me", name: "Dee" }] }] as unknown as SharedStatus[];
-    for (const editedBy of ["agent_refresh", "agent_create", "person_asked"]) {
-      for (const [agent, name] of [["123456@team.ben", "a teammate's AI tool"], ["123456@team.me", "Your AI tool"]]) {
-        const title = historyItemLabel(t, { kind: "ai_edit", at: 1, version: 2, edited_by: editedBy, agent } as PageHistoryItem, shares);
-        expect([changeWho(editedBy, shares, t, agent), title], `${editedBy} ${agent}`).toEqual([name, name]);
-      }
-    }
   });
 });

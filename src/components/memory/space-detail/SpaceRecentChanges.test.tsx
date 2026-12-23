@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("../../../lib/tauri", async (original) => ({
   ...(await original<typeof import("../../../lib/tauri")>()),
@@ -14,7 +14,6 @@ import { getPageRevisions, listRecentChanges, updatePage, type SharedStatus } fr
 import { i18n } from "../../../i18n";
 import { SpaceRecentChanges, changeWho } from "./SpaceRecentChanges";
 import { TeamAccessProvider, teamAccessFor } from "../../../web/teamAccess";
-import { setExperiment } from "../../../lib/experiments";
 
 const shares = [{
   kind: "space", target: "Product", folder: "", host: "https://team.example.com", read_only: false, hosted: false,
@@ -48,8 +47,6 @@ beforeEach(async () => {
 });
 
 describe("recent changes on a shared Space", () => {
-  beforeEach(() => setExperiment("new-sidebar", false));
-
   it("fails quiet without retries for a migrated hosted-only member", async () => {
     vi.mocked(listRecentChanges).mockRejectedValue(new Error("409"));
     const client = new QueryClient({ defaultOptions: { queries: { retry: 2, retryDelay: 0 } } });
@@ -130,40 +127,5 @@ describe("recent changes on a shared Space", () => {
     const { container } = renderChanges();
     await waitFor(() => expect(listRecentChanges).toHaveBeenCalled());
     expect(container).toBeEmptyDOMElement();
-  });
-});
-
-describe("recent changes on a shared Space with the new sidebar on", () => {
-  beforeEach(() => setExperiment("new-sidebar", true));
-  afterEach(() => setExperiment("new-sidebar", false));
-
-  it("names a member and their AI tool as with the new sidebar off", async () => {
-    renderChanges();
-    expect(await screen.findByText("Amy changed Roadmap")).toBeInTheDocument();
-    expect(screen.getByText("Bo's AI tool added Pricing")).toBeInTheDocument();
-    expect(screen.getByText("You changed Notes")).toBeInTheDocument();
-  });
-
-  it("calls a tool yours only when it is, whatever another member's team address says", () => {
-    const t = i18n.getFixedT("en");
-    for (const editedBy of ["agent_create", "agent_refresh", "person_asked"]) {
-      expect(changeWho(editedBy, shares, t, "you@team.ben"), editedBy).toBe("a teammate's AI tool");
-    }
-    expect(changeWho("ai:codex@team.bo", shares, t)).toBe("a teammate's AI tool");
-    expect(changeWho("agent_refresh", shares, t, "you@team.me")).toBe("Your AI tool");
-    expect(changeWho("agent_refresh", shares, t, "codex")).toBe("Your AI tool");
-    // A member's change is not yours while the member list is still loading.
-    expect(changeWho("shared_ai:bo", undefined, t)).toBe("a teammate's AI tool");
-    expect(changeWho("shared_person:amy", undefined, t)).toBe("a teammate");
-    expect(changeWho("create", shares, t)).toBe("Wenlan");
-  });
-
-  it("reads Wenlan's own jobs as Wenlan, never as your AI tool", () => {
-    for (const agent of ["wenlan-skills", "wenlan-setup", "wenlan-anything"]) {
-      for (const editedBy of ["agent_create", "agent_refresh"]) {
-        expect(changeWho(editedBy, shares, i18n.t.bind(i18n), agent), `${editedBy}/${agent}`).toBe("Wenlan");
-      }
-    }
-    expect(changeWho("migration_87", shares, i18n.t.bind(i18n), "wenlan-skills")).toBe("Wenlan");
   });
 });
