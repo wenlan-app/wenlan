@@ -2923,6 +2923,39 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn an_emptied_file_no_longer_answers_with_its_old_text() {
+        let _lock = crate::TEST_DATA_DIR_LOCK
+            .get_or_init(|| tokio::sync::Mutex::new(()))
+            .lock()
+            .await;
+        let _env = DataDirGuard::new();
+        let source_root = tempfile::tempdir().unwrap();
+        let path = source_root.path().join("plan.txt");
+        let text = "The harbour plan that was wiped from this file afterwards.";
+        let source_id = "directory-notes".to_string();
+        register_directory_source(&source_id, source_root.path());
+        let (db, _db_dir) = new_test_db().await;
+        let state = Arc::new(RwLock::new(ServerState {
+            db: Some(db.clone()),
+            ..ServerState::default()
+        }));
+        let doc = format!("{source_id}::{}", path.display());
+        let page_id =
+            wenlan_core::document_enrichment::source_page_id(&source_id, &path.to_string_lossy());
+
+        for (content, kept) in [(text, true), ("", false)] {
+            std::fs::write(&path, content).unwrap();
+            let _ = handle_sync_source(State(state.clone()), Path(source_id.clone()))
+                .await
+                .unwrap();
+            let passages = db.get_memories_by_source_id("memory", &doc).await.unwrap();
+            assert_eq!(!passages.is_empty(), kept);
+            let page = db.get_page(&page_id).await.unwrap().unwrap();
+            assert_eq!(page.content.contains(text), kept);
+        }
+    }
+
+    #[tokio::test]
     async fn rename_optimization_consumes_each_vanished_hash_only_once() {
         let _lock = crate::TEST_DATA_DIR_LOCK
             .get_or_init(|| tokio::sync::Mutex::new(()))
