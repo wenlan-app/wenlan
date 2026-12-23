@@ -209,6 +209,7 @@ export function usePageDraftAutosave({
             }
             pendingDiscardRef.current = null;
             draftIdRef.current = null;
+            goneRef.current = false;
             clientDraftIdRef.current = newClientDraftId();
             versionRef.current = null;
             persistedRef.current = pendingDiscard.snapshot;
