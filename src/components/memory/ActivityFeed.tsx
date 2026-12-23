@@ -1078,7 +1078,9 @@ function ActivityEntry({
                 color: "var(--mem-text-tertiary)",
               }}
             >
-              {item.detail}
+              {item.detail === "forgotten on another computer"
+                ? t("activity.forgottenElsewhere")
+                : item.detail}
             </span>
           )}
       </div>

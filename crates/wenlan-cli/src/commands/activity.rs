@@ -535,8 +535,14 @@ pub(super) const WENLAN_WORKERS: &[&str] = &[
 /// The tool as the person knows it.
 pub(super) fn tool_name(agent: Option<&str>, tools: &HashMap<String, String>) -> String {
     let agent = agent.unwrap_or_default().trim().to_lowercase();
-    if agent.starts_with("shared_person:") {
-        return "a team member".into();
+    // A teammate's change, spelled `shared_person:<id>` or `shared-person:<id>`
+    // (and `shared_ai:` for their AI tool); the id is not shown.
+    let spelled = agent.replace('-', "_");
+    if spelled.starts_with("shared_person:") {
+        return "a teammate".into();
+    }
+    if spelled.starts_with("shared_ai:") {
+        return "a teammate's AI tool".into();
     }
     let slug = without_session(&agent);
     match slug {
@@ -718,6 +724,25 @@ mod tests {
         );
         for person in ["person", "own_device", "own-device", "manual-edit"] {
             assert_eq!(super::tool_name(Some(person), &tools), "you", "{person}");
+        }
+    }
+
+    #[test]
+    fn a_teammate_reads_as_a_teammate() {
+        let tools = std::collections::HashMap::new();
+        for person in ["shared_person:m_amy", "shared-person:m-amy"] {
+            assert_eq!(
+                super::tool_name(Some(person), &tools),
+                "a teammate",
+                "{person}"
+            );
+        }
+        for ai in ["shared_ai:m_amy", "shared-ai:m-amy"] {
+            assert_eq!(
+                super::tool_name(Some(ai), &tools),
+                "a teammate's AI tool",
+                "{ai}"
+            );
         }
     }
 

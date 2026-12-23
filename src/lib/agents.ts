@@ -182,6 +182,11 @@ export function resolveAgentDisplayName(
     return i18n.t("team.changes.wenlan");
   }
 
+  // A teammate's change, `shared_person:<id>` or `shared-person:<id>` (and
+  // `shared_ai:` / `shared-ai:` for their AI tool): the id is not shown.
+  const teammate = /^shared[_-](person|ai):/.exec(normalized)?.[1];
+  if (teammate) return i18n.t(teammate === "ai" ? "activity.teammateAi" : "activity.teammate");
+
   // 2. Built-in registry.
   const known = KNOWN_CLIENT_NAMES[normalized];
   if (known) return known.display;
