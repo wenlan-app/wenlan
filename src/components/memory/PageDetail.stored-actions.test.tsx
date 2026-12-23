@@ -127,7 +127,7 @@ describe("PageDetail stored actions in seamless editing", () => {
   await user.click(screen.getByRole('button',{name:i18n.t('pageInspector.info')}));
   return screen.getByRole('button',{name:i18n.t('pageDetail.markPageReviewed')});
  }
- it('archived arrival while the asynchronous editor opener waits cannot open its stale active source', async () => {
+ it('a page archived while the daemon is still being checked can no longer be typed in or saved', async () => {
   let finish!: (version: string) => void;
   tauriMocks.getDaemonVersion.mockReturnValueOnce(new Promise<string>(resolve => { finish = resolve; }));
   const {client}=renderWithQuery(<PageDetail pageId="page-1" onBack={vi.fn()} onMemoryClick={vi.fn()} initialMode="edit"/>);
@@ -136,8 +136,8 @@ describe("PageDetail stored actions in seamless editing", () => {
   act(()=>client.setQueryData(['page','page-1'],current));
   await waitFor(()=>expect(screen.getByText(i18n.t('pages.archive.readOnly'))).toBeVisible());
   await act(async()=>finish('0.14.1'));
-  expect(document.querySelector('.page-editor-stack')).toBeNull();
-  expect(screen.queryByRole('textbox',{name:'Page editor'})).toBeNull();
+  expect(document.querySelector('.page-editor-stack [contenteditable="true"]')).toBeNull();
+  await waitFor(()=>expect(document.querySelector('.page-editor-stack, [data-testid=page-document-reading]')).toHaveTextContent('memory'));
   expect(tauriMocks.updatePage).not.toHaveBeenCalled();
  });
  it('archived background arrival locks a clean mounted editor and restore uses the new version',async()=>{

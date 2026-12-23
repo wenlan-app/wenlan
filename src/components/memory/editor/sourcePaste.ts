@@ -64,25 +64,6 @@ export const sourceLinkUrls = StateField.define<ReadonlyMap<string, SourceLinkIn
   },
 });
 
-/** A link that just took its title. It reads as a link while the caret stays
- *  beside it, instead of opening into Markdown at once. */
-const setFreshLink = StateEffect.define<{ from: number; to: number } | null>();
-const freshLink = StateField.define<{ from: number; to: number } | null>({
-  create: () => null,
-  update(value, transaction) {
-    for (const effect of transaction.effects) if (effect.is(setFreshLink)) return effect.value;
-    if (!value) return value;
-    const from = transaction.changes.mapPos(value.from, 1);
-    const to = transaction.changes.mapPos(value.to, -1);
-    if (from >= to) return null;
-    const head = transaction.state.selection.main.head;
-    const doc = transaction.state.doc;
-    // Into the link, or off its line: from then on it opens like any link.
-    if ((head > from && head < to) || doc.lineAt(head).number !== doc.lineAt(from).number) return null;
-    return from === value.from && to === value.to ? value : { from, to };
-  },
-});
-
 /** The source a link points at, also when only its tracking parameters,
  *  fragment or trailing slash differ. */
 export function sourceLinkInfo(links: ReadonlyMap<string, SourceLinkInfo> | undefined, url: string): SourceLinkInfo | undefined {
@@ -158,12 +139,6 @@ function linkPlace(view: EditorView, from: number | (() => number), canPreview: 
     setPreview: (on) => setSourceLinkPreview(view, at(), on),
     resized: () => view.requestMeasure(),
   };
-}
-
-/** Whether the link at `from`..`to` just took its title and stays closed. */
-export function sourceLinkIsFresh(state: EditorState, from: number, to: number): boolean {
-  const fresh = state.field(freshLink, false);
-  return Boolean(fresh && fresh.from === from && fresh.to === to);
 }
 
 export const sourceIconMount = Facet.define<SourceIconMount, SourceIconMount | null>({
@@ -388,7 +363,7 @@ function save(view: EditorView, id: number): void {
         const to = current.from + markdown.length;
         view.dispatch({
           changes: { from: current.from, to: current.to, insert: markdown },
-          effects: [setPrompt.of(next && { ...next, to }), setFreshLink.of({ from: current.from, to })],
+          effects: setPrompt.of(next && { ...next, to }),
           annotations: ownChange.of(true),
           userEvent: "input.paste",
         });
@@ -599,7 +574,6 @@ export function sourcePaste(options: SourcePasteOptions): Extension {
   return [
     promptOptions.of(options),
     promptState,
-    freshLink,
     promptDecorations(),
     removeWithLink,
     theme,
@@ -634,7 +608,6 @@ export function sourcePaste(options: SourcePasteOptions): Extension {
           view.dispatch({
             changes: { from, to, insert: markdown },
             selection: { anchor: from + markdown.length },
-            effects: setFreshLink.of({ from, to: from + markdown.length }),
             userEvent: "input.paste",
             scrollIntoView: true,
           });
@@ -649,10 +622,7 @@ export function sourcePaste(options: SourcePasteOptions): Extension {
         view.dispatch({
           changes: { from, to, insert },
           selection: { anchor: end },
-          effects: [
-            setPrompt.of({ id, from, to: end, url, label, phase: "saving" }),
-            ...(label ? [setFreshLink.of({ from, to: end })] : []),
-          ],
+          effects: setPrompt.of({ id, from, to: end, url, label, phase: "saving" }),
           userEvent: "input.paste",
           scrollIntoView: true,
         });

@@ -7,8 +7,8 @@ import { Decoration, type DecorationSet, EditorView, WidgetType } from "@codemir
  * Tables and code blocks read as a table and a block of code, not as their
  * Markdown. A table shows its rows and columns; a code block keeps its lines
  * as written and scrolls sideways instead of wrapping, so a text diagram
- * stays drawn. Clicking either one, or moving the caret into it, shows its
- * Markdown to edit, as the other Markdown constructs do.
+ * stays drawn. With the caret in it, a table shows its Markdown and a code
+ * block becomes editable lines in the same box.
  */
 
 const focusChanged = StateEffect.define<boolean>();
@@ -202,7 +202,11 @@ class CodeWidget extends WidgetType {
     const code = document.createElement("code");
     code.textContent = this.block.code;
     pre.appendChild(code);
-    pre.addEventListener("click", (event) => revealBlock(view, pre, event));
+    pre.addEventListener("click", (event) => {
+      // The caret goes to the character clicked, in the same box.
+      const line = view.state.doc.lineAt(view.posAtDOM(pre));
+      revealBlock(view, pre, event, line.to + 1 + clickedOffset(code, event));
+    });
     return pre;
   }
 
@@ -212,20 +216,36 @@ class CodeWidget extends WidgetType {
 }
 
 /** Moves the caret into the block, which shows its Markdown to edit. */
-function revealBlock(view: EditorView, dom: HTMLElement, event: MouseEvent): void {
+function revealBlock(view: EditorView, dom: HTMLElement, event: MouseEvent, caret?: number): void {
   if (event.button !== 0) return;
   // Selecting text in the block to copy it is not a request to edit.
   const selection = dom.ownerDocument.getSelection();
   if (selection && !selection.isCollapsed && dom.contains(selection.anchorNode)) return;
   const pos = view.posAtDOM(dom);
   const line = view.state.doc.lineAt(Math.min(pos, view.state.doc.length));
-  view.dispatch({ selection: { anchor: line.from } });
+  view.dispatch({ selection: { anchor: Math.min(caret ?? line.from, view.state.doc.length) } });
   view.focus();
+}
+
+/** How far into the element's text a click landed. */
+function clickedOffset(element: HTMLElement, event: MouseEvent): number {
+  const document = element.ownerDocument;
+  const text = element.textContent ?? "";
+  // WebKit has only the older name.
+  const position = document.caretPositionFromPoint?.(event.clientX, event.clientY);
+  const range = position ? null : document.caretRangeFromPoint?.(event.clientX, event.clientY);
+  const node = position?.offsetNode ?? range?.startContainer;
+  if (!node || !element.contains(node)) return event.clientY > element.getBoundingClientRect().bottom ? text.length : 0;
+  return node.nodeType === Node.TEXT_NODE ? position?.offset ?? range!.startOffset : 0;
 }
 
 function blockIsRevealed(state: EditorState, block: MarkdownBlock): boolean {
   if (!state.field(editorFocused)) return false;
-  return state.selection.ranges.some((range) => range.from <= block.to && range.to >= block.from);
+  // Selecting across the block, or the whole page, leaves it drawn. An end of
+  // the selection in it opens it: beside a drawn block, the browser cannot
+  // place that end, and the first letter typed over the selection gets lost.
+  const holds = (pos: number) => pos >= block.from && pos <= block.to;
+  return state.selection.ranges.some((range) => holds(range.from) || holds(range.to));
 }
 
 function buildBlocks(state: EditorState): DecorationSet {
@@ -323,7 +343,7 @@ const markdownBlockTheme = EditorView.theme({
   },
   ".cm-md-code": {
     boxSizing: "border-box",
-    margin: "0.35rem 0 0.6rem",
+    margin: "5px 0 9px",
     padding: "0.6rem 0.75rem",
     overflowX: "auto",
     whiteSpace: "pre",
@@ -333,6 +353,10 @@ const markdownBlockTheme = EditorView.theme({
     backgroundColor: "var(--mem-hover)",
     borderRadius: "var(--mem-radius-sm)",
     cursor: "text",
+  },
+  ".cm-md-code code": {
+    display: "block",
+    font: "inherit",
   },
 });
 

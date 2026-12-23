@@ -2357,7 +2357,6 @@ const en = {
         bulletList: "Bulleted list",
         numberedList: "Numbered list",
       },
-      checking: "Checking editor compatibility…",
       upgradeRequired:
         "Page editing requires stable Wenlan daemon {{floor}} or later. Running version: {{version}}.",
       unavailableVersion: "unavailable",
@@ -7100,7 +7099,6 @@ const zhHans = {
         bulletList: "项目符号列表",
         numberedList: "编号列表",
       },
-      checking: "正在检查编辑器兼容性…",
       upgradeRequired:
         "页面编辑需要稳定版文澜 daemon {{floor}} 或更高版本。当前版本：{{version}}。",
       unavailableVersion: "无法取得",
@@ -11801,7 +11799,6 @@ const zhHant = {
         bulletList: "項目符號清單",
         numberedList: "編號清單",
       },
-      checking: "正在檢查編輯器相容性…",
       upgradeRequired:
         "頁面編輯需要穩定版文瀾 daemon {{floor}} 或更新版本。目前版本：{{version}}。",
       unavailableVersion: "無法取得",

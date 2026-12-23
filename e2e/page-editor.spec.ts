@@ -209,7 +209,7 @@ test("opens an ordinary page directly in one editable writing view", async ({ pa
   await editor.locator(".cm-line").last().click();
   await expect(heading).toHaveText(PAGE_TITLE);
   await heading.click();
-  await expect(heading).toHaveText("# Browser editor fixture");
+  await expect(heading).toHaveText(PAGE_TITLE);
 
   // Opening, focusing and moving the caret are not edits.
   await page.waitForTimeout(QUIET_WINDOW_MS);

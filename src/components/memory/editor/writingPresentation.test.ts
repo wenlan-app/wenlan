@@ -125,7 +125,7 @@ describe("writingPresentation", () => {
     }
   });
 
-  it("shows an inline file path as its file name, with the whole path on hover, until the caret reaches it", () => {
+  it("shows an inline file path as its file name, with the whole path on hover, until the arrow keys reach it", () => {
     const source = "The runbook is `~/.wenlan/specs/run.md` here and `code` stays.";
     const view = makeView(source, { selection: EditorSelection.single(0), focused: true });
     const chip = view.contentDOM.querySelector(".cm-writing-file-path");
@@ -134,7 +134,9 @@ describe("writingPresentation", () => {
     expect(view.contentDOM.textContent).not.toContain("~/.wenlan");
     expect(view.contentDOM.querySelector(".cm-writing-inline-code")?.textContent).toContain("code");
 
-    view.dispatch({ selection: EditorSelection.single(source.indexOf("run.md")) });
+    view.dispatch({ selection: EditorSelection.single(source.indexOf("`~")), userEvent: "select.pointer" });
+    expect(view.contentDOM.querySelector(".cm-writing-file-path")).not.toBeNull();
+    view.dispatch({ selection: EditorSelection.single(source.indexOf("`~")), userEvent: "select" });
     expect(view.contentDOM.querySelector(".cm-writing-file-path")).toBeNull();
     expect(view.contentDOM.textContent).toContain("~/.wenlan/specs/run.md");
     expect(view.state.doc.toString()).toBe(source);
@@ -312,74 +314,44 @@ describe("writingPresentation", () => {
     expect(view.state.doc.toString()).toBe(source);
   });
 
-  it("reveals every construct on the active line and restores concealment without a document update", async () => {
-    const source = "# Heading\n\n**bold** and *italic*\naway";
+  it("keeps marks hidden for a click, a selection and a caret mid-word", async () => {
+    const source = "# Heading\n\n> quoted\n\n**bold** and *italic* [link](https://example.com)\naway";
     const onDocumentUpdate = vi.fn();
-    const view = makeView(source, {
-      selection: EditorSelection.single(source.length),
-      onDocumentUpdate,
-    });
-    const initial = concealedDecorationRanges(view);
-    const inlineLine = source.indexOf("bold") + 2;
+    const view = makeView(source, { selection: EditorSelection.single(source.length), onDocumentUpdate });
     await settleFocusChange();
+    const initial = concealedDecorationRanges(view);
+    expect(initial).toHaveLength(8);
 
-    view.dispatch({ selection: EditorSelection.single(inlineLine) });
-
-    expect(concealedDecorationRanges(view)).toEqual([{ from: 0, to: 2 }]);
-    expect(view.contentDOM.textContent).toContain("**bold** and *italic*");
-    expect(view.state.doc.toString()).toBe(source);
-    expect(onDocumentUpdate).not.toHaveBeenCalled();
-
-    view.dispatch({ selection: EditorSelection.single(source.length) });
-
+    for (const text of ["Heading", "quoted", "bold", "italic", "link"]) {
+      const at = source.indexOf(text);
+      for (const userEvent of ["select.pointer", "select"]) {
+        view.dispatch({ selection: EditorSelection.single(at + 2), userEvent });
+        expect(concealedDecorationRanges(view)).toEqual(initial);
+      }
+    }
+    view.dispatch({ selection: EditorSelection.single(0, source.length), userEvent: "select" });
     expect(concealedDecorationRanges(view)).toEqual(initial);
     expect(view.state.doc.toString()).toBe(source);
     expect(onDocumentUpdate).not.toHaveBeenCalled();
   });
 
-  it("reveals complete constructs intersected by a selection", async () => {
-    const source = "# Heading\n\n**bold** and *italic*\naway";
-    const view = makeView(source, {
-      selection: EditorSelection.single(source.length),
-    });
+  it("shows only the marks of the element the arrow keys walk up to, while focused", async () => {
+    const source = "**bold** and *italic*\naway";
+    const view = makeView(source, { selection: EditorSelection.single(source.length) });
     await settleFocusChange();
+    const initial = concealedDecorationRanges(view);
 
-    view.dispatch({
-      selection: EditorSelection.single(
-        source.indexOf("Heading"),
-        source.indexOf("italic") + 3,
-      ),
-    });
+    view.dispatch({ selection: EditorSelection.single(8), userEvent: "select" });
+    expect(view.contentDOM.querySelector(".cm-line")?.textContent).toBe("**bold** and italic");
+    view.dispatch({ selection: EditorSelection.single(4), userEvent: "select" });
+    expect(view.contentDOM.querySelector(".cm-line")?.textContent).toBe("**bold** and italic");
+    view.dispatch({ selection: EditorSelection.single(10), userEvent: "select" });
+    expect(concealedDecorationRanges(view)).toEqual(initial);
 
-    expect(concealedDecorationRanges(view)).toEqual([]);
-    expect(view.state.doc.toString()).toBe(source);
-  });
-
-  it("reveals selected source only while the editor content is focused", async () => {
-    const source = "# Heading\n\n> quoted\n\n[link](https://example.com)\naway";
-    const selection = EditorSelection.single(0, source.indexOf("\naway"));
-    const onDocumentUpdate = vi.fn();
-    const view = makeView(source, { selection, focused: false, onDocumentUpdate });
-    const originalSelection = view.state.selection;
-    const originalRanges = concealedDecorationRanges(view);
-
-    expect(originalRanges).not.toEqual([]);
-
-    view.focus();
-    await settleFocusChange();
-
-    expect(concealedDecorationRanges(view)).toEqual([]);
-    expect(view.state.doc.toString()).toBe(source);
-    expect(view.state.selection.eq(originalSelection)).toBe(true);
-    expect(onDocumentUpdate).not.toHaveBeenCalled();
-
+    view.dispatch({ selection: EditorSelection.single(8), userEvent: "select" });
     view.contentDOM.blur();
     await settleFocusChange();
-
-    expect(concealedDecorationRanges(view)).toEqual(originalRanges);
-    expect(view.state.doc.toString()).toBe(source);
-    expect(view.state.selection.eq(originalSelection)).toBe(true);
-    expect(onDocumentUpdate).not.toHaveBeenCalled();
+    expect(concealedDecorationRanges(view)).toEqual(initial);
   });
 
   it("keeps the bullet, number and checkbox on the line being typed, as Obsidian does", async () => {
@@ -399,41 +371,6 @@ describe("writingPresentation", () => {
     }
   });
 
-  it("shows a marker's source only when a selection covers it", async () => {
-    const source = "- item\naway";
-    const view = makeView(source, { selection: EditorSelection.single(0, 4) });
-    await settleFocusChange();
-    expect(concealedDecorationRanges(view)).toEqual([]);
-    expect(view.state.doc.toString()).toBe(source);
-  });
-
-  it("reveals the active quoted line without exposing neighboring Markdown", async () => {
-    const source = [
-      "> first",
-      "> second",
-      "",
-      "- bullet",
-      "",
-      "[link](target)",
-      "away",
-    ].join("\n");
-    const secondQuote = source.indexOf("> second");
-    const bullet = source.indexOf("- bullet");
-    const link = source.indexOf("[link](target)");
-    const view = makeView(source, {
-      selection: EditorSelection.single(secondQuote + 4),
-    });
-    await settleFocusChange();
-
-    expect(concealedDecorationRanges(view)).toEqual([
-      { from: 0, to: 2 },
-      { from: bullet, to: bullet + 2 },
-      { from: link, to: link + 1 },
-      { from: link + 5, to: link + "[link](target)".length },
-    ]);
-    expect(view.state.doc.toString()).toBe(source);
-  });
-
   it("presents every line of a multi-line blockquote", () => {
     const source = "> first\n> second\n\naway";
     const secondQuote = source.indexOf("> second");
@@ -449,7 +386,7 @@ describe("writingPresentation", () => {
     expect(view.state.doc.toString()).toBe(source);
   });
 
-  it("reveals all source during composition and restores it without changing document or selection", () => {
+  it("keeps every mark hidden during composition without changing document or selection", () => {
     const source = "**bold**\naway";
     const view = makeView(source, { selection: EditorSelection.single(source.length) });
     const selection = view.state.selection;
@@ -457,8 +394,8 @@ describe("writingPresentation", () => {
 
     view.dispatch({ effects: setWritingCompositionActive.of(true) });
 
-    expect(concealedDecorationRanges(view)).toEqual([]);
-    expect(view.contentDOM.textContent).toContain("**bold**");
+    expect(concealedDecorationRanges(view)).toEqual(beforeRanges);
+    expect(view.contentDOM.textContent).toContain("bold");
     expect(view.state.doc.toString()).toBe(source);
     expect(view.state.selection.eq(selection)).toBe(true);
 
@@ -675,20 +612,6 @@ describe("writingPresentation", () => {
     ]);
     expect(view.contentDOM.textContent).not.toContain("```ts");
     expect(view.contentDOM.querySelectorAll(".cm-writing-fenced-code")).toHaveLength(3);
-    expect(view.state.doc.toString()).toBe(source);
-  });
-
-  it("reveals fenced-code source when the caret is on its closing line", async () => {
-    const source = "```ts\nconst value = 1;\n```\naway";
-    const closingFence = source.lastIndexOf("```");
-    const view = makeView(source, {
-      selection: EditorSelection.single(closingFence + 1),
-    });
-    await settleFocusChange();
-
-    expect(concealedDecorationRanges(view)).toEqual([]);
-    expect(view.contentDOM.textContent).toContain("```ts");
-    expect(view.contentDOM.textContent).toContain("```");
     expect(view.state.doc.toString()).toBe(source);
   });
 
