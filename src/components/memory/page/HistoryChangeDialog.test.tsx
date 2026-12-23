@@ -168,36 +168,5 @@ describe("See what changed", () => {
     const text = await open(lines(), lines({ 6: "Line 6 stays as it was, and now says more." }));
     await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
     expect(scrollIntoView.mock.contexts[0]).toBe(text.querySelector("ins, del"));
-    expect(screen.queryByRole("button", { name: "Next change" })).toBeNull();
-  });
-
-  it("with several changes, Next change goes to the first mark of each changed line in turn and back to the first", async () => {
-    const text = await open(
-      lines(),
-      lines({ 3: "Line 3 stays as it was, and now says more, and more.", 9: "Line 9 stays as it was, and now says more." }),
-    );
-    // Each changed line is a struck word and its replacement: four marks, two changes.
-    const marks = Array.from(text.querySelectorAll("ins, del"));
-    expect(marks.map((mark) => mark.tagName)).toEqual(["DEL", "INS", "DEL", "INS"]);
-    const scrolledTo = () => scrollIntoView.mock.contexts[scrollIntoView.mock.contexts.length - 1];
-    expect(screen.getByText("Change 1 of 2")).toBeTruthy();
-    const next = screen.getByRole("button", { name: "Next change" });
-    await userEvent.click(next);
-    expect(screen.getByText("Change 2 of 2")).toBeTruthy();
-    expect(scrolledTo()).toBe(marks[2]);
-    await userEvent.click(next);
-    expect(screen.getByText("Change 1 of 2")).toBeTruthy();
-    expect(scrolledTo()).toBe(marks[0]);
-  });
-
-  it("two edits at opposite ends of a long text are two changes, each reached at its first mark", async () => {
-    const code = (changed: number[]) => Array.from({ length: 40 }, (_, i) => changed.includes(i) ? `line ${i} changed` : `line ${i}`).join("\n");
-    const text = await open(code([]), code([1, 38]));
-    await waitFor(() => expect(scrollIntoView).toHaveBeenCalled());
-    expect(screen.getByText("Change 1 of 2")).toBeTruthy();
-    await userEvent.click(screen.getByRole("button", { name: "Next change" }));
-    const marks = Array.from(text.querySelectorAll("ins, del"));
-    expect(scrollIntoView.mock.contexts[0]).toBe(marks[0]);
-    expect(scrollIntoView.mock.contexts[scrollIntoView.mock.contexts.length - 1]).toBe(marks[marks.length - 1]);
   });
 });

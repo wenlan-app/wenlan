@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-only
-import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useMemo, useRef, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
@@ -58,8 +58,6 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action }: H
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
   const textRef = useRef<HTMLDivElement>(null);
-  const [shown, setShown] = useState(0);
-  const [changeCount, setChangeCount] = useState(0);
   const textsQuery = useQuery({
     queryKey: ["page-revisions-text", pageId],
     queryFn: () => getPageRevisions(pageId, true),
@@ -82,22 +80,9 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action }: H
     [texts],
   );
 
-  // Each changed line once, at its first mark, in reading order: the places "Next change" goes to.
-  const changeMarks = () => {
-    const marks = Array.from(textRef.current?.querySelectorAll("ins, del") ?? []);
-    return marks.filter((mark, index) => {
-      if (index === 0) return true;
-      let between = "";
-      for (let node = marks[index - 1].nextSibling; node && node !== mark; node = node.nextSibling) between += node.textContent;
-      return between.includes("\n");
-    });
-  };
   // A long page opens at its first change, not at its top.
   useEffect(() => {
-    const marks = changeMarks();
-    setChangeCount(marks.length);
-    setShown(0);
-    marks[0]?.scrollIntoView?.({ block: "center" });
+    textRef.current?.querySelector("ins, del")?.scrollIntoView?.({ block: "center" });
   }, [texts]);
 
   let body;
@@ -155,14 +140,6 @@ export function HistoryChangeDialog({ pageId, item, onClose, shares, action }: H
         )}
         {body}
         <div className="basis-diff__actions">
-          {changeCount > 1 && <>
-            <span className="basis-diff__versions" style={{ alignSelf: "center" }}>{t("pageHistory.changeCount", { current: shown + 1, total: changeCount })}</span>
-            <Button variant="secondary" onClick={() => {
-              const next = (shown + 1) % changeCount;
-              setShown(next);
-              changeMarks()[next]?.scrollIntoView?.({ block: "center" });
-            }}>{t("pageHistory.nextChange")}</Button>
-          </>}
           {action}
           <Button variant="secondary" onClick={onClose}>{t("pageHistory.close")}</Button>
         </div>

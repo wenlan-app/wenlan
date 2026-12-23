@@ -70,6 +70,12 @@ describe("latestPageChange", () => {
     expect(latestPageChange(revisions([edit(3), codex], [], 3), t, undefined, 3)).toMatchObject({ item: { version: 3 }, name: "Claude Code" });
   });
 
+  it("counts your saves listed as one row from the first version it covers, so a page showing one of them is not credited to the tool before them", () => {
+    const history = [own(4, { first_version: 3 }), edit(2, { agent: "codex" })];
+    expect(latestPageChange(revisions(history, [], 4), t, undefined, 3)).toBeNull();
+    expect(latestPageChange(revisions(history, [], 4), t, undefined, 2)).toMatchObject({ item: { version: 2 }, name: "ChatGPT / Codex" });
+  });
+
   it("takes the writer of a history seed from its version's changelog entry, else shows nothing", () => {
     const seed = edit(1, { edited_by: "migration_87", agent: null });
     const entry = { version: 1, at: 1010, edited_by: "agent_refresh", agent: "codex" };
