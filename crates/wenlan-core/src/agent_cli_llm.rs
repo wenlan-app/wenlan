@@ -34,10 +34,12 @@ pub struct AgentCliProvider {
 }
 
 impl AgentCliProvider {
-    /// Claude Code, when it is installed on this computer. Codex is not
-    /// offered (see the module notes).
-    pub fn find() -> Option<Self> {
-        crate::repo_wiki::find_agent(RepoWikiAgent::Claude).map(|program| Self { program })
+    /// Claude Code, when one new enough to be asked is installed on this
+    /// computer: an older one counts as missing, as every call would refuse
+    /// it. Codex is not offered (see the module notes).
+    pub async fn find() -> Option<Self> {
+        let program = crate::repo_wiki::find_agent(RepoWikiAgent::Claude)?;
+        new_enough(&program).await.then_some(Self { program })
     }
 
     /// The program's arguments; the prompt goes on standard input.
@@ -98,7 +100,12 @@ async fn run_agent_within(
     request: &LlmRequest,
     timeout: Duration,
 ) -> Result<String, LlmError> {
-    let dir = tempfile::tempdir()
+    let mut folder = tempfile::Builder::new();
+    // Only this user may look in, whatever the umask.
+    #[cfg(unix)]
+    folder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let dir = folder
+        .tempdir()
         .map_err(|e| LlmError::InferenceFailed(format!("agent temp dir: {e}")))?;
     let prompt = match &request.system_prompt {
         Some(system) => format!("{system}\n\n{}", request.user_prompt),
@@ -185,15 +192,12 @@ async fn run_in_group(
     })
     .await;
     let Ok((written, stdout, stderr, status)) = ran else {
-        match child.try_wait() {
-            // Already ended and reaped: its id may belong to someone else now.
-            Ok(Some(_)) => {}
-            _ => {
-                stop_group(group);
-                let _ = child.start_kill();
-                let _ = child.wait().await;
-            }
-        }
+        // Also when the tool itself already ended: what it left in its group
+        // still holds the answer open. While any of them lives, no other
+        // process can be given the group's id.
+        stop_group(group);
+        let _ = child.start_kill();
+        let _ = child.wait().await;
         return Ok(None);
     };
     let status = status.map_err(|e| format!("wait: {e}"))?;
@@ -213,6 +217,14 @@ async fn run_in_group(
 /// can be updated while Wenlan runs.
 async fn claude_version(program: &std::path::Path) -> Option<Version> {
     claude_version_within(program, Duration::from_secs(30)).await
+}
+
+/// Whether the Claude Code at `program` is one a call asks (see
+/// [`CLAUDE_PLAIN_MENTIONS_SINCE`]).
+async fn new_enough(program: &std::path::Path) -> bool {
+    claude_version(program)
+        .await
+        .is_some_and(|version| version >= CLAUDE_PLAIN_MENTIONS_SINCE)
 }
 
 /// [`claude_version`], given up after `timeout`.
@@ -244,9 +256,9 @@ fn parse_version(text: &str) -> Option<Version> {
 fn stop_group(group: Option<u32>) {
     #[cfg(unix)]
     if let Some(group) = group.and_then(|group| libc::pid_t::try_from(group).ok()) {
-        // SAFETY: killpg only sends a signal; the group is the tool's own,
-        // made at spawn, and the tool is not yet reaped, so its id is not
-        // reused.
+        // SAFETY: killpg only sends a signal. The group is the tool's own,
+        // made at spawn; while any process in it lives, its id is not given
+        // to another process.
         unsafe {
             libc::killpg(group, libc::SIGKILL);
         }
@@ -323,7 +335,7 @@ mod tests {
         let tool = fake_tool(
             scratch.path(),
             &format!(
-                "r='{}'\ncat > \"$r.stdin\"\npwd > \"$r.pwd\"\nls -A > \"$r.ls\"\n\
+                "r='{}'\ncat > \"$r.stdin\"\npwd > \"$r.pwd\"\nls -A > \"$r.ls\"\nls -ld . > \"$r.mode\"\n\
                  printf %s \"$CLAUDE_CODE_DISABLE_FILE_MENTIONS\" > \"$r.env\"\ncat \"$r.stdin\"",
                 report.display()
             ),
@@ -337,6 +349,7 @@ mod tests {
         assert_eq!(answer, format!("Answer.\n\n{user}"));
         assert_eq!(read("stdin"), format!("Answer.\n\n{user}"));
         assert_eq!(read("ls"), "", "the folder starts empty");
+        assert!(read("mode").starts_with("drwx------"), "{}", read("mode"));
         assert_eq!(read("env"), "1");
         let folder = read("pwd");
         assert!(!std::path::Path::new(folder.trim()).exists(), "{folder}");
@@ -398,6 +411,27 @@ mod tests {
             };
             assert!(text.contains(&old[..7]), "{text}");
             assert!(!asked.exists(), "{old}: the prompt was sent");
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_older_claude_code_counts_as_missing() {
+        use std::os::unix::fs::PermissionsExt;
+        let scratch = tempfile::tempdir().unwrap();
+        let tool = scratch.path().join("tool");
+        for (version, offered) in [
+            ("2.1.298", false),
+            ("2.1.299-beta.1", false),
+            ("2.1.299", true),
+        ] {
+            std::fs::write(
+                &tool,
+                format!("#!/bin/sh\necho '{version} (Claude Code)'\n"),
+            )
+            .unwrap();
+            std::fs::set_permissions(&tool, std::fs::Permissions::from_mode(0o755)).unwrap();
+            assert_eq!(new_enough(&tool).await, offered, "{version}");
         }
     }
 
@@ -487,7 +521,7 @@ mod tests {
 
     #[cfg(unix)]
     #[tokio::test]
-    async fn a_group_whose_tool_already_ended_is_left_alone() {
+    async fn what_an_ended_tool_left_is_stopped_at_the_timeout() {
         let scratch = tempfile::tempdir().unwrap();
         let pid_file = scratch.path().join("pid");
         // The tool ends at once; what it left holds the answer pipe open.
@@ -500,10 +534,7 @@ mod tests {
         );
         let result = run_agent_within(&tool, &request("hi"), Duration::from_secs(2)).await;
         assert!(matches!(result, Err(LlmError::Timeout)), "{result:?}");
-        assert!(
-            !gone_within(&pid_file, Duration::from_secs(1)).await,
-            "a group was stopped after its tool had ended"
-        );
+        assert!(gone_within(&pid_file, Duration::from_secs(5)).await);
     }
 
     #[cfg(unix)]

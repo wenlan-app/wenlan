@@ -234,16 +234,20 @@ pub(crate) async fn models(shared: &SharedState) -> Option<IntakeModels> {
     let everyday = wenlan_core::refinery::EverydaySource::parse(config.everyday_source.as_deref());
     let synthesis =
         wenlan_core::refinery::SynthesisSource::parse(config.synthesis_source.as_deref());
-    let state = shared.read().await;
-    let label = wenlan_core::refinery::resolve_everyday(
-        everyday,
-        state.api_llm.as_ref(),
-        state.external_llm.as_ref(),
-        state.llm.as_ref(),
-    )
-    .llm
-    .cloned()?;
-    let group = group_from(&state, synthesis)?;
+    let (label, cloud) = {
+        let state = shared.read().await;
+        let label = wenlan_core::refinery::resolve_everyday(
+            everyday,
+            state.api_llm.as_ref(),
+            state.external_llm.as_ref(),
+            state.llm.as_ref(),
+        )
+        .llm
+        .cloned();
+        (label, cloud_group(&state, synthesis))
+    };
+    let label = label?;
+    let group = group_or_claude_code(cloud).await?;
     Some(IntakeModels { label, group })
 }
 
@@ -263,11 +267,15 @@ pub(crate) async fn asked_group_model(shared: &SharedState) -> Option<Arc<dyn Ll
     let config = wenlan_core::config::load_config();
     let synthesis =
         wenlan_core::refinery::SynthesisSource::parse(config.synthesis_source.as_deref());
-    let state = shared.read().await;
-    group_from(&state, synthesis)
+    let cloud = cloud_group(&*shared.read().await, synthesis);
+    group_or_claude_code(cloud).await
 }
 
-fn group_from(
+/// The cloud model that groups, when Anthropic writes pages. Only a cloud
+/// model groups in its place: a small local model puts everything in one pile
+/// or every chat on its own, and the person's AI tool groups well and is
+/// already set up.
+fn cloud_group(
     state: &crate::state::ServerState,
     synthesis: Option<wenlan_core::refinery::SynthesisSource>,
 ) -> Option<Arc<dyn LlmProvider>> {
@@ -278,16 +286,19 @@ fn group_from(
         state.external_llm.as_ref(),
         state.llm.as_ref(),
     );
-    // Only a cloud model groups in its place: a small local model puts
-    // everything in one pile or every chat on its own, and the person's AI
-    // tool groups well and is already set up.
     (route.source == wenlan_core::refinery::SynthesisSource::Anthropic)
         .then(|| route.llm.cloned())
         .flatten()
-        .or_else(|| {
-            wenlan_core::agent_cli_llm::AgentCliProvider::find()
-                .map(|p| Arc::new(p) as Arc<dyn LlmProvider>)
-        })
+}
+
+/// `cloud`, else the person's Claude Code when one new enough is installed.
+async fn group_or_claude_code(cloud: Option<Arc<dyn LlmProvider>>) -> Option<Arc<dyn LlmProvider>> {
+    match cloud {
+        Some(model) => Some(model),
+        None => wenlan_core::agent_cli_llm::AgentCliProvider::find()
+            .await
+            .map(|p| Arc::new(p) as Arc<dyn LlmProvider>),
+    }
 }
 
 /// The cutoff of the newest look at which the model a night reads with was
