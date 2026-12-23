@@ -264,10 +264,9 @@ yes at merge: the Release PR, deleting the maintainer's data, security changes
 this from `.github/maintainer-gate.txt`, not from judgment: red means wait. The
 independent reviewer adds the `needs-maintainer` label when a PR changes direction or
 adds an unapproved feature; only after the maintainer's yes does the agent add
-`maintainer-ok`. Never edit the rule file to get a PR through. Keep PRs small; split one that still has findings after 2 review rounds. New UI that is
-finished and reviewed lands switched on. Only half-done work goes behind a switch that is
-off by default; keeping finished UI off needs the maintainer's OK. When the maintainer reports a
-merged change as wrong, revert it or fix forward the same day.
+`maintainer-ok`. Never edit the rule file to get a PR through. Keep PRs small; split one that still has findings after 2 review rounds. Finished,
+reviewed UI lands switched on; only half-done work hides behind an off switch.
+Revert or fix a merged change the maintainer calls wrong the same day.
 
 Before enqueueing, run `gh api repos/wenlan-app/wenlan/labels/merge-hold --jq .description`.
 "Held until <time>", not yet passed: a release is going out; enqueue after, unless the
