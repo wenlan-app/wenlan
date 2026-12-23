@@ -8,10 +8,10 @@
 #
 # Before every start the copy is checked again, as when it was sealed.
 # The daemon gets HOME, WENLAN_DATA_DIR, WENLAN_DEV_STATE_DIR, CODEX_HOME, TMPDIR
-# and the model cache inside the copy, no way to download a model, its own port,
-# WENLAN_NO_AUTOSTART=1, and of your environment only the program path, language,
-# logging and library settings: any other variable could name a real folder. It is
-# stopped again unless
+# and the model cache inside the copy, no way to download a model, the reranker
+# off, its own port, WENLAN_NO_AUTOSTART=1, and of your environment only the
+# program path, language, logging and library settings: any other variable could
+# name a real folder. It is stopped again unless
 # /api/health's data root and /api/knowledge/path are both inside the copy. It
 # runs detached, so it outlives the shell that started it.
 #
@@ -109,8 +109,11 @@ env.update(HOME=home, WENLAN_DATA_DIR=data, WENLAN_DEV_STATE_DIR=state,
 # The model comes from the copy's cache, and a missing one is not downloaded.
 # fastembed 5.13.1 reads HF_HOME and HF_ENDPOINT (src/common.rs:170-174). Neither
 # it nor hf-hub 0.4.3 reads HF_HUB_OFFLINE, so the dead address is what stops it.
+# The reranker's download ignores that address (src/reranking/impl.rs:66-74), so
+# the reranker is off; the variable wins over config.json (core reranker.rs:271).
 env.update(HF_HOME=os.path.join(data, "memorydb/fastembed_cache"),
-           HF_HUB_OFFLINE="1", HF_ENDPOINT="http://127.0.0.1:0")
+           HF_HUB_OFFLINE="1", HF_ENDPOINT="http://127.0.0.1:0",
+           WENLAN_RERANKER_MODE="off")
 if os.fork():
     os.wait(); sys.exit(0)  # first child writes the pid file before exiting
 os.setsid()

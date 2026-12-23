@@ -151,7 +151,7 @@ if ((FRESH)); then
     printf -- '---\nname: cite-sources\ndescription: Name the source of each fact. Use when stating facts.\n---\nSay which file or page each fact came from.\n' >"$d/SKILL.md"
   done
   if [[ -n $EMBED ]]; then
-    python3 "$REPO/scripts/real-data-copy-seal.py" add "$dir" data/memorydb/fastembed_cache "$EMBED" >>"$LOGF" 2>&1
+    python3 "$REPO/scripts/real-data-copy-seal.py" model "$dir" "$EMBED" >>"$LOGF" 2>&1
   fi
   # Sealed after every copy, or the daemon refuses the setup.
   python3 "$REPO/scripts/real-data-copy-seal.py" seal "$dir" >>"$LOGF" 2>&1 \
@@ -165,7 +165,7 @@ if ((FRESH)); then
   cp "$h/.claude/CLAUDE.md" "$mate/ai-tools/home/.claude/CLAUDE.md"
   cp "$h/.codex/AGENTS.md" "$mate/ai-tools/home/.codex/AGENTS.md"
   if [[ -n $EMBED ]]; then
-    python3 "$REPO/scripts/real-data-copy-seal.py" add "$mate" data/memorydb/fastembed_cache "$EMBED" >>"$LOGF" 2>&1
+    python3 "$REPO/scripts/real-data-copy-seal.py" model "$mate" "$EMBED" >>"$LOGF" 2>&1
   fi
   python3 "$REPO/scripts/real-data-copy-seal.py" seal "$mate" >>"$LOGF" 2>&1 \
     || log "fresh: the teammate was not sealed; see $LOGF"

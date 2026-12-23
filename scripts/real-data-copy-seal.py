@@ -3,18 +3,19 @@
 """The file work of real-data-copy.sh: refuse a bad destination, copy, seal.
 
 Reads the real folders; never writes to them. No name passes through a shell.
-Only what is named here is copied: the database, the pages, the embedding model
-and a few plain settings. The copy holds no links: every file in it is one this
-run made. Only seal() writes `.sealed`, and real-data-daemon.sh refuses a copy
-without it, then runs the seal's checks again before every start.
+Only what is named here is copied: the database, the pages, the files of one
+embedding model and a few plain settings. The copy holds no links: every file
+in it is one this run made. Only seal() writes `.sealed`, and
+real-data-daemon.sh refuses a copy without it, then runs the seal's checks
+again before every start.
 
   real-data-copy-seal.py check REAL_DATA COPY
   real-data-copy-seal.py copy  REAL_DATA COPY
-  real-data-copy-seal.py add   COPY PART SOURCE   copy SOURCE to COPY/PART
+  real-data-copy-seal.py model COPY CACHE         the embedding model out of CACHE
   real-data-copy-seal.py seal  COPY               a setup built by hand
   real-data-copy-seal.py recheck COPY             the seal's checks, before a start
 """
-import contextlib, json, os, re, shutil, sqlite3, stat, subprocess, sys
+import contextlib, json, os, pathlib, shutil, sqlite3, stat, subprocess, sys
 
 HOME = os.environ["HOME"]
 DB_FILES = ("origin_memory.db", "origin_memory.db-wal", "origin_memory.db-shm", "origin_memory.db-journal")
@@ -23,34 +24,41 @@ DB_FILES = ("origin_memory.db", "origin_memory.db-wal", "origin_memory.db-shm", 
 SETTINGS = ("setup_completed", "ui_language", "space_folders")
 # What pages are made of. Wenlan's own state in .wenlan/ is .json.
 PAGE_FILES = (".md", ".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".avif", ".heic", ".mp4", ".m4v", ".mov", ".webm")
-# Stored rows that send the daemon, or a click, to a path outside the copy.
-# Each kind is switched off: (table, what the summary says, statement).
+# The one embedding model the daemon loads (EmbeddingModel::BGEBaseENV15Q), as
+# fastembed 5.13.1 lays it out: src/models/text_embedding.rs:159-164 and
+# src/common.rs:39-43.
+MODEL = "models--Qdrant--bge-base-en-v1.5-onnx-Q"
+COMMIT = "738cad1c108e2f23649db9e44b2eab988626493b"
+MODEL_FILES = ("model_optimized.onnx", "tokenizer.json", "config.json", "special_tokens_map.json", "tokenizer_config.json")
+DATABASE = "data/memorydb/origin_memory.db"
+# Stored rows that send the daemon, or a click, to a path outside the copy. Each
+# kind is switched off: (table, what the summary says, change, rows that are on).
 SWITCHES = (
     # A job opens its stored file, with no model needed: the lane is always on in
     # crates/wenlan-server/src/scheduler/ambient.rs:115, and the path is opened from
     # crates/wenlan-core/src/document_enrichment.rs:232.
     ("document_enrichment_queue", "queued document jobs closed",
-     "UPDATE document_enrichment_queue SET status = 'done' WHERE status <> 'done'"),
+     "UPDATE document_enrichment_queue SET status = 'done'", "status <> 'done'"),
     # Code citations run git in their repository, with no off setting:
     # crates/wenlan-core/src/code_basis.rs:667, code_basis_follow.rs:58.
-    ("page_code_basis", "code citations dropped", "DELETE FROM page_code_basis"),
+    ("page_code_basis", "code citations dropped", "DELETE FROM page_code_basis", "1"),
     # Session titles are read from the transcript: crates/wenlan-core/src/db/things.rs:216,
     # crates/wenlan-server/src/conversation_routes.rs:186, session_routes.rs:159.
     ("agent_sessions", "session transcripts unlinked",
-     "UPDATE agent_sessions SET transcript_path = NULL WHERE transcript_path IS NOT NULL"),
+     "UPDATE agent_sessions SET transcript_path = NULL", "transcript_path IS NOT NULL"),
     # The Memory page looks into stored project folders:
     # crates/wenlan-core/src/memory_projects.rs:215 and :410.
     ("source_sync_state", "AI memory import records dropped",
-     "DELETE FROM source_sync_state WHERE source_id = 'ai-memory'"),
+     "DELETE FROM source_sync_state", "source_id = 'ai-memory'"),
     # Apply and Undo write the skill file at its stored path:
     # crates/wenlan-server/src/skill_grow.rs:4985.
     ("source_sync_state", "skill file suggestions dropped",
-     "DELETE FROM source_sync_state WHERE source_id = 'skills' AND file_path LIKE 'suggestion:%'"),
+     "DELETE FROM source_sync_state", "source_id = 'skills' AND file_path LIKE 'suggestion:%'"),
     # Adding a folder source looks up every stored file address on the disk:
     # crates/wenlan-server/src/source_routes.rs:837-847,
     # crates/wenlan-core/src/db/legacy_directory_copies.rs:27-29.
     ("memories", "stored file addresses cleared",
-     "UPDATE memories SET url = NULL WHERE source = 'local_files' AND url LIKE 'file://%'"),
+     "UPDATE memories SET url = NULL", "source = 'local_files' AND url LIKE 'file://%'"),
 )
 summary, dropped = [], []
 
@@ -101,16 +109,20 @@ def check(real_data, copy):
         sys.exit(f"no Wenlan data folder at {real_data}")
     if os.path.lexists(copy):
         sys.exit(f"refusing: {copy} already exists")
-    copy = os.path.realpath(copy)
-    # Real data, and every folder its settings name, wherever that is.
+    dest = os.path.dirname(os.path.realpath(copy))
+    # Every real place that is read from: --dest may not be one, be inside one or
+    # hold one.
     own = os.path.join(HOME, ".wenlan")
-    for root in (real_data, os.path.join(real_data, "pages"), own, os.path.join(own, "pages"), *named_folders(real_data)):
-        if under(copy.casefold(), os.path.realpath(root).casefold()):
-            sys.exit(f"refusing: destination is inside real data: {shorten(root)}")
+    cache = os.path.join(real_data, "memorydb/fastembed_cache")
+    for source in (real_data, os.path.join(real_data, "memorydb"), cache, os.path.join(cache, MODEL),
+                   os.path.join(real_data, "pages"), own, os.path.join(own, "pages"), *named_folders(real_data)):
+        real, into = os.path.realpath(source).casefold(), dest.casefold()
+        if under(into, real) or under(real, into):
+            sys.exit(f"refusing: --dest is, holds or is inside real data: {shorten(source)}")
     # The copy's fake home must not sit inside a Git checkout: Wenlan then treats
     # every AI tool folder in it as part of that project and refuses to write it.
     # Any ancestor with a .git entry counts, even an empty one, as Wenlan reads it.
-    dest = folder = os.path.dirname(copy)
+    folder = dest
     while True:
         if os.path.exists(os.path.join(folder, ".git")):
             sys.exit(f"refusing: {dest} is inside the Git folder {folder}; pick a --dest outside it")
@@ -173,6 +185,23 @@ def copy_part(folder, name, dst, pages=False):
         os.makedirs(os.path.dirname(dst), exist_ok=True)
         copy(src, dst, os.path.join(os.path.realpath(folder), name), pages)
 
+def copy_model(cache):
+    """Copies the files of the one model out of a model cache, and nothing else of
+    it, as a cache may hold login tokens. The reference is written, not copied."""
+    model = os.path.join(cache, MODEL)
+    into = os.path.join(COPY, "data/memorydb/fastembed_cache", MODEL)
+    sources = [os.path.join(model, "snapshots", COMMIT, name) for name in MODEL_FILES]
+    part = os.path.realpath(model)
+    if not all(os.path.isfile(s) and under(os.path.realpath(s), part) for s in sources):
+        note(f"the embedding model is not in {shorten(cache)} at commit {COMMIT}, so search in the copy is by keyword only")
+        return
+    os.makedirs(os.path.join(into, "snapshots", COMMIT))
+    os.mkdir(os.path.join(into, "refs"))
+    for source, name in zip(sources, MODEL_FILES):
+        copy(source, os.path.join(into, "snapshots", COMMIT, name), part)
+    with new_file(os.path.join(into, "refs/main")) as f:
+        f.write(COMMIT.encode())
+
 def note_dropped():
     note(f"links left out (they lead outside their part, or nowhere): {len(dropped)}")
     for line in dropped:
@@ -184,41 +213,64 @@ def remove(folder):
         os.chmod(dirpath, 0o700)  # a copy keeps read-only folders
     shutil.rmtree(folder)
 
-# --- Seal: no link, and nothing switched on that reaches outside --------------
+# --- Seal: plain files only, and nothing switched on that reaches outside -----
 
 def unreadable(error):
     sys.exit(f"cannot read a folder, so the copy is not checked: {error.filename}")
 
-def no_links():
+def only_plain_files():
+    """A link, soft or hard, would let a write in the copy reach a real file."""
+    def plain(path):
+        s = os.lstat(path)
+        return stat.S_ISDIR(s.st_mode) or stat.S_ISREG(s.st_mode) and s.st_nlink == 1
     # os.walk skips a folder it cannot list unless told what to do.
     found = [os.path.relpath(os.path.join(dirpath, name), COPY)
              for dirpath, dirnames, filenames in os.walk(COPY, onerror=unreadable)
-             for name in dirnames + filenames if os.path.islink(os.path.join(dirpath, name))]
+             for name in dirnames + filenames if not plain(os.path.join(dirpath, name))]
     if found:
-        sys.exit("refusing: the copy holds links: " + ", ".join(found))
+        sys.exit("refusing: the copy holds links or special files: " + ", ".join(found))
+
+def switches(con):
+    """The switches whose table this database has."""
+    tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    return [switch for switch in SWITCHES if switch[0] in tables]
 
 def switch_off():
     """Switches off, in the copy's database, what would reach outside the copy.
     It opens only the copy's own file, never the real one."""
-    no_links()  # so that the writes below stay in the copy
-    db_file = os.path.join(COPY, "data/memorydb/origin_memory.db")
+    only_plain_files()  # so that the writes below stay in the copy
+    db_file = os.path.join(COPY, DATABASE)
     if not os.path.isfile(db_file):
         return
     con = sqlite3.connect(db_file)
     try:
-        tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
-        for table, what, statement in SWITCHES:
-            if table in tables:
-                note(f"{what}: {con.execute(statement).rowcount}")
+        for _, what, change, on in switches(con):
+            note(f"{what}: {con.execute(f'{change} WHERE {on}').rowcount}")
         con.commit()
     except sqlite3.Error as e:
         # A row left on would send the daemon to the real folder, so no seal.
         sys.exit(f"refusing: the copy's database could not be updated: {e}")
     con.close()
 
+def still_off():
+    """Refuses a copy whose database has a switched-off row on again. It only reads."""
+    db_file = os.path.join(COPY, DATABASE)
+    if not os.path.isfile(db_file):
+        return
+    try:
+        uri = pathlib.Path(db_file).as_uri() + "?mode=ro"
+        with contextlib.closing(sqlite3.connect(uri, uri=True)) as con:
+            found = [table for table, _, _, on in switches(con)
+                     if con.execute(f"SELECT 1 FROM {table} WHERE {on}").fetchone()]
+    except sqlite3.Error as e:
+        sys.exit(f"refusing: the copy's database could not be checked: {e}")
+    if found:
+        sys.exit(f"refusing: the copy's database has rows that reach outside it, in: {', '.join(found)}")
+
 def check_copy():
     """What must hold when the copy is sealed, and again before every start."""
-    no_links()
+    only_plain_files()
+    still_off()
     data = os.path.join(COPY, "data")
     # The daemon moves the pages there as it starts, before it looks at where they
     # are: crates/wenlan-server/src/main/startup.rs:31, core pages_folder.rs:308-312.
@@ -228,15 +280,16 @@ def check_copy():
         # The daemon runs in daemon/, so a relative name starts there.
         if not under(os.path.realpath(os.path.join(COPY, "daemon", folder)), COPY):
             sys.exit(f"refusing: the copy's settings name a folder outside it: {shorten(folder)}")
-    # The model library puts a cache reference's text into a path as it is
-    # (hf-hub-0.4.3/src/lib.rs:141-146), so a reference must be a commit id.
+    # The model library puts a reference's text into a path as it is
+    # (hf-hub-0.4.3/src/lib.rs:141-146), so it must be the one copy_model() wrote.
     cache = os.path.join(data, "memorydb/fastembed_cache")
     for dirpath, _, filenames in os.walk(cache):
-        if "refs" in os.path.relpath(dirpath, cache).split(os.sep):
+        # casefold: a macOS disk reads Refs as refs.
+        if "refs" in os.path.relpath(dirpath, cache).casefold().split(os.sep):
             for path in (os.path.join(dirpath, name) for name in filenames):
                 with open(path, "rb") as f:
-                    if not re.fullmatch(rb"[0-9a-f]+", f.read()):
-                        sys.exit(f"refusing: not a model commit id: {os.path.relpath(path, COPY)}")
+                    if f.read() != COMMIT.encode():
+                        sys.exit(f"refusing: not the model's commit id: {os.path.relpath(path, COPY)}")
 
 def seal(report=None):
     """Called last, after every copy and switch_off(). The only writer of `.sealed`."""
@@ -294,11 +347,8 @@ def make(real_data):
                 os.remove(os.path.join(into, name))
     else:
         sys.exit("refusing: the database kept changing while it was copied; try again")
-    # The embedding model, as the daemon on the copy downloads nothing. The cache
-    # folder may be a link to elsewhere: its files are copied all the same.
-    cache = os.path.join(memorydb, "fastembed_cache")
-    if os.path.lexists(cache):
-        copy(cache, os.path.join(into, "fastembed_cache"), os.path.realpath(cache))
+    # The daemon on the copy downloads nothing.
+    copy_model(os.path.join(memorydb, "fastembed_cache"))
 
     # The pages folder in use: the one config.json names, else ~/.wenlan/pages.
     # Each Space's folder is inside it (core space_folders.rs:1-12), and so is the
@@ -342,13 +392,11 @@ if mode == "copy":
         remove(COPY)
         raise
     print(COPY)
-elif mode == "add":
-    no_links()
-    part, source = args[1:]
-    if not os.path.isdir(source):
-        sys.exit(f"no folder to copy at {source}")
-    os.makedirs(os.path.dirname(os.path.join(COPY, part)), exist_ok=True)
-    copy(source, os.path.join(COPY, part), os.path.realpath(source))
+elif mode == "model":
+    only_plain_files()
+    if not os.path.isdir(args[1]):
+        sys.exit(f"no folder to copy at {args[1]}")
+    copy_model(args[1])
     note_dropped()
 elif mode == "recheck":
     check_copy()
