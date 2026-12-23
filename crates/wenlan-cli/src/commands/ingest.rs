@@ -16,6 +16,7 @@
 use anyhow::{Context, Result};
 use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
+use wenlan_core::folder_check::plain_path;
 
 use crate::client::{SyncStats, WenlanClient};
 use crate::output::{print_json, ResolvedFormat};
@@ -329,7 +330,7 @@ async fn run_in_space(
     // and an idempotent re-run matches the existing registration.
     let abs = std::fs::canonicalize(&path)
         .with_context(|| format!("resolving path: {}", path.display()))?;
-    let abs_str = abs.to_string_lossy().to_string();
+    let abs_str = plain_path(abs.to_string_lossy().into_owned());
 
     let source = register_source(client, source_type, &abs_str).await?;
     if let Some(line) = earlier_space_line(space, source.space.as_deref()) {
@@ -407,7 +408,7 @@ async fn register_source(
             let existing = client.list_sources().await.ok().and_then(|sources| {
                 sources
                     .into_iter()
-                    .find(|s| s.path.to_string_lossy() == abs_path)
+                    .find(|s| plain_path(s.path.to_string_lossy().into_owned()) == abs_path)
             });
             match existing {
                 Some(s) => Ok(s),
@@ -434,7 +435,28 @@ fn format_stats(id: &str, stats: &SyncStats) -> String {
             queued, waiting
         ));
     }
+    for file in &stats.skipped_files {
+        out.push_str(&format!(
+            "  {}: {}\n",
+            file.path,
+            skip_reason_text(&file.reason)
+        ));
+    }
     out
+}
+
+/// Why a sync stored nothing from a file, in words. The daemon sends a code;
+/// a reason it already wrote out is shown as it is.
+fn skip_reason_text(code: &str) -> &str {
+    match code {
+        "unreadable" => "could not be opened, so nothing from it was changed; check its permissions and sync again",
+        "too_large_kept" => "is now too large to read, so Wenlan keeps the text it read before; split the file to update it",
+        "link_index" => "is a list of links; the notes it links to are read instead",
+        "wenlan_page" => "is one of Wenlan's own pages",
+        "empty" => "has no text",
+        "too_short" => "has too little text",
+        other => other,
+    }
 }
 
 #[cfg(test)]
@@ -468,6 +490,7 @@ mod tests {
             paused: None,
             queued_files: None,
             waiting_files: None,
+            skipped_files: Vec::new(),
         }
     }
 
@@ -547,6 +570,22 @@ mod tests {
         assert!(out.contains("file_read_errors"));
         assert!(out.contains("llm backoff"));
         assert!(!out.contains("queued"), "no batch line for a folder: {out}");
+    }
+
+    #[test]
+    fn format_stats_says_why_a_file_was_not_read() {
+        let s = SyncStats {
+            skipped_files: vec![wenlan_types::responses::SkippedSourceFile {
+                path: "/notes/journal.md".to_string(),
+                reason: "too_large_kept".to_string(),
+            }],
+            ..stats(1, 0, 1, 0)
+        };
+        let out = format_stats("directory-notes", &s);
+        assert!(
+            out.contains("/notes/journal.md: is now too large to read"),
+            "{out}"
+        );
     }
 
     #[test]

@@ -64585,8 +64585,33 @@ impl MemoryDB {
         .await
     }
 
+    /// Record which of a source's stored files are now over the size limit
+    /// and so still show their last text. Replaces the earlier record, so a
+    /// file that fits again is no longer listed.
+    pub async fn mark_documents_too_large(
+        &self,
+        source_id: &str,
+        file_paths: &[String],
+        reason: &str,
+    ) -> Result<(), WenlanError> {
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE document_enrichment_queue
+             SET error_detail = CASE
+                 WHEN file_path IN (SELECT value FROM json_each(?2)) THEN ?3 END
+             WHERE source_id = ?1 AND status IN ('done', 'waiting_for_provider')
+               AND (error_detail = ?3
+                    OR file_path IN (SELECT value FROM json_each(?2)))",
+            libsql::params![source_id, serde_json::to_string(file_paths)?, reason],
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("mark_documents_too_large: {e}")))?;
+        Ok(())
+    }
+
     /// A source's files that will never be read, with why: finished as
-    /// unreadable, or paused past the retry cap. Ordered by path.
+    /// unreadable, grown past the size limit (their last text is kept), or
+    /// paused past the retry cap. Ordered by path.
     pub async fn list_unreadable_documents_for_source(
         &self,
         source_id: &str,
@@ -64596,7 +64621,7 @@ impl MemoryDB {
             .query(
                 "SELECT file_path, COALESCE(error_detail, '') FROM document_enrichment_queue
                  WHERE source_id = ?1
-                   AND ((status = 'done' AND error_detail IS NOT NULL)
+                   AND ((status IN ('done', 'waiting_for_provider') AND error_detail IS NOT NULL)
                         OR (status = 'paused' AND attempt_count >= ?2))
                  ORDER BY file_path",
                 libsql::params![source_id, Self::DOC_ENRICHMENT_MAX_ATTEMPTS],
@@ -65278,8 +65303,12 @@ impl MemoryDB {
                 // `url` is where the conversation opens in the vendor's app
                 // ("open in the original AI tool"); the vendor and its
                 // conversation id are in `source_id` and the session row.
-                "INSERT INTO memories (id, content, source, source_id, title, chunk_index, last_modified, chunk_type, word_count, created_at, origin_class, embedding, session_id, url, semantic_unit)
-                 VALUES (?1, ?2, 'memory', ?3, ?4, ?5, ?6, 'text', ?7, ?8, ?9, vector32(?10), ?11, ?12, ?13)",
+                // A chat already stored may have been moved: its new messages go
+                // to the Space it is in now, at the version its rows share.
+                "INSERT INTO memories (id, content, source, source_id, title, chunk_index, last_modified, chunk_type, word_count, created_at, origin_class, embedding, session_id, url, semantic_unit, space, version)
+                 VALUES (?1, ?2, 'memory', ?3, ?4, ?5, ?6, 'text', ?7, ?8, ?9, vector32(?10), ?11, ?12, ?13,
+                         COALESCE((SELECT space FROM memories WHERE source = 'memory' AND source_id = ?3 LIMIT 1), ?14),
+                         COALESCE((SELECT version FROM memories WHERE source = 'memory' AND source_id = ?3 LIMIT 1), 1))",
                 libsql::params![
                     memory_id,
                     content.clone(),
@@ -65295,6 +65324,7 @@ impl MemoryDB {
                     crate::chat_import::Vendor::from_source_id(source_id)
                         .map(|(vendor, id)| vendor.conversation_url(id)),
                     semantic_unit,
+                    UNFILED_SPACE_ID,
                 ],
             ).await {
                 let _ = conn.execute("ROLLBACK", ()).await;
@@ -65340,6 +65370,36 @@ impl MemoryDB {
             .await
             .map_err(|e| WenlanError::VectorDb(format!("batch import commit: {e}")))?;
         Ok(count)
+    }
+
+    /// Replace one imported chat turn with the longer text a newer export
+    /// holds for it, keeping its row and so every citation of it.
+    pub async fn extend_raw_import_memory(
+        &self,
+        row_id: &str,
+        content: &str,
+    ) -> Result<(), WenlanError> {
+        let embedding = self
+            .generate_embeddings_blocking(vec![content.to_string()])
+            .await?
+            .pop()
+            .ok_or_else(|| WenlanError::Embedding("extend import: no embedding".into()))?;
+        let conn = self.conn.lock().await;
+        conn.execute(
+            "UPDATE memories
+             SET content = ?2, embedding = vector32(?3), word_count = ?4, last_modified = ?5
+             WHERE id = ?1",
+            libsql::params![
+                row_id,
+                content,
+                Self::vec_to_sql(&embedding),
+                content.split_whitespace().count() as i64,
+                chrono::Utc::now().timestamp(),
+            ],
+        )
+        .await
+        .map_err(|e| WenlanError::VectorDb(format!("extend import memory: {e}")))?;
+        Ok(())
     }
 
     // ===== ImportState CRUD =====

@@ -287,13 +287,25 @@ impl Touched {
             all.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
             all.into_iter().take(max).map(|(name, _)| name).collect()
         }
+        // On Windows a tool writes `C:\work\app\src\home.tsx`.
+        fn slashed(path: &str) -> String {
+            if path.starts_with('/') {
+                path.to_string()
+            } else {
+                path.replace('\\', "/")
+            }
+        }
         let mut files: HashMap<String, usize> = HashMap::new();
+        let cwd = cwd.map(slashed);
         if let Some(cwd) = cwd
+            .as_deref()
             .map(|c| c.trim_end_matches('/'))
             .filter(|c| !c.is_empty())
         {
             for (path, n) in self.files {
-                let inside = if Path::new(&path).is_absolute() {
+                let path = slashed(&path);
+                let absolute = path.starts_with('/') || path.get(1..3) == Some(":/");
+                let inside = if absolute {
                     path.strip_prefix(cwd)
                         .and_then(|rest| rest.strip_prefix('/'))
                         .map(str::to_string)
@@ -316,15 +328,27 @@ impl Touched {
 /// line breaks written `\n` and a quote right after the path.
 fn patched_files(patch: &str, touch: &mut Touched) -> bool {
     let mut any = false;
-    for line in patch.replace("\\n", "\n").lines() {
+    // A patch on its own keeps `src\new.tsx`, a Windows path, as it is.
+    let on_its_own = patch.contains("*** Begin Patch\n") || patch.contains("*** Begin Patch\r\n");
+    let patch = if on_its_own {
+        patch.to_string()
+    } else {
+        // `\\` first: in `src\\new.tsx` the `n` is no line break.
+        patch
+            .replace(r"\\", "\0")
+            .replace("\\n", "\n")
+            .replace('\0', r"\")
+    };
+    for line in patch.lines() {
         for head in ["*** Update File: ", "*** Add File: ", "*** Delete File: "] {
             let Some(at) = line.find(head) else {
                 continue;
             };
             let path = line[at + head.len()..]
-                .split(['"', '\\', '`', '\''])
+                .split(['"', '`', '\''])
                 .next()
                 .unwrap_or_default()
+                .trim_end_matches('\\')
                 .trim();
             if !path.is_empty() {
                 touch.file(path);

@@ -15,8 +15,9 @@
 //! Chats imported before this existed cannot be given their originals back:
 //! the import kept text only and did not keep the export, so the artifacts
 //! are not anywhere Wenlan can read them. Importing the same export again
-//! does not help either, because a conversation that is already imported is
-//! skipped whole. Only conversations imported from now on keep originals.
+//! does not help either, because a conversation with no new messages is
+//! skipped whole. A newer export of a chat that went on keeps the artifacts
+//! that are new in it.
 
 use std::path::{Path, PathBuf};
 

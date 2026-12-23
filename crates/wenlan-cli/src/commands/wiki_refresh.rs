@@ -247,7 +247,12 @@ fn rewrite(
             report.agent_error = Some(format!("{} was not found on PATH", agent.programs()[0]));
         }
         Some(program) => {
-            let prompt = repo_wiki_ci::rewrite_prompt(folder, found);
+            let mut prompt = repo_wiki_ci::rewrite_prompt(folder, found);
+            // A tool npm installed on Windows is a batch file, which takes no
+            // line break in what it is given.
+            if cfg!(windows) {
+                prompt = prompt.lines().collect::<Vec<_>>().join(" ");
+            }
             let mut command = Command::new(program);
             command
                 .args(repo_wiki_ci::refresh_agent_args(agent, &prompt))

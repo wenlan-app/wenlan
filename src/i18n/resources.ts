@@ -2913,7 +2913,7 @@ const en = {
       pasteOrImport: "Paste or import",
       importChatHistoryTitle: "Import chat history",
       importChatHistoryDescription:
-        "Import conversations from a ChatGPT or Claude export ZIP. Previously imported conversations are automatically skipped.",
+        "Import conversations from a ChatGPT or Claude export ZIP. A conversation you imported before gets only its new messages.",
       howToExport: "How to export",
       chatgptExportSteps: "Settings → Data controls → Export data",
       claudeExportSteps: "Settings → Privacy → Export data",
@@ -4302,6 +4302,8 @@ const en = {
         "Imported {{conversations}} conversations ({{memories}} memories) from {{vendor}}",
       notificationAlreadyImported:
         "All {{count}} conversations already imported",
+      conversationsUpdated_one: "{{count}} conversation went on since the last import; its new messages were added",
+      conversationsUpdated_other: "{{count}} conversations went on since the last import; their new messages were added",
       stageInBackground: " · {{stage}} in background",
       conversationsImported:
         "{{count}} conversations imported from {{vendor}}{{stageSuffix}}",
@@ -4348,6 +4350,13 @@ const en = {
     summaryImported_one: "{{count}} memory imported from {{source}}",
     summaryImported_other: "{{count}} memories imported from {{source}}",
     summarySkipped: "{{count}} skipped (duplicates, too short, or headers)",
+    skippedReason: {
+      too_short: "too short to be a memory",
+      heading: "a heading",
+      repeated: "twice in this paste",
+      already_saved: "already saved",
+      empty: "no text after the tag",
+    },
     backgroundRunning: "Saved and ready to use. Organization progress will update here.",
     backgroundSettled: "Background work finished.",
   },
@@ -7642,7 +7651,7 @@ const zhHans = {
       pasteOrImport: "粘贴或导入",
       importChatHistoryTitle: "导入聊天记录",
       importChatHistoryDescription:
-        "导入 ChatGPT 或 Claude 导出的 ZIP 中的对话。之前导入过的对话会自动跳过。",
+        "导入 ChatGPT 或 Claude 导出的 ZIP 中的对话。之前导入过的对话只会加入新消息。",
       howToExport: "如何导出",
       chatgptExportSteps: "设置 → 数据控制 → 导出数据",
       claudeExportSteps: "设置 → 隐私 → 导出数据",
@@ -9010,6 +9019,8 @@ const zhHans = {
         "已从 {{vendor}} 导入 {{conversations}} 个对话（{{memories}} 条记忆）",
       notificationAlreadyImported:
         "全部 {{count}} 个对话都已导入过",
+      conversationsUpdated_one: "{{count}} 个对话在上次导入后有新消息，已补上",
+      conversationsUpdated_other: "{{count}} 个对话在上次导入后有新消息，已补上",
       stageInBackground: " · {{stage}} 在后台进行",
       conversationsImported:
         "已从 {{vendor}} 导入 {{count}} 个对话{{stageSuffix}}",
@@ -9056,6 +9067,13 @@ const zhHans = {
     summaryImported_one: "已从 {{source}} 导入 {{count}} 条记忆",
     summaryImported_other: "已从 {{source}} 导入 {{count}} 条记忆",
     summarySkipped: "{{count}} 条已跳过（重复、过短或标题）",
+    skippedReason: {
+      too_short: "太短，不像一条记忆",
+      heading: "标题",
+      repeated: "这次粘贴里重复",
+      already_saved: "已经保存过",
+      empty: "标签后面没有内容",
+    },
     backgroundRunning: "已保存，可先使用这些记忆。整理进度会在这里更新。",
     backgroundSettled: "后台工作已完成。",
   },
@@ -12342,7 +12360,7 @@ const zhHant = {
       pasteOrImport: "貼上或匯入",
       importChatHistoryTitle: "匯入聊天記錄",
       importChatHistoryDescription:
-        "匯入 ChatGPT 或 Claude 匯出的 ZIP 中的對話。先前匯入過的對話會自動略過。",
+        "匯入 ChatGPT 或 Claude 匯出的 ZIP 中的對話。先前匯入過的對話只會加入新訊息。",
       howToExport: "如何匯出",
       chatgptExportSteps: "設定 → 資料控制 → 匯出資料",
       claudeExportSteps: "設定 → 隱私 → 匯出資料",
@@ -13710,6 +13728,8 @@ const zhHant = {
         "已從 {{vendor}} 匯入 {{conversations}} 個對話（{{memories}} 則記憶）",
       notificationAlreadyImported:
         "全部 {{count}} 個對話都已匯入過",
+      conversationsUpdated_one: "{{count}} 個對話在上次匯入後有新訊息，已補上",
+      conversationsUpdated_other: "{{count}} 個對話在上次匯入後有新訊息，已補上",
       stageInBackground: " · {{stage}} 在背景進行",
       conversationsImported:
         "已從 {{vendor}} 匯入 {{count}} 個對話{{stageSuffix}}",
@@ -13756,6 +13776,13 @@ const zhHant = {
     summaryImported_one: "已從 {{source}} 匯入 {{count}} 則記憶",
     summaryImported_other: "已從 {{source}} 匯入 {{count}} 則記憶",
     summarySkipped: "{{count}} 則已略過（重複、過短或標題）",
+    skippedReason: {
+      too_short: "太短，不像一則記憶",
+      heading: "標題",
+      repeated: "這次貼上的內容裡重複",
+      already_saved: "已經儲存過",
+      empty: "標籤後面沒有內容",
+    },
     backgroundRunning: "已保存，可先使用這些記憶。整理進度會在這裡更新。",
     backgroundSettled: "背景工作已完成。",
   },

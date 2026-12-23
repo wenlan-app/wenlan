@@ -239,6 +239,12 @@ describe("owner web settings mappings", () => {
     expect(last()).toMatchObject({ url: "/api/sources/src%2F1/sync", method: "POST" });
   });
 
+  it("asks the daemon which files of a source it could not read", async () => {
+    const last = stubDaemon([{ path: "/notes/big.md", reason: "too_large_kept" }]);
+    await expect(liveInvoke("list_unreadable_files", { id: "src/1" })).resolves.toEqual(["/notes/big.md"]);
+    expect(last()).toMatchObject({ url: "/api/sources/src%2F1/unreadable-files", method: "GET" });
+  });
+
   it("checks a typed folder path as the person, with the key", async () => {
     sessionStorage.setItem("wenlan-person-key", "ab".repeat(32));
     try {

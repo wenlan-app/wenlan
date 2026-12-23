@@ -234,7 +234,7 @@ export default function SourceContainer({ location, search, filter, lens, onSear
       id: path,
       title: entry.name,
       metadata: entry.isDirectory ? t("sourceLibrary.folder")
-        : !indexed && unreadable.has(normalized(path)) ? t("sourceAccess.unreadable") : presentation.format,
+        : unreadable.has(normalized(path)) ? t(indexed ? "sourceAccess.keptLastText" : "sourceAccess.unreadable") : presentation.format,
       kind,
       onSelect: () => {
         if (entry.isDirectory) {
@@ -308,7 +308,7 @@ export default function SourceContainer({ location, search, filter, lens, onSear
     </div>} infoContent={<><section>
       <h3 className="note-info-section-heading">{t("sourceAccess.index")}</h3>
       <dl className="source-info-metadata">
-        <div><dt>{t("sourceAccess.status")}</dt><dd>{selectedIndexed ? t("sourceAccess.inLibrary") : unreadable.has(normalized(selectedPath)) ? t("sourceAccess.unreadable") : t("sourceAccess.indexing")}</dd></div>
+        <div><dt>{t("sourceAccess.status")}</dt><dd>{unreadable.has(normalized(selectedPath)) ? t(selectedIndexed ? "sourceAccess.keptLastText" : "sourceAccess.unreadable") : t(selectedIndexed ? "sourceAccess.inLibrary" : "sourceAccess.indexing")}</dd></div>
         {selectedIndexed && <div><dt>{t("sourceAccess.indexedAs")}</dt><dd>{t(selectedIndexed.chunk_count === 1 ? "sourceAccess.onePassage" : "sourceAccess.passages", { count: selectedIndexed.chunk_count })}</dd></div>}
         <div><dt>{t("sourceAccess.localFile")}</dt><dd className="source-container-path">{selectedPath}</dd></div>
       </dl>

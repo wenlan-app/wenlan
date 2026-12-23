@@ -60,6 +60,18 @@ it("writes the body in CodeMirror with the placeholder and autosaves it", async 
   ));
 });
 
+it("moves from the title to the text on Enter, but not while a word is composed", async () => {
+  const { body } = await renderEditor();
+  const title = screen.getByRole("textbox", { name: "Title" });
+  title.focus();
+  fireEvent.compositionStart(title);
+  fireEvent.keyDown(title, { key: "Enter", isComposing: true });
+  expect(title).toHaveFocus();
+  fireEvent.compositionEnd(title);
+  fireEvent.keyDown(title, { key: "Enter" });
+  expect(body).toHaveFocus();
+});
+
 it("saves a body change made in the same task as the flush, before React renders it", async () => {
   const { ref, view } = await renderEditor();
   await act(async () => {

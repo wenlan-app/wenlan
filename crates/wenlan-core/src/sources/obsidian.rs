@@ -7,6 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use crate::chunker::ChunkingEngine;
+use crate::sources::directory::{read_folder, FolderScan};
 use crate::sources::{MemoryType, RawDocument};
 
 // ---------------------------------------------------------------------------
@@ -398,29 +399,28 @@ pub fn should_skip(path: &Path) -> bool {
 
 /// Recursively scan an Obsidian vault for `.md` files, skipping excluded directories.
 pub fn scan_vault(root: &Path) -> Vec<PathBuf> {
-    let mut results = Vec::new();
-    scan_dir_recursive(root, root, &mut results);
-    results
+    scan_vault_folder(root).files
 }
 
-fn scan_dir_recursive(root: &Path, dir: &Path, results: &mut Vec<PathBuf>) {
-    let entries = match std::fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return,
-    };
+/// [`scan_vault`], also saying which folders could not be read.
+pub fn scan_vault_folder(root: &Path) -> FolderScan {
+    let mut scan = FolderScan::default();
+    scan_dir_recursive(root, root, &mut scan);
+    scan
+}
 
-    for entry in entries.flatten() {
-        let path = entry.path();
+fn scan_dir_recursive(root: &Path, dir: &Path, scan: &mut FolderScan) {
+    for (path, file_type) in read_folder(dir, &mut scan.unreadable) {
         // Compute relative path for skip checking
         let relative = path.strip_prefix(root).unwrap_or(&path);
         if should_skip(relative) {
             continue;
         }
 
-        if path.is_dir() {
-            scan_dir_recursive(root, &path, results);
+        if file_type.is_dir() {
+            scan_dir_recursive(root, &path, scan);
         } else if path.extension().and_then(|e| e.to_str()) == Some("md") {
-            results.push(path);
+            scan.files.push(path);
         }
     }
 }
