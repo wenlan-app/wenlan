@@ -29,10 +29,10 @@ function sameItem(a: PageHistoryItem, b: PageHistoryItem): boolean {
 }
 
 /**
- * The text before and after one change. An edit compares with the edit just
- * before it; a source's new version compares with that source's version
- * before it in the same history. `before` is null when no earlier text is
- * kept.
+ * The text before and after one change. An edit compares with the version
+ * exactly before it, saves listed as one change counting from their first; a
+ * source's new version compares with that source's version before it in the
+ * same history. `before` is null when no earlier text is kept.
  */
 export function historyTexts(
   history: readonly PageHistoryItem[],
@@ -50,7 +50,9 @@ export function historyTexts(
       candidate.kind === "source_update" && candidate.source?.page_id === found.source?.page_id);
     return { before: previous?.source?.text ?? null, after: found.source?.text ?? null };
   }
-  const previous = older.find((candidate) => candidate.kind !== "source_update" && candidate.text != null);
+  // A history with a gap has no earlier text: an older version is never stood in for the missing one.
+  const wanted = (found.first_version ?? found.version ?? 0) - 1;
+  const previous = older.find((candidate) => candidate.kind !== "source_update" && candidate.version === wanted);
   return { before: previous?.text ?? null, after: found.text ?? null };
 }
 

@@ -22,9 +22,11 @@ const shares = [{
   members: [{ id: "me", name: "Lucian" }, { id: "amy", name: "Amy" }, { id: "bo", name: "Bo" }],
 }] as unknown as SharedStatus[];
 
+const onOpenPage = vi.fn();
+
 function renderChanges(member?: "read" | "write") {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const changes = <QueryClientProvider client={client}><SpaceRecentChanges space="Product" shares={shares} /></QueryClientProvider>;
+  const changes = <QueryClientProvider client={client}><SpaceRecentChanges space="Product" shares={shares} onOpenPage={onOpenPage} /></QueryClientProvider>;
   if (!member) return render(changes);
   const access = teamAccessFor({ member_id: "amy", name: "Amy", spaces: [{ space: "Product", access: member }] });
   return render(<TeamAccessProvider value={access}>{changes}</TeamAccessProvider>);
@@ -32,6 +34,7 @@ function renderChanges(member?: "read" | "write") {
 
 beforeEach(async () => {
   await i18n.changeLanguage("en");
+  onOpenPage.mockReset();
   vi.mocked(listRecentChanges).mockReset().mockResolvedValue([
     { page_id: "p1", title: "Roadmap", change_kind: "revised", changed_at_ms: Date.now() - 60_000, edited_by: "shared_person:amy", changed_sentences: 3 },
     { page_id: "p2", title: "Pricing", change_kind: "created", changed_at_ms: Date.now() - 3_600_000, edited_by: "shared_ai:bo" },
@@ -52,7 +55,7 @@ describe("recent changes on a shared Space", () => {
     vi.mocked(listRecentChanges).mockRejectedValue(new Error("409"));
     const client = new QueryClient({ defaultOptions: { queries: { retry: 2, retryDelay: 0 } } });
     const access = teamAccessFor({ member_id: "m", name: "M", spaces: [{ space: "Product", access: "read" }] });
-    const view = render(<TeamAccessProvider value={access}><QueryClientProvider client={client}><SpaceRecentChanges space="Product" /></QueryClientProvider></TeamAccessProvider>);
+    const view = render(<TeamAccessProvider value={access}><QueryClientProvider client={client}><SpaceRecentChanges space="Product" onOpenPage={onOpenPage} /></QueryClientProvider></TeamAccessProvider>);
     await waitFor(() => expect(client.getQueryState(["recent-changes", "Product"])?.status).toBe("error"));
     expect(listRecentChanges).toHaveBeenCalledTimes(1);
     expect(view.container.querySelector("section")).toBeNull();
@@ -89,6 +92,22 @@ describe("recent changes on a shared Space", () => {
     fireEvent.click(await screen.findByText("Amy changed Roadmap"));
     fireEvent.click(await screen.findByRole("button", { name: "Put back the earlier text" }));
     await waitFor(() => expect(updatePage).toHaveBeenCalledWith(expect.objectContaining({ content: "Ship in June.", expectedVersion: 4 })));
+  });
+
+  it("offers no put back when the page changed after the newest version read, and links to the page", async () => {
+    vi.mocked(getPageRevisions).mockResolvedValue({
+      page_id: "p1", current_version: 5, user_edited: false, entries: [],
+      history: [
+        { kind: "person_edit", at: 1_700_000_100, version: 4, edited_by: "shared_person:amy", text: "Ship in May. Hire two." },
+        { kind: "person_edit", at: 1_700_000_000, version: 3, edited_by: "manual_edit", text: "Ship in June." },
+      ],
+    });
+    renderChanges();
+    fireEvent.click(await screen.findByText("Amy changed Roadmap"));
+    expect(await screen.findByText("The page has changed since then.")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Put back the earlier text" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Open the page" }));
+    expect(onOpenPage).toHaveBeenCalledWith("p1");
   });
 
   it("says so when the page changed again before the text could go back", async () => {

@@ -76,7 +76,7 @@ describe("PageChangeView", () => {
       const { container } = render(<PageChangeView before={blocks("Intro.", was)} after={blocks("Intro.", now)} />);
       const [changed] = marked(container, "changed");
       expect(changed.querySelector(".page-change__body p, .page-change__body h1")).toBeNull();
-      expect(blanks(changed)).toEqual([["Removed: spacing", "··"], ["Added: spacing", "·"]]);
+      expect(blanks(changed)).toEqual([["Removed: 2 spaces", "··"], ["Added: 1 space", "·"]]);
       expect(marked(container, "removed")).toHaveLength(0);
     });
   }
@@ -90,15 +90,20 @@ describe("PageChangeView", () => {
     const { container } = render(<PageChangeView before={blocks("Intro.", "#  Gate A")} after={blocks("Intro.", "# Gate B")} />);
     const [changed] = marked(container, "changed");
     expect(changed.querySelector(".page-change__body h1")).toBeNull();
-    expect(blanks(changed)).toEqual([["Removed: spacing", "··"], ["Added: spacing", "·"]]);
+    expect(blanks(changed)).toEqual([["Removed: 2 spaces", "··"], ["Added: 1 space", "·"]]);
     expect(changed.querySelector("ins:not(:has(.page-change__blank))")?.textContent).toBe("Added: B");
+  });
+
+  it("names tabs and spaces by their own words, so a screen reader hears which is which", () => {
+    const { container } = render(<PageChangeView before={blocks("Intro.", "Gate\t\tA")} after={blocks("Intro.", "Gate  A")} />);
+    expect(blanks(marked(container, "changed")[0]!)).toEqual([["Removed: 2 tabs", "→→"], ["Added: 2 spaces", "··"]]);
   });
 
   it("shows a hard line break taken out as the exact text, its blanks named", () => {
     const { container } = render(<PageChangeView before={blocks("Intro.", "Stop here  \nthen go.")} after={blocks("Intro.", "Stop here\nthen go.")} />);
     const [changed] = marked(container, "changed");
     expect(changed.querySelector(".page-change__body p")).toBeNull();
-    expect(blanks(changed)).toEqual([["Removed: spacing", "··↵"], ["Added: spacing", "↵\n"]]);
+    expect(blanks(changed)).toEqual([["Removed: 2 spaces, spacing", "··↵"], ["Added: spacing", "↵\n"]]);
   });
 
   it("says only spacing changed for an added blank line and a removed one", () => {
@@ -114,7 +119,7 @@ describe("PageChangeView", () => {
     const { container } = render(<PageChangeView before={blocks("Intro.", " Gate A")} after={blocks("Intro.", "Gate B")} />);
     const [changed] = marked(container, "changed");
     expect(changed.querySelector(".page-change__blank")?.closest("del")).toBeTruthy();
-    expect(changed.querySelector("del:has(.page-change__blank) .sr-only")?.textContent).toBe("Removed: spacing");
+    expect(changed.querySelector("del:has(.page-change__blank) .sr-only")?.textContent).toBe("Removed: 1 space");
     expect(changed.querySelector("ins")?.textContent).toBe("Added: B");
   });
 
@@ -293,7 +298,7 @@ describe("PageChangeView", () => {
   it("marks spacing that alone changed in a table, as written", () => {
     const { container } = render(<PageChangeView before={blocks("Intro.", "| a |\n| --- |")} after={blocks("Intro.", "|  a |\n| --- |")} />);
     const [changed] = marked(container, "changed");
-    expect(blanks(changed)).toEqual([["Removed: spacing", "·"], ["Added: spacing", "··"]]);
+    expect(blanks(changed)).toEqual([["Removed: 1 space", "·"], ["Added: 2 spaces", "··"]]);
     expect(marked(container, "removed")).toHaveLength(0);
   });
 

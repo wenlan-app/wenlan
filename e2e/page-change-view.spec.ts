@@ -95,7 +95,7 @@ test("the page line opens a long change formatted, folded and marked in words", 
   // A space added on its own shows as a symbol, named for a screen reader.
   const blank = changed.locator("ins").first();
   await expect(blank.locator(".page-change__blank")).toHaveText("··");
-  await expect(blank.locator(".sr-only")).toHaveText("Added: spacing");
+  await expect(blank.locator(".sr-only")).toHaveText("Added: 2 spaces");
   await expect(text.locator("table")).toHaveCount(0);
 
   // The five unchanged blocks above the first change fold; the two between changes show in full.

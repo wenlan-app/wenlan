@@ -104,12 +104,19 @@ const BLANK_SYMBOLS: Record<string, string> = { " ": "\u00B7", "\t": "\u2192", "
 const symbols = (text: string, breaks: boolean) =>
   Array.from(text, (char) => (BLANK_SYMBOLS[char] ?? "\u237D") + (breaks && char === "\n" ? "\n" : "")).join("");
 
-/** Spacing that alone was removed or added, drawn as symbols and spoken as spacing. */
+/** Spacing that alone was removed or added, drawn as symbols; its tabs and spaces are spoken by name and number, the rest as spacing. */
 function Blank({ kind, text }: { kind: "del" | "ins"; text: string }) {
   const { t } = useTranslation();
   const Tag = kind;
+  const spaces = text.split(" ").length - 1;
+  const tabs = text.split("\t").length - 1;
+  const spoken = [
+    spaces && t("pageHistory.space", { count: spaces }),
+    tabs && t("pageHistory.tab", { count: tabs }),
+    /[^ \t]/.test(text) && t("pageHistory.spacing"),
+  ].filter(Boolean).join(", ");
   return <Tag className="page-change__blank-mark">
-    <span className="sr-only">{t(kind === "del" ? "pageHistory.removedWords" : "pageHistory.addedWords")} {t("pageHistory.spacing")}</span>
+    <span className="sr-only">{t(kind === "del" ? "pageHistory.removedWords" : "pageHistory.addedWords")} {spoken}</span>
     <span className="page-change__blank" aria-hidden="true">{symbols(text, kind === "ins")}</span>
   </Tag>;
 }

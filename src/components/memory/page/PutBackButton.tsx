@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 // "Put back the earlier text" for one change in a page's history: saves the
 // text from before that change as the person's own new version, through the
-// same save as typing it. The old versions stay in the history.
+// same save as typing it. The old versions stay in the history. Only the change
+// that made the page's current version offers it.
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { getPageRevisions, updatePage, type PageHistoryItem } from "../../../lib/tauri";
@@ -25,7 +26,8 @@ export function PutBackButton({ pageId, item, onDone, invalidate = [] }: Props) 
     staleTime: 30_000,
     retry: false,
   });
-  const before = item.kind === "source_update" || !revisions.data
+  // From an older change, putting back would also take away the changes made after it.
+  const before = item.kind === "source_update" || !revisions.data || item.version !== revisions.data.current_version
     ? null
     : historyTexts(revisions.data.history ?? [], item).before;
   const revert = useMutation({

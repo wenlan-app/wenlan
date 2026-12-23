@@ -15,6 +15,7 @@ import {
 } from "../../../lib/tauri";
 import { HistoryChangeDialog } from "../page/HistoryChangeDialog";
 import { PutBackButton } from "../page/PutBackButton";
+import { Button } from "../settings/primitives";
 import { relativeMs } from "../page/format";
 import { lifecycleActorName } from "../page/historyItems";
 import { sharedWriter } from "../sharing/sharing";
@@ -58,11 +59,12 @@ interface Props {
   /** One Space, or every Space of a team (newest first across them). */
   readonly space: string | readonly string[];
   readonly shares?: readonly SharedStatus[];
+  readonly onOpenPage: (pageId: string) => void;
 }
 
 type SpaceChange = PageChange & { readonly space: string };
 
-export function SpaceRecentChanges({ space, shares }: Props) {
+export function SpaceRecentChanges({ space, shares, onOpenPage }: Props) {
   const { t, i18n } = useTranslation();
   const teamAccess = useTeamAccess();
   const locale = i18n.resolvedLanguage ?? i18n.language;
@@ -116,13 +118,14 @@ export function SpaceRecentChanges({ space, shares }: Props) {
           );
         })}
       </ul>
-      {open && <ChangeDialog change={open} space={open.space} shares={shares} onClose={() => setOpen(null)} />}
+      {open && <ChangeDialog change={open} space={open.space} shares={shares} onClose={() => setOpen(null)} onOpenPage={onOpenPage} />}
     </section>
   );
 }
 
 /** The page's newest change, with a way back to the text before it. */
-function ChangeDialog({ change, space, shares, onClose }: { readonly change: PageChange; readonly space: string; readonly shares?: readonly SharedStatus[]; readonly onClose: () => void }) {
+function ChangeDialog({ change, space, shares, onClose, onOpenPage }: { readonly change: PageChange; readonly space: string; readonly shares?: readonly SharedStatus[]; readonly onClose: () => void; readonly onOpenPage: (pageId: string) => void }) {
+  const { t } = useTranslation();
   const teamAccess = useTeamAccess();
   const revisions = useQuery({
     queryKey: ["page-revisions-text", change.page_id],
@@ -141,6 +144,8 @@ function ChangeDialog({ change, space, shares, onClose }: { readonly change: Pag
     if (missing) onClose();
   }, [missing, onClose]);
   if (!item) return null;
+  // The page moved on after the newest change read here: there is nothing safe to put back.
+  const changedSince = (revisions.data?.current_version ?? 0) > (item.version ?? 0);
   return (
     <HistoryChangeDialog
       pageId={change.page_id}
@@ -148,7 +153,10 @@ function ChangeDialog({ change, space, shares, onClose }: { readonly change: Pag
       shares={shares}
       onClose={onClose}
       // A team member puts text back only in a Space they can edit.
-      action={teamAccess.member && !teamAccess.canEdit(space) ? undefined
+      action={changedSince ? <>
+        <p className="basis-diff__status">{t("team.changes.changedSince")}</p>
+        <Button variant="secondary" onClick={() => { onClose(); onOpenPage(change.page_id); }}>{t("team.changes.openPage")}</Button>
+      </> : teamAccess.member && !teamAccess.canEdit(space) ? undefined
         : <PutBackButton pageId={change.page_id} item={item} onDone={onClose} invalidate={[["recent-changes", space]]} />}
     />
   );

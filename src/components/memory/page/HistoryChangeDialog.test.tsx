@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { PageHistoryItem } from "../../../lib/tauri";
 import { HistoryChangeDialog, historyTexts } from "./HistoryChangeDialog";
+import { PutBackButton } from "./PutBackButton";
 import PageInfo from "./PageInfo";
 
 const NOW = Math.floor(Date.now() / 1000);
@@ -60,7 +61,41 @@ function renderInfo() {
   return userEvent.setup();
 }
 
+const PUT_BACK = "Put back the earlier text";
+const saved = (version: number, text: string, first_version?: number): PageHistoryItem =>
+  ({ kind: "person_edit", at: NOW - 100 + version, version, first_version, edited_by: "manual_edit", text });
+
+/** One change opened as page history opens it, with its way back. */
+function openWithPutBack(item: PageHistoryItem, loaded: PageHistoryItem[]) {
+  getPageRevisions.mockResolvedValueOnce({ page_id: "page-1", current_version: 3, user_edited: true, entries: [], history: loaded });
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <HistoryChangeDialog pageId="page-1" item={item} onClose={vi.fn()} action={<PutBackButton pageId="page-1" item={item} onDone={vi.fn()} />} />
+    </QueryClientProvider>,
+  );
+  return screen.findByRole("dialog");
+}
+
 describe("page history", () => {
+  it("the earlier text is the version exactly before the change, a run of saves counted from its first, or none", async () => {
+    const saves = saved(5, "Three saves.", 3);
+    expect(historyTexts([saves, saved(2, "Before the saves.")], saves).before).toBe("Before the saves.");
+    expect(historyTexts([saves, saved(1, "Long ago.")], saves).before).toBeNull();
+
+    // Version 2 is missing: version 1 is not what came before version 3.
+    const latest = saved(3, "Three.");
+    const dialog = await openWithPutBack(latest, [latest, saved(1, "One.")]);
+    expect(await within(dialog).findByText("Earlier text is unavailable. Here is this version’s full text.")).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: PUT_BACK })).toBeNull();
+  });
+
+  it("an older change offers no put back: the page moved on from the version it was given", async () => {
+    const older = saved(2, "Two.");
+    const dialog = await openWithPutBack(older, [saved(3, "Three."), older, saved(1, "One.")]);
+    expect(await within(dialog).findByTestId("history-change-text")).toBeTruthy();
+    expect(within(dialog).queryByRole("button", { name: PUT_BACK })).toBeNull();
+  });
+
   it("UX-HIST-2: an edit compares with the edit before it, a source with its own earlier version", () => {
     expect(historyTexts(history, history[0])).toEqual({ before: "Tram 28 runs late.", after: "Tram 28 runs late. Book Sintra early." });
     expect(historyTexts(history, history[1])).toEqual({ before: "Tram 28 runs until 10 pm.", after: "Tram 28 runs until 11 pm." });
