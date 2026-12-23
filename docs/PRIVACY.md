@@ -12,7 +12,7 @@ Two of those descriptions carry your own words. A search stores the query you ty
 
 Three more places can hold your words. A capture Wenlan turned away, or stored but flagged as a near copy, is listed with the start of its text for 30 days; one turned away because it looks like a key or password is listed without its text. The two notes that mark your first saved and first recalled memory quote the start of that memory. And `files-mirror/` in the data folder holds readable copies of your pages and memories and a log of every change.
 
-Some of this is cleared as you go: deleting a memory removes its read records, and `wenlan cleanup-legacy-captures` clears both tables. Nothing expires rows with age, so otherwise this history grows for the life of the install. Deleting the database, as described under "Data deletion" below, deletes it too.
+Some of this is cleared as you go: deleting a memory removes its read records, and `wenlan cleanup-legacy-captures` clears both tables. The words of a search are erased after 90 days, once a day while Wenlan runs, here and in the list of what a conversation looked up; that a search happened, when, by which agent and which memories it found stays. Nothing else in these two tables expires with age, so the rest of this history grows for the life of the install. A backup of the database that you or an update made earlier, and the older file copy Wenlan sets aside when it rebuilds a missing database, still hold the words they held then. Deleting the database, as described under "Data deletion" below, deletes it too.
 
 One thing is automatic, and you switch it on yourself. When you connect a folder as a source, Wenlan watches it and reads changed files without asking again for each one -- it syncs that folder once at startup and then whenever a file in it changes. Choosing the folder is the consent; each individual file is not a separate prompt.
 
@@ -97,7 +97,8 @@ client to retrieve. The profile is not a sensitive-content classifier.
 
 Query-only limits knowledge operations, not all side effects: `recall` records
 the query and accessed memory identifiers in the local activity history
-described above. That history does not expire by age. The profile does not
+described above. The query is erased after 90 days; the rest of that history does
+not expire by age. The profile does not
 expose tools to save, edit or delete knowledge, so local deletion controls
 remain separate from the query connector. Disconnecting a client does not
 delete content that the client or its provider has already received.

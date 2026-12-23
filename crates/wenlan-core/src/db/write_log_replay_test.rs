@@ -314,3 +314,27 @@ async fn nothing_is_logged_before_the_log_is_armed() {
     assert_eq!(txs.len(), 1, "{txs:#?}");
     unregister(&dir.path().join(DB_FILE));
 }
+
+/// The log's lines still hold the words the daily run erased: they go with
+/// the closed segment once a file copy holds it.
+#[tokio::test]
+async fn erased_search_words_leave_the_log_with_the_next_copy() {
+    let (db, dir, log_dir, log) = logged_fixture().await;
+    db.log_agent_activity("codex", "search", &[], Some("zebra old words"), "")
+        .await
+        .unwrap();
+    let in_log = || {
+        std::fs::read_dir(log_dir.path())
+            .unwrap()
+            .filter_map(|entry| std::fs::read(entry.unwrap().path()).ok())
+            .any(|bytes| String::from_utf8_lossy(&bytes).contains("zebra old words"))
+    };
+    assert!(in_log());
+
+    let in_91_days = chrono::Utc::now().timestamp() + 91 * 24 * 60 * 60;
+    assert!(db.erase_old_search_words(in_91_days).await.unwrap() > 0);
+    let position = db.write_log_position(&log).await;
+    log.prune_through(&position).unwrap();
+    assert!(!in_log());
+    unregister(&dir.path().join(DB_FILE));
+}
