@@ -320,9 +320,9 @@ const keepCaretOutOfMarks = EditorState.transactionFilter.of((transaction) => {
   // A triple click picks the line, not the line break after it, so what is
   // typed or pasted over it stays off the next line.
   const byPointer = transaction.isUserEvent("select.pointer");
-  const start = (byPointer ? nestedCodeStart(transaction.startState, range.from) : null)
-    ?? hiddenPrefixEnd(transaction.startState, line);
-  if (byPointer && line.to > (start ?? line.from) && range.from === line.from && range.to === line.to + 1) {
+  const code = byPointer ? nestedCodeStart(transaction.startState, range.from) : null;
+  const start = code ?? hiddenPrefixEnd(transaction.startState, line);
+  if (byPointer && line.to > (code ?? line.from) && range.from === line.from && range.to === line.to + 1) {
     range = range.anchor < range.head
       ? EditorSelection.range(range.from, range.to - 1)
       : EditorSelection.range(range.to - 1, range.from);
@@ -729,7 +729,7 @@ export function steadyMarks(): Extension {
       { key: "Delete", run: deleteForward },
       { key: "Mod-Delete", run: deleteForward },
       { key: "ArrowLeft", run: leaveHiddenPrefix, shift: selectPastHiddenPrefix },
-      { key: "Mod-ArrowLeft", mac: "Alt-ArrowLeft", run: leaveHiddenPrefix },
+      { key: "Mod-ArrowLeft", mac: "Alt-ArrowLeft", run: leaveHiddenPrefix, shift: selectPastHiddenPrefix },
       { key: "ArrowDown", run: leaveLastCodeBlock },
       { key: "Enter", run: newQuotedCodeLine },
       { key: "Enter", run: openLineAboveHeading },
