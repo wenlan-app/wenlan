@@ -98,7 +98,7 @@ import AboutWenlanDialog from "./AboutWenlanDialog";
 import PairingApprovalDialog from "./PairingApprovalDialog";
 import RemoteAccessNotifier from "./RemoteAccessNotifier";
 import { searchResultTarget } from "../../lib/searchResultTarget";
-import { forgetRecentPage, readRecentPageHistory, recordRecentPageVisit } from "../../lib/recentPages";
+import { forgetRecentPage, readRecentPageHistory, recordRecentPageVisit, renameRecentPage } from "../../lib/recentPages";
 import { deleteRecentSpace, readRecentSpaceHistory, recordRecentSpaceVisit, renameRecentSpace } from "../../lib/recentSpaces";
 import { createSpaceDetailCopy, createSpacesOverviewLabels } from "./navigation/copy";
 import { activeNavigationForView, navigationForSection, type View } from "./navigation/viewState";
@@ -1407,10 +1407,11 @@ export default function Main({
   }, [mobileSearchOpen, spaces]);
 
   const loadedPageStatusRef = useRef(new Map<string, Page["status"]>());
-  const handlePageLoaded = useCallback((page: Pick<Page, "id" | "status" | "title">) => {
+  const handlePageLoaded = useCallback((page: Pick<Page, "id" | "status" | "title">, notShown?: boolean) => {
     loadedPageStatusRef.current.set(page.id, page.status);
     if (page.status === "active") deletedPageIdsRef.current.delete(page.id);
-    recordRecentPageVisit(page);
+    if (notShown) renameRecentPage(page.id, page.title);
+    else recordRecentPageVisit(page);
     const next = noteTabsRef.current.map(tab => noteId(tab.view) === page.id ? { ...tab, title: page.title } : tab);
     if (next.some((tab, index) => tab.title !== noteTabsRef.current[index].title)) updateNoteTabs(next);
   }, []);

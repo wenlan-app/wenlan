@@ -182,7 +182,8 @@ interface PageDetailProps {
   onReplacePage?: (pageId: string) => void;
   onOpenReview?: (itemId?: string) => void;
   onDismissAttachedPageNotice?: () => void;
-  onPageLoaded?: (page: Pick<Page, "id" | "status" | "title">) => void;
+  /** `notShown`: the open editor still holds an older text, so this is a new name, not a read. */
+  onPageLoaded?: (page: Pick<Page, "id" | "status" | "title">, notShown?: boolean) => void;
   /** The page could not be loaded, so its tab can stop waiting for a name. */
   onPageLoadFailed?: (pageId: string) => void;
   onSavePendingChange?: (pending: boolean) => void;
@@ -731,8 +732,9 @@ export default function PageDetail({
   useEffect(() => {
     if (page == null) return;
     // A dirty editor can keep an older document while the canonical page changes.
-    if (reportingEdit && editorPageRef.current && editorPageRef.current.version !== page.version) return;
-    onPageLoaded?.({ id: page.id, status: page.status, title: reportedPageTitle ?? page.title });
+    const loaded = { id: page.id, status: page.status, title: reportedPageTitle ?? page.title };
+    if (reportingEdit && editorPageRef.current && editorPageRef.current.version !== page.version) onPageLoaded?.(loaded, true);
+    else onPageLoaded?.(loaded);
   }, [onPageLoaded, page?.id, page?.status, reportedPageTitle, reportedVersion, reportingEdit]);
 
   // A pinned row keeps the page's current name.

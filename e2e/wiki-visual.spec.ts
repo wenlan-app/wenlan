@@ -65,7 +65,7 @@ for(const locale of ["en","zh-Hant"] as const)for(const theme of ["light"] as co
  // The list names the page once; only the Docs folder tree beside it (UX-FIND-4) may name it again.
  await expect(tree.getByText("Memory provenance",{exact:true})).toHaveCount(1);
  await expect(page.locator(".wiki-workspace-directory").getByText("Memory provenance",{exact:true})).toHaveCount(1);
- await tree.getByRole("button",{name:"Pages",exact:true}).click();
+ await tree.getByRole("button",{name:"Pages",exact:true}).and(tree.locator(".section-list-folder")).click();
  await expect(tree.getByTitle("Local-first architecture",{exact:true})).toBeVisible();
  await expect(tree.getByTitle("Nash Su",{exact:true})).toHaveCount(0);
  await expect(tree.getByTitle("Grace Hopper",{exact:true})).toHaveCount(0);

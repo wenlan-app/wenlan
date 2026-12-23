@@ -12,7 +12,7 @@ import type { MarkdownEditorSelection } from "../editor/MarkdownEditor";
 import { ReferenceNavigationProvider } from "../links/ReferenceNavigationContext";
 import { useViewScroll } from "../navigation/useViewScroll";
 import { exampleWikiActive, useExampleWikiActive } from "../../../lib/exampleWiki/mode";
-import { recordRecentPageVisit } from "../../../lib/recentPages";
+import { recordRecentPageVisit, renameRecentPage } from "../../../lib/recentPages";
 import { useTeamAccess } from "../../../web/teamAccess";
 import { scopeBlocked, useScope } from "../team/scope";
 
@@ -244,13 +244,14 @@ export const SecondaryNoteGroup = forwardRef<SecondaryNoteGroupHandle, Props>(fu
     const current = viewRef.current;
     if (current && tabsRef.current.some(tab => matchesNote(tab, current) && tab.title !== title)) updateTabs(tabsRef.current.map(tab => matchesNote(tab, current) ? { ...tab, title } : tab));
   };
-  const pageLoaded = useCallback((page: Parameters<NonNullable<React.ComponentProps<typeof PageDetail>["onPageLoaded"]>>[0]) => {
+  const pageLoaded = useCallback((page: Parameters<NonNullable<React.ComponentProps<typeof PageDetail>["onPageLoaded"]>>[0], notShown?: boolean) => {
     const current = viewRef.current;
     if (current && tabsRef.current.some(tab => matchesNote(tab, current) && tab.title !== page.title)) {
       const updated = tabsRef.current.map(tab => matchesNote(tab, current) ? { ...tab, title: page.title } : tab);
       tabsRef.current = updated; setTabs(updated);
     }
-    recordRecentPageVisit(page);
+    if (notShown) renameRecentPage(page.id, page.title);
+    else recordRecentPageVisit(page);
   }, []);
   const globalNavigate = async (next: View) => {
     if (movingNote) return;
