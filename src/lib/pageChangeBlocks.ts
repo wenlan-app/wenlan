@@ -20,9 +20,14 @@ export const MIN_FOLDED_UNCHANGED_BLOCKS = 3;
  * such as a zero-width space, a joiner, a byte order mark or a bidi mark. */
 const INVISIBLE = String.raw`[\p{Cf}\p{Z}\s]`;
 
+/** A joiner inside an emoji, between two pictographs (the first may carry a variation
+ * selector or skin tone): it is part of the emoji, not a hidden character. */
+const EMOJI_JOINER = String.raw`(?<=\p{Extended_Pictographic}[\uFE0F\u{1F3FB}-\u{1F3FF}]?)\u200D(?=\p{Extended_Pictographic})`;
+
 /** Runs that would hide in marked text: two or more plain spaces, or invisible characters
- * other than a single plain space or line break. Split by it, odd parts are the runs. */
-export const UNUSUAL_RUNS = new RegExp(String.raw`( {2,}|(?:(?![ \n])${INVISIBLE})+)`, "u");
+ * other than a single plain space, a line break, or a joiner inside an emoji. Split by
+ * it, odd parts are the runs. */
+export const UNUSUAL_RUNS = new RegExp(String.raw`( {2,}|(?:(?![ \n]|${EMOJI_JOINER})${INVISIBLE})+)`, "u");
 
 /** Text made only of characters that can't be seen. */
 const ONLY_INVISIBLE = new RegExp(String.raw`^${INVISIBLE}*$`, "u");

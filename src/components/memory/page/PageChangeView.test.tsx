@@ -183,6 +183,15 @@ describe("PageChangeView", () => {
     expect(ins?.querySelector(".sr-only:not(:first-child)")?.textContent).toBe("\u200B");
   });
 
+  it("keeps an emoji built with joiners whole in a mark, and shows a lone joiner between letters", () => {
+    const family = "\u{1F468}\u200D\u{1F469}\u200D\u{1F467}";
+    const thumbs = "\u{1F44D}\u{1F3FD}\u200D\u{1F525}";
+    const { container } = render(<PageChangeView before={blocks("Intro.", "Go now.")} after={blocks("Intro.", `Go ${family} ${thumbs} a\u200Db now.`)} />);
+    const ins = marked(container, "changed")[0].querySelector("ins");
+    expect(ins?.textContent).toContain(`${family} ${thumbs}`);
+    expect(Array.from(ins?.querySelectorAll(".page-change__blank") ?? [], (blank) => blank.textContent)).toEqual(["\u237D"]);
+  });
+
   it("says only spacing changed when the page gained a block of only a zero-width space", () => {
     const { container } = render(<PageChangeView before={blocks("Intro.")} after={blocks("Intro.", "\u200B")} />);
     expect(marked(container, "changed").map((block) => block.textContent)).toEqual(["ChangedOnly spacing or blank lines changed"]);
