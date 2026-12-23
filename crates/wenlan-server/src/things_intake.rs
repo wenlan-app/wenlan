@@ -32,7 +32,7 @@ use wenlan_core::db::night_tidy::TidyApplied;
 use wenlan_core::db::thing_dream::DreamDue;
 use wenlan_core::db::thing_map::{DreamMapWrite, TidyMapWrite};
 use wenlan_core::db::MemoryDB;
-use wenlan_core::llm_provider::{LlmProvider, LlmRequest};
+use wenlan_core::llm_provider::{BackgroundModel, LlmProvider, LlmRequest};
 use wenlan_core::night_tidy;
 use wenlan_types::requests::StoreMemoryRequest;
 use wenlan_types::NightTidyKind;
@@ -255,7 +255,10 @@ pub(crate) async fn models(shared: &SharedState) -> Option<IntakeModels> {
     };
     let label = label?;
     let group = while_on(group_or_claude_code(cloud, VERSION_WAIT)).await?;
-    Some(IntakeModels { label, group })
+    Some(IntakeModels {
+        label: BackgroundModel::wrap(label),
+        group: BackgroundModel::wrap(group),
+    })
 }
 
 fn background_ai_on() -> bool {
@@ -276,7 +279,9 @@ pub(crate) async fn group_model(shared: &SharedState) -> Option<Arc<dyn LlmProvi
     if !background_ai_on() {
         return None;
     }
-    while_on(grouping(shared, VERSION_WAIT)).await
+    while_on(grouping(shared, VERSION_WAIT))
+        .await
+        .map(BackgroundModel::wrap)
 }
 
 /// Whether [`group_model`] has a model, for status checks that run every few
@@ -378,9 +383,6 @@ pub async fn look_once(
             .await
             .map_err(|e| e.to_string())?;
     let models = models(shared).await;
-    // Background AI turned off while this look runs: nothing new starts, a
-    // model call already running finishes.
-    let ai_on = || wenlan_core::config::load_config().background_ai_enabled();
     // UX-HAND-8: without a readable shared-Space list no Space is filled, so
     // private conversation text never reaches a team or folder-shared Space.
     // A fill problem skips only the fill; intake and the night pass go on.
@@ -398,7 +400,6 @@ pub async fn look_once(
                     &found,
                     &shared_space,
                     models.as_ref().map(|models| models.label.as_ref()),
-                    &ai_on,
                     language,
                     now,
                     HANDOFF_IDLE_SECS,
@@ -450,7 +451,9 @@ pub async fn look_once(
     };
     // The grouping model is here, whether or not this look then reads.
     track_waiting_for_model(true, 0, 0);
-    let may_go_on = || still_quiet() && ai_on();
+    // The models refuse each call once background AI is off; asking here too
+    // stops a look early instead of marking each refused call as failed.
+    let may_go_on = || still_quiet() && background_ai_on();
     let mut report = look_with_until(&db, found, &models, language, backoff, &may_go_on).await?;
     report.handoffs_filled = handoffs_filled;
     if !may_go_on() {
@@ -473,7 +476,7 @@ pub async fn look_once(
     // UX-SPACE-2: at night, the Spaces whose Brief changed get their plain
     // lines, written by the model that groups (the person's cloud model or
     // their AI tool), which reads a long handoff well.
-    if NIGHT_HOURS.contains(&local_hour) && now >= backoff.plain && may_go_on() {
+    if NIGHT_HOURS.contains(&local_hour) && now >= backoff.plain && still_quiet() {
         match crate::brief_plain_night::plain_once(&db, &models.group, language, now).await {
             Ok((spaces, closed)) => {
                 report.briefs = spaces;
@@ -487,10 +490,8 @@ pub async fn look_once(
     }
     // Following AI tools' memory, on by itself unless the person turned it
     // off (UX-MEM-9): same model, same quiet moment, at most once an hour.
-    if ai_on() {
-        follow_ai_memory(&db, &models.group, shared).await;
-    }
-    if NIGHT_HOURS.contains(&local_hour) && may_go_on() {
+    follow_ai_memory(&db, &models.group, shared).await;
+    if NIGHT_HOURS.contains(&local_hour) && still_quiet() {
         crate::skill_grow::spawn_nightly_if_idle(shared.clone(), models.group.clone());
         // After the night's own work, once a week, when the person turned it on.
         crate::weekly_rules::spawn_if_due(shared.clone());

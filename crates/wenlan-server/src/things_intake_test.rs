@@ -4519,3 +4519,129 @@ async fn background_ai_turned_off_during_a_look_starts_no_next_step() {
         model
     ));
 }
+
+/// Counts the calls that reach it.
+#[derive(Default)]
+struct Counting(std::sync::atomic::AtomicUsize);
+
+impl Counting {
+    fn calls(&self) -> usize {
+        self.0.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+#[async_trait]
+impl LlmProvider for Counting {
+    async fn generate(&self, _request: LlmRequest) -> Result<String, LlmError> {
+        self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        Ok("{}".into())
+    }
+    fn is_available(&self) -> bool {
+        true
+    }
+    fn name(&self) -> &str {
+        "counting"
+    }
+    fn backend(&self) -> LlmBackend {
+        LlmBackend::Api
+    }
+}
+
+/// A config of its own, with background AI on, a cloud model that labels
+/// and one that groups, both counting the calls that reach them.
+struct OwnConfig {
+    previous: Option<std::ffi::OsString>,
+    _dir: tempfile::TempDir,
+}
+
+impl OwnConfig {
+    fn new() -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let previous = std::env::var_os("WENLAN_DATA_DIR");
+        std::env::set_var("WENLAN_DATA_DIR", dir.path());
+        let config = wenlan_core::config::Config {
+            everyday_source: Some("external".into()),
+            synthesis_source: Some("anthropic".into()),
+            ..Default::default()
+        };
+        wenlan_core::config::save_config_with_background_ai(&config, true).unwrap();
+        Self {
+            previous,
+            _dir: dir,
+        }
+    }
+}
+
+impl Drop for OwnConfig {
+    fn drop(&mut self) {
+        match &self.previous {
+            Some(previous) => std::env::set_var("WENLAN_DATA_DIR", previous),
+            None => std::env::remove_var("WENLAN_DATA_DIR"),
+        }
+    }
+}
+
+fn state_with(model: &Arc<Counting>) -> SharedState {
+    Arc::new(tokio::sync::RwLock::new(crate::state::ServerState {
+        external_llm: Some(model.clone() as Arc<dyn LlmProvider>),
+        synthesis_llm: Some(model.clone() as Arc<dyn LlmProvider>),
+        ..Default::default()
+    }))
+}
+
+fn turn_background_ai_off() {
+    let config = wenlan_core::config::load_config();
+    wenlan_core::config::save_config_with_background_ai(&config, false).unwrap();
+}
+
+fn a_request() -> LlmRequest {
+    LlmRequest {
+        system_prompt: None,
+        user_prompt: "hello".into(),
+        max_tokens: 10,
+        temperature: 0.0,
+        label: None,
+        timeout_secs: None,
+    }
+}
+
+#[tokio::test]
+async fn background_models_make_no_call_once_background_ai_is_off() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _config = OwnConfig::new();
+    let model = Arc::new(Counting::default());
+    let state = state_with(&model);
+    // Handed out while background AI is on, as a look or a night pass holds them.
+    let models = models(&state).await.expect("background AI is on");
+    let group = group_model(&state).await.expect("background AI is on");
+
+    turn_background_ai_off();
+
+    for background in [&models.label, &models.group, &group] {
+        assert!(matches!(
+            background.generate(a_request()).await,
+            Err(LlmError::BackgroundAiOff)
+        ));
+        assert!(!background.is_available());
+    }
+    assert_eq!(model.calls(), 0);
+}
+
+#[tokio::test]
+async fn a_model_the_person_asked_for_still_runs_with_background_ai_off() {
+    let _lock = crate::TEST_DATA_DIR_LOCK
+        .get_or_init(|| tokio::sync::Mutex::new(()))
+        .lock()
+        .await;
+    let _config = OwnConfig::new();
+    let model = Arc::new(Counting::default());
+    let state = state_with(&model);
+    turn_background_ai_off();
+
+    let asked = asked_group_model(&state).await.expect("the person's model");
+    assert!(asked.generate(a_request()).await.is_ok());
+    assert_eq!(model.calls(), 1);
+}
