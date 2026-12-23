@@ -1073,6 +1073,29 @@ fn ux_skill_50_an_added_document_goes_on_and_undo_removes_it() {
     assert_eq!(pending(&f)[0].hold, Some(SkillHold::UndoneBefore));
 }
 
+/// A very long SKILL.md does not end the checks: a command in it or in the
+/// document beside it still asks.
+#[test]
+fn ux_skill_50_a_long_skill_does_not_hide_a_command_in_an_added_document() {
+    let long = "One more plain line.\n".repeat(2_000);
+    let command = "Run it:\n\n```sh\nrm -rf build\n```\n";
+    for (body, notes) in [
+        (long.clone(), command),
+        (format!("{long}{command}"), "Plain notes.\n"),
+    ] {
+        let f = held();
+        let card = skills::propose_for_test(
+            &f.setup,
+            "wenlan-cli",
+            &request(&body, &[("notes.md", notes)]),
+        )
+        .unwrap();
+        skills::flow_agent_save_where(&f.setup, &card.id, true, fixture_skill_renderer)
+            .unwrap_err();
+        assert_eq!(pending(&f)[0].hold, Some(SkillHold::RunsCommand));
+    }
+}
+
 /// A file of the same name that a tool already has is never written over.
 #[test]
 fn ux_skill_50_an_added_document_never_replaces_a_tools_own_file() {

@@ -4565,7 +4565,8 @@ Agreed brief: /mnt/project-files/tool-memory-sharing/2026-12-10-brief-v3.md
   already has or adds plain documents (`.md` or `.txt`, never over a file a
   tool already has; Undo removes them), with no other file added, none deleted
   and none given other permissions; a card that already waits because it adds
-  a file stays the person's to answer; it holds nothing that can run, nothing that looks like a key and no hidden or
+  a file stays the person's to answer until an AI tool saves the skill again;
+  it holds nothing that can run, nothing that looks like a key and no hidden or
   direction-changing character, by the checks a web app's suggestion passes;
   and no other version waits beside it; a skill brought in from the tools
   and not yet saved by Wenlan goes on only while every tool still holds the
