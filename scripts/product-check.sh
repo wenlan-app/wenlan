@@ -178,18 +178,11 @@ if ((YOURS)); then
   EXPECT="${EXPECT:+$EXPECT,}your-setup"
   dest="$SCRATCH/your-setup"
   mkdir -p "$dest"
-  if bash "$REPO/scripts/real-data-copy.sh" --dest "$dest" >>"$LOGF" 2>&1; then
-    dir="$(ls -1d "$dest"/*/ 2>/dev/null | tail -1)"
-    dir="${dir%/}"
+  if copied="$(bash "$REPO/scripts/real-data-copy.sh" --dest "$dest" 2>>"$LOGF" | tee -a "$LOGF")"; then
+    # Its last line is the copy it just made: never the folder's "last" one.
+    dir="${copied##*$'\n'}"
     printf '%s\n' "$RUN_ID" >"$dir/IN-USE"
-    # A link in the copy that leads to a real file is replaced by a copy of that
-    # file, so no journey or sync can write through it. If that can't be done,
-    # the setup is not tried at all.
-    if python3 "$REPO/scripts/product_check.py" contain --root "$dir" >>"$LOGF" 2>&1; then
-      check_setup your-setup "$dir" 17982 || true
-    else
-      log "your-setup: the copy still leads to real files; not tried (see $LOGF)"
-    fi
+    check_setup your-setup "$dir" 17982 || true
     remove_setup "$dir"
   else
     log "your-setup: the copy could not be made; see $LOGF"

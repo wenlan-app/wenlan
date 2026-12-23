@@ -261,6 +261,22 @@ describe("real-data-copy.sh", () => {
     expect(snapshot(outside)).toEqual(before);
   }, 60_000);
 
+  // macOS shows one folder under two names, /Users and /System/Volumes/Data/Users.
+  it.skipIf(!existsSync("/System/Volumes/Data"))("knows a folder it reads by another of its names, and writes nothing", () => {
+    const { home, dataDirs, make } = fixture();
+    const alias = (path: string) => join("/System/Volumes/Data", realpathSync(path));
+    const data = dataDirs[1];
+    const refused = (dest: string) => expect(make(dest).stderr, dest).toMatch(/--dest is, holds or is inside real data/);
+    const before = snapshot(home);
+    // The data folder itself, a folder inside it, and the one holding it.
+    for (const dest of [alias(data), join(alias(data), "copies"), alias(home)]) refused(dest);
+    expect(snapshot(home)).toEqual(before);
+    // A folder that is named but not there yet.
+    for (const dir of dataDirs) writeFileSync(join(dir, "config.json"), JSON.stringify({ knowledge_path: join(home, "later") }));
+    refused(join(alias(home), "later/copies"));
+    expect(existsSync(join(home, "later"))).toBe(false);
+  }, 60_000);
+
   unix("copies the one model's files out of a cache, even through a link, and nothing else of it", () => {
     const { home, outside, dataDirs, make } = fixture();
     model(outside);
@@ -316,6 +332,25 @@ describe("real-data-copy.sh", () => {
       expect(links(setup)).toEqual([]);
       expect(files(join(setup, "data/memorydb/fastembed_cache"))).toEqual(COPIED);
     }
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32")("product-check.sh takes the copy it just made, not the last folder beside it", () => {
+    const { home, dataDirs } = fixture();
+    for (const dir of dataDirs) {
+      mkdirSync(join(dir, "memorydb"));
+      sql("c.execute('create table memories (source text, url text)')", join(dir, "memorydb/origin_memory.db"));
+    }
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    for (const name of ["wenlan", "wenlan-server", "wenlan-mcp"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const out = join(home, "out");
+    const dest = join(out, "setups/your-setup");
+    const other = join(dest, "zzz"); // sorts after any dated copy
+    mkdirSync(other, { recursive: true });
+    writeFileSync(join(other, "IN-USE"), "another run\n");
+    const run = spawnSync(TEST_BASH, [CHECK, "--your-setup", "--bin", bin, "--out", out], { cwd: home, env: { ...process.env, HOME: home, WENLAN_REAL_COPY_MIN_FREE_GB: "0" }, encoding: "utf8", timeout: 60_000 });
+    expect(readdirSync(dest), run.stderr).toEqual(["zzz"]); // its own copy was made, and removed
+    expect(readFileSync(join(other, "IN-USE"), "utf8")).toBe("another run\n");
   }, 60_000);
 
   it.skipIf(process.platform === "win32")("starts no daemon on a copy that was never sealed, or has changed since", () => {
@@ -379,6 +414,43 @@ describe("real-data-copy.sh", () => {
     expect(existsSync(env)).toBe(true);
   }, 60_000);
 
+  it.skipIf(process.platform === "win32")("checks the copy before it reads the pid file, and kills only the copy's own daemon", () => {
+    const { outside, copy, start } = standIn();
+    // Not the copy's daemon, and no child of this process, so a kill would show.
+    const other = Number(spawnSync("sh", ["-c", "sleep 30 >/dev/null 2>&1 & echo $!"], { encoding: "utf8" }).stdout);
+    const stop = () => spawnSync(TEST_BASH, [DAEMON, copy, "--stop"], { encoding: "utf8", timeout: 20_000 });
+    const pidfile = join(copy, "daemon/wenlan-server.pid");
+    try {
+      // A linked daemon/ leads the pid file out of the copy.
+      writeFileSync(join(outside, "wenlan-server.pid"), `${other}`);
+      symlinkSync(outside, join(copy, "daemon"));
+      for (const run of [stop(), start()]) expect(run.stderr).toMatch(/the copy holds links or special files: daemon\n/);
+      expect(files(outside)).toEqual(["wenlan-server.pid"]);
+      unlinkSync(join(copy, "daemon"));
+      // A pid is reused: this one is someone else's process now.
+      mkdirSync(join(copy, "daemon"));
+      writeFileSync(pidfile, `${other}`);
+      expect(stop().stderr).toMatch(/is not running \S*bin\/wenlan-server; not stopped/);
+      expect(() => process.kill(other, 0)).not.toThrow();
+      expect(existsSync(pidfile)).toBe(true);
+    } finally {
+      spawnSync("kill", [`${other}`]);
+    }
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32")("finds a table whatever the case of its name, when it seals and before a start", () => {
+    const { copy, refused } = standIn();
+    mkdirSync(join(copy, "data/memorydb"));
+    const db = join(copy, "data/memorydb/origin_memory.db");
+    sql("c.execute('create table Memories (source text, url text)')\nc.execute(\"insert into Memories values ('local_files','file:///r/a.md')\")", db);
+    rmSync(join(copy, ".sealed"));
+    const sealed = spawnSync("python3", [SEAL, "seal", copy], { encoding: "utf8", timeout: 20_000 });
+    expect(sealed.status, sealed.stderr).toBe(0);
+    expect(sql("print(c.execute('select url from Memories').fetchone()[0])", db)).toBe("None\n");
+    sql("c.execute(\"update Memories set url = 'file:///r/a.md'\")", db);
+    refused(/rows that reach outside it, in: memories\n/);
+  }, 60_000);
+
   it.skipIf(process.platform === "win32")("starts the daemon with the reranker off, whose download the dead address does not stop", () => {
     const { env, start } = standIn();
     start();
@@ -435,8 +507,7 @@ describe("real-data-copy.sh", () => {
       expect(await api("17977", "/api/memory/recent")).toContain("KEPT-4b7a");
       expect(await api("17977", lines)).not.toContain("OUTSIDE-9c1e");
 
-      // The program itself and the system's own files; all else must be the copy's.
-      const program = realpathSync(join(bin!, "wenlan-server"));
+      // The system's own files; all else, the program too, must be the copy's.
       const system = /^\/(usr\/(lib|lib64|share)|lib|lib64|etc|proc|sys|dev|System|private\/var\/db)\//;
       const pid = readFileSync(join(copy, "daemon/wenlan-server.pid"), "utf8");
       const inside = new Set<string>();
@@ -452,7 +523,7 @@ describe("real-data-copy.sh", () => {
             if (!name.split("->").every((end) => /^(127\.0\.0\.1|\[::1\]):/.test(end))) elsewhere.add(name);
           } else if (type === "REG" || type === "DIR") {
             if (name === copy || name.startsWith(`${copy}/`)) inside.add(name);
-            else if (name !== program && !system.test(name)) elsewhere.add(name);
+            else if (!system.test(name)) elsewhere.add(name);
           }
         }
         done();
@@ -465,6 +536,7 @@ describe("real-data-copy.sh", () => {
         ]);
       }
       expect(inside).toContain(join(copy, "data/memorydb/origin_memory.db")); // the samples do see its files
+      expect(inside).toContain(join(copy, "bin/wenlan-server"));
       expect([...elsewhere]).toEqual([]);
       // What the daemon wrote in the copy does not stop the next start.
       expect(daemon(copy, "--stop").status).toBe(0);

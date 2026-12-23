@@ -14,6 +14,7 @@ again before every start.
   real-data-copy-seal.py model COPY CACHE         the embedding model out of CACHE
   real-data-copy-seal.py seal  COPY               a setup built by hand
   real-data-copy-seal.py recheck COPY             the seal's checks, before a start
+  real-data-copy-seal.py files COPY               only its files, before a stop
 """
 import contextlib, json, os, pathlib, shutil, sqlite3, stat, subprocess, sys
 
@@ -103,6 +104,25 @@ def named_folders(folder):
     named += [share.get("folder") for share in shares]
     return [name for name in named if name]
 
+def place(path):
+    """What a real path is on the disk: the deepest folder of it that exists, as
+    (device, inode), and the names under that. Another name of a folder
+    (/System/Volumes/Data/Users for /Users) gives the same."""
+    names = []
+    while not os.path.exists(path):
+        path, name = os.path.split(path)
+        names.insert(0, name.casefold())
+    found = os.stat(path)
+    return found.st_dev, found.st_ino, *names
+
+def places(path):
+    """place() of a real path, then of each folder above it."""
+    found = [place(path)]
+    while os.path.dirname(path) != path:
+        path = os.path.dirname(path)
+        found.append(place(path))
+    return found
+
 def check(real_data, copy):
     """Refuses a destination before anything is written."""
     if not os.path.isdir(real_data):
@@ -114,10 +134,11 @@ def check(real_data, copy):
     # hold one.
     own = os.path.join(HOME, ".wenlan")
     cache = os.path.join(real_data, "memorydb/fastembed_cache")
+    into = places(dest)
     for source in (real_data, os.path.join(real_data, "memorydb"), cache, os.path.join(cache, MODEL),
                    os.path.join(real_data, "pages"), own, os.path.join(own, "pages"), *named_folders(real_data)):
-        real, into = os.path.realpath(source).casefold(), dest.casefold()
-        if under(into, real) or under(real, into):
+        real = places(os.path.realpath(source))
+        if real[0] in into or into[0] in real:
             sys.exit(f"refusing: --dest is, holds or is inside real data: {shorten(source)}")
     # The copy's fake home must not sit inside a Git checkout: Wenlan then treats
     # every AI tool folder in it as part of that project and refuses to write it.
@@ -232,7 +253,8 @@ def only_plain_files():
 
 def switches(con):
     """The switches whose table this database has."""
-    tables = {row[0] for row in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
+    # lower(): SQLite takes a table's name in any case.
+    tables = {row[0].lower() for row in con.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     return [switch for switch in SWITCHES if switch[0] in tables]
 
 def switch_off():
@@ -400,6 +422,8 @@ elif mode == "model":
     note_dropped()
 elif mode == "recheck":
     check_copy()
+elif mode == "files":
+    only_plain_files()
 else:
     switch_off()
     seal()

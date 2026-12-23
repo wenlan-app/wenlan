@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Start (or stop) a scratch wenlan-server on a copy made by real-data-copy.sh.
-# Builds nothing: it runs the binaries already in this checkout's target dir, or in
-# WENLAN_BIN_DIR when set.
+# Builds nothing: it takes the binaries already in this checkout's target dir, or
+# in WENLAN_BIN_DIR when set. The daemon runs from its own copy of wenlan-server
+# in <copy>/bin, and --stop kills no process that runs anything else.
 #
 #   scripts/real-data-daemon.sh <copy dir> [--port N]   start, verify, print env
 #   scripts/real-data-daemon.sh <copy dir> --stop        stop the recorded pid
@@ -38,14 +39,30 @@ done
 
 STATE="$COPY/daemon"
 PIDFILE="$STATE/wenlan-server.pid"
-mkdir -p "$STATE"
+# The daemon's program, and how it is told from another that now has its pid.
+SERVER="$COPY/bin/wenlan-server"
+FILES="$(dirname "$0")/real-data-copy-seal.py"
 
 pid_alive() { kill -0 "$1" 2>/dev/null; }
+runs_server() {
+  local file
+  [[ /proc/$1/exe -ef $SERVER ]] && return 0
+  while read -r file; do
+    [[ $file -ef $SERVER ]] && return 0
+  done < <(lsof -w -a -p "$1" -d txt -Fn 2>/dev/null | sed -n 's/^n//p')
+  return 1
+}
 
+# The copy is checked before the pid file is touched: a link could lead it, or
+# daemon/, anywhere.
 if ((STOP)); then
+  # The files only: a daemon that has since stored a row that reaches outside must
+  # still be stopped.
+  python3 "$FILES" files "$COPY"
   [[ -f "$PIDFILE" ]] || { echo "no recorded daemon for $COPY"; exit 0; }
   pid="$(cat "$PIDFILE")"
   if pid_alive "$pid"; then
+    runs_server "$pid" || { echo "pid $pid is not running $SERVER; not stopped" >&2; exit 1; }
     kill "$pid"
     for _ in $(seq 1 60); do pid_alive "$pid" || break; sleep 0.5; done
     pid_alive "$pid" && { echo "pid $pid did not exit" >&2; exit 1; }
@@ -55,6 +72,8 @@ fi
 
 # real-data-copy-seal.py writes this last: without it a link may still reach real files.
 [[ -f "$COPY/.sealed" && ! -L "$COPY/.sealed" ]] || { echo "refusing: $COPY has no .sealed, so it is not a finished copy" >&2; exit 1; }
+# The seal is not taken on trust: the copy may have changed since.
+python3 "$FILES" recheck "$COPY"
 
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
 # WENLAN_BIN_DIR: a folder of built binaries (the dev channel's builds), instead of
@@ -70,8 +89,10 @@ fi
 if curl -fsS -m 2 "http://127.0.0.1:$PORT/api/health" >/dev/null 2>&1; then
   echo "port $PORT already answers: pick another with --port" >&2; exit 1
 fi
-# The seal is not taken on trust: the copy may have changed since.
-python3 "$(dirname "$0")/real-data-copy-seal.py" recheck "$COPY"
+
+mkdir -p "$STATE" "$COPY/bin"
+cp "$TARGET/wenlan-server" "$SERVER.new"
+mv -f "$SERVER.new" "$SERVER" # in one step, even when TARGET is the copy's bin/
 
 FAKE_HOME="$COPY/ai-tools/home"
 DATA="$COPY/data"
@@ -97,7 +118,7 @@ EOF
 
 LOG="$STATE/wenlan-server.log"
 # Double fork + setsid: the daemon must not die with this shell's session.
-python3 - "$TARGET/wenlan-server" "$LOG" "$PIDFILE" "$FAKE_HOME" "$DATA" "$COPY" "$PORT" <<'PY'
+python3 - "$SERVER" "$LOG" "$PIDFILE" "$FAKE_HOME" "$DATA" "$COPY" "$PORT" <<'PY'
 import os, sys
 server, log, pidfile, home, data, state, port = sys.argv[1:]
 keep = ("PATH", "LANG", "LC_ALL", "LC_CTYPE", "RUST_LOG", "RUST_BACKTRACE",
