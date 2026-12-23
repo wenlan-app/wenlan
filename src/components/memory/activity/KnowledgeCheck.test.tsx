@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RepairMutation, RepairPlanEntry, RepairLintReport, RepairPlanSummary } from "../../../lib/repairTypes";
 import type { KnowledgeCheckState } from "../../../lib/knowledgeCheckWorkflow";
 import { getPage } from "../../../lib/tauri";
@@ -29,15 +29,19 @@ const harness = vi.hoisted(() => {
   };
 });
 
-vi.mock("../../../lib/knowledgeCheckWorkflow", () => ({
+vi.mock("../../../lib/knowledgeCheckWorkflow", async (importOriginal) => ({
   knowledgeCheckController: harness.controller,
   knowledgeEntryKey: harness.key,
   isAutomaticRepair: harness.automatic,
+  repairRunsHere: (await importOriginal<typeof import("../../../lib/knowledgeCheckWorkflow")>()).repairRunsHere,
 }));
 
 vi.mock("../../../lib/tauri", () => ({
   getPage: vi.fn(async (id: string) => ({ id, title: id === "target-page" ? "Rain plan" : "Trip pages" })),
   getMemoryDetail: vi.fn(async (id: string) => ({ source_id: id, title: "Packing reminder" })),
+  // Read by the real workflow module, which is loaded for `repairRunsHere`; never called here.
+  ...Object.fromEntries(["repairLint", "repairPlan", "repairPlanEntries", "repairValidateManifest", "repairApply",
+    "repairOperationStatus", "repairCancel", "repairVerify", "repairResumeRuntime", "getActivity"].map((name) => [name, vi.fn()])),
 }));
 
 function report(complete = true): RepairLintReport {
@@ -99,6 +103,31 @@ describe("KnowledgeCheck", () => {
     vi.clearAllMocks();
     harness.listeners.clear();
     harness.setSnapshot({ phase: "idle", report: null, plan: null, entries: [], results: {}, error: null, recoveryRequired: false, completed: 0, total: 0 });
+  });
+
+  afterEach(() => { vi.restoreAllMocks(); });
+
+  it("offers Repair on macOS and Linux, and on Windows says why it cannot instead", async () => {
+    const userAgent = vi.spyOn(navigator, "userAgent", "get");
+    for (const ua of [
+      "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko)",
+    ]) {
+      userAgent.mockReturnValue(ua);
+      const { unmount } = await renderCheck(state({ entries: [readyEntry("eligible-link", true)], results: { "eligible-link": "not_started" } }));
+      expect(screen.getByRole("button", { name: "Repair 1 item" })).toBeInTheDocument();
+      expect(screen.queryByText(/not available on Windows/)).not.toBeInTheDocument();
+      unmount();
+    }
+    userAgent.mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0");
+    await renderCheck(state({ entries: [readyEntry("eligible-link", true)], results: { "eligible-link": "not_started" } }));
+    expect(screen.queryByRole("button", { name: /^Repair/ })).not.toBeInTheDocument();
+    expect(screen.getByText("Automatic repair is not available on Windows yet, so these items need a manual step.")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /A page link needs reconnecting.*Manual step/ }));
+    const drawer = await screen.findByRole("dialog", { name: "Issue details" });
+    expect(within(drawer).queryByRole("button", { name: "Repair this item" })).not.toBeInTheDocument();
+    expect(within(drawer).getByText("This change needs a manual step. Open the affected item to continue.")).toBeInTheDocument();
+    expect(harness.controller.repair).not.toHaveBeenCalled();
   });
 
   it("waits for the user's click before checking and has no AI/deep-check action", async () => {

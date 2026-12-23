@@ -218,6 +218,29 @@ describe("knowledge check workflow", () => {
     expect(h.controller.getSnapshot().phase).toBe("ready");
   });
 
+  it("frees a batch the daemon refused as unsupported on this platform, and only that refusal", async () => {
+    const refusal = "HTTP POST /api/repairs/status returned 422 Unprocessable Entity: lint_repair_unsupported_platform";
+    const repairOperationStatus = vi.fn().mockRejectedValueOnce(new Error("daemon unreachable")).mockRejectedValue(refusal);
+    const h = harness({ repairApply: vi.fn(async () => { throw refusal.replace("status", "apply"); }), repairOperationStatus });
+    await h.controller.check();
+    const key = knowledgeEntryKey(h.entries[0]);
+    await h.controller.repair([key]);
+    const restarted = new KnowledgeCheckController(h.deps as never);
+    await restarted.initialize();
+    expect(restarted.getSnapshot().recoveryRequired).toBe(true);
+    await restarted.recover();
+    expect(restarted.getSnapshot().recoveryRequired).toBe(true);
+    await restarted.recover();
+    expect(restarted.getSnapshot().recoveryRequired).toBe(false);
+    expect(restarted.getSnapshot().results[key]).toBe("failed");
+    const again = new KnowledgeCheckController(h.deps as never);
+    await again.initialize();
+    expect(again.getSnapshot().recoveryRequired).toBe(false);
+    await again.check();
+    expect(again.getSnapshot().phase).toBe("ready");
+    expect(h.deps.repairApply).toHaveBeenCalledTimes(1);
+  });
+
   it("cancels a prepared preflight failure during explicit recovery, then allows a fresh check", async () => {
     const h = harness({
       repairValidateManifest: vi.fn().mockResolvedValueOnce(false).mockResolvedValue(true),

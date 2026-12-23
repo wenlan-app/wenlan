@@ -184,6 +184,16 @@ function automaticRepairShape(entry: RepairPlanEntry): boolean {
   return false;
 }
 
+/** The daemon refuses every repair step on Windows (`ensure_repair_artifacts_supported`
+ * in crates/wenlan-core/src/repair.rs), so the app must not offer one there. The app
+ * and its daemon run on the same computer, so the webview's user agent names the
+ * daemon's platform. An unknown user agent still offers repair: the daemon refuses it
+ * safely, and `recover` frees a batch it refused. */
+export function repairRunsHere(ua: string | undefined = globalThis.navigator?.userAgent): boolean {
+  return !(ua && /\bWindows\b/.test(ua));
+}
+const UNSUPPORTED_PLATFORM = "lint_repair_unsupported_platform";
+
 function browserStorage(): Storage {
   if (typeof window === "undefined" || !window.localStorage) throw new Error("knowledge check progress storage is unavailable");
   return window.localStorage;
@@ -393,7 +403,16 @@ export class KnowledgeCheckController {
         const manifest = item.entry.resolution.manifest;
         if (!(await this.deps.repairValidateManifest(manifest))) throw new Error("saved repair manifest is stale or invalid");
         const approval = applyRequestForManifest(manifest);
-        const statusValue = await this.deps.repairOperationStatus(approval);
+        let statusValue: RepairOperationStatus;
+        try { statusValue = await this.deps.repairOperationStatus(approval); }
+        catch (error) {
+          if (!errorText(error).includes(UNSUPPORTED_PLATFORM)) throw error;
+          // This daemon refuses apply before it touches anything, so the saved
+          // repair was never written. Drop it so a fresh check can run.
+          batch.stage = "abandoned"; batch.results[key] = "failed"; batch.currentKey = null; this.persist(batch);
+          this.set({ phase: "paused", entries: batch.items.map((i) => i.entry), results: { ...batch.results }, total: batch.items.length, completed: Object.values(batch.results).filter((x) => x === "verified").length, recoveryRequired: false, error: "Automatic repair is not available on this computer; run a fresh check to continue" });
+          return;
+        }
         if (!validateRepairOperationStatus(statusValue, manifest)) throw new Error("repair operation status is not bound to the saved manifest");
         const state = statusValue.state;
         if (state.phase === "prepared") {
