@@ -2053,6 +2053,43 @@ fn a_space_rule_added_after_the_preview_keeps_a_waiting_shared_rule_plan() {
     assert!(find_plan(&fixture.setup, &plan.id, false).is_err());
 }
 
+/// A change waiting since before an update carries a signature the new version
+/// can't check. It still applies when the rules are as the person saw them,
+/// and is still refused when they are not.
+#[test]
+fn a_change_waiting_since_before_an_update_still_applies() {
+    let before_the_update = |fixture: &Fixture, id: &str| {
+        let path = fixture.setup.data.join(PLANS_FILE);
+        let mut file: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        file[id]["signature"] = "made by an earlier version".into();
+        std::fs::write(&path, serde_json::to_vec(&file).unwrap()).unwrap();
+    };
+    let fixture = adopted_fixture();
+    let (edits, _, _) = shared_and_claude_edits(&fixture);
+    let plan = propose(&fixture, edits.clone());
+    before_the_update(&fixture, &plan.id);
+    apply(&fixture, &plan).unwrap();
+    assert!(fixture
+        .text(super::super::tests::CODEX)
+        .contains("Added shared rule."));
+
+    let fixture = adopted_fixture();
+    let plan = propose(&fixture, edits);
+    before_the_update(&fixture, &plan.id);
+    let mut manifest = fixture.setup.load().unwrap().unwrap();
+    manifest
+        .master
+        .shared
+        .push_str("An independent new rule.\n");
+    fixture.setup.save(&manifest).unwrap();
+    let error = apply(&fixture, &plan).unwrap_err().to_string();
+    assert!(error.contains("Propose the change again"), "{error}");
+    // The same rules are known as such whichever version signed them.
+    assert!(same_signature("0.24.0:ab12", "ab12") && same_signature("0.24.0:ab12", "0.25.0:ab12"));
+    assert!(!same_signature("0.24.0:ab12", "0.24.0:cd34"));
+}
+
 #[test]
 fn reloaded_plan_refuses_changed_shared_text() {
     let fixture = adopted_fixture();
