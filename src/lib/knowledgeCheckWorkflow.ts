@@ -192,7 +192,15 @@ function automaticRepairShape(entry: RepairPlanEntry): boolean {
 export function repairRunsHere(ua: string | undefined = globalThis.navigator?.userAgent): boolean {
   return !(ua && /\bWindows\b/.test(ua));
 }
-const UNSUPPORTED_PLATFORM = "lint_repair_unsupported_platform";
+/** True only for the daemon's exact refusal of repair on this platform: a 422 whose
+ * JSON body is `{"error":"lint_repair_unsupported_platform"}` (the app's post_json
+ * error reads `HTTP POST <path> returned <status>: <body>`). */
+function daemonRefusesRepairHere(error: unknown): boolean {
+  const body = /^HTTP POST \S+ returned 422 [^:]*: (.*)$/s.exec(errorText(error))?.[1];
+  if (body === undefined) return false;
+  try { const parsed: unknown = JSON.parse(body); return isObject(parsed) && parsed.error === "lint_repair_unsupported_platform"; }
+  catch { return false; }
+}
 
 function browserStorage(): Storage {
   if (typeof window === "undefined" || !window.localStorage) throw new Error("knowledge check progress storage is unavailable");
@@ -409,7 +417,7 @@ export class KnowledgeCheckController {
           // Only this daemon answer frees the batch: such a daemon refuses apply
           // before it writes (repair.rs ensure_repair_artifacts_supported), so the
           // saved repair was never applied. Anything else stays locked.
-          if (!errorText(error).includes(UNSUPPORTED_PLATFORM)) throw error;
+          if (!daemonRefusesRepairHere(error)) throw error;
           batch.stage = "abandoned"; batch.results[key] = "failed"; batch.currentKey = null; this.persist(batch);
           this.set({ phase: "paused", entries: batch.items.map((i) => i.entry), results: { ...batch.results }, total: batch.items.length, completed: Object.values(batch.results).filter((x) => x === "verified").length, recoveryRequired: false, error: "The daemon cannot finish this repair; run a fresh check to continue" });
           return;

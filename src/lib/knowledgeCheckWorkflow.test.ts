@@ -243,7 +243,7 @@ describe("knowledge check workflow", () => {
     expect(h.deps.repairApply).toHaveBeenCalledTimes(1);
   });
 
-  it("keeps a stuck batch locked on a timeout, a connection error or any 500, even on Windows; only the platform refusal frees it", async () => {
+  it("keeps a stuck batch locked on a timeout, a connection error, any 500 or another 422, even on Windows; only the exact platform refusal frees it", async () => {
     vi.spyOn(navigator, "userAgent", "get").mockReturnValue("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36 Edg/124.0.0.0");
     const repairOperationStatus = vi.fn()
       .mockRejectedValueOnce("HTTP POST /api/repairs/status: error sending request for url (http://127.0.0.1:7878/api/repairs/status): operation timed out")
@@ -251,18 +251,20 @@ describe("knowledge check workflow", () => {
       .mockRejectedValueOnce('HTTP POST /api/repairs/status returned 500 Internal Server Error: {"error":"IO error: Permission denied (os error 13)"}')
       .mockRejectedValueOnce('HTTP POST /api/repairs/status returned 500 Internal Server Error: {"error":"IO error: No such file or directory (os error 2)"}')
       .mockRejectedValueOnce('HTTP POST /api/repairs/status returned 500 Internal Server Error: {"error":"IO error: The system cannot find the path specified. (os error 3)"}')
+      .mockRejectedValueOnce('HTTP POST /api/repairs/status returned 500 Internal Server Error: {"error":"lint_repair_unsupported_platform"}')
+      .mockRejectedValueOnce('HTTP POST /api/repairs/status returned 422 Unprocessable Entity: {"error":"lint_repair_unsupported_platform_v2"}')
       .mockRejectedValue('HTTP POST /api/repairs/status returned 422 Unprocessable Entity: {"error":"lint_repair_unsupported_platform"}');
     const h = harness({ repairApply: vi.fn(async () => { throw "HTTP POST /api/repairs/apply: error sending request: operation timed out"; }), repairOperationStatus });
     await h.controller.check();
     const key = knowledgeEntryKey(h.entries[0]);
     await h.controller.repair([key]);
-    for (let attempt = 0; attempt < 5; attempt += 1) {
+    for (let attempt = 0; attempt < 7; attempt += 1) {
       await h.controller.recover();
       expect(h.controller.getSnapshot().recoveryRequired).toBe(true);
     }
     await h.controller.recover();
     expect(h.controller.getSnapshot().recoveryRequired).toBe(false);
-    expect(repairOperationStatus).toHaveBeenCalledTimes(6);
+    expect(repairOperationStatus).toHaveBeenCalledTimes(8);
     await h.controller.check();
     expect(h.controller.getSnapshot().phase).toBe("ready");
   });

@@ -458,7 +458,7 @@ export default function KnowledgeCheck({ onBack, onOpenReview, onOpenPage, onNav
                 <Wrench aria-hidden="true" size={16} />{t("knowledgeCheck.repairItem")}
               </Button>
             )}
-            {showsManualStep(selected, state.results[knowledgeEntryKey(selected)], recovering, repairHere) && <p>{t("knowledgeCheck.unsupportedReady")}</p>}
+            {showsManualStep(selected, state.results[knowledgeEntryKey(selected)], recovering, repairHere) && <p>{t(repairHere ? "knowledgeCheck.unsupportedReady" : "knowledgeCheck.unsupportedReadyNoRepair")}</p>}
             {selected.resolution.disposition === "review" && <Button type="button" variant="secondary" onClick={() => onOpenReview?.(`refinement:${selected.resolution.disposition === "review" ? selected.resolution.review_item.review_id : ""}`)} disabled={!onOpenReview}>
               {t("knowledgeCheck.reviewItem")}
             </Button>}
