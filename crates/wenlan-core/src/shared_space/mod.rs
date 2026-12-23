@@ -3326,7 +3326,13 @@ impl Pass<'_> {
             }
         }
         let page = &page;
-        let applied = self.apply_version(page, head.winner).await?;
+        // A lock kept over the head's is shared next pass, as a change made
+        // here.
+        let mut taken = head.winner.clone();
+        if let Some(mine) = mine {
+            taken.meta.locked = locked_together(versions, mine, head.winner);
+        }
+        let applied = self.apply_version(page, &taken).await?;
         if applied.wrote && applied.complete {
             counts.applied += 1;
             if lost {
@@ -4097,6 +4103,13 @@ impl Pass<'_> {
             parent = None;
             merged.clear();
         }
+        let locked = match parent {
+            Some(parent) => {
+                self.take_merged_lock(page, parent, &merged, versions)
+                    .await?
+            }
+            None => page.review_required,
+        };
         let parent_sha = parent_sha.filter(|sha| {
             !hosted_page || base.is_some_and(|base| base.sha == *sha && base.meta.stay == stay)
         });
@@ -4154,7 +4167,7 @@ impl Pass<'_> {
             },
             ts: edit_ts(&page.last_modified),
             archived: page.status == "archived",
-            locked: page.review_required,
+            locked,
             proposal: false,
             decides: None,
             device: self.own_device(),
@@ -4178,6 +4191,37 @@ impl Pass<'_> {
             }
         }
         self.write_as(&member, &page.id, text).await.map(Some)
+    }
+
+    /// The lock `page` is shared with, as an edit of `parent`. Someone who
+    /// only locked or unlocked it wrote a version with the text this page
+    /// had, so it counts as `merged` into this one: its lock is taken here
+    /// first, unless the lock was changed here too.
+    async fn take_merged_lock(
+        &self,
+        page: &Page,
+        parent: &PageVersion,
+        merged: &[String],
+        versions: &[PageVersion],
+    ) -> Result<bool, WenlanError> {
+        let here = page.review_required;
+        if here != parent.meta.locked {
+            return Ok(here);
+        }
+        let changed = versions.iter().filter(|version| {
+            merged.contains(&version.sha) && locked_together(versions, version, parent) != here
+        });
+        for version in changed {
+            let taken = if self.settings.hosted {
+                self.member_writer().take_lock(page, version).await?
+            } else {
+                self.db.set_page_review_required(&page.id, !here).await?
+            };
+            if taken {
+                return Ok(!here);
+            }
+        }
+        Ok(here)
     }
 
     /// Who wrote the page's current version here. On a team server, an edit
@@ -4563,6 +4607,18 @@ fn together(versions: &[PageVersion], mine: &PageVersion, winner: &PageVersion) 
     })
 }
 
+/// Whether the page is locked after `mine` and `winner`, made at the same
+/// time, are put together: as the side that locked or unlocked it since the
+/// version both come from left it. With no such version, a lock on either
+/// side stays.
+fn locked_together(versions: &[PageVersion], mine: &PageVersion, winner: &PageVersion) -> bool {
+    match common_base(versions, mine, winner) {
+        Some(base) if mine.meta.locked != base.meta.locked => mine.meta.locked,
+        Some(_) => winner.meta.locked,
+        None => mine.meta.locked || winner.meta.locked,
+    }
+}
+
 /// One value two edits of `base` may each have changed.
 fn pick<'a>(base: &str, ours: &'a str, theirs: &'a str) -> Option<&'a str> {
     if ours == theirs || theirs == base {
@@ -4574,7 +4630,8 @@ fn pick<'a>(base: &str, ours: &'a str, theirs: &'a str) -> Option<&'a str> {
     }
 }
 
-/// The nearest version both `a` and `b` come from.
+/// The nearest version both `a` and `b` come from (one of the two when the
+/// other comes from it): no other such version comes after it.
 fn common_base<'a>(
     versions: &'a [PageVersion],
     a: &'a PageVersion,
@@ -4585,10 +4642,10 @@ fn common_base<'a>(
         .iter()
         .map(|version| (version.sha.as_str(), version))
         .collect();
-    let ancestors = |from: &'a PageVersion| -> Vec<&'a str> {
+    let line = |from: &'a PageVersion| -> Vec<&'a str> {
         let mut order: Vec<&'a str> = Vec::new();
         let mut seen: HashSet<&'a str> = HashSet::new();
-        let mut queue: std::collections::VecDeque<&'a str> = from.parents().into();
+        let mut queue = std::collections::VecDeque::from([from.sha.as_str()]);
         while let Some(sha) = queue.pop_front() {
             if !seen.insert(sha) {
                 continue;
@@ -4600,10 +4657,17 @@ fn common_base<'a>(
         }
         order
     };
-    let of_a: HashSet<&str> = ancestors(a).into_iter().collect();
-    ancestors(b)
+    let of_a: HashSet<&str> = line(a).into_iter().collect();
+    let mut common = line(b);
+    common.retain(|sha| of_a.contains(sha));
+    let earlier: HashSet<&str> = common
+        .iter()
+        .filter_map(|sha| by_sha.get(sha))
+        .flat_map(|version| version.parents())
+        .collect();
+    common
         .into_iter()
-        .find(|sha| of_a.contains(sha))
+        .find(|sha| !earlier.contains(sha))
         .and_then(|sha| by_sha.get(sha).copied())
 }
 

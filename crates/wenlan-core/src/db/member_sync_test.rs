@@ -147,6 +147,7 @@ async fn checked_member_edit_preserves_host_citations_summary_and_private_links(
             operation: MemberSyncOperation::Edit {
                 preceding: &[],
                 conflict: None,
+                locked: false,
             },
         })
         .await
@@ -218,6 +219,7 @@ async fn checked_member_edit_leaves_notes_that_rely_on_the_page_waiting() {
             operation: MemberSyncOperation::Edit {
                 preceding: &[],
                 conflict: None,
+                locked: false,
             },
         })
         .await
@@ -283,6 +285,7 @@ async fn checked_member_history_rolls_back_when_final_body_cannot_preserve_citat
             operation: MemberSyncOperation::Edit {
                 preceding: &[&intermediate],
                 conflict: None,
+                locked: false,
             },
         })
         .await
@@ -362,6 +365,8 @@ async fn checked_member_conflict_copy_keeps_private_orphan_links_untouched() {
                     version: &losing,
                     name: "Host",
                 }),
+                // The losing edit had locked the page.
+                locked: true,
             },
         })
         .await
@@ -370,6 +375,7 @@ async fn checked_member_conflict_copy_keeps_private_orphan_links_untouched() {
         result,
         MemberSyncOutcome::Applied { wrote: true, .. }
     ));
+    assert!(db.get_page(ID).await.unwrap().unwrap().review_required);
     assert_eq!(
         db.get_page("page-copy").await.unwrap().unwrap().title,
         label
@@ -527,9 +533,31 @@ async fn checked_member_lock_cannot_touch_a_page_that_moved_after_planning() {
             ..lock.meta
         },
     );
+    // Taken by itself, over an edit made here: only from a member who may
+    // write, and only while the page is as it was and in the Space.
+    let mut stranger = lock.clone();
+    stranger.meta.author.member = "someone-else".into();
+    assert!(!writer(&db, &settings)
+        .take_lock(&page, &stranger)
+        .await
+        .unwrap());
+    assert!(writer(&db, &settings)
+        .take_lock(&page, &lock)
+        .await
+        .unwrap());
+    assert!(db.get_page(ID).await.unwrap().unwrap().review_required);
+    assert!(!writer(&db, &settings)
+        .take_lock(&page, &lock)
+        .await
+        .unwrap());
+    db.set_page_review_required(ID, false).await.unwrap();
     db.set_page_space(ID, Some("Personal"), page.version, &ReadScope::Global)
         .await
         .unwrap();
+    assert!(!writer(&db, &settings)
+        .take_lock(&page, &lock)
+        .await
+        .unwrap());
     let history = [root, lock.clone()];
     let result = writer(&db, &settings)
         .write(MemberSyncInput {
@@ -539,6 +567,7 @@ async fn checked_member_lock_cannot_touch_a_page_that_moved_after_planning() {
             operation: MemberSyncOperation::Edit {
                 preceding: &[],
                 conflict: None,
+                locked: false,
             },
         })
         .await

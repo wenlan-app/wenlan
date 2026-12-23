@@ -47,6 +47,9 @@ pub(crate) enum MemberSyncOperation<'a> {
     Edit {
         preceding: &'a [&'a PageVersion],
         conflict: Option<MemberSyncConflict<'a>>,
+        /// The page's lock after `change`: not the change's own when the
+        /// losing edit locked or unlocked the page.
+        locked: bool,
     },
     Stage,
     Decide {
@@ -167,6 +170,81 @@ async fn record(conn: &Connection, key: &str, receipt: &Receipt) -> Result<(), W
 }
 
 impl MemberSyncWriter<'_> {
+    /// Holds the team as it is while something these members wrote is taken,
+    /// or `None` when one of them may not write in the Space now. The inner
+    /// error is a team file that cannot be read.
+    async fn authority(
+        &self,
+        mut authors: HashSet<&str>,
+    ) -> Result<Result<Option<Option<std::fs::File>>, WenlanError>, WenlanError> {
+        authors.remove(self.member_id);
+        if authors.is_empty() {
+            return Ok(Ok(Some(None)));
+        }
+        let team_path = crate::rulesync_team::team_path(self.settings_path);
+        let authors: Vec<_> = authors.into_iter().map(str::to_string).collect();
+        let space = self.space.to_string();
+        tokio::task::spawn_blocking(move || {
+            let lock = crate::rulesync_team::authority_lock(&team_path)?;
+            let team = crate::team::read_team(&team_path)?;
+            let allowed = authors.iter().all(|author| {
+                team.members.iter().any(|member| {
+                    &member.id == author
+                        && member.access(&space) == Some(wenlan_types::team::TeamAccess::Write)
+                })
+            });
+            Ok(allowed.then_some(Some(lock)))
+        })
+        .await
+        .map_err(|error| WenlanError::Generic(format!("member sync authority: {error}")))
+    }
+
+    /// Locks or unlocks `page` as `change` did, for a change of the lock
+    /// alone that an edit made here is shared over. `false` when its writer
+    /// may not write in the Space, or the page is no longer as `page` or in
+    /// the stay `change` was made in.
+    pub(crate) async fn take_lock(
+        &self,
+        page: &Page,
+        change: &PageVersion,
+    ) -> Result<bool, WenlanError> {
+        let authors = HashSet::from([change.meta.author.member.as_str()]);
+        let Some(_authority) = self.authority(authors).await?? else {
+            return Ok(false);
+        };
+        let conn = self.db.conn.lock().await;
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .await
+            .map_err(storage)?;
+        let scope = ReadScope::Space(self.space.to_string());
+        let Some(space_id) = space_id(&tx, self.space).await? else {
+            return Ok(false);
+        };
+        if !MemoryDB::member_page_access_on(&tx, &page.id, &scope, MemberPageTarget::Published)
+            .await?
+        {
+            return Ok(false);
+        }
+        let Some(current) = MemoryDB::get_page_on(&tx, &page.id, false).await? else {
+            return Ok(false);
+        };
+        let stay = current_stay(&tx, &current, &space_id)
+            .await
+            .map_err(|error| WenlanError::Generic(error.to_string()))?;
+        if current.version != page.version
+            || current.review_required != page.review_required
+            || change.meta.stay.as_deref() != Some(stay.as_str())
+        {
+            return Ok(false);
+        }
+        set_lock(&tx, &page.id, change.meta.locked)
+            .await
+            .map_err(storage)?;
+        tx.commit().await.map_err(storage)?;
+        Ok(true)
+    }
+
     /// Ingests one version (with its intervening history and conflict result),
     /// proposal, or decision. Only the refusal receipt is written on refusal.
     pub(crate) async fn write(
@@ -178,6 +256,7 @@ impl MemberSyncWriter<'_> {
             MemberSyncOperation::Edit {
                 preceding,
                 conflict,
+                ..
             } => {
                 authors.extend(
                     preceding
@@ -193,33 +272,12 @@ impl MemberSyncWriter<'_> {
             }
             _ => {}
         }
-        authors.remove(self.member_id);
-        let team_path = crate::rulesync_team::team_path(self.settings_path);
-        let _authority = if authors.is_empty() {
-            None
-        } else {
-            let authors: Vec<_> = authors.into_iter().map(str::to_string).collect();
-            let space = self.space.to_string();
-            let verified = tokio::task::spawn_blocking(move || {
-                let lock = crate::rulesync_team::authority_lock(&team_path)?;
-                let team = crate::team::read_team(&team_path)?;
-                let allowed = authors.iter().all(|author| {
-                    team.members.iter().any(|member| {
-                        &member.id == author
-                            && member.access(&space) == Some(wenlan_types::team::TeamAccess::Write)
-                    })
-                });
-                Ok::<_, WenlanError>(allowed.then_some(lock))
-            })
-            .await
-            .map_err(|error| WenlanError::Generic(format!("member sync authority: {error}")))?;
-            match verified {
-                Ok(Some(lock)) => Some(lock),
-                Ok(None) => return self.refuse(input.change, Reason::PageUnavailable).await,
-                Err(error) => {
-                    log::warn!("[shared_space] member sync authority unavailable: {error}");
-                    return self.refuse(input.change, Reason::Unverifiable).await;
-                }
+        let _authority = match self.authority(authors).await? {
+            Ok(Some(held)) => held,
+            Ok(None) => return self.refuse(input.change, Reason::PageUnavailable).await,
+            Err(error) => {
+                log::warn!("[shared_space] member sync authority unavailable: {error}");
+                return self.refuse(input.change, Reason::Unverifiable).await;
             }
         };
         let mut projection = match self.knowledge_path {
@@ -490,6 +548,7 @@ impl MemberSyncWriter<'_> {
                 MemberSyncOperation::Edit {
                     preceding,
                     conflict,
+                    locked,
                 },
                 Some(mut page),
             ) => {
@@ -517,7 +576,11 @@ impl MemberSyncWriter<'_> {
                         &title,
                         &version.page.body,
                         status,
-                        version.meta.locked,
+                        if version.sha == change.sha {
+                            *locked
+                        } else {
+                            version.meta.locked
+                        },
                         &edited_by,
                     )
                     .await?;
@@ -774,6 +837,7 @@ impl MemberSyncWriter<'_> {
             MemberSyncOperation::Edit {
                 preceding,
                 conflict,
+                ..
             } => {
                 preceding.iter().copied().all(usable)
                     && match conflict {
@@ -1026,6 +1090,15 @@ fn checked_body(current: &Page, body: &str) -> Result<String, CheckError> {
     Ok(restored)
 }
 
+async fn set_lock(conn: &Connection, id: &str, locked: bool) -> libsql::Result<()> {
+    conn.execute(
+        "UPDATE pages SET review_required=?2 WHERE id=?1",
+        params![id, i64::from(locked)],
+    )
+    .await?;
+    Ok(())
+}
+
 async fn apply_page(
     conn: &Connection,
     page: Page,
@@ -1038,11 +1111,7 @@ async fn apply_page(
     let body = checked_body(&page, body)?;
     if body == page.content && title == page.title && status == page.status {
         if locked != page.review_required {
-            conn.execute(
-                "UPDATE pages SET review_required=?2 WHERE id=?1",
-                params![page.id.as_str(), i64::from(locked)],
-            )
-            .await?;
+            set_lock(conn, &page.id, locked).await?;
         }
         return read_page(conn, &page.id).await;
     }
