@@ -64189,7 +64189,9 @@ impl MemoryDB {
             drop(rows);
             conn.execute(
                 "UPDATE document_enrichment_queue
-                 SET status = 'in_progress', updated_at = ?3
+                 SET status = 'in_progress', updated_at = ?3,
+                     error_detail = CASE WHEN status = 'waiting_for_provider'
+                                         THEN NULL ELSE error_detail END
                  WHERE source_id = ?1 AND file_path = ?2",
                 libsql::params![picked.0.clone(), picked.1.clone(), now],
             )

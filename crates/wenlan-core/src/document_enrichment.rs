@@ -2743,6 +2743,21 @@ mod tests {
                 .is_some(),
             "the file keeps its sync receipt"
         );
+
+        db.claim_next_pending().await.unwrap().expect("reclaim");
+        let q = db
+            .get_queue_entry("folder-notes", &file_path)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((q.status.as_str(), q.error_detail), ("in_progress", None));
+        db.reset_in_progress_documents().await.unwrap();
+        let q = db
+            .get_queue_entry("folder-notes", &file_path)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!((q.status.as_str(), q.error_detail), ("pending", None));
     }
 
     #[tokio::test]
