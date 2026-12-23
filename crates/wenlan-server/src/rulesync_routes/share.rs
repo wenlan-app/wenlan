@@ -2749,6 +2749,18 @@ mod tests {
     }
 
     #[test]
+    fn a_rules_file_names_a_source_found_under_a_windows_path() {
+        let rules = "@~/notes/claude.md\n";
+        assert!(names_source(rules, "notes/claude.md"));
+        assert!(names_source(rules, r"notes\claude.md"));
+        assert!(names_source(
+            r"@~/work/notes\claude.md",
+            r"work\notes\claude.md"
+        ));
+        assert!(!names_source(rules, r"notes\codex.md"));
+    }
+
+    #[test]
     fn ux_skill_26_share_offers_common_lines_from_different_imported_sources() {
         let f = Fixture::new();
         let first = "notes/claude.md";
