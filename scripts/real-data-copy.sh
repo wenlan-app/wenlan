@@ -80,10 +80,21 @@ SUMMARY="$COPY/copy-summary.txt"
 : >"$SUMMARY"
 note() { printf '%s\n' "$*" | tee -a "$SUMMARY"; }
 
+# Nothing is written through a link an earlier step copied in: it may lead out of
+# the copy. The link pass below then makes it a real copy, or removes it.
+writable() {
+  python3 -c 'import os,sys
+dst, copy = sys.argv[1], os.path.realpath(sys.argv[2]) + os.sep
+sys.exit(not all((os.path.realpath(p) + os.sep).startswith(copy) for p in (os.path.dirname(dst), dst)))' "$1" "$COPY" && return 0
+  note "not written, a link there leads out of the copy: ${1#$COPY/}"
+  return 1
+}
+
 # rsync one real path into the copy. Missing sources are noted, not fatal.
 copy_tree() {
   local src="$1" dst="$2"; shift 2
   if [[ ! -e "$src" && ! -L "$src" ]]; then note "skip (absent): ${src/#$REAL_HOME/~}"; return 0; fi
+  writable "$dst" || return 0
   mkdir -p "$(dirname "$dst")"
   if [[ -d "$src" && ! -L "$src" ]]; then
     rsync -a "$@" "$src/" "$dst/"
@@ -96,12 +107,14 @@ copy_tree() {
 clone_file() {
   local src="$1" dst="$2"
   [[ -e "$src" ]] || return 0
+  writable "$dst" || return 0
   mkdir -p "$(dirname "$dst")"
   cp -c -p "$src" "$dst" 2>/dev/null || cp -p "$src" "$dst"
 }
 clone_tree() {
   local src="$1" dst="$2"
   [[ -d "$src" ]] || return 0
+  writable "$dst" || return 0
   mkdir -p "$(dirname "$dst")"
   cp -c -R -p "$src" "$dst" 2>/dev/null || rsync -a "$src/" "$dst/"
 }
@@ -114,7 +127,7 @@ note ""
 
 # --- Wenlan data root -------------------------------------------------------
 copy_tree "$REAL_DATA" "$DATA" \
-  --exclude 'memorydb/' --exclude 'memorydb-backups/' --exclude 'logs/' \
+  --exclude 'memorydb' --exclude 'memorydb-backups/' --exclude 'logs/' \
   --exclude 'outbox/' --exclude 'team.json' --exclude 'team.lock' \
   --exclude 'shared-spaces.json' --exclude 'shared-spaces.lock' \
   --exclude 'person.key' --exclude 'presence_secret*' --exclude 'repo-wiki*' \
@@ -186,6 +199,7 @@ for rel in sorted(set(re.findall(r'"(\.[A-Za-z][\w.-]*/[^"\\]+)"', open(state).r
             and os.path.isfile(os.path.join(real, rel)) and not rel.endswith("auth.json"):
         print(rel)
 PY
+    writable "$FAKE_HOME/$rel" || continue
     mkdir -p "$(dirname "$FAKE_HOME/$rel")"
     cp -p "$REAL_HOME/$rel" "$FAKE_HOME/$rel"
     note "managed file copied: ~/$rel"
@@ -195,7 +209,8 @@ note "skipped from tools: chat history, projects, sessions, logs, caches, plugin
 
 if ((WITH_LOGINS)); then
   for f in .codex/auth.json .config/muse/auth.json; do
-    if [[ -f "$REAL_HOME/$f" ]]; then
+    # -ef: the copy's folder is a link to the real one, so this is the same file.
+    if [[ -f "$REAL_HOME/$f" && ! "$REAL_HOME/$f" -ef "$FAKE_HOME/$f" ]] && writable "$FAKE_HOME/$f"; then
       install -m 600 "$REAL_HOME/$f" "$FAKE_HOME/$f"
       note "tool login copied (private): ~/$f"
     fi
@@ -235,40 +250,60 @@ def map_path(p):
             return os.path.join(fake_home, c) + p[len(root):]
     return None
 
-# The one link made on purpose (--with-tool-logins); it stays.
-keychain = os.path.join(fake_home, "Library/Keychains")
+def under(p, root):
+    return p == root or p.startswith(root.rstrip(os.sep) + os.sep)
+
+def origin(p):
+    """The path in the real tree that a path of the copy was copied from."""
+    pages, real_pages = os.path.join(data, "pages"), os.path.join(real_home, ".wenlan/pages")
+    # data/pages is ~/.wenlan/pages, unless the data root has a link by that name.
+    if under(p, pages) and os.path.lexists(real_pages) and not os.path.islink(os.path.join(real_data, "pages")):
+        return real_pages + p[len(pages):]
+    if under(p, data):
+        return real_data + p[len(data):]
+    return real_home + p[len(fake_home):]
+
+def unreadable(error):
+    sys.exit(f"cannot read a folder, so the copy is not checked: {error.filename}")
+
+def walk(root):
+    # os.walk skips a folder it cannot list unless told what to do.
+    return os.walk(root, onerror=unreadable)
+
+# The one link made on purpose, and only with --with-tool-logins; it stays.
+keychain = os.path.join(fake_home, "Library/Keychains") if with_logins == "1" else None
 
 links_moved = 0
-for dirpath, dirnames, filenames in os.walk(fake_home):
-    for name in dirnames + filenames:
-        full = os.path.join(dirpath, name)
-        if not os.path.islink(full) or full == keychain:
-            continue
-        target = os.readlink(full)
-        if not os.path.isabs(target):
-            # A relative link means what it means in the real home, not what
-            # the same text reaches from inside the copy.
-            meant = os.path.normpath(os.path.join(real_home, os.path.relpath(dirpath, fake_home), target))
-            if map_path(meant) is None:
-                os.remove(full); os.symlink(meant, full)
-            continue
-        new = map_path(target)
-        if new:
-            os.remove(full); os.symlink(new, full); links_moved += 1
+for root in (fake_home, data):
+    for dirpath, dirnames, filenames in walk(root):
+        for name in dirnames + filenames:
+            full = os.path.join(dirpath, name)
+            if not os.path.islink(full) or full == keychain:
+                continue
+            target = os.readlink(full)
+            if not os.path.isabs(target):
+                # A relative link means what it means where it was copied from,
+                # not what the same text reaches from inside the copy.
+                meant = os.path.normpath(os.path.join(os.path.dirname(origin(full)), target))
+                if map_path(meant) != os.path.normpath(os.path.join(dirpath, target)):
+                    os.remove(full); os.symlink(meant, full)
+                continue
+            # A link in data/ is not moved: it becomes a real copy below.
+            new = map_path(target) if root == fake_home else None
+            if new:
+                os.remove(full); os.symlink(new, full); links_moved += 1
 note("")
 note(f"links rewritten into the copy: {links_moved}")
-if os.path.islink(keychain):
-    note(f"  link left pointing outside the copy: Library/Keychains -> {os.readlink(keychain).replace(real_home, '~')}")
+if keychain and os.path.islink(keychain):
+    note("NOT sealed: links to the real keychain for logins")
+    note(f"  Library/Keychains -> {os.readlink(keychain).replace(real_home, '~')}")
 
 # Every other link that leads out of the copy becomes a real copy, or goes.
 copy = os.path.dirname(data)
 copy_real = os.path.realpath(copy)
 
-def under(p, root):
-    return p == root or p.startswith(root.rstrip(os.sep) + os.sep)
-
 def links():
-    for dirpath, dirnames, filenames in os.walk(copy):
+    for dirpath, dirnames, filenames in walk(copy):
         for name in dirnames + filenames:
             full = os.path.join(dirpath, name)
             if os.path.islink(full) and full != keychain:
@@ -296,7 +331,9 @@ def real_copy(src, dst, above=()):
     try:
         mode = os.stat(real).st_mode
         folder = stat.S_ISDIR(mode)
-        if held_back(os.path.basename(dst), folder) or held_back(os.path.basename(real), folder):
+        # Every folder above the target counts too: .git/config, credentials/token.
+        if (any(held_back(part, True) for part in os.path.dirname(real).split(os.sep))
+                or held_back(os.path.basename(dst), folder) or held_back(os.path.basename(real), folder)):
             left_out.append(f"{shown(dst)} -> {src.replace(real_home, '~')}")
         elif folder:
             # A folder that holds the copy, or one being copied, never ends.
@@ -345,7 +382,7 @@ if escaping:
 pat = re.compile(re.escape(real_home) + r"(/[^\s\"'`,;)\]}]*)?")
 files_changed = []
 text_names = {"config.toml", "settings.json", "hooks.json", "mcp.json", "config.json", "spaces.toml"}
-for dirpath, dirnames, filenames in os.walk(fake_home):
+for dirpath, dirnames, filenames in walk(fake_home):
     for name in filenames:
         if name not in text_names:
             continue
@@ -428,7 +465,7 @@ if os.path.exists(cfg_path):
 # Anything left that still names the real Wenlan data or pages.
 left = []
 for root in (fake_home, data):
-    for dirpath, dirnames, filenames in os.walk(root):
+    for dirpath, dirnames, filenames in walk(root):
         dirnames[:] = [d for d in dirnames if d not in ("memorydb", "pages", "files-mirror", "repairs", "skills-blobs", "personal-blobs")]
         for name in filenames:
             if not name.endswith((".json", ".toml", ".yaml", ".yml")) or "/specs" in dirpath:

@@ -96,7 +96,8 @@ describe("real-data-copy.sh", () => {
     const home = mkdtempSync(join(tmpdir(), "real-copy-"));
     const outside = mkdtempSync(join(tmpdir(), "real-copy-outside-"));
     homes.push(home, outside);
-    for (const dir of [join(home, ".local/share/wenlan"), join(home, "Library/Application Support/wenlan")]) mkdirSync(dir, { recursive: true });
+    const dataDirs = [join(home, ".local/share/wenlan"), join(home, "Library/Application Support/wenlan")];
+    for (const dir of dataDirs) mkdirSync(dir, { recursive: true });
     mkdirSync(join(home, "Library/Keychains"));
     const skills = join(home, ".agents/skills");
     mkdirSync(join(skills, "own"), { recursive: true });
@@ -108,8 +109,15 @@ describe("real-data-copy.sh", () => {
     symlinkSync(relative(skills, join(outside, "notes.md")), join(skills, "file.md")); // relative, as dotfile managers write them
     symlinkSync(join(outside, "gone"), join(skills, "broken"));
     symlinkSync(join(skills, "own"), join(skills, "inside"));
-    const dest = join(home, "copies");
-    const run = spawnSync(TEST_BASH, [SCRIPT, "--dest", dest, "--with-tool-logins"], { cwd: home, env: { ...process.env, HOME: home, WENLAN_REAL_COPY_MIN_FREE_GB: "0" }, encoding: "utf8", timeout: 60_000 });
+    // Relative links the data folder reaches: one inside it, and ~/.wenlan/pages.
+    for (const dir of dataDirs) symlinkSync(relative(dir, join(outside, "notes.md")), join(dir, "note.md"));
+    mkdirSync(join(outside, "pages"));
+    writeFileSync(join(outside, "pages/page.md"), "# Page\n");
+    mkdirSync(join(home, ".wenlan"));
+    symlinkSync(relative(join(home, ".wenlan"), join(outside, "pages")), join(home, ".wenlan/pages"));
+    for (const asked of [false, true]) {
+    const dest = join(home, asked ? "with" : "without");
+    const run = spawnSync(TEST_BASH, [SCRIPT, "--dest", dest, ...(asked ? ["--with-tool-logins"] : [])], { cwd: home, env: { ...process.env, HOME: home, WENLAN_REAL_COPY_MIN_FREE_GB: "0" }, encoding: "utf8", timeout: 60_000 });
     expect(run.status, run.stderr).toBe(0);
     const copy = realpathSync(join(dest, readdirSync(dest)[0]));
     const copied = join(copy, "ai-tools/home/.agents/skills");
@@ -122,15 +130,23 @@ describe("real-data-copy.sh", () => {
     expect(readdirSync(copied).sort()).toEqual(["file.md", "folder", "inside", "own"]);
     expect(lstatSync(join(copied, "inside")).isSymbolicLink()).toBe(true);
     expect(realpathSync(join(copied, "inside"))).toBe(join(copied, "own"));
+    for (const [file, text] of [["data/note.md", "real notes\n"], ["data/pages/page.md", "# Page\n"]]) {
+      expect(readFileSync(join(copy, file), "utf8")).toBe(text);
+      expect(realpathSync(join(copy, file))).toBe(join(copy, file));
+    }
     // The only link that may still lead out is the keychain one --with-tool-logins makes on macOS.
     const links = (dir: string): string[] => readdirSync(dir, { withFileTypes: true }).flatMap((e) =>
       e.isSymbolicLink() ? [join(dir, e.name)] : e.isDirectory() ? links(join(dir, e.name)) : []);
     expect(links(copy).filter((link) => !realpathSync(link).startsWith(copy + sep)))
-      .toEqual(process.platform === "darwin" ? [join(copy, "ai-tools/home/Library/Keychains")] : []);
+      .toEqual(asked && process.platform === "darwin" ? [join(copy, "ai-tools/home/Library/Keychains")] : []);
     const summary = readFileSync(join(copy, "copy-summary.txt"), "utf8");
-    expect(summary).toMatch(/links replaced by a real copy: 2\n {2}\.agents\/skills\/file\.md -> .*\n {2}\.agents\/skills\/folder -> /);
+    for (const said of [summary, run.stdout]) {
+      expect(said.includes("\nNOT sealed: links to the real keychain for logins\n")).toBe(asked && process.platform === "darwin");
+    }
+    expect(summary).toMatch(/links replaced by a real copy: 5\n {2}\.agents\/skills\/file\.md -> .*\n {2}\.agents\/skills\/folder -> .*\n {2}\.wenlan\/pages -> .*\n {2}data\/note\.md -> .*\n {2}data\/pages -> /);
     expect(summary).toMatch(/removed \(missing, unreadable or looping\): 1\n {2}\.agents\/skills\/broken -> /);
-  });
+    }
+  }, 60_000);
 
   it.skipIf(process.platform === "win32" || spawnSync("rsync", ["--version"]).error !== undefined)("brings no .git with a linked folder, and logins only with --with-tool-logins", () => {
     const home = mkdtempSync(join(tmpdir(), "real-copy-"));
@@ -149,18 +165,48 @@ describe("real-data-copy.sh", () => {
     for (const file of [...files, ...plain, ".git/config", "sub/.git"]) writeFileSync(join(folder, file), "x\n");
     symlinkSync(folder, join(skills, "folder"));
     symlinkSync(join(folder, "auth.json"), join(skills, "login.txt")); // a link straight to a login
+    mkdirSync(join(outside, "credentials"));
+    writeFileSync(join(outside, "credentials/token"), "x\n");
+    symlinkSync(join(outside, "credentials/token"), join(skills, "token.txt")); // into a secret folder
+    symlinkSync(join(folder, ".git/config"), join(skills, "repo.txt")); // into .git
     for (const asked of [false, true]) {
       const dest = join(home, asked ? "with" : "without");
       const run = spawnSync(TEST_BASH, [SCRIPT, "--dest", dest, ...(asked ? ["--with-tool-logins"] : [])], { cwd: home, env: { ...process.env, HOME: home, WENLAN_REAL_COPY_MIN_FREE_GB: "0" }, encoding: "utf8", timeout: 60_000 });
       expect(run.status, run.stderr).toBe(0);
       const copy = join(dest, readdirSync(dest)[0]);
       const brought = readdirSync(join(copy, "ai-tools/home/.agents/skills"), { recursive: true }).map(String).sort();
-      const expected = ["folder", "folder/sub", ...plain.map((f) => `folder/${f}`), ...(asked ? [...logins.map((f) => `folder/${f}`), "login.txt"] : [])];
+      const expected = ["folder", "folder/sub", ...plain.map((f) => `folder/${f}`), ...(asked ? [...logins.map((f) => `folder/${f}`), "login.txt", "token.txt"] : [])];
       expect(brought).toEqual(expected.sort());
       const summary = readFileSync(join(copy, "copy-summary.txt"), "utf8");
-      const leftOut = [".git", "sub/.git", ...(asked ? [] : logins)];
-      for (const file of leftOut) expect(summary).toContain(`\n  .agents/skills/folder/${file} -> `);
-      expect(summary).toContain(`left out of what was copied in (.git, logins, secrets): ${leftOut.length + (asked ? 0 : 1)}\n`);
+      const leftOut = ["folder/.git", "folder/sub/.git", "repo.txt", ...(asked ? [] : [...logins.map((f) => `folder/${f}`), "login.txt", "token.txt"])];
+      for (const path of leftOut) expect(summary).toContain(`\n  .agents/skills/${path} -> `);
+      expect(summary).toContain(`left out of what was copied in (.git, logins, secrets): ${leftOut.length}\n`);
     }
+  }, 60_000);
+
+  it.skipIf(process.platform === "win32" || spawnSync("rsync", ["--version"]).error !== undefined)("writes nothing through a linked folder while it makes the copy", () => {
+    const home = mkdtempSync(join(tmpdir(), "real-copy-"));
+    const outside = mkdtempSync(join(tmpdir(), "real-copy-outside-"));
+    homes.push(home, outside);
+    for (const dir of ["db/fastembed_cache", "pages", "muse"]) mkdirSync(join(outside, dir), { recursive: true });
+    for (const file of ["db/origin_memory.db", "db/origin_memory.backup", "db/fastembed_cache/model", "muse/auth.json"]) writeFileSync(join(outside, file), "x\n");
+    for (const dir of [join(home, ".local/share/wenlan"), join(home, "Library/Application Support/wenlan")]) {
+      mkdirSync(dir, { recursive: true });
+      symlinkSync(join(outside, "db"), join(dir, "memorydb"));
+      symlinkSync(join(outside, "pages"), join(dir, "pages"));
+    }
+    mkdirSync(join(home, ".wenlan/pages"), { recursive: true });
+    writeFileSync(join(home, ".wenlan/pages/page.md"), "# Page\n");
+    mkdirSync(join(home, ".config"));
+    symlinkSync(join(outside, "muse"), join(home, ".config/muse"));
+    const before = readdirSync(outside, { recursive: true }).map(String).sort();
+    const dest = join(home, "copies");
+    const run = spawnSync(TEST_BASH, [SCRIPT, "--dest", dest, "--with-tool-logins"], { cwd: home, env: { ...process.env, HOME: home, WENLAN_REAL_COPY_MIN_FREE_GB: "0" }, encoding: "utf8", timeout: 60_000 });
+    expect(readdirSync(outside, { recursive: true }).map(String).sort()).toEqual(before);
+    expect(run.status, run.stderr).toBe(0);
+    const copy = join(dest, readdirSync(dest)[0]);
+    for (const dir of ["data/memorydb", "data/pages", "ai-tools/home/.config/muse"]) expect(lstatSync(join(copy, dir)).isDirectory()).toBe(true);
+    expect(readdirSync(join(copy, "data/memorydb"), { recursive: true }).map(String).sort()).toEqual(["fastembed_cache", "fastembed_cache/model", "origin_memory.db"]);
+    expect(existsSync(join(copy, "ai-tools/home/.config/muse/auth.json"))).toBe(true);
   }, 60_000);
 });
