@@ -30,6 +30,10 @@ describe("pageLayersEditing", () => {
     expect(visibleText(v)).not.toContain("Raw notes.");
     const fold = v.dom.querySelector<HTMLButtonElement>("[data-testid=page-ai-details-fold]");
     expect(fold?.textContent).toBe("Details for AI");
+    // A click beside it keeps the browser from taking the caret out of the text.
+    const press = new MouseEvent("mousedown", { bubbles: true, cancelable: true });
+    fold?.parentElement?.dispatchEvent(press);
+    expect(press.defaultPrevented).toBe(true);
     fold?.click();
     expect(visibleText(v)).toContain("Raw notes.");
     expect(v.state.doc.toString()).toBe(DOC);

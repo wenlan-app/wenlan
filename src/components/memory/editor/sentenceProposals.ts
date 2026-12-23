@@ -66,6 +66,8 @@ class ProposalWidget extends WidgetType {
     const root = document.createElement("div");
     root.className = "cm-sentence-proposal";
     root.dataset.testid = "sentence-proposal";
+    // The space around it is no text: a click there leaves the caret alone.
+    root.addEventListener("mousedown", (event) => { if (event.target === root) event.preventDefault(); });
     root.setAttribute("role", "group");
     root.setAttribute("aria-label", proposal.after ? settings.labels.suggests : settings.labels.suggestsRemoving);
 

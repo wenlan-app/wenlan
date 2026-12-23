@@ -396,6 +396,8 @@ class PromptWidget extends WidgetType {
     const row = document.createElement("div");
     row.className = "cm-source-paste";
     row.dataset.phase = this.prompt.phase;
+    // The space around it is no text: a click there leaves the caret alone.
+    row.addEventListener("mousedown", (event) => { if (event.target === row) event.preventDefault(); });
     if (!labels) return row;
     const { id, phase } = this.prompt;
     const button = (text: string, onClick: () => void): HTMLButtonElement => {

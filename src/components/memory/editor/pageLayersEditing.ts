@@ -46,7 +46,6 @@ class FoldLineWidget extends WidgetType {
     button.dataset.testid = this.kind === "ai" ? "page-ai-details-fold" : "page-short-fold";
     button.setAttribute("aria-expanded", "false");
     button.textContent = this.label;
-    button.addEventListener("mousedown", (event) => event.preventDefault());
     button.addEventListener("click", (event) => {
       event.preventDefault();
       this.onOpen(view);
@@ -54,6 +53,9 @@ class FoldLineWidget extends WidgetType {
     const row = document.createElement("div");
     row.className = "cm-page-layer-row";
     row.append(button);
+    // A click here leaves the caret in the text; otherwise the browser takes it
+    // out of the editor's sight, and what is typed next is lost.
+    row.addEventListener("mousedown", (event) => event.preventDefault());
     return row;
   }
 
