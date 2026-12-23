@@ -160,13 +160,8 @@ export function isThePerson(canonicalId: string | null | undefined): boolean {
  */
 const TEAMMATE_ID = /^shared[_-](person|ai):/;
 
-function teammateKind(canonicalId: string): "person" | "ai" | null {
+export function teammateKind(canonicalId: string): "person" | "ai" | null {
   return (TEAMMATE_ID.exec(canonicalId.trim().toLowerCase())?.[1] as "person" | "ai" | undefined) ?? null;
-}
-
-/** Whether `canonicalId` is a teammate's (or their AI tool's) change. */
-export function isTeammate(canonicalId: string): boolean {
-  return teammateKind(canonicalId) !== null;
 }
 
 /**

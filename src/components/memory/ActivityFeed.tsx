@@ -10,7 +10,7 @@ import {
   listAgents,
   type AgentActivityItem,
 } from "../../lib/tauri";
-import { isTeammate, isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, toolFamilyOf } from "../../lib/agents";
+import { isThePerson, isUnnamedAgent, resolveAgentActionName, resolveAgentDisplayName, teammateKind, toolFamilyOf } from "../../lib/agents";
 import { relativeTime } from "../../lib/relativeTime";
 import { displayTitle } from "../../lib/displayTitle";
 import ActivityNow from "./activity/ActivityNow";
@@ -508,12 +508,16 @@ export default function ActivityFeed({
   // A tool's spellings ("codex", "codex-mcp-client"; "chatgpt", "chatgpt-mcp")
   // share one filter entry: same tool family, or the same name to a person.
   const toolFamily = (name: string) => {
-    if (isTeammate(name)) return name;
+    if (teammateKind(name)) return name;
     const connection = connectedAgents.find((agent) => agent.name === name);
     return toolFamilyOf({ name, agent_type: connection?.agent_type ?? "" });
   };
+  // A teammate's key is made from the id's own prefix, never from the label it
+  // shows: no tool's name can land on it.
   const toolKey = (name: string) =>
-    resolveAgentActionName(toolFamily(name), connectedAgents).trim().toLowerCase();
+    teammateKind(name)
+      ? `shared_${teammateKind(name)}:`
+      : resolveAgentActionName(toolFamily(name), connectedAgents).trim().toLowerCase();
 
   const agents = useMemo(() => {
     const counts = new Map<string, number>();
@@ -583,7 +587,7 @@ export default function ActivityFeed({
   const sameTool = (a: string, b: string) => a === b || toolKey(a) === toolKey(b);
   // One label can cover several teammates: only the same actor folds.
   const sameActor = (a: string, b: string) =>
-    a === b || (!isTeammate(a) && !isTeammate(b) && toolKey(a) === toolKey(b));
+    a === b || (!teammateKind(a) && !teammateKind(b) && toolKey(a) === toolKey(b));
 
   const visibleActivities = activities.filter((a) => {
     if (agentFilter && !sameTool(a.agent_name, agentFilter)) return false;

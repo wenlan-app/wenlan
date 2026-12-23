@@ -561,12 +561,14 @@ fn teammate(agent: &str) -> Option<&'static str> {
 }
 
 /// A teammate's own actor id, empty for anyone else. Two teammates share one
-/// label but not one id, so their rows are never folded together.
+/// label but not one id, so their rows are never folded together. The prefix is
+/// spelled one way, as page history and Activity spell it differently.
 fn actor_id(agent: Option<&str>) -> String {
-    agent
-        .filter(|agent| teammate(agent).is_some())
-        .map(|agent| agent.trim().to_owned())
-        .unwrap_or_default()
+    let agent = agent.unwrap_or_default().trim();
+    match (teammate(agent), agent.split_once(':')) {
+        (Some(_), Some((kind, id))) => format!("{}:{id}", kind.to_lowercase().replace('-', "_")),
+        _ => String::new(),
+    }
 }
 
 /// The tool as the person knows it.
@@ -1128,6 +1130,21 @@ mod tests {
         let out = text(&rows, own, None);
         assert_eq!(out.matches("page updated").count(), 2, "{out}");
         assert_eq!(out.matches("Undo ").count(), 2, "{out}");
+        // One archive is `shared_person:m-amy` in history, `shared-person:m-amy` in Activity.
+        let archive = [row(
+            9_000,
+            "shared-person:m-amy",
+            "page_update",
+            "page_a",
+            "Harbour lamp rota",
+        )];
+        let out = text(
+            &archive,
+            vec![edit(9_001, "shared_person:m-amy", "amy111")],
+            None,
+        );
+        assert_eq!(out.matches("page updated").count(), 1, "{out}");
+        assert_eq!(out.matches("Undo ").count(), 1, "{out}");
         // Bob's change is logged before Amy's: by time and label alone they would swap.
         let crossed = vec![
             edit(9_001, "shared_ai:m_bob", "bob222"),

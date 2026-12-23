@@ -3,6 +3,7 @@
 // Chinese words say 活动 and 活動.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { i18n } from "../../i18n";
 import ActivityFeed from "./ActivityFeed";
@@ -138,6 +139,25 @@ describe("ActivityFeed teammate wording", () => {
     expect(toolFamilyOf({ name: "shared_ai:amy", agent_type: "" })).not.toBe(
       toolFamilyOf({ name: "shared_ai:bob", agent_type: "" }),
     );
+  });
+
+  it("does not let a tool named like the label join the teammate filter", async () => {
+    activityMock.mockResolvedValue([
+      activity({ id: 1, agent_name: "shared_person:m_amy", memory_titles: ["One"] }),
+      activity({ id: 2, agent_name: "a-teammate", memory_titles: ["Two"] }),
+    ]);
+
+    renderActivityFeed();
+
+    const filter = await screen.findByRole("combobox", { name: "Agent" });
+    expect(within(filter).getAllByRole("option").map((option) => option.textContent).sort()).toEqual([
+      "A Teammate",
+      "Agent",
+      "a teammate",
+    ]);
+    await userEvent.selectOptions(filter, "shared_person:m_amy");
+    expect(screen.getByText("by a teammate")).toBeInTheDocument();
+    expect(screen.queryByText("by A Teammate")).not.toBeInTheDocument();
   });
 
   it("keeps two teammates' reads of one page apart, and folds one teammate's own", async () => {
