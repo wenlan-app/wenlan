@@ -302,6 +302,43 @@ check "a port taken mid-swap is reported" 'grep -q "was taken by $STABLE_EXE" "$
 check "a port taken mid-swap leaves data alone" '[ "$(db "$root")" = "after a" ] && ! ls -d "$(dev "$root")"/broken-* >/dev/null 2>&1'
 check "a port taken mid-swap is retried (not marked failed)" '[ ! -f "$(dev "$root")/failed-cccccccc" ]'
 
+# 7b. The old build is started again while the data is copied: it is stopped,
+# the data is copied again, and the update still goes through.
+root=$(make_fixture restarted)
+echo aaaaaaaa11 >"$root/state/main_sha"
+run "$root" install >/dev/null 2>&1 || true
+cat >"$root/fake-bin/cp" <<EOF
+#!/usr/bin/env bash
+if [ "\$1" = -cRH ] && [ -s "$root/state/restarts" ]; then
+  sed -i.bak 1d "$root/state/restarts"
+  serve 7878 $VERSION+gaaaaaaaa "$(dev "$root")/builds/aaaaaaaa/wenlan-server"
+  [ ! -f "$root/state/copy-fails" ] || exit 1
+fi
+[ "\$1" != -RH ] || [ ! -f "$root/state/copy-fails" ] || [ ! -s "$root/state/7878" ] || exit 1
+exec /bin/cp "\$@"
+EOF
+chmod +x "$root/fake-bin/cp"
+echo bbbbbbbb22 >"$root/state/main_sha"
+echo 1 >"$root/state/restarts"
+before=$(nbackups "$root")
+run "$root" update >"$root/out" 2>&1 || true
+check "a daemon started during the backup does not stop the update" \
+  'grep -q "copying again" "$root/out" && [ "$(served_by "$root")" = "$(dev "$root")/builds/bbbbbbbb/wenlan-server" ]'
+check "the copy made while it ran is not kept" '[ "$(nbackups "$root")" -eq "$((before + 1))" ]'
+echo cccccccc33 >"$root/state/main_sha"
+echo 1 >"$root/state/restarts"
+touch "$root/state/copy-fails"
+run "$root" update >"$root/out" 2>&1 || true
+check "a copy that failed because a daemon started is taken again" \
+  '[ "$(served "$root")" = "$VERSION+gcccccccc" ] && [ "$(nbackups "$root")" -eq "$((before + 2))" ]'
+rm -f "$root/state/copy-fails"
+echo dddddddd44 >"$root/state/main_sha"
+seq 1 20 >"$root/state/restarts"
+run "$root" update >"$root/out" 2>&1 || true
+check "a daemon started again every time leaves the live build serving" \
+  'grep -q "three times; nothing changed" "$root/out" && [ "$(served "$root")" = "$VERSION+gcccccccc" ] && [ ! -f "$(dev "$root")/failed-dddddddd" ]'
+check "none of its copies is kept" '[ "$(nbackups "$root")" -eq "$((before + 2))" ]'
+
 # 8. A daemon that keeps running after stop: nothing changes.
 root=$(make_fixture sticky)
 echo aaaaaaaa11 >"$root/state/main_sha"
