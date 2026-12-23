@@ -18,7 +18,6 @@ import { WorkspaceDocumentToolsHostContext, WorkspaceNoteGroupContext } from "./
 import type { NoteInspectorTab } from "./page/NoteInspectorTabs";
 import { TeamSentLine } from "./page/TeamSentLine";
 import { PageChangedLine } from "./page/PageChangedLine";
-import { markPageShown, pageLastShown } from "../../lib/lastLooked";
 import { openPageMapOnVisit, usePageInspectorSession } from "./page/usePageInspectorSession";
 import { takePendingJump } from "../../lib/pageMap/doorTrail";
 import { preserveReadingPosition } from "./page/readingReflowAnchor";
@@ -185,8 +184,6 @@ interface PageDetailProps {
   onOpenReview?: (itemId?: string) => void;
   onDismissAttachedPageNotice?: () => void;
   onPageLoaded?: (page: Pick<Page, "id" | "status" | "title">) => void;
-  /** A pane that stays mounted while detached: a page is not shown there, so it is not marked shown. */
-  hidden?: boolean;
   /** The page could not be loaded, so its tab can stop waiting for a name. */
   onPageLoadFailed?: (pageId: string) => void;
   onSavePendingChange?: (pending: boolean) => void;
@@ -352,7 +349,6 @@ export default function PageDetail({
   onOpenReview,
   onDismissAttachedPageNotice,
   onPageLoaded,
-  hidden = false,
   onPageLoadFailed,
   onSavePendingChange,
   onEditDirtyChange,
@@ -721,24 +717,16 @@ export default function PageDetail({
   const reportedPageTitle = page ? howIWorkPageTitle(page, t) : null;
   const [newSidebar] = useExperiment("new-sidebar");
   const side = teamScope.team?.key ?? SCOPE_PRIVATE;
-  // Snapshot before this stay marks the page shown, and keep it for this stay.
-  // Per side too: a team page opens before the team is known, as Private.
-  const previousShown = useRef<{ id: string; side: string; version: number | undefined } | null>(null);
-  if (previousShown.current?.id !== pageId || previousShown.current.side !== side) {
-    previousShown.current = { id: pageId, side, version: pageLastShown(side, pageId) };
-  }
   // A team page restored before its team is known would be marked on Private; and with no answer, on no side.
   const sideKnown = !teamScope.teamData || teamScope.teamData.ready;
-  const reportedVersion = newSidebar && !isTeamMemberMode() && !hidden && sideKnown ? page?.version : undefined;
+  const reportedVersion = newSidebar && !isTeamMemberMode() ? page?.version : undefined;
   const reportingEdit = newSidebar && !isTeamMemberMode() && editing;
   useEffect(() => {
     if (page == null) return;
     // A dirty editor can keep an older document while the canonical page changes.
     if (reportingEdit && editorPageRef.current && editorPageRef.current.version !== page.version) return;
-    // Before the visit is recorded: that redraws Recent, which reads what was marked.
-    if (reportedVersion !== undefined) markPageShown(side, page.id, reportedVersion);
     onPageLoaded?.({ id: page.id, status: page.status, title: reportedPageTitle ?? page.title });
-  }, [onPageLoaded, page?.id, page?.status, reportedPageTitle, reportedVersion, reportingEdit, side]);
+  }, [onPageLoaded, page?.id, page?.status, reportedPageTitle, reportedVersion, reportingEdit]);
 
   // A pinned row keeps the page's current name.
   useEffect(() => {
@@ -798,16 +786,23 @@ export default function PageDetail({
     [pageSentences, pageId],
   );
 
-  // One fetch per version: a version taken from a shared folder lands without
-  // this view writing it, and its history is fetched with it.
-  const canonicalVersion = canonicalPage?.version;
   const { data: pageRevisions, isFetching: revisionsLoading, isError: revisionsError, refetch: refetchRevisions } = useQuery({
-    queryKey: ["page-revisions", pageId, canonicalVersion],
+    queryKey: ["page-revisions", pageId],
     queryFn: () => getPageRevisions(pageId),
-    enabled: !!pageId && canonicalVersion != null && !teamAccess.teamLibrary,
+    enabled: !!pageId && !teamAccess.teamLibrary,
     staleTime: 30_000,
     retry: false,
   });
+  // A version taken from a shared folder lands without this view writing
+  // it: catch the history up so who changed it, and any concurrent edit it
+  // replaced, show with it.
+  const canonicalVersion = canonicalPage?.version;
+  const revisionsVersion = pageRevisions?.current_version;
+  useEffect(() => {
+    if (canonicalVersion != null && revisionsVersion != null && revisionsVersion < canonicalVersion) {
+      void refetchRevisions();
+    }
+  }, [canonicalVersion, revisionsVersion, refetchRevisions]);
 
   const outboundTargetByLabel = useMemo(() => {
     const map = new Map<string, { id: string; title?: string | null }>();
@@ -3092,11 +3087,10 @@ export default function PageDetail({
           </div>
         )}
 
-        {/* Only under the app's own title: a design or the editor draws the title elsewhere. */}
-        {/* Once its side is known. Without the history of the version on screen, there is no line. */}
-        {newSidebar && !pageLook.shown && !hideOuterTitleWhileEditing && !renaming && !isTeamMemberMode() && !teamAccess.teamLibrary
-          && sideKnown && page != null && (
-          <PageChangedLine key={`changed:${pageId}`} pageId={pageId} lastShown={previousShown.current.version} revisions={pageRevisions} version={page.version} shares={shares.data} />
+        {/* Only the main page view, once its side is known and under the app's own title: a design or the editor draws it elsewhere. */}
+        {newSidebar && noteGroup?.id !== "secondary" && !pageLook.shown && !hideOuterTitleWhileEditing && !renaming
+          && !isTeamMemberMode() && !teamAccess.teamLibrary && sideKnown && page != null && (
+          <PageChangedLine key={`changed:${pageId}:${side}`} pageId={pageId} side={side} revisions={pageRevisions} version={page.version} shares={shares.data} />
         )}
 
         {pageLook.failed && !pageLook.shown && pageLook.mode === "look" && (

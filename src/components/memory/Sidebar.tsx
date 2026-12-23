@@ -24,6 +24,7 @@ import "./navigation/notes-sidebar.css";
 import { isWebBuild } from "../../web/runtime";
 import { isTeamMemberMode } from "../../web/team";
 import { TeamAccountMenu } from "../../web/TeamAccountMenu";
+import { changedLabel } from "./page/PageChangedLine";
 import { unseenPageChange } from "./page/unseenPageChange";
 import { pageLastShown } from "../../lib/lastLooked";
 import { SCOPE_PRIVATE, useScope } from "./team/scope";
@@ -96,7 +97,7 @@ export function shouldShowNewSidebar(enabled: boolean, teamMember: boolean): boo
 }
 
 function PageChange({ id }: { id: string }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { team, teamData } = useScope();
   const client = useQueryClient();
   const { data } = useQuery({
@@ -112,8 +113,8 @@ function PageChange({ id }: { id: string }) {
     }
   }), [client, id]);
   const change = unseenPageChange(pageLastShown(team?.key ?? SCOPE_PRIVATE, id), data, t, teamData?.shares);
-  if (!change?.name) return null;
-  return <span className="notes-new-sidebar-author">{t("sidebar.changedBy", { name: change.name })}</span>;
+  if (!change) return null;
+  return <span className="notes-new-sidebar-author">{change.name ? t("sidebar.changedBy", { name: change.name }) : changedLabel(t, i18n.language, change.item, null)}</span>;
 }
 
 export default function Sidebar({

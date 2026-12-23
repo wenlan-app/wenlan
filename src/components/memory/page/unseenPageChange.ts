@@ -27,10 +27,10 @@ export function unseenPageChange(
       return entry ? { ...row, edited_by: entry.edited_by, agent: entry.agent ?? null } : row;
     });
   if (version !== undefined && !edits.some((row) => row.version === version)) return null;
-  // A citation run is written at the version it annotated, so it would stand in for the edit there; and a
-  // tool's or Wenlan's refresh that left the page text as it was is nothing to look at. Neither is a change.
+  // A citation run is written at the version it annotated, so it would stand in for the edit there; and an
+  // edit that left every sentence as it was is nothing to look at, unless it is a rename. Neither is a change.
   const changes = edits.filter((row) => row.edited_by !== "citation_backfill"
-    && !(row.changed_sentences === 0 && ["tool", "wenlan"].includes(resolveWriter(row, context).kind)));
+    && !(row.changed_sentences === 0 && row.edited_by !== "title_rename"));
   const item = newestUnseenChange(changes, lastShown, context);
   return item && { item, name: writerName(resolveWriter(item, context), t) };
 }

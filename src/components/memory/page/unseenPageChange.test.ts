@@ -27,6 +27,10 @@ describe("unseenPageChange", () => {
     expect(unseenPageChange(1, same, t, undefined, 3)).toMatchObject({ item: { version: 2 } });
     expect(unseenPageChange(2, same, t, undefined, 3)).toBeNull();
     expect(unseenPageChange(2, revisions([edit(3, { changed_sentences: 1 })]), t, undefined, 3)).toMatchObject({ item: { version: 3 } });
+    // Whoever wrote it: an AI tool, one nobody knows, or nobody.
+    for (const agent of ["codex", "someone-new", null]) {
+      expect(unseenPageChange(2, revisions([edit(3, { changed_sentences: 0, agent })]), t, undefined, 3), String(agent)).toBeNull();
+    }
     // Not knowing how much changed is not nothing; nor is a rename, which no writer is named for.
     expect(unseenPageChange(2, revisions([edit(3, { changed_sentences: null })]), t, undefined, 3)).toMatchObject({ item: { version: 3 } });
     expect(unseenPageChange(2, revisions([edit(3, { changed_sentences: 0, edited_by: "title_rename", agent: null })]), t, undefined, 3))

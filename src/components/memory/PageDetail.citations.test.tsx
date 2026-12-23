@@ -89,8 +89,6 @@ const SOURCES = [
 
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  // The history is fetched once the page is in; start with it, so a late result does not re-render under a click.
-  client.setQueryData(["page-revisions", "page-1", BASE_PAGE.version], { page_id: "page-1", current_version: 1, user_edited: false, stale_reason: null, entries: [] });
   const props = {
     pageId: "page-1",
     onBack: vi.fn(),
