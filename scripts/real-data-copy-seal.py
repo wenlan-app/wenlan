@@ -14,7 +14,6 @@ again before every start.
   real-data-copy-seal.py model COPY CACHE         the embedding model out of CACHE
   real-data-copy-seal.py seal  COPY               a setup built by hand
   real-data-copy-seal.py recheck COPY             the seal's checks, before a start
-  real-data-copy-seal.py files COPY               only its files, before a stop
 """
 import contextlib, json, os, pathlib, shutil, sqlite3, stat, subprocess, sys
 
@@ -424,6 +423,8 @@ elif mode == "model":
     note_dropped()
 elif mode == "recheck":
     check_copy()
-else:
+elif mode == "seal":
     switch_off()
     seal()
+else:
+    sys.exit(f"unknown mode: {mode}")

@@ -1277,7 +1277,7 @@ cmd_previews() {
 # own so it outlives the watcher's run. WENLAN_DEV_NIGHTLY_HOUR (for tests)
 # replaces the clock's hour.
 cmd_nightly() {
-  local hour day out stage results bin embed build sha f tries _ web
+  local hour day out stage results bin embed build sha f tries d _ web
   [[ -f $DEV_ROOT/product-check.off ]] && return 0
   hour="${WENLAN_DEV_NIGHTLY_HOUR:-$(date +%H)}"
   hour=$((10#$hour))
@@ -1298,8 +1298,14 @@ cmd_nightly() {
   sha=$(git -C "$SRC" rev-parse --verify --quiet "$build^{commit}" 2>/dev/null || true)
   [[ -n $sha ]] || { say "nightly: cannot tell which commit $build is"; return 0; }
   embed="$DATA_ROOT/memorydb/fastembed_cache"
-  mkdir -p "$out" "$HOME/wenlan-real-copy/product-check"
+  mkdir -p "$out"
   echo $((tries + 1)) >"$out/tries"
+  # Only into real folders: a link could lead the script copy anywhere.
+  for d in "$HOME/wenlan-real-copy" "$HOME/wenlan-real-copy/product-check"; do
+    [[ -e $d || -L $d ]] || mkdir "$d"
+    [[ -d $d && ! -L $d && "$(cd "$d" && pwd -P)" == "$d" ]] \
+      || { say "nightly: $d must be a real folder, with no link in its path; skipped"; return 0; }
+  done
   # The check runs from its own copy of main's scripts, so the watcher's next
   # checkout can't change them halfway through the night. The copy goes in a new
   # folder every time.

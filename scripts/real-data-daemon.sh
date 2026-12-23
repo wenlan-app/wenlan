@@ -116,7 +116,7 @@ PY
 
 child=$!
 # However this script ends, its daemon is stopped, and gone before the script is.
-trap 'kill "$child" 2>/dev/null || true; wait "$child" 2>/dev/null || true' EXIT
+trap 'running=$(jobs -pr); [[ -z $running ]] || kill $running 2>/dev/null || true; wait 2>/dev/null' EXIT
 echo "started wenlan-server pid $child on $HOST (log: $LOG)"
 refuse() { echo "REFUSING: $1" >&2; exit 1; }
 ok=0

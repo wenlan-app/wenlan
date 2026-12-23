@@ -68,10 +68,15 @@ for b in wenlan wenlan-server wenlan-mcp; do
   [[ -x $BIN/$b ]] || { echo "missing $BIN/$b" >&2; exit 1; }
 done
 BIN="$(cd "$BIN" && pwd -P)"
+# Only into real folders: a link could lead the results anywhere.
+for d in "$HOME/wenlan-real-copy" "$HOME/wenlan-real-copy/product-check"; do
+  [[ -e $d || -L $d ]] || mkdir "$d"
+  [[ -d $d && ! -L $d && "$(cd "$d" && pwd -P)" == "$d" ]] \
+    || { echo "refusing: $d must be a real folder, with no link in its path" >&2; exit 1; }
+done
 # A new folder each run, so nothing already on disk is read as tonight's or
 # written over: mkdir without -p fails on one that exists.
 OUT="$HOME/wenlan-real-copy/product-check/$(date +%Y%m%d-%H%M%S)-$RANDOM"
-mkdir -p "$(dirname "$OUT")"
 mkdir "$OUT"
 OUT="$(cd "$OUT" && pwd -P)"
 echo "results: $OUT"
@@ -88,7 +93,6 @@ new_setup() { mkdir -p "$1/data" "$1/ai-tools/home" "$1/ai-tools/config"; }
 # its daemon is verified. Killing it stops the daemon.
 start_daemon() {
   WENLAN_BIN_DIR="$BIN" bash "$REPO/scripts/real-data-daemon.sh" "$1" --port "$2" >>"$LOGF" 2>&1 &
-  daemons="$daemons $!"
   until grep -q "^ready: kill $!," "$LOGF"; do
     kill -0 "$!" 2>/dev/null || return 1
     sleep 1
@@ -104,9 +108,9 @@ check_setup() (
   unset XDG_CONFIG_HOME XDG_DATA_HOME XDG_STATE_HOME XDG_CACHE_HOME COPILOT_HOME \
     CLAUDE_CONFIG_DIR CODEX_HOME GEMINI_HOME CURSOR_HOME
   local name="$1" dir="$2" port="$3" member="${4:-}"
-  # The daemons stop when this subshell does.
-  daemons=""
-  trap '[[ -z $daemons ]] || kill $daemons 2>/dev/null || true; wait' EXIT
+  # The daemons stop when this subshell does. Only those still running are
+  # signalled: the pid of one that has exited may be another program's by now.
+  trap 'running=$(jobs -pr); [[ -z $running ]] || kill $running 2>/dev/null || true; wait' EXIT
   if ! start_daemon "$dir" "$port"; then
     log "$name: the scratch daemon did not start; see $LOGF"
     return 1

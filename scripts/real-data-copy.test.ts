@@ -45,6 +45,13 @@ function daemonScript(args: string[], env: NodeJS.ProcessEnv = process.env) {
 }
 const alive = (pid: number) => { try { return process.kill(pid, 0); } catch { return false; } };
 
+// A BASH_ENV file under which every bash script notes a signal it sends to a pid that has already exited.
+const spy = (dir: string) => {
+  const log = join(dir, "signalled-dead");
+  writeFileSync(join(dir, "spy.sh"), `: >>"${log}"\nkill() {\n  local p\n  [[ $1 == -0 ]] || for p in "$@"; do builtin kill -0 "$p" 2>/dev/null || echo "$p" >>"${log}"; done\n  builtin kill "$@"\n}\n`);
+  return { env: { BASH_ENV: join(dir, "spy.sh") }, noted: () => readFileSync(log, "utf8") };
+};
+
 // The folder product-check.sh says it made.
 const results = (stdout: string) => /^results: (.*)$/m.exec(stdout)?.[1] ?? "";
 
@@ -83,7 +90,7 @@ const COPIED = [`${MODEL}/refs/main`, ...MODEL_FILES.map((name) => `${MODEL}/sna
 
 // A fake home with an empty data folder, a folder beside it, and one run of the script.
 function fixture() {
-  const home = mkdtempSync(join(tmpdir(), "real-copy-"));
+  const home = realpathSync(mkdtempSync(join(tmpdir(), "real-copy-")));
   const outside = mkdtempSync(join(tmpdir(), "real-copy-outside-"));
   homes.push(home, outside);
   const dataDirs = [join(home, ".local/share/wenlan"), join(home, "Library/Application Support/wenlan")];
@@ -367,6 +374,77 @@ describe("real-data-copy.sh", () => {
     expect(new Set(folders).size).toBe(2);
     for (const folder of folders) expect(dirname(folder)).toBe(join(realpathSync(home), "wenlan-real-copy/product-check"));
   }, 60_000);
+
+  unix("product-check.sh writes its results through no link", () => {
+    const { home, outside } = fixture();
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    for (const name of ["wenlan", "wenlan-server", "wenlan-mcp"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const elsewhere = join(outside, "elsewhere");
+    mkdirSync(elsewhere);
+    const refused = (as = home) => {
+      const run = spawnSync(TEST_BASH, [CHECK, "--fresh", "--bin", bin], { cwd: home, env: { ...process.env, HOME: as }, encoding: "utf8", timeout: 60_000 });
+      expect(run.stderr).toMatch(/must be a real folder/);
+      expect(run.status).not.toBe(0);
+      expect(readdirSync(elsewhere)).toEqual([]);
+    };
+    const root = join(home, "wenlan-real-copy");
+    for (const at of [root, join(root, "product-check")]) {
+      mkdirSync(dirname(at), { recursive: true });
+      symlinkSync(elsewhere, at);
+      refused();
+      unlinkSync(at);
+    }
+    const alias = join(outside, "home");
+    symlinkSync(home, alias);
+    refused(alias); // no link in either name, but the real path is not the one written
+    expect(existsSync(join(root, "product-check"))).toBe(false);
+  }, 60_000);
+
+  unix("product-check.sh signals no daemon script that has already exited", () => {
+    const { home } = fixture();
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    for (const name of ["wenlan", "wenlan-server", "wenlan-mcp"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const dead = spy(home);
+    const run = spawnSync(TEST_BASH, [CHECK, "--fresh", "--bin", bin], { cwd: home, env: { ...process.env, ...dead.env, HOME: home }, encoding: "utf8", timeout: 60_000 });
+    expect(run.stderr).toMatch(/the scratch daemon did not start/);
+    expect(dead.noted()).toBe("");
+  }, 60_000);
+
+  unix("real-data-daemon.sh signals no daemon that has already exited", async () => {
+    const { home, outside, copy } = standIn();
+    const up = join(copy, "daemon/pid");
+    writeFileSync(join(home, "bin/wenlan-server"), '#!/bin/sh\necho $$ >"$TMPDIR/pid"\nexec /bin/sleep 30\n', { mode: 0o755 });
+    // The daemon answers one health call and dies, before its data root is refused.
+    let answered = false;
+    const health = createServer((_request, response) => {
+      const pid = !answered && existsSync(up) ? Number(readFileSync(up, "utf8")) : 0;
+      if (pid > 1) { answered = true; process.kill(pid, "SIGKILL"); }
+      response.statusCode = answered ? 200 : 503;
+      response.end(JSON.stringify({ data_root: outside, path: outside }));
+    });
+    await new Promise<void>((done) => health.listen(17975, "127.0.0.1", done));
+    const dead = spy(home);
+    const script = daemonScript([copy, "--port", "17975"], { ...process.env, ...dead.env, HOME: home, WENLAN_BIN_DIR: join(home, "bin") });
+    try {
+      await script.ended;
+      expect(script.said()).toMatch(/REFUSING: data root/);
+      expect(dead.noted()).toBe("");
+    } finally {
+      await script.stop();
+      health.close();
+    }
+  }, 60_000);
+
+  unix("the seal tool refuses a mode it does not know, and switches nothing off", () => {
+    const { home, copy } = standIn();
+    const before = snapshot(copy);
+    const run = spawnSync("python3", [SEAL, "files", copy], { env: { ...process.env, HOME: home }, encoding: "utf8", timeout: 20_000 });
+    expect(run.stderr).toMatch(/unknown mode: files/);
+    expect(run.status).not.toBe(0);
+    expect(snapshot(copy)).toEqual(before);
+  });
 
   it.skipIf(process.platform === "win32")("product-check.sh keeps the copy it made of your setup", () => {
     const { home, dataDirs } = fixture();

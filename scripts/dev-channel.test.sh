@@ -8,6 +8,8 @@ set -euo pipefail
 
 REPO_ROOT=$(cd "$(dirname "$0")/.." && pwd)
 TMP_ROOT=$(mktemp -d)
+# The nightly refuses a folder reached through a link, and macOS's temp folder is one.
+TMP_ROOT=$(cd "$TMP_ROOT" && pwd -P)
 trap 'chmod -R u+rwX "$TMP_ROOT" 2>/dev/null; rm -rf "$TMP_ROOT"' EXIT
 
 VERSION=0.22.10
@@ -700,6 +702,16 @@ rm -rf "$d" "$root/state/product-check.log"; mkdir -p "$d"; echo 3 >"$d/tries"
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
 /bin/sleep 1
 check "a night stops trying after three starts" '[ ! -e "$root/state/product-check.log" ]'
+for at in wenlan-real-copy wenlan-real-copy/product-check; do
+  rm -rf "$(dev "$root")/product-check" "$root/home/wenlan-real-copy" "$root/elsewhere" "$root/state/product-check.log"
+  mkdir -p "$root/elsewhere" "$(dirname "$root/home/$at")"
+  ln -s "$root/elsewhere" "$root/home/$at"
+  NIGHTLY_HOUR=03 run "$root" nightly >"$root/state/nightly.out" 2>&1 || true
+  /bin/sleep 1
+  check "no script copy goes through a link at $at" \
+    '[ -z "$(ls -A "$root/elsewhere")" ] && [ ! -e "$root/state/product-check.log" ] && grep -q "must be a real folder" "$root/state/nightly.out"'
+done
+rm -rf "$root/home/wenlan-real-copy" "$root/state/product-check.log"
 rm -rf "$d"; touch "$(dev "$root")/product-check.off"
 rm -f "$(dev "$root")/product-check.off" "$(dev "$root")/src/scripts/real-data-daemon.sh"
 NIGHTLY_HOUR=03 run "$root" nightly >/dev/null 2>&1 || true
