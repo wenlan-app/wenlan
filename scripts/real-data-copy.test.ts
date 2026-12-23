@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { createHash } from "node:crypto";
 import { createServer } from "node:http";
-import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { execFile, spawn, spawnSync } from "node:child_process";
@@ -152,6 +152,7 @@ describe("real-data-copy.sh", () => {
     symlinkSync(join(outside, "secret.md"), join(home, "Notes/away.md"));
     const before = [outside, ...dataDirs].map(snapshot);
     const run = make();
+    expect([join(home, "copies"), run.copy(), join(run.copy(), ".sealed")].map((path) => statSync(path).mode & 0o077), run.stderr).toEqual([0, 0, 0]);
     expect(run.status, run.stderr).toBe(0);
     expect([outside, ...dataDirs].map(snapshot)).toEqual(before);
     const copy = realpathSync(run.copy());
@@ -402,6 +403,29 @@ describe("real-data-copy.sh", () => {
     expect(existsSync(root)).toBe(false); // the home is a link: refused before anything is made
   }, 60_000);
 
+  unix("product-check.sh makes nothing when the real pages or data are under its own folder", () => {
+    const { home, dataDirs } = fixture();
+    const bin = join(home, "bin");
+    mkdirSync(bin);
+    for (const name of ["wenlan", "wenlan-server", "wenlan-mcp"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+    const inside = join(home, "wenlan-real-copy/mine");
+    mkdirSync(inside, { recursive: true });
+    const refused = () => {
+      const before = snapshot(home);
+      const run = spawnSync(TEST_BASH, [CHECK, "--fresh", "--bin", bin], { cwd: home, env: { ...process.env, HOME: home }, encoding: "utf8", timeout: 60_000 });
+      expect(run.stderr).toMatch(/refusing: real data is at or under/);
+      expect(run.status).not.toBe(0);
+      expect(snapshot(home)).toEqual(before);
+    };
+    for (const dir of dataDirs) writeFileSync(join(dir, "config.json"), JSON.stringify({ knowledge_path: inside }));
+    refused(); // the pages folder
+    for (const dir of dataDirs) {
+      rmSync(dir, { recursive: true });
+      symlinkSync(inside, dir);
+    }
+    refused(); // the data folder
+  }, 60_000);
+
   unix("product-check.sh signals no daemon script that has already exited", () => {
     const { home } = fixture();
     const bin = join(home, "bin");
@@ -448,7 +472,9 @@ describe("real-data-copy.sh", () => {
   });
 
   it.skipIf(process.platform === "win32")("product-check.sh removes the copy it made of your setup when it ends, and keeps the rest", () => {
-    const { home, dataDirs } = fixture();
+    const { home, outside, dataDirs } = fixture();
+    write(outside, "shared");
+    chmodSync(join(outside, "shared"), 0o444);
     for (const dir of dataDirs) {
       mkdirSync(join(dir, "memorydb"));
       sql("c.execute('create table memories (source text, url text)')", join(dir, "memorydb/origin_memory.db"));
@@ -460,8 +486,9 @@ describe("real-data-copy.sh", () => {
     const bin = join(home, "bin");
     mkdirSync(bin);
     for (const name of ["wenlan", "wenlan-mcp"]) writeFileSync(join(bin, name), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
-    // Notes that it was started on a copy that holds the database.
-    writeFileSync(join(bin, "wenlan-server"), `#!/bin/sh\n[ -f "$WENLAN_DATA_DIR/memorydb/origin_memory.db" ] && : >"${home}/saw"\nexit 1\n`, { mode: 0o755 });
+    // Notes that it was started on a copy that holds the database, and puts a hard
+    // link in it: the cleanup must not change that file, only folders.
+    writeFileSync(join(bin, "wenlan-server"), `#!/bin/sh\n[ -f "$WENLAN_DATA_DIR/memorydb/origin_memory.db" ] && : >"${home}/saw"\nln "${outside}/shared" "$WENLAN_DATA_DIR/shared"\nexit 1\n`, { mode: 0o755 });
     const run = spawnSync(TEST_BASH, [CHECK, "--your-setup", "--bin", bin], { cwd: home, env: { ...process.env, HOME: home, WENLAN_REAL_COPY_MIN_FREE_GB: "0" }, encoding: "utf8", timeout: 60_000 });
     for (const dir of dataDirs) chmodSync(join(dir, "pages/locked"), 0o755); // for the cleanup after the test
     const out = results(run.stdout);
@@ -469,6 +496,8 @@ describe("real-data-copy.sh", () => {
     expect(existsSync(join(out, "setups/your-setup")), run.stderr).toBe(false);
     expect(readdirSync(out)).toEqual(expect.arrayContaining(["run.log", "scorecard.json", "scorecard.md"]));
     expect(files(older)).toEqual(["kept"]);
+    expect(statSync(join(outside, "shared")).mode & 0o777).toBe(0o444);
+    expect([out, join(out, "run.log"), join(out, "scorecard.md")].map((path) => statSync(path).mode & 0o077)).toEqual([0, 0, 0]);
   }, 60_000);
 
   it.skipIf(process.platform === "win32")("starts no daemon on a copy that was never sealed, or has changed since", () => {

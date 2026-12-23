@@ -18,6 +18,7 @@ again before every start.
 import contextlib, json, os, pathlib, shutil, sqlite3, stat, subprocess, sys
 
 HOME = os.environ["HOME"]
+os.umask(0o077)  # what this makes is for this user only
 DB_FILES = ("origin_memory.db", "origin_memory.db-wal", "origin_memory.db-shm", "origin_memory.db-journal")
 # The only settings carried over from config.json. Everything else in it (keys,
 # providers, sources, watched folders, vaults) stays behind.
@@ -149,6 +150,17 @@ def check(real_data, copy):
         if os.path.dirname(folder) == folder:
             return
         folder = os.path.dirname(folder)
+
+def apart(real_data, root):
+    """Refuses, before anything is made in root, a real data folder or a pages
+    folder (the one make() reads) that is at or under it."""
+    own = os.path.join(HOME, ".wenlan/pages")
+    pages = settings(real_data).get("knowledge_path") \
+        or (own if os.path.lexists(own) else os.path.join(real_data, "pages"))
+    at = place(os.path.realpath(root))
+    for source in (real_data, pages):
+        if at in places(os.path.realpath(source)):
+            sys.exit(f"refusing: real data is at or under {shorten(root)}: {shorten(source)}")
 
 # --- Copy: only the named parts -----------------------------------------------
 
@@ -404,6 +416,9 @@ def make(real_data):
 mode, args = sys.argv[1], sys.argv[2:]
 if mode == "check":
     check(*args)
+    sys.exit()
+if mode == "apart":
+    apart(*args)
     sys.exit()
 COPY = os.path.realpath(args[1] if mode == "copy" else args[0])
 if mode == "copy":

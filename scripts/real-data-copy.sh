@@ -30,6 +30,7 @@
 #
 # Next: scripts/real-data-daemon.sh <dest>/<stamp>
 set -euo pipefail
+umask 077 # the copy is for this user only
 
 REAL_HOME="${HOME:?HOME is not set}"
 # Outside ~/Repos: AI tool folders inside a Git checkout read as project folders.

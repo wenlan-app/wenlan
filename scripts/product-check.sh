@@ -45,6 +45,7 @@
 #
 # Runs under the macOS system bash 3.2.
 set -euo pipefail
+umask 077 # the results and copies are for this user only
 
 REPO="$(cd "$(dirname "$0")/.." && pwd -P)"
 FRESH=0; YOURS=0; BIN=""; EMBED=""; PUBLISH=0; SHA=""; WEB_FROM=""; JUDGE=0
@@ -75,6 +76,12 @@ for d in "$HOME" "$HOME/wenlan-real-copy" "$HOME/wenlan-real-copy/product-check"
   [[ -d $d && ! -L $d && "$(cd "$d" && pwd -P)" == "$d" ]] \
     || { echo "refusing: $d must be a real folder, with no link in its path" >&2; exit 1; }
 done
+# Nor when the real data or pages sit under the folder this writes and cleans up in.
+case "$(uname -s)" in
+  Darwin) REAL_DATA="$HOME/Library/Application Support/wenlan" ;;
+  *) REAL_DATA="${XDG_DATA_HOME:-$HOME/.local/share}/wenlan" ;;
+esac
+python3 "$REPO/scripts/real-data-copy-seal.py" apart "$REAL_DATA" "$HOME/wenlan-real-copy"
 mkdir -p "$HOME/wenlan-real-copy/product-check"
 # A new folder each run, so nothing already on disk is read as tonight's or
 # written over: mkdir without -p fails on one that exists.
@@ -96,7 +103,7 @@ new_setup() { mkdir -p "$1/data" "$1/ai-tools/home" "$1/ai-tools/config"; }
 # in it are read-only, as the real ones are.
 remove_copy() {
   if [[ -d $copy && ! -L $copy && "$(cd "$copy" && pwd -P)" == "$OUT"/* ]]; then
-    chmod -R u+w "${copy:?}" 2>>"$LOGF" || true
+    find "$copy" -type d -exec chmod u+w {} + 2>>"$LOGF" || true
     rm -rf -- "${copy:?}" 2>>"$LOGF" || log "could not remove all of $copy; see $LOGF"
   else
     log "left $copy in place: it is not a real folder inside $OUT"
